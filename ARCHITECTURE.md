@@ -152,3 +152,4 @@ Exercise concurrency, full filesystem, unavailable remote, missing mount, lost p
 | [0014](docs/decisions/0014-pam-binding.md)                  | Accepted | Minimal in-tree PAM binding                    |
 | [0015](docs/decisions/0015-web-stack.md)                    | Accepted | Axum, Tokio and Askama; Debian build toolchain |
 | [0016](docs/decisions/0016-observe-native-work.md)          | Proposed | Unprivileged task observation                  |
+| [0017](docs/decisions/0017-stream-dependency.md)            | Accepted | `futures-util` for server-sent events          |
