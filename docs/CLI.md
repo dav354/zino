@@ -1,6 +1,6 @@
 # CLI and deployment modes
 
-**Mostly a design mock-up.** The unreleased [preview](../README.md#try-the-001-preview) implements `zfsui demo [--port PORT]` and `zfsui serve [--read-only] [--port PORT]`. Both require a non-root user. The port defaults to 8080 and accepts a single decimal value from 1 to 65535. Neither mode reads a configuration file. Other commands are proposals.
+**Mostly a design mock-up.** The unreleased [preview](../README.md#try-the-preview) implements `zfsui demo [--port PORT]` and `zfsui serve [--read-only] [--port PORT]`. Both require a non-root user. The port defaults to 8080 and accepts a single decimal value from 1 to 65535. Neither mode reads a configuration file. Other commands are proposals.
 
 ## Try, run or install
 

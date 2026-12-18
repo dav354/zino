@@ -1,6 +1,6 @@
 # Architecture
 
-This document describes the intended system. The [working preview](README.md#try-the-001-preview) has two modes, `serve` and `demo`. The [Debian test lab](tests/vm/README.md) supplies fixtures for the inventory readers. Accepted ADRs set design constraints; proposed ADRs still need review. Candidate libraries, command names and paths below illustrate the boundaries, not a shipping API.
+This document describes the intended system. The [working preview](README.md#try-the-preview) has two modes, `serve` and `demo`. The [Debian test lab](tests/vm/README.md) supplies fixtures for the inventory readers. Accepted ADRs set design constraints; proposed ADRs still need review. Candidate libraries, command names and paths below illustrate the boundaries, not a shipping API.
 
 ## One executable, distinct trust boundaries
 

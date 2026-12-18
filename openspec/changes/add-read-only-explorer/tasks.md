@@ -38,4 +38,6 @@ Keep the full discovery matrix, degraded topology, dataset navigation and proper
 
 - [x] 4.1 Run the [guest steps](../../../tests/vm/README.md#the-explorer-end-to-end) in Playwright for healthy, degraded, empty and stale inventory. Compare the page and API with root readings. Partial inventory is covered only by [router tests](../../../crates/zfsui/tests/web.rs) because the guest cannot fail a single query without replacing system tools.
 - [x] 4.2 Change and destroy a guest dataset through the harness, refresh and verify that no other target is substituted. Compare guest state between harness steps and stop the explorer with SIGTERM.
-- [ ] 4.3 Document supported versions, missing capabilities, authentication limits and verified run commands. Record scenario evidence, open the local synthetic demo in the maintainer's browser for review and archive only after merge.
+- [x] 4.3a Document [tested versions, missing capabilities, authentication limits and run commands](../../../README.md#tested-environment-and-limits). Record [scenario evidence](evidence.md).
+- [ ] 4.3b Open the local synthetic demo in the maintainer's browser and request review.
+- [ ] 4.3c Archive the change and reconcile the baseline specs only after merge.

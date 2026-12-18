@@ -3,7 +3,7 @@
 **Build your perfect NAS. Keep it yours.**
 
 > [!WARNING]
-> **Design preview for v1.0 — nothing has been released.** The [working preview](#try-the-001-preview) has two loopback-only commands. `zfsui demo` shows two synthetic pools without signing in. `zfsui serve` shows imported pools after a Linux PAM login. Both are read-only. Everything else below describes the intended experience. There is no installer, package or hosted demo yet. See the [proposal for 0.1](openspec/changes/add-read-only-explorer/proposal.md) and the [Debian test lab](tests/vm/README.md).
+> **Design preview for v1.0 — nothing has been released.** The [working preview](#try-the-preview) has two loopback-only commands. `zfsui demo` shows two synthetic pools without signing in. `zfsui serve` shows imported pools after a Linux PAM login. Both are read-only. Everything else below describes the intended experience. There is no installer, package or hosted demo yet. See the [proposal for 0.1](openspec/changes/add-read-only-explorer/proposal.md) and the [Debian test lab](tests/vm/README.md).
 
 Manage OpenZFS, SMB and NFS on the Debian server you already run. Keep your configuration files, automation and terminal. Add a single Rust binary when you want a web interface. Remove it when you don't.
 
@@ -94,7 +94,7 @@ Alternatively, review `.envrc` and run `direnv allow`. Use `nix develop -c just 
 
 The default shell includes Cargo, rustc, rust-analyzer, rustfmt, Clippy, nextest, coverage and dependency tools, Git, OpenSpec, just and treefmt. The fixture checks use jq. `nix develop .#lab` adds QEMU, xorriso and Playwright with its browsers; the end-to-end test uses Chromium. Entering either shell does not start a VM or inspect your disks.
 
-### Try the 0.0.1 preview
+### Try the preview
 
 Build with Rust 1.88 or newer and the PAM development files: on Debian 13, `rustc-web`, `cargo-web` and `libpam0g-dev`. Nix is not required. Run either command as a non-root user.
 
@@ -117,6 +117,14 @@ Sign in with that account's Linux password. The page and `GET /api/v1/pools` lis
 A failed pool query reports an error instead of an empty host. If access is denied, check the invoking account's access to `/dev/zfs`. The explorer does not retry as root.
 
 `cargo test --locked --workspace` runs without PAM or ZFS. [`tests/vm/capture.sh e2e`](tests/vm/README.md) checks the preview end to end in a Debian guest.
+
+#### Tested environment and limits
+
+The preview has been tested on x86_64 Debian 13 with kernel 6.12, OpenZFS 2.3.9 from `contrib` and the default PAM stack. Other releases may work. zfsui checks each query on its own and reports unsupported output instead of guessing. The [scenario evidence](openspec/changes/add-read-only-explorer/evidence.md) lists what was verified and how.
+
+- **Sign-in:** only the account running zfsui, through the existing `login` PAM service. Root is refused. Stacks that prompt for more than a password deny every attempt. Sessions live in memory and expire after 15 minutes idle or 8 hours.
+- **Network:** plain HTTP on `127.0.0.1` only. Use an SSH tunnel. There is no TLS, proxy or multi-user mode.
+- **Storage:** read-only. Pools, VDEVs, feature flags, filesystems, volumes and their compression, quota, encryption and key status. Snapshots, shares, tasks and other properties are not shown yet.
 
 ## Read the plan
 

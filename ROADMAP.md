@@ -1,6 +1,6 @@
 # Roadmap
 
-The unreleased [preview](README.md#try-the-001-preview) shows imported pools after a PAM login with `serve`, or synthetic pools with `demo`. The [Debian test lab](tests/vm/README.md) supplies fixtures and end-to-end checks. The [0.1 proposal](openspec/changes/add-read-only-explorer/proposal.md) is the next review, not a release. Versions below order the work; they are not dates or promises of platform support. Keep the long tail here, not in hundreds of speculative issues.
+The unreleased [preview](README.md#try-the-preview) shows imported pools after a PAM login with `serve`, or synthetic pools with `demo`. The [Debian test lab](tests/vm/README.md) supplies fixtures and end-to-end checks. The [0.1 change](openspec/changes/add-read-only-explorer/proposal.md) is implemented and awaits review with its [scenario evidence](openspec/changes/add-read-only-explorer/evidence.md). It is not a release. Versions below order the work; they are not dates or promises of platform support. Keep the long tail here, not in hundreds of speculative issues.
 
 ## Release sequence
 
