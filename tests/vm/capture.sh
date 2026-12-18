@@ -123,7 +123,7 @@ if ! jq -e "$check" report.json >/dev/null; then
 fi
 if [[ $scenario == zfs ]]; then
     jq '{kernel, baseline, empty, denied}, (.inventory[].stdout | fromjson)' report.json |
-        jq -se -f "$repo/tests/fixtures/inventory.jq" >/dev/null || {
+        jq -L "$repo/tests/fixtures" -se 'include "inventory"; check_inventory' >/dev/null || {
             echo 'Unexpected ZFS observations. Check the inventory, empty host and permission failures.' >&2
             exit 1
         }

@@ -1,6 +1,9 @@
 # Use the same checks on the live report and the saved fixtures.
 def check(message; condition): if condition then . else error(message) end;
 
+def decode: try fromjson catch error("invalid inventory JSON");
+
+def check_inventory:
 .[0] as $probes |
 .[1].pools as $pools |
 .[2].pools as $status |
@@ -18,8 +21,8 @@ check("unexpected empty host response"; $probes |
     (.empty | length == 5 and all(.[]; .exit == 0)) and
     (.empty | map(.stderr)) == ["", "", "", "no datasets available\n", ""] and
     .empty[0].stdout == "" and
-    all(.empty[1:3][]; (.stdout | fromjson).pools == {}) and
-    all(.empty[3:][]; (.stdout | fromjson).datasets == {})
+    all(.empty[1:3][]; (.stdout | decode).pools == {}) and
+    all(.empty[3:][]; (.stdout | decode).datasets == {})
 ) |
 check("expected device permission errors"; $probes |
     (.empty | map(.argv)) == (.denied | map(.argv)) and
@@ -66,4 +69,4 @@ check("expected a 32 MiB zvol and a locked filesystem";
     $datasets["tank/volume"].properties.volsize.value == "33554432" and
     $datasets["tank/locked"].properties.mounted.value == "no" and
     $properties["tank/locked"].properties.keystatus.value == "unavailable"
-) | true
+) | true;

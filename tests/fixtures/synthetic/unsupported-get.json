@@ -1,0 +1,13 @@
+{
+  "argv": [
+    "/usr/sbin/zfs",
+    "get",
+    "-jp",
+    "-t",
+    "filesystem,volume",
+    "guid,compression,quota,encryption,keystatus"
+  ],
+  "exit": 2,
+  "stdout": "",
+  "stderr": "invalid option -- 'j'\n"
+}

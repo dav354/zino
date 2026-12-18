@@ -45,6 +45,10 @@ Before pool creation, `zfs list` returned exit 0, an empty `datasets` object and
 
 [The fixture check](../fixtures/inventory.jq) compares pool and dataset GUIDs across commands and verifies the scenarios above in both live captures and saved fixtures. [probes.json](../fixtures/debian-13/openzfs-2.3.9/probes.json) preserves `kernel`, `baseline`, `empty` and `denied`, including the exact arguments and diagnostics. The five `inventory-*.json` files are decoded stdout in query order (`list`, `status`, `features`, `datasets`, `properties`). For `features`, keep only `guid`, `readonly`, `compatibility`, `feature@lz4_compress`, `feature@large_blocks` and `feature@encryption` under each pool's `properties`. Keep all five files from the same run. The older `healthy` fixtures have independent GUIDs.
 
+### Synthetic failures
+
+Run `bash tests/fixtures/check.sh` without a VM. After validating the guest fixtures, [the negative tests](../fixtures/synthetic/check.jq) change one response at a time in memory and check the reason for rejection. They pair a valid `zpool status` with a [synthetic rejection of `zfs get -j`](../fixtures/synthetic/unsupported-get.json), omit the module version, truncate JSON, change the output version and corrupt feature, mount, source and identity fields. The simulated diagnostic is not evidence of how another OpenZFS version reports an unsupported option. These checks test the fixtures, not the explorer's handling of partial results.
+
 ## PAM as an unprivileged caller
 
 With `libpam-modules` 1.7.0-5 each probe ran `pamtester` as the named caller, never as root. `/usr/sbin/unix_chkpwd` was `-rwxr-sr-x root shadow`. `login` and `other` gave identical results:
