@@ -17,8 +17,9 @@ An [internal checkpoint inside 0.1](openspec/changes/archive/2026-12-18-add-read
 ### 0.2 — watch work happen
 
 - Add a persistent, resizable task and log panel, central status sampling, reconnectable SSE, journald history, ZED events, live ARC, CPU, pressure, network and disk I/O. Track scrubs, TRIM, resilvers and external activity even when the initiator is unknown. Add CLI status, task listing and follow views.
-- Explore a scoped Homepage summary endpoint and OIDC with a local test provider, group mapping, expired sessions and provider outage tests before adding write roles.
-- Carried over from 0.1: run the existing smoke workflow on GitHub Actions once a remote exists, add a guest smoke job only on runners with KVM that never run untrusted code with privileges, and verify the Nix shells on aarch64 developer systems. There was no remote and no aarch64 machine during 0.1.
+- The [task observation lab](tests/vm/README.md#task-observation-for-02) showed that group `systemd-journal` and D-Bus suffice without root ([ADR 0016](docs/decisions/0016-observe-native-work.md)). The first change, [add-task-observation](openspec/changes/add-task-observation/proposal.md), covers only the exit path. Live metrics, CLI views, themes, docs and the online demo follow as separate changes.
+- Explore OIDC with a local test provider, group mapping, expired sessions and provider outage tests before adding write roles, as a separate change after the first. A Homepage summary needs non-session credentials and moves to the automation tokens in 0.5.
+- Carried over from 0.1, blocked until a remote and aarch64 hardware exist: run the existing smoke workflow on GitHub Actions, add a guest smoke job only on runners with KVM that never run untrusted code with privileges, and verify the Nix shells on aarch64 developer systems. Wire up CI in its own small change once a remote exists.
 - Publish static docs and a safe online demo if ready. Consider a monitoring alpha for Hardwareluxx. Establish light/dark themes, density and the color token contract.
 - **Exit:** start a scrub over SSH, close the browser, restart the service, reconnect two clients and recover one live task without interrupting or duplicating it.
 
@@ -37,9 +38,10 @@ An [internal checkpoint inside 0.1](openspec/changes/archive/2026-12-18-add-read
 
 ### 0.5 — maintenance and integration
 
-- Native scrub, TRIM, snapshot, retention and SMART schedules; long tests, disk temperatures and health. Reuse existing timers and detect duplicates. Narrow host controls: relevant services, logs, hostname, clock, power actions and backend-aware network status. Keep DNS, firewall and kernel or package updates external.
+- Native scrub, TRIM, snapshot, retention and SMART schedules; long tests, disk temperatures and health. Reuse existing timers and detect duplicates, including Debian's `/etc/cron.d/zfsutils-linux`. Narrow host controls: relevant services, logs, hostname, clock, power actions and backend-aware network status. Keep DNS, firewall and kernel or package updates external.
 - Require an independent rollback timer and reconnect confirmation before enabling any supported network edits. Otherwise keep network state read-only.
 - Add Apprise targets, routing, MiniJinja templates, retries, recovery messages, maintenance windows, history, tests and external heartbeat monitoring. Support protected files and systemd credentials. Extend login profiles with audited local recovery, trusted reverse proxy settings and automation tokens.
+- Serve the scoped Homepage summary (`GET /api/v1/summary`) with automation tokens; it was planned for exploration in 0.2.
 - Introduce TOML configuration and an exportable JSON Schema shared by the server, setup and configurator. The port is the only setting in 0.1, so a file parser and schema generator would add dependencies without a second consumer.
 - Add the [CLI setup and install flow](docs/CLI.md): keep manual foreground use, offer optional configuration, and provision a non-login service account, systemd units, restricted helper socket and scoped credentials only when requested. Test idempotent install, manual configuration and safe uninstall. Explore a generic Linux binary. Expand theme selection, Base16/Base24 palette import, live preview and per-user layout settings.
 - **Exit:** maintenance runs with the UI stopped. Test failed delivery and recovery, lost identity provider, missing secrets and removal of the UI. Check native jobs after reboot.
@@ -99,6 +101,7 @@ Use GitHub milestones for the active release, issues linked to reviewed scenario
 
 - Which Debian/OpenZFS combinations and output variants beyond the [OpenZFS 2.3.9 guest](tests/vm/README.md#inventory-probes-for-01) can we support? Verify unprivileged access and each command's output contract per [ADR 0003](docs/decisions/0003-zfs-cli-over-libzfs.md).
 - Decide how a managed service verifies additional identities without giving HTTP access to password hashes.
+- Running `serve` as root through `sudo` was considered for 0.2 and rejected: it breaks [ADR 0004](docs/decisions/0004-privilege-separation.md) and [ADR 0013](docs/decisions/0013-foreground-login.md), and group membership suffices. Revisit a typed helper for `zpool events` and `zpool history -il` only if actor attribution becomes a requirement.
 - Which operations can safely support adoption, selective rollback or network changes? Leave the rest view-only. Agree on notification and backup behavior during outages.
 - Which targets have maintainers, test hardware and a sustainable CI cost? Revisit optional components only when a specific workflow needs them.
 
