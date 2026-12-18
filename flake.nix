@@ -59,6 +59,7 @@
             pkgs.cargo-nextest
             pkgs.clippy
             pkgs.git
+            pkgs.jq
             pkgs.just
             pkgs.openspec
             pkgs.rust-analyzer
@@ -74,6 +75,7 @@
           packages = [
             pkgs.playwright-test
             pkgs.qemu_kvm
+            pkgs.xorriso
           ];
         };
       };
