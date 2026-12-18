@@ -8,7 +8,7 @@ Before asking about prior decisions, read the relevant documents and any supplie
 
 - Give each rule one home. Link to it instead of restating it: [vision](VISION.md) for purpose and product-level acceptance criteria, [roadmap](ROADMAP.md) for scope, [ADRs](ARCHITECTURE.md#decision-index) for decisions and rationale, [architecture](ARCHITECTURE.md) for mechanisms and OpenSpec scenarios for testable requirements. Keep [workflows](docs/FEATURES.md), [CLI examples](docs/CLI.md) and [UX](docs/UX.md) focused on what the operator does.
 - Record every new idea, including deferred work, in `ROADMAP.md`. Give it a milestone, an explicit later slot or an open question. Preserve the rationale when postponing or rejecting it. Keep time and line-count estimates out of the roadmap. Do not silently turn an idea into a requirement.
-- Keep durable working agreements here, not just in chat. Treat the documented plan as the baseline. Continue through approved tasks without routine checkpoints. Stop and ask when a requirement is uncertain, an ADR needs a decision or an explicit approval above is required. Keep the README focused on the v1.0 experience and operator choices, with a prominent GitHub `[!WARNING]` distinguishing the preview from what runs today. Update it when actual commands or shipped behavior change. Keep post-1.0 ideas separate.
+- Keep durable working agreements here, not just in chat. Treat the documented plan as the baseline. Continue through approved tasks without routine checkpoints. Stop and ask when a requirement is uncertain, an ADR needs a decision or an explicit approval above is required. At each finished, checked task, propose its commits and wait for approval before committing. Keep the README focused on the v1.0 experience and operator choices, with a prominent GitHub `[!WARNING]` distinguishing the preview from what runs today. Update it when actual commands or shipped behavior change. Keep post-1.0 ideas separate.
 - For a consequential choice, write `docs/decisions/NNNN-short-name.md` with status, context, decision, alternatives and consequences. Link it from the architecture index. Supersede rather than rewrite accepted decisions. A proposed ADR is not permission to implement it. For suggestions to switch to Cockpit, check [ADR 0011](docs/decisions/0011-standalone-over-cockpit.md) before reopening the decision.
 - Use GitHub for future issues, milestones, reviews and Actions. Only break down the current milestone, possibly the next. Link issues to specs instead of copying requirements. Do not create remote resources or push unless asked.
 
@@ -16,7 +16,8 @@ Before asking about prior decisions, read the relevant documents and any supplie
 
 1. For a feature, propose one change under `openspec/changes/<verb-name>/`: why, scope, design where needed, tasks and testable deltas in `specs/<capability>/spec.md`. `openspec/specs/` is for the implemented baseline, never a wishlist.
 2. Review scope and unresolved questions with the maintainer. Only implement approved work. A roadmap entry alone is not approval. A small bug fix can use an issue and regression test instead.
-3. Test each scenario and check the applicable [Promises worth testing](VISION.md#promises-worth-testing). Record evidence, update the docs, then request review. After merge, archive the change, reconcile baseline specs and update links to point to the new baseline. Never mark untested work done.
+3. Test each scenario and check the applicable [Promises worth testing](VISION.md#promises-worth-testing). Record evidence in the change's `evidence.md`, mapping each scenario to guest, fixture or browser tests and naming fixture-only cases. Update the docs, then request review. After merge, archive the change, reconcile baseline specs and update links to point to the new baseline. Never mark untested work done.
+4. There is no remote yet. "Merge" means the maintainer approved the reviewed state on `main`. Start the next change on a branch from there.
 
 ## Before touching host integration
 
@@ -26,9 +27,20 @@ Before asking about prior decisions, read the relevant documents and any supplie
 
 ## Verify before committing
 
-Use `nix develop` or the reviewed `.envrc`. Mark new paths with `git add -N <path>` so flake checks see them. Run `just fmt`, `just check` and `git diff --check`. Inspect the staged diff and run `git diff --cached --check`. Report failures and skipped checks; do not hide them by disabling signing, tests or linters.
+Use `nix develop` or the reviewed `.envrc`. Mark new paths with `git add -N <path>` so flake checks and the guest seed see them. Run `just fmt`, `just check` and `git diff --check`. Inspect the staged diff and run `git diff --cached --check`. Report failures and skipped checks; do not hide them by disabling signing, tests or linters.
+
+The maintainer may edit files while you work. Stage only your own hunks. If a file mixes both, stage a copy without the foreign change via `git hash-object -w` and `git update-index --cacheinfo`, and mention it.
 
 Once application code exists, add focused unit and fixture tests. Every storage write needs Debian VM integration tests, including failure paths. Exercise browser changes with Playwright, and prove native services survive removal before release. The lab shell provides tools, not a preconfigured guest.
+
+## Lab and tooling pitfalls
+
+- A guest run takes about six minutes. Start `tests/vm/capture.sh` in the background with stdout, stderr and the exit code written to files in a `mktemp -d` directory, then poll the exit file. Review the report before trusting fixtures.
+- `capture.sh` seeds the guest from `git ls-files`. An untracked new file is missing in the guest build.
+- Never use `pkill -f` with a pattern that also matches your own command line; it kills the calling shell. Find guests with `ps -eo pid,args | grep '[q]emu-system'`.
+- Prettier (`just fmt`) breaks Askama tags placed inside an HTML attribute list. Put tags only in attribute values or around whole elements, and render states as values, e.g. `aria-current="{{ item.current }}"`.
+- The stylesheet in `base.html` contains attribute selectors. Assert on attributes in context (`" aria-current="page"`), not on the bare string.
+- Prettier realigns Markdown tables. Change cell contents, then run `just fmt` again instead of matching whole padded rows.
 
 ## Commits, changelog and SemVer
 
