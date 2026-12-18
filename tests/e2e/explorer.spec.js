@@ -1,5 +1,6 @@
 // Healthy pool summary and access contract, checked against an independent guest reading.
 const fs = require("node:fs");
+const { execFileSync } = require("node:child_process");
 const { test, expect } = require("@playwright/test");
 
 const user = process.env.ZFSUI_USER;
@@ -190,4 +191,176 @@ test("signing out ends the session", async ({ page }) => {
   await page.getByRole("button", { name: "Sign out" }).click();
   await expect(page).toHaveURL(/\/login$/);
   expect((await page.request.get("/api/v1/pools")).status()).toBe(401);
+});
+
+// Ask the guest harness for one fixed step; it answers with root readings.
+function step(name) {
+  const script =
+    'printf "%s\\n" "$1" >"$2.in" && IFS= read -r line <"$2.out" && printf "%s" "$line"';
+  const out = execFileSync(
+    "bash",
+    ["-c", script, "step", name, process.env.ZFSUI_CONTROL],
+    {
+      encoding: "utf8",
+      timeout: 120_000,
+    },
+  );
+  const reading = JSON.parse(out);
+  expect(reading.step).toBe(name);
+  return reading;
+}
+
+async function inventory(page) {
+  const response = await page.request.get("/api/v1/inventory");
+  return { status: response.status(), body: await response.json() };
+}
+
+const source = (s) =>
+  s.type === "INHERITED"
+    ? `Inherited from ${s.data}`
+    : s.type[0] + s.type.slice(1).toLowerCase();
+
+test("degraded and nested inventory match the guest", async ({ page }) => {
+  const root = step("inventory");
+  await signIn(page);
+  const listed = Object.values(root.list.pools);
+  await expect(page.locator("tbody tr")).toHaveCount(listed.length);
+  for (const pool of listed) {
+    const row = page.locator(`tr[data-pool="${pool.name}"]`);
+    await expect(row).toHaveAttribute("data-guid", pool.pool_guid);
+    await expect(row.locator('[data-field="health"]')).toHaveText(
+      pool.properties.health.value,
+    );
+    for (const field of ["size", "allocated", "free"]) {
+      await expect(
+        row.locator(`[data-field="${field}_bytes"]`),
+      ).toHaveAttribute("data-bytes", pool.properties[field].value);
+    }
+  }
+  const { status, body } = await inventory(page);
+  expect(status).toBe(200);
+  const mirror = root.status.pools.archive.vdevs.archive.vdevs["mirror-0"];
+  expect(mirror.state).toBe("DEGRADED");
+  await page.goto("/pools/archive");
+  for (const vdev of [mirror, ...Object.values(mirror.vdevs)]) {
+    await expect(page.locator(`tr[data-vdev="${vdev.name}"]`)).toContainText(
+      vdev.state,
+    );
+  }
+  expect(Object.keys(body.datasets.data).sort()).toEqual(
+    Object.keys(root.datasets.datasets).sort(),
+  );
+  for (const [name, dataset] of Object.entries(root.datasets.datasets)) {
+    const ours = body.datasets.data[name];
+    expect(ours.guid, name).toBe(dataset.properties.guid.value);
+    expect(ours.type, name).toBe(dataset.properties.type.value);
+    if (ours.type === "filesystem")
+      expect(ours.mounted, name).toBe(
+        dataset.properties.mounted.value === "yes",
+      );
+  }
+  for (const [name, dataset] of Object.entries(root.properties.datasets)) {
+    const compression = dataset.properties.compression;
+    expect(body.properties.data[name].compression.value, name).toBe(
+      compression.value,
+    );
+    await page.goto(`/datasets/${name}`);
+    await expect(
+      page.locator('tr[data-property="compression"] [data-field="source"]'),
+      name,
+    ).toHaveText(source(compression.source));
+  }
+  await page.goto("/datasets/tank/volume");
+  await expect(
+    page.locator('tr[data-property="volsize"] td').nth(1),
+  ).toHaveAttribute(
+    "data-bytes",
+    root.datasets.datasets["tank/volume"].properties.volsize.value,
+  );
+});
+
+test("an external property change appears on refresh", async ({ page }) => {
+  await signIn(page);
+  await page.goto("/datasets/tank/media");
+  const cell = page.locator('tr[data-property="compression"]');
+  await expect(cell.locator('[data-field="source"]')).toHaveText(
+    "Inherited from tank",
+  );
+  const root = step("change");
+  expect(
+    root.properties.datasets["tank/media"].properties.compression.value,
+  ).toBe("zstd");
+  await page.getByRole("link", { name: "Refresh" }).click();
+  await expect(cell).toContainText("zstd");
+  await expect(cell.locator('[data-field="source"]')).toHaveText("Local");
+});
+
+test("a removed selection is explained, not replaced", async ({ page }) => {
+  await signIn(page);
+  await page.goto("/datasets/tank/media/photos");
+  await expect(page.locator("dl[data-dataset]")).toHaveAttribute(
+    "data-dataset",
+    "tank/media/photos",
+  );
+  const root = step("remove");
+  expect(root.datasets.datasets).not.toHaveProperty("tank/media/photos");
+  const response = await page.reload();
+  expect(response.status()).toBe(404);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(
+    "Dataset not found",
+  );
+  await expect(page.getByRole("alert")).toContainText(
+    "tank/media/photos is not in the current reading",
+  );
+  await expect(page.locator("dl[data-dataset]")).toHaveCount(0);
+  await expect(page.locator('nav [aria-current="page"]')).toHaveCount(0);
+});
+
+test("denied access keeps the last reading, marked stale", async ({ page }) => {
+  await signIn(page);
+  await expect(page.locator('table[data-stale="false"] tbody tr')).toHaveCount(
+    2,
+  );
+  step("deny");
+  await page.reload();
+  await expect(page.getByRole("alert")).toContainText(
+    "Could not read pools: denied.",
+  );
+  await expect(page.getByRole("alert")).toContainText(
+    "Showing the last successful reading from",
+  );
+  await expect(page.locator('table[data-stale="true"] tbody tr')).toHaveCount(
+    2,
+  );
+  await expect(page.locator('dd[data-state="stale"]').first()).toContainText(
+    "cannot open /dev/zfs",
+  );
+  const { status, body } = await inventory(page);
+  expect(status).toBe(502);
+  expect(body.pools.error).toBe("denied");
+  expect(body.pools.stale.data.map((p) => p.name).sort()).toEqual([
+    "archive",
+    "tank",
+  ]);
+  step("allow");
+  await page.reload();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await expect(page.locator('table[data-stale="false"] tbody tr')).toHaveCount(
+    2,
+  );
+});
+
+test("a host without pools shows a valid empty state", async ({ page }) => {
+  await signIn(page);
+  const root = step("empty");
+  expect(root.list).toBeNull();
+  expect(root.status.pools).toEqual({});
+  await page.reload();
+  await expect(page.getByText("No imported pools.")).toBeVisible();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await expect(page.locator("tbody tr")).toHaveCount(0);
+  const { status, body } = await inventory(page);
+  expect(status).toBe(200);
+  expect(body.pools.data).toEqual([]);
+  expect(body.datasets.data).toEqual({});
 });

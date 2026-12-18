@@ -51,16 +51,18 @@ qemu-img create -q -f qcow2 pool.qcow2 1G
 # No host mounts or caller-supplied drive paths. Only e2e forwards host loopback.
 nic=user,model=virtio-net-pci
 extra=()
-if [[ $scenario == zfs ]]; then
+if [[ $scenario == @(zfs|e2e) ]]; then
     for disk in mirror1 mirror2; do
         qemu-img create -q -f qcow2 "$disk.qcow2" 1G
         extra+=(-drive "file=$disk.qcow2,format=qcow2,if=none,id=$disk"
             -device "virtio-blk-pci,drive=$disk,serial=zfsui-$disk")
     done
-elif [[ $scenario == e2e ]]; then
+fi
+if [[ $scenario == e2e ]]; then
     nic+=",hostfwd=tcp:127.0.0.1:$port-:18081"
+    # Playwright names harness steps on control.in; the guest answers on control.out.
     mkfifo control.in control.out
-    extra=(-chardev 'file,id=ready,path=ready.json'
+    extra+=(-chardev 'file,id=ready,path=ready.json'
         -device 'virtserialport,chardev=ready,name=org.zfsui.ready'
         -chardev 'pipe,id=control,path=control'
         -device 'virtserialport,chardev=control,name=org.zfsui.control')
@@ -96,7 +98,7 @@ if [[ $scenario == e2e ]]; then
     done
     echo 'zfsui is running in the guest; starting Playwright…' >&2
     ZFSUI_URL="http://127.0.0.1:$port" ZFSUI_USER=alice ZFSUI_PASSWORD="$(<password)" \
-        ZFSUI_REFERENCE="$work/ready.json" ZFSUI_OUTPUT="$work/playwright" \
+        ZFSUI_REFERENCE="$work/ready.json" ZFSUI_OUTPUT="$work/playwright" ZFSUI_CONTROL="$work/control" \
         playwright test --config "$repo/tests/e2e/playwright.config.js" >&2 || browser=$?
     echo 'done' >&4
 fi
@@ -119,7 +121,8 @@ case $scenario in
           ["alice", "unavailable"], ["alice", "idle"], ["alice", "lifetime"], ["alice", "logout"]
         ]' ;;
     e2e) check='.running_until_stop and .exit_after_sigterm == 0 and .storage_unchanged and
-        .changed_files == [] and .password_logged == false' ;;
+        .changed_files == [] and .password_logged == false and
+        .steps == ["inventory", "change", "remove", "deny", "allow", "empty"]' ;;
 esac
 if ! jq -e "$check" report.json >/dev/null; then
     echo 'The guest report failed its scenario check. Review it before using the output.' >&2
