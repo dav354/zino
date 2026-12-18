@@ -51,7 +51,13 @@ qemu-img create -q -f qcow2 pool.qcow2 1G
 # No host mounts or caller-supplied drive paths. Only e2e forwards host loopback.
 nic=user,model=virtio-net-pci
 extra=()
-if [[ $scenario == e2e ]]; then
+if [[ $scenario == zfs ]]; then
+    for disk in mirror1 mirror2; do
+        qemu-img create -q -f qcow2 "$disk.qcow2" 1G
+        extra+=(-drive "file=$disk.qcow2,format=qcow2,if=none,id=$disk"
+            -device "virtio-blk-pci,drive=$disk,serial=zfsui-$disk")
+    done
+elif [[ $scenario == e2e ]]; then
     nic+=",hostfwd=tcp:127.0.0.1:$port-:18081"
     mkfifo control.in control.out
     extra=(-chardev 'file,id=ready,path=ready.json'
@@ -104,7 +110,8 @@ fi
 jq -e . report.json
 # shellcheck disable=SC2016 # $e is a jq variable
 case $scenario in
-    zfs) check='all(.baseline[], .empty[], .healthy[]; .exit == 0)' ;;
+    zfs) check='all(.healthy[], .inventory[]; .exit == 0 and .stderr == "") and
+        (.inventory | map(.argv)) == (.empty | map(.argv))' ;;
     pam) check='.secrets_in_journal == false and (.probes | length > 0) and
         (.binding | length > 0 and all(.[]; .expected as $e | .output | startswith($e)))' ;;
     e2e) check='.running_until_stop and .exit_after_sigterm == 0 and .storage_unchanged and
@@ -113,6 +120,13 @@ esac
 if ! jq -e "$check" report.json >/dev/null; then
     echo 'The guest report failed its scenario check. Review it before using the output.' >&2
     exit 1
+fi
+if [[ $scenario == zfs ]]; then
+    jq '{kernel, baseline, empty, denied}, (.inventory[].stdout | fromjson)' report.json |
+        jq -se -f "$repo/tests/fixtures/inventory.jq" >/dev/null || {
+            echo 'Unexpected ZFS observations. Check the inventory, empty host and permission failures.' >&2
+            exit 1
+        }
 fi
 if (( browser != 0 )); then
     echo "Playwright failed with exit code $browser." >&2

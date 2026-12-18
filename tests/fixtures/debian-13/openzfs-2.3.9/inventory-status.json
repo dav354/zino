@@ -1,0 +1,125 @@
+{
+  "output_version": {
+    "command": "zpool status",
+    "vers_major": 0,
+    "vers_minor": 1
+  },
+  "pools": {
+    "archive": {
+      "name": "archive",
+      "state": "DEGRADED",
+      "pool_guid": "12446895729761847078",
+      "txg": "6",
+      "spa_version": "5000",
+      "zpl_version": "5",
+      "status": "One or more devices are faulted in response to persistent errors.\n\tSufficient replicas exist for the pool to continue functioning in a\n\tdegraded state.\n",
+      "action": "Replace the faulted device, or use 'zpool clear' to mark the device\n\trepaired.\n",
+      "vdevs": {
+        "archive": {
+          "name": "archive",
+          "vdev_type": "root",
+          "guid": "12446895729761847078",
+          "class": "normal",
+          "state": "DEGRADED",
+          "alloc_space": "241K",
+          "total_space": "960M",
+          "def_space": "960M",
+          "read_errors": "0",
+          "write_errors": "0",
+          "checksum_errors": "0",
+          "vdevs": {
+            "mirror-0": {
+              "name": "mirror-0",
+              "vdev_type": "mirror",
+              "guid": "4269464170521912478",
+              "class": "normal",
+              "state": "DEGRADED",
+              "alloc_space": "241K",
+              "total_space": "960M",
+              "def_space": "960M",
+              "rep_dev_size": "960M",
+              "read_errors": "0",
+              "write_errors": "0",
+              "checksum_errors": "0",
+              "vdevs": {
+                "vdc": {
+                  "name": "vdc",
+                  "vdev_type": "disk",
+                  "guid": "645210358299277520",
+                  "path": "/dev/vdc1",
+                  "class": "normal",
+                  "state": "ONLINE",
+                  "rep_dev_size": "1014M",
+                  "phys_space": "1014M",
+                  "read_errors": "0",
+                  "write_errors": "0",
+                  "checksum_errors": "0",
+                  "slow_ios": "0"
+                },
+                "vdd": {
+                  "name": "vdd",
+                  "vdev_type": "disk",
+                  "guid": "10208911032753683587",
+                  "path": "/dev/vdd1",
+                  "class": "normal",
+                  "state": "FAULTED",
+                  "rep_dev_size": "1014M",
+                  "phys_space": "1014M",
+                  "read_errors": "0",
+                  "write_errors": "0",
+                  "checksum_errors": "0",
+                  "slow_ios": "0",
+                  "aux": "EXTERNAL"
+                }
+              }
+            }
+          }
+        }
+      },
+      "error_count": "0"
+    },
+    "tank": {
+      "name": "tank",
+      "state": "ONLINE",
+      "pool_guid": "6087070891990499838",
+      "txg": "4",
+      "spa_version": "5000",
+      "zpl_version": "5",
+      "vdevs": {
+        "tank": {
+          "name": "tank",
+          "vdev_type": "root",
+          "guid": "6087070891990499838",
+          "class": "normal",
+          "state": "ONLINE",
+          "alloc_space": "336K",
+          "total_space": "960M",
+          "def_space": "960M",
+          "read_errors": "0",
+          "write_errors": "0",
+          "checksum_errors": "0",
+          "vdevs": {
+            "vdb": {
+              "name": "vdb",
+              "vdev_type": "disk",
+              "guid": "18035337706508680000",
+              "path": "/dev/vdb1",
+              "class": "normal",
+              "state": "ONLINE",
+              "alloc_space": "336K",
+              "total_space": "960M",
+              "def_space": "960M",
+              "rep_dev_size": "964M",
+              "phys_space": "1014M",
+              "read_errors": "0",
+              "write_errors": "0",
+              "checksum_errors": "0",
+              "slow_ios": "0"
+            }
+          }
+        }
+      },
+      "error_count": "0"
+    }
+  }
+}

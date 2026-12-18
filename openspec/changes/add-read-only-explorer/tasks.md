@@ -22,7 +22,8 @@ Keep the full discovery matrix, degraded topology, dataset navigation and proper
 
 ## 2. Native observations
 
-- [ ] 2.1 Capture sanitized, versioned guest fixtures for empty, healthy, degraded, nested, locked, denied, unsupported and malformed cases.
+- [x] 2.1a Capture [versioned Debian guest fixtures](../../../tests/vm/README.md#inventory-probes-for-01) for empty, healthy, degraded, nested, locked and denied cases. Check two pools with different feature states and compare GUIDs across queries.
+- [ ] 2.1b Cover unsupported and malformed responses for the additional queries. Keep synthetic failures distinct from captured guest output.
 - [ ] 2.2 Implement bounded, fixed read probes and a recording fake. Check both versions, per-command output support and different flags on two pools.
 - [ ] 2.3 Parse pool identity, health, capacity, VDEV hierarchy, dataset types, units, mount state and property origins. Cover partial failures and refresh after external changes.
 

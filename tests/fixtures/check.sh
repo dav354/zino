@@ -18,3 +18,5 @@ jq -se '
     $list.properties.health.value == "ONLINE" and $status.state == "ONLINE" and
     ($list.properties | (.size.value | tonumber) == ((.allocated.value | tonumber) + (.free.value | tonumber)))
 ' healthy-list.json healthy-status.json >/dev/null
+jq -se -f ../../inventory.jq probes.json inventory-list.json inventory-status.json \
+    inventory-features.json inventory-datasets.json inventory-properties.json >/dev/null
