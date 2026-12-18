@@ -1,6 +1,6 @@
 # 0013. Sign in only as the invoking account in foreground mode
 
-**Status:** Accepted
+**Status:** Accepted; what counts as activity is amended by [ADR 0018](0018-visible-panel-activity.md)
 
 ## Context
 

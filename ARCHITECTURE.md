@@ -153,3 +153,4 @@ Exercise concurrency, full filesystem, unavailable remote, missing mount, lost p
 | [0015](docs/decisions/0015-web-stack.md)                    | Accepted | Axum, Tokio and Askama; Debian build toolchain |
 | [0016](docs/decisions/0016-observe-native-work.md)          | Proposed | Unprivileged task observation                  |
 | [0017](docs/decisions/0017-stream-dependency.md)            | Accepted | `futures-util` for server-sent events          |
+| [0018](docs/decisions/0018-visible-panel-activity.md)       | Accepted | Visible task panel counts as session activity  |
