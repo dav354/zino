@@ -1,14 +1,14 @@
-# 0006. Observe native work and delegate scheduling to systemd
+# 0006. Delegate scheduling to systemd
 
 **Status:** Proposed
 
 ## Context
 
-A scrub started over SSH should be as visible as one started from the UI. Closing a tab or restarting the web service must not cancel maintenance.
+Recurring maintenance must keep running when the web service is stopped or removed. Observing work, including scrubs started over SSH, is decided separately in [ADR 0016](0016-observe-native-work.md).
 
 ## Decision
 
-Let OpenZFS own native operations. Prefer existing timers and native tools for recurring maintenance and transient systemd services for long managed processes. Use `zbus` for systemd D-Bus integration. Reconcile live ZFS status and service state with ZED and journal events. Stream authorized changes over SSE. Treat the journal as history, not a durable queue.
+Let OpenZFS own native operations. Prefer existing timers and native tools for recurring maintenance and transient systemd services for long managed processes. Use `zbus` for systemd D-Bus operations. Detect existing schedules, including Debian's `/etc/cron.d/zfsutils-linux`, before adding a timer, so the same pool is not scrubbed twice.
 
 ## Alternatives
 
@@ -16,4 +16,4 @@ An in-process scheduler couples storage to web service uptime. A persistent job 
 
 ## Consequences
 
-Task history depends on retention. Origin, actor or outcome can be unknown. Before adoption, demonstrate a scrub started via SSH, reconnect and restart without duplicates, then prove essential timers still work after uninstall.
+Before adoption, prove that essential timers still work after uninstall. Stopping a `zfs-scrub@` unit pauses its scrub, so zfsui must not stop a unit to cancel work.

@@ -114,7 +114,7 @@ Resolve [credential references](docs/INTEGRATIONS.md#authentication-and-credenti
 
 ## Task and event flow
 
-For the [native scheduling design](docs/decisions/0006-systemd-task-management.md), probe installed Debian templates such as `zfs-scrub-monthly@.timer` and `zfs-trim-weekly@.timer`. Check the effective calendar: reset inherited `OnCalendar=` entries before replacing them in an owned drop-in.
+[ADR 0016](docs/decisions/0016-observe-native-work.md) defines the unprivileged sources and task identity. For the [native scheduling design](docs/decisions/0006-systemd-task-management.md), probe installed Debian templates such as `zfs-scrub-monthly@.timer` and `zfs-trim-weekly@.timer` and Debian's cron job. Check the effective calendar: reset inherited `OnCalendar=` entries before replacing them in an owned drop-in.
 
 A task describes ID, kind, origin, actor if known, target, start/end, progress and sanitized message. Distinguish pending, running, paused, completed, failed, cancelled and unknown. Correlate observations by operation and stable target rather than creating one task per client. After a reconnect or restart re-read live state before emitting updates. An unknown terminal state is safer than fabricated success.
 
@@ -141,7 +141,7 @@ Exercise concurrency, full filesystem, unavailable remote, missing mount, lost p
 | [0003](docs/decisions/0003-zfs-cli-over-libzfs.md)          | Accepted | Structured CLI before library bindings         |
 | [0004](docs/decisions/0004-privilege-separation.md)         | Accepted | Separate HTTP and privileged operations        |
 | [0005](docs/decisions/0005-native-configuration-dropins.md) | Accepted | Only own native fragments                      |
-| [0006](docs/decisions/0006-systemd-task-management.md)      | Proposed | Native jobs, systemd and event reconciliation  |
+| [0006](docs/decisions/0006-systemd-task-management.md)      | Proposed | Native schedules through systemd               |
 | [0007](docs/decisions/0007-git-configuration-history.md)    | Proposed | Optional sanitized Git history                 |
 | [0008](docs/decisions/0008-linux-first-portability.md)      | Proposed | Debian reference and capability-based ports    |
 | [0009](docs/decisions/0009-oidc-authentication.md)          | Proposed | Delegated authentication and recovery          |
@@ -151,3 +151,4 @@ Exercise concurrency, full filesystem, unavailable remote, missing mount, lost p
 | [0013](docs/decisions/0013-foreground-login.md)             | Accepted | Foreground login as the invoking account       |
 | [0014](docs/decisions/0014-pam-binding.md)                  | Accepted | Minimal in-tree PAM binding                    |
 | [0015](docs/decisions/0015-web-stack.md)                    | Accepted | Axum, Tokio and Askama; Debian build toolchain |
+| [0016](docs/decisions/0016-observe-native-work.md)          | Proposed | Unprivileged task observation                  |
