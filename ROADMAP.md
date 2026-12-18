@@ -1,6 +1,6 @@
 # Roadmap
 
-The Rust library parses captured pool summaries and verifies foreground PAM logins. The [Debian test lab](tests/vm/README.md) supplies fixtures. There is no executable yet. The [0.1 proposal](openspec/changes/add-read-only-explorer/proposal.md) is the next review, not a release. Versions below order the work; they are not dates or promises of platform support. Keep the long tail here, not in hundreds of speculative issues.
+An unreleased [0.0.1 preview](README.md#try-the-001-preview) of `zfsui serve` shows imported pools after a PAM login. The [Debian test lab](tests/vm/README.md) supplies fixtures and end-to-end checks. The [0.1 proposal](openspec/changes/add-read-only-explorer/proposal.md) is the next review, not a release. Versions below order the work; they are not dates or promises of platform support. Keep the long tail here, not in hundreds of speculative issues.
 
 ## Release sequence
 

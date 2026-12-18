@@ -3,7 +3,7 @@
 **Build your perfect NAS. Keep it yours.**
 
 > [!WARNING]
-> **Design preview for v1.0 — no application has been released.** This repository currently contains a Rust library that decodes captured pool summaries and verifies foreground PAM logins, the Nix development environment, a [Debian test lab](tests/vm/README.md), project documentation and a [proposal for 0.1](openspec/changes/add-read-only-explorer/proposal.md). The features and commands below describe the intended experience. There is no binary, installer or live demo to run yet.
+> **Design preview for v1.0 — nothing has been released.** The only working command is an unreleased 0.0.1 preview: [`zfsui serve`](#try-the-001-preview) shows a read-only summary of imported pools on `127.0.0.1` after you sign in with the Linux password of the account running it. Everything else below describes the intended experience. There is no installer, package or live demo yet. See the [proposal for 0.1](openspec/changes/add-read-only-explorer/proposal.md) and the [Debian test lab](tests/vm/README.md).
 
 Manage OpenZFS, SMB and NFS on the Debian server you already run. Keep your configuration files, automation and terminal. Add a single Rust binary when you want a web interface. Remove it when you don't.
 
@@ -92,9 +92,21 @@ just check    # verify formatting, Rust, fixtures and proposals
 
 Alternatively, review `.envrc` and run `direnv allow`. Use `nix develop -c just check` for a single run. Nix reads Git-visible files: mark new paths with `git add -N <path>` before checking them.
 
-The default shell includes Cargo, rustc, rust-analyzer, rustfmt, Clippy, nextest, coverage and dependency tools, Git, OpenSpec, just and treefmt. The fixture checks use jq. `nix develop .#lab` adds QEMU, xorriso and Playwright with browsers. Entering either shell does not start a VM or inspect your disks.
+The default shell includes Cargo, rustc, rust-analyzer, rustfmt, Clippy, nextest, coverage and dependency tools, Git, OpenSpec, just and treefmt. The fixture checks use jq. `nix develop .#lab` adds QEMU, xorriso and Playwright with its browsers; the end-to-end test uses Chromium. Entering either shell does not start a VM or inspect your disks.
 
-With Rust 1.85 or newer and the PAM development files (`libpam0g-dev` on Debian), `cargo build --locked --release` builds the library without Nix. `cargo test --locked --workspace` exercises the parser against captured data without running ZFS. There is no executable yet.
+### Try the 0.0.1 preview
+
+Build with Rust 1.88 or newer and the PAM development files: on Debian 13, `rustc-web`, `cargo-web` and `libpam0g-dev`. Nix is not required. Then run it on the storage host as your normal, non-root account:
+
+```sh
+cargo build --locked --release
+target/release/zfsui serve --read-only    # http://127.0.0.1:8080
+ssh -L 8080:127.0.0.1:8080 nas            # from another machine; keep the port identical
+```
+
+Sign in with that account's Linux password. The page and `GET /api/v1/pools` list each imported pool's name, GUID, health, size, allocated and free space, read live from `/usr/sbin/zpool` on every request. It only accepts requests addressed to `127.0.0.1` or `localhost` on its own port, installs nothing and has no write operations. Stop it with Ctrl-C. Datasets, topology, the demo and everything else are not built yet.
+
+`cargo test --locked --workspace` runs without PAM or ZFS. [`tests/vm/capture.sh e2e`](tests/vm/README.md) checks the preview end to end in a Debian guest.
 
 ## Read the plan
 

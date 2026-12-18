@@ -1,6 +1,6 @@
 # CLI and deployment modes
 
-**Design mock-up only.** These examples show how to try, configure and install zfsui. No commands are available yet.
+**Mostly a design mock-up.** Only `zfsui serve [--read-only] [--port PORT]` exists, as the unreleased [0.0.1 preview](../README.md#try-the-001-preview) of section 2. Everything else shows how trying, configuring and installing zfsui should work.
 
 ## Try, run or install
 

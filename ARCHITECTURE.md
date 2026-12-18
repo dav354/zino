@@ -1,6 +1,6 @@
 # Architecture
 
-This document describes the intended system. The [pool summary parser](crates/zfsui/src/zpool.rs) and [Debian test lab](tests/vm/README.md) exist, but there is no executable yet. Accepted ADRs set design constraints; proposed ADRs still need review. Candidate libraries, command names and paths below illustrate the boundaries, not a shipping API.
+This document describes the intended system. Only the 0.0.1 preview of [`zfsui serve`](README.md#try-the-001-preview) and the [Debian test lab](tests/vm/README.md) exist. Accepted ADRs set design constraints; proposed ADRs still need review. Candidate libraries, command names and paths below illustrate the boundaries, not a shipping API.
 
 ## One executable, distinct trust boundaries
 
