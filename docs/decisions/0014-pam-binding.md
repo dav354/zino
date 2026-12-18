@@ -12,7 +12,7 @@ Write a private module in `crates/zfsui` that declares the five Linux-PAM symbol
 
 - Keep every `unsafe` block in that module with a comment on the invariant it relies on. Answer only `PAM_PROMPT_ECHO_OFF`; fail the conversation on any other prompt type or a second password prompt. Allocate replies with `calloc` as PAM requires and never free memory PAM owns.
 - Copy the password into a buffer that is zeroed after `pam_end`, including on error paths.
-- Unit-test the conversation logic without PAM. Test the linked binding only in the Debian guest, against every scenario of the [access contract](../../openspec/changes/add-read-only-explorer/specs/explorer-access/spec.md).
+- Unit-test the conversation logic without PAM. Test the linked binding only in the Debian guest, against every scenario of the [access contract](../../openspec/specs/explorer-access/spec.md).
 
 ## Alternatives
 

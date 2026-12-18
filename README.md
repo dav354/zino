@@ -3,7 +3,7 @@
 **Build your perfect NAS. Keep it yours.**
 
 > [!WARNING]
-> **Design preview for v1.0 — nothing has been released.** The [working preview](#try-the-preview) has two loopback-only commands. `zfsui demo` shows two synthetic pools without signing in. `zfsui serve` shows imported pools after a Linux PAM login. Both are read-only. Everything else below describes the intended experience. There is no installer, package or hosted demo yet. See the [proposal for 0.1](openspec/changes/add-read-only-explorer/proposal.md) and the [Debian test lab](tests/vm/README.md).
+> **Design preview for v1.0 — nothing has been released.** The [working preview](#try-the-preview) has two loopback-only commands. `zfsui demo` shows two synthetic pools without signing in. `zfsui serve` shows imported pools after a Linux PAM login. Both are read-only. Everything else below describes the intended experience. There is no installer, package or hosted demo yet. See the [baseline specs](openspec/specs/) and the [Debian test lab](tests/vm/README.md).
 
 Manage OpenZFS, SMB and NFS on the Debian server you already run. Keep your configuration files, automation and terminal. Add a single Rust binary when you want a web interface. Remove it when you don't.
 
@@ -140,4 +140,4 @@ The preview has been tested on x86_64 Debian 13 with kernel 6.12, OpenZFS 2.3.9 
 | How do clients, alerts and extensions fit together?   | [Integration examples](docs/INTEGRATIONS.md)             |
 | How do we work, commit and version changes?           | [Contributor and agent rules](AGENTS.md)                 |
 
-Start with the [0.1 proposal](openspec/changes/add-read-only-explorer/proposal.md) for the first implementation. Proposed scenarios are not evidence of shipped functionality.
+The [baseline specs](openspec/specs/) describe what the preview does. The [archived 0.1 change](openspec/changes/archive/2026-12-18-add-read-only-explorer/proposal.md) records how it was planned and [verified](openspec/changes/archive/2026-12-18-add-read-only-explorer/evidence.md). New work starts as a change under `openspec/changes/`.

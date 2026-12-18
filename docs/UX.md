@@ -39,7 +39,7 @@ Use searchable, sortable tables, resize handles, keyboard navigation and optiona
 ## First visit
 
 1. Offer **Existing server**, **Read-only**, **Guided setup** and **Skip setup** when supported. Discovery is not import or adoption. Experienced admins can go straight to the dashboard. Offer **Always show advanced options** without a forced tutorial.
-2. Show detected capabilities and explain unavailable controls in place. Use the [source and freshness indicators](../openspec/changes/add-read-only-explorer/specs/explorer-ui/spec.md#requirement-visible-source-and-freshness) throughout navigation.
+2. Show detected capabilities and explain unavailable controls in place. Use the [source and freshness indicators](../openspec/specs/explorer-ui/spec.md#requirement-visible-source-and-freshness) throughout navigation.
 3. For guided setup, ask what the storage is for before offering presets. Show the real values and whether they are inherited. Keep setup progress dismissible: pool, drive health, scrubs, users, sharing, notifications, snapshots, external backup and recovery export. Derive completion from actual state, including manually configured timers.
 
 ### Example: four equal data disks

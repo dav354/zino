@@ -6,13 +6,13 @@ These are planned contracts and examples, not current endpoints or valid install
 
 The web UI, CLI, Proxmox adapter, external services and optional MCP client should use the same permission checks. Publish OpenAPI from the versioned API. Use protected Unix sockets locally and HTTPS remotely. Never expose the privileged helper as an extension API.
 
-| Example interface                                | Consumer and intent                                                                                                                                                                                       |
-| ------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /api/v1/pools`, `GET /api/v1/inventory`     | Read authorized inventory without importing it. Both exist in the preview; see the [inventory contract](../openspec/changes/add-read-only-explorer/specs/explorer-ui/spec.md#scenario-partial-inventory). |
-| `GET /api/v1/summary`                            | Homepage widget: hostname, health, pool counts, used and total bytes, alerts and running tasks, limited to visible resources.                                                                             |
-| `GET /api/v1/tasks`, `GET /api/v1/events`        | Load current work, then follow authorized changes over SSE. Recover gaps by reading current state.                                                                                                        |
-| `POST /api/v1/pools/tank/scrub`                  | Future explicit maintenance action. Not part of the read-only explorer.                                                                                                                                   |
-| `POST /api/v1/volumes`, `POST /api/v1/snapshots` | Future scoped operations for clients such as PVE, still subject to validation and policy.                                                                                                                 |
+| Example interface                                | Consumer and intent                                                                                                                                                        |
+| ------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /api/v1/pools`, `GET /api/v1/inventory`     | Read authorized inventory without importing it. Both exist in the preview; see the [inventory contract](../openspec/specs/explorer-ui/spec.md#scenario-partial-inventory). |
+| `GET /api/v1/summary`                            | Homepage widget: hostname, health, pool counts, used and total bytes, alerts and running tasks, limited to visible resources.                                              |
+| `GET /api/v1/tasks`, `GET /api/v1/events`        | Load current work, then follow authorized changes over SSE. Recover gaps by reading current state.                                                                         |
+| `POST /api/v1/pools/tank/scrub`                  | Future explicit maintenance action. Not part of the read-only explorer.                                                                                                    |
+| `POST /api/v1/volumes`, `POST /api/v1/snapshots` | Future scoped operations for clients such as PVE, still subject to validation and policy.                                                                                  |
 
 A successful scrub can notify a backup service without coupling the two services. Example event payload:
 

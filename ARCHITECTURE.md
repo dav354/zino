@@ -24,7 +24,7 @@ flowchart TD
   A[SSH and configuration management] --> N
 ```
 
-[Startup](crates/zfsui/src/main.rs) constructs only the selected [router](crates/zfsui/src/web.rs). Both share the loopback listener and HTTP protections. Only `serve` resolves an account, creates sessions and has access to a PAM verifier and host reader. The demo has no login routes or backend selector. See the [isolation scenarios](openspec/changes/add-read-only-explorer/specs/explorer-access/spec.md#requirement-isolated-demo).
+[Startup](crates/zfsui/src/main.rs) constructs only the selected [router](crates/zfsui/src/web.rs). Both share the loopback listener and HTTP protections. Only `serve` resolves an account, creates sessions and has access to a PAM verifier and host reader. The demo has no login routes or backend selector. See the [isolation scenarios](openspec/specs/explorer-access/spec.md#requirement-isolated-demo).
 
 ## Technology choices
 
@@ -54,7 +54,7 @@ Keep `cargo build --release` possible without Nix. The pinned development shell 
 ## Read path: what is true now?
 
 1. Authenticate the requester and determine which resources and probes are in scope.
-2. Run fixed queries with bounded duration, output and diagnostic detail. Keep the [discovery error](openspec/changes/add-read-only-explorer/specs/zfs-inventory/spec.md#scenario-discovery-error) in the adapter result through serialization.
+2. Run fixed queries with bounded duration, output and diagnostic detail. Keep the [discovery error](openspec/specs/zfs-inventory/spec.md#scenario-discovery-error) in the adapter result through serialization.
 3. Normalize IDs, units, health and property sources once for the browser, CLI and API. Share short-lived, timestamped samples, but filter resources, events, errors and logs per caller.
 4. Refresh on demand from the [native sources](docs/decisions/0002-system-as-source-of-truth.md). Keep property provenance separate from actor attribution.
 
@@ -70,7 +70,7 @@ Keep `cargo build --release` possible without Nix. The pinned development shell 
 | Host: CLI support                      | Run the actual allowlisted read queries, check exit status and validate the shape of each response                                                                                  | Backports and partial JSON support are possible. Support for `zpool status -j` says nothing about `zfs get -j`. An access error is not proof of an unsupported flag.                                                                                                                                                      |
 | Pool: `PoolCapabilities` keyed by GUID | Filter [`zpool get -j all`](https://manpages.debian.org/trixie/zfsutils-linux/zpool-get.8.en.html) for `compatibility`, `readonly`, `feature@…` and `unsupported@…` where available | Record [feature states](https://manpages.debian.org/trixie/zfsutils-linux/zpool-features.7.en.html) per pool. `disabled` means not enabled, `enabled` permits use, `active` means the feature affects the on-disk format. Preserve unfamiliar states and unsupported-feature reasons. Missing evidence is not `disabled`. |
 
-Per-pool compatibility settings constrain feature enablement; they do not prove which flags are active. Refresh pool evidence with inventory and invalidate host observations after tool or module changes. Combine the [discovery results](openspec/changes/add-read-only-explorer/specs/host-discovery/spec.md) with dataset prerequisites and caller policy only when evaluating a specific action.
+Per-pool compatibility settings constrain feature enablement; they do not prove which flags are active. Refresh pool evidence with inventory and invalidate host observations after tool or module changes. Combine the [discovery results](openspec/specs/host-discovery/spec.md) with dataset prerequisites and caller policy only when evaluating a specific action.
 
 ## Who owns what?
 

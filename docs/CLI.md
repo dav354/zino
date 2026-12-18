@@ -49,7 +49,7 @@ Login      alice via PAM (service login)
 Install    none
 ```
 
-Run under an existing unprivileged account. Open the loopback address locally or use an SSH tunnel; a tunnel does not replace PAM login. Never expose a plaintext login form on the LAN. Stop the foreground process to end the UI and its sessions. The [0.1 access contract](../openspec/changes/add-read-only-explorer/specs/explorer-access/spec.md) also applies without `--read-only`.
+Run under an existing unprivileged account. Open the loopback address locally or use an SSH tunnel; a tunnel does not replace PAM login. Never expose a plaintext login form on the LAN. Stop the foreground process to end the UI and its sessions. The [0.1 access contract](../openspec/specs/explorer-access/spec.md) also applies without `--read-only`.
 
 ### 3. Prepare configuration without taking over the host
 

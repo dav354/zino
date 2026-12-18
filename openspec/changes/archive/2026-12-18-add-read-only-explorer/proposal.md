@@ -1,6 +1,6 @@
 # Add a read-only OpenZFS explorer
 
-**Status: proposed for 0.1.** Review before implementation. This is not a description of a released application.
+**Status: implemented, reviewed and archived.** The [baseline specs](../../../specs/) describe the result; this file keeps the original plan. No version has been released.
 
 ## Why
 

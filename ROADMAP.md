@@ -1,23 +1,24 @@
 # Roadmap
 
-The unreleased [preview](README.md#try-the-preview) shows imported pools after a PAM login with `serve`, or synthetic pools with `demo`. The [Debian test lab](tests/vm/README.md) supplies fixtures and end-to-end checks. The [0.1 change](openspec/changes/add-read-only-explorer/proposal.md) is implemented and awaits review with its [scenario evidence](openspec/changes/add-read-only-explorer/evidence.md). It is not a release. Versions below order the work; they are not dates or promises of platform support. Keep the long tail here, not in hundreds of speculative issues.
+The unreleased [preview](README.md#try-the-preview) shows imported pools after a PAM login with `serve`, or synthetic pools with `demo`. The [Debian test lab](tests/vm/README.md) supplies fixtures and end-to-end checks. The [0.1 change](openspec/changes/archive/2026-12-18-add-read-only-explorer/proposal.md) is implemented, reviewed and archived with its [scenario evidence](openspec/changes/archive/2026-12-18-add-read-only-explorer/evidence.md); the [baseline specs](openspec/specs/) describe it. No version has been released. Versions below order the work; they are not dates or promises of platform support. Keep the long tail here, not in hundreds of speculative issues.
 
 ## Release sequence
 
 ### 0.0.1 — prove the path through the system
 
-An [internal checkpoint inside 0.1](openspec/changes/add-read-only-explorer/tasks.md#001-checkpoint-inside-01), not a required public tag. Prove one path from real OpenZFS on disposable Debian 13 virtual disks through a read-only Rust backend and authenticated API to a browser-rendered pool summary. Capture JSON fixtures and add GitHub Actions smoke checks.
+An [internal checkpoint inside 0.1](openspec/changes/archive/2026-12-18-add-read-only-explorer/tasks.md#001-checkpoint-inside-01), not a required public tag. Prove one path from real OpenZFS on disposable Debian 13 virtual disks through a read-only Rust backend and authenticated API to a browser-rendered pool summary. Capture JSON fixtures and add GitHub Actions smoke checks.
 
 ### 0.1 — read-only ZFS explorer
 
-- Deliver [host discovery](openspec/changes/add-read-only-explorer/specs/host-discovery/spec.md) for OpenZFS versions, CLI support and per-pool flags, plus [pool and dataset inventory](openspec/changes/add-read-only-explorer/specs/zfs-inventory/spec.md).
-- Build the [dashboard, tree and read API](openspec/changes/add-read-only-explorer/specs/explorer-ui/spec.md). Validate the startup mode and port as typed CLI options. Support [foreground PAM access and an isolated demo](openspec/changes/add-read-only-explorer/specs/explorer-access/spec.md).
-- **Exit:** fixture, API, Debian guest and Playwright scenarios pass. Changes made over SSH appear on refresh. Direct write attempts fail below the UI. The demo never touches the host. See the [task breakdown](openspec/changes/add-read-only-explorer/tasks.md).
+- Deliver [host discovery](openspec/specs/host-discovery/spec.md) for OpenZFS versions, CLI support and per-pool flags, plus [pool and dataset inventory](openspec/specs/zfs-inventory/spec.md).
+- Build the [dashboard, tree and read API](openspec/specs/explorer-ui/spec.md). Validate the startup mode and port as typed CLI options. Support [foreground PAM access and an isolated demo](openspec/specs/explorer-access/spec.md).
+- **Exit:** fixture, API, Debian guest and Playwright scenarios pass. Changes made over SSH appear on refresh. Direct write attempts fail below the UI. The demo never touches the host. See the [task breakdown](openspec/changes/archive/2026-12-18-add-read-only-explorer/tasks.md).
 
 ### 0.2 — watch work happen
 
 - Add a persistent, resizable task and log panel, central status sampling, reconnectable SSE, journald history, ZED events, live ARC, CPU, pressure, network and disk I/O. Track scrubs, TRIM, resilvers and external activity even when the initiator is unknown. Add CLI status, task listing and follow views.
 - Explore a scoped Homepage summary endpoint and OIDC with a local test provider, group mapping, expired sessions and provider outage tests before adding write roles.
+- Carried over from 0.1: run the existing smoke workflow on GitHub Actions once a remote exists, add a guest smoke job only on runners with KVM that never run untrusted code with privileges, and verify the Nix shells on aarch64 developer systems. There was no remote and no aarch64 machine during 0.1.
 - Publish static docs and a safe online demo if ready. Consider a monitoring alpha for Hardwareluxx. Establish light/dark themes, density and the color token contract.
 - **Exit:** start a scrub over SSH, close the browser, restart the service, reconnect two clients and recover one live task without interrupting or duplicating it.
 
