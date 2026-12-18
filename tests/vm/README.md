@@ -6,6 +6,7 @@ From the repository root on x86_64 Linux with access to KVM, run as a regular us
 nix develop .#lab -c bash tests/vm/capture.sh      # OpenZFS pool and dataset queries
 nix develop .#lab -c bash tests/vm/capture.sh pam  # unprivileged PAM checks
 nix develop .#lab -c bash tests/vm/capture.sh e2e  # zfsui serve against Playwright
+nix develop .#lab -c bash tests/vm/capture.sh tasks  # scrub, TRIM, resilver, events and journal access
 ```
 
 This is a lab command, not part of zfsui. It needs network access, four virtual CPUs and 4 GiB of guest RAM. The first run downloads Debian's [generic amd64 cloud image](https://cloud.debian.org/images/cloud/trixie/20261217-2695/) into the Nix store. The runner pins its SHA-512 digest. `generic` uses the regular Debian kernel rather than the cloud kernel.
@@ -123,3 +124,31 @@ Playwright then changes the guest through fixed harness steps. It writes a step 
 Only zfsui runs between two steps. Before each step and after the server stops, the guest compares `zpool history`, pool properties other than space accounting and locally set dataset properties with the state recorded after the previous step. It also lists files changed under `/etc`, `/home/alice` and `/usr/local` since then. Harness steps may change storage and `/etc/zfs/zpool.cache`; zfsui may not. The guest finally stops zfsui with SIGTERM and searches its log for the password. The runner fails unless Playwright passes, all six steps ran, zfsui was still running and exited with 0, nothing changed between steps and no password was logged.
 
 A failure of a single query cannot be induced on this guest without replacing system tools. [Router tests](../../crates/zfsui/tests/web.rs) cover partial inventories with fixture data.
+
+## Task observation for 0.2
+
+`capture.sh tasks` boots [the tasks guest](tasks-guest.sh) on the same image and OpenZFS 2.3.9. It also installs `zfs-zed`, which `--no-install-recommends` would skip. The runner throttles reads on the three test disks to 8 MiB/s and passes discards through, so scrub, resilver and TRIM run long enough to observe. The guest lowers `zfs_trim_extent_bytes_max` to 1 MiB; with the default 128 MiB extents a TRIM limited by `-r` finished within a second. `tank` is a mirror of two disks holding 512 MiB of random data. The harness acts as the administrator over SSH. A system account `watcher` reads, with no supplementary groups unless a probe adds `systemd-journal`. The runner checks the report with [the tasks check](../fixtures/tasks.jq), which also validates the saved [tasks.json](../fixtures/debian-13/openzfs-2.3.9/tasks.json).
+
+After each harness step `watcher` ran `zpool status -jpt`, plus `systemctl show` for the unit involved:
+
+| Stage                  | Harness step                                  | Reader observation                                                                                   |
+| ---------------------- | --------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `scrub-running`        | `zpool scrub tank`                            | `scan_stats.function` `SCRUB`, `state` `SCANNING`, `scrub_pause` `0`, exact byte counts as strings   |
+| `scrub-paused`         | `zpool scrub -p`                              | `state` stays `SCANNING`; only `scrub_pause` holds the pause time                                    |
+| `scrub-cancelled`      | `zpool scrub -s`                              | `CANCELED` with an `end_time`                                                                        |
+| `timer-scrub-running`  | `systemctl start zfs-scrub@tank.service`      | A new `start_time`; the unit is `active` with an `InvocationID`                                      |
+| `timer-scrub-stopped`  | `systemctl stop` on that unit                 | Its `ExecStop` pauses the scrub; the unit is `inactive` with `Result=success`                        |
+| `timer-scrub-finished` | Start the unit again, wait for the scrub      | `FINISHED` with the same `start_time`, so the same scrub resumed under a new `InvocationID`          |
+| `trim-running`         | `zpool trim -r 16M tank`                      | Per leaf vdev: `trim_state` `ACTIVE`, `trimmed`, `to_trim`, `trim_time`. `scan_stats` is unaffected. |
+| `trim-suspended`       | `zpool trim -s`                               | `SUSPENDED`                                                                                          |
+| `trim-finished`        | `systemctl start zfs-trim@tank.service`, wait | `COMPLETE`. The resumed TRIM kept its rate limit. `trim_time` changes with every action.             |
+| `resilver-running`     | `zpool replace tank /dev/vdc /dev/vdd`        | `RESILVER`, `SCANNING`; the new leaf reports `scan_processed`                                        |
+| `resilver-finished`    | `zpool wait -t resilver,replace`              | `FINISHED`; `vdc` has left the mirror                                                                |
+
+Other results for `watcher`:
+
+- `zpool events -v` exited 255 with `cannot get event: permission denied`. `zpool history -il tank` exited 1 with `permission denied`. `zpool events -j` is rejected as an invalid option, so 2.3.9 has no JSON event output. The report keeps one `zpool events -v` as root under `root_reference`, as a harness comparison only. Its scrub, TRIM and resilver events carry `pool_guid`, `time` and `eid` but no user.
+- Without `systemd-journal`, `journalctl` exited 1 with `No journal files were opened due to insufficient permissions`. Both journal directories are `2755 root systemd-journal`. With the group it read ZED's lines, for example `eid=51 class=scrub_start pool='tank'`. They identify the pool by name only and arrive slightly out of `eid` order when zedlets run in parallel. It also read systemd's start, stop and deactivation messages for both units, with `INVOCATION_ID`, `JOB_RESULT` and `__CURSOR`.
+- `systemctl` read unit files, unit state and timers over D-Bus without extra groups. `systemctl list-timers --output=json` works on systemd 257; its `left` field equals `next` there.
+
+Debian ships disabled `zfs-scrub-monthly@`, `zfs-scrub-weekly@`, `zfs-trim-monthly@` and `zfs-trim-weekly@` timer templates with preset `enabled`, and an active `/etc/cron.d/zfsutils-linux`. The cron job scrubs every healthy pool on the second Sunday and trims NVMe-only pools on the first Sunday, unless the user property `org.debian:periodic-scrub` or `org.debian:periodic-trim` on the root dataset says otherwise. Enabling a timer instance therefore schedules a second scrub source. The guest enabled `zfs-scrub-monthly@tank.timer` and `zfs-trim-weekly@tank.timer` only to record their calendars; neither fired during the run.

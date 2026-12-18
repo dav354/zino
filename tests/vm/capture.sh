@@ -2,8 +2,8 @@
 set -euo pipefail
 
 scenario=${1:-zfs}
-if (( $# > 1 || EUID == 0 )) || [[ $scenario != @(zfs|pam|e2e) ]]; then
-    echo 'Run as a regular user with an optional scenario: zfs, pam or e2e. Host disks are not accepted.' >&2
+if (( $# > 1 || EUID == 0 )) || [[ $scenario != @(zfs|pam|e2e|tasks) ]]; then
+    echo 'Run as a regular user with an optional scenario: zfs, pam, e2e or tasks. Host disks are not accepted.' >&2
     exit 1
 fi
 # e2e forwards this host loopback port to the guest; the Host header must match zfsui's port.
@@ -51,11 +51,16 @@ qemu-img create -q -f qcow2 pool.qcow2 1G
 # No host mounts or caller-supplied drive paths. Only e2e forwards host loopback.
 nic=user,model=virtio-net-pci
 extra=()
-if [[ $scenario == @(zfs|e2e) ]]; then
-    for disk in mirror1 mirror2; do
-        qemu-img create -q -f qcow2 "$disk.qcow2" 1G
-        extra+=(-drive "file=$disk.qcow2,format=qcow2,if=none,id=$disk"
-            -device "virtio-blk-pci,drive=$disk,serial=zfsui-$disk")
+# tasks: slow reads keep scrubs and resilvers observable; discard enables TRIM.
+disk=
+if [[ $scenario == tasks ]]; then
+    disk=,discard=unmap,throttling.bps-read=8388608
+fi
+if [[ $scenario == @(zfs|e2e|tasks) ]]; then
+    for name in mirror1 mirror2; do
+        qemu-img create -q -f qcow2 "$name.qcow2" 1G
+        extra+=(-drive "file=$name.qcow2,format=qcow2,if=none,id=$name$disk"
+            -device "virtio-blk-pci,drive=$name,serial=zfsui-$name")
     done
 fi
 if [[ $scenario == e2e ]]; then
@@ -73,7 +78,7 @@ timeout --kill-after=10s 30m qemu-system-x86_64 \
     -smbios type=1,serial=zfsui-lab -nic "$nic" \
     -drive file=system.qcow2,format=qcow2,if=none,id=system \
     -device virtio-blk-pci,drive=system,bootindex=1 \
-    -drive file=pool.qcow2,format=qcow2,if=none,id=pool \
+    -drive "file=pool.qcow2,format=qcow2,if=none,id=pool$disk" \
     -device virtio-blk-pci,drive=pool,serial=zfsui-pool \
     -drive file=seed.iso,format=raw,media=cdrom,readonly=on \
     -serial file:console -device virtio-serial-pci \
@@ -123,6 +128,7 @@ case $scenario in
     e2e) check='.running_until_stop and .exit_after_sigterm == 0 and .storage_unchanged and
         .changed_files == [] and .password_logged == false and
         .steps == ["inventory", "change", "remove", "deny", "allow", "empty"]' ;;
+    tasks) check='.timers_present' ;;
 esac
 if ! jq -e "$check" report.json >/dev/null; then
     echo 'The guest report failed its scenario check. Review it before using the output.' >&2
@@ -134,6 +140,12 @@ if [[ $scenario == zfs ]]; then
             echo 'Unexpected ZFS observations. Check the inventory, empty host and permission failures.' >&2
             exit 1
         }
+fi
+if [[ $scenario == tasks ]]; then
+    jq -L "$repo/tests/fixtures" -e 'include "tasks"; check_tasks' report.json >/dev/null || {
+        echo 'Unexpected task observations. Check the stages, journal access and denied probes.' >&2
+        exit 1
+    }
 fi
 if (( browser != 0 )); then
     echo "Playwright failed with exit code $browser." >&2
