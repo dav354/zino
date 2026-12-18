@@ -1,6 +1,6 @@
 # Architecture
 
-This document describes the intended system. Only the 0.0.1 preview of [`zfsui serve`](README.md#try-the-001-preview) and the [Debian test lab](tests/vm/README.md) exist. Accepted ADRs set design constraints; proposed ADRs still need review. Candidate libraries, command names and paths below illustrate the boundaries, not a shipping API.
+This document describes the intended system. The [working preview](README.md#try-the-001-preview) has two modes, `serve` and `demo`. The [Debian test lab](tests/vm/README.md) supplies fixtures for the inventory readers. Accepted ADRs set design constraints; proposed ADRs still need review. Candidate libraries, command names and paths below illustrate the boundaries, not a shipping API.
 
 ## One executable, distinct trust boundaries
 
@@ -24,7 +24,7 @@ flowchart TD
   A[SSH and configuration management] --> N
 ```
 
-Choose the live or fixture adapter at startup. Construct only the selected backend so a request cannot switch sources. See the [isolation scenarios](openspec/changes/add-read-only-explorer/specs/explorer-access/spec.md#requirement-isolated-demo).
+[Startup](crates/zfsui/src/main.rs) constructs only the selected [router](crates/zfsui/src/web.rs). Both share the loopback listener and HTTP protections. Only `serve` resolves an account, creates sessions and has access to a PAM verifier and host reader. The demo has no login routes or backend selector. See the [isolation scenarios](openspec/changes/add-read-only-explorer/specs/explorer-access/spec.md#requirement-isolated-demo).
 
 ## Technology choices
 

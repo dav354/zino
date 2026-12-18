@@ -1,6 +1,6 @@
 # Roadmap
 
-An unreleased [0.0.1 preview](README.md#try-the-001-preview) of `zfsui serve` shows imported pools after a PAM login. The [Debian test lab](tests/vm/README.md) supplies fixtures and end-to-end checks. The [0.1 proposal](openspec/changes/add-read-only-explorer/proposal.md) is the next review, not a release. Versions below order the work; they are not dates or promises of platform support. Keep the long tail here, not in hundreds of speculative issues.
+The unreleased [preview](README.md#try-the-001-preview) shows imported pools after a PAM login with `serve`, or synthetic pools with `demo`. The [Debian test lab](tests/vm/README.md) supplies fixtures and end-to-end checks. The [0.1 proposal](openspec/changes/add-read-only-explorer/proposal.md) is the next review, not a release. Versions below order the work; they are not dates or promises of platform support. Keep the long tail here, not in hundreds of speculative issues.
 
 ## Release sequence
 
@@ -11,7 +11,7 @@ An [internal checkpoint inside 0.1](openspec/changes/add-read-only-explorer/task
 ### 0.1 — read-only ZFS explorer
 
 - Deliver [host discovery](openspec/changes/add-read-only-explorer/specs/host-discovery/spec.md) for OpenZFS versions, CLI support and per-pool flags, plus [pool and dataset inventory](openspec/changes/add-read-only-explorer/specs/zfs-inventory/spec.md).
-- Build the [dashboard, tree and read API](openspec/changes/add-read-only-explorer/specs/explorer-ui/spec.md), shared configuration schema and validation. Support [foreground PAM access and an isolated demo](openspec/changes/add-read-only-explorer/specs/explorer-access/spec.md).
+- Build the [dashboard, tree and read API](openspec/changes/add-read-only-explorer/specs/explorer-ui/spec.md). Validate the startup mode and port as typed CLI options. Support [foreground PAM access and an isolated demo](openspec/changes/add-read-only-explorer/specs/explorer-access/spec.md).
 - **Exit:** fixture, API, Debian guest and Playwright scenarios pass. Changes made over SSH appear on refresh. Direct write attempts fail below the UI. The demo never touches the host. See the [task breakdown](openspec/changes/add-read-only-explorer/tasks.md).
 
 ### 0.2 — watch work happen
@@ -39,6 +39,7 @@ An [internal checkpoint inside 0.1](openspec/changes/add-read-only-explorer/task
 - Native scrub, TRIM, snapshot, retention and SMART schedules; long tests, disk temperatures and health. Reuse existing timers and detect duplicates. Narrow host controls: relevant services, logs, hostname, clock, power actions and backend-aware network status. Keep DNS, firewall and kernel or package updates external.
 - Require an independent rollback timer and reconnect confirmation before enabling any supported network edits. Otherwise keep network state read-only.
 - Add Apprise targets, routing, MiniJinja templates, retries, recovery messages, maintenance windows, history, tests and external heartbeat monitoring. Support protected files and systemd credentials. Extend login profiles with audited local recovery, trusted reverse proxy settings and automation tokens.
+- Introduce TOML configuration and an exportable JSON Schema shared by the server, setup and configurator. The port is the only setting in 0.1, so a file parser and schema generator would add dependencies without a second consumer.
 - Add the [CLI setup and install flow](docs/CLI.md): keep manual foreground use, offer optional configuration, and provision a non-login service account, systemd units, restricted helper socket and scoped credentials only when requested. Test idempotent install, manual configuration and safe uninstall. Explore a generic Linux binary. Expand theme selection, Base16/Base24 palette import, live preview and per-user layout settings.
 - **Exit:** maintenance runs with the UI stopped. Test failed delivery and recovery, lost identity provider, missing secrets and removal of the UI. Check native jobs after reboot.
 

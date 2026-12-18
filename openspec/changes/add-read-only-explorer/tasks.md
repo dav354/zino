@@ -29,7 +29,7 @@ Keep the full discovery matrix, degraded topology, dataset navigation and proper
 
 ## 3. Access and delivery
 
-- [ ] 3.1 Implement validated configuration and separate foreground and fixture entry points. Prove manual startup creates no account, service, credential or configuration file.
+- [x] 3.1 Validate [typed startup options](specs/explorer-access/spec.md#requirement-startup-options) and separate `serve` from `demo`. Check [local demo isolation](../../../tests/vm/README.md#local-demo-without-a-guest). The [Debian run](../../../tests/vm/README.md#the-001-preview-end-to-end) found no changes to `/etc`, `/home/alice`, `/usr/local` or storage.
 - [ ] 3.2 Test PAM authentication, account denial, policy, logout, session expiry and unavailable PAM in the guest. Confirm secrets are absent from diagnostics.
 - [ ] 3.3 Expose the scoped read API. Test unauthenticated reads and direct mutation attempts at every boundary, including any separately approved helper.
 - [ ] 3.4 Embed the dashboard, tree, details, origin labels, capability explanations, refresh behavior and persistent demo marker. Verify no host calls from demo.
@@ -38,4 +38,4 @@ Keep the full discovery matrix, degraded topology, dataset navigation and proper
 
 - [ ] 4.1 Exercise healthy, degraded, empty, stale and partial inventory in Playwright. Compare rendered values and API output with guest observations.
 - [ ] 4.2 Modify a guest dataset through the harness, refresh, remove the selection and verify no stale target substitution. Compare pre/post guest state and stop the explorer.
-- [ ] 4.3 Document supported versions, missing capabilities, authentication limits and verified run commands. Record scenario evidence, request review and archive only after merge.
+- [ ] 4.3 Document supported versions, missing capabilities, authentication limits and verified run commands. Record scenario evidence, open the local synthetic demo in the maintainer's browser for review and archive only after merge.

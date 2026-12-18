@@ -82,29 +82,36 @@ impl<R: Runner, V: Verifier> App<R, V> {
 }
 
 pub fn router<R: Runner, V: Verifier>(app: Arc<App<R, V>>) -> Router {
-    Router::new()
+    let port = app.port;
+    let routes = Router::new()
         .route("/", get(dashboard::<R, V>))
         .route("/login", get(login_page::<R, V>).post(login::<R, V>))
         .route("/logout", post(logout::<R, V>))
         .route("/api/v1/pools", get(api_pools::<R, V>))
-        .layer(DefaultBodyLimit::max(4096))
-        .layer(middleware::from_fn_with_state(app.clone(), guard::<R, V>))
-        .with_state(app)
+        .with_state(app);
+    guarded(routes, port)
 }
 
-async fn guard<R: Runner, V: Verifier>(
-    State(app): State<Arc<App<R, V>>>,
-    request: Request,
-    next: Next,
-) -> Response {
+/// The demo router has no account, session store, verifier or host reader.
+pub fn demo_router(port: u16) -> Router {
+    let routes = Router::new()
+        .route("/", get(demo_dashboard))
+        .route("/api/v1/pools", get(demo_api_pools));
+    guarded(routes, port)
+}
+
+fn guarded(routes: Router, port: u16) -> Router {
+    routes
+        .layer(DefaultBodyLimit::max(4096))
+        .layer(middleware::from_fn_with_state(port, guard))
+}
+
+async fn guard(State(port): State<u16>, request: Request, next: Next) -> Response {
     let host = request
         .headers()
         .get(header::HOST)
         .and_then(|v| v.to_str().ok());
-    let allowed = [
-        format!("127.0.0.1:{}", app.port),
-        format!("localhost:{}", app.port),
-    ];
+    let allowed = [format!("127.0.0.1:{port}"), format!("localhost:{port}")];
     let mut response = match host {
         Some(host) if allowed.iter().any(|a| a == host) => {
             let safe = matches!(*request.method(), Method::GET | Method::HEAD);
@@ -152,10 +159,14 @@ struct LoginPage<'a> {
 #[derive(Template)]
 #[template(path = "dashboard.html")]
 struct Dashboard<'a> {
-    user: &'a str,
-    observed: String,
+    live: Option<LiveReading<'a>>,
     rows: Vec<Row>,
     error: Option<String>,
+}
+
+struct LiveReading<'a> {
+    user: &'a str,
+    observed: String,
 }
 
 struct Row {
@@ -211,12 +222,48 @@ async fn dashboard<R: Runner, V: Verifier>(
     page(
         StatusCode::OK,
         &Dashboard {
-            user,
-            observed,
+            live: Some(LiveReading { user, observed }),
             rows,
             error,
         },
     )
+}
+
+fn demo_pools() -> [PoolSummary; 2] {
+    let tib = 1_u64 << 40;
+    [
+        PoolSummary {
+            name: "demo-media".into(),
+            guid: 1001,
+            health: "ONLINE".into(),
+            size_bytes: 12 * tib,
+            allocated_bytes: 5 * tib,
+            free_bytes: 7 * tib,
+        },
+        PoolSummary {
+            name: "demo-backup".into(),
+            guid: 1002,
+            health: "DEGRADED".into(),
+            size_bytes: 8 * tib,
+            allocated_bytes: 6 * tib,
+            free_bytes: 2 * tib,
+        },
+    ]
+}
+
+async fn demo_dashboard() -> Response {
+    page(
+        StatusCode::OK,
+        &Dashboard {
+            live: None,
+            rows: demo_pools().into_iter().map(Row::from).collect(),
+            error: None,
+        },
+    )
+}
+
+async fn demo_api_pools() -> Json<serde_json::Value> {
+    Json(json!({"source": "demo", "observed_at": null, "pools": demo_pools()}))
 }
 
 fn describe(error: crate::zpool::ReadError) -> String {

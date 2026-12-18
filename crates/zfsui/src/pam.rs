@@ -90,6 +90,7 @@ unsafe extern "C" {
     fn calloc(count: usize, size: usize) -> *mut c_void;
     fn free(ptr: *mut c_void);
     fn getuid() -> u32;
+    fn geteuid() -> u32;
     fn getpwuid_r(
         uid: u32,
         pwd: *mut Passwd,
@@ -159,13 +160,19 @@ impl Drop for Password {
     }
 }
 
-/// Resolve the real UID through NSS, ignoring `$USER` and `$LOGNAME`.
-pub fn invoking_account() -> Result<Account, AccountError> {
-    // SAFETY: getuid has no preconditions and cannot fail.
-    let uid = unsafe { getuid() };
-    if uid == 0 {
+/// Check process privileges without consulting NSS or PAM in demo mode.
+pub fn unprivileged_uid() -> Result<u32, AccountError> {
+    // SAFETY: both UID queries have no preconditions and cannot fail.
+    let (uid, effective) = unsafe { (getuid(), geteuid()) };
+    if uid == 0 || effective == 0 {
         return Err(AccountError::Root);
     }
+    Ok(uid)
+}
+
+/// Resolve the real UID through NSS, ignoring `$USER` and `$LOGNAME`.
+pub fn invoking_account() -> Result<Account, AccountError> {
+    let uid = unprivileged_uid()?;
     let mut len = 1024;
     loop {
         let mut buf = vec![0 as c_char; len];

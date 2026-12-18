@@ -80,6 +80,19 @@ The runner copies the Git-tracked working tree and vendored crates into the seed
 
 The runner fails if an output does not start with the expected value or if a test password appears in the journal or the report. Logout, session expiry and an unavailable PAM stack need the web layer and remain untested.
 
+## Local demo without a guest
+
+Run as an unprivileged user from the repository root:
+
+```sh
+nix develop .#lab -c cargo build --locked
+nix develop .#lab -c playwright test --config tests/e2e/playwright.config.js
+```
+
+Without a guest reference, Playwright starts `zfsui demo` on `127.0.0.1:18082` and stops it after the [browser test](../e2e/demo.spec.js). The test checks the demo marker, synthetic pool values, lack of forms and session cookies, rejected writes and attempts to select live data. The [router tests](../../crates/zfsui/tests/web.rs) also exercise the reverse case: requesting demo data from `serve` cannot bypass login.
+
+A local `strace` of the demo on x86_64 Linux during page and API reads and rejected login, logout and write attempts showed only the server executable, a loopback bind and no outgoing connections or file writes. It did not open `/dev/zfs`, account files or PAM configuration. The binary still links the PAM library for `serve`.
+
 ## The 0.0.1 preview end to end
 
 `capture.sh e2e` boots [the e2e guest](e2e-guest.sh), which installs OpenZFS, creates `tank` and an account `alice` with a random password shared only with Playwright. It builds `zfsui` offline with `rustc-web` and starts `zfsui serve --read-only --port 18080` as `alice`. `socat` stands in for an SSH tunnel: QEMU forwards host `127.0.0.1:18080` to it, and it connects to zfsui's loopback listener. The guest then reads `zpool list -jp` as root, independently of zfsui, and hands that reading to the host.

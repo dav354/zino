@@ -16,7 +16,7 @@ use common::{EMPTY, LIST, Recorder, ok};
 use zfsui::host::Run;
 use zfsui::pam::{Account, LoginError, Password};
 use zfsui::session::{IDLE, LIFETIME};
-use zfsui::web::{App, Verifier, router};
+use zfsui::web::{App, Verifier, demo_router, router};
 use zfsui::zpool::ReadError;
 
 const HOST: &str = "127.0.0.1:8080";
@@ -115,6 +115,48 @@ fn request(method: Method, uri: &str, cookie: Option<&str>, form: Option<&str>) 
         None => builder.body(Body::empty()),
     }
     .unwrap()
+}
+
+#[tokio::test]
+async fn demo_has_no_login_session_or_switch_to_live_inventory() {
+    let demo = demo_router(8080);
+    for (method, path, status) in [
+        (Method::GET, "/login", StatusCode::NOT_FOUND),
+        (Method::POST, "/login", StatusCode::NOT_FOUND),
+        (Method::POST, "/logout", StatusCode::NOT_FOUND),
+        (
+            Method::POST,
+            "/api/v1/pools",
+            StatusCode::METHOD_NOT_ALLOWED,
+        ),
+        (Method::POST, "/api/v1/live", StatusCode::NOT_FOUND),
+        (Method::GET, "/api/v1/pools?source=live", StatusCode::OK),
+    ] {
+        let req = request(method, path, Some("zfsui_session=00ff"), None);
+        let response = demo.clone().oneshot(req).await.unwrap();
+        assert_eq!(response.status(), status, "{path}");
+        assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+        assert!(!response.headers().contains_key(header::SET_COOKIE));
+        if status == StatusCode::OK {
+            let bytes = response.into_body().collect().await.unwrap().to_bytes();
+            let json: Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(json["source"], "demo");
+            assert_eq!(json["pools"][0]["name"], "demo-media");
+        }
+    }
+    let wrong_port = demo_router(8888)
+        .oneshot(request(Method::GET, "/", None, None))
+        .await
+        .unwrap();
+    assert_eq!(wrong_port.status(), StatusCode::MISDIRECTED_REQUEST);
+}
+
+#[tokio::test]
+async fn a_demo_parameter_cannot_bypass_live_authentication() {
+    let h = Harness::new(ok(LIST));
+    let api = h.get("/api/v1/pools?source=demo", None).await;
+    assert_eq!(api.status, StatusCode::UNAUTHORIZED);
+    assert!(h.recorder.calls().is_empty());
 }
 
 #[tokio::test]

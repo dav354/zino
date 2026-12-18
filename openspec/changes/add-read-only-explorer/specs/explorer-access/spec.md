@@ -33,6 +33,20 @@ The explorer SHALL reject storage and host mutations at every reachable backend 
 - **WHEN** a request supplies a target that could be interpreted as a command option or refers outside the allowed inventory
 - **THEN** the backend rejects it before invoking any host command for that target
 
+### Requirement: Startup options
+
+The explorer SHALL select either `serve` or `demo` at startup. Both modes SHALL bind only to `127.0.0.1`, use port 8080 by default and accept a single `--port` with a decimal value from 1 to 65535. Neither mode SHALL read a configuration file.
+
+#### Scenario: Explicit port
+
+- **WHEN** an unprivileged user starts `zfsui demo --port 18082`
+- **THEN** the demo is available on `127.0.0.1:18082` without login
+
+#### Scenario: Invalid mode or options
+
+- **WHEN** the command is missing, the options conflict, or a port is invalid or repeated
+- **THEN** startup fails before creating a listener and never falls back to another mode
+
 ### Requirement: Isolated demo
 
 Demo mode SHALL use only synthetic data and SHALL NOT contact live readers, PAM, helpers, service managers or external integrations.

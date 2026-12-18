@@ -2,18 +2,26 @@
 content %}
 <header>
   <span><strong>zfsui</strong> <span class="mode">read-only</span></span>
+  {% if let Some(reading) = live %}
   <form method="post" action="/logout">
-    Signed in as <strong>{{ user }}</strong>
+    Signed in as <strong>{{ reading.user }}</strong>
     <button type="submit">Sign out</button>
   </form>
+  {% else %}
+  <strong class="mode">Demo · synthetic data</strong>
+  {% endif %}
 </header>
 <main>
   <h1>Pools</h1>
+  {% if let Some(reading) = live %}
   <p>
-    Observed <time datetime="{{ observed }}">{{ observed }}</time> ·
+    Observed
+    <time datetime="{{ reading.observed }}">{{ reading.observed }}</time> ·
     <a href="/">Refresh</a>
   </p>
-  {% if let Some(error) = error %}
+  {% else %}
+  <p>These example pools are built in. No host storage is queried.</p>
+  {% endif %} {% if let Some(error) = error %}
   <p role="alert">Could not read pools: {{ error }}. No inventory is shown.</p>
   {% else if rows.is_empty() %}
   <p data-empty>No imported pools.</p>

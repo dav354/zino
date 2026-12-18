@@ -3,7 +3,7 @@
 **Build your perfect NAS. Keep it yours.**
 
 > [!WARNING]
-> **Design preview for v1.0 — nothing has been released.** The only working command is an unreleased 0.0.1 preview: [`zfsui serve`](#try-the-001-preview) shows a read-only summary of imported pools on `127.0.0.1` after you sign in with the Linux password of the account running it. Everything else below describes the intended experience. There is no installer, package or live demo yet. See the [proposal for 0.1](openspec/changes/add-read-only-explorer/proposal.md) and the [Debian test lab](tests/vm/README.md).
+> **Design preview for v1.0 — nothing has been released.** The [working preview](#try-the-001-preview) has two loopback-only commands. `zfsui demo` shows two synthetic pools without signing in. `zfsui serve` shows imported pools after a Linux PAM login. Both are read-only. Everything else below describes the intended experience. There is no installer, package or hosted demo yet. See the [proposal for 0.1](openspec/changes/add-read-only-explorer/proposal.md) and the [Debian test lab](tests/vm/README.md).
 
 Manage OpenZFS, SMB and NFS on the Debian server you already run. Keep your configuration files, automation and terminal. Add a single Rust binary when you want a web interface. Remove it when you don't.
 
@@ -96,15 +96,23 @@ The default shell includes Cargo, rustc, rust-analyzer, rustfmt, Clippy, nextest
 
 ### Try the 0.0.1 preview
 
-Build with Rust 1.88 or newer and the PAM development files: on Debian 13, `rustc-web`, `cargo-web` and `libpam0g-dev`. Nix is not required. Then run it on the storage host as your normal, non-root account:
+Build with Rust 1.88 or newer and the PAM development files: on Debian 13, `rustc-web`, `cargo-web` and `libpam0g-dev`. Nix is not required. Run either command as a non-root user.
 
 ```sh
 cargo build --locked --release
+target/release/zfsui demo                 # http://127.0.0.1:8080
+```
+
+The local demo needs no ZFS installation or login. It shows an online pool and a degraded pool. Stop it with Ctrl-C before reusing the port, or pass `--port PORT` to either command.
+
+To inspect real pools, run the server on the storage host:
+
+```sh
 target/release/zfsui serve --read-only    # http://127.0.0.1:8080
 ssh -L 8080:127.0.0.1:8080 nas            # from another machine; keep the port identical
 ```
 
-Sign in with that account's Linux password. The page and `GET /api/v1/pools` list each imported pool's name, GUID, health, size, allocated and free space, read live from `/usr/sbin/zpool` on every request. It only accepts requests addressed to `127.0.0.1` or `localhost` on its own port, installs nothing and has no write operations. Stop it with Ctrl-C. The preview does not show datasets or topology and has no demo mode.
+Sign in with that account's Linux password. The page and `GET /api/v1/pools` list each imported pool's name, GUID, health, size, allocated and free space, read live from `/usr/sbin/zpool` on every request. It only accepts requests addressed to `127.0.0.1` or `localhost` on its own port, installs nothing and has no write operations. Stop it with Ctrl-C. The preview does not yet show datasets or topology.
 
 A failed pool query reports an error instead of an empty host. If access is denied, check the invoking account's access to `/dev/zfs`. The explorer does not retry as root.
 

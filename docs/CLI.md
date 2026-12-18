@@ -1,6 +1,6 @@
 # CLI and deployment modes
 
-**Mostly a design mock-up.** Only `zfsui serve [--read-only] [--port PORT]` exists, as the unreleased [0.0.1 preview](../README.md#try-the-001-preview) of section 2. Everything else shows how trying, configuring and installing zfsui should work.
+**Mostly a design mock-up.** The unreleased [preview](../README.md#try-the-001-preview) implements `zfsui demo [--port PORT]` and `zfsui serve [--read-only] [--port PORT]`. Both require a non-root user. The port defaults to 8080 and accepts a single decimal value from 1 to 65535. Neither mode reads a configuration file. Other commands are proposals.
 
 ## Try, run or install
 
@@ -31,10 +31,13 @@ The original CLI sketch used `install` for the systemd path. A separate `setup` 
 
 ```text
 $ ./zfsui demo
-Demo · synthetic pools · no host access
+Mode       demo · synthetic pools · no host access · read-only
+Listen     http://127.0.0.1:8080
+Login      none
+Install    none
 ```
 
-Explore the [sample inventory](FEATURES.md#inspect-an-existing-nas) without signing in.
+Open the printed address to see two built-in pools without signing in. The page labels them as demo data and `GET /api/v1/pools` returns `source: "demo"` and `observed_at: null`. Stop the demo with Ctrl-C. To inspect real pools, start `serve` separately.
 
 ### 2. Run manually on an existing machine
 
@@ -42,7 +45,7 @@ Explore the [sample inventory](FEATURES.md#inspect-an-existing-nas) without sign
 $ ./zfsui serve --read-only
 Mode       foreground · read-only
 Listen     http://127.0.0.1:8080
-Login      existing Linux account via PAM
+Login      alice via PAM (service login)
 Install    none
 ```
 

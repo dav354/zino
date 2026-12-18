@@ -1,32 +1,92 @@
-//! `zfsui serve`: the foreground, read-only explorer.
+//! Foreground explorer or isolated demo, selected before the listener starts.
 
 use std::net::{Ipv4Addr, SocketAddr};
+use std::num::NonZeroU16;
 use std::process::ExitCode;
 
+use axum::Router;
 use tokio::net::TcpListener;
 use tokio::signal::unix::{SignalKind, signal};
 use zfsui::host::OpenZfs;
-use zfsui::pam::{AccountError, invoking_account};
-use zfsui::web::{App, Pam, router};
+use zfsui::pam::{AccountError, invoking_account, unprivileged_uid};
+use zfsui::web::{App, Pam, demo_router, router};
 
 const USAGE: &str = "\
 Usage: zfsui serve [--read-only] [--port PORT]
+       zfsui demo [--port PORT]
 
-Run the read-only explorer in the foreground on 127.0.0.1.
-Sign in with the Linux password of the account running zfsui.
-Writes are never possible; --read-only is accepted for clarity.";
+Both modes are read-only and listen on 127.0.0.1 (default port 8080).
+Serve requires the Linux password of the account running zfsui.
+Demo shows synthetic data without signing in or querying storage.";
+
+#[derive(Debug, PartialEq, Eq)]
+enum Mode {
+    Serve,
+    Demo,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct Options {
+    mode: Mode,
+    port: NonZeroU16,
+}
+
+impl Options {
+    fn parse<'a>(mut args: impl Iterator<Item = &'a str>) -> Result<Self, &'static str> {
+        let mode = match args.next() {
+            Some("serve") => Mode::Serve,
+            Some("demo") => Mode::Demo,
+            _ => return Err("Expected serve or demo."),
+        };
+        let mut port = None;
+        let mut read_only = false;
+        while let Some(option) = args.next() {
+            match option {
+                "--read-only" if mode == Mode::Serve && !read_only => read_only = true,
+                "--port" if port.is_none() => {
+                    port = Some(
+                        args.next()
+                            .filter(|s| s.bytes().all(|b| b.is_ascii_digit()))
+                            .and_then(|s| s.parse().ok())
+                            .ok_or("--port needs a number from 1 to 65535.")?,
+                    );
+                }
+                _ => return Err("Unknown or repeated option."),
+            }
+        }
+        Ok(Self {
+            mode,
+            port: port.unwrap_or(NonZeroU16::new(8080).unwrap()),
+        })
+    }
+
+    fn app(&self) -> Result<(Router, String), AccountError> {
+        let port = self.port.get();
+        match self.mode {
+            Mode::Serve => {
+                let account = invoking_account()?;
+                let login = format!("{} via PAM (service login)", account.name);
+                Ok((router(App::new(OpenZfs, Pam, account, port)), login))
+            }
+            Mode::Demo => {
+                unprivileged_uid()?;
+                Ok((demo_router(port), "none".into()))
+            }
+        }
+    }
+}
 
 fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    let port = match parse(&args) {
-        Ok(port) => port,
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    let options = match Options::parse(args.iter().map(|arg| arg.to_str().unwrap_or(""))) {
+        Ok(options) => options,
         Err(message) => {
             eprintln!("{message}\n\n{USAGE}");
             return ExitCode::from(2);
         }
     };
-    let account = match invoking_account() {
-        Ok(account) => account,
+    let (app, login) = match options.app() {
+        Ok(app) => app,
         Err(AccountError::Root) => {
             eprintln!("zfsui: refusing to run as root. Start it as an unprivileged account.");
             return ExitCode::FAILURE;
@@ -47,7 +107,7 @@ fn main() -> ExitCode {
         }
     };
     runtime.block_on(async {
-        let address = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
+        let address = SocketAddr::from((Ipv4Addr::LOCALHOST, options.port.get()));
         let listener = match TcpListener::bind(address).await {
             Ok(listener) => listener,
             Err(error) => {
@@ -55,11 +115,14 @@ fn main() -> ExitCode {
                 return ExitCode::FAILURE;
             }
         };
-        println!("Mode       foreground · read-only");
+        let mode = match options.mode {
+            Mode::Serve => "foreground",
+            Mode::Demo => "demo · synthetic pools · no host access",
+        };
+        println!("Mode       {mode} · read-only");
         println!("Listen     http://{address}");
-        println!("Login      {} via PAM (service login)", account.name);
+        println!("Login      {login}");
         println!("Install    none");
-        let app = router(App::new(OpenZfs, Pam, account, port));
         match axum::serve(listener, app)
             .with_graceful_shutdown(stop())
             .await
@@ -73,36 +136,51 @@ fn main() -> ExitCode {
     })
 }
 
-fn parse(args: &[String]) -> Result<u16, String> {
-    let Some((command, options)) = args.split_first() else {
-        return Err("Missing command.".into());
-    };
-    if command != "serve" {
-        return Err(format!("Unknown command: {command}"));
-    }
-    let mut port = 8080;
-    let mut options = options.iter();
-    while let Some(option) = options.next() {
-        match option.as_str() {
-            "--read-only" => {}
-            "--port" => {
-                port = options
-                    .next()
-                    .and_then(|p| p.parse().ok())
-                    .filter(|&p| p != 0)
-                    .ok_or("--port needs a number from 1 to 65535.")?;
-            }
-            other => return Err(format!("Unknown option: {other}")),
-        }
-    }
-    Ok(port)
-}
-
 /// Stop on Ctrl-C or SIGTERM; sessions end with the process.
 async fn stop() {
     let mut term = signal(SignalKind::terminate()).ok();
     tokio::select! {
         _ = tokio::signal::ctrl_c() => {}
         _ = async { match term.as_mut() { Some(term) => { term.recv().await; } None => std::future::pending().await } } => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mode_and_port_are_selected_only_at_startup() {
+        let serve = Options::parse(["serve"].into_iter()).unwrap();
+        assert_eq!(serve.mode, Mode::Serve);
+        assert_eq!(serve.port.get(), 8080);
+        assert_eq!(
+            Options::parse(["serve", "--read-only"].into_iter()),
+            Ok(serve)
+        );
+        let demo = Options::parse(["demo", "--port", "65535"].into_iter()).unwrap();
+        assert_eq!(demo.mode, Mode::Demo);
+        assert_eq!(demo.port.get(), 65535);
+    }
+
+    #[test]
+    fn invalid_options_never_fall_back_to_another_mode_or_port() {
+        for args in [
+            "",
+            "live",
+            "serve demo",
+            "demo --live",
+            "demo --read-only",
+            "serve --read-only --read-only",
+            "serve --port",
+            "demo --port 0",
+            "serve --port 65536",
+            "demo --port +80",
+            "demo --port 80 --port 81",
+            "serve --listen 0.0.0.0",
+            "serve --config file",
+        ] {
+            assert!(Options::parse(args.split_whitespace()).is_err(), "{args}");
+        }
     }
 }
