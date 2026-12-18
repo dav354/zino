@@ -49,8 +49,9 @@ done >probes
 mkdir -p /mnt/seed /opt/zfsui
 mount -o ro /dev/disk/by-label/cidata /mnt/seed
 tar -C /opt/zfsui -xf /mnt/seed/src.tar
-(cd /opt/zfsui && cargo build --offline --locked --release --example pam-check)
+(cd /opt/zfsui && cargo build --offline --locked --release --example pam-check --example access-check)
 install -m 0755 /opt/zfsui/target/release/examples/pam-check /usr/local/bin/zfsui-pam-check
+install -m 0755 /opt/zfsui/target/release/examples/access-check /usr/local/bin/zfsui-access-check
 
 # caller password expected-prefix
 probe_binding() {
@@ -79,18 +80,48 @@ probe_binding() {
         '{caller: "root", password: "any", expected: "account:Root", output: $output}'
 } >binding.json
 
+# Keep the unavailable stack private to the failing probe, including its mount table.
+printf '%s\n' 'auth required pam_debug.so auth=authinfo_unavail' 'account required pam_deny.so' >unavailable
+probe_access() {
+    local caller=$1 scenario=$2
+    local -a command=(setpriv --reuid="$caller" --regid="$caller" --init-groups /usr/local/bin/zfsui-access-check "$scenario")
+    if [[ $scenario == unavailable ]]; then
+        command=(unshare --mount --propagation private sh -ec '
+            mount --bind unavailable /etc/pam.d/login
+            exec "$@"
+        ' sh "${command[@]}")
+    fi
+    echo "Checking HTTP access: $caller $scenario" >&2
+    printf '%s\n' "${secret[$caller]}" | "${command[@]}" >result 2>>access.log
+    [[ $(<result) == ok ]]
+    jq -n --arg caller "$caller" --arg scenario "$scenario" '{caller: $caller, scenario: $scenario}'
+}
+{
+    probe_access locked denied
+    probe_access expired denied
+    probe_access stale denied
+    probe_access alice unavailable
+    probe_access alice idle
+    probe_access alice lifetime
+    probe_access alice logout
+} >access.json
+
 journalctl --sync
-leaked=false
-for user in "${!secret[@]}"; do
-    if journalctl --no-pager -o cat | cat - probes binding.json | grep -qF -- "${secret[$user]}"; then leaked=true; fi
-done
+journalctl --no-pager -o cat >journal
+# Never forward a report if a password appears in the captured output.
+if grep -Ff <(printf '%s\n' "${secret[@]}") journal probes binding.json access.log access.json >/dev/null; then
+    echo 'Credential found in guest diagnostics.' >&2
+    exit 1
+elif [[ $? != 1 ]]; then
+    exit 1
+fi
 chkpwd=$(stat -c '%A %U %G' /usr/sbin/unix_chkpwd)
 jq -n --arg pam "$(dpkg-query -W -f '${Version}' libpam-modules)" --arg chkpwd "$chkpwd" \
     --rawfile login /etc/pam.d/login --rawfile other /etc/pam.d/other \
     --rawfile auth /etc/pam.d/common-auth --rawfile account /etc/pam.d/common-account \
-    --argjson leaked "$leaked" --slurpfile probes probes --slurpfile binding binding.json \
+    --slurpfile probes probes --slurpfile binding binding.json --slurpfile access access.json \
     --arg rustc "$(rustc --version)" \
-    '{libpam_modules: $pam, unix_chkpwd: $chkpwd, secrets_in_journal: $leaked, probes: $probes,
-      rustc: $rustc, binding: $binding,
+    '{libpam_modules: $pam, unix_chkpwd: $chkpwd, secrets_in_journal: false, probes: $probes,
+      rustc: $rustc, binding: $binding, access: $access,
       pam_d: {login: $login, other: $other, "common-auth": $auth, "common-account": $account}}' \
     >/dev/virtio-ports/org.zfsui.report

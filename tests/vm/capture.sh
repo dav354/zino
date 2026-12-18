@@ -113,7 +113,11 @@ case $scenario in
     zfs) check='all(.healthy[], .inventory[]; .exit == 0 and .stderr == "") and
         (.inventory | map(.argv)) == (.empty | map(.argv))' ;;
     pam) check='.secrets_in_journal == false and (.probes | length > 0) and
-        (.binding | length > 0 and all(.[]; .expected as $e | .output | startswith($e)))' ;;
+        (.binding | length > 0 and all(.[]; .expected as $e | .output | startswith($e))) and
+        (.access | map([.caller, .scenario])) == [
+          ["locked", "denied"], ["expired", "denied"], ["stale", "denied"],
+          ["alice", "unavailable"], ["alice", "idle"], ["alice", "lifetime"], ["alice", "logout"]
+        ]' ;;
     e2e) check='.running_until_stop and .exit_after_sigterm == 0 and .storage_unchanged and
         .changed_files == [] and .password_logged == false' ;;
 esac
