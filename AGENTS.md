@@ -34,9 +34,10 @@ Once application code exists, add focused unit and fixture tests. Every storage 
 
 - When asked to commit, split by intent into independently checkable, signed Conventional Commits. Stage only the intended paths. Respect configured signing; if the hardware key is unavailable, stop and ask. Do not push, tag or release implicitly.
 - Write a lowercase English `type(scope): summary` without a trailing period. Include a body after a blank line explaining why and what changes for the user or developer. Write the subject so it can stand alone in a changelog. Reference relevant GitHub issues when applicable.
-- For work co-authored by Pi using GPT-6.3 Astra, end the message with this exact trailer after a blank line. Use the actual collaborator for other sessions; ask if unclear.
+- For work co-authored by Pi, end the message with a trailer after a blank line naming the model that did the work. Read the current model from `PI_MODEL`; it can change during a session, so check before every commit and credit each commit to the model that wrote its changes. If several models contributed, add one trailer each. Ask if unclear. Examples:
 
 ```text
+Co-authored-by: Pi (Claude Opus 5.5) <pi@example.invalid>
 Co-authored-by: Pi (GPT-6.3 Astra) <pi@example.invalid>
 ```
 
