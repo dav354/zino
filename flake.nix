@@ -1,0 +1,81 @@
+{
+  description = "zfsui development environment";
+
+  inputs = {
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+    # keep-sorted start block=yes
+    flake-parts = {
+      url = "github:hercules-ci/flake-parts";
+      inputs.nixpkgs-lib.follows = "nixpkgs";
+    };
+    treefmt-nix = {
+      url = "github:numtide/treefmt-nix";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+    # keep-sorted end
+  };
+
+  outputs = inputs:
+    inputs.flake-parts.lib.mkFlake {inherit inputs;} {
+      imports = [inputs.treefmt-nix.flakeModule];
+      systems = [
+        "x86_64-linux"
+        "aarch64-linux"
+      ];
+
+      perSystem = {
+        config,
+        pkgs,
+        ...
+      }: {
+        treefmt = {
+          projectRootFile = "flake.nix";
+          programs = {
+            # keep-sorted start
+            alejandra.enable = true;
+            deadnix.enable = true;
+            just.enable = true;
+            keep-sorted.enable = true;
+            prettier.enable = true;
+            rustfmt.enable = true;
+            statix.enable = true;
+            # keep-sorted end
+          };
+          settings.global.excludes = [
+            "*.lock"
+            ".envrc"
+            "target/**"
+          ];
+        };
+
+        devShells.default = pkgs.mkShell {
+          packages = [
+            config.treefmt.build.wrapper
+            # keep-sorted start
+            pkgs.cargo
+            pkgs.cargo-audit
+            pkgs.cargo-deny
+            pkgs.cargo-llvm-cov
+            pkgs.cargo-nextest
+            pkgs.clippy
+            pkgs.git
+            pkgs.just
+            pkgs.openspec
+            pkgs.rust-analyzer
+            pkgs.rustc
+            pkgs.rustfmt
+            # keep-sorted end
+          ];
+        };
+
+        # Keep VM and browser downloads out of the default direnv shell.
+        devShells.lab = pkgs.mkShell {
+          inputsFrom = [config.devShells.default];
+          packages = [
+            pkgs.playwright-test
+            pkgs.qemu_kvm
+          ];
+        };
+      };
+    };
+}
