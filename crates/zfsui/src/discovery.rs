@@ -81,6 +81,17 @@ impl Memory {
             at,
         );
     }
+
+    /// The pool summary alone shares the inventory's retained pool list.
+    pub fn retain_pools(
+        &mut self,
+        pools: &Result<Vec<PoolSummary>, ReadError>,
+        at: SystemTime,
+    ) -> Option<Kept<Vec<PoolSummary>>> {
+        let mut stale = None;
+        keep(&mut self.0.pools, pools, &mut stale, at);
+        stale
+    }
 }
 
 fn keep<T: Clone>(

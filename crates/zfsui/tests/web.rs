@@ -538,6 +538,39 @@ async fn a_failed_refresh_keeps_the_last_reading_marked_stale() {
 }
 
 #[tokio::test]
+async fn the_pool_summary_shares_the_retained_pool_list() {
+    let h = Harness::with_recorder(guest(), IDLE);
+    let cookie = h.session().await;
+    // Never read successfully yet: an error without stale data.
+    h.recorder
+        .replace(Query::PoolList, Run::Error(ReadError::Denied));
+    let first: Value =
+        serde_json::from_str(&h.get("/api/v1/pools", Some(&cookie)).await.body).unwrap();
+    assert!(first.get("stale").is_none());
+    // A successful inventory read fills the memory the summary falls back to.
+    h.recorder
+        .replace(Query::PoolList, guest().replies[&Query::PoolList].clone());
+    assert_eq!(
+        h.get("/api/v1/inventory", Some(&cookie)).await.status,
+        StatusCode::OK
+    );
+    h.recorder
+        .replace(Query::PoolList, Run::Error(ReadError::Denied));
+    let api = h.get("/api/v1/pools", Some(&cookie)).await;
+    assert_eq!(api.status, StatusCode::BAD_GATEWAY);
+    let body: Value = serde_json::from_str(&api.body).unwrap();
+    assert_eq!(body["error"], "denied");
+    assert!(body.get("pools").is_none());
+    assert_eq!(body["stale"]["pools"].as_array().unwrap().len(), 2);
+    assert!(
+        body["stale"]["observed_at"]
+            .as_str()
+            .unwrap()
+            .ends_with('Z')
+    );
+}
+
+#[tokio::test]
 async fn stale_datasets_never_borrow_properties_of_a_replacement() {
     let h = Harness::with_recorder(guest(), IDLE);
     let cookie = h.session().await;

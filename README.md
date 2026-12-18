@@ -112,7 +112,7 @@ target/release/zfsui serve --read-only    # http://127.0.0.1:8080
 ssh -L 8080:127.0.0.1:8080 nas            # from another machine; keep the port identical
 ```
 
-Sign in with that account's Linux password. The page and `GET /api/v1/pools` list each imported pool's name, GUID, health, size, allocated and free space, read live from `/usr/sbin/zpool` on every request. It only accepts requests addressed to `127.0.0.1` or `localhost` on its own port, installs nothing and has no write operations. Stop it with Ctrl-C. `GET /api/v1/inventory` additionally returns OpenZFS versions, per-pool features, VDEV trees, filesystems and volumes with property sources. Each section reports data or its own error, so a denied query hides nothing else. In the browser, the tree leads from each pool to its VDEVs and feature flags and on to each filesystem or volume, with the reported source of each property. After a failed refresh, the last successful reading stays visible, marked stale with its time. It is kept in memory only and discarded when the process stops.
+Sign in with that account's Linux password. The page and `GET /api/v1/pools` list each imported pool's name, GUID, health, size, allocated and free space, read live from `/usr/sbin/zpool` on every request. It only accepts requests addressed to `127.0.0.1` or `localhost` on its own port, installs nothing and has no write operations. Stop it with Ctrl-C. `GET /api/v1/inventory` additionally returns OpenZFS versions, per-pool features, VDEV trees, filesystems and volumes with property sources. Each section reports data or its own error, so a denied query hides nothing else. In the browser, the tree leads from each pool to its VDEVs and feature flags and on to each filesystem or volume, with the reported source of each property. After a failed refresh, the last successful reading stays visible, marked stale with its time. Both API endpoints return it as `stale` next to the error code. It is kept in memory only and discarded when the process stops.
 
 A failed pool query reports an error instead of an empty host. If access is denied, check the invoking account's access to `/dev/zfs`. The explorer does not retry as root.
 
@@ -120,7 +120,7 @@ A failed pool query reports an error instead of an empty host. If access is deni
 
 #### Tested environment and limits
 
-The preview has been tested on x86_64 Debian 13 with kernel 6.12, OpenZFS 2.3.9 from `contrib` and the default PAM stack. Other releases may work. zfsui checks each query on its own and reports unsupported output instead of guessing. The [scenario evidence](openspec/changes/add-read-only-explorer/evidence.md) lists what was verified and how.
+The preview has been tested on x86_64 Debian 13 with kernel 6.12, OpenZFS 2.3.9 from `contrib` and the default PAM stack. Other releases may work. zfsui checks each query on its own and reports unsupported output instead of guessing. The [scenario evidence](openspec/changes/archive/2026-12-18-add-read-only-explorer/evidence.md) lists what was verified and how.
 
 - **Sign-in:** only the account running zfsui, through the existing `login` PAM service. Root is refused. Stacks that prompt for more than a password deny every attempt. Sessions live in memory and expire after 15 minutes idle or 8 hours.
 - **Network:** plain HTTP on `127.0.0.1` only. Use an SSH tunnel. There is no TLS, proxy or multi-user mode.

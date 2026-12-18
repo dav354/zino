@@ -340,14 +340,24 @@ async fn api_pools<R: Runner, V: Verifier>(
     if !app.signed_in(&headers) {
         return unauthenticated();
     }
-    let observed_at = rfc3339(SystemTime::now());
-    match observe_pools(&app.runner).await {
-        Ok(pools) => Json(json!({"observed_at": observed_at, "pools": pools})).into_response(),
-        Err(error) => (
-            StatusCode::BAD_GATEWAY,
-            Json(json!({"observed_at": observed_at, "error": error})),
-        )
-            .into_response(),
+    let now = SystemTime::now();
+    let pools = observe_pools(&app.runner).await;
+    let kept = app
+        .memory
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .retain_pools(&pools, now);
+    let observed_at = rfc3339(now);
+    match (pools, kept) {
+        (Ok(pools), _) => Json(json!({"observed_at": observed_at, "pools": pools})).into_response(),
+        (Err(error), kept) => {
+            let mut body = json!({"observed_at": observed_at, "error": error});
+            if let Some(kept) = kept {
+                body["stale"] =
+                    json!({"observed_at": rfc3339(kept.observed_at), "pools": kept.data});
+            }
+            (StatusCode::BAD_GATEWAY, Json(body)).into_response()
+        }
     }
 }
 
