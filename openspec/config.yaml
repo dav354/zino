@@ -1,0 +1,5 @@
+schema: spec-driven
+context: |
+  Write in English. Distinguish proposed behavior from shipped capabilities.
+  The existing host owns storage state. Manual operation must not provision services.
+  Test storage only in disposable guests. Preserve native services on removal.

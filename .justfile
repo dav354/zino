@@ -4,6 +4,7 @@ set default-list
 fmt:
     treefmt
 
-[doc('Check formatting and lints')]
+[doc('Check formatting, lints and OpenSpec changes')]
 check:
     nix flake check
+    openspec validate --all --strict --no-interactive
