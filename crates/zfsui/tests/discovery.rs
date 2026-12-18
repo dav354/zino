@@ -3,6 +3,7 @@ mod common;
 
 use common::{Recorder, ok, probes};
 use serde_json::{Value, json};
+use zfsui::dataset::{DatasetKind, Property, Source};
 use zfsui::discovery::discover;
 use zfsui::host::{Query, Run};
 use zfsui::zpool::ReadError;
@@ -85,11 +86,11 @@ async fn every_probe_runs_once_and_features_belong_to_pool_guids() {
     let features = observed.features.unwrap();
     assert_eq!(features.len(), 2);
     for pool in pools {
-        assert_eq!(status[&pool.name], pool.guid);
+        assert_eq!(status[&pool.name].guid, pool.guid);
         assert_eq!(features[&pool.guid].name, pool.name);
     }
-    let tank = &features[&status["tank"]];
-    let archive = &features[&status["archive"]];
+    let tank = &features[&status["tank"].guid];
+    let archive = &features[&status["archive"].guid];
     assert_eq!(tank.flags["feature@lz4_compress"], "active");
     assert_eq!(tank.flags["feature@large_blocks"], "enabled");
     assert_eq!(archive.flags["feature@lz4_compress"], "disabled");
@@ -97,7 +98,189 @@ async fn every_probe_runs_once_and_features_belong_to_pool_guids() {
     assert_eq!(archive.readonly.as_deref(), Some("off"));
     let datasets = observed.datasets.unwrap();
     assert!(datasets.contains_key("tank/media/photos"));
-    assert_eq!(observed.properties.unwrap(), datasets);
+    let properties = observed.properties.unwrap();
+    assert_eq!(properties.len(), datasets.len());
+    for (name, dataset) in datasets {
+        assert_eq!(properties[&name].guid, dataset.guid);
+    }
+}
+
+#[tokio::test]
+async fn degraded_mirror_keeps_member_state_and_exact_pool_space() {
+    let observed = discover(&guest()).await;
+    let pools = observed.pools.unwrap();
+    let pool = pools.iter().find(|p| p.name == "archive").unwrap();
+    assert_eq!(pool.health, "DEGRADED");
+    assert_eq!(
+        (pool.size_bytes, pool.allocated_bytes, pool.free_bytes),
+        (1006632960, 246784, 1006386176)
+    );
+    let status = observed.status.unwrap();
+    let root = &status["archive"];
+    assert_eq!(root.guid, pool.guid);
+    assert_eq!(root.state, pool.health);
+    let mirror = &root.vdevs["mirror-0"];
+    assert_eq!(mirror.vdev_type, "mirror");
+    assert_eq!(mirror.state, "DEGRADED");
+    assert_eq!(mirror.vdevs["vdc"].state, "ONLINE");
+    assert_eq!(mirror.vdevs["vdd"].state, "FAULTED");
+    assert_eq!(mirror.vdevs["vdd"].guid, 10208911032753683587);
+}
+
+#[tokio::test]
+async fn invalid_members_do_not_erase_a_valid_listing() {
+    let mut runner = guest();
+    change(&mut runner, Query::PoolStatus, |doc| {
+        let members =
+            &mut doc["pools"]["archive"]["vdevs"]["archive"]["vdevs"]["mirror-0"]["vdevs"];
+        members["vdd"]["guid"] = members["vdc"]["guid"].clone();
+    });
+    let observed = discover(&runner).await;
+    assert_eq!(observed.status, Err(ReadError::InconsistentIdentity));
+    assert_eq!(observed.pools.unwrap().len(), 2);
+    assert!(observed.datasets.is_ok());
+}
+
+#[tokio::test]
+async fn filesystems_and_volumes_keep_distinct_units_mounts_and_sources() {
+    let observed = discover(&guest()).await;
+    let datasets = observed.datasets.unwrap();
+    let media = &datasets["tank/media"];
+    assert_eq!(
+        (
+            media.used_bytes,
+            media.available_bytes,
+            media.referenced_bytes
+        ),
+        (49152, 134168576, 24576)
+    );
+    assert!(matches!(
+        media.kind,
+        DatasetKind::Filesystem { mounted: true, .. }
+    ));
+    assert_eq!(
+        datasets["tank/media/photos"].kind,
+        DatasetKind::Filesystem {
+            mounted: false,
+            mountpoint: Property {
+                value: "/mnt/media/photos".into(),
+                source: Source::Inherited("tank/media".into())
+            },
+        }
+    );
+    assert_eq!(
+        datasets["tank/volume"].kind,
+        DatasetKind::Volume {
+            size_bytes: Property {
+                value: 32 * 1024 * 1024,
+                source: Source::Local
+            },
+        }
+    );
+    let props = observed.properties.unwrap();
+    assert_eq!(
+        props["tank/media"].compression,
+        Property {
+            value: "lz4".into(),
+            source: Source::Inherited("tank".into())
+        }
+    );
+    assert_eq!(
+        props["tank/media"].quota_bytes,
+        Some(Property {
+            value: 128 * 1024 * 1024,
+            source: Source::Local
+        })
+    );
+    assert_eq!(props["tank/volume"].quota_bytes, None);
+    assert_eq!(
+        props["tank"].quota_bytes,
+        Some(Property {
+            value: 0,
+            source: Source::Default
+        })
+    );
+    assert_eq!(props["tank/locked"].encryption.value, "aes-256-gcm");
+    assert_eq!(
+        props["tank/locked"].key_status.as_ref().unwrap().value,
+        "unavailable"
+    );
+    assert!(matches!(
+        datasets["tank/locked"].kind,
+        DatasetKind::Filesystem { mounted: false, .. }
+    ));
+}
+
+#[tokio::test]
+async fn a_refresh_observes_external_changes_and_removals_without_write_back() {
+    let mut runner = guest();
+    let before = discover(&runner).await.properties.unwrap();
+    assert_eq!(
+        before["tank/media"].compression.source,
+        Source::Inherited("tank".into())
+    );
+    change(&mut runner, Query::DatasetProperties, |doc| {
+        doc["datasets"]["tank/media"]["properties"]["compression"] = json!({
+            "value": "zstd", "source": {"type": "LOCAL", "data": "-"}
+        });
+    });
+    for query in [Query::DatasetList, Query::DatasetProperties] {
+        change(&mut runner, query, |doc| {
+            doc["datasets"]
+                .as_object_mut()
+                .unwrap()
+                .remove("tank/media/photos");
+        });
+    }
+    let after = discover(&runner).await;
+    let props = after.properties.unwrap();
+    assert_eq!(
+        props["tank/media"].compression,
+        Property {
+            value: "zstd".into(),
+            source: Source::Local
+        }
+    );
+    assert!(!props.contains_key("tank/media/photos"));
+    assert!(!after.datasets.unwrap().contains_key("tank/media/photos"));
+    assert_eq!(runner.calls().len(), 12);
+}
+
+#[tokio::test]
+async fn invalid_dataset_values_do_not_turn_into_zero_or_unmounted() {
+    for (name, field, value) in [
+        ("tank", "used", "1K"),
+        ("tank", "referenced", "18446744073709551616"),
+        ("tank/media", "mounted", "-"),
+        ("tank/volume", "volsize", "-"),
+        ("tank/volume", "type", "filesystem"),
+    ] {
+        let mut runner = guest();
+        change(&mut runner, Query::DatasetList, |doc| {
+            doc["datasets"][name]["properties"][field]["value"] = json!(value);
+        });
+        let observed = discover(&runner).await;
+        assert_eq!(observed.datasets, Err(ReadError::InvalidOutput), "{field}");
+        assert!(observed.properties.is_ok());
+    }
+}
+
+#[tokio::test]
+async fn inheritance_requires_a_real_ancestor_not_just_a_prefix() {
+    for parent in [
+        json!("tank/med"),
+        json!("tank/media"),
+        json!("archive"),
+        Value::Null,
+    ] {
+        let mut runner = guest();
+        change(&mut runner, Query::DatasetProperties, |doc| {
+            doc["datasets"]["tank/media"]["properties"]["compression"]["source"]["data"] = parent;
+        });
+        let observed = discover(&runner).await;
+        assert!(observed.datasets.is_ok());
+        assert_eq!(observed.properties, Err(ReadError::InvalidOutput));
+    }
 }
 
 #[tokio::test]
@@ -199,7 +382,7 @@ async fn unfamiliar_feature_evidence_is_preserved_but_user_properties_are_not() 
     });
     let observed = discover(&runner).await;
     let features = observed.features.unwrap();
-    let tank = &features[&observed.status.unwrap()["tank"]];
+    let tank = &features[&observed.status.unwrap()["tank"].guid];
     assert_eq!(tank.readonly, None);
     assert!(!tank.flags.contains_key("feature@encryption"));
     assert_eq!(tank.flags["feature@future"], "new-state");

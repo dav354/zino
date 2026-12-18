@@ -6,22 +6,19 @@ use std::time::SystemTime;
 use serde::Deserialize;
 
 use crate::PoolSummary;
-use crate::host::{DATASET_COLUMNS, DATASET_PROPERTIES, Query, Runner};
-use crate::zpool::{
-    Capture, Object, Property, ReadError, Version, decimal, decode, parse_pools, unique_objects,
-};
-
-type Identities = BTreeMap<String, u64>;
+use crate::dataset::{self, Dataset, DatasetProperties};
+use crate::host::{Query, Runner};
+use crate::zpool::{Capture, Property, ReadError, decimal, decode, parse_pools, unique_objects};
 
 #[derive(Debug)]
 pub struct Discovery {
     pub observed_at: SystemTime,
     pub versions: Versions,
     pub pools: Result<Vec<PoolSummary>, ReadError>,
-    pub status: Result<Identities, ReadError>,
+    pub status: Result<BTreeMap<String, Vdev>, ReadError>,
     pub features: Result<BTreeMap<u64, PoolFeatures>, ReadError>,
-    pub datasets: Result<Identities, ReadError>,
-    pub properties: Result<Identities, ReadError>,
+    pub datasets: Result<BTreeMap<String, Dataset>, ReadError>,
+    pub properties: Result<BTreeMap<String, DatasetProperties>, ReadError>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -56,17 +53,11 @@ pub async fn discover(runner: &impl Runner) -> Discovery {
     let listed = pools.as_deref().ok();
     let status = pool_status(status.capture(), listed);
     let features = pool_features(runner.run(Query::PoolFeatures).await.capture(), listed);
-    let datasets = dataset_ids(runner.run(Query::DatasetList).await.capture(), "zfs list");
-    let properties = dataset_ids(
+    let datasets = dataset::list(runner.run(Query::DatasetList).await.capture());
+    let properties = dataset::properties(
         runner.run(Query::DatasetProperties).await.capture(),
-        "zfs get",
-    )
-    .and_then(|ids| {
-        if datasets.as_ref().is_ok_and(|list| list != &ids) {
-            return Err(ReadError::InconsistentIdentity);
-        }
-        Ok(ids)
-    });
+        datasets.as_ref().ok(),
+    );
     Discovery {
         observed_at,
         versions,
@@ -110,49 +101,75 @@ struct Status {
     pool_guid: String,
     state: String,
     #[serde(deserialize_with = "unique_objects")]
-    vdevs: BTreeMap<String, Root>,
+    vdevs: BTreeMap<String, Vdev>,
 }
 
-#[derive(Deserialize)]
-struct Root {
-    guid: String,
+#[derive(Debug, Deserialize, PartialEq, Eq)]
+pub struct Vdev {
+    pub name: String,
+    #[serde(deserialize_with = "vdev_guid")]
+    pub guid: u64,
+    pub vdev_type: String,
+    pub state: String,
+    #[serde(default, deserialize_with = "unique_objects")]
+    pub vdevs: BTreeMap<String, Vdev>,
+}
+
+fn vdev_guid<'de, D: serde::Deserializer<'de>>(input: D) -> Result<u64, D::Error> {
+    decimal(&String::deserialize(input)?).map_err(|_| serde::de::Error::custom("invalid VDEV GUID"))
+}
+
+impl Vdev {
+    fn validate(&self, name: &str, guids: &mut BTreeSet<u64>) -> Result<(), ReadError> {
+        if self.name != name || name.trim().is_empty() || !guids.insert(self.guid) {
+            return Err(ReadError::InconsistentIdentity);
+        }
+        if self.state.trim().is_empty()
+            || self.vdev_type.trim().is_empty()
+            || (matches!(self.vdev_type.as_str(), "root" | "mirror") && self.vdevs.is_empty())
+        {
+            return Err(ReadError::InvalidOutput);
+        }
+        for (child, node) in &self.vdevs {
+            node.validate(child, guids)?;
+        }
+        Ok(())
+    }
 }
 
 fn pool_status(
     capture: Capture<'_>,
     listed: Option<&[PoolSummary]>,
-) -> Result<Identities, ReadError> {
+) -> Result<BTreeMap<String, Vdev>, ReadError> {
     let (stdout, stderr) = capture.complete()?;
     if !stderr.is_empty() {
         return Err(ReadError::InvalidOutput);
     }
-    let mut ids = Identities::new();
+    let mut roots = BTreeMap::new();
     let mut guids = BTreeSet::new();
-    for (name, status) in decode::<Status>(stdout, "zpool status")? {
-        if name != status.name
-            || name.is_empty()
-            || status
-                .vdevs
-                .get(&name)
-                .is_none_or(|root| root.guid != status.pool_guid)
-        {
+    for (name, mut status) in decode::<Status>(stdout, "zpool status")? {
+        let root = status
+            .vdevs
+            .remove(&name)
+            .ok_or(ReadError::InconsistentIdentity)?;
+        if name != status.name || root.guid != decimal(&status.pool_guid)? {
             return Err(ReadError::InconsistentIdentity);
         }
-        if status.state.is_empty() {
+        if !status.vdevs.is_empty() || root.vdev_type != "root" || root.state != status.state {
             return Err(ReadError::InvalidOutput);
         }
-        let guid = decimal(&status.pool_guid)?;
-        if !guids.insert(guid) {
-            return Err(ReadError::InconsistentIdentity);
-        }
-        ids.insert(name, guid);
+        root.validate(&name, &mut guids)?;
+        roots.insert(name, root);
     }
     if let Some(list) = listed
-        && (list.len() != ids.len() || list.iter().any(|p| ids.get(&p.name) != Some(&p.guid)))
+        && (list.len() != roots.len()
+            || list
+                .iter()
+                .any(|p| roots.get(&p.name).is_none_or(|root| root.guid != p.guid)))
     {
         return Err(ReadError::InconsistentIdentity);
     }
-    Ok(ids)
+    Ok(roots)
 }
 
 #[derive(Deserialize)]
@@ -212,58 +229,4 @@ fn pool_features(
 
 fn property_guid(props: &BTreeMap<String, Property>) -> Result<u64, ReadError> {
     decimal(&props.get("guid").ok_or(ReadError::InvalidOutput)?.value)
-}
-
-#[derive(Deserialize)]
-struct DatasetDocument {
-    output_version: Object<Version>,
-    #[serde(deserialize_with = "unique_objects")]
-    datasets: BTreeMap<String, Dataset>,
-}
-
-#[derive(Deserialize)]
-struct Dataset {
-    name: String,
-    pool: String,
-    #[serde(deserialize_with = "unique_objects")]
-    properties: BTreeMap<String, Property>,
-}
-
-fn dataset_ids(capture: Capture<'_>, command: &str) -> Result<Identities, ReadError> {
-    let (stdout, stderr) = capture.complete()?;
-    let Object(doc) = serde_json::from_slice::<Object<DatasetDocument>>(stdout)
-        .map_err(|_| ReadError::InvalidOutput)?;
-    doc.output_version.0.check(command)?;
-    if !stderr.is_empty()
-        && !(command == "zfs list"
-            && doc.datasets.is_empty()
-            && stderr == b"no datasets available\n")
-    {
-        return Err(ReadError::InvalidOutput);
-    }
-    let fields = if command == "zfs list" {
-        DATASET_COLUMNS
-    } else {
-        DATASET_PROPERTIES
-    };
-    let mut ids = Identities::new();
-    let mut guids = BTreeSet::new();
-    for (name, dataset) in doc.datasets {
-        if fields
-            .split(',')
-            .any(|key| key != "name" && !dataset.properties.contains_key(key))
-        {
-            return Err(ReadError::InvalidOutput);
-        }
-        let guid = property_guid(&dataset.properties)?;
-        if name.is_empty()
-            || name != dataset.name
-            || name.split('/').next() != Some(&dataset.pool)
-            || !guids.insert(guid)
-        {
-            return Err(ReadError::InconsistentIdentity);
-        }
-        ids.insert(name, guid);
-    }
-    Ok(ids)
 }

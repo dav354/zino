@@ -18,9 +18,8 @@ pub const TIMEOUT: Duration = Duration::from_secs(10);
 pub const MAX_OUTPUT: usize = 4 << 20;
 const ZPOOL: &str = "/usr/sbin/zpool";
 const ZFS: &str = "/usr/sbin/zfs";
-pub(crate) const DATASET_COLUMNS: &str =
-    "name,guid,type,used,available,referenced,mounted,mountpoint,volsize";
-pub(crate) const DATASET_PROPERTIES: &str = "guid,compression,quota,encryption,keystatus";
+const DATASET_COLUMNS: &str = "name,guid,type,used,available,referenced,mounted,mountpoint,volsize";
+const DATASET_PROPERTIES: &str = "guid,compression,quota,encryption,keystatus";
 
 /// The complete set of host queries the explorer may run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
