@@ -95,7 +95,7 @@ Use GitHub milestones for the active release, issues linked to reviewed scenario
 
 ## Open decisions
 
-- Which Debian/OpenZFS combinations and output variants can the first parser prove safe? [ADR 0012](docs/decisions/0012-pool-summary-parser.md) covers the captured pool summary only. Verify unprivileged access separately for each additional probe.
+- Which Debian/OpenZFS combinations and output variants beyond the [OpenZFS 2.3.9 guest](tests/vm/README.md#inventory-probes-for-01) can we support? Verify unprivileged access and each command's output contract per [ADR 0003](docs/decisions/0003-zfs-cli-over-libzfs.md).
 - Decide how a managed service verifies additional identities without giving HTTP access to password hashes.
 - Which operations can safely support adoption, selective rollback or network changes? Leave the rest view-only. Agree on notification and backup behavior during outages.
 - Which targets have maintainers, test hardware and a sustainable CI cost? Revisit optional components only when a specific workflow needs them.
