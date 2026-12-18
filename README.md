@@ -1,0 +1,111 @@
+# zfsui
+
+**Build your perfect NAS. Keep it yours.**
+
+> [!WARNING]
+> **Design preview for v1.0 — no application has been released.** This repository currently contains the Nix development environment, project documentation and a [proposal for 0.1](openspec/changes/add-read-only-explorer/proposal.md). The features and commands below describe the intended experience. There is no binary, installer or live demo to run yet.
+
+Manage OpenZFS, SMB and NFS on the Debian server you already run. Keep your configuration files, automation and terminal. Add a single Rust binary when you want a web interface. Remove it when you don't.
+
+[Explore the interface](docs/UX.md) · [Choose a setup](#choose-your-setup) · [Preview the CLI](docs/CLI.md) · [Follow the roadmap](ROADMAP.md)
+
+## Your system is the source of truth
+
+Start a scrub over SSH. Open zfsui and see it in the task panel as **External**, with progress, throughput and estimated time remaining. Close the browser. Restart the web service. The scrub keeps running because OpenZFS owns it. When you return, zfsui finds it again.
+
+The same principle applies to configuration. A share created by Ansible stays visible but belongs to Ansible. A share you add through zfsui lives in a dedicated native fragment. If someone edits that fragment over SSH, you see a conflict and a diff before anything gets overwritten.
+
+No new NAS distribution. No configuration database to keep in sync. No mandatory container, cloud account, telemetry or internet connection.
+
+## Choose your setup
+
+Start with Debian and a working OpenZFS installation. Add only the services you want. These are starting points, not separate editions.
+
+| If you want…                        | Start with…                                                                              | Leave out…                                            |
+| ----------------------------------- | ---------------------------------------------------------------------------------------- | ----------------------------------------------------- |
+| A look around                       | **Demo** with synthetic pools, a degraded mirror and a running scrub                     | Host access, real disks and credentials               |
+| A second opinion on an existing NAS | **Read-only** foreground mode, local PAM login and an SSH tunnel                         | Service installation, new accounts and storage writes |
+| A home file server                  | **Home NAS** with Samba, SMART, snapshots and Apprise                                    | NFS, external identity and remote monitoring          |
+| Shared office storage               | **SOHO** with SMB permissions, Windows Previous Versions, OIDC and configuration history | A separate web password store and custom MFA          |
+| Storage for a Proxmox cluster       | **NFS** exports, dataset quotas, latency monitoring and scheduled replication            | A hypervisor on the NAS or a dedicated PVE plugin     |
+| An isolated network                 | **Offline** with local users, native timers, journald and local Git history              | An identity provider, Git remote and external APIs    |
+
+Mix these choices freely. A storage-only server does not need Samba. Adding SMB later should not change who manages your NFS exports. A server you already configured should not have to pass through a setup wizard.
+
+### Run once or stay installed
+
+```text
+zfsui demo                Try the interface with synthetic data
+zfsui serve --read-only   Inspect an existing server without provisioning it
+zfsui serve               Run in the foreground with your configuration
+zfsui install             Review a persistent systemd installation
+zfsui doctor              Explain detected capabilities and problems
+zfsui tasks follow        Watch the same work from your terminal
+zfsui uninstall           Remove the management layer, not your NAS
+```
+
+Prefer manual configuration? Supply your own TOML and native service definitions. Prefer a guided setup? Preview the generated files, service account, units and credential references before applying them. The service account runs the process; you sign in with your own identity. **Read-only is enforced in the backend**, not just by hiding buttons.
+
+The planned **Build your NAS** configurator on GitHub Pages generates package instructions and example configuration in your browser. Share a preset, not your secrets. The local wizard understands the same settings and can also inspect the host, detect conflicts and test integrations.
+
+### Bring your own infrastructure
+
+| Choose             | Options for your deployment                                                                                                                                                        |
+| ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Storage            | Manage existing pools or plan new mirrors and RAIDZ layouts. Use inherited properties, workload presets or explicit per-dataset settings.                                          |
+| Sharing            | SMB, NFS, both or neither. Keep external shares view-only and manage new shares through Samba includes and `exports.d`.                                                            |
+| Identity           | Existing Linux users via PAM, OIDC with your identity provider, or explicitly enable both. Delegate MFA and passkeys to the provider. Scope automation tokens separately.          |
+| Network access     | Local browser or SSH tunnel, or your own Caddy, Traefik or nginx reverse proxy for HTTPS.                                                                                          |
+| Secrets            | Protected files, systemd credentials or encrypted credentials supplied by your existing provisioning tools.                                                                        |
+| Notifications      | Local mail, webhooks or Apprise. Route a failed disk immediately, group routine completions and send a recovery notice when the pool is healthy again.                             |
+| Monitoring         | Live ZFS and kernel metrics, SMART, ZED events and journald. Keep the local view or consume the API and event stream from your own tools.                                          |
+| History and backup | Keep history off, use a local Git repository or push sanitized configuration to a private remote. Protect actual data separately with snapshots, replication and verified backups. |
+| Interface          | Standard or Advanced, light or dark, high contrast, custom palettes and adjustable density. The same permissions and safety checks apply in every view.                            |
+| Automation         | Use the CLI, versioned REST API, server-sent events, webhooks or a separately deployed extension. No native plugins loaded into the privileged process.                            |
+
+## From the first pool to a busy storage server
+
+**See what the host supports.** Inspect userland and kernel module versions separately. Compare the feature flags on two pools without enabling anything. Follow the storage tree from a degraded pool to the affected VDEV, or from a dataset to the ancestor that supplied its compression setting.
+
+**Choose how much detail to see.** Start with a Media Library preset, expand Advanced in the same dialog, and inspect the native command. Keep inherited values inherited. Before a change, review affected resources, file diffs, reloads and irreversible steps. A stale plan needs a fresh review.
+
+**Stay in context.** Keep tasks, system logs and ZFS events open below the current view. Follow a resilver while checking permissions on another dataset. Investigate a latency spike alongside the jobs and configuration changes that coincided with it.
+
+**Know what can be recovered.** Find space held by snapshots and clones. Restore a file without rolling back a dataset. Compare a working configuration with today's state. See the last successful replication and the last verified restore as two different facts.
+
+## Remove it anytime
+
+The release test is simple: remove zfsui, reboot and connect from another machine. Pools, files, native SMB and NFS exports, permissions and native maintenance timers must still work. The web UI, its API and optional zfsui-only integrations stop. You do not need a configuration export to keep running your own NAS.
+
+**Beyond 1.0:** dedicated Proxmox storage integration, iSCSI, NVMe/TCP, Prometheus and OpenTelemetry export, physical bay mapping, a performance flight recorder, eBPF diagnostics, MCP and additional platform backends are [later candidates](ROADMAP.md), not prerequisites for the first stable release.
+
+## Work on the project today
+
+On `x86_64-linux` or `aarch64-linux`, use Nix with flakes enabled. From the repository root:
+
+```sh
+nix develop
+just          # list recipes
+just fmt      # format and lint in place
+just check    # verify the tree and validate proposals
+```
+
+Alternatively, review `.envrc` and run `direnv allow`. Use `nix develop -c just check` for a single run. Nix reads Git-visible files: mark new paths with `git add -N <path>` before checking them.
+
+The default shell includes Cargo, rustc, rust-analyzer, rustfmt, Clippy, nextest, coverage and dependency tools, Git, OpenSpec, just and treefmt. `nix develop .#lab` adds QEMU and Playwright with browsers for future integration tests. Entering either shell does not start a VM or inspect your disks.
+
+## Read the plan
+
+| Question                                              | Document                                                 |
+| ----------------------------------------------------- | -------------------------------------------------------- |
+| Who is this for, and what stays outside the product?  | [Vision](VISION.md)                                      |
+| What belongs in each release, including later ideas?  | [Roadmap](ROADMAP.md)                                    |
+| What should an administrator be able to do?           | [Feature catalogue](docs/FEATURES.md)                    |
+| How should the interface behave?                      | [UX and design](docs/UX.md)                              |
+| What would a manual run or systemd install look like? | [CLI mock-up and operating modes](docs/CLI.md)           |
+| What runs with privileges, and who owns state?        | [Architecture and decision index](ARCHITECTURE.md)       |
+| Which libraries and native interfaces are planned?    | [Technology choices](ARCHITECTURE.md#technology-choices) |
+| How do clients, alerts and extensions fit together?   | [Integration examples](docs/INTEGRATIONS.md)             |
+| How do we work, commit and version changes?           | [Contributor and agent rules](AGENTS.md)                 |
+
+Start with the [0.1 proposal](openspec/changes/add-read-only-explorer/proposal.md) for the first implementation. Proposed scenarios are not evidence of shipped functionality.

@@ -1,0 +1,146 @@
+# Integration examples
+
+These are planned contracts and examples, not current endpoints or valid installation files. The [roadmap](../ROADMAP.md) defines when to review them. The [technology choices](../ARCHITECTURE.md#technology-choices) explain which dependencies belong on the host.
+
+## Shared API and events
+
+The web UI, CLI, Proxmox adapter, external services and optional MCP client should use the same permission checks. Publish OpenAPI from the versioned API. Use protected Unix sockets locally and HTTPS remotely. Never expose the privileged helper as an extension API.
+
+| Example interface                                | Consumer and intent                                                                                                           |
+| ------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------- |
+| `GET /api/v1/pools`, `GET /api/v1/datasets`      | Read authorized inventory without importing it.                                                                               |
+| `GET /api/v1/summary`                            | Homepage widget: hostname, health, pool counts, used and total bytes, alerts and running tasks, limited to visible resources. |
+| `GET /api/v1/tasks`, `GET /api/v1/events`        | Load current work, then follow authorized changes over SSE. Recover gaps by reading current state.                            |
+| `POST /api/v1/pools/tank/scrub`                  | Future explicit maintenance action. Not part of the read-only explorer.                                                       |
+| `POST /api/v1/volumes`, `POST /api/v1/snapshots` | Future scoped operations for clients such as PVE, still subject to validation and policy.                                     |
+
+A successful scrub can notify a backup service without coupling the two services. Example event payload:
+
+```json
+{
+  "version": 1,
+  "event": "pool.scrub.completed",
+  "pool": "tank",
+  "duration_seconds": 8421,
+  "errors": 0,
+  "repaired_bytes": 0
+}
+```
+
+Other event families include `pool.health.changed`, `pool.scrub.started`, `pool.trim.completed`, `dataset.created`, `dataset.property.changed`, `snapshot.created`, `disk.smart.warning`, `share.created` and `task.started`, `task.completed`, `task.failed`. Define identity, replay and deduplication semantics before relying on delivery for automation. A replayed event must not start a second destructive operation.
+
+## External service example: UPS monitoring
+
+A Debian package could ship `zfsui-nut`, its own systemd unit, a private socket and a TOML manifest. The service can be written in any language. It is installed, logged and upgraded by the host, not by an in-process plugin loader.
+
+```toml
+[extension]
+id = "nut"
+name = "UPS Management"
+version = "1.2.0"
+api_version = 1
+
+[service]
+unit = "zfsui-nut.service"
+socket = "/run/zfsui-nut/api.sock"
+
+[ui]
+section = "system"
+page = "ups"
+title = "UPS"
+icon = "battery"
+
+[permissions]
+scopes = ["system.read", "events.subscribe", "tasks.create"]
+```
+
+The manifest requests permissions. Only an administrator grants them. Authenticate the service independently of its claimed name. Restrict its tasks to its own origin. A UPS self-test appears next to native tasks and uses the same theme. A declarative widget might return `{"type":"gauge","title":"UPS Battery","value":93,"unit":"%","status":"healthy"}`. Render known components in the core; never evaluate third-party JavaScript. An unavailable extension must not block pool discovery. Start with a reference service and events; richer pages can follow later.
+
+## Authentication and credentials
+
+Use existing PAM accounts for manual access. A managed deployment can select PAM, OIDC or explicitly enable both. This example opts into both; it does not prescribe a mandatory group or create any of these identities.
+
+```toml
+[auth]
+default_provider = "oidc"
+
+[auth.pam]
+enabled = true
+allowed_groups = ["nas-admins"]
+
+[auth.oidc]
+enabled = true
+issuer = "https://auth.home.arpa/application/o/zfsui/"
+client_id = "zfsui"
+client_secret = "credential:oidc-secret"
+scopes = ["openid", "profile", "email", "groups"]
+groups_claim = "groups"
+auto_redirect = true
+
+[auth.oidc.roles]
+nas-admins = "admin"
+nas-operators = "operator"
+nas-monitoring = "viewer"
+```
+
+Use a local test IdP for group mapping, missing claims, expired sessions, wrong issuer and outages. Mapping uses issuer and subject, not email. Authelia, Authentik, Keycloak and Entra ID are potential providers. OIDC is not proof of MFA: enforce MFA at the provider. When storage for the provider's VM is unavailable, recovery must still be possible through a trusted local administrator, never an automatic downgrade.
+
+Use `credential:` references for SMTP, Apprise and webhook tokens as well. SOPS, agenix, sops-nix, Vault Agent, Bitwarden Secrets Manager, Ansible Vault or `systemd-creds` can provision the protected source without provider-specific code. See [the CLI mock-up](CLI.md) for the service boundary.
+
+## Notification routing
+
+A destination defines delivery, a rule selects events and a template renders approved fields. Let Apprise handle services such as Signal, Telegram, Discord and Gotify instead of building each connector. A rule can send a separate webhook to n8n or an MQTT message to Home Assistant.
+
+```toml
+[[notifications.targets]]
+name = "homelab"
+type = "apprise"
+url = "https://apprise.home.arpa"
+key = "credential:apprise-key"
+tag = "storage"
+
+[[notifications.targets]]
+name = "admin"
+type = "sendmail"
+recipient = "admin@example.org"
+
+[[notifications.rules]]
+name = "Critical storage events"
+events = ["pool.degraded", "disk.failed"]
+targets = ["homelab", "admin"]
+cooldown = "15m"
+repeat = "6h"
+```
+
+Example MiniJinja message for a pool event:
+
+```text
+{{ severity }} · {{ hostname }}
+Pool: {{ pool.name }} ({{ pool.health }})
+Time: {{ timestamp }}
+{{ message }}
+{{ dashboard_url }}
+```
+
+Preview with synthetic data. Missing fields or invalid templates should be reported before activation. Show an event-by-target matrix and distinguish delivery tests, incident reminders, retries and recovery notices. Accept events from ZED, systemd and scripts through `zfsui notify` even if `serve` is stopped.
+
+## Proxmox: keep data traffic off the API
+
+Install a small adapter on the PVE nodes, not a hypervisor stack on the NAS. Verify the supported plugin schema and Perl adapter requirements against the targeted PVE version. Prefer built-in NFS where adequate. Compare the plugin with existing SSH-based ZFS over iSCSI before duplicating transport logic.
+
+Example storage definition: `nas01-vm`, HTTPS endpoint, token restricted to `tank/proxmox`, selected nodes, iSCSI transport, volume block size, compression inheritance and thin provisioning. A disk request provisions a zvol and target mapping. Grow changes volume size; snapshot, clone and rollback require dependency checks. Deletion must validate detachment and remove the correct mapping before destroying a volume. Existing guest traffic goes directly to Linux LIO or, later, `nvmet`. Warn that uninstalling zfsui removes API-driven management, even if an existing kernel export remains usable.
+
+## Static configurator and local setup
+
+Use the same generated `schema.json`, feature descriptions and versioned TOML presets for both flows. On GitHub Pages, offer **Try live demo**, **Build your NAS** and **Install**. A link such as `/configurator/#preset=proxmox&theme=gruvbox` should contain only public preset names. No network request should carry the visitor's settings. Generate per-distribution package instructions, sample TOML, proxy snippets, OIDC redirects and systemd drop-ins in the browser. Output placeholders for all secrets. Do not pipe downloaded configuration directly into an installer.
+
+The local wizard adds capability detection, validation against existing state, conflict reporting, identity and notification tests and a reviewed apply step. Detect the actual network backend (for example NetworkManager or systemd-networkd), resolver and time service (for example systemd-timesyncd or chrony); never require a migration merely to enable the UI.
+
+## Optional diagnostics and MCP
+
+- **Disabled by default.** No required AI service or external model. A local `zfsui mcp` process could use stdio and the normal application policy.
+- **Read only:** `get_pool_health`, `get_dataset_properties`, `get_arc_stats`, `get_io_latency`, `get_disk_health`, `get_zfs_events`, `get_task_history`, `get_metrics_range` and `analyze_configuration` expose scoped, sanitized evidence.
+- **Diagnostics:** `run_trace` accepts only reviewed profiles with tracepoint, device, memory, output and duration limits. Expose trace status and results through the task panel.
+- **Assisted administration:** `propose_change` prepares a normal plan, not a write. Exclude destructive actions, disabling synchronous writes, arbitrary commands and generated BPF scripts. Offer **Reject**, **Apply** and **Apply and monitor** to the authorized human, not to the model.
+
+Example: a latency spike overlaps a scrub and replication. Show queue times, drive health, network and configuration changes on one timeline. Suggest separating schedules and comparing metrics before and after the approved change. A correlation is not proof of cause. The same investigation must be possible without MCP.

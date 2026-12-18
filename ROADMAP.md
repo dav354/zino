@@ -1,0 +1,103 @@
+# Roadmap
+
+Only the local development setup and planning documents exist. The [0.1 proposal](openspec/changes/add-read-only-explorer/proposal.md) is the next review, not a release. Versions below order the work; they are not dates or promises of platform support. Keep the long tail here, not in hundreds of speculative issues.
+
+## Release sequence
+
+### 0.0.1 — prove the path through the system
+
+An internal checkpoint inside 0.1, not a required public tag. The Nix shells and formatting checks are in place. Next: a small Rust workspace, GitHub Actions smoke checks, disposable Debian 13 QEMU guest with real OpenZFS on virtual disks, captured JSON fixtures, read-only backend, first API response and a browser-rendered pool summary. Compare what the browser shows with what the guest reports.
+
+### 0.1 — read-only ZFS explorer
+
+- Deliver [host discovery](openspec/changes/add-read-only-explorer/specs/host-discovery/spec.md) for OpenZFS versions, CLI support and per-pool flags, plus [pool and dataset inventory](openspec/changes/add-read-only-explorer/specs/zfs-inventory/spec.md).
+- Build the [dashboard, tree and read API](openspec/changes/add-read-only-explorer/specs/explorer-ui/spec.md), shared configuration schema and validation. Support [foreground PAM access and an isolated demo](openspec/changes/add-read-only-explorer/specs/explorer-access/spec.md).
+- **Exit:** fixture, API, Debian guest and Playwright scenarios pass. Changes made over SSH appear on refresh. Direct write attempts fail below the UI. The demo never touches the host. See the [task breakdown](openspec/changes/add-read-only-explorer/tasks.md).
+
+### 0.2 — watch work happen
+
+- Add a persistent, resizable task and log panel, central status sampling, reconnectable SSE, journald history, ZED events, live ARC, CPU, pressure, network and disk I/O. Track scrubs, TRIM, resilvers and external activity even when the initiator is unknown. Add CLI status, task listing and follow views.
+- Explore a scoped Homepage summary endpoint and OIDC with a local test provider, group mapping, expired sessions and provider outage tests before adding write roles.
+- Publish static docs and a safe online demo if ready. Consider a monitoring alpha for Hardwareluxx. Establish light/dark themes, density and the color token contract.
+- **Exit:** start a scrub over SSH, close the browser, restart the service, reconnect two clients and recover one live task without interrupting or duplicating it.
+
+### 0.3 — controlled ZFS writes
+
+- Introduce the privileged write boundary, operator permissions, change plans, CLI previews and explicit destructive confirmation. Show known dependencies before operations.
+- Pools, import/export, mirror and RAIDZ layouts, VDEV expansion and replacement, device failure and resilver, scrub and TRIM controls, filesystems, zvols, recursive properties and inheritance, quotas, reservations, encryption and key handling, snapshots, comparisons, clones and rollback.
+- Add deterministic guided pool layout comparisons, optional hardware checks, versioned workload presets and advanced controls. Trial Ubuntu LTS in the VM matrix.
+- **Exit:** VM tests cover successful changes, stale plans, interruption, failure and refusal, including attempts against system disks. Restore a test file and verify its contents. Do not ship untested destructive operations.
+
+### 0.4 — native file sharing
+
+- Samba includes, NFS exports, effective versus saved configuration, external and conflicting shares, explicit adoption previews, `sharesmb` and `sharenfs` detection, mount guards and session visibility. Native users, groups, UID/GID, POSIX ACLs and a combined dataset and share wizard.
+- Investigate Windows Previous Versions via `shadow_copy2` and snapshot schedules. Verify the native NFS `mountpoint` guard. Offer a browser-only GitHub Pages configurator that downloads a plan with packages, commands, TOML, systemd snippets, proxy examples and OIDC redirects. Never collect host credentials online.
+- **Exit:** another VM mounts both protocols, tests allowed and denied access, reconnects after reboot and verifies that external configuration survives. An unmounted dataset never exposes the underlying directory.
+
+### 0.5 — maintenance and integration
+
+- Native scrub, TRIM, snapshot, retention and SMART schedules; long tests, disk temperatures and health. Reuse existing timers and detect duplicates. Narrow host controls: relevant services, logs, hostname, clock, power actions and backend-aware network status. Keep DNS, firewall and kernel or package updates external.
+- Require an independent rollback timer and reconnect confirmation before enabling any supported network edits. Otherwise keep network state read-only.
+- Add Apprise targets, routing, MiniJinja templates, retries, recovery messages, maintenance windows, history, tests and external heartbeat monitoring. Support protected files and systemd credentials. Extend login profiles with audited local recovery, trusted reverse proxy settings and automation tokens.
+- Add the [CLI setup and install flow](docs/CLI.md): keep manual foreground use, offer optional configuration, and provision a non-login service account, systemd units, restricted helper socket and scoped credentials only when requested. Test idempotent install, manual configuration and safe uninstall. Explore a generic Linux binary. Expand theme selection, Base16/Base24 palette import, live preview and per-user layout settings.
+- **Exit:** maintenance runs with the UI stopped. Test failed delivery and recovery, lost identity provider, missing secrets and removal of the UI. Check native jobs after reboot.
+
+### 0.6 — explain changes and rehearse recovery
+
+- Optional local Git history, redacted external change detection, diffs, tags, remote backup and selective restore. Add NAS Doctor, space breakdown, growth projections, restore verification, a standalone rebuild guide, encrypted recovery export and a reviewable redacted support bundle with Markdown or BBCode excerpts.
+- Correlate latency regressions with Git changes, journal events and tasks. Compare, investigate or propose a selective revert, then monitor the result. Explore snapshot browsing, individual file and directory restore, temporary clones and read-only recovery shares. Demonstrate mixed SSH and UI changes followed by uninstall.
+- **Exit:** survive an offline Git remote, full system partition and missed events. Restore selected configuration on a fresh VM without copying secrets or pretending to restore data. Verify the separate key recovery procedure.
+
+### 0.7 — stable interfaces for other tools
+
+- Stabilize REST v1, generated OpenAPI, event and task schemas, CLI, webhooks, scoped tokens and local sockets. Start with the [extension manifest and reference service](docs/INTEGRATIONS.md), reviewable permissions, simple widgets and SDK. Leave rich third-party pages for later. Share secret-free community presets via URL fragments and review declarative themes, presets and notification rules through GitHub pull requests.
+- Trial Rocky Linux and AlmaLinux. Document service names, security policy differences and capability failures.
+- **Exit:** a separately upgraded reference extension adds a view and task, cannot escape its grants, and can crash without breaking storage. Validate client compatibility and revocation.
+
+### 0.8 — replication and verification
+
+- ZFS send/receive over SSH, source and destination selection, initial and incremental transfers, progress, interruption and resumption where supported, retention, scheduling and remote status. Separate replication success from verified restore. Compare built-in needs with sanoid and zrepl integration.
+- **Exit:** interrupt a two-guest transfer, recover without destroying an unrelated destination, verify restored data, and demonstrate bounded access and safe retention when snapshots are shared.
+
+### 0.9 — hardening and beta
+
+- Measure release binary size and idle memory against the [footprint targets](VISION.md#measure-the-footprint). Review privilege separation, authorization, proxy trust, API input, secret handling, concurrent operations and upgrade paths. Run failure injection, longer hardware trials, accessibility and density reviews. Trial Fedora and openSUSE Leap. Document unsupported combinations rather than weakening checks.
+- **Exit:** reproduce degraded pool, bad drive, missing mount, lost connectivity, exhausted disk space and host restart scenarios. Resolve release-blocking data loss and access-control risks before a release candidate.
+
+### 1.0 — stable Debian storage management
+
+- Publish the tested support matrix, binary and Debian packaging, install/uninstall and upgrade paths, admin guide, API reference, recovery instructions, troubleshooting and changelog. Evaluate a Nix package separately from runtime support.
+- **Exit:** install without Nix on clean Debian, check for `/nix/store` references, upgrade an existing installation, run a long soak, then remove zfsui and reboot. Verify pools, SMB/NFS access and native timers from a second machine. Repeat for every officially supported target. No BSD or optional integration blocks 1.0.
+
+## Later candidates — retain, do not schedule yet
+
+| Area                             | Work to evaluate                                                                                                                                                                                             | Evidence needed before promotion                                                                                                                                  |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Block storage and Proxmox VE     | iSCSI via Linux LIO first, PVE storage plugin with dataset-scoped credentials, then NVMe/TCP via `nvmet`. Map VM disk create, grow, snapshot, clone, rollback, detach, delete and status to zvol operations. | Verify the current PVE plugin contract, node access and fencing. Test mapping cleanup, retries and denial outside the delegated subtree on a disposable PVE node. |
+| Dependency map                   | Disks → VDEVs → pools → datasets → shares, VM disks, replication and snapshot policies. Extend the early impact list to an interactive graph.                                                                | Show unknown consumers explicitly and test stale external data.                                                                                                   |
+| Physical layout                  | Enclosure and bay maps, stable device IDs, temperatures, manual slot overrides, SES and locate LEDs.                                                                                                         | Match serial, WWN, by-id path and VDEV GUID after reboot and hot swap on real hardware.                                                                           |
+| Observability                    | Bounded local history, downsampling, latency histograms, Prometheus/VictoriaMetrics, OTLP metrics/logs/traces, Grafana/Tempo, journald to Vector/Loki and optional SNMP.                                     | Publish idle cost, retention and export privacy. No mandatory monitoring stack.                                                                                   |
+| Advanced diagnostics             | Performance analyzer, opt-in eBPF/bpftrace profiles and a flight recorder around latency, checksum, OOM, network, SMART, degraded pool and replication events.                                               | Bound duration, privileges and output. Correlate pre/post metrics with logs, tasks and ZFS events.                                                                |
+| MCP and assisted administration  | Disabled, read-only, bounded diagnostics, then suggested change plans. Explore local AI clients for tuning and debugging.                                                                                    | No autonomous writes, arbitrary commands or unreviewed traces. Show evidence, risk and approval in the normal UI.                                                 |
+| Automation and dashboard clients | Homepage widget API, MQTT discovery for Home Assistant, n8n, Ansible collection, Terraform provider and Stylix palette import.                                                                               | Use the same scoped API and events as other clients.                                                                                                              |
+| Community services               | Restic, Borg, rclone, sanoid, zrepl, Proxmox Backup Server, NUT/UPS, fan control, IPMI, Tailscale, Grafana panels and external container dashboards.                                                         | Separate service lifecycle and permissions. Never absorb app, container or VPN management into core.                                                              |
+| Nix and developer experience     | Package, optional NixOS service module, declarative mode exporting Nix rather than editing generated files. Consider one-command demo and VM lab entry points.                                               | Prove generated configuration remains untouched, and Debian remains independent of Nix.                                                                           |
+
+## Platform strategy
+
+Debian 13 with administrator-installed OpenZFS is the reference. Ubuntu LTS is the next primary candidate. Rocky, AlmaLinux, RHEL, Fedora and openSUSE Leap need their own tests before any secondary support claim. Arch, Tumbleweed and other systemd distributions are community candidates. Track kernel/module compatibility, service names, SELinux/AppArmor, packaging and networking independently of the distro label. Run a shared VM suite across OS images and compare native configuration before install and after uninstall. Primary support needs packages and upgrade tests; secondary targets need VM coverage and documented limits, with RPMs where justified. Community ports use a generic binary or community packaging.
+
+Keep FreeBSD open as a future native backend: try ZFS-only first, then evaluate rc.d, syslog, periodic, GEOM, CTL, BSD NFS and Samba. Revisit priority if a maintainer appears. OmniOS and OpenIndiana are experimental community possibilities, with SMF, illumos ZFS output, native SMB, COMSTAR and DTrace to investigate. No parity promise. Windows, macOS and Oracle Solaris are outside the server plan.
+
+## Delivery on GitHub
+
+Use GitHub milestones for the active release, issues linked to reviewed scenarios and optionally a project board. Future Actions: fast formatting, Clippy, unit and fixture checks on changes; isolated Debian smoke and browser tests on pull requests; multi-VM and fault tests nightly; upgrade, recovery and uninstall checks for releases. Do not run untrusted contributions on a privileged persistent KVM host. Evaluate Astro/Starlight on GitHub Pages for static documentation, demo guidance, integration recipes, configuration and API references, and the secret-free configurator. No workflows or release automation exist yet.
+
+## Open decisions
+
+- Which Debian/OpenZFS combinations and output variants can the first parser prove safe? Which probes run without a helper? Decide on evidence from the guest.
+- Verify PAM account checks and session expiry for a foreground user versus a managed service. Decide how to verify additional identities without giving HTTP access to password hashes.
+- Which operations can safely support adoption, selective rollback or network changes? Leave the rest view-only. Agree on notification and backup behavior during outages.
+- Which targets have maintainers, test hardware and a sustainable CI cost? Revisit optional components only when a specific workflow needs them.
+
+See the [catalogue](docs/FEATURES.md) for behavior, [architecture](ARCHITECTURE.md) for boundaries and [AGENTS.md](AGENTS.md) for versioning and changelog rules.

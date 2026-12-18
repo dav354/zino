@@ -1,0 +1,157 @@
+# CLI and deployment modes
+
+**Design mock-up only.** These examples show how to try, configure and install zfsui. No commands are available yet.
+
+## Try, run or install
+
+```text
+$ zfsui --help
+Usage: zfsui <command>
+
+  demo                 Explore synthetic data without accessing the host
+  serve [--read-only]  Run the web interface in the foreground
+  setup                Review local configuration choices and a setup plan
+  install              Review and install the systemd service
+  uninstall            Remove the management service, keep native storage
+  helper               Handle allowlisted local operations (internal service)
+
+  doctor               Check capabilities and explain missing prerequisites
+  status               Summarize the current host and pools
+  tasks                List current and recent work
+  tasks follow         Follow task progress and logs
+  auth                 Inspect authentication, test OIDC or initiate recovery
+  notify               Submit a notification from a script or service
+  recovery             Review a recovery export for selective restoration
+  mcp                  Start the optional, separately authorized MCP adapter
+```
+
+The original CLI sketch used `install` for the systemd path. A separate `setup` entry point is a proposal for people who want a configuration but no installer. It could also be an interactive step of `install`. There is no need for a second daemon implementation: systemd supervises the same foreground `serve` process.
+
+### 1. Explore without a NAS
+
+```text
+$ ./zfsui demo
+Demo · synthetic pools · no host access
+```
+
+Explore the [sample inventory](FEATURES.md#inspect-an-existing-nas) without signing in.
+
+### 2. Run manually on an existing machine
+
+```text
+$ ./zfsui serve --read-only
+Mode       foreground · read-only
+Listen     http://127.0.0.1:8080
+Login      existing Linux account via PAM
+Install    none
+```
+
+Run under an existing unprivileged account. Open the loopback address locally or use an SSH tunnel; a tunnel does not replace PAM login. Never expose a plaintext login form on the LAN. Stop the foreground process to end the UI and its sessions. The [0.1 access contract](../openspec/changes/add-read-only-explorer/specs/explorer-access/spec.md) also applies without `--read-only`.
+
+### 3. Prepare configuration without taking over the host
+
+```text
+$ zfsui setup
+Deployment       Foreground / systemd
+Web login        Existing PAM accounts / OIDC / both
+Allowed users    Select existing accounts or groups
+Service account  Reuse / create a non-login account (systemd only)
+Secrets          Existing protected files / systemd credentials
+Next             Preview / save configuration / cancel
+```
+
+The local wizard is optional. A person using Ansible or a text editor can provide the same settings manually. Choose which existing users or groups may sign in and their roles. Creating a human Linux account is a separate, explicit administration action, never a side effect of choosing a login provider. Inspect existing files, show conflicts and validate the plan before saving. Saving a configuration alone does not enable a service.
+
+### 4. Install a persistent service
+
+```text
+$ zfsui install
+Proposed changes on nas01
+  + create non-login service account zfsui
+  + write /etc/zfsui/config.toml
+  + write /etc/systemd/system/zfsui.service
+  + attach selected credentials using LoadCredential=
+  = reuse operator-selected PAM accounts for web login
+  = leave pools, shares and maintenance timers unchanged
+Apply these changes? [y/N]
+```
+
+Review the plan with administrative privileges. A pre-existing account or unit is not automatically owned by the installer. Re-running an unchanged installation should have an empty diff. Add `zfsui-helper.service` only when required by the [privilege model](decisions/0004-privilege-separation.md).
+
+Illustrative unit fragment for a deployment with OIDC enabled:
+
+```ini
+[Service]
+User=zfsui
+ExecStart=/usr/local/bin/zfsui serve --read-only
+LoadCredential=oidc-secret:/etc/zfsui/secrets/oidc-client-secret
+```
+
+Omit `LoadCredential=oidc-secret:…` for a PAM-only installation. Choose web login identities separately from `User=` as described in [ADR 0009](decisions/0009-oidc-authentication.md).
+
+Source secrets can be root-owned `0600` files below a `0700` directory. These permissions are not encryption. Resolve `credential:oidc-secret` from the service's `$CREDENTIALS_DIRECTORY`, not the original file. Evaluate `LoadCredentialEncrypted=` with a recovery plan for machine-bound material. Never pass secret values on a command line. Supply credentials only to services that use them.
+
+### 5. Remove the management layer
+
+```text
+$ zfsui uninstall
+Remove   managed web and helper units, sockets and service registration
+Review   owned service account, private configuration, credentials and history
+Keep     users, pools, datasets, shares, native drop-ins and maintenance timers
+```
+
+Preview ownership and dependencies. Preserve externally provisioned accounts, secrets and files. Separate stopping the service from purging private state. Verify access from another machine after removal and reboot.
+
+## Inspect and troubleshoot
+
+```text
+$ zfsui doctor
+Host                 Debian 13 · systemd
+OpenZFS userspace    2.3.x
+OpenZFS module       2.3.x
+JSON probes          pool status: yes · pool list: yes · dataset get: denied
+Pool tank            feature@large_blocks: active
+Pool backup          feature@large_blocks: disabled
+Samba                smbd.service · external configuration
+NFS                  not installed · optional
+Tracing              bpftrace unavailable · optional
+```
+
+Use `doctor` to explain [probe results](../ARCHITECTURE.md#zfs-capabilities-host-support-is-not-pool-state), `status` for a health summary and `tasks follow` to stream progress.
+
+```text
+$ zfsui auth status
+$ zfsui auth oidc test
+$ zfsui auth recovery --ttl 15m
+$ zfsui notify --event pool.degraded --pool tank
+$ zfsui notify --stdin < event.json
+$ zfsui notify --severity warning --title Backup --message "Remote server unavailable"
+$ zfsui recovery import nas01-backup.tar.zst
+```
+
+The recovery command under `auth` would require an authorized local administrator, expire and leave an audit entry. It is not an automatic PAM fallback when the IdP is down. `recovery import` concerns configuration, starts with a plan and never restores deleted data from Git. `notify` can work without a running web UI if the binary and configuration remain installed.
+
+## Future developer commands
+
+These are proposed recipe names, not product commands. Today `just` lists only `fmt` and `check`. Add recipes only alongside their implementation:
+
+- `just dev`, `just demo`, `just test`, `just lint` for the workspace.
+- `just vm-up`, `just vm-ssh`, `just vm-reset`, `just vm-down` for disposable guests.
+- `just test-zfs`, `just test-smb`, `just test-nfs`, `just test-replication`, `just test-e2e` and `just test-all` for scenarios.
+- `just test-vm debian` and `just test-all-distros` for the platform matrix.
+- `just build-release` and `just build-deb` for artifacts; consider `nix run .#demo` and `nix run .#testlab` once those targets work.
+
+## Configuration layout under consideration
+
+```text
+/etc/zfsui/
+  config.toml
+  config.d/         ordered overrides, e.g. 10-server.toml and 90-local.toml
+  themes/           color tokens
+  notifications.d/  destinations and routing
+  templates/        message templates
+  extensions.d/     external service manifests
+  secrets/          protected source files, never part of a history export
+```
+
+Define deterministic precedence, schema validation and which changes can reload before relying on overrides. See [static configurator and local setup](INTEGRATIONS.md#static-configurator-and-local-setup) for the two configuration workflows.

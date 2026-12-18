@@ -1,0 +1,149 @@
+# Architecture
+
+This document describes the intended system. Only the development environment exists. Accepted ADRs set design constraints; proposed ADRs still need review. Candidate libraries, command names and paths below illustrate the boundaries, not a shipping API.
+
+## One executable, distinct trust boundaries
+
+```mermaid
+flowchart TD
+  B[Browser] --> W[Unprivileged web service]
+  C[CLI or API client] --> W
+  X[External service] --> W
+  W --> P[Authentication and policy]
+  P --> Q[Read models and change plans]
+  Q --> D[Isolated demo fixtures]
+  Q --> R[Unprivileged host readers]
+  Q --> H[Typed local helper socket]
+  H --> Z[OpenZFS adapter]
+  H --> S[Sharing adapter]
+  H --> L[Platform adapter]
+  R --> N[Native state]
+  Z --> N
+  S --> N
+  L --> N
+  A[SSH and configuration management] --> N
+```
+
+Choose the live or fixture adapter at startup. Construct only the selected backend so a request cannot switch sources. See the [isolation scenarios](openspec/changes/add-read-only-explorer/specs/explorer-access/spec.md#requirement-isolated-demo).
+
+## Technology choices
+
+Use Rust and a small Cargo workspace. The following is the intended stack, not a list of installed dependencies. Start with the named choices rather than reopening the entire stack for each feature. Where alternatives remain, resolve them in the change that first needs them. No mandatory Node, Python, container, separate web server, cloud or storage database on the NAS.
+
+| Area                      | Preferred approach                                                                                        | Boundary or remaining choice                                                                                                                                                        |
+| ------------------------- | --------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| HTTP and async            | Axum (`axum`) on Tokio (`tokio`), REST for requests and SSE for one-way updates                           | No per-browser polling loop. The UI consumes the same versioned API as other clients.                                                                                               |
+| Web UI                    | Askama (`askama`) for compile-time HTML templates, HTMX and small vanilla JS enhancements, custom CSS     | Embed HTML, icons, scripts and styles with `include_bytes!` or `rust-embed`. No CDN.                                                                                                |
+| Native queries            | `tokio::process::Command`, Serde (`serde`) and `serde_json`                                               | Fixed executable and argument vector, typed JSON fixtures, no shell and initially no `libzfs` bindings.                                                                             |
+| Application configuration | TOML, Rust types and `schemars` for JSON Schema                                                           | Generate one schema for server validation, local setup, static configurator and reference docs. Keep native NAS state out of it.                                                    |
+| Sessions and local login  | `tower-sessions`, PAM via `pam` or `pam-client`                                                           | Verify binding and account-management behavior on Debian before selecting one. Session state is not a storage database.                                                             |
+| Single sign-on            | `openidconnect`, authorization code with PKCE                                                             | Map issuer and subject to identity, group claims to permissions. MFA belongs to the provider.                                                                                       |
+| Transport and secrets     | `rustls` for TLS, `secrecy` for sensitive values, systemd credentials                                     | These do not replace trusted proxy checks, explicit redaction or a separate key recovery plan.                                                                                      |
+| Linux services            | `zbus` for systemd D-Bus operations, Rust `tracing` and journald for structured logs                      | Systemd supervises processes. ZED supplies event hints, not continuous metrics.                                                                                                     |
+| Notifications             | MiniJinja (`minijinja`) for operator-editable messages and Apprise via HTTP API or local CLI for delivery | Keep runtime message templates separate from Askama UI templates. Only expose approved fields to templates.                                                                         |
+| Configuration history     | Optional system Git CLI and existing SSH transport                                                        | `git2` (libgit2) and `gix` (Rust) are alternatives, not additional requirements. Consider `age` for separate encrypted recovery archives, never for putting credentials in history. |
+| Deep diagnostics          | Optional `bpftrace` with reviewed profiles                                                                | Consider `libbpf-rs` later to embed selected eBPF programs. Neither is required for basic metrics.                                                                                  |
+| Public documentation      | GitHub Pages; Astro with Starlight is the suggested generator                                             | Build tooling belongs on the docs builder, not the NAS.                                                                                                                             |
+
+### Workspace and test layout
+
+Keep policy and typed resources independent of rendering and OS calls. The suggested split is `crates/zfsui` for entry points, `core` for policy and resources, `api` for clients, `system` for native adapters and `web` for rendering. Start with modules where separate crates add no value. All compile into one binary. Plan `ui/{templates,static,components}`, `tests/{fixtures,integration,e2e,vm,scenarios}`, and later `packaging/{debian,systemd}`. Extract shell, package and checks into `nix/` only as the flake grows. No empty workspace or stub services are needed during planning.
+
+Keep `cargo build --release` possible without Nix. The pinned development shell supplies Clippy, rustfmt, rust-analyzer, cargo-nextest, cargo-deny, cargo-audit and cargo-llvm-cov. It uses the starter's Alejandra through treefmt for Nix, not a second Nix formatter. The lab pairs QEMU/KVM with Playwright. Follow the [operating modes](docs/CLI.md) and [integration examples](docs/INTEGRATIONS.md) when planning client-facing code.
+
+## Read path: what is true now?
+
+1. Authenticate the requester and determine which resources and probes are in scope.
+2. Run fixed queries with bounded duration, output and diagnostic detail. Keep the [discovery error](openspec/changes/add-read-only-explorer/specs/zfs-inventory/spec.md#scenario-discovery-error) in the adapter result through serialization.
+3. Normalize IDs, units, health and property sources once for the browser, CLI and API. Share short-lived, timestamped samples, but filter resources, events, errors and logs per caller.
+4. Refresh on demand from the [native sources](docs/decisions/0002-system-as-source-of-truth.md). Keep property provenance separate from actor attribution.
+
+Initial Debian guest probes: `zpool status -j`, `zpool list -j`, `zfs list -j` and `zfs get -j`. Test property sources, alternative units, missing fields, malformed output and unknown flags.
+
+### ZFS capabilities: host support is not pool state
+
+`SystemCapabilities` describes the observed host: ZFS, Samba, NFS, service manager, SELinux/AppArmor status, package manager and network backend. Keep the specific probes in the corresponding adapter. A single `Option` or boolean can lose the reason a probe failed. Distinguish absent, unsupported, denied and unknown from a positive result; retain observation time and diagnostic context.
+
+| Scope                                  | Read-only evidence                                                                                                                                                                         | Interpretation                                                                                                                                                                                                                                                                                                            |
+| -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Host: `ZfsCapabilities`                | [`zfs version`](https://manpages.debian.org/trixie/zfsutils-linux/zfs.8.en.html), JSON if supported                                                                                        | Keep userland and loaded kernel module versions separately, including distribution suffixes. Surface mismatches or missing evidence; do not infer every feature from a version threshold.                                                                                                                                 |
+| Host: CLI support                      | Run the actual allowlisted read queries, check exit status and validate the shape of each response                                                                                         | Backports and partial JSON support are possible. Support for `zpool status -j` says nothing about `zfs get -j`. An access error is not proof of an unsupported flag.                                                                                                                                                      |
+| Pool: `PoolCapabilities` keyed by GUID | Filter [`zpool get -j all <pool>`](https://manpages.debian.org/trixie/zfsutils-linux/zpool-get.8.en.html) for `compatibility`, `readonly`, `feature@…` and `unsupported@…` where available | Record [feature states](https://manpages.debian.org/trixie/zfsutils-linux/zpool-features.7.en.html) per pool. `disabled` means not enabled, `enabled` permits use, `active` means the feature affects the on-disk format. Preserve unfamiliar states and unsupported-feature reasons. Missing evidence is not `disabled`. |
+
+Per-pool compatibility settings constrain feature enablement; they do not prove which flags are active. Refresh pool evidence with inventory and invalidate host observations after tool or module changes. Combine the [discovery results](openspec/changes/add-read-only-explorer/specs/host-discovery/spec.md) with dataset prerequisites and caller policy only when evaluating a specific action.
+
+## Who owns what?
+
+| Resource                                    | Read or compare                                               | Permitted ownership after write support                                                       |
+| ------------------------------------------- | ------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| Pools, VDEVs, filesystems, zvols, snapshots | OpenZFS CLI and native history                                | Validated operations on explicit targets, no mirrored configuration tree                      |
+| Samba                                       | Saved includes, `testparm -s`, active sessions and `sharesmb` | A dedicated include such as `/etc/samba/zfsui.conf` after explicit bootstrap approval         |
+| NFS                                         | Saved exports, `exportfs -s`, mount identity and `sharenfs`   | `/etc/exports.d/zfsui.exports`, optionally `/etc/nfs.conf.d/zfsui.conf`                       |
+| Services and schedules                      | Installed units, timers and D-Bus state                       | Dedicated `*.d/zfsui.conf` overrides or clearly named native units                            |
+| Kernel and ZFS module settings              | Effective settings and ordered configuration                  | Only approved fragments such as `/etc/sysctl.d/90-zfsui.conf` or `/etc/modprobe.d/zfsui.conf` |
+| Users, groups and permissions               | OS identities, ACLs and protocol status                       | Native tools with explicit policy; never rewrite account databases directly                   |
+| zfsui preferences                           | Own TOML and optional theme, rule and extension fragments     | Only zfsui settings and credential references; no duplicate source of storage truth           |
+
+`testparm` and `exportfs` report effective state, not file ownership. Combine their output with fragment provenance to apply [ADR 0005](docs/decisions/0005-native-configuration-dropins.md).
+
+## Write path: future work, absent in 0.1
+
+1. Authorize the exact actor, operation and resource. Reject writes in read-only mode at the service and helper boundaries, including requests from extensions or the CLI.
+2. Build a plan from fresh state: stable IDs, expected values, affected dependents, actual changes, native operations, service reloads and irreversible steps. Treat missing dependency information as uncertainty. Never put secrets in previews.
+3. Require explicit review and target confirmation for destructive steps. Bind approval to the plan, actor and observed state. Serialize conflicting work, re-read under the appropriate lock and refuse stale plans. A lock inside zfsui cannot exclude SSH edits.
+4. The helper validates the local peer, operation, target, arguments, allowed paths and preconditions independently. No arbitrary command, path, shell script or generic systemd method. Use fixed executables with argument vectors and reject option injection. The browser never supplies raw argv.
+5. For owned files, stage on the same filesystem with restricted permissions, validate the resulting configuration, check for conflicts, replace atomically and reload only the affected service. Verify effective state and mount identity. On failure report what changed and whether safe restoration succeeded. Multi-command ZFS changes are not a transaction.
+6. Re-read state and record sanitized results. A failed history push does not undo a successful storage change. Never blindly replay a destructive operation after a disconnect.
+
+## Identity, secrets and deployment
+
+[ADR 0004](docs/decisions/0004-privilege-separation.md) defines the process boundary. The [CLI](docs/CLI.md) shows how each deployment starts those processes. Map authenticated callers to these proposed grants:
+
+| Principal               | Proposed maximum access                                                                             |
+| ----------------------- | --------------------------------------------------------------------------------------------------- |
+| Viewer                  | Authorized inventory, dashboard and metrics                                                         |
+| Operator                | Viewer plus explicitly granted logs, scrub controls and snapshots                                   |
+| Administrator           | Explicitly enabled storage and service operations, still subject to read-only mode and confirmation |
+| Automation or extension | Enumerated operations and resource subtrees only, e.g. `tank/proxmox` but not `tank/proxmox-old`    |
+
+Apply [ADR 0009](docs/decisions/0009-oidc-authentication.md) before granting a role. For OIDC use authorization code flow with PKCE and validate issuer, audience and callback flow. See the [provider configuration](docs/INTEGRATIONS.md#authentication-and-credentials) for group mapping.
+
+For Caddy, Traefik or nginx, configure the external URL, trusted proxy addresses, TLS termination and unbuffered SSE. Ignore untrusted forwarded headers. Review session expiry, secure cookies, CSRF, origin checks, token revocation and log redaction before any write API. Leave certificate issuance to the operator.
+
+Resolve [credential references](docs/INTEGRATIONS.md#authentication-and-credentials) only in the consuming service. Return **configured**, **missing** or **invalid**, never the value.
+
+## Task and event flow
+
+For the [native scheduling design](docs/decisions/0006-systemd-task-management.md), probe installed Debian templates such as `zfs-scrub-monthly@.timer` and `zfs-trim-weekly@.timer`. Check the effective calendar: reset inherited `OnCalendar=` entries before replacing them in an owned drop-in.
+
+A task describes ID, kind, origin, actor if known, target, start/end, progress and sanitized message. Distinguish pending, running, paused, completed, failed, cancelled and unknown. Correlate observations by operation and stable target rather than creating one task per client. After a reconnect or restart re-read live state before emitting updates. An unknown terminal state is safer than fabricated success.
+
+A central collector fans out authorized server-sent events. Bound the queue for each slow subscriber and provide resynchronization from a fresh observation.
+
+## Interfaces and portability
+
+Keep OS calls behind the adapters, not in the UI. Validate incoming event payloads and isolate integration failures at the [client and extension boundaries](docs/INTEGRATIONS.md).
+
+Keep storage, sharing and OS-specific behavior separate. Introduce small Rust traits only at real seams: `ServiceManager`, `DiskProvider`, `MetricsProvider`, `EventProvider`, `Scheduler`, `ShareManager` and `CredentialProvider`. A `SystemdManager` can precede `FreeBsdRcManager` or `IllumosSmfManager` without implementing either port now. A Samba probe records service name (`smbd` or `smb`), config path, `testparm` path and version. Do not refuse an unknown distribution solely by name; disable writes whose prerequisites cannot be verified. Use Linux facilities fully. Support is based on tested capabilities, not a promise that every OS implements every feature. See the [platform strategy](ROADMAP.md#platform-strategy).
+
+## Test and removal contract
+
+Use sanitized fixtures for deterministic parser, policy and browser tests. For integration, pin a Debian guest image with matching OpenZFS module and userspace, then create fresh QCOW2 overlays and disposable sparse disks. Never attach host disks. The proposed full lab is a NAS with six test disks, a Linux SMB/NFS client, a replication peer with four disks and an optional isolated PVE node. Only the first guest is needed for 0.1.
+
+Exercise concurrency, full filesystem, unavailable remote, missing mount, lost permissions, malformed output, service and host restart, partial writes and degraded disks. Verify both the UI and the native result. Use the second guest as an independent observer for the [release gates](ROADMAP.md#release-sequence), especially after uninstall and reboot.
+
+## Decision index
+
+| ADR                                                         | Status   | Subject                                       |
+| ----------------------------------------------------------- | -------- | --------------------------------------------- |
+| [0001](docs/decisions/0001-rust-single-binary.md)           | Accepted | Rust and embedded UI                          |
+| [0002](docs/decisions/0002-system-as-source-of-truth.md)    | Accepted | Native state is authoritative                 |
+| [0003](docs/decisions/0003-zfs-cli-over-libzfs.md)          | Proposed | Structured CLI before library bindings        |
+| [0004](docs/decisions/0004-privilege-separation.md)         | Proposed | Separate HTTP and privileged operations       |
+| [0005](docs/decisions/0005-native-configuration-dropins.md) | Accepted | Only own native fragments                     |
+| [0006](docs/decisions/0006-systemd-task-management.md)      | Proposed | Native jobs, systemd and event reconciliation |
+| [0007](docs/decisions/0007-git-configuration-history.md)    | Proposed | Optional sanitized Git history                |
+| [0008](docs/decisions/0008-linux-first-portability.md)      | Proposed | Debian reference and capability-based ports   |
+| [0009](docs/decisions/0009-oidc-authentication.md)          | Proposed | Delegated authentication and recovery         |
+| [0010](docs/decisions/0010-nix-development-environment.md)  | Accepted | Nix for development, not deployment           |
+| [0011](docs/decisions/0011-standalone-over-cockpit.md)      | Accepted | Standalone application over a Cockpit module  |

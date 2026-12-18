@@ -1,5 +1,3 @@
 schema: spec-driven
 context: |
-  Write in English. Distinguish proposed behavior from shipped capabilities.
-  The existing host owns storage state. Manual operation must not provision services.
-  Test storage only in disposable guests. Preserve native services on removal.
+  Follow AGENTS.md for project rules and ARCHITECTURE.md for the decision index.
