@@ -17,19 +17,47 @@ use crate::zpool::{Capture, ReadError, parse_pools};
 pub const TIMEOUT: Duration = Duration::from_secs(10);
 pub const MAX_OUTPUT: usize = 4 << 20;
 const ZPOOL: &str = "/usr/sbin/zpool";
+const ZFS: &str = "/usr/sbin/zfs";
+pub(crate) const DATASET_COLUMNS: &str =
+    "name,guid,type,used,available,referenced,mounted,mountpoint,volsize";
+pub(crate) const DATASET_PROPERTIES: &str = "guid,compression,quota,encryption,keystatus";
 
 /// The complete set of host queries the explorer may run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Query {
+    Version,
     PoolList,
     PoolStatus,
+    PoolFeatures,
+    DatasetList,
+    DatasetProperties,
 }
 
 impl Query {
+    pub fn program(self) -> &'static str {
+        match self {
+            Self::PoolList | Self::PoolStatus | Self::PoolFeatures => ZPOOL,
+            Self::Version | Self::DatasetList | Self::DatasetProperties => ZFS,
+        }
+    }
+
     pub fn args(self) -> &'static [&'static str] {
         match self {
+            Self::Version => &["version"],
             Self::PoolList => &["list", "-jp", "-o", "name,guid,health,size,allocated,free"],
             Self::PoolStatus => &["status", "-j"],
+            Self::PoolFeatures => &["get", "-j", "all"],
+            Self::DatasetList => &[
+                "list",
+                "-jp",
+                "-t",
+                "filesystem,volume",
+                "-o",
+                DATASET_COLUMNS,
+            ],
+            Self::DatasetProperties => {
+                &["get", "-jp", "-t", "filesystem,volume", DATASET_PROPERTIES]
+            }
         }
     }
 }
@@ -38,23 +66,19 @@ impl Query {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Run {
     Success { stdout: Vec<u8>, stderr: Vec<u8> },
-    Failed,
-    TimedOut,
-    Truncated,
+    Error(ReadError),
 }
 
 impl Run {
     pub fn capture(&self) -> Capture<'_> {
         match self {
             Self::Success { stdout, stderr } => Capture::Success { stdout, stderr },
-            Self::Failed => Capture::Failed,
-            Self::TimedOut => Capture::TimedOut,
-            Self::Truncated => Capture::Truncated,
+            Self::Error(error) => Capture::Error(*error),
         }
     }
 }
 
-/// Executes a [`Query`]. The live implementation is [`Zpool`]; tests record calls.
+/// Executes a [`Query`]. The live implementation is [`OpenZfs`]; tests record calls.
 pub trait Runner: Send + Sync + 'static {
     fn run(&self, query: Query) -> impl Future<Output = Run> + Send;
 }
@@ -65,12 +89,18 @@ impl<T: Runner> Runner for std::sync::Arc<T> {
     }
 }
 
-/// Runs `/usr/sbin/zpool` as the current, unprivileged user (ADR 0004).
-pub struct Zpool;
+/// Runs the verified CLI queries as the current, unprivileged user (ADR 0004).
+pub struct OpenZfs;
 
-impl Runner for Zpool {
+impl Runner for OpenZfs {
     async fn run(&self, query: Query) -> Run {
-        run(Path::new(ZPOOL), query.args(), MAX_OUTPUT, TIMEOUT).await
+        run(
+            Path::new(query.program()),
+            query.args(),
+            MAX_OUTPUT,
+            TIMEOUT,
+        )
+        .await
     }
 }
 
@@ -98,8 +128,15 @@ pub async fn run(program: &Path, args: &[&str], limit: usize, timeout: Duration)
         .stderr(Stdio::piped())
         .kill_on_drop(true)
         .spawn();
-    let Ok(mut child) = spawned else {
-        return Run::Failed;
+    let mut child = match spawned {
+        Ok(child) => child,
+        Err(error) => {
+            return Run::Error(match error.kind() {
+                std::io::ErrorKind::NotFound => ReadError::Unavailable,
+                std::io::ErrorKind::PermissionDenied => ReadError::Denied,
+                _ => ReadError::CommandFailed,
+            });
+        }
     };
     let (stdout, stderr) = (child.stdout.take(), child.stderr.take());
     let work = async {
@@ -109,14 +146,28 @@ pub async fn run(program: &Path, args: &[&str], limit: usize, timeout: Duration)
     };
     // On timeout the child is dropped and killed.
     let Ok((out, err, status)) = tokio::time::timeout(timeout, work).await else {
-        return Run::TimedOut;
+        return Run::Error(ReadError::TimedOut);
     };
     match (out, err, status) {
-        (Read::TooLong, _, _) | (_, Read::TooLong, _) => Run::Truncated,
+        (Read::TooLong, _, _) | (_, Read::TooLong, _) => Run::Error(ReadError::Truncated),
         (Read::Done(stdout), Read::Done(stderr), Ok(status)) if status.success() => {
             Run::Success { stdout, stderr }
         }
-        _ => Run::Failed,
+        (Read::Done(_), Read::Done(stderr), Ok(status)) if status.code().is_some() => {
+            Run::Error(failure(args, &stderr))
+        }
+        _ => Run::Error(ReadError::CommandFailed),
+    }
+}
+
+// Only recognize explicit C-locale diagnostics. Never propagate the raw text.
+fn failure(args: &[&str], stderr: &[u8]) -> ReadError {
+    match stderr.split(|&byte| byte == b'\n').next() {
+        Some(b"Permission denied the ZFS utilities must be run as root.") => ReadError::Denied,
+        Some(b"invalid option -- 'j'") if args.iter().any(|arg| matches!(*arg, "-j" | "-jp")) => {
+            ReadError::UnsupportedOption
+        }
+        _ => ReadError::CommandFailed,
     }
 }
 

@@ -2,6 +2,7 @@
 
 use serde::{Serialize, Serializer};
 
+pub mod discovery;
 pub mod host;
 pub mod pam;
 pub mod session;

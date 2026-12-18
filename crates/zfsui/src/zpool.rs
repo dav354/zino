@@ -14,15 +14,16 @@ use crate::PoolSummary;
 /// Only a complete, successful command may supply bytes to the decoder.
 pub enum Capture<'a> {
     Success { stdout: &'a [u8], stderr: &'a [u8] },
-    Failed,
-    TimedOut,
-    Truncated,
+    Error(ReadError),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ReadError {
     CommandFailed,
+    Unavailable,
+    Denied,
+    UnsupportedOption,
     TimedOut,
     Truncated,
     InvalidOutput,
@@ -79,36 +80,28 @@ pub fn parse_pools(
 }
 
 impl<'a> Capture<'a> {
-    fn complete(self) -> Result<(&'a [u8], &'a [u8]), ReadError> {
+    pub(crate) fn complete(self) -> Result<(&'a [u8], &'a [u8]), ReadError> {
         match self {
             Self::Success { stdout, stderr } => Ok((stdout, stderr)),
-            Self::Failed => Err(ReadError::CommandFailed),
-            Self::TimedOut => Err(ReadError::TimedOut),
-            Self::Truncated => Err(ReadError::Truncated),
+            Self::Error(error) => Err(error),
         }
     }
 }
 
-fn decimal(value: &str) -> Result<u64, ReadError> {
+pub(crate) fn decimal(value: &str) -> Result<u64, ReadError> {
     if !value.bytes().all(|b| b.is_ascii_digit()) {
         return Err(ReadError::InvalidOutput);
     }
     value.parse().map_err(|_| ReadError::InvalidOutput)
 }
 
-fn decode<T: DeserializeOwned>(
+pub(crate) fn decode<T: DeserializeOwned>(
     bytes: &[u8],
     command: &str,
 ) -> Result<BTreeMap<String, T>, ReadError> {
     let Object(doc) = serde_json::from_slice::<Object<Document<T>>>(bytes)
         .map_err(|_| ReadError::InvalidOutput)?;
-    let Object(version) = doc.output_version;
-    if version.command != command {
-        return Err(ReadError::InvalidOutput);
-    }
-    if (version.vers_major, version.vers_minor) != (0, 1) {
-        return Err(ReadError::UnsupportedVersion);
-    }
+    doc.output_version.0.check(command)?;
     Ok(doc.pools)
 }
 
@@ -116,12 +109,12 @@ fn decode<T: DeserializeOwned>(
 #[serde(bound(deserialize = "T: Deserialize<'de>"))]
 struct Document<T> {
     output_version: Object<Version>,
-    #[serde(deserialize_with = "unique_pools")]
+    #[serde(deserialize_with = "unique_objects")]
     pools: BTreeMap<String, T>,
 }
 
 // Serde otherwise accepts positional arrays as struct records.
-struct Object<T>(T);
+pub(crate) struct Object<T>(pub(crate) T);
 
 impl<'de, T: Deserialize<'de>> Deserialize<'de> for Object<T> {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
@@ -141,38 +134,50 @@ impl<'de, T: Deserialize<'de>> Visitor<'de> for Object<PhantomData<T>> {
     }
 }
 
-// A plain map silently keeps only the last occurrence of a pool name.
-fn unique_pools<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
+// A plain map silently keeps only the last occurrence of a name.
+pub(crate) fn unique_objects<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
     deserializer: D,
 ) -> Result<BTreeMap<String, T>, D::Error> {
-    struct Pools<T>(PhantomData<T>);
+    struct Objects<T>(PhantomData<T>);
 
-    impl<'de, T: Deserialize<'de>> Visitor<'de> for Pools<T> {
+    impl<'de, T: Deserialize<'de>> Visitor<'de> for Objects<T> {
         type Value = BTreeMap<String, T>;
 
         fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-            f.write_str("pools keyed by unique name")
+            f.write_str("objects keyed by unique name")
         }
 
         fn visit_map<M: MapAccess<'de>>(self, mut map: M) -> Result<Self::Value, M::Error> {
-            let mut pools = BTreeMap::new();
-            while let Some((name, Object(pool))) = map.next_entry::<String, Object<T>>()? {
-                if pools.insert(name, pool).is_some() {
-                    return Err(de::Error::custom("duplicate pool name"));
+            let mut objects = BTreeMap::new();
+            while let Some((name, Object(value))) = map.next_entry::<String, Object<T>>()? {
+                if objects.insert(name, value).is_some() {
+                    return Err(de::Error::custom("duplicate name"));
                 }
             }
-            Ok(pools)
+            Ok(objects)
         }
     }
 
-    deserializer.deserialize_map(Pools(PhantomData))
+    deserializer.deserialize_map(Objects(PhantomData))
 }
 
 #[derive(Deserialize)]
-struct Version {
+pub(crate) struct Version {
     command: String,
     vers_major: u64,
     vers_minor: u64,
+}
+
+impl Version {
+    pub(crate) fn check(&self, command: &str) -> Result<(), ReadError> {
+        if self.command != command {
+            return Err(ReadError::InvalidOutput);
+        }
+        if (self.vers_major, self.vers_minor) != (0, 1) {
+            return Err(ReadError::UnsupportedVersion);
+        }
+        Ok(())
+    }
 }
 
 #[derive(Deserialize)]
@@ -192,6 +197,6 @@ struct Properties {
 }
 
 #[derive(Deserialize)]
-struct Property {
-    value: String,
+pub(crate) struct Property {
+    pub(crate) value: String,
 }

@@ -26,7 +26,11 @@ fn changed(path: &str, value: Value) -> Vec<u8> {
 
 #[test]
 fn actual_pool_summary_needs_no_status() {
-    for status in [None, Some(Capture::Failed), Some(ok(STATUS))] {
+    for status in [
+        None,
+        Some(Capture::Error(ReadError::CommandFailed)),
+        Some(ok(STATUS)),
+    ] {
         assert_eq!(
             parse_pools(ok(LIST), status).unwrap(),
             [PoolSummary {
@@ -65,15 +69,20 @@ fn blank_listing_needs_a_confirmed_empty_guest() {
 
 #[test]
 fn failed_observations_never_signal_empty_inventory() {
-    for (failure, expected) in [
-        (Capture::Failed, ReadError::CommandFailed),
-        (Capture::TimedOut, ReadError::TimedOut),
-        (Capture::Truncated, ReadError::Truncated),
+    for error in [
+        ReadError::CommandFailed,
+        ReadError::TimedOut,
+        ReadError::Truncated,
+        ReadError::Denied,
     ] {
-        assert_eq!(parse_pools(failure, Some(ok(EMPTY))), Err(expected));
-    }
-    for failed in [Capture::Failed, Capture::TimedOut, Capture::Truncated] {
-        assert!(parse_pools(ok(BLANK), Some(failed)).is_err());
+        assert_eq!(
+            parse_pools(Capture::Error(error), Some(ok(EMPTY))),
+            Err(error)
+        );
+        assert_eq!(
+            parse_pools(ok(BLANK), Some(Capture::Error(error))),
+            Err(error)
+        );
     }
 }
 

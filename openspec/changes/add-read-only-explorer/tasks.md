@@ -24,7 +24,7 @@ Keep the full discovery matrix, degraded topology, dataset navigation and proper
 
 - [x] 2.1a Capture [versioned Debian guest fixtures](../../../tests/vm/README.md#inventory-probes-for-01) for empty, healthy, degraded, nested, locked and denied cases. Check two pools with different feature states and compare GUIDs across queries.
 - [x] 2.1b Check [synthetic unsupported and malformed responses](../../../tests/vm/README.md#synthetic-failures) separately from captured guest output. Application handling of partial results remains in 2.2–2.3.
-- [ ] 2.2 Implement bounded, fixed read probes and a recording fake. Check both versions, per-command output support and different flags on two pools.
+- [x] 2.2 Implement [bounded, fixed probes](../../../crates/zfsui/src/host.rs) and [discovery](../../../crates/zfsui/src/discovery.rs). [Recording tests](../../../crates/zfsui/tests/discovery.rs) check both versions, independent failures, GUIDs and different flags on two pools. The preview still requests only pool summaries.
 - [ ] 2.3 Parse pool identity, health, capacity, VDEV hierarchy, dataset types, units, mount state and property origins. Cover partial failures and refresh after external changes.
 
 ## 3. Access and delivery

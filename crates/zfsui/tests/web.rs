@@ -17,6 +17,7 @@ use zfsui::host::Run;
 use zfsui::pam::{Account, LoginError, Password};
 use zfsui::session::{IDLE, LIFETIME};
 use zfsui::web::{App, Verifier, router};
+use zfsui::zpool::ReadError;
 
 const HOST: &str = "127.0.0.1:8080";
 
@@ -209,16 +210,26 @@ async fn an_empty_host_is_not_an_error() {
 
 #[tokio::test]
 async fn a_failed_reading_is_an_error_not_an_empty_inventory() {
-    let h = Harness::new(Run::TimedOut);
-    let cookie = h.session().await;
-    let api = h.get("/api/v1/pools", Some(&cookie)).await;
-    assert_eq!(api.status, StatusCode::BAD_GATEWAY);
-    let body: Value = serde_json::from_str(&api.body).unwrap();
-    assert_eq!(body["error"], "timed_out");
-    assert!(body.get("pools").is_none());
-    let page = h.get("/", Some(&cookie)).await;
-    assert!(page.body.contains("Could not read pools: timed out."));
-    assert!(!page.body.contains("No imported pools."));
+    for (error, code) in [
+        (ReadError::TimedOut, "timed_out"),
+        (ReadError::Denied, "denied"),
+        (ReadError::Unavailable, "unavailable"),
+        (ReadError::UnsupportedOption, "unsupported_option"),
+    ] {
+        let h = Harness::new(Run::Error(error));
+        let cookie = h.session().await;
+        let api = h.get("/api/v1/pools", Some(&cookie)).await;
+        assert_eq!(api.status, StatusCode::BAD_GATEWAY);
+        let body: Value = serde_json::from_str(&api.body).unwrap();
+        assert_eq!(body["error"], code);
+        assert!(body.get("pools").is_none());
+        let page = h.get("/", Some(&cookie)).await;
+        assert!(page.body.contains(&format!(
+            "Could not read pools: {}.",
+            code.replace('_', " ")
+        )));
+        assert!(!page.body.contains("No imported pools."));
+    }
 }
 
 #[tokio::test]

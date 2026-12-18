@@ -5,7 +5,7 @@ use std::process::ExitCode;
 
 use tokio::net::TcpListener;
 use tokio::signal::unix::{SignalKind, signal};
-use zfsui::host::Zpool;
+use zfsui::host::OpenZfs;
 use zfsui::pam::{AccountError, invoking_account};
 use zfsui::web::{App, Pam, router};
 
@@ -59,7 +59,7 @@ fn main() -> ExitCode {
         println!("Listen     http://{address}");
         println!("Login      {} via PAM (service login)", account.name);
         println!("Install    none");
-        let app = router(App::new(Zpool, Pam, account, port));
+        let app = router(App::new(OpenZfs, Pam, account, port));
         match axum::serve(listener, app)
             .with_graceful_shutdown(stop())
             .await

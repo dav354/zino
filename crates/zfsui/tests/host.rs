@@ -45,11 +45,14 @@ async fn captures_both_streams_of_a_successful_command() {
 async fn failures_are_not_successes() {
     assert_eq!(
         script("printf partial; exit 3", 64, SECOND).await,
-        Run::Failed
+        Run::Error(ReadError::CommandFailed)
     );
-    assert_eq!(script("kill -9 $$", 64, SECOND).await, Run::Failed);
+    assert_eq!(
+        script("kill -9 $$", 64, SECOND).await,
+        Run::Error(ReadError::CommandFailed)
+    );
     let missing = run(&PathBuf::from("/nonexistent/zpool"), &[], 64, SECOND).await;
-    assert_eq!(missing, Run::Failed);
+    assert_eq!(missing, Run::Error(ReadError::Unavailable));
 }
 
 #[tokio::test]
@@ -61,7 +64,7 @@ async fn slow_commands_time_out_and_are_killed() {
         Duration::from_millis(200),
     )
     .await;
-    assert_eq!(result, Run::TimedOut);
+    assert_eq!(result, Run::Error(ReadError::TimedOut));
     assert!(start.elapsed() < Duration::from_secs(5));
 }
 
@@ -75,7 +78,7 @@ async fn oversized_output_is_truncated_not_parsed() {
         let start = Instant::now();
         assert_eq!(
             script(&code, 1000, Duration::from_secs(5)).await,
-            Run::Truncated
+            Run::Error(ReadError::Truncated)
         );
         assert!(start.elapsed() < Duration::from_secs(4));
     }
@@ -98,17 +101,58 @@ async fn the_environment_is_not_inherited() {
 }
 
 #[test]
-fn only_the_two_verified_queries_exist() {
-    assert_eq!(
-        Query::PoolList.args(),
-        ["list", "-jp", "-o", "name,guid,health,size,allocated,free"]
-    );
-    assert_eq!(Query::PoolStatus.args(), ["status", "-j"]);
+fn fixed_queries_match_the_debian_guest() {
+    let probes = common::probes();
+    for (query, probe) in [
+        Query::Version,
+        Query::PoolList,
+        Query::PoolStatus,
+        Query::PoolFeatures,
+        Query::DatasetList,
+        Query::DatasetProperties,
+    ]
+    .into_iter()
+    .zip(std::iter::once(&probes["baseline"][1]).chain(probes["empty"].as_array().unwrap()))
+    {
+        let argv: Vec<_> = std::iter::once(query.program())
+            .chain(query.args().iter().copied())
+            .collect();
+        assert_eq!(serde_json::json!(argv), probe["argv"]);
+    }
+}
+
+#[tokio::test]
+async fn only_explicit_diagnostics_identify_denied_or_unsupported_queries() {
+    let probes = common::probes();
+    let unsupported: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../tests/fixtures/synthetic/unsupported-get.json"
+    ))
+    .unwrap();
+    let diagnostic = unsupported["stderr"].as_str().unwrap();
+    for (message, flag, expected) in [
+        (
+            probes["denied"][0]["stderr"].as_str().unwrap(),
+            "-jp",
+            ReadError::Denied,
+        ),
+        (diagnostic, "-jp", ReadError::UnsupportedOption),
+        (diagnostic, "version", ReadError::CommandFailed),
+        ("unknown failure", "-j", ReadError::CommandFailed),
+    ] {
+        let result = run(
+            &sh(),
+            &["-c", r#"printf '%s' "$1" >&2; exit 2"#, "sh", message, flag],
+            256,
+            SECOND,
+        )
+        .await;
+        assert_eq!(result, Run::Error(expected));
+    }
 }
 
 #[tokio::test]
 async fn a_populated_listing_needs_no_status_query() {
-    let recorder = Recorder::new(ok(LIST), Run::Failed);
+    let recorder = Recorder::new(ok(LIST), Run::Error(ReadError::CommandFailed));
     assert_eq!(observe_pools(&recorder).await.unwrap()[0].name, "tank");
     assert_eq!(recorder.calls(), [Query::PoolList]);
 }
@@ -119,18 +163,19 @@ async fn a_blank_listing_is_confirmed_by_status() {
     assert_eq!(observe_pools(&recorder).await, Ok(Vec::new()));
     assert_eq!(recorder.calls(), [Query::PoolList, Query::PoolStatus]);
 
-    let recorder = Recorder::new(ok(b""), Run::TimedOut);
+    let recorder = Recorder::new(ok(b""), Run::Error(ReadError::TimedOut));
     assert_eq!(observe_pools(&recorder).await, Err(ReadError::TimedOut));
 }
 
 #[tokio::test]
 async fn a_failed_listing_is_reported_without_a_status_query() {
-    for (list, error) in [
-        (Run::Failed, ReadError::CommandFailed),
-        (Run::TimedOut, ReadError::TimedOut),
-        (Run::Truncated, ReadError::Truncated),
+    for error in [
+        ReadError::CommandFailed,
+        ReadError::TimedOut,
+        ReadError::Truncated,
+        ReadError::Denied,
     ] {
-        let recorder = Recorder::new(list, ok(EMPTY));
+        let recorder = Recorder::new(Run::Error(error), ok(EMPTY));
         assert_eq!(observe_pools(&recorder).await, Err(error));
         assert_eq!(recorder.calls(), [Query::PoolList]);
     }
