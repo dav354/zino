@@ -1,5 +1,6 @@
 //! Read models shared by the explorer's adapters and views.
 
+pub mod pam;
 pub mod zpool;
 
 /// One imported pool. Space values are independent native observations.

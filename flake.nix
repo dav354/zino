@@ -49,6 +49,8 @@
         };
 
         devShells.default = pkgs.mkShell {
+          # Linked by the PAM binding (ADR 0014).
+          buildInputs = [pkgs.pam];
           packages = [
             config.treefmt.build.wrapper
             # keep-sorted start

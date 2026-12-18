@@ -2,6 +2,8 @@
 name = "zfsui"
 version = "0.0.1"
 edition = "2024"
+# Debian 13 ships 1.85; the guest builds with it.
+rust-version = "1.85"
 publish = false
 
 [dependencies]
