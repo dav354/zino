@@ -1,0 +1,34 @@
+{% extends "base.html" %} {% block title %}Sign in · zfsui{% endblock %} {%
+block content %}
+<header>
+  <strong>zfsui</strong>
+  <span class="mode">read-only</span>
+</header>
+<main>
+  <h1>Sign in</h1>
+  {% if let Some(error) = error %}
+  <p role="alert">{{ error }}</p>
+  {% endif %}
+  <form method="post" action="/login">
+    <p>
+      <label>
+        Password for <strong>{{ user }}</strong><br />
+        <input
+          type="password"
+          name="password"
+          autocomplete="current-password"
+          required
+          autofocus
+        />
+      </label>
+    </p>
+    <button type="submit">Sign in</button>
+  </form>
+  <p>
+    <small
+      >Only the account running zfsui can sign in. Its Linux password is checked
+      through PAM.</small
+    >
+  </p>
+</main>
+{% endblock %}

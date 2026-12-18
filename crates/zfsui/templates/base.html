@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{% block title %}zfsui{% endblock %}</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        font-family: system-ui, sans-serif;
+      }
+      body {
+        margin: 0 auto;
+        max-width: 64rem;
+        padding: 1rem;
+      }
+      header {
+        display: flex;
+        gap: 1rem;
+        align-items: center;
+        justify-content: space-between;
+        border-bottom: 1px solid #8884;
+        padding-bottom: 0.5rem;
+      }
+      .mode {
+        font-size: 0.85rem;
+        border: 1px solid #8888;
+        border-radius: 0.25rem;
+        padding: 0.1rem 0.4rem;
+      }
+      table {
+        border-collapse: collapse;
+        width: 100%;
+      }
+      th,
+      td {
+        text-align: left;
+        padding: 0.4rem 0.6rem;
+        border-bottom: 1px solid #8884;
+      }
+      td.num {
+        text-align: right;
+        font-variant-numeric: tabular-nums;
+      }
+      .ok {
+        color: #2a7d2e;
+      }
+      .bad {
+        color: #b3261e;
+        font-weight: 600;
+      }
+      [role="alert"] {
+        border-left: 4px solid #b3261e;
+        padding: 0.5rem 0.75rem;
+      }
+      small {
+        opacity: 0.7;
+      }
+    </style>
+  </head>
+  <body>
+    {% block content %}{% endblock %}
+  </body>
+</html>

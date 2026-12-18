@@ -1,0 +1,69 @@
+{% extends "base.html" %} {% block title %}Pools · zfsui{% endblock %} {% block
+content %}
+<header>
+  <span><strong>zfsui</strong> <span class="mode">read-only</span></span>
+  <form method="post" action="/logout">
+    Signed in as <strong>{{ user }}</strong>
+    <button type="submit">Sign out</button>
+  </form>
+</header>
+<main>
+  <h1>Pools</h1>
+  <p>
+    Observed <time datetime="{{ observed }}">{{ observed }}</time> ·
+    <a href="/">Refresh</a>
+  </p>
+  {% if let Some(error) = error %}
+  <p role="alert">Could not read pools: {{ error }}. No inventory is shown.</p>
+  {% else if rows.is_empty() %}
+  <p data-empty>No imported pools.</p>
+  {% else %}
+  <table>
+    <thead>
+      <tr>
+        <th>Pool</th>
+        <th>Health</th>
+        <th>Size</th>
+        <th>Allocated</th>
+        <th>Free</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for row in rows %}
+      <tr data-pool="{{ row.name }}" data-guid="{{ row.guid }}">
+        <td data-field="name">{{ row.name }}</td>
+        <td
+          data-field="health"
+          class="{% if row.healthy %}ok{% else %}bad{% endif %}"
+        >
+          {{ row.health }}
+        </td>
+        <td
+          class="num"
+          data-field="size_bytes"
+          data-bytes="{{ row.size_bytes }}"
+        >
+          {{ row.size }}
+        </td>
+        <td
+          class="num"
+          data-field="allocated_bytes"
+          data-bytes="{{ row.allocated_bytes }}"
+        >
+          {{ row.allocated }}
+        </td>
+        <td
+          class="num"
+          data-field="free_bytes"
+          data-bytes="{{ row.free_bytes }}"
+        >
+          {{ row.free }}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  <p><small>Sizes use binary units (1 MiB = 1,048,576 bytes).</small></p>
+  {% endif %}
+</main>
+{% endblock %}

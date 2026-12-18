@@ -1,15 +1,26 @@
 //! Read models shared by the explorer's adapters and views.
 
+use serde::{Serialize, Serializer};
+
+pub mod host;
 pub mod pam;
+pub mod session;
+pub mod web;
 pub mod zpool;
 
 /// One imported pool. Space values are independent native observations.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq, Serialize)]
 pub struct PoolSummary {
+    /// A string in JSON: JavaScript numbers lose precision above 2^53.
+    #[serde(serialize_with = "decimal_string")]
     pub guid: u64,
     pub name: String,
     pub health: String,
     pub size_bytes: u64,
     pub allocated_bytes: u64,
     pub free_bytes: u64,
+}
+
+fn decimal_string<S: Serializer>(value: &u64, serializer: S) -> Result<S::Ok, S::Error> {
+    serializer.collect_str(value)
 }

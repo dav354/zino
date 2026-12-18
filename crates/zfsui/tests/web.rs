@@ -1,0 +1,358 @@
+//! Access contract of the foreground explorer, exercised without PAM or ZFS.
+
+mod common;
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
+
+use axum::body::Body;
+use axum::http::{HeaderMap, Method, Request, StatusCode, header};
+use http_body_util::BodyExt;
+use serde_json::{Value, json};
+use tower::ServiceExt;
+
+use common::{EMPTY, LIST, Recorder, ok};
+use zfsui::host::Run;
+use zfsui::pam::{Account, LoginError, Password};
+use zfsui::session::{IDLE, LIFETIME};
+use zfsui::web::{App, Verifier, router};
+
+const HOST: &str = "127.0.0.1:8080";
+
+/// Accepts `correct`, reports `broken-pam` as an unusable stack, denies the rest.
+struct FakePam(Arc<AtomicUsize>);
+
+impl Verifier for FakePam {
+    fn verify(&self, account: &Account, password: Password) -> Result<(), LoginError> {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        assert_eq!(account.name, "alice");
+        match password.as_bytes() {
+            b"correct" => Ok(()),
+            b"broken-pam" => Err(LoginError::Unavailable(19)),
+            _ => Err(LoginError::Denied(7)),
+        }
+    }
+}
+
+struct Harness {
+    app: Arc<App<Arc<Recorder>, FakePam>>,
+    recorder: Arc<Recorder>,
+    verifications: Arc<AtomicUsize>,
+}
+
+struct Reply {
+    status: StatusCode,
+    headers: HeaderMap,
+    body: String,
+}
+
+impl Harness {
+    fn new(list: Run) -> Self {
+        Self::with_idle(list, IDLE)
+    }
+
+    fn with_idle(list: Run, idle: Duration) -> Self {
+        let recorder = Arc::new(Recorder::new(list, ok(EMPTY)));
+        let verifications = Arc::new(AtomicUsize::new(0));
+        let account = Account {
+            uid: 1000,
+            name: "alice".into(),
+        };
+        let verifier = FakePam(verifications.clone());
+        let app = App::with_timeouts(recorder.clone(), verifier, account, 8080, idle, LIFETIME);
+        Self {
+            app,
+            recorder,
+            verifications,
+        }
+    }
+
+    async fn send(&self, request: Request<Body>) -> Reply {
+        let response = router(self.app.clone()).oneshot(request).await.unwrap();
+        let status = response.status();
+        let headers = response.headers().clone();
+        let bytes = response.into_body().collect().await.unwrap().to_bytes();
+        Reply {
+            status,
+            headers,
+            body: String::from_utf8(bytes.to_vec()).unwrap(),
+        }
+    }
+
+    async fn get(&self, uri: &str, cookie: Option<&str>) -> Reply {
+        self.send(request(Method::GET, uri, cookie, None)).await
+    }
+
+    async fn login(&self, password: &str) -> Reply {
+        let body = format!("password={password}");
+        self.send(request(Method::POST, "/login", None, Some(&body)))
+            .await
+    }
+
+    /// Sign in and return the `name=value` cookie pair.
+    async fn session(&self) -> String {
+        let reply = self.login("correct").await;
+        assert_eq!(reply.status, StatusCode::SEE_OTHER);
+        let cookie = reply.headers[header::SET_COOKIE].to_str().unwrap();
+        cookie.split(';').next().unwrap().to_owned()
+    }
+}
+
+fn request(method: Method, uri: &str, cookie: Option<&str>, form: Option<&str>) -> Request<Body> {
+    let mut builder = Request::builder()
+        .method(method)
+        .uri(uri)
+        .header(header::HOST, HOST);
+    if let Some(cookie) = cookie {
+        builder = builder.header(header::COOKIE, cookie);
+    }
+    match form {
+        Some(form) => builder
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .body(Body::from(form.to_owned())),
+        None => builder.body(Body::empty()),
+    }
+    .unwrap()
+}
+
+#[tokio::test]
+async fn anonymous_requests_see_no_inventory_and_run_nothing() {
+    let h = Harness::new(ok(LIST));
+    let page = h.get("/", None).await;
+    assert_eq!(page.status, StatusCode::SEE_OTHER);
+    assert_eq!(page.headers[header::LOCATION], "/login");
+    let login = h.get("/login", None).await;
+    assert!(login.body.contains("Password for <strong>alice</strong>"));
+    let api = h.get("/api/v1/pools", None).await;
+    assert_eq!(api.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(
+        serde_json::from_str::<Value>(&api.body).unwrap(),
+        json!({"error": "unauthenticated"})
+    );
+    let forged = h.get("/api/v1/pools", Some("zfsui_session=00ff")).await;
+    assert_eq!(forged.status, StatusCode::UNAUTHORIZED);
+    assert!(h.recorder.calls().is_empty());
+}
+
+#[tokio::test]
+async fn wrong_and_unavailable_logins_create_no_session() {
+    let h = Harness::new(ok(LIST));
+    let denied = h.login("wrong").await;
+    assert_eq!(denied.status, StatusCode::UNAUTHORIZED);
+    assert!(denied.body.contains("Sign-in failed."));
+    assert!(!denied.body.contains("wrong"));
+    let unavailable = h.login("broken-pam").await;
+    assert_eq!(unavailable.status, StatusCode::SERVICE_UNAVAILABLE);
+    for reply in [denied, unavailable] {
+        assert!(!reply.headers.contains_key(header::SET_COOKIE));
+    }
+    assert_eq!(h.verifications.load(Ordering::SeqCst), 2);
+    assert!(h.recorder.calls().is_empty());
+}
+
+#[tokio::test]
+async fn the_session_cookie_is_scoped_to_this_site() {
+    let h = Harness::new(ok(LIST));
+    let reply = h.login("correct").await;
+    assert_eq!(reply.headers[header::LOCATION], "/");
+    let cookie = reply.headers[header::SET_COOKIE].to_str().unwrap();
+    assert!(
+        cookie.contains("; Path=/; HttpOnly; SameSite=Strict"),
+        "{cookie}"
+    );
+}
+
+#[tokio::test]
+async fn api_and_dashboard_agree_with_the_captured_pool() {
+    let h = Harness::new(ok(LIST));
+    let cookie = h.session().await;
+    let api = h.get("/api/v1/pools", Some(&cookie)).await;
+    assert_eq!(api.status, StatusCode::OK);
+    let body: Value = serde_json::from_str(&api.body).unwrap();
+    assert_eq!(
+        body["pools"],
+        json!([{
+            "guid": "2782408555610479018", "name": "tank", "health": "ONLINE",
+            "size_bytes": 1006632960u64, "allocated_bytes": 125952, "free_bytes": 1006507008u64,
+        }])
+    );
+    assert!(body["observed_at"].as_str().unwrap().ends_with('Z'));
+
+    let page = h.get("/", Some(&cookie)).await;
+    assert_eq!(page.status, StatusCode::OK);
+    for fragment in [
+        r#"data-pool="tank" data-guid="2782408555610479018""#,
+        r#"data-bytes="1006632960""#,
+        "960.0 MiB",
+        "123.0 KiB",
+        "ONLINE",
+        "read-only",
+    ] {
+        assert!(page.body.contains(fragment), "missing {fragment}");
+    }
+}
+
+#[tokio::test]
+async fn an_empty_host_is_not_an_error() {
+    let h = Harness::new(ok(b""));
+    let cookie = h.session().await;
+    let api = h.get("/api/v1/pools", Some(&cookie)).await;
+    assert_eq!(
+        serde_json::from_str::<Value>(&api.body).unwrap()["pools"],
+        json!([])
+    );
+    let page = h.get("/", Some(&cookie)).await;
+    assert!(page.body.contains("No imported pools."));
+    assert!(!page.body.contains("<p role=\"alert\">"));
+}
+
+#[tokio::test]
+async fn a_failed_reading_is_an_error_not_an_empty_inventory() {
+    let h = Harness::new(Run::TimedOut);
+    let cookie = h.session().await;
+    let api = h.get("/api/v1/pools", Some(&cookie)).await;
+    assert_eq!(api.status, StatusCode::BAD_GATEWAY);
+    let body: Value = serde_json::from_str(&api.body).unwrap();
+    assert_eq!(body["error"], "timed_out");
+    assert!(body.get("pools").is_none());
+    let page = h.get("/", Some(&cookie)).await;
+    assert!(page.body.contains("Could not read pools: timed out."));
+    assert!(!page.body.contains("No imported pools."));
+}
+
+#[tokio::test]
+async fn write_attempts_are_refused_without_running_commands() {
+    let h = Harness::new(ok(LIST));
+    let cookie = h.session().await;
+    for (method, uri) in [
+        (Method::POST, "/api/v1/pools"),
+        (Method::PUT, "/api/v1/pools"),
+        (Method::DELETE, "/api/v1/pools"),
+        (Method::POST, "/api/v1/pools/tank/scrub"),
+        (Method::PATCH, "/api/v1/pools/tank"),
+        (Method::POST, "/api/v1/pools/tank/upgrade"),
+        (Method::GET, "/api/v1/pools/--help"),
+    ] {
+        let reply = h
+            .send(request(
+                method.clone(),
+                uri,
+                Some(&cookie),
+                Some("compression=lz4"),
+            ))
+            .await;
+        assert!(
+            matches!(
+                reply.status,
+                StatusCode::NOT_FOUND | StatusCode::METHOD_NOT_ALLOWED
+            ),
+            "{method} {uri}: {}",
+            reply.status
+        );
+    }
+    assert!(h.recorder.calls().is_empty());
+}
+
+#[tokio::test]
+async fn foreign_hosts_and_origins_are_refused() {
+    let h = Harness::new(ok(LIST));
+    let cookie = h.session().await;
+    for host in ["evil.example:8080", "127.0.0.1:9999", "127.0.0.1"] {
+        let mut request = request(Method::GET, "/api/v1/pools", Some(&cookie), None);
+        request
+            .headers_mut()
+            .insert(header::HOST, host.parse().unwrap());
+        assert_eq!(
+            h.send(request).await.status,
+            StatusCode::MISDIRECTED_REQUEST,
+            "{host}"
+        );
+    }
+    let mut missing = request(Method::GET, "/api/v1/pools", Some(&cookie), None);
+    missing.headers_mut().remove(header::HOST);
+    assert_eq!(
+        h.send(missing).await.status,
+        StatusCode::MISDIRECTED_REQUEST
+    );
+
+    let before = h.verifications.load(Ordering::SeqCst);
+    let mut cross = request(Method::POST, "/login", None, Some("password=correct"));
+    cross
+        .headers_mut()
+        .insert(header::ORIGIN, "http://evil.example".parse().unwrap());
+    assert_eq!(h.send(cross).await.status, StatusCode::FORBIDDEN);
+    assert_eq!(h.verifications.load(Ordering::SeqCst), before);
+
+    let mut same = request(Method::POST, "/login", None, Some("password=correct"));
+    same.headers_mut()
+        .insert(header::ORIGIN, format!("http://{HOST}").parse().unwrap());
+    assert_eq!(h.send(same).await.status, StatusCode::SEE_OTHER);
+    assert_eq!(
+        h.recorder.calls().len(),
+        0,
+        "only the refused API calls were attempted"
+    );
+}
+
+#[tokio::test]
+async fn logout_ends_the_session() {
+    let h = Harness::new(ok(LIST));
+    let cookie = h.session().await;
+    let logout = h
+        .send(request(Method::POST, "/logout", Some(&cookie), None))
+        .await;
+    assert_eq!(logout.headers[header::LOCATION], "/login");
+    assert!(
+        logout.headers[header::SET_COOKIE]
+            .to_str()
+            .unwrap()
+            .contains("Max-Age=0")
+    );
+    assert_eq!(
+        h.get("/api/v1/pools", Some(&cookie)).await.status,
+        StatusCode::UNAUTHORIZED
+    );
+    assert!(h.recorder.calls().is_empty());
+}
+
+#[tokio::test]
+async fn idle_sessions_expire() {
+    let h = Harness::with_idle(ok(LIST), Duration::from_millis(50));
+    let cookie = h.session().await;
+    tokio::time::sleep(Duration::from_millis(80)).await;
+    assert_eq!(
+        h.get("/api/v1/pools", Some(&cookie)).await.status,
+        StatusCode::UNAUTHORIZED
+    );
+    assert!(h.recorder.calls().is_empty());
+}
+
+#[tokio::test]
+async fn every_response_carries_protective_headers() {
+    let h = Harness::new(ok(LIST));
+    for reply in [
+        h.get("/login", None).await,
+        h.get("/api/v1/pools", None).await,
+    ] {
+        assert_eq!(reply.headers[header::CACHE_CONTROL], "no-store");
+        assert_eq!(reply.headers[header::X_FRAME_OPTIONS], "DENY");
+        assert_eq!(reply.headers[header::REFERRER_POLICY], "same-origin");
+        let csp = reply.headers[header::CONTENT_SECURITY_POLICY]
+            .to_str()
+            .unwrap();
+        assert!(csp.starts_with("default-src 'none'"));
+    }
+}
+
+#[tokio::test]
+async fn host_data_is_escaped_in_html() {
+    let list = String::from_utf8(LIST.to_vec())
+        .unwrap()
+        .replace("\"ONLINE\"", "\"<script>x</script>\"");
+    let h = Harness::new(ok(list.as_bytes()));
+    let cookie = h.session().await;
+    let page = h.get("/", Some(&cookie)).await;
+    assert!(!page.body.contains("<script>"));
+    assert!(page.body.contains("&#60;script&#62;") || page.body.contains("&lt;script&gt;"));
+}

@@ -19,7 +19,8 @@ pub enum Capture<'a> {
     Truncated,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum ReadError {
     CommandFailed,
     TimedOut,

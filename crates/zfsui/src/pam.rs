@@ -139,6 +139,10 @@ impl fmt::Debug for Password {
 }
 
 impl Password {
+    pub fn as_bytes(&self) -> &[u8] {
+        &self.0
+    }
+
     fn wipe(&mut self) {
         let start = self.0.as_mut_ptr();
         for i in 0..self.0.capacity() {
