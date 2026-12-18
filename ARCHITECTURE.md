@@ -1,6 +1,6 @@
 # Architecture
 
-This document describes the intended system. Only the development environment exists. Accepted ADRs set design constraints; proposed ADRs still need review. Candidate libraries, command names and paths below illustrate the boundaries, not a shipping API.
+This document describes the intended system. The [pool summary parser](crates/zfsui/src/zpool.rs) and [Debian test lab](tests/vm/README.md) exist, but there is no executable yet. Accepted ADRs set design constraints; proposed ADRs still need review. Candidate libraries, command names and paths below illustrate the boundaries, not a shipping API.
 
 ## One executable, distinct trust boundaries
 
@@ -147,3 +147,4 @@ Exercise concurrency, full filesystem, unavailable remote, missing mount, lost p
 | [0009](docs/decisions/0009-oidc-authentication.md)          | Proposed | Delegated authentication and recovery         |
 | [0010](docs/decisions/0010-nix-development-environment.md)  | Accepted | Nix for development, not deployment           |
 | [0011](docs/decisions/0011-standalone-over-cockpit.md)      | Accepted | Standalone application over a Cockpit module  |
+| [0012](docs/decisions/0012-pool-summary-parser.md)          | Accepted | Pool summary JSON and empty listings          |
