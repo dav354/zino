@@ -363,6 +363,27 @@ async fn the_tree_lists_pools_and_nested_datasets_in_component_order() {
 }
 
 #[tokio::test]
+async fn differing_tool_and_module_versions_are_shown_side_by_side() {
+    let mut runner = guest();
+    runner.replies.insert(
+        Query::Version,
+        ok(b"zfs-2.3.9-0+deb13u1\nzfs-kmod-2.3.8-1\n"),
+    );
+    let h = Harness::with_recorder(runner, IDLE);
+    let cookie = h.session().await;
+    let page = h.get("/", Some(&cookie)).await.body;
+    for fragment in [
+        "zfs-2.3.9-0+deb13u1",
+        "zfs-kmod-2.3.8-1",
+        r#"<dd data-state="warning">"#,
+    ] {
+        assert!(page.contains(fragment), "missing {fragment}");
+    }
+    // A mismatch is evidence, not a verdict: every query still runs and renders.
+    assert!(page.contains(r#"data-pool="archive""#));
+}
+
+#[tokio::test]
 async fn the_pool_page_shows_member_states_and_its_own_feature_flags() {
     let h = Harness::with_recorder(guest(), IDLE);
     let cookie = h.session().await;
