@@ -4,6 +4,11 @@
 
 The explorer SHALL provide a versioned read API, dashboard, navigable storage tree and resource details backed by the same authorized observations and explicit units.
 
+#### Scenario: Healthy pool summary
+
+- **WHEN** an authorized user opens the dashboard with one healthy imported pool in the Debian guest
+- **THEN** the browser and read API agree with the guest on pool name, health, total size, allocated space and free space after unit conversion
+
 #### Scenario: Inspect a dataset
 
 - **WHEN** the user selects a nested filesystem beneath a pool

@@ -1,12 +1,12 @@
 # Roadmap
 
-Only the local development setup and planning documents exist. The [0.1 proposal](openspec/changes/add-read-only-explorer/proposal.md) is the next review, not a release. Versions below order the work; they are not dates or promises of platform support. Keep the long tail here, not in hundreds of speculative issues.
+The Rust library parses captured pool summaries. The [Debian test lab](tests/vm/README.md) supplies fixtures. There is no executable yet. The [0.1 proposal](openspec/changes/add-read-only-explorer/proposal.md) is the next review, not a release. Versions below order the work; they are not dates or promises of platform support. Keep the long tail here, not in hundreds of speculative issues.
 
 ## Release sequence
 
 ### 0.0.1 — prove the path through the system
 
-An internal checkpoint inside 0.1, not a required public tag. The Nix shells and formatting checks are in place. Next: a small Rust workspace, GitHub Actions smoke checks, disposable Debian 13 QEMU guest with real OpenZFS on virtual disks, captured JSON fixtures, read-only backend, first API response and a browser-rendered pool summary. Compare what the browser shows with what the guest reports.
+An [internal checkpoint inside 0.1](openspec/changes/add-read-only-explorer/tasks.md#001-checkpoint-inside-01), not a required public tag. Prove one path from real OpenZFS on disposable Debian 13 virtual disks through a read-only Rust backend and authenticated API to a browser-rendered pool summary. Capture JSON fixtures and add GitHub Actions smoke checks.
 
 ### 0.1 — read-only ZFS explorer
 
@@ -91,11 +91,11 @@ Keep FreeBSD open as a future native backend: try ZFS-only first, then evaluate 
 
 ## Delivery on GitHub
 
-Use GitHub milestones for the active release, issues linked to reviewed scenarios and optionally a project board. Future Actions: fast formatting, Clippy, unit and fixture checks on changes; isolated Debian smoke and browser tests on pull requests; multi-VM and fault tests nightly; upgrade, recovery and uninstall checks for releases. Do not run untrusted contributions on a privileged persistent KVM host. Evaluate Astro/Starlight on GitHub Pages for static documentation, demo guidance, integration recipes, configuration and API references, and the secret-free configurator. No workflows or release automation exist yet.
+Use GitHub milestones for the active release, issues linked to reviewed scenarios and optionally a project board. Future Actions: fast formatting, Clippy, unit and fixture checks on changes; isolated Debian smoke and browser tests on pull requests; multi-VM and fault tests nightly; upgrade, recovery and uninstall checks for releases. Do not run untrusted contributions on a privileged persistent KVM host. Evaluate Astro/Starlight on GitHub Pages for static documentation, demo guidance, integration recipes, configuration and API references, and the secret-free configurator. The [smoke workflow](.github/workflows/check.yml) covers Rust formatting, Clippy, Cargo tests and fixture consistency. Guest checks and release automation are not wired up yet.
 
 ## Open decisions
 
-- Which Debian/OpenZFS combinations and output variants can the first parser prove safe? Which probes run without a helper? Decide on evidence from the guest.
+- Which Debian/OpenZFS combinations and output variants can the first parser prove safe? [ADR 0012](docs/decisions/0012-pool-summary-parser.md) covers the captured pool summary only. Verify unprivileged access separately for each additional probe.
 - Verify PAM account checks and session expiry for a foreground user versus a managed service. Decide how to verify additional identities without giving HTTP access to password hashes.
 - Which operations can safely support adoption, selective rollback or network changes? Leave the rest view-only. Agree on notification and backup behavior during outages.
 - Which targets have maintainers, test hardware and a sustainable CI cost? Revisit optional components only when a specific workflow needs them.

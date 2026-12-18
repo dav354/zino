@@ -1,6 +1,6 @@
 # 0004. Keep HTTP outside the privileged process
 
-**Status:** Proposed
+**Status:** Accepted
 
 ## Context
 

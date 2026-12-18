@@ -139,7 +139,7 @@ Exercise concurrency, full filesystem, unavailable remote, missing mount, lost p
 | [0001](docs/decisions/0001-rust-single-binary.md)           | Accepted | Rust and embedded UI                          |
 | [0002](docs/decisions/0002-system-as-source-of-truth.md)    | Accepted | Native state is authoritative                 |
 | [0003](docs/decisions/0003-zfs-cli-over-libzfs.md)          | Proposed | Structured CLI before library bindings        |
-| [0004](docs/decisions/0004-privilege-separation.md)         | Proposed | Separate HTTP and privileged operations       |
+| [0004](docs/decisions/0004-privilege-separation.md)         | Accepted | Separate HTTP and privileged operations       |
 | [0005](docs/decisions/0005-native-configuration-dropins.md) | Accepted | Only own native fragments                     |
 | [0006](docs/decisions/0006-systemd-task-management.md)      | Proposed | Native jobs, systemd and event reconciliation |
 | [0007](docs/decisions/0007-git-configuration-history.md)    | Proposed | Optional sanitized Git history                |

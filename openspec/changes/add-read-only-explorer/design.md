@@ -8,6 +8,10 @@ The first implementation targets an existing Debian 13 NAS and must remain testa
 
 Deliver a vertical slice: a guest reports a pool, the adapter parses it, an authenticated API returns it and the dashboard renders it. Then expand to partial failures, topology and dataset properties.
 
+## Process boundary for 0.0.1
+
+Apply [ADR 0004](../../../docs/decisions/0004-privilege-separation.md) to the [two verified pool queries](../../../tests/vm/README.md#observations-for-001). Use direct unprivileged reads only. Report denied access without invoking a helper or retrying as root. The foreground login policy still needs review.
+
 ## Decisions to review
 
 1. **Select a backend at startup.** Inject a read-only interface into the service. Test the [access and isolation contract](specs/explorer-access/spec.md) with a recording adapter.
