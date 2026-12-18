@@ -1,0 +1,86 @@
+{% extends "layout.html" %} {% block main %}
+<h1>Pool {{ name }}</h1>
+{% if let Some(note) = summary_note %}
+<p role="alert">{{ note }}</p>
+{% endif %} {% if let Some(row) = summary %}
+<dl data-pool="{{ row.name }}" data-guid="{{ row.guid }}">
+  <dt>Health</dt>
+  <dd class="{% if row.healthy %}ok{% else %}bad{% endif %}">
+    {{ row.health }}
+  </dd>
+  <dt>GUID</dt>
+  <dd>{{ row.guid }}</dd>
+  <dt>Size</dt>
+  <dd data-bytes="{{ row.size_bytes }}">{{ row.size }}</dd>
+  <dt>Allocated</dt>
+  <dd data-bytes="{{ row.allocated_bytes }}">{{ row.allocated }}</dd>
+  <dt>Free</dt>
+  <dd data-bytes="{{ row.free_bytes }}">{{ row.free }}</dd>
+</dl>
+{% endif %} {% if let Some(href) = root_dataset %}
+<p><a href="{{ href }}">Root dataset properties</a></p>
+{% endif %}
+
+<h2>Topology</h2>
+{% if let Some(note) = topology_note %}
+<p role="alert">{{ note }}</p>
+{% endif %} {% if !vdevs.is_empty() %}
+<table data-section="topology">
+  <thead>
+    <tr>
+      <th>Device</th>
+      <th>Type</th>
+      <th>State</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for vdev in vdevs %}
+    <tr data-vdev="{{ vdev.name }}">
+      <td style="padding-left: {{ vdev.depth + 1 }}rem">{{ vdev.name }}</td>
+      <td>{{ vdev.kind }}</td>
+      <td class="{% if vdev.healthy %}ok{% else %}bad{% endif %}">
+        {{ vdev.state }}
+      </td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endif %}
+
+<h2>Features</h2>
+{% if let Some(note) = features_note %}
+<p role="alert">{{ note }}</p>
+{% endif %}
+<dl>
+  {% if let Some(value) = compatibility %}
+  <dt>compatibility</dt>
+  <dd>{{ value }}</dd>
+  {% endif %} {% if let Some(value) = imported_readonly %}
+  <dt>readonly</dt>
+  <dd>{{ value }}</dd>
+  {% endif %}
+</dl>
+{% if !flags.is_empty() %}
+<table data-section="features">
+  <thead>
+    <tr>
+      <th>Feature</th>
+      <th>State</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for (flag, state) in flags %}
+    <tr data-feature="{{ flag }}">
+      <td>{{ flag }}</td>
+      <td>{{ state }}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+<p>
+  <small
+    >Each pool reports its own states. <em>enabled</em> permits use;
+    <em>active</em> means the feature affects the on-disk format.</small
+  >
+</p>
+{% endif %} {% endblock %}

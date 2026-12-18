@@ -128,6 +128,39 @@ test("the inventory reads every section as the unprivileged user", async ({
   );
 });
 
+test("the tree leads to pool and dataset details that match the API", async ({
+  page,
+}) => {
+  await signIn(page);
+  const inventory = await (await page.request.get("/api/v1/inventory")).json();
+  const [pool] = pools;
+  await page
+    .getByRole("navigation")
+    .getByRole("link", { name: pool.name })
+    .click();
+  await expect(page).toHaveURL(new RegExp(`/pools/${pool.name}$`));
+  await expect(page.locator(`dl[data-guid="${pool.guid}"]`)).toBeVisible();
+  for (const vdev of Object.values(inventory.topology.data[pool.name].vdevs)) {
+    await expect(page.locator(`tr[data-vdev="${vdev.name}"]`)).toContainText(
+      vdev.state,
+    );
+  }
+  await page.getByRole("link", { name: "Root dataset properties" }).click();
+  const dataset = inventory.datasets.data[pool.name];
+  await expect(page.locator("dl[data-dataset]")).toHaveAttribute(
+    "data-guid",
+    dataset.guid,
+  );
+  await expect(page.locator('tr[data-property="mounted"]')).toContainText(
+    dataset.mounted ? "yes" : "no",
+  );
+  await expect(
+    page.locator('tr[data-property="compression"] [data-field="source"]'),
+  ).toHaveText("Default");
+  const gone = await page.request.get(`/datasets/${pool.name}/missing`);
+  expect(gone.status()).toBe(404);
+});
+
 test("write attempts and cross-origin posts are refused", async ({ page }) => {
   await signIn(page);
   for (const [method, path] of [

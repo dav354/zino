@@ -8,11 +8,12 @@ pub mod discovery;
 pub mod host;
 pub mod pam;
 pub mod session;
+mod view;
 pub mod web;
 pub mod zpool;
 
 /// One imported pool. Space values are independent native observations.
-#[derive(Debug, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct PoolSummary {
     /// A string in JSON: JavaScript numbers lose precision above 2^53.
     #[serde(serialize_with = "decimal_string")]

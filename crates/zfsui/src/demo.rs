@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use crate::PoolSummary;
 use crate::dataset::{Dataset, DatasetKind, DatasetProperties, Property, Source};
-use crate::discovery::{Discovery, Observation, PoolFeatures, Vdev, Versions};
+use crate::discovery::{Discovery, Observation, PoolFeatures, Sections, Vdev, Versions};
 
 const TIB: u64 = 1 << 40;
 const GIB: u64 = 1 << 30;
@@ -213,5 +213,6 @@ pub(crate) fn discovery() -> Discovery {
         features: Ok(features),
         datasets: Ok(datasets),
         properties: Ok(property_set),
+        stale: Sections::default(),
     }
 }

@@ -31,3 +31,20 @@ test("demo stays synthetic without a login or a session", async ({ page }) => {
   await expect(page.getByText("Demo · synthetic data")).toBeVisible();
   expect(await page.context().cookies()).toEqual([]);
 });
+
+test("every demo view stays marked while navigating", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("link", { name: "demo-backup" }).first().click();
+  await expect(page).toHaveURL(/\/pools\/demo-backup$/);
+  await expect(page.locator('tr[data-vdev="sdf"]')).toContainText("FAULTED");
+  await page.getByRole("link", { name: "photos" }).click();
+  await expect(page).toHaveURL(/\/datasets\/demo-media\/photos$/);
+  await expect(
+    page.locator('tr[data-property="compression"] [data-field="source"]'),
+  ).toHaveText("Inherited from demo-media");
+  for (const path of ["/", "/pools/demo-backup", "/datasets/demo-media/vm"]) {
+    await page.goto(path);
+    await expect(page.getByText("Demo · synthetic data")).toBeVisible();
+    await expect(page.locator("form, input, button")).toHaveCount(0);
+  }
+});

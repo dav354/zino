@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::zpool::{Capture, Object, ReadError, Version, decimal, unique_objects};
 
-#[derive(Debug, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Dataset {
     #[serde(serialize_with = "crate::decimal_string")]
     pub guid: u64,
@@ -17,7 +17,7 @@ pub struct Dataset {
     pub kind: DatasetKind,
 }
 
-#[derive(Debug, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum DatasetKind {
     Filesystem {
@@ -29,7 +29,7 @@ pub enum DatasetKind {
     },
 }
 
-#[derive(Debug, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct DatasetProperties {
     #[serde(serialize_with = "crate::decimal_string")]
     pub guid: u64,
@@ -39,13 +39,13 @@ pub struct DatasetProperties {
     pub key_status: Option<Property<String>>,
 }
 
-#[derive(Debug, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Property<T> {
     pub value: T,
     pub source: Source,
 }
 
-#[derive(Debug, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "type", content = "data", rename_all = "snake_case")]
 pub enum Source {
     Local,

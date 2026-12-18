@@ -1,0 +1,39 @@
+{% extends "base.html" %} {% block title %}{{ frame.title }} · zfsui{% endblock
+%} {% block content %}
+<header>
+  <span><strong>zfsui</strong> <span class="mode">read-only</span></span>
+  {% if let Some(user) = frame.user %}
+  <form method="post" action="/logout">
+    Signed in as <strong>{{ user }}</strong>
+    <button type="submit">Sign out</button>
+  </form>
+  {% else %}
+  <strong class="mode">Demo · synthetic data</strong>
+  {% endif %}
+</header>
+<div class="columns">
+  <nav aria-label="Storage">
+    <a href="/" aria-current="{{ frame.current() }}">Dashboard</a>
+    <ul>
+      {% for item in nav %}
+      <li style="padding-left: {{ item.depth }}rem">
+        <a href="{{ item.href }}" aria-current="{{ item.current }}"
+          >{{ item.label }}</a
+        >
+      </li>
+      {% endfor %}
+    </ul>
+  </nav>
+  <main>
+    {% if let Some(observed) = frame.observed %}
+    <p>
+      Observed
+      <time datetime="{{ observed }}">{{ observed }}</time> ·
+      <a href="{{ frame.path }}">Refresh</a>
+    </p>
+    {% else %}
+    <p>These example pools are built in. No host storage is queried.</p>
+    {% endif %} {% block main %}{% endblock %}
+  </main>
+</div>
+{% endblock %}

@@ -1,0 +1,48 @@
+{% extends "layout.html" %} {% block main %}
+<p><a href="{{ pool_href }}">Pool {{ pool }}</a></p>
+<h1>{{ name }}</h1>
+{% if let Some(note) = note %}
+<p role="alert">{{ note }}</p>
+{% endif %}
+<dl data-dataset="{{ name }}" data-guid="{{ guid }}">
+  <dt>Type</dt>
+  <dd>{{ kind }}</dd>
+  <dt>GUID</dt>
+  <dd>{{ guid }}</dd>
+</dl>
+<table data-section="facts">
+  <thead>
+    <tr>
+      <th>Property</th>
+      <th>Value</th>
+      <th>Source</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for fact in facts %} {% include "fact.html" %} {% endfor %}
+  </tbody>
+</table>
+
+<h2>Properties</h2>
+{% if let Some(note) = properties_note %}
+<p role="alert">{{ note }}</p>
+{% endif %} {% if !properties.is_empty() %}
+<table data-section="properties">
+  <thead>
+    <tr>
+      <th>Property</th>
+      <th>Value</th>
+      <th>Source</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for fact in properties %} {% include "fact.html" %} {% endfor %}
+  </tbody>
+</table>
+<p>
+  <small
+    >The source is the origin OpenZFS reports. It does not say who set a
+    value.</small
+  >
+</p>
+{% endif %} {% endblock %}

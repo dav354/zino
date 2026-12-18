@@ -17,7 +17,7 @@ Apply [ADR 0004](../../../docs/decisions/0004-privilege-separation.md) to the [t
 1. **Select a backend at startup.** The [two routers](../../../ARCHITECTURE.md#one-executable-distinct-trust-boundaries) enforce the [access and isolation contract](specs/explorer-access/spec.md). Keep startup options typed and defer file configuration to [setup](../../../ROADMAP.md#05--maintenance-and-integration).
 2. **Scope observations.** Group pool features by GUID and dataset properties by full dataset identity. Expose only selected typed fields, not raw command output or arbitrary user properties.
 3. **Test foreground access first.** Try the invoking OS account, not a username from the environment. Verify PAM service selection, account checks and session limits in Debian. Require separate review and tests before adding any privileged read operation.
-4. **Share the read model.** Map capabilities, pools and datasets to `/api/v1/` resources and server-rendered views. Keep observation time and structured failures attached to each result.
+4. **Share the read model.** Map capabilities, pools and datasets to `/api/v1/` resources and server-rendered views. Keep observation time and structured failures attached to each result. `serve` keeps the last successful reading of each section in memory and attaches it as stale when a refresh of that section fails. The demo retains nothing. Pages match retained and fresh sections by GUID before combining them.
 
 ## Risks / Trade-offs
 

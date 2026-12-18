@@ -316,6 +316,258 @@ async fn demo_inventory_is_synthetic_and_shaped_like_the_live_one() {
 }
 
 #[tokio::test]
+async fn detail_pages_require_a_session_before_any_query() {
+    let h = Harness::with_recorder(guest(), IDLE);
+    for path in ["/pools/tank", "/datasets/tank/media", "/datasets/--help"] {
+        let reply = h.get(path, None).await;
+        assert_eq!(reply.status, StatusCode::SEE_OTHER, "{path}");
+        assert_eq!(reply.headers[header::LOCATION], "/login");
+    }
+    assert!(h.recorder.calls().is_empty());
+}
+
+#[tokio::test]
+async fn the_tree_lists_pools_and_nested_datasets_in_component_order() {
+    let h = Harness::with_recorder(guest(), IDLE);
+    let cookie = h.session().await;
+    let page = h.get("/", Some(&cookie)).await;
+    let links: Vec<&str> = page
+        .body
+        .match_indices("href=\"/")
+        .map(|(i, _)| {
+            let rest = &page.body[i + 6..];
+            &rest[..rest.find('"').unwrap()]
+        })
+        .collect();
+    let tree: Vec<&str> = links
+        .iter()
+        .copied()
+        .skip_while(|l| *l != "/")
+        .skip(1)
+        .take_while(|l| l.starts_with("/pools/") || l.starts_with("/datasets/"))
+        .collect();
+    assert_eq!(
+        tree,
+        [
+            "/pools/archive",
+            "/pools/tank",
+            "/datasets/tank/locked",
+            "/datasets/tank/media",
+            "/datasets/tank/media/photos",
+            "/datasets/tank/volume",
+        ]
+    );
+    for label in ["OpenZFS tools", "zfs-2.3.9-0+deb13u1", "Pool features"] {
+        assert!(page.body.contains(label), "{label}");
+    }
+}
+
+#[tokio::test]
+async fn the_pool_page_shows_member_states_and_its_own_feature_flags() {
+    let h = Harness::with_recorder(guest(), IDLE);
+    let cookie = h.session().await;
+    let page = h.get("/pools/archive", Some(&cookie)).await;
+    assert_eq!(page.status, StatusCode::OK);
+    for fragment in [
+        r#"<tr data-vdev="mirror-0">"#,
+        "DEGRADED",
+        "FAULTED",
+        r#"<tr data-feature="feature@lz4_compress">"#,
+        "legacy",
+        r#"href="/pools/archive" aria-current="page""#,
+        r#"href="/pools/archive">Refresh</a>"#,
+    ] {
+        assert!(page.body.contains(fragment), "missing {fragment}");
+    }
+    let row = |name: &str| {
+        page.body
+            .split(&format!("data-vdev=\"{name}\""))
+            .nth(1)
+            .unwrap()
+            .split("</tr>")
+            .next()
+            .unwrap()
+            .to_owned()
+    };
+    assert!(row("vdd").contains("FAULTED"));
+    assert!(row("vdc").contains("ONLINE"));
+    let tank = h.get("/pools/tank", Some(&cookie)).await;
+    let flag = tank
+        .body
+        .split("data-feature=\"feature@lz4_compress\"")
+        .nth(1)
+        .unwrap();
+    assert!(flag[..flag.find("</tr>").unwrap()].contains("active"));
+}
+
+#[tokio::test]
+async fn dataset_pages_label_property_origins_without_naming_an_actor() {
+    let h = Harness::with_recorder(guest(), IDLE);
+    let cookie = h.session().await;
+    let row = |body: &str, property: &str| {
+        let rest = body
+            .split(&format!("data-property=\"{property}\""))
+            .nth(1)
+            .unwrap();
+        rest[..rest.find("</tr>").unwrap()].to_owned()
+    };
+    let media = h.get("/datasets/tank/media", Some(&cookie)).await.body;
+    assert!(row(&media, "compression").contains("Inherited from tank"));
+    assert!(row(&media, "quota").contains(r#"data-bytes="134217728""#));
+    assert!(row(&media, "quota").contains("Local"));
+    assert!(row(&media, "mounted").contains("yes"));
+    assert!(media.contains(r#"href="/pools/tank">Pool tank</a>"#));
+    let photos = h
+        .get("/datasets/tank/media/photos", Some(&cookie))
+        .await
+        .body;
+    assert!(row(&photos, "mounted").contains("no"));
+    assert!(row(&photos, "mountpoint").contains("Inherited from tank/media"));
+    let volume = h.get("/datasets/tank/volume", Some(&cookie)).await.body;
+    assert!(volume.contains("<dd>Volume</dd>"));
+    assert!(row(&volume, "volsize").contains("32.0 MiB"));
+    assert!(!volume.contains("data-property=\"mounted\""));
+    let locked = h.get("/datasets/tank/locked", Some(&cookie)).await.body;
+    assert!(row(&locked, "keystatus").contains("unavailable"));
+    assert!(row(&locked, "mounted").contains("no"));
+}
+
+#[tokio::test]
+async fn a_vanished_selection_is_explained_and_never_replaced() {
+    let h = Harness::with_recorder(guest(), IDLE);
+    let cookie = h.session().await;
+    assert_eq!(
+        h.get("/datasets/tank/media/photos", Some(&cookie))
+            .await
+            .status,
+        StatusCode::OK
+    );
+    for query in [Query::DatasetList, Query::DatasetProperties] {
+        h.recorder.edit(query, |doc| {
+            doc["datasets"]
+                .as_object_mut()
+                .unwrap()
+                .remove("tank/media/photos");
+        });
+    }
+    let gone = h.get("/datasets/tank/media/photos", Some(&cookie)).await;
+    assert_eq!(gone.status, StatusCode::NOT_FOUND);
+    assert!(
+        gone.body
+            .contains("Dataset tank/media/photos is not in the current reading.")
+    );
+    // The stylesheet also mentions the selector; only an attribute counts.
+    assert!(!gone.body.contains(r#"" aria-current="page""#));
+    assert!(!gone.body.contains("data-dataset="));
+    for path in ["/pools/gone", "/pools/--help", "/datasets/tank/media-old"] {
+        assert_eq!(
+            h.get(path, Some(&cookie)).await.status,
+            StatusCode::NOT_FOUND,
+            "{path}"
+        );
+    }
+    // Every page load runs the same six fixed queries; no target reaches a command.
+    let calls = h.recorder.calls();
+    assert_eq!(calls.len(), 6 * 5);
+    assert!(calls.chunks(6).all(|round| round == calls[..6].to_vec()));
+}
+
+#[tokio::test]
+async fn a_failed_refresh_keeps_the_last_reading_marked_stale() {
+    let h = Harness::with_recorder(guest(), IDLE);
+    let cookie = h.session().await;
+    assert!(
+        h.get("/", Some(&cookie))
+            .await
+            .body
+            .contains(r#"<table data-stale="false">"#)
+    );
+    for query in [
+        Query::PoolList,
+        Query::DatasetList,
+        Query::DatasetProperties,
+    ] {
+        h.recorder.replace(query, Run::Error(ReadError::Denied));
+    }
+    let page = h.get("/", Some(&cookie)).await;
+    assert!(page.body.contains("Could not read pools: denied."));
+    assert!(
+        page.body
+            .contains("Showing the last successful reading from 20")
+    );
+    assert!(page.body.contains(r#"<table data-stale="true">"#));
+    assert!(page.body.contains(r#"data-pool="archive""#));
+    assert!(page.body.contains(r#"<dd data-state="stale">"#));
+    let detail = h.get("/datasets/tank/media", Some(&cookie)).await;
+    assert_eq!(detail.status, StatusCode::OK);
+    assert!(detail.body.contains("Could not read datasets: denied."));
+
+    let api = h.get("/api/v1/inventory", Some(&cookie)).await;
+    assert_eq!(api.status, StatusCode::BAD_GATEWAY);
+    let body: Value = serde_json::from_str(&api.body).unwrap();
+    assert_eq!(body["pools"]["error"], "denied");
+    assert_eq!(body["pools"]["stale"]["data"].as_array().unwrap().len(), 2);
+    assert!(
+        body["pools"]["stale"]["observed_at"]
+            .as_str()
+            .unwrap()
+            .ends_with('Z')
+    );
+    assert!(body["topology"].get("stale").is_none());
+}
+
+#[tokio::test]
+async fn stale_datasets_never_borrow_properties_of_a_replacement() {
+    let h = Harness::with_recorder(guest(), IDLE);
+    let cookie = h.session().await;
+    h.get("/", Some(&cookie)).await;
+    // tank/media was destroyed and recreated while the listing is failing.
+    h.recorder
+        .replace(Query::DatasetList, Run::Error(ReadError::TimedOut));
+    h.recorder.edit(Query::DatasetProperties, |doc| {
+        doc["datasets"]["tank/media"]["properties"]["guid"]["value"] = json!("42");
+    });
+    let page = h.get("/datasets/tank/media", Some(&cookie)).await;
+    assert_eq!(page.status, StatusCode::OK);
+    assert!(
+        page.body
+            .contains("describes a different dataset with this name")
+    );
+    assert!(!page.body.contains("data-property=\"compression\""));
+}
+
+#[tokio::test]
+async fn demo_pages_stay_synthetic_and_marked_on_every_view() {
+    let demo = demo_router(8080);
+    for (path, fragment) in [
+        ("/", "demo-backup"),
+        ("/pools/demo-backup", r#"data-vdev="sdf""#),
+        ("/datasets/demo-media/photos", "Inherited from demo-media"),
+        ("/datasets/demo-media/vm", "<dd>Volume</dd>"),
+    ] {
+        let reply = demo
+            .clone()
+            .oneshot(request(Method::GET, path, None, None))
+            .await
+            .unwrap();
+        assert_eq!(reply.status(), StatusCode::OK, "{path}");
+        let bytes = reply.into_body().collect().await.unwrap().to_bytes();
+        let body = String::from_utf8(bytes.to_vec()).unwrap();
+        assert!(body.contains("Demo · synthetic data"), "{path}");
+        assert!(body.contains(fragment), "{path}: {fragment}");
+        assert!(
+            !body.contains("<form") && !body.contains("<button"),
+            "{path}"
+        );
+    }
+    let missing = demo
+        .oneshot(request(Method::GET, "/datasets/tank", None, None))
+        .await
+        .unwrap();
+    assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
 async fn anonymous_requests_see_no_inventory_and_run_nothing() {
     let h = Harness::new(ok(LIST));
     let page = h.get("/", None).await;

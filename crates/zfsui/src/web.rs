@@ -8,8 +8,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use askama::Template;
-use axum::extract::{DefaultBodyLimit, Form, Request, State};
-use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
+use axum::extract::{DefaultBodyLimit, Form, Path, Request, State};
+use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, Uri, header};
 use axum::middleware::{self, Next};
 use axum::response::{Html, IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
@@ -17,12 +17,12 @@ use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::PoolSummary;
 use crate::demo;
-use crate::discovery::{Discovery, Observation, discover};
+use crate::discovery::{Discovery, Kept, Memory, Observation, discover};
 use crate::host::{Runner, observe_pools};
 use crate::pam::{self, Account, LoginError, Password};
 use crate::session::{IDLE, LIFETIME, Sessions};
+use crate::view::{self, Frame};
 use crate::zpool::ReadError;
 
 const COOKIE: &str = "zfsui_session";
@@ -49,6 +49,7 @@ pub struct App<R, V> {
     account: Account,
     port: u16,
     sessions: Mutex<Sessions>,
+    memory: Mutex<Memory>,
 }
 
 impl<R: Runner, V: Verifier> App<R, V> {
@@ -70,7 +71,18 @@ impl<R: Runner, V: Verifier> App<R, V> {
             account,
             port,
             sessions: Mutex::new(Sessions::new(idle, lifetime)),
+            memory: Mutex::new(Memory::default()),
         })
+    }
+
+    /// One round of every query, with retained copies attached to failed sections.
+    async fn read(&self) -> Discovery {
+        let mut found = discover(&self.runner).await;
+        self.memory
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .retain(&mut found);
+        found
     }
 
     fn sessions(&self) -> std::sync::MutexGuard<'_, Sessions> {
@@ -88,6 +100,8 @@ pub fn router<R: Runner, V: Verifier>(app: Arc<App<R, V>>) -> Router {
     let port = app.port;
     let routes = Router::new()
         .route("/", get(dashboard::<R, V>))
+        .route("/pools/{name}", get(pool_page::<R, V>))
+        .route("/datasets/{*name}", get(dataset_page::<R, V>))
         .route("/login", get(login_page::<R, V>).post(login::<R, V>))
         .route("/logout", post(logout::<R, V>))
         .route("/api/v1/pools", get(api_pools::<R, V>))
@@ -100,6 +114,8 @@ pub fn router<R: Runner, V: Verifier>(app: Arc<App<R, V>>) -> Router {
 pub fn demo_router(port: u16) -> Router {
     let routes = Router::new()
         .route("/", get(demo_dashboard))
+        .route("/pools/{name}", get(demo_pool))
+        .route("/datasets/{*name}", get(demo_dataset))
         .route("/api/v1/pools", get(demo_api_pools))
         .route("/api/v1/inventory", get(demo_api_inventory));
     guarded(routes, port)
@@ -161,88 +177,80 @@ struct LoginPage<'a> {
     error: Option<&'a str>,
 }
 
-#[derive(Template)]
-#[template(path = "dashboard.html")]
-struct Dashboard<'a> {
-    live: Option<LiveReading<'a>>,
-    rows: Vec<Row>,
-    error: Option<String>,
-}
-
-struct LiveReading<'a> {
-    user: &'a str,
-    observed: String,
-}
-
-struct Row {
-    name: String,
-    guid: String,
-    health: String,
-    healthy: bool,
-    size_bytes: u64,
-    allocated_bytes: u64,
-    free_bytes: u64,
-    size: String,
-    allocated: String,
-    free: String,
-}
-
-impl From<PoolSummary> for Row {
-    fn from(pool: PoolSummary) -> Self {
-        Self {
-            guid: pool.guid.to_string(),
-            healthy: pool.health == "ONLINE",
-            size: iec(pool.size_bytes),
-            allocated: iec(pool.allocated_bytes),
-            free: iec(pool.free_bytes),
-            size_bytes: pool.size_bytes,
-            allocated_bytes: pool.allocated_bytes,
-            free_bytes: pool.free_bytes,
-            name: pool.name,
-            health: pool.health,
-        }
-    }
-}
-
-fn page(status: StatusCode, template: &impl Template) -> Response {
+pub(crate) fn page(status: StatusCode, template: &impl Template) -> Response {
     match template.render() {
         Ok(html) => (status, Html(html)).into_response(),
         Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     }
 }
 
+/// Which page a request selected. The name is only a lookup key, never an argument.
+enum Target {
+    Dashboard,
+    Pool(String),
+    Dataset(String),
+}
+
+fn render(found: &Discovery, user: Option<&str>, uri: &Uri, target: Target) -> Response {
+    let path = uri.path().to_owned();
+    match target {
+        Target::Dashboard => view::dashboard(found, Frame::new(found, user, path, "Pools".into())),
+        Target::Pool(name) => view::pool(found, Frame::new(found, user, path, name.clone()), &name),
+        Target::Dataset(name) => {
+            view::dataset(found, Frame::new(found, user, path, name.clone()), &name)
+        }
+    }
+}
+
+async fn live_page<R: Runner, V: Verifier>(
+    app: &App<R, V>,
+    headers: &HeaderMap,
+    uri: &Uri,
+    target: Target,
+) -> Response {
+    if !app.signed_in(headers) {
+        return Redirect::to("/login").into_response();
+    }
+    let found = app.read().await;
+    render(&found, Some(&app.account.name), uri, target)
+}
+
 async fn dashboard<R: Runner, V: Verifier>(
     State(app): State<Arc<App<R, V>>>,
     headers: HeaderMap,
+    uri: Uri,
 ) -> Response {
-    if !app.signed_in(&headers) {
-        return Redirect::to("/login").into_response();
-    }
-    let observed = rfc3339(SystemTime::now());
-    let (rows, error) = match observe_pools(&app.runner).await {
-        Ok(pools) => (pools.into_iter().map(Row::from).collect(), None),
-        Err(error) => (Vec::new(), Some(describe(error))),
-    };
-    let user = &app.account.name;
-    page(
-        StatusCode::OK,
-        &Dashboard {
-            live: Some(LiveReading { user, observed }),
-            rows,
-            error,
-        },
-    )
+    live_page(&app, &headers, &uri, Target::Dashboard).await
 }
 
-async fn demo_dashboard() -> Response {
-    page(
-        StatusCode::OK,
-        &Dashboard {
-            live: None,
-            rows: demo::pools().into_iter().map(Row::from).collect(),
-            error: None,
-        },
-    )
+async fn pool_page<R: Runner, V: Verifier>(
+    State(app): State<Arc<App<R, V>>>,
+    headers: HeaderMap,
+    uri: Uri,
+    Path(name): Path<String>,
+) -> Response {
+    live_page(&app, &headers, &uri, Target::Pool(name)).await
+}
+
+async fn dataset_page<R: Runner, V: Verifier>(
+    State(app): State<Arc<App<R, V>>>,
+    headers: HeaderMap,
+    uri: Uri,
+    Path(name): Path<String>,
+) -> Response {
+    live_page(&app, &headers, &uri, Target::Dataset(name)).await
+}
+
+async fn demo_dashboard(uri: Uri) -> Response {
+    render(&demo::discovery(), None, &uri, Target::Dashboard)
+}
+
+async fn demo_pool(uri: Uri, Path(name): Path<String>) -> Response {
+    render(&demo::discovery(), None, &uri, Target::Pool(name))
+}
+
+async fn demo_dataset(uri: Uri, Path(name): Path<String>) -> Response {
+    render(&demo::discovery(), None, &uri, Target::Dataset(name))
 }
 
 async fn demo_api_pools() -> Json<serde_json::Value> {
@@ -251,13 +259,6 @@ async fn demo_api_pools() -> Json<serde_json::Value> {
 
 async fn demo_api_inventory() -> Response {
     inventory(&demo::discovery())
-}
-
-fn describe(error: crate::zpool::ReadError) -> String {
-    serde_json::to_value(error)
-        .ok()
-        .and_then(|v| v.as_str().map(|s| s.replace('_', " ")))
-        .unwrap_or_else(|| "unknown error".into())
 }
 
 async fn login_page<R: Runner, V: Verifier>(
@@ -358,7 +359,7 @@ async fn api_inventory<R: Runner, V: Verifier>(
     if !app.signed_in(&headers) {
         return unauthenticated();
     }
-    inventory(&discover(&app.runner).await)
+    inventory(&app.read().await)
 }
 
 fn unauthenticated() -> Response {
@@ -378,28 +379,33 @@ fn inventory(found: &Discovery) -> Response {
     } else {
         StatusCode::OK
     };
-    let versions = &found.versions;
+    let (versions, stale) = (&found.versions, &found.stale);
     let body = json!({
         "source": source,
         "observed_at": observed_at,
         "versions": {
-            "userland": section(&versions.userland),
-            "module": section(&versions.module),
+            "userland": section(&versions.userland, &stale.userland),
+            "module": section(&versions.module, &stale.module),
             "mismatch": versions.mismatch(),
         },
-        "pools": section(&found.pools),
-        "topology": section(&found.status),
-        "features": section(&found.features),
-        "datasets": section(&found.datasets),
-        "properties": section(&found.properties),
+        "pools": section(&found.pools, &stale.pools),
+        "topology": section(&found.status, &stale.status),
+        "features": section(&found.features, &stale.features),
+        "datasets": section(&found.datasets, &stale.datasets),
+        "properties": section(&found.properties, &stale.properties),
     });
     (status, Json(body)).into_response()
 }
 
-fn section<T: Serialize>(result: &Result<T, ReadError>) -> Value {
-    match result {
-        Ok(data) => json!({ "data": data }),
-        Err(error) => json!({ "error": error }),
+/// `data` is current; `stale` is the last successful reading kept in memory.
+fn section<T: Serialize>(result: &Result<T, ReadError>, kept: &Option<Kept<T>>) -> Value {
+    match (result, kept) {
+        (Ok(data), _) => json!({ "data": data }),
+        (Err(error), None) => json!({ "error": error }),
+        (Err(error), Some(kept)) => json!({
+            "error": error,
+            "stale": { "observed_at": rfc3339(kept.observed_at), "data": kept.data },
+        }),
     }
 }
 

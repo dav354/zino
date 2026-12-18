@@ -1,0 +1,11 @@
+<tr data-property="{{ fact.name }}">
+  <td>{{ fact.name }}</td>
+  {% if let Some(bytes) = fact.bytes %}
+  <td class="num" data-bytes="{{ bytes }}">{{ fact.value }}</td>
+  {% else %}
+  <td>{{ fact.value }}</td>
+  {% endif %}
+  <td data-field="source">
+    {% if let Some(source) = fact.source %}{{ source }}{% endif %}
+  </td>
+</tr>

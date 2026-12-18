@@ -27,6 +27,8 @@ pub fn ok(stdout: &[u8]) -> Run {
 /// Answers from fixtures and records every query.
 pub struct Recorder {
     pub replies: HashMap<Query, Run>,
+    /// Replies swapped in after the recorder is shared, e.g. between two page loads.
+    later: Mutex<HashMap<Query, Run>>,
     calls: Mutex<Vec<Query>>,
 }
 
@@ -34,12 +36,30 @@ impl Recorder {
     pub fn new(list: Run, status: Run) -> Self {
         Self {
             replies: HashMap::from([(Query::PoolList, list), (Query::PoolStatus, status)]),
+            later: Mutex::new(HashMap::new()),
             calls: Mutex::new(Vec::new()),
         }
     }
 
     pub fn calls(&self) -> Vec<Query> {
         self.calls.lock().unwrap().clone()
+    }
+
+    pub fn replace(&self, query: Query, run: Run) {
+        self.later.lock().unwrap().insert(query, run);
+    }
+
+    /// Edit the JSON a query will return from now on.
+    pub fn edit(&self, query: Query, edit: impl FnOnce(&mut serde_json::Value)) {
+        let current = self.later.lock().unwrap().get(&query).cloned();
+        let Some(Run::Success { stdout, .. }) =
+            current.or_else(|| self.replies.get(&query).cloned())
+        else {
+            panic!("{query:?} has no successful reply")
+        };
+        let mut doc = serde_json::from_slice(&stdout).unwrap();
+        edit(&mut doc);
+        self.replace(query, ok(&serde_json::to_vec(&doc).unwrap()));
     }
 }
 
@@ -87,6 +107,11 @@ pub fn change(runner: &mut Recorder, query: Query, edit: impl FnOnce(&mut serde_
 impl Runner for Recorder {
     async fn run(&self, query: Query) -> Run {
         self.calls.lock().unwrap().push(query);
-        self.replies[&query].clone()
+        // Unscripted queries behave like a host without that tool.
+        let missing = Run::Error(zfsui::zpool::ReadError::Unavailable);
+        let later = self.later.lock().unwrap().get(&query).cloned();
+        later
+            .or_else(|| self.replies.get(&query).cloned())
+            .unwrap_or(missing)
     }
 }

@@ -25,9 +25,82 @@ pub struct Discovery {
     pub features: Result<BTreeMap<u64, PoolFeatures>, ReadError>,
     pub datasets: Result<BTreeMap<String, Dataset>, ReadError>,
     pub properties: Result<BTreeMap<String, DatasetProperties>, ReadError>,
+    /// Last successful reading of each section that failed this time.
+    pub stale: Sections,
 }
 
-#[derive(Debug, PartialEq, Eq, Serialize)]
+/// One retained value per section, never written to disk (ADR 0002).
+#[derive(Debug, Clone, Default)]
+pub struct Sections {
+    pub userland: Option<Kept<String>>,
+    pub module: Option<Kept<String>>,
+    pub pools: Option<Kept<Vec<PoolSummary>>>,
+    pub status: Option<Kept<BTreeMap<String, Vdev>>>,
+    pub features: Option<Kept<BTreeMap<u64, PoolFeatures>>>,
+    pub datasets: Option<Kept<BTreeMap<String, Dataset>>>,
+    pub properties: Option<Kept<BTreeMap<String, DatasetProperties>>>,
+}
+
+#[derive(Debug, Clone)]
+pub struct Kept<T> {
+    pub observed_at: SystemTime,
+    pub data: T,
+}
+
+/// The live explorer's memory of the last successful reading per section.
+#[derive(Debug, Default)]
+pub struct Memory(Sections);
+
+impl Memory {
+    /// Remember fresh sections and attach the retained copy to failed ones.
+    pub fn retain(&mut self, found: &mut Discovery) {
+        let Observation::Live(at) = found.observation else {
+            return;
+        };
+        let (kept, stale) = (&mut self.0, &mut found.stale);
+        keep(
+            &mut kept.userland,
+            &found.versions.userland,
+            &mut stale.userland,
+            at,
+        );
+        keep(
+            &mut kept.module,
+            &found.versions.module,
+            &mut stale.module,
+            at,
+        );
+        keep(&mut kept.pools, &found.pools, &mut stale.pools, at);
+        keep(&mut kept.status, &found.status, &mut stale.status, at);
+        keep(&mut kept.features, &found.features, &mut stale.features, at);
+        keep(&mut kept.datasets, &found.datasets, &mut stale.datasets, at);
+        keep(
+            &mut kept.properties,
+            &found.properties,
+            &mut stale.properties,
+            at,
+        );
+    }
+}
+
+fn keep<T: Clone>(
+    kept: &mut Option<Kept<T>>,
+    current: &Result<T, ReadError>,
+    stale: &mut Option<Kept<T>>,
+    observed_at: SystemTime,
+) {
+    match current {
+        Ok(data) => {
+            *kept = Some(Kept {
+                observed_at,
+                data: data.clone(),
+            })
+        }
+        Err(_) => *stale = kept.clone(),
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct PoolFeatures {
     pub name: String,
     pub compatibility: Option<String>,
@@ -72,6 +145,7 @@ pub async fn discover(runner: &impl Runner) -> Discovery {
         features,
         datasets,
         properties,
+        stale: Sections::default(),
     }
 }
 
@@ -110,7 +184,7 @@ struct Status {
     vdevs: BTreeMap<String, Vdev>,
 }
 
-#[derive(Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq, Serialize)]
 pub struct Vdev {
     pub name: String,
     #[serde(
