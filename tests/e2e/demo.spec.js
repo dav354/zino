@@ -20,6 +20,11 @@ test("demo stays synthetic without a login or a session", async ({ page }) => {
       String(pool.size_bytes),
     );
   }
+  const inventory = await (
+    await page.request.get("/api/v1/inventory?source=live")
+  ).json();
+  expect(inventory.source).toBe("demo");
+  expect(inventory.pools.data).toEqual(body.pools);
   expect((await page.request.get("/login")).status()).toBe(404);
   expect((await page.request.post("/api/v1/pools")).status()).toBe(405);
   await page.reload();

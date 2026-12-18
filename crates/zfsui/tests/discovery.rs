@@ -1,7 +1,7 @@
 //! Discovery runs against captured output only, never the developer's storage.
 mod common;
 
-use common::{Recorder, ok, probes};
+use common::{change, guest, ok, probes};
 use serde_json::{Value, json};
 use zfsui::dataset::{DatasetKind, Property, Source};
 use zfsui::discovery::discover;
@@ -15,54 +15,6 @@ const QUERIES: [Query; 5] = [
     Query::DatasetList,
     Query::DatasetProperties,
 ];
-
-fn guest() -> Recorder {
-    let mut runner = Recorder::new(
-        ok(include_bytes!(
-            "../../../tests/fixtures/debian-13/openzfs-2.3.9/inventory-list.json"
-        )),
-        ok(include_bytes!(
-            "../../../tests/fixtures/debian-13/openzfs-2.3.9/inventory-status.json"
-        )),
-    );
-    runner.replies.extend([
-        (
-            Query::Version,
-            ok(probes()["baseline"][1]["stdout"]
-                .as_str()
-                .unwrap()
-                .as_bytes()),
-        ),
-        (
-            Query::PoolFeatures,
-            ok(include_bytes!(
-                "../../../tests/fixtures/debian-13/openzfs-2.3.9/inventory-features.json"
-            )),
-        ),
-        (
-            Query::DatasetList,
-            ok(include_bytes!(
-                "../../../tests/fixtures/debian-13/openzfs-2.3.9/inventory-datasets.json"
-            )),
-        ),
-        (
-            Query::DatasetProperties,
-            ok(include_bytes!(
-                "../../../tests/fixtures/debian-13/openzfs-2.3.9/inventory-properties.json"
-            )),
-        ),
-    ]);
-    runner
-}
-
-fn change(runner: &mut Recorder, query: Query, edit: impl FnOnce(&mut Value)) {
-    let Run::Success { stdout, .. } = runner.replies.get_mut(&query).unwrap() else {
-        panic!()
-    };
-    let mut doc = serde_json::from_slice(stdout).unwrap();
-    edit(&mut doc);
-    *stdout = serde_json::to_vec(&doc).unwrap();
-}
 
 #[tokio::test]
 async fn every_probe_runs_once_and_features_belong_to_pool_guids() {

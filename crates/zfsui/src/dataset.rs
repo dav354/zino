@@ -2,20 +2,23 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::zpool::{Capture, Object, ReadError, Version, decimal, unique_objects};
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq, Serialize)]
 pub struct Dataset {
+    #[serde(serialize_with = "crate::decimal_string")]
     pub guid: u64,
     pub used_bytes: u64,
     pub available_bytes: u64,
     pub referenced_bytes: u64,
+    #[serde(flatten)]
     pub kind: DatasetKind,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
 pub enum DatasetKind {
     Filesystem {
         mounted: bool,
@@ -26,8 +29,9 @@ pub enum DatasetKind {
     },
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq, Serialize)]
 pub struct DatasetProperties {
+    #[serde(serialize_with = "crate::decimal_string")]
     pub guid: u64,
     pub compression: Property<String>,
     pub quota_bytes: Option<Property<u64>>,
@@ -35,13 +39,14 @@ pub struct DatasetProperties {
     pub key_status: Option<Property<String>>,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq, Serialize)]
 pub struct Property<T> {
     pub value: T,
     pub source: Source,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "type", content = "data", rename_all = "snake_case")]
 pub enum Source {
     Local,
     Inherited(String),

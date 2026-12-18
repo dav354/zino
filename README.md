@@ -112,7 +112,7 @@ target/release/zfsui serve --read-only    # http://127.0.0.1:8080
 ssh -L 8080:127.0.0.1:8080 nas            # from another machine; keep the port identical
 ```
 
-Sign in with that account's Linux password. The page and `GET /api/v1/pools` list each imported pool's name, GUID, health, size, allocated and free space, read live from `/usr/sbin/zpool` on every request. It only accepts requests addressed to `127.0.0.1` or `localhost` on its own port, installs nothing and has no write operations. Stop it with Ctrl-C. The preview does not yet show datasets or topology.
+Sign in with that account's Linux password. The page and `GET /api/v1/pools` list each imported pool's name, GUID, health, size, allocated and free space, read live from `/usr/sbin/zpool` on every request. It only accepts requests addressed to `127.0.0.1` or `localhost` on its own port, installs nothing and has no write operations. Stop it with Ctrl-C. `GET /api/v1/inventory` additionally returns OpenZFS versions, per-pool features, VDEV trees, filesystems and volumes with property sources. Each section reports data or its own error, so a denied query hides nothing else. The page does not show these details yet.
 
 A failed pool query reports an error instead of an empty host. If access is denied, check the invoking account's access to `/dev/zfs`. The explorer does not retry as root.
 

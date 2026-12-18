@@ -43,6 +43,47 @@ impl Recorder {
     }
 }
 
+const FIXTURES: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../tests/fixtures/debian-13/openzfs-2.3.9"
+);
+
+fn fixture(name: &str) -> Run {
+    ok(&std::fs::read(format!("{FIXTURES}/{name}")).unwrap())
+}
+
+/// The two-pool Debian guest capture, answering all six queries.
+pub fn guest() -> Recorder {
+    let mut runner = Recorder::new(
+        fixture("inventory-list.json"),
+        fixture("inventory-status.json"),
+    );
+    let version = probes()["baseline"][1]["stdout"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    runner.replies.extend([
+        (Query::Version, ok(version.as_bytes())),
+        (Query::PoolFeatures, fixture("inventory-features.json")),
+        (Query::DatasetList, fixture("inventory-datasets.json")),
+        (
+            Query::DatasetProperties,
+            fixture("inventory-properties.json"),
+        ),
+    ]);
+    runner
+}
+
+/// Edit one captured JSON document in memory.
+pub fn change(runner: &mut Recorder, query: Query, edit: impl FnOnce(&mut serde_json::Value)) {
+    let Run::Success { stdout, .. } = runner.replies.get_mut(&query).unwrap() else {
+        panic!("{query:?} has no successful reply")
+    };
+    let mut doc = serde_json::from_slice(stdout).unwrap();
+    edit(&mut doc);
+    *stdout = serde_json::to_vec(&doc).unwrap();
+}
+
 impl Runner for Recorder {
     async fn run(&self, query: Query) -> Run {
         self.calls.lock().unwrap().push(query);

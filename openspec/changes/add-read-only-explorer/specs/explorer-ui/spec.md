@@ -9,6 +9,11 @@ The explorer SHALL provide a versioned read API, dashboard, navigable storage tr
 - **WHEN** an authorized user opens the dashboard with one healthy imported pool in the Debian guest
 - **THEN** the browser and read API agree with the guest on pool name, health, total size, allocated space and free space after unit conversion
 
+#### Scenario: Partial inventory
+
+- **WHEN** an authorized client requests the inventory and one query is denied, unsupported or malformed
+- **THEN** that section reports a sanitized error code, every other section keeps its data, and the response fails only if both the pool and dataset listings are unavailable
+
 #### Scenario: Inspect a dataset
 
 - **WHEN** the user selects a nested filesystem beneath a pool

@@ -3,16 +3,22 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::SystemTime;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::PoolSummary;
 use crate::dataset::{self, Dataset, DatasetProperties};
 use crate::host::{Query, Runner};
 use crate::zpool::{Capture, Property, ReadError, decimal, decode, parse_pools, unique_objects};
 
+#[derive(Debug, Clone, Copy)]
+pub enum Observation {
+    Live(SystemTime),
+    Demo,
+}
+
 #[derive(Debug)]
 pub struct Discovery {
-    pub observed_at: SystemTime,
+    pub observation: Observation,
     pub versions: Versions,
     pub pools: Result<Vec<PoolSummary>, ReadError>,
     pub status: Result<BTreeMap<String, Vdev>, ReadError>,
@@ -21,7 +27,7 @@ pub struct Discovery {
     pub properties: Result<BTreeMap<String, DatasetProperties>, ReadError>,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq, Serialize)]
 pub struct PoolFeatures {
     pub name: String,
     pub compatibility: Option<String>,
@@ -59,7 +65,7 @@ pub async fn discover(runner: &impl Runner) -> Discovery {
         datasets.as_ref().ok(),
     );
     Discovery {
-        observed_at,
+        observation: Observation::Live(observed_at),
         versions,
         pools,
         status,
@@ -104,10 +110,13 @@ struct Status {
     vdevs: BTreeMap<String, Vdev>,
 }
 
-#[derive(Debug, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Deserialize, PartialEq, Eq, Serialize)]
 pub struct Vdev {
     pub name: String,
-    #[serde(deserialize_with = "vdev_guid")]
+    #[serde(
+        deserialize_with = "vdev_guid",
+        serialize_with = "crate::decimal_string"
+    )]
     pub guid: u64,
     pub vdev_type: String,
     pub state: String,

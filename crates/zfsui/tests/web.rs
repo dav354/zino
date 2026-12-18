@@ -12,7 +12,8 @@ use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
-use common::{EMPTY, LIST, Recorder, ok};
+use common::{EMPTY, LIST, Recorder, change, guest, ok};
+use zfsui::host::Query;
 use zfsui::host::Run;
 use zfsui::pam::{Account, LoginError, Password};
 use zfsui::session::{IDLE, LIFETIME};
@@ -54,7 +55,11 @@ impl Harness {
     }
 
     fn with_idle(list: Run, idle: Duration) -> Self {
-        let recorder = Arc::new(Recorder::new(list, ok(EMPTY)));
+        Self::with_recorder(Recorder::new(list, ok(EMPTY)), idle)
+    }
+
+    fn with_recorder(recorder: Recorder, idle: Duration) -> Self {
+        let recorder = Arc::new(recorder);
         let verifications = Arc::new(AtomicUsize::new(0));
         let account = Account {
             uid: 1000,
@@ -157,6 +162,157 @@ async fn a_demo_parameter_cannot_bypass_live_authentication() {
     let api = h.get("/api/v1/pools?source=demo", None).await;
     assert_eq!(api.status, StatusCode::UNAUTHORIZED);
     assert!(h.recorder.calls().is_empty());
+}
+
+async fn inventory(h: &Harness) -> (StatusCode, Value) {
+    let cookie = h.session().await;
+    let reply = h.get("/api/v1/inventory", Some(&cookie)).await;
+    (reply.status, serde_json::from_str(&reply.body).unwrap())
+}
+
+#[tokio::test]
+async fn inventory_requires_a_session_before_any_query() {
+    let h = Harness::with_recorder(guest(), IDLE);
+    for cookie in [None, Some("zfsui_session=00ff")] {
+        let reply = h.get("/api/v1/inventory", cookie).await;
+        assert_eq!(reply.status, StatusCode::UNAUTHORIZED);
+        assert!(!reply.body.contains("tank"));
+    }
+    assert!(h.recorder.calls().is_empty());
+}
+
+#[tokio::test]
+async fn inventory_reports_every_section_from_one_round_of_fixed_queries() {
+    let h = Harness::with_recorder(guest(), IDLE);
+    let cookie = h.session().await;
+    // Query parameters cannot select a target or a different source.
+    let reply = h
+        .get("/api/v1/inventory?pool=--help&source=demo", Some(&cookie))
+        .await;
+    assert_eq!(reply.status, StatusCode::OK);
+    let body: Value = serde_json::from_str(&reply.body).unwrap();
+    assert_eq!(
+        h.recorder.calls(),
+        [
+            Query::Version,
+            Query::PoolList,
+            Query::PoolStatus,
+            Query::PoolFeatures,
+            Query::DatasetList,
+            Query::DatasetProperties
+        ]
+    );
+    assert_eq!(body["source"], "live");
+    assert!(body["observed_at"].as_str().unwrap().ends_with('Z'));
+    assert_eq!(
+        body["versions"]["module"]["data"],
+        "zfs-kmod-2.3.9-0+deb13u1"
+    );
+    assert_eq!(body["versions"]["mismatch"], false);
+
+    let archive = &body["topology"]["data"]["archive"];
+    let guid = archive["guid"].as_str().unwrap();
+    assert_eq!(archive["state"], "DEGRADED");
+    assert_eq!(
+        archive["vdevs"]["mirror-0"]["vdevs"]["vdd"]["state"],
+        "FAULTED"
+    );
+    assert_eq!(body["features"]["data"][guid]["compatibility"], "legacy");
+    assert_eq!(
+        body["features"]["data"][guid]["flags"]["feature@lz4_compress"],
+        "disabled"
+    );
+
+    let datasets = &body["datasets"]["data"];
+    assert_eq!(datasets["tank/media"]["type"], "filesystem");
+    assert_eq!(datasets["tank/media"]["mounted"], true);
+    assert_eq!(datasets["tank/volume"]["type"], "volume");
+    assert_eq!(
+        datasets["tank/volume"]["size_bytes"],
+        json!({"value": 33554432, "source": {"type": "local"}})
+    );
+    assert!(datasets["tank/media"]["guid"].is_string());
+    let media = &body["properties"]["data"]["tank/media"];
+    assert_eq!(
+        media["compression"],
+        json!({"value": "lz4", "source": {"type": "inherited", "data": "tank"}})
+    );
+    assert_eq!(media["quota_bytes"]["source"], json!({"type": "local"}));
+    assert_eq!(
+        body["properties"]["data"]["tank/locked"]["key_status"]["value"],
+        "unavailable"
+    );
+}
+
+#[tokio::test]
+async fn a_failed_section_keeps_the_others_and_never_leaks_diagnostics() {
+    let mut runner = guest();
+    runner
+        .replies
+        .insert(Query::PoolFeatures, Run::Error(ReadError::Denied));
+    runner.replies.insert(
+        Query::DatasetProperties,
+        Run::Error(ReadError::UnsupportedOption),
+    );
+    change(&mut runner, Query::PoolStatus, |doc| {
+        doc["output_version"]["vers_major"] = json!(9)
+    });
+    let (status, body) = inventory(&Harness::with_recorder(runner, IDLE)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["features"], json!({"error": "denied"}));
+    assert_eq!(body["properties"], json!({"error": "unsupported_option"}));
+    assert_eq!(body["topology"], json!({"error": "unsupported_version"}));
+    assert_eq!(body["pools"]["data"].as_array().unwrap().len(), 2);
+    assert!(body["datasets"]["data"]["tank/media/photos"].is_object());
+}
+
+#[tokio::test]
+async fn without_either_listing_the_inventory_is_an_error() {
+    let mut runner = guest();
+    runner
+        .replies
+        .insert(Query::PoolList, Run::Error(ReadError::Denied));
+    runner
+        .replies
+        .insert(Query::DatasetList, Run::Error(ReadError::Denied));
+    let (status, body) = inventory(&Harness::with_recorder(runner, IDLE)).await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY);
+    assert_eq!(body["pools"], json!({"error": "denied"}));
+    assert_eq!(body["datasets"], json!({"error": "denied"}));
+    assert!(body["versions"]["userland"]["data"].is_string());
+}
+
+#[tokio::test]
+async fn demo_inventory_is_synthetic_and_shaped_like_the_live_one() {
+    let reply = demo_router(8080)
+        .oneshot(request(
+            Method::GET,
+            "/api/v1/inventory?source=live",
+            None,
+            None,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(reply.status(), StatusCode::OK);
+    let bytes = reply.into_body().collect().await.unwrap().to_bytes();
+    let body: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(body["source"], "demo");
+    assert_eq!(body["observed_at"], Value::Null);
+    for section in ["pools", "topology", "features", "datasets", "properties"] {
+        assert!(body[section].get("data").is_some(), "{section}");
+    }
+    assert_eq!(
+        body["topology"]["data"]["demo-backup"]["vdevs"]["mirror-0"]["vdevs"]["sdf"]["state"],
+        "FAULTED"
+    );
+    assert_eq!(body["datasets"]["data"]["demo-media/vm"]["type"], "volume");
+    let names: Vec<_> = body["pools"]["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| &p["name"])
+        .collect();
+    assert_eq!(names, ["demo-media", "demo-backup"]);
 }
 
 #[tokio::test]
@@ -285,6 +441,9 @@ async fn write_attempts_are_refused_without_running_commands() {
         (Method::POST, "/api/v1/pools/tank/scrub"),
         (Method::PATCH, "/api/v1/pools/tank"),
         (Method::POST, "/api/v1/pools/tank/upgrade"),
+        (Method::POST, "/api/v1/inventory"),
+        (Method::PUT, "/api/v1/inventory"),
+        (Method::GET, "/api/v1/inventory/tank"),
         (Method::GET, "/api/v1/pools/--help"),
     ] {
         let reply = h

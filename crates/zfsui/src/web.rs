@@ -14,13 +14,16 @@ use axum::middleware::{self, Next};
 use axum::response::{Html, IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use serde::Deserialize;
-use serde_json::json;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 
 use crate::PoolSummary;
+use crate::demo;
+use crate::discovery::{Discovery, Observation, discover};
 use crate::host::{Runner, observe_pools};
 use crate::pam::{self, Account, LoginError, Password};
 use crate::session::{IDLE, LIFETIME, Sessions};
+use crate::zpool::ReadError;
 
 const COOKIE: &str = "zfsui_session";
 const CSP: &str = "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; \
@@ -88,6 +91,7 @@ pub fn router<R: Runner, V: Verifier>(app: Arc<App<R, V>>) -> Router {
         .route("/login", get(login_page::<R, V>).post(login::<R, V>))
         .route("/logout", post(logout::<R, V>))
         .route("/api/v1/pools", get(api_pools::<R, V>))
+        .route("/api/v1/inventory", get(api_inventory::<R, V>))
         .with_state(app);
     guarded(routes, port)
 }
@@ -96,7 +100,8 @@ pub fn router<R: Runner, V: Verifier>(app: Arc<App<R, V>>) -> Router {
 pub fn demo_router(port: u16) -> Router {
     let routes = Router::new()
         .route("/", get(demo_dashboard))
-        .route("/api/v1/pools", get(demo_api_pools));
+        .route("/api/v1/pools", get(demo_api_pools))
+        .route("/api/v1/inventory", get(demo_api_inventory));
     guarded(routes, port)
 }
 
@@ -229,41 +234,23 @@ async fn dashboard<R: Runner, V: Verifier>(
     )
 }
 
-fn demo_pools() -> [PoolSummary; 2] {
-    let tib = 1_u64 << 40;
-    [
-        PoolSummary {
-            name: "demo-media".into(),
-            guid: 1001,
-            health: "ONLINE".into(),
-            size_bytes: 12 * tib,
-            allocated_bytes: 5 * tib,
-            free_bytes: 7 * tib,
-        },
-        PoolSummary {
-            name: "demo-backup".into(),
-            guid: 1002,
-            health: "DEGRADED".into(),
-            size_bytes: 8 * tib,
-            allocated_bytes: 6 * tib,
-            free_bytes: 2 * tib,
-        },
-    ]
-}
-
 async fn demo_dashboard() -> Response {
     page(
         StatusCode::OK,
         &Dashboard {
             live: None,
-            rows: demo_pools().into_iter().map(Row::from).collect(),
+            rows: demo::pools().into_iter().map(Row::from).collect(),
             error: None,
         },
     )
 }
 
 async fn demo_api_pools() -> Json<serde_json::Value> {
-    Json(json!({"source": "demo", "observed_at": null, "pools": demo_pools()}))
+    Json(json!({"source": "demo", "observed_at": null, "pools": demo::pools()}))
+}
+
+async fn demo_api_inventory() -> Response {
+    inventory(&demo::discovery())
 }
 
 fn describe(error: crate::zpool::ReadError) -> String {
@@ -350,11 +337,7 @@ async fn api_pools<R: Runner, V: Verifier>(
     headers: HeaderMap,
 ) -> Response {
     if !app.signed_in(&headers) {
-        return (
-            StatusCode::UNAUTHORIZED,
-            Json(json!({"error": "unauthenticated"})),
-        )
-            .into_response();
+        return unauthenticated();
     }
     let observed_at = rfc3339(SystemTime::now());
     match observe_pools(&app.runner).await {
@@ -364,6 +347,59 @@ async fn api_pools<R: Runner, V: Verifier>(
             Json(json!({"observed_at": observed_at, "error": error})),
         )
             .into_response(),
+    }
+}
+
+/// One round of every fixed query; the client supplies no target.
+async fn api_inventory<R: Runner, V: Verifier>(
+    State(app): State<Arc<App<R, V>>>,
+    headers: HeaderMap,
+) -> Response {
+    if !app.signed_in(&headers) {
+        return unauthenticated();
+    }
+    inventory(&discover(&app.runner).await)
+}
+
+fn unauthenticated() -> Response {
+    let body = Json(json!({"error": "unauthenticated"}));
+    (StatusCode::UNAUTHORIZED, body).into_response()
+}
+
+/// Each section carries data or its own error, so one failed probe hides nothing else.
+fn inventory(found: &Discovery) -> Response {
+    let (source, observed_at) = match found.observation {
+        Observation::Live(time) => ("live", json!(rfc3339(time))),
+        Observation::Demo => ("demo", Value::Null),
+    };
+    // Without either listing there is no inventory to show, only diagnostics.
+    let status = if found.pools.is_err() && found.datasets.is_err() {
+        StatusCode::BAD_GATEWAY
+    } else {
+        StatusCode::OK
+    };
+    let versions = &found.versions;
+    let body = json!({
+        "source": source,
+        "observed_at": observed_at,
+        "versions": {
+            "userland": section(&versions.userland),
+            "module": section(&versions.module),
+            "mismatch": versions.mismatch(),
+        },
+        "pools": section(&found.pools),
+        "topology": section(&found.status),
+        "features": section(&found.features),
+        "datasets": section(&found.datasets),
+        "properties": section(&found.properties),
+    });
+    (status, Json(body)).into_response()
+}
+
+fn section<T: Serialize>(result: &Result<T, ReadError>) -> Value {
+    match result {
+        Ok(data) => json!({ "data": data }),
+        Err(error) => json!({ "error": error }),
     }
 }
 

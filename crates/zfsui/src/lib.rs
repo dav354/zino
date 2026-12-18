@@ -3,6 +3,7 @@
 use serde::{Serialize, Serializer};
 
 pub mod dataset;
+mod demo;
 pub mod discovery;
 pub mod host;
 pub mod pam;

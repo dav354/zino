@@ -31,7 +31,7 @@ Keep the full discovery matrix, degraded topology, dataset navigation and proper
 
 - [x] 3.1 Validate [typed startup options](specs/explorer-access/spec.md#requirement-startup-options) and separate `serve` from `demo`. Check [local demo isolation](../../../tests/vm/README.md#local-demo-without-a-guest). The [Debian run](../../../tests/vm/README.md#the-001-preview-end-to-end) found no changes to `/etc`, `/home/alice`, `/usr/local` or storage.
 - [x] 3.2 Test [PAM authentication and policy](../../../tests/vm/README.md#the-in-tree-binding), [account denial, logout, session expiry and unavailable PAM](../../../tests/vm/README.md#http-access-with-real-pam) in the guest. Check diagnostics for test passwords.
-- [ ] 3.3 Expose the scoped read API. Test unauthenticated reads and direct mutation attempts at every boundary, including any separately approved helper.
+- [x] 3.3 Expose [`GET /api/v1/inventory`](specs/explorer-ui/spec.md#scenario-partial-inventory) next to `/pools` in both modes, without client-supplied targets. [Router tests](../../../crates/zfsui/tests/web.rs) and the [guest run](../../../tests/vm/README.md#the-001-preview-end-to-end) cover unauthenticated reads, partial failures and direct write attempts. No helper exists, so there is no helper boundary to test.
 - [ ] 3.4 Embed the dashboard, tree, details, origin labels, capability explanations, refresh behavior and persistent demo marker. Verify no host calls from demo.
 
 ## 4. Acceptance

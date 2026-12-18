@@ -52,9 +52,11 @@ test("anonymous visitors see only the sign-in form", async ({ page }) => {
   await expect(page).toHaveURL(/\/login$/);
   await expect(page.getByLabel(`Password for ${user}`)).toBeVisible();
   await expect(page.locator("body")).not.toContainText("tank");
-  const api = await page.request.get("/api/v1/pools");
-  expect(api.status()).toBe(401);
-  expect(await api.text()).not.toContain("tank");
+  for (const path of ["/api/v1/pools", "/api/v1/inventory"]) {
+    const api = await page.request.get(path);
+    expect(api.status(), path).toBe(401);
+    expect(await api.text()).not.toContain("tank");
+  }
 });
 
 test("a wrong password is refused without a session", async ({ page }) => {
@@ -97,6 +99,35 @@ test("browser, API and guest agree on the pool", async ({ page }) => {
   expect(listed).toEqual(pools);
 });
 
+test("the inventory reads every section as the unprivileged user", async ({
+  page,
+}) => {
+  await signIn(page);
+  const response = await page.request.get("/api/v1/inventory");
+  expect(response.status()).toBe(200);
+  const body = await response.json();
+  expect(body.source).toBe("live");
+  for (const section of [
+    "pools",
+    "topology",
+    "features",
+    "datasets",
+    "properties",
+  ]) {
+    expect(body[section], section).toHaveProperty("data");
+  }
+  expect(body.versions.userland.data).toMatch(/^zfs-/);
+  expect(body.versions.module.data).toMatch(/^zfs-kmod-/);
+  const [pool] = pools;
+  expect(body.pools.data.map((p) => p.guid)).toEqual([pool.guid]);
+  expect(body.topology.data[pool.name].guid).toBe(pool.guid);
+  expect(body.features.data[pool.guid].name).toBe(pool.name);
+  expect(body.datasets.data[pool.name].type).toBe("filesystem");
+  expect(body.properties.data[pool.name].guid).toBe(
+    body.datasets.data[pool.name].guid,
+  );
+});
+
 test("write attempts and cross-origin posts are refused", async ({ page }) => {
   await signIn(page);
   for (const [method, path] of [
@@ -106,6 +137,7 @@ test("write attempts and cross-origin posts are refused", async ({ page }) => {
     ["POST", "/api/v1/pools/tank/scrub"],
     ["POST", "/api/v1/pools/tank/upgrade"],
     ["PATCH", "/api/v1/datasets/tank"],
+    ["POST", "/api/v1/inventory"],
   ]) {
     const response = await page.request.fetch(path, {
       method,
