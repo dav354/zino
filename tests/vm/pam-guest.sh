@@ -9,7 +9,7 @@ exec >/dev/virtio-ports/org.zfsui.progress 2>&1
 trap 'echo "Guest setup failed at line $LINENO"' ERR
 export DEBIAN_FRONTEND=noninteractive LC_ALL=C
 apt-get update -o APT::Update::Error-Mode=any
-apt-get install -y --no-install-recommends pamtester jq cargo rustc libpam0g-dev
+apt-get install -y --no-install-recommends pamtester jq cargo-web rustc-web libpam0g-dev
 systemctl is-active --quiet systemd-user-sessions.service
 
 # Generated in the guest, never written to the report.
@@ -45,7 +45,7 @@ for service in login other; do
     probe "$service" stale stale correct authenticate acct_mgmt
 done >probes
 
-# Build the in-tree binding with Debian's toolchain from the seed, offline.
+# Build the binding offline with rustc-web from Debian main (ADR 0015).
 mkdir -p /mnt/seed /opt/zfsui
 mount -o ro /dev/disk/by-label/cidata /mnt/seed
 tar -C /opt/zfsui -xf /mnt/seed/src.tar

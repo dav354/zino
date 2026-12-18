@@ -2,8 +2,14 @@
 set -euo pipefail
 
 scenario=${1:-zfs}
-if (( $# > 1 || EUID == 0 )) || [[ $scenario != @(zfs|pam) ]]; then
-    echo 'Run as a regular user with an optional scenario: zfs or pam. Host disks are not accepted.' >&2
+if (( $# > 1 || EUID == 0 )) || [[ $scenario != @(zfs|pam|e2e) ]]; then
+    echo 'Run as a regular user with an optional scenario: zfs, pam or e2e. Host disks are not accepted.' >&2
+    exit 1
+fi
+# e2e forwards this host loopback port to the guest; the Host header must match zfsui's port.
+port=18080
+if [[ $scenario == e2e ]] && (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then
+    echo "Port $port on 127.0.0.1 is in use." >&2
     exit 1
 fi
 
@@ -15,28 +21,48 @@ base=$(nix-prefetch-url --type sha512 --print-path "$url" "$sha512" | tail -n 1)
 
 repo=$(git -C "$(dirname "$0")" rev-parse --show-toplevel)
 work=$(mktemp -d /tmp/zfsui-lab.XXXXXXXX)
-trap 'rm -rf -- "$work"' EXIT
+qemu=
+cleanup() {
+    [[ -n $qemu ]] && kill "$qemu" 2>/dev/null
+    rm -rf -- "$work"
+}
+trap cleanup EXIT
 cp "$(dirname "$0")/$scenario-guest.sh" "$work/user-data"
 cd "$work"
 printf 'instance-id: zfsui-lab\nlocal-hostname: zfsui-lab\n' >meta-data
 seed=(user-data meta-data)
-if [[ $scenario == pam ]]; then
-    # Ship the working tree and vendored crates so the guest builds offline with Debian's cargo.
+if [[ $scenario == @(pam|e2e) ]]; then
+    # Ship the working tree and vendored crates so the guest builds offline.
     mkdir -p src/.cargo
     git -C "$repo" ls-files -z | tar -C "$repo" --null -T - -cf - | tar -C src -xf -
     (cd src && cargo vendor --locked vendor 2>/dev/null >.cargo/config.toml && grep -q vendored-sources .cargo/config.toml)
     tar -C src -cf src.tar .
     seed+=(src.tar)
 fi
+if [[ $scenario == e2e ]]; then
+    # A throwaway password for the guest's test account, shared with Playwright.
+    od -An -N18 -tx1 /dev/urandom | tr -d ' \n' >password
+    seed+=(password)
+fi
 xorriso -as mkisofs -quiet -V cidata -J -r -o seed.iso "${seed[@]}" >&2
 qemu-img create -q -f qcow2 -F qcow2 -b "$base" system.qcow2 12G
 qemu-img create -q -f qcow2 pool.qcow2 1G
 
-# No host mounts, port forwards or caller-supplied drive paths.
+# No host mounts or caller-supplied drive paths. Only e2e forwards host loopback.
+nic=user,model=virtio-net-pci
+extra=()
+if [[ $scenario == e2e ]]; then
+    nic+=",hostfwd=tcp:127.0.0.1:$port-:18081"
+    mkfifo control.in control.out
+    extra=(-chardev 'file,id=ready,path=ready.json'
+        -device 'virtserialport,chardev=ready,name=org.zfsui.ready'
+        -chardev 'pipe,id=control,path=control'
+        -device 'virtserialport,chardev=control,name=org.zfsui.control')
+fi
 echo "Booting Debian for the $scenario scenario…" >&2
-timeout --kill-after=10s 20m qemu-system-x86_64 \
+timeout --kill-after=10s 30m qemu-system-x86_64 \
     -accel kvm -cpu host -smp 4 -m 4096 -display none -monitor none -no-reboot \
-    -smbios type=1,serial=zfsui-lab -nic user,model=virtio-net-pci \
+    -smbios type=1,serial=zfsui-lab -nic "$nic" \
     -drive file=system.qcow2,format=qcow2,if=none,id=system \
     -device virtio-blk-pci,drive=system,bootindex=1 \
     -drive file=pool.qcow2,format=qcow2,if=none,id=pool \
@@ -46,7 +72,30 @@ timeout --kill-after=10s 20m qemu-system-x86_64 \
     -chardev file,id=progress,path=progress \
     -device virtserialport,chardev=progress,name=org.zfsui.progress \
     -chardev file,id=report,path=report.json \
-    -device virtserialport,chardev=report,name=org.zfsui.report
+    -device virtserialport,chardev=report,name=org.zfsui.report \
+    "${extra[@]}" &
+qemu=$!
+
+browser=0
+if [[ $scenario == e2e ]]; then
+    # Hold the control FIFO open so QEMU never sees EOF before we answer.
+    exec 4<>control.in
+    until jq -e . ready.json >/dev/null 2>&1; do
+        if ! kill -0 "$qemu" 2>/dev/null; then
+            tail -n 25 progress >&2
+            echo 'Guest stopped before zfsui was ready.' >&2
+            exit 1
+        fi
+        sleep 5
+    done
+    echo 'zfsui is running in the guest; starting Playwright…' >&2
+    ZFSUI_URL="http://127.0.0.1:$port" ZFSUI_USER=alice ZFSUI_PASSWORD="$(<password)" \
+        ZFSUI_REFERENCE="$work/ready.json" ZFSUI_OUTPUT="$work/playwright" \
+        playwright test --config "$repo/tests/e2e/playwright.config.js" >&2 || browser=$?
+    echo 'done' >&4
+fi
+wait "$qemu" || true
+qemu=
 if [[ ! -s report.json ]]; then
     tail -n 25 progress >&2
     echo 'Guest returned no report.' >&2
@@ -58,8 +107,14 @@ case $scenario in
     zfs) check='all(.baseline[], .empty[], .healthy[]; .exit == 0)' ;;
     pam) check='.secrets_in_journal == false and (.probes | length > 0) and
         (.binding | length > 0 and all(.[]; .expected as $e | .output | startswith($e)))' ;;
+    e2e) check='.running_until_stop and .exit_after_sigterm == 0 and .storage_unchanged and
+        .changed_files == [] and .password_logged == false' ;;
 esac
 if ! jq -e "$check" report.json >/dev/null; then
     echo 'The guest report failed its scenario check. Review it before using the output.' >&2
+    exit 1
+fi
+if (( browser != 0 )); then
+    echo "Playwright failed with exit code $browser." >&2
     exit 1
 fi

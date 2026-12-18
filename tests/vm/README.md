@@ -5,13 +5,14 @@ From the repository root on x86_64 Linux with access to KVM, run as a regular us
 ```sh
 nix develop .#lab -c bash tests/vm/capture.sh      # OpenZFS pool queries
 nix develop .#lab -c bash tests/vm/capture.sh pam  # unprivileged PAM checks
+nix develop .#lab -c bash tests/vm/capture.sh e2e  # zfsui serve against Playwright
 ```
 
 This is a lab command, not part of zfsui. It needs network access, four virtual CPUs and 4 GiB of guest RAM. The first run downloads Debian's [generic amd64 cloud image](https://cloud.debian.org/images/cloud/trixie/20261217-2695/) into the Nix store. The runner pins its SHA-512 digest. `generic` uses the regular Debian kernel rather than the cloud kernel.
 
 Each run boots a fresh QCOW2 overlay. A NoCloud seed supplies the scenario's guest script. [The ZFS guest](zfs-guest.sh) installs matching kernel headers, `zfs-dkms` and `zfsutils-linux` from Debian with `contrib` enabled. The repositories are live, not a package snapshot. If the headers disappear, review a newer image and its checksum together rather than building for another kernel.
 
-Only the harness creates `tank` on a fresh 1 GiB virtual disk. It checks the guest and disk serials first. No host paths are shared with the guest, no ports are forwarded and there are no disk arguments. The guest sends results over virtio-serial. The runner removes the overlay, test disk and seed on exit. [The PAM guest](pam-guest.sh) installs `pamtester` and Debian's Rust toolchain and creates test accounts with random passwords that never leave the guest. Never run a guest script on the host.
+Only the harness creates `tank` on a fresh 1 GiB virtual disk. It checks the guest and disk serials first. No host paths are shared with the guest and there are no disk arguments. Only `e2e` forwards a port, from host `127.0.0.1:18080` into the guest. The guest sends results over virtio-serial. The runner removes the overlay, test disk and seed on exit. [The PAM guest](pam-guest.sh) installs `pamtester` and `rustc-web` and creates test accounts with random passwords that never leave the guest. Never run a guest script on the host.
 
 ## Observations for 0.0.1
 
@@ -58,3 +59,11 @@ The runner copies the Git-tracked working tree and vendored crates into the seed
 | `root`                                    | `account:Root` |
 
 The runner fails if an output does not start with the expected value or if a test password appears in the journal or the report. Logout, session expiry and an unavailable PAM stack need the web layer and remain untested.
+
+## The 0.0.1 preview end to end
+
+`capture.sh e2e` boots [the e2e guest](e2e-guest.sh), which installs OpenZFS, creates `tank` and an account `alice` with a random password shared only with Playwright. It builds `zfsui` offline with `rustc-web` and starts `zfsui serve --read-only --port 18080` as `alice`. `socat` stands in for an SSH tunnel: QEMU forwards host `127.0.0.1:18080` to it, and it connects to zfsui's loopback listener. The guest then reads `zpool list -jp` as root, independently of zfsui, and hands that reading to the host.
+
+[Playwright](../e2e/explorer.spec.js) runs Chromium on the host. It checks that anonymous visitors get only the sign-in form and a 401 from the API, that a wrong password creates no session, and that the table, its exact byte counts, the binary units and the API all match the root reading. It also checks that the only form is sign-out, that write requests return 404 or 405, that a cross-origin post is refused and that sign-out ends the session.
+
+Afterwards the guest stops zfsui with SIGTERM and compares `zpool history`, pool properties other than space accounting and locally set dataset properties with the state before the server started. It lists files changed under `/etc`, `/home/alice` and `/usr/local` and searches the server log for the password. The runner fails unless Playwright passes, zfsui was still running and exited with 0, storage is unchanged, no file changed and no password was logged.
