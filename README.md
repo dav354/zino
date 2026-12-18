@@ -3,7 +3,7 @@
 **Build your perfect NAS. Keep it yours.**
 
 > [!WARNING]
-> **Design preview for v1.0 — no application has been released.** This repository currently contains a Rust library that decodes captured pool summaries, the Nix development environment, a [Debian test lab](tests/vm/README.md), project documentation and a [proposal for 0.1](openspec/changes/add-read-only-explorer/proposal.md). The features and commands below describe the intended experience. There is no binary, installer or live demo to run yet.
+> **Design preview for v1.0 — no application has been released.** This repository currently contains a Rust library that decodes captured pool summaries and verifies foreground PAM logins, the Nix development environment, a [Debian test lab](tests/vm/README.md), project documentation and a [proposal for 0.1](openspec/changes/add-read-only-explorer/proposal.md). The features and commands below describe the intended experience. There is no binary, installer or live demo to run yet.
 
 Manage OpenZFS, SMB and NFS on the Debian server you already run. Keep your configuration files, automation and terminal. Add a single Rust binary when you want a web interface. Remove it when you don't.
 
@@ -94,7 +94,7 @@ Alternatively, review `.envrc` and run `direnv allow`. Use `nix develop -c just 
 
 The default shell includes Cargo, rustc, rust-analyzer, rustfmt, Clippy, nextest, coverage and dependency tools, Git, OpenSpec, just and treefmt. The fixture checks use jq. `nix develop .#lab` adds QEMU, xorriso and Playwright with browsers. Entering either shell does not start a VM or inspect your disks.
 
-With a Rust toolchain supporting edition 2024, `cargo build --locked --release` builds the library without Nix. `cargo test --locked --workspace` exercises the parser against captured data without running ZFS. There is no executable yet.
+With Rust 1.85 or newer and the PAM development files (`libpam0g-dev` on Debian), `cargo build --locked --release` builds the library without Nix. `cargo test --locked --workspace` exercises the parser against captured data without running ZFS. There is no executable yet.
 
 ## Read the plan
 

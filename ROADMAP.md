@@ -1,6 +1,6 @@
 # Roadmap
 
-The Rust library parses captured pool summaries. The [Debian test lab](tests/vm/README.md) supplies fixtures. There is no executable yet. The [0.1 proposal](openspec/changes/add-read-only-explorer/proposal.md) is the next review, not a release. Versions below order the work; they are not dates or promises of platform support. Keep the long tail here, not in hundreds of speculative issues.
+The Rust library parses captured pool summaries and verifies foreground PAM logins. The [Debian test lab](tests/vm/README.md) supplies fixtures. There is no executable yet. The [0.1 proposal](openspec/changes/add-read-only-explorer/proposal.md) is the next review, not a release. Versions below order the work; they are not dates or promises of platform support. Keep the long tail here, not in hundreds of speculative issues.
 
 ## Release sequence
 
@@ -96,7 +96,7 @@ Use GitHub milestones for the active release, issues linked to reviewed scenario
 ## Open decisions
 
 - Which Debian/OpenZFS combinations and output variants can the first parser prove safe? [ADR 0012](docs/decisions/0012-pool-summary-parser.md) covers the captured pool summary only. Verify unprivileged access separately for each additional probe.
-- Verify PAM account checks and session expiry for a foreground user versus a managed service. Decide how to verify additional identities without giving HTTP access to password hashes.
+- Decide how a managed service verifies additional identities without giving HTTP access to password hashes.
 - Which operations can safely support adoption, selective rollback or network changes? Leave the rest view-only. Agree on notification and backup behavior during outages.
 - Which targets have maintainers, test hardware and a sustainable CI cost? Revisit optional components only when a specific workflow needs them.
 

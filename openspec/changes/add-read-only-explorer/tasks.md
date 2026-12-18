@@ -5,7 +5,8 @@ Start with the lab. These are slices of the tasks below, not a separate release 
 - [x] A. Boot a disposable Debian 13 guest (1.3). Record tool and loaded module versions, effective permissions and sanitized fixtures before and after the harness creates one healthy pool (2.1). Report denied or unsupported queries rather than escalating. See [observations and fixtures](../../../tests/vm/README.md#observations-for-001).
 - [x] B1. Build the [minimal Cargo workspace](../../../Cargo.toml) and check the [smoke workflow](../../../.github/workflows/check.yml) locally (1.2, 1.4). Hosted execution and guest CI remain unverified.
 - [x] B2. Review [the pool parser and its dependencies](../../../docs/decisions/0012-pool-summary-parser.md).
-- [ ] B3. Review foreground access policy separately before live access (1.1).
+- [x] B3. Review [foreground login](../../../docs/decisions/0013-foreground-login.md) based on the [guest PAM results](../../../tests/vm/README.md#pam-as-an-unprivileged-caller) before live access (1.1).
+- [x] B4. Implement the [PAM binding](../../../docs/decisions/0014-pam-binding.md) and [verify it in the guest](../../../tests/vm/README.md#the-in-tree-binding) for authentication and account denial (part of 3.2). Logout, expiry and an unavailable stack follow with the web layer.
 - [x] C1. Decode captured pool summaries (2.3). [Rust fixture tests](../../../crates/zfsui/tests/pools.rs) cover empty, failed, malformed, contradictory and healthy observations without host access.
 - [ ] C2. Connect the parser to a bounded read adapter (2.2). Apply the [access contract](specs/explorer-access/spec.md) before exposing any live observation through the foreground API or dashboard (3.1–3.4).
 - [ ] D. Use Playwright and an independent guest reading to verify the [healthy pool scenario](specs/explorer-ui/spec.md#scenario-healthy-pool-summary) and record evidence of denied access, rejected writes and unchanged storage configuration (4.1–4.3).

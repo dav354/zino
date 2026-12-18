@@ -36,7 +36,7 @@ Use Rust and a small Cargo workspace. The following is the intended stack, not a
 | Web UI                    | Askama (`askama`) for compile-time HTML templates, HTMX and small vanilla JS enhancements, custom CSS     | Embed HTML, icons, scripts and styles with `include_bytes!` or `rust-embed`. No CDN.                                                                                                |
 | Native queries            | `tokio::process::Command`, Serde (`serde`) and `serde_json`                                               | Fixed executable and argument vector, typed JSON fixtures, no shell and initially no `libzfs` bindings.                                                                             |
 | Application configuration | TOML, Rust types and `schemars` for JSON Schema                                                           | Generate one schema for server validation, local setup, static configurator and reference docs. Keep native NAS state out of it.                                                    |
-| Sessions and local login  | `tower-sessions`, PAM via `pam` or `pam-client`                                                           | Verify binding and account-management behavior on Debian before selecting one. Session state is not a storage database.                                                             |
+| Sessions and local login  | `tower-sessions`, PAM via a [minimal in-tree binding](docs/decisions/0014-pam-binding.md)                 | [Foreground login](docs/decisions/0013-foreground-login.md) accepts only the invoking account. Session state is not a storage database.                                             |
 | Single sign-on            | `openidconnect`, authorization code with PKCE                                                             | Map issuer and subject to identity, group claims to permissions. MFA belongs to the provider.                                                                                       |
 | Transport and secrets     | `rustls` for TLS, `secrecy` for sensitive values, systemd credentials                                     | These do not replace trusted proxy checks, explicit redaction or a separate key recovery plan.                                                                                      |
 | Linux services            | `zbus` for systemd D-Bus operations, Rust `tracing` and journald for structured logs                      | Systemd supervises processes. ZED supplies event hints, not continuous metrics.                                                                                                     |
@@ -134,17 +134,20 @@ Exercise concurrency, full filesystem, unavailable remote, missing mount, lost p
 
 ## Decision index
 
-| ADR                                                         | Status   | Subject                                       |
-| ----------------------------------------------------------- | -------- | --------------------------------------------- |
-| [0001](docs/decisions/0001-rust-single-binary.md)           | Accepted | Rust and embedded UI                          |
-| [0002](docs/decisions/0002-system-as-source-of-truth.md)    | Accepted | Native state is authoritative                 |
-| [0003](docs/decisions/0003-zfs-cli-over-libzfs.md)          | Proposed | Structured CLI before library bindings        |
-| [0004](docs/decisions/0004-privilege-separation.md)         | Accepted | Separate HTTP and privileged operations       |
-| [0005](docs/decisions/0005-native-configuration-dropins.md) | Accepted | Only own native fragments                     |
-| [0006](docs/decisions/0006-systemd-task-management.md)      | Proposed | Native jobs, systemd and event reconciliation |
-| [0007](docs/decisions/0007-git-configuration-history.md)    | Proposed | Optional sanitized Git history                |
-| [0008](docs/decisions/0008-linux-first-portability.md)      | Proposed | Debian reference and capability-based ports   |
-| [0009](docs/decisions/0009-oidc-authentication.md)          | Proposed | Delegated authentication and recovery         |
-| [0010](docs/decisions/0010-nix-development-environment.md)  | Accepted | Nix for development, not deployment           |
-| [0011](docs/decisions/0011-standalone-over-cockpit.md)      | Accepted | Standalone application over a Cockpit module  |
-| [0012](docs/decisions/0012-pool-summary-parser.md)          | Accepted | Pool summary JSON and empty listings          |
+| ADR                                                         | Status   | Subject                                        |
+| ----------------------------------------------------------- | -------- | ---------------------------------------------- |
+| [0001](docs/decisions/0001-rust-single-binary.md)           | Accepted | Rust and embedded UI                           |
+| [0002](docs/decisions/0002-system-as-source-of-truth.md)    | Accepted | Native state is authoritative                  |
+| [0003](docs/decisions/0003-zfs-cli-over-libzfs.md)          | Proposed | Structured CLI before library bindings         |
+| [0004](docs/decisions/0004-privilege-separation.md)         | Accepted | Separate HTTP and privileged operations        |
+| [0005](docs/decisions/0005-native-configuration-dropins.md) | Accepted | Only own native fragments                      |
+| [0006](docs/decisions/0006-systemd-task-management.md)      | Proposed | Native jobs, systemd and event reconciliation  |
+| [0007](docs/decisions/0007-git-configuration-history.md)    | Proposed | Optional sanitized Git history                 |
+| [0008](docs/decisions/0008-linux-first-portability.md)      | Proposed | Debian reference and capability-based ports    |
+| [0009](docs/decisions/0009-oidc-authentication.md)          | Proposed | Delegated authentication and recovery          |
+| [0010](docs/decisions/0010-nix-development-environment.md)  | Accepted | Nix for development, not deployment            |
+| [0011](docs/decisions/0011-standalone-over-cockpit.md)      | Accepted | Standalone application over a Cockpit module   |
+| [0012](docs/decisions/0012-pool-summary-parser.md)          | Accepted | Pool summary JSON and empty listings           |
+| [0013](docs/decisions/0013-foreground-login.md)             | Accepted | Foreground login as the invoking account       |
+| [0014](docs/decisions/0014-pam-binding.md)                  | Accepted | Minimal in-tree PAM binding                    |
+| [0015](docs/decisions/0015-web-stack.md)                    | Accepted | Axum, Tokio and Askama; Debian build toolchain |
