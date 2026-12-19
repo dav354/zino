@@ -52,10 +52,12 @@ qemu-img create -q -f qcow2 pool.qcow2 1G
 nic=user,model=virtio-net-pci
 extra=()
 # tasks: slow reads keep scrubs and resilvers observable; discard enables TRIM.
+# e2e reads more slowly so its scrub outlasts a restart of zfsui.
 disk=
-if [[ $scenario == tasks ]]; then
-    disk=,discard=unmap,throttling.bps-read=8388608
-fi
+case $scenario in
+    tasks) disk=,discard=unmap,throttling.bps-read=8388608 ;;
+    e2e) disk=,throttling.bps-read=2097152 ;;
+esac
 if [[ $scenario == @(zfs|e2e|tasks) ]]; then
     for name in mirror1 mirror2; do
         qemu-img create -q -f qcow2 "$name.qcow2" 1G
@@ -127,7 +129,9 @@ case $scenario in
         ]' ;;
     e2e) check='.running_until_stop and .exit_after_sigterm == 0 and .storage_unchanged and
         .changed_files == [] and .password_logged == false and
-        .steps == ["inventory", "change", "remove", "deny", "allow", "empty"]' ;;
+        .restart_exits == [0, 0] and .traced_calls > 0 and .outgoing == 0 and
+        .steps == ["inventory", "change", "remove", "deny", "allow",
+          "scrub", "restart", "pause", "resume", "journal", "unit", "empty"]' ;;
     tasks) check='.timers_present' ;;
 esac
 if ! jq -e "$check" report.json >/dev/null; then

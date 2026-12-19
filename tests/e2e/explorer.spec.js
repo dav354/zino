@@ -53,7 +53,13 @@ test("anonymous visitors see only the sign-in form", async ({ page }) => {
   await expect(page).toHaveURL(/\/login$/);
   await expect(page.getByLabel(`Password for ${user}`)).toBeVisible();
   await expect(page.locator("body")).not.toContainText("tank");
-  for (const path of ["/api/v1/pools", "/api/v1/inventory"]) {
+  for (const path of [
+    "/api/v1/pools",
+    "/api/v1/inventory",
+    "/api/v1/tasks",
+    "/api/v1/history",
+    "/api/v1/events",
+  ]) {
     const api = await page.request.get(path);
     expect(api.status(), path).toBe(401);
     expect(await api.text()).not.toContain("tank");
@@ -71,7 +77,7 @@ test("a wrong password is refused without a session", async ({ page }) => {
 
 test("browser, API and guest agree on the pool", async ({ page }) => {
   await signIn(page);
-  await expect(page.locator("tbody tr")).toHaveCount(pools.length);
+  await expect(page.locator("main tbody tr")).toHaveCount(pools.length);
   for (const pool of pools) {
     const row = page.locator(`tr[data-pool="${pool.name}"]`);
     await expect(row).toHaveAttribute("data-guid", pool.guid);
@@ -224,7 +230,7 @@ test("degraded and nested inventory match the guest", async ({ page }) => {
   const root = step("inventory");
   await signIn(page);
   const listed = Object.values(root.list.pools);
-  await expect(page.locator("tbody tr")).toHaveCount(listed.length);
+  await expect(page.locator("main tbody tr")).toHaveCount(listed.length);
   for (const pool of listed) {
     const row = page.locator(`tr[data-pool="${pool.name}"]`);
     await expect(row).toHaveAttribute("data-guid", pool.pool_guid);
@@ -350,6 +356,125 @@ test("denied access keeps the last reading, marked stale", async ({ page }) => {
   );
 });
 
+test("only a visible panel sends keepalives", async ({ page }) => {
+  await page.clock.install();
+  let requests = 0;
+  page.on("request", (r) => {
+    if (r.url().endsWith("/api/v1/keepalive")) requests++;
+  });
+  await signIn(page);
+  await expect(page.locator("[data-stream]")).toHaveText("Live.");
+  await page.clock.fastForward("05:01");
+  await expect.poll(() => requests).toBe(1);
+  await page.evaluate(() =>
+    Object.defineProperty(document, "visibilityState", { value: "hidden" }),
+  );
+  await page.clock.fastForward("05:01");
+  await page.evaluate(() => fetch("/static/tasks.js").then((r) => r.status));
+  expect(requests).toBe(1);
+});
+
+async function tasks(page) {
+  const response = await page.request.get("/api/v1/tasks");
+  expect(response.status()).toBe(200);
+  const body = await response.json();
+  expect(body.error).toBeNull();
+  return body;
+}
+
+async function checkScrub(page, id, state) {
+  const row = page.locator("[data-task]");
+  await expect(page.locator("[data-stream]")).toHaveText("Live.");
+  await expect(row).toHaveCount(1, { timeout: 20000 });
+  await expect(row).toHaveAttribute("data-task", id, { timeout: 15000 });
+  await expect(row).toHaveAttribute("data-state", state, { timeout: 15000 });
+  await expect(row.locator('[data-field="target"]')).toHaveText("tank");
+  await expect(row.locator('[data-field="actor"]')).toHaveText("unknown");
+  return row;
+}
+
+test("two clients rediscover the same SSH scrub after SIGTERM", async ({
+  browser,
+  page,
+}) => {
+  test.setTimeout(240000);
+  let other = await browser.newPage();
+  await Promise.all([signIn(page), signIn(other)]);
+  const denied = await page.request.get("/api/v1/history");
+  const history = (await denied.json()).history;
+  const root = step("scrub").tasks.pools.tank;
+  const scan = root.scan_stats;
+  expect(scan.function).toBe("SCRUB");
+  expect(scan.state).toBe("SCANNING");
+  const id = `scrub-${root.pool_guid}-${scan.start_time}`;
+  for (const client of [page, other]) {
+    const row = await checkScrub(client, id, "running");
+    await expect(row.locator('[data-field="origin"]')).toHaveText("External");
+  }
+  await other.close();
+  const before = await tasks(page);
+  const after = step("restart").tasks.pools.tank.scan_stats;
+  expect(after.start_time).toBe(scan.start_time);
+  expect(after.state).toBe("SCANNING");
+  expect(after.scrub_pause).toBe("0");
+  expect(Number(after.issued)).toBeGreaterThanOrEqual(
+    before.tasks[0].done_bytes,
+  );
+  expect((await page.request.get("/api/v1/tasks")).status()).toBe(401);
+  other = await browser.newPage();
+  await Promise.all([signIn(page), signIn(other)]);
+  for (const client of [page, other]) {
+    await checkScrub(client, id, "running");
+    const current = await tasks(client);
+    expect(current.epoch).not.toBe(before.epoch);
+    expect(current.tasks).toHaveLength(1);
+    expect(current.tasks[0].id).toBe(id);
+    expect(current.tasks[0].done_bytes).toBeGreaterThanOrEqual(
+      before.tasks[0].done_bytes,
+    );
+  }
+  await other.close();
+  await expect
+    .poll(async () => (await tasks(page)).tasks[0].done_bytes, {
+      timeout: 15000,
+    })
+    .toBeGreaterThan(before.tasks[0].done_bytes);
+  expect(history).toEqual({ error: "denied" });
+  const paused = step("pause").tasks.pools.tank.scan_stats;
+  await checkScrub(page, id, "paused");
+  const frozen = (await tasks(page)).tasks[0];
+  expect(String(frozen.done_bytes)).toBe(paused.issued);
+  expect(String(frozen.total_bytes)).toBe(paused.to_examine);
+  step("resume");
+  await checkScrub(page, id, "running");
+});
+
+test("the journal group unlocks history and an active unit is identified", async ({
+  page,
+}) => {
+  step("journal");
+  await signIn(page);
+  const root = step("unit").tasks.pools.tank;
+  const id = `scrub-${root.pool_guid}-${root.scan_stats.start_time}`;
+  const row = page.locator(`[data-task="${id}"]`);
+  await expect(row.locator('[data-field="origin"]')).toHaveText(
+    "zfs-scrub@tank.service",
+    { timeout: 15000 },
+  );
+  await page.getByRole("link", { name: "History" }).click();
+  await expect(page.locator("[data-history]")).toContainText(
+    "class=scrub_start",
+  );
+  await expect(page.locator("[data-history]")).toContainText(
+    "zfs-scrub@tank.service",
+  );
+  const history = (await (await page.request.get("/api/v1/history")).json())
+    .history;
+  expect(
+    history.data.some((e) => e.class === "scrub_resume" && e.pool === "tank"),
+  ).toBe(true);
+});
+
 test("a host without pools shows a valid empty state", async ({ page }) => {
   await signIn(page);
   const root = step("empty");
@@ -358,7 +483,7 @@ test("a host without pools shows a valid empty state", async ({ page }) => {
   await page.reload();
   await expect(page.getByText("No imported pools.")).toBeVisible();
   await expect(page.getByRole("alert")).toHaveCount(0);
-  await expect(page.locator("tbody tr")).toHaveCount(0);
+  await expect(page.locator("main tbody tr")).toHaveCount(0);
   const { status, body } = await inventory(page);
   expect(status).toBe(200);
   expect(body.pools.data).toEqual([]);

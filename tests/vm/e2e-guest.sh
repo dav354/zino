@@ -18,8 +18,11 @@ mount -o ro /dev/disk/by-label/cidata /mnt/seed
 printf 'deb https://deb.debian.org/debian trixie contrib\n' >/etc/apt/sources.list.d/zfs.list
 apt-get update -o APT::Update::Error-Mode=any
 apt-get install -y --no-install-recommends "linux-headers-$(uname -r)" zfs-dkms zfsutils-linux \
-    jq socat cargo-web rustc-web libpam0g-dev
-modprobe zfs
+    zfs-zed jq socat strace openssh-client openssh-server cargo-web rustc-web libpam0g-dev
+# Keep little scrub I/O in flight so pause does not drain the test pool.
+modprobe zfs zfs_scan_vdev_limit=1048576 zfs_vdev_scrub_max_active=1
+# ZED skips its start condition while the module is missing during installation.
+systemctl restart zfs-zed.service
 udevadm settle
 
 # The harness, not zfsui, prepares storage and the operator account.
@@ -31,6 +34,22 @@ printf 'alice:%s\n' "$(< /mnt/seed/password)" | chpasswd
 tar -C /opt/zfsui -xf /mnt/seed/src.tar
 (cd /opt/zfsui && cargo build --offline --locked --release --bin zfsui)
 install -m 0755 /opt/zfsui/target/release/zfsui /usr/local/bin/zfsui
+
+# Only the disposable guest can use this key, and only for one fixed command.
+start_scrub() {
+    local dir
+    dir=$(mktemp -d /run/scrub.XXXXXXXX)
+    ssh-keygen -q -t ed25519 -N '' -f "$dir/key"
+    printf 'restrict,command="/usr/sbin/zpool scrub tank" %s\n' "$(<"$dir/key.pub")" >"$dir/authorized_keys"
+    printf '[127.0.0.1]:2222 %s\n' "$(</etc/ssh/ssh_host_ed25519_key.pub)" >"$dir/known_hosts"
+    /usr/sbin/sshd -f /dev/null -p 2222 -o ListenAddress=127.0.0.1 -o UsePAM=yes \
+        -o AuthenticationMethods=publickey -o PermitRootLogin=forced-commands-only \
+        -o "AuthorizedKeysFile=$dir/authorized_keys" -o "PidFile=$dir/pid"
+    ssh -F /dev/null -p 2222 -o BatchMode=yes -o StrictHostKeyChecking=yes \
+        -o "UserKnownHostsFile=$dir/known_hosts" -i "$dir/key" root@127.0.0.1 scrub
+    kill "$(<"$dir/pid")"
+    rm -r -- "$dir"
+}
 
 # All pools, so export and creation by the harness stay comparable.
 state() {
@@ -58,24 +77,55 @@ reading() {
     zfs list -jp -t filesystem,volume -o name,guid,type,used,available,referenced,mounted,mountpoint,volsize \
         >"$dir/datasets" 2>/dev/null
     zfs get -jp -t filesystem,volume guid,compression,quota,encryption,keystatus >"$dir/properties"
+    zpool status -jpt >"$dir/tasks"
     jq -nc --arg step "$1" --rawfile list "$dir/list" --rawfile status "$dir/status" \
         --rawfile datasets "$dir/datasets" --rawfile properties "$dir/properties" \
+        --rawfile tasks "$dir/tasks" \
         'def doc: if . == "" then null else fromjson end;
         {step: $step, list: ($list | doc), status: ($status | doc),
-         datasets: ($datasets | doc), properties: ($properties | doc)}'
+         datasets: ($datasets | doc), properties: ($properties | doc), tasks: ($tasks | doc)}'
 }
 : >drift
 : >changed
 snapshot
 
-# setpriv execs zfsui, so the PID below is the server itself and receives SIGTERM.
-setpriv --reuid=alice --regid=alice --init-groups /usr/local/bin/zfsui serve --read-only --port 18080 >/run/zfsui.log 2>&1 &
-server=$!
-for _ in {1..50}; do
-    ss -ltnH 'sport = :18080' | grep -q 127.0.0.1 && break
-    sleep 0.2
+# setpriv execs zfsui, so $server is the server itself and receives SIGTERM.
+# strace runs as root, attached from outside, to record zfsui's network calls.
+start_server() {
+    setpriv --reuid=alice --regid=alice --init-groups /usr/local/bin/zfsui serve --read-only --port 18080 >>/run/zfsui.log 2>&1 &
+    server=$!
+    for _ in {1..50}; do
+        ss -ltnH 'sport = :18080' | grep -q 127.0.0.1 && break
+        sleep 0.2
+    done
+    ss -ltnH 'sport = :18080' | grep -q 127.0.0.1
+    strace -f -qq -s 0 -e trace=accept4,connect,sendto,sendmsg -o "/run/strace.$server" -p "$server" &
+    tracer=$!
+    for _ in {1..50}; do
+        grep -q "^TracerPid:[[:space:]]*$tracer$" "/proc/$server/status" && return
+        sleep 0.1
+    done
+    return 1
+}
+restarts=()
+stop_server() {
+    local code=0
+    kill -TERM "$server"
+    wait "$server" || code=$?
+    wait "$tracer"
+    restarts+=("$code")
+}
+start_server
+# Compare the browser's denied history with the foreground account's own diagnostics.
+for source in zed units; do
+    filter=(-t zed)
+    if [[ $source == units ]]; then filter=(-u 'zfs-scrub@*.service' -u 'zfs-trim@*.service'); fi
+    rc=0
+    setpriv --reuid=alice --regid=alice --init-groups env -i LC_ALL=C PATH=/usr/sbin:/usr/bin:/sbin:/bin \
+        /usr/bin/journalctl --system --no-pager -o json -n 200 --output-fields=MESSAGE,UNIT,MESSAGE_ID,_UID,_PID \
+        "${filter[@]}" >/dev/null 2>"/run/$source.err" || rc=$?
+    echo "Journal probe: $source, exit $rc"
 done
-ss -ltnH 'sport = :18080' | grep -q 127.0.0.1
 # Stand-in for an SSH tunnel: QEMU forwards host loopback to this port only.
 socat TCP-LISTEN:18081,reuseaddr,fork TCP:127.0.0.1:18080 &
 forwarder=$!
@@ -89,7 +139,7 @@ steps=()
 exec 3<>"$ports.control"
 while IFS= read -r step <&3; do
     verify
-    echo "Harness step: $step"
+    echo "Harness step at $SECONDS s: $step"
     case $step in
         inventory)
             zfs set compression=lz4 tank
@@ -103,13 +153,32 @@ while IFS= read -r step <&3; do
         remove) zfs destroy tank/media/photos ;;
         deny) chmod 0600 /dev/zfs ;;
         allow) chmod 0666 /dev/zfs ;;
-        empty) zpool export -a ;;
+        # Enough data that the throttled disk keeps the scrub running for minutes.
+        scrub)
+            zfs create -o mountpoint=/mnt/fill tank/fill
+            head -c 512M /dev/urandom >/mnt/fill/data
+            zpool sync tank
+            start_scrub
+            ;;
+        pause) zpool scrub -p tank ;;
+        resume) zpool scrub tank ;;
+        restart) stop_server; start_server ;;
+        journal) usermod -aG systemd-journal alice; stop_server; start_server ;;
+        unit)
+            zpool scrub -s tank
+            systemctl start --no-block zfs-scrub@tank.service
+            sleep 2
+            ;;
+        # Stopping the unit pauses its scrub, so the export is not busy.
+        empty) systemctl stop zfs-scrub@tank.service; zpool export -a ;;
         *) break ;;
     esac
     steps+=("$step")
-    zpool sync 2>/dev/null || true
+    case $step in inventory|change|remove) zpool sync ;; esac
     udevadm settle
     snapshot
+    # Let the previous shared inventory expire before testing a new host state.
+    case $step in inventory|change|remove|deny|allow|empty) sleep 2 ;; esac
     reading "$step" >&3
 done
 
@@ -119,14 +188,26 @@ kill -0 "$server" 2>/dev/null && running=true
 kill -TERM "$server"
 exit_code=0
 wait "$server" || exit_code=$?
+wait "$tracer"
 verify
 changed=$(jq -R . changed | jq -s .)
+# Count IP destinations without exporting payloads or addresses.
+traced=$(wc -l /run/strace.* | awk 'END {print $1}')
+outgoing=$(awk '/(connect|sendto|sendmsg)\(/ && /AF_INET/ {n++} END {print n+0}' /run/strace.*)
 password_logged=false
-grep -qF -- "$(< /mnt/seed/password)" /run/zfsui.log && password_logged=true
+if grep -qF -- "$(< /mnt/seed/password)" /run/zfsui.log; then
+    echo 'Found guest credentials in the server log; withholding report.'
+    exit 1
+fi
+restart_exits=$(jq -n --args '$ARGS.positional | map(tonumber)' -- "${restarts[@]}")
 jq -n --argjson running "$running" --argjson exit "$exit_code" --argjson changed "$changed" \
     --argjson password_logged "$password_logged" --rawfile log /run/zfsui.log \
-    --rawfile drift drift --arg rustc "$(rustc --version)" --args \
+    --rawfile zed_error /run/zed.err --rawfile unit_error /run/units.err \
+    --rawfile drift drift --arg rustc "$(rustc --version)" --argjson restarts "$restart_exits" \
+    --argjson traced "$traced" --argjson outgoing "$outgoing" --args \
     '{rustc: $rustc, running_until_stop: $running, exit_after_sigterm: $exit,
+      restart_exits: $restarts, traced_calls: $traced, outgoing: $outgoing,
+      journal_diagnostics: [$zed_error, $unit_error],
       storage_unchanged: ($drift == ""), drift: $drift, steps: $ARGS.positional,
       changed_files: $changed, password_logged: $password_logged, server_log: $log}' -- "${steps[@]}" \
     >"$ports.report"
