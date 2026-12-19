@@ -4,11 +4,11 @@
 
 - `nix develop -c just fmt`, `nix develop -c just check` and `git diff --check` on x86_64 Linux: 121 Rust tests, fixture checks, Clippy, formatting and 15 strict OpenSpec validations passed. Nix omitted aarch64 Linux.
 - `nix develop -c cargo build --locked` followed by `nix develop .#lab -c playwright test --config tests/e2e/playwright.config.js`: 11 Chromium tests passed against the local demo. The first run compared entire rows and failed on whitespace between server-rendered cells. The test now compares the individual cell values in order. The resize, collapsed-update and late-response cases also passed three repeated runs each.
-- `nix develop .#lab -c bash tests/vm/capture.sh e2e`: all 16 Chromium tests and all 12 harness steps passed in the [disposable Debian 13 guest](../../../tests/vm/README.md#the-explorer-end-to-end).
+- `nix develop .#lab -c bash tests/vm/capture.sh e2e`: all 16 Chromium tests and all 12 harness steps passed in the [disposable Debian 13 guest](../../../../tests/vm/README.md#the-explorer-end-to-end).
 
 ## Scenario map
 
-The [local tests](../../../tests/e2e/demo.spec.js) use the synthetic demo. Intercepted API responses and injected events are browser fixtures, not observations from Debian. The [router tests](../../../crates/zfsui/tests/live.rs) check server-rendered fallback markup; the [demo tests](../../../crates/zfsui/tests/web.rs) allow only the three presentation buttons and no forms or inputs.
+The [local tests](../../../../tests/e2e/demo.spec.js) use the synthetic demo. Intercepted API responses and injected events are browser fixtures, not observations from Debian. The [router tests](../../../../crates/zfsui/tests/live.rs) check server-rendered fallback markup; the [demo tests](../../../../crates/zfsui/tests/web.rs) allow only the three presentation buttons and no forms or inputs.
 
 | Scenario                                 | Evidence                                                                                                                                                                                                                      |
 | ---------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -27,10 +27,10 @@ The [local tests](../../../tests/e2e/demo.spec.js) use the synthetic demo. Inter
 
 ## Guest checks and limits
 
-The [guest browser tests](../../../tests/e2e/explorer.spec.js) exercised these scenarios with the existing HTTP session and journal permissions:
+The [guest browser tests](../../../../tests/e2e/explorer.spec.js) exercised these scenarios with the existing HTTP session and journal permissions:
 
 - `only a visible panel sends keepalives` observed a denied history read, then one keepalive with the panel collapsed on a visible page and none during the next interval with simulated hidden visibility.
-- `two clients rediscover the same SSH scrub after SIGTERM` verified the [SSH continuity promise](../../../VISION.md#promises-worth-testing). After restart, the harness paused the scrub while History was selected. The hidden row changed to paused before returning to Tasks. The same ID appeared once and progress matched the guest.
+- `two clients rediscover the same SSH scrub after SIGTERM` verified the [SSH continuity promise](../../../../VISION.md#promises-worth-testing). After restart, the harness paused the scrub while History was selected. The hidden row changed to paused before returning to Tasks. The same ID appeared once and progress matched the guest.
 - `the journal group unlocks history and an active unit is identified` found the ZED scrub event and unit in both the panel and full-page history after the harness changed the guest account's groups and restarted `serve`.
 
 The report showed no storage drift, no changed files in the monitored paths and no password in the server log. Both restarts and shutdown exited 0. The trace counted 571 calls and no outgoing IP destinations after attachment. This does not cover startup before attachment, other browser engines, physical touch input or installer removal.
