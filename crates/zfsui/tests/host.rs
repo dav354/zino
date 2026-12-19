@@ -121,6 +121,51 @@ fn fixed_queries_match_the_debian_guest() {
     }
 }
 
+#[test]
+fn the_task_status_query_matches_the_guest_capture() {
+    let report: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../tests/fixtures/debian-13/openzfs-2.3.9/tasks.json"
+    ))
+    .unwrap();
+    let argv: Vec<_> = std::iter::once(Query::TaskStatus.program())
+        .chain(Query::TaskStatus.args().iter().copied())
+        .collect();
+    assert_eq!(
+        serde_json::json!(argv),
+        report["stages"][0]["probes"][0]["argv"]
+    );
+    // History and unit queries are fixed too and name no pool.
+    for query in [Query::TaskUnits, Query::ZedHistory, Query::UnitHistory] {
+        assert!(
+            query.args().iter().all(|a| !a.contains("tank")),
+            "{query:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn journal_permission_errors_are_denials() {
+    let report: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../tests/fixtures/debian-13/openzfs-2.3.9/tasks.json"
+    ))
+    .unwrap();
+    let denied = &report["journal"][0];
+    assert_eq!(denied["as"], "watcher");
+    let result = run(
+        &sh(),
+        &[
+            "-c",
+            r#"printf '%s' "$1" >&2; exit 1"#,
+            "sh",
+            denied["stderr"].as_str().unwrap(),
+        ],
+        256,
+        SECOND,
+    )
+    .await;
+    assert_eq!(result, Run::Error(ReadError::Denied));
+}
+
 #[tokio::test]
 async fn only_explicit_diagnostics_identify_denied_or_unsupported_queries() {
     let probes = common::probes();

@@ -18,6 +18,9 @@ pub const TIMEOUT: Duration = Duration::from_secs(10);
 pub const MAX_OUTPUT: usize = 4 << 20;
 const ZPOOL: &str = "/usr/sbin/zpool";
 const ZFS: &str = "/usr/sbin/zfs";
+const SYSTEMCTL: &str = "/usr/bin/systemctl";
+const JOURNALCTL: &str = "/usr/bin/journalctl";
+const JOURNAL_FIELDS: &str = "--output-fields=MESSAGE,UNIT,MESSAGE_ID,_UID,_PID";
 const DATASET_COLUMNS: &str = "name,guid,type,used,available,referenced,mounted,mountpoint,volsize";
 const DATASET_PROPERTIES: &str = "guid,compression,quota,encryption,keystatus";
 
@@ -30,13 +33,23 @@ pub enum Query {
     PoolFeatures,
     DatasetList,
     DatasetProperties,
+    /// Scan and TRIM progress with exact byte counts (ADR 0016).
+    TaskStatus,
+    /// Active scrub and TRIM units, to attribute their work.
+    TaskUnits,
+    /// ZED's event lines in the system journal.
+    ZedHistory,
+    /// systemd's messages about the scrub and TRIM units.
+    UnitHistory,
 }
 
 impl Query {
     pub fn program(self) -> &'static str {
         match self {
-            Self::PoolList | Self::PoolStatus | Self::PoolFeatures => ZPOOL,
+            Self::PoolList | Self::PoolStatus | Self::PoolFeatures | Self::TaskStatus => ZPOOL,
             Self::Version | Self::DatasetList | Self::DatasetProperties => ZFS,
+            Self::TaskUnits => SYSTEMCTL,
+            Self::ZedHistory | Self::UnitHistory => JOURNALCTL,
         }
     }
 
@@ -57,6 +70,38 @@ impl Query {
             Self::DatasetProperties => {
                 &["get", "-jp", "-t", "filesystem,volume", DATASET_PROPERTIES]
             }
+            Self::TaskStatus => &["status", "-jpt"],
+            Self::TaskUnits => &[
+                "list-units",
+                "--no-pager",
+                "--output=json",
+                "zfs-scrub@*.service",
+                "zfs-trim@*.service",
+            ],
+            Self::ZedHistory => &[
+                "--system",
+                "--no-pager",
+                "-o",
+                "json",
+                "-n",
+                "200",
+                JOURNAL_FIELDS,
+                "-t",
+                "zed",
+            ],
+            Self::UnitHistory => &[
+                "--system",
+                "--no-pager",
+                "-o",
+                "json",
+                "-n",
+                "200",
+                JOURNAL_FIELDS,
+                "-u",
+                "zfs-scrub@*.service",
+                "-u",
+                "zfs-trim@*.service",
+            ],
         }
     }
 }
@@ -149,6 +194,17 @@ pub async fn run(program: &Path, args: &[&str], limit: usize, timeout: Duration)
     };
     match (out, err, status) {
         (Read::TooLong, _, _) | (_, Read::TooLong, _) => Run::Error(ReadError::Truncated),
+        (_, Read::Done(stderr), Ok(_))
+            if args.contains(&JOURNAL_FIELDS)
+                && stderr.split(|b| *b == b'\n').any(|line| {
+                    line.starts_with(b"Hint: You are currently not seeing messages")
+                        || line.starts_with(
+                            b"No journal files were opened due to insufficient permissions",
+                        )
+                }) =>
+        {
+            Run::Error(ReadError::Denied)
+        }
         (Read::Done(stdout), Read::Done(stderr), Ok(status)) if status.success() => {
             Run::Success { stdout, stderr }
         }
@@ -162,8 +218,13 @@ pub async fn run(program: &Path, args: &[&str], limit: usize, timeout: Duration)
 // Only recognize explicit C-locale diagnostics. Never propagate the raw text.
 fn failure(args: &[&str], stderr: &[u8]) -> ReadError {
     match stderr.split(|&byte| byte == b'\n').next() {
-        Some(b"Permission denied the ZFS utilities must be run as root.") => ReadError::Denied,
-        Some(b"invalid option -- 'j'") if args.iter().any(|arg| matches!(*arg, "-j" | "-jp")) => {
+        Some(b"Permission denied the ZFS utilities must be run as root.")
+        | Some(b"No journal files were opened due to insufficient permissions.") => {
+            ReadError::Denied
+        }
+        Some(b"invalid option -- 'j'")
+            if args.iter().any(|arg| matches!(*arg, "-j" | "-jp" | "-jpt")) =>
+        {
             ReadError::UnsupportedOption
         }
         _ => ReadError::CommandFailed,

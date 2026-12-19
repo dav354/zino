@@ -8,6 +8,7 @@ pub mod discovery;
 pub mod host;
 pub mod pam;
 pub mod session;
+pub mod task;
 mod view;
 pub mod web;
 pub mod zpool;

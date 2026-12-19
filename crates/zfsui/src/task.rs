@@ -1,0 +1,448 @@
+//! Scrub, resilver and TRIM tasks derived from native state (ADR 0016).
+//!
+//! Identity comes only from the host, so a restarted process names running
+//! work as before. This module never executes commands.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use serde::{Deserialize, Serialize, Serializer};
+
+use crate::web::rfc3339;
+use crate::zpool::{Capture, Object, ReadError, decimal, decode, unique_objects};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Kind {
+    Scrub,
+    Resilver,
+    Trim,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum State {
+    Running,
+    Paused,
+    Completed,
+    Cancelled,
+    /// The work vanished or reported a state zfsui does not know.
+    Unknown,
+}
+
+impl State {
+    pub fn is_active(self) -> bool {
+        matches!(self, Self::Running | Self::Paused)
+    }
+}
+
+/// Who started the work, as far as the evidence goes. Never an actor.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "type", content = "unit", rename_all = "snake_case")]
+pub enum Origin {
+    /// A matching systemd unit was active while the work ran.
+    Unit(String),
+    /// No zfsui or unit evidence; the initiator is unknown.
+    External,
+    /// Unit state could not be read.
+    Unknown,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Task {
+    pub id: String,
+    pub kind: Kind,
+    pub pool: String,
+    #[serde(serialize_with = "crate::decimal_string")]
+    pub pool_guid: u64,
+    pub state: State,
+    pub origin: Origin,
+    /// Always unknown: no readable source names the initiator (ADR 0016).
+    pub actor: Option<String>,
+    #[serde(serialize_with = "time")]
+    pub started_at: Option<u64>,
+    #[serde(serialize_with = "time")]
+    pub paused_at: Option<u64>,
+    #[serde(serialize_with = "time")]
+    pub ended_at: Option<u64>,
+    pub done_bytes: u64,
+    pub total_bytes: u64,
+    pub errors: Option<u64>,
+    pub rate_bytes_per_second: Option<u64>,
+    pub eta_seconds: Option<u64>,
+    /// The last reading failed; this is the last known state.
+    pub stale: bool,
+}
+
+fn time<S: Serializer>(value: &Option<u64>, serializer: S) -> Result<S::Ok, S::Error> {
+    match value {
+        Some(secs) => serializer.collect_str(&rfc3339(
+            std::time::UNIX_EPOCH + std::time::Duration::from_secs(*secs),
+        )),
+        None => serializer.serialize_none(),
+    }
+}
+
+#[derive(Deserialize)]
+struct PoolStatus {
+    name: String,
+    pool_guid: String,
+    scan_stats: Option<Object<Scan>>,
+    #[serde(deserialize_with = "unique_objects")]
+    vdevs: BTreeMap<String, Node>,
+}
+
+#[derive(Deserialize)]
+struct Scan {
+    function: String,
+    state: String,
+    start_time: String,
+    end_time: String,
+    to_examine: String,
+    issued: String,
+    errors: String,
+    #[serde(default)]
+    scrub_pause: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct Node {
+    name: String,
+    guid: String,
+    vdev_type: String,
+    trim_state: Option<String>,
+    trim_notsup: Option<String>,
+    trimmed: Option<String>,
+    to_trim: Option<String>,
+    trim_time: Option<String>,
+    #[serde(default, deserialize_with = "unique_objects")]
+    vdevs: BTreeMap<String, Node>,
+}
+
+/// Decode `zpool status -jpt`. Origins start as unknown; see [`attribute`].
+pub fn parse(capture: Capture<'_>) -> Result<Vec<Task>, ReadError> {
+    let (stdout, stderr) = capture.complete()?;
+    if !stderr.is_empty() {
+        return Err(ReadError::InvalidOutput);
+    }
+    let mut tasks = Vec::new();
+    let mut guids = BTreeSet::new();
+    for (name, pool) in decode::<PoolStatus>(stdout, "zpool status")? {
+        let guid = decimal(&pool.pool_guid)?;
+        let root = pool
+            .vdevs
+            .get(&name)
+            .ok_or(ReadError::InconsistentIdentity)?;
+        if name.trim().is_empty()
+            || name != pool.name
+            || pool.vdevs.len() != 1
+            || root.vdev_type != "root"
+            || decimal(&root.guid)? != guid
+        {
+            return Err(ReadError::InconsistentIdentity);
+        }
+        if let Some(Object(scan)) = pool.scan_stats
+            && let Some(task) = scan_task(&name, guid, &scan)?
+        {
+            tasks.push(task);
+        }
+        let mut leaves = Vec::new();
+        trim_leaves(&name, root, &mut guids, &mut leaves)?;
+        if let Some(task) = trim_task(&name, guid, &leaves)? {
+            tasks.push(task);
+        }
+    }
+    Ok(tasks)
+}
+
+fn base(id: String, kind: Kind, pool: &str, guid: u64, state: State) -> Task {
+    Task {
+        id,
+        kind,
+        pool: pool.into(),
+        pool_guid: guid,
+        state,
+        origin: Origin::Unknown,
+        actor: None,
+        started_at: None,
+        paused_at: None,
+        ended_at: None,
+        done_bytes: 0,
+        total_bytes: 0,
+        errors: None,
+        rate_bytes_per_second: None,
+        eta_seconds: None,
+        stale: false,
+    }
+}
+
+/// Zero means "not set" in the native time fields.
+fn moment(value: &str) -> Result<Option<u64>, ReadError> {
+    match decimal(value)? {
+        0 => Ok(None),
+        secs @ 1..=253_402_300_799 => Ok(Some(secs)),
+        _ => Err(ReadError::InvalidOutput),
+    }
+}
+
+fn scan_task(pool: &str, guid: u64, scan: &Scan) -> Result<Option<Task>, ReadError> {
+    let kind = match scan.function.as_str() {
+        "SCRUB" => Kind::Scrub,
+        "RESILVER" => Kind::Resilver,
+        // No task kind for other scan functions yet; never guess one.
+        _ => return Ok(None),
+    };
+    let started = moment(&scan.start_time)?.ok_or(ReadError::InvalidOutput)?;
+    let paused = match &scan.scrub_pause {
+        Some(value) => moment(value)?,
+        None if kind == Kind::Scrub => return Err(ReadError::InvalidOutput),
+        None => None,
+    };
+    // Pausing leaves `state` at SCANNING; only `scrub_pause` shows it.
+    let state = match (scan.state.as_str(), paused) {
+        ("SCANNING", None) => State::Running,
+        ("SCANNING", Some(_)) => State::Paused,
+        ("FINISHED", _) => State::Completed,
+        ("CANCELED", _) => State::Cancelled,
+        _ => State::Unknown,
+    };
+    let name = scan.function.to_ascii_lowercase();
+    let mut task = base(format!("{name}-{guid}-{started}"), kind, pool, guid, state);
+    task.started_at = Some(started);
+    task.paused_at = paused.filter(|_| state == State::Paused);
+    task.ended_at = moment(&scan.end_time)?.filter(|_| !state.is_active());
+    task.done_bytes = decimal(&scan.issued)?;
+    task.total_bytes = decimal(&scan.to_examine)?;
+    task.errors = Some(decimal(&scan.errors)?);
+    Ok(Some(task))
+}
+
+fn trim_leaves<'a>(
+    name: &str,
+    node: &'a Node,
+    guids: &mut BTreeSet<u64>,
+    leaves: &mut Vec<(&'a str, &'a Node)>,
+) -> Result<(), ReadError> {
+    if name != node.name || !guids.insert(decimal(&node.guid)?) {
+        return Err(ReadError::InconsistentIdentity);
+    }
+    if node.vdevs.is_empty() {
+        if matches!(node.vdev_type.as_str(), "root" | "mirror" | "replacing") {
+            return Err(ReadError::InvalidOutput);
+        }
+        if let Some(state) = node.trim_state.as_deref()
+            && state != "UNTRIMMED"
+            && node.trim_notsup.as_deref() != Some("1")
+        {
+            leaves.push((state, node));
+        }
+    }
+    for (child_name, child) in &node.vdevs {
+        trim_leaves(child_name, child, guids, leaves)?;
+    }
+    Ok(())
+}
+
+/// One task per pool. TRIM has no start time, only the time of its last action.
+fn trim_task(pool: &str, guid: u64, leaves: &[(&str, &Node)]) -> Result<Option<Task>, ReadError> {
+    if leaves.is_empty() {
+        return Ok(None);
+    }
+    let has = |state: &str| leaves.iter().any(|&(s, _)| s == state);
+    let known = ["ACTIVE", "SUSPENDED", "COMPLETE", "CANCELED"];
+    let state = if leaves.iter().any(|(s, _)| !known.contains(s)) {
+        State::Unknown
+    } else if has("ACTIVE") {
+        State::Running
+    } else if has("SUSPENDED") {
+        State::Paused
+    } else if has("CANCELED") {
+        State::Cancelled
+    } else {
+        State::Completed
+    };
+    let mut task = base(format!("trim-{guid}"), Kind::Trim, pool, guid, state);
+    let mut last = None;
+    for (_, leaf) in leaves {
+        let number =
+            |value: &Option<String>| decimal(value.as_deref().ok_or(ReadError::InvalidOutput)?);
+        task.done_bytes = task
+            .done_bytes
+            .checked_add(number(&leaf.trimmed)?)
+            .ok_or(ReadError::InvalidOutput)?;
+        task.total_bytes = task
+            .total_bytes
+            .checked_add(number(&leaf.to_trim)?)
+            .ok_or(ReadError::InvalidOutput)?;
+        last = last.max(moment(leaf.trim_time.as_deref().unwrap_or("0"))?);
+    }
+    match state {
+        State::Paused => task.paused_at = last,
+        State::Completed | State::Cancelled => task.ended_at = last,
+        _ => {}
+    }
+    Ok(Some(task))
+}
+
+#[derive(Deserialize)]
+struct Unit {
+    unit: String,
+    active: String,
+}
+
+/// Active unit names from `systemctl list-units --output=json`.
+pub fn units(capture: Capture<'_>) -> Result<BTreeSet<String>, ReadError> {
+    let (stdout, _) = capture.complete()?;
+    let units: Vec<Object<Unit>> =
+        serde_json::from_slice(stdout).map_err(|_| ReadError::InvalidOutput)?;
+    Ok(units
+        .into_iter()
+        .map(|Object(unit)| unit)
+        .filter(|unit| unit.active == "active")
+        .map(|unit| unit.unit)
+        .collect())
+}
+
+/// The Debian unit that would run this work, e.g. `zfs-scrub@tank.service`.
+pub fn unit_name(task: &Task) -> Option<String> {
+    let template = match task.kind {
+        Kind::Scrub => "zfs-scrub",
+        Kind::Trim => "zfs-trim",
+        Kind::Resilver => return None,
+    };
+    Some(format!("{template}@{}.service", task.pool))
+}
+
+/// Name an active matching unit as the origin; otherwise keep earlier evidence.
+pub fn attribute(
+    task: &mut Task,
+    units: &Result<BTreeSet<String>, ReadError>,
+    earlier: Option<&Origin>,
+) {
+    let unit = unit_name(task);
+    task.origin = match (units, unit) {
+        (Ok(active), Some(unit)) if task.state.is_active() && active.contains(&unit) => {
+            Origin::Unit(unit)
+        }
+        _ if matches!(earlier, Some(Origin::Unit(_))) => {
+            earlier.cloned().unwrap_or(Origin::Unknown)
+        }
+        (Ok(_), _) => Origin::External,
+        (Err(_), _) => Origin::Unknown,
+    };
+}
+
+/// One journal line about scrub or TRIM work.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Entry {
+    #[serde(serialize_with = "micros")]
+    pub time: u64,
+    pub source: &'static str,
+    pub message: String,
+    pub unit: Option<String>,
+    /// ZED event class, e.g. `scrub_start`.
+    pub class: Option<String>,
+    /// Pool name as ZED reports it; ZED lines carry no GUID.
+    pub pool: Option<String>,
+}
+
+fn micros<S: Serializer>(value: &u64, serializer: S) -> Result<S::Ok, S::Error> {
+    serializer.collect_str(&rfc3339(
+        std::time::UNIX_EPOCH + std::time::Duration::from_micros(*value),
+    ))
+}
+
+#[derive(Deserialize)]
+struct Line {
+    #[serde(rename = "__REALTIME_TIMESTAMP")]
+    time: String,
+    #[serde(rename = "MESSAGE", default)]
+    message: serde_json::Value,
+    #[serde(rename = "_UID")]
+    uid: Option<String>,
+    #[serde(rename = "_PID")]
+    pid: Option<String>,
+    #[serde(rename = "MESSAGE_ID")]
+    message_id: Option<String>,
+    #[serde(rename = "UNIT", default)]
+    unit: Option<String>,
+}
+
+/// Decode `journalctl -o json`. Binary or array messages are skipped.
+pub fn history(zed: Capture<'_>, units: Capture<'_>) -> Result<Vec<Entry>, ReadError> {
+    let mut entries = Vec::new();
+    for (source, capture) in [("zed", zed), ("systemd", units)] {
+        let (stdout, _) = capture.complete()?;
+        let text = std::str::from_utf8(stdout).map_err(|_| ReadError::InvalidOutput)?;
+        for line in text.lines().filter(|l| !l.is_empty()) {
+            let Object(line) =
+                serde_json::from_str::<Object<Line>>(line).map_err(|_| ReadError::InvalidOutput)?;
+            // Journal tags are caller-controlled. Never forward a free-form MESSAGE.
+            if line.uid.as_deref() != Some("0") {
+                continue;
+            }
+            let time = decimal(&line.time)?;
+            if source == "zed" {
+                if let Some(entry) = line.message.as_str().and_then(|msg| zed_event(time, msg)) {
+                    entries.push(entry);
+                }
+            } else if line.pid.as_deref() == Some("1")
+                && let Some(unit) = line.unit
+                && (unit.starts_with("zfs-scrub@") || unit.starts_with("zfs-trim@"))
+                && unit.ends_with(".service")
+            {
+                let message = match line.message_id.as_deref() {
+                    Some("39f53479d3a045ac8e11786248231fbf") => "Started",
+                    Some("de5b426a63be47a7b6ac3eaac82e2f6f") => "Stopping",
+                    Some("9d1aaa27d60140bd96365438aad20286") => "Stopped",
+                    Some("7ad2d189f7e94e70a38c781354912448") => "Deactivated",
+                    _ => continue,
+                };
+                entries.push(Entry {
+                    time,
+                    source,
+                    message: message.into(),
+                    unit: Some(unit),
+                    class: None,
+                    pool: None,
+                });
+            }
+        }
+    }
+    entries.sort_by_key(|e| e.time);
+    Ok(entries)
+}
+
+/// `eid=51 class=scrub_start pool='tank' …` from ZED's all-syslog zedlet.
+fn zed_event(time: u64, message: &str) -> Option<Entry> {
+    let (eid, rest) = message.strip_prefix("eid=")?.split_once(" class=")?;
+    let id = decimal(eid).ok()?;
+    let (class, rest) = rest.split_once(" pool='")?;
+    let (pool, _) = rest.split_once('\'')?;
+    if !matches!(
+        class,
+        "scrub_start"
+            | "scrub_paused"
+            | "scrub_resume"
+            | "scrub_finish"
+            | "scrub_abort"
+            | "trim_start"
+            | "trim_suspend"
+            | "trim_resume"
+            | "trim_finish"
+            | "trim_cancel"
+            | "resilver_start"
+            | "resilver_finish"
+    ) || pool.is_empty()
+        || pool.chars().any(char::is_control)
+    {
+        return None;
+    }
+    Some(Entry {
+        time,
+        source: "zed",
+        message: format!("eid={id} class={class}"),
+        unit: None,
+        class: Some(class.into()),
+        pool: Some(pool.into()),
+    })
+}
