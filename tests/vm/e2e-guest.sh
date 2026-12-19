@@ -80,10 +80,45 @@ reading() {
     zpool status -jpt >"$dir/tasks"
     jq -nc --arg step "$1" --rawfile list "$dir/list" --rawfile status "$dir/status" \
         --rawfile datasets "$dir/datasets" --rawfile properties "$dir/properties" \
-        --rawfile tasks "$dir/tasks" \
+        --rawfile tasks "$dir/tasks" --rawfile cli /run/cli.json \
         'def doc: if . == "" then null else fromjson end;
         {step: $step, list: ($list | doc), status: ($status | doc),
-         datasets: ($datasets | doc), properties: ($properties | doc), tasks: ($tasks | doc)}'
+         datasets: ($datasets | doc), properties: ($properties | doc), tasks: ($tasks | doc),
+         cli: ($cli | doc)}'
+}
+# Local commands as an SSH user would run them; root must be refused (ADR 0019).
+cli() {
+    local name=$1 user=$2 rc=0
+    shift 2
+    local run=(env -i LC_ALL=C PATH=/usr/sbin:/usr/bin:/sbin:/bin)
+    [[ $user == alice ]] && run=(setpriv --reuid=alice --regid=alice --init-groups "${run[@]}")
+    "${run[@]}" "$@" >/run/cli.out 2>/run/cli.err || rc=$?
+    jq -nc --arg name "$name" --argjson exit "$rc" --rawfile out /run/cli.out --rawfile err /run/cli.err \
+        '{($name): {exit: $exit, out: $out, err: $err}}' >>/run/cli.parts
+}
+# Storage state and the watched paths must be unchanged by the commands.
+cli_check() {
+    state >/run/cli.before
+    "$@"
+    state >/run/cli.after
+    local same=false
+    if cmp -s /run/cli.before /run/cli.after &&
+        [[ -z $(find /etc /home/alice /usr/local -newer /run/cli.before -print -quit) ]]; then
+        same=true
+    fi
+    jq -nc --argjson same "$same" '{unchanged: $same}' >>/run/cli.parts
+    jq -s add /run/cli.parts >/run/cli.json
+}
+status_commands() {
+    cli status alice /usr/local/bin/zfsui status
+    # Scrub progress changes allocation each sync, so read root right after.
+    zpool list -jp -o name,guid,health,size,allocated,free | jq -c '{root_list: .}' >>/run/cli.parts
+    cli tasks alice /usr/local/bin/zfsui tasks
+    cli root root /usr/local/bin/zfsui status
+}
+follow_commands() {
+    cli tasks alice /usr/local/bin/zfsui tasks
+    cli follow alice timeout --preserve-status -s INT 6 /usr/local/bin/zfsui tasks follow
 }
 : >drift
 : >changed
@@ -139,6 +174,8 @@ steps=()
 exec 3<>"$ports.control"
 while IFS= read -r step <&3; do
     verify
+    : >/run/cli.parts
+    : >/run/cli.json
     echo "Harness step at $SECONDS s: $step"
     case $step in
         inventory)
@@ -160,9 +197,9 @@ while IFS= read -r step <&3; do
             zpool sync tank
             start_scrub
             ;;
-        pause) zpool scrub -p tank ;;
+        pause) zpool scrub -p tank; cli_check follow_commands ;;
         resume) zpool scrub tank ;;
-        restart) stop_server; start_server ;;
+        restart) stop_server; cli_check status_commands; start_server ;;
         journal) usermod -aG systemd-journal alice; stop_server; start_server ;;
         unit)
             zpool scrub -s tank

@@ -384,6 +384,52 @@ test("only a visible panel sends keepalives", async ({ page }) => {
   expect(requests).toBe(1);
 });
 
+// zfsui status and tasks as alice while serve was stopped, and as root.
+function checkStatusCommands(reading, id) {
+  const { status, tasks, root, unchanged } = reading.cli;
+  expect(unchanged).toBe(true);
+  expect(status.err).toBe("");
+  expect(status.exit).toBe(0);
+  expect(status.out).toMatch(/^OpenZFS tools {3}zfs-\d/m);
+  for (const [name, pool] of Object.entries(reading.cli.root_list.pools)) {
+    const p = pool.properties;
+    const record = status.out.split(`\n${name}\n`)[1].split("\n\n")[0];
+    expect(record).toContain(`  guid       ${p.guid.value}\n`);
+    expect(record).toContain(`  health     ${p.health.value}\n`);
+    expect(record).toContain(`(${p.size.value} bytes)`);
+    // A running scrub records progress on each sync, moving allocation slightly.
+    for (const field of ["allocated", "free"]) {
+      const shown = Number(
+        record.match(new RegExp(`${field} .*\\((\\d+) bytes\\)`))[1],
+      );
+      expect(Math.abs(shown - Number(p[field].value))).toBeLessThan(1 << 20);
+    }
+  }
+  expect(tasks.exit).toBe(0);
+  expect(tasks.out).toContain(`\n${id}\n`);
+  expect(tasks.out).toContain("  origin     external\n");
+  expect(tasks.err).toContain("journal history unavailable");
+  expect(root.exit).toBe(1);
+  expect(root.out).toBe("");
+  expect(root.err).toContain("refusing to run as root");
+}
+
+// The CLI and the guest agree on the paused scrub; interrupting follow leaves it paused.
+function checkFollowCommands(reading, id, scan) {
+  const { tasks, follow, unchanged } = reading.cli;
+  expect(unchanged).toBe(true);
+  for (const run of [tasks, follow]) {
+    expect(run.exit).toBe(0);
+    expect(run.out).toContain(`\n${id}\n`);
+    expect(run.out).toContain("  state      paused\n");
+    expect(run.out).toContain(`; ${scan.issued} of ${scan.to_examine} bytes)`);
+    expect(run.out).not.toContain("completed");
+  }
+  expect(scan.state).toBe("SCANNING");
+  expect(scan.scrub_pause).not.toBe("0");
+  expect(id.endsWith(`-${scan.start_time}`)).toBe(true);
+}
+
 async function tasks(page) {
   const response = await page.request.get("/api/v1/tasks");
   expect(response.status()).toBe(200);
@@ -423,7 +469,9 @@ test("two clients rediscover the same SSH scrub after SIGTERM", async ({
   }
   await other.close();
   const before = await tasks(page);
-  const after = step("restart").tasks.pools.tank.scan_stats;
+  const restarted = step("restart");
+  checkStatusCommands(restarted, id);
+  const after = restarted.tasks.pools.tank.scan_stats;
   expect(after.start_time).toBe(scan.start_time);
   expect(after.state).toBe("SCANNING");
   expect(after.scrub_pause).toBe("0");
@@ -454,7 +502,9 @@ test("two clients rediscover the same SSH scrub after SIGTERM", async ({
   await expect(page.locator("#panel-history")).toContainText(
     "cannot read the system journal",
   );
-  const paused = step("pause").tasks.pools.tank.scan_stats;
+  const pausedReading = step("pause");
+  const paused = pausedReading.tasks.pools.tank.scan_stats;
+  checkFollowCommands(pausedReading, id, paused);
   await expect(page.locator("[data-task]")).toBeHidden();
   await expect(page.locator("[data-task]")).toHaveAttribute(
     "data-state",
