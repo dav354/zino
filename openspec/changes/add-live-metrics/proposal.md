@@ -1,6 +1,6 @@
 # Watch host load alongside native work
 
-**Status: proposed for [0.2](../../../ROADMAP.md#02--watch-work-happen).**
+**Status: implemented for [0.2](../../../ROADMAP.md#02--watch-work-happen), awaiting review.** See the [scenario evidence](evidence.md).
 
 ## Why
 
