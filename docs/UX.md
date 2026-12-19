@@ -22,7 +22,7 @@ nas01  /  Storage  /  tank  /  media          Read-only   Last read 14:32
 └───────────────────────────────────────────────────────────────────────┘
 ```
 
-0.1 uses only the dashboard, storage tree, read-only detail views and demo indicator. The panel arrives in 0.2; later sections appear only when supported and authorized. Selecting a resource changes the central tabs, not the global task view. Preserve selection, expanded nodes, sorting and panel size across refreshes. If a target disappears, show what vanished rather than selecting a different disk for the next action.
+The preview includes the dashboard, storage tree, read-only detail views, demo indicator and [task panel](../openspec/specs/explorer-ui/spec.md#requirement-task-panel). Later sections appear only when supported and authorized. Selecting a resource changes the central tabs, not the global task view. Preserve selection, expanded nodes, sorting and panel size across refreshes. If a target disappears, show what vanished rather than selecting a different disk for the next action.
 
 | Standard                                                    | Advanced                                                                |
 | ----------------------------------------------------------- | ----------------------------------------------------------------------- |

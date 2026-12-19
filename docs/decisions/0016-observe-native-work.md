@@ -1,6 +1,6 @@
 # 0016. Observe native work without privileges
 
-**Status:** Proposed
+**Status:** Accepted
 
 ## Context
 
@@ -29,4 +29,4 @@ Running `serve` as root reads events and history directly but makes every web bu
 
 ## Consequences
 
-Initiators stay unknown for SSH and cron work. History depends on journal retention and group membership. A TRIM completed and restarted while zfsui was down is indistinguishable from one long TRIM. A scan cancelled and restarted within one second would share an identity. Accept after the 0.2 exit test passes in the guest.
+Initiators stay unknown for SSH and cron work. History depends on journal retention and group membership. A TRIM completed and restarted while zfsui was down is indistinguishable from one long TRIM. A scan cancelled and restarted within one second would share an identity. The [0.2 exit test](../../openspec/changes/archive/2026-12-19-add-task-observation/evidence.md#live-updates) passed in the Debian guest.

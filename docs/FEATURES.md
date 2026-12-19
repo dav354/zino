@@ -1,6 +1,6 @@
 # Feature catalogue
 
-This is a catalogue of intended workflows, not a list of working features. The [roadmap](../ROADMAP.md) places each area in time. The read-only explorer from 0.1 is implemented; its [baseline specs](../openspec/specs/) describe what works today. [UX](UX.md) covers interaction details.
+This is a catalogue of intended workflows, not a list of working features. The [roadmap](../ROADMAP.md) places each area in time. The [baseline specs](../openspec/specs/) describe what works today, including the read-only explorer and [task observation](../openspec/specs/task-observation/spec.md). [UX](UX.md) covers interaction details.
 
 ## Inspect an existing NAS
 

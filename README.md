@@ -122,7 +122,7 @@ A failed pool query reports an error instead of an empty host. If access is deni
 
 #### Tested environment and limits
 
-The preview has been tested on x86_64 Debian 13 with kernel 6.12, OpenZFS 2.3.9 from `contrib` and the default PAM stack. Other releases may work. zfsui checks each query on its own and reports unsupported output instead of guessing. The [scenario evidence](openspec/changes/archive/2026-12-18-add-read-only-explorer/evidence.md) lists what was verified and how.
+The preview has been tested on x86_64 Debian 13 with kernel 6.12, OpenZFS 2.3.9 from `contrib` and the default PAM stack. Other releases may work. zfsui checks each query on its own and reports unsupported output instead of guessing. See the test evidence for [inventory and access](openspec/changes/archive/2026-12-18-add-read-only-explorer/evidence.md) and [task observation](openspec/changes/archive/2026-12-19-add-task-observation/evidence.md).
 
 - **Sign-in:** only the account running zfsui, through the existing `login` PAM service. Root is refused. Stacks that prompt for more than a password deny every attempt. Sessions live in memory and expire after 15 minutes idle or 8 hours total. With JavaScript, a visible task panel sends a keepalive every five minutes. Lock unattended screens.
 - **Network:** plain HTTP on `127.0.0.1` only. Use an SSH tunnel. There is no TLS, proxy or multi-user mode.
@@ -142,4 +142,4 @@ The preview has been tested on x86_64 Debian 13 with kernel 6.12, OpenZFS 2.3.9 
 | How do clients, alerts and extensions fit together?   | [Integration examples](docs/INTEGRATIONS.md)             |
 | How do we work, commit and version changes?           | [Contributor and agent rules](AGENTS.md)                 |
 
-The [baseline specs](openspec/specs/) describe the reviewed explorer. The [task observation change](openspec/changes/add-task-observation/proposal.md) is awaiting review. The [archived 0.1 change](openspec/changes/archive/2026-12-18-add-read-only-explorer/proposal.md) records how it was planned and [verified](openspec/changes/archive/2026-12-18-add-read-only-explorer/evidence.md). New work starts as a change under `openspec/changes/`.
+The [baseline specs](openspec/specs/) describe the reviewed explorer, including [task observation](openspec/specs/task-observation/spec.md) and [live updates](openspec/specs/live-updates/spec.md). New work starts as a change under `openspec/changes/`.

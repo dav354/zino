@@ -1,6 +1,6 @@
 # Roadmap
 
-The unreleased [preview](README.md#try-the-preview) shows imported pools after a PAM login with `serve`, or synthetic pools with `demo`. The [Debian test lab](tests/vm/README.md) supplies fixtures and end-to-end checks. The [0.1 change](openspec/changes/archive/2026-12-18-add-read-only-explorer/proposal.md) is implemented, reviewed and archived with its [scenario evidence](openspec/changes/archive/2026-12-18-add-read-only-explorer/evidence.md); the [baseline specs](openspec/specs/) describe it. No version has been released. Versions below order the work; they are not dates or promises of platform support. Keep the long tail here, not in hundreds of speculative issues.
+The unreleased [preview](README.md#try-the-preview) shows imported pools and native tasks after a PAM login with `serve`, or synthetic pools and tasks with `demo`. The [Debian test lab](tests/vm/README.md) supplies fixtures and end-to-end checks. The [baseline specs](openspec/specs/) cover the [0.1 explorer](openspec/changes/archive/2026-12-18-add-read-only-explorer/proposal.md) and the [first 0.2 change](openspec/changes/archive/2026-12-19-add-task-observation/proposal.md). No version has been released. Versions below order the work; they are not dates or promises of platform support. Keep the long tail here, not in hundreds of speculative issues.
 
 ## Release sequence
 
@@ -16,12 +16,12 @@ An [internal checkpoint inside 0.1](openspec/changes/archive/2026-12-18-add-read
 
 ### 0.2 — watch work happen
 
-- Add a persistent, resizable task and log panel, central status sampling, reconnectable SSE, journald history, ZED events, live ARC, CPU, pressure, network and disk I/O. Track scrubs, TRIM, resilvers and external activity even when the initiator is unknown. Add CLI status, task listing and follow views.
-- The [task observation lab](tests/vm/README.md#task-observation-for-02) showed that group `systemd-journal` and D-Bus suffice without root ([ADR 0016](docs/decisions/0016-observe-native-work.md)). The first change, [add-task-observation](openspec/changes/add-task-observation/proposal.md), covers only the exit path. Live metrics, CLI views, themes, docs and the online demo follow as separate changes.
+- Implemented: the [task panel](openspec/specs/explorer-ui/spec.md#requirement-task-panel), [shared sampling and reconnectable SSE](openspec/specs/live-updates/spec.md), and [native tasks and journal history](openspec/specs/task-observation/spec.md) without root ([ADR 0016](docs/decisions/0016-observe-native-work.md)).
+- Still planned: a resizable task and log panel, live ARC, CPU, pressure, network and disk I/O, plus CLI status, task listing and follow views.
 - Explore OIDC with a local test provider, group mapping, expired sessions and provider outage tests before adding write roles, as a separate change after the first. A Homepage summary needs non-session credentials and moves to the automation tokens in 0.5.
 - Carried over from 0.1, blocked until a remote and aarch64 hardware exist: run the existing smoke workflow on GitHub Actions, add a guest smoke job only on runners with KVM that never run untrusted code with privileges, and verify the Nix shells on aarch64 developer systems. Wire up CI in its own small change once a remote exists.
 - Publish static docs and a safe online demo if ready. Consider a monitoring alpha for Hardwareluxx. Establish light/dark themes, density and the color token contract.
-- **Exit:** start a scrub over SSH, close the browser, restart the service, reconnect two clients and recover one live task without interrupting or duplicating it.
+- **Exit** ([passed in the Debian guest](openspec/changes/archive/2026-12-19-add-task-observation/evidence.md#live-updates)): start a scrub over SSH, close the browser, restart the service, reconnect two clients and recover one live task without interrupting or duplicating it.
 
 ### 0.3 — controlled ZFS writes
 

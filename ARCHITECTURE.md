@@ -118,7 +118,7 @@ Resolve [credential references](docs/INTEGRATIONS.md#authentication-and-credenti
 
 A task describes ID, kind, origin, actor if known, target, start/end, progress and sanitized message. Distinguish pending, running, paused, completed, failed, cancelled and unknown. Correlate observations by operation and stable target rather than creating one task per client. After a reconnect or restart re-read live state before emitting updates. An unknown terminal state is safer than fabricated success.
 
-A central collector fans out authorized server-sent events. Bound the queue for each slow subscriber and provide resynchronization from a fresh observation.
+A central collector fans out authorized [server-sent events](openspec/specs/live-updates/spec.md). Bound the queue for each slow subscriber and provide resynchronization from a fresh observation.
 
 ## Interfaces and portability
 
@@ -151,6 +151,6 @@ Exercise concurrency, full filesystem, unavailable remote, missing mount, lost p
 | [0013](docs/decisions/0013-foreground-login.md)             | Accepted | Foreground login as the invoking account       |
 | [0014](docs/decisions/0014-pam-binding.md)                  | Accepted | Minimal in-tree PAM binding                    |
 | [0015](docs/decisions/0015-web-stack.md)                    | Accepted | Axum, Tokio and Askama; Debian build toolchain |
-| [0016](docs/decisions/0016-observe-native-work.md)          | Proposed | Unprivileged task observation                  |
+| [0016](docs/decisions/0016-observe-native-work.md)          | Accepted | Unprivileged task observation                  |
 | [0017](docs/decisions/0017-stream-dependency.md)            | Accepted | `futures-util` for server-sent events          |
 | [0018](docs/decisions/0018-visible-panel-activity.md)       | Accepted | Visible task panel counts as session activity  |

@@ -1,17 +1,17 @@
 # Task observation evidence
 
-The [tasks lab](../../../tests/vm/README.md#task-observation-for-02) supplied [Debian 13 / OpenZFS 2.3.9 recordings](../../../tests/fixtures/debian-13/openzfs-2.3.9/tasks.json). Fixture tests feed these to Rust without running host tools. The guest harness, not zfsui, changes storage and accounts.
+The [tasks lab](../../../../tests/vm/README.md#task-observation-for-02) supplied [Debian 13 / OpenZFS 2.3.9 recordings](../../../../tests/fixtures/debian-13/openzfs-2.3.9/tasks.json). Fixture tests feed these to Rust without running host tools. The guest harness, not zfsui, changes storage and accounts.
 
 ## Checks
 
 - `nix develop -c just check`: 121 Rust tests, fixture checks, Clippy, formatting and five strict OpenSpec validations on x86_64 Linux. No aarch64 run.
 - `nix develop .#lab -c playwright test --config tests/e2e/playwright.config.js` after `cargo build --locked`: four local Chromium tests passed, including a context without JavaScript.
-- `nix develop .#lab -c bash tests/vm/capture.sh e2e`: 16 Chromium tests passed against Debian 13, built with Debian Rust 1.96.0. All 13 [harness steps](../../../tests/vm/README.md#the-explorer-end-to-end) passed. Two previous runs caught an unclassified journal refusal and a scrub that completed before the restart. The final run selects the system journal explicitly and tests the restart before pausing.
+- `nix develop .#lab -c bash tests/vm/capture.sh e2e`: 16 Chromium tests passed against Debian 13, built with Debian Rust 1.96.0. All 13 [harness steps](../../../../tests/vm/README.md#the-explorer-end-to-end) passed. Two previous runs caught an unclassified journal refusal and a scrub that completed before the restart. The final run selects the system journal explicitly and tests the restart before pausing.
 - `cargo audit` and `cargo deny check advisories bans sources` passed. Cargo-deny used its defaults. The lockfile adds a direct edge to the existing `futures-util` 0.3.34.
 
 ## Scenario map
 
-**F** means fixture or in-process tests only unless another source is listed. [Parser](../../../crates/zfsui/tests/tasks.rs), [host](../../../crates/zfsui/tests/host.rs) and [router and sampler](../../../crates/zfsui/tests/live.rs) tests run with `cargo test --locked --workspace`. **L** means [local demo](../../../tests/e2e/demo.spec.js). **G** means [Chromium against the disposable guest](../../../tests/e2e/explorer.spec.js).
+**F** means fixture or in-process tests only unless another source is listed. [Parser](../../../../crates/zfsui/tests/tasks.rs), [host](../../../../crates/zfsui/tests/host.rs) and [router and sampler](../../../../crates/zfsui/tests/live.rs) tests run with `cargo test --locked --workspace`. **L** means [local demo](../../../../tests/e2e/demo.spec.js). **G** means [Chromium against the disposable guest](../../../../tests/e2e/explorer.spec.js).
 
 ### task-observation
 
@@ -59,4 +59,4 @@ The [tasks lab](../../../tests/vm/README.md#task-observation-for-02) supplied [D
 
 ## Promises and limits
 
-For the [vision promises](../../../VISION.md#promises-worth-testing), the guest used existing imported pools. Both restarts and the final SIGTERM exited 0. No storage drift or changes under `/etc`, `/home/alice` or `/usr/local` appeared between harness steps. No generated password appeared in the server log. The SSH scrub continued independently of the foreground process and journal access. The trace recorded 543 lines and no IPv4 or IPv6 destinations in `connect`, `sendto` or `sendmsg` after listener startup. It does not cover startup before attachment. The full installer, removal, reboot and share tests remain future work. A unit match is evidence of an active service, not proof of a human initiator. Scans started within the same second can share an ID; TRIM has no stable start time. A single failed inventory query and a real tool/module version mismatch remain fixture-only from 0.1.
+For the [vision promises](../../../../VISION.md#promises-worth-testing), the guest used existing imported pools. Both restarts and the final SIGTERM exited 0. No storage drift or changes under `/etc`, `/home/alice` or `/usr/local` appeared between harness steps. No generated password appeared in the server log. The SSH scrub continued independently of the foreground process and journal access. The trace recorded 543 lines and no IPv4 or IPv6 destinations in `connect`, `sendto` or `sendmsg` after listener startup. It does not cover startup before attachment. The full installer, removal, reboot and share tests remain future work. A unit match is evidence of an active service, not proof of a human initiator. Scans started within the same second can share an ID; TRIM has no stable start time. A single failed inventory query and a real tool/module version mismatch remain fixture-only from 0.1.

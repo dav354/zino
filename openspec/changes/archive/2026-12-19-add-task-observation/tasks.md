@@ -1,8 +1,8 @@
 ## 1. Review
 
-- [x] 1.1 Capture unprivileged status, events, history, journal and timer evidence in the [Debian guest](../../../tests/vm/README.md#task-observation-for-02).
-- [x] 1.2 Decide the stream dependency ([ADR 0017](../../../docs/decisions/0017-stream-dependency.md)) and session activity ([ADR 0018](../../../docs/decisions/0018-visible-panel-activity.md)).
-- [x] 1.3 Review this change, [ADR 0016](../../../docs/decisions/0016-observe-native-work.md) and the narrowed [ADR 0006](../../../docs/decisions/0006-systemd-task-management.md).
+- [x] 1.1 Capture unprivileged status, events, history, journal and timer evidence in the [Debian guest](../../../../tests/vm/README.md#task-observation-for-02).
+- [x] 1.2 Decide the stream dependency ([ADR 0017](../../../../docs/decisions/0017-stream-dependency.md)) and session activity ([ADR 0018](../../../../docs/decisions/0018-visible-panel-activity.md)).
+- [x] 1.3 Review this change, [ADR 0016](../../../../docs/decisions/0016-observe-native-work.md) and the narrowed [ADR 0006](../../../../docs/decisions/0006-systemd-task-management.md).
 
 ## 2. Native readers
 
@@ -19,7 +19,7 @@
 ## 4. Interface
 
 - [x] 4.1 Render the task panel on every page, add the embedded script and widen the CSP. Test escaping, the no-script view, unknown values and that a hidden page sends no keepalive.
-- [x] 4.2 Extend the [local demo test](../../../tests/e2e/demo.spec.js) with the synthetic task panel.
+- [x] 4.2 Extend the [local demo test](../../../../tests/e2e/demo.spec.js) with the synthetic task panel.
 
 ## 5. Guest acceptance
 
@@ -29,6 +29,6 @@
 
 ## 6. Evidence and docs
 
-- [x] 6.1 Record [scenario evidence](evidence.md) and check the applicable [promises](../../../VISION.md#promises-worth-testing).
+- [x] 6.1 Record [scenario evidence](evidence.md) and check the applicable [promises](../../../../VISION.md#promises-worth-testing).
 - [x] 6.2 Update the README preview, CLI and integration docs for the shipped routes, and the journal group note for operators.
-- [ ] 6.3 After review and merge, accept ADR 0016, archive the change and reconcile the baseline specs.
+- [x] 6.3 After review and merge, accept ADR 0016, archive the change and reconcile the baseline specs.
