@@ -11,8 +11,8 @@ The collector SHALL read fixed, bounded sources without escalation, preserve ind
 
 #### Scenario: Independent device rates
 
-- **WHEN** two samples identify a disk and its partition with overlapping I/O and two interfaces with distinct RX and TX counts
-- **THEN** reads and writes appear in bytes/s per device without a double-counted total and each interface keeps its own rates
+- **WHEN** two samples list a disk, its partition, a zvol, a removable drive, a device without I/O since boot, loopback and another interface
+- **THEN** reads and writes appear in bytes/s for the disk and the marked zvol only, the other interface keeps its own RX and TX rates, and no partition, removable or idle device, loopback or total appears
 
 #### Scenario: Missing baseline or reset
 
