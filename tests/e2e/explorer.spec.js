@@ -91,7 +91,12 @@ test("browser, API and guest agree on the pool", async ({ page }) => {
   await expect(page.getByText("read-only")).toBeVisible();
   // The only form is sign-out; there are no storage controls.
   await expect(page.locator("form")).toHaveCount(1);
-  await expect(page.getByRole("button")).toHaveText(["Sign out"]);
+  await expect(page.getByRole("button")).toHaveText([
+    "Sign out",
+    "Tasks",
+    "History",
+    "Collapse",
+  ]);
 
   const api = await page.request.get("/api/v1/pools");
   expect(api.status()).toBe(200);
@@ -364,6 +369,11 @@ test("only a visible panel sends keepalives", async ({ page }) => {
   });
   await signIn(page);
   await expect(page.locator("[data-stream]")).toHaveText("Live.");
+  await page.getByRole("button", { name: "History" }).click();
+  await expect(page.locator("#panel-history")).toContainText(
+    "cannot read the system journal",
+  );
+  await page.getByRole("button", { name: "Collapse" }).click();
   await page.clock.fastForward("05:01");
   await expect.poll(() => requests).toBe(1);
   await page.evaluate(() =>
@@ -440,8 +450,19 @@ test("two clients rediscover the same SSH scrub after SIGTERM", async ({
     })
     .toBeGreaterThan(before.tasks[0].done_bytes);
   expect(history).toEqual({ error: "denied" });
+  await page.getByRole("button", { name: "History" }).click();
+  await expect(page.locator("#panel-history")).toContainText(
+    "cannot read the system journal",
+  );
   const paused = step("pause").tasks.pools.tank.scan_stats;
-  await checkScrub(page, id, "paused");
+  await expect(page.locator("[data-task]")).toBeHidden();
+  await expect(page.locator("[data-task]")).toHaveAttribute(
+    "data-state",
+    "paused",
+    { timeout: 15000 },
+  );
+  await page.getByRole("button", { name: "Tasks" }).click();
+  await expect(await checkScrub(page, id, "paused")).toBeVisible();
   const frozen = (await tasks(page)).tasks[0];
   expect(String(frozen.done_bytes)).toBe(paused.issued);
   expect(String(frozen.total_bytes)).toBe(paused.to_examine);
@@ -461,7 +482,11 @@ test("the journal group unlocks history and an active unit is identified", async
     "zfs-scrub@tank.service",
     { timeout: 15000 },
   );
-  await page.getByRole("link", { name: "History" }).click();
+  await page.getByRole("button", { name: "History" }).click();
+  const inline = page.locator("#panel-history table");
+  await expect(inline).toContainText("class=scrub_start");
+  await expect(inline).toContainText("zfs-scrub@tank.service");
+  await page.getByRole("link", { name: "Full history" }).click();
   await expect(page.locator("[data-history]")).toContainText(
     "class=scrub_start",
   );
