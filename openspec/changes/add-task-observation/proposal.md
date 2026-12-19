@@ -1,6 +1,6 @@
 # Observe scrubs, TRIM and resilvers live
 
-**Status: proposed, not approved for implementation.**
+**Status: implemented, awaiting review.** See the [scenario evidence](evidence.md).
 
 ## Why
 

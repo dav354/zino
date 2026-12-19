@@ -37,7 +37,7 @@ Login      none
 Install    none
 ```
 
-Open the printed address to see two built-in pools without signing in. The page labels them as demo data and `GET /api/v1/pools` returns `source: "demo"` and `observed_at: null`. Stop the demo with Ctrl-C. To inspect real pools, start `serve` separately.
+Open the printed address to see two built-in pools, a simulated scrub and sample history without signing in. The page labels them as demo data and `GET /api/v1/pools` returns `source: "demo"` and `observed_at: null`. Stop the demo with Ctrl-C. To inspect real pools, start `serve` separately.
 
 ### 2. Run manually on an existing machine
 
@@ -50,6 +50,8 @@ Install    none
 ```
 
 Run under an existing unprivileged account. Open the loopback address locally or use an SSH tunnel; a tunnel does not replace PAM login. Never expose a plaintext login form on the LAN. Stop the foreground process to end the UI and its sessions. The [0.1 access contract](../openspec/specs/explorer-access/spec.md) also applies without `--read-only`.
+
+Follow scrubs, resilvers and TRIM in the browser. `serve` does not start or stop them. History needs permission to read the system journal (for example via `systemd-journal` on Debian). That group grants broad log access. If the account lacks it, live progress still works. After an administrator changes group membership, start a new login session and restart `serve` to pick up the change. The `tasks` CLI commands above are still proposals.
 
 ### 3. Prepare configuration without taking over the host
 

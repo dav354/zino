@@ -3,7 +3,7 @@
 **Build your perfect NAS. Keep it yours.**
 
 > [!WARNING]
-> **Design preview for v1.0 — nothing has been released.** The [working preview](#try-the-preview) has two loopback-only commands. `zfsui demo` shows two synthetic pools without signing in. `zfsui serve` shows imported pools after a Linux PAM login. Both are read-only. Everything else below describes the intended experience. There is no installer, package or hosted demo yet. See the [baseline specs](openspec/specs/) and the [Debian test lab](tests/vm/README.md).
+> **Design preview for v1.0 — nothing has been released.** The [working preview](#try-the-preview) has two loopback-only commands. `zfsui demo` shows synthetic pools and tasks without signing in. `zfsui serve` shows imported pools and native work after a Linux PAM login. Both are read-only. Everything else below describes the intended experience. There is no installer, package or hosted demo yet. See the [baseline specs](openspec/specs/) and the [Debian test lab](tests/vm/README.md).
 
 Manage OpenZFS, SMB and NFS on the Debian server you already run. Keep your configuration files, automation and terminal. Add a single Rust binary when you want a web interface. Remove it when you don't.
 
@@ -103,7 +103,7 @@ cargo build --locked --release
 target/release/zfsui demo                 # http://127.0.0.1:8080
 ```
 
-The local demo needs no ZFS installation or login. It shows an online pool and a degraded pool. Stop it with Ctrl-C before reusing the port, or pass `--port PORT` to either command.
+The local demo needs no ZFS installation or login. It shows an online pool, a degraded pool, a running scrub and sample history. Stop it with Ctrl-C before reusing the port, or pass `--port PORT` to either command.
 
 To inspect real pools, run the server on the storage host:
 
@@ -112,7 +112,9 @@ target/release/zfsui serve --read-only    # http://127.0.0.1:8080
 ssh -L 8080:127.0.0.1:8080 nas            # from another machine; keep the port identical
 ```
 
-Sign in with that account's Linux password. The page and `GET /api/v1/pools` list each imported pool's name, GUID, health, size, allocated and free space, read live from `/usr/sbin/zpool` on every request. It only accepts requests addressed to `127.0.0.1` or `localhost` on its own port, installs nothing and has no write operations. Stop it with Ctrl-C. `GET /api/v1/inventory` additionally returns OpenZFS versions, per-pool features, VDEV trees, filesystems and volumes with property sources. Each section reports data or its own error, so a denied query hides nothing else. In the browser, the tree leads from each pool to its VDEVs and feature flags and on to each filesystem or volume, with the reported source of each property. After a failed refresh, the last successful reading stays visible, marked stale with its time. Both API endpoints return it as `stale` next to the error code. It is kept in memory only and discarded when the process stops.
+Sign in with that account's Linux password. The page and `GET /api/v1/pools` list each imported pool's name, GUID, health, size, allocated and free space. Pages and `GET /api/v1/inventory` share a reading for two seconds. The pool summary endpoint queries `/usr/sbin/zpool` on each request. It only accepts requests addressed to `127.0.0.1` or `localhost` on its own port, installs nothing and has no write operations. Stop it with Ctrl-C. `GET /api/v1/inventory` additionally returns OpenZFS versions, per-pool features, VDEV trees, filesystems and volumes with property sources. Each section reports data or its own error, so a denied query hides nothing else. In the browser, the tree leads from each pool to its VDEVs and feature flags and on to each filesystem or volume, with the reported source of each property. After a failed refresh, the last successful reading stays visible, marked stale with its time. Both API endpoints return it as `stale` next to the error code. It is kept in memory only and discarded when the process stops.
+
+The **Tasks** panel follows scrubs, resilvers and TRIM across pages. Without JavaScript, refresh to see a new reading. Closing the browser or stopping `serve` leaves the work running. Sign in again after a restart. **History** shows selected ZED and systemd entries if the account can read the system journal. This permission exposes more than ZFS logs to the account; live tasks need no journal access. See the [preview API](docs/INTEGRATIONS.md#preview-task-stream).
 
 A failed pool query reports an error instead of an empty host. If access is denied, check the invoking account's access to `/dev/zfs`. The explorer does not retry as root.
 
@@ -122,9 +124,9 @@ A failed pool query reports an error instead of an empty host. If access is deni
 
 The preview has been tested on x86_64 Debian 13 with kernel 6.12, OpenZFS 2.3.9 from `contrib` and the default PAM stack. Other releases may work. zfsui checks each query on its own and reports unsupported output instead of guessing. The [scenario evidence](openspec/changes/archive/2026-12-18-add-read-only-explorer/evidence.md) lists what was verified and how.
 
-- **Sign-in:** only the account running zfsui, through the existing `login` PAM service. Root is refused. Stacks that prompt for more than a password deny every attempt. Sessions live in memory and expire after 15 minutes idle or 8 hours.
+- **Sign-in:** only the account running zfsui, through the existing `login` PAM service. Root is refused. Stacks that prompt for more than a password deny every attempt. Sessions live in memory and expire after 15 minutes idle or 8 hours total. With JavaScript, a visible task panel sends a keepalive every five minutes. Lock unattended screens.
 - **Network:** plain HTTP on `127.0.0.1` only. Use an SSH tunnel. There is no TLS, proxy or multi-user mode.
-- **Storage:** read-only. Pools, VDEVs, feature flags, filesystems, volumes and their compression, quota, encryption and key status. Snapshots, shares, tasks and other properties are not shown yet.
+- **Storage:** read-only. Pools, VDEVs, feature flags, filesystems, volumes and their compression, quota, encryption and key status. Task observation is read-only. There are no task controls, snapshots or shares yet.
 
 ## Read the plan
 
@@ -140,4 +142,4 @@ The preview has been tested on x86_64 Debian 13 with kernel 6.12, OpenZFS 2.3.9 
 | How do clients, alerts and extensions fit together?   | [Integration examples](docs/INTEGRATIONS.md)             |
 | How do we work, commit and version changes?           | [Contributor and agent rules](AGENTS.md)                 |
 
-The [baseline specs](openspec/specs/) describe what the preview does. The [archived 0.1 change](openspec/changes/archive/2026-12-18-add-read-only-explorer/proposal.md) records how it was planned and [verified](openspec/changes/archive/2026-12-18-add-read-only-explorer/evidence.md). New work starts as a change under `openspec/changes/`.
+The [baseline specs](openspec/specs/) describe the reviewed explorer. The [task observation change](openspec/changes/add-task-observation/proposal.md) is awaiting review. The [archived 0.1 change](openspec/changes/archive/2026-12-18-add-read-only-explorer/proposal.md) records how it was planned and [verified](openspec/changes/archive/2026-12-18-add-read-only-explorer/evidence.md). New work starts as a change under `openspec/changes/`.

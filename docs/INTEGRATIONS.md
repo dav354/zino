@@ -1,6 +1,6 @@
 # Integration examples
 
-These are planned contracts and examples, not current endpoints or valid installation files. The [roadmap](../ROADMAP.md) defines when to review them. The [technology choices](../ARCHITECTURE.md#technology-choices) explain which dependencies belong on the host.
+Only interfaces marked as part of the preview are available today. The remaining examples describe plans, not valid installation files. The [roadmap](../ROADMAP.md) defines when to review them. The [technology choices](../ARCHITECTURE.md#technology-choices) explain which dependencies belong on the host.
 
 ## Shared API and events
 
@@ -10,11 +10,21 @@ The web UI, CLI, Proxmox adapter, external services and optional MCP client shou
 | ------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `GET /api/v1/pools`, `GET /api/v1/inventory`     | Read authorized inventory without importing it. Both exist in the preview; see the [inventory contract](../openspec/specs/explorer-ui/spec.md#scenario-partial-inventory). |
 | `GET /api/v1/summary`                            | Homepage widget: hostname, health, pool counts, used and total bytes, alerts and running tasks, limited to visible resources.                                              |
-| `GET /api/v1/tasks`, `GET /api/v1/events`        | Load current work, then follow authorized changes over SSE. Recover gaps by reading current state.                                                                         |
+| `GET /api/v1/tasks`, `GET /api/v1/events`        | [Preview task stream](#preview-task-stream): load current work and follow authorized changes over SSE.                                                                     |
 | `POST /api/v1/pools/tank/scrub`                  | Future explicit maintenance action. Not part of the read-only explorer.                                                                                                    |
 | `POST /api/v1/volumes`, `POST /api/v1/snapshots` | Future scoped operations for clients such as PVE, still subject to validation and policy.                                                                                  |
 
-A successful scrub can notify a backup service without coupling the two services. Example event payload:
+### Preview task stream
+
+In `serve`, use the same session as the inventory. `GET /api/v1/tasks` returns `tasks`, `observed_at`, `epoch` and `error`. `GET /api/v1/history` returns `history.data` or a sanitized `history.error` such as `denied`. History reads up to 200 recent journal records per source and returns recognized events in time order. The demo supplies synthetic responses only.
+
+Open `GET /api/v1/events` for server-sent events. Replace the entire list on `snapshot`, upsert by `id` on `task`, delete by `id` on `removed` and update the read error on `status`. A task ID identifies native work, not an SSE message. TRIM has one row per pool; separate runs during downtime cannot be distinguished.
+
+Send the last SSE ID as `Last-Event-ID` when reconnecting. The server retains 64 changes in memory. An invalid or expired position, a different process epoch or subscriber lag triggers a snapshot. These updates are for display, not a durable automation queue. A stream does not extend the session. The visible browser panel sends `POST /api/v1/keepalive` in `serve` only. Sign in again after logout, expiry or restart.
+
+### Future automation events
+
+A successful scrub could notify a backup service without coupling the two services. Example event payload:
 
 ```json
 {
