@@ -2,6 +2,7 @@
 
 use serde::{Serialize, Serializer};
 
+pub mod cli;
 pub mod dataset;
 mod demo;
 pub mod discovery;

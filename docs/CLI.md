@@ -1,6 +1,6 @@
 # CLI and deployment modes
 
-**Mostly a design mock-up.** The unreleased [preview](../README.md#try-the-preview) implements `zfsui demo [--port PORT]` and `zfsui serve [--read-only] [--port PORT]`. Both require a non-root user. The port defaults to 8080 and accepts a single decimal value from 1 to 65535. Neither mode reads a configuration file. Other commands are proposals.
+**Mostly a design mock-up.** The unreleased [preview](../README.md#try-the-preview) implements `zfsui demo [--port PORT]`, `zfsui serve [--read-only] [--port PORT]`, `zfsui status`, `zfsui tasks` and `zfsui tasks follow`. All require a non-root user. The port defaults to 8080 and accepts a single decimal value from 1 to 65535. The local commands take no options. Nothing reads a configuration file. Other commands are proposals.
 
 ## Try, run or install
 
@@ -51,9 +51,46 @@ Install    none
 
 Run under an existing unprivileged account. Open the loopback address locally or use an SSH tunnel; a tunnel does not replace PAM login. Never expose a plaintext login form on the LAN. Stop the foreground process to end the UI and its sessions. The [foreground access contract](../openspec/specs/explorer-access/spec.md) also applies without `--read-only`.
 
-Follow scrubs, resilvers and TRIM in the browser. `serve` does not start or stop them. History needs permission to read the system journal (for example via `systemd-journal` on Debian). That group grants broad log access. If the account lacks it, live progress still works. After an administrator changes group membership, start a new login session and restart `serve` to pick up the change. The `tasks` CLI commands above are still proposals.
+Follow scrubs, resilvers and TRIM in the browser. `serve` does not start or stop them. History needs permission to read the system journal (for example via `systemd-journal` on Debian). That group grants broad log access. If the account lacks it, live progress still works. After an administrator changes group membership, start a new login session and restart `serve` to pick up the change.
 
-### 3. Prepare configuration without taking over the host
+### 3. Check a host from a terminal
+
+```text
+$ zfsui status
+OpenZFS tools   zfs-2.3.9-0+deb13u1
+OpenZFS module  zfs-kmod-2.3.9-0+deb13u1
+Observed        2026-12-19T20:45:00Z
+
+tank
+  guid       5381206763181087289
+  health     ONLINE
+  size       960.0 MiB (1006632960 bytes)
+  ...
+
+$ zfsui tasks follow
+Tasks observed 2026-12-19T20:45:02Z
+
+scrub-5381206763181087289-1797626685
+  pool       tank
+  kind       scrub
+  state      running
+  origin     external
+  actor      unknown
+  ...
+2026-12-19T20:45:10Z  scrub-5381206763181087289-1797626685  running -> paused
+```
+
+These commands read the host directly under your own account, as [ADR 0019](decisions/0019-local-monitoring-cli.md) decides. They need no running `serve`, no PAM prompt and no listener. Task IDs match the browser and API. Host text is escaped so it cannot send terminal controls. Diagnostics go to stderr.
+
+| Exit | Meaning                                                                                                          |
+| ---- | ---------------------------------------------------------------------------------------------------------------- |
+| 0    | The required reading succeeded, including an empty or degraded host. `follow` also exits 0 on Ctrl-C or SIGTERM. |
+| 1    | The pool or task reading failed, root ran the command or output could not be written.                            |
+| 2    | Unknown command or options, checked before any query.                                                            |
+
+`tasks` adds up to 20 recent ZED and unit entries when the account can read the system journal. `follow` reads them again only when a task starts, changes state or disappears and prints entries it has not shown. A burst of journal lines can still be missed or appear late, so treat them as context, not a log. Each `follow` process samples on its own, every 2 seconds during work and every 10 seconds otherwise. A closed pipe, as with `| head`, ends output quietly. No command starts, pauses or stops work; interrupting `follow` leaves the scrub running.
+
+### 4. Prepare configuration without taking over the host
 
 ```text
 $ zfsui setup
@@ -67,7 +104,7 @@ Next             Preview / save configuration / cancel
 
 The local wizard is optional. A person using Ansible or a text editor can provide the same settings manually. Choose which existing users or groups may sign in and their roles. Creating a human Linux account is a separate, explicit administration action, never a side effect of choosing a login provider. Inspect existing files, show conflicts and validate the plan before saving. Saving a configuration alone does not enable a service.
 
-### 4. Install a persistent service
+### 5. Install a persistent service
 
 ```text
 $ zfsui install
@@ -96,7 +133,7 @@ Omit `LoadCredential=oidc-secret:…` for a PAM-only installation. Choose web lo
 
 Source secrets can be root-owned `0600` files below a `0700` directory. These permissions are not encryption. Resolve `credential:oidc-secret` from the service's `$CREDENTIALS_DIRECTORY`, not the original file. Evaluate `LoadCredentialEncrypted=` with a recovery plan for machine-bound material. Never pass secret values on a command line. Supply credentials only to services that use them.
 
-### 5. Remove the management layer
+### 6. Remove the management layer
 
 ```text
 $ zfsui uninstall
@@ -122,7 +159,7 @@ NFS                  not installed · optional
 Tracing              bpftrace unavailable · optional
 ```
 
-Use `doctor` to explain [probe results](../ARCHITECTURE.md#zfs-capabilities-host-support-is-not-pool-state), `status` for a health summary and `tasks follow` to stream progress.
+Use `doctor` to explain [probe results](../ARCHITECTURE.md#zfs-capabilities-host-support-is-not-pool-state). `status` and `tasks follow` already work [locally](#3-check-a-host-from-a-terminal).
 
 ```text
 $ zfsui auth status

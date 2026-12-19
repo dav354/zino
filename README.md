@@ -3,7 +3,7 @@
 **Build your perfect NAS. Keep it yours.**
 
 > [!WARNING]
-> **Design preview for v1.0 — nothing has been released.** The [working preview](#try-the-preview) has two loopback-only commands. `zfsui demo` shows synthetic pools and tasks without signing in. `zfsui serve` shows imported pools and native work after a Linux PAM login. Both are read-only. Everything else below describes the intended experience. There is no installer or package yet. The demo runs locally or in a VM only. See the [baseline specs](openspec/specs/) and the [Debian test lab](tests/vm/README.md).
+> **Design preview for v1.0 — nothing has been released.** The [working preview](#try-the-preview) has two loopback-only web commands. `zfsui demo` shows synthetic pools and tasks without signing in. `zfsui serve` shows imported pools and native work after a Linux PAM login. In a terminal, `zfsui status` and `zfsui tasks [follow]` read the same information as the calling user. All of them are read-only. Everything else below describes the intended experience. There is no installer or package yet. The demo runs locally or in a VM only. See the [baseline specs](openspec/specs/) and the [Debian test lab](tests/vm/README.md).
 
 Manage OpenZFS, SMB and NFS on the Debian server you already run. Keep your configuration files, automation and terminal. Add a single Rust binary when you want a web interface. Remove it when you don't.
 
@@ -119,6 +119,16 @@ The **Tasks** panel follows scrubs, resilvers and TRIM across pages. Drag the to
 Choose **History** to read a snapshot of recent ZED and systemd entries without leaving the selected pool or dataset. Switch back to **Tasks** and reopen **History** to refresh it. Each page starts on **Tasks**. Without JavaScript, reload for current tasks and use **Full history** for journal entries. Reading the system journal exposes more than ZFS logs to the account; live tasks need no journal access. See the [preview API](docs/INTEGRATIONS.md#preview-task-stream).
 
 A failed pool query reports an error instead of an empty host. If access is denied, check the invoking account's access to `/dev/zfs`. The explorer does not retry as root.
+
+Over SSH, the same reads work without the server:
+
+```sh
+target/release/zfsui status         # versions, pool health and space in exact bytes
+target/release/zfsui tasks          # scrubs, resilvers and TRIM, then recent journal entries
+target/release/zfsui tasks follow   # report changes until Ctrl-C
+```
+
+They run as your account, refuse root and print journal limitations on stderr. `status` and `tasks` exit 1 if the pool or task reading fails and 0 for any successful reading, including a degraded pool or none at all. `follow` keeps reporting through failures and marks progress stale until the next reading. Journal entries are recent context, not a complete log. See the [CLI guide](docs/CLI.md#3-check-a-host-from-a-terminal).
 
 `cargo test --locked --workspace` runs without PAM or ZFS. [`tests/vm/capture.sh e2e`](tests/vm/README.md) checks the preview end to end in a Debian guest.
 

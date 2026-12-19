@@ -1,5 +1,6 @@
 //! Foreground explorer or isolated demo, selected before the listener starts.
 
+use std::io::Write;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::num::NonZeroU16;
 use std::process::ExitCode;
@@ -7,6 +8,7 @@ use std::process::ExitCode;
 use axum::Router;
 use tokio::net::TcpListener;
 use tokio::signal::unix::{SignalKind, signal};
+use zfsui::cli;
 use zfsui::host::OpenZfs;
 use zfsui::pam::{AccountError, invoking_account, unprivileged_uid};
 use zfsui::web::{App, Pam, demo_router, router};
@@ -14,15 +16,39 @@ use zfsui::web::{App, Pam, demo_router, router};
 const USAGE: &str = "\
 Usage: zfsui serve [--read-only] [--port PORT]
        zfsui demo [--port PORT]
+       zfsui status
+       zfsui tasks [follow]
 
-Both modes are read-only and listen on 127.0.0.1 (default port 8080).
+serve and demo are read-only and listen on 127.0.0.1 (default port 8080).
 Serve requires the Linux password of the account running zfsui.
-Demo shows synthetic data without signing in or querying storage.";
+Demo shows synthetic data without signing in or querying storage.
+status and tasks read the host as the calling user, without a listener.";
 
 #[derive(Debug, PartialEq, Eq)]
 enum Mode {
     Serve,
     Demo,
+}
+
+/// Local commands never take listener options (ADR 0019).
+#[derive(Debug, PartialEq, Eq)]
+enum Command {
+    Listen(Options),
+    Status,
+    Tasks,
+    Follow,
+}
+
+impl Command {
+    fn parse(args: &[&str]) -> Result<Self, &'static str> {
+        match args {
+            ["status"] => Ok(Self::Status),
+            ["tasks"] => Ok(Self::Tasks),
+            ["tasks", "follow"] => Ok(Self::Follow),
+            ["status" | "tasks", ..] => Err("status, tasks and tasks follow take no options."),
+            _ => Options::parse(args.iter().copied()).map(Self::Listen),
+        }
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -36,7 +62,7 @@ impl Options {
         let mode = match args.next() {
             Some("serve") => Mode::Serve,
             Some("demo") => Mode::Demo,
-            _ => return Err("Expected serve or demo."),
+            _ => return Err("Expected serve, demo, status or tasks."),
         };
         let mut port = None;
         let mut read_only = false;
@@ -78,8 +104,10 @@ impl Options {
 
 fn main() -> ExitCode {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
-    let options = match Options::parse(args.iter().map(|arg| arg.to_str().unwrap_or(""))) {
-        Ok(options) => options,
+    let args: Vec<_> = args.iter().map(|arg| arg.to_str().unwrap_or("")).collect();
+    let options = match Command::parse(&args) {
+        Ok(Command::Listen(options)) => options,
+        Ok(command) => return local(command),
         Err(message) => {
             eprintln!("{message}\n\n{USAGE}");
             return ExitCode::from(2);
@@ -149,6 +177,42 @@ fn main() -> ExitCode {
     })
 }
 
+/// Run a local command as the caller. Root is refused before any query.
+fn local(command: Command) -> ExitCode {
+    if unprivileged_uid().is_err() {
+        eprintln!("zfsui: refusing to run as root. Start it as an unprivileged account.");
+        return ExitCode::FAILURE;
+    }
+    let runtime = match tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(runtime) => runtime,
+        Err(error) => {
+            eprintln!("zfsui: cannot start the runtime: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let (mut out, mut err) = (std::io::stdout().lock(), std::io::stderr());
+    let result = runtime.block_on(async {
+        match command {
+            Command::Status => cli::status(&OpenZfs, &mut out, &mut err).await,
+            Command::Tasks => cli::tasks(&OpenZfs, &mut out, &mut err).await,
+            Command::Follow => cli::follow(&OpenZfs, &mut out, &mut err, stop()).await,
+            Command::Listen(_) => unreachable!("listener modes start in main"),
+        }
+    });
+    match result.and_then(|code| out.flush().map(|()| code)) {
+        Ok(code) => ExitCode::from(code),
+        // A closed pipe, e.g. `| head`, is a normal way to stop reading.
+        Err(error) if error.kind() == std::io::ErrorKind::BrokenPipe => ExitCode::SUCCESS,
+        Err(error) => {
+            let _ = writeln!(err, "zfsui: cannot write output: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
 /// Stop on Ctrl-C or SIGTERM; sessions end with the process.
 async fn stop() {
     let mut term = signal(SignalKind::terminate()).ok();
@@ -192,8 +256,29 @@ mod tests {
             "demo --port 80 --port 81",
             "serve --listen 0.0.0.0",
             "serve --config file",
+            "status --read-only",
+            "status --port 8080",
+            "tasks --port 8080",
+            "tasks follow extra",
+            "tasks watch",
+            "follow",
         ] {
-            assert!(Options::parse(args.split_whitespace()).is_err(), "{args}");
+            let args: Vec<_> = args.split_whitespace().collect();
+            assert!(Command::parse(&args).is_err(), "{args:?}");
         }
+    }
+
+    #[test]
+    fn local_commands_are_distinct_from_listeners() {
+        assert_eq!(Command::parse(&["status"]), Ok(Command::Status));
+        assert_eq!(Command::parse(&["tasks"]), Ok(Command::Tasks));
+        assert_eq!(Command::parse(&["tasks", "follow"]), Ok(Command::Follow));
+        assert!(matches!(
+            Command::parse(&["demo", "--port", "18082"]),
+            Ok(Command::Listen(Options {
+                mode: Mode::Demo,
+                ..
+            }))
+        ));
     }
 }

@@ -160,7 +160,7 @@ pub async fn discover(runner: &impl Runner) -> Discovery {
     }
 }
 
-fn versions(capture: Capture<'_>) -> Versions {
+pub(crate) fn versions(capture: Capture<'_>) -> Versions {
     let output = capture
         .complete()
         .and_then(|(stdout, _)| std::str::from_utf8(stdout).map_err(|_| ReadError::InvalidOutput));

@@ -175,7 +175,7 @@ pub(crate) fn describe(error: ReadError) -> String {
 }
 
 /// What an operator can do about each failure. Never includes raw command output.
-fn explain(error: ReadError) -> &'static str {
+pub(crate) fn explain(error: ReadError) -> &'static str {
     match error {
         ReadError::Denied => {
             "The account running zfsui cannot open /dev/zfs. zfsui never retries as root."

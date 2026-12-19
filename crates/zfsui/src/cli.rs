@@ -1,0 +1,409 @@
+//! `status`, `tasks` and `tasks follow` for an SSH session (ADR 0019).
+//!
+//! The same fixed queries and read models as the explorer, run as the calling
+//! user without a listener or session. Data goes to `out`, diagnostics to `err`.
+
+use std::collections::BTreeMap;
+use std::future::Future;
+use std::io::{self, Write};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use tokio::sync::broadcast::error::TryRecvError;
+
+use crate::discovery::Versions;
+use crate::host::{Query, Runner, observe_pools};
+use crate::live::{self, Hub};
+use crate::task::{self, Entry, Kind, Origin, State, Task};
+use crate::view::{describe, explain};
+use crate::web::{iec, rfc3339};
+use crate::zpool::ReadError;
+
+/// Exit codes. Usage errors (2) are reported before any of these run.
+pub const OK: u8 = 0;
+pub const FAILED: u8 = 1;
+/// Journal lines shown at once; history is recent context, not a log tail.
+const HISTORY_LINES: usize = 20;
+
+/// Versions and the pool summary. Only the pool listing is required.
+pub async fn status(
+    runner: &impl Runner,
+    out: &mut impl Write,
+    err: &mut impl Write,
+) -> io::Result<u8> {
+    let versions = crate::discovery::versions(runner.run(Query::Version).await.capture());
+    let pools = observe_pools(runner).await;
+    write_versions(out, &versions)?;
+    writeln!(out, "Observed        {}", rfc3339(SystemTime::now()))?;
+    let pools = match pools {
+        Ok(pools) => pools,
+        Err(error) => {
+            fail(err, "cannot read imported pools", error)?;
+            return Ok(FAILED);
+        }
+    };
+    if pools.is_empty() {
+        writeln!(out, "\nNo imported pools.")?;
+    }
+    for pool in pools {
+        writeln!(out, "\n{}", clean(&pool.name))?;
+        writeln!(out, "  guid       {}", pool.guid)?;
+        writeln!(out, "  health     {}", clean(&pool.health))?;
+        writeln!(out, "  size       {}", bytes(pool.size_bytes))?;
+        writeln!(out, "  allocated  {}", bytes(pool.allocated_bytes))?;
+        writeln!(out, "  free       {}", bytes(pool.free_bytes))?;
+    }
+    Ok(OK)
+}
+
+/// Current tasks, then a snapshot of recent journal entries.
+pub async fn tasks(
+    runner: &impl Runner,
+    out: &mut impl Write,
+    err: &mut impl Write,
+) -> io::Result<u8> {
+    let hub = Hub::new("cli".into());
+    hub.sample(runner).await;
+    let (tasks, observed, error) = hub.tasks();
+    if let Some(error) = error {
+        fail(err, "cannot read task status", error)?;
+        return Ok(FAILED);
+    }
+    writeln!(
+        out,
+        "Tasks observed {}",
+        observed.map_or("unknown".into(), rfc3339)
+    )?;
+    write_tasks(out, &tasks)?;
+    match read_history(runner).await {
+        Ok(entries) => {
+            writeln!(
+                out,
+                "\nRecent journal entries, newest first (up to {HISTORY_LINES}):"
+            )?;
+            write_history(out, entries.iter().rev().take(HISTORY_LINES))?;
+        }
+        Err(error) => history_unavailable(err, error)?,
+    }
+    Ok(OK)
+}
+
+/// Report changes until `stop` resolves. Never controls native work.
+pub async fn follow(
+    runner: &impl Runner,
+    out: &mut impl Write,
+    err: &mut impl Write,
+    stop: impl Future<Output = ()>,
+) -> io::Result<u8> {
+    let mut stop = std::pin::pin!(stop);
+    let hub = Hub::new("cli".into());
+    tokio::select! {
+        () = &mut stop => return Ok(OK),
+        () = hub.sample(runner) => {}
+    }
+    let (tasks, observed, error) = hub.tasks();
+    writeln!(
+        out,
+        "Tasks observed {}",
+        observed.map_or("unknown".into(), rfc3339)
+    )?;
+    // An unreadable status is not an empty host; keep sampling until it recovers.
+    match error {
+        Some(error) => fail(err, "cannot read task status", error)?,
+        None => write_tasks(out, &tasks)?,
+    }
+    let mut states: BTreeMap<String, State> =
+        tasks.iter().map(|t| (t.id.clone(), t.state)).collect();
+    let mut journal = Journal::default();
+    journal.show(runner, out, err, true).await?;
+    // Subscribe after the first reading so its events are not printed twice.
+    let mut rx = hub.receiver();
+    loop {
+        let wait = if hub.busy() { live::BUSY } else { live::IDLE };
+        tokio::select! {
+            () = &mut stop => return Ok(OK),
+            () = async {
+                tokio::time::sleep(wait).await;
+                hub.sample(runner).await;
+            } => {}
+        }
+        let now = rfc3339(SystemTime::now());
+        let (current, _, error) = hub.tasks();
+        let mut lifecycle = false;
+        let mut events = Vec::new();
+        loop {
+            match rx.try_recv() {
+                Ok(event) => events.push(event),
+                Err(TryRecvError::Empty | TryRecvError::Closed) => break,
+                Err(TryRecvError::Lagged(_)) => {
+                    let (tasks, _, _) = hub.tasks();
+                    writeln!(out, "{now}  missed updates; current tasks:")?;
+                    write_tasks(out, &tasks)?;
+                    states = tasks.iter().map(|t| (t.id.clone(), t.state)).collect();
+                    lifecycle = true;
+                    events.clear();
+                }
+            }
+        }
+        // Say why progress went stale before showing the stale rows.
+        events.sort_by_key(|e| e.name != "status");
+        for event in events {
+            match event.name {
+                "task" => {
+                    let id = event.data["id"].as_str().unwrap_or_default();
+                    let Some(task) = current.iter().find(|t| t.id == id) else {
+                        continue;
+                    };
+                    let previous = states.insert(task.id.clone(), task.state);
+                    if previous == Some(task.state) {
+                        let (progress, rate, remaining) = progress(task);
+                        writeln!(
+                            out,
+                            "{now}  {}  progress {progress}  rate {rate}  remaining {remaining}",
+                            clean(&task.id)
+                        )?;
+                    } else {
+                        lifecycle = true;
+                        let change = previous.map_or("new".into(), |p| {
+                            format!("{} -> {}", state(p), state(task.state))
+                        });
+                        writeln!(out, "{now}  {}  {change}", clean(&task.id))?;
+                        write_task(out, task)?;
+                    }
+                }
+                "removed" => {
+                    let id = event.data["id"].as_str().unwrap_or_default();
+                    states.remove(id);
+                    lifecycle = true;
+                    writeln!(out, "{now}  {}  no longer reported", clean(id))?;
+                }
+                "status" => match error {
+                    Some(error) => writeln!(
+                        out,
+                        "{now}  task status failed: {}. {} Progress is stale until the next reading.",
+                        describe(error),
+                        explain(error)
+                    )?,
+                    None => writeln!(out, "{now}  task status readable again")?,
+                },
+                _ => {}
+            }
+        }
+        if lifecycle {
+            journal.show(runner, out, err, false).await?;
+        }
+    }
+}
+
+/// Journal snapshots for `follow`, printing only entries newer than the last.
+#[derive(Default)]
+struct Journal {
+    seen: u64,
+    denied: bool,
+}
+
+impl Journal {
+    async fn show(
+        &mut self,
+        runner: &impl Runner,
+        out: &mut impl Write,
+        err: &mut impl Write,
+        first: bool,
+    ) -> io::Result<()> {
+        // A denial does not change while this process runs.
+        if self.denied {
+            return Ok(());
+        }
+        let entries = match read_history(runner).await {
+            Ok(entries) => entries,
+            Err(error) => {
+                self.denied = error == ReadError::Denied;
+                return history_unavailable(err, error);
+            }
+        };
+        let fresh: Vec<_> = entries.iter().filter(|e| e.time > self.seen).collect();
+        self.seen = entries.iter().map(|e| e.time).max().unwrap_or(self.seen);
+        let start = fresh.len().saturating_sub(HISTORY_LINES);
+        if first {
+            writeln!(
+                out,
+                "\nRecent journal entries, oldest first (up to {HISTORY_LINES}):"
+            )?;
+        } else if fresh.is_empty() {
+            return Ok(());
+        } else {
+            writeln!(out, "New journal entries since the last snapshot:")?;
+        }
+        write_history(out, fresh[start..].iter().copied())
+    }
+}
+
+async fn read_history(runner: &impl Runner) -> Result<Vec<Entry>, ReadError> {
+    let zed = runner.run(Query::ZedHistory).await;
+    let units = runner.run(Query::UnitHistory).await;
+    task::history(zed.capture(), units.capture())
+}
+
+fn history_unavailable(err: &mut impl Write, error: ReadError) -> io::Result<()> {
+    if error == ReadError::Denied {
+        writeln!(
+            err,
+            "zfsui: journal history unavailable: this account cannot read the system journal. \
+             Membership in systemd-journal grants it, along with all other system logs. Live tasks do not need it."
+        )
+    } else if error == ReadError::Unavailable {
+        writeln!(err, "zfsui: journal history unavailable.")
+    } else {
+        writeln!(
+            err,
+            "zfsui: journal history unavailable: {}.",
+            describe(error)
+        )
+    }
+}
+
+fn write_history<'e>(
+    out: &mut impl Write,
+    entries: impl Iterator<Item = &'e Entry>,
+) -> io::Result<()> {
+    let mut any = false;
+    for e in entries {
+        any = true;
+        let subject = e.unit.as_deref().or(e.pool.as_deref()).unwrap_or("");
+        let time = rfc3339(UNIX_EPOCH + Duration::from_micros(e.time));
+        writeln!(
+            out,
+            "  {time}  {:<7}  {}  {}",
+            e.source,
+            clean(subject),
+            clean(&e.message)
+        )?;
+    }
+    if !any {
+        writeln!(out, "  No entries.")?;
+    }
+    Ok(())
+}
+
+fn write_versions(out: &mut impl Write, versions: &Versions) -> io::Result<()> {
+    let show = |v: &Result<String, ReadError>| match v {
+        Ok(v) => clean(v),
+        Err(ReadError::Unavailable) => "unavailable".into(),
+        Err(e) => format!("unavailable ({})", describe(*e)),
+    };
+    writeln!(out, "OpenZFS tools   {}", show(&versions.userland))?;
+    writeln!(out, "OpenZFS module  {}", show(&versions.module))?;
+    if versions.mismatch() == Some(true) {
+        writeln!(
+            out,
+            "                The tools and the loaded module differ."
+        )?;
+    }
+    Ok(())
+}
+
+fn write_tasks(out: &mut impl Write, tasks: &[Task]) -> io::Result<()> {
+    if tasks.is_empty() {
+        return writeln!(out, "No scrub, resilver or TRIM observed.");
+    }
+    let mut rows: Vec<_> = tasks.iter().collect();
+    rows.sort_by_key(|t| (!t.state.is_active(), std::cmp::Reverse(t.started_at)));
+    for task in rows {
+        writeln!(out, "\n{}", clean(&task.id))?;
+        write_task(out, task)?;
+    }
+    Ok(())
+}
+
+fn write_task(out: &mut impl Write, task: &Task) -> io::Result<()> {
+    let at = |secs: u64| rfc3339(UNIX_EPOCH + Duration::from_secs(secs));
+    let kind = match task.kind {
+        Kind::Scrub => "scrub",
+        Kind::Resilver => "resilver",
+        Kind::Trim => "TRIM",
+    };
+    let origin = match &task.origin {
+        Origin::Unit(unit) => clean(unit),
+        Origin::External => "external".into(),
+        Origin::Unknown => "unknown".into(),
+    };
+    let stale = if task.stale { " (stale)" } else { "" };
+    writeln!(out, "  pool       {}", clean(&task.pool))?;
+    writeln!(out, "  kind       {kind}")?;
+    writeln!(out, "  state      {}{stale}", state(task.state))?;
+    writeln!(out, "  origin     {origin}")?;
+    writeln!(out, "  actor      unknown")?;
+    writeln!(
+        out,
+        "  started    {}",
+        task.started_at.map_or("unknown".into(), at)
+    )?;
+    if let Some(ended) = task.ended_at {
+        writeln!(out, "  ended      {}", at(ended))?;
+    }
+    if let Some(errors) = task.errors {
+        writeln!(out, "  errors     {errors}")?;
+    }
+    let (progress, rate, remaining) = progress(task);
+    writeln!(out, "  progress   {progress}")?;
+    writeln!(out, "  rate       {rate}")?;
+    writeln!(out, "  remaining  {remaining}")
+}
+
+/// Exact bytes beside binary units; rate and ETA stay unknown until measured.
+fn progress(task: &Task) -> (String, String, String) {
+    let progress = match task.total_bytes {
+        0 => "unknown".into(),
+        total => format!(
+            "{:.1} % ({} of {}; {} of {} bytes)",
+            task.done_bytes.min(total) as f64 * 100.0 / total as f64,
+            iec(task.done_bytes),
+            iec(total),
+            task.done_bytes,
+            total
+        ),
+    };
+    let rate = task
+        .rate_bytes_per_second
+        .map_or("unknown".into(), |r| format!("{}/s", iec(r)));
+    let remaining = task
+        .eta_seconds
+        .map_or("unknown".into(), crate::view::duration);
+    let stale = if task.stale { " (stale)" } else { "" };
+    (format!("{progress}{stale}"), rate, remaining)
+}
+
+fn state(state: State) -> &'static str {
+    match state {
+        State::Running => "running",
+        State::Paused => "paused",
+        State::Completed => "completed",
+        State::Cancelled => "cancelled",
+        State::Unknown => "unknown",
+    }
+}
+
+fn bytes(value: u64) -> String {
+    format!("{} ({value} bytes)", iec(value))
+}
+
+fn fail(err: &mut impl Write, what: &str, error: ReadError) -> io::Result<()> {
+    writeln!(
+        err,
+        "zfsui: {what}: {}. {}",
+        describe(error),
+        explain(error)
+    )
+}
+
+/// Host text can carry escape sequences; show them instead of executing them.
+pub fn clean(text: &str) -> String {
+    text.chars()
+        .map(|c| {
+            if c.is_control() || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}') {
+                format!("\\u{{{:x}}}", c as u32)
+            } else {
+                c.to_string()
+            }
+        })
+        .collect()
+}
