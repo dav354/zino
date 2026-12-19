@@ -24,6 +24,8 @@ flowchart TD
   A[SSH and configuration management] --> N
 ```
 
+The planned [local monitoring commands](docs/decisions/0019-local-monitoring-cli.md) use the read models directly under the caller's identity. The diagram's client path applies to requests to a running service.
+
 [Startup](crates/zfsui/src/main.rs) constructs only the selected [router](crates/zfsui/src/web.rs). Both share the loopback listener and HTTP protections. Only `serve` resolves an account, creates sessions and has access to a PAM verifier and host reader. The demo has no login routes or backend selector. See the [isolation scenarios](openspec/specs/explorer-access/spec.md#requirement-isolated-demo).
 
 ## Technology choices
@@ -143,7 +145,7 @@ Exercise concurrency, full filesystem, unavailable remote, missing mount, lost p
 | [0005](docs/decisions/0005-native-configuration-dropins.md) | Accepted | Only own native fragments                      |
 | [0006](docs/decisions/0006-systemd-task-management.md)      | Proposed | Native schedules through systemd               |
 | [0007](docs/decisions/0007-git-configuration-history.md)    | Proposed | Optional sanitized Git history                 |
-| [0008](docs/decisions/0008-linux-first-portability.md)      | Proposed | Debian reference and capability-based ports    |
+| [0008](docs/decisions/0008-linux-first-portability.md)      | Accepted | Debian reference and capability-based ports    |
 | [0009](docs/decisions/0009-oidc-authentication.md)          | Proposed | Delegated authentication and recovery          |
 | [0010](docs/decisions/0010-nix-development-environment.md)  | Accepted | Nix for development, not deployment            |
 | [0011](docs/decisions/0011-standalone-over-cockpit.md)      | Accepted | Standalone application over a Cockpit module   |
@@ -154,3 +156,5 @@ Exercise concurrency, full filesystem, unavailable remote, missing mount, lost p
 | [0016](docs/decisions/0016-observe-native-work.md)          | Accepted | Unprivileged task observation                  |
 | [0017](docs/decisions/0017-stream-dependency.md)            | Accepted | `futures-util` for server-sent events          |
 | [0018](docs/decisions/0018-visible-panel-activity.md)       | Accepted | Visible task panel counts as session activity  |
+| [0019](docs/decisions/0019-local-monitoring-cli.md)         | Accepted | Local readers for monitoring commands          |
+| [0020](docs/decisions/0020-dashboard-metrics-stream.md)     | Accepted | Separate dashboard metrics stream              |

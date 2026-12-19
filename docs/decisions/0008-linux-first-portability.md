@@ -1,6 +1,6 @@
 # 0008. Use Linux first and expose capabilities
 
-**Status:** Proposed
+**Status:** Accepted
 
 ## Context
 
