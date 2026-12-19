@@ -77,7 +77,7 @@ test("a wrong password is refused without a session", async ({ page }) => {
 
 test("browser, API and guest agree on the pool", async ({ page }) => {
   await signIn(page);
-  await expect(page.locator("main tbody tr")).toHaveCount(pools.length);
+  await expect(page.locator("main tr[data-pool]")).toHaveCount(pools.length);
   for (const pool of pools) {
     const row = page.locator(`tr[data-pool="${pool.name}"]`);
     await expect(row).toHaveAttribute("data-guid", pool.guid);
@@ -235,7 +235,7 @@ test("degraded and nested inventory match the guest", async ({ page }) => {
   const root = step("inventory");
   await signIn(page);
   const listed = Object.values(root.list.pools);
-  await expect(page.locator("main tbody tr")).toHaveCount(listed.length);
+  await expect(page.locator("main tr[data-pool]")).toHaveCount(listed.length);
   for (const pool of listed) {
     const row = page.locator(`tr[data-pool="${pool.name}"]`);
     await expect(row).toHaveAttribute("data-guid", pool.pool_guid);
@@ -384,6 +384,52 @@ test("only a visible panel sends keepalives", async ({ page }) => {
   expect(requests).toBe(1);
 });
 
+// Two dashboards during the throttled scrub against the guest's own block devices.
+async function checkHostLoad(page, other, reading) {
+  // Whole devices from /sys/block that are not removable.
+  const block = new Set(
+    reading.block
+      .trim()
+      .split("\n")
+      .map((line) => line.split(" "))
+      .filter(([, removable]) => removable === "0")
+      .map(([name]) => name),
+  );
+  const busy = reading.diskstats
+    .trim()
+    .split("\n")
+    .map((line) => line.trim().split(/\s+/))
+    .filter((f) => block.has(f[2]) && Number(f[5]) + Number(f[9]) > 0)
+    .map((f) => f[2]);
+  for (const client of [page, other]) {
+    await client.goto("/");
+    const load = client.getByRole("region", { name: "Host load" });
+    await expect(load).toHaveAttribute("data-stale", "false");
+    await expect(load.locator("[data-metrics-status]")).toContainText(
+      "Sampled ",
+    );
+    for (const label of ["ARC", "CPU busy", "CPU pressure", "I/O pressure"]) {
+      await expect(
+        load.locator(`dd[data-metric="${label}"]`),
+      ).not.toContainText("unavailable");
+    }
+    await expect(load.locator('tr[data-name="lo"]')).toHaveCount(0);
+    await expect(
+      load.locator("[data-metrics-network] tbody tr"),
+    ).not.toHaveCount(0);
+    const shown = await load
+      .locator("[data-metrics-disks] tbody tr")
+      .evaluateAll((rows) => rows.map((r) => r.dataset.name));
+    expect(shown.sort()).toEqual(busy.sort());
+  }
+  // The scrub reads the pool disks; a measured rate appears after two samples.
+  const vdb = page
+    .locator('[data-metrics-disks] tr[data-name="vdb"] td')
+    .nth(1);
+  await expect(vdb).not.toHaveText("unknown", { timeout: 10000 });
+  await expect(vdb).not.toHaveText("0 B/s", { timeout: 10000 });
+}
+
 // zfsui status and tasks as alice while serve was stopped, and as root.
 function checkStatusCommands(reading, id) {
   const { status, tasks, root, unchanged } = reading.cli;
@@ -458,7 +504,8 @@ test("two clients rediscover the same SSH scrub after SIGTERM", async ({
   await Promise.all([signIn(page), signIn(other)]);
   const denied = await page.request.get("/api/v1/history");
   const history = (await denied.json()).history;
-  const root = step("scrub").tasks.pools.tank;
+  const scrubbing = step("scrub");
+  const root = scrubbing.tasks.pools.tank;
   const scan = root.scan_stats;
   expect(scan.function).toBe("SCRUB");
   expect(scan.state).toBe("SCANNING");
@@ -467,6 +514,7 @@ test("two clients rediscover the same SSH scrub after SIGTERM", async ({
     const row = await checkScrub(client, id, "running");
     await expect(row.locator('[data-field="origin"]')).toHaveText("External");
   }
+  await checkHostLoad(page, other, scrubbing);
   await other.close();
   const before = await tasks(page);
   const restarted = step("restart");
@@ -558,7 +606,7 @@ test("a host without pools shows a valid empty state", async ({ page }) => {
   await page.reload();
   await expect(page.getByText("No imported pools.")).toBeVisible();
   await expect(page.getByRole("alert")).toHaveCount(0);
-  await expect(page.locator("main tbody tr")).toHaveCount(0);
+  await expect(page.locator("main tr[data-pool]")).toHaveCount(0);
   const { status, body } = await inventory(page);
   expect(status).toBe(200);
   expect(body.pools.data).toEqual([]);

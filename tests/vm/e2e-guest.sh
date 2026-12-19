@@ -78,13 +78,17 @@ reading() {
         >"$dir/datasets" 2>/dev/null
     zfs get -jp -t filesystem,volume guid,compression,quota,encryption,keystatus >"$dir/properties"
     zpool status -jpt >"$dir/tasks"
+    for device in /sys/block/*; do
+        echo "${device##*/} $(<"$device/removable")"
+    done >"$dir/block"
     jq -nc --arg step "$1" --rawfile list "$dir/list" --rawfile status "$dir/status" \
         --rawfile datasets "$dir/datasets" --rawfile properties "$dir/properties" \
         --rawfile tasks "$dir/tasks" --rawfile cli /run/cli.json \
+        --rawfile diskstats /proc/diskstats --rawfile block "$dir/block" \
         'def doc: if . == "" then null else fromjson end;
         {step: $step, list: ($list | doc), status: ($status | doc),
          datasets: ($datasets | doc), properties: ($properties | doc), tasks: ($tasks | doc),
-         cli: ($cli | doc)}'
+         cli: ($cli | doc), diskstats: $diskstats, block: $block}'
 }
 # Local commands as an SSH user would run them; root must be refused (ADR 0019).
 cli() {
