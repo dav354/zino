@@ -17,10 +17,11 @@ An [internal checkpoint inside 0.1](openspec/changes/archive/2026-12-18-add-read
 ### 0.2 — watch work happen
 
 - Implemented: the [task panel](openspec/specs/explorer-ui/spec.md#requirement-task-panel), [shared sampling and reconnectable SSE](openspec/specs/live-updates/spec.md), and [native tasks and journal history](openspec/specs/task-observation/spec.md) without root ([ADR 0016](docs/decisions/0016-observe-native-work.md)).
-- Still planned: a resizable task and log panel, live ARC, CPU, pressure, network and disk I/O, plus CLI status, task listing and follow views.
-- Explore OIDC with a local test provider, group mapping, expired sessions and provider outage tests before adding write roles, as a separate change after the first. A Homepage summary needs non-session credentials and moves to the automation tokens in 0.5.
-- Carried over from 0.1, blocked until a remote and aarch64 hardware exist: run the existing smoke workflow on GitHub Actions, add a guest smoke job only on runners with KVM that never run untrusted code with privileges, and verify the Nix shells on aarch64 developer systems. Wire up CI in its own small change once a remote exists.
-- Publish static docs and a safe online demo if ready. Consider a monitoring alpha for Hardwareluxx. Establish light/dark themes, density and the color token contract.
+- Proposed sequence: [collapsible task panel and inline history](openspec/changes/improve-task-panel/proposal.md), [local status and task commands](openspec/changes/add-local-monitoring-cli/proposal.md), [live ARC, CPU, pressure, network and disk I/O](openspec/changes/add-live-metrics/proposal.md), then [light/dark themes, density and color tokens](openspec/changes/add-display-preferences/proposal.md). Each change needs its own review. The CLI can proceed independently. Verify metric sources in the guest before fixing the API.
+- Before write roles, run the [isolated OIDC trial](openspec/changes/explore-oidc-login/proposal.md). It does not enable OIDC in `serve`. The Homepage summary needs non-session credentials and stays with automation tokens in 0.5.
+- Independent checks carried over from 0.1: [GitHub smoke and trusted guest CI](openspec/changes/verify-github-checks/proposal.md) need a remote and an isolated KVM runner respectively. [Native aarch64 shell verification](openspec/changes/verify-aarch64-shells/proposal.md) needs hardware, not GitHub.
+- [Prepare static documentation](openspec/changes/prepare-static-docs/proposal.md) locally. Publish only after review and explicit approval. Keep the demo on the developer laptop or in a VM. No online demo: local runs exercise the actual binary without operating a public service or maintaining a second static replica.
+- Optional: [assess a Hardwareluxx monitoring alpha](openspec/changes/assess-monitoring-alpha/proposal.md) against a reviewed revision. No release or outreach is implied.
 - **Exit** ([passed in the Debian guest](openspec/changes/archive/2026-12-19-add-task-observation/evidence.md#live-updates)): start a scrub over SSH, close the browser, restart the service, reconnect two clients and recover one live task without interrupting or duplicating it.
 
 ### 0.3 — controlled ZFS writes
@@ -38,7 +39,7 @@ An [internal checkpoint inside 0.1](openspec/changes/archive/2026-12-18-add-read
 
 ### 0.5 — maintenance and integration
 
-- Native scrub, TRIM, snapshot, retention and SMART schedules; long tests, disk temperatures and health. Reuse existing timers and detect duplicates, including Debian's `/etc/cron.d/zfsutils-linux`. Narrow host controls: relevant services, logs, hostname, clock, power actions and backend-aware network status. Keep DNS, firewall and kernel or package updates external.
+- [Native scheduling](docs/decisions/0006-systemd-task-management.md) for scrub, TRIM, snapshot, retention and SMART jobs; long tests, disk temperatures and health. Reuse existing timers and detect duplicates, including Debian's `/etc/cron.d/zfsutils-linux`. Narrow host controls: relevant services, logs, hostname, clock, power actions and backend-aware network status. Keep DNS, firewall and kernel or package updates external.
 - Require an independent rollback timer and reconnect confirmation before enabling any supported network edits. Otherwise keep network state read-only.
 - Add Apprise targets, routing, MiniJinja templates, retries, recovery messages, maintenance windows, history, tests and external heartbeat monitoring. Support protected files and systemd credentials. Extend login profiles with audited local recovery, trusted reverse proxy settings and automation tokens.
 - Serve the scoped Homepage summary (`GET /api/v1/summary`) with automation tokens; it was planned for exploration in 0.2.
@@ -48,7 +49,7 @@ An [internal checkpoint inside 0.1](openspec/changes/archive/2026-12-18-add-read
 
 ### 0.6 — explain changes and rehearse recovery
 
-- Optional local Git history, redacted external change detection, diffs, tags, remote backup and selective restore. Add NAS Doctor, space breakdown, growth projections, restore verification, a standalone rebuild guide, encrypted recovery export and a reviewable redacted support bundle with Markdown or BBCode excerpts.
+- [Optional local Git history](docs/decisions/0007-git-configuration-history.md), redacted external change detection, diffs, tags, remote backup and selective restore. Add NAS Doctor, space breakdown, growth projections, restore verification, a standalone rebuild guide, encrypted recovery export and a reviewable redacted support bundle with Markdown or BBCode excerpts.
 - Correlate latency regressions with Git changes, journal events and tasks. Compare, investigate or propose a selective revert, then monitor the result. Explore snapshot browsing, individual file and directory restore, temporary clones and read-only recovery shares. Demonstrate mixed SSH and UI changes followed by uninstall.
 - **Exit:** survive an offline Git remote, full system partition and missed events. Restore selected configuration on a fresh VM without copying secrets or pretending to restore data. Verify the separate key recovery procedure.
 
@@ -89,7 +90,7 @@ An [internal checkpoint inside 0.1](openspec/changes/archive/2026-12-18-add-read
 
 ## Platform strategy
 
-Debian 13 with administrator-installed OpenZFS is the reference. Ubuntu LTS is the next primary candidate. Rocky, AlmaLinux, RHEL, Fedora and openSUSE Leap need their own tests before any secondary support claim. Arch, Tumbleweed and other systemd distributions are community candidates. Track kernel/module compatibility, service names, SELinux/AppArmor, packaging and networking independently of the distro label. Run a shared VM suite across OS images and compare native configuration before install and after uninstall. Primary support needs packages and upgrade tests; secondary targets need VM coverage and documented limits, with RPMs where justified. Community ports use a generic binary or community packaging.
+Debian 13 with administrator-installed OpenZFS is the reference ([ADR 0008](docs/decisions/0008-linux-first-portability.md)). Ubuntu LTS is the next primary candidate. Rocky, AlmaLinux, RHEL, Fedora and openSUSE Leap need their own tests before any secondary support claim. Arch, Tumbleweed and other systemd distributions are community candidates. Track kernel/module compatibility, service names, SELinux/AppArmor, packaging and networking independently of the distro label. Run a shared VM suite across OS images and compare native configuration before install and after uninstall. Primary support needs packages and upgrade tests; secondary targets need VM coverage and documented limits, with RPMs where justified. Community ports use a generic binary or community packaging.
 
 Keep FreeBSD open as a future native backend: try ZFS-only first, then evaluate rc.d, syslog, periodic, GEOM, CTL, BSD NFS and Samba. Revisit priority if a maintainer appears. OmniOS and OpenIndiana are experimental community possibilities, with SMF, illumos ZFS output, native SMB, COMSTAR and DTrace to investigate. No parity promise. Windows, macOS and Oracle Solaris are outside the server plan.
 

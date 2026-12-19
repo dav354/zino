@@ -142,7 +142,7 @@ Example storage definition: `nas01-vm`, HTTPS endpoint, token restricted to `tan
 
 ## Static configurator and local setup
 
-Use the same generated `schema.json`, feature descriptions and versioned TOML presets for both flows. On GitHub Pages, offer **Try live demo**, **Build your NAS** and **Install**. A link such as `/configurator/#preset=proxmox&theme=gruvbox` should contain only public preset names. No network request should carry the visitor's settings. Generate per-distribution package instructions, sample TOML, proxy snippets, OIDC redirects and systemd drop-ins in the browser. Output placeholders for all secrets. Do not pipe downloaded configuration directly into an installer.
+Use the same generated `schema.json`, feature descriptions and versioned TOML presets for both flows. On GitHub Pages, offer **Build your NAS** and **Install**, with instructions for the [local demo](../README.md#try-the-preview). A link such as `/configurator/#preset=proxmox&theme=gruvbox` should contain only public preset names. No network request should carry the visitor's settings. Generate per-distribution package instructions, sample TOML, proxy snippets, OIDC redirects and systemd drop-ins in the browser. Output placeholders for all secrets. Do not pipe downloaded configuration directly into an installer.
 
 The local wizard adds capability detection, validation against existing state, conflict reporting, identity and notification tests and a reviewed apply step. Detect the actual network backend (for example NetworkManager or systemd-networkd), resolver and time service (for example systemd-timesyncd or chrony); never require a migration merely to enable the UI.
 

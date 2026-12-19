@@ -3,7 +3,7 @@
 **Build your perfect NAS. Keep it yours.**
 
 > [!WARNING]
-> **Design preview for v1.0 — nothing has been released.** The [working preview](#try-the-preview) has two loopback-only commands. `zfsui demo` shows synthetic pools and tasks without signing in. `zfsui serve` shows imported pools and native work after a Linux PAM login. Both are read-only. Everything else below describes the intended experience. There is no installer, package or hosted demo yet. See the [baseline specs](openspec/specs/) and the [Debian test lab](tests/vm/README.md).
+> **Design preview for v1.0 — nothing has been released.** The [working preview](#try-the-preview) has two loopback-only commands. `zfsui demo` shows synthetic pools and tasks without signing in. `zfsui serve` shows imported pools and native work after a Linux PAM login. Both are read-only. Everything else below describes the intended experience. There is no installer or package yet. The demo runs locally or in a VM only. See the [baseline specs](openspec/specs/) and the [Debian test lab](tests/vm/README.md).
 
 Manage OpenZFS, SMB and NFS on the Debian server you already run. Keep your configuration files, automation and terminal. Add a single Rust binary when you want a web interface. Remove it when you don't.
 
