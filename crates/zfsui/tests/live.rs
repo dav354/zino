@@ -676,6 +676,15 @@ async fn every_page_shows_the_task_panel() {
         let (status, page) = text(&router, path, Some(&cookie)).await;
         assert_eq!(status, StatusCode::OK, "{path}");
         assert!(page.contains(r#"data-keepalive="true""#), "{path}");
+        assert!(
+            page.contains(r#"<div id="panel-controls" hidden>"#),
+            "{path}"
+        );
+        assert!(
+            page.contains(r#"<a href="/history">Full history</a>"#),
+            "{path}"
+        );
+        assert!(page.contains(r#"<div id="task-list">"#), "{path}");
         assert!(page.contains(r#"data-state="paused""#), "{path}");
         assert!(
             page.contains(r#"<td data-field="actor">unknown</td>"#),

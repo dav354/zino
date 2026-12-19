@@ -42,55 +42,93 @@
   data-tasks
   data-keepalive="{{ frame.panel.keepalive }}"
 >
-  <h2>Tasks</h2>
-  <p>
-    <span data-stream>As of page load.</span>
-    <a href="/history">History</a>
-  </p>
-  {% if let Some(note) = frame.panel.note %}
-  <p data-task-note>{{ note }}</p>
-  {% endif %}
-  <table>
-    <thead>
-      <tr>
-        <th>Started</th>
-        <th>Origin</th>
-        <th>Actor</th>
-        <th>Target</th>
-        <th>Work</th>
-        <th>Progress</th>
-        <th>Rate</th>
-        <th>Remaining</th>
-        <th>State</th>
-      </tr>
-    </thead>
-    <tbody>
-      {% for task in frame.panel.rows %}
-      <tr
-        data-task="{{ task.id }}"
-        data-state="{{ task.state }}"
-        data-stale="{{ task.stale }}"
+  <div
+    id="panel-resize"
+    role="separator"
+    aria-label="Task panel height"
+    aria-orientation="horizontal"
+    aria-controls="panel-body"
+    tabindex="0"
+    hidden
+  ></div>
+  <div class="panel-bar">
+    <h2>Tasks</h2>
+    <div id="panel-controls" hidden>
+      <button type="button" aria-controls="task-list" aria-pressed="true">
+        Tasks
+      </button>
+      <button type="button" aria-controls="panel-history" aria-pressed="false">
+        History
+      </button>
+      <button type="button" aria-controls="panel-body" aria-expanded="true">
+        Collapse
+      </button>
+    </div>
+    <span>Task updates: <span data-stream>As of page load.</span></span>
+    <a href="/history">Full history</a>
+  </div>
+  <div id="panel-body">
+    <div id="task-list">
+      {% if let Some(note) = frame.panel.note %}
+      <p data-task-note>{{ note }}</p>
+      {% endif %}
+      <table>
+        <thead>
+          <tr>
+            <th>Started</th>
+            <th>Origin</th>
+            <th>Actor</th>
+            <th>Target</th>
+            <th>Work</th>
+            <th>Progress</th>
+            <th>Rate</th>
+            <th>Remaining</th>
+            <th>State</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for task in frame.panel.rows %}
+          <tr
+            data-task="{{ task.id }}"
+            data-state="{{ task.state }}"
+            data-stale="{{ task.stale }}"
+          >
+            <td data-field="started">{{ task.started }}</td>
+            <td data-field="origin">{{ task.origin }}</td>
+            <td data-field="actor">{{ task.actor }}</td>
+            <td data-field="target">{{ task.target }}</td>
+            <td data-field="kind">{{ task.kind }}</td>
+            <td data-field="progress">{{ task.progress }}</td>
+            <td data-field="rate">{{ task.rate }}</td>
+            <td data-field="remaining">{{ task.remaining }}</td>
+            <td data-field="state">
+              {{ task.state }}{% if task.stale %} (stale){% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      <p
+        data-no-tasks="{{ frame.panel.rows.is_empty() && frame.panel.note.is_none() }}"
       >
-        <td data-field="started">{{ task.started }}</td>
-        <td data-field="origin">{{ task.origin }}</td>
-        <td data-field="actor">{{ task.actor }}</td>
-        <td data-field="target">{{ task.target }}</td>
-        <td data-field="kind">{{ task.kind }}</td>
-        <td data-field="progress">{{ task.progress }}</td>
-        <td data-field="rate">{{ task.rate }}</td>
-        <td data-field="remaining">{{ task.remaining }}</td>
-        <td data-field="state">
-          {{ task.state }}{% if task.stale %} (stale){% endif %}
-        </td>
-      </tr>
-      {% endfor %}
-    </tbody>
-  </table>
-  <p
-    data-no-tasks="{{ frame.panel.rows.is_empty() && frame.panel.note.is_none() }}"
-  >
-    No scrub, resilver or TRIM observed.
-  </p>
+        No scrub, resilver or TRIM observed.
+      </p>
+    </div>
+    <div id="panel-history" hidden>
+      <p role="status"></p>
+      <table hidden>
+        <thead>
+          <tr>
+            <th>Time</th>
+            <th>Source</th>
+            <th>Unit or pool</th>
+            <th>Message</th>
+          </tr>
+        </thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </div>
 </section>
 <script src="/static/tasks.js" defer></script>
 {% endblock %}

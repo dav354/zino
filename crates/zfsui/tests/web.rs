@@ -614,9 +614,16 @@ async fn demo_pages_stay_synthetic_and_marked_on_every_view() {
         assert!(body.contains("Demo · synthetic data"), "{path}");
         assert!(body.contains(fragment), "{path}: {fragment}");
         assert!(
-            !body.contains("<form") && !body.contains("<button"),
+            !body.contains("<form") && !body.contains("<input"),
             "{path}"
         );
+        assert_eq!(body.matches("<button").count(), 3, "{path}");
+        for target in ["task-list", "panel-history", "panel-body"] {
+            assert!(
+                body.contains(&format!(r#"type="button" aria-controls="{target}""#)),
+                "{path}"
+            );
+        }
     }
     let missing = demo
         .oneshot(request(Method::GET, "/datasets/tank", None, None))

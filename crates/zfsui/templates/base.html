@@ -56,7 +56,15 @@
       small {
         opacity: 0.7;
       }
+      body:has(.tasks) {
+        display: flex;
+        flex-direction: column;
+        box-sizing: border-box;
+        min-height: 100dvh;
+      }
       .columns {
+        flex: 1;
+        overflow-x: auto;
         display: flex;
         gap: 1.5rem;
         align-items: flex-start;
@@ -94,18 +102,56 @@
       .tasks {
         position: sticky;
         bottom: 0;
-        margin-top: 1.5rem;
-        max-height: 40vh;
-        min-height: 6rem;
-        overflow: auto;
-        resize: vertical;
+        display: flex;
+        flex-direction: column;
+        box-sizing: border-box;
+        margin-top: 1rem;
+        max-height: 45vh;
+        max-height: 45dvh;
         background: Canvas;
         border-top: 2px solid #8888;
         font-size: 0.9rem;
       }
-      .tasks h2 {
+      .panel-bar {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.5rem 1rem;
+        align-items: center;
+        padding: 0.4rem 0;
+      }
+      .panel-bar h2 {
         font-size: 1rem;
-        margin: 0.5rem 0 0;
+        margin: 0;
+      }
+      .panel-bar a {
+        margin-left: auto;
+      }
+      .panel-bar [aria-pressed="true"] {
+        font-weight: bold;
+        text-decoration: underline;
+      }
+      #panel-body {
+        overflow: auto;
+      }
+      #panel-history p {
+        margin: 0.25rem 0;
+      }
+      #panel-resize {
+        flex: none;
+        cursor: ns-resize;
+        touch-action: none;
+        user-select: none;
+        padding: 0.4rem 0;
+      }
+      #panel-resize::before {
+        content: "";
+        display: block;
+        width: 3rem;
+        margin: auto;
+        border-top: 3px solid;
+      }
+      #panel-resize:focus-visible {
+        outline: 2px solid;
       }
       .tasks tr[data-stale="true"],
       .tasks tr[data-state="unknown"] {

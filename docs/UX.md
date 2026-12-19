@@ -60,7 +60,11 @@ For example, the preview for a media dataset with inherited compression and only
 
 ## Follow work without losing context
 
-The bottom panel can collapse or resize while navigation continues. Show start time, origin, actor if known, target, action, progress and state. Open a row for duration, bytes scanned or sent, rate, ETA, repairs, errors and live logs. Show unknown progress as unknown. Expose pause, resume or cancel only if both operation and policy allow it. A disconnected stream is not a failed scrub: mark the view stale, reconnect and reconcile.
+In the preview, drag the panel's top edge or focus the separator and press Up or Down. **Collapse** leaves the task connection status visible. **Expand** restores the height within the available space. The tab remembers the layout across navigation and reloads if tab storage is available.
+
+Select **History** for a journal snapshot. The task stream keeps running behind it. To request a newer snapshot, switch to **Tasks** and back to **History**. Collapsing and expanding keeps the same snapshot. Loading another inventory page returns to **Tasks** without reading the journal. **Full history** opens a separate page even without scripts.
+
+Planned: open a row for duration, bytes scanned or sent, rate, ETA, repairs, errors and live logs. Show unknown progress as unknown. Expose pause, resume or cancel only if both operation and policy allow it. A disconnected stream is not a failed scrub: mark the view stale, reconnect and reconcile.
 
 ## Color and layout API
 
