@@ -4,30 +4,40 @@
 //! in `Host`, which blocks DNS rebinding; state-changing forms also need a
 //! same-origin `Origin` when the browser sends one (ADR 0013).
 
+use std::collections::VecDeque;
+use std::convert::Infallible;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use tokio::time::Instant;
 
 use askama::Template;
 use axum::extract::{DefaultBodyLimit, Form, Path, Request, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, Uri, header};
 use axum::middleware::{self, Next};
+use axum::response::sse::{Event as SseEvent, Sse};
 use axum::response::{Html, IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use tokio::sync::broadcast;
 
 use crate::demo;
 use crate::discovery::{Discovery, Kept, Memory, Observation, discover};
-use crate::host::{Runner, observe_pools};
+use crate::host::{Query, Runner, observe_pools};
+use crate::live::{self, Hub, Resume};
 use crate::pam::{self, Account, LoginError, Password};
 use crate::session::{IDLE, LIFETIME, Sessions};
-use crate::view::{self, Frame};
+use crate::task;
+use crate::view::{self, Frame, Panel};
 use crate::zpool::ReadError;
 
 const COOKIE: &str = "zfsui_session";
-const CSP: &str = "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; \
-                   frame-ancestors 'none'; base-uri 'none'";
+const CSP: &str = "default-src 'none'; style-src 'unsafe-inline'; script-src 'self'; \
+                   connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
+const SCRIPT: &str = include_str!("../static/tasks.js");
+/// A comment on an idle stream keeps proxies open and rechecks the session.
+pub const HEARTBEAT: Duration = Duration::from_secs(15);
 
 /// Checks a password for the invoking account. Blocking.
 pub trait Verifier: Send + Sync + 'static {
@@ -50,6 +60,9 @@ pub struct App<R, V> {
     port: u16,
     sessions: Mutex<Sessions>,
     memory: Mutex<Memory>,
+    /// The latest inventory and its completion time.
+    reading: tokio::sync::Mutex<Option<(Instant, Arc<Discovery>)>>,
+    hub: Arc<Hub>,
 }
 
 impl<R: Runner, V: Verifier> App<R, V> {
@@ -72,17 +85,41 @@ impl<R: Runner, V: Verifier> App<R, V> {
             port,
             sessions: Mutex::new(Sessions::new(idle, lifetime)),
             memory: Mutex::new(Memory::default()),
+            reading: tokio::sync::Mutex::new(None),
+            hub: Arc::new(Hub::default()),
         })
     }
 
+    pub fn hub(&self) -> &Arc<Hub> {
+        &self.hub
+    }
+
     /// One round of every query, with retained copies attached to failed sections.
-    async fn read(&self) -> Discovery {
+    async fn read(&self) -> Arc<Discovery> {
+        let mut last = self.reading.lock().await;
+        if let Some((completed, found)) = last.as_ref()
+            && completed.elapsed() < live::BUSY
+        {
+            return found.clone();
+        }
         let mut found = discover(&self.runner).await;
         self.memory
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .retain(&mut found);
+        let found = Arc::new(found);
+        *last = Some((Instant::now(), found.clone()));
         found
+    }
+
+    async fn fresh_tasks(&self) {
+        self.hub.refresh(&self.runner, live::BUSY).await;
+    }
+
+    async fn panel(&self) -> Panel {
+        self.fresh_tasks().await;
+        let (tasks, _, error) = self.hub.tasks();
+        Panel::new(&tasks, error, true)
     }
 
     fn sessions(&self) -> std::sync::MutexGuard<'_, Sessions> {
@@ -92,7 +129,12 @@ impl<R: Runner, V: Verifier> App<R, V> {
     }
 
     fn signed_in(&self, headers: &HeaderMap) -> bool {
-        token(headers).is_some_and(|token| self.sessions().touch(token, Instant::now()))
+        token(headers).is_some_and(|token| self.sessions().touch(token, Instant::now().into_std()))
+    }
+
+    /// Like [`Self::signed_in`] but without counting as activity.
+    fn session_valid(&self, token: &str) -> bool {
+        self.sessions().valid(token, Instant::now().into_std())
     }
 }
 
@@ -106,6 +148,12 @@ pub fn router<R: Runner, V: Verifier>(app: Arc<App<R, V>>) -> Router {
         .route("/logout", post(logout::<R, V>))
         .route("/api/v1/pools", get(api_pools::<R, V>))
         .route("/api/v1/inventory", get(api_inventory::<R, V>))
+        .route("/history", get(history_page::<R, V>))
+        .route("/api/v1/tasks", get(api_tasks::<R, V>))
+        .route("/api/v1/events", get(api_events::<R, V>))
+        .route("/api/v1/history", get(api_history::<R, V>))
+        .route("/api/v1/keepalive", post(keepalive::<R, V>))
+        .route("/static/tasks.js", get(script))
         .with_state(app);
     guarded(routes, port)
 }
@@ -117,8 +165,18 @@ pub fn demo_router(port: u16) -> Router {
         .route("/pools/{name}", get(demo_pool))
         .route("/datasets/{*name}", get(demo_dataset))
         .route("/api/v1/pools", get(demo_api_pools))
-        .route("/api/v1/inventory", get(demo_api_inventory));
+        .route("/api/v1/inventory", get(demo_api_inventory))
+        .route("/history", get(demo_history))
+        .route("/api/v1/tasks", get(demo_api_tasks))
+        .route("/api/v1/events", get(demo_events))
+        .route("/api/v1/history", get(demo_api_history))
+        .route("/static/tasks.js", get(script));
     guarded(routes, port)
+}
+
+async fn script() -> Response {
+    let kind = "text/javascript; charset=utf-8";
+    ([(header::CONTENT_TYPE, kind)], SCRIPT).into_response()
 }
 
 fn guarded(routes: Router, port: u16) -> Router {
@@ -191,14 +249,19 @@ enum Target {
     Dataset(String),
 }
 
-fn render(found: &Discovery, user: Option<&str>, uri: &Uri, target: Target) -> Response {
+fn render(
+    found: &Discovery,
+    user: Option<&str>,
+    uri: &Uri,
+    target: Target,
+    panel: Panel,
+) -> Response {
     let path = uri.path().to_owned();
+    let frame = |title: String| Frame::new(found, user, path, title, panel);
     match target {
-        Target::Dashboard => view::dashboard(found, Frame::new(found, user, path, "Pools".into())),
-        Target::Pool(name) => view::pool(found, Frame::new(found, user, path, name.clone()), &name),
-        Target::Dataset(name) => {
-            view::dataset(found, Frame::new(found, user, path, name.clone()), &name)
-        }
+        Target::Dashboard => view::dashboard(found, frame("Pools".into())),
+        Target::Pool(name) => view::pool(found, frame(name.clone()), &name),
+        Target::Dataset(name) => view::dataset(found, frame(name.clone()), &name),
     }
 }
 
@@ -212,7 +275,8 @@ async fn live_page<R: Runner, V: Verifier>(
         return Redirect::to("/login").into_response();
     }
     let found = app.read().await;
-    render(&found, Some(&app.account.name), uri, target)
+    let panel = app.panel().await;
+    render(&found, Some(&app.account.name), uri, target, panel)
 }
 
 async fn dashboard<R: Runner, V: Verifier>(
@@ -241,16 +305,73 @@ async fn dataset_page<R: Runner, V: Verifier>(
     live_page(&app, &headers, &uri, Target::Dataset(name)).await
 }
 
+fn demo_panel() -> Panel {
+    Panel::new(&demo::tasks(), None, false)
+}
+
 async fn demo_dashboard(uri: Uri) -> Response {
-    render(&demo::discovery(), None, &uri, Target::Dashboard)
+    render(
+        &demo::discovery(),
+        None,
+        &uri,
+        Target::Dashboard,
+        demo_panel(),
+    )
 }
 
 async fn demo_pool(uri: Uri, Path(name): Path<String>) -> Response {
-    render(&demo::discovery(), None, &uri, Target::Pool(name))
+    render(
+        &demo::discovery(),
+        None,
+        &uri,
+        Target::Pool(name),
+        demo_panel(),
+    )
 }
 
 async fn demo_dataset(uri: Uri, Path(name): Path<String>) -> Response {
-    render(&demo::discovery(), None, &uri, Target::Dataset(name))
+    let target = Target::Dataset(name);
+    render(&demo::discovery(), None, &uri, target, demo_panel())
+}
+
+async fn demo_history(uri: Uri) -> Response {
+    let found = demo::discovery();
+    let frame = Frame::new(
+        &found,
+        None,
+        uri.path().into(),
+        "History".into(),
+        demo_panel(),
+    );
+    view::history(&found, frame, &Ok(demo::history()))
+}
+
+fn demo_snapshot() -> live::Event {
+    live::Event {
+        seq: 0,
+        name: "snapshot",
+        data: json!({"epoch": "demo", "observed_at": null, "error": null, "tasks": demo::tasks()}),
+    }
+}
+
+async fn demo_api_tasks() -> Json<Value> {
+    Json(demo_snapshot().data)
+}
+
+async fn demo_api_history() -> Json<Value> {
+    Json(json!({"observed_at": null, "history": {"data": demo::history()}}))
+}
+
+/// One synthetic snapshot, then heartbeats. No hub, sampler or session.
+async fn demo_events() -> Response {
+    let snapshot = demo_snapshot();
+    follow(Follow {
+        queue: VecDeque::from([sse(String::from("demo-0"), &snapshot)]),
+        rx: None,
+        hub: None,
+        last: 0,
+        alive: Box::new(|| true),
+    })
 }
 
 async fn demo_api_pools() -> Json<serde_json::Value> {
@@ -294,7 +415,7 @@ async fn login<R: Runner, V: Verifier>(
             .unwrap_or(Err(LoginError::Unavailable(-1)));
     let user = &app.account.name;
     match result {
-        Ok(()) => match app.sessions().create(Instant::now()) {
+        Ok(()) => match app.sessions().create(Instant::now().into_std()) {
             Ok(token) => {
                 let cookie = format!("{COOKIE}={token}; Path=/; HttpOnly; SameSite=Strict");
                 ([(header::SET_COOKIE, cookie)], Redirect::to("/")).into_response()
@@ -369,7 +490,182 @@ async fn api_inventory<R: Runner, V: Verifier>(
     if !app.signed_in(&headers) {
         return unauthenticated();
     }
-    inventory(&app.read().await)
+    inventory(&*app.read().await)
+}
+
+async fn history_page<R: Runner, V: Verifier>(
+    State(app): State<Arc<App<R, V>>>,
+    headers: HeaderMap,
+    uri: Uri,
+) -> Response {
+    if !app.signed_in(&headers) {
+        return Redirect::to("/login").into_response();
+    }
+    let found = app.read().await;
+    let panel = app.panel().await;
+    let entries = read_history(&app.runner).await;
+    let user = Some(app.account.name.as_str());
+    let frame = Frame::new(&found, user, uri.path().into(), "History".into(), panel);
+    view::history(&found, frame, &entries)
+}
+
+async fn read_history(runner: &impl Runner) -> Result<Vec<task::Entry>, ReadError> {
+    let zed = runner.run(Query::ZedHistory).await;
+    let units = runner.run(Query::UnitHistory).await;
+    task::history(zed.capture(), units.capture())
+}
+
+async fn api_history<R: Runner, V: Verifier>(
+    State(app): State<Arc<App<R, V>>>,
+    headers: HeaderMap,
+) -> Response {
+    if !app.signed_in(&headers) {
+        return unauthenticated();
+    }
+    let now = SystemTime::now();
+    let entries = read_history(&app.runner).await;
+    Json(json!({"observed_at": rfc3339(now), "history": section(&entries, &None)})).into_response()
+}
+
+async fn api_tasks<R: Runner, V: Verifier>(
+    State(app): State<Arc<App<R, V>>>,
+    headers: HeaderMap,
+) -> Response {
+    if !app.signed_in(&headers) {
+        return unauthenticated();
+    }
+    app.fresh_tasks().await;
+    Json(app.hub.snapshot().data).into_response()
+}
+
+/// A visible task panel counts as activity (ADR 0018).
+async fn keepalive<R: Runner, V: Verifier>(
+    State(app): State<Arc<App<R, V>>>,
+    headers: HeaderMap,
+) -> Response {
+    if !app.signed_in(&headers) {
+        return unauthenticated();
+    }
+    StatusCode::NO_CONTENT.into_response()
+}
+
+/// Sample on a short interval while work runs, otherwise rarely, while anyone listens.
+async fn keep_sampling<R: Runner, V: Verifier>(app: Arc<App<R, V>>) {
+    loop {
+        let wait = if app.hub.busy() {
+            live::BUSY
+        } else {
+            live::IDLE
+        };
+        tokio::time::sleep(wait).await;
+        if !app.hub.keep_sampling() {
+            break;
+        }
+        app.hub.sample(&app.runner).await;
+    }
+}
+
+/// Tasks over SSE: a snapshot or the missed events first, then changes.
+async fn api_events<R: Runner, V: Verifier>(
+    State(app): State<Arc<App<R, V>>>,
+    headers: HeaderMap,
+) -> Response {
+    let Some(token) = token(&headers)
+        .filter(|t| app.session_valid(t))
+        .map(str::to_owned)
+    else {
+        return unauthenticated();
+    };
+    // Subscribe before reading state so no event falls between the two.
+    let rx = app.hub.receiver();
+    let last_id = headers.get("last-event-id").and_then(|v| v.to_str().ok());
+    let hub = app.hub.clone();
+    let (queue, last) = match hub.resume(last_id) {
+        Resume::Replay { through, events } => {
+            app.fresh_tasks().await;
+            let queue = events.iter().map(|e| sse(hub.id(e.seq), e)).collect();
+            (queue, through)
+        }
+        Resume::Snapshot => {
+            if last_id.is_some() {
+                hub.sample(&app.runner).await;
+            } else {
+                app.fresh_tasks().await;
+            }
+            let snapshot = hub.snapshot();
+            (
+                VecDeque::from([sse(hub.id(snapshot.seq), &snapshot)]),
+                snapshot.seq,
+            )
+        }
+    };
+    if hub.start_sampling() {
+        tokio::spawn(keep_sampling(app.clone()));
+    }
+    follow(Follow {
+        queue,
+        rx: Some(rx),
+        hub: Some(hub),
+        last,
+        alive: Box::new(move || app.session_valid(&token)),
+    })
+}
+
+fn sse(id: String, event: &live::Event) -> SseEvent {
+    SseEvent::default()
+        .id(id)
+        .event(event.name)
+        .data(event.data.to_string())
+}
+
+struct Follow {
+    queue: VecDeque<SseEvent>,
+    rx: Option<broadcast::Receiver<Arc<live::Event>>>,
+    hub: Option<Arc<Hub>>,
+    /// Highest sequence already queued; older broadcasts are duplicates.
+    last: u64,
+    alive: Box<dyn Fn() -> bool + Send>,
+}
+
+fn follow(state: Follow) -> Response {
+    let stream = futures_util::stream::unfold(state, |mut f| async move {
+        loop {
+            if !(f.alive)() {
+                return None;
+            }
+            if let Some(event) = f.queue.pop_front() {
+                return Some((Ok::<_, Infallible>(event), f));
+            }
+            let received = match f.rx.as_mut() {
+                Some(rx) => tokio::time::timeout(HEARTBEAT, rx.recv()).await.ok(),
+                None => {
+                    tokio::time::sleep(HEARTBEAT).await;
+                    None
+                }
+            };
+            let (Some(received), Some(hub)) = (received, f.hub.clone()) else {
+                if !(f.alive)() {
+                    return None;
+                }
+                return Some((Ok(SseEvent::default().comment("heartbeat")), f));
+            };
+            match received {
+                Ok(event) if event.seq <= f.last => {}
+                Ok(event) => {
+                    f.last = event.seq;
+                    f.queue.push_back(sse(hub.id(event.seq), &event));
+                }
+                // Too slow for the bounded queue: start over from the current state.
+                Err(broadcast::error::RecvError::Lagged(_)) => {
+                    let snapshot = hub.snapshot();
+                    f.last = snapshot.seq;
+                    f.queue.push_back(sse(hub.id(snapshot.seq), &snapshot));
+                }
+                Err(broadcast::error::RecvError::Closed) => return None,
+            }
+        }
+    });
+    Sse::new(stream).into_response()
 }
 
 fn unauthenticated() -> Response {

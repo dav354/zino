@@ -123,10 +123,23 @@ fn main() -> ExitCode {
         println!("Listen     http://{address}");
         println!("Login      {login}");
         println!("Install    none");
-        match axum::serve(listener, app)
-            .with_graceful_shutdown(stop())
-            .await
-        {
+        // An SSE response can outlive every finite HTTP request.
+        let (shutdown, signal) = tokio::sync::oneshot::channel();
+        let server = axum::serve(listener, app).with_graceful_shutdown(async {
+            let _ = signal.await;
+        });
+        let mut serving = std::pin::pin!(std::future::IntoFuture::into_future(server));
+        let result = tokio::select! {
+            result = &mut serving => result,
+            () = stop() => {
+                let _ = shutdown.send(());
+                match tokio::time::timeout(std::time::Duration::from_secs(2), serving).await {
+                    Ok(result) => result,
+                    Err(_) => return ExitCode::SUCCESS,
+                }
+            }
+        };
+        match result {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
                 eprintln!("zfsui: server error: {error}");

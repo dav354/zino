@@ -91,6 +91,29 @@
       dl.checks dd {
         margin: 0;
       }
+      .tasks {
+        position: sticky;
+        bottom: 0;
+        margin-top: 1.5rem;
+        max-height: 40vh;
+        min-height: 6rem;
+        overflow: auto;
+        resize: vertical;
+        background: Canvas;
+        border-top: 2px solid #8888;
+        font-size: 0.9rem;
+      }
+      .tasks h2 {
+        font-size: 1rem;
+        margin: 0.5rem 0 0;
+      }
+      .tasks tr[data-stale="true"],
+      .tasks tr[data-state="unknown"] {
+        opacity: 0.7;
+      }
+      [data-no-tasks="false"] {
+        display: none;
+      }
       dd[data-state="error"],
       dd[data-state="stale"],
       dd[data-state="warning"] {

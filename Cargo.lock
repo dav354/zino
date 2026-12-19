@@ -527,6 +527,7 @@ version = "0.0.1"
 dependencies = [
  "askama",
  "axum",
+ "futures-util",
  "http-body-util",
  "serde",
  "serde_json",

@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use crate::PoolSummary;
 use crate::dataset::{Dataset, DatasetKind, DatasetProperties, Property, Source};
 use crate::discovery::{Discovery, Observation, PoolFeatures, Sections, Vdev, Versions};
+use crate::task::{Entry, Kind, Origin, State, Task};
 
 const TIB: u64 = 1 << 40;
 const GIB: u64 = 1 << 30;
@@ -215,4 +216,68 @@ pub(crate) fn discovery() -> Discovery {
         properties: Ok(property_set),
         stale: Sections::default(),
     }
+}
+
+/// A running external scrub and a finished timer scrub, at fixed synthetic times.
+pub(crate) fn tasks() -> Vec<Task> {
+    let scrub = |pool: &str, guid: u64, started: u64| Task {
+        id: format!("scrub-{guid}-{started}"),
+        kind: Kind::Scrub,
+        pool: pool.into(),
+        pool_guid: guid,
+        state: State::Running,
+        origin: Origin::External,
+        actor: None,
+        started_at: Some(started),
+        paused_at: None,
+        ended_at: None,
+        done_bytes: 0,
+        total_bytes: 0,
+        errors: Some(0),
+        rate_bytes_per_second: None,
+        eta_seconds: None,
+        stale: false,
+    };
+    vec![
+        Task {
+            done_bytes: 3 * TIB + 200 * GIB,
+            total_bytes: 5 * TIB,
+            rate_bytes_per_second: Some(GIB / 4),
+            eta_seconds: Some(7_372),
+            ..scrub("demo-media", 1001, 1_797_550_000)
+        },
+        Task {
+            state: State::Completed,
+            origin: Origin::Unit("zfs-scrub@demo-backup.service".into()),
+            ended_at: Some(1_797_480_000),
+            done_bytes: 6 * TIB,
+            total_bytes: 6 * TIB,
+            ..scrub("demo-backup", 1002, 1_797_460_000)
+        },
+    ]
+}
+
+/// Synthetic journal lines matching [`tasks`].
+pub(crate) fn history() -> Vec<Entry> {
+    let zed = |time: u64, class: &str, pool: &str, eid: u32| Entry {
+        time: time * 1_000_000,
+        source: "zed",
+        message: format!("eid={eid} class={class} pool='{pool}'"),
+        unit: None,
+        class: Some(class.into()),
+        pool: Some(pool.into()),
+    };
+    vec![
+        Entry {
+            time: 1_797_460_000 * 1_000_000,
+            source: "systemd",
+            message: "Started zfs-scrub@demo-backup.service - zpool scrub on demo-backup.".into(),
+            unit: Some("zfs-scrub@demo-backup.service".into()),
+            class: None,
+            pool: None,
+        },
+        zed(1_797_460_001, "scrub_start", "demo-backup", 12),
+        zed(1_797_480_000, "scrub_finish", "demo-backup", 13),
+        zed(1_797_550_000, "scrub_start", "demo-media", 14),
+    ]
 }

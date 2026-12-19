@@ -453,7 +453,7 @@ async fn dataset_pages_label_property_origins_without_naming_an_actor() {
     assert!(row(&locked, "mounted").contains("no"));
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_vanished_selection_is_explained_and_never_replaced() {
     let h = Harness::with_recorder(guest(), IDLE);
     let cookie = h.session().await;
@@ -471,6 +471,7 @@ async fn a_vanished_selection_is_explained_and_never_replaced() {
                 .remove("tank/media/photos");
         });
     }
+    tokio::time::advance(zfsui::live::BUSY).await;
     let gone = h.get("/datasets/tank/media/photos", Some(&cookie)).await;
     assert_eq!(gone.status, StatusCode::NOT_FOUND);
     assert!(
@@ -487,13 +488,14 @@ async fn a_vanished_selection_is_explained_and_never_replaced() {
             "{path}"
         );
     }
-    // Every page load runs the same six fixed queries; no target reaches a command.
+    // All subsequent misses reuse the same fixed probes; no target reaches a command.
     let calls = h.recorder.calls();
-    assert_eq!(calls.len(), 6 * 5);
-    assert!(calls.chunks(6).all(|round| round == calls[..6].to_vec()));
+    assert_eq!(calls.len(), 7 * 2);
+    assert_eq!(calls[6], Query::TaskStatus);
+    assert_eq!(calls[..7], calls[7..]);
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_failed_refresh_keeps_the_last_reading_marked_stale() {
     let h = Harness::with_recorder(guest(), IDLE);
     let cookie = h.session().await;
@@ -510,6 +512,7 @@ async fn a_failed_refresh_keeps_the_last_reading_marked_stale() {
     ] {
         h.recorder.replace(query, Run::Error(ReadError::Denied));
     }
+    tokio::time::advance(zfsui::live::BUSY).await;
     let page = h.get("/", Some(&cookie)).await;
     assert!(page.body.contains("Could not read pools: denied."));
     assert!(
@@ -570,11 +573,12 @@ async fn the_pool_summary_shares_the_retained_pool_list() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn stale_datasets_never_borrow_properties_of_a_replacement() {
     let h = Harness::with_recorder(guest(), IDLE);
     let cookie = h.session().await;
     h.get("/", Some(&cookie)).await;
+    tokio::time::advance(zfsui::live::BUSY).await;
     // tank/media was destroyed and recreated while the listing is failing.
     h.recorder
         .replace(Query::DatasetList, Run::Error(ReadError::TimedOut));

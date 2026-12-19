@@ -1,0 +1,32 @@
+{% extends "layout.html" %} {% block main %}
+<h1>History</h1>
+<p>
+  ZED events and scrub or TRIM unit messages from the system journal, newest
+  first. The journal does not name who started the work.
+</p>
+{% if let Some(note) = note %}
+<p role="alert">{{ note }}</p>
+{% endif %} {% if !rows.is_empty() %}
+<table data-history>
+  <thead>
+    <tr>
+      <th>Time</th>
+      <th>Source</th>
+      <th>Unit or pool</th>
+      <th>Message</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for row in rows %}
+    <tr data-source="{{ row.source }}">
+      <td>{{ row.time }}</td>
+      <td>{{ row.source }}</td>
+      <td>{{ row.subject }}</td>
+      <td>{{ row.message }}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% else if note.is_none() %}
+<p>No entries.</p>
+{% endif %} {% endblock %}

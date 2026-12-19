@@ -7,6 +7,7 @@ use axum::response::Response;
 use crate::PoolSummary;
 use crate::dataset::{DatasetKind, Property, Source};
 use crate::discovery::{Discovery, Kept, Observation, Vdev};
+use crate::task::{Entry, Kind, Origin, State, Task};
 use crate::web::{iec, page, rfc3339};
 use crate::zpool::ReadError;
 
@@ -16,6 +17,107 @@ pub(crate) struct Frame<'a> {
     observed: Option<String>,
     path: String,
     title: String,
+    panel: Panel,
+}
+
+/// The task panel below every page, rendered from the shared snapshot.
+pub(crate) struct Panel {
+    rows: Vec<TaskRow>,
+    note: Option<String>,
+    /// Whether the script may send keepalives (ADR 0018); never in the demo.
+    keepalive: bool,
+}
+
+struct TaskRow {
+    id: String,
+    started: String,
+    origin: String,
+    actor: &'static str,
+    target: String,
+    kind: &'static str,
+    progress: String,
+    rate: String,
+    remaining: String,
+    state: &'static str,
+    stale: bool,
+}
+
+const UNKNOWN: &str = "unknown";
+
+fn state_name(state: State) -> &'static str {
+    match state {
+        State::Running => "running",
+        State::Paused => "paused",
+        State::Completed => "completed",
+        State::Cancelled => "cancelled",
+        State::Unknown => UNKNOWN,
+    }
+}
+
+/// Seconds as `1 h 5 min`, `4 min` or `30 s`.
+pub(crate) fn duration(secs: u64) -> String {
+    match secs {
+        0..60 => format!("{secs} s"),
+        60..3600 => format!("{} min", secs / 60),
+        _ => format!("{} h {} min", secs / 3600, secs / 60 % 60),
+    }
+}
+
+impl From<&Task> for TaskRow {
+    fn from(task: &Task) -> Self {
+        let at = |secs: u64| rfc3339(std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs));
+        let progress = match task.total_bytes {
+            0 => UNKNOWN.into(),
+            total => format!(
+                "{:.1} % ({} of {})",
+                task.done_bytes.min(total) as f64 * 100.0 / total as f64,
+                iec(task.done_bytes),
+                iec(total)
+            ),
+        };
+        Self {
+            id: task.id.clone(),
+            started: task.started_at.map_or(UNKNOWN.into(), at),
+            origin: match &task.origin {
+                Origin::Unit(unit) => unit.clone(),
+                Origin::External => "External".into(),
+                Origin::Unknown => UNKNOWN.into(),
+            },
+            actor: UNKNOWN,
+            target: task.pool.clone(),
+            kind: match task.kind {
+                Kind::Scrub => "Scrub",
+                Kind::Resilver => "Resilver",
+                Kind::Trim => "TRIM",
+            },
+            progress,
+            rate: task
+                .rate_bytes_per_second
+                .map_or(UNKNOWN.into(), |r| format!("{}/s", iec(r))),
+            remaining: task.eta_seconds.map_or(UNKNOWN.into(), duration),
+            state: state_name(task.state),
+            stale: task.stale,
+        }
+    }
+}
+
+impl Panel {
+    pub(crate) fn new(tasks: &[Task], error: Option<ReadError>, keepalive: bool) -> Self {
+        let mut rows: Vec<_> = tasks.iter().collect();
+        // Active work first, then the most recent.
+        rows.sort_by_key(|t| (!t.state.is_active(), std::cmp::Reverse(t.started_at)));
+        Self {
+            rows: rows.into_iter().map(TaskRow::from).collect(),
+            note: error.map(|e| {
+                format!(
+                    "Could not read task status: {}. {}",
+                    describe(e),
+                    explain(e)
+                )
+            }),
+            keepalive,
+        }
+    }
 }
 
 /// Current data, or the retained copy alongside the error that replaced it.
@@ -186,6 +288,7 @@ impl<'a> Frame<'a> {
         user: Option<&'a str>,
         path: String,
         title: String,
+        panel: Panel,
     ) -> Self {
         let observed = match found.observation {
             Observation::Live(time) => Some(rfc3339(time)),
@@ -196,6 +299,7 @@ impl<'a> Frame<'a> {
             observed,
             path,
             title,
+            panel,
         }
     }
 
@@ -571,6 +675,60 @@ pub(crate) fn dataset(found: &Discovery, frame: Frame<'_>, name: &str) -> Respon
     page(StatusCode::OK, &page_data)
 }
 
+struct HistoryRow {
+    time: String,
+    source: &'static str,
+    subject: String,
+    message: String,
+}
+
+#[derive(Template)]
+#[template(path = "history.html")]
+struct HistoryPage<'a> {
+    frame: Frame<'a>,
+    nav: Vec<NavItem>,
+    rows: Vec<HistoryRow>,
+    note: Option<String>,
+}
+
+/// Journal lines, newest first. Denied access is explained, not hidden.
+pub(crate) fn history(
+    found: &Discovery,
+    frame: Frame<'_>,
+    entries: &Result<Vec<Entry>, ReadError>,
+) -> Response {
+    let note = entries.as_ref().err().map(|&e| match e {
+        ReadError::Denied => "The account running zfsui cannot read the system journal. Add it to the systemd-journal group and restart zfsui to see ZED events and scrub or TRIM unit messages. Live tasks do not need it.".into(),
+        e => format!("Could not read the journal: {}.", describe(e)),
+    });
+    let rows = entries
+        .as_ref()
+        .map(|entries| {
+            entries
+                .iter()
+                .rev()
+                .map(|e| HistoryRow {
+                    time: rfc3339(std::time::UNIX_EPOCH + std::time::Duration::from_micros(e.time)),
+                    source: e.source,
+                    subject: e
+                        .unit
+                        .clone()
+                        .or_else(|| e.pool.clone())
+                        .unwrap_or_default(),
+                    message: e.message.clone(),
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let page_data = HistoryPage {
+        nav: nav(found, None),
+        rows,
+        note,
+        frame,
+    };
+    page(StatusCode::OK, &page_data)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -582,5 +740,13 @@ mod tests {
             "/datasets/tank/my%20data:1.0"
         );
         assert_eq!(href("/pools/", "a%b?c#d"), "/pools/a%25b%3Fc%23d");
+    }
+
+    #[test]
+    fn durations_round_down() {
+        assert_eq!(duration(0), "0 s");
+        assert_eq!(duration(59), "59 s");
+        assert_eq!(duration(60), "1 min");
+        assert_eq!(duration(3_900), "1 h 5 min");
     }
 }

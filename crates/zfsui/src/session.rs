@@ -75,6 +75,13 @@ impl Sessions {
         }
     }
 
+    /// Check a token without extending it; an open event stream is not activity (ADR 0018).
+    pub fn valid(&self, token: &str, now: Instant) -> bool {
+        self.active
+            .get(token)
+            .is_some_and(|times| times.valid(now, self.idle, self.lifetime))
+    }
+
     pub fn remove(&mut self, token: &str) {
         self.active.remove(token);
     }
@@ -128,6 +135,16 @@ mod tests {
             !sessions.touch(&token, start + MIN),
             "an expired token stays gone"
         );
+    }
+
+    #[test]
+    fn checking_a_token_does_not_extend_it() {
+        let mut sessions = Sessions::new(15 * MIN, 60 * MIN);
+        let start = Instant::now();
+        let token = sessions.create(start).unwrap();
+        assert!(sessions.valid(&token, start + 10 * MIN));
+        assert!(!sessions.valid(&token, start + 15 * MIN));
+        assert!(!sessions.valid("unknown", start));
     }
 
     #[test]

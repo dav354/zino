@@ -4,7 +4,7 @@ test("demo stays synthetic without a login or a session", async ({ page }) => {
   await page.goto("/?source=live");
   await expect(page.getByText("Demo · synthetic data")).toBeVisible();
   await expect(page.locator("form, input, button")).toHaveCount(0);
-  await expect(page.locator("tbody tr")).toHaveCount(2);
+  await expect(page.locator("main tbody tr")).toHaveCount(2);
   const response = await page.request.get("/api/v1/pools?source=live");
   expect(response.status()).toBe(200);
   const body = await response.json();
@@ -47,4 +47,52 @@ test("every demo view stays marked while navigating", async ({ page }) => {
     await expect(page.getByText("Demo · synthetic data")).toBeVisible();
     await expect(page.locator("form, input, button")).toHaveCount(0);
   }
+});
+
+test("the task panel follows the synthetic scrub on every page", async ({
+  page,
+}) => {
+  const keepalives = [];
+  page.on("request", (r) => {
+    if (r.url().endsWith("/api/v1/keepalive")) keepalives.push(r.url());
+  });
+  for (const path of ["/", "/pools/demo-media", "/datasets/demo-media/vm"]) {
+    await page.goto(path);
+    const panel = page.getByRole("region", { name: "Tasks" });
+    await expect(panel.locator("[data-stream]")).toHaveText("Live.");
+    const scrub = panel.locator('tr[data-state="running"]');
+    await expect(scrub).toHaveCount(1);
+    await expect(scrub.locator('[data-field="target"]')).toHaveText(
+      "demo-media",
+    );
+    await expect(scrub.locator('[data-field="origin"]')).toHaveText("External");
+    await expect(scrub.locator('[data-field="actor"]')).toHaveText("unknown");
+    await expect(scrub.locator('[data-field="progress"]')).toHaveText(
+      /^63\.9 % \(3\.2 TiB of 5\.0 TiB\)$/,
+    );
+    await expect(
+      panel.locator('tr[data-state="completed"] [data-field="origin"]'),
+    ).toHaveText("zfs-scrub@demo-backup.service");
+    await expect(page.locator("form, input, button")).toHaveCount(0);
+  }
+  await page.getByRole("link", { name: "History" }).click();
+  await expect(page).toHaveURL(/\/history$/);
+  await expect(page.locator("tr[data-source]")).toHaveCount(4);
+  await expect(page.getByText("Demo · synthetic data")).toBeVisible();
+  expect(keepalives).toEqual([]);
+});
+
+test("without scripts the panel shows the tasks as of page load", async ({
+  browser,
+}) => {
+  const context = await browser.newContext({ javaScriptEnabled: false });
+  const page = await context.newPage();
+  await page.goto("/");
+  const panel = page.getByRole("region", { name: "Tasks" });
+  await expect(panel.locator("[data-stream]")).toHaveText("As of page load.");
+  await expect(panel.locator("tbody tr")).toHaveCount(2);
+  await expect(
+    panel.locator('tr[data-state="running"] [data-field="remaining"]'),
+  ).toHaveText("2 h 2 min");
+  await context.close();
 });
