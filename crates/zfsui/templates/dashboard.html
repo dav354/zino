@@ -44,6 +44,32 @@
 </table>
 <p><small>Sizes use binary units (1 MiB = 1,048,576 bytes).</small></p>
 {% endif %}
+<h2>Host load</h2>
+<section aria-label="Host load" data-metrics data-stale="true">
+  <p data-metrics-status>Live host load needs JavaScript.</p>
+  <dl class="checks" data-metrics-summary hidden></dl>
+  <table data-metrics-network hidden>
+    <thead>
+      <tr>
+        <th>Interface</th>
+        <th>Receive</th>
+        <th>Transmit</th>
+      </tr>
+    </thead>
+    <tbody></tbody>
+  </table>
+  <table data-metrics-disks hidden>
+    <thead>
+      <tr>
+        <th>Device</th>
+        <th>Read</th>
+        <th>Write</th>
+      </tr>
+    </thead>
+    <tbody></tbody>
+  </table>
+</section>
+<script src="/static/metrics.js" defer></script>
 <h2>Host capabilities</h2>
 <dl class="checks">
   {% for check in checks %}

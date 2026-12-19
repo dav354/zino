@@ -15,7 +15,7 @@ test("demo stays synthetic without a login or a session", async ({ page }) => {
   await page.goto("/?source=live");
   await expect(page.getByText("Demo · synthetic data")).toBeVisible();
   await expectDemoControls(page);
-  await expect(page.locator("main tbody tr")).toHaveCount(2);
+  await expect(page.locator("main tr[data-pool]")).toHaveCount(2);
   const response = await page.request.get("/api/v1/pools?source=live");
   expect(response.status()).toBe(200);
   const body = await response.json();
@@ -351,4 +351,107 @@ test("late history cannot replace a newer snapshot or inject markup", async ({
   await expect(page.locator("#panel-history [role=status]")).toContainText(
     "History snapshot",
   );
+});
+
+test("the dashboard shows synthetic host load from one stream", async ({
+  page,
+}) => {
+  const streams = [];
+  page.on("request", (r) => {
+    if (r.url().endsWith("/api/v1/metrics")) streams.push(page.url());
+  });
+  await page.goto("/pools/demo-media");
+  await expect(page.locator("[data-metrics]")).toHaveCount(0);
+  await page.goto("/");
+  const load = page.getByRole("region", { name: "Host load" });
+  await expect(load.locator("[data-metrics-status]")).toHaveText(
+    "Synthetic sample.",
+  );
+  await expect(load).toHaveAttribute("data-stale", "false");
+  await expect(load.locator('dd[data-metric="ARC"]')).toHaveText(
+    "12.0 GiB of 14.0 GiB target (maximum 16.0 GiB)",
+  );
+  await expect(load.locator('dd[data-metric="CPU busy"]')).toHaveText("23.5 %");
+  await expect(load.locator('dd[data-metric="I/O pressure"]')).toHaveText(
+    "some 6.2 %, full 5.8 %",
+  );
+  await expect(load.locator('tr[data-name="demo0"] td')).toHaveText([
+    "demo0",
+    "48.0 MiB/s",
+    "3.0 MiB/s",
+  ]);
+  await expect(load.locator('tr[data-name="zd0"] td')).toHaveText([
+    "zd0 (zvol)",
+    "unknown",
+    "unknown",
+  ]);
+  await expect(page.getByText("Demo · synthetic data")).toBeVisible();
+  expect(streams).toEqual([new URL("/", page.url()).href]);
+});
+
+test("without scripts the dashboard explains that host load is live only", async ({
+  browser,
+}) => {
+  const context = await browser.newContext({ javaScriptEnabled: false });
+  const page = await context.newPage();
+  let streams = 0;
+  page.on("request", (r) => {
+    if (r.url().endsWith("/api/v1/metrics")) streams++;
+  });
+  await page.goto("/");
+  await expect(
+    page.getByText("Live host load needs JavaScript."),
+  ).toBeVisible();
+  await expect(page.locator("main tr[data-pool]")).toHaveCount(2);
+  expect(streams).toBe(0);
+  await context.close();
+});
+
+test("failed sources and a lost metrics stream leave tasks alone", async ({
+  page,
+}) => {
+  const sample = {
+    observed_at: "2026-12-19T12:00:00Z",
+    arc: { error: "denied" },
+    cpu: { data: { busy_percent: null } },
+    pressure: {
+      cpu: { data: { some_avg10_percent: 0 } },
+      memory: { error: "unavailable" },
+      io: { data: { some_avg10_percent: 1, full_avg10_percent: 0.5 } },
+    },
+    network: { data: [] },
+    disks: { error: "timed_out" },
+  };
+  let served = 0;
+  await page.route("**/api/v1/metrics", (route) => {
+    served++;
+    if (served > 1) return route.abort();
+    return route.fulfill({
+      contentType: "text/event-stream",
+      body: `event: metrics\ndata: ${JSON.stringify(sample)}\n\n`,
+    });
+  });
+  await page.goto("/");
+  const load = page.getByRole("region", { name: "Host load" });
+  await expect(load.locator('dd[data-metric="ARC"]')).toHaveText(
+    "unavailable (denied)",
+  );
+  await expect(load.locator('dd[data-metric="CPU busy"]')).toHaveText(
+    "unknown",
+  );
+  await expect(load.locator('dd[data-metric="Memory pressure"]')).toHaveText(
+    "unavailable (unavailable)",
+  );
+  await expect(load.locator("[data-metrics-network] td")).toHaveText("None");
+  await expect(load.locator("[data-metrics-disks] td")).toHaveText(
+    "unavailable (timed out)",
+  );
+  await expect(load).toHaveAttribute("data-stale", "true");
+  await expect(load.locator("[data-metrics-status]")).toContainText(
+    "Values from 2026-12-19T12:00:00Z are stale.",
+  );
+  await expect(load.locator('dd[data-metric="I/O pressure"]')).toHaveText(
+    "some 1.0 %, full 0.5 %",
+  );
+  await expect(page.locator("[data-tasks] [data-stream]")).toHaveText("Live.");
 });

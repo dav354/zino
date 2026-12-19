@@ -11,6 +11,7 @@ The web UI, CLI, Proxmox adapter, external services and optional MCP client shou
 | `GET /api/v1/pools`, `GET /api/v1/inventory`     | Read authorized inventory without importing it. Both exist in the preview; see the [inventory contract](../openspec/specs/explorer-ui/spec.md#scenario-partial-inventory). |
 | `GET /api/v1/summary`                            | Homepage widget: hostname, health, pool counts, used and total bytes, alerts and running tasks, limited to visible resources.                                              |
 | `GET /api/v1/tasks`, `GET /api/v1/events`        | [Preview task stream](#preview-task-stream): load current work and follow authorized changes over SSE.                                                                     |
+| `GET /api/v1/metrics`                            | [Preview metrics stream](#preview-metrics-stream): current ARC, CPU, pressure, network and disk rates over SSE.                                                            |
 | `POST /api/v1/pools/tank/scrub`                  | Future explicit maintenance action. Not part of the read-only explorer.                                                                                                    |
 | `POST /api/v1/volumes`, `POST /api/v1/snapshots` | Future scoped operations for clients such as PVE, still subject to validation and policy.                                                                                  |
 
@@ -21,6 +22,10 @@ In `serve`, use the same session as the inventory. `GET /api/v1/tasks` returns `
 Open `GET /api/v1/events` for server-sent events. Replace the entire list on `snapshot`, upsert by `id` on `task`, delete by `id` on `removed` and update the read error on `status`. A task ID identifies native work, not an SSE message. TRIM has one row per pool; separate runs during downtime cannot be distinguished.
 
 Send the last SSE ID as `Last-Event-ID` when reconnecting. The server retains 64 changes in memory. An invalid or expired position, a different process epoch or subscriber lag triggers a snapshot. These updates are for display, not a durable automation queue. A stream does not extend the session. The visible browser panel sends `POST /api/v1/keepalive` in `serve` only. Sign in again after logout, expiry or restart.
+
+### Preview metrics stream
+
+`GET /api/v1/metrics` uses the same session and sends an SSE event `metrics` on connect and every 2 seconds. Each event is a complete sample with no ID; missed samples are not replayed. The sample has `observed_at` and the sections `arc`, `cpu`, `pressure.cpu`, `pressure.memory`, `pressure.io`, `network` and `disks`. Each section holds `data` or a sanitized `error`, such as `denied`. Byte rates per second and `busy_percent` are `null` until two comparable readings exist, for example after a counter reset or a replaced device. `network` omits `lo`. `disks` lists whole, non-removable devices with I/O since boot and marks zvols with `zvol: true`. Pressure values are the kernel's 10-second averages in percent. One collector per `serve` process runs only while a stream is open. It does not extend the session. ([ADR 0020](decisions/0020-dashboard-metrics-stream.md))
 
 ### Future automation events
 

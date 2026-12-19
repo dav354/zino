@@ -281,3 +281,25 @@ pub(crate) fn history() -> Vec<Entry> {
         zed(1_797_550_000, "scrub_start", "demo-media", 14),
     ]
 }
+
+/// Synthetic host load in the shape of a live sample.
+pub(crate) fn metrics() -> serde_json::Value {
+    serde_json::json!({
+        "observed_at": null,
+        "arc": {"data": {"size_bytes": 12 * TIB / 1024, "target_bytes": 14 * TIB / 1024, "max_bytes": 16 * TIB / 1024}},
+        "cpu": {"data": {"busy_percent": 23.5}},
+        "pressure": {
+            "cpu": {"data": {"some_avg10_percent": 0.4}},
+            "memory": {"data": {"some_avg10_percent": 0.0, "full_avg10_percent": 0.0}},
+            "io": {"data": {"some_avg10_percent": 6.2, "full_avg10_percent": 5.8}},
+        },
+        "network": {"data": [
+            {"name": "demo0", "rx_bytes_per_second": 48 << 20, "tx_bytes_per_second": 3 << 20},
+        ]},
+        "disks": {"data": [
+            {"name": "sda", "zvol": false, "read_bytes_per_second": 210 << 20, "write_bytes_per_second": 0},
+            {"name": "sdb", "zvol": false, "read_bytes_per_second": 208 << 20, "write_bytes_per_second": 0},
+            {"name": "zd0", "zvol": true, "read_bytes_per_second": null, "write_bytes_per_second": null},
+        ]},
+    })
+}

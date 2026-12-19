@@ -157,6 +157,9 @@
       .tasks tr[data-state="unknown"] {
         opacity: 0.7;
       }
+      [data-metrics][data-stale="true"] :is(dl, table) {
+        opacity: 0.7;
+      }
       [data-no-tasks="false"] {
         display: none;
       }

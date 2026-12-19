@@ -3,7 +3,10 @@
 use std::collections::HashMap;
 use std::sync::Mutex;
 
+use futures_util::future::BoxFuture;
 use zfsui::host::{Query, Run, Runner};
+use zfsui::metrics::{Reader, Source};
+use zfsui::zpool::ReadError;
 
 pub const LIST: &[u8] =
     include_bytes!("../../../../tests/fixtures/debian-13/openzfs-2.3.9/healthy-list.json");
@@ -114,4 +117,108 @@ impl Runner for Recorder {
             .or_else(|| self.replies.get(&query).cloned())
             .unwrap_or(missing)
     }
+}
+
+/// Metric files from memory, counting every read.
+pub struct Files {
+    files: Mutex<HashMap<Source, Result<String, ReadError>>>,
+    reads: Mutex<Vec<Source>>,
+}
+
+impl Files {
+    pub fn new(files: HashMap<Source, Result<String, ReadError>>) -> Self {
+        Self {
+            files: Mutex::new(files),
+            reads: Mutex::new(Vec::new()),
+        }
+    }
+
+    /// Readings of one phase of the Debian guest capture, `before` or `after`.
+    pub fn guest(phase: &str, when: &str) -> Self {
+        Self::new(guest_metrics(phase, when))
+    }
+
+    pub fn set(&self, files: HashMap<Source, Result<String, ReadError>>) {
+        *self.files.lock().unwrap() = files;
+    }
+
+    pub fn reads(&self, source: Source) -> usize {
+        self.reads
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|s| **s == source)
+            .count()
+    }
+}
+
+impl Reader for Files {
+    fn read(&self, source: Source) -> BoxFuture<'_, Result<String, ReadError>> {
+        self.reads.lock().unwrap().push(source);
+        let reply = self
+            .files
+            .lock()
+            .unwrap()
+            .get(&source)
+            .cloned()
+            .unwrap_or(Err(ReadError::Unavailable));
+        Box::pin(async move { reply })
+    }
+}
+
+pub const SOURCES: [Source; 8] = [
+    Source::Arc,
+    Source::Stat,
+    Source::PressureCpu,
+    Source::PressureMemory,
+    Source::PressureIo,
+    Source::NetDev,
+    Source::DiskStats,
+    Source::Block,
+];
+
+pub fn guest_metrics(phase: &str, when: &str) -> HashMap<Source, Result<String, ReadError>> {
+    let report: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(format!("{FIXTURES}/metrics.json")).unwrap())
+            .unwrap();
+    let reading = report["phases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["name"] == phase)
+        .unwrap()[when]
+        .clone();
+    SOURCES
+        .iter()
+        .map(|s| {
+            let text = reading[s.path()]["stdout"].as_str().unwrap();
+            // `ls -1` ends with a newline; the live reader joins names without one.
+            (*s, Ok(text.trim_end().to_owned()))
+        })
+        .collect()
+}
+
+/// The `/proc/uptime` difference between two guest readings, in seconds.
+pub fn guest_elapsed(phase: &str) -> f64 {
+    let report: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(format!("{FIXTURES}/metrics.json")).unwrap())
+            .unwrap();
+    let phase = report["phases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["name"] == phase)
+        .unwrap()
+        .clone();
+    let up = |when: &str| -> f64 {
+        phase[when]["/proc/uptime"]["stdout"]
+            .as_str()
+            .unwrap()
+            .split_whitespace()
+            .next()
+            .unwrap()
+            .parse()
+            .unwrap()
+    };
+    up("after") - up("before")
 }

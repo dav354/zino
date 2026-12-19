@@ -12,9 +12,10 @@ use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
-use common::{Recorder, guest, ok};
+use common::{Files, Recorder, guest, guest_metrics, ok};
 use zfsui::host::{Query, Run, Runner};
 use zfsui::live::{self, Hub, Resume};
+use zfsui::metrics::{INTERVAL, Source};
 use zfsui::pam::{Account, LoginError, Password};
 use zfsui::session::{IDLE, LIFETIME};
 use zfsui::task::{self, State};
@@ -138,7 +139,11 @@ struct Message {
 
 impl Stream {
     async fn open(router: &Router, cookie: Option<&str>, last: Option<&str>) -> Self {
-        let mut req = request(Method::GET, "/api/v1/events", cookie);
+        Self::at(router, "/api/v1/events", cookie, last).await
+    }
+
+    async fn at(router: &Router, path: &str, cookie: Option<&str>, last: Option<&str>) -> Self {
+        let mut req = request(Method::GET, path, cookie);
         if let Some(last) = last {
             req.headers_mut()
                 .insert("last-event-id", last.parse().unwrap());
@@ -739,4 +744,121 @@ async fn the_demo_streams_synthetic_tasks_without_a_session() {
         .await
         .unwrap();
     assert_eq!(keepalive.status(), StatusCode::NOT_FOUND);
+}
+
+fn metered(files: Arc<Files>, idle: Duration) -> Live<Arc<Recorder>> {
+    let account = Account {
+        uid: 1000,
+        name: "alice".into(),
+    };
+    let runner = recorder(stage("scrub-running"));
+    App::with_reader(runner, Pam, account, 8080, idle, LIFETIME, files)
+}
+
+#[tokio::test(start_paused = true)]
+async fn metrics_need_a_session_and_read_nothing_without_one() {
+    let files = Arc::new(Files::new(guest_metrics("idle", "before")));
+    let router = router(metered(files.clone(), IDLE));
+    let (status, body) = text(&router, "/api/v1/metrics", None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert!(!body.contains("arc"));
+    tokio::time::advance(INTERVAL * 3).await;
+    assert_eq!(files.reads(Source::Stat), 0);
+    // Pages without a dashboard never start the collector.
+    let cookie = session(&router).await;
+    for path in ["/pools/tank", "/history"] {
+        assert_eq!(text(&router, path, Some(&cookie)).await.0, StatusCode::OK);
+    }
+    let mut tasks = Stream::open(&router, Some(&cookie), None).await;
+    assert!(tasks.next().await.is_some());
+    tokio::time::advance(INTERVAL * 3).await;
+    assert_eq!(files.reads(Source::Stat), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn two_dashboards_share_one_collector_that_stops_without_them() {
+    let files = Arc::new(Files::new(guest_metrics("idle", "before")));
+    let app = metered(files.clone(), IDLE);
+    let router = router(app.clone());
+    let cookie = session(&router).await;
+    let seq = app.hub().snapshot().seq;
+    let mut one = Stream::at(&router, "/api/v1/metrics", Some(&cookie), None).await;
+    let mut two = Stream::at(&router, "/api/v1/metrics", Some(&cookie), None).await;
+    let first = one.next().await.unwrap();
+    assert_eq!(first.event.as_deref(), Some("metrics"));
+    assert_eq!(first.id, None, "no replay position");
+    assert_eq!(first.data["cpu"]["data"]["busy_percent"], Value::Null);
+    let same = two.next().await.unwrap();
+    assert_eq!(same.data["observed_at"], first.data["observed_at"]);
+    assert_eq!(files.reads(Source::Stat), 1);
+    files.set(guest_metrics("idle", "after"));
+    let next = one.next().await.unwrap();
+    assert!(next.data["cpu"]["data"]["busy_percent"].is_number());
+    assert_eq!(two.next().await.unwrap().data, next.data);
+    assert_eq!(files.reads(Source::Stat), 2);
+    // Metrics never enter the task replay log.
+    assert_eq!(app.hub().snapshot().seq, seq);
+    drop((one, two));
+    tokio::time::advance(INTERVAL * 2).await;
+    let stopped = files.reads(Source::Stat);
+    tokio::time::advance(INTERVAL * 10).await;
+    assert_eq!(files.reads(Source::Stat), stopped);
+    // A new dashboard starts over: no rate spans the idle time.
+    let mut again = Stream::at(&router, "/api/v1/metrics", Some(&cookie), None).await;
+    let fresh = again.next().await.unwrap();
+    assert_eq!(fresh.data["cpu"]["data"]["busy_percent"], Value::Null);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_stalled_dashboard_gets_the_latest_sample_without_a_backlog() {
+    let files = Arc::new(Files::new(guest_metrics("idle", "before")));
+    let router = router(metered(files.clone(), IDLE));
+    let cookie = session(&router).await;
+    let mut slow = Stream::at(&router, "/api/v1/metrics", Some(&cookie), None).await;
+    let mut fast = Stream::at(&router, "/api/v1/metrics", Some(&cookie), None).await;
+    slow.next().await.unwrap();
+    let mut last = fast.next().await.unwrap();
+    for _ in 0..70 {
+        last = fast.next().await.unwrap();
+    }
+    let caught_up = slow.next().await.unwrap();
+    assert_eq!(caught_up.data["observed_at"], last.data["observed_at"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_metrics_stream_ends_with_the_session_and_does_not_extend_it() {
+    let files = Arc::new(Files::new(guest_metrics("idle", "before")));
+    let idle = Duration::from_secs(5);
+    let router = router(metered(files.clone(), idle));
+    let cookie = session(&router).await;
+    let mut stream = Stream::at(&router, "/api/v1/metrics", Some(&cookie), None).await;
+    assert!(stream.next().await.is_some());
+    let mut ended = false;
+    for _ in 0..10 {
+        if stream.0.frame().await.is_none() {
+            ended = true;
+            break;
+        }
+    }
+    assert!(ended, "the stream outlived the idle timeout");
+    let (status, _) = text(&router, "/api/v1/metrics", Some(&cookie)).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_demo_streams_synthetic_metrics() {
+    let demo = demo_router(8080);
+    let mut stream = Stream::at(&demo, "/api/v1/metrics", None, None).await;
+    let sample = stream.next().await.unwrap();
+    assert_eq!(sample.event.as_deref(), Some("metrics"));
+    assert_eq!(sample.data["observed_at"], Value::Null);
+    assert_eq!(sample.data["network"]["data"][0]["name"], "demo0");
+    assert!(stream.next().await.is_none(), "then only heartbeats");
+    let (status, page) = text(&demo, "/", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(page.contains(r#"<script src="/static/metrics.js" defer></script>"#));
+    assert!(page.contains("Live host load needs JavaScript."));
+    let (status, script) = text(&demo, "/static/metrics.js", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(script.contains("/api/v1/metrics"));
 }

@@ -8,6 +8,7 @@ mod demo;
 pub mod discovery;
 pub mod host;
 pub mod live;
+pub mod metrics;
 pub mod pam;
 pub mod session;
 pub mod task;

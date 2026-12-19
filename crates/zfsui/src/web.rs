@@ -26,6 +26,7 @@ use crate::demo;
 use crate::discovery::{Discovery, Kept, Memory, Observation, discover};
 use crate::host::{Query, Runner, observe_pools};
 use crate::live::{self, Hub, Resume};
+use crate::metrics::{Metrics, Proc, Reader};
 use crate::pam::{self, Account, LoginError, Password};
 use crate::session::{IDLE, LIFETIME, Sessions};
 use crate::task;
@@ -36,6 +37,7 @@ const COOKIE: &str = "zfsui_session";
 const CSP: &str = "default-src 'none'; style-src 'unsafe-inline'; script-src 'self'; \
                    connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
 const SCRIPT: &str = include_str!("../static/tasks.js");
+const METRICS_SCRIPT: &str = include_str!("../static/metrics.js");
 /// A comment on an idle stream keeps proxies open and rechecks the session.
 pub const HEARTBEAT: Duration = Duration::from_secs(15);
 
@@ -63,6 +65,8 @@ pub struct App<R, V> {
     /// The latest inventory and its completion time.
     reading: tokio::sync::Mutex<Option<(Instant, Arc<Discovery>)>>,
     hub: Arc<Hub>,
+    metrics: Arc<Metrics>,
+    reader: Arc<dyn Reader>,
 }
 
 impl<R: Runner, V: Verifier> App<R, V> {
@@ -78,6 +82,27 @@ impl<R: Runner, V: Verifier> App<R, V> {
         idle: Duration,
         lifetime: Duration,
     ) -> Arc<Self> {
+        Self::with_reader(
+            runner,
+            verifier,
+            account,
+            port,
+            idle,
+            lifetime,
+            Arc::new(Proc),
+        )
+    }
+
+    /// Like [`Self::with_timeouts`] with a replacement for the metric files.
+    pub fn with_reader(
+        runner: R,
+        verifier: V,
+        account: Account,
+        port: u16,
+        idle: Duration,
+        lifetime: Duration,
+        reader: Arc<dyn Reader>,
+    ) -> Arc<Self> {
         Arc::new(Self {
             runner,
             verifier,
@@ -87,6 +112,8 @@ impl<R: Runner, V: Verifier> App<R, V> {
             memory: Mutex::new(Memory::default()),
             reading: tokio::sync::Mutex::new(None),
             hub: Arc::new(Hub::default()),
+            metrics: Arc::new(Metrics::default()),
+            reader,
         })
     }
 
@@ -153,7 +180,9 @@ pub fn router<R: Runner, V: Verifier>(app: Arc<App<R, V>>) -> Router {
         .route("/api/v1/events", get(api_events::<R, V>))
         .route("/api/v1/history", get(api_history::<R, V>))
         .route("/api/v1/keepalive", post(keepalive::<R, V>))
+        .route("/api/v1/metrics", get(api_metrics::<R, V>))
         .route("/static/tasks.js", get(script))
+        .route("/static/metrics.js", get(metrics_script))
         .with_state(app);
     guarded(routes, port)
 }
@@ -170,13 +199,20 @@ pub fn demo_router(port: u16) -> Router {
         .route("/api/v1/tasks", get(demo_api_tasks))
         .route("/api/v1/events", get(demo_events))
         .route("/api/v1/history", get(demo_api_history))
-        .route("/static/tasks.js", get(script));
+        .route("/api/v1/metrics", get(demo_metrics))
+        .route("/static/tasks.js", get(script))
+        .route("/static/metrics.js", get(metrics_script));
     guarded(routes, port)
 }
 
 async fn script() -> Response {
     let kind = "text/javascript; charset=utf-8";
     ([(header::CONTENT_TYPE, kind)], SCRIPT).into_response()
+}
+
+async fn metrics_script() -> Response {
+    let kind = "text/javascript; charset=utf-8";
+    ([(header::CONTENT_TYPE, kind)], METRICS_SCRIPT).into_response()
 }
 
 fn guarded(routes: Router, port: u16) -> Router {
@@ -665,6 +701,72 @@ fn follow(state: Follow) -> Response {
             }
         }
     });
+    Sse::new(stream).into_response()
+}
+
+/// Live host load for dashboards. The stream is not session activity (ADR 0020).
+async fn api_metrics<R: Runner, V: Verifier>(
+    State(app): State<Arc<App<R, V>>>,
+    headers: HeaderMap,
+) -> Response {
+    let Some(token) = token(&headers)
+        .filter(|t| app.session_valid(t))
+        .map(str::to_owned)
+    else {
+        return unauthenticated();
+    };
+    let rx = app.metrics.subscribe(app.reader.clone());
+    latest(rx, Box::new(move || app.session_valid(&token)))
+}
+
+/// One synthetic sample, then heartbeats. No collector or session.
+async fn demo_metrics() -> Response {
+    let (_tx, rx) = tokio::sync::watch::channel(Some(Arc::new(demo::metrics())));
+    latest(rx, Box::new(|| true))
+}
+
+/// Send the newest sample whenever it changes; intermediate values are skipped.
+fn latest(
+    rx: tokio::sync::watch::Receiver<Option<Arc<Value>>>,
+    alive: Box<dyn Fn() -> bool + Send>,
+) -> Response {
+    let stream =
+        futures_util::stream::unfold((rx, alive, true), |(mut rx, alive, first)| async move {
+            loop {
+                if !alive() {
+                    return None;
+                }
+                let ready = first && rx.borrow().is_some();
+                if !ready {
+                    match tokio::time::timeout(HEARTBEAT, rx.changed()).await {
+                        Ok(Ok(())) => {}
+                        // The demo's sender is gone after its single sample.
+                        Ok(Err(_)) => {
+                            tokio::time::sleep(HEARTBEAT).await;
+                            if !alive() {
+                                return None;
+                            }
+                            let event = SseEvent::default().comment("heartbeat");
+                            return Some((Ok::<_, Infallible>(event), (rx, alive, false)));
+                        }
+                        Err(_) => {
+                            if !alive() {
+                                return None;
+                            }
+                            let event = SseEvent::default().comment("heartbeat");
+                            return Some((Ok(event), (rx, alive, false)));
+                        }
+                    }
+                }
+                let sample = rx.borrow_and_update().clone();
+                if let Some(sample) = sample {
+                    let event = SseEvent::default()
+                        .event("metrics")
+                        .data(sample.to_string());
+                    return Some((Ok(event), (rx, alive, false)));
+                }
+            }
+        });
     Sse::new(stream).into_response()
 }
 
