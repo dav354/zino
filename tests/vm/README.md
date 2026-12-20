@@ -9,13 +9,14 @@ nix develop .#lab -c bash tests/vm/capture.sh e2e  # zfsui serve against Playwri
 nix develop .#lab -c bash tests/vm/capture.sh tasks  # scrub, TRIM, resilver, events and journal access
 nix develop .#lab -c bash tests/vm/capture.sh metrics  # unprivileged ARC, CPU, pressure, network and disk sources
 nix develop .#lab -c bash tests/vm/capture.sh helper  # sudo, socket peers and native command privileges
+nix develop .#lab -c bash tests/vm/capture.sh datasets  # snapshot and property behavior before helper changes
 ```
 
 This is a lab command, not part of zfsui. It needs network access, four virtual CPUs and 4 GiB of guest RAM. The first run downloads Debian's [generic amd64 cloud image](https://cloud.debian.org/images/cloud/trixie/20261217-2695/) into the Nix store. The runner pins its SHA-512 digest. `generic` uses the regular Debian kernel rather than the cloud kernel.
 
 Each run boots a fresh QCOW2 overlay. A NoCloud seed supplies the scenario's guest script. [The ZFS guest](zfs-guest.sh) installs matching kernel headers, `zfs-dkms` and `zfsutils-linux` from Debian with `contrib` enabled. The repositories are live, not a package snapshot. If the headers disappear, review a newer image and its checksum together rather than building for another kernel.
 
-Only the harness creates pools. It checks the guest and disk serials first. `tank` uses a fresh 1 GiB virtual disk. `zfs` and `e2e` add two more for the `archive` mirror. `tasks` uses three disks for a mirror and its replacement. No host paths are shared with the guest and there are no disk arguments. Only `e2e` forwards a port, from host `127.0.0.1:18080` into the guest. The guest sends results over virtio-serial. The runner removes the overlay, test disks and seed on exit. [The PAM guest](pam-guest.sh) installs `pamtester` and `rustc-web` and creates test accounts with random passwords that never leave the guest. Never run a guest script on the host.
+Only the harness creates pools. It checks the guest and disk serials first. `tank` uses a fresh 1 GiB virtual disk. `zfs` and `e2e` add two more for the `archive` mirror. `tasks` uses three disks for a mirror and its replacement. `datasets` uses the first two for `tank` and a legacy pool named `other`. No host paths are shared with the guest and there are no disk arguments. Only `e2e` forwards a port, from host `127.0.0.1:18080` into the guest. The guest sends results over virtio-serial. The runner removes the overlay, test disks and seed on exit. [The PAM guest](pam-guest.sh) installs `pamtester` and `rustc-web` and creates test accounts with random passwords that never leave the guest. Never run a guest script on the host.
 
 ## Observations for 0.0.1
 
@@ -196,3 +197,24 @@ All reads succeeded with empty stderr. The run does not cover other kernels, con
 | How does `zpool` refuse?    | A second scrub, a second pause, stopping without a scrub and cancelling without a TRIM all exit non-zero with a reason. `zpool scrub -- -h` reports that a name must begin with a letter.                                                                                                                                    |
 
 Consequences for the helper: identify the operator by `SUDO_UID` but print it at startup, because a full sudo rule lets the caller choose it; recommend a rule for `zfsui helper` alone; clear the environment and use absolute paths for every command; check `SO_PEERCRED` in addition to the socket mode, because root passes the mode.
+
+## Dataset writes for 0.3
+
+`capture.sh datasets` runs [native commands](datasets-guest.sh) in a fresh Debian 13 guest. It does not run a dataset-capable zfsui helper. The [fixture check](../fixtures/datasets.jq) compares successful reads, refusals and state transitions in both the live report and the [saved capture](../fixtures/debian-13/openzfs-2.3.9/datasets.json). Each probe records the user, argv, exit code and both output streams. Guest setup commands are not probes.
+
+On kernel `6.12.122+deb13-amd64` and OpenZFS 2.3.9, `alice` and root got the same JSON for the following readings. `alice` could not run `zfs snapshot`, `set` or `inherit` without delegation. The denied `set` exited 255, the other two exited 1. Treat any nonzero exit as a failure.
+
+| Reading                                                                                | Observation                                                                                                                                                                            |
+| -------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `zfs get -jp -t filesystem,volume guid,compression,atime,recordsize,quota,reservation` | Numeric values are decimal strings, including byte counts. On a volume `atime`, `recordsize` and `quota` are `-` with source `NONE`.                                                   |
+| `zfs list -jp -t snapshot -o name,guid,creation -r -- tank/media`                      | The `datasets` object is keyed by full snapshot name. Each `SNAPSHOT` has `dataset`, `snapshot_name` and `createtxg`. `properties.creation.value` is Unix seconds as a decimal string. |
+| Same snapshot query without any snapshots                                              | Exit 0, `datasets: {}` and `no datasets available` on stderr. A missing target or denied device access exited 1 instead.                                                               |
+| `/sys/module/zfs/parameters/zfs_max_recordsize`                                        | Both accounts read `16777216`. This host limit does not establish pool support.                                                                                                        |
+
+With `-d 1` instead of `-r`, `alice` saw only the selected filesystem's own snapshots or the selected volume's own snapshots. One `zfs snapshot --` invocation with five explicit names across the subtree gave all five the same creation transaction group. In a separate attempt a collision on the last name left only the pre-existing snapshot. A snapshot of `tank/locked` succeeded with `keystatus=unavailable` before and after. Renaming a child preserved its GUID; recreating the old name produced a different GUID.
+
+`zfs set --` and `zfs inherit --` accepted the end-of-options marker. Setting `compression=zstd` on `tank/media` changed the source on `photos` to `INHERITED` from `tank/media`. The local override on `local` shielded `local/child`; `tank/media-old` still inherited from `tank`. Inheriting `compression`, `atime` and `recordsize` restored their prior sources. `atime=off` appeared as `noatime` on the mounted filesystem. `recordsize=1048576` succeeded on `tank`'s filesystem. The legacy pool `other` had `large_blocks` and `zstd_compress` disabled and rejected both the large record size and Zstandard.
+
+`quota` and `reservation` rejected inheritance. Setting either to `none` returned its value to `0` with source **LOCAL**, unlike the initial `0` with source **DEFAULT**. A zvol accepted `reservation` but not `quota`. An unsatisfiable reservation and a non-power-of-two record size failed.
+
+For sudo 1.9.16p2 the only `NOPASSWD` entry used `/usr/bin/echo helper --datasets tank/media`. `sudo -n` allowed that invocation and refused the parent, sibling, child, extra arguments and omitted option. This tests matching of the argument string, not how the future executable parses argv or enforces the grant on its socket.

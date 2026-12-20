@@ -77,6 +77,11 @@ The explorer SHALL preview one property at a time with the current and proposed 
 - **WHEN** an operator sets a quota or reservation or clears it with `none`
 - **THEN** the preview distinguishes a hard limit from guaranteed space, describes the impact on descendants or ancestor capacity, and never offers inheritance for either property
 
+#### Scenario: Clear a local limit
+
+- **WHEN** a quota or reservation is cleared with `none`
+- **THEN** the preview and verified result distinguish the resulting local zero from a default zero
+
 #### Scenario: Inheritance changed after preview
 
 - **WHEN** an ancestor value, relevant source or affected descendant changes after review, even if the displayed effective value stays the same

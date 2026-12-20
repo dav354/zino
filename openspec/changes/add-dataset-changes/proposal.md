@@ -1,6 +1,6 @@
 # Create snapshots and change dataset properties
 
-**Status: proposed for [0.3](../../../ROADMAP.md#03--controlled-zfs-writes) after [maintenance controls](../../specs/maintenance-controls/spec.md). Scope agreed; [design](design.md) proposed for review.**
+**Status: proposed for [0.3](../../../ROADMAP.md#03--controlled-zfs-writes) after [maintenance controls](../../specs/maintenance-controls/spec.md). Scope agreed and [native probe](../../../tests/vm/README.md#dataset-writes-for-03) complete. The [design](design.md) still needs implementation approval.**
 
 ## Why
 
@@ -27,4 +27,4 @@ Snapshots and property changes are the most common dataset writes. They test the
 
 ## Impact
 
-New helper option, typed dataset requests, native queries and dataset page forms. No new runtime dependency or public write API. The [tasks](tasks.md) start with a disposable guest probe before the privileged contract is finalized.
+New helper option, typed dataset requests, native queries and dataset page forms. No new runtime dependency or public write API. See the [remaining work](tasks.md).

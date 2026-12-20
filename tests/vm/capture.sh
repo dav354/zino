@@ -2,8 +2,8 @@
 set -euo pipefail
 
 scenario=${1:-zfs}
-if (( $# > 1 || EUID == 0 )) || [[ $scenario != @(zfs|pam|e2e|tasks|metrics|helper) ]]; then
-    echo 'Run as a regular user with an optional scenario: zfs, pam, e2e, tasks, metrics or helper. Host disks are not accepted.' >&2
+if (( $# > 1 || EUID == 0 )) || [[ $scenario != @(zfs|pam|e2e|tasks|metrics|helper|datasets) ]]; then
+    echo 'Run as a regular user with an optional scenario: zfs, pam, e2e, tasks, metrics, helper or datasets. Host disks are not accepted.' >&2
     exit 1
 fi
 # e2e forwards this host loopback port to the guest; the Host header must match zfsui's port.
@@ -58,7 +58,7 @@ case $scenario in
     tasks | helper) disk=,discard=unmap,throttling.bps-read=8388608 ;;
     e2e) disk=,discard=unmap,throttling.bps-read=2097152 ;;
 esac
-if [[ $scenario == @(zfs|e2e|tasks|metrics|helper) ]]; then
+if [[ $scenario == @(zfs|e2e|tasks|metrics|helper|datasets) ]]; then
     for name in mirror1 mirror2; do
         qemu-img create -q -f qcow2 "$name.qcow2" 1G
         extra+=(-drive "file=$name.qcow2,format=qcow2,if=none,id=$name$disk"
@@ -145,6 +145,7 @@ case $scenario in
           test("op=scrub.start pool=tank result=read_only"))' ;;
     tasks) check='.timers_present' ;;
     helper) check='(.zpool | length) == 16 and (.socket | length) == 6' ;;
+    datasets) check='(.probes | length > 0) and all(.probes[]; .exit != 124)' ;;
     metrics) check='(.phases | map(.name)) == ["idle", "cpu", "raw-disk", "loopback", "pool"]' ;;
 esac
 if ! jq -e "$check" report.json >/dev/null; then
@@ -173,6 +174,12 @@ fi
 if [[ $scenario == helper ]]; then
     jq -L "$repo/tests/fixtures" -e 'include "helper"; check_helper' report.json >/dev/null || {
         echo 'Unexpected helper observations. Check sudo, the socket peers and the zpool results.' >&2
+        exit 1
+    }
+fi
+if [[ $scenario == datasets ]]; then
+    jq -L "$repo/tests/fixtures" -e 'include "datasets"; check_datasets' report.json >/dev/null || {
+        echo 'Unexpected dataset observations. Check sudo scope, snapshots and property sources.' >&2
         exit 1
     }
 fi
