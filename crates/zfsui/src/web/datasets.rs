@@ -582,9 +582,9 @@ pub(super) async fn apply<R: Runner, V: Verifier>(
     *app.reading.lock().await = None;
     let status = match answer {
         Ok(response) => {
-            if let Some(created) = &response.created {
+            if let (Some(created), Work::Snapshot(plan)) = (&response.created, &work) {
                 outcome.state_title = "Snapshots found afterwards";
-                outcome.state = created_lines(created);
+                outcome.state = created_lines(&plan.names(), created);
             }
             if let (Some(rows), Work::Property(plan)) = (&response.rows, &work) {
                 outcome.state_title = "Read afterwards";
@@ -635,12 +635,16 @@ pub(super) async fn apply<R: Runner, V: Verifier>(
     app.outcome(status, outcome).await
 }
 
-fn created_lines(created: &BTreeMap<String, u64>) -> Vec<String> {
-    created
+/// One line per planned snapshot, in plan order, with its native creation time.
+fn created_lines(names: &[String], created: &BTreeMap<String, u64>) -> Vec<String> {
+    names
         .iter()
-        .map(|(name, secs)| {
-            let at = std::time::UNIX_EPOCH + std::time::Duration::from_secs(*secs);
-            format!("{name}, created {}", rfc3339(at))
+        .map(|name| match created.get(name) {
+            Some(secs) => {
+                let at = std::time::UNIX_EPOCH + std::time::Duration::from_secs(*secs);
+                format!("{name}, created {}", rfc3339(at))
+            }
+            None => format!("{name}, not found"),
         })
         .collect()
 }
