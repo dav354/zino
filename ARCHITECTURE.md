@@ -162,3 +162,4 @@ Exercise concurrency, full filesystem, unavailable remote, missing mount, lost p
 | [0020](docs/decisions/0020-dashboard-metrics-stream.md)     | Accepted | Separate dashboard metrics stream              |
 | [0021](docs/decisions/0021-built-in-palettes.md)            | Accepted | Built-in palettes with original colors         |
 | [0022](docs/decisions/0022-foreground-helper.md)            | Accepted | Foreground write helper started with sudo      |
+| [0023](docs/decisions/0023-dataset-write-scope.md)          | Proposed | Explicit dataset subtree for writes            |

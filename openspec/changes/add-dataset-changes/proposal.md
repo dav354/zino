@@ -1,6 +1,6 @@
 # Create snapshots and change dataset properties
 
-**Status: proposed for [0.3](../../../ROADMAP.md#03--controlled-zfs-writes) after [maintenance controls](../../specs/maintenance-controls/spec.md). Scope and design still need review.**
+**Status: proposed for [0.3](../../../ROADMAP.md#03--controlled-zfs-writes) after [maintenance controls](../../specs/maintenance-controls/spec.md). Scope agreed; [design](design.md) proposed for review.**
 
 ## Why
 
@@ -8,8 +8,9 @@ Snapshots and property changes are the most common dataset writes. They test the
 
 ## What Changes
 
-- Create a snapshot of a filesystem or volume, optionally recursive, through the [helper](../../../docs/decisions/0022-foreground-helper.md). The preview lists every snapshot the command will create.
-- Set or inherit a small allowlist of properties, starting with `compression`, `atime`, `recordsize`, `quota` and `reservation`. The preview shows current value and source, the new value, which descendants inherit the change and whether it applies only to new writes.
+- Enable dataset writes only for an [explicit subtree](../../../docs/decisions/0023-dataset-write-scope.md). Keep the existing helper command limited to pool maintenance.
+- Create a single snapshot or snapshot a subtree. Preview every name and show the result with native creation times in the dataset inventory.
+- Set or inherit `compression`, `atime` and `recordsize` where applicable. Set or clear `quota` and `reservation` with `none`, never by inheritance. Show the effective value and source before and after the change, affected descendants and effects on existing data or available space.
 - Not in this change: destroy, rollback, clones, renames, mounts, encryption keys, delegated permissions with `zfs allow` and the CLI.
 
 ## Capabilities
@@ -20,8 +21,10 @@ Snapshots and property changes are the most common dataset writes. They test the
 
 ### Modified Capabilities
 
-None specified yet. The design review must cover extending the [write allowlist](../../specs/explorer-access/spec.md#requirement-read-only-enforcement-below-the-browser) and the [helper](../../specs/write-helper/spec.md) beyond pool maintenance.
+- `explorer-access`: [Startup options and write enforcement](specs/explorer-access/spec.md).
+- `write-helper`: [Subtree grant and independent validation](specs/write-helper/spec.md).
+- `zfs-inventory`: [Snapshot names and creation times](specs/zfs-inventory/spec.md).
 
 ## Impact
 
-New helper operations and dataset page controls. Design and tasks follow the review of the first 0.3 change.
+New helper option, typed dataset requests, native queries and dataset page forms. No new runtime dependency or public write API. The [tasks](tasks.md) start with a disposable guest probe before the privileged contract is finalized.
