@@ -778,26 +778,17 @@ async fn planned<R: Runner, V: Verifier>(
     pool: &str,
 ) -> Response {
     let mut outcome = blank(pool, "Review");
-    let observed = match app.observe(pool).await {
-        Ok(Some(observed)) => observed,
-        Ok(None) => {
-            outcome.problem = Some(format!("Pool {pool} is not imported. Nothing was planned."));
-            return app.outcome(StatusCode::NOT_FOUND, outcome).await;
-        }
-        Err(error) => {
-            outcome.problem = Some(format!(
-                "Could not read pool status: {}. Nothing was planned.",
-                view::describe(error)
-            ));
-            return app.outcome(StatusCode::BAD_GATEWAY, outcome).await;
+    let (preview, observed) = match crate::preview::maintenance(&app.runner, op, pool).await {
+        Ok(previewed) => previewed,
+        Err(refusal) => {
+            outcome.heading = refusal.heading;
+            outcome.problem = Some(refusal.problem);
+            outcome.state = refusal.state;
+            return app.outcome(datasets::status(refusal.kind), outcome).await;
         }
     };
-    outcome.heading = format!("Review: {}", op.label(&observed));
-    outcome.state = maintenance::describe(&observed);
-    if !op.allowed(&observed) {
-        outcome.problem = Some(refusal(Reason::NotAllowed).into());
-        return app.outcome(StatusCode::CONFLICT, outcome).await;
-    }
+    outcome.heading = preview.heading;
+    outcome.state = preview.state;
     match helper::call(socket, &HelperRequest::hello()).await {
         Ok(hello) if hello.ok && !hello.read_only => {}
         Ok(_) => {
@@ -817,12 +808,8 @@ async fn planned<R: Runner, V: Verifier>(
             return app.outcome(StatusCode::SERVICE_UNAVAILABLE, outcome).await;
         }
     }
-    outcome.message = Some(op.effect().into());
-    outcome.command = Some(format!(
-        "{} {}",
-        crate::host::ZPOOL,
-        op.args(pool).join(" ")
-    ));
+    outcome.message = Some(preview.message);
+    outcome.command = Some(preview.command);
     outcome.plan = app.plan(session, op, pool, observed);
     if outcome.plan.is_none() {
         outcome.problem = Some("Could not create a plan. Nothing was planned.".into());

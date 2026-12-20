@@ -1,0 +1,399 @@
+//! Previews shared by the browser and `zfsui plan`.
+//!
+//! Each preview comes from fresh unprivileged readings and never contacts the
+//! helper. Both front ends refuse the same inputs with the same sentences.
+
+use crate::change::{PropertyChange, Row, Setting, Snapshot, in_subtree};
+use crate::dataset;
+use crate::discovery::pool_features;
+use crate::helper::{DatasetRequest, Grant};
+use crate::host::{Query, Runner, ZFS, ZPOOL};
+use crate::maintenance::{self, Observed, Op};
+use crate::view::source;
+use crate::web::iec;
+use crate::zpool::ReadError;
+
+/// What a preview shows before anything runs.
+pub(crate) struct Preview {
+    pub(crate) heading: String,
+    pub(crate) state_title: &'static str,
+    pub(crate) state: Vec<String>,
+    pub(crate) message: String,
+    pub(crate) command: String,
+}
+
+/// Why nothing can be planned.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Refused {
+    /// A required reading failed.
+    ReadFailed,
+    NotFound,
+    /// The input can never be planned.
+    Invalid,
+    /// The current state does not allow it.
+    Conflict,
+}
+
+pub(crate) struct Refusal {
+    pub(crate) kind: Refused,
+    pub(crate) heading: String,
+    pub(crate) problem: String,
+    /// The observed state, where it explains the refusal.
+    pub(crate) state: Vec<String>,
+}
+
+fn refuse(kind: Refused, problem: String) -> Refusal {
+    Refusal {
+        kind,
+        heading: "Review".into(),
+        problem,
+        state: Vec::new(),
+    }
+}
+
+fn read_failed(what: &str, error: ReadError) -> Refusal {
+    refuse(
+        Refused::ReadFailed,
+        format!(
+            "Could not read {what}: {}. Nothing was planned.",
+            crate::view::describe(error)
+        ),
+    )
+}
+
+fn missing(dataset: &str) -> Refusal {
+    refuse(
+        Refused::NotFound,
+        format!("Dataset {dataset} is not in the current reading. Nothing was planned."),
+    )
+}
+
+/// A scrub or TRIM operation on `pool`, with the state it was planned from.
+pub(crate) async fn maintenance(
+    runner: &impl Runner,
+    op: Op,
+    pool: &str,
+) -> Result<(Preview, Observed), Refusal> {
+    let status = runner.run(Query::TaskStatus).await;
+    let observed = match maintenance::observe(status.capture(), pool) {
+        Ok(Some(observed)) => observed,
+        Ok(None) => {
+            return Err(refuse(
+                Refused::NotFound,
+                format!("Pool {pool} is not imported. Nothing was planned."),
+            ));
+        }
+        Err(error) => return Err(read_failed("pool status", error)),
+    };
+    let heading = format!("Review: {}", op.label(&observed));
+    let state = maintenance::describe(&observed);
+    if !op.allowed(&observed) {
+        return Err(Refusal {
+            kind: Refused::Conflict,
+            heading,
+            problem: "The current state does not allow this operation. Nothing ran.".into(),
+            state,
+        });
+    }
+    let preview = Preview {
+        heading,
+        state_title: "Observed state",
+        state,
+        message: op.effect().into(),
+        command: format!("{ZPOOL} {}", op.args(pool).join(" ")),
+    };
+    Ok((preview, observed))
+}
+
+/// A reviewed dataset change.
+#[derive(Clone)]
+pub(crate) enum Work {
+    Snapshot(Snapshot),
+    Property(PropertyChange),
+}
+
+impl Work {
+    pub(crate) fn dataset(&self) -> &str {
+        match self {
+            Self::Snapshot(plan) => &plan.dataset,
+            Self::Property(plan) => &plan.dataset,
+        }
+    }
+
+    pub(crate) fn label(&self) -> String {
+        match self {
+            Self::Snapshot(plan) if plan.recursive => {
+                format!("snapshot {}@{} and descendants", plan.dataset, plan.name)
+            }
+            Self::Snapshot(plan) => format!("snapshot {}@{}", plan.dataset, plan.name),
+            Self::Property(plan) => match &plan.value {
+                Some(v) => format!("set {}={v} on {}", plan.setting.name(), plan.dataset),
+                None => format!("inherit {} on {}", plan.setting.name(), plan.dataset),
+            },
+        }
+    }
+
+    pub(crate) fn request(&self, grant: &Grant) -> DatasetRequest {
+        match self {
+            Self::Snapshot(plan) => DatasetRequest::snapshot(grant.clone(), plan.clone()),
+            Self::Property(plan) => DatasetRequest::property(grant.clone(), plan.clone()),
+        }
+    }
+
+    pub(crate) fn args(&self) -> Vec<String> {
+        match self {
+            Self::Snapshot(plan) => plan.args(),
+            Self::Property(plan) => plan.args(),
+        }
+    }
+}
+
+/// Display argv as a shell line; names may contain spaces.
+pub(crate) fn shell(args: &[String]) -> String {
+    std::iter::once(ZFS)
+        .chain(args.iter().map(String::as_str))
+        .map(quote)
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+pub(crate) fn quote(arg: &str) -> String {
+    if arg
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b"/@=_-.:".contains(&b))
+    {
+        arg.to_owned()
+    } else {
+        format!("'{arg}'")
+    }
+}
+
+pub(crate) async fn snapshot(
+    runner: &impl Runner,
+    dataset: &str,
+    recursive: bool,
+    name: &str,
+) -> Result<Snapshot, Refusal> {
+    let listed = dataset::list(runner.run(Query::DatasetList).await.capture())
+        .map_err(|e| read_failed("datasets", e))?;
+    if !listed.contains_key(dataset) {
+        return Err(missing(dataset));
+    }
+    let plan = Snapshot::plan(&listed, dataset, recursive, name).ok_or_else(|| refuse(
+        Refused::Invalid,
+        "A snapshot name uses letters, digits, spaces and _-.: only, does not start with -, and keeps every full name within 255 characters.".into(),
+    ))?;
+    let query = if recursive {
+        Query::SnapshotTree(dataset.into())
+    } else {
+        Query::Snapshots(dataset.into())
+    };
+    let existing = dataset::snapshots(runner.run(query).await.capture(), dataset, recursive)
+        .map_err(|e| read_failed("snapshots", e))?;
+    let taken: Vec<_> = plan
+        .names()
+        .into_iter()
+        .filter(|n| existing.contains_key(n))
+        .collect();
+    if !taken.is_empty() {
+        return Err(refuse(
+            Refused::Conflict,
+            format!("Already exists: {}. Nothing was planned.", taken.join(", ")),
+        ));
+    }
+    Ok(plan)
+}
+
+pub(crate) async fn property(
+    runner: &impl Runner,
+    dataset: &str,
+    setting: Setting,
+    value: Option<&str>,
+) -> Result<PropertyChange, Refusal> {
+    let bad = |text: String| refuse(Refused::Invalid, text);
+    match value {
+        Some(v) if setting.canonical(v).is_none() => {
+            return Err(bad(format!(
+                "{v:?} is not a supported value for {}.",
+                setting.name()
+            )));
+        }
+        None if !setting.inheritable() => {
+            return Err(bad(format!(
+                "{} is cleared with none, never inherited.",
+                setting.name()
+            )));
+        }
+        _ => {}
+    }
+    let settable = dataset::settable(runner.run(Query::Settable).await.capture())
+        .map_err(|e| read_failed("dataset properties", e))?;
+    if !settable.contains_key(dataset) {
+        return Err(missing(dataset));
+    }
+    let plan = PropertyChange::plan(&settable, dataset, setting, value).ok_or_else(|| {
+        bad(format!(
+            "{} does not apply to this dataset type.",
+            setting.name()
+        ))
+    })?;
+    let conflict = |text: &str| refuse(Refused::Conflict, text.to_owned());
+    if plan.ambiguous() {
+        return Err(conflict(
+            "A received or temporary value affects this property. zfsui does not guess the outcome. Nothing was planned.",
+        ));
+    }
+    if !plan.changes() {
+        return Err(conflict(
+            "The dataset already has this value and source. Nothing was planned.",
+        ));
+    }
+    Ok(plan)
+}
+
+/// Pool checks for a property change: read-only import, features, first use.
+async fn pool_notes(runner: &impl Runner, work: &Work) -> Result<Vec<String>, Refusal> {
+    let Work::Property(plan) = work else {
+        return Ok(Vec::new());
+    };
+    let features = pool_features(runner.run(Query::PoolFeatures).await.capture(), None)
+        .map_err(|e| read_failed("pool features", e))?;
+    let name = plan.dataset.split('/').next().unwrap_or(&plan.dataset);
+    let pool = features.values().find(|f| f.name == name).ok_or_else(|| {
+        refuse(
+            Refused::NotFound,
+            format!("Pool {name} is not imported. Nothing was planned."),
+        )
+    })?;
+    let conflict = |text: String| refuse(Refused::Conflict, text);
+    if pool.readonly.as_deref() != Some("off") {
+        return Err(conflict(
+            "The pool is imported read-only. Nothing was planned.".into(),
+        ));
+    }
+    let feature = plan.value.as_deref().and_then(|v| plan.setting.feature(v));
+    match feature.map(|f| (f, pool.flags.get(f).map(String::as_str))) {
+        Some((f, None | Some("disabled"))) => Err(conflict(format!(
+            "The pool feature {f} is not enabled. zfsui never enables features. Nothing was planned."
+        ))),
+        Some((f, Some("enabled"))) => Ok(vec![format!(
+            "This first use activates the enabled pool feature {f}. Older OpenZFS releases may then refuse to import the pool read-write."
+        )]),
+        _ => Ok(Vec::new()),
+    }
+}
+
+/// The preview of a planned dataset change, after the pool checks.
+pub(crate) async fn change(runner: &impl Runner, work: &Work) -> Result<Preview, Refusal> {
+    let heading = format!("Review: {}", work.label());
+    let notes = pool_notes(runner, work).await.map_err(|r| Refusal {
+        heading: heading.clone(),
+        ..r
+    })?;
+    Ok(Preview {
+        heading,
+        state_title: "Effect",
+        state: effect(work),
+        message: std::iter::once(explain(work))
+            .chain(notes)
+            .collect::<Vec<_>>()
+            .join(" "),
+        command: shell(&work.args()),
+    })
+}
+
+pub(crate) fn shown(setting: Setting, row: &Row) -> String {
+    let value = match setting {
+        Setting::Quota | Setting::Reservation if row.value == "0" => "none".into(),
+        Setting::Quota | Setting::Reservation | Setting::Recordsize => row
+            .value
+            .parse()
+            .map_or(row.value.clone(), |n| format!("{} ({n} bytes)", iec(n))),
+        _ => row.value.clone(),
+    };
+    format!("{value} ({})", source(&row.source))
+}
+
+/// One line per dataset the change touches or depends on.
+fn effect(work: &Work) -> Vec<String> {
+    match work {
+        Work::Snapshot(plan) => plan.names(),
+        Work::Property(plan) => {
+            let setting = plan.setting;
+            let mut lines = Vec::new();
+            if let Some(target) = plan.target() {
+                let (value, source) = plan.expected();
+                let after = Row {
+                    value: value.unwrap_or_else(|| "the default value".into()),
+                    source,
+                    ..target.clone()
+                };
+                lines.push(format!(
+                    "{}: {} → {}",
+                    plan.dataset,
+                    shown(setting, target),
+                    shown(setting, &after)
+                ));
+            }
+            let affected = plan.affected();
+            for row in plan
+                .rows
+                .iter()
+                .filter(|r| r.name != plan.dataset && in_subtree(&r.name, &plan.dataset))
+            {
+                let note = if affected.contains(&row) {
+                    "follows the change"
+                } else if setting.inheritable() {
+                    "unchanged, keeps its own value"
+                } else {
+                    "unchanged"
+                };
+                lines.push(format!("{}: {}, {note}", row.name, shown(setting, row)));
+            }
+            lines
+        }
+    }
+}
+
+fn explain(work: &Work) -> String {
+    match work {
+        Work::Snapshot(_) => "Snapshots keep the blocks that later writes replace or delete, so their space grows as the data changes. One native command creates all of them or none.".into(),
+        Work::Property(plan) => {
+            let effect = match plan.setting {
+                Setting::Compression => {
+                    "Only data written afterwards uses the new compression; existing blocks are not recompressed."
+                }
+                Setting::Atime => "Controls whether reads update file access times.",
+                Setting::Recordsize => {
+                    "Applies to files created afterwards; existing files keep their record size."
+                }
+                Setting::Quota => {
+                    "A hard limit on the space this dataset, its descendants and their snapshots can use. Writes fail once it is reached."
+                }
+                Setting::Reservation => {
+                    "Guarantees space to this dataset and its descendants. It counts against the pool and ancestor quotas, and differs from refreservation."
+                }
+            };
+            match plan.value.as_deref() {
+                Some("none") => format!(
+                    "{effect} none removes it; OpenZFS then reports a local value of 0."
+                ),
+                _ => effect.into(),
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_with_spaces_are_quoted_for_display() {
+        let args = vec!["snapshot".into(), "--".into(), "tank/my data@daily".into()];
+        assert_eq!(
+            shell(&args),
+            "/usr/sbin/zfs snapshot -- 'tank/my data@daily'"
+        );
+    }
+}

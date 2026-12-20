@@ -13,6 +13,7 @@ pub mod live;
 pub mod maintenance;
 pub mod metrics;
 pub mod pam;
+mod preview;
 pub mod session;
 pub mod task;
 mod view;
