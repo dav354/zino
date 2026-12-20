@@ -2,7 +2,7 @@
 
 ## Scope so far
 
-This covers snapshot inventory, the helper's dataset grant and its snapshot operation. The browser cannot request a dataset write yet, and the helper has not created a snapshot in the guest. The [native probe](../../../tests/vm/README.md#dataset-writes-for-03) used OpenZFS directly and a literal sudo rule for `echo`. It does not establish that the helper enforces dataset permissions or that browser writes work.
+This covers snapshot inventory, the helper's dataset grant and its snapshot and property operations. The browser cannot request a dataset write yet, and the helper has not changed a dataset in the guest. Property fixtures add the `atime`, `recordsize` and `reservation` values and `-` shapes the [native probe](../../../tests/vm/README.md#dataset-writes-for-03) observed to the inventory capture, and Zstandard as `enabled` on `tank`. The [native probe](../../../tests/vm/README.md#dataset-writes-for-03) used OpenZFS directly and a literal sudo rule for `echo`. It does not establish that the helper enforces dataset permissions or that browser writes work.
 
 ## zfs-inventory
 
@@ -39,6 +39,18 @@ The peer check precedes any parsing, so `other_peers_are_refused_before_reading_
 | Invalid snapshot name or incomplete list | `snapshot_plans_outside_the_grant_or_malformed_run_nothing` and `oversized_plans_are_detected_before_sending_and_refused_on_the_socket`: `fits` rejects an oversized plan; the socket refuses one without running anything.                                                                                              |
 | Native refusal or uncertain result       | `failed_or_unconfirmed_snapshots_are_never_reported_as_done`: a native failure, a partial readback and a failed readback are never reported as done, and nothing is retried.                                                                                                                                             |
 
+| Scenario (properties)              | Evidence so far                                                                                                                                                                                                                                                                                                              |
+| ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Override an inherited value        | `overriding_an_inherited_value_runs_one_set_and_verifies_the_local_source`: `compression=zstd` on `tank/media` lists `tank`, `tank/media` and `tank/media/photos`, runs one `zfs set --` and verifies the local source. The preview text follows.                                                                            |
+| Return to inheritance              | `returning_to_inheritance_expects_the_nearest_local_ancestor_or_the_default`: `zfs inherit --` for one property, verified against the nearest local ancestor or the default source. A value still reported as local is unverified.                                                                                           |
+| Override shields a branch          | The plan rows carry each descendant's source and the command names only the selected dataset. Distinguishing the branches in the preview follows.                                                                                                                                                                            |
+| Change access time or record size  | `access_time_and_record_size_are_verified_like_any_local_value`.                                                                                                                                                                                                                                                             |
+| Set or clear space limits          | `clearing_a_limit_expects_a_local_zero_not_the_default` and `unsupported_targets_values_and_inheritance_are_never_planned`: quota and reservation are never inherited, a volume takes a reservation but no quota.                                                                                                            |
+| Clear a local limit                | `clearing_a_limit_expects_a_local_zero_not_the_default`: a default zero after `none` is unverified. [host.rs](../../../crates/zfsui/tests/host.rs) `the_settable_query_and_decoder_match_the_dataset_probe` decodes the local zero the guest reported.                                                                       |
+| Inheritance changed after preview  | `property_plans_that_are_stale_ambiguous_or_unsupported_run_nothing`: a changed ancestor value and a descendant's source-only change both refuse with `stale`.                                                                                                                                                               |
+| Unsupported property or value      | The same test and `unsupported_targets_values_and_inheritance_are_never_planned`: wrong dataset type, invalid values, received sources, disabled features, a low or unknown host record size limit and a read-only pool. Unit test `only_canonical_values_are_accepted` in [change.rs](../../../crates/zfsui/src/change.rs). |
+| Native refusal or uncertain result | `a_native_refusal_reports_the_rows_without_success`: an unsatisfiable reservation reports the rows read afterwards.                                                                                                                                                                                                          |
+
 ## explorer-access, partial
 
 | Scenario                     | Evidence so far                                                                                                                                                                                                                                                              |
@@ -47,6 +59,7 @@ The peer check precedes any parsing, so `other_peers_are_refused_before_reading_
 
 ## Checks
 
+- After 2.4, `just fmt`, `just check` and `git diff --check`: 198 Rust tests and all 12 OpenSpec items passed. Nix omitted aarch64 Linux.
 - After 2.3, `just fmt`, `just check` and `git diff --check`: 189 Rust tests and all 12 OpenSpec items passed. Nix omitted aarch64 Linux.
 - After 2.2, `just fmt`, `just check` and `git diff --check`: 179 Rust tests, Clippy, fixtures, formatting and all 12 OpenSpec items passed. The operator documentation for `--datasets` follows with the first write.
 - At 2.1, `just fmt`, `just check` and `git diff --check` on x86_64 Linux: 175 Rust tests, Clippy, fixtures, formatting and all 12 OpenSpec items passed. Nix omitted aarch64 Linux.

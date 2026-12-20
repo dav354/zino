@@ -23,6 +23,9 @@ const JOURNALCTL: &str = "/usr/bin/journalctl";
 const JOURNAL_FIELDS: &str = "--output-fields=MESSAGE,UNIT,MESSAGE_ID,_UID,_PID";
 const DATASET_COLUMNS: &str = "name,guid,type,used,available,referenced,mounted,mountpoint,volsize";
 const DATASET_PROPERTIES: &str = "guid,compression,quota,encryption,keystatus";
+const SETTABLE: &str = "guid,compression,atime,recordsize,quota,reservation";
+/// Read by the helper before a large record size; not a [`Query`].
+pub const MAX_RECORDSIZE: &str = "/sys/module/zfs/parameters/zfs_max_recordsize";
 
 /// The complete set of host queries the explorer may run.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -33,6 +36,8 @@ pub enum Query {
     PoolFeatures,
     DatasetList,
     DatasetProperties,
+    /// The properties a reviewed change may set, with their sources.
+    Settable,
     /// Snapshots of exactly this dataset.
     Snapshots(String),
     /// Snapshots of this dataset and every descendant.
@@ -54,6 +59,7 @@ impl Query {
             Self::Version
             | Self::DatasetList
             | Self::DatasetProperties
+            | Self::Settable
             | Self::Snapshots(_)
             | Self::SnapshotTree(_) => ZFS,
             Self::TaskUnits => SYSTEMCTL,
@@ -78,6 +84,7 @@ impl Query {
             Self::DatasetProperties => {
                 &["get", "-jp", "-t", "filesystem,volume", DATASET_PROPERTIES]
             }
+            Self::Settable => &["get", "-jp", "-t", "filesystem,volume", SETTABLE],
             Self::Snapshots(name) | Self::SnapshotTree(name) => {
                 let depth: &[&str] = match self {
                     Self::Snapshots(_) => &["-d", "1"],

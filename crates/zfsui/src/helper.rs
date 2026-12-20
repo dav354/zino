@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
 
-use crate::change::{Snapshot, in_subtree};
+use crate::change::{PropertyChange, Row, Snapshot, in_subtree, property_rows};
 use crate::dataset::{self, valid_name};
 use crate::host::{self, OpenZfs, Query, Run, Runner};
 use crate::maintenance::{Observed, Op, observe, valid_pool_name};
@@ -88,6 +88,8 @@ pub enum DatasetOp {
     Scope,
     /// Create the listed snapshots under the grant the plan was made with.
     Snapshot { grant: Grant, plan: Snapshot },
+    /// Set or inherit one property under the grant the plan was made with.
+    Property { grant: Grant, plan: PropertyChange },
 }
 
 impl DatasetRequest {
@@ -102,6 +104,13 @@ impl DatasetRequest {
         Self {
             version: DATASET_VERSION,
             op: DatasetOp::Snapshot { grant, plan },
+        }
+    }
+
+    pub fn property(grant: Grant, plan: PropertyChange) -> Self {
+        Self {
+            version: DATASET_VERSION,
+            op: DatasetOp::Property { grant, plan },
         }
     }
 }
@@ -186,6 +195,8 @@ pub enum Reason {
     Exists,
     /// The command succeeded but the result could not be read back.
     Unverified,
+    /// The pool, dataset type, a feature or a source does not support this value.
+    Unsupported,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -204,6 +215,9 @@ pub struct Response {
     /// Planned snapshots found afterwards, with native creation time in Unix seconds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub created: Option<BTreeMap<String, u64>>,
+    /// The property's rows after a change, as the helper read them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rows: Option<Vec<Row>>,
 }
 
 /// Native access as root. The live implementation is [`System`].
@@ -213,6 +227,8 @@ pub trait Root: Send + Sync + 'static {
     fn zfs(&self, args: Vec<String>) -> impl Future<Output = Run> + Send;
     /// One of the fixed read queries, as root.
     fn read(&self, query: Query) -> impl Future<Output = Run> + Send;
+    /// The host's largest record size in bytes.
+    fn max_recordsize(&self) -> impl Future<Output = Option<u64>> + Send;
 }
 
 /// Fixed absolute paths, a cleared environment and the usual limits.
@@ -242,6 +258,12 @@ impl Root for System {
     async fn read(&self, query: Query) -> Run {
         OpenZfs.run(query).await
     }
+
+    async fn max_recordsize(&self) -> Option<u64> {
+        // A sysfs read does not block.
+        let text = std::fs::read_to_string(host::MAX_RECORDSIZE).ok()?;
+        text.strip_suffix('\n')?.parse().ok()
+    }
 }
 
 fn refuse(read_only: bool, reason: Reason, observed: Option<Observed>) -> Response {
@@ -252,6 +274,7 @@ fn refuse(read_only: bool, reason: Reason, observed: Option<Observed>) -> Respon
         observed,
         scope: None,
         created: None,
+        rows: None,
     }
 }
 
@@ -298,12 +321,106 @@ async fn datasets(
                 observed: None,
                 scope: grant.cloned(),
                 created: None,
+                rows: None,
             }
         }
         DatasetOp::Snapshot {
             grant: planned,
             plan,
         } => snapshot(root, read_only, grant, &planned, &plan).await,
+        DatasetOp::Property {
+            grant: planned,
+            plan,
+        } => property(root, read_only, grant, &planned, &plan).await,
+    }
+}
+
+/// Check the plan's rows, the dataset type and the pool, then run one `zfs set` or `zfs inherit`.
+async fn property(
+    root: &impl Root,
+    read_only: bool,
+    grant: Option<&Grant>,
+    planned: &Grant,
+    plan: &PropertyChange,
+) -> Response {
+    let refuse = |reason| refuse(read_only, reason, None);
+    if read_only {
+        return refuse(Reason::ReadOnly);
+    }
+    let Some(grant) = grant.filter(|g| *g == planned) else {
+        return refuse(Reason::NotGranted);
+    };
+    if !plan.well_formed() {
+        return refuse(Reason::BadRequest);
+    }
+    if !in_subtree(&plan.dataset, &grant.name) {
+        return refuse(Reason::NotGranted);
+    }
+    if let Err(reason) = recheck(root, grant).await {
+        return refuse(reason);
+    }
+    let Ok(settable) = dataset::settable(root.read(Query::Settable).await.capture()) else {
+        return refuse(Reason::StatusFailed);
+    };
+    // Any change to an ancestor, the dataset or a descendant, even of the source alone.
+    if property_rows(&settable, &plan.dataset, plan.setting).as_ref() != Some(&plan.rows) {
+        return refuse(Reason::Stale);
+    }
+    if plan.ambiguous() {
+        return refuse(Reason::Unsupported);
+    }
+    if !plan.changes() {
+        return refuse(Reason::NotAllowed);
+    }
+    let Ok(features) =
+        crate::discovery::pool_features(root.read(Query::PoolFeatures).await.capture(), None)
+    else {
+        return refuse(Reason::StatusFailed);
+    };
+    let Some(pool) = grant
+        .pool_guid
+        .parse()
+        .ok()
+        .and_then(|g: u64| features.get(&g))
+    else {
+        return refuse(Reason::ScopeChanged);
+    };
+    if pool.readonly.as_deref() != Some("off") {
+        return refuse(Reason::Unsupported);
+    }
+    if let Some(value) = &plan.value {
+        // Never enable a feature to make a plan work.
+        if let Some(feature) = plan.setting.feature(value)
+            && pool.flags.get(feature).is_none_or(|f| f == "disabled")
+        {
+            return refuse(Reason::Unsupported);
+        }
+        if plan.setting == crate::change::Setting::Recordsize
+            && root
+                .max_recordsize()
+                .await
+                .is_none_or(|max| value.parse().is_ok_and(|v: u64| v > max))
+        {
+            return refuse(Reason::Unsupported);
+        }
+    }
+    let result = root.zfs(plan.args()).await;
+    let after = dataset::settable(root.read(Query::Settable).await.capture())
+        .ok()
+        .and_then(|now| property_rows(&now, &plan.dataset, plan.setting));
+    let reason = match (&result, &after) {
+        (Run::Error(_), _) => Some(Reason::CommandFailed),
+        (Run::Success { .. }, Some(rows)) if plan.verified(rows) => None,
+        (Run::Success { .. }, _) => Some(Reason::Unverified),
+    };
+    Response {
+        ok: reason.is_none(),
+        read_only,
+        reason,
+        observed: None,
+        scope: None,
+        created: None,
+        rows: after,
     }
 }
 
@@ -376,6 +493,7 @@ async fn snapshot(
         observed: None,
         scope: None,
         created,
+        rows: None,
     }
 }
 
@@ -394,6 +512,7 @@ async fn maintain(root: &impl Root, read_only: bool, line: &[u8]) -> Response {
             observed: None,
             scope: None,
             created: None,
+            rows: None,
         };
     }
     let Some(op) = Op::parse(&request.op) else {
@@ -434,6 +553,7 @@ async fn maintain(root: &impl Root, read_only: bool, line: &[u8]) -> Response {
             observed: after,
             scope: None,
             created: None,
+            rows: None,
         },
         Run::Error(_) => refuse(read_only, Reason::CommandFailed, after),
     }
@@ -588,6 +708,20 @@ fn describe(line: &[u8]) -> String {
                 format!(
                     "op=dataset.snapshot dataset={dataset} targets={}",
                     plan.targets.len()
+                )
+            }
+            DatasetOp::Property { plan, .. } => {
+                let dataset = Some(plan.dataset.as_str())
+                    .filter(|name| valid_name(name))
+                    .unwrap_or("?");
+                let action = if plan.value.is_some() {
+                    "set"
+                } else {
+                    "inherit"
+                };
+                format!(
+                    "op=dataset.{action} dataset={dataset} property={}",
+                    plan.setting.name()
                 )
             }
         },

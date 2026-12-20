@@ -268,3 +268,39 @@ fn the_snapshot_command_matches_the_atomic_guest_probe() {
         .collect();
     assert_eq!(serde_json::json!(ours), argv);
 }
+
+#[test]
+fn the_settable_query_and_decoder_match_the_dataset_probe() {
+    let probe = common::dataset_probe("properties-root");
+    let argv: Vec<_> = std::iter::once(Query::Settable.program())
+        .chain(Query::Settable.args())
+        .collect();
+    assert_eq!(serde_json::json!(argv), probe["argv"]);
+    let stdout = probe["stdout"].as_str().unwrap().as_bytes();
+    let capture = zfsui::zpool::Capture::Success {
+        stdout,
+        stderr: b"",
+    };
+    let read = zfsui::dataset::settable(capture).unwrap();
+    use zfsui::change::Setting::*;
+    let keys = |name: &str| read[name].values.keys().copied().collect::<Vec<_>>();
+    assert_eq!(
+        keys("tank/media"),
+        [Compression, Atime, Recordsize, Quota, Reservation]
+    );
+    // A volume reports `-` for the filesystem-only properties.
+    assert_eq!(keys("tank/media/volume"), [Compression, Reservation]);
+    // After clearing, the dataset probe saw a local zero.
+    let cleared = common::dataset_probe("restored");
+    let stdout = cleared["stdout"].as_str().unwrap().as_bytes();
+    let read = zfsui::dataset::settable(zfsui::zpool::Capture::Success {
+        stdout,
+        stderr: b"",
+    })
+    .unwrap();
+    let quota = &read["tank/media"].values[&Quota];
+    assert_eq!(
+        (quota.value.as_str(), &quota.source),
+        ("0", &zfsui::dataset::Source::Local)
+    );
+}

@@ -274,7 +274,7 @@ struct Features {
     properties: BTreeMap<String, Property>,
 }
 
-fn pool_features(
+pub(crate) fn pool_features(
     capture: Capture<'_>,
     listed: Option<&[PoolSummary]>,
 ) -> Result<BTreeMap<u64, PoolFeatures>, ReadError> {

@@ -704,6 +704,9 @@ fn refusal(reason: Reason) -> &'static str {
         Reason::Unverified => {
             "The helper ran the command, but the result could not be read back. Check the dataset before retrying."
         }
+        Reason::Unsupported => {
+            "The pool, dataset type, a pool feature or a received or temporary value does not allow this change. Nothing ran."
+        }
         Reason::ScopeChanged => {
             "The dataset granted to the helper was renamed, replaced or removed. Restart the helper. Nothing ran."
         }

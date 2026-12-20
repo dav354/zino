@@ -48,7 +48,7 @@ pub struct Property<T> {
     pub source: Source,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "data", rename_all = "snake_case")]
 pub enum Source {
     Local,
@@ -238,6 +238,35 @@ pub(crate) async fn observe_snapshots(
         return Err(ReadError::InconsistentIdentity);
     }
     Ok(rows)
+}
+
+/// The properties a reviewed change may touch, as one dataset reports them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Settable {
+    pub guid: u64,
+    /// Only the properties that apply to this type; `-` is omitted.
+    pub values: BTreeMap<crate::change::Setting, Property<String>>,
+}
+
+pub fn settable(capture: Capture<'_>) -> Result<BTreeMap<String, Settable>, ReadError> {
+    decode(capture, "zfs get", |record, guid| {
+        if !matches!(record.kind.as_str(), "FILESYSTEM" | "VOLUME") {
+            return Err(ReadError::InvalidOutput);
+        }
+        let mut values = BTreeMap::new();
+        for setting in crate::change::SETTINGS {
+            let key = setting.name();
+            let field = record.field(key)?;
+            if field.value == "-" {
+                if field.source.0.kind != "NONE" {
+                    return Err(ReadError::InvalidOutput);
+                }
+                continue;
+            }
+            values.insert(setting, record.text(key)?);
+        }
+        Ok(Settable { guid, values })
+    })
 }
 
 pub(crate) fn list(capture: Capture<'_>) -> Result<BTreeMap<String, Dataset>, ReadError> {

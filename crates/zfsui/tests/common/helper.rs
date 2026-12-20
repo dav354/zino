@@ -21,6 +21,7 @@ pub struct Fake {
     pub readings: Mutex<HashMap<Query, Run>>,
     /// Readings that replace the above once a `zfs` command ran.
     pub after_zfs: Mutex<HashMap<Query, Run>>,
+    pub max_recordsize: Option<u64>,
 }
 
 impl Fake {
@@ -36,6 +37,8 @@ impl Fake {
             command: ok(b""),
             readings: Mutex::new(HashMap::new()),
             after_zfs: Mutex::new(HashMap::new()),
+            // The guest read 16 MiB.
+            max_recordsize: Some(16 << 20),
         }
     }
 
@@ -43,9 +46,18 @@ impl Fake {
     pub fn inventory(statuses: &[&str]) -> Self {
         let fake = Self::new(statuses);
         let guest = super::guest();
-        for query in [Query::PoolList, Query::DatasetList] {
+        for query in [Query::PoolList, Query::DatasetList, Query::PoolFeatures] {
             fake.set(query.clone(), guest.replies[&query].clone());
         }
+        // The trimmed feature fixture omits Zstandard; tank had it enabled in the dataset probe.
+        fake.edit(Query::PoolFeatures, |doc| {
+            doc["pools"]["tank"]["properties"]["feature@zstd_compress"] =
+                serde_json::json!({"value": "enabled", "source": {"type": "LOCAL", "data": "-"}});
+        });
+        fake.set(
+            Query::Settable,
+            settable(&guest.replies[&Query::DatasetProperties]),
+        );
         fake
     }
 
@@ -91,6 +103,10 @@ impl Root for Fake {
         self.command.clone()
     }
 
+    async fn max_recordsize(&self) -> Option<u64> {
+        self.max_recordsize
+    }
+
     async fn read(&self, query: Query) -> Run {
         let readings = self.readings.lock().unwrap();
         readings
@@ -98,6 +114,31 @@ impl Root for Fake {
             .cloned()
             .unwrap_or(Run::Error(zfsui::zpool::ReadError::Unavailable))
     }
+}
+
+/// The inventory's properties as the settable query reports them, with the
+/// defaults and `-` values the dataset probe observed for each type.
+pub fn settable(properties: &Run) -> Run {
+    let Run::Success { stdout, .. } = properties else {
+        panic!("no property reading")
+    };
+    let mut doc: serde_json::Value = serde_json::from_slice(stdout).unwrap();
+    let property = |value: &str, source: &str| serde_json::json!({"value": value, "source": {"type": source, "data": "-"}});
+    for record in doc["datasets"].as_object_mut().unwrap().values_mut() {
+        let volume = record["type"] == "VOLUME";
+        let props = record["properties"].as_object_mut().unwrap();
+        props.remove("encryption");
+        props.remove("keystatus");
+        let (atime, recordsize) = if volume {
+            (property("-", "NONE"), property("-", "NONE"))
+        } else {
+            (property("on", "DEFAULT"), property("131072", "DEFAULT"))
+        };
+        props.insert("atime".into(), atime);
+        props.insert("recordsize".into(), recordsize);
+        props.insert("reservation".into(), property("0", "DEFAULT"));
+    }
+    ok(&serde_json::to_vec(&doc).unwrap())
 }
 
 /// A fresh directory for one socket test, removed afterwards.
