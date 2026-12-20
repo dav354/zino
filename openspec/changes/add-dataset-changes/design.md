@@ -1,6 +1,6 @@
 # Dataset change design
 
-**Reviewed for the native lab only.** The [scope decision](../../../docs/decisions/0023-dataset-write-scope.md) and [scenarios](proposal.md#capabilities) define who can write and what the operator can do. Keep the existing unprivileged HTTP process and foreground helper. No configuration file, new service, direct browser access to the socket or persistent permission changes.
+**Approved for implementation.** The [scope decision](../../../docs/decisions/0023-dataset-write-scope.md) and [scenarios](proposal.md#capabilities) define who can write and what the operator can do. Keep the existing unprivileged HTTP process and foreground helper. No configuration file, new service, direct browser access to the socket or persistent permission changes.
 
 ## Check the native contract first
 
@@ -23,7 +23,7 @@ Use one `zfs snapshot -- tank/media@daily tank/media/photos@daily` rather than `
 
 ## Properties
 
-Proposed input subset, subject to native capabilities:
+Supported inputs, subject to native capabilities:
 
 | Property      | Targets            | Inputs                                     | Preview                                                                            |
 | ------------- | ------------------ | ------------------------------------------ | ---------------------------------------------------------------------------------- |
