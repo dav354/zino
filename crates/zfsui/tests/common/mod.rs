@@ -30,6 +30,20 @@ pub fn ok(stdout: &[u8]) -> Run {
     }
 }
 
+pub fn lifecycle_probe(name: &str) -> serde_json::Value {
+    let report: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../tests/fixtures/debian-13/openzfs-2.3.9/lifecycle.json"
+    ))
+    .unwrap();
+    report["probes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["name"] == name)
+        .unwrap()
+        .clone()
+}
+
 pub fn dataset_probe(name: &str) -> serde_json::Value {
     let report: serde_json::Value = serde_json::from_str(include_str!(
         "../../../../tests/fixtures/debian-13/openzfs-2.3.9/datasets.json"

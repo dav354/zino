@@ -1,6 +1,6 @@
 # Dataset lifecycle design
 
-**Reviewed and probed; implementation needs approval.** Reuse the [dataset change design](../archive/2026-12-20-add-dataset-changes/design.md): plain forms, fresh unprivileged previews, single-use session plans for two minutes, re-reading in `serve` and independent checks in the helper. Every target lies inside the [explicit grant](../../../docs/decisions/0023-dataset-write-scope.md). This change adds destructive steps, file access and secrets.
+**Reviewed, probed and approved for implementation.** Reuse the [dataset change design](../archive/2026-12-20-add-dataset-changes/design.md): plain forms, fresh unprivileged previews, single-use session plans for two minutes, re-reading in `serve` and independent checks in the helper. Every target lies inside the [explicit grant](../../../docs/decisions/0023-dataset-write-scope.md). This change adds destructive steps, file access and secrets.
 
 ## Native contract
 

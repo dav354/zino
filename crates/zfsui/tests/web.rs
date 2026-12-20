@@ -592,10 +592,11 @@ async fn a_vanished_selection_is_explained_and_never_replaced() {
     }
     // All subsequent misses reuse the same fixed probes; no target reaches a command.
     let calls = h.recorder.calls();
-    assert_eq!(calls.len(), 7 * 2 + 1);
+    assert_eq!(calls.len(), 7 * 2 + 2);
     assert_eq!(calls[6], Query::TaskStatus);
     assert_eq!(calls[7], Query::Snapshots("tank/media/photos".into()));
-    assert_eq!(calls[..7], calls[8..]);
+    assert_eq!(calls[8], Query::Dependencies("tank/media/photos".into()));
+    assert_eq!(calls[..7], calls[9..]);
 }
 
 #[tokio::test(start_paused = true)]

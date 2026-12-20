@@ -356,11 +356,20 @@ async fn live_page<R: Runner, V: Verifier>(
         Target::Dataset(name) => {
             let snapshots =
                 crate::dataset::observe_snapshots(&app.runner, &found.datasets, &name).await;
+            let dependencies =
+                crate::dataset::observe_dependencies(&app.runner, &found.datasets, &name).await;
             let changes = match app.writes.get() {
                 Some(_) => datasets::changes(app, &found, &name).await,
                 None => None,
             };
-            view::dataset(&found, frame(name.clone()), &name, snapshots, changes)
+            view::dataset(
+                &found,
+                frame(name.clone()),
+                &name,
+                snapshots,
+                dependencies,
+                changes,
+            )
         }
     }
 }
@@ -416,6 +425,7 @@ async fn demo_dataset(uri: Uri, Path(name): Path<String>) -> Response {
         demo_frame(&found, uri, &name),
         &name,
         Ok(demo::snapshots(&name)),
+        Ok(Default::default()),
         None,
     )
 }

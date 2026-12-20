@@ -708,8 +708,17 @@ struct DatasetPage<'a> {
     properties: Vec<Fact>,
     note: Option<String>,
     properties_note: Option<String>,
-    snapshots: Result<Vec<(String, String)>, String>,
+    snapshots: Result<Vec<SnapshotRow>, String>,
+    dependencies_note: Option<String>,
     changes: Option<Changes>,
+}
+
+struct SnapshotRow {
+    name: String,
+    created: String,
+    /// Empty when dependencies could not be read.
+    holds: String,
+    clones: String,
 }
 
 /// The dataset page's change forms; absent in read-only mode and the demo.
@@ -727,6 +736,7 @@ pub(crate) fn dataset(
     frame: Frame<'_>,
     name: &str,
     snapshots: Result<crate::dataset::Snapshots, ReadError>,
+    dependencies: Result<crate::dataset::Dependencies, ReadError>,
     changes: Option<Changes>,
 ) -> Response {
     let stale = &found.stale;
@@ -776,6 +786,22 @@ pub(crate) fn dataset(
         bytes("available", dataset.available_bytes),
         bytes("referenced", dataset.referenced_bytes),
     ]);
+    if let Ok(deps) = &dependencies {
+        facts.push(bytes("usedbysnapshots", deps.used_by_snapshots));
+        for (fact, value) in [
+            ("origin", &deps.origin),
+            ("encryptionroot", &deps.encryption_root),
+        ] {
+            if let Some(value) = value {
+                facts.push(Fact {
+                    name: fact,
+                    value: value.clone(),
+                    bytes: None,
+                    source: None,
+                });
+            }
+        }
+    }
     let mut properties_note = properties.note("dataset properties");
     let mut rows = Vec::new();
     match properties.data.and_then(|p| p.get(name)) {
@@ -820,7 +846,20 @@ pub(crate) fn dataset(
         snapshots: snapshots
             .map(|rows| {
                 rows.into_iter()
-                    .map(|(name, time)| (name, rfc3339(time)))
+                    .map(|(name, time)| {
+                        let deps = dependencies.as_ref().ok().map(|d| d.snapshots.get(&name));
+                        let (holds, clones) = match deps {
+                            None => ("unknown".into(), "unknown".into()),
+                            Some(None) => ("0".into(), String::new()),
+                            Some(Some(s)) => (s.holds.to_string(), s.clones.join(", ")),
+                        };
+                        SnapshotRow {
+                            created: rfc3339(time),
+                            name,
+                            holds,
+                            clones,
+                        }
+                    })
                     .collect()
             })
             .map_err(|error| {
@@ -830,6 +869,13 @@ pub(crate) fn dataset(
                     explain(error)
                 )
             }),
+        dependencies_note: dependencies.as_ref().err().map(|error| {
+            format!(
+                "Could not read clones, holds and encryption: {}. {}",
+                describe(*error),
+                explain(*error)
+            )
+        }),
         changes,
         frame,
     };

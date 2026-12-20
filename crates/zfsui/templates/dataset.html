@@ -45,6 +45,8 @@
     value.</small
   >
 </p>
+{% endif %} {% if let Some(note) = dependencies_note %}
+<p role="alert">{{ note }}</p>
 {% endif %}
 
 <h2>Snapshots</h2>
@@ -58,13 +60,17 @@
     <tr>
       <th>Name</th>
       <th>Created (UTC)</th>
+      <th>Holds</th>
+      <th>Clones</th>
     </tr>
   </thead>
   <tbody>
-    {% for (name, created) in rows %}
-    <tr>
-      <td>{{ name }}</td>
-      <td><time datetime="{{ created }}">{{ created }}</time></td>
+    {% for row in rows %}
+    <tr data-holds="{{ row.holds }}">
+      <td>{{ row.name }}</td>
+      <td><time datetime="{{ row.created }}">{{ row.created }}</time></td>
+      <td>{{ row.holds }}</td>
+      <td>{{ row.clones }}</td>
     </tr>
     {% endfor %}
   </tbody>

@@ -1,6 +1,6 @@
 # Create, remove, recover and encrypt datasets
 
-**Status: proposed for [0.3](../../../ROADMAP.md#03--controlled-zfs-writes) after [CLI previews](../../specs/cli-previews/spec.md). Scope reviewed and [native probe](../../../tests/vm/README.md#dataset-lifecycle-for-03) complete. Implementation needs approval.**
+**Status: in progress for [0.3](../../../ROADMAP.md#03--controlled-zfs-writes) after [CLI previews](../../specs/cli-previews/spec.md). Scope reviewed and [native probe](../../../tests/vm/README.md#dataset-lifecycle-for-03) complete. Implementation approved.**
 
 ## Why
 

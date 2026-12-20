@@ -240,6 +240,98 @@ pub(crate) async fn observe_snapshots(
     Ok(rows)
 }
 
+/// What depends on a dataset or its snapshots, read without privileges.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Dependencies {
+    /// The snapshot this dataset was cloned from.
+    pub origin: Option<String>,
+    pub used_by_snapshots: u64,
+    pub encryption_root: Option<String>,
+    /// Clones and user holds per snapshot, keyed by full name.
+    pub snapshots: BTreeMap<String, SnapshotDependencies>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SnapshotDependencies {
+    pub clones: Vec<String>,
+    pub holds: u64,
+}
+
+fn optional(value: &str) -> Option<String> {
+    (value != "-").then(|| value.to_owned())
+}
+
+fn dependencies(capture: Capture<'_>, target: &str, guid: u64) -> Result<Dependencies, ReadError> {
+    enum Entry {
+        Own(Option<String>, u64, Option<String>),
+        Snapshot(SnapshotDependencies),
+        /// A child dataset; `-d 1` includes them.
+        Other,
+    }
+    let entries = decode(capture, "zfs get", |record, found| {
+        if record.name == target {
+            if found != guid || record.kind == "SNAPSHOT" {
+                return Err(ReadError::InconsistentIdentity);
+            }
+            return Ok(Entry::Own(
+                optional(record.value("origin")?),
+                decimal(record.value("usedbysnapshots")?)?,
+                optional(record.value("encryptionroot")?),
+            ));
+        }
+        if record.kind != "SNAPSHOT" || record.dataset.as_deref() != Some(target) {
+            return Ok(Entry::Other);
+        }
+        let clones = match record.value("clones")? {
+            "-" => Vec::new(),
+            list => list.split(',').map(str::to_owned).collect(),
+        };
+        if clones.iter().any(|c| !valid_name(c)) {
+            return Err(ReadError::InvalidOutput);
+        }
+        let holds = decimal(record.value("userrefs")?)?;
+        Ok(Entry::Snapshot(SnapshotDependencies { clones, holds }))
+    })?;
+    let mut deps = None;
+    let mut snapshots = BTreeMap::new();
+    for (name, entry) in entries {
+        match entry {
+            Entry::Own(origin, used_by_snapshots, encryption_root) => {
+                deps = Some(Dependencies {
+                    origin,
+                    used_by_snapshots,
+                    encryption_root,
+                    snapshots: BTreeMap::new(),
+                })
+            }
+            Entry::Snapshot(snapshot) => {
+                snapshots.insert(name, snapshot);
+            }
+            Entry::Other => {}
+        }
+    }
+    // Without the dataset's own record nothing proves the snapshots belong to it.
+    let mut deps = deps.ok_or(ReadError::InconsistentIdentity)?;
+    deps.snapshots = snapshots;
+    Ok(deps)
+}
+
+/// Read the selection's dependencies; a replaced dataset is an inconsistent reading.
+pub(crate) async fn observe_dependencies(
+    runner: &impl Runner,
+    listed: &Result<BTreeMap<String, Dataset>, ReadError>,
+    selection: &str,
+) -> Result<Dependencies, ReadError> {
+    let (name, dataset) = listed
+        .as_ref()
+        .map_err(|e| *e)?
+        .get_key_value(selection)
+        .filter(|(name, _)| valid_name(name))
+        .ok_or(ReadError::InconsistentIdentity)?;
+    let result = runner.run(Query::Dependencies(name.clone())).await;
+    dependencies(result.capture(), name, dataset.guid)
+}
+
 /// The properties a reviewed change may touch, as one dataset reports them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Settable {

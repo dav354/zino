@@ -205,3 +205,55 @@ pub fn own_uid() -> u32 {
     let scratch = Scratch::new();
     std::fs::metadata(&scratch.0).unwrap().uid()
 }
+
+/// A dependency reading in the shape the lifecycle probe captured: the dataset first, then snapshots.
+pub fn dependencies(
+    dataset: &str,
+    guid: &str,
+    origin: &str,
+    snapshots: &[(&str, &str, u64)],
+) -> Run {
+    let probe = super::lifecycle_probe("clones-root");
+    let mut doc: serde_json::Value =
+        serde_json::from_str(probe["stdout"].as_str().unwrap()).unwrap();
+    let property =
+        |value: &str| serde_json::json!({"value": value, "source": {"type": "NONE", "data": "-"}});
+    let mut own = doc["datasets"]["tank/media/check"].clone();
+    own["name"] = serde_json::json!(dataset);
+    own["pool"] = serde_json::json!(dataset.split('/').next().unwrap());
+    let props = own["properties"].as_object_mut().unwrap();
+    for (key, value) in [
+        ("guid", guid),
+        ("origin", origin),
+        ("clones", "-"),
+        ("userrefs", "-"),
+        ("usedbysnapshots", "1048576"),
+        ("encryptionroot", "-"),
+    ] {
+        props.insert(key.into(), property(value));
+    }
+    let template = doc["datasets"]["tank/media/docs@b"].clone();
+    let mut records = serde_json::Map::new();
+    records.insert(dataset.into(), own);
+    for (i, (name, clones, holds)) in snapshots.iter().enumerate() {
+        let mut record = template.clone();
+        record["name"] = serde_json::json!(name);
+        record["pool"] = serde_json::json!(dataset.split('/').next().unwrap());
+        record["dataset"] = serde_json::json!(dataset);
+        record["snapshot_name"] = serde_json::json!(name.split_once('@').unwrap().1);
+        let props = record["properties"].as_object_mut().unwrap();
+        for (key, value) in [
+            ("guid", (5000 + i).to_string()),
+            ("origin", "-".into()),
+            ("clones", (*clones).into()),
+            ("userrefs", holds.to_string()),
+            ("usedbysnapshots", "-".into()),
+            ("encryptionroot", "-".into()),
+        ] {
+            props.insert(key.into(), property(&value));
+        }
+        records.insert((*name).into(), record);
+    }
+    doc["datasets"] = serde_json::Value::Object(records);
+    super::ok(&serde_json::to_vec(&doc).unwrap())
+}
