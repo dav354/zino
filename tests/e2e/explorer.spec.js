@@ -844,7 +844,18 @@ test("dataset changes stay inside the helper's subtree and match root", async ({
   browser,
 }) => {
   test.setTimeout(180000);
-  step("datasets");
+  const { cli } = step("datasets");
+  expect(cli.unchanged).toBe(true);
+  expect(cli["plan-scrub"]).toMatchObject({ exit: 0, err: "" });
+  expect(cli["plan-scrub"].out).toContain("/usr/sbin/zpool scrub -- tank");
+  expect(cli["plan-inherit"].exit).toBe(0);
+  expect(cli["plan-taken"].exit).toBe(3);
+  expect(cli["plan-taken"].err).toContain(
+    "Already exists: tank/media/photos@taken",
+  );
+  expect(cli["plan-root"].exit).toBe(1);
+  expect(cli["plan-root"].err).toContain("refusing to run as root");
+  expect(cli["plan-root"].out).toBe("");
   const page = await browser.newPage({ javaScriptEnabled: false });
   await signIn(page);
   const access = page.locator("[data-access]");
@@ -900,6 +911,9 @@ test("dataset changes stay inside the helper's subtree and match root", async ({
   await expect(effect.first()).toHaveText(
     "tank/media: zstd (Local) → lz4 (Inherited from tank)",
   );
+  // The terminal previewed the same change before the browser.
+  for (const line of await effect.allTextContents())
+    expect(cli["plan-inherit"].out).toContain(`  ${line}\n`);
   await expect(page.locator("[data-command]")).toHaveText(
     "/usr/sbin/zfs inherit -- compression tank/media",
   );

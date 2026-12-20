@@ -171,6 +171,13 @@ peer_commands() {
     cli peer-root root /usr/bin/python3 /usr/local/lib/zfsui-lab/peer.py "$sock"
     cli peer-alice alice /usr/bin/python3 /usr/local/lib/zfsui-lab/peer.py "$sock"
 }
+# Previews as an SSH user would run them, next to the browser; root is refused.
+plan_commands() {
+    cli plan-scrub alice /usr/local/bin/zfsui plan scrub start tank
+    cli plan-inherit alice /usr/local/bin/zfsui plan inherit tank/media compression
+    cli plan-taken alice /usr/local/bin/zfsui plan snapshot tank/media@taken --recursive
+    cli plan-root root /usr/local/bin/zfsui plan scrub start tank
+}
 follow_commands() {
     cli tasks alice /usr/local/bin/zfsui tasks
     cli follow alice timeout --preserve-status -s INT 6 /usr/local/bin/zfsui tasks follow
@@ -305,6 +312,7 @@ while IFS= read -r step <&3; do
             zfs create tank/media-old
             zfs snapshot -- tank/media/photos@taken
             start_helper --datasets tank/media
+            cli_check plan_commands
             ;;
         ssh-atime) zfs set atime=on tank ;;
         replace-root)
