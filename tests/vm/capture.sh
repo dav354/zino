@@ -56,7 +56,7 @@ extra=()
 disk=
 case $scenario in
     tasks | helper) disk=,discard=unmap,throttling.bps-read=8388608 ;;
-    e2e) disk=,throttling.bps-read=2097152 ;;
+    e2e) disk=,discard=unmap,throttling.bps-read=2097152 ;;
 esac
 if [[ $scenario == @(zfs|e2e|tasks|metrics|helper) ]]; then
     for name in mirror1 mirror2; do
@@ -129,9 +129,20 @@ case $scenario in
         ]' ;;
     e2e) check='.running_until_stop and .exit_after_sigterm == 0 and .storage_unchanged and
         .changed_files == [] and .password_logged == false and
-        .restart_exits == [0, 0] and .traced_calls > 0 and .outgoing == 0 and
+        .restart_exits == [0, 0, 0] and .traced_calls > 0 and .outgoing == 0 and
         .steps == ["inventory", "change", "remove", "deny", "allow",
-          "scrub", "restart", "pause", "resume", "journal", "unit", "empty"]' ;;
+          "scrub", "restart", "pause", "resume", "journal", "unit",
+          "helper", "observe", "observe", "ssh-resume", "observe", "observe", "observe", "observe",
+          "observe", "observe", "observe", "observe", "peer", "helper-ro", "helper-stop", "empty"] and
+        .helper_exits == [0, 0] and
+        (.allowed_writes | map(sub("^> [0-9.:-]+ zpool "; ""))) == [
+          "scrub -- tank", "scrub -p -- tank", "scrub -p -- tank", "scrub -- tank", "scrub -s -- tank",
+          "trim -- tank", "trim -s -- tank", "trim -- tank", "trim -c -- tank"] and
+        (.helper_log | test("op=scrub.start pool=tank result=done") and
+          test("op=scrub.pause pool=tank result=done") and test("op=scrub.stop pool=tank result=done") and
+          test("op=trim.start pool=tank result=done") and test("op=trim.suspend pool=tank result=done") and
+          test("op=trim.cancel pool=tank result=done") and test("refused peer uid=0") and
+          test("op=scrub.start pool=tank result=read_only"))' ;;
     tasks) check='.timers_present' ;;
     helper) check='(.zpool | length) == 16 and (.socket | length) == 6' ;;
     metrics) check='(.phases | map(.name)) == ["idle", "cpu", "raw-disk", "loopback", "pool"]' ;;

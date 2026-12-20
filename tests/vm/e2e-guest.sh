@@ -18,7 +18,7 @@ mount -o ro /dev/disk/by-label/cidata /mnt/seed
 printf 'deb https://deb.debian.org/debian trixie contrib\n' >/etc/apt/sources.list.d/zfs.list
 apt-get update -o APT::Update::Error-Mode=any
 apt-get install -y --no-install-recommends "linux-headers-$(uname -r)" zfs-dkms zfsutils-linux \
-    zfs-zed jq socat strace openssh-client openssh-server cargo-web rustc-web libpam0g-dev
+    zfs-zed jq socat strace openssh-client openssh-server cargo-web rustc-web libpam0g-dev sudo dmsetup
 # Keep little scrub I/O in flight so pause does not drain the test pool.
 modprobe zfs zfs_scan_vdev_limit=1048576 zfs_vdev_scrub_max_active=1
 # ZED skips its start condition while the module is missing during installation.
@@ -26,10 +26,35 @@ systemctl restart zfs-zed.service
 udevadm settle
 
 # The harness, not zfsui, prepares storage and the operator account.
-zpool create -m none tank /dev/vdb
+# Slow small discards so an unthrottled TRIM lasts through browser actions.
+dmsetup create zfsui-tank --table "0 $(blockdev --getsz /dev/vdb) delay /dev/vdb 0 0 /dev/vdb 0 10"
+echo 131072 >/sys/module/zfs/parameters/zfs_trim_extent_bytes_max
+echo 1 >/sys/module/zfs/parameters/zfs_trim_queue_limit
+zpool create -m none tank /dev/mapper/zfsui-tank
 zpool sync tank
 useradd --create-home --shell /bin/bash alice
 printf 'alice:%s\n' "$(< /mnt/seed/password)" | chpasswd
+# alice may start the write helper and nothing else as root; bob is a bystander.
+useradd --create-home --shell /bin/bash bob
+printf 'alice ALL=(root) NOPASSWD: /usr/local/bin/zfsui helper, /usr/local/bin/zfsui helper --read-only\n' \
+    >/etc/sudoers.d/zfsui-helper
+chmod 0440 /etc/sudoers.d/zfsui-helper
+visudo -cq
+# Says hello on the helper socket and prints the answer, or why it could not connect.
+mkdir -p /usr/local/lib/zfsui-lab
+cat >/usr/local/lib/zfsui-lab/peer.py <<'PY2'
+import os, socket, sys
+s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+s.settimeout(5)
+try:
+    s.connect(sys.argv[1])
+except OSError as e:
+    print(f"connect failed: {e.strerror}")
+    sys.exit(1)
+if os.getuid() != 0:
+    s.sendall(b'{"version":1,"op":"hello"}\n')
+print(s.recv(4096).decode().strip())
+PY2
 
 tar -C /opt/zfsui -xf /mnt/seed/src.tar
 (cd /opt/zfsui && cargo build --offline --locked --release --bin zfsui)
@@ -63,9 +88,19 @@ snapshot() {
     state >expected
     touch /run/marker
 }
+# Once the helper runs, zfsui may scrub and trim tank, and nothing else.
+writes=false
+allowed_write='^> [0-9.:-]+ zpool (scrub|trim)( -[psc])? -- tank$'
+: >allowed
 verify() {
     state >now
-    diff expected now >>drift || true
+    diff expected now | grep -E '^[<>]' >delta || true
+    if $writes; then
+        grep -E "$allowed_write" delta >>allowed || true
+        grep -Ev "$allowed_write" delta >>drift || true
+    else
+        cat delta >>drift
+    fi
     find /etc /home/alice /usr/local -newer /run/marker -print >>changed
 }
 # Root readings with zfsui's own arguments, for an independent comparison.
@@ -95,7 +130,7 @@ cli() {
     local name=$1 user=$2 rc=0
     shift 2
     local run=(env -i LC_ALL=C PATH=/usr/sbin:/usr/bin:/sbin:/bin)
-    [[ $user == alice ]] && run=(setpriv --reuid=alice --regid=alice --init-groups "${run[@]}")
+    [[ $user != root ]] && run=(setpriv --reuid="$user" --regid="$user" --init-groups "${run[@]}")
     "${run[@]}" "$@" >/run/cli.out 2>/run/cli.err || rc=$?
     jq -nc --arg name "$name" --argjson exit "$rc" --rawfile out /run/cli.out --rawfile err /run/cli.err \
         '{($name): {exit: $exit, out: $out, err: $err}}' >>/run/cli.parts
@@ -120,6 +155,14 @@ status_commands() {
     cli tasks alice /usr/local/bin/zfsui tasks
     cli root root /usr/local/bin/zfsui status
 }
+# Other accounts and root on alice's helper socket (ADR 0022).
+peer_commands() {
+    local sock
+    sock=/run/zfsui/$(id -u alice).sock
+    cli peer-bob bob /usr/bin/python3 /usr/local/lib/zfsui-lab/peer.py "$sock"
+    cli peer-root root /usr/bin/python3 /usr/local/lib/zfsui-lab/peer.py "$sock"
+    cli peer-alice alice /usr/bin/python3 /usr/local/lib/zfsui-lab/peer.py "$sock"
+}
 follow_commands() {
     cli tasks alice /usr/local/bin/zfsui tasks
     cli follow alice timeout --preserve-status -s INT 6 /usr/local/bin/zfsui tasks follow
@@ -130,8 +173,9 @@ snapshot
 
 # setpriv execs zfsui, so $server is the server itself and receives SIGTERM.
 # strace runs as root, attached from outside, to record zfsui's network calls.
+serve_mode=(--read-only)
 start_server() {
-    setpriv --reuid=alice --regid=alice --init-groups /usr/local/bin/zfsui serve --read-only --port 18080 >>/run/zfsui.log 2>&1 &
+    setpriv --reuid=alice --regid=alice --init-groups /usr/local/bin/zfsui serve "${serve_mode[@]}" --port 18080 >>/run/zfsui.log 2>&1 &
     server=$!
     for _ in {1..50}; do
         ss -ltnH 'sport = :18080' | grep -q 127.0.0.1 && break
@@ -145,6 +189,25 @@ start_server() {
         sleep 0.1
     done
     return 1
+}
+# alice starts the helper through her narrow sudo rule, as an operator would.
+helper=
+helper_exits=()
+start_helper() {
+    setpriv --reuid=alice --regid=alice --init-groups sudo -n /usr/local/bin/zfsui helper "$@" >>/run/helper.log 2>&1 &
+    helper=$!
+    for _ in {1..50}; do
+        [[ -S /run/zfsui/$(id -u alice).sock ]] && return
+        sleep 0.2
+    done
+    return 1
+}
+stop_helper() {
+    local code=0
+    kill -TERM "$helper"
+    wait "$helper" || code=$?
+    helper_exits+=("$code")
+    [[ ! -e /run/zfsui/$(id -u alice).sock ]]
 }
 restarts=()
 stop_server() {
@@ -210,8 +273,22 @@ while IFS= read -r step <&3; do
             systemctl start --no-block zfs-scrub@tank.service
             sleep 2
             ;;
-        # Stopping the unit pauses its scrub, so the export is not busy.
-        empty) systemctl stop zfs-scrub@tank.service; zpool export -a ;;
+        # The unit leaves a paused scrub. Start the browser test with an idle pool.
+        helper)
+            systemctl stop zfs-scrub@tank.service
+            zpool scrub -s tank
+            start_helper
+            serve_mode=()
+            stop_server
+            start_server
+            writes=true
+            ;;
+        observe) ;;
+        ssh-resume) start_scrub ;;
+        peer) cli_check peer_commands ;;
+        helper-ro) stop_helper; start_helper --read-only ;;
+        helper-stop) stop_helper ;;
+        empty) zpool export -a ;;
         *) break ;;
     esac
     steps+=("$step")
@@ -236,18 +313,23 @@ changed=$(jq -R . changed | jq -s .)
 traced=$(wc -l /run/strace.* | awk 'END {print $1}')
 outgoing=$(awk '/(connect|sendto|sendmsg)\(/ && /AF_INET/ {n++} END {print n+0}' /run/strace.*)
 password_logged=false
-if grep -qF -- "$(< /mnt/seed/password)" /run/zfsui.log; then
-    echo 'Found guest credentials in the server log; withholding report.'
+touch /run/helper.log
+if grep -qF -- "$(< /mnt/seed/password)" /run/zfsui.log /run/helper.log; then
+    echo 'Found guest credentials in a log; withholding report.'
     exit 1
 fi
 restart_exits=$(jq -n --args '$ARGS.positional | map(tonumber)' -- "${restarts[@]}")
+helper_exit_codes=$(jq -n --args '$ARGS.positional | map(tonumber)' -- "${helper_exits[@]}")
 jq -n --argjson running "$running" --argjson exit "$exit_code" --argjson changed "$changed" \
     --argjson password_logged "$password_logged" --rawfile log /run/zfsui.log \
     --rawfile zed_error /run/zed.err --rawfile unit_error /run/units.err \
     --rawfile drift drift --arg rustc "$(rustc --version)" --argjson restarts "$restart_exits" \
     --argjson traced "$traced" --argjson outgoing "$outgoing" --args \
+    --rawfile allowed allowed --rawfile helper_log /run/helper.log --argjson helper_exits "$helper_exit_codes" \
     '{rustc: $rustc, running_until_stop: $running, exit_after_sigterm: $exit,
       restart_exits: $restarts, traced_calls: $traced, outgoing: $outgoing,
+      allowed_writes: ($allowed | split("\n") | map(select(. != ""))), helper_exits: $helper_exits,
+      helper_log: $helper_log,
       journal_diagnostics: [$zed_error, $unit_error],
       storage_unchanged: ($drift == ""), drift: $drift, steps: $ARGS.positional,
       changed_files: $changed, password_logged: $password_logged, server_log: $log}' -- "${steps[@]}" \
