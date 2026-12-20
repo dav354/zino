@@ -10,7 +10,7 @@
 
 ## Scenario map
 
-All cases ran against a real provider through Chromium ([cases](../../../tests/oidc/lab.spec.js), [client](../../../tests/oidc-lab/src/main.rs)). The faults are injected in the test-only client; the provider, the code exchange and the `openidconnect` verifier are real.
+All cases ran against a real provider through Chromium ([cases](../../../../tests/oidc/lab.spec.js), [client](../../../../tests/oidc-lab/src/main.rs)). The faults are injected in the test-only client; the provider, the code exchange and the `openidconnect` verifier are real.
 
 | Scenario                     | Evidence                                                                                                                                                                                                                                                                                                                         |
 | ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -23,7 +23,7 @@ All cases ran against a real provider through Chromium ([cases](../../../tests/o
 
 ## Findings for a managed login
 
-These answer the trial's questions; deciding them belongs to [ADR 0009](../../../docs/decisions/0009-oidc-authentication.md) and a separate change.
+These answer the trial's questions; deciding them belongs to [ADR 0009](../../../../docs/decisions/0009-oidc-authentication.md) and a separate change.
 
 - A local session outlives the provider until its own expiry. Revocation at the provider reaches zfsui only at the next login unless zfsui checks back or keeps sessions short.
 - The callback is a top-level navigation from the provider. In the lab both share the site `127.0.0.1`; with a provider on another site, a `SameSite=Strict` binding cookie would not arrive. The lab uses `Lax` for the binding cookie only. The foreground session cookie is unchanged.

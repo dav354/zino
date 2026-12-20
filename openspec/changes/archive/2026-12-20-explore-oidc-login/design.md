@@ -2,7 +2,7 @@
 
 ## Context
 
-[The intended integration](../../../docs/INTEGRATIONS.md#authentication-and-credentials) maps issuer and subject to grants. The preview has no managed service identity, proxy trust or OIDC configuration. Its PAM cookie is `SameSite=Strict`.
+[The intended integration](../../../../docs/INTEGRATIONS.md#authentication-and-credentials) maps issuer and subject to grants. The preview has no managed service identity, proxy trust or OIDC configuration. Its PAM cookie is `SameSite=Strict`.
 
 ## Goals / Non-Goals
 

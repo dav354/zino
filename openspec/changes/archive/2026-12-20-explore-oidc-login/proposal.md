@@ -1,14 +1,14 @@
 # Test delegated login in an isolated lab
 
-**Status: trial run for [0.2](../../../ROADMAP.md#02--watch-work-happen), awaiting review. No production login change.** See the [evidence](evidence.md).
+**Status: trial run for [0.2](../../../../ROADMAP.md#02--watch-work-happen), reviewed and archived. No production login change.** See the [evidence](evidence.md).
 
 ## Why
 
-Before adding write roles, establish how delegated identity, mapping, expiry and provider failure behave. The existing [foreground login](../../../docs/decisions/0013-foreground-login.md) authorizes only the invoking Linux account.
+Before adding write roles, establish how delegated identity, mapping, expiry and provider failure behave. The existing [foreground login](../../../../docs/decisions/0013-foreground-login.md) authorizes only the invoking Linux account.
 
 ## What Changes
 
-- Exercise a local test provider and a test-only client against synthetic resources. Record allow and deny outcomes, including an unavailable provider, before reviewing [ADR 0009](../../../docs/decisions/0009-oidc-authentication.md).
+- Exercise a local test provider and a test-only client against synthetic resources. Record allow and deny outcomes, including an unavailable provider, before reviewing [ADR 0009](../../../../docs/decisions/0009-oidc-authentication.md).
 - Do not change `serve`, PAM, cookies, demo, host access or configuration. No real identities, public callback, write roles, token API or recovery mechanism.
 
 ## Capabilities
