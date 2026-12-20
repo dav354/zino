@@ -1,6 +1,6 @@
 # CLI and deployment modes
 
-**Mostly a design mock-up.** The unreleased [preview](../README.md#try-the-preview) implements `zfsui demo [--port PORT]`, `zfsui serve [--read-only] [--port PORT]`, `zfsui status`, `zfsui tasks` and `zfsui tasks follow`. All require a non-root user. The port defaults to 8080 and accepts a single decimal value from 1 to 65535. The local commands take no options. Nothing reads a configuration file. Other commands are proposals.
+**Mostly a design mock-up.** The unreleased [preview](../README.md#try-the-preview) implements `zfsui demo [--port PORT]`, `zfsui serve [--read-only] [--port PORT]`, `zfsui status`, `zfsui tasks`, `zfsui tasks follow` and `sudo zfsui helper [--read-only]`. Only the helper runs as root. The port defaults to 8080 and accepts a single decimal value from 1 to 65535. The monitoring commands take no options. Nothing reads a configuration file. Other commands are proposals.
 
 ## Try, run or install
 
@@ -13,7 +13,7 @@ Usage: zfsui <command>
   setup                Review local configuration choices and a setup plan
   install              Review and install the systemd service
   uninstall            Remove the management service, keep native storage
-  helper               Handle allowlisted local operations (internal service)
+  helper [--read-only] Handle scrub and TRIM requests for the invoking account
 
   doctor               Check capabilities and explain missing prerequisites
   status               Summarize the current host and pools
@@ -49,9 +49,30 @@ Login      alice via PAM (service login)
 Install    none
 ```
 
-Run under an existing unprivileged account. Open the loopback address locally or use an SSH tunnel; a tunnel does not replace PAM login. Never expose a plaintext login form on the LAN. Stop the foreground process to end the UI and its sessions. The [foreground access contract](../openspec/specs/explorer-access/spec.md) also applies without `--read-only`.
+Run under an existing unprivileged account. Open the loopback address locally or use an SSH tunnel; a tunnel does not replace PAM login. Never expose a plaintext login form on the LAN. Stop the foreground process to end the UI and its sessions. With `--read-only`, the server hides maintenance controls and rejects writes even if the helper is running.
 
-Follow scrubs, resilvers and TRIM in the browser. `serve` does not start or stop them. History needs permission to read the system journal (for example via `systemd-journal` on Debian). That group grants broad log access. If the account lacks it, live progress still works. After an administrator changes group membership, start a new login session and restart `serve` to pick up the change.
+Follow scrubs, resilvers and TRIM in the browser. History needs permission to read the system journal (for example via `systemd-journal` on Debian). That group grants broad log access. If the account lacks it, live progress still works. After an administrator changes group membership, start a new login session and restart `serve` to pick up the change.
+
+#### Control scrubs and TRIM
+
+Use the same trusted, root-owned build in both terminals. Start the server as your regular account. In another terminal on the same host, start the helper through `sudo` from that account:
+
+```sh
+/usr/local/bin/zfsui serve                  # terminal 1
+sudo /usr/local/bin/zfsui helper            # terminal 2
+```
+
+Check the account and UID printed by the helper. While it runs, **any process under that UID** can request the allowed operations on imported pools. The browser requires sign-in and review; the helper checks the local peer and native state, not the browser session. Prefer a narrow sudoers rule like this one for `alice`, with a binary and parent directories that `alice` cannot replace:
+
+```sudoers
+alice ALL=(root) /usr/local/bin/zfsui helper, /usr/local/bin/zfsui helper --read-only
+```
+
+Do not grant `ALL` commands or `SETENV` for this purpose. They can let the caller override `SUDO_UID` ([ADR 0022](decisions/0022-foreground-helper.md)). Never run the web server with `sudo`.
+
+Choose a pool and **Start scrub** or **Start TRIM**. The preview shows the native command and observed state. **Apply** works once, in the same session, for two minutes. If the pool or work changes first, review the current state before trying again. A change over SSH can still race the final native command. If the reply is lost, check **Tasks** or `zpool status -t` before retrying.
+
+Use the active task row or the pool page to pause or stop a scrub, suspend or cancel a TRIM, or resume either. The task panel still labels work without a matching unit **External**; it cannot identify who started it. `sudo /usr/local/bin/zfsui helper --read-only` answers the server but refuses operations. Stop the helper with Ctrl-C to remove its socket. Reading still works, and native work continues.
 
 ### 3. Check a host from a terminal
 
@@ -88,7 +109,7 @@ These commands read the host directly under your own account, as [ADR 0019](deci
 | 1    | The pool or task reading failed, root ran the command or output could not be written.                            |
 | 2    | Unknown command or options, checked before any query.                                                            |
 
-`tasks` adds up to 20 recent ZED and unit entries when the account can read the system journal. `follow` reads them again only when a task starts, changes state or disappears and prints entries it has not shown. A burst of journal lines can still be missed or appear late, so treat them as context, not a log. Each `follow` process samples on its own, every 2 seconds during work and every 10 seconds otherwise. A closed pipe, as with `| head`, ends output quietly. No command starts, pauses or stops work; interrupting `follow` leaves the scrub running.
+`tasks` adds up to 20 recent ZED and unit entries when the account can read the system journal. `follow` reads them again only when a task starts, changes state or disappears and prints entries it has not shown. A burst of journal lines can still be missed or appear late, so treat them as context, not a log. Each `follow` process samples on its own, every 2 seconds during work and every 10 seconds otherwise. A closed pipe, as with `| head`, ends output quietly. No monitoring command starts, pauses or stops work; interrupting `follow` leaves the scrub running.
 
 ### 4. Prepare configuration without taking over the host
 

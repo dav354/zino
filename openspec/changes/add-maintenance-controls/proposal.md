@@ -1,6 +1,6 @@
 # Start, pause and stop scrubs and TRIM from the explorer
 
-**Status: proposed for [0.3](../../../ROADMAP.md#03--controlled-zfs-writes).**
+**Status: ready for review for [0.3](../../../ROADMAP.md#03--controlled-zfs-writes).** See [test evidence](evidence.md).
 
 ## Why
 
@@ -8,7 +8,7 @@
 
 ## What Changes
 
-- Add `zfsui helper`, started by the operator with `sudo` in a second terminal, as [ADR 0022](../../../docs/decisions/0022-foreground-helper.md) proposes. It serves only the invoking account over a Unix socket and runs fixed `zpool` commands for an allowlist of typed operations.
+- Add `zfsui helper`, started by the operator with `sudo` in a second terminal, as described in [ADR 0022](../../../docs/decisions/0022-foreground-helper.md). It serves only the invoking account over a Unix socket and runs fixed `zpool` commands for an allowlist of typed operations.
 - Offer start, pause, resume and stop for scrubs and start, suspend, resume and cancel for TRIM on the pool page and in task rows. Each opens a preview with the native command and the state it relies on; **Apply** runs it once.
 - `serve --read-only` and a helper started with `--read-only` both refuse writes. Without a helper, the preview explains how to start one; reading is unchanged. The demo shows no controls.
 - Not in this change: dataset writes (planned in [add-dataset-changes](../add-dataset-changes/proposal.md)), CLI write commands, persistent helper units, OIDC roles and destructive operations.
@@ -26,4 +26,4 @@
 
 ## Impact
 
-New CLI mode, local socket protocol, POST routes, templates and guest harness steps. No new runtime dependency is expected; the lab decides whether `SO_PEERCRED` needs one. ADR 0022 stays proposed until the lab confirms its assumptions. See [design](design.md) and [tasks](tasks.md).
+New CLI mode, local socket protocol, POST routes, templates and guest harness steps. Tokio exposes `SO_PEERCRED` without a new runtime dependency. The guest confirmed the assumptions in ADR 0022. See [design](design.md) and [tasks](tasks.md).

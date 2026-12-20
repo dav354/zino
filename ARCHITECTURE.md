@@ -1,6 +1,6 @@
 # Architecture
 
-This document describes the intended system. The [working preview](README.md#try-the-preview) has two modes, `serve` and `demo`. The [Debian test lab](tests/vm/README.md) supplies fixtures for the inventory readers. Accepted ADRs set design constraints; proposed ADRs still need review. Candidate libraries, command names and paths below illustrate the boundaries, not a shipping API.
+This document describes the intended system. The [working preview](README.md#try-the-preview) has two web modes, `serve` and `demo`, local monitoring commands and a [foreground helper](docs/decisions/0022-foreground-helper.md) for scrub and TRIM. The [Debian test lab](tests/vm/README.md) supplies fixtures for the inventory readers. Accepted ADRs set design constraints; proposed ADRs still need review. Candidate libraries, command names and paths below illustrate the boundaries, not a shipping API.
 
 ## One executable, distinct trust boundaries
 
@@ -24,7 +24,7 @@ flowchart TD
   A[SSH and configuration management] --> N
 ```
 
-The planned [local monitoring commands](docs/decisions/0019-local-monitoring-cli.md) use the read models directly under the caller's identity. The diagram's client path applies to requests to a running service.
+The [local monitoring commands](docs/decisions/0019-local-monitoring-cli.md) use the read models directly under the caller's identity. The diagram's client path applies to requests to a running service.
 
 [Startup](crates/zfsui/src/main.rs) constructs only the selected [router](crates/zfsui/src/web.rs). Both share the loopback listener and HTTP protections. Only `serve` resolves an account, creates sessions and has access to a PAM verifier and host reader. The demo has no login routes or backend selector. See the [isolation scenarios](openspec/specs/explorer-access/spec.md#requirement-isolated-demo).
 
@@ -159,4 +159,4 @@ Exercise concurrency, full filesystem, unavailable remote, missing mount, lost p
 | [0019](docs/decisions/0019-local-monitoring-cli.md)         | Accepted | Local readers for monitoring commands          |
 | [0020](docs/decisions/0020-dashboard-metrics-stream.md)     | Accepted | Separate dashboard metrics stream              |
 | [0021](docs/decisions/0021-built-in-palettes.md)            | Accepted | Built-in palettes with original colors         |
-| [0022](docs/decisions/0022-foreground-helper.md)            | Proposed | Foreground write helper started with sudo      |
+| [0022](docs/decisions/0022-foreground-helper.md)            | Accepted | Foreground write helper started with sudo      |
