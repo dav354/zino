@@ -8,4 +8,4 @@
 
 - [x] 2.1 Exercise system changes, overrides, navigation, invalid storage, live task continuity, keyboard use, zoom and no-script behavior with Playwright. Check System, Light and Dark against the contrast targets, every palette's main text and that palettes keep their colors, and keep the template, script and stylesheet lists identical.
 - [x] 2.2 Verify authenticated guest views and demo screens. Run project checks, record measurements and scenario evidence in [evidence.md](evidence.md), update the preview and UX guide and request review.
-- [ ] 2.3 After merge, archive and reconcile the UI baseline and links.
+- [x] 2.3 After merge, archive and reconcile the UI baseline and links.

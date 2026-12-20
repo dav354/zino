@@ -2,7 +2,7 @@
 
 ## Context
 
-[The base template](../../../crates/zfsui/templates/base.html) sets `color-scheme: light dark` but uses literal text colors for success and failure. The common shell covers both login and explorer pages.
+[The base template](../../../../crates/zfsui/templates/base.html) sets `color-scheme: light dark` but uses literal text colors for success and failure. The common shell covers both login and explorer pages.
 
 ## Goals / Non-Goals
 
@@ -16,7 +16,7 @@ Use one semantic vocabulary for built-in views. Do not promise a stable public p
 
 ## Palettes
 
-The maintainer added 14 named palettes to this change after the review. Each sets `color-scheme` and the nine roles as fixed values on `:root[data-theme]`; the default light and dark roles use `light-dark()`. The palettes keep their original colors; only System, Light and Dark must reach 4.5:1 for text roles and 3:1 for focus. [ADR 0021](../../../docs/decisions/0021-built-in-palettes.md) explains why. The theme list exists in the template, the script's allowlist and the stylesheet; a router test keeps them identical.
+The maintainer added 14 named palettes to this change after the review. Each sets `color-scheme` and the nine roles as fixed values on `:root[data-theme]`; the default light and dark roles use `light-dark()`. The palettes keep their original colors; only System, Light and Dark must reach 4.5:1 for text roles and 3:1 for focus. [ADR 0021](../../../../docs/decisions/0021-built-in-palettes.md) explains why. The theme list exists in the template, the script's allowlist and the stylesheet; a router test keeps them identical.
 
 ## Risks / Trade-offs
 
