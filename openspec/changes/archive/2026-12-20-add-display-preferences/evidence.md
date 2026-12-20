@@ -4,7 +4,7 @@
 
 - `nix develop -c just fmt`, `nix develop -c just check` and `git diff --check` on x86_64 Linux: 146 Rust tests, fixture checks, Clippy, formatting and 14 strict OpenSpec validations passed. Nix omitted aarch64 Linux.
 - `nix develop .#lab -c playwright test --config tests/e2e/playwright.config.js` after `cargo build --locked`: 21 local Chromium tests passed. One run failed because a moved helper was not imported.
-- `nix develop .#lab -c bash tests/vm/capture.sh e2e`: all 17 Chromium tests and all 12 harness steps passed in the Debian 13 guest, with clean exits, no storage drift, no changed watched files and no outgoing IP connections among 685 traced calls.
+- `nix develop .#lab -c bash tests/vm/capture.sh e2e`: all 17 Chromium tests and all 12 harness steps passed in the Debian 13 guest, with clean exits, no storage drift, no changed watched files and no outgoing IP connections among 685 traced calls. After the palettes were switched back to their original colors, the guest test checks the palette background instead of role contrast; the rerun passed all 17 tests and 12 steps with the same results and 651 traced calls.
 
 ## Scenario map
 
