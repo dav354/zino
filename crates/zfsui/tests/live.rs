@@ -862,3 +862,48 @@ async fn the_demo_streams_synthetic_metrics() {
     assert_eq!(status, StatusCode::OK);
     assert!(script.contains("/api/v1/metrics"));
 }
+
+#[tokio::test]
+async fn theme_choices_match_the_script_and_the_stylesheet() {
+    let demo = demo_router(8080);
+    let (_, page) = text(&demo, "/", None).await;
+    let (status, script) = text(&demo, "/static/display.js", None).await;
+    assert_eq!(status, StatusCode::OK);
+    let select = page
+        .split(r#"data-display="theme""#)
+        .nth(1)
+        .unwrap()
+        .split("</select>")
+        .next()
+        .unwrap();
+    let options: Vec<_> = select
+        .split(r#"<option value=""#)
+        .skip(1)
+        .map(|o| o.split('"').next().unwrap())
+        .collect();
+    let allowed = script
+        .split("theme: [")
+        .nth(1)
+        .unwrap()
+        .split(']')
+        .next()
+        .unwrap();
+    let allowed: Vec<_> = allowed
+        .split(',')
+        .map(|s| s.trim().trim_matches('"'))
+        .filter(|s| !s.is_empty())
+        .collect();
+    assert_eq!(options, allowed);
+    assert_eq!(options.len(), 17);
+    for theme in &options[3..] {
+        assert!(
+            page.contains(&format!(r#":root[data-theme="{theme}"] {{"#)),
+            "{theme}"
+        );
+    }
+    // The login page gets the same appearance without the controls.
+    let router = router(app(recorder(stage("idle"))));
+    let (_, login) = text(&router, "/login", None).await;
+    assert!(login.contains(r#"<script src="/static/display.js"></script>"#));
+    assert!(!login.contains(r#"id="display-controls""#));
+}

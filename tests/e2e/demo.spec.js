@@ -1,4 +1,5 @@
 const { test, expect } = require("@playwright/test");
+const { background, contrast, expectReadable, roles } = require("./display");
 
 async function expectDemoControls(page) {
   await expect(
@@ -454,4 +455,165 @@ test("failed sources and a lost metrics stream leave tasks alone", async ({
     "some 1.0 %, full 0.5 %",
   );
   await expect(page.locator("[data-tasks] [data-stream]")).toHaveText("Live.");
+});
+
+test("system appearance follows the OS until a fixed choice is made", async ({
+  page,
+}) => {
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.goto("/");
+  const theme = page.getByRole("combobox", { name: "Theme" });
+  await expect(theme).toHaveValue("system");
+  expect(await background(page)).toBe("rgb(22, 22, 26)");
+  await page.emulateMedia({ colorScheme: "light" });
+  expect(await background(page)).toBe("rgb(255, 255, 255)");
+  await theme.selectOption("dark");
+  await page.emulateMedia({ colorScheme: "light" });
+  expect(await background(page)).toBe("rgb(22, 22, 26)");
+  await page.getByRole("link", { name: "demo-backup" }).first().click();
+  await expect(page.getByRole("combobox", { name: "Theme" })).toHaveValue(
+    "dark",
+  );
+  expect(await background(page)).toBe("rgb(22, 22, 26)");
+  await page.getByRole("combobox", { name: "Theme" }).selectOption("system");
+  expect(await background(page)).toBe("rgb(255, 255, 255)");
+});
+
+test("own appearances meet the contrast targets and palettes keep their colors", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const theme = page.getByRole("combobox", { name: "Theme" });
+  const values = await theme
+    .locator("option")
+    .evaluateAll((o) => o.map((x) => x.value));
+  expect(values).toHaveLength(17);
+  for (const scheme of ["light", "dark"]) {
+    await page.emulateMedia({ colorScheme: scheme });
+    await expectReadable(page, `system ${scheme}`);
+  }
+  for (const value of values.slice(1)) {
+    await theme.selectOption(value);
+    await expect(page.locator("html")).toHaveAttribute("data-theme", value);
+    // The page background is exactly the palette's surface.
+    const r = await roles(page);
+    expect(await contrast(page, r.surface, await background(page))).toBe(1);
+    if (["light", "dark"].includes(value)) await expectReadable(page, value);
+    else
+      expect(
+        await contrast(page, r.text, r.surface),
+        `${value} text`,
+      ).toBeGreaterThanOrEqual(4.5);
+  }
+  // Roles below 4.5:1 stay as their palettes define them (ADR 0021).
+  await theme.selectOption("rose-pine-dawn");
+  expect((await roles(page)).warning).toBe("#ea9d34");
+  await theme.selectOption("one-dark");
+  expect((await roles(page)).muted).toBe("#5c6370");
+  await page.getByRole("link", { name: "photos" }).click();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "one-dark");
+});
+
+test("density changes spacing without disturbing the panel or the scrub", async ({
+  page,
+}) => {
+  await page.goto("/datasets/demo-media/vm");
+  const scrub = page.locator('[data-tasks] tr[data-state="running"]');
+  await expect(page.locator("[data-stream]")).toHaveText("Live.");
+  const id = await scrub.getAttribute("data-task");
+  const panel = await page.locator("[data-tasks]").boundingBox();
+  const cell = page.locator("main td").first();
+  const before = await cell.evaluate((c) => getComputedStyle(c).paddingTop);
+  await page
+    .getByRole("combobox", { name: "Density" })
+    .selectOption("comfortable");
+  const after = await cell.evaluate((c) => getComputedStyle(c).paddingTop);
+  expect(parseFloat(after)).toBeGreaterThan(parseFloat(before));
+  await expect(page).toHaveURL(/\/datasets\/demo-media\/vm$/);
+  expect((await page.locator("[data-tasks]").boundingBox()).height).toBe(
+    panel.height,
+  );
+  await expect(scrub).toHaveAttribute("data-task", id);
+  await expect(page.locator("[data-stream]")).toHaveText("Live.");
+});
+
+test("keyboard focus and health labels stay readable at 200 percent zoom", async ({
+  page,
+}) => {
+  // Half the CSS viewport of 1280 × 720 matches 200 percent zoom.
+  await page.setViewportSize({ width: 640, height: 360 });
+  for (const theme of ["light", "dark"]) {
+    for (const density of ["compact", "comfortable"]) {
+      await page.goto("/");
+      await page.getByRole("combobox", { name: "Theme" }).selectOption(theme);
+      await page
+        .getByRole("combobox", { name: "Density" })
+        .selectOption(density);
+      await page.goto("/pools/demo-backup");
+      await page.keyboard.press("Tab");
+      const focused = page.locator(":focus");
+      await expect(focused).toHaveAccessibleName("Theme");
+      await expect(focused).toBeInViewport();
+      const outline = await focused.evaluate((e) => {
+        const s = getComputedStyle(e);
+        return [s.outlineStyle, s.outlineWidth];
+      });
+      expect(outline).toEqual(["solid", "2px"]);
+      for (let i = 0; i < 3; i++) await page.keyboard.press("Tab");
+      await expect(page.locator(":focus")).toBeInViewport();
+      const faulted = page.locator('tr[data-vdev="sdf"]');
+      await faulted.scrollIntoViewIfNeeded();
+      await expect(faulted).toContainText("FAULTED");
+      await expectReadable(page, `${theme} ${density}`);
+    }
+  }
+});
+
+for (const mode of ["invalid", "blocked"]) {
+  test(`display defaults survive ${mode} tab storage`, async ({ page }) => {
+    const external = [];
+    page.on("request", (r) => {
+      if (!r.url().startsWith("http://127.0.0.1:18082/"))
+        external.push(r.url());
+    });
+    await page.addInitScript((mode) => {
+      if (mode === "invalid")
+        sessionStorage.setItem(
+          "zfsui.display",
+          '{"theme":"url(x)","density":"huge"}',
+        );
+      else
+        Object.defineProperty(window, "sessionStorage", {
+          get() {
+            throw new DOMException("Blocked", "SecurityError");
+          },
+        });
+    }, mode);
+    await page.goto("/");
+    await expect(page.locator("html")).not.toHaveAttribute("data-theme");
+    await expect(page.locator("html")).toHaveAttribute(
+      "data-density",
+      "compact",
+    );
+    await page.getByRole("combobox", { name: "Theme" }).selectOption("nord");
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "nord");
+    await expect(page.getByText("Demo · synthetic data")).toBeVisible();
+    await expectDemoControls(page);
+    expect(external).toEqual([]);
+  });
+}
+
+test("without scripts the system appearance applies and no choice is offered", async ({
+  browser,
+}) => {
+  const context = await browser.newContext({
+    javaScriptEnabled: false,
+    colorScheme: "dark",
+  });
+  const page = await context.newPage();
+  await page.goto("/");
+  await expect(page.getByRole("combobox")).toHaveCount(0);
+  expect(await background(page)).toBe("rgb(22, 22, 26)");
+  await expect(page.locator("main tr[data-pool]")).toHaveCount(2);
+  await context.close();
 });

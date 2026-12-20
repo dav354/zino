@@ -2,6 +2,39 @@
 %} {% block content %}
 <header>
   <span><strong>zfsui</strong> <span class="mode">read-only</span></span>
+  <div id="display-controls" hidden>
+    <label
+      >Theme
+      <select data-display="theme">
+        <option value="system">System</option>
+        <option value="light">Light</option>
+        <option value="dark">Dark</option>
+        <optgroup label="Palettes">
+          <option value="nord">Nord</option>
+          <option value="dracula">Dracula</option>
+          <option value="gruvbox-dark">Gruvbox Dark</option>
+          <option value="gruvbox-light">Gruvbox Light</option>
+          <option value="rose-pine">Rosé Pine</option>
+          <option value="rose-pine-dawn">Rosé Pine Dawn</option>
+          <option value="github-dark">GitHub Dark</option>
+          <option value="github-light">GitHub Light</option>
+          <option value="catppuccin-mocha">Catppuccin Mocha</option>
+          <option value="catppuccin-latte">Catppuccin Latte</option>
+          <option value="solarized-dark">Solarized Dark</option>
+          <option value="solarized-light">Solarized Light</option>
+          <option value="tokyo-night">Tokyo Night</option>
+          <option value="one-dark">One Dark</option>
+        </optgroup>
+      </select></label
+    >
+    <label
+      >Density
+      <select data-display="density">
+        <option value="compact">Compact</option>
+        <option value="comfortable">Comfortable</option>
+      </select></label
+    >
+  </div>
   {% if let Some(user) = frame.user %}
   <form method="post" action="/logout">
     Signed in as <strong>{{ user }}</strong>

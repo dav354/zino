@@ -38,6 +38,7 @@ const CSP: &str = "default-src 'none'; style-src 'unsafe-inline'; script-src 'se
                    connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
 const SCRIPT: &str = include_str!("../static/tasks.js");
 const METRICS_SCRIPT: &str = include_str!("../static/metrics.js");
+const DISPLAY_SCRIPT: &str = include_str!("../static/display.js");
 /// A comment on an idle stream keeps proxies open and rechecks the session.
 pub const HEARTBEAT: Duration = Duration::from_secs(15);
 
@@ -181,8 +182,9 @@ pub fn router<R: Runner, V: Verifier>(app: Arc<App<R, V>>) -> Router {
         .route("/api/v1/history", get(api_history::<R, V>))
         .route("/api/v1/keepalive", post(keepalive::<R, V>))
         .route("/api/v1/metrics", get(api_metrics::<R, V>))
-        .route("/static/tasks.js", get(script))
-        .route("/static/metrics.js", get(metrics_script))
+        .route("/static/tasks.js", get(|| async { js(SCRIPT) }))
+        .route("/static/metrics.js", get(|| async { js(METRICS_SCRIPT) }))
+        .route("/static/display.js", get(|| async { js(DISPLAY_SCRIPT) }))
         .with_state(app);
     guarded(routes, port)
 }
@@ -200,19 +202,16 @@ pub fn demo_router(port: u16) -> Router {
         .route("/api/v1/events", get(demo_events))
         .route("/api/v1/history", get(demo_api_history))
         .route("/api/v1/metrics", get(demo_metrics))
-        .route("/static/tasks.js", get(script))
-        .route("/static/metrics.js", get(metrics_script));
+        .route("/static/tasks.js", get(|| async { js(SCRIPT) }))
+        .route("/static/metrics.js", get(|| async { js(METRICS_SCRIPT) }))
+        .route("/static/display.js", get(|| async { js(DISPLAY_SCRIPT) }));
     guarded(routes, port)
 }
 
-async fn script() -> Response {
+/// An embedded script; the CSP allows nothing else.
+fn js(body: &'static str) -> Response {
     let kind = "text/javascript; charset=utf-8";
-    ([(header::CONTENT_TYPE, kind)], SCRIPT).into_response()
-}
-
-async fn metrics_script() -> Response {
-    let kind = "text/javascript; charset=utf-8";
-    ([(header::CONTENT_TYPE, kind)], METRICS_SCRIPT).into_response()
+    ([(header::CONTENT_TYPE, kind)], body).into_response()
 }
 
 fn guarded(routes: Router, port: u16) -> Router {
