@@ -1,14 +1,14 @@
 # Preview changes from a terminal
 
-**Status: in progress for [0.3](../../../ROADMAP.md#03--controlled-zfs-writes). The [design](design.md) is approved for implementation.**
+**Status: implemented for [0.3](../../../../ROADMAP.md#03--controlled-zfs-writes), reviewed and archived.** See [test evidence](evidence.md).
 
 ## Why
 
-An administrator working over SSH should see what a change would do before opening the browser, and scripts should be able to check whether a change is still possible. The [monitoring commands](../../specs/monitoring-cli/spec.md) already read the host as the calling user. Applying from the terminal would need a second confirmation path and is not part of 0.3.
+An administrator working over SSH should see what a change would do before opening the browser, and scripts should be able to check whether a change is still possible. The [monitoring commands](../../../specs/monitoring-cli/spec.md) already read the host as the calling user. Applying from the terminal would need a second confirmation path and is not part of 0.3.
 
 ## What Changes
 
-- Add `zfsui plan` for the reviewed operations that exist when it ships: scrub and TRIM, snapshots, and setting or inheriting the five dataset properties. The [dataset lifecycle](../add-dataset-lifecycle/proposal.md) and [pool management](../add-pool-management/proposal.md) changes add their operations to it.
+- Add `zfsui plan` for the reviewed operations that exist when it ships: scrub and TRIM, snapshots, and setting or inheriting the five dataset properties. The [dataset lifecycle](../../add-dataset-lifecycle/proposal.md) and [pool management](../../add-pool-management/proposal.md) changes add their operations to it.
 - Print the same preview as the browser from the same fresh readings: target, effect, affected datasets, native command and the helper grant Apply would need.
 - Read only, as the calling non-root user; never contact the helper, store a plan or write.
 - Not in this change: applying from the terminal, JSON output and machine-readable plans. Record CLI apply as a later candidate in the roadmap.

@@ -11,7 +11,7 @@
 - [ ] 2.4 Destroy datasets and snapshots, clone and roll back.
 - [ ] 2.5 Compare snapshots and restore a file through the helper.
 - [ ] 2.6 Create encrypted filesystems; load, unload and change keys.
-- [ ] 2.7 Add a CLI preview for each operation if [CLI previews](../add-cli-previews/proposal.md) are merged first.
+- [ ] 2.7 Build each preview in the [shared preview module](../../specs/cli-previews/spec.md) and add its `zfsui plan` form.
 - [ ] 2.8 Exercise every operation, refusal and failure in the Debian guest with and without scripts. Restore a test file and verify its contents. Check pool history, the journal, logs and reports for the test passphrase.
 - [ ] 2.9 Map every scenario to evidence, review ADRs 0025 and 0026, update operator documentation and request review.
 - [ ] 2.10 After merge, archive the change, reconcile baseline specs and update links.

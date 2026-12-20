@@ -8,7 +8,7 @@
 
 ## Scenario map
 
-Router and CLI tests share the same fake readings: [datasets.rs](../../../crates/zfsui/tests/datasets.rs) and [maintenance.rs](../../../crates/zfsui/tests/maintenance.rs). Guest steps refer to [Playwright](../../../tests/e2e/explorer.spec.js) and the [Debian harness](../../../tests/vm/README.md#the-explorer-end-to-end).
+Router and CLI tests share the same fake readings: [datasets.rs](../../../../crates/zfsui/tests/datasets.rs) and [maintenance.rs](../../../../crates/zfsui/tests/maintenance.rs). Guest steps refer to [Playwright](../../../../tests/e2e/explorer.spec.js) and the [Debian harness](../../../../tests/vm/README.md#the-explorer-end-to-end).
 
 ### cli-previews
 
@@ -16,7 +16,7 @@ Router and CLI tests share the same fake readings: [datasets.rs](../../../crates
 | ----------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Same preview as the browser   | Guest `datasets`: `plan inherit tank/media compression` printed every effect line the browser showed for the same change, and `plan scrub start tank` the same command. `the_terminal_shows_the_same_dataset_previews_as_the_browser` compares a set, a limit cleared with `none` and a recursive snapshot line by line; `the_terminal_shows_the_same_maintenance_preview_and_refusal` does the same for scrub. |
 | Refused change                | Guest `datasets`: a recursive `taken` snapshot exited 3 with the browser's reason. `the_terminal_refuses_with_the_browser_reasons_and_exit_codes` covers a taken name, an option-like name, an unsupported value, quota inheritance, a missing dataset and a no-op; the maintenance test prints the observed state on stdout.                                                                                   |
-| Failed reading or invalid use | `the_terminal_refuses_with_the_browser_reasons_and_exit_codes` for a denied reading (exit 1); `invalid_options_never_fall_back_to_another_mode_or_port` in [main.rs](../../../crates/zfsui/src/main.rs) for usage (exit 2).                                                                                                                                                                                     |
+| Failed reading or invalid use | `the_terminal_refuses_with_the_browser_reasons_and_exit_codes` for a denied reading (exit 1); `invalid_options_never_fall_back_to_another_mode_or_port` in [main.rs](../../../../crates/zfsui/src/main.rs) for usage (exit 2).                                                                                                                                                                                  |
 | No side effects               | Guest `datasets`: root was refused with exit 1 and no output; storage and watched paths stayed unchanged while the helper ran. `zfsui plan` has no socket parameter, so it cannot reach the helper.                                                                                                                                                                                                             |
 
 ### explorer-access
@@ -24,7 +24,7 @@ Router and CLI tests share the same fake readings: [datasets.rs](../../../crates
 | Scenario                                                             | Evidence                                                                                                                                     |
 | -------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
 | Mixed command forms                                                  | `plan --port 8080` and other malformed `plan` forms in `invalid_options_never_fall_back_to_another_mode_or_port`; the debug binary exited 2. |
-| Explicit port, Invalid mode or options, Invalid dataset grant syntax | Unchanged; see the [dataset change evidence](../archive/2026-12-20-add-dataset-changes/evidence.md).                                         |
+| Explicit port, Invalid mode or options, Invalid dataset grant syntax | Unchanged; see the [dataset change evidence](../2026-12-20-add-dataset-changes/evidence.md).                                                 |
 
 ## Limits
 

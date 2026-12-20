@@ -1,6 +1,6 @@
 # CLI preview design
 
-**Reviewed; approved for implementation.** The browser previews are built in the web handlers today. Move the reading, planning and refusal logic into one function per operation that returns a preview or a refusal, and render it as HTML or terminal text. Both must refuse the same inputs with the same reasons.
+**Implemented and archived.** The browser previews are built in the web handlers today. Move the reading, planning and refusal logic into one function per operation that returns a preview or a refusal, and render it as HTML or terminal text. Both must refuse the same inputs with the same reasons.
 
 ## Commands
 

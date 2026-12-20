@@ -51,7 +51,7 @@ The explorer SHALL reject storage and host mutations at every reachable backend 
 
 ### Requirement: Startup options
 
-The executable SHALL distinguish the `serve` and `demo` listener modes from the local commands `status`, `tasks` and `tasks follow` and from `helper [--read-only | --datasets DATASET]`. Both listener modes SHALL bind only to `127.0.0.1`, use port 8080 by default and accept a single `--port` with a decimal value from 1 to 65535. Local commands and the helper SHALL NOT open a TCP listener or accept listener options. No mode SHALL read a configuration file.
+The executable SHALL distinguish the `serve` and `demo` listener modes from the local commands `status`, `tasks`, `tasks follow` and `plan` and from `helper [--read-only | --datasets DATASET]`. Both listener modes SHALL bind only to `127.0.0.1`, use port 8080 by default and accept a single `--port` with a decimal value from 1 to 65535. Local commands and the helper SHALL NOT open a TCP listener or accept listener options. No mode SHALL read a configuration file.
 
 #### Scenario: Explicit port
 
@@ -65,7 +65,7 @@ The executable SHALL distinguish the `serve` and `demo` listener modes from the 
 
 #### Scenario: Mixed command forms
 
-- **WHEN** the caller runs `tasks --port 8080`, `status --read-only`, `tasks follow extra` or `helper --port 8080`
+- **WHEN** the caller runs `tasks --port 8080`, `status --read-only`, `tasks follow extra`, `helper --port 8080` or `plan --port 8080`
 - **THEN** usage fails with exit 2 before a host query, socket or listener starts
 
 #### Scenario: Invalid dataset grant syntax

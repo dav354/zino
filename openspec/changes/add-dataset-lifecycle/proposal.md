@@ -1,6 +1,6 @@
 # Create, remove, recover and encrypt datasets
 
-**Status: proposed for [0.3](../../../ROADMAP.md#03--controlled-zfs-writes) after [CLI previews](../add-cli-previews/proposal.md). Scope and open questions need review before the lab probe.**
+**Status: proposed for [0.3](../../../ROADMAP.md#03--controlled-zfs-writes) after [CLI previews](../../specs/cli-previews/spec.md). Scope and open questions need review before the lab probe.**
 
 ## Why
 
