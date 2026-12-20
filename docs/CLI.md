@@ -1,6 +1,6 @@
 # CLI and deployment modes
 
-**Mostly a design mock-up.** The unreleased [preview](../README.md#try-the-preview) implements `zfsui demo [--port PORT]`, `zfsui serve [--read-only] [--port PORT]`, `zfsui status`, `zfsui tasks`, `zfsui tasks follow` and `sudo zfsui helper [--read-only | --datasets DATASET]`. Only the helper runs as root. The port defaults to 8080 and accepts a single decimal value from 1 to 65535. The monitoring commands take no options. Nothing reads a configuration file. Other commands are proposals.
+**Mostly a design mock-up.** The unreleased [preview](../README.md#try-the-preview) implements `zfsui demo [--port PORT]`, `zfsui serve [--read-only] [--port PORT]`, `zfsui status`, `zfsui tasks`, `zfsui tasks follow`, `zfsui plan` and `sudo zfsui helper [--read-only | --datasets DATASET]`. Only the helper runs as root. The port defaults to 8080 and accepts a single decimal value from 1 to 65535. The monitoring commands take no options. Nothing reads a configuration file. Other commands are proposals.
 
 ## Try, run or install
 
@@ -135,6 +135,36 @@ These commands read the host directly under your own account, as [ADR 0019](deci
 | 2    | Unknown command or options, checked before any query.                                                            |
 
 `tasks` adds up to 20 recent ZED and unit entries when the account can read the system journal. `follow` reads them again only when a task starts, changes state or disappears and prints entries it has not shown. A burst of journal lines can still be missed or appear late, so treat them as context, not a log. Each `follow` process samples on its own, every 2 seconds during work and every 10 seconds otherwise. A closed pipe, as with `| head`, ends output quietly. No monitoring command starts, pauses or stops work; interrupting `follow` leaves the scrub running.
+
+#### Preview a change
+
+```text
+$ zfsui plan inherit tank/media compression
+Review: inherit compression on tank/media
+
+Effect
+  tank/media: zstd (Local) → lz4 (Inherited from tank)
+  tank/media/photos: zstd (Inherited from tank/media), follows the change
+
+Only data written afterwards uses the new compression; existing blocks are not recompressed.
+
+Native command
+  /usr/sbin/zfs inherit -- compression tank/media
+
+Apply it in the browser while `sudo zfsui helper --datasets tank/media` or a wider grant runs. zfsui plan never applies.
+```
+
+`plan` builds the same preview as the browser from the same readings, as your account, and refuses the same inputs with the same reasons. It never contacts the helper, stores a plan or changes the host, so it cannot tell which helper runs. Forms:
+
+```text
+zfsui plan scrub start|pause|stop POOL
+zfsui plan trim start|suspend|cancel POOL
+zfsui plan snapshot DATASET@NAME [--recursive]
+zfsui plan set DATASET PROPERTY=VALUE
+zfsui plan inherit DATASET PROPERTY
+```
+
+Exit 0 means the change is possible now, 1 that a reading failed or root ran it, 2 a usage error and 3 a refusal. A refusal prints its reason on stderr and, where the browser shows one, the observed state on stdout. Apply from the terminal is not planned for 0.3.
 
 ### 4. Prepare configuration without taking over the host
 

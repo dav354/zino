@@ -18,13 +18,19 @@ Usage: zfsui serve [--read-only] [--port PORT]
        zfsui demo [--port PORT]
        zfsui status
        zfsui tasks [follow]
+       zfsui plan scrub start|pause|stop POOL
+       zfsui plan trim start|suspend|cancel POOL
+       zfsui plan snapshot DATASET@NAME [--recursive]
+       zfsui plan set DATASET PROPERTY=VALUE
+       zfsui plan inherit DATASET PROPERTY
        sudo zfsui helper [--read-only | --datasets DATASET]
 
 serve and demo listen on 127.0.0.1 (default port 8080).
 serve requires the Linux password of the account running zfsui.
 Use serve --read-only to disable scrub and TRIM controls.
 demo shows synthetic data without signing in or querying storage.
-status and tasks read the host as the calling user, without a listener.
+status, tasks and plan read the host as the calling user, without a listener.
+plan previews a change like the browser and never applies it.
 helper runs scrub and TRIM requests from your own serve as root; start it with sudo.
 --datasets also allows snapshots and property changes on DATASET and its descendants.";
 
@@ -41,6 +47,7 @@ enum Command {
     Status,
     Tasks,
     Follow,
+    Plan(cli::Plan),
     Helper {
         read_only: bool,
         datasets: Option<String>,
@@ -54,6 +61,7 @@ impl Command {
             ["tasks"] => Ok(Self::Tasks),
             ["tasks", "follow"] => Ok(Self::Follow),
             ["status" | "tasks", ..] => Err("status, tasks and tasks follow take no options."),
+            ["plan", rest @ ..] => cli::Plan::parse(rest).map(Self::Plan),
             ["helper"] => Ok(Self::Helper {
                 read_only: false,
                 datasets: None,
@@ -238,6 +246,7 @@ fn local(command: Command) -> ExitCode {
             Command::Status => cli::status(&OpenZfs, &mut out, &mut err).await,
             Command::Tasks => cli::tasks(&OpenZfs, &mut out, &mut err).await,
             Command::Follow => cli::follow(&OpenZfs, &mut out, &mut err, stop()).await,
+            Command::Plan(plan) => cli::plan(&OpenZfs, &plan, &mut out, &mut err).await,
             Command::Listen(_) | Command::Helper { .. } => {
                 unreachable!("listener modes and the helper start in main")
             }
@@ -424,6 +433,19 @@ mod tests {
             "serve --datasets tank",
             "demo --datasets tank",
             "status --datasets tank",
+            "plan",
+            "plan --port 8080",
+            "plan scrub resume tank",
+            "plan scrub start -h",
+            "plan scrub start tank extra",
+            "plan snapshot tank",
+            "plan snapshot tank@",
+            "plan snapshot -r@x",
+            "plan snapshot tank@x -r",
+            "plan set tank compression",
+            "plan set tank dedup=on",
+            "plan inherit tank/ compression",
+            "plan destroy tank",
         ] {
             let args: Vec<_> = args.split_whitespace().collect();
             assert!(Command::parse(&args).is_err(), "{args:?}");
@@ -442,6 +464,17 @@ mod tests {
                 datasets: None
             })
         );
+        assert_eq!(
+            Command::parse(&["plan", "scrub", "pause", "tank"]),
+            Ok(Command::Plan(cli::Plan::Maintenance(
+                zfsui::maintenance::Op::ScrubPause,
+                "tank".into()
+            )))
+        );
+        assert!(matches!(
+            Command::parse(&["plan", "set", "tank/media", "compression=gzip"]),
+            Ok(Command::Plan(cli::Plan::Set { .. }))
+        ));
         assert_eq!(
             Command::parse(&["helper", "--datasets", "tank/media"]),
             Ok(Command::Helper {

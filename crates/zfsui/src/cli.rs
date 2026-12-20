@@ -10,9 +10,13 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use tokio::sync::broadcast::error::TryRecvError;
 
+use crate::change::Setting;
+use crate::dataset::valid_name;
 use crate::discovery::Versions;
 use crate::host::{Query, Runner, observe_pools};
 use crate::live::{self, Hub};
+use crate::maintenance::{Op, valid_pool_name};
+use crate::preview::{self, Preview, Refused, Work};
 use crate::task::{self, Entry, Kind, Origin, State, Task};
 use crate::view::{describe, explain};
 use crate::web::{iec, rfc3339};
@@ -21,6 +25,8 @@ use crate::zpool::ReadError;
 /// Exit codes. Usage errors (2) are reported before any of these run.
 pub const OK: u8 = 0;
 pub const FAILED: u8 = 1;
+/// `plan` only: the change is not possible in the current state.
+pub const REFUSED: u8 = 3;
 /// Journal lines shown at once; history is recent context, not a log tail.
 const HISTORY_LINES: usize = 20;
 
@@ -392,6 +398,171 @@ fn fail(err: &mut impl Write, what: &str, error: ReadError) -> io::Result<()> {
         "zfsui: {what}: {}. {}",
         describe(error),
         explain(error)
+    )
+}
+
+/// A change `zfsui plan` previews. Built only from validated arguments.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Plan {
+    Maintenance(Op, String),
+    Snapshot {
+        dataset: String,
+        name: String,
+        recursive: bool,
+    },
+    Set {
+        dataset: String,
+        setting: Setting,
+        value: String,
+    },
+    Inherit {
+        dataset: String,
+        setting: Setting,
+    },
+}
+
+impl Plan {
+    /// Parse the arguments after `plan`. Values are checked later, like the browser's.
+    pub fn parse(args: &[&str]) -> Result<Self, &'static str> {
+        let dataset = |name: &str| {
+            valid_name(name)
+                .then(|| name.to_owned())
+                .ok_or("Expected a filesystem or volume name.")
+        };
+        let setting = |name: &str| Setting::parse(name).ok_or("Unknown property.");
+        match args {
+            [kind @ ("scrub" | "trim"), action, pool] => {
+                let op = match (*kind, *action) {
+                    ("scrub", "start") => Op::ScrubStart,
+                    ("scrub", "pause") => Op::ScrubPause,
+                    ("scrub", "stop") => Op::ScrubStop,
+                    ("trim", "start") => Op::TrimStart,
+                    ("trim", "suspend") => Op::TrimSuspend,
+                    ("trim", "cancel") => Op::TrimCancel,
+                    _ => return Err("Unknown scrub or TRIM action."),
+                };
+                if !valid_pool_name(pool) {
+                    return Err("Expected a pool name.");
+                }
+                Ok(Self::Maintenance(op, (*pool).to_owned()))
+            }
+            ["snapshot", target, rest @ ..] => {
+                let recursive = match rest {
+                    [] => false,
+                    ["--recursive"] => true,
+                    _ => return Err("snapshot takes only --recursive."),
+                };
+                let (name, snapshot) = target
+                    .split_once('@')
+                    .filter(|(_, s)| !s.is_empty())
+                    .ok_or("Expected DATASET@NAME.")?;
+                Ok(Self::Snapshot {
+                    dataset: dataset(name)?,
+                    name: snapshot.to_owned(),
+                    recursive,
+                })
+            }
+            ["set", name, assignment] => {
+                let (property, value) = assignment
+                    .split_once('=')
+                    .ok_or("Expected PROPERTY=VALUE.")?;
+                Ok(Self::Set {
+                    dataset: dataset(name)?,
+                    setting: setting(property)?,
+                    value: value.to_owned(),
+                })
+            }
+            ["inherit", name, property] => Ok(Self::Inherit {
+                dataset: dataset(name)?,
+                setting: setting(property)?,
+            }),
+            _ => Err("Expected scrub, trim, snapshot, set or inherit with their arguments."),
+        }
+    }
+}
+
+/// Preview a change from fresh readings as the caller. Never contacts the helper.
+pub async fn plan(
+    runner: &impl Runner,
+    plan: &Plan,
+    out: &mut impl Write,
+    err: &mut impl Write,
+) -> io::Result<u8> {
+    let (previewed, grant) = match plan {
+        Plan::Maintenance(op, pool) => (
+            preview::maintenance(runner, *op, pool)
+                .await
+                .map(|(p, _)| p),
+            "sudo zfsui helper".to_owned(),
+        ),
+        Plan::Snapshot {
+            dataset,
+            name,
+            recursive,
+        } => (
+            match preview::snapshot(runner, dataset, *recursive, name).await {
+                Ok(snapshot) => preview::change(runner, &Work::Snapshot(snapshot)).await,
+                Err(refusal) => Err(refusal),
+            },
+            datasets_grant(dataset),
+        ),
+        Plan::Set {
+            dataset, setting, ..
+        }
+        | Plan::Inherit { dataset, setting } => {
+            let value = match plan {
+                Plan::Set { value, .. } => Some(value.as_str()),
+                _ => None,
+            };
+            (
+                match preview::property(runner, dataset, *setting, value).await {
+                    Ok(change) => preview::change(runner, &Work::Property(change)).await,
+                    Err(refusal) => Err(refusal),
+                },
+                datasets_grant(dataset),
+            )
+        }
+    };
+    match previewed {
+        Ok(preview) => {
+            write_preview(out, &preview, &grant)?;
+            Ok(OK)
+        }
+        Err(refusal) => {
+            writeln!(out, "{}", clean(&refusal.heading))?;
+            write_lines(out, "Observed state", &refusal.state)?;
+            writeln!(err, "zfsui: {}", clean(&refusal.problem))?;
+            Ok(match refusal.kind {
+                Refused::ReadFailed => FAILED,
+                _ => REFUSED,
+            })
+        }
+    }
+}
+
+fn datasets_grant(dataset: &str) -> String {
+    format!("sudo zfsui helper --datasets {}", preview::quote(dataset))
+}
+
+fn write_lines(out: &mut impl Write, title: &str, lines: &[String]) -> io::Result<()> {
+    if !lines.is_empty() {
+        writeln!(out, "\n{title}")?;
+    }
+    for line in lines {
+        writeln!(out, "  {}", clean(line))?;
+    }
+    Ok(())
+}
+
+fn write_preview(out: &mut impl Write, preview: &Preview, grant: &str) -> io::Result<()> {
+    writeln!(out, "{}", clean(&preview.heading))?;
+    write_lines(out, preview.state_title, &preview.state)?;
+    writeln!(out, "\n{}", clean(&preview.message))?;
+    writeln!(out, "\nNative command\n  {}", clean(&preview.command))?;
+    writeln!(
+        out,
+        "\nApply it in the browser while `{}` or a wider grant runs. zfsui plan never applies.",
+        clean(grant)
     )
 }
 

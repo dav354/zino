@@ -134,9 +134,10 @@ Over SSH, the same reads work without the server:
 target/release/zfsui status         # versions, pool health and space in exact bytes
 target/release/zfsui tasks          # scrubs, resilvers and TRIM, then recent journal entries
 target/release/zfsui tasks follow   # report changes until Ctrl-C
+target/release/zfsui plan set tank/media compression=zstd   # preview only, as in the browser
 ```
 
-They run as your account, refuse root and print journal limitations on stderr. `status` and `tasks` exit 1 if the pool or task reading fails and 0 for any successful reading, including a degraded pool or none at all. `follow` keeps reporting through failures and marks progress stale until the next reading. Journal entries are recent context, not a complete log. See the [CLI guide](docs/CLI.md#3-check-a-host-from-a-terminal).
+They run as your account, refuse root and print journal limitations on stderr. `status` and `tasks` exit 1 if the pool or task reading fails and 0 for any successful reading, including a degraded pool or none at all. `follow` keeps reporting through failures and marks progress stale until the next reading. Journal entries are recent context, not a complete log. `plan` previews a scrub, TRIM, snapshot or property change without applying it and exits 3 if the change is not possible. See the [CLI guide](docs/CLI.md#3-check-a-host-from-a-terminal).
 
 `cargo test --locked --workspace` runs without PAM or ZFS. [`tests/vm/capture.sh e2e`](tests/vm/README.md) checks the preview end to end in a Debian guest.
 

@@ -445,3 +445,49 @@ async fn work_under_a_replaced_pool_hides_the_controls() {
         "no controls for an inconsistent reading"
     );
 }
+
+#[tokio::test]
+async fn the_terminal_shows_the_same_maintenance_preview_and_refusal() {
+    let lab = Lab::new("scrub-running", Some(false)).await;
+    let cookie = session(&lab.router).await;
+    let run = |args: &'static [&'static str]| {
+        let recorder = lab.recorder.clone();
+        async move {
+            let plan = zfsui::cli::Plan::parse(args).unwrap();
+            let (mut out, mut err) = (Vec::new(), Vec::new());
+            let code = zfsui::cli::plan(&*recorder, &plan, &mut out, &mut err)
+                .await
+                .unwrap();
+            (
+                code,
+                String::from_utf8(out).unwrap(),
+                String::from_utf8(err).unwrap(),
+            )
+        }
+    };
+    let (_, page) = lab
+        .post("/pools/tank/maintenance", Some(&cookie), "op=scrub.pause")
+        .await;
+    assert!(page.contains("Review: Pause scrub"));
+    let (code, out, err) = run(&["scrub", "pause", "tank"]).await;
+    assert_eq!((code, err.as_str()), (0, ""));
+    assert!(out.starts_with("Review: Pause scrub\n"), "{out}");
+    assert!(out.contains("\nObserved state\n  Scrub: running\n"));
+    assert!(out.contains("  /usr/sbin/zpool scrub -p -- tank\n"));
+    assert!(out.contains("`sudo zfsui helper`"));
+    // Starting is not possible while a scrub runs: refused, state on stdout.
+    let (status, page) = lab
+        .post("/pools/tank/maintenance", Some(&cookie), "op=scrub.start")
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let reason = "The current state does not allow this operation.";
+    assert!(page.contains(reason));
+    let (code, out, err) = run(&["scrub", "start", "tank"]).await;
+    assert_eq!(code, zfsui::cli::REFUSED);
+    assert!(err.contains(reason));
+    assert!(out.contains("Scrub: running"));
+    let (code, _, err) = run(&["scrub", "pause", "archive2"]).await;
+    assert_eq!(code, zfsui::cli::REFUSED);
+    assert!(err.contains("Pool archive2 is not imported."));
+    assert!(lab.root.commands().is_empty());
+}
