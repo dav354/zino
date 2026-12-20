@@ -1,12 +1,12 @@
 ## 1. Lab and review
 
 - [x] 1.1 Add a guest probe: what sudo passes, socket ownership and `SO_PEERCRED` for `alice`, another account and root, and which scrub and TRIM commands need root. Record the results in the [lab notes](../../../tests/vm/README.md).
-- [ ] 1.2 Review the lab, the protocol and [ADR 0022](../../../docs/decisions/0022-foreground-helper.md) with the maintainer before writing the helper.
+- [x] 1.2 Review the lab, the protocol and [ADR 0022](../../../docs/decisions/0022-foreground-helper.md) with the maintainer before writing the helper.
 
 ## 2. Helper
 
-- [ ] 2.1 Add `zfsui helper [--read-only]`: startup checks, socket lifecycle, peer check and the versioned protocol. Test refusals with a fake runner and real socket pairs.
-- [ ] 2.2 Validate pool name, GUID and expected state from a fresh root reading and map each operation to a fixed argument vector. Test every operation, every refusal and option injection.
+- [x] 2.1 Add `zfsui helper [--read-only]`: startup checks, socket lifecycle, peer check and the versioned protocol. Test refusals with a fake runner and real socket pairs.
+- [x] 2.2 Validate pool name, GUID and expected state from a fresh root reading and map each operation to a fixed argument vector. Test every operation, every refusal and option injection.
 
 ## 3. Plans and interface
 

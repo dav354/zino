@@ -172,7 +172,20 @@ pub fn unprivileged_uid() -> Result<u32, AccountError> {
 
 /// Resolve the real UID through NSS, ignoring `$USER` and `$LOGNAME`.
 pub fn invoking_account() -> Result<Account, AccountError> {
-    let uid = unprivileged_uid()?;
+    account(unprivileged_uid()?)
+}
+
+/// Whether the process runs with root's real and effective UID, as under `sudo`.
+pub fn running_as_root() -> bool {
+    // SAFETY: both UID queries have no preconditions and cannot fail.
+    unsafe { getuid() == 0 && geteuid() == 0 }
+}
+
+/// Look up a non-root account by UID through NSS.
+pub fn account(uid: u32) -> Result<Account, AccountError> {
+    if uid == 0 {
+        return Err(AccountError::Root);
+    }
     let mut len = 1024;
     loop {
         let mut buf = vec![0 as c_char; len];

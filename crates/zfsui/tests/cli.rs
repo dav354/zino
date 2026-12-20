@@ -8,36 +8,10 @@ use std::time::Duration;
 
 use serde_json::Value;
 
-use common::{EMPTY, Recorder, guest, ok, probes};
+use common::{EMPTY, Recorder, guest, journal, ok, probes, report, stage};
 use zfsui::cli::{self, FAILED, OK};
 use zfsui::host::{Query, Run, Runner};
 use zfsui::zpool::ReadError;
-
-fn report() -> Value {
-    serde_json::from_str(include_str!(
-        "../../../tests/fixtures/debian-13/openzfs-2.3.9/tasks.json"
-    ))
-    .unwrap()
-}
-
-fn stage(name: &str) -> Run {
-    let report = report();
-    let stage = report["stages"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|s| s["stage"] == name)
-        .unwrap()
-        .clone();
-    ok(stage["probes"][0]["stdout"].as_str().unwrap().as_bytes())
-}
-
-fn journal(index: usize) -> Run {
-    ok(report()["journal"][index]["stdout"]
-        .as_str()
-        .unwrap()
-        .as_bytes())
-}
 
 fn text(bytes: Vec<u8>) -> String {
     String::from_utf8(bytes).unwrap()

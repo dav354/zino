@@ -8,21 +8,23 @@ use std::process::ExitCode;
 use axum::Router;
 use tokio::net::TcpListener;
 use tokio::signal::unix::{SignalKind, signal};
-use zfsui::cli;
 use zfsui::host::OpenZfs;
 use zfsui::pam::{AccountError, invoking_account, unprivileged_uid};
 use zfsui::web::{App, Pam, demo_router, router};
+use zfsui::{cli, helper};
 
 const USAGE: &str = "\
 Usage: zfsui serve [--read-only] [--port PORT]
        zfsui demo [--port PORT]
        zfsui status
        zfsui tasks [follow]
+       sudo zfsui helper [--read-only]
 
 serve and demo are read-only and listen on 127.0.0.1 (default port 8080).
 Serve requires the Linux password of the account running zfsui.
 Demo shows synthetic data without signing in or querying storage.
-status and tasks read the host as the calling user, without a listener.";
+status and tasks read the host as the calling user, without a listener.
+helper runs scrub and TRIM requests from your own serve as root; start it with sudo.";
 
 #[derive(Debug, PartialEq, Eq)]
 enum Mode {
@@ -37,6 +39,7 @@ enum Command {
     Status,
     Tasks,
     Follow,
+    Helper { read_only: bool },
 }
 
 impl Command {
@@ -46,6 +49,9 @@ impl Command {
             ["tasks"] => Ok(Self::Tasks),
             ["tasks", "follow"] => Ok(Self::Follow),
             ["status" | "tasks", ..] => Err("status, tasks and tasks follow take no options."),
+            ["helper"] => Ok(Self::Helper { read_only: false }),
+            ["helper", "--read-only"] => Ok(Self::Helper { read_only: true }),
+            ["helper", ..] => Err("helper takes only --read-only."),
             _ => Options::parse(args.iter().copied()).map(Self::Listen),
         }
     }
@@ -62,7 +68,7 @@ impl Options {
         let mode = match args.next() {
             Some("serve") => Mode::Serve,
             Some("demo") => Mode::Demo,
-            _ => return Err("Expected serve, demo, status or tasks."),
+            _ => return Err("Expected serve, demo, status, tasks or helper."),
         };
         let mut port = None;
         let mut read_only = false;
@@ -107,6 +113,7 @@ fn main() -> ExitCode {
     let args: Vec<_> = args.iter().map(|arg| arg.to_str().unwrap_or("")).collect();
     let options = match Command::parse(&args) {
         Ok(Command::Listen(options)) => options,
+        Ok(Command::Helper { read_only }) => return helper(read_only),
         Ok(command) => return local(command),
         Err(message) => {
             eprintln!("{message}\n\n{USAGE}");
@@ -199,7 +206,9 @@ fn local(command: Command) -> ExitCode {
             Command::Status => cli::status(&OpenZfs, &mut out, &mut err).await,
             Command::Tasks => cli::tasks(&OpenZfs, &mut out, &mut err).await,
             Command::Follow => cli::follow(&OpenZfs, &mut out, &mut err, stop()).await,
-            Command::Listen(_) => unreachable!("listener modes start in main"),
+            Command::Listen(_) | Command::Helper { .. } => {
+                unreachable!("listener modes and the helper start in main")
+            }
         }
     });
     match result.and_then(|code| out.flush().map(|()| code)) {
@@ -211,6 +220,81 @@ fn local(command: Command) -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+fn operator_uid(value: Option<&str>) -> Option<u32> {
+    value?.parse().ok().filter(|&uid| uid != 0)
+}
+
+/// Serve scrub and TRIM requests for the account that ran sudo (ADR 0022).
+fn helper(read_only: bool) -> ExitCode {
+    if !zfsui::pam::running_as_root() {
+        eprintln!("zfsui: start the helper with sudo: sudo zfsui helper");
+        return ExitCode::FAILURE;
+    }
+    // A full sudo rule lets the caller choose this; such a caller is root anyway.
+    let Some(uid) = operator_uid(std::env::var("SUDO_UID").ok().as_deref()) else {
+        eprintln!(
+            "zfsui: the helper serves the account that ran sudo; SUDO_UID is missing or root."
+        );
+        return ExitCode::FAILURE;
+    };
+    let Ok(account) = zfsui::pam::account(uid) else {
+        eprintln!("zfsui: cannot resolve the account for UID {uid}.");
+        return ExitCode::FAILURE;
+    };
+    let runtime = match tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(runtime) => runtime,
+        Err(error) => {
+            eprintln!("zfsui: cannot start the runtime: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let listen = helper::Listen {
+        socket: helper::socket_path(uid),
+        operator: uid,
+        directory_owner: 0,
+        read_only,
+    };
+    runtime.block_on(async {
+        let listener = match helper::bind(&listen) {
+            Ok(listener) => listener,
+            Err(helper::StartError::AlreadyRunning) => {
+                eprintln!("zfsui: a helper already serves {}.", account.name);
+                return ExitCode::FAILURE;
+            }
+            Err(helper::StartError::UnsafeDirectory) => {
+                eprintln!(
+                    "zfsui: {} is not a directory owned by root and closed to others.",
+                    helper::SOCKET_DIR
+                );
+                return ExitCode::FAILURE;
+            }
+            Err(helper::StartError::Io(error)) => {
+                eprintln!("zfsui: cannot create {}: {error}", listen.socket.display());
+                return ExitCode::FAILURE;
+            }
+        };
+        let mode = if read_only {
+            "read-only, refuses every operation"
+        } else {
+            "scrub and TRIM"
+        };
+        println!("Helper     serving {} (uid {uid}) · {mode}", account.name);
+        println!("Socket     {}", listen.socket.display());
+        println!("Stop       Ctrl-C");
+        helper::serve(&helper::System, &listen, listener, stop(), |line| {
+            eprintln!(
+                "{} {line}",
+                zfsui::web::rfc3339(std::time::SystemTime::now())
+            );
+        })
+        .await;
+        ExitCode::SUCCESS
+    })
 }
 
 /// Stop on Ctrl-C or SIGTERM; sessions end with the process.
@@ -225,6 +309,14 @@ async fn stop() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn helper_requires_a_non_root_sudo_uid() {
+        for uid in [None, Some(""), Some("0"), Some("-1"), Some("alice")] {
+            assert_eq!(operator_uid(uid), None);
+        }
+        assert_eq!(operator_uid(Some("1001")), Some(1001));
+    }
 
     #[test]
     fn mode_and_port_are_selected_only_at_startup() {
@@ -262,6 +354,9 @@ mod tests {
             "tasks follow extra",
             "tasks watch",
             "follow",
+            "helper --port 8080",
+            "helper --read-only --read-only",
+            "helper extra",
         ] {
             let args: Vec<_> = args.split_whitespace().collect();
             assert!(Command::parse(&args).is_err(), "{args:?}");
@@ -273,6 +368,10 @@ mod tests {
         assert_eq!(Command::parse(&["status"]), Ok(Command::Status));
         assert_eq!(Command::parse(&["tasks"]), Ok(Command::Tasks));
         assert_eq!(Command::parse(&["tasks", "follow"]), Ok(Command::Follow));
+        assert_eq!(
+            Command::parse(&["helper", "--read-only"]),
+            Ok(Command::Helper { read_only: true })
+        );
         assert!(matches!(
             Command::parse(&["demo", "--port", "18082"]),
             Ok(Command::Listen(Options {

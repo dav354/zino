@@ -222,3 +222,33 @@ pub fn guest_elapsed(phase: &str) -> f64 {
     };
     up("after") - up("before")
 }
+
+fn tasks_report() -> &'static str {
+    include_str!("../../../../tests/fixtures/debian-13/openzfs-2.3.9/tasks.json")
+}
+
+/// The task observation capture from the Debian guest.
+pub fn report() -> serde_json::Value {
+    serde_json::from_str(tasks_report()).unwrap()
+}
+
+/// `zpool status -jpt` from one stage of the guest capture.
+pub fn stage(name: &str) -> Run {
+    let report = report();
+    let stage = report["stages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["stage"] == name)
+        .unwrap()
+        .clone();
+    ok(stage["probes"][0]["stdout"].as_str().unwrap().as_bytes())
+}
+
+/// One recorded `journalctl` reading.
+pub fn journal(index: usize) -> Run {
+    ok(report()["journal"][index]["stdout"]
+        .as_str()
+        .unwrap()
+        .as_bytes())
+}

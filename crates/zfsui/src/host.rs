@@ -16,7 +16,7 @@ use crate::zpool::{Capture, ReadError, parse_pools};
 
 pub const TIMEOUT: Duration = Duration::from_secs(10);
 pub const MAX_OUTPUT: usize = 4 << 20;
-const ZPOOL: &str = "/usr/sbin/zpool";
+pub const ZPOOL: &str = "/usr/sbin/zpool";
 const ZFS: &str = "/usr/sbin/zfs";
 const SYSTEMCTL: &str = "/usr/bin/systemctl";
 const JOURNALCTL: &str = "/usr/bin/journalctl";

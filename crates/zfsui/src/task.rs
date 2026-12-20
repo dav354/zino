@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize, Serializer};
 use crate::web::rfc3339;
 use crate::zpool::{Capture, Object, ReadError, decimal, decode, unique_objects};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Kind {
     Scrub,
@@ -18,7 +18,7 @@ pub enum Kind {
     Trim,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum State {
     Running,
@@ -120,11 +120,24 @@ struct Node {
 
 /// Decode `zpool status -jpt`. Origins start as unknown; see [`attribute`].
 pub fn parse(capture: Capture<'_>) -> Result<Vec<Task>, ReadError> {
+    Ok(pools(capture)?.into_iter().flat_map(|p| p.tasks).collect())
+}
+
+/// One imported pool and the work native status reports for it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PoolTasks {
+    pub name: String,
+    pub guid: u64,
+    pub tasks: Vec<Task>,
+}
+
+/// Every imported pool, also those without work, from `zpool status -jpt`.
+pub fn pools(capture: Capture<'_>) -> Result<Vec<PoolTasks>, ReadError> {
     let (stdout, stderr) = capture.complete()?;
     if !stderr.is_empty() {
         return Err(ReadError::InvalidOutput);
     }
-    let mut tasks = Vec::new();
+    let mut pools = Vec::new();
     let mut guids = BTreeSet::new();
     for (name, pool) in decode::<PoolStatus>(stdout, "zpool status")? {
         let guid = decimal(&pool.pool_guid)?;
@@ -140,6 +153,7 @@ pub fn parse(capture: Capture<'_>) -> Result<Vec<Task>, ReadError> {
         {
             return Err(ReadError::InconsistentIdentity);
         }
+        let mut tasks = Vec::new();
         if let Some(Object(scan)) = pool.scan_stats
             && let Some(task) = scan_task(&name, guid, &scan)?
         {
@@ -150,8 +164,9 @@ pub fn parse(capture: Capture<'_>) -> Result<Vec<Task>, ReadError> {
         if let Some(task) = trim_task(&name, guid, &leaves)? {
             tasks.push(task);
         }
+        pools.push(PoolTasks { name, guid, tasks });
     }
-    Ok(tasks)
+    Ok(pools)
 }
 
 fn base(id: String, kind: Kind, pool: &str, guid: u64, state: State) -> Task {

@@ -12,7 +12,7 @@ use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
-use common::{Files, Recorder, guest, guest_metrics, ok};
+use common::{Files, Recorder, guest, guest_metrics, journal, ok, report, stage};
 use zfsui::host::{Query, Run, Runner};
 use zfsui::live::{self, Hub, Resume};
 use zfsui::metrics::{INTERVAL, Source};
@@ -23,33 +23,6 @@ use zfsui::web::{App, HEARTBEAT, Verifier, demo_router, router};
 use zfsui::zpool::ReadError;
 
 const HOST: &str = "127.0.0.1:8080";
-
-fn report() -> Value {
-    serde_json::from_str(include_str!(
-        "../../../tests/fixtures/debian-13/openzfs-2.3.9/tasks.json"
-    ))
-    .unwrap()
-}
-
-/// `zpool status -jpt` from one stage of the guest capture.
-fn stage(name: &str) -> Run {
-    let report = report();
-    let stage = report["stages"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|s| s["stage"] == name)
-        .unwrap()
-        .clone();
-    ok(stage["probes"][0]["stdout"].as_str().unwrap().as_bytes())
-}
-
-fn journal(index: usize) -> Run {
-    ok(report()["journal"][index]["stdout"]
-        .as_str()
-        .unwrap()
-        .as_bytes())
-}
 
 struct Pam;
 
