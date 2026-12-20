@@ -75,6 +75,8 @@
         devShells.lab = pkgs.mkShell {
           inputsFrom = [config.devShells.default];
           packages = [
+            # Only for the isolated OIDC trial in tests/oidc.
+            pkgs.keycloak
             pkgs.playwright-test
             pkgs.qemu_kvm
             pkgs.xorriso

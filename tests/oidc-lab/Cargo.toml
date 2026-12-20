@@ -1,0 +1,16 @@
+[package]
+name = "oidc-lab"
+version = "0.0.0"
+edition = "2024"
+publish = false
+description = "Test-only OIDC client for the isolated delegated-login trial. Never shipped."
+
+# A separate workspace keeps these dependencies out of zfsui's lockfile.
+[workspace]
+
+[dependencies]
+axum = { version = "0.8.9", default-features = false, features = ["http1", "tokio", "query"] }
+chrono = { version = "0.4.46", default-features = false, features = ["clock"] }
+openidconnect = { version = "4.1.0", default-features = false, features = ["reqwest", "rustls-tls"] }
+serde = { version = "1.0.230", features = ["derive"] }
+tokio = { version = "1.54.2", features = ["macros", "rt-multi-thread", "net", "signal", "time"] }
