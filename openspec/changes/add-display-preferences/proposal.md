@@ -1,6 +1,6 @@
 # Set explorer color and density
 
-**Status: proposed for [0.2](../../../ROADMAP.md#02--watch-work-happen).**
+**Status: implemented for [0.2](../../../ROADMAP.md#02--watch-work-happen), awaiting review.** See the [scenario evidence](evidence.md).
 
 ## Why
 
@@ -8,8 +8,9 @@ The preview follows browser colors but hard-codes several status colors. Operato
 
 ## What Changes
 
-- Provide System, Light and Dark appearance and Compact or Comfortable spacing. Keep health, focus and stale states readable in each combination.
-- Define the first internal semantic color and spacing tokens. Keep imported themes, saved user profiles and extension theming out of this change.
+- Provide System, Light and Dark appearance, 14 built-in palettes and Compact or Comfortable spacing. Keep health, focus and stale states readable in each combination.
+- Palettes: Nord, Dracula, Gruvbox Dark and Light, Rosé Pine and Dawn, GitHub Dark and Light, Catppuccin Mocha and Latte, Solarized Dark and Light, Tokyo Night and One Dark. Palettes keep their original colors, as [ADR 0021](../../../docs/decisions/0021-built-in-palettes.md) records.
+- Define the first internal semantic color and spacing tokens. Keep imported or operator-defined themes, saved user profiles and extension theming out of this change.
 
 ## Capabilities
 
