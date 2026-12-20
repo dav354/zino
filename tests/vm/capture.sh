@@ -133,16 +133,32 @@ case $scenario in
         .steps == ["inventory", "change", "remove", "deny", "allow",
           "scrub", "restart", "pause", "resume", "journal", "unit",
           "helper", "observe", "observe", "ssh-resume", "observe", "observe", "observe", "observe",
-          "observe", "observe", "observe", "observe", "peer", "helper-ro", "helper-stop", "empty"] and
-        .helper_exits == [0, 0] and
-        (.allowed_writes | map(sub("^> [0-9.:-]+ zpool "; ""))) == [
-          "scrub -- tank", "scrub -p -- tank", "scrub -p -- tank", "scrub -- tank", "scrub -s -- tank",
-          "trim -- tank", "trim -s -- tank", "trim -- tank", "trim -c -- tank"] and
+          "observe", "observe", "observe", "observe", "peer", "helper-ro", "helper-stop",
+          "datasets", "observe", "observe", "observe", "observe", "ssh-atime", "observe",
+          "replace-root", "datasets-stop", "empty"] and
+        .helper_exits == [0, 0, 0] and
+        (.allowed_writes | map(sub("^> [0-9.:-]+ "; ""))) == [
+          "zpool scrub -- tank", "zpool scrub -p -- tank", "zpool scrub -p -- tank", "zpool scrub -- tank",
+          "zpool scrub -s -- tank", "zpool trim -- tank", "zpool trim -s -- tank", "zpool trim -- tank",
+          "zpool trim -c -- tank",
+          "zfs snapshot -- tank/media/photos@single",
+          "zfs snapshot -- tank/media@browser tank/media/photos@browser",
+          "zfs inherit -- compression tank/media", "zfs set -- quota=none tank/media",
+          "zfs set -- atime=off tank/media/photos"] and
+        .allowed_properties == [
+          "< tank/media\tcompression\tzstd\tlocal", "< tank/media\tquota\t128M\tlocal",
+          "> tank/media\tquota\tnone\tlocal", "> tank/media/photos\tatime\toff\tlocal"] and
         (.helper_log | test("op=scrub.start pool=tank result=done") and
           test("op=scrub.pause pool=tank result=done") and test("op=scrub.stop pool=tank result=done") and
           test("op=trim.start pool=tank result=done") and test("op=trim.suspend pool=tank result=done") and
           test("op=trim.cancel pool=tank result=done") and test("refused peer uid=0") and
-          test("op=scrub.start pool=tank result=read_only"))' ;;
+          test("op=scrub.start pool=tank result=read_only") and
+          test("op=dataset.snapshot dataset=tank/media targets=2 result=done") and
+          test("op=dataset.snapshot dataset=tank/media/photos targets=1 result=done") and
+          test("op=dataset.inherit dataset=tank/media property=compression result=done") and
+          test("op=dataset.set dataset=tank/media property=quota result=done") and
+          test("op=dataset.set dataset=tank/media/photos property=atime result=done") and
+          test("op=dataset.scope result=scope_changed"))' ;;
     tasks) check='.timers_present' ;;
     helper) check='(.zpool | length) == 16 and (.socket | length) == 6' ;;
     datasets) check='(.probes | length > 0) and all(.probes[]; .exit != 124)' ;;

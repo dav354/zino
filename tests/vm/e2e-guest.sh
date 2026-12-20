@@ -36,7 +36,7 @@ useradd --create-home --shell /bin/bash alice
 printf 'alice:%s\n' "$(< /mnt/seed/password)" | chpasswd
 # alice may start the write helper and nothing else as root; bob is a bystander.
 useradd --create-home --shell /bin/bash bob
-printf 'alice ALL=(root) NOPASSWD: /usr/local/bin/zfsui helper, /usr/local/bin/zfsui helper --read-only\n' \
+printf 'alice ALL=(root) NOPASSWD: /usr/local/bin/zfsui helper, /usr/local/bin/zfsui helper --read-only, /usr/local/bin/zfsui helper --datasets tank/media\n' \
     >/etc/sudoers.d/zfsui-helper
 chmod 0440 /etc/sudoers.d/zfsui-helper
 visudo -cq
@@ -88,16 +88,20 @@ snapshot() {
     state >expected
     touch /run/marker
 }
-# Once the helper runs, zfsui may scrub and trim tank, and nothing else.
+# Once the helper runs, zfsui may scrub and trim tank and change datasets under
+# tank/media, and nothing else. The checker compares the exact commands.
 writes=false
-allowed_write='^> [0-9.:-]+ zpool (scrub|trim)( -[psc])? -- tank$'
+allowed_write='^> [0-9.:-]+ (zpool (scrub|trim)( -[psc])? -- tank|zfs (snapshot|set|inherit) -- .*)$'
+allowed_property=$'^[<>] tank/media(/[^\t]+)?\t(compression|atime|recordsize|quota|reservation)\t'
 : >allowed
+: >allowed_properties
 verify() {
     state >now
     diff expected now | grep -E '^[<>]' >./delta || true
     if $writes; then
         grep -E "$allowed_write" delta >>allowed || true
-        grep -Ev "$allowed_write" delta >>drift || true
+        grep -E "$allowed_property" delta >>allowed_properties || true
+        grep -Ev "$allowed_write" delta | grep -Ev "$allowed_property" >>drift || true
     else
         cat delta >>drift
     fi
@@ -112,22 +116,22 @@ reading() {
     zfs list -jp -t filesystem,volume -o name,guid,type,used,available,referenced,mounted,mountpoint,volsize \
         >"$dir/datasets" 2>/dev/null
     zfs get -jp -t filesystem,volume guid,compression,quota,encryption,keystatus >"$dir/properties"
-    : >"$dir/snapshots"
-    if [[ $1 == change ]]; then
-        zfs list -jp -t snapshot -o name,guid,creation -r -- tank >"$dir/snapshots"
-    fi
+    # An empty host may answer with a diagnostic; the browser tests only read these with pools.
+    zfs list -jp -t snapshot -o name,guid,creation >"$dir/snapshots" 2>/dev/null || true
+    zfs get -jp -t filesystem,volume guid,compression,atime,recordsize,quota,reservation \
+        >"$dir/settable" 2>/dev/null || true
     zpool status -jpt >"$dir/tasks"
     for device in /sys/block/*; do
         echo "${device##*/} $(<"$device/removable")"
     done >"$dir/block"
     jq -nc --arg step "$1" --rawfile list "$dir/list" --rawfile status "$dir/status" \
         --rawfile datasets "$dir/datasets" --rawfile properties "$dir/properties" \
-        --rawfile snapshots "$dir/snapshots" --rawfile tasks "$dir/tasks" --rawfile cli /run/cli.json \
+        --rawfile snapshots "$dir/snapshots" --rawfile settable "$dir/settable" --rawfile tasks "$dir/tasks" --rawfile cli /run/cli.json \
         --rawfile diskstats /proc/diskstats --rawfile block "$dir/block" \
         'def doc: if . == "" then null else fromjson end;
         {step: $step, list: ($list | doc), status: ($status | doc),
          datasets: ($datasets | doc), properties: ($properties | doc), tasks: ($tasks | doc),
-         snapshots: ($snapshots | doc), cli: ($cli | doc), diskstats: $diskstats, block: $block}'
+         snapshots: ($snapshots | doc), settable: ($settable | doc), cli: ($cli | doc), diskstats: $diskstats, block: $block}'
 }
 # Local commands as an SSH user would run them; root must be refused (ADR 0019).
 cli() {
@@ -295,6 +299,19 @@ while IFS= read -r step <&3; do
         peer) cli_check peer_commands ;;
         helper-ro) stop_helper; start_helper --read-only ;;
         helper-stop) stop_helper ;;
+        # Recreate the subtree removed earlier; a sibling shares its name prefix.
+        datasets)
+            zfs create tank/media/photos
+            zfs create tank/media-old
+            zfs snapshot -- tank/media/photos@taken
+            start_helper --datasets tank/media
+            ;;
+        ssh-atime) zfs set atime=on tank ;;
+        replace-root)
+            zfs rename tank/media tank/moved
+            zfs create tank/media
+            ;;
+        datasets-stop) stop_helper ;;
         empty) zpool export -a ;;
         *) break ;;
     esac
@@ -332,10 +349,11 @@ jq -n --argjson running "$running" --argjson exit "$exit_code" --argjson changed
     --rawfile zed_error /run/zed.err --rawfile unit_error /run/units.err \
     --rawfile drift drift --arg rustc "$(rustc --version)" --argjson restarts "$restart_exits" \
     --argjson traced "$traced" --argjson outgoing "$outgoing" --args \
-    --rawfile allowed allowed --rawfile helper_log /run/helper.log --argjson helper_exits "$helper_exit_codes" \
+    --rawfile allowed allowed --rawfile allowed_properties allowed_properties --rawfile helper_log /run/helper.log --argjson helper_exits "$helper_exit_codes" \
     '{rustc: $rustc, running_until_stop: $running, exit_after_sigterm: $exit,
       restart_exits: $restarts, traced_calls: $traced, outgoing: $outgoing,
       allowed_writes: ($allowed | split("\n") | map(select(. != ""))), helper_exits: $helper_exits,
+      allowed_properties: ($allowed_properties | split("\n") | map(select(. != ""))),
       helper_log: $helper_log,
       journal_diagnostics: [$zed_error, $unit_error],
       storage_unchanged: ($drift == ""), drift: $drift, steps: $ARGS.positional,

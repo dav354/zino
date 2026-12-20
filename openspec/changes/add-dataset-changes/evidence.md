@@ -2,7 +2,7 @@
 
 ## Scope so far
 
-This covers snapshot inventory, the helper's dataset grant and its snapshot and property operations. The [router tests](../../../crates/zfsui/tests/datasets.rs) exercise the plain forms, previews and plans with a real helper socket and a fake root. Nothing has changed a dataset in the guest yet. Property fixtures add the `atime`, `recordsize` and `reservation` values and `-` shapes the [native probe](../../../tests/vm/README.md#dataset-writes-for-03) observed to the inventory capture, and Zstandard as `enabled` on `tank`. The [native probe](../../../tests/vm/README.md#dataset-writes-for-03) used OpenZFS directly and a literal sudo rule for `echo`. It does not establish that the helper enforces dataset permissions or that browser writes work.
+This covers snapshot inventory, the helper's dataset grant and its snapshot and property operations. The [router tests](../../../crates/zfsui/tests/datasets.rs) exercise the plain forms, previews and plans with a real helper socket and a fake root. Guest steps refer to the [Debian harness](../../../tests/vm/README.md#the-explorer-end-to-end) and the dataset test in [Playwright](../../../tests/e2e/explorer.spec.js), run with JavaScript off. Property fixtures add the `atime`, `recordsize` and `reservation` values and `-` shapes the [native probe](../../../tests/vm/README.md#dataset-writes-for-03) observed to the inventory capture, and Zstandard as `enabled` on `tank`. The [native probe](../../../tests/vm/README.md#dataset-writes-for-03) used OpenZFS directly and a literal sudo rule for `echo`. It does not establish that the helper enforces dataset permissions or that browser writes work.
 
 ## zfs-inventory
 
@@ -76,6 +76,23 @@ All in [datasets.rs](../../../crates/zfsui/tests/datasets.rs); fixture only unti
 | Read-only and demo dataset pages                      | `read_only_serve_and_the_demo_offer_no_changes`.                                                                                          |
 | Helper restarted with less access                     | `a_helper_restarted_with_less_access_runs_no_pending_plan`: read-only, maintenance-only and narrower grants.                              |
 
+## Guest acceptance
+
+`nix develop .#lab -c bash tests/vm/capture.sh e2e` passed on Debian 13, kernel `6.12.122+deb13-amd64`, OpenZFS 2.3.9: all 21 Chromium tests and 36 harness steps. `alice` started the helper with `sudo -n /usr/local/bin/zfsui helper --datasets tank/media` through a literal sudoers entry.
+
+| Scenario                                                             | Guest evidence                                                                                                                                                            |
+| -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| No dataset grant, Exact component boundary                           | `datasets`: `tank` explains that changes are allowed only in `tank/media`; a direct post for `tank/media-old` gets 503 and no plan.                                       |
+| Single snapshot without scripts                                      | `zfs snapshot -- tank/media/photos@single`; the creation time matches root.                                                                                               |
+| Recursive snapshot                                                   | `zfs snapshot -- tank/media@browser tank/media/photos@browser`, one command; both names and creation times match root and appear in the inventory.                        |
+| Name already taken                                                   | A recursive `taken` gets no plan because `tank/media/photos@taken` exists.                                                                                                |
+| Return to inheritance                                                | `zfs inherit -- compression tank/media`; root then reports `lz4` inherited from `tank`.                                                                                   |
+| Set or clear space limits, Clear a local limit                       | `zfs set -- quota=none tank/media`; root reports a local `0`.                                                                                                             |
+| Change access time or record size, Inheritance changed after preview | `ssh-atime` changes only the source of `tank/media/photos`; Apply refuses, the fresh review runs `zfs set -- atime=off tank/media/photos` and root reports a local `off`. |
+| Scope or target replaced                                             | `replace-root`: after a rename and a new `tank/media`, the page reports the grant as renamed or replaced and the helper logs `scope_changed`.                             |
+
+Pool history between harness steps contained exactly these five `zfs` commands after the nine maintenance commands. Locally set properties changed only as expected: compression removed from `tank/media`, its quota from `128M` to `none`, `atime=off` added on `tank/media/photos`. No other storage drift, watched file changes, password in either log or outgoing IP traffic. All three `serve` restarts, the final shutdown and the three helper stops exited 0. The helper log names only validated datasets and properties.
+
 ## explorer-access, partial
 
 | Scenario                     | Evidence so far                                                                                                                                                                                                                                                              |
@@ -84,6 +101,7 @@ All in [datasets.rs](../../../crates/zfsui/tests/datasets.rs); fixture only unti
 
 ## Checks
 
+- After 2.6, `just check`: 214 Rust tests passed. The guest run above used this build.
 - After 2.5, `just fmt`, `just check` and `git diff --check`: 214 Rust tests and all 12 OpenSpec items passed; 21 Chromium demo tests passed. Nix omitted aarch64 Linux.
 - After 2.4, `just fmt`, `just check` and `git diff --check`: 198 Rust tests and all 12 OpenSpec items passed. Nix omitted aarch64 Linux.
 - After 2.3, `just fmt`, `just check` and `git diff --check`: 189 Rust tests and all 12 OpenSpec items passed. Nix omitted aarch64 Linux.

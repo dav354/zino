@@ -798,6 +798,167 @@ test("the helper checks peers, refuses a pending write after restart and leaves 
   expect((await tasks(page)).tasks).not.toHaveLength(0);
 });
 
+// Same rule as the server: UTC with second precision.
+const utc = (seconds) =>
+  new Date(Number(seconds) * 1000).toISOString().replace(".000Z", "Z");
+
+async function previewSnapshot(page, name, recursive) {
+  const form = page.locator('[data-form="snapshot"]');
+  await form.locator('input[name="name"]').fill(name);
+  if (recursive) await form.locator('input[name="recursive"]').check();
+  await form.getByRole("button", { name: "Preview snapshot" }).click();
+}
+
+async function previewProperty(page, property, value) {
+  const form = page.locator('[data-form="property"]');
+  await form.locator("select").selectOption(property);
+  if (value === undefined) {
+    await form.getByRole("button", { name: "Preview inherit" }).click();
+  } else {
+    await form.locator('input[name="value"]').fill(value);
+    await form.getByRole("button", { name: "Preview set" }).click();
+  }
+}
+
+// Apply, then check every created snapshot against root's reading.
+async function applySnapshots(page, label, names) {
+  await page.getByRole("button", { name: "Apply" }).click();
+  await expect(page.locator("h1")).toHaveText(`Done: ${label}`);
+  const root = step("observe");
+  await expect(page.locator("ul[data-state] li")).toHaveText(
+    names.map(
+      (name) =>
+        `${name}, created ${utc(root.snapshots.datasets[name].properties.creation.value)}`,
+    ),
+  );
+  return root;
+}
+
+async function applyProperty(page, label, dataset, property) {
+  await page.getByRole("button", { name: "Apply" }).click();
+  await expect(page.locator("h1")).toHaveText(`Done: ${label}`);
+  return step("observe").settable.datasets[dataset].properties[property];
+}
+
+test("dataset changes stay inside the helper's subtree and match root", async ({
+  browser,
+}) => {
+  test.setTimeout(180000);
+  step("datasets");
+  const page = await browser.newPage({ javaScriptEnabled: false });
+  await signIn(page);
+  const access = page.locator("[data-access]");
+  await page.goto("/datasets/tank");
+  await expect(access).toContainText(
+    "allows changes only in tank/media and its descendants",
+  );
+  await expect(page.locator("[data-form]")).toHaveCount(0);
+  const sibling = await page.request.post("/changes/snapshot", {
+    form: { dataset: "tank/media-old", name: "forged" },
+  });
+  expect(sibling.status()).toBe(503);
+  expect(await sibling.text()).toContain("only in tank/media");
+
+  const effect = page.locator("ul[data-state] li");
+  await page.goto("/datasets/tank/media/photos");
+  await expect(access).toHaveAttribute("data-access", "true");
+  await previewSnapshot(page, "single", false);
+  await expect(effect).toHaveText(["tank/media/photos@single"]);
+  await expect(page.locator("[data-command]")).toHaveText(
+    "/usr/sbin/zfs snapshot -- tank/media/photos@single",
+  );
+  await applySnapshots(page, "snapshot tank/media/photos@single", [
+    "tank/media/photos@single",
+  ]);
+
+  await page.goto("/datasets/tank/media");
+  await previewSnapshot(page, "taken", true);
+  await expect(page.getByRole("alert")).toContainText(
+    "Already exists: tank/media/photos@taken",
+  );
+  await expect(page.getByRole("button", { name: "Apply" })).toHaveCount(0);
+  await page.goto("/datasets/tank/media");
+  await previewSnapshot(page, "browser", true);
+  const tree = ["tank/media@browser", "tank/media/photos@browser"];
+  await expect(effect).toHaveText(tree);
+  await applySnapshots(
+    page,
+    "snapshot tank/media@browser and descendants",
+    tree,
+  );
+  await page.goto("/datasets/tank/media/photos");
+  await expect(
+    page.locator('table[data-section="snapshots"] tbody tr td:first-child'),
+  ).toHaveText([
+    "tank/media/photos@browser",
+    "tank/media/photos@single",
+    "tank/media/photos@taken",
+  ]);
+
+  await page.goto("/datasets/tank/media");
+  await previewProperty(page, "compression");
+  await expect(effect.first()).toHaveText(
+    "tank/media: zstd (Local) → lz4 (Inherited from tank)",
+  );
+  await expect(page.locator("[data-command]")).toHaveText(
+    "/usr/sbin/zfs inherit -- compression tank/media",
+  );
+  expect(
+    await applyProperty(
+      page,
+      "inherit compression on tank/media",
+      "tank/media",
+      "compression",
+    ),
+  ).toEqual({ value: "lz4", source: { type: "INHERITED", data: "tank" } });
+
+  await page.goto("/datasets/tank/media");
+  await previewProperty(page, "quota", "none");
+  await expect(effect.first()).toContainText("→ none (Local)");
+  await expect(page.locator("main")).toContainText(
+    "reports a local value of 0",
+  );
+  expect(
+    await applyProperty(
+      page,
+      "set quota=none on tank/media",
+      "tank/media",
+      "quota",
+    ),
+  ).toEqual({ value: "0", source: { type: "LOCAL", data: "-" } });
+
+  // A source-only change over SSH stops the plan; a fresh review then works.
+  await page.goto("/datasets/tank/media/photos");
+  await previewProperty(page, "atime", "off");
+  step("ssh-atime");
+  await page.getByRole("button", { name: "Apply" }).click();
+  await expect(page.getByRole("alert")).toContainText(
+    "changed after the preview",
+  );
+  await expect(page.locator("h1")).not.toContainText("Done");
+  await page.goto("/datasets/tank/media/photos");
+  await previewProperty(page, "atime", "off");
+  await expect(effect.first()).toHaveText(
+    "tank/media/photos: on (Inherited from tank) → off (Local)",
+  );
+  expect(
+    await applyProperty(
+      page,
+      "set atime=off on tank/media/photos",
+      "tank/media/photos",
+      "atime",
+    ),
+  ).toEqual({ value: "off", source: { type: "LOCAL", data: "-" } });
+
+  // A rename does not carry the grant, and a new dataset does not inherit it.
+  step("replace-root");
+  await page.goto("/datasets/tank/media");
+  await expect(access).toContainText("renamed, replaced or removed");
+  await expect(page.locator("[data-form]")).toHaveCount(0);
+  step("datasets-stop");
+  await page.close();
+});
+
 test("a host without pools shows a valid empty state", async ({ page }) => {
   await signIn(page);
   const root = step("empty");
