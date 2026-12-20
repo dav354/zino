@@ -12,7 +12,7 @@ The CLI SHALL preview each reviewed operation with `zfsui plan` as the calling n
 #### Scenario: Refused change
 
 - **WHEN** the snapshot name is taken or the value is unsupported
-- **THEN** the CLI prints the same reason as the browser on stderr and exits 3
+- **THEN** the CLI prints the same reason as the browser on stderr, the observed state on stdout where the browser shows one, and exits 3
 
 #### Scenario: Failed reading or invalid use
 

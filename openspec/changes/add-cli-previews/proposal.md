@@ -1,6 +1,6 @@
 # Preview changes from a terminal
 
-**Status: proposed for [0.3](../../../ROADMAP.md#03--controlled-zfs-writes). Scope needs review.**
+**Status: in progress for [0.3](../../../ROADMAP.md#03--controlled-zfs-writes). The [design](design.md) is approved for implementation.**
 
 ## Why
 
