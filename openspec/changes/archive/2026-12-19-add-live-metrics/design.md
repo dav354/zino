@@ -2,7 +2,7 @@
 
 ## Context
 
-The existing [task hub](../../../crates/zfsui/src/live.rs) samples OpenZFS work. Metrics have a different audience and do not belong in its replay buffer.
+The existing [task hub](../../../../crates/zfsui/src/live.rs) samples OpenZFS work. Metrics have a different audience and do not belong in its replay buffer.
 
 ## Goals / Non-Goals
 
@@ -17,7 +17,7 @@ Show current observations from the Debian reference guest. No durable samples, h
 
 ## Reviewed choices
 
-The [metric sources lab](../../../tests/vm/README.md#metric-sources-for-02) confirmed every source for an account without supplementary groups. The maintainer chose:
+The [metric sources lab](../../../../tests/vm/README.md#metric-sources-for-02) confirmed every source for an account without supplementary groups. The maintainer chose:
 
 - **Disks:** whole devices listed in `/sys/block` with any I/O since boot and `removable` 0. Partitions are omitted. udev reads every device at boot, so I/O alone kept `fd0` and `sr0`; the maintainer chose to drop removable devices, including USB sticks. zvols (`zd*`) stay, marked as zvols. No totals across devices.
 - **Network:** every interface in `/proc/net/dev` except `lo`, whose traffic includes zfsui's own streams and SSH tunnels.
