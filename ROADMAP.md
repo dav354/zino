@@ -20,7 +20,7 @@ An [internal checkpoint inside 0.1](openspec/changes/archive/2026-12-18-add-read
 - Before write roles, run the [isolated OIDC trial](openspec/changes/explore-oidc-login/proposal.md). It does not enable OIDC in `serve`. The Homepage summary needs non-session credentials and stays with automation tokens in 0.5.
 - Independent checks carried over from 0.1: [GitHub smoke and trusted guest CI](openspec/changes/verify-github-checks/proposal.md) need a remote and an isolated KVM runner respectively. [Native aarch64 shell verification](openspec/changes/verify-aarch64-shells/proposal.md) needs hardware, not GitHub.
 - [Prepare static documentation](openspec/changes/prepare-static-docs/proposal.md) locally. Publish only after review and explicit approval. Keep the demo on the developer laptop or in a VM. No online demo: local runs exercise the actual binary without operating a public service or maintaining a second static replica.
-- Optional: [assess a Hardwareluxx monitoring alpha](openspec/changes/assess-monitoring-alpha/proposal.md) against a reviewed revision. No release or outreach is implied.
+- Dropped: a review of a Hardwareluxx monitoring alpha. The maintainer removed it from 0.2; no external feedback round is planned before a release decision.
 - **Exit** ([passed in the Debian guest](openspec/changes/archive/2026-12-19-add-task-observation/evidence.md#live-updates)): start a scrub over SSH, close the browser, restart the service, reconnect two clients and recover one live task without interrupting or duplicating it.
 
 ### 0.3 — controlled ZFS writes
