@@ -1,6 +1,6 @@
 ## 1. Lab and review
 
-- [ ] 1.1 Add a guest probe: what sudo passes, socket ownership and `SO_PEERCRED` for `alice`, another account and root, and which scrub and TRIM commands need root. Record the results in the [lab notes](../../../tests/vm/README.md).
+- [x] 1.1 Add a guest probe: what sudo passes, socket ownership and `SO_PEERCRED` for `alice`, another account and root, and which scrub and TRIM commands need root. Record the results in the [lab notes](../../../tests/vm/README.md).
 - [ ] 1.2 Review the lab, the protocol and [ADR 0022](../../../docs/decisions/0022-foreground-helper.md) with the maintainer before writing the helper.
 
 ## 2. Helper

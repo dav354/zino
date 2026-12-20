@@ -2,8 +2,8 @@
 set -euo pipefail
 
 scenario=${1:-zfs}
-if (( $# > 1 || EUID == 0 )) || [[ $scenario != @(zfs|pam|e2e|tasks|metrics) ]]; then
-    echo 'Run as a regular user with an optional scenario: zfs, pam, e2e, tasks or metrics. Host disks are not accepted.' >&2
+if (( $# > 1 || EUID == 0 )) || [[ $scenario != @(zfs|pam|e2e|tasks|metrics|helper) ]]; then
+    echo 'Run as a regular user with an optional scenario: zfs, pam, e2e, tasks, metrics or helper. Host disks are not accepted.' >&2
     exit 1
 fi
 # e2e forwards this host loopback port to the guest; the Host header must match zfsui's port.
@@ -55,10 +55,10 @@ extra=()
 # e2e reads more slowly so its scrub outlasts a restart of zfsui.
 disk=
 case $scenario in
-    tasks) disk=,discard=unmap,throttling.bps-read=8388608 ;;
+    tasks | helper) disk=,discard=unmap,throttling.bps-read=8388608 ;;
     e2e) disk=,throttling.bps-read=2097152 ;;
 esac
-if [[ $scenario == @(zfs|e2e|tasks|metrics) ]]; then
+if [[ $scenario == @(zfs|e2e|tasks|metrics|helper) ]]; then
     for name in mirror1 mirror2; do
         qemu-img create -q -f qcow2 "$name.qcow2" 1G
         extra+=(-drive "file=$name.qcow2,format=qcow2,if=none,id=$name$disk"
@@ -133,6 +133,7 @@ case $scenario in
         .steps == ["inventory", "change", "remove", "deny", "allow",
           "scrub", "restart", "pause", "resume", "journal", "unit", "empty"]' ;;
     tasks) check='.timers_present' ;;
+    helper) check='(.zpool | length) == 16 and (.socket | length) == 6' ;;
     metrics) check='(.phases | map(.name)) == ["idle", "cpu", "raw-disk", "loopback", "pool"]' ;;
 esac
 if ! jq -e "$check" report.json >/dev/null; then
@@ -155,6 +156,12 @@ fi
 if [[ $scenario == metrics ]]; then
     jq -L "$repo/tests/fixtures" -e 'include "metrics"; check_metrics' report.json >/dev/null || {
         echo 'Unexpected metric readings. Check permissions and the workload deltas.' >&2
+        exit 1
+    }
+fi
+if [[ $scenario == helper ]]; then
+    jq -L "$repo/tests/fixtures" -e 'include "helper"; check_helper' report.json >/dev/null || {
+        echo 'Unexpected helper observations. Check sudo, the socket peers and the zpool results.' >&2
         exit 1
     }
 fi

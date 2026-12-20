@@ -23,3 +23,4 @@ jq -L ../.. -se --slurpfile unsupported ../../synthetic/unsupported-get.json \
     inventory-features.json inventory-datasets.json inventory-properties.json >/dev/null
 jq -L ../.. -e 'include "tasks"; check_tasks' tasks.json >/dev/null
 jq -L ../.. -e 'include "metrics"; check_metrics' metrics.json >/dev/null
+jq -L ../.. -e 'include "helper"; check_helper' helper.json >/dev/null
