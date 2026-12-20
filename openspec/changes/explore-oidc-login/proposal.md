@@ -1,6 +1,6 @@
 # Test delegated login in an isolated lab
 
-**Status: proposed experiment for [0.2](../../../ROADMAP.md#02--watch-work-happen). No production login change.**
+**Status: trial run for [0.2](../../../ROADMAP.md#02--watch-work-happen), awaiting review. No production login change.** See the [evidence](evidence.md).
 
 ## Why
 
