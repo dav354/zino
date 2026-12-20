@@ -557,6 +557,8 @@ pub(crate) struct Outcome {
     pub(crate) command: Option<String>,
     /// The plan to apply; only a preview has one.
     pub(crate) plan: Option<String>,
+    /// The name the operator must type before an irreversible plan runs.
+    pub(crate) confirm: Option<String>,
     /// Offer a fresh preview of this operation.
     pub(crate) retry: Option<Control>,
 }

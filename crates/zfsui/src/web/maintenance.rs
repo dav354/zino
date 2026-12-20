@@ -1,14 +1,14 @@
 //! Scrub and TRIM through reviewed plans and the helper (ADR 0022).
 
 use std::sync::Arc;
-use tokio::time::Instant;
 
 use axum::extract::{Form, Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
 
-use super::{App, PLAN_LIFETIME, Verifier, blank, datasets, refusal, token, unauthenticated};
+use super::plans::Taken;
+use super::{App, Verifier, blank, datasets, refusal, token, unauthenticated};
 use crate::discovery::Discovery;
 use crate::helper::{self, Reason, Request as HelperRequest, Unreachable};
 use crate::host::{Query, Runner};
@@ -16,13 +16,11 @@ use crate::maintenance::{self, Observed, Op};
 use crate::view::{self, Control, Maintenance};
 use crate::zpool::ReadError;
 
-/// A reviewed operation waiting for Apply: single-use and bound to its session.
+/// A reviewed operation waiting for Apply, with the state it was planned from.
 pub(super) struct Plan {
-    session: String,
     op: Op,
     pool: String,
     expect: Observed,
-    created: Instant,
 }
 
 impl<R: Runner, V: Verifier> App<R, V> {
@@ -54,24 +52,6 @@ impl<R: Runner, V: Verifier> App<R, V> {
     async fn observe(&self, pool: &str) -> Result<Option<Observed>, ReadError> {
         let status = self.runner.run(Query::TaskStatus).await;
         maintenance::observe(status.capture(), pool)
-    }
-
-    /// Store a plan for this session, dropping expired ones.
-    fn plan(&self, session: &str, op: Op, pool: &str, expect: Observed) -> Option<String> {
-        let id = crate::session::random_token().ok()?;
-        let mut plans = self.plans.lock().unwrap_or_else(|p| p.into_inner());
-        plans.retain(|_, plan| plan.created.elapsed() < PLAN_LIFETIME);
-        plans.insert(
-            id.clone(),
-            Plan {
-                session: session.into(),
-                op,
-                pool: pool.into(),
-                expect,
-                created: Instant::now(),
-            },
-        );
-        Some(id)
     }
 }
 
@@ -142,7 +122,15 @@ async fn planned<R: Runner, V: Verifier>(
     }
     outcome.message = Some(preview.message);
     outcome.command = Some(preview.command);
-    outcome.plan = app.plan(session, op, pool, observed);
+    outcome.plan = app.plans.insert(
+        session,
+        Plan {
+            op,
+            pool: pool.into(),
+            expect: observed,
+        },
+        None,
+    );
     if outcome.plan.is_none() {
         outcome.problem = Some("Could not create a plan. Nothing was planned.".into());
         return app
@@ -172,30 +160,27 @@ pub(super) async fn apply<R: Runner, V: Verifier>(
     let Some(socket) = app.writes.get() else {
         return (StatusCode::FORBIDDEN, "serve runs with --read-only.\n").into_response();
     };
-    // Taking it under the lock makes every plan single-use, even across tabs.
-    // Another session can neither use nor discard it.
-    let plan = {
-        let mut plans = app.plans.lock().unwrap_or_else(|p| p.into_inner());
-        match plans.get(&form.plan) {
-            Some(plan) if plan.session == session => plans.remove(&form.plan),
-            _ => None,
+    // Another session can neither use nor discard a plan.
+    let plan = match app.plans.take(&form.plan, &session, "") {
+        Taken::Ready(plan) => plan,
+        Taken::Expired(plan) => {
+            let mut outcome = blank(&plan.pool, plan.op.label(&plan.expect));
+            outcome.problem = Some("The preview is older than two minutes. Nothing ran.".into());
+            outcome.retry = Some(Control::new(&plan.pool, plan.op, &plan.expect));
+            return app.outcome(StatusCode::CONFLICT, outcome).await;
         }
-    };
-    let Some(plan) = plan else {
-        let mut outcome = blank("", "Plan not available");
-        outcome.problem = Some(
-            "This plan was already applied, belongs to another session or no longer exists. Nothing ran."
-                .into(),
-        );
-        return app.outcome(StatusCode::GONE, outcome).await;
+        // Maintenance plans never ask for a typed name.
+        Taken::Missing | Taken::Unconfirmed(_) => {
+            let mut outcome = blank("", "Plan not available");
+            outcome.problem = Some(
+                "This plan was already applied, belongs to another session or no longer exists. Nothing ran."
+                    .into(),
+            );
+            return app.outcome(StatusCode::GONE, outcome).await;
+        }
     };
     let retry = |observed: &Observed| Some(Control::new(&plan.pool, plan.op, observed));
     let mut outcome = blank(&plan.pool, plan.op.label(&plan.expect));
-    if plan.created.elapsed() >= PLAN_LIFETIME {
-        outcome.problem = Some("The preview is older than two minutes. Nothing ran.".into());
-        outcome.retry = retry(&plan.expect);
-        return app.outcome(StatusCode::CONFLICT, outcome).await;
-    }
     match app.observe(&plan.pool).await {
         Ok(Some(now)) if now == plan.expect => {}
         Ok(Some(now)) => {

@@ -133,6 +133,13 @@ impl Work {
         }
     }
 
+    /// The name to type before Apply, for operations that cannot be undone.
+    pub(crate) fn confirm(&self) -> Option<String> {
+        match self {
+            Self::Snapshot(_) | Self::Property(_) => None,
+        }
+    }
+
     pub(crate) fn request(&self, grant: &Grant) -> DatasetRequest {
         match self {
             Self::Snapshot(plan) => DatasetRequest::snapshot(grant.clone(), plan.clone()),

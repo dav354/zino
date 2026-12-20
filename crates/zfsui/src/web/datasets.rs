@@ -10,9 +10,9 @@ use axum::extract::{Form, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
-use tokio::time::Instant;
 
-use super::{App, PLAN_LIFETIME, Verifier, blank, refusal, rfc3339, token, unauthenticated};
+use super::plans::Taken;
+use super::{App, Verifier, blank, refusal, rfc3339, token, unauthenticated};
 use crate::change::{Setting, in_subtree};
 use crate::dataset;
 use crate::discovery::Discovery;
@@ -21,10 +21,8 @@ use crate::host::Runner;
 use crate::preview::{self, Refusal, Refused, Work};
 use crate::view::{Changes, Outcome};
 
-/// A reviewed change waiting for Apply: single-use and bound to its session.
+/// A reviewed change waiting for Apply, with the grant it was planned under.
 pub(super) struct Pending {
-    session: String,
-    created: Instant,
     grant: Grant,
     work: Work,
 }
@@ -133,7 +131,7 @@ pub(super) async fn preview_snapshot<R: Runner, V: Verifier>(
     let planned = preview::snapshot(&app.runner, &form.dataset, recursive, &form.name)
         .await
         .map(Work::Snapshot);
-    review(&app, &session, &form.dataset, planned).await
+    review(&app, &session, &form.dataset, planned, None).await
 }
 
 #[derive(Deserialize)]
@@ -167,7 +165,7 @@ pub(super) async fn preview_property<R: Runner, V: Verifier>(
     let planned = preview::property(&app.runner, &form.dataset, setting, value)
         .await
         .map(Work::Property);
-    review(&app, &session, &form.dataset, planned).await
+    review(&app, &session, &form.dataset, planned, None).await
 }
 
 /// The status for a refusal shared with the CLI.
@@ -180,12 +178,28 @@ pub(super) fn status(kind: Refused) -> StatusCode {
     }
 }
 
-/// Check access and size, store the plan and show it.
+/// Plan the same operation again from fresh readings.
+async fn replan<R: Runner, V: Verifier>(app: &App<R, V>, work: &Work) -> Result<Work, Refusal> {
+    let dataset = work.dataset();
+    match work {
+        Work::Snapshot(plan) => preview::snapshot(&app.runner, dataset, plan.recursive, &plan.name)
+            .await
+            .map(Work::Snapshot),
+        Work::Property(plan) => {
+            preview::property(&app.runner, dataset, plan.setting, plan.value.as_deref())
+                .await
+                .map(Work::Property)
+        }
+    }
+}
+
+/// Check access and size, store the plan and show it, with `notice` as the problem if given.
 async fn review<R: Runner, V: Verifier>(
     app: &App<R, V>,
     session: &str,
     dataset: &str,
     planned: Result<Work, Refusal>,
+    notice: Option<&str>,
 ) -> Response {
     let previewed = match planned {
         Ok(work) => preview::change(&app.runner, &work)
@@ -219,21 +233,12 @@ async fn review<R: Runner, V: Verifier>(
     outcome.state = preview.state;
     outcome.message = Some(preview.message);
     outcome.command = Some(preview.command);
-    let id = crate::session::random_token().ok();
-    if let Some(id) = &id {
-        let mut pending = app.changes.lock().unwrap_or_else(|p| p.into_inner());
-        pending.retain(|_, p| p.created.elapsed() < PLAN_LIFETIME);
-        pending.insert(
-            id.clone(),
-            Pending {
-                session: session.into(),
-                created: Instant::now(),
-                grant,
-                work,
-            },
-        );
-    }
-    outcome.plan = id;
+    outcome.confirm = work.confirm();
+    outcome.problem = notice.map(str::to_owned);
+    let confirm = work.confirm();
+    outcome.plan = app
+        .changes
+        .insert(session, Pending { grant, work }, confirm);
     if outcome.plan.is_none() {
         let problem = "Could not create a plan. Nothing was planned.";
         return fail(outcome, StatusCode::INTERNAL_SERVER_ERROR, problem.into()).await;
@@ -244,6 +249,9 @@ async fn review<R: Runner, V: Verifier>(
 #[derive(Deserialize)]
 pub(super) struct ApplyForm {
     plan: String,
+    /// The typed target name, only for irreversible plans.
+    #[serde(default)]
+    confirm: String,
 }
 
 pub(super) async fn apply<R: Runner, V: Verifier>(
@@ -257,43 +265,35 @@ pub(super) async fn apply<R: Runner, V: Verifier>(
     let Some(socket) = app.writes.get() else {
         return (StatusCode::FORBIDDEN, "serve runs with --read-only.\n").into_response();
     };
-    // Taking it under the lock makes every plan single-use, even across tabs.
-    let pending = {
-        let mut pending = app.changes.lock().unwrap_or_else(|p| p.into_inner());
-        match pending.get(&form.plan) {
-            Some(p) if p.session == session => pending.remove(&form.plan),
-            _ => None,
+    let pending = match app.changes.take(&form.plan, &session, &form.confirm) {
+        Taken::Ready(pending) => pending,
+        Taken::Expired(pending) => {
+            let mut outcome = page(pending.work.dataset(), pending.work.label());
+            outcome.problem = Some("The preview is older than two minutes. Nothing ran.".into());
+            return app.outcome(StatusCode::CONFLICT, outcome).await;
+        }
+        // The typed text is not shown again; a fresh review asks for it anew.
+        Taken::Unconfirmed(pending) => {
+            let dataset = pending.work.dataset().to_owned();
+            let planned = replan(&app, &pending.work).await;
+            let notice = "The typed name did not match. Nothing ran. Review the plan and type the name again.";
+            return review(&app, &session, &dataset, planned, Some(notice)).await;
+        }
+        Taken::Missing => {
+            let mut outcome = blank("", "Plan not available");
+            outcome.problem = Some(
+                "This plan was already applied, belongs to another session or no longer exists. Nothing ran."
+                    .into(),
+            );
+            return app.outcome(StatusCode::GONE, outcome).await;
         }
     };
-    let Some(pending) = pending else {
-        let mut outcome = blank("", "Plan not available");
-        outcome.problem = Some(
-            "This plan was already applied, belongs to another session or no longer exists. Nothing ran."
-                .into(),
-        );
-        return app.outcome(StatusCode::GONE, outcome).await;
-    };
-    let work = pending.work;
+    let work = &pending.work;
     let dataset = work.dataset().to_owned();
     let mut outcome = page(&dataset, work.label());
-    if pending.created.elapsed() >= PLAN_LIFETIME {
-        outcome.problem = Some("The preview is older than two minutes. Nothing ran.".into());
-        return app.outcome(StatusCode::CONFLICT, outcome).await;
-    }
     // The same checks as the preview; any difference means a fresh review.
-    let again = match &work {
-        Work::Snapshot(plan) => {
-            preview::snapshot(&app.runner, &dataset, plan.recursive, &plan.name)
-                .await
-                .map(Work::Snapshot)
-        }
-        Work::Property(plan) => {
-            preview::property(&app.runner, &dataset, plan.setting, plan.value.as_deref())
-                .await
-                .map(Work::Property)
-        }
-    };
-    let same = match (&again, &work) {
+    let again = replan(&app, work).await;
+    let same = match (&again, work) {
         (Ok(Work::Snapshot(a)), Work::Snapshot(b)) => a == b,
         (Ok(Work::Property(a)), Work::Property(b)) => a == b,
         _ => false,

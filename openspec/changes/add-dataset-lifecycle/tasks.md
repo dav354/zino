@@ -6,7 +6,7 @@
 ## 2. Implementation and acceptance
 
 - [x] 2.1 Read origins, clones, holds and encryption state into the inventory and show them without a helper.
-- [ ] 2.2 Add typed confirmation to plans in `serve`.
+- [x] 2.2 Add typed confirmation to plans in `serve`.
 - [ ] 2.3 Create filesystems and volumes with presets; reset overrides recursively.
 - [ ] 2.4 Destroy datasets and snapshots, clone and roll back.
 - [ ] 2.5 Compare snapshots and restore a file through the helper.

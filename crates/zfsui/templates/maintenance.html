@@ -27,6 +27,18 @@
 {% endif %} {% if let Some(plan) = outcome.plan %}
 <form method="post" action="{{ outcome.apply }}">
   <input type="hidden" name="plan" value="{{ plan }}" />
+  {% if let Some(target) = outcome.confirm %}
+  <p>This cannot be undone.</p>
+  <label
+    >Type <code>{{ target }}</code> to confirm
+    <input
+      name="confirm"
+      required
+      autocomplete="off"
+      autocapitalize="off"
+      spellcheck="false"
+  /></label>
+  {% endif %}
   <button type="submit">Apply</button>
   <a href="{{ back_href }}">Cancel</a>
 </form>

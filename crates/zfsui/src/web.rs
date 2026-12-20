@@ -4,7 +4,6 @@
 //! in `Host`, which blocks DNS rebinding; state-changing forms also need a
 //! same-origin `Origin` when the browser sends one (ADR 0013).
 
-use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::time::Instant;
@@ -34,6 +33,7 @@ mod auth;
 mod datasets;
 mod demo;
 mod maintenance;
+mod plans;
 mod stream;
 
 pub use demo::demo_router;
@@ -75,9 +75,9 @@ pub struct App<R, V> {
     reader: Arc<dyn Reader>,
     /// The helper socket; set only when `serve` runs without `--read-only`.
     writes: std::sync::OnceLock<std::path::PathBuf>,
-    plans: Mutex<HashMap<String, maintenance::Plan>>,
+    plans: plans::Plans<maintenance::Plan>,
     /// Reviewed dataset changes, kept apart so neither apply route can take the other's plan.
-    changes: Mutex<HashMap<String, datasets::Pending>>,
+    changes: plans::Plans<datasets::Pending>,
 }
 
 /// How long a preview may be applied.
@@ -129,8 +129,8 @@ impl<R: Runner, V: Verifier> App<R, V> {
             metrics: Arc::new(Metrics::default()),
             reader,
             writes: std::sync::OnceLock::new(),
-            plans: Mutex::new(HashMap::new()),
-            changes: Mutex::new(HashMap::new()),
+            plans: plans::Plans::new(),
+            changes: plans::Plans::new(),
         })
     }
 
@@ -484,6 +484,7 @@ fn blank(pool: &str, heading: &str) -> Outcome {
         state: Vec::new(),
         command: None,
         plan: None,
+        confirm: None,
         retry: None,
     }
 }
