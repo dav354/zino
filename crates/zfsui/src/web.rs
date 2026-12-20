@@ -697,6 +697,13 @@ fn refusal(reason: Reason) -> &'static str {
             "The pool is no longer imported under this name and GUID. Nothing ran."
         }
         Reason::StatusFailed => "The helper could not read the native state. Nothing ran.",
+        Reason::NotGranted => {
+            "The running helper was not started with --datasets for this dataset, or with another one. Nothing ran."
+        }
+        Reason::Exists => "A snapshot with this name already exists. Nothing ran.",
+        Reason::Unverified => {
+            "The helper ran the command, but the result could not be read back. Check the dataset before retrying."
+        }
         Reason::ScopeChanged => {
             "The dataset granted to the helper was renamed, replaced or removed. Restart the helper. Nothing ran."
         }

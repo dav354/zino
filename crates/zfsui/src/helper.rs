@@ -8,6 +8,7 @@
 //! Version 1 carries scrub and TRIM. Version 2 carries dataset operations,
 //! available only with an explicit `--datasets` subtree (ADR 0023).
 
+use std::collections::BTreeMap;
 use std::future::Future;
 use std::io;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
@@ -18,6 +19,7 @@ use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
 
+use crate::change::{Snapshot, in_subtree};
 use crate::dataset::{self, valid_name};
 use crate::host::{self, OpenZfs, Query, Run, Runner};
 use crate::maintenance::{Observed, Op, observe, valid_pool_name};
@@ -84,6 +86,8 @@ pub struct DatasetRequest {
 pub enum DatasetOp {
     /// Which subtree this helper may change, checked against a fresh reading.
     Scope,
+    /// Create the listed snapshots under the grant the plan was made with.
+    Snapshot { grant: Grant, plan: Snapshot },
 }
 
 impl DatasetRequest {
@@ -93,6 +97,18 @@ impl DatasetRequest {
             op: DatasetOp::Scope,
         }
     }
+
+    pub fn snapshot(grant: Grant, plan: Snapshot) -> Self {
+        Self {
+            version: DATASET_VERSION,
+            op: DatasetOp::Snapshot { grant, plan },
+        }
+    }
+}
+
+/// Whether `request` fits the helper's request limit, including the newline.
+pub fn fits(request: &impl Serialize) -> bool {
+    serde_json::to_vec(request).is_ok_and(|body| body.len() < MAX_REQUEST as usize)
 }
 
 /// The subtree `--datasets` grants, bound to the identities read at startup.
@@ -164,6 +180,12 @@ pub enum Reason {
     CommandFailed,
     /// The granted root was renamed, replaced or removed.
     ScopeChanged,
+    /// This helper has no grant, another grant, or the target is outside it.
+    NotGranted,
+    /// A snapshot with this name already exists on a target.
+    Exists,
+    /// The command succeeded but the result could not be read back.
+    Unverified,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -179,12 +201,16 @@ pub struct Response {
     /// The dataset grant, answered to `scope` only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scope: Option<Grant>,
+    /// Planned snapshots found afterwards, with native creation time in Unix seconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created: Option<BTreeMap<String, u64>>,
 }
 
 /// Native access as root. The live implementation is [`System`].
 pub trait Root: Send + Sync + 'static {
     fn status(&self) -> impl Future<Output = Run> + Send;
     fn zpool(&self, args: Vec<String>) -> impl Future<Output = Run> + Send;
+    fn zfs(&self, args: Vec<String>) -> impl Future<Output = Run> + Send;
     /// One of the fixed read queries, as root.
     fn read(&self, query: Query) -> impl Future<Output = Run> + Send;
 }
@@ -208,6 +234,11 @@ impl Root for System {
         .await
     }
 
+    async fn zfs(&self, args: Vec<String>) -> Run {
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        host::run(Path::new(host::ZFS), &args, host::MAX_OUTPUT, host::TIMEOUT).await
+    }
+
     async fn read(&self, query: Query) -> Run {
         OpenZfs.run(query).await
     }
@@ -220,6 +251,7 @@ fn refuse(read_only: bool, reason: Reason, observed: Option<Observed>) -> Respon
         reason: Some(reason),
         observed,
         scope: None,
+        created: None,
     }
 }
 
@@ -265,8 +297,85 @@ async fn datasets(
                 reason,
                 observed: None,
                 scope: grant.cloned(),
+                created: None,
             }
         }
+        DatasetOp::Snapshot {
+            grant: planned,
+            plan,
+        } => snapshot(root, read_only, grant, &planned, &plan).await,
+    }
+}
+
+/// Check the plan against a fresh root reading, then run one `zfs snapshot`.
+async fn snapshot(
+    root: &impl Root,
+    read_only: bool,
+    grant: Option<&Grant>,
+    planned: &Grant,
+    plan: &Snapshot,
+) -> Response {
+    let refuse = |reason| refuse(read_only, reason, None);
+    if read_only {
+        return refuse(Reason::ReadOnly);
+    }
+    // A plan made under another helper never runs, even on a dataset this one covers.
+    let Some(grant) = grant.filter(|g| *g == planned) else {
+        return refuse(Reason::NotGranted);
+    };
+    if !plan.well_formed() {
+        return refuse(Reason::BadRequest);
+    }
+    if !in_subtree(&plan.dataset, &grant.name) {
+        return refuse(Reason::NotGranted);
+    }
+    if let Err(reason) = recheck(root, grant).await {
+        return refuse(reason);
+    }
+    let Ok(listed) = dataset::list(root.read(Query::DatasetList).await.capture()) else {
+        return refuse(Reason::StatusFailed);
+    };
+    // A new, missing, renamed or replaced descendant changes the targets.
+    let current = crate::change::snapshot_targets(&listed, &plan.dataset, plan.recursive);
+    if current.as_ref() != Some(&plan.targets) {
+        return refuse(Reason::Stale);
+    }
+    let query = if plan.recursive {
+        Query::SnapshotTree(plan.dataset.clone())
+    } else {
+        Query::Snapshots(plan.dataset.clone())
+    };
+    let read = |run: Run| dataset::snapshots(run.capture(), &plan.dataset, plan.recursive);
+    let Ok(existing) = read(root.read(query.clone()).await) else {
+        return refuse(Reason::StatusFailed);
+    };
+    let names = plan.names();
+    if names.iter().any(|n| existing.contains_key(n)) {
+        return refuse(Reason::Exists);
+    }
+    let result = root.zfs(plan.args()).await;
+    let after = read(root.read(query).await).ok();
+    let created = after.map(|after| {
+        names
+            .iter()
+            .filter_map(|n| {
+                let at = after.get(n)?.duration_since(std::time::UNIX_EPOCH).ok()?;
+                Some((n.clone(), at.as_secs()))
+            })
+            .collect::<BTreeMap<_, _>>()
+    });
+    let reason = match (&result, &created) {
+        (Run::Error(_), _) => Some(Reason::CommandFailed),
+        (Run::Success { .. }, Some(found)) if found.len() == names.len() => None,
+        (Run::Success { .. }, _) => Some(Reason::Unverified),
+    };
+    Response {
+        ok: reason.is_none(),
+        read_only,
+        reason,
+        observed: None,
+        scope: None,
+        created,
     }
 }
 
@@ -284,6 +393,7 @@ async fn maintain(root: &impl Root, read_only: bool, line: &[u8]) -> Response {
             reason: None,
             observed: None,
             scope: None,
+            created: None,
         };
     }
     let Some(op) = Op::parse(&request.op) else {
@@ -323,6 +433,7 @@ async fn maintain(root: &impl Root, read_only: bool, line: &[u8]) -> Response {
             reason: None,
             observed: after,
             scope: None,
+            created: None,
         },
         Run::Error(_) => refuse(read_only, Reason::CommandFailed, after),
     }
@@ -470,6 +581,15 @@ fn describe(line: &[u8]) -> String {
     match (version, serde_json::from_slice::<DatasetRequest>(line)) {
         (Some(DATASET_VERSION), Ok(r)) => match r.op {
             DatasetOp::Scope => "op=dataset.scope".into(),
+            DatasetOp::Snapshot { plan, .. } => {
+                let dataset = Some(plan.dataset.as_str())
+                    .filter(|name| valid_name(name))
+                    .unwrap_or("?");
+                format!(
+                    "op=dataset.snapshot dataset={dataset} targets={}",
+                    plan.targets.len()
+                )
+            }
         },
         _ => "op=?".into(),
     }

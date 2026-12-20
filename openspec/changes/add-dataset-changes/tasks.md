@@ -8,7 +8,7 @@
 
 - [x] 2.1 List native snapshots on filesystem and volume pages without helper access. Test empty, failed and refreshed readings.
 - [x] 2.2 Resolve the explicit startup grant and add typed scope discovery. Check option conflicts, default maintenance-only behavior, peer authorization and changed identities.
-- [ ] 2.3 Implement and test snapshot plans, collision and subtree checks, bounded requests, one native invocation and readback.
+- [x] 2.3 Implement and test snapshot plans, collision and subtree checks, bounded requests, one native invocation and readback.
 - [ ] 2.4 Implement and test property plans, source and capability checks, space constraints, fixed set/inherit operations and readback.
 - [ ] 2.5 Wire the dataset forms, preview, single-use session plans and outcomes into the explorer. Test authorization, stale plans, concurrent submissions and failure reporting.
 - [ ] 2.6 Exercise the helper socket and browser in Debian with and without scripts. Compare native state and history, including scope changes, refusals and unrelated storage.

@@ -123,11 +123,11 @@ fn fixed_queries_match_the_debian_guest() {
 
 #[test]
 fn snapshot_queries_match_the_guest_and_stop_at_the_selected_dataset() {
-    for (target, probe) in [
-        ("tank/media", "depth-one"),
-        ("tank/media/volume", "volume-list"),
+    for (query, probe) in [
+        (Query::Snapshots("tank/media".into()), "depth-one"),
+        (Query::Snapshots("tank/media/volume".into()), "volume-list"),
+        (Query::SnapshotTree("tank/media".into()), "after-collision"),
     ] {
-        let query = Query::Snapshots(target.into());
         let argv: Vec<_> = std::iter::once(query.program())
             .chain(query.args())
             .collect();
@@ -241,4 +241,30 @@ async fn a_failed_listing_is_reported_without_a_status_query() {
         assert_eq!(observe_pools(&recorder).await, Err(error));
         assert_eq!(recorder.calls(), [Query::PoolList]);
     }
+}
+
+#[test]
+fn the_snapshot_command_matches_the_atomic_guest_probe() {
+    let argv = common::dataset_probe("tree")["argv"].clone();
+    let names: Vec<_> = argv.as_array().unwrap()[3..]
+        .iter()
+        .map(|n| n.as_str().unwrap().strip_suffix("@daily").unwrap())
+        .collect();
+    let plan = zfsui::change::Snapshot {
+        dataset: "tank/media".into(),
+        recursive: true,
+        name: "daily".into(),
+        targets: names
+            .iter()
+            .map(|name| zfsui::change::Target {
+                name: (*name).into(),
+                guid: "1".into(),
+            })
+            .collect(),
+    };
+    assert!(plan.well_formed());
+    let ours: Vec<_> = std::iter::once(zfsui::host::ZFS.to_owned())
+        .chain(plan.args())
+        .collect();
+    assert_eq!(serde_json::json!(ours), argv);
 }

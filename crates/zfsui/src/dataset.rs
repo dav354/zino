@@ -185,17 +185,28 @@ pub(crate) fn valid_name(name: &str) -> bool {
         })
 }
 
-fn snapshots(capture: Capture<'_>, target: &str) -> Result<Snapshots, ReadError> {
+/// Snapshots of `root`, and with `recursive` of its descendants, keyed by full name.
+pub(crate) fn snapshots(
+    capture: Capture<'_>,
+    root: &str,
+    recursive: bool,
+) -> Result<Snapshots, ReadError> {
     decode(capture, "zfs list", |record, _| {
         let component = record
             .snapshot_name
             .as_deref()
             .ok_or(ReadError::InvalidOutput)?;
+        let parent = record.dataset.as_deref().unwrap_or_default();
+        let expected = if recursive {
+            crate::change::in_subtree(parent, root)
+        } else {
+            parent == root
+        };
         if record.kind != "SNAPSHOT"
-            || record.dataset.as_deref() != Some(target)
+            || !expected
             || component.is_empty()
             || component.contains(['/', '@', '#'])
-            || record.name.split_once('@') != Some((target, component))
+            || record.name.split_once('@') != Some((parent, component))
         {
             return Err(ReadError::InconsistentIdentity);
         }
@@ -220,7 +231,7 @@ pub(crate) async fn observe_snapshots(
         .filter(|(name, _)| valid_name(name))
         .ok_or(ReadError::InconsistentIdentity)?;
     let result = runner.run(Query::Snapshots(name.clone())).await;
-    let rows = snapshots(result.capture(), name)?;
+    let rows = snapshots(result.capture(), name, false)?;
     // A snapshot GUID does not identify its parent, which may have been replaced.
     let current = list(runner.run(Query::DatasetList).await.capture())?;
     if current.get(name).map(|d| d.guid) != Some(dataset.guid) {

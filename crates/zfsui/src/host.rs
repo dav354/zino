@@ -17,7 +17,7 @@ use crate::zpool::{Capture, ReadError, parse_pools};
 pub const TIMEOUT: Duration = Duration::from_secs(10);
 pub const MAX_OUTPUT: usize = 4 << 20;
 pub const ZPOOL: &str = "/usr/sbin/zpool";
-const ZFS: &str = "/usr/sbin/zfs";
+pub const ZFS: &str = "/usr/sbin/zfs";
 const SYSTEMCTL: &str = "/usr/bin/systemctl";
 const JOURNALCTL: &str = "/usr/bin/journalctl";
 const JOURNAL_FIELDS: &str = "--output-fields=MESSAGE,UNIT,MESSAGE_ID,_UID,_PID";
@@ -33,7 +33,10 @@ pub enum Query {
     PoolFeatures,
     DatasetList,
     DatasetProperties,
+    /// Snapshots of exactly this dataset.
     Snapshots(String),
+    /// Snapshots of this dataset and every descendant.
+    SnapshotTree(String),
     /// Scan and TRIM progress with exact byte counts (ADR 0016).
     TaskStatus,
     /// Active scrub and TRIM units, to attribute their work.
@@ -48,7 +51,11 @@ impl Query {
     pub fn program(&self) -> &'static str {
         match self {
             Self::PoolList | Self::PoolStatus | Self::PoolFeatures | Self::TaskStatus => ZPOOL,
-            Self::Version | Self::DatasetList | Self::DatasetProperties | Self::Snapshots(_) => ZFS,
+            Self::Version
+            | Self::DatasetList
+            | Self::DatasetProperties
+            | Self::Snapshots(_)
+            | Self::SnapshotTree(_) => ZFS,
             Self::TaskUnits => SYSTEMCTL,
             Self::ZedHistory | Self::UnitHistory => JOURNALCTL,
         }
@@ -71,19 +78,15 @@ impl Query {
             Self::DatasetProperties => {
                 &["get", "-jp", "-t", "filesystem,volume", DATASET_PROPERTIES]
             }
-            Self::Snapshots(name) => {
-                return vec![
-                    "list",
-                    "-jp",
-                    "-t",
-                    "snapshot",
-                    "-o",
-                    "name,guid,creation",
-                    "-d",
-                    "1",
-                    "--",
-                    name,
-                ];
+            Self::Snapshots(name) | Self::SnapshotTree(name) => {
+                let depth: &[&str] = match self {
+                    Self::Snapshots(_) => &["-d", "1"],
+                    _ => &["-r"],
+                };
+                let mut args = vec!["list", "-jp", "-t", "snapshot", "-o", "name,guid,creation"];
+                args.extend(depth);
+                args.extend(["--", name]);
+                return args;
             }
             Self::TaskStatus => &["status", "-jpt"],
             Self::TaskUnits => &[

@@ -2,7 +2,7 @@
 
 ## Scope so far
 
-This covers snapshot inventory and the helper's dataset grant. No dataset write exists yet. The [native probe](../../../tests/vm/README.md#dataset-writes-for-03) used OpenZFS directly and a literal sudo rule for `echo`. It does not establish that the helper enforces dataset permissions or that browser writes work.
+This covers snapshot inventory, the helper's dataset grant and its snapshot operation. The browser cannot request a dataset write yet, and the helper has not created a snapshot in the guest. The [native probe](../../../tests/vm/README.md#dataset-writes-for-03) used OpenZFS directly and a literal sudo rule for `echo`. It does not establish that the helper enforces dataset permissions or that browser writes work.
 
 ## zfs-inventory
 
@@ -17,14 +17,27 @@ This covers snapshot inventory and the helper's dataset grant. No dataset write 
 
 All fixture tests in [helper.rs](../../../crates/zfsui/tests/helper.rs) use the Debian inventory as the root reading. None of these is a guest test yet.
 
-| Scenario                  | Evidence so far                                                                                                                                                                                 |
-| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Existing sudo rule        | `scope_reports_the_grant_only_while_it_still_names_the_same_dataset`: `helper` and `helper --read-only` answer `scope` without a grant. Refusal of dataset writes follows with the first write. |
-| Missing or invalid scope  | `the_grant_binds_the_native_name_pool_and_dataset`: invalid, missing and unreadable roots. `main` resolves the grant before binding the socket; the exit path itself is untested.               |
-| Scope or target replaced  | `scope_reports_the_grant_only_while_it_still_names_the_same_dataset`: a new dataset GUID, a rename and a new pool GUID each answer `scope_changed`. Target GUIDs follow with the first write.   |
-| Independent native checks | `dataset_requests_never_fall_back_to_another_version_or_shape`: unknown operations, extra fields and cross-version requests run nothing.                                                        |
+| Scenario                          | Evidence so far                                                                                                                                                                                                                                                    |
+| --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Existing sudo rule                | `scope_reports_the_grant_only_while_it_still_names_the_same_dataset`: `helper` and `helper --read-only` answer `scope` without a grant. `snapshot_plans_outside_the_grant_or_malformed_run_nothing`: both refuse a snapshot.                                       |
+| Missing or invalid scope          | `the_grant_binds_the_native_name_pool_and_dataset`: invalid, missing and unreadable roots. `main` resolves the grant before binding the socket; the exit path itself is untested.                                                                                  |
+| Exact component boundary          | `snapshot_plans_outside_the_grant_or_malformed_run_nothing`: under `tank/media`, plans for `tank`, `tank/media-old`, `archive` and a forged `tank/volume` target run nothing.                                                                                      |
+| Scope or target replaced          | `scope_reports_the_grant_only_while_it_still_names_the_same_dataset`: a new dataset GUID, a rename and a new pool GUID each answer `scope_changed`. `a_changed_subtree_or_new_collision_stops_the_plan`: a replaced root or child refuses the snapshot.            |
+| Independent native checks         | `dataset_requests_never_fall_back_to_another_version_or_shape`: unknown operations, extra fields and cross-version requests run nothing. The snapshot tests refuse invalid names, unsorted or partial target lists, unknown plan fields and an unreadable listing. |
+| Helper restarted with less access | `snapshot_plans_outside_the_grant_or_malformed_run_nothing`: a plan made under another grant, or sent to a helper without one, runs nothing. The browser path follows with the forms.                                                                              |
 
-The peer check precedes any parsing, so `other_peers_are_refused_before_reading_their_request` also covers version 2. `the_socket_answers_scope_and_logs_only_the_operation` checks the log label over a real socket pair.
+The peer check precedes any parsing, so `other_peers_are_refused_before_reading_their_request` also covers version 2. `the_socket_answers_scope_and_logs_only_the_operation` and `the_snapshot_log_names_the_validated_dataset_and_count` check log labels over a real socket pair.
+
+## dataset-changes, helper side only
+
+| Scenario                                 | Evidence so far                                                                                                                                                                                                                                                                                                          |
+| ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Single snapshot without scripts          | `a_single_snapshot_names_only_the_selected_dataset`: one command naming one snapshot. The form follows.                                                                                                                                                                                                                  |
+| Recursive snapshot                       | `a_recursive_snapshot_runs_one_explicit_command_and_reads_back_every_name`: one explicit `zfs snapshot --` list, read back with native creation times. [host.rs](../../../crates/zfsui/tests/host.rs) `the_snapshot_command_matches_the_atomic_guest_probe` matches the argument vector the native probe ran atomically. |
+| Name already taken                       | `a_changed_subtree_or_new_collision_stops_the_plan`: an existing snapshot on a child refuses with `exists`.                                                                                                                                                                                                              |
+| Changed subtree                          | The same test: an added or replaced child or an omitted target refuses with `stale`.                                                                                                                                                                                                                                     |
+| Invalid snapshot name or incomplete list | `snapshot_plans_outside_the_grant_or_malformed_run_nothing` and `oversized_plans_are_detected_before_sending_and_refused_on_the_socket`: `fits` rejects an oversized plan; the socket refuses one without running anything.                                                                                              |
+| Native refusal or uncertain result       | `failed_or_unconfirmed_snapshots_are_never_reported_as_done`: a native failure, a partial readback and a failed readback are never reported as done, and nothing is retried.                                                                                                                                             |
 
 ## explorer-access, partial
 
@@ -34,6 +47,7 @@ The peer check precedes any parsing, so `other_peers_are_refused_before_reading_
 
 ## Checks
 
+- After 2.3, `just fmt`, `just check` and `git diff --check`: 189 Rust tests and all 12 OpenSpec items passed. Nix omitted aarch64 Linux.
 - After 2.2, `just fmt`, `just check` and `git diff --check`: 179 Rust tests, Clippy, fixtures, formatting and all 12 OpenSpec items passed. The operator documentation for `--datasets` follows with the first write.
 - At 2.1, `just fmt`, `just check` and `git diff --check` on x86_64 Linux: 175 Rust tests, Clippy, fixtures, formatting and all 12 OpenSpec items passed. Nix omitted aarch64 Linux.
 - `nix develop .#lab -c playwright test --config tests/e2e/playwright.config.js`: 21 Chromium demo tests passed.

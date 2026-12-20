@@ -19,6 +19,8 @@ pub struct Fake {
     pub command: Run,
     /// Root readings other than status; unscripted ones are unavailable.
     pub readings: Mutex<HashMap<Query, Run>>,
+    /// Readings that replace the above once a `zfs` command ran.
+    pub after_zfs: Mutex<HashMap<Query, Run>>,
 }
 
 impl Fake {
@@ -33,6 +35,7 @@ impl Fake {
             commands: Mutex::new(Vec::new()),
             command: ok(b""),
             readings: Mutex::new(HashMap::new()),
+            after_zfs: Mutex::new(HashMap::new()),
         }
     }
 
@@ -78,6 +81,13 @@ impl Root for Fake {
 
     async fn zpool(&self, args: Vec<String>) -> Run {
         self.commands.lock().unwrap().push(args);
+        self.command.clone()
+    }
+
+    async fn zfs(&self, args: Vec<String>) -> Run {
+        self.commands.lock().unwrap().push(args);
+        let after = std::mem::take(&mut *self.after_zfs.lock().unwrap());
+        self.readings.lock().unwrap().extend(after);
         self.command.clone()
     }
 
