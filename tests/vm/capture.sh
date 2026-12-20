@@ -2,8 +2,8 @@
 set -euo pipefail
 
 scenario=${1:-zfs}
-if (( $# > 1 || EUID == 0 )) || [[ $scenario != @(zfs|pam|e2e|tasks|metrics|helper|datasets) ]]; then
-    echo 'Run as a regular user with an optional scenario: zfs, pam, e2e, tasks, metrics, helper or datasets. Host disks are not accepted.' >&2
+if (( $# > 1 || EUID == 0 )) || [[ $scenario != @(zfs|pam|e2e|tasks|metrics|helper|datasets|lifecycle) ]]; then
+    echo 'Run as a regular user with an optional scenario: zfs, pam, e2e, tasks, metrics, helper, datasets or lifecycle. Host disks are not accepted.' >&2
     exit 1
 fi
 # e2e forwards this host loopback port to the guest; the Host header must match zfsui's port.
@@ -161,7 +161,7 @@ case $scenario in
           test("op=dataset.scope result=scope_changed"))' ;;
     tasks) check='.timers_present' ;;
     helper) check='(.zpool | length) == 16 and (.socket | length) == 6' ;;
-    datasets) check='(.probes | length > 0) and all(.probes[]; .exit != 124)' ;;
+    datasets | lifecycle) check='(.probes | length > 0) and all(.probes[]; .exit != 124)' ;;
     metrics) check='(.phases | map(.name)) == ["idle", "cpu", "raw-disk", "loopback", "pool"]' ;;
 esac
 if ! jq -e "$check" report.json >/dev/null; then
@@ -196,6 +196,12 @@ fi
 if [[ $scenario == datasets ]]; then
     jq -L "$repo/tests/fixtures" -e 'include "datasets"; check_datasets' report.json >/dev/null || {
         echo 'Unexpected dataset observations. Check sudo scope, snapshots and property sources.' >&2
+        exit 1
+    }
+fi
+if [[ $scenario == lifecycle ]]; then
+    jq -L "$repo/tests/fixtures" -e 'include "lifecycle"; check_lifecycle' report.json >/dev/null || {
+        echo 'Unexpected lifecycle observations. Check privileges, dependents, passphrases and openat2.' >&2
         exit 1
     }
 fi

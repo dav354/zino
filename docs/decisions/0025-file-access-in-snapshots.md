@@ -13,7 +13,7 @@ Within a `--datasets` grant, the helper may:
 - run `zfs diff -H` between two snapshots of one dataset, or between a snapshot and its live dataset, and return a bounded, sanitized list of changes;
 - copy one regular file from a snapshot of a granted, mounted filesystem to a new name in the same directory of the live filesystem, never replacing an existing entry, then compare the contents of source and copy.
 
-Resolve every path from the dataset's mountpoint with `openat2` and `RESOLVE_BENEATH`, `RESOLVE_NO_SYMLINKS` and `RESOLVE_NO_XDEV`. Create the target with `O_EXCL`. Keep the owner, group, mode and modification time, but no other attributes. Bound file size and diff output. The browser sends names, never paths outside the dataset. Directory restore, overwriting in place and copying across datasets are not part of this decision.
+Resolve every path from the dataset's mountpoint with `openat2`. Enter `.zfs/snapshot/NAME` with `RESOLVE_BENEATH` and `RESOLVE_NO_SYMLINKS`, check that it is a separate ZFS mount, then resolve below it and in the live dataset with `RESOLVE_NO_XDEV` as well; the [probe](../../tests/vm/README.md#dataset-lifecycle-for-03) showed that a snapshot is its own mount. Create the target with `O_EXCL`. Keep the owner, group, mode and modification time, but no other attributes. Bound file size and diff output. The browser sends names, never paths outside the dataset. Directory restore, overwriting in place and copying across datasets are not part of this decision.
 
 ## Alternatives
 

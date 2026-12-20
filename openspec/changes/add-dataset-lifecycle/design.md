@@ -1,19 +1,16 @@
 # Dataset lifecycle design
 
-**Proposed for review.** Reuse the [dataset change design](../archive/2026-12-20-add-dataset-changes/design.md): plain forms, fresh unprivileged previews, single-use session plans for two minutes, re-reading in `serve` and independent checks in the helper. Every target lies inside the [explicit grant](../../../docs/decisions/0023-dataset-write-scope.md). This change adds destructive steps, file access and secrets.
+**Reviewed and probed; implementation needs approval.** Reuse the [dataset change design](../archive/2026-12-20-add-dataset-changes/design.md): plain forms, fresh unprivileged previews, single-use session plans for two minutes, re-reading in `serve` and independent checks in the helper. Every target lies inside the [explicit grant](../../../docs/decisions/0023-dataset-write-scope.md). This change adds destructive steps, file access and secrets.
 
-## Probe the native contract first
+## Native contract
 
-Run a disposable Debian guest before changing the helper ([ADR 0004](../../../docs/decisions/0004-privilege-separation.md)). Check as `alice` and as root:
+The [Debian probe](../../../tests/vm/README.md#dataset-lifecycle-for-03) settled the readings and native behavior:
 
-- `zfs get -jp origin,clones,usedbysnapshots,encryptionroot,keystatus,keylocation,keyformat` and `zfs holds -H`: which readings work unprivileged and in what shape.
-- `zfs destroy -nvp` for a dataset with snapshots and for `-r` on a snapshot name: whether a dry run needs privileges and whether its list is stable enough to bind a plan.
-- `zfs diff -H` between snapshots and against the live dataset, including renames, names with spaces and newlines, and output size on a large tree.
-- `zfs rollback` with and without `-r`, a busy mount and newer snapshots with clones or holds.
-- `zfs create`, `load-key` and `change-key` with a passphrase on standard input: exit codes, prompts, minimum length, and whether the passphrase can appear in `zpool history`, the journal or `ps`.
-- Copying a file from `.zfs/snapshot` with `openat2`: snapshot automount, symlinks in the path, a different filesystem mounted below, hard links and sparse files.
-
-Record what differs from this design before writing the helper contract.
+- `serve` reads origins, clones and holds and runs `zfs destroy -nvp` without privileges. `zfs holds` has no JSON output; parse its `-H` lines. A dry run does not see holds, so a destroy preview also needs the hold reading.
+- `zfs diff` and files below `.zfs/snapshot` need root, so comparison and restore go through the helper. Decode the octal escapes of `zfs diff -H` and strip the mountpoint before showing names.
+- Rollback does not fail on a busy filesystem; the preview warns that open files see the old contents. A clone of a newer snapshot blocks it.
+- Passphrases work on a non-terminal standard input without confirmation; the form asks twice and `serve` compares. OpenZFS refuses fewer than 8 characters; check that before the plan.
+- `RESOLVE_NO_XDEV` cannot reach a snapshot: it is a separate mount. The helper opens `.zfs/snapshot/NAME` with `RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS` from the dataset's mountpoint, checks that the result is a ZFS mount on a different device, then resolves the file below it with all three flags.
 
 ## Operations
 
@@ -32,7 +29,7 @@ Record what differs from this design before writing the helper contract.
 | Change key                  | `zfs change-key -o keyformat=passphrase -o keylocation=prompt -- name`                                   | Old key loaded; new passphrase twice at Apply | Not an encryption root                                                      |
 | Reset overrides             | `zfs inherit -r -- property name`                                                                        | Review                                        | Quota and reservation; received or temporary sources                        |
 
-Destroy and roll back are irreversible. The preview lists what is lost: the dataset's snapshots, newer snapshots, data written since the snapshot. For destroys show the native dry-run estimate if the probe confirms it, labelled as an estimate. A recursive `inherit` may affect a descendant created after review; that descendant already inherits, so the outcome is the same. A recursive snapshot destroy binds the plan to the dry-run list and refuses if it changes.
+Destroy and roll back are irreversible. The preview lists what is lost: the dataset's snapshots, newer snapshots, data written since the snapshot. For destroys show the native dry-run list and estimate, labelled as an estimate. A recursive `inherit` may affect a descendant created after review; that descendant already inherits, so the outcome is the same. A recursive snapshot destroy binds the plan to the dry-run list and refuses if it changes.
 
 ## Presets
 
@@ -46,8 +43,9 @@ The operator types the full target name. `serve` compares it byte for byte with 
 
 Follow [ADR 0025](../../../docs/decisions/0025-file-access-in-snapshots.md) and [ADR 0026](../../../docs/decisions/0026-encryption-key-input.md). File restore names a snapshot, a path relative to the dataset root and a target name in the same directory. The helper opens the dataset's mountpoint, then the snapshot directory below `.zfs/snapshot`, resolving each step without symlinks or mount crossings. It compares the copy with the source by content after closing it. Secrets never enter a plan; the Apply form carries them once and `serve` forgets them after the request.
 
-## Open questions
+## Decisions from review
 
-- Is `RESOLVE_NO_XDEV` compatible with `.zfs/snapshot` automounts, or must the helper open the snapshot as a separate mount and check its identity instead?
-- Should destroy accept descendants with an explicit list in a later change, or stay limited to leaves?
-- Size limit for restore and diff output, and whether diff paging is needed in 0.3.
+- Destroy stays limited to datasets without child datasets in 0.3. Remove a subtree leaf by leaf.
+- Restore copies at most 1 GiB and only if the copy fits the dataset's available space. A comparison shows at most 1000 entries and the total count when it is longer; no paging.
+- Encryption supports passphrases and existing key files, as in [ADR 0026](../../../docs/decisions/0026-encryption-key-input.md).
+- The five presets above stay as drafted, open to adjustment after the probe.

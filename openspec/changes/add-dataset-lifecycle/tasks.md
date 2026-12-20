@@ -1,7 +1,7 @@
 ## 1. Review
 
-- [ ] 1.1 Review the scope, presets, confirmation and open questions with the maintainer, together with [ADR 0025](../../../docs/decisions/0025-file-access-in-snapshots.md) and [ADR 0026](../../../docs/decisions/0026-encryption-key-input.md).
-- [ ] 1.2 Probe the native contract in the disposable Debian guest as listed in the [design](design.md#probe-the-native-contract-first). Record the results and reconcile the design. Production changes need approval after the probe.
+- [x] 1.1 Review the scope, presets, confirmation and open questions with the maintainer, together with [ADR 0025](../../../docs/decisions/0025-file-access-in-snapshots.md) and [ADR 0026](../../../docs/decisions/0026-encryption-key-input.md).
+- [x] 1.2 Probe the native contract in the disposable Debian guest as listed in the [design](design.md#probe-the-native-contract-first). Record the results and reconcile the design. Production changes need approval after the probe.
 
 ## 2. Implementation and acceptance
 
