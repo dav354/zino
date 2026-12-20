@@ -7,8 +7,12 @@ use std::sync::Mutex;
 
 use common::helper::{Fake, Scratch, own_uid};
 use common::stage;
-use zfsui::helper::{self, Listen, Reason, Request, Response, StartError, Unreachable};
-use zfsui::host::Run;
+use serde_json::json;
+use zfsui::helper::{
+    self, DatasetRequest, Grant, GrantError, Listen, Reason, Request, Response, StartError,
+    Unreachable,
+};
+use zfsui::host::{Query, Run};
 use zfsui::maintenance::{Observed, Op, observe};
 use zfsui::zpool::ReadError;
 
@@ -21,7 +25,148 @@ fn line(request: &Request) -> Vec<u8> {
 }
 
 async fn ask(root: &Fake, read_only: bool, body: &[u8]) -> Response {
-    helper::handle(root, read_only, body).await
+    helper::handle(root, read_only, None, body).await
+}
+
+fn media() -> Grant {
+    Grant {
+        name: "tank/media".into(),
+        pool_guid: "6087070891990499838".into(),
+        guid: "11342623268545973122".into(),
+    }
+}
+
+async fn scope(root: &Fake, grant: Option<&Grant>) -> Response {
+    let body = serde_json::to_vec(&DatasetRequest::scope()).unwrap();
+    helper::handle(root, false, grant, &body).await
+}
+
+#[tokio::test]
+async fn the_grant_binds_the_native_name_pool_and_dataset() {
+    let root = Fake::inventory(&["idle"]);
+    assert_eq!(helper::resolve(&root, "tank/media").await, Ok(media()));
+    for name in [
+        "tank/media/",
+        "/tank",
+        "-h",
+        "tank@snap",
+        "tank//media",
+        "tank/..",
+        "",
+    ] {
+        assert_eq!(
+            helper::resolve(&root, name).await,
+            Err(GrantError::InvalidName),
+            "{name:?}"
+        );
+    }
+    for name in ["tank/media-old", "tank/media/missing", "other"] {
+        assert_eq!(
+            helper::resolve(&root, name).await,
+            Err(GrantError::Missing),
+            "{name}"
+        );
+    }
+    root.set(Query::DatasetList, Run::Error(ReadError::Denied));
+    assert_eq!(
+        helper::resolve(&root, "tank/media").await,
+        Err(GrantError::Unreadable)
+    );
+    let root = Fake::inventory(&["idle"]);
+    root.set(Query::PoolList, Run::Error(ReadError::TimedOut));
+    assert_eq!(
+        helper::resolve(&root, "tank/media").await,
+        Err(GrantError::Unreadable)
+    );
+    assert!(root.commands().is_empty());
+}
+
+#[tokio::test]
+async fn scope_reports_the_grant_only_while_it_still_names_the_same_dataset() {
+    let root = Fake::inventory(&["idle"]);
+    // The existing helper command grants no dataset writes.
+    for read_only in [false, true] {
+        let body = serde_json::to_vec(&DatasetRequest::scope()).unwrap();
+        let plain = helper::handle(&root, read_only, None, &body).await;
+        assert!(plain.ok && plain.scope.is_none() && plain.reason.is_none());
+        assert_eq!(plain.read_only, read_only);
+    }
+    let granted = scope(&root, Some(&media())).await;
+    assert!(granted.ok, "{granted:?}");
+    assert_eq!(granted.scope, Some(media()));
+
+    // Replaced under the same name.
+    root.edit(Query::DatasetList, |doc| {
+        doc["datasets"]["tank/media"]["properties"]["guid"]["value"] = json!("42");
+    });
+    let replaced = scope(&root, Some(&media())).await;
+    assert!(!replaced.ok);
+    assert_eq!(replaced.reason, Some(Reason::ScopeChanged));
+    assert_eq!(replaced.scope, Some(media()));
+
+    // Renamed away, then the pool re-created with another GUID.
+    let root = Fake::inventory(&["idle"]);
+    root.edit(Query::DatasetList, |doc| {
+        let datasets = doc["datasets"].as_object_mut().unwrap();
+        let mut moved = datasets.remove("tank/media").unwrap();
+        moved["name"] = json!("tank/media-old");
+        datasets.insert("tank/media-old".into(), moved);
+    });
+    assert_eq!(
+        scope(&root, Some(&media())).await.reason,
+        Some(Reason::ScopeChanged)
+    );
+    let root = Fake::inventory(&["idle"]);
+    root.edit(Query::PoolList, |doc| {
+        doc["pools"]["tank"]["pool_guid"] = json!("7");
+        doc["pools"]["tank"]["properties"]["guid"]["value"] = json!("7");
+    });
+    assert_eq!(
+        scope(&root, Some(&media())).await.reason,
+        Some(Reason::ScopeChanged)
+    );
+    root.set(Query::DatasetList, Run::Error(ReadError::Denied));
+    let unreadable = scope(&root, Some(&media())).await;
+    assert!(!unreadable.ok);
+    assert_eq!(unreadable.reason, Some(Reason::StatusFailed));
+    assert!(root.commands().is_empty());
+}
+
+#[tokio::test]
+async fn dataset_requests_never_fall_back_to_another_version_or_shape() {
+    let root = Fake::inventory(&["scrub-running"]);
+    let grant = Some(media());
+    for (body, reason) in [
+        // A maintenance operation sent as version 2.
+        (
+            json!({"version": 2, "op": "scrub.pause", "pool": "tank"}),
+            Reason::BadRequest,
+        ),
+        (json!({"version": 2, "op": "destroy"}), Reason::BadRequest),
+        (
+            json!({"version": 2, "op": "scope", "dataset": "tank"}),
+            Reason::BadRequest,
+        ),
+        (json!({"version": 2}), Reason::BadRequest),
+        (json!({"version": "2", "op": "scope"}), Reason::BadRequest),
+        (json!([2, "scope"]), Reason::BadRequest),
+        // A dataset operation sent as version 1.
+        (
+            json!({"version": 1, "op": "scope"}),
+            Reason::UnknownOperation,
+        ),
+        (
+            json!({"version": 3, "op": "scope"}),
+            Reason::UnsupportedVersion,
+        ),
+    ] {
+        let line = serde_json::to_vec(&body).unwrap();
+        let response = helper::handle(&root, false, grant.as_ref(), &line).await;
+        assert!(!response.ok, "{body}");
+        assert_eq!(response.reason, Some(reason), "{body}");
+        assert!(response.scope.is_none(), "{body}");
+    }
+    assert!(root.commands().is_empty());
 }
 
 #[tokio::test]
@@ -42,7 +187,7 @@ async fn malformed_and_unknown_requests_run_nothing() {
     let mut hello_with_pool = Request::hello();
     hello_with_pool.pool = Some("tank".into());
     let mut future = Request::apply(Op::ScrubPause, "tank", running.clone());
-    future.version = 2;
+    future.version = 3;
     let mut unknown = Request::apply(Op::ScrubPause, "tank", running.clone());
     unknown.op = "zfs.destroy".into();
     let mut option = Request::apply(Op::ScrubPause, "-h", running.clone());
@@ -231,6 +376,30 @@ async fn the_socket_serves_its_operator_and_disappears_on_stop() {
             .any(|l| l.ends_with("op=scrub.pause pool=tank result=done")),
         "{log:?}"
     );
+}
+
+#[tokio::test]
+async fn the_socket_answers_scope_and_logs_only_the_operation() {
+    let scratch = Scratch::new();
+    let listen = Listen {
+        datasets: Some(media()),
+        ..scratch.listen(own_uid())
+    };
+    let (mut ours, theirs) = tokio::net::UnixStream::pair().unwrap();
+    let mut body = serde_json::to_vec(&DatasetRequest::scope()).unwrap();
+    body.push(b'\n');
+    tokio::io::AsyncWriteExt::write_all(&mut ours, &body)
+        .await
+        .unwrap();
+    let root = Fake::inventory(&["idle"]);
+    let entry = helper::answer(&root, &listen, theirs).await.unwrap();
+    assert!(entry.ends_with("op=dataset.scope result=done"), "{entry}");
+    let mut reply = String::new();
+    tokio::io::AsyncReadExt::read_to_string(&mut ours, &mut reply)
+        .await
+        .unwrap();
+    let response: Response = serde_json::from_str(&reply).unwrap();
+    assert_eq!(response.scope, Some(media()));
 }
 
 #[tokio::test]

@@ -696,7 +696,10 @@ fn refusal(reason: Reason) -> &'static str {
         Reason::UnknownPool | Reason::IdentityChanged => {
             "The pool is no longer imported under this name and GUID. Nothing ran."
         }
-        Reason::StatusFailed => "The helper could not read pool status. Nothing ran.",
+        Reason::StatusFailed => "The helper could not read the native state. Nothing ran.",
+        Reason::ScopeChanged => {
+            "The dataset granted to the helper was renamed, replaced or removed. Restart the helper. Nothing ran."
+        }
         Reason::CommandFailed => "zpool reported a failure. Check the observed state below.",
         Reason::WrongPeer => "The helper serves a different account.",
         Reason::BadRequest

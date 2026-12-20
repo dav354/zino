@@ -4,6 +4,9 @@
 //! Every connection carries one JSON request and gets one JSON response. The
 //! helper validates the pool and the expected state against its own root
 //! reading and runs a fixed `zpool` argument vector; nothing else.
+//!
+//! Version 1 carries scrub and TRIM. Version 2 carries dataset operations,
+//! available only with an explicit `--datasets` subtree (ADR 0023).
 
 use std::future::Future;
 use std::io;
@@ -15,11 +18,14 @@ use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
 
+use crate::dataset::{self, valid_name};
 use crate::host::{self, OpenZfs, Query, Run, Runner};
 use crate::maintenance::{Observed, Op, observe, valid_pool_name};
+use crate::zpool::parse_pools;
 
 pub const SOCKET_DIR: &str = "/run/zfsui";
 pub const VERSION: u32 = 1;
+pub const DATASET_VERSION: u32 = 2;
 const MAX_REQUEST: u64 = 4096;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
 /// Longer than one `zpool` command plus two status readings.
@@ -65,6 +71,81 @@ impl Request {
     }
 }
 
+/// A dataset request. Each operation names its own fields; nothing else is accepted.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DatasetRequest {
+    pub version: u32,
+    pub op: DatasetOp,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum DatasetOp {
+    /// Which subtree this helper may change, checked against a fresh reading.
+    Scope,
+}
+
+impl DatasetRequest {
+    pub fn scope() -> Self {
+        Self {
+            version: DATASET_VERSION,
+            op: DatasetOp::Scope,
+        }
+    }
+}
+
+/// The subtree `--datasets` grants, bound to the identities read at startup.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Grant {
+    pub name: String,
+    pub pool_guid: String,
+    pub guid: String,
+}
+
+/// Why `--datasets` cannot be served.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GrantError {
+    /// Not a filesystem or volume name.
+    InvalidName,
+    /// No such filesystem or volume is imported.
+    Missing,
+    /// The native reading failed or disagreed with itself.
+    Unreadable,
+}
+
+/// Read the name, pool GUID and dataset GUID of `name` as root.
+pub async fn resolve(root: &impl Root, name: &str) -> Result<Grant, GrantError> {
+    if !valid_name(name) {
+        return Err(GrantError::InvalidName);
+    }
+    let listed = dataset::list(root.read(Query::DatasetList).await.capture())
+        .map_err(|_| GrantError::Unreadable)?;
+    let target = listed.get(name).ok_or(GrantError::Missing)?;
+    let pool = name.split('/').next().unwrap_or(name);
+    let pools = parse_pools(root.read(Query::PoolList).await.capture(), None)
+        .map_err(|_| GrantError::Unreadable)?;
+    let pool = pools
+        .iter()
+        .find(|p| p.name == pool)
+        .ok_or(GrantError::Unreadable)?;
+    Ok(Grant {
+        name: name.to_owned(),
+        pool_guid: pool.guid.to_string(),
+        guid: target.guid.to_string(),
+    })
+}
+
+/// A rename or replacement never transfers a grant; a new helper resolves the name again.
+async fn recheck(root: &impl Root, grant: &Grant) -> Result<(), Reason> {
+    match resolve(root, &grant.name).await {
+        Ok(current) if current == *grant => Ok(()),
+        Ok(_) | Err(GrantError::Missing) => Err(Reason::ScopeChanged),
+        Err(_) => Err(Reason::StatusFailed),
+    }
+}
+
 /// Fixed refusal reasons; never raw command output.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -81,6 +162,8 @@ pub enum Reason {
     NotAllowed,
     StatusFailed,
     CommandFailed,
+    /// The granted root was renamed, replaced or removed.
+    ScopeChanged,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -93,12 +176,17 @@ pub struct Response {
     /// The state after the command, or the one that refused it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub observed: Option<Observed>,
+    /// The dataset grant, answered to `scope` only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope: Option<Grant>,
 }
 
 /// Native access as root. The live implementation is [`System`].
 pub trait Root: Send + Sync + 'static {
     fn status(&self) -> impl Future<Output = Run> + Send;
     fn zpool(&self, args: Vec<String>) -> impl Future<Output = Run> + Send;
+    /// One of the fixed read queries, as root.
+    fn read(&self, query: Query) -> impl Future<Output = Run> + Send;
 }
 
 /// Fixed absolute paths, a cleared environment and the usual limits.
@@ -119,6 +207,10 @@ impl Root for System {
         )
         .await
     }
+
+    async fn read(&self, query: Query) -> Run {
+        OpenZfs.run(query).await
+    }
 }
 
 fn refuse(read_only: bool, reason: Reason, observed: Option<Observed>) -> Response {
@@ -127,17 +219,61 @@ fn refuse(read_only: bool, reason: Reason, observed: Option<Observed>) -> Respon
         read_only,
         reason: Some(reason),
         observed,
+        scope: None,
     }
 }
 
+/// Only the version decides which request type to accept.
+#[derive(Deserialize)]
+struct Envelope {
+    version: u32,
+}
+
 /// Validate one request and run at most one command.
-pub async fn handle(root: &impl Root, read_only: bool, line: &[u8]) -> Response {
+pub async fn handle(
+    root: &impl Root,
+    read_only: bool,
+    grant: Option<&Grant>,
+    line: &[u8],
+) -> Response {
+    match serde_json::from_slice::<Envelope>(line).map(|e| e.version) {
+        Ok(VERSION) => maintain(root, read_only, line).await,
+        Ok(DATASET_VERSION) => datasets(root, read_only, grant, line).await,
+        Ok(_) => refuse(read_only, Reason::UnsupportedVersion, None),
+        Err(_) => refuse(read_only, Reason::BadRequest, None),
+    }
+}
+
+async fn datasets(
+    root: &impl Root,
+    read_only: bool,
+    grant: Option<&Grant>,
+    line: &[u8],
+) -> Response {
+    let Ok(request) = serde_json::from_slice::<DatasetRequest>(line) else {
+        return refuse(read_only, Reason::BadRequest, None);
+    };
+    match request.op {
+        DatasetOp::Scope => {
+            let reason = match grant {
+                Some(grant) => recheck(root, grant).await.err(),
+                None => None,
+            };
+            Response {
+                ok: reason.is_none(),
+                read_only,
+                reason,
+                observed: None,
+                scope: grant.cloned(),
+            }
+        }
+    }
+}
+
+async fn maintain(root: &impl Root, read_only: bool, line: &[u8]) -> Response {
     let Ok(request) = serde_json::from_slice::<Request>(line) else {
         return refuse(read_only, Reason::BadRequest, None);
     };
-    if request.version != VERSION {
-        return refuse(read_only, Reason::UnsupportedVersion, None);
-    }
     if request.op == "hello" {
         if request.pool.is_some() || request.guid.is_some() || request.expect.is_some() {
             return refuse(read_only, Reason::BadRequest, None);
@@ -147,6 +283,7 @@ pub async fn handle(root: &impl Root, read_only: bool, line: &[u8]) -> Response 
             read_only,
             reason: None,
             observed: None,
+            scope: None,
         };
     }
     let Some(op) = Op::parse(&request.op) else {
@@ -185,6 +322,7 @@ pub async fn handle(root: &impl Root, read_only: bool, line: &[u8]) -> Response 
             read_only,
             reason: None,
             observed: after,
+            scope: None,
         },
         Run::Error(_) => refuse(read_only, Reason::CommandFailed, after),
     }
@@ -214,6 +352,8 @@ pub struct Listen {
     /// Who must own the socket directory: root in production.
     pub directory_owner: u32,
     pub read_only: bool,
+    /// The subtree `--datasets` granted at startup.
+    pub datasets: Option<Grant>,
 }
 
 /// Create the socket for the operator only; refuse an unsafe directory.
@@ -289,21 +429,8 @@ pub async fn answer(root: &impl Root, listen: &Listen, stream: UnixStream) -> Op
                 "refused unreadable request".into(),
             )
         } else {
-            let response = handle(root, listen.read_only, &line).await;
-            let op = serde_json::from_slice::<Request>(&line)
-                .map(|r| {
-                    let op = match r.op.as_str() {
-                        "hello" => "hello",
-                        name => Op::parse(name).map_or("?", Op::name),
-                    };
-                    let pool = r
-                        .pool
-                        .as_deref()
-                        .filter(|name| valid_pool_name(name))
-                        .unwrap_or("?");
-                    format!("op={op} pool={pool}")
-                })
-                .unwrap_or_else(|_| "op=?".into());
+            let response = handle(root, listen.read_only, listen.datasets.as_ref(), &line).await;
+            let op = describe(&line);
             let result = match response.reason {
                 None => "done".to_owned(),
                 Some(reason) => serde_json::to_value(reason)
@@ -323,6 +450,31 @@ pub async fn answer(root: &impl Root, listen: &Listen, stream: UnixStream) -> Op
     Some(entry)
 }
 
+/// A log label built only from validated names, never from raw input.
+fn describe(line: &[u8]) -> String {
+    let version = serde_json::from_slice::<Envelope>(line)
+        .ok()
+        .map(|e| e.version);
+    if let (Some(VERSION), Ok(r)) = (version, serde_json::from_slice::<Request>(line)) {
+        let op = match r.op.as_str() {
+            "hello" => "hello",
+            name => Op::parse(name).map_or("?", Op::name),
+        };
+        let pool = r
+            .pool
+            .as_deref()
+            .filter(|name| valid_pool_name(name))
+            .unwrap_or("?");
+        return format!("op={op} pool={pool}");
+    }
+    match (version, serde_json::from_slice::<DatasetRequest>(line)) {
+        (Some(DATASET_VERSION), Ok(r)) => match r.op {
+            DatasetOp::Scope => "op=dataset.scope".into(),
+        },
+        _ => "op=?".into(),
+    }
+}
+
 /// Why `serve` could not get an answer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Unreachable {
@@ -333,7 +485,7 @@ pub enum Unreachable {
 }
 
 /// Send one request to the helper at `socket`.
-pub async fn call(socket: &Path, request: &Request) -> Result<Response, Unreachable> {
+pub async fn call(socket: &Path, request: &impl Serialize) -> Result<Response, Unreachable> {
     let work = async {
         let mut stream = UnixStream::connect(socket)
             .await

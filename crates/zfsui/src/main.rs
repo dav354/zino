@@ -18,14 +18,15 @@ Usage: zfsui serve [--read-only] [--port PORT]
        zfsui demo [--port PORT]
        zfsui status
        zfsui tasks [follow]
-       sudo zfsui helper [--read-only]
+       sudo zfsui helper [--read-only | --datasets DATASET]
 
 serve and demo listen on 127.0.0.1 (default port 8080).
 serve requires the Linux password of the account running zfsui.
 Use serve --read-only to disable scrub and TRIM controls.
 demo shows synthetic data without signing in or querying storage.
 status and tasks read the host as the calling user, without a listener.
-helper runs scrub and TRIM requests from your own serve as root; start it with sudo.";
+helper runs scrub and TRIM requests from your own serve as root; start it with sudo.
+--datasets also allows snapshots and property changes on DATASET and its descendants.";
 
 #[derive(Debug, PartialEq, Eq)]
 enum Mode {
@@ -40,7 +41,10 @@ enum Command {
     Status,
     Tasks,
     Follow,
-    Helper { read_only: bool },
+    Helper {
+        read_only: bool,
+        datasets: Option<String>,
+    },
 }
 
 impl Command {
@@ -50,9 +54,21 @@ impl Command {
             ["tasks"] => Ok(Self::Tasks),
             ["tasks", "follow"] => Ok(Self::Follow),
             ["status" | "tasks", ..] => Err("status, tasks and tasks follow take no options."),
-            ["helper"] => Ok(Self::Helper { read_only: false }),
-            ["helper", "--read-only"] => Ok(Self::Helper { read_only: true }),
-            ["helper", ..] => Err("helper takes only --read-only."),
+            ["helper"] => Ok(Self::Helper {
+                read_only: false,
+                datasets: None,
+            }),
+            ["helper", "--read-only"] => Ok(Self::Helper {
+                read_only: true,
+                datasets: None,
+            }),
+            ["helper", "--datasets", name] if !name.is_empty() && !name.starts_with('-') => {
+                Ok(Self::Helper {
+                    read_only: false,
+                    datasets: Some((*name).to_owned()),
+                })
+            }
+            ["helper", ..] => Err("helper takes either --read-only or --datasets DATASET."),
             _ => Options::parse(args.iter().copied()).map(Self::Listen),
         }
     }
@@ -122,7 +138,10 @@ fn main() -> ExitCode {
     let args: Vec<_> = args.iter().map(|arg| arg.to_str().unwrap_or("")).collect();
     let options = match Command::parse(&args) {
         Ok(Command::Listen(options)) => options,
-        Ok(Command::Helper { read_only }) => return helper(read_only),
+        Ok(Command::Helper {
+            read_only,
+            datasets,
+        }) => return helper(read_only, datasets.as_deref()),
         Ok(command) => return local(command),
         Err(message) => {
             eprintln!("{message}\n\n{USAGE}");
@@ -239,8 +258,9 @@ fn operator_uid(value: Option<&str>) -> Option<u32> {
     value?.parse().ok().filter(|&uid| uid != 0)
 }
 
-/// Serve scrub and TRIM requests for the account that ran sudo (ADR 0022).
-fn helper(read_only: bool) -> ExitCode {
+/// Serve scrub and TRIM requests for the account that ran sudo (ADR 0022),
+/// plus dataset requests within an explicit subtree (ADR 0023).
+fn helper(read_only: bool, datasets: Option<&str>) -> ExitCode {
     if !zfsui::pam::running_as_root() {
         eprintln!("zfsui: start the helper with sudo: sudo zfsui helper");
         return ExitCode::FAILURE;
@@ -266,13 +286,30 @@ fn helper(read_only: bool) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let listen = helper::Listen {
-        socket: helper::socket_path(uid),
-        operator: uid,
-        directory_owner: 0,
-        read_only,
-    };
     runtime.block_on(async {
+        // Resolve before binding, so a refused grant never serves anything.
+        let grant = match datasets {
+            None => None,
+            Some(name) => match helper::resolve(&helper::System, name).await {
+                Ok(grant) => Some(grant),
+                Err(error) => {
+                    let why = match error {
+                        helper::GrantError::InvalidName => "is not a filesystem or volume name",
+                        helper::GrantError::Missing => "is not an imported filesystem or volume",
+                        helper::GrantError::Unreadable => "could not be read from native state",
+                    };
+                    eprintln!("zfsui: --datasets {name} {why}. Nothing is served.");
+                    return ExitCode::FAILURE;
+                }
+            },
+        };
+        let listen = helper::Listen {
+            socket: helper::socket_path(uid),
+            operator: uid,
+            directory_owner: 0,
+            read_only,
+            datasets: grant,
+        };
         let listener = match helper::bind(&listen) {
             Ok(listener) => listener,
             Err(helper::StartError::AlreadyRunning) => {
@@ -291,12 +328,18 @@ fn helper(read_only: bool) -> ExitCode {
                 return ExitCode::FAILURE;
             }
         };
-        let mode = if read_only {
-            "read-only, refuses every operation"
-        } else {
-            "scrub and TRIM"
+        let mode = match (&listen.datasets, read_only) {
+            (_, true) => "read-only, refuses every operation".to_owned(),
+            (None, false) => "scrub and TRIM".to_owned(),
+            (Some(grant), false) => format!("scrub and TRIM, datasets in {}", grant.name),
         };
         println!("Helper     serving {} (uid {uid}) · {mode}", account.name);
+        if let Some(grant) = &listen.datasets {
+            println!(
+                "Datasets   {} and descendants · dataset GUID {} · pool GUID {}",
+                grant.name, grant.guid, grant.pool_guid
+            );
+        }
         println!("Socket     {}", listen.socket.display());
         println!("Stop       Ctrl-C");
         helper::serve(&helper::System, &listen, listener, stop(), |line| {
@@ -370,6 +413,17 @@ mod tests {
             "helper --port 8080",
             "helper --read-only --read-only",
             "helper extra",
+            "helper --datasets",
+            "helper --datasets --read-only",
+            "helper --datasets -h",
+            "helper --read-only --datasets tank",
+            "helper --datasets tank --read-only",
+            "helper --datasets tank --datasets tank",
+            "helper --datasets tank extra",
+            "helper --datasets=tank",
+            "serve --datasets tank",
+            "demo --datasets tank",
+            "status --datasets tank",
         ] {
             let args: Vec<_> = args.split_whitespace().collect();
             assert!(Command::parse(&args).is_err(), "{args:?}");
@@ -383,7 +437,17 @@ mod tests {
         assert_eq!(Command::parse(&["tasks", "follow"]), Ok(Command::Follow));
         assert_eq!(
             Command::parse(&["helper", "--read-only"]),
-            Ok(Command::Helper { read_only: true })
+            Ok(Command::Helper {
+                read_only: true,
+                datasets: None
+            })
+        );
+        assert_eq!(
+            Command::parse(&["helper", "--datasets", "tank/media"]),
+            Ok(Command::Helper {
+                read_only: false,
+                datasets: Some("tank/media".into())
+            })
         );
         assert!(matches!(
             Command::parse(&["demo", "--port", "18082"]),

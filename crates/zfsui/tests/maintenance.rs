@@ -418,7 +418,7 @@ async fn a_failed_root_reading_is_never_reported_as_done() {
         .post("/maintenance/apply", Some(&cookie), &format!("plan={plan}"))
         .await;
     assert_eq!(status, StatusCode::CONFLICT);
-    assert!(page.contains("could not read pool status"));
+    assert!(page.contains("could not read the native state"));
     assert!(!page.contains("Done:"));
     assert!(lab.root.commands().is_empty());
 }

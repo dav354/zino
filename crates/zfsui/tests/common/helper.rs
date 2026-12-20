@@ -1,13 +1,14 @@
 //! A fake root for the write helper and scratch directories for its socket.
 #![allow(dead_code)]
 
+use std::collections::HashMap;
 use std::os::unix::fs::MetadataExt;
 use std::path::PathBuf;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use zfsui::helper::{Listen, Root};
-use zfsui::host::Run;
+use zfsui::host::{Query, Run};
 
 use super::{ok, stage};
 
@@ -16,6 +17,8 @@ pub struct Fake {
     pub statuses: Mutex<Vec<Run>>,
     pub commands: Mutex<Vec<Vec<String>>>,
     pub command: Run,
+    /// Root readings other than status; unscripted ones are unavailable.
+    pub readings: Mutex<HashMap<Query, Run>>,
 }
 
 impl Fake {
@@ -29,7 +32,33 @@ impl Fake {
             statuses: Mutex::new(statuses.into_iter().rev().collect()),
             commands: Mutex::new(Vec::new()),
             command: ok(b""),
+            readings: Mutex::new(HashMap::new()),
         }
+    }
+
+    /// Root sees the two-pool Debian inventory.
+    pub fn inventory(statuses: &[&str]) -> Self {
+        let fake = Self::new(statuses);
+        let guest = super::guest();
+        for query in [Query::PoolList, Query::DatasetList] {
+            fake.set(query.clone(), guest.replies[&query].clone());
+        }
+        fake
+    }
+
+    pub fn set(&self, query: Query, run: Run) {
+        self.readings.lock().unwrap().insert(query, run);
+    }
+
+    /// Edit the JSON a root reading returns from now on.
+    pub fn edit(&self, query: Query, edit: impl FnOnce(&mut serde_json::Value)) {
+        let mut readings = self.readings.lock().unwrap();
+        let Some(Run::Success { stdout, .. }) = readings.get_mut(&query) else {
+            panic!("{query:?} has no successful reading")
+        };
+        let mut doc = serde_json::from_slice(stdout).unwrap();
+        edit(&mut doc);
+        *stdout = serde_json::to_vec(&doc).unwrap();
     }
 
     pub fn commands(&self) -> Vec<Vec<String>> {
@@ -50,6 +79,14 @@ impl Root for Fake {
     async fn zpool(&self, args: Vec<String>) -> Run {
         self.commands.lock().unwrap().push(args);
         self.command.clone()
+    }
+
+    async fn read(&self, query: Query) -> Run {
+        let readings = self.readings.lock().unwrap();
+        readings
+            .get(&query)
+            .cloned()
+            .unwrap_or(Run::Error(zfsui::zpool::ReadError::Unavailable))
     }
 }
 
@@ -73,6 +110,7 @@ impl Scratch {
             operator,
             directory_owner: owner,
             read_only: false,
+            datasets: None,
         }
     }
 }
