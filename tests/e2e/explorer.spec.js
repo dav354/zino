@@ -331,13 +331,16 @@ test("degraded and nested inventory match the guest", async ({ page }) => {
   );
 });
 
-test("an external property change appears on refresh", async ({ page }) => {
+test("external property and snapshot changes appear on refresh", async ({
+  page,
+}) => {
   await signIn(page);
   await page.goto("/datasets/tank/media");
   const cell = page.locator('tr[data-property="compression"]');
   await expect(cell.locator('[data-field="source"]')).toHaveText(
     "Inherited from tank",
   );
+  await expect(page.getByText("No snapshots on this dataset.")).toBeVisible();
   const root = step("change");
   expect(
     root.properties.datasets["tank/media"].properties.compression.value,
@@ -345,6 +348,21 @@ test("an external property change appears on refresh", async ({ page }) => {
   await page.getByRole("link", { name: "Refresh" }).click();
   await expect(cell).toContainText("zstd");
   await expect(cell.locator('[data-field="source"]')).toHaveText("Local");
+  for (const name of [
+    "tank/media@external",
+    "tank/volume@external",
+    "tank@root",
+  ]) {
+    if (name !== "tank/media@external")
+      await page.goto(`/datasets/${name.split("@")[0]}`);
+    const row = page.locator('table[data-section="snapshots"] tbody tr');
+    await expect(row).toHaveCount(1);
+    await expect(row.locator("td").first()).toHaveText(name);
+    const seconds = root.snapshots.datasets[name].properties.creation.value;
+    await expect(row.locator("time")).toHaveText(
+      new Date(Number(seconds) * 1000).toISOString().replace(".000Z", "Z"),
+    );
+  }
 });
 
 test("a removed selection is explained, not replaced", async ({ page }) => {

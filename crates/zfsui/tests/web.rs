@@ -453,6 +453,102 @@ async fn dataset_pages_label_property_origins_without_naming_an_actor() {
     assert!(row(&locked, "mounted").contains("no"));
 }
 
+fn snapshot_reply(probe: &str) -> Run {
+    let reading = common::dataset_probe(probe);
+    Run::Success {
+        stdout: reading["stdout"].as_str().unwrap().as_bytes().to_vec(),
+        stderr: reading["stderr"].as_str().unwrap().as_bytes().to_vec(),
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn snapshots_refresh_independently_of_the_cached_inventory() {
+    let h = Harness::with_recorder(guest(), IDLE);
+    let path = "/datasets/tank/media";
+    assert_eq!(h.get(path, None).await.status, StatusCode::SEE_OTHER);
+    assert!(h.recorder.calls().is_empty());
+    let cookie = h.session().await;
+    let query = Query::Snapshots("tank/media".into());
+    h.recorder
+        .replace(query.clone(), snapshot_reply("empty-alice"));
+    let empty = h.get(path, Some(&cookie)).await.body;
+    assert!(empty.contains("No snapshots on this dataset."));
+    h.recorder
+        .replace(query.clone(), snapshot_reply("depth-one"));
+    let page = h.get(path, Some(&cookie)).await.body;
+    assert!(page.contains("tank/media@daily"));
+    assert!(page.contains(r#"datetime="2026-12-20T17:45:06Z""#));
+    assert!(!page.contains("No snapshots on this dataset."));
+    h.recorder.edit(Query::DatasetList, |doc| {
+        doc["datasets"]["tank/media"]["properties"]["guid"]["value"] = json!("42");
+    });
+    let replaced = h.get(path, Some(&cookie)).await.body;
+    assert!(replaced.contains("Could not read snapshots: inconsistent identity."));
+    assert!(!replaced.contains("tank/media@daily"));
+    h.recorder.replace(query, Run::Error(ReadError::Denied));
+    let denied = h.get(path, Some(&cookie)).await.body;
+    assert!(denied.contains("Could not read snapshots: denied."));
+    assert!(denied.contains("Inherited from tank"));
+    assert!(!denied.contains("No snapshots on this dataset."));
+    assert!(!denied.contains("tank/media@daily"));
+}
+
+#[tokio::test]
+async fn inconsistent_snapshot_records_do_not_become_an_empty_list() {
+    let h = Harness::with_recorder(guest(), IDLE);
+    let cookie = h.session().await;
+    let query = Query::Snapshots("tank/media".into());
+    for (field, value) in [
+        ("/name", "tank/media@other"),
+        ("/dataset", "tank/media-old"),
+        ("/snapshot_name", "other"),
+        ("/pool", "other"),
+        ("/type", "FILESYSTEM"),
+        ("/properties/creation/value", "yesterday"),
+        ("/properties/creation/value", "253402300800"),
+        ("/properties/creation/value", "18446744073709551615"),
+        ("/properties/guid/value", "-"),
+    ] {
+        h.recorder
+            .replace(query.clone(), snapshot_reply("depth-one"));
+        h.recorder.edit(query.clone(), |doc| {
+            *doc["datasets"]["tank/media@daily"]
+                .pointer_mut(field)
+                .unwrap() = json!(value);
+        });
+        let page = h.get("/datasets/tank/media", Some(&cookie)).await;
+        assert_eq!(page.status, StatusCode::OK);
+        assert!(page.body.contains("Could not read snapshots:"), "{field}");
+        assert!(!page.body.contains("No snapshots on this dataset."));
+        assert!(page.body.contains("data-property=\"mounted\""));
+    }
+}
+
+#[tokio::test]
+async fn a_malformed_inventory_name_never_reaches_a_snapshot_query() {
+    let mut runner = guest();
+    change(&mut runner, Query::DatasetList, |doc| {
+        let mut record = doc["datasets"]["tank"].take();
+        record["name"] = json!("--help");
+        record["pool"] = json!("--help");
+        doc["datasets"].as_object_mut().unwrap().remove("tank");
+        doc["datasets"]["--help"] = record;
+    });
+    let h = Harness::with_recorder(runner, IDLE);
+    let cookie = h.session().await;
+    let page = h.get("/datasets/--help", Some(&cookie)).await;
+    assert!(
+        page.body
+            .contains("Could not read snapshots: inconsistent identity.")
+    );
+    assert!(
+        !h.recorder
+            .calls()
+            .iter()
+            .any(|q| matches!(q, Query::Snapshots(_)))
+    );
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_vanished_selection_is_explained_and_never_replaced() {
     let h = Harness::with_recorder(guest(), IDLE);
@@ -481,7 +577,13 @@ async fn a_vanished_selection_is_explained_and_never_replaced() {
     // The stylesheet also mentions the selector; only an attribute counts.
     assert!(!gone.body.contains(r#"" aria-current="page""#));
     assert!(!gone.body.contains("data-dataset="));
-    for path in ["/pools/gone", "/pools/--help", "/datasets/tank/media-old"] {
+    for path in [
+        "/pools/gone",
+        "/pools/--help",
+        "/datasets/tank/media-old",
+        "/datasets/--help",
+        "/datasets/tank/media@daily",
+    ] {
         assert_eq!(
             h.get(path, Some(&cookie)).await.status,
             StatusCode::NOT_FOUND,
@@ -490,9 +592,10 @@ async fn a_vanished_selection_is_explained_and_never_replaced() {
     }
     // All subsequent misses reuse the same fixed probes; no target reaches a command.
     let calls = h.recorder.calls();
-    assert_eq!(calls.len(), 7 * 2);
+    assert_eq!(calls.len(), 7 * 2 + 1);
     assert_eq!(calls[6], Query::TaskStatus);
-    assert_eq!(calls[..7], calls[7..]);
+    assert_eq!(calls[7], Query::Snapshots("tank/media/photos".into()));
+    assert_eq!(calls[..7], calls[8..]);
 }
 
 #[tokio::test(start_paused = true)]
@@ -592,6 +695,12 @@ async fn stale_datasets_never_borrow_properties_of_a_replacement() {
             .contains("describes a different dataset with this name")
     );
     assert!(!page.body.contains("data-property=\"compression\""));
+    assert!(
+        !h.recorder
+            .calls()
+            .iter()
+            .any(|q| matches!(q, Query::Snapshots(_)))
+    );
 }
 
 #[tokio::test]

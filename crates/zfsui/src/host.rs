@@ -1,7 +1,7 @@
 //! Run the fixed, read-only OpenZFS queries with bounded time and output.
 //!
-//! Callers choose a [`Query`], never an argument vector, so no request can reach
-//! the command line. Failures stay distinct from empty results (ADR 0012).
+//! Callers choose a [`Query`], never an argument vector. Targeted queries use
+//! inventory names after `--`. Failures stay distinct from empty results (ADR 0012).
 
 use std::future::Future;
 use std::path::Path;
@@ -25,7 +25,7 @@ const DATASET_COLUMNS: &str = "name,guid,type,used,available,referenced,mounted,
 const DATASET_PROPERTIES: &str = "guid,compression,quota,encryption,keystatus";
 
 /// The complete set of host queries the explorer may run.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Query {
     Version,
     PoolList,
@@ -33,6 +33,7 @@ pub enum Query {
     PoolFeatures,
     DatasetList,
     DatasetProperties,
+    Snapshots(String),
     /// Scan and TRIM progress with exact byte counts (ADR 0016).
     TaskStatus,
     /// Active scrub and TRIM units, to attribute their work.
@@ -44,17 +45,17 @@ pub enum Query {
 }
 
 impl Query {
-    pub fn program(self) -> &'static str {
+    pub fn program(&self) -> &'static str {
         match self {
             Self::PoolList | Self::PoolStatus | Self::PoolFeatures | Self::TaskStatus => ZPOOL,
-            Self::Version | Self::DatasetList | Self::DatasetProperties => ZFS,
+            Self::Version | Self::DatasetList | Self::DatasetProperties | Self::Snapshots(_) => ZFS,
             Self::TaskUnits => SYSTEMCTL,
             Self::ZedHistory | Self::UnitHistory => JOURNALCTL,
         }
     }
 
-    pub fn args(self) -> &'static [&'static str] {
-        match self {
+    pub fn args(&self) -> Vec<&str> {
+        let fixed: &[&str] = match self {
             Self::Version => &["version"],
             Self::PoolList => &["list", "-jp", "-o", "name,guid,health,size,allocated,free"],
             Self::PoolStatus => &["status", "-j"],
@@ -69,6 +70,20 @@ impl Query {
             ],
             Self::DatasetProperties => {
                 &["get", "-jp", "-t", "filesystem,volume", DATASET_PROPERTIES]
+            }
+            Self::Snapshots(name) => {
+                return vec![
+                    "list",
+                    "-jp",
+                    "-t",
+                    "snapshot",
+                    "-o",
+                    "name,guid,creation",
+                    "-d",
+                    "1",
+                    "--",
+                    name,
+                ];
             }
             Self::TaskStatus => &["status", "-jpt"],
             Self::TaskUnits => &[
@@ -102,7 +117,8 @@ impl Query {
                 "-u",
                 "zfs-trim@*.service",
             ],
-        }
+        };
+        fixed.to_vec()
     }
 }
 
@@ -140,7 +156,7 @@ impl Runner for OpenZfs {
     async fn run(&self, query: Query) -> Run {
         run(
             Path::new(query.program()),
-            query.args(),
+            &query.args(),
             MAX_OUTPUT,
             TIMEOUT,
         )

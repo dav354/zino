@@ -45,4 +45,28 @@
     value.</small
   >
 </p>
-{% endif %} {% endblock %}
+{% endif %}
+
+<h2>Snapshots</h2>
+{% match snapshots %} {% when Err with (note) %}
+<p role="alert">{{ note }}</p>
+{% when Ok with (rows) %} {% if rows.is_empty() %}
+<p>No snapshots on this dataset.</p>
+{% else %}
+<table data-section="snapshots">
+  <thead>
+    <tr>
+      <th>Name</th>
+      <th>Created (UTC)</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for (name, created) in rows %}
+    <tr>
+      <td>{{ name }}</td>
+      <td><time datetime="{{ created }}">{{ created }}</time></td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endif %} {% endmatch %} {% endblock %}

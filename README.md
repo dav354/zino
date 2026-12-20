@@ -114,6 +114,8 @@ ssh -L 8080:127.0.0.1:8080 nas            # from another machine; keep the port 
 
 Sign in with that account's Linux password. The page and `GET /api/v1/pools` list each imported pool's name, GUID, health, size, allocated and free space. Pages and `GET /api/v1/inventory` share a reading for two seconds. The pool summary endpoint queries `/usr/sbin/zpool` on each request. The server only accepts requests addressed to `127.0.0.1` or `localhost` on its own port and installs nothing. With `--read-only`, it rejects writes without contacting a helper. Stop it with Ctrl-C. `GET /api/v1/inventory` additionally returns OpenZFS versions, per-pool features, VDEV trees, filesystems and volumes with property sources. Each section reports data or its own error, so a denied query hides nothing else. In the browser, the tree leads from each pool to its VDEVs and feature flags and on to each filesystem or volume, with the reported source of each property. After a failed refresh, the last successful reading stays visible, marked stale with its time. Both API endpoints return it as `stale` next to the error code. It is kept in memory only and discarded when the process stops.
 
+Open a filesystem or volume to see its **Snapshots** with full names and UTC creation times. **Refresh** reads them again without a helper, even in read-only mode. If the listing fails, the page shows an error instead of an empty list.
+
 With JavaScript, the dashboard's **Host load** section shows ARC size and target, CPU busy, CPU, memory and I/O pressure, and throughput per network interface and disk. It updates every 2 seconds while the dashboard is open. Rates show as unknown until two readings exist. Loopback, partitions and removable drives are omitted, and zvols are marked. Each source reports its own error. Nothing is stored; other pages run no metric reads.
 
 **Theme** offers System, Light, Dark and 14 built-in palettes, among them Nord, Dracula, Gruvbox, Rosé Pine, GitHub, Catppuccin, Solarized, Tokyo Night and One Dark. **Density** switches between compact and comfortable tables. Both apply to the current browser tab and need JavaScript; otherwise the system appearance applies. Palettes keep their original colors ([ADR 0021](docs/decisions/0021-built-in-palettes.md)); choose System, Light or Dark for the strongest contrast. Theme files and settings in `config.toml` are planned for 0.5.
@@ -144,7 +146,7 @@ The preview has been tested on x86_64 Debian 13 with kernel 6.12, OpenZFS 2.3.9 
 
 - **Sign-in:** only the account running zfsui, through the existing `login` PAM service. Root is refused. Stacks that prompt for more than a password deny every attempt. Sessions live in memory and expire after 15 minutes idle or 8 hours total. With JavaScript, a visible task panel sends a keepalive every five minutes. Lock unattended screens.
 - **Network:** plain HTTP on `127.0.0.1` only. Use an SSH tunnel. There is no TLS, proxy or multi-user mode.
-- **Storage:** the only writes are scrub and TRIM controls. Pool layout, feature flags, filesystems, volumes and dataset properties are read-only. No snapshots or shares yet.
+- **Storage:** the only writes are scrub and TRIM controls. Pool layout, feature flags, filesystems, volumes, dataset properties and snapshots are read-only. No shares yet.
 
 ## Read the plan
 

@@ -10,6 +10,18 @@ use crate::task::{Entry, Kind, Origin, State, Task};
 const TIB: u64 = 1 << 40;
 const GIB: u64 = 1 << 30;
 
+pub(crate) fn snapshots(name: &str) -> crate::dataset::Snapshots {
+    use std::time::{Duration, UNIX_EPOCH};
+    if name == "demo-media/photos" {
+        BTreeMap::from([(
+            "demo-media/photos@daily".into(),
+            UNIX_EPOCH + Duration::from_secs(1_797_552_000),
+        )])
+    } else {
+        BTreeMap::new()
+    }
+}
+
 pub(crate) fn pools() -> Vec<PoolSummary> {
     vec![
         PoolSummary {

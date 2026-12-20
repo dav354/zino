@@ -697,9 +697,15 @@ struct DatasetPage<'a> {
     properties: Vec<Fact>,
     note: Option<String>,
     properties_note: Option<String>,
+    snapshots: Result<Vec<(String, String)>, String>,
 }
 
-pub(crate) fn dataset(found: &Discovery, frame: Frame<'_>, name: &str) -> Response {
+pub(crate) fn dataset(
+    found: &Discovery,
+    frame: Frame<'_>,
+    name: &str,
+    snapshots: Result<crate::dataset::Snapshots, ReadError>,
+) -> Response {
     let stale = &found.stale;
     let datasets = reading(&found.datasets, &stale.datasets);
     let properties = reading(&found.properties, &stale.properties);
@@ -788,6 +794,19 @@ pub(crate) fn dataset(found: &Discovery, frame: Frame<'_>, name: &str) -> Respon
         properties: rows,
         note: datasets.note("datasets"),
         properties_note,
+        snapshots: snapshots
+            .map(|rows| {
+                rows.into_iter()
+                    .map(|(name, time)| (name, rfc3339(time)))
+                    .collect()
+            })
+            .map_err(|error| {
+                format!(
+                    "Could not read snapshots: {}. {}",
+                    describe(error),
+                    explain(error)
+                )
+            }),
         frame,
     };
     page(StatusCode::OK, &page_data)

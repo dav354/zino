@@ -122,6 +122,23 @@ fn fixed_queries_match_the_debian_guest() {
 }
 
 #[test]
+fn snapshot_queries_match_the_guest_and_stop_at_the_selected_dataset() {
+    for (target, probe) in [
+        ("tank/media", "depth-one"),
+        ("tank/media/volume", "volume-list"),
+    ] {
+        let query = Query::Snapshots(target.into());
+        let argv: Vec<_> = std::iter::once(query.program())
+            .chain(query.args())
+            .collect();
+        assert_eq!(
+            serde_json::json!(argv),
+            common::dataset_probe(probe)["argv"]
+        );
+    }
+}
+
+#[test]
 fn the_task_status_query_matches_the_guest_capture() {
     let report: serde_json::Value = serde_json::from_str(include_str!(
         "../../../tests/fixtures/debian-13/openzfs-2.3.9/tasks.json"

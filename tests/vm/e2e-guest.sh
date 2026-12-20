@@ -94,7 +94,7 @@ allowed_write='^> [0-9.:-]+ zpool (scrub|trim)( -[psc])? -- tank$'
 : >allowed
 verify() {
     state >now
-    diff expected now | grep -E '^[<>]' >delta || true
+    diff expected now | grep -E '^[<>]' >./delta || true
     if $writes; then
         grep -E "$allowed_write" delta >>allowed || true
         grep -Ev "$allowed_write" delta >>drift || true
@@ -112,18 +112,22 @@ reading() {
     zfs list -jp -t filesystem,volume -o name,guid,type,used,available,referenced,mounted,mountpoint,volsize \
         >"$dir/datasets" 2>/dev/null
     zfs get -jp -t filesystem,volume guid,compression,quota,encryption,keystatus >"$dir/properties"
+    : >"$dir/snapshots"
+    if [[ $1 == change ]]; then
+        zfs list -jp -t snapshot -o name,guid,creation -r -- tank >"$dir/snapshots"
+    fi
     zpool status -jpt >"$dir/tasks"
     for device in /sys/block/*; do
         echo "${device##*/} $(<"$device/removable")"
     done >"$dir/block"
     jq -nc --arg step "$1" --rawfile list "$dir/list" --rawfile status "$dir/status" \
         --rawfile datasets "$dir/datasets" --rawfile properties "$dir/properties" \
-        --rawfile tasks "$dir/tasks" --rawfile cli /run/cli.json \
+        --rawfile snapshots "$dir/snapshots" --rawfile tasks "$dir/tasks" --rawfile cli /run/cli.json \
         --rawfile diskstats /proc/diskstats --rawfile block "$dir/block" \
         'def doc: if . == "" then null else fromjson end;
         {step: $step, list: ($list | doc), status: ($status | doc),
          datasets: ($datasets | doc), properties: ($properties | doc), tasks: ($tasks | doc),
-         cli: ($cli | doc), diskstats: $diskstats, block: $block}'
+         snapshots: ($snapshots | doc), cli: ($cli | doc), diskstats: $diskstats, block: $block}'
 }
 # Local commands as an SSH user would run them; root must be refused (ADR 0019).
 cli() {
@@ -253,7 +257,10 @@ while IFS= read -r step <&3; do
             zpool create -o compatibility=legacy -m none archive mirror /dev/vdc /dev/vdd
             zpool offline -f archive /dev/vdd
             ;;
-        change) zfs set compression=zstd tank/media ;;
+        change)
+            zfs set compression=zstd tank/media
+            zfs snapshot -- tank@root tank/media@external tank/volume@external
+            ;;
         remove) zfs destroy tank/media/photos ;;
         deny) chmod 0600 /dev/zfs ;;
         allow) chmod 0666 /dev/zfs ;;

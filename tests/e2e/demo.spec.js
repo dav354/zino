@@ -57,6 +57,9 @@ test("every demo view stays marked while navigating", async ({ page }) => {
   await expect(
     page.locator('tr[data-property="compression"] [data-field="source"]'),
   ).toHaveText("Inherited from demo-media");
+  const snapshots = page.locator('table[data-section="snapshots"]');
+  await expect(snapshots).toContainText("demo-media/photos@daily");
+  await expect(snapshots.locator("time")).toHaveText("2026-12-18T00:00:00Z");
   for (const path of ["/", "/pools/demo-backup", "/datasets/demo-media/vm"]) {
     await page.goto(path);
     await expect(page.getByText("Demo · synthetic data")).toBeVisible();

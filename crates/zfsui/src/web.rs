@@ -310,23 +310,6 @@ enum Target {
     Dataset(String),
 }
 
-fn render(
-    found: &Discovery,
-    user: Option<&str>,
-    uri: &Uri,
-    target: Target,
-    panel: Panel,
-    maintenance: Option<Maintenance>,
-) -> Response {
-    let path = uri.path().to_owned();
-    let frame = |title: String| Frame::new(found, user, path, title, panel);
-    match target {
-        Target::Dashboard => view::dashboard(found, frame("Pools".into())),
-        Target::Pool(name) => view::pool(found, frame(name.clone()), &name, maintenance),
-        Target::Dataset(name) => view::dataset(found, frame(name.clone()), &name),
-    }
-}
-
 async fn live_page<R: Runner, V: Verifier>(
     app: &App<R, V>,
     headers: &HeaderMap,
@@ -338,18 +321,30 @@ async fn live_page<R: Runner, V: Verifier>(
     }
     let found = app.read().await;
     let panel = app.panel().await;
-    let maintenance = match &target {
-        Target::Pool(name) if app.writes.get().is_some() => app.maintenance(&found, name),
-        _ => None,
+    let frame = |title| {
+        Frame::new(
+            &found,
+            Some(&app.account.name),
+            uri.path().into(),
+            title,
+            panel,
+        )
     };
-    render(
-        &found,
-        Some(&app.account.name),
-        uri,
-        target,
-        panel,
-        maintenance,
-    )
+    match target {
+        Target::Dashboard => view::dashboard(&found, frame("Pools".into())),
+        Target::Pool(name) => {
+            let maintenance = app
+                .writes
+                .get()
+                .and_then(|_| app.maintenance(&found, &name));
+            view::pool(&found, frame(name.clone()), &name, maintenance)
+        }
+        Target::Dataset(name) => {
+            let snapshots =
+                crate::dataset::observe_snapshots(&app.runner, &found.datasets, &name).await;
+            view::dataset(&found, frame(name.clone()), &name, snapshots)
+        }
+    }
 }
 
 async fn dashboard<R: Runner, V: Verifier>(
@@ -382,42 +377,33 @@ fn demo_panel() -> Panel {
     Panel::new(&demo::tasks(), None, false, false)
 }
 
+fn demo_frame<'a>(found: &'a Discovery, uri: Uri, title: &str) -> Frame<'a> {
+    Frame::new(found, None, uri.path().into(), title.into(), demo_panel())
+}
+
 async fn demo_dashboard(uri: Uri) -> Response {
-    render(
-        &demo::discovery(),
-        None,
-        &uri,
-        Target::Dashboard,
-        demo_panel(),
-        None,
-    )
+    let found = demo::discovery();
+    view::dashboard(&found, demo_frame(&found, uri, "Pools"))
 }
 
 async fn demo_pool(uri: Uri, Path(name): Path<String>) -> Response {
-    render(
-        &demo::discovery(),
-        None,
-        &uri,
-        Target::Pool(name),
-        demo_panel(),
-        None,
-    )
+    let found = demo::discovery();
+    view::pool(&found, demo_frame(&found, uri, &name), &name, None)
 }
 
 async fn demo_dataset(uri: Uri, Path(name): Path<String>) -> Response {
-    let target = Target::Dataset(name);
-    render(&demo::discovery(), None, &uri, target, demo_panel(), None)
+    let found = demo::discovery();
+    view::dataset(
+        &found,
+        demo_frame(&found, uri, &name),
+        &name,
+        Ok(demo::snapshots(&name)),
+    )
 }
 
 async fn demo_history(uri: Uri) -> Response {
     let found = demo::discovery();
-    let frame = Frame::new(
-        &found,
-        None,
-        uri.path().into(),
-        "History".into(),
-        demo_panel(),
-    );
+    let frame = demo_frame(&found, uri, "History");
     view::history(&found, frame, &Ok(demo::history()))
 }
 

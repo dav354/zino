@@ -1,9 +1,12 @@
-//! Decode filesystem and volume observations keyed by full dataset name.
+//! Decode filesystem, volume and snapshot observations keyed by full native name.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
+use crate::host::{Query, Runner};
+use crate::maintenance::valid_pool_name;
 use crate::zpool::{Capture, Object, ReadError, Version, decimal, unique_objects};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -68,6 +71,8 @@ struct Document {
 struct Record {
     name: String,
     pool: String,
+    dataset: Option<String>,
+    snapshot_name: Option<String>,
     #[serde(rename = "type")]
     kind: String,
     #[serde(deserialize_with = "unique_objects")]
@@ -155,7 +160,8 @@ fn decode<T>(
         let guid = decimal(record.value("guid")?)?;
         if name != record.name
             || name.split('/').any(str::is_empty)
-            || name.split('/').next() != Some(&record.pool)
+            || name.contains('@') != (record.kind == "SNAPSHOT")
+            || name.split(['/', '@']).next() != Some(&record.pool)
             || !guids.insert(guid)
         {
             return Err(ReadError::InconsistentIdentity);
@@ -163,6 +169,64 @@ fn decode<T>(
         datasets.insert(name, convert(&record, guid)?);
     }
     Ok(datasets)
+}
+
+pub(crate) type Snapshots = BTreeMap<String, SystemTime>;
+
+pub(crate) fn valid_name(name: &str) -> bool {
+    let mut parts = name.split('/');
+    name.len() <= 255
+        && parts.next().is_some_and(valid_pool_name)
+        && parts.all(|part| {
+            !matches!(part, "" | "." | "..")
+                && part
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"_-.: ".contains(&b))
+        })
+}
+
+fn snapshots(capture: Capture<'_>, target: &str) -> Result<Snapshots, ReadError> {
+    decode(capture, "zfs list", |record, _| {
+        let component = record
+            .snapshot_name
+            .as_deref()
+            .ok_or(ReadError::InvalidOutput)?;
+        if record.kind != "SNAPSHOT"
+            || record.dataset.as_deref() != Some(target)
+            || component.is_empty()
+            || component.contains(['/', '@', '#'])
+            || record.name.split_once('@') != Some((target, component))
+        {
+            return Err(ReadError::InconsistentIdentity);
+        }
+        let seconds = decimal(record.value("creation")?)?;
+        // RFC 3339 ends at 9999-12-31T23:59:59Z.
+        if seconds > 253_402_300_799 {
+            return Err(ReadError::InvalidOutput);
+        }
+        Ok(UNIX_EPOCH + Duration::from_secs(seconds))
+    })
+}
+
+pub(crate) async fn observe_snapshots(
+    runner: &impl Runner,
+    listed: &Result<BTreeMap<String, Dataset>, ReadError>,
+    selection: &str,
+) -> Result<Snapshots, ReadError> {
+    let (name, dataset) = listed
+        .as_ref()
+        .map_err(|e| *e)?
+        .get_key_value(selection)
+        .filter(|(name, _)| valid_name(name))
+        .ok_or(ReadError::InconsistentIdentity)?;
+    let result = runner.run(Query::Snapshots(name.clone())).await;
+    let rows = snapshots(result.capture(), name)?;
+    // A snapshot GUID does not identify its parent, which may have been replaced.
+    let current = list(runner.run(Query::DatasetList).await.capture())?;
+    if current.get(name).map(|d| d.guid) != Some(dataset.guid) {
+        return Err(ReadError::InconsistentIdentity);
+    }
+    Ok(rows)
 }
 
 pub(crate) fn list(capture: Capture<'_>) -> Result<BTreeMap<String, Dataset>, ReadError> {

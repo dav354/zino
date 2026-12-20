@@ -30,6 +30,20 @@ pub fn ok(stdout: &[u8]) -> Run {
     }
 }
 
+pub fn dataset_probe(name: &str) -> serde_json::Value {
+    let report: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../tests/fixtures/debian-13/openzfs-2.3.9/datasets.json"
+    ))
+    .unwrap();
+    report["probes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["name"] == name)
+        .unwrap()
+        .clone()
+}
+
 /// Answers from fixtures and records every query.
 pub struct Recorder {
     pub replies: HashMap<Query, Run>,
@@ -112,7 +126,7 @@ pub fn change(runner: &mut Recorder, query: Query, edit: impl FnOnce(&mut serde_
 
 impl Runner for Recorder {
     async fn run(&self, query: Query) -> Run {
-        self.calls.lock().unwrap().push(query);
+        self.calls.lock().unwrap().push(query.clone());
         // Unscripted queries behave like a host without that tool.
         let missing = Run::Error(zfsui::zpool::ReadError::Unavailable);
         let later = self.later.lock().unwrap().get(&query).cloned();
