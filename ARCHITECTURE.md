@@ -159,3 +159,4 @@ Exercise concurrency, full filesystem, unavailable remote, missing mount, lost p
 | [0019](docs/decisions/0019-local-monitoring-cli.md)         | Accepted | Local readers for monitoring commands          |
 | [0020](docs/decisions/0020-dashboard-metrics-stream.md)     | Accepted | Separate dashboard metrics stream              |
 | [0021](docs/decisions/0021-built-in-palettes.md)            | Accepted | Built-in palettes with original colors         |
+| [0022](docs/decisions/0022-foreground-helper.md)            | Proposed | Foreground write helper started with sudo      |
