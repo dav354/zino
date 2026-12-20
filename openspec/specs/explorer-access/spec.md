@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Who may read live inventory, tasks and history, how the foreground explorer starts, and how the isolated demo stays apart from the host.
+Who may read live inventory, tasks and history or apply a reviewed maintenance plan, how the foreground explorer starts, and how the isolated demo stays apart from the host.
 
 ## Requirements
 
@@ -27,11 +27,11 @@ The manual explorer SHALL use a local-only listener, require successful PAM auth
 
 ### Requirement: Read-only enforcement below the browser
 
-The explorer SHALL reject storage and host mutations at every reachable backend boundary regardless of caller role or the presence of the read-only flag.
+The explorer SHALL reject storage and host mutations at every reachable backend boundary, except allowlisted maintenance operations that a signed-in session applies through a reviewed plan in `serve` without `--read-only` and that a running helper accepts.
 
 #### Scenario: Direct write request
 
-- **WHEN** an authenticated client attempts a scrub, property change or feature upgrade through a direct request
+- **WHEN** an authenticated client attempts a property change, feature upgrade or any operation outside the allowlist through a direct request, or any write in read-only mode
 - **THEN** the operation is rejected without dispatching a mutating command or privileged write request
 
 #### Scenario: Invalid native target
@@ -39,9 +39,14 @@ The explorer SHALL reject storage and host mutations at every reachable backend 
 - **WHEN** a request supplies a target that could be interpreted as a command option or refers outside the allowed inventory
 - **THEN** the backend rejects it before invoking any host command for that target
 
+#### Scenario: Cross-origin or anonymous write
+
+- **WHEN** a write request lacks a valid session or comes from another origin
+- **THEN** it is rejected before a plan is built or the helper is contacted
+
 ### Requirement: Startup options
 
-The executable SHALL distinguish the `serve` and `demo` listener modes from the local commands `status`, `tasks` and `tasks follow`. Both listener modes SHALL bind only to `127.0.0.1`, use port 8080 by default and accept a single `--port` with a decimal value from 1 to 65535. Local commands SHALL NOT open a listener or accept listener options. No mode SHALL read a configuration file.
+The executable SHALL distinguish the `serve` and `demo` listener modes from the local commands `status`, `tasks` and `tasks follow` and from `helper [--read-only]`. Both listener modes SHALL bind only to `127.0.0.1`, use port 8080 by default and accept a single `--port` with a decimal value from 1 to 65535. Local commands and the helper SHALL NOT open a TCP listener or accept listener options. No mode SHALL read a configuration file.
 
 #### Scenario: Explicit port
 
@@ -55,8 +60,8 @@ The executable SHALL distinguish the `serve` and `demo` listener modes from the 
 
 #### Scenario: Mixed command forms
 
-- **WHEN** the caller runs `tasks --port 8080`, `status --read-only` or `tasks follow extra`
-- **THEN** usage fails with exit 2 before a host query or listener starts
+- **WHEN** the caller runs `tasks --port 8080`, `status --read-only`, `tasks follow extra` or `helper --port 8080`
+- **THEN** usage fails with exit 2 before a host query, socket or listener starts
 
 ### Requirement: Isolated demo
 

@@ -1,6 +1,6 @@
 # Create snapshots and change dataset properties
 
-**Status: planned after [add-maintenance-controls](../add-maintenance-controls/proposal.md) for [0.3](../../../ROADMAP.md#03--controlled-zfs-writes). Review its scope once the helper exists.**
+**Status: proposed for [0.3](../../../ROADMAP.md#03--controlled-zfs-writes) after [maintenance controls](../../specs/maintenance-controls/spec.md). Scope and design still need review.**
 
 ## Why
 
@@ -20,7 +20,7 @@ Snapshots and property changes are the most common dataset writes. They test the
 
 ### Modified Capabilities
 
-None yet. Once [add-maintenance-controls](../add-maintenance-controls/proposal.md) is in the baseline, this change extends its write allowlist in `explorer-access`.
+None specified yet. The design review must cover extending the [write allowlist](../../specs/explorer-access/spec.md#requirement-read-only-enforcement-below-the-browser) and the [helper](../../specs/write-helper/spec.md) beyond pool maintenance.
 
 ## Impact
 

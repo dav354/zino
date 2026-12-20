@@ -21,7 +21,7 @@ Before asking about prior decisions, read the relevant documents and any supplie
 
 ## Before touching host integration
 
-- Check the [ownership boundaries](ARCHITECTURE.md#who-owns-what), [write path](ARCHITECTURE.md#write-path-future-work-absent-in-01) and [privilege separation decision](docs/decisions/0004-privilege-separation.md) before changing an adapter. Never interpolate shell commands or bypass authorization, read-only checks or destructive-action confirmation.
+- Check the [ownership boundaries](ARCHITECTURE.md#who-owns-what), [write path](ARCHITECTURE.md#write-path) and [privilege separation decision](docs/decisions/0004-privilege-separation.md) before changing an adapter. Never interpolate shell commands or bypass authorization, read-only checks or destructive-action confirmation.
 - Never expose secrets in output, logs, history, fixtures or documents. Run storage tests only against fixtures or disposable VMs, never host disks or a production NAS.
 - Follow the [technology choices](ARCHITECTURE.md#technology-choices) and [integration boundaries](docs/INTEGRATIONS.md). Justify new dependencies and require an ADR for production runtime dependencies.
 

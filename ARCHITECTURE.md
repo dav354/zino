@@ -88,7 +88,9 @@ Per-pool compatibility settings constrain feature enablement; they do not prove 
 
 `testparm` and `exportfs` report effective state, not file ownership. Combine their output with fragment provenance to apply [ADR 0005](docs/decisions/0005-native-configuration-dropins.md).
 
-## Write path: future work, absent in 0.1
+## Write path
+
+The preview implements this path for [scrubs and TRIM](openspec/specs/maintenance-controls/spec.md) through the [foreground helper](openspec/specs/write-helper/spec.md). Destructive operations and changes to owned files are future work.
 
 1. Authorize the exact actor, operation and resource. Reject writes in read-only mode at the service and helper boundaries, including requests from extensions or the CLI.
 2. Build a plan from fresh state: stable IDs, expected values, affected dependents, actual changes, native operations, service reloads and irreversible steps. Treat missing dependency information as uncertainty. Never put secrets in previews.
