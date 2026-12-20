@@ -1,6 +1,6 @@
 # Create snapshots and change dataset properties
 
-**Status: in progress for [0.3](../../../ROADMAP.md#03--controlled-zfs-writes) after [maintenance controls](../../specs/maintenance-controls/spec.md). Scope agreed and [native probe](../../../tests/vm/README.md#dataset-writes-for-03) complete. The [design](design.md) is approved for implementation.**
+**Status: implemented for [0.3](../../../../ROADMAP.md#03--controlled-zfs-writes), reviewed and archived.** See [test evidence](evidence.md).
 
 ## Why
 
@@ -8,7 +8,7 @@ Snapshots and property changes are the most common dataset writes. They test the
 
 ## What Changes
 
-- Enable dataset writes only for an [explicit subtree](../../../docs/decisions/0023-dataset-write-scope.md). Keep the existing helper command limited to pool maintenance.
+- Enable dataset writes only for an [explicit subtree](../../../../docs/decisions/0023-dataset-write-scope.md). Keep the existing helper command limited to pool maintenance.
 - Create a single snapshot or snapshot a subtree. Preview every name and show the result with native creation times in the dataset inventory.
 - Set or inherit `compression`, `atime` and `recordsize` where applicable. Set or clear `quota` and `reservation` with `none`, never by inheritance. Show the effective value and source before and after the change, affected descendants and effects on existing data or available space.
 - Not in this change: destroy, rollback, clones, renames, mounts, encryption keys, delegated permissions with `zfs allow` and the CLI.

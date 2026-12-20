@@ -142,7 +142,7 @@ They run as your account, refuse root and print journal limitations on stderr. `
 
 #### Tested environment and limits
 
-The preview has been tested on x86_64 Debian 13 with kernel 6.12, OpenZFS 2.3.9 from `contrib` and the default PAM stack. Other releases may work. zfsui checks each query on its own and reports unsupported output instead of guessing. See the test evidence for [inventory and access](openspec/changes/archive/2026-12-18-add-read-only-explorer/evidence.md) and [task observation](openspec/changes/archive/2026-12-19-add-task-observation/evidence.md).
+The preview has been tested on x86_64 Debian 13 with kernel 6.12, OpenZFS 2.3.9 from `contrib` and the default PAM stack. Other releases may work. zfsui checks each query on its own and reports unsupported output instead of guessing. See the test evidence for [inventory and access](openspec/changes/archive/2026-12-18-add-read-only-explorer/evidence.md) [task observation](openspec/changes/archive/2026-12-19-add-task-observation/evidence.md), [maintenance controls](openspec/changes/archive/2026-12-20-add-maintenance-controls/evidence.md) and [dataset changes](openspec/changes/archive/2026-12-20-add-dataset-changes/evidence.md).
 
 - **Sign-in:** only the account running zfsui, through the existing `login` PAM service. Root is refused. Stacks that prompt for more than a password deny every attempt. Sessions live in memory and expire after 15 minutes idle or 8 hours total. With JavaScript, a visible task panel sends a keepalive every five minutes. Lock unattended screens.
 - **Network:** plain HTTP on `127.0.0.1` only. Use an SSH tunnel. There is no TLS, proxy or multi-user mode.
