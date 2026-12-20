@@ -2,6 +2,7 @@
 const fs = require("node:fs");
 const { execFileSync } = require("node:child_process");
 const { test, expect } = require("@playwright/test");
+const { background } = require("./display");
 
 const user = process.env.ZFSUI_USER;
 const password = process.env.ZFSUI_PASSWORD;
@@ -109,6 +110,40 @@ test("browser, API and guest agree on the pool", async ({ page }) => {
     ),
   }));
   expect(listed).toEqual(pools);
+});
+
+test("signed-in pages offer the same appearance choices", async ({ page }) => {
+  await signIn(page);
+  const theme = page.getByRole("combobox", { name: "Theme" });
+  await expect(theme.locator("option")).toHaveCount(17);
+  await theme.selectOption("gruvbox-dark");
+  await page
+    .getByRole("combobox", { name: "Density" })
+    .selectOption("comfortable");
+  await page.getByRole("link", { name: pools[0].name }).first().click();
+  await expect(page.locator("html")).toHaveAttribute(
+    "data-theme",
+    "gruvbox-dark",
+  );
+  await expect(page.locator("html")).toHaveAttribute(
+    "data-density",
+    "comfortable",
+  );
+  expect(await background(page)).toBe("rgb(40, 40, 40)");
+  await expect(page.locator("form")).toHaveCount(1);
+  await expect(page.getByRole("button")).toHaveText([
+    "Sign out",
+    "Tasks",
+    "History",
+    "Collapse",
+  ]);
+  await page.getByRole("button", { name: "Sign out" }).click();
+  // The sign-in page keeps the tab's appearance without offering the controls.
+  await expect(page.locator("html")).toHaveAttribute(
+    "data-theme",
+    "gruvbox-dark",
+  );
+  await expect(page.getByRole("combobox")).toHaveCount(0);
 });
 
 test("the inventory reads every section as the unprivileged user", async ({
