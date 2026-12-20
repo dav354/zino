@@ -230,7 +230,7 @@ pub(crate) fn explain(error: ReadError) -> &'static str {
 }
 
 /// Percent-encode a dataset name for a path, keeping `/` as a separator.
-fn href(prefix: &str, name: &str) -> String {
+pub(crate) fn href(prefix: &str, name: &str) -> String {
     let mut out = String::from(prefix);
     for byte in name.bytes() {
         match byte {
@@ -243,7 +243,7 @@ fn href(prefix: &str, name: &str) -> String {
     out
 }
 
-fn source(source: &Source) -> String {
+pub(crate) fn source(source: &Source) -> String {
     match source {
         Source::Local => "Local".into(),
         Source::Inherited(from) => format!("Inherited from {from}"),
@@ -541,13 +541,18 @@ impl Maintenance {
     }
 }
 
-/// A preview, refusal or result of a maintenance operation.
+/// A preview, refusal or result of a maintenance operation or dataset change.
 pub(crate) struct Outcome {
     pub(crate) heading: String,
     /// Shown as an alert: why nothing ran or what went wrong.
     pub(crate) problem: Option<String>,
     pub(crate) message: Option<String>,
     pub(crate) pool: String,
+    /// Set for a dataset change; links back to the dataset instead of the pool.
+    pub(crate) dataset: Option<String>,
+    /// Where Apply posts the plan.
+    pub(crate) apply: &'static str,
+    pub(crate) state_title: &'static str,
     pub(crate) state: Vec<String>,
     pub(crate) command: Option<String>,
     /// The plan to apply; only a preview has one.
@@ -562,6 +567,7 @@ struct OutcomePage<'a> {
     frame: Frame<'a>,
     nav: Vec<NavItem>,
     pool_href: String,
+    back_href: String,
     outcome: Outcome,
 }
 
@@ -571,14 +577,19 @@ pub(crate) fn outcome(
     status: StatusCode,
     outcome: Outcome,
 ) -> Response {
-    frame.path = if outcome.pool.is_empty() {
+    let (selected, back_href) = match &outcome.dataset {
+        Some(dataset) => (dataset.as_str(), href("/datasets/", dataset)),
+        None => (outcome.pool.as_str(), href("/pools/", &outcome.pool)),
+    };
+    frame.path = if selected.is_empty() {
         "/".into()
     } else {
-        href("/pools/", &outcome.pool)
+        back_href.clone()
     };
     let page_data = OutcomePage {
-        nav: nav(found, Some(&outcome.pool)),
+        nav: nav(found, Some(selected)),
         pool_href: href("/pools/", &outcome.pool),
+        back_href,
         outcome,
         frame,
     };
@@ -698,6 +709,17 @@ struct DatasetPage<'a> {
     note: Option<String>,
     properties_note: Option<String>,
     snapshots: Result<Vec<(String, String)>, String>,
+    changes: Option<Changes>,
+}
+
+/// The dataset page's change forms; absent in read-only mode and the demo.
+pub(crate) struct Changes {
+    /// Why no form is offered, or which grant allows them.
+    pub(crate) note: String,
+    pub(crate) allowed: bool,
+    pub(crate) dataset: String,
+    /// Properties that apply to this dataset's type.
+    pub(crate) settings: Vec<&'static str>,
 }
 
 pub(crate) fn dataset(
@@ -705,6 +727,7 @@ pub(crate) fn dataset(
     frame: Frame<'_>,
     name: &str,
     snapshots: Result<crate::dataset::Snapshots, ReadError>,
+    changes: Option<Changes>,
 ) -> Response {
     let stale = &found.stale;
     let datasets = reading(&found.datasets, &stale.datasets);
@@ -807,6 +830,7 @@ pub(crate) fn dataset(
                     explain(error)
                 )
             }),
+        changes,
         frame,
     };
     page(StatusCode::OK, &page_data)

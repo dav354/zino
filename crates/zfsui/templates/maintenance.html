@@ -1,6 +1,11 @@
 {% extends "layout.html" %} {% block main %}
 <h1>{{ outcome.heading }}</h1>
-{% if !outcome.pool.is_empty() %}
+{% if let Some(dataset) = outcome.dataset %}
+<p>
+  Dataset <a href="{{ back_href }}">{{ dataset }}</a> ·
+  <a href="#tasks">Tasks</a>
+</p>
+{% else if !outcome.pool.is_empty() %}
 <p>
   Pool <a href="{{ pool_href }}">{{ outcome.pool }}</a> ·
   <a href="#tasks">Tasks</a>
@@ -13,17 +18,17 @@
 <p>Native command:</p>
 <pre data-command>{{ command }}</pre>
 {% endif %} {% if !outcome.state.is_empty() %}
-<h2>Observed state</h2>
+<h2>{{ outcome.state_title }}</h2>
 <ul data-state>
   {% for line in outcome.state %}
   <li>{{ line }}</li>
   {% endfor %}
 </ul>
 {% endif %} {% if let Some(plan) = outcome.plan %}
-<form method="post" action="/maintenance/apply">
+<form method="post" action="{{ outcome.apply }}">
   <input type="hidden" name="plan" value="{{ plan }}" />
   <button type="submit">Apply</button>
-  <a href="{{ pool_href }}">Cancel</a>
+  <a href="{{ back_href }}">Cancel</a>
 </form>
 <p>
   <small

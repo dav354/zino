@@ -141,6 +141,34 @@ pub fn settable(properties: &Run) -> Run {
     ok(&serde_json::to_vec(&doc).unwrap())
 }
 
+/// A snapshot listing in the captured Debian shape, all created at the same second.
+pub fn listing(names: &[&str]) -> Run {
+    let probe = super::dataset_probe("depth-one");
+    let mut doc: serde_json::Value =
+        serde_json::from_str(probe["stdout"].as_str().unwrap()).unwrap();
+    let template = doc["datasets"]["tank/media@daily"].clone();
+    let mut records = serde_json::Map::new();
+    for (i, full) in names.iter().enumerate() {
+        let (dataset, name) = full.split_once('@').unwrap();
+        let mut record = template.clone();
+        record["name"] = serde_json::json!(full);
+        record["dataset"] = serde_json::json!(dataset);
+        record["snapshot_name"] = serde_json::json!(name);
+        record["pool"] = serde_json::json!(dataset.split('/').next().unwrap());
+        record["properties"]["guid"]["value"] = serde_json::json!((1000 + i).to_string());
+        records.insert((*full).to_owned(), record);
+    }
+    doc["datasets"] = serde_json::Value::Object(records);
+    Run::Success {
+        stdout: serde_json::to_vec(&doc).unwrap(),
+        stderr: if names.is_empty() {
+            b"no datasets available\n".to_vec()
+        } else {
+            Vec::new()
+        },
+    }
+}
+
 /// A fresh directory for one socket test, removed afterwards.
 pub struct Scratch(pub PathBuf);
 

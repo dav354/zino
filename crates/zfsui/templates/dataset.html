@@ -69,4 +69,43 @@
     {% endfor %}
   </tbody>
 </table>
-{% endif %} {% endmatch %} {% endblock %}
+{% endif %} {% endmatch %} {% if let Some(changes) = changes %}
+
+<h2>Changes</h2>
+<p data-access="{{ changes.allowed }}">{{ changes.note }}</p>
+{% if changes.allowed %}
+<form method="post" action="/changes/snapshot" data-form="snapshot">
+  <input type="hidden" name="dataset" value="{{ changes.dataset }}" />
+  <label
+    >Snapshot name
+    <input name="name" required maxlength="200" autocomplete="off"
+  /></label>
+  <label
+    ><input type="checkbox" name="recursive" value="on" /> Include
+    descendants</label
+  >
+  <button type="submit">Preview snapshot</button>
+</form>
+<form method="post" action="/changes/property" data-form="property">
+  <input type="hidden" name="dataset" value="{{ changes.dataset }}" />
+  <label
+    >Property
+    <select name="property">
+      {% for name in changes.settings %}
+      <option>{{ name }}</option>
+      {% endfor %}
+    </select></label
+  >
+  <label>Value <input name="value" autocomplete="off" /></label>
+  <button type="submit" name="action" value="set">Preview set</button>
+  <button type="submit" name="action" value="inherit">Preview inherit</button>
+</form>
+<p>
+  <small
+    >Values: compression off, on, lz4 or zstd · atime on or off · recordsize a
+    power of two from 512 to 1048576 bytes · quota and reservation in bytes or
+    none. Quota and reservation cannot be inherited. Each preview shows the
+    effect and the native command before anything runs.</small
+  >
+</p>
+{% endif %} {% endif %} {% endblock %}

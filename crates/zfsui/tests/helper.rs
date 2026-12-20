@@ -5,7 +5,7 @@ mod common;
 use std::os::unix::fs::PermissionsExt;
 use std::sync::Mutex;
 
-use common::helper::{Fake, Scratch, own_uid};
+use common::helper::{Fake, Scratch, listing, own_uid};
 use common::stage;
 use serde_json::json;
 use zfsui::change::{PropertyChange, Setting, Snapshot, Target};
@@ -462,34 +462,6 @@ async fn unsafe_directories_and_stale_sockets() {
         helper::bind(&via_link),
         Err(StartError::UnsafeDirectory)
     ));
-}
-
-/// A snapshot listing in the captured Debian shape, all created at the same second.
-fn listing(names: &[&str]) -> Run {
-    let probe = common::dataset_probe("depth-one");
-    let mut doc: serde_json::Value =
-        serde_json::from_str(probe["stdout"].as_str().unwrap()).unwrap();
-    let template = doc["datasets"]["tank/media@daily"].clone();
-    let mut records = serde_json::Map::new();
-    for (i, full) in names.iter().enumerate() {
-        let (dataset, name) = full.split_once('@').unwrap();
-        let mut record = template.clone();
-        record["name"] = json!(full);
-        record["dataset"] = json!(dataset);
-        record["snapshot_name"] = json!(name);
-        record["pool"] = json!(dataset.split('/').next().unwrap());
-        record["properties"]["guid"]["value"] = json!((1000 + i).to_string());
-        records.insert((*full).to_owned(), record);
-    }
-    doc["datasets"] = serde_json::Value::Object(records);
-    Run::Success {
-        stdout: serde_json::to_vec(&doc).unwrap(),
-        stderr: if names.is_empty() {
-            b"no datasets available\n".to_vec()
-        } else {
-            Vec::new()
-        },
-    }
 }
 
 const CREATED: u64 = 1_797_788_706;

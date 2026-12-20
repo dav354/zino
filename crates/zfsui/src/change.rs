@@ -79,6 +79,22 @@ pub fn snapshot_targets(
 }
 
 impl Snapshot {
+    /// Plan from a listing, or `None` if the input or listing does not allow it.
+    pub fn plan(
+        listed: &BTreeMap<String, Dataset>,
+        dataset: &str,
+        recursive: bool,
+        name: &str,
+    ) -> Option<Self> {
+        let plan = Self {
+            dataset: dataset.to_owned(),
+            recursive,
+            name: name.to_owned(),
+            targets: snapshot_targets(listed, dataset, recursive)?,
+        };
+        plan.well_formed().then_some(plan)
+    }
+
     /// Valid names, unique sorted targets below `dataset`, nothing else.
     pub fn well_formed(&self) -> bool {
         valid_name(&self.dataset)
@@ -319,6 +335,22 @@ impl PropertyChange {
             return false;
         };
         now.guid == before.guid && now.source == source && value.is_none_or(|v| now.value == v)
+    }
+
+    /// Descendants whose value follows the target's: no local value between them and it.
+    pub fn affected(&self) -> Vec<&Row> {
+        if !self.setting.inheritable() {
+            return Vec::new();
+        }
+        self.rows
+            .iter()
+            .filter(|r| r.name != self.dataset && in_subtree(&r.name, &self.dataset))
+            .filter(|r| match &r.source {
+                Source::Default => true,
+                Source::Inherited(from) => in_subtree(&self.dataset, from),
+                _ => false,
+            })
+            .collect()
     }
 
     /// One fixed `zfs set` or `zfs inherit`, never recursive.

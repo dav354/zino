@@ -2,7 +2,7 @@
 
 ## Scope so far
 
-This covers snapshot inventory, the helper's dataset grant and its snapshot and property operations. The browser cannot request a dataset write yet, and the helper has not changed a dataset in the guest. Property fixtures add the `atime`, `recordsize` and `reservation` values and `-` shapes the [native probe](../../../tests/vm/README.md#dataset-writes-for-03) observed to the inventory capture, and Zstandard as `enabled` on `tank`. The [native probe](../../../tests/vm/README.md#dataset-writes-for-03) used OpenZFS directly and a literal sudo rule for `echo`. It does not establish that the helper enforces dataset permissions or that browser writes work.
+This covers snapshot inventory, the helper's dataset grant and its snapshot and property operations. The [router tests](../../../crates/zfsui/tests/datasets.rs) exercise the plain forms, previews and plans with a real helper socket and a fake root. Nothing has changed a dataset in the guest yet. Property fixtures add the `atime`, `recordsize` and `reservation` values and `-` shapes the [native probe](../../../tests/vm/README.md#dataset-writes-for-03) observed to the inventory capture, and Zstandard as `enabled` on `tank`. The [native probe](../../../tests/vm/README.md#dataset-writes-for-03) used OpenZFS directly and a literal sudo rule for `echo`. It does not establish that the helper enforces dataset permissions or that browser writes work.
 
 ## zfs-inventory
 
@@ -51,6 +51,31 @@ The peer check precedes any parsing, so `other_peers_are_refused_before_reading_
 | Unsupported property or value      | The same test and `unsupported_targets_values_and_inheritance_are_never_planned`: wrong dataset type, invalid values, received sources, disabled features, a low or unknown host record size limit and a read-only pool. Unit test `only_canonical_values_are_accepted` in [change.rs](../../../crates/zfsui/src/change.rs). |
 | Native refusal or uncertain result | `a_native_refusal_reports_the_rows_without_success`: an unsatisfiable reservation reports the rows read afterwards.                                                                                                                                                                                                          |
 
+## dataset-changes, through serve
+
+All in [datasets.rs](../../../crates/zfsui/tests/datasets.rs); fixture only until the guest run.
+
+| Scenario                                                              | Evidence so far                                                                                                                                                                                                                                                                                   |
+| --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| No dataset grant                                                      | `dataset_pages_explain_access_and_offer_forms_only_under_a_grant`: a missing, maintenance-only or read-only helper and a page outside the grant explain the access and offer no form. Reads stay available.                                                                                       |
+| Expired, foreign or repeated submission                               | `plans_expire_belong_to_their_session_and_run_at_most_once`: another session gets 410, two concurrent applies run one command, an expired plan runs nothing. `a_recursive_snapshot_is_previewed_and_applied_once_without_scripts`: a second apply and the maintenance route cannot take the plan. |
+| Native refusal or uncertain result                                    | `a_lost_helper_or_native_failure_is_never_reported_as_done` and `an_unconfirmed_change_tells_the_operator_to_check_first`.                                                                                                                                                                        |
+| Single snapshot without scripts                                       | `a_single_snapshot_of_a_volume_names_one_snapshot`, plain forms only, including a quoted name with a space.                                                                                                                                                                                       |
+| Recursive snapshot                                                    | `a_recursive_snapshot_is_previewed_and_applied_once_without_scripts`: preview and result list the same names with the native creation time.                                                                                                                                                       |
+| Name already taken                                                    | `invalid_taken_or_oversized_snapshots_get_no_plan`; `the_helper_refuses_what_serve_did_not_see` for a collision only root sees.                                                                                                                                                                   |
+| Changed subtree                                                       | `a_change_after_the_preview_stops_the_plan_in_serve`: a snapshot name taken between preview and apply runs nothing.                                                                                                                                                                               |
+| Invalid snapshot name or incomplete list                              | `invalid_taken_or_oversized_snapshots_get_no_plan`: option-like and separator names, an unknown checkbox value and a plan over the request limit get no plan.                                                                                                                                     |
+| Override an inherited value, Override shields a branch                | `a_property_preview_shows_inheritance_and_runs_one_set`: the preview lists inherited, shielded and following datasets, the effect on existing blocks, first use of an enabled feature and the command; apply runs one `zfs set`.                                                                  |
+| Return to inheritance, Set or clear space limits, Clear a local limit | `inherit_and_limit_previews_say_what_they_return_to`.                                                                                                                                                                                                                                             |
+| Inheritance changed after preview                                     | `a_change_after_the_preview_stops_the_plan_in_serve`: a source-only change on the parent stops the plan in `serve`.                                                                                                                                                                               |
+| Unsupported property or value                                         | `unsupported_property_requests_get_no_plan`. The preview does not read the host record size limit; the helper refuses at apply.                                                                                                                                                                   |
+
+| explorer-access and write-helper                      | Evidence so far                                                                                                                           |
+| ----------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| Direct write request, Cross-origin or anonymous write | `a_recursive_snapshot_is_previewed_and_applied_once_without_scripts`: anonymous and cross-origin previews are refused before any reading. |
+| Read-only and demo dataset pages                      | `read_only_serve_and_the_demo_offer_no_changes`.                                                                                          |
+| Helper restarted with less access                     | `a_helper_restarted_with_less_access_runs_no_pending_plan`: read-only, maintenance-only and narrower grants.                              |
+
 ## explorer-access, partial
 
 | Scenario                     | Evidence so far                                                                                                                                                                                                                                                              |
@@ -59,6 +84,7 @@ The peer check precedes any parsing, so `other_peers_are_refused_before_reading_
 
 ## Checks
 
+- After 2.5, `just fmt`, `just check` and `git diff --check`: 214 Rust tests and all 12 OpenSpec items passed; 21 Chromium demo tests passed. Nix omitted aarch64 Linux.
 - After 2.4, `just fmt`, `just check` and `git diff --check`: 198 Rust tests and all 12 OpenSpec items passed. Nix omitted aarch64 Linux.
 - After 2.3, `just fmt`, `just check` and `git diff --check`: 189 Rust tests and all 12 OpenSpec items passed. Nix omitted aarch64 Linux.
 - After 2.2, `just fmt`, `just check` and `git diff --check`: 179 Rust tests, Clippy, fixtures, formatting and all 12 OpenSpec items passed. The operator documentation for `--datasets` follows with the first write.

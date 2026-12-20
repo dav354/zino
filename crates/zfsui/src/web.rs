@@ -35,6 +35,8 @@ use crate::task;
 use crate::view::{self, Control, Frame, Maintenance, Outcome, Panel};
 use crate::zpool::ReadError;
 
+mod datasets;
+
 const COOKIE: &str = "zfsui_session";
 const CSP: &str = "default-src 'none'; style-src 'unsafe-inline'; script-src 'self'; \
                    connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
@@ -73,6 +75,8 @@ pub struct App<R, V> {
     /// The helper socket; set only when `serve` runs without `--read-only`.
     writes: std::sync::OnceLock<std::path::PathBuf>,
     plans: Mutex<HashMap<String, Plan>>,
+    /// Reviewed dataset changes, kept apart so neither apply route can take the other's plan.
+    changes: Mutex<HashMap<String, datasets::Pending>>,
 }
 
 /// A reviewed operation waiting for Apply: single-use and bound to its session.
@@ -134,6 +138,7 @@ impl<R: Runner, V: Verifier> App<R, V> {
             reader,
             writes: std::sync::OnceLock::new(),
             plans: Mutex::new(HashMap::new()),
+            changes: Mutex::new(HashMap::new()),
         })
     }
 
@@ -207,6 +212,15 @@ pub fn router<R: Runner, V: Verifier>(app: Arc<App<R, V>>) -> Router {
         .route("/api/v1/keepalive", post(keepalive::<R, V>))
         .route("/pools/{name}/maintenance", post(preview::<R, V>))
         .route("/maintenance/apply", post(apply::<R, V>))
+        .route(
+            "/changes/snapshot",
+            post(datasets::preview_snapshot::<R, V>),
+        )
+        .route(
+            "/changes/property",
+            post(datasets::preview_property::<R, V>),
+        )
+        .route("/changes/apply", post(datasets::apply::<R, V>))
         .route("/api/v1/metrics", get(api_metrics::<R, V>))
         .route("/static/tasks.js", get(|| async { js(SCRIPT) }))
         .route("/static/metrics.js", get(|| async { js(METRICS_SCRIPT) }))
@@ -342,7 +356,11 @@ async fn live_page<R: Runner, V: Verifier>(
         Target::Dataset(name) => {
             let snapshots =
                 crate::dataset::observe_snapshots(&app.runner, &found.datasets, &name).await;
-            view::dataset(&found, frame(name.clone()), &name, snapshots)
+            let changes = match app.writes.get() {
+                Some(_) => datasets::changes(app, &found, &name).await,
+                None => None,
+            };
+            view::dataset(&found, frame(name.clone()), &name, snapshots, changes)
         }
     }
 }
@@ -398,6 +416,7 @@ async fn demo_dataset(uri: Uri, Path(name): Path<String>) -> Response {
         demo_frame(&found, uri, &name),
         &name,
         Ok(demo::snapshots(&name)),
+        None,
     )
 }
 
@@ -680,6 +699,9 @@ fn blank(pool: &str, heading: &str) -> Outcome {
         problem: None,
         message: None,
         pool: pool.into(),
+        dataset: None,
+        apply: "/maintenance/apply",
+        state_title: "Observed state",
         state: Vec::new(),
         command: None,
         plan: None,
