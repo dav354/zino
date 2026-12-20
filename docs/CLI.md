@@ -1,6 +1,6 @@
 # CLI and deployment modes
 
-**Mostly a design mock-up.** The unreleased [preview](../README.md#try-the-preview) implements `zfsui demo [--port PORT]`, `zfsui serve [--read-only] [--port PORT]`, `zfsui status`, `zfsui tasks`, `zfsui tasks follow` and `sudo zfsui helper [--read-only]`. Only the helper runs as root. The port defaults to 8080 and accepts a single decimal value from 1 to 65535. The monitoring commands take no options. Nothing reads a configuration file. Other commands are proposals.
+**Mostly a design mock-up.** The unreleased [preview](../README.md#try-the-preview) implements `zfsui demo [--port PORT]`, `zfsui serve [--read-only] [--port PORT]`, `zfsui status`, `zfsui tasks`, `zfsui tasks follow` and `sudo zfsui helper [--read-only | --datasets DATASET]`. Only the helper runs as root. The port defaults to 8080 and accepts a single decimal value from 1 to 65535. The monitoring commands take no options. Nothing reads a configuration file. Other commands are proposals.
 
 ## Try, run or install
 
@@ -13,7 +13,9 @@ Usage: zfsui <command>
   setup                Review local configuration choices and a setup plan
   install              Review and install the systemd service
   uninstall            Remove the management service, keep native storage
-  helper [--read-only] Handle scrub and TRIM requests for the invoking account
+  helper [--read-only | --datasets DATASET]
+                       Handle scrub and TRIM requests for the invoking account,
+                       and with --datasets snapshots and properties in DATASET
 
   doctor               Check capabilities and explain missing prerequisites
   status               Summarize the current host and pools
@@ -73,6 +75,29 @@ Do not grant `ALL` commands or `SETENV` for this purpose. They can let the calle
 Choose a pool and **Start scrub** or **Start TRIM**. The preview shows the native command and observed state. **Apply** works once, in the same session, for two minutes. If the pool or work changes first, review the current state before trying again. A change over SSH can still race the final native command. If the reply is lost, check **Tasks** or `zpool status -t` before retrying.
 
 Use the active task row or the pool page to pause or stop a scrub, suspend or cancel a TRIM, or resume either. The task panel still labels work without a matching unit **External**; it cannot identify who started it. `sudo /usr/local/bin/zfsui helper --read-only` answers the server but refuses operations. Stop the helper with Ctrl-C to remove its socket. Reading still works, and native work continues.
+
+#### Snapshots and dataset properties
+
+The plain `helper` command never changes datasets. Name one existing filesystem or volume to allow snapshots and property changes on it and its descendants, in addition to scrub and TRIM:
+
+```sh
+sudo /usr/local/bin/zfsui helper --datasets tank/media   # terminal 2
+```
+
+The helper prints the dataset with its GUID and its pool's GUID. It refuses to start for a missing or invalid name. Add each grant to sudoers literally, never with a wildcard ([ADR 0023](decisions/0023-dataset-write-scope.md)):
+
+```sudoers
+alice ALL=(root) /usr/local/bin/zfsui helper --datasets tank/media
+```
+
+A pool name grants its whole dataset tree. Siblings such as `tank/media-old` are outside `tank/media`. A rename or a new dataset under the same name ends the grant; restart the helper to resolve the name again. To choose another subtree, restart the helper with a different `--datasets`. The grant limits which datasets change, not space: snapshots and reservations still use pool capacity.
+
+On a dataset page, **Changes** explains the missing access or offers two forms:
+
+- **Preview snapshot** names every snapshot to create. **Include descendants** adds one per descendant, created atomically by one `zfs snapshot` with the explicit list. A name already taken on any of them gets no plan.
+- **Preview set** or **Preview inherit** for `compression` (`off`, `on`, `lz4`, `zstd`), `atime` (`on`, `off`) and `recordsize` (a power of two from 512 to 1048576 bytes), or **Preview set** for `quota` and `reservation` in bytes or `none`. Volumes offer only `compression` and `reservation`. The preview shows the value and source before and after, which descendants follow, the effect on existing data or space, and the native command.
+
+zfsui never enables a pool feature or retries. It refuses received or temporary values instead of guessing their outcome. **Apply** works once, in the same session, for two minutes, and stops if any related value or source changed. Clearing a limit with `none` leaves a local `0`, not the default.
 
 ### 3. Check a host from a terminal
 

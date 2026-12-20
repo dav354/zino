@@ -90,7 +90,7 @@ Per-pool compatibility settings constrain feature enablement; they do not prove 
 
 ## Write path
 
-The preview implements this path for [scrubs and TRIM](openspec/specs/maintenance-controls/spec.md) through the [foreground helper](openspec/specs/write-helper/spec.md). Destructive operations and changes to owned files are future work.
+The preview implements this path for [scrubs and TRIM](openspec/specs/maintenance-controls/spec.md) and, within an [explicit subtree](docs/decisions/0023-dataset-write-scope.md), for [snapshots and property changes](openspec/changes/add-dataset-changes/proposal.md) through the [foreground helper](openspec/specs/write-helper/spec.md). Destructive operations and changes to owned files are future work.
 
 1. Authorize the exact actor, operation and resource. Reject writes in read-only mode at the service and helper boundaries, including requests from extensions or the CLI.
 2. Build a plan from fresh state: stable IDs, expected values, affected dependents, actual changes, native operations, service reloads and irreversible steps. Treat missing dependency information as uncertainty. Never put secrets in previews.
@@ -162,4 +162,4 @@ Exercise concurrency, full filesystem, unavailable remote, missing mount, lost p
 | [0020](docs/decisions/0020-dashboard-metrics-stream.md)     | Accepted | Separate dashboard metrics stream              |
 | [0021](docs/decisions/0021-built-in-palettes.md)            | Accepted | Built-in palettes with original colors         |
 | [0022](docs/decisions/0022-foreground-helper.md)            | Accepted | Foreground write helper started with sudo      |
-| [0023](docs/decisions/0023-dataset-write-scope.md)          | Proposed | Explicit dataset subtree for writes            |
+| [0023](docs/decisions/0023-dataset-write-scope.md)          | Accepted | Explicit dataset subtree for writes            |

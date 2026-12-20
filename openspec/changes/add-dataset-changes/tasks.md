@@ -12,5 +12,5 @@
 - [x] 2.4 Implement and test property plans, source and capability checks, space constraints, fixed set/inherit operations and readback.
 - [x] 2.5 Wire the dataset forms, preview, single-use session plans and outcomes into the explorer. Test authorization, stale plans, concurrent submissions and failure reporting.
 - [x] 2.6 Exercise the helper socket and browser in Debian with and without scripts. Compare native state and history, including scope changes, refusals and unrelated storage.
-- [ ] 2.7 Map every scenario to evidence, review ADR 0023 against the guest results, update operator documentation and request review.
+- [x] 2.7 Map every scenario to evidence, review ADR 0023 against the guest results, update operator documentation and request review.
 - [ ] 2.8 After merge, archive the change, reconcile baseline specs and update links.
