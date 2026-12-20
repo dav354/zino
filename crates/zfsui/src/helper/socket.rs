@@ -1,0 +1,231 @@
+//! The restricted Unix socket: binding, peer checks, logging and the client.
+
+use std::future::Future;
+use std::io;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use serde::Serialize;
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::net::{UnixListener, UnixStream};
+
+use super::{
+    DATASET_VERSION, DatasetOp, DatasetRequest, Envelope, Grant, Reason, Request, Response, Root,
+    VERSION, handle, protocol::MAX_REQUEST, refuse,
+};
+use crate::dataset::valid_name;
+use crate::maintenance::{Op, valid_pool_name};
+
+pub const SOCKET_DIR: &str = "/run/zfsui";
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
+/// Longer than one `zpool` command plus two status readings.
+const CLIENT_TIMEOUT: Duration = Duration::from_secs(40);
+
+/// The socket that serves `uid`.
+pub fn socket_path(uid: u32) -> PathBuf {
+    Path::new(SOCKET_DIR).join(format!("{uid}.sock"))
+}
+
+/// Why the helper cannot serve.
+#[derive(Debug)]
+pub enum StartError {
+    /// The socket directory is not a real directory owned by `owner`.
+    UnsafeDirectory,
+    /// Another helper answers on the socket.
+    AlreadyRunning,
+    Io(io::Error),
+}
+
+impl From<io::Error> for StartError {
+    fn from(error: io::Error) -> Self {
+        Self::Io(error)
+    }
+}
+
+/// Where and for whom to listen. Tests use their own directory and owner.
+pub struct Listen {
+    pub socket: PathBuf,
+    /// The account that may connect.
+    pub operator: u32,
+    /// Who must own the socket directory: root in production.
+    pub directory_owner: u32,
+    pub read_only: bool,
+    /// The subtree `--datasets` granted at startup.
+    pub datasets: Option<Grant>,
+}
+
+/// Create the socket for the operator only; refuse an unsafe directory.
+pub fn bind(listen: &Listen) -> Result<UnixListener, StartError> {
+    let dir = listen.socket.parent().ok_or(StartError::UnsafeDirectory)?;
+    match std::fs::symlink_metadata(dir) {
+        Ok(meta) => {
+            let writable_by_others = meta.mode() & 0o022 != 0;
+            if !meta.is_dir() || meta.uid() != listen.directory_owner || writable_by_others {
+                return Err(StartError::UnsafeDirectory);
+            }
+        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            std::fs::create_dir(dir)?;
+            std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o755))?;
+        }
+        Err(e) => return Err(e.into()),
+    }
+    if std::fs::symlink_metadata(&listen.socket).is_ok() {
+        if std::os::unix::net::UnixStream::connect(&listen.socket).is_ok() {
+            return Err(StartError::AlreadyRunning);
+        }
+        std::fs::remove_file(&listen.socket)?;
+    }
+    let listener = UnixListener::bind(&listen.socket)?;
+    // The peer check below also covers the moment before these take effect.
+    std::os::unix::fs::chown(&listen.socket, Some(listen.operator), None)?;
+    std::fs::set_permissions(&listen.socket, std::fs::Permissions::from_mode(0o600))?;
+    Ok(listener)
+}
+
+/// Answer requests one at a time until `stop`, then remove the socket.
+pub async fn serve(
+    root: &impl Root,
+    listen: &Listen,
+    listener: UnixListener,
+    stop: impl Future<Output = ()>,
+    mut log: impl FnMut(String),
+) {
+    let mut stop = std::pin::pin!(stop);
+    loop {
+        let stream = tokio::select! {
+            () = &mut stop => break,
+            accepted = listener.accept() => match accepted {
+                Ok((stream, _)) => stream,
+                Err(_) => continue,
+            },
+        };
+        if let Some(line) = answer(root, listen, stream).await {
+            log(line);
+        }
+    }
+    let _ = std::fs::remove_file(&listen.socket);
+}
+
+/// Check the peer, answer one request and return the log entry.
+pub async fn answer(root: &impl Root, listen: &Listen, stream: UnixStream) -> Option<String> {
+    let peer = stream.peer_cred().ok().map(|c| c.uid());
+    let (read, mut write) = stream.into_split();
+    let (response, entry) = if peer != Some(listen.operator) {
+        let peer = peer.map_or("unknown".into(), |uid| uid.to_string());
+        (
+            refuse(listen.read_only, Reason::WrongPeer, None),
+            format!("refused peer uid={peer}"),
+        )
+    } else {
+        let mut line = Vec::new();
+        let mut reader = BufReader::new(read.take(MAX_REQUEST));
+        let read = tokio::time::timeout(REQUEST_TIMEOUT, reader.read_until(b'\n', &mut line)).await;
+        if !matches!(read, Ok(Ok(_))) || !line.ends_with(b"\n") {
+            (
+                refuse(listen.read_only, Reason::BadRequest, None),
+                "refused unreadable request".into(),
+            )
+        } else {
+            let response = handle(root, listen.read_only, listen.datasets.as_ref(), &line).await;
+            let op = describe(&line);
+            let result = match response.reason {
+                None => "done".to_owned(),
+                Some(reason) => serde_json::to_value(reason)
+                    .ok()
+                    .and_then(|v| v.as_str().map(str::to_owned))
+                    .unwrap_or_default(),
+            };
+            (
+                response,
+                format!("uid={} {op} result={result}", listen.operator),
+            )
+        }
+    };
+    let mut body = serde_json::to_vec(&response).ok()?;
+    body.push(b'\n');
+    let _ = write.write_all(&body).await;
+    Some(entry)
+}
+
+/// A log label built only from validated names, never from raw input.
+fn describe(line: &[u8]) -> String {
+    let version = serde_json::from_slice::<Envelope>(line)
+        .ok()
+        .map(|e| e.version);
+    if let (Some(VERSION), Ok(r)) = (version, serde_json::from_slice::<Request>(line)) {
+        let op = match r.op.as_str() {
+            "hello" => "hello",
+            name => Op::parse(name).map_or("?", Op::name),
+        };
+        let pool = r
+            .pool
+            .as_deref()
+            .filter(|name| valid_pool_name(name))
+            .unwrap_or("?");
+        return format!("op={op} pool={pool}");
+    }
+    match (version, serde_json::from_slice::<DatasetRequest>(line)) {
+        (Some(DATASET_VERSION), Ok(r)) => match r.op {
+            DatasetOp::Scope => "op=dataset.scope".into(),
+            DatasetOp::Snapshot { plan, .. } => {
+                let dataset = Some(plan.dataset.as_str())
+                    .filter(|name| valid_name(name))
+                    .unwrap_or("?");
+                format!(
+                    "op=dataset.snapshot dataset={dataset} targets={}",
+                    plan.targets.len()
+                )
+            }
+            DatasetOp::Property { plan, .. } => {
+                let dataset = Some(plan.dataset.as_str())
+                    .filter(|name| valid_name(name))
+                    .unwrap_or("?");
+                let action = if plan.value.is_some() {
+                    "set"
+                } else {
+                    "inherit"
+                };
+                format!(
+                    "op=dataset.{action} dataset={dataset} property={}",
+                    plan.setting.name()
+                )
+            }
+        },
+        _ => "op=?".into(),
+    }
+}
+
+/// Why `serve` could not get an answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unreachable {
+    /// No helper listens for this account.
+    NotRunning,
+    /// The helper did not answer in time or answered nonsense.
+    NoAnswer,
+}
+
+/// Send one request to the helper at `socket`.
+pub async fn call(socket: &Path, request: &impl Serialize) -> Result<Response, Unreachable> {
+    let work = async {
+        let mut stream = UnixStream::connect(socket)
+            .await
+            .map_err(|_| Unreachable::NotRunning)?;
+        let mut body = serde_json::to_vec(request).map_err(|_| Unreachable::NoAnswer)?;
+        body.push(b'\n');
+        stream
+            .write_all(&body)
+            .await
+            .map_err(|_| Unreachable::NoAnswer)?;
+        let mut answer = Vec::new();
+        BufReader::new(stream.take(MAX_REQUEST * 4))
+            .read_until(b'\n', &mut answer)
+            .await
+            .map_err(|_| Unreachable::NoAnswer)?;
+        serde_json::from_slice(&answer).map_err(|_| Unreachable::NoAnswer)
+    };
+    tokio::time::timeout(CLIENT_TIMEOUT, work)
+        .await
+        .unwrap_or(Err(Unreachable::NoAnswer))
+}
