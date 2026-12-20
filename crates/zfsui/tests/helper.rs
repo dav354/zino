@@ -5,7 +5,7 @@ mod common;
 use std::os::unix::fs::PermissionsExt;
 use std::sync::Mutex;
 
-use common::helper::{Fake, Scratch, listing, own_uid};
+use common::helper::{Fake, Scratch, listing, media, own_uid, set_source, whole_tank};
 use common::stage;
 use serde_json::json;
 use zfsui::change::{PropertyChange, Setting, Snapshot, Target};
@@ -28,14 +28,6 @@ fn line(request: &Request) -> Vec<u8> {
 
 async fn ask(root: &Fake, read_only: bool, body: &[u8]) -> Response {
     helper::handle(root, read_only, None, body).await
-}
-
-fn media() -> Grant {
-    Grant {
-        name: "tank/media".into(),
-        pool_guid: "6087070891990499838".into(),
-        guid: "11342623268545973122".into(),
-    }
 }
 
 async fn scope(root: &Fake, grant: Option<&Grant>) -> Response {
@@ -801,18 +793,6 @@ fn plan(root: &Fake, dataset: &str, setting: Setting, value: Option<&str>) -> Pr
     PropertyChange::plan(&settable_now(root), dataset, setting, value).unwrap()
 }
 
-fn set_source(
-    doc: &mut serde_json::Value,
-    dataset: &str,
-    key: &str,
-    value: &str,
-    source: &str,
-    data: &str,
-) {
-    doc["datasets"][dataset]["properties"][key] =
-        json!({"value": value, "source": {"type": source, "data": data}});
-}
-
 /// Root's settable reading after the next `zfs` command.
 fn after(root: &Fake, edit: impl FnOnce(&mut serde_json::Value)) {
     let Run::Success { stdout, .. } = root.readings.lock().unwrap()[&Query::Settable].clone()
@@ -830,14 +810,6 @@ fn after(root: &Fake, edit: impl FnOnce(&mut serde_json::Value)) {
 async fn change(root: &Fake, grant: &Grant, plan: PropertyChange) -> Response {
     let body = serde_json::to_vec(&DatasetRequest::property(grant.clone(), plan)).unwrap();
     helper::handle(root, false, Some(grant), &body).await
-}
-
-fn whole_tank() -> Grant {
-    Grant {
-        name: "tank".into(),
-        pool_guid: "6087070891990499838".into(),
-        guid: "802567820450114399".into(),
-    }
 }
 
 #[tokio::test]

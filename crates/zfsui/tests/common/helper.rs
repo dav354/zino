@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use zfsui::helper::{Listen, Root};
+use zfsui::helper::{Grant, Listen, Root};
 use zfsui::host::{Query, Run};
 
 use super::{ok, stage};
@@ -256,4 +256,35 @@ pub fn dependencies(
     }
     doc["datasets"] = serde_json::Value::Object(records);
     super::ok(&serde_json::to_vec(&doc).unwrap())
+}
+
+/// The grant for `tank/media` in the Debian inventory.
+pub fn media() -> Grant {
+    Grant {
+        name: "tank/media".into(),
+        pool_guid: "6087070891990499838".into(),
+        guid: "11342623268545973122".into(),
+    }
+}
+
+/// The grant for the whole `tank` pool in the Debian inventory.
+pub fn whole_tank() -> Grant {
+    Grant {
+        name: "tank".into(),
+        pool_guid: "6087070891990499838".into(),
+        guid: "802567820450114399".into(),
+    }
+}
+
+/// Replace one property's value and source in a `zfs get` document.
+pub fn set_source(
+    doc: &mut serde_json::Value,
+    dataset: &str,
+    key: &str,
+    value: &str,
+    source: &str,
+    data: &str,
+) {
+    doc["datasets"][dataset]["properties"][key] =
+        serde_json::json!({"value": value, "source": {"type": source, "data": data}});
 }

@@ -5,136 +5,44 @@ mod common;
 use std::sync::Arc;
 use std::time::Duration;
 
-use axum::Router;
-use axum::body::Body;
-use axum::http::{Method, Request, StatusCode, header};
-use http_body_util::BodyExt;
-use tower::ServiceExt;
+use axum::http::StatusCode;
 
-use common::helper::{Fake, Scratch, own_uid};
-use common::router::{HOST, Pam, session, text};
-use common::{Recorder, guest, tank_stage};
-use zfsui::helper::{self, Listen};
+use common::helper::Fake;
+use common::lab::Lab;
+use common::router::{Pam, plan_id, post, session, text};
+use common::{guest, tank_stage};
+use zfsui::helper::Listen;
 use zfsui::host::{Query, Run};
 use zfsui::pam::Account;
 use zfsui::session::{IDLE, LIFETIME};
 use zfsui::web::{App, router};
 use zfsui::zpool::ReadError;
 
-/// `serve` reading `status`, and optionally a helper with its own fake root.
-struct Lab {
-    router: Router,
-    recorder: Arc<Recorder>,
-    root: Arc<Fake>,
-    _scratch: Scratch,
-    stop: Option<tokio::sync::oneshot::Sender<()>>,
+/// `serve` reading `status`, and a helper over a fake root when `helper` is `Some(read_only)`.
+fn start(status: &str, helper: Option<bool>) -> Lab {
+    start_with(status, helper, common::ok(b""))
 }
 
-impl Lab {
-    async fn new(status: &str, helper: Option<bool>) -> Self {
-        Self::with_command(status, helper, common::ok(b"")).await
-    }
-
-    async fn with_command(status: &str, helper: Option<bool>, command: Run) -> Self {
-        let mut recorder = guest();
-        recorder
-            .replies
-            .insert(Query::TaskStatus, tank_stage(status));
-        let recorder = Arc::new(recorder);
-        let account = Account {
-            uid: 1000,
-            name: "alice".into(),
-        };
-        let app = App::with_timeouts(recorder.clone(), Pam, account, 8080, IDLE, LIFETIME);
-        let scratch = Scratch::new();
-        let mut listen = scratch.listen(own_uid());
-        let root = Arc::new(Fake {
-            command,
-            ..Fake::with(vec![tank_stage(status), tank_stage("scrub-paused")])
-        });
-        let mut stop = None;
-        if let Some(read_only) = helper {
-            listen.read_only = read_only;
-            let listener = helper::bind(&listen).unwrap();
-            let (tx, rx) = tokio::sync::oneshot::channel::<()>();
-            let serving = root.clone();
-            let socket = listen.socket.clone();
-            tokio::spawn(async move {
-                let listen = Listen { socket, ..listen };
-                helper::serve(
-                    &*serving,
-                    &listen,
-                    listener,
-                    async {
-                        let _ = rx.await;
-                    },
-                    |_| {},
-                )
-                .await;
-            });
-            stop = Some(tx);
-            app.enable_writes(scratch.listen(own_uid()).socket);
-        } else {
-            app.enable_writes(scratch.0.join("absent.sock"));
-        }
-        Self {
-            router: router(app),
-            recorder,
-            root,
-            _scratch: scratch,
-            stop,
-        }
-    }
-
-    async fn post(&self, uri: &str, cookie: Option<&str>, body: &str) -> (StatusCode, String) {
-        post(&self.router, uri, cookie, body, None).await
-    }
-}
-
-impl Drop for Lab {
-    fn drop(&mut self) {
-        if let Some(stop) = self.stop.take() {
-            let _ = stop.send(());
-        }
-    }
-}
-
-async fn post(
-    router: &Router,
-    uri: &str,
-    cookie: Option<&str>,
-    body: &str,
-    origin: Option<&str>,
-) -> (StatusCode, String) {
-    let mut builder = Request::builder()
-        .method(Method::POST)
-        .uri(uri)
-        .header(header::HOST, HOST)
-        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded");
-    if let Some(cookie) = cookie {
-        builder = builder.header(header::COOKIE, cookie);
-    }
-    if let Some(origin) = origin {
-        builder = builder.header(header::ORIGIN, origin);
-    }
-    let reply = router
-        .clone()
-        .oneshot(builder.body(Body::from(body.to_owned())).unwrap())
-        .await
-        .unwrap();
-    let status = reply.status();
-    let bytes = reply.into_body().collect().await.unwrap().to_bytes();
-    (status, String::from_utf8(bytes.to_vec()).unwrap())
-}
-
-fn plan_id(page: &str) -> String {
-    let start = page.find(r#"name="plan" value=""#).expect("a plan form") + 19;
-    page[start..start + 64].to_owned()
+fn start_with(status: &str, helper: Option<bool>, command: Run) -> Lab {
+    let mut recorder = guest();
+    recorder
+        .replies
+        .insert(Query::TaskStatus, tank_stage(status));
+    let root = Fake {
+        command,
+        ..Fake::with(vec![tank_stage(status), tank_stage("scrub-paused")])
+    };
+    Lab::start(recorder, root, |listen| {
+        helper.map(|read_only| Listen {
+            read_only,
+            ..listen
+        })
+    })
 }
 
 #[tokio::test]
 async fn the_pool_page_offers_only_what_the_state_allows() {
-    let lab = Lab::new("scrub-running", Some(false)).await;
+    let lab = start("scrub-running", Some(false));
     let cookie = session(&lab.router).await;
     let (status, page) = text(&lab.router, "/pools/tank", Some(&cookie)).await;
     assert_eq!(status, StatusCode::OK);
@@ -186,7 +94,7 @@ async fn read_only_serve_has_no_controls_and_never_plans() {
 
 #[tokio::test]
 async fn anonymous_and_cross_origin_writes_are_refused_before_planning() {
-    let lab = Lab::new("scrub-running", Some(false)).await;
+    let lab = start("scrub-running", Some(false));
     let (status, _) = lab
         .post("/pools/tank/maintenance", None, "op=scrub.pause")
         .await;
@@ -207,7 +115,7 @@ async fn anonymous_and_cross_origin_writes_are_refused_before_planning() {
 
 #[tokio::test]
 async fn preview_then_apply_runs_exactly_one_command() {
-    let lab = Lab::new("scrub-running", Some(false)).await;
+    let lab = start("scrub-running", Some(false));
     let cookie = session(&lab.router).await;
     let (status, page) = lab
         .post("/pools/tank/maintenance", Some(&cookie), "op=scrub.pause")
@@ -244,7 +152,7 @@ async fn preview_then_apply_runs_exactly_one_command() {
 
 #[tokio::test]
 async fn concurrent_submissions_take_the_plan_once() {
-    let lab = Lab::new("scrub-running", Some(false)).await;
+    let lab = start("scrub-running", Some(false));
     let cookie = session(&lab.router).await;
     let (_, page) = lab
         .post("/pools/tank/maintenance", Some(&cookie), "op=scrub.pause")
@@ -260,7 +168,7 @@ async fn concurrent_submissions_take_the_plan_once() {
 
 #[tokio::test]
 async fn a_change_over_ssh_after_the_preview_stops_the_plan() {
-    let lab = Lab::new("scrub-running", Some(false)).await;
+    let lab = start("scrub-running", Some(false));
     let cookie = session(&lab.router).await;
     let (_, page) = lab
         .post("/pools/tank/maintenance", Some(&cookie), "op=scrub.pause")
@@ -280,7 +188,7 @@ async fn a_change_over_ssh_after_the_preview_stops_the_plan() {
 
 #[tokio::test]
 async fn plans_expire_and_belong_to_their_session() {
-    let lab = Lab::new("scrub-running", Some(false)).await;
+    let lab = start("scrub-running", Some(false));
     let alice = session(&lab.router).await;
     let other = session(&lab.router).await;
     let (_, page) = lab
@@ -304,7 +212,7 @@ async fn plans_expire_and_belong_to_their_session() {
 
 #[tokio::test]
 async fn invalid_or_disallowed_requests_get_no_plan() {
-    let lab = Lab::new("scrub-running", Some(false)).await;
+    let lab = start("scrub-running", Some(false));
     let cookie = session(&lab.router).await;
     for (uri, body, expected) in [
         (
@@ -337,7 +245,7 @@ async fn invalid_or_disallowed_requests_get_no_plan() {
 
 #[tokio::test]
 async fn a_missing_or_read_only_helper_is_explained() {
-    let missing = Lab::new("scrub-running", None).await;
+    let missing = start("scrub-running", None);
     let cookie = session(&missing.router).await;
     let (status, page) = missing
         .post("/pools/tank/maintenance", Some(&cookie), "op=scrub.pause")
@@ -348,7 +256,7 @@ async fn a_missing_or_read_only_helper_is_explained() {
     let (status, _) = text(&missing.router, "/pools/tank", Some(&cookie)).await;
     assert_eq!(status, StatusCode::OK, "reading still works");
 
-    let read_only = Lab::new("scrub-running", Some(true)).await;
+    let read_only = start("scrub-running", Some(true));
     let cookie = session(&read_only.router).await;
     let (status, page) = read_only
         .post("/pools/tank/maintenance", Some(&cookie), "op=scrub.pause")
@@ -359,12 +267,11 @@ async fn a_missing_or_read_only_helper_is_explained() {
 
 #[tokio::test]
 async fn a_native_failure_shows_the_observed_state_without_success() {
-    let lab = Lab::with_command(
+    let lab = start_with(
         "scrub-running",
         Some(false),
         Run::Error(ReadError::CommandFailed),
-    )
-    .await;
+    );
     let cookie = session(&lab.router).await;
     let (_, page) = lab
         .post("/pools/tank/maintenance", Some(&cookie), "op=scrub.stop")
@@ -385,7 +292,7 @@ async fn a_native_failure_shows_the_observed_state_without_success() {
 
 #[tokio::test]
 async fn a_disappearing_pool_blocks_apply() {
-    let lab = Lab::new("scrub-running", Some(false)).await;
+    let lab = start("scrub-running", Some(false));
     let cookie = session(&lab.router).await;
     let (_, page) = lab
         .post("/pools/tank/maintenance", Some(&cookie), "op=scrub.stop")
@@ -406,7 +313,7 @@ async fn a_disappearing_pool_blocks_apply() {
 
 #[tokio::test]
 async fn a_failed_root_reading_is_never_reported_as_done() {
-    let lab = Lab::new("scrub-running", Some(false)).await;
+    let lab = start("scrub-running", Some(false));
     let cookie = session(&lab.router).await;
     let (_, page) = lab
         .post("/pools/tank/maintenance", Some(&cookie), "op=scrub.stop")
@@ -448,7 +355,7 @@ async fn work_under_a_replaced_pool_hides_the_controls() {
 
 #[tokio::test]
 async fn the_terminal_shows_the_same_maintenance_preview_and_refusal() {
-    let lab = Lab::new("scrub-running", Some(false)).await;
+    let lab = start("scrub-running", Some(false));
     let cookie = session(&lab.router).await;
     let run = |args: &'static [&'static str]| {
         let recorder = lab.recorder.clone();

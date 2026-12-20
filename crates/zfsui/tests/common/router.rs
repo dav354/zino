@@ -62,3 +62,38 @@ pub async fn text(router: &Router, uri: &str, cookie: Option<&str>) -> (StatusCo
     let bytes = reply.into_body().collect().await.unwrap().to_bytes();
     (status, String::from_utf8(bytes.to_vec()).unwrap())
 }
+
+/// A form post, optionally from another origin.
+pub async fn post(
+    router: &Router,
+    uri: &str,
+    cookie: Option<&str>,
+    body: &str,
+    origin: Option<&str>,
+) -> (StatusCode, String) {
+    let mut builder = Request::builder()
+        .method(Method::POST)
+        .uri(uri)
+        .header(header::HOST, HOST)
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded");
+    if let Some(cookie) = cookie {
+        builder = builder.header(header::COOKIE, cookie);
+    }
+    if let Some(origin) = origin {
+        builder = builder.header(header::ORIGIN, origin);
+    }
+    let reply = router
+        .clone()
+        .oneshot(builder.body(Body::from(body.to_owned())).unwrap())
+        .await
+        .unwrap();
+    let status = reply.status();
+    let bytes = reply.into_body().collect().await.unwrap().to_bytes();
+    (status, String::from_utf8(bytes.to_vec()).unwrap())
+}
+
+/// The plan ID of the Apply form on a preview page.
+pub fn plan_id(page: &str) -> String {
+    let start = page.find(r#"name="plan" value=""#).expect("a plan form") + 19;
+    page[start..start + 64].to_owned()
+}

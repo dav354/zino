@@ -1,6 +1,7 @@
 #![allow(dead_code)]
 
 pub mod helper;
+pub mod lab;
 pub mod router;
 
 use std::collections::HashMap;

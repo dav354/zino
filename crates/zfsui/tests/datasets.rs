@@ -5,52 +5,24 @@ mod common;
 use std::sync::Arc;
 use std::time::Duration;
 
-use axum::Router;
-use axum::body::Body;
-use axum::http::{Method, Request, StatusCode, header};
-use http_body_util::BodyExt;
+use axum::http::StatusCode;
 use serde_json::json;
-use tower::ServiceExt;
 
-use common::helper::{Fake, Scratch, listing, own_uid, settable};
-use common::router::{HOST, Pam, session, text};
+use common::helper::{Fake, listing, media, set_source, settable, whole_tank};
+use common::lab::Lab;
+use common::router::{Pam, plan_id, post, session, text};
 use common::{Recorder, guest};
-use zfsui::helper::{self, Grant, Listen};
+use zfsui::helper::{Grant, Listen};
 use zfsui::host::{Query, Run};
 use zfsui::pam::Account;
 use zfsui::session::{IDLE, LIFETIME};
 use zfsui::web::{App, router};
-
-fn media() -> Grant {
-    Grant {
-        name: "tank/media".into(),
-        pool_guid: "6087070891990499838".into(),
-        guid: "11342623268545973122".into(),
-    }
-}
-
-fn whole_tank() -> Grant {
-    Grant {
-        name: "tank".into(),
-        pool_guid: "6087070891990499838".into(),
-        guid: "802567820450114399".into(),
-    }
-}
 
 /// How the helper runs, if at all.
 enum Helper {
     Absent,
     ReadOnly,
     Granting(Option<Grant>),
-}
-
-/// `serve` with the Debian inventory and a helper whose root sees the same.
-struct Lab {
-    router: Router,
-    recorder: Arc<Recorder>,
-    root: Arc<Fake>,
-    _scratch: Scratch,
-    stop: Option<tokio::sync::oneshot::Sender<()>>,
 }
 
 /// The unprivileged readings `serve` needs for a dataset change.
@@ -74,150 +46,29 @@ fn recorder() -> Recorder {
     recorder
 }
 
-impl Lab {
-    async fn new(helper: Helper) -> Self {
-        let recorder = Arc::new(recorder());
-        let account = Account {
-            uid: 1000,
-            name: "alice".into(),
-        };
-        let app = App::with_timeouts(recorder.clone(), Pam, account, 8080, IDLE, LIFETIME);
-        let scratch = Scratch::new();
-        let root = Arc::new(Fake::inventory(&["idle"]));
-        for (query, run) in &recorder.replies {
-            if matches!(query, Query::Snapshots(_) | Query::SnapshotTree(_)) {
-                root.set(query.clone(), run.clone());
-            }
-        }
-        let mut stop = None;
-        let listen = match helper {
-            Helper::Absent => None,
-            Helper::ReadOnly => Some(Listen {
-                read_only: true,
-                ..scratch.listen(own_uid())
-            }),
-            Helper::Granting(grant) => Some(Listen {
-                datasets: grant,
-                ..scratch.listen(own_uid())
-            }),
-        };
-        match listen {
-            Some(listen) => {
-                app.enable_writes(listen.socket.clone());
-                stop = Some(spawn(&root, listen));
-            }
-            None => app.enable_writes(scratch.0.join("absent.sock")),
-        }
-        Self {
-            router: router(app),
-            recorder,
-            root,
-            _scratch: scratch,
-            stop,
+fn start(helper: Helper) -> Lab {
+    let recorder = recorder();
+    let root = Fake::inventory(&["idle"]);
+    for (query, run) in &recorder.replies {
+        if matches!(query, Query::Snapshots(_) | Query::SnapshotTree(_)) {
+            root.set(query.clone(), run.clone());
         }
     }
-
-    async fn post(&self, uri: &str, cookie: Option<&str>, body: &str) -> (StatusCode, String) {
-        post(&self.router, uri, cookie, body, None).await
-    }
-
-    /// Stop the helper and start it again on the same socket with another grant.
-    async fn restart(&mut self, listen: impl FnOnce(Listen) -> Listen) {
-        let _ = self.stop.take().unwrap().send(());
-        let listen = listen(self._scratch.listen(own_uid()));
-        for _ in 0..100 {
-            if !listen.socket.exists() {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-        self.stop = Some(spawn(&self.root, listen));
-    }
-
-    /// Change what both `serve` and the helper's root read from now on.
-    fn edit(&self, query: Query, edit: impl Fn(&mut serde_json::Value)) {
-        self.recorder.edit(query.clone(), &edit);
-        self.root.edit(query, &edit);
-    }
-}
-
-fn spawn(root: &Arc<Fake>, listen: Listen) -> tokio::sync::oneshot::Sender<()> {
-    let listener = helper::bind(&listen).unwrap();
-    let (tx, rx) = tokio::sync::oneshot::channel::<()>();
-    let serving = root.clone();
-    tokio::spawn(async move {
-        helper::serve(
-            &*serving,
-            &listen,
-            listener,
-            async {
-                let _ = rx.await;
-            },
-            |_| {},
-        )
-        .await;
-    });
-    tx
-}
-
-impl Drop for Lab {
-    fn drop(&mut self) {
-        if let Some(stop) = self.stop.take() {
-            let _ = stop.send(());
-        }
-    }
-}
-
-async fn post(
-    router: &Router,
-    uri: &str,
-    cookie: Option<&str>,
-    body: &str,
-    origin: Option<&str>,
-) -> (StatusCode, String) {
-    let mut builder = Request::builder()
-        .method(Method::POST)
-        .uri(uri)
-        .header(header::HOST, HOST)
-        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded");
-    if let Some(cookie) = cookie {
-        builder = builder.header(header::COOKIE, cookie);
-    }
-    if let Some(origin) = origin {
-        builder = builder.header(header::ORIGIN, origin);
-    }
-    let reply = router
-        .clone()
-        .oneshot(builder.body(Body::from(body.to_owned())).unwrap())
-        .await
-        .unwrap();
-    let status = reply.status();
-    let bytes = reply.into_body().collect().await.unwrap().to_bytes();
-    (status, String::from_utf8(bytes.to_vec()).unwrap())
-}
-
-fn plan_id(page: &str) -> String {
-    let start = page.find(r#"name="plan" value=""#).expect("a plan form") + 19;
-    page[start..start + 64].to_owned()
-}
-
-fn set_source(
-    doc: &mut serde_json::Value,
-    dataset: &str,
-    key: &str,
-    value: &str,
-    source: &str,
-    data: &str,
-) {
-    doc["datasets"][dataset]["properties"][key] =
-        json!({"value": value, "source": {"type": source, "data": data}});
+    Lab::start(recorder, root, |listen| match helper {
+        Helper::Absent => None,
+        Helper::ReadOnly => Some(Listen {
+            read_only: true,
+            ..listen
+        }),
+        Helper::Granting(datasets) => Some(Listen { datasets, ..listen }),
+    })
 }
 
 const SNAPSHOT_TREE: &str = "dataset=tank%2Fmedia&name=daily&recursive=on";
 
 #[tokio::test]
 async fn dataset_pages_explain_access_and_offer_forms_only_under_a_grant() {
-    let absent = Lab::new(Helper::Absent).await;
+    let absent = start(Helper::Absent);
     let cookie = session(&absent.router).await;
     let (status, page) = text(&absent.router, "/datasets/tank/media", Some(&cookie)).await;
     assert_eq!(status, StatusCode::OK);
@@ -226,7 +77,7 @@ async fn dataset_pages_explain_access_and_offer_forms_only_under_a_grant() {
     assert!(!page.contains("data-form="));
 
     for helper in [Helper::Granting(None), Helper::ReadOnly] {
-        let lab = Lab::new(helper).await;
+        let lab = start(helper);
         let cookie = session(&lab.router).await;
         let (_, page) = text(&lab.router, "/datasets/tank/media", Some(&cookie)).await;
         assert!(!page.contains("data-form="), "{page}");
@@ -236,7 +87,7 @@ async fn dataset_pages_explain_access_and_offer_forms_only_under_a_grant() {
         );
     }
 
-    let lab = Lab::new(Helper::Granting(Some(media()))).await;
+    let lab = start(Helper::Granting(Some(media())));
     let cookie = session(&lab.router).await;
     let (_, page) = text(&lab.router, "/datasets/tank/media/photos", Some(&cookie)).await;
     assert!(page.contains(r#"data-access="true""#));
@@ -247,7 +98,7 @@ async fn dataset_pages_explain_access_and_offer_forms_only_under_a_grant() {
     assert!(parent.contains("allows changes only in tank/media and its descendants"));
     assert!(!parent.contains("data-form="));
 
-    let tank = Lab::new(Helper::Granting(Some(whole_tank()))).await;
+    let tank = start(Helper::Granting(Some(whole_tank())));
     let cookie = session(&tank.router).await;
     let (_, volume) = text(&tank.router, "/datasets/tank/volume", Some(&cookie)).await;
     assert!(volume.contains("<option>compression</option>"));
@@ -298,7 +149,7 @@ async fn read_only_serve_and_the_demo_offer_no_changes() {
 
 #[tokio::test]
 async fn a_recursive_snapshot_is_previewed_and_applied_once_without_scripts() {
-    let lab = Lab::new(Helper::Granting(Some(media()))).await;
+    let lab = start(Helper::Granting(Some(media())));
     let cookie = session(&lab.router).await;
     let (status, page) = lab.post("/changes/snapshot", None, SNAPSHOT_TREE).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED, "{page}");
@@ -354,7 +205,7 @@ async fn a_recursive_snapshot_is_previewed_and_applied_once_without_scripts() {
 
 #[tokio::test]
 async fn a_single_snapshot_of_a_volume_names_one_snapshot() {
-    let lab = Lab::new(Helper::Granting(Some(whole_tank()))).await;
+    let lab = start(Helper::Granting(Some(whole_tank())));
     let cookie = session(&lab.router).await;
     let (status, page) = lab
         .post(
@@ -388,7 +239,7 @@ async fn a_single_snapshot_of_a_volume_names_one_snapshot() {
 
 #[tokio::test]
 async fn invalid_taken_or_oversized_snapshots_get_no_plan() {
-    let lab = Lab::new(Helper::Granting(Some(media()))).await;
+    let lab = start(Helper::Granting(Some(media())));
     let cookie = session(&lab.router).await;
     lab.recorder.replace(
         Query::SnapshotTree("tank/media".into()),
@@ -457,7 +308,7 @@ async fn invalid_taken_or_oversized_snapshots_get_no_plan() {
 
 #[tokio::test]
 async fn a_property_preview_shows_inheritance_and_runs_one_set() {
-    let lab = Lab::new(Helper::Granting(Some(whole_tank()))).await;
+    let lab = start(Helper::Granting(Some(whole_tank())));
     // A local override on photos shields it.
     lab.edit(Query::Settable, |doc| {
         set_source(doc, "tank/media/photos", "compression", "off", "LOCAL", "-")
@@ -511,7 +362,7 @@ async fn a_property_preview_shows_inheritance_and_runs_one_set() {
 
 #[tokio::test]
 async fn inherit_and_limit_previews_say_what_they_return_to() {
-    let lab = Lab::new(Helper::Granting(Some(media()))).await;
+    let lab = start(Helper::Granting(Some(media())));
     lab.edit(Query::Settable, |doc| {
         set_source(doc, "tank/media", "compression", "zstd", "LOCAL", "-")
     });
@@ -545,7 +396,7 @@ async fn inherit_and_limit_previews_say_what_they_return_to() {
 
 #[tokio::test]
 async fn unsupported_property_requests_get_no_plan() {
-    let lab = Lab::new(Helper::Granting(Some(whole_tank()))).await;
+    let lab = start(Helper::Granting(Some(whole_tank())));
     let cookie = session(&lab.router).await;
     lab.edit(Query::PoolFeatures, |doc| {
         doc["pools"]["tank"]["properties"]["feature@large_blocks"]["value"] = json!("disabled");
@@ -610,7 +461,7 @@ async fn unsupported_property_requests_get_no_plan() {
 
 #[tokio::test]
 async fn a_change_after_the_preview_stops_the_plan_in_serve() {
-    let lab = Lab::new(Helper::Granting(Some(media()))).await;
+    let lab = start(Helper::Granting(Some(media())));
     let cookie = session(&lab.router).await;
     let (_, page) = lab
         .post(
@@ -654,7 +505,7 @@ async fn a_change_after_the_preview_stops_the_plan_in_serve() {
 
 #[tokio::test]
 async fn the_helper_refuses_what_serve_did_not_see() {
-    let lab = Lab::new(Helper::Granting(Some(media()))).await;
+    let lab = start(Helper::Granting(Some(media())));
     let cookie = session(&lab.router).await;
     let (_, page) = lab
         .post("/changes/snapshot", Some(&cookie), SNAPSHOT_TREE)
@@ -678,7 +529,7 @@ async fn the_helper_refuses_what_serve_did_not_see() {
 
 #[tokio::test]
 async fn plans_expire_belong_to_their_session_and_run_at_most_once() {
-    let lab = Lab::new(Helper::Granting(Some(media()))).await;
+    let lab = start(Helper::Granting(Some(media())));
     let alice = session(&lab.router).await;
     let other = session(&lab.router).await;
     let (_, page) = lab
@@ -712,14 +563,14 @@ async fn plans_expire_belong_to_their_session_and_run_at_most_once() {
 
 #[tokio::test]
 async fn a_lost_helper_or_native_failure_is_never_reported_as_done() {
-    let lab = Lab::new(Helper::Granting(Some(media()))).await;
+    let lab = start(Helper::Granting(Some(media())));
     let cookie = session(&lab.router).await;
     let (_, page) = lab
         .post("/changes/snapshot", Some(&cookie), SNAPSHOT_TREE)
         .await;
     let body = format!("plan={}", plan_id(&page));
     let mut lab = lab;
-    let _ = lab.stop.take().unwrap().send(());
+    lab.stop_helper().await;
     tokio::time::sleep(Duration::from_millis(50)).await;
     let (status, page) = lab.post("/changes/apply", Some(&cookie), &body).await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{page}");
@@ -729,7 +580,7 @@ async fn a_lost_helper_or_native_failure_is_never_reported_as_done() {
 
 #[tokio::test]
 async fn an_unconfirmed_change_tells_the_operator_to_check_first() {
-    let lab = Lab::new(Helper::Granting(Some(media()))).await;
+    let lab = start(Helper::Granting(Some(media())));
     let cookie = session(&lab.router).await;
     let (_, page) = lab
         .post(
@@ -768,7 +619,7 @@ fn the_shared_settable_fixture_is_consistent() {
 
 #[tokio::test]
 async fn a_helper_restarted_with_less_access_runs_no_pending_plan() {
-    let mut lab = Lab::new(Helper::Granting(Some(media()))).await;
+    let mut lab = start(Helper::Granting(Some(media())));
     let cookie = session(&lab.router).await;
     type Restart = fn(Listen) -> Listen;
     let restarts: [(Restart, &str); 3] = [
@@ -842,7 +693,7 @@ fn browser_lines(page: &str) -> Vec<String> {
 
 #[tokio::test]
 async fn the_terminal_shows_the_same_dataset_previews_as_the_browser() {
-    let lab = Lab::new(Helper::Granting(Some(whole_tank()))).await;
+    let lab = start(Helper::Granting(Some(whole_tank())));
     lab.edit(Query::Settable, |doc| {
         set_source(doc, "tank/media/photos", "compression", "off", "LOCAL", "-")
     });
@@ -887,7 +738,7 @@ async fn the_terminal_shows_the_same_dataset_previews_as_the_browser() {
 
 #[tokio::test]
 async fn the_terminal_refuses_with_the_browser_reasons_and_exit_codes() {
-    let lab = Lab::new(Helper::Granting(Some(whole_tank()))).await;
+    let lab = start(Helper::Granting(Some(whole_tank())));
     let cookie = session(&lab.router).await;
     lab.recorder.replace(
         Query::SnapshotTree("tank/media".into()),
@@ -947,7 +798,7 @@ async fn the_terminal_refuses_with_the_browser_reasons_and_exit_codes() {
 
 #[tokio::test]
 async fn clones_holds_and_snapshot_space_appear_without_a_helper() {
-    let lab = Lab::new(Helper::Absent).await;
+    let lab = start(Helper::Absent);
     let cookie = session(&lab.router).await;
     lab.recorder.replace(
         Query::Snapshots("tank/media".into()),
@@ -988,7 +839,7 @@ async fn clones_holds_and_snapshot_space_appear_without_a_helper() {
 
 #[tokio::test]
 async fn unreadable_or_foreign_dependencies_are_unknown_not_absent() {
-    let lab = Lab::new(Helper::Absent).await;
+    let lab = start(Helper::Absent);
     let cookie = session(&lab.router).await;
     lab.recorder.replace(
         Query::Snapshots("tank/media".into()),
