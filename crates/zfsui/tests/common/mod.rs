@@ -1,5 +1,8 @@
 #![allow(dead_code)]
 
+pub mod helper;
+pub mod router;
+
 use std::collections::HashMap;
 use std::sync::Mutex;
 
@@ -251,4 +254,20 @@ pub fn journal(index: usize) -> Run {
         .as_str()
         .unwrap()
         .as_bytes())
+}
+
+/// A task stage with `tank` renamed to the GUID of the inventory capture, so
+/// both readings describe one pool, as they would on a real host.
+pub fn tank_stage(name: &str) -> Run {
+    let Run::Success { stdout, .. } = stage(name) else {
+        unreachable!()
+    };
+    let list: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(format!("{FIXTURES}/inventory-list.json")).unwrap())
+            .unwrap();
+    let guid = list["pools"]["tank"]["pool_guid"].clone();
+    let mut doc: serde_json::Value = serde_json::from_slice(&stdout).unwrap();
+    doc["pools"]["tank"]["pool_guid"] = guid.clone();
+    doc["pools"]["tank"]["vdevs"]["tank"]["guid"] = guid;
+    ok(&serde_json::to_vec(&doc).unwrap())
 }

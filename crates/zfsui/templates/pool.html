@@ -19,6 +19,27 @@
 </dl>
 {% endif %} {% if let Some(href) = root_dataset %}
 <p><a href="{{ href }}">Root dataset properties</a></p>
+{% endif %} {% if let Some(maintenance) = maintenance %}
+<h2>Maintenance</h2>
+<ul data-maintenance-state>
+  {% for line in maintenance.state %}
+  <li>{{ line }}</li>
+  {% endfor %}
+</ul>
+<div data-controls>
+  {% for control in maintenance.controls %}
+  <form method="post" action="{{ control.action }}">
+    <input type="hidden" name="op" value="{{ control.op }}" />
+    <button type="submit">{{ control.label }}</button>
+  </form>
+  {% endfor %}
+</div>
+<p>
+  <small
+    >Each action shows the native command first. It runs through the helper you
+    start with <code>sudo zfsui helper</code>.</small
+  >
+</p>
 {% endif %}
 
 <h2>Topology</h2>

@@ -195,6 +195,39 @@
   });
 
   const active = (t) => t.state === "running" || t.state === "paused";
+  // Live replacements keep the same preview forms as the server-rendered rows.
+  const maintenance = (t) => {
+    const cell = document.createElement("td");
+    if (
+      t.stale ||
+      !active(t) ||
+      !/^[A-Za-z][A-Za-z0-9_.:-]{0,254}$/.test(t.pool)
+    )
+      return cell;
+    const paused = t.state === "paused";
+    const add = (op, label) => {
+      const form = document.createElement("form");
+      form.method = "post";
+      form.action = `/pools/${encodeURIComponent(t.pool)}/maintenance`;
+      const button = document.createElement("button");
+      button.type = "submit";
+      button.name = "op";
+      button.value = op;
+      button.textContent = label;
+      form.append(button);
+      cell.append(form);
+    };
+    if (t.kind === "scrub") {
+      if (paused) add("scrub.start", "Resume scrub");
+      else add("scrub.pause", "Pause scrub");
+      add("scrub.stop", "Stop scrub");
+    } else if (t.kind === "trim") {
+      if (paused) add("trim.start", "Resume TRIM");
+      else add("trim.suspend", "Suspend TRIM");
+      add("trim.cancel", "Cancel TRIM");
+    }
+    return cell;
+  };
   const render = () => {
     const rows = [...tasks.values()].sort(
       (a, b) =>
@@ -213,6 +246,7 @@
           td.textContent = text;
           tr.append(td);
         }
+        if (panel.dataset.writes === "true") tr.append(maintenance(t));
         return tr;
       }),
     );

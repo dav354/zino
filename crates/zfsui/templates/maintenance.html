@@ -1,0 +1,39 @@
+{% extends "layout.html" %} {% block main %}
+<h1>{{ outcome.heading }}</h1>
+{% if !outcome.pool.is_empty() %}
+<p>
+  Pool <a href="{{ pool_href }}">{{ outcome.pool }}</a> ·
+  <a href="#tasks">Tasks</a>
+</p>
+{% endif %} {% if let Some(problem) = outcome.problem %}
+<p role="alert">{{ problem }}</p>
+{% endif %} {% if let Some(message) = outcome.message %}
+<p>{{ message }}</p>
+{% endif %} {% if let Some(command) = outcome.command %}
+<p>Native command:</p>
+<pre data-command>{{ command }}</pre>
+{% endif %} {% if !outcome.state.is_empty() %}
+<h2>Observed state</h2>
+<ul data-state>
+  {% for line in outcome.state %}
+  <li>{{ line }}</li>
+  {% endfor %}
+</ul>
+{% endif %} {% if let Some(plan) = outcome.plan %}
+<form method="post" action="/maintenance/apply">
+  <input type="hidden" name="plan" value="{{ plan }}" />
+  <button type="submit">Apply</button>
+  <a href="{{ pool_href }}">Cancel</a>
+</form>
+<p>
+  <small
+    >This preview is valid for two minutes and can be applied once. If the state
+    changes first, nothing runs.</small
+  >
+</p>
+{% endif %} {% if let Some(retry) = outcome.retry %}
+<form method="post" action="{{ retry.action }}">
+  <input type="hidden" name="op" value="{{ retry.op }}" />
+  <button type="submit">Preview again</button>
+</form>
+{% endif %} {% endblock %}

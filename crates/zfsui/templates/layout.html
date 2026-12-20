@@ -1,7 +1,13 @@
 {% extends "base.html" %} {% block title %}{{ frame.title }} · zfsui{% endblock
 %} {% block content %}
 <header>
-  <span><strong>zfsui</strong> <span class="mode">read-only</span></span>
+  <span
+    ><strong>zfsui</strong>
+    <span class="mode"
+      >{% if frame.panel.writes %}scrub and TRIM{% else %}read-only{% endif
+      %}</span
+    ></span
+  >
   <div id="display-controls" hidden>
     <label
       >Theme
@@ -72,7 +78,9 @@
 <section
   class="tasks"
   aria-label="Tasks"
+  id="tasks"
   data-tasks
+  data-writes="{{ frame.panel.writes }}"
   data-keepalive="{{ frame.panel.keepalive }}"
 >
   <div
@@ -117,6 +125,9 @@
             <th>Rate</th>
             <th>Remaining</th>
             <th>State</th>
+            {% if frame.panel.writes %}
+            <th>Maintenance</th>
+            {% endif %}
           </tr>
         </thead>
         <tbody>
@@ -137,6 +148,16 @@
             <td data-field="state">
               {{ task.state }}{% if task.stale %} (stale){% endif %}
             </td>
+            {% if frame.panel.writes %}
+            <td>
+              {% for control in task.controls %}
+              <form method="post" action="{{ control.action }}">
+                <input type="hidden" name="op" value="{{ control.op }}" />
+                <button type="submit">{{ control.label }}</button>
+              </form>
+              {% endfor %}
+            </td>
+            {% endif %}
           </tr>
           {% endfor %}
         </tbody>

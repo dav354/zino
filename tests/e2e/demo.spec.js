@@ -39,6 +39,9 @@ test("demo stays synthetic without a login or a session", async ({ page }) => {
   expect(inventory.pools.data).toEqual(body.pools);
   expect((await page.request.get("/login")).status()).toBe(404);
   expect((await page.request.post("/api/v1/pools")).status()).toBe(405);
+  for (const path of ["/pools/demo-media/maintenance", "/maintenance/apply"]) {
+    expect((await page.request.post(path)).status()).toBe(404);
+  }
   await page.reload();
   await expect(page.getByText("Demo · synthetic data")).toBeVisible();
   expect(await page.context().cookies()).toEqual([]);

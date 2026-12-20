@@ -7,33 +7,21 @@ use std::time::{Duration, SystemTime};
 
 use axum::Router;
 use axum::body::Body;
-use axum::http::{Method, Request, StatusCode, header};
+use axum::http::{Method, StatusCode, header};
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
+use common::router::{Pam, request, session, text};
 use common::{Files, Recorder, guest, guest_metrics, journal, ok, report, stage};
 use zfsui::host::{Query, Run, Runner};
 use zfsui::live::{self, Hub, Resume};
 use zfsui::metrics::{INTERVAL, Source};
-use zfsui::pam::{Account, LoginError, Password};
+use zfsui::pam::Account;
 use zfsui::session::{IDLE, LIFETIME};
 use zfsui::task::{self, State};
-use zfsui::web::{App, HEARTBEAT, Verifier, demo_router, router};
+use zfsui::web::{App, HEARTBEAT, demo_router, router};
 use zfsui::zpool::ReadError;
-
-const HOST: &str = "127.0.0.1:8080";
-
-struct Pam;
-
-impl Verifier for Pam {
-    fn verify(&self, _: &Account, password: Password) -> Result<(), LoginError> {
-        match password.as_bytes() {
-            b"correct" => Ok(()),
-            _ => Err(LoginError::Denied(7)),
-        }
-    }
-}
 
 /// Delays every query so concurrent requests overlap.
 struct Slow(Arc<Recorder>);
@@ -59,45 +47,6 @@ fn recorder(status: Run) -> Arc<Recorder> {
     let mut recorder = guest();
     recorder.replies.insert(Query::TaskStatus, status);
     Arc::new(recorder)
-}
-
-fn request(method: Method, uri: &str, cookie: Option<&str>) -> Request<Body> {
-    let mut builder = Request::builder()
-        .method(method)
-        .uri(uri)
-        .header(header::HOST, HOST);
-    if let Some(cookie) = cookie {
-        builder = builder.header(header::COOKIE, cookie);
-    }
-    let body = if uri == "/login" {
-        builder = builder.header(header::CONTENT_TYPE, "application/x-www-form-urlencoded");
-        Body::from("password=correct")
-    } else {
-        Body::empty()
-    };
-    builder.body(body).unwrap()
-}
-
-async fn session(router: &Router) -> String {
-    let reply = router
-        .clone()
-        .oneshot(request(Method::POST, "/login", None))
-        .await
-        .unwrap();
-    assert_eq!(reply.status(), StatusCode::SEE_OTHER);
-    let cookie = reply.headers()[header::SET_COOKIE].to_str().unwrap();
-    cookie.split(';').next().unwrap().to_owned()
-}
-
-async fn text(router: &Router, uri: &str, cookie: Option<&str>) -> (StatusCode, String) {
-    let reply = router
-        .clone()
-        .oneshot(request(Method::GET, uri, cookie))
-        .await
-        .unwrap();
-    let status = reply.status();
-    let bytes = reply.into_body().collect().await.unwrap().to_bytes();
-    (status, String::from_utf8(bytes.to_vec()).unwrap())
 }
 
 /// An open event stream, read one SSE message at a time.
@@ -565,11 +514,14 @@ async fn task_names_are_escaped_in_the_panel() {
         root["name"] = json!(name);
         target["vdevs"][name] = root;
     });
-    let router = router(app(recorder));
+    let app = app(recorder);
+    app.enable_writes("/nonexistent/zfsui.sock".into());
+    let router = router(app);
     let cookie = session(&router).await;
     let (_, page) = text(&router, "/", Some(&cookie)).await;
     assert!(page.contains("alert(1)"));
     assert!(!page.contains("<script>alert(1)"));
+    assert!(!page.contains("/maintenance\""));
 }
 
 #[tokio::test(start_paused = true)]

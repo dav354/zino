@@ -1,10 +1,10 @@
 //! Foreground explorer: login, session cookie, read API and dashboard.
 //!
-//! There are no mutating routes. Every request must name the loopback listener
+//! Writes require a reviewed plan. Every request must name the loopback listener
 //! in `Host`, which blocks DNS rebinding; state-changing forms also need a
 //! same-origin `Origin` when the browser sends one (ADR 0013).
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::convert::Infallible;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -24,13 +24,15 @@ use tokio::sync::broadcast;
 
 use crate::demo;
 use crate::discovery::{Discovery, Kept, Memory, Observation, discover};
+use crate::helper::{self, Reason, Request as HelperRequest, Unreachable};
 use crate::host::{Query, Runner, observe_pools};
 use crate::live::{self, Hub, Resume};
+use crate::maintenance::{self, Observed, Op};
 use crate::metrics::{Metrics, Proc, Reader};
 use crate::pam::{self, Account, LoginError, Password};
 use crate::session::{IDLE, LIFETIME, Sessions};
 use crate::task;
-use crate::view::{self, Frame, Panel};
+use crate::view::{self, Control, Frame, Maintenance, Outcome, Panel};
 use crate::zpool::ReadError;
 
 const COOKIE: &str = "zfsui_session";
@@ -68,7 +70,22 @@ pub struct App<R, V> {
     hub: Arc<Hub>,
     metrics: Arc<Metrics>,
     reader: Arc<dyn Reader>,
+    /// The helper socket; set only when `serve` runs without `--read-only`.
+    writes: std::sync::OnceLock<std::path::PathBuf>,
+    plans: Mutex<HashMap<String, Plan>>,
 }
+
+/// A reviewed operation waiting for Apply: single-use and bound to its session.
+struct Plan {
+    session: String,
+    op: Op,
+    pool: String,
+    expect: Observed,
+    created: Instant,
+}
+
+/// How long a preview may be applied.
+pub const PLAN_LIFETIME: Duration = Duration::from_secs(120);
 
 impl<R: Runner, V: Verifier> App<R, V> {
     pub fn new(runner: R, verifier: V, account: Account, port: u16) -> Arc<Self> {
@@ -115,11 +132,18 @@ impl<R: Runner, V: Verifier> App<R, V> {
             hub: Arc::new(Hub::default()),
             metrics: Arc::new(Metrics::default()),
             reader,
+            writes: std::sync::OnceLock::new(),
+            plans: Mutex::new(HashMap::new()),
         })
     }
 
     pub fn hub(&self) -> &Arc<Hub> {
         &self.hub
+    }
+
+    /// Offer maintenance through the helper at `socket` (ADR 0022).
+    pub fn enable_writes(&self, socket: std::path::PathBuf) {
+        let _ = self.writes.set(socket);
     }
 
     /// One round of every query, with retained copies attached to failed sections.
@@ -147,7 +171,7 @@ impl<R: Runner, V: Verifier> App<R, V> {
     async fn panel(&self) -> Panel {
         self.fresh_tasks().await;
         let (tasks, _, error) = self.hub.tasks();
-        Panel::new(&tasks, error, true)
+        Panel::new(&tasks, error, true, self.writes.get().is_some())
     }
 
     fn sessions(&self) -> std::sync::MutexGuard<'_, Sessions> {
@@ -181,6 +205,8 @@ pub fn router<R: Runner, V: Verifier>(app: Arc<App<R, V>>) -> Router {
         .route("/api/v1/events", get(api_events::<R, V>))
         .route("/api/v1/history", get(api_history::<R, V>))
         .route("/api/v1/keepalive", post(keepalive::<R, V>))
+        .route("/pools/{name}/maintenance", post(preview::<R, V>))
+        .route("/maintenance/apply", post(apply::<R, V>))
         .route("/api/v1/metrics", get(api_metrics::<R, V>))
         .route("/static/tasks.js", get(|| async { js(SCRIPT) }))
         .route("/static/metrics.js", get(|| async { js(METRICS_SCRIPT) }))
@@ -290,12 +316,13 @@ fn render(
     uri: &Uri,
     target: Target,
     panel: Panel,
+    maintenance: Option<Maintenance>,
 ) -> Response {
     let path = uri.path().to_owned();
     let frame = |title: String| Frame::new(found, user, path, title, panel);
     match target {
         Target::Dashboard => view::dashboard(found, frame("Pools".into())),
-        Target::Pool(name) => view::pool(found, frame(name.clone()), &name),
+        Target::Pool(name) => view::pool(found, frame(name.clone()), &name, maintenance),
         Target::Dataset(name) => view::dataset(found, frame(name.clone()), &name),
     }
 }
@@ -311,7 +338,18 @@ async fn live_page<R: Runner, V: Verifier>(
     }
     let found = app.read().await;
     let panel = app.panel().await;
-    render(&found, Some(&app.account.name), uri, target, panel)
+    let maintenance = match &target {
+        Target::Pool(name) if app.writes.get().is_some() => app.maintenance(&found, name),
+        _ => None,
+    };
+    render(
+        &found,
+        Some(&app.account.name),
+        uri,
+        target,
+        panel,
+        maintenance,
+    )
 }
 
 async fn dashboard<R: Runner, V: Verifier>(
@@ -341,7 +379,7 @@ async fn dataset_page<R: Runner, V: Verifier>(
 }
 
 fn demo_panel() -> Panel {
-    Panel::new(&demo::tasks(), None, false)
+    Panel::new(&demo::tasks(), None, false, false)
 }
 
 async fn demo_dashboard(uri: Uri) -> Response {
@@ -351,6 +389,7 @@ async fn demo_dashboard(uri: Uri) -> Response {
         &uri,
         Target::Dashboard,
         demo_panel(),
+        None,
     )
 }
 
@@ -361,12 +400,13 @@ async fn demo_pool(uri: Uri, Path(name): Path<String>) -> Response {
         &uri,
         Target::Pool(name),
         demo_panel(),
+        None,
     )
 }
 
 async fn demo_dataset(uri: Uri, Path(name): Path<String>) -> Response {
     let target = Target::Dataset(name);
-    render(&demo::discovery(), None, &uri, target, demo_panel())
+    render(&demo::discovery(), None, &uri, target, demo_panel(), None)
 }
 
 async fn demo_history(uri: Uri) -> Response {
@@ -582,6 +622,306 @@ async fn keepalive<R: Runner, V: Verifier>(
         return unauthenticated();
     }
     StatusCode::NO_CONTENT.into_response()
+}
+
+impl<R: Runner, V: Verifier> App<R, V> {
+    /// Controls from the shared sample; a preview re-reads before planning.
+    fn maintenance(&self, found: &Discovery, pool: &str) -> Option<Maintenance> {
+        let guid = found
+            .pools
+            .as_ref()
+            .ok()?
+            .iter()
+            .find(|p| p.name == pool)?
+            .guid;
+        let (tasks, _, error) = self.hub.tasks();
+        if error.is_some() || !maintenance::valid_pool_name(pool) {
+            return None;
+        }
+        let tasks: Vec<_> = tasks.into_iter().filter(|t| t.pool == pool).collect();
+        // Work under this name with another GUID means the pool was replaced.
+        if tasks.iter().any(|t| t.pool_guid != guid) {
+            return None;
+        }
+        Some(Maintenance::new(
+            pool,
+            &maintenance::summarize(guid, &tasks),
+        ))
+    }
+
+    /// A fresh unprivileged reading of one pool's state.
+    async fn observe(&self, pool: &str) -> Result<Option<Observed>, ReadError> {
+        let status = self.runner.run(Query::TaskStatus).await;
+        maintenance::observe(status.capture(), pool)
+    }
+
+    /// Render a maintenance page inside the usual frame.
+    async fn outcome(&self, status: StatusCode, outcome: Outcome) -> Response {
+        let found = self.read().await;
+        let panel = self.panel().await;
+        let frame = Frame::new(
+            &found,
+            Some(&self.account.name),
+            "/maintenance".into(),
+            outcome.heading.clone(),
+            panel,
+        );
+        view::outcome(&found, frame, status, outcome)
+    }
+
+    /// Store a plan for this session, dropping expired ones.
+    fn plan(&self, session: &str, op: Op, pool: &str, expect: Observed) -> Option<String> {
+        let id = crate::session::random_token().ok()?;
+        let mut plans = self.plans.lock().unwrap_or_else(|p| p.into_inner());
+        plans.retain(|_, plan| plan.created.elapsed() < PLAN_LIFETIME);
+        plans.insert(
+            id.clone(),
+            Plan {
+                session: session.into(),
+                op,
+                pool: pool.into(),
+                expect,
+                created: Instant::now(),
+            },
+        );
+        Some(id)
+    }
+}
+
+fn blank(pool: &str, heading: &str) -> Outcome {
+    Outcome {
+        heading: heading.into(),
+        problem: None,
+        message: None,
+        pool: pool.into(),
+        state: Vec::new(),
+        command: None,
+        plan: None,
+        retry: None,
+    }
+}
+
+/// What a refusal means for the operator. Never raw command output.
+fn refusal(reason: Reason) -> &'static str {
+    match reason {
+        Reason::ReadOnly => "The helper was started with --read-only and refuses every operation.",
+        Reason::Stale => "The pool changed after the preview. Nothing ran.",
+        Reason::NotAllowed => "The current state does not allow this operation. Nothing ran.",
+        Reason::UnknownPool | Reason::IdentityChanged => {
+            "The pool is no longer imported under this name and GUID. Nothing ran."
+        }
+        Reason::StatusFailed => "The helper could not read pool status. Nothing ran.",
+        Reason::CommandFailed => "zpool reported a failure. Check the observed state below.",
+        Reason::WrongPeer => "The helper serves a different account.",
+        Reason::BadRequest
+        | Reason::UnsupportedVersion
+        | Reason::UnknownOperation
+        | Reason::InvalidPool => {
+            "The helper did not accept the request. Restart serve and the helper from the same zfsui build."
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct PreviewForm {
+    op: String,
+}
+
+/// Build a plan from a fresh reading and show what Apply would run.
+async fn preview<R: Runner, V: Verifier>(
+    State(app): State<Arc<App<R, V>>>,
+    headers: HeaderMap,
+    Path(pool): Path<String>,
+    Form(form): Form<PreviewForm>,
+) -> Response {
+    let Some(session) = token(&headers)
+        .filter(|_| app.signed_in(&headers))
+        .map(str::to_owned)
+    else {
+        return unauthenticated();
+    };
+    let Some(socket) = app.writes.get() else {
+        return (StatusCode::FORBIDDEN, "serve runs with --read-only.\n").into_response();
+    };
+    let (Some(op), true) = (Op::parse(&form.op), maintenance::valid_pool_name(&pool)) else {
+        return (StatusCode::BAD_REQUEST, "Unknown operation or pool name.\n").into_response();
+    };
+    planned(&app, &session, socket, op, &pool).await
+}
+
+async fn planned<R: Runner, V: Verifier>(
+    app: &App<R, V>,
+    session: &str,
+    socket: &std::path::Path,
+    op: Op,
+    pool: &str,
+) -> Response {
+    let mut outcome = blank(pool, "Review");
+    let observed = match app.observe(pool).await {
+        Ok(Some(observed)) => observed,
+        Ok(None) => {
+            outcome.problem = Some(format!("Pool {pool} is not imported. Nothing was planned."));
+            return app.outcome(StatusCode::NOT_FOUND, outcome).await;
+        }
+        Err(error) => {
+            outcome.problem = Some(format!(
+                "Could not read pool status: {}. Nothing was planned.",
+                view::describe(error)
+            ));
+            return app.outcome(StatusCode::BAD_GATEWAY, outcome).await;
+        }
+    };
+    outcome.heading = format!("Review: {}", op.label(&observed));
+    outcome.state = maintenance::describe(&observed);
+    if !op.allowed(&observed) {
+        outcome.problem = Some(refusal(Reason::NotAllowed).into());
+        return app.outcome(StatusCode::CONFLICT, outcome).await;
+    }
+    match helper::call(socket, &HelperRequest::hello()).await {
+        Ok(hello) if hello.ok && !hello.read_only => {}
+        Ok(_) => {
+            outcome.problem = Some(refusal(Reason::ReadOnly).into());
+            return app.outcome(StatusCode::SERVICE_UNAVAILABLE, outcome).await;
+        }
+        Err(Unreachable::NotRunning) => {
+            outcome.problem = Some(
+                "No helper is running for your account. Start it in a second terminal with `sudo zfsui helper`, then preview again."
+                    .into(),
+            );
+            outcome.retry = Some(Control::new(pool, op, &observed));
+            return app.outcome(StatusCode::SERVICE_UNAVAILABLE, outcome).await;
+        }
+        Err(Unreachable::NoAnswer) => {
+            outcome.problem = Some("The helper did not answer. Nothing was planned.".into());
+            return app.outcome(StatusCode::SERVICE_UNAVAILABLE, outcome).await;
+        }
+    }
+    outcome.message = Some(op.effect().into());
+    outcome.command = Some(format!(
+        "{} {}",
+        crate::host::ZPOOL,
+        op.args(pool).join(" ")
+    ));
+    outcome.plan = app.plan(session, op, pool, observed);
+    if outcome.plan.is_none() {
+        outcome.problem = Some("Could not create a plan. Nothing was planned.".into());
+        return app
+            .outcome(StatusCode::INTERNAL_SERVER_ERROR, outcome)
+            .await;
+    }
+    app.outcome(StatusCode::OK, outcome).await
+}
+
+#[derive(Deserialize)]
+struct ApplyForm {
+    plan: String,
+}
+
+/// Apply a plan once, after checking it is this session's, recent and still true.
+async fn apply<R: Runner, V: Verifier>(
+    State(app): State<Arc<App<R, V>>>,
+    headers: HeaderMap,
+    Form(form): Form<ApplyForm>,
+) -> Response {
+    let Some(session) = token(&headers)
+        .filter(|_| app.signed_in(&headers))
+        .map(str::to_owned)
+    else {
+        return unauthenticated();
+    };
+    let Some(socket) = app.writes.get() else {
+        return (StatusCode::FORBIDDEN, "serve runs with --read-only.\n").into_response();
+    };
+    // Taking it under the lock makes every plan single-use, even across tabs.
+    // Another session can neither use nor discard it.
+    let plan = {
+        let mut plans = app.plans.lock().unwrap_or_else(|p| p.into_inner());
+        match plans.get(&form.plan) {
+            Some(plan) if plan.session == session => plans.remove(&form.plan),
+            _ => None,
+        }
+    };
+    let Some(plan) = plan else {
+        let mut outcome = blank("", "Plan not available");
+        outcome.problem = Some(
+            "This plan was already applied, belongs to another session or no longer exists. Nothing ran."
+                .into(),
+        );
+        return app.outcome(StatusCode::GONE, outcome).await;
+    };
+    let retry = |observed: &Observed| Some(Control::new(&plan.pool, plan.op, observed));
+    let mut outcome = blank(&plan.pool, plan.op.label(&plan.expect));
+    if plan.created.elapsed() >= PLAN_LIFETIME {
+        outcome.problem = Some("The preview is older than two minutes. Nothing ran.".into());
+        outcome.retry = retry(&plan.expect);
+        return app.outcome(StatusCode::CONFLICT, outcome).await;
+    }
+    match app.observe(&plan.pool).await {
+        Ok(Some(now)) if now == plan.expect => {}
+        Ok(Some(now)) => {
+            outcome.problem = Some(refusal(Reason::Stale).into());
+            outcome.state = maintenance::describe(&now);
+            outcome.retry = retry(&now);
+            return app.outcome(StatusCode::CONFLICT, outcome).await;
+        }
+        Ok(None) => {
+            outcome.problem = Some(refusal(Reason::UnknownPool).into());
+            return app.outcome(StatusCode::CONFLICT, outcome).await;
+        }
+        Err(error) => {
+            outcome.problem = Some(format!(
+                "Could not read pool status: {}. Nothing ran.",
+                view::describe(error)
+            ));
+            return app.outcome(StatusCode::BAD_GATEWAY, outcome).await;
+        }
+    }
+    let answer = helper::call(
+        socket,
+        &HelperRequest::apply(plan.op, &plan.pool, plan.expect.clone()),
+    )
+    .await;
+    // Let the task panel show the result without waiting for the next sample.
+    app.hub.sample(&app.runner).await;
+    let status = match answer {
+        Ok(response) => {
+            if let Some(observed) = &response.observed {
+                outcome.state = maintenance::describe(observed);
+            }
+            match response.reason {
+                None => {
+                    outcome.heading = format!("Done: {}", plan.op.label(&plan.expect));
+                    outcome.message =
+                        Some("The helper ran the command. The task panel follows the work.".into());
+                    StatusCode::OK
+                }
+                Some(reason) => {
+                    outcome.problem = Some(refusal(reason).into());
+                    if reason == Reason::Stale {
+                        outcome.retry = response.observed.as_ref().and_then(retry);
+                    }
+                    if reason == Reason::CommandFailed {
+                        StatusCode::BAD_GATEWAY
+                    } else {
+                        StatusCode::CONFLICT
+                    }
+                }
+            }
+        }
+        Err(Unreachable::NotRunning) => {
+            outcome.problem = Some("No helper is running for your account. Nothing ran.".into());
+            StatusCode::SERVICE_UNAVAILABLE
+        }
+        Err(Unreachable::NoAnswer) => {
+            // The command may have run; never claim either way.
+            outcome.problem = Some(
+                "The helper did not answer in time. Check the pool and the task panel before trying again."
+                    .into(),
+            );
+            StatusCode::GATEWAY_TIMEOUT
+        }
+    };
+    app.outcome(status, outcome).await
 }
 
 /// Sample on a short interval while work runs, otherwise rarely, while anyone listens.

@@ -7,6 +7,7 @@ use axum::response::Response;
 use crate::PoolSummary;
 use crate::dataset::{DatasetKind, Property, Source};
 use crate::discovery::{Discovery, Kept, Observation, Vdev};
+use crate::maintenance::{OPS, Observed, Op, describe as describe_observed};
 use crate::task::{Entry, Kind, Origin, State, Task};
 use crate::web::{iec, page, rfc3339};
 use crate::zpool::ReadError;
@@ -26,6 +27,7 @@ pub(crate) struct Panel {
     note: Option<String>,
     /// Whether the script may send keepalives (ADR 0018); never in the demo.
     keepalive: bool,
+    writes: bool,
 }
 
 struct TaskRow {
@@ -40,6 +42,7 @@ struct TaskRow {
     remaining: String,
     state: &'static str,
     stale: bool,
+    controls: Vec<Control>,
 }
 
 const UNKNOWN: &str = "unknown";
@@ -63,8 +66,8 @@ pub(crate) fn duration(secs: u64) -> String {
     }
 }
 
-impl From<&Task> for TaskRow {
-    fn from(task: &Task) -> Self {
+impl TaskRow {
+    fn new(task: &Task, writes: bool) -> Self {
         let at = |secs: u64| rfc3339(std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs));
         let progress = match task.total_bytes {
             0 => UNKNOWN.into(),
@@ -97,17 +100,45 @@ impl From<&Task> for TaskRow {
             remaining: task.eta_seconds.map_or(UNKNOWN.into(), duration),
             state: state_name(task.state),
             stale: task.stale,
+            controls: if writes
+                && !task.stale
+                && task.state.is_active()
+                && crate::maintenance::valid_pool_name(&task.pool)
+            {
+                let observed =
+                    crate::maintenance::summarize(task.pool_guid, std::slice::from_ref(task));
+                let ops = match task.kind {
+                    Kind::Scrub => &[Op::ScrubStart, Op::ScrubPause, Op::ScrubStop][..],
+                    Kind::Trim => &[Op::TrimStart, Op::TrimSuspend, Op::TrimCancel],
+                    Kind::Resilver => &[],
+                };
+                ops.iter()
+                    .filter(|op| op.allowed(&observed))
+                    .map(|&op| Control::new(&task.pool, op, &observed))
+                    .collect()
+            } else {
+                Vec::new()
+            },
         }
     }
 }
 
 impl Panel {
-    pub(crate) fn new(tasks: &[Task], error: Option<ReadError>, keepalive: bool) -> Self {
+    pub(crate) fn new(
+        tasks: &[Task],
+        error: Option<ReadError>,
+        keepalive: bool,
+        writes: bool,
+    ) -> Self {
         let mut rows: Vec<_> = tasks.iter().collect();
         // Active work first, then the most recent.
         rows.sort_by_key(|t| (!t.state.is_active(), std::cmp::Reverse(t.started_at)));
         Self {
-            rows: rows.into_iter().map(TaskRow::from).collect(),
+            writes,
+            rows: rows
+                .into_iter()
+                .map(|t| TaskRow::new(t, writes && error.is_none()))
+                .collect(),
             note: error.map(|e| {
                 format!(
                     "Could not read task status: {}. {}",
@@ -417,6 +448,7 @@ fn flatten(vdev: &Vdev, depth: usize, rows: &mut Vec<VdevRow>) {
 #[template(path = "pool.html")]
 struct PoolPage<'a> {
     frame: Frame<'a>,
+    maintenance: Option<Maintenance>,
     nav: Vec<NavItem>,
     name: &'a str,
     summary: Option<Row>,
@@ -473,7 +505,92 @@ fn missing(found: &Discovery, frame: Frame<'_>, kind: &str, name: &str) -> Respo
     )
 }
 
-pub(crate) fn pool(found: &Discovery, frame: Frame<'_>, name: &str) -> Response {
+/// One maintenance button: a form posting `op` to `action`.
+pub(crate) struct Control {
+    pub(crate) action: String,
+    pub(crate) op: &'static str,
+    pub(crate) label: &'static str,
+}
+
+impl Control {
+    pub(crate) fn new(pool: &str, op: Op, observed: &Observed) -> Self {
+        Self {
+            action: format!("{}/maintenance", href("/pools/", pool)),
+            op: op.name(),
+            label: op.label(observed),
+        }
+    }
+}
+
+/// The pool page's maintenance section; absent in read-only mode and the demo.
+pub(crate) struct Maintenance {
+    pub(crate) controls: Vec<Control>,
+    pub(crate) state: Vec<String>,
+}
+
+impl Maintenance {
+    pub(crate) fn new(pool: &str, observed: &Observed) -> Self {
+        Self {
+            controls: OPS
+                .into_iter()
+                .filter(|op| op.allowed(observed))
+                .map(|op| Control::new(pool, op, observed))
+                .collect(),
+            state: describe_observed(observed),
+        }
+    }
+}
+
+/// A preview, refusal or result of a maintenance operation.
+pub(crate) struct Outcome {
+    pub(crate) heading: String,
+    /// Shown as an alert: why nothing ran or what went wrong.
+    pub(crate) problem: Option<String>,
+    pub(crate) message: Option<String>,
+    pub(crate) pool: String,
+    pub(crate) state: Vec<String>,
+    pub(crate) command: Option<String>,
+    /// The plan to apply; only a preview has one.
+    pub(crate) plan: Option<String>,
+    /// Offer a fresh preview of this operation.
+    pub(crate) retry: Option<Control>,
+}
+
+#[derive(Template)]
+#[template(path = "maintenance.html")]
+struct OutcomePage<'a> {
+    frame: Frame<'a>,
+    nav: Vec<NavItem>,
+    pool_href: String,
+    outcome: Outcome,
+}
+
+pub(crate) fn outcome(
+    found: &Discovery,
+    mut frame: Frame<'_>,
+    status: StatusCode,
+    outcome: Outcome,
+) -> Response {
+    frame.path = if outcome.pool.is_empty() {
+        "/".into()
+    } else {
+        href("/pools/", &outcome.pool)
+    };
+    let page_data = OutcomePage {
+        nav: nav(found, Some(&outcome.pool)),
+        pool_href: href("/pools/", &outcome.pool),
+        outcome,
+        frame,
+    };
+    page(status, &page_data)
+}
+
+pub(crate) fn pool(
+    found: &Discovery,
+    frame: Frame<'_>,
+    name: &str,
+    maintenance: Option<Maintenance>,
+) -> Response {
     let stale = &found.stale;
     let pools = reading(&found.pools, &stale.pools);
     let topology = reading(&found.status, &stale.status);
@@ -535,6 +652,7 @@ pub(crate) fn pool(found: &Discovery, frame: Frame<'_>, name: &str) -> Response 
             .unwrap_or_default(),
         features_note: features.note("pool features"),
         root_dataset,
+        maintenance,
         frame,
     };
     page(StatusCode::OK, &page_data)

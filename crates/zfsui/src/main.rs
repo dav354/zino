@@ -20,9 +20,10 @@ Usage: zfsui serve [--read-only] [--port PORT]
        zfsui tasks [follow]
        sudo zfsui helper [--read-only]
 
-serve and demo are read-only and listen on 127.0.0.1 (default port 8080).
-Serve requires the Linux password of the account running zfsui.
-Demo shows synthetic data without signing in or querying storage.
+serve and demo listen on 127.0.0.1 (default port 8080).
+serve requires the Linux password of the account running zfsui.
+Use serve --read-only to disable scrub and TRIM controls.
+demo shows synthetic data without signing in or querying storage.
 status and tasks read the host as the calling user, without a listener.
 helper runs scrub and TRIM requests from your own serve as root; start it with sudo.";
 
@@ -61,6 +62,7 @@ impl Command {
 struct Options {
     mode: Mode,
     port: NonZeroU16,
+    read_only: bool,
 }
 
 impl Options {
@@ -89,6 +91,7 @@ impl Options {
         Ok(Self {
             mode,
             port: port.unwrap_or(NonZeroU16::new(8080).unwrap()),
+            read_only,
         })
     }
 
@@ -98,7 +101,13 @@ impl Options {
             Mode::Serve => {
                 let account = invoking_account()?;
                 let login = format!("{} via PAM (service login)", account.name);
-                Ok((router(App::new(OpenZfs, Pam, account, port)), login))
+                let socket = helper::socket_path(account.uid);
+                let app = App::new(OpenZfs, Pam, account, port);
+                // Writes go only through the helper; --read-only never contacts it.
+                if !self.read_only {
+                    app.enable_writes(socket);
+                }
+                Ok((router(app), login))
             }
             Mode::Demo => {
                 unprivileged_uid()?;
@@ -154,7 +163,11 @@ fn main() -> ExitCode {
             Mode::Serve => "foreground",
             Mode::Demo => "demo · synthetic pools · no host access",
         };
-        println!("Mode       {mode} · read-only");
+        let access = match options.mode {
+            Mode::Serve if !options.read_only => "scrub and TRIM through `sudo zfsui helper`",
+            _ => "read-only",
+        };
+        println!("Mode       {mode} · {access}");
         println!("Listen     http://{address}");
         println!("Login      {login}");
         println!("Install    none");
@@ -323,10 +336,10 @@ mod tests {
         let serve = Options::parse(["serve"].into_iter()).unwrap();
         assert_eq!(serve.mode, Mode::Serve);
         assert_eq!(serve.port.get(), 8080);
-        assert_eq!(
-            Options::parse(["serve", "--read-only"].into_iter()),
-            Ok(serve)
-        );
+        assert!(!serve.read_only, "writes need the helper but are offered");
+        let read_only = Options::parse(["serve", "--read-only"].into_iter()).unwrap();
+        assert!(read_only.read_only);
+        assert_eq!((read_only.mode, read_only.port), (serve.mode, serve.port));
         let demo = Options::parse(["demo", "--port", "65535"].into_iter()).unwrap();
         assert_eq!(demo.mode, Mode::Demo);
         assert_eq!(demo.port.get(), 65535);

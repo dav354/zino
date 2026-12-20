@@ -6,7 +6,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::task::{self, Kind, State};
+use crate::task::{self, Kind, State, Task};
 use crate::zpool::{Capture, ReadError};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -55,11 +55,13 @@ pub struct Observed {
 
 /// The state of `pool`, or `None` if it is not imported.
 pub fn observe(capture: Capture<'_>, pool: &str) -> Result<Option<Observed>, ReadError> {
-    let Some(found) = task::pools(capture)?.into_iter().find(|p| p.name == pool) else {
-        return Ok(None);
-    };
-    let scan = found
-        .tasks
+    let found = task::pools(capture)?.into_iter().find(|p| p.name == pool);
+    Ok(found.map(|p| summarize(p.guid, &p.tasks)))
+}
+
+/// The state from one pool's tasks, e.g. those the shared sampler holds.
+pub fn summarize(guid: u64, tasks: &[Task]) -> Observed {
+    let scan = tasks
         .iter()
         .find(|t| matches!(t.kind, Kind::Scrub | Kind::Resilver))
         .map(|t| Scan {
@@ -67,16 +69,12 @@ pub fn observe(capture: Capture<'_>, pool: &str) -> Result<Option<Observed>, Rea
             id: t.id.clone(),
             state: t.state,
         });
-    let trim = found
-        .tasks
-        .iter()
-        .find(|t| t.kind == Kind::Trim)
-        .map(|t| t.state);
-    Ok(Some(Observed {
-        guid: found.guid.to_string(),
+    let trim = tasks.iter().find(|t| t.kind == Kind::Trim).map(|t| t.state);
+    Observed {
+        guid: guid.to_string(),
         scan,
         trim,
-    }))
+    }
 }
 
 /// Pool names start with a letter and use letters, digits and `_-.:`, so
@@ -168,6 +166,26 @@ impl Op {
         args.extend(["--".to_owned(), pool.to_owned()]);
         args
     }
+}
+
+/// The state as short lines for a preview, e.g. `Scrub: paused`.
+pub fn describe(observed: &Observed) -> Vec<String> {
+    let name = |state: State| match state {
+        State::Running => "running",
+        State::Paused => "paused",
+        State::Completed => "completed",
+        State::Cancelled => "cancelled",
+        State::Unknown => "unknown",
+    };
+    let scan = match &observed.scan {
+        Some(scan) if scan.kind == Kind::Resilver => format!("Resilver: {}", name(scan.state)),
+        Some(scan) => format!("Scrub: {}", name(scan.state)),
+        None => "Scrub: none recorded".into(),
+    };
+    let trim = observed.trim.map_or("TRIM: none recorded".into(), |t| {
+        format!("TRIM: {}", name(t))
+    });
+    vec![scan, trim]
 }
 
 fn scrub_state(observed: &Observed) -> Option<State> {

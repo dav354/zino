@@ -27,6 +27,18 @@ impl Times {
     }
 }
 
+/// 256 random bits from the kernel as 64 hex digits.
+pub fn random_token() -> io::Result<String> {
+    let mut bytes = [0u8; 32];
+    File::open("/dev/urandom")?.read_exact(&mut bytes)?;
+    Ok(bytes
+        .iter()
+        .fold(String::with_capacity(64), |mut hex, byte| {
+            let _ = write!(hex, "{byte:02x}");
+            hex
+        }))
+}
+
 impl Sessions {
     pub fn new(idle: Duration, lifetime: Duration) -> Self {
         Self {
@@ -41,14 +53,7 @@ impl Sessions {
         let (idle, lifetime) = (self.idle, self.lifetime);
         self.active
             .retain(|_, times| times.valid(now, idle, lifetime));
-        let mut bytes = [0u8; 32];
-        File::open("/dev/urandom")?.read_exact(&mut bytes)?;
-        let token = bytes
-            .iter()
-            .fold(String::with_capacity(64), |mut hex, byte| {
-                let _ = write!(hex, "{byte:02x}");
-                hex
-            });
+        let token = random_token()?;
         self.active.insert(
             token.clone(),
             Times {

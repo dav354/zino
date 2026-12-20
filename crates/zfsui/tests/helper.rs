@@ -2,53 +2,15 @@
 
 mod common;
 
-use std::os::unix::fs::{MetadataExt, PermissionsExt};
-use std::path::PathBuf;
+use std::os::unix::fs::PermissionsExt;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicU32, Ordering};
 
-use common::{ok, stage};
-use zfsui::helper::{self, Listen, Reason, Request, Response, Root, StartError, Unreachable};
+use common::helper::{Fake, Scratch, own_uid};
+use common::stage;
+use zfsui::helper::{self, Listen, Reason, Request, Response, StartError, Unreachable};
 use zfsui::host::Run;
 use zfsui::maintenance::{Observed, Op, observe};
 use zfsui::zpool::ReadError;
-
-/// Answers status from a list of guest stages, one per call, and records every command.
-struct Fake {
-    statuses: Mutex<Vec<Run>>,
-    commands: Mutex<Vec<Vec<String>>>,
-    command: Run,
-}
-
-impl Fake {
-    fn new(statuses: &[&str]) -> Self {
-        Self {
-            statuses: Mutex::new(statuses.iter().rev().map(|s| stage(s)).collect()),
-            commands: Mutex::new(Vec::new()),
-            command: ok(b""),
-        }
-    }
-
-    fn commands(&self) -> Vec<Vec<String>> {
-        self.commands.lock().unwrap().clone()
-    }
-}
-
-impl Root for Fake {
-    async fn status(&self) -> Run {
-        let mut statuses = self.statuses.lock().unwrap();
-        if statuses.len() > 1 {
-            statuses.pop().unwrap()
-        } else {
-            statuses[0].clone()
-        }
-    }
-
-    async fn zpool(&self, args: Vec<String>) -> Run {
-        self.commands.lock().unwrap().push(args);
-        self.command.clone()
-    }
-}
 
 fn observed(name: &str) -> Observed {
     observe(stage(name).capture(), "tank").unwrap().unwrap()
@@ -211,42 +173,6 @@ async fn every_operation_uses_its_fixed_arguments() {
         assert!(response.ok, "{op:?}: {response:?}");
         assert_eq!(root.commands(), [args], "{op:?}");
     }
-}
-
-/// A fresh directory for one socket test, removed afterwards.
-struct Scratch(PathBuf);
-
-impl Scratch {
-    fn new() -> Self {
-        static NEXT: AtomicU32 = AtomicU32::new(0);
-        let n = NEXT.fetch_add(1, Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!("zfsui-helper-{}-{n}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir(&dir).unwrap();
-        Self(dir)
-    }
-
-    fn listen(&self, operator: u32) -> Listen {
-        let owner = std::fs::metadata(&self.0).unwrap().uid();
-        Listen {
-            socket: self.0.join("run").join(format!("{operator}.sock")),
-            operator,
-            directory_owner: owner,
-            read_only: false,
-        }
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
-/// A directory this process creates carries its UID.
-fn own_uid() -> u32 {
-    let scratch = Scratch::new();
-    std::fs::metadata(&scratch.0).unwrap().uid()
 }
 
 #[tokio::test]
