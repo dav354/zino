@@ -4,38 +4,39 @@
 //! in `Host`, which blocks DNS rebinding; state-changing forms also need a
 //! same-origin `Origin` when the browser sends one (ADR 0013).
 
-use std::collections::{HashMap, VecDeque};
-use std::convert::Infallible;
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::time::Instant;
 
 use askama::Template;
-use axum::extract::{DefaultBodyLimit, Form, Path, Request, State};
+use axum::extract::{DefaultBodyLimit, Path, Request, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, Uri, header};
 use axum::middleware::{self, Next};
-use axum::response::sse::{Event as SseEvent, Sse};
 use axum::response::{Html, IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use serde_json::{Value, json};
-use tokio::sync::broadcast;
 
-use crate::demo;
 use crate::discovery::{Discovery, Kept, Memory, Observation, discover};
-use crate::helper::{self, Reason, Request as HelperRequest, Unreachable};
+use crate::helper::Reason;
 use crate::host::{Query, Runner, observe_pools};
-use crate::live::{self, Hub, Resume};
-use crate::maintenance::{self, Observed, Op};
+use crate::live::{self, Hub};
 use crate::metrics::{Metrics, Proc, Reader};
 use crate::pam::{self, Account, LoginError, Password};
 use crate::session::{IDLE, LIFETIME, Sessions};
 use crate::task;
-use crate::view::{self, Control, Frame, Maintenance, Outcome, Panel};
+use crate::view::{self, Frame, Outcome, Panel};
 use crate::zpool::ReadError;
 
+mod auth;
 mod datasets;
+mod demo;
+mod maintenance;
+mod stream;
+
+pub use demo::demo_router;
 
 const COOKIE: &str = "zfsui_session";
 const CSP: &str = "default-src 'none'; style-src 'unsafe-inline'; script-src 'self'; \
@@ -74,18 +75,9 @@ pub struct App<R, V> {
     reader: Arc<dyn Reader>,
     /// The helper socket; set only when `serve` runs without `--read-only`.
     writes: std::sync::OnceLock<std::path::PathBuf>,
-    plans: Mutex<HashMap<String, Plan>>,
+    plans: Mutex<HashMap<String, maintenance::Plan>>,
     /// Reviewed dataset changes, kept apart so neither apply route can take the other's plan.
     changes: Mutex<HashMap<String, datasets::Pending>>,
-}
-
-/// A reviewed operation waiting for Apply: single-use and bound to its session.
-struct Plan {
-    session: String,
-    op: Op,
-    pool: String,
-    expect: Observed,
-    created: Instant,
 }
 
 /// How long a preview may be applied.
@@ -201,17 +193,23 @@ pub fn router<R: Runner, V: Verifier>(app: Arc<App<R, V>>) -> Router {
         .route("/", get(dashboard::<R, V>))
         .route("/pools/{name}", get(pool_page::<R, V>))
         .route("/datasets/{*name}", get(dataset_page::<R, V>))
-        .route("/login", get(login_page::<R, V>).post(login::<R, V>))
-        .route("/logout", post(logout::<R, V>))
+        .route(
+            "/login",
+            get(auth::login_page::<R, V>).post(auth::login::<R, V>),
+        )
+        .route("/logout", post(auth::logout::<R, V>))
         .route("/api/v1/pools", get(api_pools::<R, V>))
         .route("/api/v1/inventory", get(api_inventory::<R, V>))
         .route("/history", get(history_page::<R, V>))
         .route("/api/v1/tasks", get(api_tasks::<R, V>))
-        .route("/api/v1/events", get(api_events::<R, V>))
+        .route("/api/v1/events", get(stream::api_events::<R, V>))
         .route("/api/v1/history", get(api_history::<R, V>))
-        .route("/api/v1/keepalive", post(keepalive::<R, V>))
-        .route("/pools/{name}/maintenance", post(preview::<R, V>))
-        .route("/maintenance/apply", post(apply::<R, V>))
+        .route("/api/v1/keepalive", post(auth::keepalive::<R, V>))
+        .route(
+            "/pools/{name}/maintenance",
+            post(maintenance::preview::<R, V>),
+        )
+        .route("/maintenance/apply", post(maintenance::apply::<R, V>))
         .route(
             "/changes/snapshot",
             post(datasets::preview_snapshot::<R, V>),
@@ -221,30 +219,11 @@ pub fn router<R: Runner, V: Verifier>(app: Arc<App<R, V>>) -> Router {
             post(datasets::preview_property::<R, V>),
         )
         .route("/changes/apply", post(datasets::apply::<R, V>))
-        .route("/api/v1/metrics", get(api_metrics::<R, V>))
+        .route("/api/v1/metrics", get(stream::api_metrics::<R, V>))
         .route("/static/tasks.js", get(|| async { js(SCRIPT) }))
         .route("/static/metrics.js", get(|| async { js(METRICS_SCRIPT) }))
         .route("/static/display.js", get(|| async { js(DISPLAY_SCRIPT) }))
         .with_state(app);
-    guarded(routes, port)
-}
-
-/// The demo router has no account, session store, verifier or host reader.
-pub fn demo_router(port: u16) -> Router {
-    let routes = Router::new()
-        .route("/", get(demo_dashboard))
-        .route("/pools/{name}", get(demo_pool))
-        .route("/datasets/{*name}", get(demo_dataset))
-        .route("/api/v1/pools", get(demo_api_pools))
-        .route("/api/v1/inventory", get(demo_api_inventory))
-        .route("/history", get(demo_history))
-        .route("/api/v1/tasks", get(demo_api_tasks))
-        .route("/api/v1/events", get(demo_events))
-        .route("/api/v1/history", get(demo_api_history))
-        .route("/api/v1/metrics", get(demo_metrics))
-        .route("/static/tasks.js", get(|| async { js(SCRIPT) }))
-        .route("/static/metrics.js", get(|| async { js(METRICS_SCRIPT) }))
-        .route("/static/display.js", get(|| async { js(DISPLAY_SCRIPT) }));
     guarded(routes, port)
 }
 
@@ -301,13 +280,6 @@ fn token(headers: &HeaderMap) -> Option<&str> {
         .filter_map(|v| v.to_str().ok())
         .flat_map(|v| v.split(';'))
         .find_map(|pair| pair.trim().strip_prefix(COOKIE)?.strip_prefix('='))
-}
-
-#[derive(Template)]
-#[template(path = "login.html")]
-struct LoginPage<'a> {
-    user: &'a str,
-    error: Option<&'a str>,
 }
 
 pub(crate) fn page(status: StatusCode, template: &impl Template) -> Response {
@@ -400,150 +372,6 @@ async fn dataset_page<R: Runner, V: Verifier>(
     live_page(&app, &headers, &uri, Target::Dataset(name)).await
 }
 
-fn demo_panel() -> Panel {
-    Panel::new(&demo::tasks(), None, false, false)
-}
-
-fn demo_frame<'a>(found: &'a Discovery, uri: Uri, title: &str) -> Frame<'a> {
-    Frame::new(found, None, uri.path().into(), title.into(), demo_panel())
-}
-
-async fn demo_dashboard(uri: Uri) -> Response {
-    let found = demo::discovery();
-    view::dashboard(&found, demo_frame(&found, uri, "Pools"))
-}
-
-async fn demo_pool(uri: Uri, Path(name): Path<String>) -> Response {
-    let found = demo::discovery();
-    view::pool(&found, demo_frame(&found, uri, &name), &name, None)
-}
-
-async fn demo_dataset(uri: Uri, Path(name): Path<String>) -> Response {
-    let found = demo::discovery();
-    view::dataset(
-        &found,
-        demo_frame(&found, uri, &name),
-        &name,
-        Ok(demo::snapshots(&name)),
-        Ok(Default::default()),
-        None,
-    )
-}
-
-async fn demo_history(uri: Uri) -> Response {
-    let found = demo::discovery();
-    let frame = demo_frame(&found, uri, "History");
-    view::history(&found, frame, &Ok(demo::history()))
-}
-
-fn demo_snapshot() -> live::Event {
-    live::Event {
-        seq: 0,
-        name: "snapshot",
-        data: json!({"epoch": "demo", "observed_at": null, "error": null, "tasks": demo::tasks()}),
-    }
-}
-
-async fn demo_api_tasks() -> Json<Value> {
-    Json(demo_snapshot().data)
-}
-
-async fn demo_api_history() -> Json<Value> {
-    Json(json!({"observed_at": null, "history": {"data": demo::history()}}))
-}
-
-/// One synthetic snapshot, then heartbeats. No hub, sampler or session.
-async fn demo_events() -> Response {
-    let snapshot = demo_snapshot();
-    follow(Follow {
-        queue: VecDeque::from([sse(String::from("demo-0"), &snapshot)]),
-        rx: None,
-        hub: None,
-        last: 0,
-        alive: Box::new(|| true),
-    })
-}
-
-async fn demo_api_pools() -> Json<serde_json::Value> {
-    Json(json!({"source": "demo", "observed_at": null, "pools": demo::pools()}))
-}
-
-async fn demo_api_inventory() -> Response {
-    inventory(&demo::discovery())
-}
-
-async fn login_page<R: Runner, V: Verifier>(
-    State(app): State<Arc<App<R, V>>>,
-    headers: HeaderMap,
-) -> Response {
-    if app.signed_in(&headers) {
-        return Redirect::to("/").into_response();
-    }
-    page(
-        StatusCode::OK,
-        &LoginPage {
-            user: &app.account.name,
-            error: None,
-        },
-    )
-}
-
-#[derive(Deserialize)]
-struct LoginForm {
-    password: String,
-}
-
-async fn login<R: Runner, V: Verifier>(
-    State(app): State<Arc<App<R, V>>>,
-    Form(form): Form<LoginForm>,
-) -> Response {
-    let password = Password::from(form.password);
-    let worker = app.clone();
-    let result =
-        tokio::task::spawn_blocking(move || worker.verifier.verify(&worker.account, password))
-            .await
-            .unwrap_or(Err(LoginError::Unavailable(-1)));
-    let user = &app.account.name;
-    match result {
-        Ok(()) => match app.sessions().create(Instant::now().into_std()) {
-            Ok(token) => {
-                let cookie = format!("{COOKIE}={token}; Path=/; HttpOnly; SameSite=Strict");
-                ([(header::SET_COOKIE, cookie)], Redirect::to("/")).into_response()
-            }
-            Err(_) => {
-                eprintln!("login: cannot read /dev/urandom");
-                StatusCode::INTERNAL_SERVER_ERROR.into_response()
-            }
-        },
-        Err(LoginError::Unavailable(code)) => {
-            eprintln!("login: PAM unavailable (code {code})");
-            let error = Some("Sign-in is unavailable on this host. See the server log.");
-            page(StatusCode::SERVICE_UNAVAILABLE, &LoginPage { user, error })
-        }
-        Err(denied) => {
-            eprintln!("login: denied ({denied:?})");
-            page(
-                StatusCode::UNAUTHORIZED,
-                &LoginPage {
-                    user,
-                    error: Some("Sign-in failed."),
-                },
-            )
-        }
-    }
-}
-
-async fn logout<R: Runner, V: Verifier>(
-    State(app): State<Arc<App<R, V>>>,
-    headers: HeaderMap,
-) -> Response {
-    if let Some(token) = token(&headers) {
-        app.sessions().remove(token);
-    }
-    let cookie = format!("{COOKIE}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0");
-    ([(header::SET_COOKIE, cookie)], Redirect::to("/login")).into_response()
-}
-
 async fn api_pools<R: Runner, V: Verifier>(
     State(app): State<Arc<App<R, V>>>,
     headers: HeaderMap,
@@ -628,48 +456,7 @@ async fn api_tasks<R: Runner, V: Verifier>(
     Json(app.hub.snapshot().data).into_response()
 }
 
-/// A visible task panel counts as activity (ADR 0018).
-async fn keepalive<R: Runner, V: Verifier>(
-    State(app): State<Arc<App<R, V>>>,
-    headers: HeaderMap,
-) -> Response {
-    if !app.signed_in(&headers) {
-        return unauthenticated();
-    }
-    StatusCode::NO_CONTENT.into_response()
-}
-
 impl<R: Runner, V: Verifier> App<R, V> {
-    /// Controls from the shared sample; a preview re-reads before planning.
-    fn maintenance(&self, found: &Discovery, pool: &str) -> Option<Maintenance> {
-        let guid = found
-            .pools
-            .as_ref()
-            .ok()?
-            .iter()
-            .find(|p| p.name == pool)?
-            .guid;
-        let (tasks, _, error) = self.hub.tasks();
-        if error.is_some() || !maintenance::valid_pool_name(pool) {
-            return None;
-        }
-        let tasks: Vec<_> = tasks.into_iter().filter(|t| t.pool == pool).collect();
-        // Work under this name with another GUID means the pool was replaced.
-        if tasks.iter().any(|t| t.pool_guid != guid) {
-            return None;
-        }
-        Some(Maintenance::new(
-            pool,
-            &maintenance::summarize(guid, &tasks),
-        ))
-    }
-
-    /// A fresh unprivileged reading of one pool's state.
-    async fn observe(&self, pool: &str) -> Result<Option<Observed>, ReadError> {
-        let status = self.runner.run(Query::TaskStatus).await;
-        maintenance::observe(status.capture(), pool)
-    }
-
     /// Render a maintenance page inside the usual frame.
     async fn outcome(&self, status: StatusCode, outcome: Outcome) -> Response {
         let found = self.read().await;
@@ -682,24 +469,6 @@ impl<R: Runner, V: Verifier> App<R, V> {
             panel,
         );
         view::outcome(&found, frame, status, outcome)
-    }
-
-    /// Store a plan for this session, dropping expired ones.
-    fn plan(&self, session: &str, op: Op, pool: &str, expect: Observed) -> Option<String> {
-        let id = crate::session::random_token().ok()?;
-        let mut plans = self.plans.lock().unwrap_or_else(|p| p.into_inner());
-        plans.retain(|_, plan| plan.created.elapsed() < PLAN_LIFETIME);
-        plans.insert(
-            id.clone(),
-            Plan {
-                session: session.into(),
-                op,
-                pool: pool.into(),
-                expect,
-                created: Instant::now(),
-            },
-        );
-        Some(id)
     }
 }
 
@@ -751,380 +520,6 @@ fn refusal(reason: Reason) -> &'static str {
             "The helper did not accept the request. Restart serve and the helper from the same zfsui build."
         }
     }
-}
-
-#[derive(Deserialize)]
-struct PreviewForm {
-    op: String,
-}
-
-/// Build a plan from a fresh reading and show what Apply would run.
-async fn preview<R: Runner, V: Verifier>(
-    State(app): State<Arc<App<R, V>>>,
-    headers: HeaderMap,
-    Path(pool): Path<String>,
-    Form(form): Form<PreviewForm>,
-) -> Response {
-    let Some(session) = token(&headers)
-        .filter(|_| app.signed_in(&headers))
-        .map(str::to_owned)
-    else {
-        return unauthenticated();
-    };
-    let Some(socket) = app.writes.get() else {
-        return (StatusCode::FORBIDDEN, "serve runs with --read-only.\n").into_response();
-    };
-    let (Some(op), true) = (Op::parse(&form.op), maintenance::valid_pool_name(&pool)) else {
-        return (StatusCode::BAD_REQUEST, "Unknown operation or pool name.\n").into_response();
-    };
-    planned(&app, &session, socket, op, &pool).await
-}
-
-async fn planned<R: Runner, V: Verifier>(
-    app: &App<R, V>,
-    session: &str,
-    socket: &std::path::Path,
-    op: Op,
-    pool: &str,
-) -> Response {
-    let mut outcome = blank(pool, "Review");
-    let (preview, observed) = match crate::preview::maintenance(&app.runner, op, pool).await {
-        Ok(previewed) => previewed,
-        Err(refusal) => {
-            outcome.heading = refusal.heading;
-            outcome.problem = Some(refusal.problem);
-            outcome.state = refusal.state;
-            return app.outcome(datasets::status(refusal.kind), outcome).await;
-        }
-    };
-    outcome.heading = preview.heading;
-    outcome.state = preview.state;
-    match helper::call(socket, &HelperRequest::hello()).await {
-        Ok(hello) if hello.ok && !hello.read_only => {}
-        Ok(_) => {
-            outcome.problem = Some(refusal(Reason::ReadOnly).into());
-            return app.outcome(StatusCode::SERVICE_UNAVAILABLE, outcome).await;
-        }
-        Err(Unreachable::NotRunning) => {
-            outcome.problem = Some(
-                "No helper is running for your account. Start it in a second terminal with `sudo zfsui helper`, then preview again."
-                    .into(),
-            );
-            outcome.retry = Some(Control::new(pool, op, &observed));
-            return app.outcome(StatusCode::SERVICE_UNAVAILABLE, outcome).await;
-        }
-        Err(Unreachable::NoAnswer) => {
-            outcome.problem = Some("The helper did not answer. Nothing was planned.".into());
-            return app.outcome(StatusCode::SERVICE_UNAVAILABLE, outcome).await;
-        }
-    }
-    outcome.message = Some(preview.message);
-    outcome.command = Some(preview.command);
-    outcome.plan = app.plan(session, op, pool, observed);
-    if outcome.plan.is_none() {
-        outcome.problem = Some("Could not create a plan. Nothing was planned.".into());
-        return app
-            .outcome(StatusCode::INTERNAL_SERVER_ERROR, outcome)
-            .await;
-    }
-    app.outcome(StatusCode::OK, outcome).await
-}
-
-#[derive(Deserialize)]
-struct ApplyForm {
-    plan: String,
-}
-
-/// Apply a plan once, after checking it is this session's, recent and still true.
-async fn apply<R: Runner, V: Verifier>(
-    State(app): State<Arc<App<R, V>>>,
-    headers: HeaderMap,
-    Form(form): Form<ApplyForm>,
-) -> Response {
-    let Some(session) = token(&headers)
-        .filter(|_| app.signed_in(&headers))
-        .map(str::to_owned)
-    else {
-        return unauthenticated();
-    };
-    let Some(socket) = app.writes.get() else {
-        return (StatusCode::FORBIDDEN, "serve runs with --read-only.\n").into_response();
-    };
-    // Taking it under the lock makes every plan single-use, even across tabs.
-    // Another session can neither use nor discard it.
-    let plan = {
-        let mut plans = app.plans.lock().unwrap_or_else(|p| p.into_inner());
-        match plans.get(&form.plan) {
-            Some(plan) if plan.session == session => plans.remove(&form.plan),
-            _ => None,
-        }
-    };
-    let Some(plan) = plan else {
-        let mut outcome = blank("", "Plan not available");
-        outcome.problem = Some(
-            "This plan was already applied, belongs to another session or no longer exists. Nothing ran."
-                .into(),
-        );
-        return app.outcome(StatusCode::GONE, outcome).await;
-    };
-    let retry = |observed: &Observed| Some(Control::new(&plan.pool, plan.op, observed));
-    let mut outcome = blank(&plan.pool, plan.op.label(&plan.expect));
-    if plan.created.elapsed() >= PLAN_LIFETIME {
-        outcome.problem = Some("The preview is older than two minutes. Nothing ran.".into());
-        outcome.retry = retry(&plan.expect);
-        return app.outcome(StatusCode::CONFLICT, outcome).await;
-    }
-    match app.observe(&plan.pool).await {
-        Ok(Some(now)) if now == plan.expect => {}
-        Ok(Some(now)) => {
-            outcome.problem = Some(refusal(Reason::Stale).into());
-            outcome.state = maintenance::describe(&now);
-            outcome.retry = retry(&now);
-            return app.outcome(StatusCode::CONFLICT, outcome).await;
-        }
-        Ok(None) => {
-            outcome.problem = Some(refusal(Reason::UnknownPool).into());
-            return app.outcome(StatusCode::CONFLICT, outcome).await;
-        }
-        Err(error) => {
-            outcome.problem = Some(format!(
-                "Could not read pool status: {}. Nothing ran.",
-                view::describe(error)
-            ));
-            return app.outcome(StatusCode::BAD_GATEWAY, outcome).await;
-        }
-    }
-    let answer = helper::call(
-        socket,
-        &HelperRequest::apply(plan.op, &plan.pool, plan.expect.clone()),
-    )
-    .await;
-    // Let the task panel show the result without waiting for the next sample.
-    app.hub.sample(&app.runner).await;
-    let status = match answer {
-        Ok(response) => {
-            if let Some(observed) = &response.observed {
-                outcome.state = maintenance::describe(observed);
-            }
-            match response.reason {
-                None => {
-                    outcome.heading = format!("Done: {}", plan.op.label(&plan.expect));
-                    outcome.message =
-                        Some("The helper ran the command. The task panel follows the work.".into());
-                    StatusCode::OK
-                }
-                Some(reason) => {
-                    outcome.problem = Some(refusal(reason).into());
-                    if reason == Reason::Stale {
-                        outcome.retry = response.observed.as_ref().and_then(retry);
-                    }
-                    if reason == Reason::CommandFailed {
-                        StatusCode::BAD_GATEWAY
-                    } else {
-                        StatusCode::CONFLICT
-                    }
-                }
-            }
-        }
-        Err(Unreachable::NotRunning) => {
-            outcome.problem = Some("No helper is running for your account. Nothing ran.".into());
-            StatusCode::SERVICE_UNAVAILABLE
-        }
-        Err(Unreachable::NoAnswer) => {
-            // The command may have run; never claim either way.
-            outcome.problem = Some(
-                "The helper did not answer in time. Check the pool and the task panel before trying again."
-                    .into(),
-            );
-            StatusCode::GATEWAY_TIMEOUT
-        }
-    };
-    app.outcome(status, outcome).await
-}
-
-/// Sample on a short interval while work runs, otherwise rarely, while anyone listens.
-async fn keep_sampling<R: Runner, V: Verifier>(app: Arc<App<R, V>>) {
-    loop {
-        let wait = if app.hub.busy() {
-            live::BUSY
-        } else {
-            live::IDLE
-        };
-        tokio::time::sleep(wait).await;
-        if !app.hub.keep_sampling() {
-            break;
-        }
-        app.hub.sample(&app.runner).await;
-    }
-}
-
-/// Tasks over SSE: a snapshot or the missed events first, then changes.
-async fn api_events<R: Runner, V: Verifier>(
-    State(app): State<Arc<App<R, V>>>,
-    headers: HeaderMap,
-) -> Response {
-    let Some(token) = token(&headers)
-        .filter(|t| app.session_valid(t))
-        .map(str::to_owned)
-    else {
-        return unauthenticated();
-    };
-    // Subscribe before reading state so no event falls between the two.
-    let rx = app.hub.receiver();
-    let last_id = headers.get("last-event-id").and_then(|v| v.to_str().ok());
-    let hub = app.hub.clone();
-    let (queue, last) = match hub.resume(last_id) {
-        Resume::Replay { through, events } => {
-            app.fresh_tasks().await;
-            let queue = events.iter().map(|e| sse(hub.id(e.seq), e)).collect();
-            (queue, through)
-        }
-        Resume::Snapshot => {
-            if last_id.is_some() {
-                hub.sample(&app.runner).await;
-            } else {
-                app.fresh_tasks().await;
-            }
-            let snapshot = hub.snapshot();
-            (
-                VecDeque::from([sse(hub.id(snapshot.seq), &snapshot)]),
-                snapshot.seq,
-            )
-        }
-    };
-    if hub.start_sampling() {
-        tokio::spawn(keep_sampling(app.clone()));
-    }
-    follow(Follow {
-        queue,
-        rx: Some(rx),
-        hub: Some(hub),
-        last,
-        alive: Box::new(move || app.session_valid(&token)),
-    })
-}
-
-fn sse(id: String, event: &live::Event) -> SseEvent {
-    SseEvent::default()
-        .id(id)
-        .event(event.name)
-        .data(event.data.to_string())
-}
-
-struct Follow {
-    queue: VecDeque<SseEvent>,
-    rx: Option<broadcast::Receiver<Arc<live::Event>>>,
-    hub: Option<Arc<Hub>>,
-    /// Highest sequence already queued; older broadcasts are duplicates.
-    last: u64,
-    alive: Box<dyn Fn() -> bool + Send>,
-}
-
-fn follow(state: Follow) -> Response {
-    let stream = futures_util::stream::unfold(state, |mut f| async move {
-        loop {
-            if !(f.alive)() {
-                return None;
-            }
-            if let Some(event) = f.queue.pop_front() {
-                return Some((Ok::<_, Infallible>(event), f));
-            }
-            let received = match f.rx.as_mut() {
-                Some(rx) => tokio::time::timeout(HEARTBEAT, rx.recv()).await.ok(),
-                None => {
-                    tokio::time::sleep(HEARTBEAT).await;
-                    None
-                }
-            };
-            let (Some(received), Some(hub)) = (received, f.hub.clone()) else {
-                if !(f.alive)() {
-                    return None;
-                }
-                return Some((Ok(SseEvent::default().comment("heartbeat")), f));
-            };
-            match received {
-                Ok(event) if event.seq <= f.last => {}
-                Ok(event) => {
-                    f.last = event.seq;
-                    f.queue.push_back(sse(hub.id(event.seq), &event));
-                }
-                // Too slow for the bounded queue: start over from the current state.
-                Err(broadcast::error::RecvError::Lagged(_)) => {
-                    let snapshot = hub.snapshot();
-                    f.last = snapshot.seq;
-                    f.queue.push_back(sse(hub.id(snapshot.seq), &snapshot));
-                }
-                Err(broadcast::error::RecvError::Closed) => return None,
-            }
-        }
-    });
-    Sse::new(stream).into_response()
-}
-
-/// Live host load for dashboards. The stream is not session activity (ADR 0020).
-async fn api_metrics<R: Runner, V: Verifier>(
-    State(app): State<Arc<App<R, V>>>,
-    headers: HeaderMap,
-) -> Response {
-    let Some(token) = token(&headers)
-        .filter(|t| app.session_valid(t))
-        .map(str::to_owned)
-    else {
-        return unauthenticated();
-    };
-    let rx = app.metrics.subscribe(app.reader.clone());
-    latest(rx, Box::new(move || app.session_valid(&token)))
-}
-
-/// One synthetic sample, then heartbeats. No collector or session.
-async fn demo_metrics() -> Response {
-    let (_tx, rx) = tokio::sync::watch::channel(Some(Arc::new(demo::metrics())));
-    latest(rx, Box::new(|| true))
-}
-
-/// Send the newest sample whenever it changes; intermediate values are skipped.
-fn latest(
-    rx: tokio::sync::watch::Receiver<Option<Arc<Value>>>,
-    alive: Box<dyn Fn() -> bool + Send>,
-) -> Response {
-    let stream =
-        futures_util::stream::unfold((rx, alive, true), |(mut rx, alive, first)| async move {
-            loop {
-                if !alive() {
-                    return None;
-                }
-                let ready = first && rx.borrow().is_some();
-                if !ready {
-                    match tokio::time::timeout(HEARTBEAT, rx.changed()).await {
-                        Ok(Ok(())) => {}
-                        // The demo's sender is gone after its single sample.
-                        Ok(Err(_)) => {
-                            tokio::time::sleep(HEARTBEAT).await;
-                            if !alive() {
-                                return None;
-                            }
-                            let event = SseEvent::default().comment("heartbeat");
-                            return Some((Ok::<_, Infallible>(event), (rx, alive, false)));
-                        }
-                        Err(_) => {
-                            if !alive() {
-                                return None;
-                            }
-                            let event = SseEvent::default().comment("heartbeat");
-                            return Some((Ok(event), (rx, alive, false)));
-                        }
-                    }
-                }
-                let sample = rx.borrow_and_update().clone();
-                if let Some(sample) = sample {
-                    let event = SseEvent::default()
-                        .event("metrics")
-                        .data(sample.to_string());
-                    return Some((Ok(event), (rx, alive, false)));
-                }
-            }
-        });
-    Sse::new(stream).into_response()
 }
 
 fn unauthenticated() -> Response {

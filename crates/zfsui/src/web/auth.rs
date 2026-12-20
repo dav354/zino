@@ -1,0 +1,104 @@
+//! Sign-in, sign-out and session keepalive with the invoking account (ADR 0013).
+
+use std::sync::Arc;
+use tokio::time::Instant;
+
+use askama::Template;
+use axum::extract::{Form, State};
+use axum::http::{HeaderMap, StatusCode, header};
+use axum::response::{IntoResponse, Redirect, Response};
+use serde::Deserialize;
+
+use super::{App, COOKIE, Verifier, page, token, unauthenticated};
+use crate::host::Runner;
+use crate::pam::{LoginError, Password};
+
+#[derive(Template)]
+#[template(path = "login.html")]
+struct LoginPage<'a> {
+    user: &'a str,
+    error: Option<&'a str>,
+}
+
+pub(super) async fn login_page<R: Runner, V: Verifier>(
+    State(app): State<Arc<App<R, V>>>,
+    headers: HeaderMap,
+) -> Response {
+    if app.signed_in(&headers) {
+        return Redirect::to("/").into_response();
+    }
+    page(
+        StatusCode::OK,
+        &LoginPage {
+            user: &app.account.name,
+            error: None,
+        },
+    )
+}
+
+#[derive(Deserialize)]
+pub(super) struct LoginForm {
+    password: String,
+}
+
+pub(super) async fn login<R: Runner, V: Verifier>(
+    State(app): State<Arc<App<R, V>>>,
+    Form(form): Form<LoginForm>,
+) -> Response {
+    let password = Password::from(form.password);
+    let worker = app.clone();
+    let result =
+        tokio::task::spawn_blocking(move || worker.verifier.verify(&worker.account, password))
+            .await
+            .unwrap_or(Err(LoginError::Unavailable(-1)));
+    let user = &app.account.name;
+    match result {
+        Ok(()) => match app.sessions().create(Instant::now().into_std()) {
+            Ok(token) => {
+                let cookie = format!("{COOKIE}={token}; Path=/; HttpOnly; SameSite=Strict");
+                ([(header::SET_COOKIE, cookie)], Redirect::to("/")).into_response()
+            }
+            Err(_) => {
+                eprintln!("login: cannot read /dev/urandom");
+                StatusCode::INTERNAL_SERVER_ERROR.into_response()
+            }
+        },
+        Err(LoginError::Unavailable(code)) => {
+            eprintln!("login: PAM unavailable (code {code})");
+            let error = Some("Sign-in is unavailable on this host. See the server log.");
+            page(StatusCode::SERVICE_UNAVAILABLE, &LoginPage { user, error })
+        }
+        Err(denied) => {
+            eprintln!("login: denied ({denied:?})");
+            page(
+                StatusCode::UNAUTHORIZED,
+                &LoginPage {
+                    user,
+                    error: Some("Sign-in failed."),
+                },
+            )
+        }
+    }
+}
+
+pub(super) async fn logout<R: Runner, V: Verifier>(
+    State(app): State<Arc<App<R, V>>>,
+    headers: HeaderMap,
+) -> Response {
+    if let Some(token) = token(&headers) {
+        app.sessions().remove(token);
+    }
+    let cookie = format!("{COOKIE}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0");
+    ([(header::SET_COOKIE, cookie)], Redirect::to("/login")).into_response()
+}
+
+/// A visible task panel counts as activity (ADR 0018).
+pub(super) async fn keepalive<R: Runner, V: Verifier>(
+    State(app): State<Arc<App<R, V>>>,
+    headers: HeaderMap,
+) -> Response {
+    if !app.signed_in(&headers) {
+        return unauthenticated();
+    }
+    StatusCode::NO_CONTENT.into_response()
+}
