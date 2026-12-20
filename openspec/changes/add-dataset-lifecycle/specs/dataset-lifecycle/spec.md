@@ -1,0 +1,105 @@
+## ADDED Requirements
+
+### Requirement: Create filesystems and volumes
+
+The explorer SHALL create a filesystem or volume below a granted filesystem through a reviewed plan that lists every explicit property and the native command. Presets SHALL only propose explicit values the operator can remove and SHALL NOT copy inherited values.
+
+#### Scenario: Filesystem from a preset
+
+- **WHEN** the operator chooses the Media preset for `tank/media/films` and applies the plan
+- **THEN** the preview shows `recordsize=1M` and `atime=off` as local choices, compression as inherited, and the created filesystem reports exactly those local values
+
+#### Scenario: Volume
+
+- **WHEN** the operator creates `tank/media/vm-disk` with a size and the VM volume preset
+- **THEN** one `zfs create -V` runs, and the volume reports the reviewed size and block size
+
+#### Scenario: Invalid or occupied name
+
+- **WHEN** the name is taken, contains an invalid component or option prefix, lies outside the grant or below a volume
+- **THEN** no plan is issued
+
+### Requirement: Destroy with typed confirmation
+
+The explorer SHALL destroy a dataset without child datasets, together with its own snapshots, or snapshots by name, only after the operator types the full target name. The preview SHALL list everything that will be lost and SHALL refuse targets with holds or dependent clones.
+
+#### Scenario: Leaf dataset with snapshots
+
+- **WHEN** the operator types `tank/media/old` for a filesystem with two snapshots and applies the plan
+- **THEN** the dataset and both snapshots are gone and nothing else changed
+
+#### Scenario: Blocked destroy
+
+- **WHEN** the target is the grant root, has child datasets, or it or one of its snapshots has a hold or a dependent clone
+- **THEN** the preview names the blocker and no plan is issued
+
+#### Scenario: Recursive snapshot destroy
+
+- **WHEN** the operator destroys `tank/media@old` with descendants and the set of affected snapshots changes after review
+- **THEN** the plan is refused without destroying anything
+
+### Requirement: Clones and rollback
+
+The explorer SHALL create a clone of a snapshot inside the grant and SHALL roll a dataset back to a snapshot. Rolling back past newer snapshots SHALL require typed confirmation and list them; it SHALL NOT destroy clones.
+
+#### Scenario: Roll back to the latest snapshot
+
+- **WHEN** a file was changed after `tank/media/docs@before` and the operator rolls back
+- **THEN** the file has its content from the snapshot and the preview had stated that later writes are lost
+
+#### Scenario: Newer snapshots
+
+- **WHEN** newer snapshots exist and one has a dependent clone or a hold
+- **THEN** no plan is issued; without such dependents the preview lists each newer snapshot that `-r` will destroy
+
+#### Scenario: Clone
+
+- **WHEN** the operator clones `tank/media@daily` to `tank/media/check`
+- **THEN** the clone appears with that origin and the snapshot can no longer be destroyed without first removing the clone
+
+### Requirement: Compare snapshots and restore a file
+
+The explorer SHALL show the changes between two snapshots of a dataset or between a snapshot and the live dataset, and SHALL restore one regular file from a snapshot to a new name in the same directory and verify its contents.
+
+#### Scenario: Restore a test file
+
+- **WHEN** a test file was deleted after `tank/media/docs@daily` and the operator restores it as `report.restored`
+- **THEN** the new file has the same contents, owner, group, mode and modification time as in the snapshot, and the result reports the verified size
+
+#### Scenario: Unsafe restore
+
+- **WHEN** the source is a symlink, a directory, crosses a mount, exceeds the size limit or the target name exists
+- **THEN** nothing is written and the preview explains why
+
+#### Scenario: Compare
+
+- **WHEN** the operator compares two snapshots
+- **THEN** created, removed, modified and renamed entries appear with sanitized names, the list is bounded and a truncated list says so
+
+### Requirement: Encryption and keys
+
+The explorer SHALL create passphrase-encrypted filesystems and load, unload and change keys, accepting the passphrase only at Apply and never storing, logging or returning it.
+
+#### Scenario: Encrypted filesystem
+
+- **WHEN** the operator creates `tank/media/private` with a passphrase entered twice at Apply
+- **THEN** it is an encryption root with its key loaded, and neither the plan, the result, the logs nor pool history contain the passphrase
+
+#### Scenario: Unload and load
+
+- **WHEN** the operator unloads the key of an unused encryption root and later loads it with the passphrase
+- **THEN** the filesystem is unmounted and locked in between, and mounted again afterwards
+
+#### Scenario: Wrong passphrase or busy filesystem
+
+- **WHEN** the passphrase is wrong or the filesystem is busy
+- **THEN** the key state is unchanged and the result says so without the native diagnostic
+
+### Requirement: Reset overrides below a dataset
+
+The explorer SHALL remove local values of `compression`, `atime` or `recordsize` from a dataset and its descendants with one recursive `zfs inherit`, previewing every override removed and the value each dataset will inherit.
+
+#### Scenario: Reset a branch
+
+- **WHEN** two descendants of `tank/media` set `compression` locally and the operator resets it
+- **THEN** the preview lists both with the value they will inherit, and afterwards no descendant reports a local value

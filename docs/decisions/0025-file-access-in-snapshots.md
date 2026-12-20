@@ -1,0 +1,28 @@
+# 0025. Compare snapshots and restore files through the helper
+
+**Status:** Proposed
+
+## Context
+
+The 0.3 exit criterion is a restored test file with verified contents. `zfs diff` needs privileges the foreground account usually lacks, and files in `.zfs/snapshot` keep their original owners and modes. Until now the helper ran only fixed `zpool` and `zfs` commands; it never opened files or returned file names. Restoring a file as root by path is exposed to symlinks, renames and races with other users of the dataset.
+
+## Decision
+
+Within a `--datasets` grant, the helper may:
+
+- run `zfs diff -H` between two snapshots of one dataset, or between a snapshot and its live dataset, and return a bounded, sanitized list of changes;
+- copy one regular file from a snapshot of a granted, mounted filesystem to a new name in the same directory of the live filesystem, never replacing an existing entry, then compare the contents of source and copy.
+
+Resolve every path from the dataset's mountpoint with `openat2` and `RESOLVE_BENEATH`, `RESOLVE_NO_SYMLINKS` and `RESOLVE_NO_XDEV`. Create the target with `O_EXCL`. Keep the owner, group, mode and modification time, but no other attributes. Bound file size and diff output. The browser sends names, never paths outside the dataset. Directory restore, overwriting in place and copying across datasets are not part of this decision.
+
+## Alternatives
+
+- Asking the operator to copy files with `cp` from `.zfs/snapshot` keeps the helper smaller but does not meet the exit criterion for operators without access to the file.
+- Rolling back the dataset restores the file but discards newer data; it is offered separately with its own confirmation.
+- `zfs allow diff` would delegate the comparison persistently, outside the foreground deployment's ownership boundary.
+
+## Consequences
+
+The helper reads file names and contents as root. Anyone under the operator's UID can therefore list changed names and duplicate files within the granted subtree while it runs. The copy can fill the dataset, so the preview shows the size and available space. Extended attributes, ACLs and sparse regions are not preserved and the preview says so.
+
+Keep this decision proposed until the [dataset lifecycle change](../../openspec/changes/add-dataset-lifecycle/design.md) has guest evidence for path resolution, refused symlinks and mount crossings, existing targets and verified contents.

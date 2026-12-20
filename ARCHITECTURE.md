@@ -138,28 +138,31 @@ Exercise concurrency, full filesystem, unavailable remote, missing mount, lost p
 
 ## Decision index
 
-| ADR                                                         | Status   | Subject                                        |
-| ----------------------------------------------------------- | -------- | ---------------------------------------------- |
-| [0001](docs/decisions/0001-rust-single-binary.md)           | Accepted | Rust and embedded UI                           |
-| [0002](docs/decisions/0002-system-as-source-of-truth.md)    | Accepted | Native state is authoritative                  |
-| [0003](docs/decisions/0003-zfs-cli-over-libzfs.md)          | Accepted | Structured CLI before library bindings         |
-| [0004](docs/decisions/0004-privilege-separation.md)         | Accepted | Separate HTTP and privileged operations        |
-| [0005](docs/decisions/0005-native-configuration-dropins.md) | Accepted | Only own native fragments                      |
-| [0006](docs/decisions/0006-systemd-task-management.md)      | Proposed | Native schedules through systemd               |
-| [0007](docs/decisions/0007-git-configuration-history.md)    | Proposed | Optional sanitized Git history                 |
-| [0008](docs/decisions/0008-linux-first-portability.md)      | Accepted | Debian reference and capability-based ports    |
-| [0009](docs/decisions/0009-oidc-authentication.md)          | Proposed | Delegated authentication and recovery          |
-| [0010](docs/decisions/0010-nix-development-environment.md)  | Accepted | Nix for development, not deployment            |
-| [0011](docs/decisions/0011-standalone-over-cockpit.md)      | Accepted | Standalone application over a Cockpit module   |
-| [0012](docs/decisions/0012-pool-summary-parser.md)          | Accepted | Pool summary JSON and empty listings           |
-| [0013](docs/decisions/0013-foreground-login.md)             | Accepted | Foreground login as the invoking account       |
-| [0014](docs/decisions/0014-pam-binding.md)                  | Accepted | Minimal in-tree PAM binding                    |
-| [0015](docs/decisions/0015-web-stack.md)                    | Accepted | Axum, Tokio and Askama; Debian build toolchain |
-| [0016](docs/decisions/0016-observe-native-work.md)          | Accepted | Unprivileged task observation                  |
-| [0017](docs/decisions/0017-stream-dependency.md)            | Accepted | `futures-util` for server-sent events          |
-| [0018](docs/decisions/0018-visible-panel-activity.md)       | Accepted | Visible task panel counts as session activity  |
-| [0019](docs/decisions/0019-local-monitoring-cli.md)         | Accepted | Local readers for monitoring commands          |
-| [0020](docs/decisions/0020-dashboard-metrics-stream.md)     | Accepted | Separate dashboard metrics stream              |
-| [0021](docs/decisions/0021-built-in-palettes.md)            | Accepted | Built-in palettes with original colors         |
-| [0022](docs/decisions/0022-foreground-helper.md)            | Accepted | Foreground write helper started with sudo      |
-| [0023](docs/decisions/0023-dataset-write-scope.md)          | Accepted | Explicit dataset subtree for writes            |
+| ADR                                                         | Status   | Subject                                                 |
+| ----------------------------------------------------------- | -------- | ------------------------------------------------------- |
+| [0001](docs/decisions/0001-rust-single-binary.md)           | Accepted | Rust and embedded UI                                    |
+| [0002](docs/decisions/0002-system-as-source-of-truth.md)    | Accepted | Native state is authoritative                           |
+| [0003](docs/decisions/0003-zfs-cli-over-libzfs.md)          | Accepted | Structured CLI before library bindings                  |
+| [0004](docs/decisions/0004-privilege-separation.md)         | Accepted | Separate HTTP and privileged operations                 |
+| [0005](docs/decisions/0005-native-configuration-dropins.md) | Accepted | Only own native fragments                               |
+| [0006](docs/decisions/0006-systemd-task-management.md)      | Proposed | Native schedules through systemd                        |
+| [0007](docs/decisions/0007-git-configuration-history.md)    | Proposed | Optional sanitized Git history                          |
+| [0008](docs/decisions/0008-linux-first-portability.md)      | Accepted | Debian reference and capability-based ports             |
+| [0009](docs/decisions/0009-oidc-authentication.md)          | Proposed | Delegated authentication and recovery                   |
+| [0010](docs/decisions/0010-nix-development-environment.md)  | Accepted | Nix for development, not deployment                     |
+| [0011](docs/decisions/0011-standalone-over-cockpit.md)      | Accepted | Standalone application over a Cockpit module            |
+| [0012](docs/decisions/0012-pool-summary-parser.md)          | Accepted | Pool summary JSON and empty listings                    |
+| [0013](docs/decisions/0013-foreground-login.md)             | Accepted | Foreground login as the invoking account                |
+| [0014](docs/decisions/0014-pam-binding.md)                  | Accepted | Minimal in-tree PAM binding                             |
+| [0015](docs/decisions/0015-web-stack.md)                    | Accepted | Axum, Tokio and Askama; Debian build toolchain          |
+| [0016](docs/decisions/0016-observe-native-work.md)          | Accepted | Unprivileged task observation                           |
+| [0017](docs/decisions/0017-stream-dependency.md)            | Accepted | `futures-util` for server-sent events                   |
+| [0018](docs/decisions/0018-visible-panel-activity.md)       | Accepted | Visible task panel counts as session activity           |
+| [0019](docs/decisions/0019-local-monitoring-cli.md)         | Accepted | Local readers for monitoring commands                   |
+| [0020](docs/decisions/0020-dashboard-metrics-stream.md)     | Accepted | Separate dashboard metrics stream                       |
+| [0021](docs/decisions/0021-built-in-palettes.md)            | Accepted | Built-in palettes with original colors                  |
+| [0022](docs/decisions/0022-foreground-helper.md)            | Accepted | Foreground write helper started with sudo               |
+| [0023](docs/decisions/0023-dataset-write-scope.md)          | Accepted | Explicit dataset subtree for writes                     |
+| [0024](docs/decisions/0024-pool-and-disk-grants.md)         | Proposed | Pool and disk grants by explicit name                   |
+| [0025](docs/decisions/0025-file-access-in-snapshots.md)     | Proposed | Snapshot comparison and file restore through the helper |
+| [0026](docs/decisions/0026-encryption-key-input.md)         | Proposed | Encryption passphrases only at Apply                    |

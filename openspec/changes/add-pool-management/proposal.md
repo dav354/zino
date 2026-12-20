@@ -1,0 +1,33 @@
+# Manage pools and their devices
+
+**Status: proposed for [0.3](../../../ROADMAP.md#03--controlled-zfs-writes) after the [dataset lifecycle](../add-dataset-lifecycle/proposal.md). Scope and open questions need review before the lab probe.**
+
+## Why
+
+Pools and disks are where a mistake costs the most. Operators need to create a pool from fresh disks, move a pool between hosts, replace a failed disk and grow a pool, without guessing which `/dev/sdX` is which. The 0.3 exit criterion requires refusing attempts against system disks and testing interruption and failure, not only success.
+
+## What Changes
+
+- Grant pool and disk operations with literal `--pool NAME` and `--disk /dev/disk/by-id/ID` helper options ([ADR 0024](../../../docs/decisions/0024-pool-and-disk-grants.md)). Existing helper commands gain nothing.
+- List disks with stable identities and why each is unavailable: system, boot or swap disk, mounted, member of a pool, partitioned or carrying a signature.
+- Create mirror and RAIDZ pools from granted disks with a deterministic comparison of usable capacity, failure tolerance and expansion limits, typed confirmation and an Advanced section for `ashift`, `compatibility` and `autotrim`.
+- Optional hardware checks: SMART health and attributes, mixed sizes, sector sizes and USB bridges, reported as evidence, never as a verdict.
+- Import and export granted pools, showing mounted datasets, shares, swap and other consumers first.
+- Replace, offline, online, attach and detach devices, add a VDEV and expand a RAIDZ VDEV; follow resilver and expansion in the task panel.
+- Trial Ubuntu LTS in the VM matrix.
+- Not in this change: destroying pools, removing top-level VDEVs, special, log and cache VDEVs, wiping disks, enclosure maps and locate LEDs, feature upgrades and multi-user roles (0.5).
+
+## Capabilities
+
+### New Capabilities
+
+- `pool-management`: [Disks, layouts, import, export and device operations](specs/pool-management/spec.md).
+
+### Modified Capabilities
+
+- `write-helper`: [Pool and disk grants](specs/write-helper/spec.md).
+- `explorer-access`: [Helper startup options](specs/explorer-access/spec.md).
+
+## Impact
+
+New helper options and typed pool requests, disk and import readings, new pages and forms, task observation for RAIDZ expansion and CLI previews for each operation. `lsblk` and `blkid` come from `util-linux`; `smartctl` stays optional. See the [design](design.md) and [tasks](tasks.md).
