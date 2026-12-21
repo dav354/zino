@@ -105,6 +105,9 @@
   <label>Value <input name="value" autocomplete="off" /></label>
   <button type="submit" name="action" value="set">Preview set</button>
   <button type="submit" name="action" value="inherit">Preview inherit</button>
+  <button type="submit" name="action" value="reset">
+    Preview reset including descendants
+  </button>
 </form>
 <p>
   <small
@@ -114,4 +117,51 @@
     effect and the native command before anything runs.</small
   >
 </p>
-{% endif %} {% endif %} {% endblock %}
+{% if !changes.presets.is_empty() %}
+<h3>Create a child dataset</h3>
+<p>
+  Choose a preset. Clear any proposed value in Advanced to use inheritance or
+  the native default. Sizes are in bytes.
+</p>
+{% for form in changes.presets %}
+<details data-preset="{{ form.preset.id }}">
+  <summary>{{ form.preset.label }}</summary>
+  <form method="post" action="/changes/create" data-form="create">
+    <input type="hidden" name="dataset" value="{{ changes.dataset }}" />
+    <input type="hidden" name="preset" value="{{ form.preset.id }}" />
+    <label
+      >Child name: {{ changes.dataset }}/<input
+        name="name"
+        required
+        maxlength="255"
+        autocomplete="off"
+    /></label>
+    {% if form.preset.volume %}
+    <label
+      >Volume size <input name="size" required inputmode="numeric"
+    /></label>
+    {% endif %}
+    <details>
+      <summary>Advanced</summary>
+      {% if form.preset.volume %}
+      <label
+        >volblocksize
+        <input name="volblocksize" value="16384" inputmode="numeric" /> (default
+        16384)</label
+      >
+      {% endif %} {% for field in form.fields %}
+      <label
+        >{{ field.name }}
+        <input
+          name="{{ field.name }}"
+          value="{{ field.value }}"
+          autocomplete="off"
+        />
+        (empty: {{ field.fallback }})</label
+      >
+      {% endfor %}
+    </details>
+    <button type="submit">Preview creation</button>
+  </form>
+</details>
+{% endfor %} {% endif %} {% endif %} {% endif %} {% endblock %}

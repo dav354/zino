@@ -46,7 +46,12 @@ impl Fake {
     pub fn inventory(statuses: &[&str]) -> Self {
         let fake = Self::new(statuses);
         let guest = super::guest();
-        for query in [Query::PoolList, Query::DatasetList, Query::PoolFeatures] {
+        for query in [
+            Query::PoolList,
+            Query::DatasetList,
+            Query::DatasetProperties,
+            Query::PoolFeatures,
+        ] {
             fake.set(query.clone(), guest.replies[&query].clone());
         }
         // The trimmed feature fixture omits Zstandard; tank had it enabled in the dataset probe.

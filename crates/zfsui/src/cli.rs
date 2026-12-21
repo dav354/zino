@@ -510,12 +510,12 @@ pub async fn plan(
             dataset, setting, ..
         }
         | Plan::Inherit { dataset, setting } => {
-            let value = match plan {
-                Plan::Set { value, .. } => Some(value.as_str()),
-                _ => None,
+            let action = match plan {
+                Plan::Set { value, .. } => preview::Action::Set(value),
+                _ => preview::Action::Inherit,
             };
             (
-                match preview::property(runner, dataset, *setting, value).await {
+                match preview::property(runner, dataset, *setting, action).await {
                     Ok(change) => preview::change(runner, &Work::Property(change)).await,
                     Err(refusal) => Err(refusal),
                 },

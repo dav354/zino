@@ -15,7 +15,7 @@ Usage: zfsui <command>
   uninstall            Remove the management service, keep native storage
   helper [--read-only | --datasets DATASET]
                        Handle scrub and TRIM requests for the invoking account,
-                       and with --datasets snapshots and properties in DATASET
+                       and with --datasets creation, snapshots and properties in DATASET
 
   doctor               Check capabilities and explain missing prerequisites
   status               Summarize the current host and pools
@@ -78,7 +78,7 @@ Use the active task row or the pool page to pause or stop a scrub, suspend or ca
 
 #### Snapshots and dataset properties
 
-The plain `helper` command never changes datasets. Name one existing filesystem or volume to allow snapshots and property changes on it and its descendants, in addition to scrub and TRIM:
+The plain `helper` command never changes datasets. Name one existing filesystem or volume to allow snapshots, property changes and creation of child datasets below filesystems in that subtree, in addition to scrub and TRIM:
 
 ```sh
 sudo /usr/local/bin/zfsui helper --datasets tank/media   # terminal 2
@@ -92,12 +92,14 @@ alice ALL=(root) /usr/local/bin/zfsui helper --datasets tank/media
 
 A pool name grants its whole dataset tree. Siblings such as `tank/media-old` are outside `tank/media`. A rename or a new dataset under the same name ends the grant; restart the helper to resolve the name again. To choose another subtree, restart the helper with a different `--datasets`. The grant limits which datasets change, not space: snapshots and reservations still use pool capacity.
 
-On a dataset page, **Changes** explains the missing access or offers two forms:
+On a dataset page, **Changes** explains the missing access or offers these actions:
 
 - **Preview snapshot** names every snapshot to create. **Include descendants** adds one per descendant, created atomically by one `zfs snapshot` with the explicit list. A name already taken on any of them gets no plan.
 - **Preview set** or **Preview inherit** for `compression` (`off`, `on`, `lz4`, `zstd`), `atime` (`on`, `off`) and `recordsize` (a power of two from 512 to 1048576 bytes), or **Preview set** for `quota` and `reservation` in bytes or `none`. Volumes offer only `compression` and `reservation`. The preview shows the value and source before and after, which descendants follow, the effect on existing data or space, and the native command.
+- **Preview reset including descendants** removes local `compression`, `atime` or `recordsize` overrides on the selected dataset and its descendants. Check each resulting value and source before applying. This runs one `zfs inherit -r`.
+- **Create a child dataset** on a filesystem: enter one name, not a path. General and Documents propose no overrides. Media proposes `atime=off` and a 1 MiB record size, Backups proposes `compression=zstd`. VM volume requires a size in bytes and proposes a 16 KiB block size. The volume reserves pool space. In **Advanced**, edit or clear proposed values before **Preview creation**. Empty fields use inheritance or native defaults. The preset name and version appear in the review only.
 
-zfsui never enables a pool feature or retries. It refuses received or temporary values instead of guessing their outcome. **Apply** works once, in the same session, for two minutes, and stops if any related value or source changed. Clearing a limit with `none` leaves a local `0`, not the default.
+Creation and recursive reset are browser-only for now. zfsui never enables a pool feature or retries. It refuses received or temporary values instead of guessing their outcome. **Apply** works once, in the same session, for two minutes, and stops if any related value or source changed. Clearing a limit with `none` leaves a local `0`, not the default.
 
 ### 3. Check a host from a terminal
 

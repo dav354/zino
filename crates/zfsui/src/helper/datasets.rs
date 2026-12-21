@@ -3,7 +3,9 @@
 use std::collections::BTreeMap;
 
 use super::{DatasetOp, DatasetRequest, Grant, Reason, Response, Root, refuse};
-use crate::change::{PropertyChange, Snapshot, in_subtree, property_rows};
+use crate::change::{
+    Create, DEFAULT_VOLBLOCKSIZE, PropertyChange, Setting, Snapshot, in_subtree, property_rows,
+};
 use crate::dataset::{self, valid_name};
 use crate::host::{Query, Run};
 use crate::zpool::parse_pools;
@@ -83,6 +85,145 @@ pub(super) async fn datasets(
             grant: planned,
             plan,
         } => property(root, read_only, grant, &planned, &plan).await,
+        DatasetOp::Create {
+            grant: planned,
+            plan,
+        } => create(root, read_only, grant, &planned, &plan).await,
+    }
+}
+
+/// The pool is writable and supports each value without enabling a feature or exceeding the host's record size.
+async fn pool_allows<'a>(
+    root: &impl Root,
+    grant: &Grant,
+    values: impl Iterator<Item = (Setting, &'a str)>,
+) -> Result<(), Reason> {
+    let Ok(features) =
+        crate::discovery::pool_features(root.read(Query::PoolFeatures).await.capture(), None)
+    else {
+        return Err(Reason::StatusFailed);
+    };
+    let Some(pool) = grant
+        .pool_guid
+        .parse()
+        .ok()
+        .and_then(|g: u64| features.get(&g))
+    else {
+        return Err(Reason::ScopeChanged);
+    };
+    if pool.readonly.as_deref() != Some("off") {
+        return Err(Reason::Unsupported);
+    }
+    for (setting, value) in values {
+        // Never enable a feature to make a plan work.
+        if let Some(feature) = setting.feature(value)
+            && !matches!(
+                pool.flags.get(feature).map(String::as_str),
+                Some("enabled" | "active")
+            )
+        {
+            return Err(Reason::Unsupported);
+        }
+        if setting == Setting::Recordsize
+            && root
+                .max_recordsize()
+                .await
+                .is_none_or(|max| value.parse().is_ok_and(|v: u64| v > max))
+        {
+            return Err(Reason::Unsupported);
+        }
+    }
+    Ok(())
+}
+
+/// Check the parent, the name and the pool, then run one `zfs create` and read the result back.
+async fn create(
+    root: &impl Root,
+    read_only: bool,
+    grant: Option<&Grant>,
+    planned: &Grant,
+    plan: &Create,
+) -> Response {
+    let refuse = |reason| refuse(read_only, reason, None);
+    if read_only {
+        return refuse(Reason::ReadOnly);
+    }
+    let Some(grant) = grant.filter(|g| *g == planned) else {
+        return refuse(Reason::NotGranted);
+    };
+    if !plan.well_formed() {
+        return refuse(Reason::BadRequest);
+    }
+    if !in_subtree(&plan.parent.name, &grant.name) {
+        return refuse(Reason::NotGranted);
+    }
+    if let Err(reason) = recheck(root, grant).await {
+        return refuse(reason);
+    }
+    let Ok(listed) = dataset::list(root.read(Query::DatasetList).await.capture()) else {
+        return refuse(Reason::StatusFailed);
+    };
+    let parent_ok = listed.get(&plan.parent.name).is_some_and(|p| {
+        p.guid.to_string() == plan.parent.guid
+            && matches!(p.kind, crate::dataset::DatasetKind::Filesystem { .. })
+    });
+    if !parent_ok {
+        return refuse(Reason::Stale);
+    }
+    if listed.contains_key(&plan.name) {
+        return refuse(Reason::Exists);
+    }
+    let Ok(properties) = dataset::properties(
+        root.read(Query::DatasetProperties).await.capture(),
+        Some(&listed),
+    ) else {
+        return refuse(Reason::StatusFailed);
+    };
+    if !properties[&plan.parent.name].unlocked() {
+        return refuse(Reason::Unsupported);
+    }
+    let Ok(before) = dataset::settable(root.read(Query::Settable).await.capture()) else {
+        return refuse(Reason::StatusFailed);
+    };
+    if before
+        .get(&plan.parent.name)
+        .and_then(|p| plan.inheritance(p))
+        .as_ref()
+        != Some(&plan.inherited)
+    {
+        return refuse(Reason::Stale);
+    }
+    let values = plan.properties.iter().map(|(s, v)| (*s, v.as_str()));
+    if let Err(reason) = pool_allows(root, grant, values).await {
+        return refuse(reason);
+    }
+    let result = root.zfs(plan.args()).await;
+    let listed = dataset::list(root.read(Query::DatasetList).await.capture());
+    let settable = dataset::settable(root.read(Query::Settable).await.capture());
+    let verified = match (&listed, &settable) {
+        (Ok(listed), Ok(settable)) if plan.verified(listed, settable) => match plan.volume {
+            None => true,
+            Some(v) => {
+                let reading = root.read(Query::VolumeBlockSize(plan.name.clone())).await;
+                dataset::volume_block_size(reading.capture(), &plan.name, listed[&plan.name].guid)
+                    == Ok(v.block_size.unwrap_or(DEFAULT_VOLBLOCKSIZE))
+            }
+        },
+        _ => false,
+    };
+    let reason = match result {
+        Run::Error(_) => Some(Reason::CommandFailed),
+        Run::Success { .. } if verified => None,
+        Run::Success { .. } => Some(Reason::Unverified),
+    };
+    Response {
+        ok: reason.is_none(),
+        read_only,
+        reason,
+        observed: None,
+        scope: None,
+        created: None,
+        rows: None,
     }
 }
 
@@ -123,37 +264,9 @@ async fn property(
     if !plan.changes() {
         return refuse(Reason::NotAllowed);
     }
-    let Ok(features) =
-        crate::discovery::pool_features(root.read(Query::PoolFeatures).await.capture(), None)
-    else {
-        return refuse(Reason::StatusFailed);
-    };
-    let Some(pool) = grant
-        .pool_guid
-        .parse()
-        .ok()
-        .and_then(|g: u64| features.get(&g))
-    else {
-        return refuse(Reason::ScopeChanged);
-    };
-    if pool.readonly.as_deref() != Some("off") {
-        return refuse(Reason::Unsupported);
-    }
-    if let Some(value) = &plan.value {
-        // Never enable a feature to make a plan work.
-        if let Some(feature) = plan.setting.feature(value)
-            && pool.flags.get(feature).is_none_or(|f| f == "disabled")
-        {
-            return refuse(Reason::Unsupported);
-        }
-        if plan.setting == crate::change::Setting::Recordsize
-            && root
-                .max_recordsize()
-                .await
-                .is_none_or(|max| value.parse().is_ok_and(|v: u64| v > max))
-        {
-            return refuse(Reason::Unsupported);
-        }
+    let values = plan.value.iter().map(|v| (plan.setting, v.as_str()));
+    if let Err(reason) = pool_allows(root, grant, values).await {
+        return refuse(reason);
     }
     let result = root.zfs(plan.args()).await;
     let after = dataset::settable(root.read(Query::Settable).await.capture())

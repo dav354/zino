@@ -394,6 +394,29 @@ pub(crate) fn list(capture: Capture<'_>) -> Result<BTreeMap<String, Dataset>, Re
     })
 }
 
+pub(crate) fn volume_block_size(
+    capture: Capture<'_>,
+    name: &str,
+    guid: u64,
+) -> Result<u64, ReadError> {
+    let blocks = decode(capture, "zfs get", |record, found| {
+        if record.kind != "VOLUME" || found != guid || record.name != name {
+            return Err(ReadError::InconsistentIdentity);
+        }
+        decimal(record.value("volblocksize")?)
+    })?;
+    blocks.get(name).copied().ok_or(ReadError::InvalidOutput)
+}
+
+impl DatasetProperties {
+    pub(crate) fn unlocked(&self) -> bool {
+        match &self.key_status {
+            None => self.encryption.value == "off",
+            Some(status) => status.value == "available",
+        }
+    }
+}
+
 pub(crate) fn properties(
     capture: Capture<'_>,
     listed: Option<&BTreeMap<String, Dataset>>,

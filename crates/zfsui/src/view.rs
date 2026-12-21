@@ -731,6 +731,18 @@ pub(crate) struct Changes {
     pub(crate) dataset: String,
     /// Properties that apply to this dataset's type.
     pub(crate) settings: Vec<&'static str>,
+    pub(crate) presets: Vec<CreateForm>,
+}
+
+pub(crate) struct CreateForm {
+    pub(crate) preset: crate::preview::create::Preset,
+    pub(crate) fields: Vec<CreateField>,
+}
+
+pub(crate) struct CreateField {
+    pub(crate) name: &'static str,
+    pub(crate) value: &'static str,
+    pub(crate) fallback: String,
 }
 
 pub(crate) fn dataset(

@@ -37,6 +37,7 @@ pub enum Query {
     PoolFeatures,
     DatasetList,
     DatasetProperties,
+    VolumeBlockSize(String),
     /// The properties a reviewed change may set, with their sources.
     Settable,
     /// Origin, encryption root and snapshot space of a dataset; clones and holds of its snapshots.
@@ -62,6 +63,7 @@ impl Query {
             Self::Version
             | Self::DatasetList
             | Self::DatasetProperties
+            | Self::VolumeBlockSize(_)
             | Self::Settable
             | Self::Dependencies(_)
             | Self::Snapshots(_)
@@ -87,6 +89,9 @@ impl Query {
             ],
             Self::DatasetProperties => {
                 &["get", "-jp", "-t", "filesystem,volume", DATASET_PROPERTIES]
+            }
+            Self::VolumeBlockSize(name) => {
+                return vec!["get", "-jp", "guid,volblocksize", "--", name];
             }
             Self::Settable => &["get", "-jp", "-t", "filesystem,volume", SETTABLE],
             Self::Dependencies(name) => {

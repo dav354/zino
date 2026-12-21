@@ -3,7 +3,9 @@
 //! Each preview comes from fresh unprivileged readings and never contacts the
 //! helper. Both front ends refuse the same inputs with the same sentences.
 
-use crate::change::{PropertyChange, Row, Setting, Snapshot, in_subtree};
+pub(crate) mod create;
+
+use crate::change::{Create, PropertyChange, Row, Setting, Snapshot, in_subtree};
 use crate::dataset;
 use crate::discovery::pool_features;
 use crate::helper::{DatasetRequest, Grant};
@@ -106,8 +108,12 @@ pub(crate) async fn maintenance(
 }
 
 /// A reviewed dataset change.
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 pub(crate) enum Work {
+    Create {
+        plan: Create,
+        preset: create::Preset,
+    },
     Snapshot(Snapshot),
     Property(PropertyChange),
 }
@@ -115,6 +121,7 @@ pub(crate) enum Work {
 impl Work {
     pub(crate) fn dataset(&self) -> &str {
         match self {
+            Self::Create { plan, .. } => &plan.parent.name,
             Self::Snapshot(plan) => &plan.dataset,
             Self::Property(plan) => &plan.dataset,
         }
@@ -122,12 +129,26 @@ impl Work {
 
     pub(crate) fn label(&self) -> String {
         match self {
+            Self::Create { plan, .. } => format!(
+                "create {} {}",
+                if plan.volume.is_some() {
+                    "volume"
+                } else {
+                    "filesystem"
+                },
+                plan.name
+            ),
             Self::Snapshot(plan) if plan.recursive => {
                 format!("snapshot {}@{} and descendants", plan.dataset, plan.name)
             }
             Self::Snapshot(plan) => format!("snapshot {}@{}", plan.dataset, plan.name),
             Self::Property(plan) => match &plan.value {
                 Some(v) => format!("set {}={v} on {}", plan.setting.name(), plan.dataset),
+                None if plan.recursive => format!(
+                    "reset {} on {} and descendants",
+                    plan.setting.name(),
+                    plan.dataset
+                ),
                 None => format!("inherit {} on {}", plan.setting.name(), plan.dataset),
             },
         }
@@ -136,12 +157,13 @@ impl Work {
     /// The name to type before Apply, for operations that cannot be undone.
     pub(crate) fn confirm(&self) -> Option<String> {
         match self {
-            Self::Snapshot(_) | Self::Property(_) => None,
+            Self::Create { .. } | Self::Snapshot(_) | Self::Property(_) => None,
         }
     }
 
     pub(crate) fn request(&self, grant: &Grant) -> DatasetRequest {
         match self {
+            Self::Create { plan, .. } => DatasetRequest::create(grant.clone(), plan.clone()),
             Self::Snapshot(plan) => DatasetRequest::snapshot(grant.clone(), plan.clone()),
             Self::Property(plan) => DatasetRequest::property(grant.clone(), plan.clone()),
         }
@@ -149,6 +171,7 @@ impl Work {
 
     pub(crate) fn args(&self) -> Vec<String> {
         match self {
+            Self::Create { plan, .. } => plan.args(),
             Self::Snapshot(plan) => plan.args(),
             Self::Property(plan) => plan.args(),
         }
@@ -211,21 +234,27 @@ pub(crate) async fn snapshot(
     Ok(plan)
 }
 
+pub(crate) enum Action<'a> {
+    Set(&'a str),
+    Inherit,
+    Reset,
+}
+
 pub(crate) async fn property(
     runner: &impl Runner,
     dataset: &str,
     setting: Setting,
-    value: Option<&str>,
+    action: Action<'_>,
 ) -> Result<PropertyChange, Refusal> {
     let bad = |text: String| refuse(Refused::Invalid, text);
-    match value {
-        Some(v) if setting.canonical(v).is_none() => {
+    match action {
+        Action::Set(v) if setting.canonical(v).is_none() => {
             return Err(bad(format!(
                 "{v:?} is not a supported value for {}.",
                 setting.name()
             )));
         }
-        None if !setting.inheritable() => {
+        Action::Inherit | Action::Reset if !setting.inheritable() => {
             return Err(bad(format!(
                 "{} is cleared with none, never inherited.",
                 setting.name()
@@ -238,7 +267,12 @@ pub(crate) async fn property(
     if !settable.contains_key(dataset) {
         return Err(missing(dataset));
     }
-    let plan = PropertyChange::plan(&settable, dataset, setting, value).ok_or_else(|| {
+    let plan = match action {
+        Action::Set(v) => PropertyChange::plan(&settable, dataset, setting, Some(v)),
+        Action::Inherit => PropertyChange::plan(&settable, dataset, setting, None),
+        Action::Reset => PropertyChange::reset(&settable, dataset, setting),
+    }
+    .ok_or_else(|| {
         bad(format!(
             "{} does not apply to this dataset type.",
             setting.name()
@@ -251,21 +285,30 @@ pub(crate) async fn property(
         ));
     }
     if !plan.changes() {
-        return Err(conflict(
-            "The dataset already has this value and source. Nothing was planned.",
-        ));
+        return Err(conflict(if plan.recursive {
+            "There are no local overrides to reset. Nothing was planned."
+        } else {
+            "The dataset already has this value and source. Nothing was planned."
+        }));
     }
     Ok(plan)
 }
 
 /// Pool checks for a property change: read-only import, features, first use.
 async fn pool_notes(runner: &impl Runner, work: &Work) -> Result<Vec<String>, Refusal> {
-    let Work::Property(plan) = work else {
-        return Ok(Vec::new());
+    let required = match work {
+        Work::Snapshot(_) => return Ok(Vec::new()),
+        Work::Create { plan, .. } => plan.features(),
+        Work::Property(plan) => plan
+            .value
+            .as_deref()
+            .and_then(|v| plan.setting.feature(v))
+            .into_iter()
+            .collect(),
     };
     let features = pool_features(runner.run(Query::PoolFeatures).await.capture(), None)
         .map_err(|e| read_failed("pool features", e))?;
-    let name = plan.dataset.split('/').next().unwrap_or(&plan.dataset);
+    let name = work.dataset().split('/').next().unwrap_or(work.dataset());
     let pool = features.values().find(|f| f.name == name).ok_or_else(|| {
         refuse(
             Refused::NotFound,
@@ -278,16 +321,19 @@ async fn pool_notes(runner: &impl Runner, work: &Work) -> Result<Vec<String>, Re
             "The pool is imported read-only. Nothing was planned.".into(),
         ));
     }
-    let feature = plan.value.as_deref().and_then(|v| plan.setting.feature(v));
-    match feature.map(|f| (f, pool.flags.get(f).map(String::as_str))) {
-        Some((f, None | Some("disabled"))) => Err(conflict(format!(
-            "The pool feature {f} is not enabled. zfsui never enables features. Nothing was planned."
-        ))),
-        Some((f, Some("enabled"))) => Ok(vec![format!(
-            "This first use activates the enabled pool feature {f}. Older OpenZFS releases may then refuse to import the pool read-write."
-        )]),
-        _ => Ok(Vec::new()),
+    let mut notes = Vec::new();
+    for f in required {
+        match pool.flags.get(f).map(String::as_str) {
+            Some("active") => (),
+            Some("enabled") => notes.push(format!(
+                "This first use activates the enabled pool feature {f}. Older OpenZFS releases may then refuse to import the pool read-write."
+            )),
+            _ => return Err(conflict(format!(
+                "The pool feature {f} is not enabled. zfsui never enables features. Nothing was planned."
+            ))),
+        }
     }
+    Ok(notes)
 }
 
 /// The preview of a planned dataset change, after the pool checks.
@@ -324,6 +370,7 @@ pub(crate) fn shown(setting: Setting, row: &Row) -> String {
 /// One line per dataset the change touches or depends on.
 fn effect(work: &Work) -> Vec<String> {
     match work {
+        Work::Create { plan, preset } => create::effect(plan, *preset),
         Work::Snapshot(plan) => plan.names(),
         Work::Property(plan) => {
             let setting = plan.setting;
@@ -335,11 +382,17 @@ fn effect(work: &Work) -> Vec<String> {
                     source,
                     ..target.clone()
                 };
+                let expected = shown(setting, &after);
+                if plan.recursive {
+                    return plan
+                        .subtree()
+                        .map(|row| format!("{}: {} → {expected}", row.name, shown(setting, row)))
+                        .collect();
+                }
                 lines.push(format!(
-                    "{}: {} → {}",
+                    "{}: {} → {expected}",
                     plan.dataset,
-                    shown(setting, target),
-                    shown(setting, &after)
+                    shown(setting, target)
                 ));
             }
             let affected = plan.affected();
@@ -364,6 +417,8 @@ fn effect(work: &Work) -> Vec<String> {
 
 fn explain(work: &Work) -> String {
     match work {
+        Work::Create { plan, .. } if plan.volume.is_some() => "OpenZFS reserves space for the volume. The block size cannot be changed after writing data.".into(),
+        Work::Create { .. } => "Only explicit choices are set locally. Inherited properties follow future changes on the parent.".into(),
         Work::Snapshot(_) => "Snapshots keep the blocks that later writes replace or delete, so their space grows as the data changes. One native command creates all of them or none.".into(),
         Work::Property(plan) => {
             let effect = match plan.setting {

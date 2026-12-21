@@ -178,14 +178,25 @@ fn describe(line: &[u8]) -> String {
                     plan.targets.len()
                 )
             }
+            DatasetOp::Create { plan, .. } => {
+                let name = Some(plan.name.as_str())
+                    .filter(|name| valid_name(name))
+                    .unwrap_or("?");
+                let kind = if plan.volume.is_some() {
+                    "volume"
+                } else {
+                    "filesystem"
+                };
+                format!("op=dataset.create dataset={name} type={kind}")
+            }
             DatasetOp::Property { plan, .. } => {
                 let dataset = Some(plan.dataset.as_str())
                     .filter(|name| valid_name(name))
                     .unwrap_or("?");
-                let action = if plan.value.is_some() {
-                    "set"
-                } else {
-                    "inherit"
+                let action = match (&plan.value, plan.recursive) {
+                    (Some(_), _) => "set",
+                    (None, false) => "inherit",
+                    (None, true) => "reset",
                 };
                 format!(
                     "op=dataset.{action} dataset={dataset} property={}",

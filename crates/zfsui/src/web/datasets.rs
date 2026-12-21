@@ -1,4 +1,4 @@
-//! Snapshot and property changes through reviewed plans (ADR 0023).
+//! Dataset changes through reviewed plans (ADR 0023).
 //!
 //! `serve` builds each preview from a fresh unprivileged reading and binds it
 //! to the helper's grant. Apply re-reads, then the helper checks everything
@@ -13,13 +13,14 @@ use serde::Deserialize;
 
 use super::plans::Taken;
 use super::{App, Verifier, blank, refusal, rfc3339, token, unauthenticated};
-use crate::change::{Setting, in_subtree};
+use crate::change::{SETTINGS, Setting, Volume, in_subtree};
 use crate::dataset;
 use crate::discovery::Discovery;
 use crate::helper::{self, DatasetRequest, Grant, Reason, Unreachable};
-use crate::host::Runner;
+use crate::host::{Query, Runner};
+use crate::preview::create::{PRESETS, create};
 use crate::preview::{self, Refusal, Refused, Work};
-use crate::view::{Changes, Outcome};
+use crate::view::{Changes, CreateField, CreateForm, Outcome};
 
 /// A reviewed change waiting for Apply, with the grant it was planned under.
 pub(super) struct Pending {
@@ -72,23 +73,61 @@ pub(super) async fn changes<R: Runner, V: Verifier>(
     found: &Discovery,
     name: &str,
 ) -> Option<Changes> {
-    let volume = matches!(
-        found.datasets.as_ref().ok()?.get(name)?.kind,
-        dataset::DatasetKind::Volume { .. }
-    );
+    let dataset = found.datasets.as_ref().ok()?.get(name)?;
+    let volume = matches!(dataset.kind, dataset::DatasetKind::Volume { .. });
     let (allowed, note) = match access(app, name).await {
         Ok(grant) => (
             true,
             format!(
-                "The helper allows snapshots and property changes in {} and its descendants.",
+                "The helper allows dataset creation, snapshots and property changes in {} and its descendants.",
                 grant.name
             ),
         ),
         Err(note) => (false, note),
     };
-    let settings = crate::change::SETTINGS
+    let presets = if allowed && !volume {
+        let values = dataset::settable(app.runner.run(Query::Settable).await.capture());
+        let parent = values
+            .as_ref()
+            .ok()
+            .and_then(|v| v.get(name))
+            .filter(|p| p.guid == dataset.guid);
+        PRESETS
+            .into_iter()
+            .map(|preset| {
+                let fields = SETTINGS
+                    .into_iter()
+                    .filter(|s| s.applies(preset.volume))
+                    .map(|setting| {
+                        let fallback = if setting.inheritable() {
+                            parent.and_then(|p| p.values.get(&setting)).map_or_else(
+                                || "unknown".to_owned(),
+                                |p| format!("inherit {}", p.value),
+                            )
+                        } else {
+                            "no local limit or reservation".into()
+                        };
+                        let value = preset
+                            .values
+                            .iter()
+                            .find(|(s, _)| *s == setting)
+                            .map_or("", |(_, v)| *v);
+                        CreateField {
+                            name: setting.name(),
+                            value,
+                            fallback,
+                        }
+                    })
+                    .collect();
+                CreateForm { preset, fields }
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let settings = SETTINGS
         .into_iter()
-        .filter(|s| !volume || matches!(s, Setting::Compression | Setting::Reservation))
+        .filter(|s| s.applies(volume))
         .map(Setting::name)
         .collect();
     Some(Changes {
@@ -96,6 +135,7 @@ pub(super) async fn changes<R: Runner, V: Verifier>(
         allowed,
         dataset: name.into(),
         settings,
+        presets,
     })
 }
 
@@ -103,6 +143,75 @@ fn session<R: Runner, V: Verifier>(app: &App<R, V>, headers: &HeaderMap) -> Opti
     token(headers)
         .filter(|_| app.signed_in(headers))
         .map(str::to_owned)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct CreateInput {
+    dataset: String,
+    name: String,
+    preset: String,
+    size: Option<String>,
+    volblocksize: Option<String>,
+    compression: Option<String>,
+    atime: Option<String>,
+    recordsize: Option<String>,
+    quota: Option<String>,
+    reservation: Option<String>,
+}
+
+pub(super) async fn preview_create<R: Runner, V: Verifier>(
+    State(app): State<std::sync::Arc<App<R, V>>>,
+    headers: HeaderMap,
+    Form(form): Form<CreateInput>,
+) -> Response {
+    let Some(session) = session(&app, &headers) else {
+        return unauthenticated();
+    };
+    if app.writes.get().is_none() {
+        return (StatusCode::FORBIDDEN, "serve runs with --read-only.\n").into_response();
+    }
+    let invalid = || {
+        (
+            StatusCode::BAD_REQUEST,
+            "Invalid preset or volume size. Use decimal bytes.\n",
+        )
+            .into_response()
+    };
+    let Some(preset) = PRESETS.into_iter().find(|p| p.id == form.preset) else {
+        return invalid();
+    };
+    let volume = if preset.volume {
+        let Some(size) = form.size.and_then(|s| s.parse().ok()) else {
+            return invalid();
+        };
+        let Ok(block_size) = form
+            .volblocksize
+            .filter(|s| !s.is_empty())
+            .map(|s| s.parse())
+            .transpose()
+        else {
+            return invalid();
+        };
+        Some(Volume { size, block_size })
+    } else if form.size.is_some() || form.volblocksize.is_some() {
+        return invalid();
+    } else {
+        None
+    };
+    let properties = [
+        (Setting::Compression, form.compression),
+        (Setting::Atime, form.atime),
+        (Setting::Recordsize, form.recordsize),
+        (Setting::Quota, form.quota),
+        (Setting::Reservation, form.reservation),
+    ]
+    .into_iter()
+    .filter_map(|(s, value)| Some((s, value.filter(|v| !v.is_empty())?)))
+    .collect();
+    let name = format!("{}/{}", form.dataset, form.name);
+    let planned = create(&app.runner, &form.dataset, name, preset, volume, properties).await;
+    review(&app, &session, &form.dataset, planned, None).await
 }
 
 #[derive(Deserialize)]
@@ -157,12 +266,13 @@ pub(super) async fn preview_property<R: Runner, V: Verifier>(
     let Some(setting) = Setting::parse(&form.property) else {
         return (StatusCode::BAD_REQUEST, "Unknown property.\n").into_response();
     };
-    let value = match form.action.as_str() {
-        "set" => Some(form.value.as_str()),
-        "inherit" => None,
+    let action = match form.action.as_str() {
+        "set" => preview::Action::Set(&form.value),
+        "inherit" => preview::Action::Inherit,
+        "reset" => preview::Action::Reset,
         _ => return (StatusCode::BAD_REQUEST, "Invalid form.\n").into_response(),
     };
-    let planned = preview::property(&app.runner, &form.dataset, setting, value)
+    let planned = preview::property(&app.runner, &form.dataset, setting, action)
         .await
         .map(Work::Property);
     review(&app, &session, &form.dataset, planned, None).await
@@ -182,14 +292,32 @@ pub(super) fn status(kind: Refused) -> StatusCode {
 async fn replan<R: Runner, V: Verifier>(app: &App<R, V>, work: &Work) -> Result<Work, Refusal> {
     let dataset = work.dataset();
     match work {
+        Work::Create { plan, preset } => {
+            create(
+                &app.runner,
+                dataset,
+                plan.name.clone(),
+                *preset,
+                plan.volume,
+                plan.properties.clone(),
+            )
+            .await
+        }
         Work::Snapshot(plan) => preview::snapshot(&app.runner, dataset, plan.recursive, &plan.name)
             .await
             .map(Work::Snapshot),
-        Work::Property(plan) => {
-            preview::property(&app.runner, dataset, plan.setting, plan.value.as_deref())
-                .await
-                .map(Work::Property)
-        }
+        Work::Property(plan) => preview::property(
+            &app.runner,
+            dataset,
+            plan.setting,
+            match plan.value.as_deref() {
+                Some(value) => preview::Action::Set(value),
+                None if plan.recursive => preview::Action::Reset,
+                None => preview::Action::Inherit,
+            },
+        )
+        .await
+        .map(Work::Property),
     }
 }
 
@@ -226,7 +354,7 @@ async fn review<R: Runner, V: Verifier>(
         Err(note) => return fail(outcome, StatusCode::SERVICE_UNAVAILABLE, note).await,
     };
     if !helper::fits(&work.request(&grant)) {
-        let problem = "The plan names too many datasets for one request. Snapshot a smaller subtree. Nothing was planned.";
+        let problem = "The plan names too many datasets for one request. Choose a smaller subtree. Nothing was planned.";
         return fail(outcome, StatusCode::PAYLOAD_TOO_LARGE, problem.into()).await;
     }
     outcome.state_title = preview.state_title;
@@ -293,12 +421,7 @@ pub(super) async fn apply<R: Runner, V: Verifier>(
     let mut outcome = page(&dataset, work.label());
     // The same checks as the preview; any difference means a fresh review.
     let again = replan(&app, work).await;
-    let same = match (&again, work) {
-        (Ok(Work::Snapshot(a)), Work::Snapshot(b)) => a == b,
-        (Ok(Work::Property(a)), Work::Property(b)) => a == b,
-        _ => false,
-    };
-    if !same {
+    if again.as_ref().ok() != Some(work) {
         outcome.problem = Some(match again {
             Err(refusal) => refusal
                 .problem
@@ -335,6 +458,9 @@ pub(super) async fn apply<R: Runner, V: Verifier>(
                     outcome.problem = Some(match reason {
                         Reason::Stale => {
                             "The dataset changed after the preview. Nothing ran. Review it again."
+                        }
+                        Reason::CommandFailed if matches!(work, Work::Create { .. }) => {
+                            "zfs reported a failure. Check whether the dataset exists before trying again."
                         }
                         Reason::CommandFailed => {
                             "zfs reported a failure. Check the state read afterwards."

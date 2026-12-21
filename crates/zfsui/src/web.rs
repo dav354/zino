@@ -218,6 +218,7 @@ pub fn router<R: Runner, V: Verifier>(app: Arc<App<R, V>>) -> Router {
             "/changes/property",
             post(datasets::preview_property::<R, V>),
         )
+        .route("/changes/create", post(datasets::preview_create::<R, V>))
         .route("/changes/apply", post(datasets::apply::<R, V>))
         .route("/api/v1/metrics", get(stream::api_metrics::<R, V>))
         .route("/static/tasks.js", get(|| async { js(SCRIPT) }))
@@ -502,7 +503,7 @@ fn refusal(reason: Reason) -> &'static str {
         Reason::NotGranted => {
             "The running helper was not started with --datasets for this dataset, or with another one. Nothing ran."
         }
-        Reason::Exists => "A snapshot with this name already exists. Nothing ran.",
+        Reason::Exists => "A dataset or snapshot with this name already exists. Nothing ran.",
         Reason::Unverified => {
             "The helper ran the command, but the result could not be read back. Check the dataset before retrying."
         }

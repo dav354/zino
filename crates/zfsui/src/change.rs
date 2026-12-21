@@ -224,6 +224,9 @@ pub struct PropertyChange {
     pub setting: Setting,
     /// The new value, or `None` to inherit.
     pub value: Option<String>,
+    /// Inherit on every descendant too, removing their local values.
+    #[serde(default)]
+    pub recursive: bool,
     /// Ancestors, the dataset and its descendants that have the property, by name.
     pub rows: Vec<Row>,
 }
@@ -264,16 +267,36 @@ impl PropertyChange {
             dataset: dataset.to_owned(),
             setting,
             value: value.map(str::to_owned),
+            recursive: false,
             rows: property_rows(settable, dataset, setting)?,
         };
         plan.well_formed().then_some(plan)
+    }
+
+    /// Plan removing local values of `setting` from `dataset` and every descendant.
+    pub fn reset(
+        settable: &BTreeMap<String, Settable>,
+        dataset: &str,
+        setting: Setting,
+    ) -> Option<Self> {
+        Some(Self {
+            recursive: true,
+            ..Self::plan(settable, dataset, setting, None)?
+        })
+    }
+
+    /// The dataset and its descendants.
+    pub fn subtree(&self) -> impl Iterator<Item = &Row> {
+        self.rows
+            .iter()
+            .filter(|r| in_subtree(&r.name, &self.dataset))
     }
 
     /// Valid names and values, sorted rows related to the dataset, nothing else.
     pub fn well_formed(&self) -> bool {
         let value = match &self.value {
             None => self.setting.inheritable(),
-            Some(v) => self.setting.canonical(v).as_deref() == Some(v.as_str()),
+            Some(v) => !self.recursive && self.setting.canonical(v).as_deref() == Some(v.as_str()),
         };
         value
             && valid_name(&self.dataset)
@@ -294,7 +317,7 @@ impl PropertyChange {
         self.rows.iter().any(|r| {
             matches!(
                 r.source,
-                Source::Received | Source::Temporary | Source::Other(_)
+                Source::Received | Source::Temporary | Source::None | Source::Other(_)
             )
         })
     }
@@ -306,11 +329,12 @@ impl PropertyChange {
         };
         match &self.value {
             Some(v) => target.source != Source::Local || target.value != self.setting.native(v),
+            None if self.recursive => self.subtree().any(|r| r.source == Source::Local),
             None => target.source == Source::Local,
         }
     }
 
-    /// What the target should read afterwards. Without a local ancestor the default value is unknown.
+    /// A pool root has no parent from which to read the default value.
     pub fn expected(&self) -> (Option<String>, Source) {
         match &self.value {
             Some(v) => (Some(self.setting.native(v)), Source::Local),
@@ -318,10 +342,9 @@ impl PropertyChange {
                 .rows
                 .iter()
                 .rev()
-                .filter(|r| r.name != self.dataset && in_subtree(&self.dataset, &r.name))
-                .find(|r| r.source == Source::Local)
+                .find(|r| r.name != self.dataset && in_subtree(&self.dataset, &r.name))
                 .map_or((None, Source::Default), |r| {
-                    (Some(r.value.clone()), Source::Inherited(r.name.clone()))
+                    (Some(r.value.clone()), child_source(&r.name, &r.source))
                 }),
         }
     }
@@ -334,7 +357,17 @@ impl PropertyChange {
         else {
             return false;
         };
-        now.guid == before.guid && now.source == source && value.is_none_or(|v| now.value == v)
+        now.guid == before.guid
+            && now.source == source
+            && value.is_none_or(|v| now.value == v)
+            && (!self.recursive
+                || self
+                    .subtree()
+                    .map(|r| (&r.name, &r.guid, &now.source, &now.value))
+                    .eq(after
+                        .iter()
+                        .filter(|r| in_subtree(&r.name, &self.dataset))
+                        .map(|r| (&r.name, &r.guid, &r.source, &r.value))))
     }
 
     /// Descendants whose value follows the target's: no local value between them and it.
@@ -345,17 +378,29 @@ impl PropertyChange {
         self.rows
             .iter()
             .filter(|r| r.name != self.dataset && in_subtree(&r.name, &self.dataset))
-            .filter(|r| match &r.source {
-                Source::Default => true,
-                Source::Inherited(from) => in_subtree(&self.dataset, from),
-                _ => false,
+            .filter(|r| {
+                self.recursive
+                    || match &r.source {
+                        Source::Default => true,
+                        Source::Inherited(from) => in_subtree(&self.dataset, from),
+                        _ => false,
+                    }
             })
             .collect()
     }
 
-    /// One fixed `zfs set` or `zfs inherit`, never recursive.
+    /// One fixed `zfs set` or `zfs inherit`; only a reset uses `inherit -r`.
     pub fn args(&self) -> Vec<String> {
         let name = self.setting.name();
+        if self.recursive {
+            return vec![
+                "inherit".into(),
+                "-r".into(),
+                "--".into(),
+                name.into(),
+                self.dataset.clone(),
+            ];
+        }
         match &self.value {
             Some(v) => vec![
                 "set".into(),
@@ -370,6 +415,141 @@ impl PropertyChange {
                 self.dataset.clone(),
             ],
         }
+    }
+}
+
+fn child_source(parent: &str, source: &Source) -> Source {
+    match source {
+        Source::Local => Source::Inherited(parent.to_owned()),
+        other => other.clone(),
+    }
+}
+
+/// The default on the supported Debian guest when `-b` is omitted.
+pub const DEFAULT_VOLBLOCKSIZE: u64 = 16 << 10;
+
+/// Size and block size of a new volume, in bytes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Volume {
+    pub size: u64,
+    pub block_size: Option<u64>,
+}
+
+/// `zfs create` of a filesystem or volume directly below a filesystem.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Create {
+    pub parent: Target,
+    pub name: String,
+    pub volume: Option<Volume>,
+    /// Explicit values by property; inherited values are never copied here.
+    pub properties: Vec<(Setting, String)>,
+    /// Effective values and sources to recheck, never command arguments.
+    pub inherited: Vec<(Setting, String, Source)>,
+}
+
+impl Setting {
+    /// Whether a filesystem (`false`) or volume (`true`) has this property.
+    pub fn applies(self, volume: bool) -> bool {
+        !volume || matches!(self, Self::Compression | Self::Reservation)
+    }
+}
+
+impl Create {
+    /// Valid names, a direct child, canonical values that apply to the type, nothing else.
+    pub fn well_formed(&self) -> bool {
+        let volume = self.volume.is_some();
+        let sizes = self.volume.is_none_or(|v| {
+            let block = v.block_size.unwrap_or(DEFAULT_VOLBLOCKSIZE);
+            block.is_power_of_two()
+                && (512..=LARGE_BLOCK).contains(&block)
+                && v.size > 0
+                && v.size.is_multiple_of(block)
+        });
+        valid_name(&self.parent.name)
+            && valid_name(&self.name)
+            && self
+                .name
+                .rsplit_once('/')
+                .is_some_and(|(parent, last)| parent == self.parent.name && valid_component(last))
+            && sizes
+            && self.properties.windows(2).all(|w| w[0].0 < w[1].0)
+            && self.properties.iter().all(|(setting, value)| {
+                setting.applies(volume)
+                    && value != "none"
+                    && setting.canonical(value).as_deref() == Some(value.as_str())
+            })
+    }
+
+    /// What a child would inherit after applying the explicit overrides.
+    pub fn inheritance(&self, parent: &Settable) -> Option<Vec<(Setting, String, Source)>> {
+        if parent.guid.to_string() != self.parent.guid {
+            return None;
+        }
+        SETTINGS
+            .into_iter()
+            .filter(|s| s.inheritable() && s.applies(self.volume.is_some()))
+            .filter(|s| !self.properties.iter().any(|(setting, _)| setting == s))
+            .map(|s| {
+                let p = parent.values.get(&s)?;
+                let source = child_source(&self.parent.name, &p.source);
+                matches!(source, Source::Inherited(_) | Source::Default)
+                    .then(|| (s, p.value.clone(), source))
+            })
+            .collect()
+    }
+
+    /// Pool features the explicit values need.
+    pub fn features(&self) -> Vec<&'static str> {
+        self.properties
+            .iter()
+            .filter_map(|(setting, value)| setting.feature(value))
+            .collect()
+    }
+
+    /// One `zfs create` with only the explicit values.
+    pub fn args(&self) -> Vec<String> {
+        let mut args = vec!["create".to_owned()];
+        if let Some(v) = self.volume {
+            args.extend(["-V".into(), v.size.to_string()]);
+            if let Some(block) = v.block_size {
+                args.extend(["-b".into(), block.to_string()]);
+            }
+        }
+        for (setting, value) in &self.properties {
+            args.extend(["-o".into(), format!("{}={value}", setting.name())]);
+        }
+        args.extend(["--".into(), self.name.clone()]);
+        args
+    }
+
+    /// The new dataset exists with the planned type and reports each explicit value as local.
+    pub fn verified(
+        &self,
+        listed: &BTreeMap<String, Dataset>,
+        settable: &BTreeMap<String, Settable>,
+    ) -> bool {
+        use crate::dataset::DatasetKind;
+        let kind_matches = match (listed.get(&self.name).map(|d| &d.kind), self.volume) {
+            (Some(DatasetKind::Filesystem { .. }), None) => true,
+            (Some(DatasetKind::Volume { size_bytes }), Some(v)) => size_bytes.value == v.size,
+            _ => false,
+        };
+        kind_matches
+            && settable.get(&self.name).is_some_and(|s| {
+                s.guid == listed[&self.name].guid
+                    && self.inherited.iter().all(|(setting, value, source)| {
+                        s.values
+                            .get(setting)
+                            .is_some_and(|p| &p.value == value && &p.source == source)
+                    })
+                    && self.properties.iter().all(|(setting, value)| {
+                        s.values.get(setting).is_some_and(|p| {
+                            p.source == Source::Local && p.value == setting.native(value)
+                        })
+                    })
+            })
     }
 }
 

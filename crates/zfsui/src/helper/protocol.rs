@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::change::{PropertyChange, Row, Snapshot};
+use crate::change::{Create, PropertyChange, Row, Snapshot};
 use crate::maintenance::{Observed, Op};
 
 pub const VERSION: u32 = 1;
@@ -63,6 +63,8 @@ pub enum DatasetOp {
     Snapshot { grant: Grant, plan: Snapshot },
     /// Set or inherit one property under the grant the plan was made with.
     Property { grant: Grant, plan: PropertyChange },
+    /// Create a filesystem or volume below a granted filesystem.
+    Create { grant: Grant, plan: Create },
 }
 
 impl DatasetRequest {
@@ -77,6 +79,13 @@ impl DatasetRequest {
         Self {
             version: DATASET_VERSION,
             op: DatasetOp::Snapshot { grant, plan },
+        }
+    }
+
+    pub fn create(grant: Grant, plan: Create) -> Self {
+        Self {
+            version: DATASET_VERSION,
+            op: DatasetOp::Create { grant, plan },
         }
     }
 
@@ -122,7 +131,7 @@ pub enum Reason {
     ScopeChanged,
     /// This helper has no grant, another grant, or the target is outside it.
     NotGranted,
-    /// A snapshot with this name already exists on a target.
+    /// A dataset or snapshot with this name already exists.
     Exists,
     /// The command succeeded but the result could not be read back.
     Unverified,
