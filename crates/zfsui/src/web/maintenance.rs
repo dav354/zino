@@ -102,7 +102,7 @@ async fn planned<R: Runner, V: Verifier>(
     outcome.heading = preview.heading;
     outcome.state = preview.state;
     match helper::call(socket, &HelperRequest::hello()).await {
-        Ok(hello) if hello.ok && !hello.read_only => {}
+        Ok(hello) if hello.result.is_ok() && !hello.read_only => {}
         Ok(_) => {
             outcome.problem = Some(refusal(Reason::ReadOnly).into());
             return app.outcome(StatusCode::SERVICE_UNAVAILABLE, outcome).await;
@@ -210,20 +210,20 @@ pub(super) async fn apply<R: Runner, V: Verifier>(
     app.hub.sample(&app.runner).await;
     let status = match answer {
         Ok(response) => {
-            if let Some(observed) = &response.observed {
+            if let Some(observed) = &response.evidence {
                 outcome.state = maintenance::describe(observed);
             }
-            match response.reason {
-                None => {
+            match response.result {
+                Ok(()) => {
                     outcome.heading = format!("Done: {}", plan.op.label(&plan.expect));
                     outcome.message =
                         Some("The helper ran the command. The task panel follows the work.".into());
                     StatusCode::OK
                 }
-                Some(reason) => {
+                Err(reason) => {
                     outcome.problem = Some(refusal(reason).into());
                     if reason == Reason::Stale {
-                        outcome.retry = response.observed.as_ref().and_then(retry);
+                        outcome.retry = response.evidence.as_ref().and_then(retry);
                     }
                     if reason == Reason::CommandFailed {
                         StatusCode::BAD_GATEWAY

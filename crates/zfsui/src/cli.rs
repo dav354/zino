@@ -493,7 +493,7 @@ pub async fn plan(
         }
         | Plan::Inherit { dataset, setting } => {
             let action = match plan {
-                Plan::Set { value, .. } => preview::Action::Set(value),
+                Plan::Set { value, .. } => preview::Action::Set(value.clone()),
                 _ => preview::Action::Inherit,
             };
             (

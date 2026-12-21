@@ -4,10 +4,7 @@ use super::{Reason, Request, Response, Root, refuse};
 use crate::host::Run;
 use crate::maintenance::{Op, observe, valid_pool_name};
 
-pub(super) async fn maintain(root: &impl Root, read_only: bool, line: &[u8]) -> Response {
-    let Ok(request) = serde_json::from_slice::<Request>(line) else {
-        return refuse(read_only, Reason::BadRequest, None);
-    };
+pub(super) async fn maintain(root: &impl Root, read_only: bool, request: Request) -> Response {
     if request.op == "hello" {
         if request.pool.is_some() || request.guid.is_some() || request.expect.is_some() {
             return refuse(read_only, Reason::BadRequest, None);

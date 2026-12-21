@@ -3,7 +3,7 @@
 //! Started with `sudo`, it serves one account over `/run/zfsui/<uid>.sock`.
 //! Every connection carries one JSON request and gets one JSON response. The
 //! helper validates the pool and the expected state against its own root
-//! reading and runs a fixed `zpool` argument vector; nothing else.
+//! reading and runs a fixed `zpool` or `zfs` argument vector.
 //!
 //! Version 1 carries scrub and TRIM. Version 2 carries dataset operations,
 //! available only with an explicit `--datasets` subtree (ADR 0023).
@@ -11,7 +11,10 @@
 mod datasets;
 mod maintenance;
 mod protocol;
+mod reply;
 mod socket;
+
+pub use reply::{DatasetEvidence, Operation, Reply};
 
 pub use datasets::{GrantError, resolve};
 pub use protocol::{
@@ -93,6 +96,31 @@ struct Envelope {
     version: u32,
 }
 
+/// Decode the payload once, after selecting its protocol by version.
+enum Incoming {
+    Maintenance(Request),
+    Dataset(DatasetRequest),
+}
+
+impl Incoming {
+    fn decode(line: &[u8]) -> Result<Self, Reason> {
+        let Envelope { version } = serde_json::from_slice(line).map_err(|_| Reason::BadRequest)?;
+        match version {
+            VERSION => serde_json::from_slice(line).map(Self::Maintenance),
+            DATASET_VERSION => serde_json::from_slice(line).map(Self::Dataset),
+            _ => return Err(Reason::UnsupportedVersion),
+        }
+        .map_err(|_| Reason::BadRequest)
+    }
+
+    async fn run(self, root: &impl Root, read_only: bool, grant: Option<&Grant>) -> Response {
+        match self {
+            Self::Maintenance(request) => maintenance::maintain(root, read_only, request).await,
+            Self::Dataset(request) => datasets::datasets(root, read_only, grant, request).await,
+        }
+    }
+}
+
 /// Validate one request and run at most one command.
 pub async fn handle(
     root: &impl Root,
@@ -100,10 +128,8 @@ pub async fn handle(
     grant: Option<&Grant>,
     line: &[u8],
 ) -> Response {
-    match serde_json::from_slice::<Envelope>(line).map(|e| e.version) {
-        Ok(VERSION) => maintenance::maintain(root, read_only, line).await,
-        Ok(DATASET_VERSION) => datasets::datasets(root, read_only, grant, line).await,
-        Ok(_) => refuse(read_only, Reason::UnsupportedVersion, None),
-        Err(_) => refuse(read_only, Reason::BadRequest, None),
+    match Incoming::decode(line) {
+        Ok(request) => request.run(root, read_only, grant).await,
+        Err(reason) => refuse(read_only, reason, None),
     }
 }

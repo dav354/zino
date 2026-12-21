@@ -142,14 +142,14 @@ impl Work {
                 format!("snapshot {}@{} and descendants", plan.dataset, plan.name)
             }
             Self::Snapshot(plan) => format!("snapshot {}@{}", plan.dataset, plan.name),
-            Self::Property(plan) => match &plan.value {
-                Some(v) => format!("set {}={v} on {}", plan.setting.name(), plan.dataset),
-                None if plan.recursive => format!(
+            Self::Property(plan) => match &plan.action {
+                Action::Set(v) => format!("set {}={v} on {}", plan.setting.name(), plan.dataset),
+                Action::Reset => format!(
                     "reset {} on {} and descendants",
                     plan.setting.name(),
                     plan.dataset
                 ),
-                None => format!("inherit {} on {}", plan.setting.name(), plan.dataset),
+                Action::Inherit => format!("inherit {} on {}", plan.setting.name(), plan.dataset),
             },
         }
     }
@@ -234,20 +234,16 @@ pub(crate) async fn snapshot(
     Ok(plan)
 }
 
-pub(crate) enum Action<'a> {
-    Set(&'a str),
-    Inherit,
-    Reset,
-}
+pub(crate) use crate::change::PropertyAction as Action;
 
 pub(crate) async fn property(
     runner: &impl Runner,
     dataset: &str,
     setting: Setting,
-    action: Action<'_>,
+    action: Action,
 ) -> Result<PropertyChange, Refusal> {
     let bad = |text: String| refuse(Refused::Invalid, text);
-    match action {
+    match &action {
         Action::Set(v) if setting.canonical(v).is_none() => {
             return Err(bad(format!(
                 "{v:?} is not a supported value for {}.",
@@ -267,12 +263,7 @@ pub(crate) async fn property(
     if !settable.contains_key(dataset) {
         return Err(missing(dataset));
     }
-    let plan = match action {
-        Action::Set(v) => PropertyChange::plan(&settable, dataset, setting, Some(v)),
-        Action::Inherit => PropertyChange::plan(&settable, dataset, setting, None),
-        Action::Reset => PropertyChange::reset(&settable, dataset, setting),
-    }
-    .ok_or_else(|| {
+    let plan = PropertyChange::plan(&settable, dataset, setting, action).ok_or_else(|| {
         bad(format!(
             "{} does not apply to this dataset type.",
             setting.name()
@@ -285,7 +276,7 @@ pub(crate) async fn property(
         ));
     }
     if !plan.changes() {
-        return Err(conflict(if plan.recursive {
+        return Err(conflict(if plan.action == Action::Reset {
             "There are no local overrides to reset. Nothing was planned."
         } else {
             "The dataset already has this value and source. Nothing was planned."
@@ -300,8 +291,8 @@ async fn pool_notes(runner: &impl Runner, work: &Work) -> Result<Vec<String>, Re
         Work::Snapshot(_) => return Ok(Vec::new()),
         Work::Create { plan, .. } => plan.features(),
         Work::Property(plan) => plan
-            .value
-            .as_deref()
+            .action
+            .value()
             .and_then(|v| plan.setting.feature(v))
             .into_iter()
             .collect(),
@@ -383,7 +374,7 @@ fn effect(work: &Work) -> Vec<String> {
                     ..target.clone()
                 };
                 let expected = shown(setting, &after);
-                if plan.recursive {
+                if plan.action == Action::Reset {
                     return plan
                         .subtree()
                         .map(|row| format!("{}: {} → {expected}", row.name, shown(setting, row)))
@@ -436,7 +427,7 @@ fn explain(work: &Work) -> String {
                     "Guarantees space to this dataset and its descendants. It counts against the pool and ancestor quotas, and differs from refreservation."
                 }
             };
-            match plan.value.as_deref() {
+            match plan.action.value() {
                 Some("none") => format!(
                     "{effect} none removes it; OpenZFS then reports a local value of 0."
                 ),

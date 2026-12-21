@@ -185,6 +185,49 @@ pub(crate) fn valid_name(name: &str) -> bool {
         })
 }
 
+/// A validated native dataset name, never a snapshot or a component relative to a grant.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct DatasetName<'a>(&'a str);
+
+impl<'a> DatasetName<'a> {
+    pub(crate) fn parse(name: &'a str) -> Option<Self> {
+        valid_name(name).then_some(Self(name))
+    }
+
+    pub(crate) fn within(self, root: &str) -> bool {
+        crate::change::in_subtree(self.0, root)
+    }
+}
+
+/// An existing snapshot's full name. Creation additionally rejects option prefixes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct SnapshotName<'a> {
+    dataset: DatasetName<'a>,
+    component: &'a str,
+}
+
+impl<'a> SnapshotName<'a> {
+    fn parse(name: &'a str) -> Option<Self> {
+        let (parent, component) = name.split_once('@')?;
+        let dataset = DatasetName::parse(parent)?;
+        (!component.is_empty() && !component.contains(['/', '@', '#']) && name.len() <= 255)
+            .then_some(Self { dataset, component })
+    }
+}
+
+impl Record {
+    fn snapshot_name(&self) -> Result<SnapshotName<'_>, ReadError> {
+        let name = SnapshotName::parse(&self.name).ok_or(ReadError::InconsistentIdentity)?;
+        if self.kind != "SNAPSHOT"
+            || self.dataset.as_deref() != Some(name.dataset.0)
+            || self.snapshot_name.as_deref() != Some(name.component)
+        {
+            return Err(ReadError::InconsistentIdentity);
+        }
+        Ok(name)
+    }
+}
+
 /// Snapshots of `root`, and with `recursive` of its descendants, keyed by full name.
 pub(crate) fn snapshots(
     capture: Capture<'_>,
@@ -192,22 +235,8 @@ pub(crate) fn snapshots(
     recursive: bool,
 ) -> Result<Snapshots, ReadError> {
     decode(capture, "zfs list", |record, _| {
-        let component = record
-            .snapshot_name
-            .as_deref()
-            .ok_or(ReadError::InvalidOutput)?;
-        let parent = record.dataset.as_deref().unwrap_or_default();
-        let expected = if recursive {
-            crate::change::in_subtree(parent, root)
-        } else {
-            parent == root
-        };
-        if record.kind != "SNAPSHOT"
-            || !expected
-            || component.is_empty()
-            || component.contains(['/', '@', '#'])
-            || record.name.split_once('@') != Some((parent, component))
-        {
+        let parent = record.snapshot_name()?.dataset;
+        if !(parent.0 == root || recursive && parent.within(root)) {
             return Err(ReadError::InconsistentIdentity);
         }
         let seconds = decimal(record.value("creation")?)?;
@@ -279,7 +308,7 @@ fn dependencies(capture: Capture<'_>, target: &str, guid: u64) -> Result<Depende
                 optional(record.value("encryptionroot")?),
             ));
         }
-        if record.kind != "SNAPSHOT" || record.dataset.as_deref() != Some(target) {
+        if record.kind != "SNAPSHOT" || record.snapshot_name()?.dataset.0 != target {
             return Ok(Entry::Other);
         }
         let clones = match record.value("clones")? {

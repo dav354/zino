@@ -6,19 +6,20 @@ use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use serde::Serialize;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
 
 use super::{
-    DATASET_VERSION, DatasetOp, DatasetRequest, Envelope, Grant, Reason, Request, Response, Root,
-    VERSION, handle, protocol::MAX_REQUEST, refuse,
+    DatasetOp, Grant, Incoming, Operation, Reason, Reply, Response, Root, protocol::MAX_REQUEST,
+    refuse,
 };
+use crate::change::PropertyAction;
 use crate::dataset::valid_name;
 use crate::maintenance::{Op, valid_pool_name};
 
 pub const SOCKET_DIR: &str = "/run/zfsui";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
+const MAX_REPLY: u64 = 16 * 1024;
 /// Longer than one `zpool` command plus two status readings.
 const CLIENT_TIMEOUT: Duration = Duration::from_secs(40);
 
@@ -128,8 +129,18 @@ pub async fn answer(root: &impl Root, listen: &Listen, stream: UnixStream) -> Op
                 "refused unreadable request".into(),
             )
         } else {
-            let response = handle(root, listen.read_only, listen.datasets.as_ref(), &line).await;
-            let op = describe(&line);
+            let (response, op) = match Incoming::decode(&line) {
+                Ok(request) => {
+                    let op = describe(&request);
+                    (
+                        request
+                            .run(root, listen.read_only, listen.datasets.as_ref())
+                            .await,
+                        op,
+                    )
+                }
+                Err(reason) => (refuse(listen.read_only, reason, None), "op=?".into()),
+            };
             let result = match response.reason {
                 None => "done".to_owned(),
                 Some(reason) => serde_json::to_value(reason)
@@ -145,29 +156,33 @@ pub async fn answer(root: &impl Root, listen: &Listen, stream: UnixStream) -> Op
     };
     let mut body = serde_json::to_vec(&response).ok()?;
     body.push(b'\n');
-    let _ = write.write_all(&body).await;
+    if body.len() as u64 > MAX_REPLY
+        || !matches!(
+            tokio::time::timeout(REQUEST_TIMEOUT, write.write_all(&body)).await,
+            Ok(Ok(()))
+        )
+    {
+        return Some(format!("{entry} reply=undelivered"));
+    }
     Some(entry)
 }
 
 /// A log label built only from validated names, never from raw input.
-fn describe(line: &[u8]) -> String {
-    let version = serde_json::from_slice::<Envelope>(line)
-        .ok()
-        .map(|e| e.version);
-    if let (Some(VERSION), Ok(r)) = (version, serde_json::from_slice::<Request>(line)) {
-        let op = match r.op.as_str() {
-            "hello" => "hello",
-            name => Op::parse(name).map_or("?", Op::name),
-        };
-        let pool = r
-            .pool
-            .as_deref()
-            .filter(|name| valid_pool_name(name))
-            .unwrap_or("?");
-        return format!("op={op} pool={pool}");
-    }
-    match (version, serde_json::from_slice::<DatasetRequest>(line)) {
-        (Some(DATASET_VERSION), Ok(r)) => match r.op {
+fn describe(request: &Incoming) -> String {
+    match request {
+        Incoming::Maintenance(r) => {
+            let op = match r.op.as_str() {
+                "hello" => "hello",
+                name => Op::parse(name).map_or("?", Op::name),
+            };
+            let pool = r
+                .pool
+                .as_deref()
+                .filter(|name| valid_pool_name(name))
+                .unwrap_or("?");
+            format!("op={op} pool={pool}")
+        }
+        Incoming::Dataset(r) => match &r.op {
             DatasetOp::Scope => "op=dataset.scope".into(),
             DatasetOp::Snapshot { plan, .. } => {
                 let dataset = Some(plan.dataset.as_str())
@@ -193,10 +208,10 @@ fn describe(line: &[u8]) -> String {
                 let dataset = Some(plan.dataset.as_str())
                     .filter(|name| valid_name(name))
                     .unwrap_or("?");
-                let action = match (&plan.value, plan.recursive) {
-                    (Some(_), _) => "set",
-                    (None, false) => "inherit",
-                    (None, true) => "reset",
+                let action = match plan.action {
+                    PropertyAction::Set(_) => "set",
+                    PropertyAction::Inherit => "inherit",
+                    PropertyAction::Reset => "reset",
                 };
                 format!(
                     "op=dataset.{action} dataset={dataset} property={}",
@@ -204,7 +219,6 @@ fn describe(line: &[u8]) -> String {
                 )
             }
         },
-        _ => "op=?".into(),
     }
 }
 
@@ -218,7 +232,10 @@ pub enum Unreachable {
 }
 
 /// Send one request to the helper at `socket`.
-pub async fn call(socket: &Path, request: &impl Serialize) -> Result<Response, Unreachable> {
+pub async fn call<T: Operation>(
+    socket: &Path,
+    request: &T,
+) -> Result<Reply<T::Evidence>, Unreachable> {
     let work = async {
         let mut stream = UnixStream::connect(socket)
             .await
@@ -230,11 +247,17 @@ pub async fn call(socket: &Path, request: &impl Serialize) -> Result<Response, U
             .await
             .map_err(|_| Unreachable::NoAnswer)?;
         let mut answer = Vec::new();
-        BufReader::new(stream.take(MAX_REQUEST * 4))
+        BufReader::new(stream.take(MAX_REPLY))
             .read_until(b'\n', &mut answer)
             .await
             .map_err(|_| Unreachable::NoAnswer)?;
-        serde_json::from_slice(&answer).map_err(|_| Unreachable::NoAnswer)
+        if !answer.ends_with(b"\n") {
+            return Err(Unreachable::NoAnswer);
+        }
+        serde_json::from_slice::<Response>(&answer)
+            .ok()
+            .and_then(|r| r.check(request))
+            .ok_or(Unreachable::NoAnswer)
     };
     tokio::time::timeout(CLIENT_TIMEOUT, work)
         .await

@@ -1,0 +1,70 @@
+use super::*;
+
+#[tokio::test]
+async fn clones_holds_and_snapshot_space_appear_without_a_helper() {
+    let lab = start(Helper::Absent);
+    let cookie = session(&lab.router).await;
+    lab.recorder.replace(
+        Query::Snapshots("tank/media".into()),
+        listing(&["tank/media@daily", "tank/media@keep"]),
+    );
+    lab.recorder.replace(
+        Query::Dependencies("tank/media".into()),
+        common::helper::dependencies(
+            "tank/media",
+            "11342623268545973122",
+            "-",
+            &[
+                ("tank/media@daily", "tank/media/photos", 0),
+                ("tank/media@keep", "-", 1),
+            ],
+        ),
+    );
+    let (status, page) = text(&lab.router, "/datasets/tank/media", Some(&cookie)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(page.contains(r#"<tr data-holds="1">"#), "{page}");
+    assert!(page.contains("<td>tank/media/photos</td>"));
+    assert!(page.contains(r#"data-property="usedbysnapshots""#));
+    assert!(!page.contains("Could not read clones"));
+    // The clone itself names its origin.
+    lab.recorder.replace(
+        Query::Dependencies("tank/media/photos".into()),
+        common::helper::dependencies(
+            "tank/media/photos",
+            "8299729217290187709",
+            "tank/media@daily",
+            &[],
+        ),
+    );
+    let (_, clone) = text(&lab.router, "/datasets/tank/media/photos", Some(&cookie)).await;
+    let origin = clone.split(r#"data-property="origin""#).nth(1).unwrap();
+    assert!(origin[..origin.find("</tr>").unwrap()].contains("tank/media@daily"));
+}
+
+#[tokio::test]
+async fn unreadable_or_foreign_dependencies_are_unknown_not_absent() {
+    let lab = start(Helper::Absent);
+    let cookie = session(&lab.router).await;
+    lab.recorder.replace(
+        Query::Snapshots("tank/media".into()),
+        listing(&["tank/media@daily"]),
+    );
+    for reply in [
+        Run::Error(zfsui::zpool::ReadError::Denied),
+        // The dataset was replaced after the inventory was read.
+        common::helper::dependencies("tank/media", "42", "-", &[("tank/media@daily", "-", 1)]),
+        // A record that does not belong to the selection is no proof of anything.
+        common::helper::dependencies("tank/media/photos", "8299729217290187709", "-", &[]),
+    ] {
+        lab.recorder
+            .replace(Query::Dependencies("tank/media".into()), reply);
+        let (status, page) = text(&lab.router, "/datasets/tank/media", Some(&cookie)).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(
+            page.contains("Could not read clones, holds and encryption"),
+            "{page}"
+        );
+        assert!(page.contains(r#"<tr data-holds="unknown">"#));
+        assert!(!page.contains(r#"data-property="usedbysnapshots""#));
+    }
+}

@@ -4,9 +4,9 @@ use std::collections::BTreeMap;
 
 use super::{DatasetOp, DatasetRequest, Grant, Reason, Response, Root, refuse};
 use crate::change::{
-    Create, DEFAULT_VOLBLOCKSIZE, PropertyChange, Setting, Snapshot, in_subtree, property_rows,
+    Create, DEFAULT_VOLBLOCKSIZE, PropertyChange, Setting, Snapshot, property_rows,
 };
-use crate::dataset::{self, valid_name};
+use crate::dataset::{self, DatasetName, valid_name};
 use crate::host::{Query, Run};
 use crate::zpool::parse_pools;
 
@@ -56,18 +56,15 @@ pub(super) async fn datasets(
     root: &impl Root,
     read_only: bool,
     grant: Option<&Grant>,
-    line: &[u8],
+    request: DatasetRequest,
 ) -> Response {
-    let Ok(request) = serde_json::from_slice::<DatasetRequest>(line) else {
-        return refuse(read_only, Reason::BadRequest, None);
-    };
-    match request.op {
+    let (planned, name, valid) = match &request.op {
         DatasetOp::Scope => {
             let reason = match grant {
                 Some(grant) => recheck(root, grant).await.err(),
                 None => None,
             };
-            Response {
+            return Response {
                 ok: reason.is_none(),
                 read_only,
                 reason,
@@ -75,21 +72,44 @@ pub(super) async fn datasets(
                 scope: grant.cloned(),
                 created: None,
                 rows: None,
-            }
+            };
         }
-        DatasetOp::Snapshot {
-            grant: planned,
-            plan,
-        } => snapshot(root, read_only, grant, &planned, &plan).await,
-        DatasetOp::Property {
-            grant: planned,
-            plan,
-        } => property(root, read_only, grant, &planned, &plan).await,
-        DatasetOp::Create {
-            grant: planned,
-            plan,
-        } => create(root, read_only, grant, &planned, &plan).await,
+        DatasetOp::Snapshot { grant, plan } => (grant, &plan.dataset, plan.well_formed()),
+        DatasetOp::Property { grant, plan } => (grant, &plan.dataset, plan.well_formed()),
+        DatasetOp::Create { grant, plan } => (grant, &plan.parent.name, plan.well_formed()),
+    };
+    if let Err(reason) = authorize(root, read_only, grant, planned, name, valid).await {
+        return refuse(read_only, reason, None);
     }
+    match &request.op {
+        DatasetOp::Snapshot { plan, .. } => snapshot(root, plan).await,
+        DatasetOp::Property { plan, .. } => property(root, planned, plan).await,
+        DatasetOp::Create { plan, .. } => create(root, planned, plan).await,
+        DatasetOp::Scope => unreachable!("scope is read-only"),
+    }
+}
+
+async fn authorize(
+    root: &impl Root,
+    read_only: bool,
+    active: Option<&Grant>,
+    planned: &Grant,
+    name: &str,
+    valid: bool,
+) -> Result<(), Reason> {
+    if read_only {
+        return Err(Reason::ReadOnly);
+    }
+    if active != Some(planned) {
+        return Err(Reason::NotGranted);
+    }
+    let dataset = DatasetName::parse(name)
+        .filter(|_| valid)
+        .ok_or(Reason::BadRequest)?;
+    if !dataset.within(&planned.name) {
+        return Err(Reason::NotGranted);
+    }
+    recheck(root, planned).await
 }
 
 /// The pool is writable and supports each value without enabling a feature or exceeding the host's record size.
@@ -137,29 +157,8 @@ async fn pool_allows<'a>(
 }
 
 /// Check the parent, the name and the pool, then run one `zfs create` and read the result back.
-async fn create(
-    root: &impl Root,
-    read_only: bool,
-    grant: Option<&Grant>,
-    planned: &Grant,
-    plan: &Create,
-) -> Response {
-    let refuse = |reason| refuse(read_only, reason, None);
-    if read_only {
-        return refuse(Reason::ReadOnly);
-    }
-    let Some(grant) = grant.filter(|g| *g == planned) else {
-        return refuse(Reason::NotGranted);
-    };
-    if !plan.well_formed() {
-        return refuse(Reason::BadRequest);
-    }
-    if !in_subtree(&plan.parent.name, &grant.name) {
-        return refuse(Reason::NotGranted);
-    }
-    if let Err(reason) = recheck(root, grant).await {
-        return refuse(reason);
-    }
+async fn create(root: &impl Root, grant: &Grant, plan: &Create) -> Response {
+    let refuse = |reason| refuse(false, reason, None);
     let Ok(listed) = dataset::list(root.read(Query::DatasetList).await.capture()) else {
         return refuse(Reason::StatusFailed);
     };
@@ -218,7 +217,7 @@ async fn create(
     };
     Response {
         ok: reason.is_none(),
-        read_only,
+        read_only: false,
         reason,
         observed: None,
         scope: None,
@@ -228,29 +227,8 @@ async fn create(
 }
 
 /// Check the plan's rows, the dataset type and the pool, then run one `zfs set` or `zfs inherit`.
-async fn property(
-    root: &impl Root,
-    read_only: bool,
-    grant: Option<&Grant>,
-    planned: &Grant,
-    plan: &PropertyChange,
-) -> Response {
-    let refuse = |reason| refuse(read_only, reason, None);
-    if read_only {
-        return refuse(Reason::ReadOnly);
-    }
-    let Some(grant) = grant.filter(|g| *g == planned) else {
-        return refuse(Reason::NotGranted);
-    };
-    if !plan.well_formed() {
-        return refuse(Reason::BadRequest);
-    }
-    if !in_subtree(&plan.dataset, &grant.name) {
-        return refuse(Reason::NotGranted);
-    }
-    if let Err(reason) = recheck(root, grant).await {
-        return refuse(reason);
-    }
+async fn property(root: &impl Root, grant: &Grant, plan: &PropertyChange) -> Response {
+    let refuse = |reason| refuse(false, reason, None);
     let Ok(settable) = dataset::settable(root.read(Query::Settable).await.capture()) else {
         return refuse(Reason::StatusFailed);
     };
@@ -264,7 +242,7 @@ async fn property(
     if !plan.changes() {
         return refuse(Reason::NotAllowed);
     }
-    let values = plan.value.iter().map(|v| (plan.setting, v.as_str()));
+    let values = plan.action.value().into_iter().map(|v| (plan.setting, v));
     if let Err(reason) = pool_allows(root, grant, values).await {
         return refuse(reason);
     }
@@ -279,7 +257,7 @@ async fn property(
     };
     Response {
         ok: reason.is_none(),
-        read_only,
+        read_only: false,
         reason,
         observed: None,
         scope: None,
@@ -289,30 +267,8 @@ async fn property(
 }
 
 /// Check the plan against a fresh root reading, then run one `zfs snapshot`.
-async fn snapshot(
-    root: &impl Root,
-    read_only: bool,
-    grant: Option<&Grant>,
-    planned: &Grant,
-    plan: &Snapshot,
-) -> Response {
-    let refuse = |reason| refuse(read_only, reason, None);
-    if read_only {
-        return refuse(Reason::ReadOnly);
-    }
-    // A plan made under another helper never runs, even on a dataset this one covers.
-    let Some(grant) = grant.filter(|g| *g == planned) else {
-        return refuse(Reason::NotGranted);
-    };
-    if !plan.well_formed() {
-        return refuse(Reason::BadRequest);
-    }
-    if !in_subtree(&plan.dataset, &grant.name) {
-        return refuse(Reason::NotGranted);
-    }
-    if let Err(reason) = recheck(root, grant).await {
-        return refuse(reason);
-    }
+async fn snapshot(root: &impl Root, plan: &Snapshot) -> Response {
+    let refuse = |reason| refuse(false, reason, None);
     let Ok(listed) = dataset::list(root.read(Query::DatasetList).await.capture()) else {
         return refuse(Reason::StatusFailed);
     };
@@ -352,7 +308,7 @@ async fn snapshot(
     };
     Response {
         ok: reason.is_none(),
-        read_only,
+        read_only: false,
         reason,
         observed: None,
         scope: None,

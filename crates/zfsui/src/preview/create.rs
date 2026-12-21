@@ -10,7 +10,8 @@ pub(crate) struct Preset {
     pub id: &'static str,
     pub label: &'static str,
     pub values: &'static [(Setting, &'static str)],
-    pub volume: bool,
+    /// Only volume presets propose a block size.
+    pub block_size: Option<u64>,
 }
 
 pub(crate) const PRESETS: [Preset; 5] = [
@@ -18,31 +19,31 @@ pub(crate) const PRESETS: [Preset; 5] = [
         id: "general",
         label: "General v1",
         values: &[],
-        volume: false,
+        block_size: None,
     },
     Preset {
         id: "media",
         label: "Media v1",
         values: &[(Setting::Atime, "off"), (Setting::Recordsize, "1048576")],
-        volume: false,
+        block_size: None,
     },
     Preset {
         id: "documents",
         label: "Documents v1",
         values: &[],
-        volume: false,
+        block_size: None,
     },
     Preset {
         id: "backups",
         label: "Backups v1",
         values: &[(Setting::Compression, "zstd")],
-        volume: false,
+        block_size: None,
     },
     Preset {
         id: "vm",
         label: "VM volume v1",
         values: &[],
-        volume: true,
+        block_size: Some(DEFAULT_VOLBLOCKSIZE),
     },
 ];
 
@@ -67,7 +68,7 @@ pub(crate) async fn create(
         properties,
         inherited: Vec::new(),
     };
-    if preset.volume != volume.is_some() || !plan.well_formed() {
+    if preset.block_size.is_some() != volume.is_some() || !plan.well_formed() {
         return Err(refuse(Refused::Invalid, "Use one valid child name and supported property values. Volume size must be a positive multiple of the block size (a power of two from 512 to 131072 bytes).".into()));
     }
     let conflict = |problem| refuse(Refused::Conflict, problem);

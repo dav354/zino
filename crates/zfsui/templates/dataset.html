@@ -136,18 +136,18 @@
         maxlength="255"
         autocomplete="off"
     /></label>
-    {% if form.preset.volume %}
+    {% if form.preset.block_size.is_some() %}
     <label
       >Volume size <input name="size" required inputmode="numeric"
     /></label>
     {% endif %}
     <details>
       <summary>Advanced</summary>
-      {% if form.preset.volume %}
+      {% if let Some(block) = form.preset.block_size %}
       <label
         >volblocksize
-        <input name="volblocksize" value="16384" inputmode="numeric" /> (default
-        16384)</label
+        <input name="volblocksize" value="{{ block }}" inputmode="numeric" />
+        (empty: native default)</label
       >
       {% endif %} {% for field in form.fields %}
       <label
