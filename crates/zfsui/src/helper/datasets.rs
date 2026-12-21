@@ -59,7 +59,7 @@ pub(super) async fn datasets(
     grant: Option<&Grant>,
     request: DatasetRequest,
 ) -> Response {
-    let (planned, name, valid) = match &request.op {
+    let (planned, name, valid): (&Grant, &str, bool) = match &request.op {
         DatasetOp::Scope => {
             let reason = match grant {
                 Some(grant) => recheck(root, grant).await.err(),
@@ -73,6 +73,7 @@ pub(super) async fn datasets(
                 scope: grant.cloned(),
                 created: None,
                 rows: None,
+                comparison: None,
             };
         }
         DatasetOp::Snapshot { grant, plan } => (grant, &plan.dataset, plan.well_formed()),
@@ -80,6 +81,10 @@ pub(super) async fn datasets(
         DatasetOp::Create { grant, plan } => (grant, &plan.parent.name, plan.well_formed()),
         DatasetOp::Clone { grant, plan } => (grant, &plan.source.name, plan.well_formed()),
         DatasetOp::Destructive { grant, plan } => (grant, &plan.dataset.name, plan.well_formed()),
+        DatasetOp::Compare { grant, input } => {
+            let name = input.dataset();
+            (grant, name.unwrap_or_default(), name.is_some())
+        }
     };
     if let Err(reason) = authorize(root, read_only, grant, planned, name, valid).await {
         return refuse(read_only, reason, None);
@@ -90,6 +95,7 @@ pub(super) async fn datasets(
         DatasetOp::Create { plan, .. } => create(root, planned, plan).await,
         DatasetOp::Clone { plan, .. } => clone_snapshot(root, planned, plan).await,
         DatasetOp::Destructive { plan, .. } => destructive(root, planned, plan).await,
+        DatasetOp::Compare { input, .. } => super::compare::compare(root, input).await,
         DatasetOp::Scope => unreachable!("scope is read-only"),
     }
 }
@@ -228,6 +234,7 @@ async fn create(root: &impl Root, grant: &Grant, plan: &Create) -> Response {
         scope: None,
         created: None,
         rows: None,
+        comparison: None,
     }
 }
 
@@ -260,6 +267,7 @@ async fn destructive(root: &impl Root, grant: &Grant, plan: &Destructive) -> Res
         scope: None,
         created: None,
         rows: None,
+        comparison: None,
     }
 }
 
@@ -292,6 +300,7 @@ async fn clone_snapshot(root: &impl Root, grant: &Grant, plan: &CloneSnapshot) -
         scope: None,
         created: None,
         rows: None,
+        comparison: None,
     }
 }
 
@@ -332,6 +341,7 @@ async fn property(root: &impl Root, grant: &Grant, plan: &PropertyChange) -> Res
         scope: None,
         created: None,
         rows: after,
+        comparison: None,
     }
 }
 
@@ -383,5 +393,6 @@ async fn snapshot(root: &impl Root, plan: &Snapshot) -> Response {
         scope: None,
         created,
         rows: None,
+        comparison: None,
     }
 }

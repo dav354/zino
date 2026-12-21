@@ -85,6 +85,10 @@ pub(in crate::web) async fn changes<R: Runner, V: Verifier>(
         settings,
         presets,
         allow_live_removal,
+        allow_compare: matches!(
+            dataset.kind,
+            dataset::DatasetKind::Filesystem { mounted: true, .. }
+        ),
     })
 }
 

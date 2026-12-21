@@ -178,6 +178,7 @@ case $scenario in
           test("op=dataset.create dataset=tank/media/vm-disk type=volume result=done") and
           test("op=dataset.create dataset=tank/media/too-large type=volume result=command_failed") and
           test("op=dataset.clone snapshot=tank/media@browser target=tank/media/check result=done") and
+          ([scan("op=dataset.compare dataset=tank/media/docs result=done")] | length == 2) and
           test("op=dataset.destroy target=tank/media/old result=done") and
           test("op=dataset.destroy target=tank/media@clean result=done") and
           test("op=dataset.rollback target=tank/media/docs@latest result=done") and

@@ -45,7 +45,13 @@ The [Playwright lifecycle flow](../../../tests/e2e/destructive.js) runs without 
 
 [Socket tests](../../../crates/zfsui/tests/helper/reply.rs) cover contradictory, incomplete and oversized replies, a silent peer and a disconnected client. These cases use local sockets without ZFS.
 
+### 2.5 — snapshot comparison and file restore
+
+- **Compare:** [Router fixtures](../../../crates/zfsui/tests/datasets/compare.rs) parse the Debian diff, including renames and escaped names, check both result limits and refuse foreign or malformed native output. The same fixtures check mount and snapshot scope and confirm that no write request runs. In the Debian browser run without JavaScript, the comparison identified all four change kinds between snapshots and a later change against the live filesystem. Root saw no persistent temporary snapshot after the live comparison, and the report contained exactly two successful comparison logs and no unexpected writes.
+
 ## Checks
+
+- Snapshot comparison: 246 Rust tests and all 21 Debian Playwright tests passed, including the guest report check.
 
 - 2.4: all 21 Playwright tests and the guest report check passed. The report confirms the reviewed commands in pool history, clean process exits, no unexpected storage changes or changed watched files, no outgoing connections and no logged guest password. The new destroy and rollback flow is tested without JavaScript; broader coverage remains in 2.8.
 - 2.4: `just check` passed 242 Rust tests and all 15 OpenSpec items. Nix omitted aarch64 Linux. The native lifecycle report passed all 78 probes.

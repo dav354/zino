@@ -17,6 +17,7 @@ pub(super) async fn maintain(root: &impl Root, read_only: bool, request: Request
             scope: None,
             created: None,
             rows: None,
+            comparison: None,
         };
     }
     let Some(op) = Op::parse(&request.op) else {
@@ -58,6 +59,7 @@ pub(super) async fn maintain(root: &impl Root, read_only: bool, request: Request
             scope: None,
             created: None,
             rows: None,
+            comparison: None,
         },
         Run::Error(_) => refuse(read_only, Reason::CommandFailed, after),
     }

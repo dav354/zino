@@ -54,6 +54,11 @@ pub enum Query {
         recursive: bool,
     },
     Bookmarks(String),
+    /// A native comparison of validated snapshot names in the granted filesystem.
+    Diff {
+        from: String,
+        to: Option<String>,
+    },
     /// The fixed dry run of a typed destroy intent; never a write.
     DestroyPreview {
         target: String,
@@ -84,6 +89,7 @@ impl Query {
             | Self::SnapshotTree(_)
             | Self::SnapshotState { .. }
             | Self::Bookmarks(_)
+            | Self::Diff { .. }
             | Self::DestroyPreview { .. } => ZFS,
             Self::TaskUnits => SYSTEMCTL,
             Self::ZedHistory | Self::UnitHistory => JOURNALCTL,
@@ -165,6 +171,11 @@ impl Query {
                     "--",
                     name,
                 ];
+            }
+            Self::Diff { from, to } => {
+                let mut args = vec!["diff", "-H", "--", from];
+                args.extend(to.as_deref());
+                return args;
             }
             Self::DestroyPreview { target, recursive } => {
                 let mut args = vec!["destroy", "-nvp"];

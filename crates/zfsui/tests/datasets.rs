@@ -7,6 +7,8 @@ mod cli;
 #[path = "datasets/clone.rs"]
 mod clone;
 mod common;
+#[path = "datasets/compare.rs"]
+mod compare;
 #[path = "datasets/create.rs"]
 mod create;
 #[path = "datasets/dependencies.rs"]

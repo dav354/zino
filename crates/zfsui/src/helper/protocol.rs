@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::change::{CloneSnapshot, Create, Destructive, PropertyChange, Row, Snapshot};
+use crate::dataset::{Compare, Comparison};
 use crate::maintenance::{Observed, Op};
 
 pub const VERSION: u32 = 1;
@@ -69,6 +70,8 @@ pub enum DatasetOp {
     Clone { grant: Grant, plan: CloneSnapshot },
     /// A destroy or rollback with independently reviewed targets.
     Destructive { grant: Grant, plan: Destructive },
+    /// A read-only native comparison inside the same dataset.
+    Compare { grant: Grant, input: Compare },
 }
 
 impl DatasetRequest {
@@ -104,6 +107,13 @@ impl DatasetRequest {
         Self {
             version: DATASET_VERSION,
             op: DatasetOp::Destructive { grant, plan },
+        }
+    }
+
+    pub fn compare(grant: Grant, input: Compare) -> Self {
+        Self {
+            version: DATASET_VERSION,
+            op: DatasetOp::Compare { grant, input },
         }
     }
 
@@ -144,6 +154,7 @@ pub enum Reason {
     Stale,
     NotAllowed,
     StatusFailed,
+    OutputLimit,
     CommandFailed,
     /// The granted root was renamed, replaced or removed.
     ScopeChanged,
@@ -176,4 +187,6 @@ pub struct Response {
     /// The property's rows after a change, as the helper read them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rows: Option<Vec<Row>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub comparison: Option<Comparison>,
 }

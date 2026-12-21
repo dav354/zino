@@ -32,6 +32,29 @@ async function destructive(page, step) {
   const heading = page.locator("h1");
   step("lifecycle-setup");
 
+  await page.goto(`/datasets/${docs}`);
+  const comparison = page.locator('[data-form="compare"]');
+  await comparison.getByLabel("From snapshot").selectOption(before);
+  await comparison.getByLabel("Compare with").selectOption(latest);
+  await comparison.getByRole("button").click();
+  await expect(heading).toHaveText(`Compare ${before} with ${latest}`);
+  for (const change of [
+    "Added: added name",
+    "Removed: remove-me",
+    "Modified: sample.txt",
+    "Renamed: from-name → to-name",
+  ]) {
+    await expect(state).toContainText(change);
+  }
+  await expect(page.getByRole("button", { name: "Apply" })).toHaveCount(0);
+
+  await page.goto(`/datasets/${docs}`);
+  await comparison.getByLabel("From snapshot").selectOption(latest);
+  await comparison.getByRole("button").click();
+  await expect(heading).toHaveText(`Compare ${latest} with the live dataset`);
+  await expect(state).toContainText("Modified: sample.txt");
+  await expect(page.getByRole("button", { name: "Apply" })).toHaveCount(0);
+
   await preview(page, media, "destroy-snapshot", `${media}@browser`);
   await blocked(page, `dependent clones: ${media}/check`);
   await preview(page, `${media}/marked`, "destroy-dataset");
@@ -57,6 +80,11 @@ async function destructive(page, step) {
   expect(gone.datasets.datasets[old]).toBeUndefined();
   expect(gone.snapshots.datasets[`${old}@one`]).toBeUndefined();
   expect(gone.snapshots.datasets[`${old}@two`]).toBeUndefined();
+  expect(
+    Object.keys(gone.snapshots.datasets)
+      .filter((name) => name.startsWith(`${docs}@`))
+      .sort(),
+  ).toEqual([before, latest]);
 
   await preview(page, media, "destroy-snapshot", clean, true);
   await expect(state).not.toContainText(child);

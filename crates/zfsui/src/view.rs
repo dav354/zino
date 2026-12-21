@@ -716,6 +716,7 @@ pub(crate) struct Changes {
     pub(crate) presets: Vec<CreateForm>,
     /// A grant root can lose snapshots but not its live dataset.
     pub(crate) allow_live_removal: bool,
+    pub(crate) allow_compare: bool,
 }
 
 pub(crate) struct CreateForm {

@@ -328,8 +328,12 @@ while IFS= read -r step <&3; do
             zfs snapshot tank/media/old@two
             zfs create tank/media/docs
             printf 'before\n' >/mnt/media/docs/sample.txt
+            touch /mnt/media/docs/remove-me /mnt/media/docs/from-name
             zfs snapshot tank/media/docs@before
             printf 'latest\n' >/mnt/media/docs/sample.txt
+            touch '/mnt/media/docs/added name'
+            rm /mnt/media/docs/remove-me
+            mv /mnt/media/docs/from-name /mnt/media/docs/to-name
             zfs snapshot tank/media/docs@latest
             printf 'live\n' >/mnt/media/docs/sample.txt
             zfs hold keep tank/media/docs@latest

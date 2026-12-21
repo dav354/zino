@@ -108,7 +108,28 @@
   /></label>
   <button type="submit">Preview clone</button>
 </form>
-{% endif %} {% endif %}
+{% if changes.allow_compare %}
+<form method="post" action="/changes/compare" data-form="compare">
+  <label
+    >From snapshot
+    <select name="from">
+      {% for row in rows %}
+      <option value="{{ row.name }}">{{ row.name }}</option>
+      {% endfor %}
+    </select>
+  </label>
+  <label
+    >Compare with
+    <select name="to">
+      <option value="">Live dataset</option>
+      {% for row in rows %}
+      <option value="{{ row.name }}">{{ row.name }}</option>
+      {% endfor %}
+    </select>
+  </label>
+  <button type="submit">Compare snapshots</button>
+</form>
+{% endif %} {% endif %} {% endif %}
 <form method="post" action="/changes/property" data-form="property">
   <input type="hidden" name="dataset" value="{{ changes.dataset }}" />
   <label

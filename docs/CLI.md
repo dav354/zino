@@ -94,6 +94,8 @@ A pool name grants its whole dataset tree. Siblings such as `tank/media-old` are
 
 On a dataset page, **Changes** explains the missing access or offers these actions:
 
+- **Compare snapshots**: on a mounted filesystem, choose an older snapshot, then a newer one or the live dataset. The helper lists changes with paths relative to that filesystem. OpenZFS uses a temporary snapshot for a live comparison and removes it when the command ends. The comparison issues no Apply plan. The result reports the total and shows at most 1,000 entries within 256 KiB.
+
 - **Preview clone**: select a snapshot and enter the full name of a new dataset below a filesystem in the same grant. The clone is writable and keeps its origin snapshot from being removed. The helper checks the origin after creation. If `feature@livelist` is enabled on the pool, cloning activates it and can affect read-write import on older OpenZFS versions.
 - **Preview snapshot** names every snapshot to create. **Include descendants** adds one per descendant, created atomically by one `zfs snapshot` with the explicit list. A name already taken on any of them gets no plan.
 - **Preview set** or **Preview inherit** for `compression` (`off`, `on`, `lz4`, `zstd`), `atime` (`on`, `off`) and `recordsize` (a power of two from 512 to 1048576 bytes), or **Preview set** for `quota` and `reservation` in bytes or `none`. Volumes offer only `compression` and `reservation`. The preview shows the value and source before and after, which descendants follow, the effect on existing data or space, and the native command.

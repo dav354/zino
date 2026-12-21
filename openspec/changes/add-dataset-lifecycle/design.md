@@ -43,6 +43,8 @@ The operator types the full target name. `serve` compares it byte for byte with 
 
 Follow [ADR 0025](../../../docs/decisions/0025-file-access-in-snapshots.md) and [ADR 0026](../../../docs/decisions/0026-encryption-key-input.md). File restore names a snapshot, a path relative to the dataset root and a target name in the same directory. The helper opens the dataset's mountpoint, then the snapshot directory below `.zfs/snapshot`, resolving each step without symlinks or mount crossings. It compares the copy with the source by content after closing it. Secrets never enter a plan; the Apply form carries them once and `serve` forgets them after the request.
 
+The comparison accepts a single reply capped at 256 KiB including JSON encoding and the newline. Stop adding entries at the byte or entry limit while still counting the complete native reading. If the native reading exceeds its 4 MiB limit, fail instead of guessing the total. Comparison work has a 30-second helper deadline within the existing 40-second client limit. A live `zfs diff` uses an OpenZFS temporary snapshot, cleaned up when the command ends.
+
 ## Decisions from review
 
 - Destroy stays limited to datasets without child datasets in 0.3. Remove a subtree leaf by leaf.

@@ -19,7 +19,7 @@ use crate::maintenance::{Op, valid_pool_name};
 
 pub const SOCKET_DIR: &str = "/run/zfsui";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
-const MAX_REPLY: u64 = 16 * 1024;
+pub(super) const MAX_REPLY: u64 = 16 * 1024;
 /// Longer than one `zpool` command plus two status readings.
 const CLIENT_TIMEOUT: Duration = Duration::from_secs(40);
 
@@ -113,11 +113,12 @@ pub async fn serve(
 pub async fn answer(root: &impl Root, listen: &Listen, stream: UnixStream) -> Option<String> {
     let peer = stream.peer_cred().ok().map(|c| c.uid());
     let (read, mut write) = stream.into_split();
-    let (response, entry) = if peer != Some(listen.operator) {
+    let (response, entry, reply_limit) = if peer != Some(listen.operator) {
         let peer = peer.map_or("unknown".into(), |uid| uid.to_string());
         (
             refuse(listen.read_only, Reason::WrongPeer, None),
             format!("refused peer uid={peer}"),
+            MAX_REPLY,
         )
     } else {
         let mut line = Vec::new();
@@ -127,19 +128,26 @@ pub async fn answer(root: &impl Root, listen: &Listen, stream: UnixStream) -> Op
             (
                 refuse(listen.read_only, Reason::BadRequest, None),
                 "refused unreadable request".into(),
+                MAX_REPLY,
             )
         } else {
-            let (response, op) = match Incoming::decode(&line) {
+            let (response, op, reply_limit) = match Incoming::decode(&line) {
                 Ok(request) => {
                     let op = describe(&request);
+                    let reply_limit = request.reply_limit();
                     (
                         request
                             .run(root, listen.read_only, listen.datasets.as_ref())
                             .await,
                         op,
+                        reply_limit,
                     )
                 }
-                Err(reason) => (refuse(listen.read_only, reason, None), "op=?".into()),
+                Err(reason) => (
+                    refuse(listen.read_only, reason, None),
+                    "op=?".into(),
+                    MAX_REPLY,
+                ),
             };
             let result = match response.reason {
                 None => "done".to_owned(),
@@ -151,12 +159,13 @@ pub async fn answer(root: &impl Root, listen: &Listen, stream: UnixStream) -> Op
             (
                 response,
                 format!("uid={} {op} result={result}", listen.operator),
+                reply_limit,
             )
         }
     };
     let mut body = serde_json::to_vec(&response).ok()?;
     body.push(b'\n');
-    if body.len() as u64 > MAX_REPLY
+    if body.len() as u64 > reply_limit
         || !matches!(
             tokio::time::timeout(REQUEST_TIMEOUT, write.write_all(&body)).await,
             Ok(Ok(()))
@@ -226,6 +235,10 @@ fn describe(request: &Incoming) -> String {
                 };
                 format!("op=dataset.{op} target={target}")
             }
+            DatasetOp::Compare { input, .. } => {
+                let dataset = input.dataset().unwrap_or("?");
+                format!("op=dataset.compare dataset={dataset}")
+            }
             DatasetOp::Property { plan, .. } => {
                 let dataset = Some(plan.dataset.as_str())
                     .filter(|name| valid_name(name))
@@ -269,7 +282,7 @@ pub async fn call<T: Operation>(
             .await
             .map_err(|_| Unreachable::NoAnswer)?;
         let mut answer = Vec::new();
-        BufReader::new(stream.take(MAX_REPLY))
+        BufReader::new(stream.take(request.reply_limit()))
             .read_until(b'\n', &mut answer)
             .await
             .map_err(|_| Unreachable::NoAnswer)?;

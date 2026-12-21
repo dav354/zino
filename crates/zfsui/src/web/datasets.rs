@@ -12,9 +12,11 @@ use crate::preview::{self, Work};
 use crate::view::Outcome;
 use axum::http::HeaderMap;
 
+mod compare;
 mod destructive;
 mod forms;
 mod review;
+pub(super) use compare::compare;
 pub(super) use destructive::preview_destructive;
 pub(super) use forms::{
     changes, preview_clone, preview_create, preview_property, preview_snapshot,

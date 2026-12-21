@@ -2,6 +2,7 @@
 
 use super::{DatasetOp, DatasetRequest, Grant, Reason, Request, Response};
 use crate::change::Row;
+use crate::dataset::{Comparison, compare::MAX_DIFF_REPLY};
 use crate::maintenance::Observed;
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -21,11 +22,15 @@ pub enum DatasetEvidence {
     Property(Vec<Row>),
     Created,
     DestructiveVerified,
+    Comparison(Comparison),
     Unavailable,
 }
 
 pub trait Operation: Serialize {
     type Evidence;
+    fn reply_limit(&self) -> u64 {
+        super::socket::MAX_REPLY
+    }
     fn evidence(&self, response: Response) -> Option<Self::Evidence>;
 }
 
@@ -46,7 +51,11 @@ impl Operation for Request {
     type Evidence = Option<Observed>;
 
     fn evidence(&self, response: Response) -> Option<Self::Evidence> {
-        if response.scope.is_some() || response.created.is_some() || response.rows.is_some() {
+        if response.scope.is_some()
+            || response.created.is_some()
+            || response.rows.is_some()
+            || response.comparison.is_some()
+        {
             return None;
         }
         if self.op == "hello" {
@@ -60,10 +69,28 @@ impl Operation for Request {
 impl Operation for DatasetRequest {
     type Evidence = DatasetEvidence;
 
+    fn reply_limit(&self) -> u64 {
+        if matches!(self.op, DatasetOp::Compare { .. }) {
+            MAX_DIFF_REPLY
+        } else {
+            super::socket::MAX_REPLY
+        }
+    }
+
     fn evidence(&self, response: Response) -> Option<Self::Evidence> {
         use DatasetEvidence::*;
         if response.observed.is_some() {
             return None;
+        }
+        if let Some(comparison) = response.comparison {
+            return (matches!(self.op, DatasetOp::Compare { .. })
+                && response.ok
+                && !response.read_only
+                && response.scope.is_none()
+                && response.created.is_none()
+                && response.rows.is_none()
+                && comparison.valid())
+            .then_some(Comparison(comparison));
         }
         if matches!(self.op, DatasetOp::Scope) {
             return (response.created.is_none() && response.rows.is_none())

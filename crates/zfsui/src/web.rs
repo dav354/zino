@@ -220,6 +220,7 @@ pub fn router<R: Runner, V: Verifier>(app: Arc<App<R, V>>) -> Router {
         )
         .route("/changes/create", post(datasets::preview_create::<R, V>))
         .route("/changes/clone", post(datasets::preview_clone::<R, V>))
+        .route("/changes/compare", post(datasets::compare::<R, V>))
         .route(
             "/changes/destructive",
             post(datasets::preview_destructive::<R, V>),
@@ -499,6 +500,9 @@ fn refusal(reason: Reason) -> &'static str {
             "The pool is no longer imported under this name and GUID. Nothing ran."
         }
         Reason::StatusFailed => "The helper could not read the native state. Nothing ran.",
+        Reason::OutputLimit => {
+            "The comparison exceeded the native output limit. Choose closer snapshots."
+        }
         Reason::NotGranted => {
             "The running helper was not started with --datasets for this dataset, or with another one. Nothing ran."
         }

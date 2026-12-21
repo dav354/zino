@@ -8,6 +8,7 @@
 //! Version 1 carries scrub and TRIM. Version 2 carries dataset operations,
 //! available only with an explicit `--datasets` subtree (ADR 0023).
 
+mod compare;
 mod datasets;
 mod maintenance;
 mod protocol;
@@ -87,6 +88,7 @@ fn refuse(read_only: bool, reason: Reason, observed: Option<Observed>) -> Respon
         scope: None,
         created: None,
         rows: None,
+        comparison: None,
     }
 }
 
@@ -113,9 +115,25 @@ impl Incoming {
         .map_err(|_| Reason::BadRequest)
     }
 
+    fn reply_limit(&self) -> u64 {
+        match self {
+            Self::Maintenance(request) => request.reply_limit(),
+            Self::Dataset(request) => request.reply_limit(),
+        }
+    }
+
     async fn run(self, root: &impl Root, read_only: bool, grant: Option<&Grant>) -> Response {
         match self {
             Self::Maintenance(request) => maintenance::maintain(root, read_only, request).await,
+            Self::Dataset(request) if matches!(request.op, DatasetOp::Compare { .. }) => {
+                // Leave time to send the larger reply within the existing client deadline.
+                tokio::time::timeout(
+                    std::time::Duration::from_secs(30),
+                    datasets::datasets(root, read_only, grant, request),
+                )
+                .await
+                .unwrap_or_else(|_| refuse(read_only, Reason::StatusFailed, None))
+            }
             Self::Dataset(request) => datasets::datasets(root, read_only, grant, request).await,
         }
     }

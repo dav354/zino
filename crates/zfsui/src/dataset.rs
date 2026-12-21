@@ -1,6 +1,8 @@
 //! Decode filesystem, volume and snapshot observations keyed by full native name.
 
+pub(crate) mod compare;
 mod lifecycle;
+pub use compare::{Compare, Comparison, Entry as ComparisonEntry};
 pub(crate) use lifecycle::{bookmarks, snapshot_state};
 
 use std::collections::{BTreeMap, BTreeSet};
