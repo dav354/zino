@@ -91,8 +91,8 @@ snapshot() {
 # Once the helper runs, zfsui may scrub and trim tank and change datasets under
 # tank/media, and nothing else. The checker compares the exact commands.
 writes=false
-allowed_write='^> [0-9.:-]+ (zpool (scrub|trim)( -[psc])? -- tank|zfs (snapshot|set|inherit) -- .*)$'
-allowed_property=$'^[<>] tank/media(/[^\t]+)?\t(compression|atime|recordsize|quota|reservation)\t'
+allowed_write='^> [0-9.:-]+ (zpool (scrub|trim)( -[psc])? -- tank|zfs (snapshot|set|inherit( -r)?|create .*) -- .*)$'
+allowed_property=$'^[<>] tank/media(/[^\t]+)?\t(compression|atime|recordsize|quota|reservation|volsize|refreservation)\t'
 : >allowed
 : >allowed_properties
 verify() {
@@ -118,7 +118,7 @@ reading() {
     zfs get -jp -t filesystem,volume guid,compression,quota,encryption,keystatus >"$dir/properties"
     # An empty host may answer with a diagnostic; the browser tests only read these with pools.
     zfs list -jp -t snapshot -o name,guid,creation >"$dir/snapshots" 2>/dev/null || true
-    zfs get -jp -t filesystem,volume guid,compression,atime,recordsize,quota,reservation \
+    zfs get -jp -t filesystem,volume guid,compression,atime,recordsize,quota,reservation,volsize,volblocksize \
         >"$dir/settable" 2>/dev/null || true
     zpool status -jpt >"$dir/tasks"
     for device in /sys/block/*; do

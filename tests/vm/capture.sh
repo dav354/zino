@@ -135,7 +135,7 @@ case $scenario in
           "helper", "observe", "observe", "ssh-resume", "observe", "observe", "observe", "observe",
           "observe", "observe", "observe", "observe", "peer", "helper-ro", "helper-stop",
           "datasets", "observe", "observe", "observe", "observe", "ssh-atime", "observe",
-          "replace-root", "datasets-stop", "empty"] and
+          "observe", "observe", "observe", "observe", "replace-root", "datasets-stop", "empty"] and
         .helper_exits == [0, 0, 0] and
         (.allowed_writes | map(sub("^> [0-9.:-]+ "; ""))) == [
           "zpool scrub -- tank", "zpool scrub -p -- tank", "zpool scrub -p -- tank", "zpool scrub -- tank",
@@ -144,10 +144,16 @@ case $scenario in
           "zfs snapshot -- tank/media/photos@single",
           "zfs snapshot -- tank/media@browser tank/media/photos@browser",
           "zfs inherit -- compression tank/media", "zfs set -- quota=none tank/media",
-          "zfs set -- atime=off tank/media/photos"] and
+          "zfs set -- atime=off tank/media/photos",
+          "zfs create -o atime=off -o recordsize=1048576 -- tank/media/films",
+          "zfs inherit -r -- atime tank/media",
+          "zfs create -V 16777216 -b 16384 -- tank/media/vm-disk"] and
         .allowed_properties == [
           "< tank/media\tcompression\tzstd\tlocal", "< tank/media\tquota\t128M\tlocal",
-          "> tank/media\tquota\tnone\tlocal", "> tank/media/photos\tatime\toff\tlocal"] and
+          "> tank/media\tquota\tnone\tlocal", "> tank/media/photos\tatime\toff\tlocal",
+          "> tank/media/films\trecordsize\t1M\tlocal", "> tank/media/films\tatime\toff\tlocal",
+          "< tank/media/films\tatime\toff\tlocal", "< tank/media/photos\tatime\toff\tlocal",
+          "> tank/media/vm-disk\tvolsize\t16M\tlocal", "> tank/media/vm-disk\trefreservation\t18M\tlocal"] and
         (.helper_log | test("op=scrub.start pool=tank result=done") and
           test("op=scrub.pause pool=tank result=done") and test("op=scrub.stop pool=tank result=done") and
           test("op=trim.start pool=tank result=done") and test("op=trim.suspend pool=tank result=done") and
@@ -158,6 +164,10 @@ case $scenario in
           test("op=dataset.inherit dataset=tank/media property=compression result=done") and
           test("op=dataset.set dataset=tank/media property=quota result=done") and
           test("op=dataset.set dataset=tank/media/photos property=atime result=done") and
+          test("op=dataset.create dataset=tank/media/films type=filesystem result=done") and
+          test("op=dataset.reset dataset=tank/media property=atime result=done") and
+          test("op=dataset.create dataset=tank/media/vm-disk type=volume result=done") and
+          test("op=dataset.create dataset=tank/media/too-large type=volume result=command_failed") and
           test("op=dataset.scope result=scope_changed"))' ;;
     tasks) check='.timers_present' ;;
     helper) check='(.zpool | length) == 16 and (.socket | length) == 6' ;;

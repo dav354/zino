@@ -964,6 +964,8 @@ test("dataset changes stay inside the helper's subtree and match root", async ({
     ),
   ).toEqual({ value: "off", source: { type: "LOCAL", data: "-" } });
 
+  await createAndReset(page, browser);
+
   // A rename does not carry the grant, and a new dataset does not inherit it.
   step("replace-root");
   await page.goto("/datasets/tank/media");
@@ -972,6 +974,87 @@ test("dataset changes stay inside the helper's subtree and match root", async ({
   step("datasets-stop");
   await page.close();
 });
+
+async function previewChild(page, preset, name, size) {
+  await page.goto("/datasets/tank/media");
+  const form = page.locator(`[data-preset="${preset}"]`);
+  await form.locator(":scope > summary").click();
+  await form.locator('[name="name"]').fill(name);
+  if (size) await form.locator('[name="size"]').fill(size);
+  await form.getByRole("button", { name: "Preview creation" }).click();
+}
+
+async function createAndReset(page, browser) {
+  await previewChild(page, "media", "films");
+  await expect(page.locator("[data-command]")).toHaveText(
+    "/usr/sbin/zfs create -o atime=off -o recordsize=1048576 -- tank/media/films",
+  );
+  const preview = page.locator("ul[data-state]");
+  await expect(preview).toContainText("compression=lz4 (Inherited from tank)");
+  await page.getByRole("button", { name: "Apply" }).click();
+  await expect(page.locator("h1")).toHaveText(
+    "Done: create filesystem tank/media/films",
+  );
+  const films =
+    step("observe").settable.datasets["tank/media/films"].properties;
+  expect(films.atime).toMatchObject({
+    value: "off",
+    source: { type: "LOCAL" },
+  });
+  expect(films.recordsize).toMatchObject({
+    value: "1048576",
+    source: { type: "LOCAL" },
+  });
+  expect(films.compression.source.type).toBe("INHERITED");
+  await previewChild(page, "general", "films");
+  await expect(page.getByRole("alert")).toContainText("Already exists");
+  await expect(page.getByRole("button", { name: "Apply" })).toHaveCount(0);
+
+  await page.goto("/datasets/tank/media");
+  const property = page.locator('[data-form="property"]');
+  await property.locator("select").selectOption("atime");
+  await property
+    .getByRole("button", { name: "Preview reset including descendants" })
+    .click();
+  for (const child of ["photos", "films"]) {
+    await expect(preview).toContainText(
+      `tank/media/${child}: off (Local) → on (Inherited from tank)`,
+    );
+  }
+  await page.getByRole("button", { name: "Apply" }).click();
+  await expect(page.locator("h1")).toHaveText(
+    "Done: reset atime on tank/media and descendants",
+  );
+  const reset = step("observe").settable.datasets;
+  for (const child of ["photos", "films"]) {
+    expect(reset[`tank/media/${child}`].properties.atime).toEqual({
+      value: "on",
+      source: { type: "INHERITED", data: "tank" },
+    });
+  }
+
+  const live = await browser.newPage();
+  await signIn(live);
+  await previewChild(live, "vm", "vm-disk", "16777216");
+  await expect(live.locator("[data-command]")).toHaveText(
+    "/usr/sbin/zfs create -V 16777216 -b 16384 -- tank/media/vm-disk",
+  );
+  await live.getByRole("button", { name: "Apply" }).click();
+  await expect(live.locator("h1")).toHaveText(
+    "Done: create volume tank/media/vm-disk",
+  );
+  const volume =
+    step("observe").settable.datasets["tank/media/vm-disk"].properties;
+  expect(volume.volsize.value).toBe("16777216");
+  expect(volume.volblocksize.value).toBe("16384");
+  await previewChild(live, "vm", "too-large", "8589934592");
+  await live.getByRole("button", { name: "Apply" }).click();
+  await expect(live.getByRole("alert")).toContainText("zfs reported a failure");
+  expect(step("observe").datasets.datasets).not.toHaveProperty(
+    "tank/media/too-large",
+  );
+  await live.close();
+}
 
 test("a host without pools shows a valid empty state", async ({ page }) => {
   await signIn(page);
