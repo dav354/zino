@@ -7,6 +7,7 @@ pub mod cli;
 pub mod dataset;
 mod demo;
 pub mod discovery;
+pub mod format;
 pub mod helper;
 pub mod host;
 pub mod live;

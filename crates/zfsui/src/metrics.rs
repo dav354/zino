@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use tokio::sync::watch;
 use tokio::time::Instant;
 
-use crate::web::rfc3339;
+use crate::format::rfc3339;
 use crate::zpool::ReadError;
 
 /// Time between samples while a dashboard listens.

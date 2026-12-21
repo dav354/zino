@@ -7,9 +7,10 @@ use axum::response::Response;
 use crate::PoolSummary;
 use crate::dataset::{DatasetKind, Property, Source};
 use crate::discovery::{Discovery, Kept, Observation, Vdev};
+use crate::format::{duration, iec, rfc3339};
 use crate::maintenance::{OPS, Observed, Op, describe as describe_observed};
-use crate::task::{Entry, Kind, Origin, State, Task};
-use crate::web::{iec, page, rfc3339};
+use crate::task::{Entry, Kind, Origin, Task};
+use crate::web::page;
 use crate::zpool::ReadError;
 
 /// Header and refresh line. `user` is `None` only in the demo.
@@ -47,25 +48,6 @@ struct TaskRow {
 
 const UNKNOWN: &str = "unknown";
 
-fn state_name(state: State) -> &'static str {
-    match state {
-        State::Running => "running",
-        State::Paused => "paused",
-        State::Completed => "completed",
-        State::Cancelled => "cancelled",
-        State::Unknown => UNKNOWN,
-    }
-}
-
-/// Seconds as `1 h 5 min`, `4 min` or `30 s`.
-pub(crate) fn duration(secs: u64) -> String {
-    match secs {
-        0..60 => format!("{secs} s"),
-        60..3600 => format!("{} min", secs / 60),
-        _ => format!("{} h {} min", secs / 3600, secs / 60 % 60),
-    }
-}
-
 impl TaskRow {
     fn new(task: &Task, writes: bool) -> Self {
         let at = |secs: u64| rfc3339(std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs));
@@ -98,7 +80,7 @@ impl TaskRow {
                 .rate_bytes_per_second
                 .map_or(UNKNOWN.into(), |r| format!("{}/s", iec(r))),
             remaining: task.eta_seconds.map_or(UNKNOWN.into(), duration),
-            state: state_name(task.state),
+            state: task.state.name(),
             stale: task.stale,
             controls: if writes
                 && !task.stale
@@ -961,13 +943,5 @@ mod tests {
             "/datasets/tank/my%20data:1.0"
         );
         assert_eq!(href("/pools/", "a%b?c#d"), "/pools/a%25b%3Fc%23d");
-    }
-
-    #[test]
-    fn durations_round_down() {
-        assert_eq!(duration(0), "0 s");
-        assert_eq!(duration(59), "59 s");
-        assert_eq!(duration(60), "1 min");
-        assert_eq!(duration(3_900), "1 h 5 min");
     }
 }

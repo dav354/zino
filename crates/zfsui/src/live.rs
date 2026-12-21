@@ -12,9 +12,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde_json::{Value, json};
 use tokio::sync::broadcast;
 
+use crate::format::rfc3339;
 use crate::host::{Query, Runner};
 use crate::task::{self, State, Task};
-use crate::web::rfc3339;
 use crate::zpool::ReadError;
 
 /// Sampling interval while work is running or paused, and otherwise.

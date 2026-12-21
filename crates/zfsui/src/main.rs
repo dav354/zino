@@ -354,7 +354,7 @@ fn helper(read_only: bool, datasets: Option<&str>) -> ExitCode {
         helper::serve(&helper::System, &listen, listener, stop(), |line| {
             eprintln!(
                 "{} {line}",
-                zfsui::web::rfc3339(std::time::SystemTime::now())
+                zfsui::format::rfc3339(std::time::SystemTime::now())
             );
         })
         .await;

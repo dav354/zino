@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize, Serializer};
 
-use crate::web::rfc3339;
+use crate::format::rfc3339;
 use crate::zpool::{Capture, Object, ReadError, decimal, decode, unique_objects};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -30,6 +30,16 @@ pub enum State {
 }
 
 impl State {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Running => "running",
+            Self::Paused => "paused",
+            Self::Completed => "completed",
+            Self::Cancelled => "cancelled",
+            Self::Unknown => "unknown",
+        }
+    }
+
     pub fn is_active(self) -> bool {
         matches!(self, Self::Running | Self::Paused)
     }

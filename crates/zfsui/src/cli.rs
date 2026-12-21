@@ -13,13 +13,13 @@ use tokio::sync::broadcast::error::TryRecvError;
 use crate::change::Setting;
 use crate::dataset::valid_name;
 use crate::discovery::Versions;
-use crate::host::{Query, Runner, observe_pools};
+use crate::format::{duration, iec, rfc3339};
+use crate::host::{Query, Runner, observe_pools, read_history};
 use crate::live::{self, Hub};
 use crate::maintenance::{Op, valid_pool_name};
 use crate::preview::{self, Preview, Refused, Work};
-use crate::task::{self, Entry, Kind, Origin, State, Task};
+use crate::task::{Entry, Kind, Origin, State, Task};
 use crate::view::{describe, explain};
-use crate::web::{iec, rfc3339};
 use crate::zpool::ReadError;
 
 /// Exit codes. Usage errors (2) are reported before any of these run.
@@ -170,7 +170,7 @@ pub async fn follow(
                     } else {
                         lifecycle = true;
                         let change = previous.map_or("new".into(), |p| {
-                            format!("{} -> {}", state(p), state(task.state))
+                            format!("{} -> {}", p.name(), task.state.name())
                         });
                         writeln!(out, "{now}  {}  {change}", clean(&task.id))?;
                         write_task(out, task)?;
@@ -241,12 +241,6 @@ impl Journal {
         }
         write_history(out, fresh[start..].iter().copied())
     }
-}
-
-async fn read_history(runner: &impl Runner) -> Result<Vec<Entry>, ReadError> {
-    let zed = runner.run(Query::ZedHistory).await;
-    let units = runner.run(Query::UnitHistory).await;
-    task::history(zed.capture(), units.capture())
 }
 
 fn history_unavailable(err: &mut impl Write, error: ReadError) -> io::Result<()> {
@@ -335,7 +329,7 @@ fn write_task(out: &mut impl Write, task: &Task) -> io::Result<()> {
     let stale = if task.stale { " (stale)" } else { "" };
     writeln!(out, "  pool       {}", clean(&task.pool))?;
     writeln!(out, "  kind       {kind}")?;
-    writeln!(out, "  state      {}{stale}", state(task.state))?;
+    writeln!(out, "  state      {}{stale}", task.state.name())?;
     writeln!(out, "  origin     {origin}")?;
     writeln!(out, "  actor      unknown")?;
     writeln!(
@@ -371,21 +365,9 @@ fn progress(task: &Task) -> (String, String, String) {
     let rate = task
         .rate_bytes_per_second
         .map_or("unknown".into(), |r| format!("{}/s", iec(r)));
-    let remaining = task
-        .eta_seconds
-        .map_or("unknown".into(), crate::view::duration);
+    let remaining = task.eta_seconds.map_or("unknown".into(), duration);
     let stale = if task.stale { " (stale)" } else { "" };
     (format!("{progress}{stale}"), rate, remaining)
-}
-
-fn state(state: State) -> &'static str {
-    match state {
-        State::Running => "running",
-        State::Paused => "paused",
-        State::Completed => "completed",
-        State::Cancelled => "cancelled",
-        State::Unknown => "unknown",
-    }
 }
 
 fn bytes(value: u64) -> String {

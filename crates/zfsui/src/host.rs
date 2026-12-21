@@ -196,6 +196,15 @@ impl Runner for OpenZfs {
     }
 }
 
+/// Read the same journal sources for the browser and the terminal.
+pub(crate) async fn read_history(
+    runner: &impl Runner,
+) -> Result<Vec<crate::task::Entry>, ReadError> {
+    let zed = runner.run(Query::ZedHistory).await;
+    let units = runner.run(Query::UnitHistory).await;
+    crate::task::history(zed.capture(), units.capture())
+}
+
 /// Read the pool summary. Status is only needed to confirm a blank listing.
 pub async fn observe_pools(runner: &impl Runner) -> Result<Vec<PoolSummary>, ReadError> {
     let list = runner.run(Query::PoolList).await;
