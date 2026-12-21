@@ -3,6 +3,7 @@ const fs = require("node:fs");
 const { execFileSync } = require("node:child_process");
 const { test, expect } = require("@playwright/test");
 const { background } = require("./display");
+const { destructive } = require("./destructive");
 
 const user = process.env.ZFSUI_USER;
 const password = process.env.ZFSUI_PASSWORD;
@@ -843,7 +844,7 @@ async function applyProperty(page, label, dataset, property) {
 test("dataset changes stay inside the helper's subtree and match root", async ({
   browser,
 }) => {
-  test.setTimeout(180000);
+  test.setTimeout(240000);
   const { cli } = step("datasets");
   expect(cli.unchanged).toBe(true);
   expect(cli["plan-scrub"]).toMatchObject({ exit: 0, err: "" });
@@ -965,6 +966,29 @@ test("dataset changes stay inside the helper's subtree and match root", async ({
   ).toEqual({ value: "off", source: { type: "LOCAL", data: "-" } });
 
   await createAndReset(page, browser);
+  await page.goto("/datasets/tank/media");
+  const clone = page.locator('[data-form="clone"]');
+  await clone.getByLabel("Source snapshot").selectOption("tank/media@browser");
+  await clone.getByLabel("Full clone target").fill("tank/media/check");
+  await clone.getByRole("button", { name: "Preview clone" }).click();
+  await expect(page.locator("[data-command]")).toHaveText(
+    "/usr/sbin/zfs clone -- tank/media@browser tank/media/check",
+  );
+  await expect(page.locator("ul[data-state]")).toContainText(
+    "Origin: tank/media@browser",
+  );
+  await page.getByRole("button", { name: "Apply" }).click();
+  await expect(page.locator("h1")).toHaveText(
+    "Done: clone tank/media@browser to tank/media/check",
+  );
+  expect(
+    step("observe").properties.datasets["tank/media/check"].properties.origin
+      .value,
+  ).toBe("tank/media@browser");
+  await page.goto("/datasets/tank/media/check");
+  await expect(page.locator("main")).toContainText("tank/media@browser");
+
+  await destructive(page, step);
 
   // A rename does not carry the grant, and a new dataset does not inherit it.
   step("replace-root");

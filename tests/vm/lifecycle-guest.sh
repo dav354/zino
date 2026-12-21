@@ -70,6 +70,7 @@ for user in alice root; do
     probe "deps-$user" "$user" "$zfs" "${deps[@]}" -r -- tank/media
     probe "dry-leaf-$user" "$user" "$zfs" destroy -nvp -r -- tank/media/old
     probe "dry-snap-$user" "$user" "$zfs" destroy -nvp -r -- tank/media@old
+    probe "dry-one-$user" "$user" "$zfs" destroy -nvp -- tank/media/old@two
     probe "diff-$user" "$user" "$zfs" diff -H -- tank/media/docs@a tank/media/docs@b
     probe "diff-live-$user" "$user" "$zfs" diff -H -- tank/media/docs@b
     probe "private-$user" "$user" /usr/bin/cat /mnt/media/docs/.zfs/snapshot/a/private.txt
@@ -142,6 +143,38 @@ probe rollback-busy root "$zfs" rollback -r -- tank/media/docs@a
 kill "$busy" || true
 wait "$busy" || true
 probe rollback-done root /bin/sh -c "cat /mnt/media/docs/report.txt; $zfs list -H -t snapshot -o name -r tank/media/docs"
+
+# Bookmarks can outlive their snapshots, but not a rollback past them.
+marks=(list -jp -t bookmark -o name,createtxg -d 1 -- tank/media/docs)
+probe bookmarks-empty alice "$zfs" "${marks[@]}"
+zfs bookmark tank/media/docs@a tank/media/docs#base
+zfs snapshot tank/media/docs@later
+zfs bookmark tank/media/docs@later tank/media/docs#send
+zfs destroy -- tank/media/docs@later
+for user in alice root; do
+    probe "bookmarks-$user" "$user" "$zfs" "${marks[@]}"
+    probe "marked-deps-$user" "$user" "$zfs" get -jp -t filesystem,volume,snapshot -d 1 guid,origin,clones,userrefs,usedbysnapshots,encryptionroot -- tank/media/docs
+    probe "dry-marked-$user" "$user" "$zfs" destroy -nvp -r -- tank/media/docs
+done
+probe rollback-marked root "$zfs" rollback -- tank/media/docs@a
+probe rollback-past-mark root "$zfs" rollback -r -- tank/media/docs@a
+probe bookmarks-after alice "$zfs" "${marks[@]}"
+probe destroy-marked root "$zfs" destroy -r -- tank/media/docs
+
+# Destroying the last clone can also remove its deferred origin.
+zfs create tank/media/deferred
+zfs snapshot tank/media/deferred@send
+zfs clone tank/media/deferred@send tank/media/last-clone
+zfs destroy -d tank/media/deferred@send
+snap_state=(list -jp -t snapshot -o guid,clones,userrefs,defer_destroy)
+for user in alice root; do
+    probe "deferred-$user" "$user" "$zfs" "${snap_state[@]}" -- tank/media/deferred@send
+    probe "snap-state-$user" "$user" "$zfs" "${snap_state[@]}" -r -- tank/media
+    probe "clone-origin-$user" "$user" "$zfs" get -jp guid,origin -- tank/media/last-clone
+    probe "dry-clone-$user" "$user" "$zfs" destroy -nvp -r -- tank/media/last-clone
+done
+probe destroy-last-clone root "$zfs" destroy -r -- tank/media/last-clone
+probe deferred-after alice "$zfs" "${snap_state[@]}" -d 1 -- tank/media/deferred
 
 # Creation and recursive inheritance.
 probe create-fs root "$zfs" create -o recordsize=1M -o atime=off -- tank/media/films

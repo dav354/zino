@@ -219,6 +219,11 @@ pub fn router<R: Runner, V: Verifier>(app: Arc<App<R, V>>) -> Router {
             post(datasets::preview_property::<R, V>),
         )
         .route("/changes/create", post(datasets::preview_create::<R, V>))
+        .route("/changes/clone", post(datasets::preview_clone::<R, V>))
+        .route(
+            "/changes/destructive",
+            post(datasets::preview_destructive::<R, V>),
+        )
         .route("/changes/apply", post(datasets::apply::<R, V>))
         .route("/api/v1/metrics", get(stream::api_metrics::<R, V>))
         .route("/static/tasks.js", get(|| async { js(SCRIPT) }))

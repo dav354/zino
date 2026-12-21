@@ -714,6 +714,8 @@ pub(crate) struct Changes {
     /// Properties that apply to this dataset's type.
     pub(crate) settings: Vec<&'static str>,
     pub(crate) presets: Vec<CreateForm>,
+    /// A grant root can lose snapshots but not its live dataset.
+    pub(crate) allow_live_removal: bool,
 }
 
 pub(crate) struct CreateForm {

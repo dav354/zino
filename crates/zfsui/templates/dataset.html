@@ -92,6 +92,23 @@
   >
   <button type="submit">Preview snapshot</button>
 </form>
+{% if let Ok(rows) = snapshots %} {% if !rows.is_empty() %}
+<form method="post" action="/changes/clone" data-form="clone">
+  <label
+    >Source snapshot
+    <select name="snapshot">
+      {% for row in rows %}
+      <option value="{{ row.name }}">{{ row.name }}</option>
+      {% endfor %}
+    </select>
+  </label>
+  <label
+    >Full clone target
+    <input name="target" required maxlength="255" autocomplete="off"
+  /></label>
+  <button type="submit">Preview clone</button>
+</form>
+{% endif %} {% endif %}
 <form method="post" action="/changes/property" data-form="property">
   <input type="hidden" name="dataset" value="{{ changes.dataset }}" />
   <label
@@ -164,4 +181,56 @@
     <button type="submit">Preview creation</button>
   </form>
 </details>
-{% endfor %} {% endif %} {% endif %} {% endif %} {% endblock %}
+{% endfor %} {% endif %}
+
+<details>
+  <summary>Destroy or roll back</summary>
+  <p>
+    These actions discard data. The review asks you to type the full name before
+    Apply.
+  </p>
+  {% if changes.allow_live_removal %}
+  <form method="post" action="/changes/destructive" data-form="destroy-dataset">
+    <input type="hidden" name="action" value="destroy_dataset" />
+    <input type="hidden" name="name" value="{{ changes.dataset }}" />
+    <button type="submit">Preview dataset destruction</button>
+  </form>
+  {% else %}
+  <p>The grant root cannot be destroyed or rolled back.</p>
+  {% endif %} {% if let Ok(rows) = snapshots %} {% if !rows.is_empty() %}
+  <form
+    method="post"
+    action="/changes/destructive"
+    data-form="destroy-snapshot"
+  >
+    <input type="hidden" name="action" value="destroy_snapshot" />
+    <label
+      >Snapshot to destroy
+      <select name="name">
+        {% for row in rows %}
+        <option value="{{ row.name }}">{{ row.name }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label
+      ><input type="checkbox" name="recursive" value="on" /> Include matching
+      snapshots on descendants</label
+    >
+    <button type="submit">Preview snapshot destruction</button>
+  </form>
+  {% if changes.allow_live_removal %}
+  <form method="post" action="/changes/destructive" data-form="rollback">
+    <input type="hidden" name="action" value="rollback" />
+    <label
+      >Roll back to
+      <select name="name">
+        {% for row in rows %}
+        <option value="{{ row.name }}">{{ row.name }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <button type="submit">Preview rollback</button>
+  </form>
+  {% endif %} {% endif %} {% endif %}
+</details>
+{% endif %} {% endif %} {% endblock %}

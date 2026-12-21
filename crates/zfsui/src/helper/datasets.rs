@@ -4,7 +4,8 @@ use std::collections::BTreeMap;
 
 use super::{DatasetOp, DatasetRequest, Grant, Reason, Response, Root, refuse};
 use crate::change::{
-    Create, DEFAULT_VOLBLOCKSIZE, PropertyChange, Setting, Snapshot, property_rows,
+    CloneBlocked, CloneSnapshot, Create, DEFAULT_VOLBLOCKSIZE, Destructive, DestructiveBlocked,
+    PropertyChange, Setting, Snapshot, in_subtree, property_rows,
 };
 use crate::dataset::{self, DatasetName, valid_name};
 use crate::host::{Query, Run};
@@ -77,6 +78,8 @@ pub(super) async fn datasets(
         DatasetOp::Snapshot { grant, plan } => (grant, &plan.dataset, plan.well_formed()),
         DatasetOp::Property { grant, plan } => (grant, &plan.dataset, plan.well_formed()),
         DatasetOp::Create { grant, plan } => (grant, &plan.parent.name, plan.well_formed()),
+        DatasetOp::Clone { grant, plan } => (grant, &plan.source.name, plan.well_formed()),
+        DatasetOp::Destructive { grant, plan } => (grant, &plan.dataset.name, plan.well_formed()),
     };
     if let Err(reason) = authorize(root, read_only, grant, planned, name, valid).await {
         return refuse(read_only, reason, None);
@@ -85,6 +88,8 @@ pub(super) async fn datasets(
         DatasetOp::Snapshot { plan, .. } => snapshot(root, plan).await,
         DatasetOp::Property { plan, .. } => property(root, planned, plan).await,
         DatasetOp::Create { plan, .. } => create(root, planned, plan).await,
+        DatasetOp::Clone { plan, .. } => clone_snapshot(root, planned, plan).await,
+        DatasetOp::Destructive { plan, .. } => destructive(root, planned, plan).await,
         DatasetOp::Scope => unreachable!("scope is read-only"),
     }
 }
@@ -214,6 +219,70 @@ async fn create(root: &impl Root, grant: &Grant, plan: &Create) -> Response {
         Run::Error(_) => Some(Reason::CommandFailed),
         Run::Success { .. } if verified => None,
         Run::Success { .. } => Some(Reason::Unverified),
+    };
+    Response {
+        ok: reason.is_none(),
+        read_only: false,
+        reason,
+        observed: None,
+        scope: None,
+        created: None,
+        rows: None,
+    }
+}
+
+async fn destructive(root: &impl Root, grant: &Grant, plan: &Destructive) -> Response {
+    let deny = |reason| refuse(false, reason, None);
+    if let Err(reason) = pool_allows(root, grant, std::iter::empty()).await {
+        return deny(reason);
+    }
+    let inspected = plan
+        .action
+        .inspect(|query| root.read(query), &grant.name)
+        .await;
+    match inspected {
+        Ok(current) if &current == plan => (),
+        Err(DestructiveBlocked::Read(..)) => return deny(Reason::StatusFailed),
+        _ => return deny(Reason::Stale),
+    }
+    let result = root.zfs(plan.args()).await;
+    let verified = plan.verified(|query| root.read(query)).await;
+    let reason = match result {
+        Run::Error(_) => Some(Reason::CommandFailed),
+        Run::Success { .. } if !verified => Some(Reason::Unverified),
+        Run::Success { .. } => None,
+    };
+    Response {
+        ok: reason.is_none(),
+        read_only: false,
+        reason,
+        observed: None,
+        scope: None,
+        created: None,
+        rows: None,
+    }
+}
+
+async fn clone_snapshot(root: &impl Root, grant: &Grant, plan: &CloneSnapshot) -> Response {
+    let deny = |reason| refuse(false, reason, None);
+    if !in_subtree(&plan.parent.name, &grant.name) {
+        return deny(Reason::NotGranted);
+    }
+    if let Err(reason) = pool_allows(root, grant, std::iter::empty()).await {
+        return deny(reason);
+    }
+    match CloneSnapshot::inspect(|query| root.read(query), &plan.snapshot.name, &plan.name).await {
+        Ok(current) if &current == plan => (),
+        Err(CloneBlocked::Read(..)) => return deny(Reason::StatusFailed),
+        Err(CloneBlocked::Occupied) => return deny(Reason::Exists),
+        _ => return deny(Reason::Stale),
+    }
+    let run = root.zfs(plan.args()).await;
+    let verified = plan.verified(|query| root.read(query)).await;
+    let reason = match run {
+        Run::Error(_) => Some(Reason::CommandFailed),
+        Run::Success { .. } if !verified => Some(Reason::Unverified),
+        Run::Success { .. } => None,
     };
     Response {
         ok: reason.is_none(),

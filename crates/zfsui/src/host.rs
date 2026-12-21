@@ -38,6 +38,8 @@ pub enum Query {
     DatasetList,
     DatasetProperties,
     VolumeBlockSize(String),
+    /// A clone's origin, bound to its GUID.
+    Origin(String),
     /// The properties a reviewed change may set, with their sources.
     Settable,
     /// Origin, encryption root and snapshot space of a dataset; clones and holds of its snapshots.
@@ -46,6 +48,17 @@ pub enum Query {
     Snapshots(String),
     /// Snapshots of this dataset and every descendant.
     SnapshotTree(String),
+    /// Snapshot identities, ordering, holds, clones and deferred deletion.
+    SnapshotState {
+        anchor: String,
+        recursive: bool,
+    },
+    Bookmarks(String),
+    /// The fixed dry run of a typed destroy intent; never a write.
+    DestroyPreview {
+        target: String,
+        recursive: bool,
+    },
     /// Scan and TRIM progress with exact byte counts (ADR 0016).
     TaskStatus,
     /// Active scrub and TRIM units, to attribute their work.
@@ -64,10 +77,14 @@ impl Query {
             | Self::DatasetList
             | Self::DatasetProperties
             | Self::VolumeBlockSize(_)
+            | Self::Origin(_)
             | Self::Settable
             | Self::Dependencies(_)
             | Self::Snapshots(_)
-            | Self::SnapshotTree(_) => ZFS,
+            | Self::SnapshotTree(_)
+            | Self::SnapshotState { .. }
+            | Self::Bookmarks(_)
+            | Self::DestroyPreview { .. } => ZFS,
             Self::TaskUnits => SYSTEMCTL,
             Self::ZedHistory | Self::UnitHistory => JOURNALCTL,
         }
@@ -93,6 +110,7 @@ impl Query {
             Self::VolumeBlockSize(name) => {
                 return vec!["get", "-jp", "guid,volblocksize", "--", name];
             }
+            Self::Origin(name) => return vec!["get", "-jp", "guid,origin", "--", name],
             Self::Settable => &["get", "-jp", "-t", "filesystem,volume", SETTABLE],
             Self::Dependencies(name) => {
                 return vec![
@@ -115,6 +133,45 @@ impl Query {
                 let mut args = vec!["list", "-jp", "-t", "snapshot", "-o", "name,guid,creation"];
                 args.extend(depth);
                 args.extend(["--", name]);
+                return args;
+            }
+            Self::SnapshotState { anchor, recursive } => {
+                let mut args = vec![
+                    "list",
+                    "-jp",
+                    "-t",
+                    "snapshot",
+                    "-o",
+                    "guid,clones,userrefs,defer_destroy",
+                ];
+                if *recursive {
+                    args.push("-r");
+                } else if !anchor.contains('@') {
+                    args.extend(["-d", "1"]);
+                }
+                args.extend(["--", anchor]);
+                return args;
+            }
+            Self::Bookmarks(name) => {
+                return vec![
+                    "list",
+                    "-jp",
+                    "-t",
+                    "bookmark",
+                    "-o",
+                    "name,createtxg",
+                    "-d",
+                    "1",
+                    "--",
+                    name,
+                ];
+            }
+            Self::DestroyPreview { target, recursive } => {
+                let mut args = vec!["destroy", "-nvp"];
+                if *recursive {
+                    args.push("-r");
+                }
+                args.extend(["--", target]);
                 return args;
             }
             Self::TaskStatus => &["status", "-jpt"],

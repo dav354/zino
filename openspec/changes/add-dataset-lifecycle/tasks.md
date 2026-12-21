@@ -8,7 +8,7 @@
 - [x] 2.1 Read origins, clones, holds and encryption state into the inventory and show them without a helper.
 - [x] 2.2 Add typed confirmation to plans in `serve`.
 - [x] 2.3 Create filesystems and volumes with presets; reset overrides recursively.
-- [ ] 2.4 Destroy datasets and snapshots, clone and roll back.
+- [x] 2.4 Destroy datasets and snapshots, clone and roll back.
 - [ ] 2.5 Compare snapshots and restore a file through the helper.
 - [ ] 2.6 Create encrypted filesystems; load, unload and change keys.
 - [ ] 2.7 Build each preview in the [shared preview module](../../specs/cli-previews/spec.md) and add its `zfsui plan` form.

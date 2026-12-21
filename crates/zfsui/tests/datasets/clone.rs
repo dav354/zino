@@ -1,0 +1,144 @@
+use super::*;
+
+const SNAPSHOT: &str = "tank/media@daily";
+const DEST: &str = "tank/media/check";
+const BODY: &str = "snapshot=tank/media@daily&target=tank/media/check";
+
+fn with_snapshot() -> Lab {
+    let lab = start(Helper::Granting(Some(media())));
+    let query = Query::Snapshots("tank/media".into());
+    let snapshot = listing(&[SNAPSHOT]);
+    lab.recorder.replace(query.clone(), snapshot.clone());
+    lab.root.set(query, snapshot);
+    lab
+}
+
+fn after(lab: &Lab, origin: &str) {
+    let listed = Fake::inventory(&["idle"]);
+    listed.edit(Query::DatasetList, |doc| {
+        let mut row = doc["datasets"]["tank/media/photos"].clone();
+        row["name"] = json!(DEST);
+        row["properties"]["guid"]["value"] = json!("4242");
+        doc["datasets"][DEST] = row;
+    });
+    let capture = common::lifecycle_probe("clones-root");
+    let mut doc: serde_json::Value =
+        serde_json::from_str(capture["stdout"].as_str().unwrap()).unwrap();
+    let mut row = doc["datasets"][DEST].clone();
+    row["properties"]["guid"] = json!({"value":"4242", "source":{"type":"NONE","data":"-"}});
+    row["properties"]["origin"]["value"] = json!(origin);
+    doc["datasets"] = json!({DEST: row});
+    lab.root.after_zfs.lock().unwrap().extend([
+        (
+            Query::DatasetList,
+            listed.readings.lock().unwrap()[&Query::DatasetList].clone(),
+        ),
+        (
+            Query::Origin(DEST.into()),
+            common::ok(&serde_json::to_vec(&doc).unwrap()),
+        ),
+    ]);
+}
+
+#[tokio::test]
+async fn clone_runs_one_command_and_verifies_the_origin() {
+    for (origin, expected) in [
+        (SNAPSHOT, StatusCode::OK),
+        ("tank/media@other", StatusCode::CONFLICT),
+    ] {
+        let lab = with_snapshot();
+        let cookie = session(&lab.router).await;
+        let (_, dataset) = text(&lab.router, "/datasets/tank/media", Some(&cookie)).await;
+        assert!(dataset.contains(r#"data-form="clone""#));
+        let (status, page) = lab.post("/changes/clone", Some(&cookie), BODY).await;
+        assert_eq!(status, StatusCode::OK, "{page}");
+        assert!(page.contains("/usr/sbin/zfs clone -- tank/media@daily tank/media/check"));
+        assert!(page.contains("Origin: tank/media@daily"));
+        assert!(page.contains("cloning activates it"));
+        assert!(!page.contains(r#"name="confirm""#));
+        after(&lab, origin);
+        let (status, page) = lab
+            .post(
+                "/changes/apply",
+                Some(&cookie),
+                &format!("plan={}", plan_id(&page)),
+            )
+            .await;
+        assert_eq!(status, expected, "{page}");
+        assert_eq!(lab.root.commands(), [["clone", "--", SNAPSHOT, DEST]]);
+        assert_eq!(page.contains("Done: clone"), status.is_success());
+    }
+}
+
+#[tokio::test]
+async fn invalid_targets_and_changed_snapshot_guids_are_refused() {
+    let lab = with_snapshot();
+    let cookie = session(&lab.router).await;
+    for (target, message) in [
+        ("tank/outside", "must be inside tank/media"),
+        ("tank/media/photos", "already exists"),
+        ("tank/volume/check", "A volume cannot have children"),
+        ("tank/media/-o", "valid target"),
+    ] {
+        let (status, page) = lab
+            .post(
+                "/changes/clone",
+                Some(&cookie),
+                &format!("snapshot={SNAPSHOT}&target={target}"),
+            )
+            .await;
+        assert!(!status.is_success(), "{page}");
+        assert!(page.contains(message), "{page}");
+    }
+    let (_, page) = lab.post("/changes/clone", Some(&cookie), BODY).await;
+    // Leave serve's reading unchanged so the helper has to refuse independently.
+    lab.root.edit(Query::Snapshots("tank/media".into()), |doc| {
+        doc["datasets"][SNAPSHOT]["properties"]["guid"]["value"] = json!("8888");
+    });
+    let (status, page) = lab
+        .post(
+            "/changes/apply",
+            Some(&cookie),
+            &format!("plan={}", plan_id(&page)),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{page}");
+    assert!(page.contains("changed after the preview"));
+    assert!(lab.root.commands().is_empty());
+}
+
+#[tokio::test]
+async fn helper_requires_the_destination_to_be_inside_the_same_grant() {
+    use zfsui::change::{CloneSnapshot, Target};
+    use zfsui::helper::{self, DatasetRequest, Reason};
+
+    let lab = with_snapshot();
+    let grant = media();
+    let input = DatasetRequest::clone_snapshot(
+        grant.clone(),
+        CloneSnapshot {
+            source: Target {
+                name: grant.name.clone(),
+                guid: grant.guid.clone(),
+            },
+            snapshot: Target {
+                name: SNAPSHOT.into(),
+                guid: "1000".into(),
+            },
+            parent: Target {
+                name: "tank".into(),
+                guid: whole_tank().guid,
+            },
+            name: "tank/outside".into(),
+        },
+    );
+    let response = helper::handle(
+        lab.root.as_ref(),
+        false,
+        Some(&grant),
+        &serde_json::to_vec(&input).unwrap(),
+    )
+    .await;
+    assert_eq!(response.reason, Some(Reason::NotGranted));
+    assert!(lab.root.commands().is_empty());
+}

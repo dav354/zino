@@ -4,11 +4,15 @@
 mod apply;
 #[path = "datasets/cli.rs"]
 mod cli;
+#[path = "datasets/clone.rs"]
+mod clone;
 mod common;
 #[path = "datasets/create.rs"]
 mod create;
 #[path = "datasets/dependencies.rs"]
 mod dependencies;
+#[path = "datasets/destructive.rs"]
+mod destructive;
 #[path = "datasets/property.rs"]
 mod property;
 

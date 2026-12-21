@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::change::{Create, PropertyChange, Row, Snapshot};
+use crate::change::{CloneSnapshot, Create, Destructive, PropertyChange, Row, Snapshot};
 use crate::maintenance::{Observed, Op};
 
 pub const VERSION: u32 = 1;
@@ -65,6 +65,10 @@ pub enum DatasetOp {
     Property { grant: Grant, plan: PropertyChange },
     /// Create a filesystem or volume below a granted filesystem.
     Create { grant: Grant, plan: Create },
+    /// Clone a snapshot to a new dataset inside the same grant.
+    Clone { grant: Grant, plan: CloneSnapshot },
+    /// A destroy or rollback with independently reviewed targets.
+    Destructive { grant: Grant, plan: Destructive },
 }
 
 impl DatasetRequest {
@@ -86,6 +90,20 @@ impl DatasetRequest {
         Self {
             version: DATASET_VERSION,
             op: DatasetOp::Create { grant, plan },
+        }
+    }
+
+    pub fn clone_snapshot(grant: Grant, plan: CloneSnapshot) -> Self {
+        Self {
+            version: DATASET_VERSION,
+            op: DatasetOp::Clone { grant, plan },
+        }
+    }
+
+    pub fn destructive(grant: Grant, plan: Destructive) -> Self {
+        Self {
+            version: DATASET_VERSION,
+            op: DatasetOp::Destructive { grant, plan },
         }
     }
 

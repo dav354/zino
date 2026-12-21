@@ -10,12 +10,18 @@ use serde::{Deserialize, Serialize};
 
 use crate::dataset::{Dataset, valid_name};
 
+mod clone;
 mod create;
+mod destructive;
 mod property;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use clone::CloneBlocked;
+pub use clone::CloneSnapshot;
 pub use create::{Create, DEFAULT_VOLBLOCKSIZE, Volume};
+pub(crate) use destructive::Blocked as DestructiveBlocked;
+pub use destructive::{Destructive, DestructiveAction};
 pub use property::{PropertyAction, PropertyChange, Row, SETTINGS, Setting, property_rows};
 
 /// OpenZFS rejects longer names, including the snapshot component.

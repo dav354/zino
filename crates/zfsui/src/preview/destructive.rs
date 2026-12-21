@@ -1,0 +1,70 @@
+//! Unprivileged destroy and rollback reviews.
+
+use super::{Refusal, Refused, Work, read_failed, refuse};
+use crate::change::{Destructive, DestructiveAction, DestructiveBlocked};
+use crate::format::iec;
+use crate::host::Runner;
+
+pub(crate) async fn preview(
+    runner: &impl Runner,
+    action: &DestructiveAction,
+    grant: &str,
+) -> Result<Work, Refusal> {
+    action
+        .inspect(|query| runner.run(query), grant)
+        .await
+        .map(Work::Destructive)
+        .map_err(|why| {
+            let mut refusal = match why {
+                DestructiveBlocked::Invalid => refuse(
+                    Refused::Invalid,
+                    "Use a valid full dataset or snapshot name. Nothing was planned.".into(),
+                ),
+                DestructiveBlocked::Missing => refuse(
+                    Refused::NotFound,
+                    "The target is not in the current reading. Nothing was planned.".into(),
+                ),
+                DestructiveBlocked::Protected(blockers) => Refusal {
+                    state: blockers,
+                    ..refuse(
+                        Refused::Conflict,
+                        "The operation is blocked. Nothing was planned.".into(),
+                    )
+                },
+                DestructiveBlocked::Read(what, error) => read_failed(what, error),
+            };
+            refusal.heading = format!("Review: {}", action.label());
+            refusal
+        })
+}
+
+pub(super) fn effect(plan: &Destructive) -> Vec<String> {
+    let mut lines = match &plan.action {
+        DestructiveAction::Dataset(name) => {
+            vec![format!("Remove dataset and its live data: {name}")]
+        }
+        DestructiveAction::Rollback(name) => vec![format!("Revert live data to: {name}")],
+        DestructiveAction::Snapshots { .. } => Vec::new(),
+    };
+    lines.extend(
+        plan.snapshots
+            .iter()
+            .map(|t| format!("Remove snapshot: {}", t.name)),
+    );
+    if let Some(bytes) = plan.reclaim {
+        lines.push(format!(
+            "Estimated space reclaimed: {} ({bytes} bytes)",
+            iec(bytes)
+        ));
+    } else if matches!(plan.action, DestructiveAction::Dataset(_)) {
+        lines.push("OpenZFS did not provide a reclaim estimate for this dataset.".into());
+    }
+    lines
+}
+
+pub(super) fn explain(plan: &Destructive) -> String {
+    match plan.action {
+        DestructiveAction::Rollback(_) => "Data written after the selected snapshot will be lost. Open files may still see the old contents.".into(),
+        _ => "The listed data will be permanently removed. Review all affected names before applying.".into(),
+    }
+}

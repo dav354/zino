@@ -12,9 +12,13 @@ use crate::preview::{self, Work};
 use crate::view::Outcome;
 use axum::http::HeaderMap;
 
+mod destructive;
 mod forms;
 mod review;
-pub(super) use forms::{changes, preview_create, preview_property, preview_snapshot};
+pub(super) use destructive::preview_destructive;
+pub(super) use forms::{
+    changes, preview_clone, preview_create, preview_property, preview_snapshot,
+};
 pub(super) use review::{apply, status};
 
 fn session<R: Runner, V: Verifier>(app: &App<R, V>, headers: &HeaderMap) -> Option<String> {

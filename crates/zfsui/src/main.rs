@@ -32,7 +32,7 @@ demo shows synthetic data without signing in or querying storage.
 status, tasks and plan read the host as the calling user, without a listener.
 plan previews a change like the browser and never applies it.
 helper runs scrub and TRIM requests from your own serve as root; start it with sudo.
---datasets also allows dataset creation, snapshots and property changes including recursive resets under DATASET.";
+--datasets also allows dataset and snapshot changes, including destruction and rollback, under DATASET.";
 
 #[derive(Debug, PartialEq, Eq)]
 enum Mode {

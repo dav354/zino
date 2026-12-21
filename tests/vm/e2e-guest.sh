@@ -91,17 +91,20 @@ snapshot() {
 # Once the helper runs, zfsui may scrub and trim tank and change datasets under
 # tank/media, and nothing else. The checker compares the exact commands.
 writes=false
-allowed_write='^> [0-9.:-]+ (zpool (scrub|trim)( -[psc])? -- tank|zfs (snapshot|set|inherit( -r)?|create .*) -- .*)$'
+allowed_write='^> [0-9.:-]+ (zpool (scrub|trim)( -[psc])? -- tank|zfs (snapshot|set|inherit( -r)?|create .*|clone|destroy( -r)?|rollback( -r)?) -- .*)$'
 allowed_property=$'^[<>] tank/media(/[^\t]+)?\t(compression|atime|recordsize|quota|reservation|volsize|refreservation)\t'
+allowed_feature=$'^< tank\tfeature@livelist\tenabled\tlocal$|^> tank\tfeature@livelist\tactive\tlocal$'
 : >allowed
 : >allowed_properties
+: >allowed_features
 verify() {
     state >now
     diff expected now | grep -E '^[<>]' >./delta || true
     if $writes; then
         grep -E "$allowed_write" delta >>allowed || true
         grep -E "$allowed_property" delta >>allowed_properties || true
-        grep -Ev "$allowed_write" delta | grep -Ev "$allowed_property" >>drift || true
+        grep -E "$allowed_feature" delta >>allowed_features || true
+        grep -Ev "$allowed_write" delta | grep -Ev "$allowed_property" | grep -Ev "$allowed_feature" >>drift || true
     else
         cat delta >>drift
     fi
@@ -115,23 +118,27 @@ reading() {
     zpool status -j >"$dir/status"
     zfs list -jp -t filesystem,volume -o name,guid,type,used,available,referenced,mounted,mountpoint,volsize \
         >"$dir/datasets" 2>/dev/null
-    zfs get -jp -t filesystem,volume guid,compression,quota,encryption,keystatus >"$dir/properties"
+    zfs get -jp -t filesystem,volume guid,compression,quota,encryption,keystatus,origin >"$dir/properties"
     # An empty host may answer with a diagnostic; the browser tests only read these with pools.
     zfs list -jp -t snapshot -o name,guid,creation >"$dir/snapshots" 2>/dev/null || true
     zfs get -jp -t filesystem,volume guid,compression,atime,recordsize,quota,reservation,volsize,volblocksize \
         >"$dir/settable" 2>/dev/null || true
     zpool status -jpt >"$dir/tasks"
+    : >"$dir/rollback"
+    if [[ -f /mnt/media/docs/sample.txt ]]; then
+        cp /mnt/media/docs/sample.txt "$dir/rollback"
+    fi
     for device in /sys/block/*; do
         echo "${device##*/} $(<"$device/removable")"
     done >"$dir/block"
     jq -nc --arg step "$1" --rawfile list "$dir/list" --rawfile status "$dir/status" \
         --rawfile datasets "$dir/datasets" --rawfile properties "$dir/properties" \
         --rawfile snapshots "$dir/snapshots" --rawfile settable "$dir/settable" --rawfile tasks "$dir/tasks" --rawfile cli /run/cli.json \
-        --rawfile diskstats /proc/diskstats --rawfile block "$dir/block" \
+        --rawfile diskstats /proc/diskstats --rawfile block "$dir/block" --rawfile rollback "$dir/rollback" \
         'def doc: if . == "" then null else fromjson end;
         {step: $step, list: ($list | doc), status: ($status | doc),
          datasets: ($datasets | doc), properties: ($properties | doc), tasks: ($tasks | doc),
-         snapshots: ($snapshots | doc), settable: ($settable | doc), cli: ($cli | doc), diskstats: $diskstats, block: $block}'
+         snapshots: ($snapshots | doc), settable: ($settable | doc), cli: ($cli | doc), diskstats: $diskstats, block: $block, rollback: $rollback}'
 }
 # Local commands as an SSH user would run them; root must be refused (ADR 0019).
 cli() {
@@ -315,6 +322,34 @@ while IFS= read -r step <&3; do
             cli_check plan_commands
             ;;
         ssh-atime) zfs set atime=on tank ;;
+        lifecycle-setup)
+            zfs create tank/media/old
+            zfs snapshot tank/media/old@one
+            zfs snapshot tank/media/old@two
+            zfs create tank/media/docs
+            printf 'before\n' >/mnt/media/docs/sample.txt
+            zfs snapshot tank/media/docs@before
+            printf 'latest\n' >/mnt/media/docs/sample.txt
+            zfs snapshot tank/media/docs@latest
+            printf 'live\n' >/mnt/media/docs/sample.txt
+            zfs hold keep tank/media/docs@latest
+            zfs create tank/media/marked
+            zfs snapshot tank/media/marked@replicate
+            zfs bookmark tank/media/marked@replicate tank/media/marked#send
+            zfs create tank/media/deferred
+            zfs snapshot tank/media/deferred@send
+            zfs clone tank/media/deferred@send tank/media/last-clone
+            zfs destroy -d tank/media/deferred@send
+            zfs snapshot tank/media@clean
+            zfs create tank/media/busy
+            (cd /mnt/media/busy && exec sleep 600) &
+            lifecycle_busy=$!
+            ;;
+        lifecycle-add-snapshot) zfs snapshot tank/media/photos@clean ;;
+        lifecycle-release) zfs release keep tank/media/docs@latest ;;
+        lifecycle-add-bookmark) zfs bookmark tank/media/docs@latest tank/media/docs#send ;;
+        lifecycle-remove-bookmark) zfs destroy tank/media/docs#send ;;
+        lifecycle-unbusy) kill "$lifecycle_busy"; wait "$lifecycle_busy" || true ;;
         replace-root)
             zfs rename tank/media tank/moved
             zfs create tank/media
@@ -328,7 +363,7 @@ while IFS= read -r step <&3; do
     udevadm settle
     snapshot
     # Let the previous shared inventory expire before testing a new host state.
-    case $step in inventory|change|remove|deny|allow|empty) sleep 2 ;; esac
+    case $step in inventory|change|remove|deny|allow|empty|lifecycle-setup) sleep 2 ;; esac
     reading "$step" >&3
 done
 
@@ -357,11 +392,12 @@ jq -n --argjson running "$running" --argjson exit "$exit_code" --argjson changed
     --rawfile zed_error /run/zed.err --rawfile unit_error /run/units.err \
     --rawfile drift drift --arg rustc "$(rustc --version)" --argjson restarts "$restart_exits" \
     --argjson traced "$traced" --argjson outgoing "$outgoing" --args \
-    --rawfile allowed allowed --rawfile allowed_properties allowed_properties --rawfile helper_log /run/helper.log --argjson helper_exits "$helper_exit_codes" \
+    --rawfile allowed allowed --rawfile allowed_properties allowed_properties --rawfile allowed_features allowed_features --rawfile helper_log /run/helper.log --argjson helper_exits "$helper_exit_codes" \
     '{rustc: $rustc, running_until_stop: $running, exit_after_sigterm: $exit,
       restart_exits: $restarts, traced_calls: $traced, outgoing: $outgoing,
       allowed_writes: ($allowed | split("\n") | map(select(. != ""))), helper_exits: $helper_exits,
       allowed_properties: ($allowed_properties | split("\n") | map(select(. != ""))),
+      allowed_features: ($allowed_features | split("\n") | map(select(. != ""))),
       helper_log: $helper_log,
       journal_diagnostics: [$zed_error, $unit_error],
       storage_unchanged: ($drift == ""), drift: $drift, steps: $ARGS.positional,

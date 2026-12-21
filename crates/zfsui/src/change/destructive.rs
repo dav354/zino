@@ -1,0 +1,355 @@
+//! Reviewed targets for destroy and rollback, derived from native state on both sides.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::future::Future;
+
+use serde::{Deserialize, Serialize};
+
+use super::{Target, in_subtree};
+use crate::dataset::{self, Dataset, DatasetName, SnapshotName};
+use crate::host::{Query, Run};
+use crate::zpool::{Capture, ReadError, decimal};
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum DestructiveAction {
+    Dataset(String),
+    Snapshots { name: String, recursive: bool },
+    Rollback(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Destructive {
+    pub action: DestructiveAction,
+    pub dataset: Target,
+    pub snapshots: Vec<Target>,
+    pub rollback_to: Option<Target>,
+    pub reclaim: Option<u64>,
+}
+
+#[derive(Debug)]
+pub(crate) enum Blocked {
+    Invalid,
+    Missing,
+    Protected(Vec<String>),
+    Read(&'static str, ReadError),
+}
+
+impl DestructiveAction {
+    pub(crate) fn name(&self) -> &str {
+        match self {
+            Self::Dataset(name) | Self::Snapshots { name, .. } | Self::Rollback(name) => name,
+        }
+    }
+
+    pub(crate) fn dataset(&self) -> Option<&str> {
+        match self {
+            Self::Dataset(name) => Some(DatasetName::parse(name)?.as_str()),
+            _ => Some(SnapshotName::parse(self.name())?.dataset().as_str()),
+        }
+    }
+
+    fn tree(&self) -> bool {
+        matches!(
+            self,
+            Self::Snapshots {
+                recursive: true,
+                ..
+            }
+        )
+    }
+
+    pub(crate) fn label(&self) -> String {
+        let verb = if matches!(self, Self::Rollback(_)) {
+            "roll back to"
+        } else {
+            "destroy"
+        };
+        let suffix = if self.tree() {
+            " and matching descendant snapshots"
+        } else {
+            ""
+        };
+        format!("{verb} {}{suffix}", self.name())
+    }
+
+    fn snapshot_query(&self, dataset: &str) -> Query {
+        Query::SnapshotState {
+            anchor: dataset.into(),
+            recursive: self.tree(),
+        }
+    }
+
+    pub(crate) async fn inspect<F: Future<Output = Run> + Send>(
+        &self,
+        read: impl Fn(Query) -> F,
+        grant: &str,
+    ) -> Result<Destructive, Blocked> {
+        let name = self.dataset().ok_or(Blocked::Invalid)?;
+        if !in_subtree(name, grant) {
+            return Err(blocked(format!(
+                "The target is outside the grant for {grant}."
+            )));
+        }
+        if grant == name && !matches!(self, Self::Snapshots { .. }) {
+            return Err(blocked(format!(
+                "The grant root {grant} cannot be destroyed or rolled back."
+            )));
+        }
+        let listed = read(Query::DatasetList).await;
+        let listed = parsed("datasets", dataset::list(listed.capture()))?;
+        let dataset = listed.get(name).ok_or(Blocked::Missing)?;
+        let guid = dataset.guid;
+        if matches!(self, Self::Dataset(_)) {
+            let children: Vec<_> = listed
+                .keys()
+                .filter(|n| n.as_str() != name && in_subtree(n, name))
+                .collect();
+            if !children.is_empty() {
+                return Err(blocked(format!(
+                    "Child datasets prevent destruction: {}.",
+                    children
+                        .into_iter()
+                        .map(String::as_str)
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )));
+            }
+        }
+
+        let state = read(self.snapshot_query(name)).await;
+        let state = parsed(
+            "snapshot dependencies",
+            dataset::snapshot_state(state.capture(), name, self.tree()),
+        )?;
+        let mut rollback_to = None;
+        let affected: Vec<_> = match self {
+            Self::Dataset(_) => state.iter().collect(),
+            Self::Snapshots {
+                name: full,
+                recursive,
+            } => {
+                if !state.contains_key(full) {
+                    return Err(Blocked::Missing);
+                }
+                let selected = SnapshotName::parse(full)
+                    .ok_or(Blocked::Invalid)?
+                    .component();
+                state
+                    .iter()
+                    .filter(|(candidate, _)| {
+                        candidate.as_str() == full
+                            || *recursive
+                                && SnapshotName::parse(candidate)
+                                    .is_some_and(|s| s.component() == selected)
+                    })
+                    .collect()
+            }
+            Self::Rollback(full) => {
+                let selected = state.get(full).ok_or(Blocked::Missing)?;
+                rollback_to = Some(identity(full, selected.guid));
+                let marks = read(Query::Bookmarks(name.into())).await;
+                protect_bookmarks(marks.capture(), name, Some(selected.txg))?;
+                state.iter().filter(|(_, s)| s.txg > selected.txg).collect()
+            }
+        };
+        let mut blockers = Vec::new();
+        for (full, s) in &affected {
+            if s.deps.holds != 0 {
+                blockers.push(format!("{full}: {} user hold(s)", s.deps.holds));
+            }
+            if !s.deps.clones.is_empty() {
+                blockers.push(format!(
+                    "{full}: dependent clones: {}",
+                    s.deps.clones.join(", ")
+                ));
+            }
+        }
+        if !blockers.is_empty() {
+            return Err(Blocked::Protected(blockers));
+        }
+
+        if matches!(self, Self::Dataset(_)) {
+            // Removing the last clone of a deferred snapshot can also remove its origin.
+            let origin = read(Query::Origin(name.into())).await;
+            let origin = parsed(
+                "dataset origin",
+                dataset::origin(origin.capture(), name, guid),
+            )?;
+            if origin != "-" {
+                SnapshotName::parse(&origin)
+                    .ok_or(Blocked::Read("dataset origin", ReadError::InvalidOutput))?;
+                let native = read(Query::SnapshotState {
+                    anchor: origin.clone(),
+                    recursive: false,
+                })
+                .await;
+                let origin_state = parsed(
+                    "clone origin",
+                    dataset::snapshot_state(native.capture(), &origin, false),
+                )?;
+                let origin_state = origin_state.get(&origin).ok_or(Blocked::Read(
+                    "clone origin",
+                    ReadError::InconsistentIdentity,
+                ))?;
+                if origin_state.deferred || !origin_state.deps.clones.iter().any(|c| c == name) {
+                    return Err(blocked(format!(
+                        "The clone's origin {origin} is deferred for deletion or its dependencies could not be verified."
+                    )));
+                }
+            }
+        }
+        let mut reclaim = None;
+        if !matches!(self, Self::Rollback(_)) {
+            let leaf = matches!(self, Self::Dataset(_));
+            let native = read(Query::DestroyPreview {
+                target: self.name().into(),
+                recursive: self.tree() || leaf,
+            })
+            .await;
+            let (mut targets, estimate) =
+                parsed("native destroy dry run", dry_run(native.capture()))?;
+            if leaf && !targets.remove(name)
+                || !targets
+                    .iter()
+                    .copied()
+                    .eq(affected.iter().map(|(name, _)| name.as_str()))
+                || leaf == estimate.is_some()
+            {
+                return Err(Blocked::Read(
+                    "native destroy dry run",
+                    ReadError::InconsistentIdentity,
+                ));
+            }
+            reclaim = estimate;
+        }
+        if matches!(self, Self::Dataset(_)) {
+            let marks = read(Query::Bookmarks(name.into())).await;
+            protect_bookmarks(marks.capture(), name, None)?;
+        }
+        Ok(Destructive {
+            action: self.clone(),
+            dataset: identity(name, guid),
+            snapshots: affected
+                .into_iter()
+                .map(|(name, s)| identity(name, s.guid))
+                .collect(),
+            rollback_to,
+            reclaim,
+        })
+    }
+}
+
+impl Destructive {
+    pub(crate) fn well_formed(&self) -> bool {
+        // The helper derives the entire result again before using any reviewed targets.
+        self.action.dataset() == Some(&self.dataset.name)
+    }
+
+    pub(crate) fn args(&self) -> Vec<String> {
+        let (op, recursive) = match &self.action {
+            DestructiveAction::Dataset(_) => ("destroy", true),
+            DestructiveAction::Snapshots { recursive, .. } => ("destroy", *recursive),
+            DestructiveAction::Rollback(_) => ("rollback", !self.snapshots.is_empty()),
+        };
+        let mut args = vec![op.into()];
+        if recursive {
+            args.push("-r".into());
+        }
+        args.extend(["--".into(), self.action.name().into()]);
+        args
+    }
+
+    pub(crate) async fn verified<F: Future<Output = Run> + Send>(
+        &self,
+        read: impl Fn(Query) -> F,
+    ) -> bool {
+        let native = read(Query::DatasetList).await;
+        let Ok(listed) = dataset::list(native.capture()) else {
+            return false;
+        };
+        let name = &self.dataset.name;
+        if matches!(self.action, DestructiveAction::Dataset(_)) {
+            return !listed.keys().any(|candidate| in_subtree(candidate, name));
+        }
+        if !same(&listed, &self.dataset) {
+            return false;
+        }
+        let native = read(self.action.snapshot_query(name)).await;
+        let Ok(state) = dataset::snapshot_state(native.capture(), name, self.action.tree()) else {
+            return false;
+        };
+        if self.snapshots.iter().any(|t| state.contains_key(&t.name)) {
+            return false;
+        }
+        if let Some(target) = &self.rollback_to {
+            return state.get(&target.name).is_some_and(|s| {
+                target.guid == s.guid.to_string() && !state.values().any(|other| other.txg > s.txg)
+            });
+        }
+        true
+    }
+}
+
+fn identity(name: &str, guid: u64) -> Target {
+    Target {
+        name: name.into(),
+        guid: guid.to_string(),
+    }
+}
+
+fn same(listed: &BTreeMap<String, Dataset>, expected: &Target) -> bool {
+    listed
+        .get(&expected.name)
+        .is_some_and(|d| d.guid.to_string() == expected.guid)
+}
+
+fn parsed<T>(reading: &'static str, result: Result<T, ReadError>) -> Result<T, Blocked> {
+    result.map_err(|e| Blocked::Read(reading, e))
+}
+
+fn blocked(message: String) -> Blocked {
+    Blocked::Protected(vec![message])
+}
+
+fn protect_bookmarks(
+    capture: Capture<'_>,
+    name: &str,
+    rollback_txg: Option<u64>,
+) -> Result<(), Blocked> {
+    let marks = parsed("replication bookmarks", dataset::bookmarks(capture, name))?;
+    let at_risk: Vec<_> = marks
+        .into_iter()
+        .filter(|(_, txg)| rollback_txg.is_none_or(|selected| *txg > selected))
+        .map(|(name, _)| name)
+        .collect();
+    if at_risk.is_empty() {
+        return Ok(());
+    }
+    Err(blocked(format!(
+        "Would remove replication bookmarks: {}.",
+        at_risk.join(", ")
+    )))
+}
+
+fn dry_run(capture: Capture<'_>) -> Result<(BTreeSet<&str>, Option<u64>), ReadError> {
+    let (stdout, stderr) = capture.complete()?;
+    let text = std::str::from_utf8(stdout).map_err(|_| ReadError::InvalidOutput)?;
+    if !stderr.is_empty() || !text.ends_with('\n') {
+        return Err(ReadError::InvalidOutput);
+    }
+    let mut targets = BTreeSet::new();
+    let mut estimate = None;
+    for line in text.lines() {
+        match line.split_once('\t') {
+            Some(("destroy", target)) if estimate.is_none() && targets.insert(target) => (),
+            Some(("reclaim", value)) if estimate.is_none() => estimate = Some(decimal(value)?),
+            _ => return Err(ReadError::InvalidOutput),
+        }
+    }
+    if targets.is_empty() {
+        return Err(ReadError::InvalidOutput);
+    }
+    Ok((targets, estimate))
+}

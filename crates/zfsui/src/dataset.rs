@@ -1,5 +1,8 @@
 //! Decode filesystem, volume and snapshot observations keyed by full native name.
 
+mod lifecycle;
+pub(crate) use lifecycle::{bookmarks, snapshot_state};
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -73,6 +76,7 @@ struct Record {
     pool: String,
     dataset: Option<String>,
     snapshot_name: Option<String>,
+    createtxg: Option<String>,
     #[serde(rename = "type")]
     kind: String,
     #[serde(deserialize_with = "unique_objects")]
@@ -138,11 +142,7 @@ impl Record {
     }
 }
 
-fn decode<T>(
-    capture: Capture<'_>,
-    command: &str,
-    convert: impl Fn(&Record, u64) -> Result<T, ReadError>,
-) -> Result<BTreeMap<String, T>, ReadError> {
+fn document(capture: Capture<'_>, command: &str) -> Result<Document, ReadError> {
     let (stdout, stderr) = capture.complete()?;
     let Object(doc) =
         serde_json::from_slice::<Object<Document>>(stdout).map_err(|_| ReadError::InvalidOutput)?;
@@ -154,6 +154,15 @@ fn decode<T>(
     {
         return Err(ReadError::InvalidOutput);
     }
+    Ok(doc)
+}
+
+fn decode<T>(
+    capture: Capture<'_>,
+    command: &str,
+    convert: impl Fn(&Record, u64) -> Result<T, ReadError>,
+) -> Result<BTreeMap<String, T>, ReadError> {
+    let doc = document(capture, command)?;
     let mut datasets = BTreeMap::new();
     let mut guids = BTreeSet::new();
     for (name, record) in doc.datasets {
@@ -194,6 +203,10 @@ impl<'a> DatasetName<'a> {
         valid_name(name).then_some(Self(name))
     }
 
+    pub(crate) fn as_str(self) -> &'a str {
+        self.0
+    }
+
     pub(crate) fn within(self, root: &str) -> bool {
         crate::change::in_subtree(self.0, root)
     }
@@ -207,11 +220,24 @@ pub(crate) struct SnapshotName<'a> {
 }
 
 impl<'a> SnapshotName<'a> {
-    fn parse(name: &'a str) -> Option<Self> {
+    pub(crate) fn parse(name: &'a str) -> Option<Self> {
         let (parent, component) = name.split_once('@')?;
         let dataset = DatasetName::parse(parent)?;
-        (!component.is_empty() && !component.contains(['/', '@', '#']) && name.len() <= 255)
+        // Unlike creation, an existing component may begin with a hyphen.
+        (!component.is_empty()
+            && component
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"_-.: ".contains(&b))
+            && name.len() <= 255)
             .then_some(Self { dataset, component })
+    }
+
+    pub(crate) fn dataset(self) -> DatasetName<'a> {
+        self.dataset
+    }
+
+    pub(crate) fn component(self) -> &'a str {
+        self.component
     }
 }
 
@@ -245,6 +271,18 @@ pub(crate) fn snapshots(
             return Err(ReadError::InvalidOutput);
         }
         Ok(UNIX_EPOCH + Duration::from_secs(seconds))
+    })
+}
+
+pub(crate) fn snapshot_guids(
+    capture: Capture<'_>,
+    dataset: &str,
+) -> Result<BTreeMap<String, u64>, ReadError> {
+    decode(capture, "zfs list", |record, guid| {
+        if record.snapshot_name()?.dataset.as_str() != dataset {
+            return Err(ReadError::InconsistentIdentity);
+        }
+        Ok(guid)
     })
 }
 
@@ -311,15 +349,7 @@ fn dependencies(capture: Capture<'_>, target: &str, guid: u64) -> Result<Depende
         if record.kind != "SNAPSHOT" || record.snapshot_name()?.dataset.0 != target {
             return Ok(Entry::Other);
         }
-        let clones = match record.value("clones")? {
-            "-" => Vec::new(),
-            list => list.split(',').map(str::to_owned).collect(),
-        };
-        if clones.iter().any(|c| !valid_name(c)) {
-            return Err(ReadError::InvalidOutput);
-        }
-        let holds = decimal(record.value("userrefs")?)?;
-        Ok(Entry::Snapshot(SnapshotDependencies { clones, holds }))
+        Ok(Entry::Snapshot(record.snapshot_dependencies()?))
     })?;
     let mut deps = None;
     let mut snapshots = BTreeMap::new();
@@ -421,6 +451,19 @@ pub(crate) fn list(capture: Capture<'_>) -> Result<BTreeMap<String, Dataset>, Re
             referenced_bytes: decimal(record.value("referenced")?)?,
         })
     })
+}
+
+pub(crate) fn origin(capture: Capture<'_>, name: &str, guid: u64) -> Result<String, ReadError> {
+    let mut origins = decode(capture, "zfs get", |record, found| {
+        if !matches!(record.kind.as_str(), "FILESYSTEM" | "VOLUME")
+            || found != guid
+            || record.name != name
+        {
+            return Err(ReadError::InconsistentIdentity);
+        }
+        Ok(record.value("origin")?.to_owned())
+    })?;
+    origins.remove(name).ok_or(ReadError::InvalidOutput)
 }
 
 pub(crate) fn volume_block_size(

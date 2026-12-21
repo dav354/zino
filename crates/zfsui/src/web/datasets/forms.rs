@@ -48,15 +48,16 @@ pub(in crate::web) async fn changes<R: Runner, V: Verifier>(
 ) -> Option<Changes> {
     let dataset = found.datasets.as_ref().ok()?.get(name)?;
     let volume = matches!(dataset.kind, dataset::DatasetKind::Volume { .. });
-    let (allowed, note) = match access(app, name).await {
+    let (allowed, allow_live_removal, note) = match access(app, name).await {
         Ok(grant) => (
             true,
+            grant.name != name,
             format!(
-                "The helper allows dataset creation, snapshots and property changes in {} and its descendants.",
+                "The helper allows dataset creation, snapshots, clones and property changes in {} and its descendants.",
                 grant.name
             ),
         ),
-        Err(note) => (false, note),
+        Err(note) => (false, false, note),
     };
     let presets = if allowed && !volume {
         let values = dataset::settable(app.runner.run(Query::Settable).await.capture());
@@ -83,6 +84,7 @@ pub(in crate::web) async fn changes<R: Runner, V: Verifier>(
         dataset: name.into(),
         settings,
         presets,
+        allow_live_removal,
     })
 }
 
@@ -182,6 +184,35 @@ pub(in crate::web) async fn preview_snapshot<R: Runner, V: Verifier>(
         .await
         .map(Work::Snapshot);
     review(&app, &session, &form.dataset, planned, None).await
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(in crate::web) struct CloneForm {
+    snapshot: String,
+    target: String,
+}
+
+pub(in crate::web) async fn preview_clone<R: Runner, V: Verifier>(
+    State(app): State<std::sync::Arc<App<R, V>>>,
+    headers: HeaderMap,
+    Form(form): Form<CloneForm>,
+) -> Response {
+    let Some(session) = session(&app, &headers) else {
+        return unauthenticated();
+    };
+    if app.writes.get().is_none() {
+        return (StatusCode::FORBIDDEN, "serve runs with --read-only.\n").into_response();
+    }
+    let Some(snapshot) = dataset::SnapshotName::parse(&form.snapshot) else {
+        return (
+            StatusCode::BAD_REQUEST,
+            "Use the full source snapshot name.\n",
+        )
+            .into_response();
+    };
+    let planned = preview::clone::clone_snapshot(&app.runner, &form.snapshot, &form.target).await;
+    review(&app, &session, snapshot.dataset().as_str(), planned, None).await
 }
 
 #[derive(Deserialize)]

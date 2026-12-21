@@ -39,7 +39,7 @@ An [internal checkpoint inside 0.1](openspec/changes/archive/2026-12-18-add-read
 #### Dataset lifecycle work in 0.3
 
 - Implemented: shared [grant checks](crates/zfsui/src/helper/datasets.rs), distinct dataset and snapshot names, typed property actions and [reply validation](crates/zfsui/src/helper/reply.rs). The browser and CLI share formatting and history reads. Dataset forms, reviews and tests now have separate modules.
-- Before destroy and rollback, [protect replication bookmarks](openspec/changes/add-dataset-lifecycle/specs/dataset-lifecycle/spec.md#scenario-bookmarks-at-risk). Deleting bookmarks is outside 0.3 because incremental replication may still need them.
+- Destroy and rollback now [protect replication bookmarks](openspec/changes/add-dataset-lifecycle/specs/dataset-lifecycle/spec.md#scenario-bookmarks-at-risk). Deleting bookmarks is outside 0.3 because incremental replication may still need them.
 - Before comparison and restore, review [socket limits](crates/zfsui/src/helper/socket.rs). The 16 KiB reply limit cannot reliably carry 1000 changed paths. The 40-second timeout can expire before a series of native reads finishes. Measure encoded replies and slow reads before choosing limits.
 - Keep file and key operations in separate modules of the existing helper. Extra processes would need their own grants and coordination. Keep Apply-only secrets out of clonable plans and debug output.
 

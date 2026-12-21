@@ -1,0 +1,274 @@
+use super::*;
+
+const PHOTOS: &str = "tank/media/photos";
+const LEAF: &str = "action=destroy_dataset&name=tank/media/photos";
+const ROLLBACK: &str = "action=rollback&name=tank/media/photos@before";
+const FIRST: &str = "tank/media/photos@before";
+const LATER: &str = "tank/media/photos@later";
+
+fn state(anchor: &str, recursive: bool) -> Query {
+    Query::SnapshotState {
+        anchor: anchor.into(),
+        recursive,
+    }
+}
+
+fn rows(names: &[&str]) -> Run {
+    let Run::Success { stdout, stderr } = listing(names) else {
+        unreachable!()
+    };
+    let mut doc: serde_json::Value = serde_json::from_slice(&stdout).unwrap();
+    for (i, name) in names.iter().enumerate() {
+        let row = &mut doc["datasets"][name];
+        row["createtxg"] = json!((10 + i).to_string());
+        for (prop, value) in [("clones", "-"), ("defer_destroy", "off"), ("userrefs", "0")] {
+            row["properties"][prop] = native(value);
+        }
+    }
+    Run::Success {
+        stdout: serde_json::to_vec(&doc).unwrap(),
+        stderr,
+    }
+}
+
+fn native(value: &str) -> serde_json::Value {
+    json!({"value":value,"source":{"type":"NONE","data":"-"}})
+}
+
+fn observation(lab: &Lab, query: Query, result: Run) {
+    lab.root.set(query.clone(), result.clone());
+    lab.recorder.replace(query, result);
+}
+
+fn marks(lab: &Lab, entries: &[(&str, u64)]) {
+    let mut doc = json!({"output_version":{"command":"zfs list","vers_major":0,"vers_minor":1}, "datasets":{}});
+    for (name, txg) in entries {
+        let txg = txg.to_string();
+        doc["datasets"][name] = json!({"name":name,"type":"BOOKMARK","pool":"tank","createtxg":txg,"properties":{"createtxg":native(&txg)}});
+    }
+    observation(
+        lab,
+        Query::Bookmarks(PHOTOS.into()),
+        common::ok(&serde_json::to_vec(&doc).unwrap()),
+    );
+}
+
+fn leaf() -> Lab {
+    let lab = start(Helper::Granting(Some(media())));
+    observation(&lab, state(PHOTOS, false), rows(&[FIRST, LATER]));
+    marks(&lab, &[]);
+    let listed = lab.root.readings.lock().unwrap()[&Query::DatasetList].clone();
+    let Run::Success { stdout, .. } = listed else {
+        unreachable!()
+    };
+    let doc: serde_json::Value = serde_json::from_slice(&stdout).unwrap();
+    let guid = doc["datasets"][PHOTOS]["properties"]["guid"].clone();
+    let origin = json!({"output_version":{"command":"zfs get","vers_major":0,"vers_minor":1}, "datasets":{PHOTOS:{"name":PHOTOS,"type":"FILESYSTEM","pool":"tank","properties":{"guid":guid,"origin":native("-")}}}});
+    observation(
+        &lab,
+        Query::Origin(PHOTOS.into()),
+        common::ok(&serde_json::to_vec(&origin).unwrap()),
+    );
+    dry(
+        &lab,
+        PHOTOS,
+        true,
+        format!("destroy\t{LATER}\ndestroy\t{FIRST}\ndestroy\t{PHOTOS}\n"),
+    );
+    lab
+}
+
+fn dry(lab: &Lab, target: &str, recursive: bool, result: String) {
+    observation(
+        lab,
+        Query::DestroyPreview {
+            target: target.into(),
+            recursive,
+        },
+        common::ok(result.as_bytes()),
+    );
+}
+
+async fn review(lab: &Lab, cookie: &str, body: &str) -> (StatusCode, String) {
+    lab.post("/changes/destructive", Some(cookie), body).await
+}
+
+async fn apply(lab: &Lab, cookie: &str, page: &str, typed: &str) -> (StatusCode, String) {
+    lab.post(
+        "/changes/apply",
+        Some(cookie),
+        &format!("plan={}&confirm={typed}", plan_id(page)),
+    )
+    .await
+}
+
+#[tokio::test]
+async fn destroy_requires_an_exact_confirmation_and_verifies_the_leaf_is_gone() {
+    let lab = leaf();
+    let cookie = session(&lab.router).await;
+    let (status, page) = review(&lab, &cookie, LEAF).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    for expected in [
+        "destroy -r -- tank/media/photos",
+        "Remove snapshot: tank/media/photos@before",
+        "Remove snapshot: tank/media/photos@later",
+        "Type <code>tank/media/photos</code> to confirm",
+    ] {
+        assert!(page.contains(expected), "{page}");
+    }
+    let (_, fresh) = apply(&lab, &cookie, &page, "tank/media/photo").await;
+    assert_ne!(plan_id(&page), plan_id(&fresh));
+    assert!(fresh.contains("The typed name did not match"));
+    assert!(lab.root.commands().is_empty());
+    let (status, _) = apply(&lab, &cookie, &page, PHOTOS).await;
+    assert_eq!(status, StatusCode::GONE);
+
+    let fake = Fake::inventory(&["idle"]);
+    fake.edit(Query::DatasetList, |doc| {
+        doc["datasets"].as_object_mut().unwrap().remove(PHOTOS);
+    });
+    lab.root.after_zfs.lock().unwrap().insert(
+        Query::DatasetList,
+        fake.readings.lock().unwrap()[&Query::DatasetList].clone(),
+    );
+    let (status, page) = apply(&lab, &cookie, &fresh, PHOTOS).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert_eq!(lab.root.commands(), [["destroy", "-r", "--", PHOTOS]]);
+}
+
+#[tokio::test]
+async fn bookmarks_block_both_planning_and_apply_with_independent_readings() {
+    let lab = leaf();
+    let cookie = session(&lab.router).await;
+    marks(&lab, &[("tank/media/photos#send", 12)]);
+    for form in [LEAF, ROLLBACK] {
+        let (status, page) = review(&lab, &cookie, form).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{page}");
+        assert!(page.contains("Would remove replication bookmarks: tank/media/photos#send"));
+        assert!(!page.contains("name=\"plan\""));
+    }
+    marks(&lab, &[("tank/media/photos#same", 10)]);
+    let (status, page) = review(&lab, &cookie, ROLLBACK).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(page.contains("rollback -r -- tank/media/photos@before"));
+    assert!(page.contains("Remove snapshot: tank/media/photos@later"));
+    let Run::Success { stdout, .. } =
+        lab.root.readings.lock().unwrap()[&Query::Bookmarks(PHOTOS.into())].clone()
+    else {
+        unreachable!()
+    };
+    let mut new: serde_json::Value = serde_json::from_slice(&stdout).unwrap();
+    new["datasets"]["tank/media/photos#same"]["createtxg"] = json!("12");
+    new["datasets"]["tank/media/photos#same"]["properties"]["createtxg"] = native("12");
+    // The helper must refuse a new bookmark or an unreadable query even if serve still sees the old state.
+    for reading in [
+        common::ok(&serde_json::to_vec(&new).unwrap()),
+        Run::Error(zfsui::zpool::ReadError::Denied),
+    ] {
+        let (_, page) = review(&lab, &cookie, ROLLBACK).await;
+        lab.root.set(Query::Bookmarks(PHOTOS.into()), reading);
+        let (status, _) = apply(&lab, &cookie, &page, FIRST).await;
+        assert_eq!(status, StatusCode::CONFLICT);
+    }
+    assert!(lab.root.commands().is_empty());
+}
+
+#[tokio::test]
+async fn recursive_destroy_refuses_an_added_target_even_when_the_dry_run_agrees() {
+    const FULL: &str = "tank/media@daily";
+    const NEW: &str = "tank/media/photos@daily";
+    let lab = leaf();
+    let cookie = session(&lab.router).await;
+    observation(&lab, state("tank/media", true), rows(&[FULL]));
+    dry(&lab, FULL, true, format!("destroy\t{FULL}\nreclaim\t0\n"));
+    let (status, page) = review(
+        &lab,
+        &cookie,
+        "action=destroy_snapshot&name=tank/media@daily&recursive=on",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    lab.root.set(state("tank/media", true), rows(&[FULL, NEW]));
+    lab.root.set(
+        Query::DestroyPreview {
+            target: FULL.into(),
+            recursive: true,
+        },
+        common::ok(format!("destroy\t{FULL}\ndestroy\t{NEW}\nreclaim\t0\n").as_bytes()),
+    );
+    let (status, page) = apply(&lab, &cookie, &page, FULL).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{page}");
+    assert!(page.contains("changed after the preview"));
+    assert!(lab.root.commands().is_empty());
+}
+
+#[tokio::test]
+async fn single_snapshot_destroy_checks_the_dry_run_and_does_not_claim_unverified_success() {
+    let lab = leaf();
+    let cookie = session(&lab.router).await;
+    let body = "action=destroy_snapshot&name=tank/media/photos@before";
+    dry(
+        &lab,
+        FIRST,
+        false,
+        format!("destroy\t{FIRST}\ndestroy\t{LATER}\nreclaim\t0\n"),
+    );
+    let (status, page) = review(&lab, &cookie, body).await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY, "{page}");
+    assert!(lab.root.commands().is_empty());
+
+    dry(
+        &lab,
+        FIRST,
+        false,
+        format!("destroy\t{FIRST}\nreclaim\t2048\n"),
+    );
+    let (status, page) = review(&lab, &cookie, body).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(page.contains("Estimated space reclaimed: 2.0 KiB (2048 bytes)"));
+    let (status, page) = apply(&lab, &cookie, &page, FIRST).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{page}");
+    assert!(page.contains("could not be read back"));
+    assert_eq!(lab.root.commands(), [["destroy", "--", FIRST]]);
+}
+
+#[tokio::test]
+async fn preview_names_children_holds_clones_and_grant_roots() {
+    let lab = leaf();
+    let cookie = session(&lab.router).await;
+    let (_, page) = review(&lab, &cookie, "action=destroy_dataset&name=tank/media").await;
+    assert!(page.contains("The grant root tank/media cannot be destroyed or rolled back"));
+    let query = state(PHOTOS, false);
+    lab.edit(query, |doc| {
+        doc["datasets"][LATER]["properties"]["userrefs"] = native("1");
+        doc["datasets"][LATER]["properties"]["clones"] = native("tank/media/check");
+    });
+    let (_, page) = review(&lab, &cookie, ROLLBACK).await;
+    assert!(page.contains("1 user hold(s)"));
+    assert!(page.contains("dependent clones: tank/media/check"));
+    assert!(!page.contains("name=\"plan\""));
+    assert!(lab.root.commands().is_empty());
+
+    let lab = start(Helper::Granting(Some(whole_tank())));
+    let cookie = session(&lab.router).await;
+    let (_, page) = review(&lab, &cookie, "action=destroy_dataset&name=tank/media").await;
+    assert!(page.contains("Child datasets prevent destruction: tank/media/photos"));
+}
+
+#[tokio::test]
+async fn rollback_uses_plain_rollback_for_the_latest_snapshot() {
+    let lab = leaf();
+    let cookie = session(&lab.router).await;
+    let (status, page) = review(
+        &lab,
+        &cookie,
+        "action=rollback&name=tank/media/photos@later",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(page.contains("rollback -- tank/media/photos@later"));
+    assert!(page.contains("Data written after the selected snapshot will be lost"));
+    let (status, page) = apply(&lab, &cookie, &page, LATER).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert_eq!(lab.root.commands(), [["rollback", "--", LATER]]);
+}

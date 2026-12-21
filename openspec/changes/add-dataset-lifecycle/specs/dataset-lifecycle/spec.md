@@ -47,6 +47,11 @@ The explorer SHALL destroy a dataset without child datasets, together with its o
 - **WHEN** the target is the grant root, has child datasets, or it or one of its snapshots has a hold or a dependent clone
 - **THEN** the preview names the blocker and no plan is issued
 
+#### Scenario: Deferred clone origin
+
+- **WHEN** a clone's origin snapshot is marked for deferred destruction
+- **THEN** the clone destroy preview refuses, since destroying it could also remove the origin
+
 #### Scenario: Recursive snapshot destroy
 
 - **WHEN** the operator destroys `tank/media@old` with descendants and the set of affected snapshots changes after review

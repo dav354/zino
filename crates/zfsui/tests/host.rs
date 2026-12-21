@@ -139,6 +139,61 @@ fn snapshot_queries_match_the_guest_and_stop_at_the_selected_dataset() {
 }
 
 #[test]
+fn lifecycle_queries_match_the_native_probes() {
+    for (query, probe) in [
+        (
+            Query::Origin("tank/media/last-clone".into()),
+            "clone-origin-alice",
+        ),
+        (
+            Query::SnapshotState {
+                anchor: "tank/media/deferred@send".into(),
+                recursive: false,
+            },
+            "deferred-alice",
+        ),
+        (
+            Query::SnapshotState {
+                anchor: "tank/media".into(),
+                recursive: true,
+            },
+            "snap-state-alice",
+        ),
+        (
+            Query::Bookmarks("tank/media/docs".into()),
+            "bookmarks-alice",
+        ),
+        (
+            Query::DestroyPreview {
+                target: "tank/media/old@two".into(),
+                recursive: false,
+            },
+            "dry-one-alice",
+        ),
+        (
+            Query::DestroyPreview {
+                target: "tank/media@old".into(),
+                recursive: true,
+            },
+            "dry-snap-alice",
+        ),
+        (
+            Query::Dependencies("tank/media/docs".into()),
+            "marked-deps-alice",
+        ),
+    ] {
+        let argv = std::iter::once(query.program())
+            .chain(query.args())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            serde_json::json!(argv),
+            common::lifecycle_probe(probe)["argv"],
+            "{probe}"
+        );
+    }
+}
+
+#[test]
 fn the_task_status_query_matches_the_guest_capture() {
     let report: serde_json::Value = serde_json::from_str(include_str!(
         "../../../tests/fixtures/debian-13/openzfs-2.3.9/tasks.json"

@@ -13,9 +13,10 @@ def check_lifecycle:
         all(.probes[]; .exit == 0 or .exit == 1 or .exit == 2 or .exit == 255)) |
     check("dependencies and dry runs need no privileges";
         same("deps") and same("dry-leaf") and same("dry-snap") and same("holds") and same("clones") and
-        ($p["dry-snap-root"].stdout | split("\n") | map(select(. != ""))) == [
-            "destroy\ttank/media@old", "destroy\ttank/media/docs@old", "destroy\ttank/media/a@old",
-            "destroy\ttank/media/a/b@old", "destroy\ttank/media/old@old", "reclaim\t0"] and
+        # The guest can visit sibling datasets in either order.
+        ($p["dry-snap-root"].stdout | split("\n") | .[-2:] == ["reclaim\t0", ""] and
+            (.[0:-2] | sort) == (["destroy\ttank/media@old", "destroy\ttank/media/docs@old",
+                "destroy\ttank/media/a@old", "destroy\ttank/media/a/b@old", "destroy\ttank/media/old@old"] | sort)) and
         refuses(["holds-json-alice", "holds-json-root"]; 2) and
         (datasets("clones-root") | .["tank/media/check"].properties.origin.value == "tank/media/docs@b" and
             .["tank/media/docs@b"].properties.clones.value == "tank/media/check")) |
@@ -35,6 +36,28 @@ def check_lifecycle:
     check("a busy filesystem still rolls back";
         succeeds(["rollback-busy", "rollback-done"]) and
         $p["rollback-done"].stdout == "first version\ntank/media/docs@a\n") |
+    check("destroy dry runs omit bookmarks and rollback -r removes only newer bookmarks";
+        same("bookmarks") and same("marked-deps") and same("dry-marked") and
+        succeeds(["bookmarks-empty", "rollback-past-mark", "bookmarks-after", "destroy-marked"]) and
+        datasets("bookmarks-empty") == {} and
+        $p["dry-marked-root"].stdout == "destroy\ttank/media/docs@a\ndestroy\ttank/media/docs\n" and
+        refuses(["rollback-marked"]; 1) and ($p["rollback-marked"].stderr | contains("tank/media/docs#send")) and
+        (datasets("bookmarks-alice") as $marks |
+            (datasets("marked-deps-alice")["tank/media/docs@a"].createtxg | tonumber) as $txg |
+            ($marks | keys) == ["tank/media/docs#base", "tank/media/docs#send"] and
+            ($marks["tank/media/docs#base"].createtxg | tonumber) == $txg and
+            ($marks["tank/media/docs#send"].createtxg | tonumber) > $txg and
+            datasets("bookmarks-after") == ($marks | del(.["tank/media/docs#send"])))) |
+    check("destroying the last clone removes its deferred origin without listing it in the dry run";
+        same("deferred") and same("snap-state") and same("clone-origin") and same("dry-clone") and same("dry-one") and
+        $p["dry-one-alice"].stdout == "destroy\ttank/media/old@two\nreclaim\t0\n" and
+        $p["dry-clone-alice"].stdout == "destroy\ttank/media/last-clone\n" and
+        (datasets("deferred-alice")["tank/media/deferred@send"] as $origin |
+            $origin == datasets("snap-state-alice")["tank/media/deferred@send"] and
+            $origin.properties.defer_destroy.value == "on" and $origin.properties.userrefs.value == "0" and
+            $origin.properties.clones.value == "tank/media/last-clone" and
+            datasets("clone-origin-alice")["tank/media/last-clone"].properties.origin.value == "tank/media/deferred@send") and
+        succeeds(["destroy-last-clone", "deferred-after"]) and datasets("deferred-after") == {}) |
     check("creation and recursive inheritance";
         succeeds(["create-fs", "create-vol", "create-props", "inherit-r", "inherit-after"]) and
         refuses(["create-taken", "create-below-volume"]; 1) and

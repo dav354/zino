@@ -3,7 +3,7 @@
 use super::{Pending, access, page, session};
 use crate::change::in_subtree;
 use crate::format::rfc3339;
-use crate::helper::{self, DatasetEvidence, Reason, Unreachable};
+use crate::helper::{self, DatasetEvidence, Grant, Reason, Unreachable};
 use crate::host::Runner;
 use crate::preview::{self, Refusal, Refused, Work, create::create};
 use crate::view::Outcome;
@@ -24,9 +24,16 @@ pub(in crate::web) fn status(kind: Refused) -> StatusCode {
 }
 
 /// Plan the same operation again from fresh readings.
-async fn replan<R: Runner, V: Verifier>(app: &App<R, V>, work: &Work) -> Result<Work, Refusal> {
+async fn replan<R: Runner, V: Verifier>(
+    app: &App<R, V>,
+    work: &Work,
+    grant: &Grant,
+) -> Result<Work, Refusal> {
     let dataset = work.dataset();
     match work {
+        Work::Destructive(plan) => {
+            preview::destructive::preview(&app.runner, &plan.action, &grant.name).await
+        }
         Work::Create { plan, preset } => {
             create(
                 &app.runner,
@@ -37,6 +44,9 @@ async fn replan<R: Runner, V: Verifier>(app: &App<R, V>, work: &Work) -> Result<
                 plan.properties.clone(),
             )
             .await
+        }
+        Work::Clone(plan) => {
+            preview::clone::clone_snapshot(&app.runner, &plan.snapshot.name, &plan.name).await
         }
         Work::Snapshot(plan) => preview::snapshot(&app.runner, dataset, plan.recursive, &plan.name)
             .await
@@ -56,6 +66,17 @@ pub(super) async fn review<R: Runner, V: Verifier>(
     dataset: &str,
     planned: Result<Work, Refusal>,
     notice: Option<&str>,
+) -> Response {
+    review_granted(app, session, dataset, planned, notice, None).await
+}
+
+pub(super) async fn review_granted<R: Runner, V: Verifier>(
+    app: &App<R, V>,
+    session: &str,
+    dataset: &str,
+    planned: Result<Work, Refusal>,
+    notice: Option<&str>,
+    grant: Option<Grant>,
 ) -> Response {
     let previewed = match planned {
         Ok(work) => preview::change(&app.runner, &work)
@@ -77,10 +98,26 @@ pub(super) async fn review<R: Runner, V: Verifier>(
         outcome.problem = Some(problem);
         app.outcome(status, outcome).await
     };
-    let grant = match access(app, dataset).await {
-        Ok(grant) => grant,
-        Err(note) => return fail(outcome, StatusCode::SERVICE_UNAVAILABLE, note).await,
+    let grant = match grant {
+        Some(grant) => grant,
+        None => match access(app, dataset).await {
+            Ok(grant) => grant,
+            Err(note) => return fail(outcome, StatusCode::SERVICE_UNAVAILABLE, note).await,
+        },
     };
+    if let Work::Clone(plan) = &work
+        && !in_subtree(&plan.parent.name, &grant.name)
+    {
+        return fail(
+            outcome,
+            StatusCode::FORBIDDEN,
+            format!(
+                "The clone target must be inside {}. Nothing was planned.",
+                grant.name
+            ),
+        )
+        .await;
+    }
     if !helper::fits(&work.request(&grant)) {
         let problem = "The plan names too many datasets for one request. Choose a smaller subtree. Nothing was planned.";
         return fail(outcome, StatusCode::PAYLOAD_TOO_LARGE, problem.into()).await;
@@ -131,9 +168,18 @@ pub(in crate::web) async fn apply<R: Runner, V: Verifier>(
         // The typed text is not shown again; a fresh review asks for it anew.
         Taken::Unconfirmed(pending) => {
             let dataset = pending.work.dataset().to_owned();
-            let planned = replan(&app, &pending.work).await;
+            let grant = match access(&app, &dataset).await {
+                Ok(grant) => grant,
+                Err(note) => {
+                    let mut outcome = page(&dataset, pending.work.label());
+                    outcome.problem = Some(note);
+                    return app.outcome(StatusCode::SERVICE_UNAVAILABLE, outcome).await;
+                }
+            };
+            let planned = replan(&app, &pending.work, &grant).await;
             let notice = "The typed name did not match. Nothing ran. Review the plan and type the name again.";
-            return review(&app, &session, &dataset, planned, Some(notice)).await;
+            return review_granted(&app, &session, &dataset, planned, Some(notice), Some(grant))
+                .await;
         }
         Taken::Missing => {
             let mut outcome = blank("", "Plan not available");
@@ -148,12 +194,15 @@ pub(in crate::web) async fn apply<R: Runner, V: Verifier>(
     let dataset = work.dataset().to_owned();
     let mut outcome = page(&dataset, work.label());
     // The same checks as the preview; any difference means a fresh review.
-    let again = replan(&app, work).await;
+    let again = replan(&app, work, &pending.grant).await;
     if again.as_ref().ok() != Some(work) {
         outcome.problem = Some(match again {
-            Err(refusal) => refusal
-                .problem
-                .replace("Nothing was planned.", "Nothing ran."),
+            Err(refusal) => {
+                outcome.state = refusal.state;
+                refusal
+                    .problem
+                    .replace("Nothing was planned.", "Nothing ran.")
+            }
             Ok(_) => "The dataset changed after the preview. Nothing ran. Review it again.".into(),
         });
         return app.outcome(StatusCode::CONFLICT, outcome).await;
@@ -191,8 +240,11 @@ pub(in crate::web) async fn apply<R: Runner, V: Verifier>(
                         Reason::Stale => {
                             "The dataset changed after the preview. Nothing ran. Review it again."
                         }
-                        Reason::CommandFailed if matches!(work, Work::Create { .. }) => {
+                        Reason::CommandFailed if matches!(work, Work::Create { .. } | Work::Clone(_)) => {
                             "zfs reported a failure. Check whether the dataset exists before trying again."
+                        }
+                        Reason::CommandFailed if matches!(work, Work::Destructive(_)) => {
+                            "zfs reported a failure. Some data may already have changed. Check the dataset before trying again."
                         }
                         Reason::CommandFailed => {
                             "zfs reported a failure. Check the state read afterwards."

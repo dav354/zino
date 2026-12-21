@@ -3,9 +3,13 @@
 //! Each preview comes from fresh unprivileged readings and never contacts the
 //! helper. Both front ends refuse the same inputs with the same sentences.
 
+pub(crate) mod clone;
 pub(crate) mod create;
+pub(crate) mod destructive;
 
-use crate::change::{Create, PropertyChange, Row, Setting, Snapshot, in_subtree};
+use crate::change::{
+    CloneSnapshot, Create, Destructive, PropertyChange, Row, Setting, Snapshot, in_subtree,
+};
 use crate::dataset;
 use crate::discovery::pool_features;
 use crate::format::iec;
@@ -115,6 +119,8 @@ pub(crate) enum Work {
         preset: create::Preset,
     },
     Snapshot(Snapshot),
+    Clone(CloneSnapshot),
+    Destructive(Destructive),
     Property(PropertyChange),
 }
 
@@ -123,6 +129,8 @@ impl Work {
         match self {
             Self::Create { plan, .. } => &plan.parent.name,
             Self::Snapshot(plan) => &plan.dataset,
+            Self::Clone(plan) => &plan.source.name,
+            Self::Destructive(plan) => &plan.dataset.name,
             Self::Property(plan) => &plan.dataset,
         }
     }
@@ -138,6 +146,8 @@ impl Work {
                 },
                 plan.name
             ),
+            Self::Clone(plan) => format!("clone {} to {}", plan.snapshot.name, plan.name),
+            Self::Destructive(plan) => plan.action.label(),
             Self::Snapshot(plan) if plan.recursive => {
                 format!("snapshot {}@{} and descendants", plan.dataset, plan.name)
             }
@@ -157,7 +167,8 @@ impl Work {
     /// The name to type before Apply, for operations that cannot be undone.
     pub(crate) fn confirm(&self) -> Option<String> {
         match self {
-            Self::Create { .. } | Self::Snapshot(_) | Self::Property(_) => None,
+            Self::Create { .. } | Self::Snapshot(_) | Self::Clone(_) | Self::Property(_) => None,
+            Self::Destructive(plan) => Some(plan.action.name().into()),
         }
     }
 
@@ -165,6 +176,8 @@ impl Work {
         match self {
             Self::Create { plan, .. } => DatasetRequest::create(grant.clone(), plan.clone()),
             Self::Snapshot(plan) => DatasetRequest::snapshot(grant.clone(), plan.clone()),
+            Self::Clone(plan) => DatasetRequest::clone_snapshot(grant.clone(), plan.clone()),
+            Self::Destructive(plan) => DatasetRequest::destructive(grant.clone(), plan.clone()),
             Self::Property(plan) => DatasetRequest::property(grant.clone(), plan.clone()),
         }
     }
@@ -173,6 +186,8 @@ impl Work {
         match self {
             Self::Create { plan, .. } => plan.args(),
             Self::Snapshot(plan) => plan.args(),
+            Self::Clone(plan) => plan.args(),
+            Self::Destructive(plan) => plan.args(),
             Self::Property(plan) => plan.args(),
         }
     }
@@ -290,6 +305,7 @@ async fn pool_notes(runner: &impl Runner, work: &Work) -> Result<Vec<String>, Re
     let required = match work {
         Work::Snapshot(_) => return Ok(Vec::new()),
         Work::Create { plan, .. } => plan.features(),
+        Work::Clone(_) | Work::Destructive(_) => Vec::new(),
         Work::Property(plan) => plan
             .action
             .value()
@@ -363,6 +379,11 @@ fn effect(work: &Work) -> Vec<String> {
     match work {
         Work::Create { plan, preset } => create::effect(plan, *preset),
         Work::Snapshot(plan) => plan.names(),
+        Work::Destructive(plan) => destructive::effect(plan),
+        Work::Clone(plan) => vec![
+            format!("New dataset: {}", plan.name),
+            format!("Origin: {}", plan.snapshot.name),
+        ],
         Work::Property(plan) => {
             let setting = plan.setting;
             let mut lines = Vec::new();
@@ -410,6 +431,8 @@ fn explain(work: &Work) -> String {
     match work {
         Work::Create { plan, .. } if plan.volume.is_some() => "OpenZFS reserves space for the volume. The block size cannot be changed after writing data.".into(),
         Work::Create { .. } => "Only explicit choices are set locally. Inherited properties follow future changes on the parent.".into(),
+        Work::Destructive(plan) => destructive::explain(plan),
+        Work::Clone(_) => "The clone is writable and shares blocks with its origin snapshot. The origin cannot be destroyed while the clone depends on it. If the pool already has feature@livelist enabled, cloning activates it; older OpenZFS may then refuse a read-write import.".into(),
         Work::Snapshot(_) => "Snapshots keep the blocks that later writes replace or delete, so their space grows as the data changes. One native command creates all of them or none.".into(),
         Work::Property(plan) => {
             let effect = match plan.setting {

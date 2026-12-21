@@ -20,6 +20,7 @@ pub enum DatasetEvidence {
     Snapshots(BTreeMap<String, u64>),
     Property(Vec<Row>),
     Created,
+    DestructiveVerified,
     Unavailable,
 }
 
@@ -73,7 +74,8 @@ impl Operation for DatasetRequest {
         }
         match (&self.op, response.created, response.rows) {
             (_, None, None) if !response.ok => Some(Unavailable),
-            (DatasetOp::Create { .. }, None, None) => Some(Created),
+            (DatasetOp::Create { .. } | DatasetOp::Clone { .. }, None, None) => Some(Created),
+            (DatasetOp::Destructive { .. }, None, None) => Some(DestructiveVerified),
             (DatasetOp::Snapshot { plan, .. }, Some(created), None) => {
                 let names = plan.names();
                 if response.ok && names.len() != created.len() {

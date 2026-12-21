@@ -135,8 +135,12 @@ case $scenario in
           "helper", "observe", "observe", "ssh-resume", "observe", "observe", "observe", "observe",
           "observe", "observe", "observe", "observe", "peer", "helper-ro", "helper-stop",
           "datasets", "observe", "observe", "observe", "observe", "ssh-atime", "observe",
-          "observe", "observe", "observe", "observe", "replace-root", "datasets-stop", "empty"] and
+          "observe", "observe", "observe", "observe", "observe",
+          "lifecycle-setup", "observe", "lifecycle-add-snapshot", "observe", "observe",
+          "lifecycle-release", "lifecycle-add-bookmark", "lifecycle-remove-bookmark", "observe", "lifecycle-unbusy",
+          "replace-root", "datasets-stop", "empty"] and
         .helper_exits == [0, 0, 0] and
+        .allowed_features == ["< tank\tfeature@livelist\tenabled\tlocal", "> tank\tfeature@livelist\tactive\tlocal"] and
         (.allowed_writes | map(sub("^> [0-9.:-]+ "; ""))) == [
           "zpool scrub -- tank", "zpool scrub -p -- tank", "zpool scrub -p -- tank", "zpool scrub -- tank",
           "zpool scrub -s -- tank", "zpool trim -- tank", "zpool trim -s -- tank", "zpool trim -- tank",
@@ -147,7 +151,12 @@ case $scenario in
           "zfs set -- atime=off tank/media/photos",
           "zfs create -o atime=off -o recordsize=1048576 -- tank/media/films",
           "zfs inherit -r -- atime tank/media",
-          "zfs create -V 16777216 -b 16384 -- tank/media/vm-disk"] and
+          "zfs create -V 16777216 -b 16384 -- tank/media/vm-disk",
+          "zfs clone -- tank/media@browser tank/media/check",
+          "zfs destroy -r -- tank/media/old",
+          "zfs destroy -r -- tank/media@clean",
+          "zfs rollback -- tank/media/docs@latest",
+          "zfs rollback -r -- tank/media/docs@before"] and
         .allowed_properties == [
           "< tank/media\tcompression\tzstd\tlocal", "< tank/media\tquota\t128M\tlocal",
           "> tank/media\tquota\tnone\tlocal", "> tank/media/photos\tatime\toff\tlocal",
@@ -168,6 +177,12 @@ case $scenario in
           test("op=dataset.reset dataset=tank/media property=atime result=done") and
           test("op=dataset.create dataset=tank/media/vm-disk type=volume result=done") and
           test("op=dataset.create dataset=tank/media/too-large type=volume result=command_failed") and
+          test("op=dataset.clone snapshot=tank/media@browser target=tank/media/check result=done") and
+          test("op=dataset.destroy target=tank/media/old result=done") and
+          test("op=dataset.destroy target=tank/media@clean result=done") and
+          test("op=dataset.rollback target=tank/media/docs@latest result=done") and
+          test("op=dataset.rollback target=tank/media/docs@before result=done") and
+          test("op=dataset.destroy target=tank/media/busy result=command_failed") and
           test("op=dataset.scope result=scope_changed"))' ;;
     tasks) check='.timers_present' ;;
     helper) check='(.zpool | length) == 16 and (.socket | length) == 6' ;;

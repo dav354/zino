@@ -204,6 +204,28 @@ fn describe(request: &Incoming) -> String {
                 };
                 format!("op=dataset.create dataset={name} type={kind}")
             }
+            DatasetOp::Clone { plan, .. } => {
+                if plan.well_formed() {
+                    format!(
+                        "op=dataset.clone snapshot={} target={}",
+                        plan.snapshot.name, plan.name
+                    )
+                } else {
+                    "op=dataset.clone snapshot=? target=?".into()
+                }
+            }
+            DatasetOp::Destructive { plan, .. } => {
+                let op = match plan.action {
+                    crate::change::DestructiveAction::Rollback(_) => "rollback",
+                    _ => "destroy",
+                };
+                let target = if plan.well_formed() {
+                    plan.action.name()
+                } else {
+                    "?"
+                };
+                format!("op=dataset.{op} target={target}")
+            }
             DatasetOp::Property { plan, .. } => {
                 let dataset = Some(plan.dataset.as_str())
                     .filter(|name| valid_name(name))
