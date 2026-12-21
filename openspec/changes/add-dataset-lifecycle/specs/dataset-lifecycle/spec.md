@@ -87,7 +87,7 @@ The explorer SHALL show the changes between two snapshots of a dataset or betwee
 
 #### Scenario: Unsafe restore
 
-- **WHEN** the source is a symlink, a directory, crosses a mount, exceeds the size limit or the target name exists
+- **WHEN** the source is a symlink, a directory, crosses a mount, exceeds the size limit, has setuid or setgid bits, or the target name exists
 - **THEN** nothing is written and the preview explains why
 
 #### Scenario: Compare

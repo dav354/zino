@@ -73,6 +73,13 @@ def check_lifecycle:
         (datasets("enc-state")["tank/media/private"].properties |
             .encryptionroot.value == "tank/media/private" and .keystatus.value == "available" and
             .keyformat.value == "passphrase" and .keylocation.value == "prompt")) |
+    check("restore verifies mount identities and can publish without overwriting";
+        $open.dataset_mount == {at: "/mnt/media/docs", type: "zfs", source: "tank/media/docs"} and
+        $open.snapshot_mount == {at: "/mnt/media/docs/.zfs/snapshot/b", type: "zfs", source: "tank/media/docs@b"} and
+        ($open | has("tmpfile") and .tmpfile == null and .publish_existing == "EEXIST" and
+            .publish_new == null and .published_contents == "probe only\n") and
+        succeeds(["restore-timing"]) and ($p["restore-timing"].stdout | fromjson |
+            .bytes == 67108864 and .copy_ms >= 0 and .verify_ms >= 0)) |
     check("openat2 enters the snapshot mount once, then stays beneath it";
         succeeds(["openat2"]) and $open.direct_no_xdev == "EXDEV" and $open.direct_xdev_allowed == null and
         $open.snapshot_dir == null and $open.snapshot_dev_differs and $open.inside_snapshot == null and

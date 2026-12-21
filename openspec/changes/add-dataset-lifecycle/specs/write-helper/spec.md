@@ -2,7 +2,7 @@
 
 ### Requirement: File access inside the dataset grant
 
-The helper SHALL read changed names and copy single files only below the mountpoint of a granted, mounted filesystem, resolving each path without symlinks or mount crossings, and SHALL never replace an existing entry.
+The helper SHALL read changed names and copy single files only below the mountpoint of a granted, mounted filesystem, resolving each path without symlinks or mount crossings, and SHALL never replace an existing entry. A restore SHALL publish the target name only after the copy and metadata have been verified.
 
 #### Scenario: Path escapes
 

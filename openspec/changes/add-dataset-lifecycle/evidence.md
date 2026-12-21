@@ -48,11 +48,11 @@ The [Playwright lifecycle flow](../../../tests/e2e/destructive.js) runs without 
 ### 2.5 — snapshot comparison and file restore
 
 - **Compare:** [Router fixtures](../../../crates/zfsui/tests/datasets/compare.rs) parse the Debian diff, including renames and escaped names, check both result limits and refuse foreign or malformed native output. The same fixtures check mount and snapshot scope and confirm that no write request runs. In the Debian browser run without JavaScript, the comparison identified all four change kinds between snapshots and a later change against the live filesystem. Root saw no persistent temporary snapshot after the live comparison, and the report contained exactly two successful comparison logs and no unexpected writes.
+- **Restore:** [Native lifecycle probes](../../../tests/fixtures/lifecycle.jq) confirm the live and snapshot mount identities, named publication of an unnamed staging file, refusal to replace an existing target, and 64 MiB copy/read-back timing. The [input tests](../../../crates/zfsui/src/dataset/restore.rs) check same-directory naming and refuse non-normal components. The helper restore operation, metadata verification and browser Apply are not yet wired.
 
 ## Checks
 
-- Snapshot comparison: 246 Rust tests and all 21 Debian Playwright tests passed, including the guest report check.
-
+- During 2.5: 248 Rust tests, all 15 OpenSpec items, all 21 Debian Playwright tests and the guest report check passed. The native lifecycle report passed all 79 probes. Nix omitted aarch64 Linux.
 - 2.4: all 21 Playwright tests and the guest report check passed. The report confirms the reviewed commands in pool history, clean process exits, no unexpected storage changes or changed watched files, no outgoing connections and no logged guest password. The new destroy and rollback flow is tested without JavaScript; broader coverage remains in 2.8.
 - 2.4: `just check` passed 242 Rust tests and all 15 OpenSpec items. Nix omitted aarch64 Linux. The native lifecycle report passed all 78 probes.
 - 2.3: all 21 Playwright tests passed in the Debian guest after scoping the preview selector to `ul[data-state]`. The [report check](../../../tests/vm/capture.sh) initially expected `auto` rather than the observed `18M` local refreservation for this 16 MiB volume. The native lifecycle check assumed a fixed sibling order. Both corrected checks passed on the original reports without rerunning the guests. No unexpected writes, changed files, outgoing connections or logged password were reported.

@@ -2,8 +2,10 @@
 
 pub(crate) mod compare;
 mod lifecycle;
+mod restore;
 pub use compare::{Compare, Comparison, Entry as ComparisonEntry};
 pub(crate) use lifecycle::{bookmarks, snapshot_state};
+pub use restore::{RestoreInput, RestoreNames};
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
