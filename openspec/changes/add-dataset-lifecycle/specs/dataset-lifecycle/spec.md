@@ -19,6 +19,20 @@ The explorer SHALL create a filesystem or volume below a granted filesystem thro
 - **WHEN** the name is taken, contains an invalid component or option prefix, lies outside the grant or below a volume
 - **THEN** no plan is issued
 
+### Requirement: Protect replication bookmarks
+
+The explorer and helper SHALL refuse dataset destruction or rollback if the operation would remove a bookmark or if they cannot determine which bookmarks are at risk.
+
+#### Scenario: Bookmarks at risk
+
+- **WHEN** a dataset has a bookmark and the operator requests deletion of the dataset or rollback to a snapshot older than that bookmark
+- **THEN** the preview names the bookmark, no plan is issued and a direct helper request runs no write
+
+#### Scenario: Bookmark added after review
+
+- **WHEN** a bookmark at risk appears after review or a fresh bookmark reading fails
+- **THEN** Apply stops without running the destructive command
+
 ### Requirement: Destroy with typed confirmation
 
 The explorer SHALL destroy a dataset without child datasets, together with its own snapshots, or snapshots by name, only after the operator types the full target name. The preview SHALL list everything that will be lost and SHALL refuse targets with holds or dependent clones.

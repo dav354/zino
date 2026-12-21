@@ -46,6 +46,7 @@ Follow [ADR 0025](../../../docs/decisions/0025-file-access-in-snapshots.md) and 
 ## Decisions from review
 
 - Destroy stays limited to datasets without child datasets in 0.3. Remove a subtree leaf by leaf.
+- [Protect replication bookmarks](specs/dataset-lifecycle/spec.md#requirement-protect-replication-bookmarks) separately from snapshots. A bookmark can survive its snapshot. [OpenZFS rollback](https://openzfs.github.io/openzfs-docs/man/v2.3/8/zfs-rollback.8.html) with `-r` removes newer bookmarks. Compare creation transaction groups, not wall-clock seconds.
 - Restore copies at most 1 GiB and only if the copy fits the dataset's available space. A comparison shows at most 1000 entries and the total count when it is longer; no paging.
 - Encryption supports passphrases and existing key files, as in [ADR 0026](../../../docs/decisions/0026-encryption-key-input.md).
 - The five presets above stay as drafted, open to adjustment after the probe.
