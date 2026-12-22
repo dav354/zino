@@ -8,7 +8,10 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::net::{UnixListener, UnixStream};
+
+use crate::secret::Wiped;
 
 use futures_util::StreamExt;
 use futures_util::stream::FuturesUnordered;
@@ -147,58 +150,84 @@ async fn respond(
     stream: UnixStream,
 ) -> Option<String> {
     let peer = stream.peer_cred().ok().map(|c| c.uid());
-    let (read, mut write) = stream.into_split();
-    let (response, entry, reply_limit) = if peer != Some(listen.operator) {
+    let (mut read, write) = stream.into_split();
+    if peer != Some(listen.operator) {
         let peer = peer.map_or("unknown".into(), |uid| uid.to_string());
-        (
-            refusal(listen.read_only, Reason::WrongPeer),
+        let response = refusal(listen.read_only, Reason::WrongPeer);
+        return reply(
+            write,
+            &response,
             format!("refused peer uid={peer}"),
             MAX_REPLY,
         )
-    } else {
-        let mut line = Vec::new();
-        let mut reader = BufReader::new(read.take(MAX_REQUEST));
-        let read = tokio::time::timeout(REQUEST_TIMEOUT, reader.read_until(b'\n', &mut line)).await;
-        if !matches!(read, Ok(Ok(_))) || !line.ends_with(b"\n") {
-            (
-                refusal(listen.read_only, Reason::BadRequest),
-                "refused unreadable request".into(),
-                MAX_REPLY,
-            )
-        } else {
-            let (response, op, reply_limit) = match Incoming::decode(&line) {
-                Ok(request) => {
-                    drop(line);
-                    let op = describe(&request);
-                    let reply_limit = request.reply_limit();
-                    (
-                        request
-                            .run(root, listen.read_only, &listen.grants, writing, &|| {
-                                reader.buffer().is_empty()
-                                    && connected(reader.get_ref().get_ref().as_ref())
-                            })
-                            .await,
-                        op,
-                        reply_limit,
-                    )
-                }
-                Err(reason) => (refusal(listen.read_only, reason), "op=?".into(), MAX_REPLY),
-            };
-            let result = match response.reason {
-                None => "done".to_owned(),
-                Some(reason) => serde_json::to_value(reason)
-                    .ok()
-                    .and_then(|v| v.as_str().map(str::to_owned))
-                    .unwrap_or_default(),
-            };
-            (
-                response,
-                format!("uid={} {op} result={result}", listen.operator),
-                reply_limit,
-            )
-        }
+        .await;
+    }
+    // The request may carry a passphrase, so it lives in one buffer that is wiped on drop.
+    let mut line = Wiped::with_capacity(MAX_REQUEST as usize);
+    let got = tokio::time::timeout(REQUEST_TIMEOUT, read_line(&mut read, &mut line.0)).await;
+    let Ok(Ok(Some(end))) = got else {
+        let response = refusal(listen.read_only, Reason::BadRequest);
+        return reply(
+            write,
+            &response,
+            "refused unreadable request".into(),
+            MAX_REPLY,
+        )
+        .await;
     };
-    let mut body = serde_json::to_vec(&response).ok()?;
+    // Anything after the newline means the client is not waiting quietly for one answer.
+    let extra = line.0.len() > end;
+    let (response, op, reply_limit) = match Incoming::decode(&line.0[..end]) {
+        Ok(request) => {
+            drop(line);
+            let op = describe(&request);
+            let reply_limit = request.reply_limit();
+            let still_there = || !extra && connected(read.as_ref());
+            let response = request
+                .run(
+                    root,
+                    listen.read_only,
+                    &listen.grants,
+                    writing,
+                    &still_there,
+                )
+                .await;
+            (response, op, reply_limit)
+        }
+        Err(reason) => (refusal(listen.read_only, reason), "op=?".into(), MAX_REPLY),
+    };
+    let result = match response.reason {
+        None => "done".to_owned(),
+        Some(reason) => serde_json::to_value(reason)
+            .ok()
+            .and_then(|v| v.as_str().map(str::to_owned))
+            .unwrap_or_default(),
+    };
+    let entry = format!("uid={} {op} result={result}", listen.operator);
+    reply(write, &response, entry, reply_limit).await
+}
+
+/// Read up to the first newline into `line` without growing it, so no copy is left behind.
+async fn read_line(read: &mut OwnedReadHalf, line: &mut Vec<u8>) -> io::Result<Option<usize>> {
+    loop {
+        if let Some(newline) = line.iter().position(|&b| b == b'\n') {
+            return Ok(Some(newline + 1));
+        }
+        let room = (line.capacity() - line.len()) as u64;
+        if room == 0 || (&mut *read).take(room).read_buf(line).await? == 0 {
+            return Ok(None);
+        }
+    }
+}
+
+/// Send one answer and return the log entry, noting an answer that did not arrive.
+async fn reply(
+    mut write: OwnedWriteHalf,
+    response: &Response,
+    entry: String,
+    reply_limit: u64,
+) -> Option<String> {
+    let mut body = serde_json::to_vec(response).ok()?;
     body.push(b'\n');
     if body.len() as u64 > reply_limit
         || !matches!(
@@ -322,10 +351,12 @@ pub async fn call<T: Operation>(
         let mut stream = UnixStream::connect(socket)
             .await
             .map_err(|_| Unreachable::NotRunning)?;
-        let mut body = serde_json::to_vec(request).map_err(|_| Unreachable::NoAnswer)?;
-        body.push(b'\n');
+        // The request may carry a passphrase; reserve once so serializing never reallocates.
+        let mut body = Wiped::with_capacity(MAX_REQUEST as usize + 1);
+        serde_json::to_writer(&mut body.0, request).map_err(|_| Unreachable::NoAnswer)?;
+        body.0.push(b'\n');
         stream
-            .write_all(&body)
+            .write_all(&body.0)
             .await
             .map_err(|_| Unreachable::NoAnswer)?;
         drop(body);

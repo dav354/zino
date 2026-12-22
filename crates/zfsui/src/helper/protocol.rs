@@ -146,7 +146,9 @@ pub(crate) fn fits_apply(request: &impl Serialize, needs_passphrase: bool) -> bo
     } else {
         0
     };
-    serde_json::to_vec(request).is_ok_and(|body| body.len() + extra < MAX_REQUEST as usize)
+    // Count instead of serializing into a buffer that could keep a passphrase.
+    let mut size = crate::secret::Count::default();
+    serde_json::to_writer(&mut size, request).is_ok() && size.0 + extra < MAX_REQUEST as usize
 }
 
 /// The subtree `--datasets` grants, bound to the identities read at startup.

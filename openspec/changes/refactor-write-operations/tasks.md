@@ -13,7 +13,7 @@
 - [x] 3.2 Hold grants in one set and answer scope with all of them (ADR 0029).
 - [x] 3.3 Move each dataset operation into one module behind a trait and check grant, subtree and pool in one dispatcher. Check pool writability before snapshots too.
 - [x] 3.4 Let native writes run to completion, one at a time, answer reads concurrently and report timed-out comparisons (ADR 0030).
-- [ ] 3.5 Overwrite passphrases and request buffers before release.
+- [x] 3.5 Overwrite passphrases and request buffers before release.
 - [ ] 3.6 Restore only into directories the requesting account could write (ADR 0025).
 - [ ] 3.7 Refuse key changes for roots that use a key file (ADR 0026).
 

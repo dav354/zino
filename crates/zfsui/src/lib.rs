@@ -15,6 +15,7 @@ pub mod maintenance;
 pub mod metrics;
 pub mod pam;
 mod preview;
+mod secret;
 pub mod session;
 pub mod task;
 mod view;

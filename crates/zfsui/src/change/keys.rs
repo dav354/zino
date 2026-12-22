@@ -26,11 +26,6 @@ impl Passphrase {
     pub(crate) const MIN_BYTES: usize = 8;
     pub(crate) const MAX_BYTES: usize = 512;
 
-    pub(crate) fn new(value: String) -> Option<Self> {
-        let secret = Self(value);
-        secret.valid().then_some(secret)
-    }
-
     pub(crate) fn valid(&self) -> bool {
         (Self::MIN_BYTES..=Self::MAX_BYTES).contains(&self.0.len())
             && !self.0.bytes().any(|b| b.is_ascii_control())
@@ -38,6 +33,13 @@ impl Passphrase {
 
     pub(crate) fn bytes(&self) -> &[u8] {
         self.0.as_bytes()
+    }
+}
+
+impl Drop for Passphrase {
+    fn drop(&mut self) {
+        // SAFETY: the bytes become zeroes, which is valid UTF-8, and the String is dropped next.
+        crate::secret::wipe(unsafe { self.0.as_mut_vec() });
     }
 }
 

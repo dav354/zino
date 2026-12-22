@@ -162,8 +162,9 @@ pub(in crate::web) struct ApplyForm {
     /// The typed target name, only for irreversible plans.
     #[serde(default)]
     confirm: String,
-    passphrase: Option<String>,
-    repeat_passphrase: Option<String>,
+    /// Wiped when the form is dropped.
+    passphrase: Option<Passphrase>,
+    repeat_passphrase: Option<Passphrase>,
 }
 
 impl ApplyForm {
@@ -181,7 +182,7 @@ impl ApplyForm {
         if !work.repeat_passphrase() && self.repeat_passphrase.is_some() {
             return Err("This plan accepts one passphrase. Nothing ran.");
         }
-        self.passphrase.and_then(Passphrase::new).map(Some).ok_or(
+        self.passphrase.filter(Passphrase::valid).map(Some).ok_or(
             "Use a passphrase of 8 to 512 bytes with no control characters. Nothing ran. Review the operation again.",
         )
     }

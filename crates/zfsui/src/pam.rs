@@ -7,7 +7,6 @@
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::mem::{MaybeUninit, size_of};
 use std::sync::Mutex;
-use std::sync::atomic::{Ordering, compiler_fence};
 use std::{fmt, ptr};
 
 /// ADR 0013: an existing service; foreground mode never installs PAM configuration.
@@ -116,20 +115,11 @@ impl Password {
     pub fn as_bytes(&self) -> &[u8] {
         &self.0
     }
-
-    fn wipe(&mut self) {
-        let start = self.0.as_mut_ptr();
-        for i in 0..self.0.capacity() {
-            // SAFETY: `i` is within the Vec's allocation; volatile keeps the store.
-            unsafe { ptr::write_volatile(start.add(i), 0) };
-        }
-        compiler_fence(Ordering::SeqCst);
-    }
 }
 
 impl Drop for Password {
     fn drop(&mut self) {
-        self.wipe();
+        crate::secret::wipe(&mut self.0);
     }
 }
 
@@ -429,7 +419,7 @@ mod tests {
     #[test]
     fn wiping_clears_the_whole_allocation() {
         let mut password = Password::from(String::with_capacity(64) + "secret");
-        password.wipe();
+        crate::secret::wipe(&mut password.0);
         assert!(password.0.iter().all(|&b| b == 0));
         assert_eq!(format!("{password:?}"), "Password(..)");
     }
