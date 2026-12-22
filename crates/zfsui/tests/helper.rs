@@ -481,3 +481,83 @@ async fn unsafe_directories_and_stale_sockets() {
         Err(StartError::UnsafeDirectory)
     ));
 }
+
+#[test]
+fn slow_readings_end_comparisons_and_restores_but_never_other_changes() {
+    use zfsui::dataset::{Compare, FileFacts, RestoreInput, RestorePlan};
+    let input = RestoreInput {
+        snapshot: "tank/media@daily".into(),
+        path: "report.txt".into(),
+        name: "restored.txt".into(),
+    };
+    let restore = RestorePlan {
+        input: input.clone(),
+        dataset_guid: 1,
+        snapshot_guid: 1,
+        file: FileFacts {
+            bytes: 1,
+            uid: 1000,
+            gid: 1000,
+            mode: 0o600,
+            mtime: 0,
+            mtime_ns: 0,
+            inode: 1,
+            directory_dev: 1,
+            directory_inode: 1,
+        },
+    };
+    let compare = Compare {
+        from: "tank/media@daily".into(),
+        to: None,
+    };
+    let snapshot = Snapshot {
+        dataset: "tank/media".into(),
+        name: "daily".into(),
+        recursive: false,
+        targets: vec![snapshot::target("tank/media", "1")],
+    };
+    for (op, seconds, reason) in [
+        (DatasetOp::Compare(compare), 31, Reason::TimedOut),
+        (DatasetOp::RestorePreview(input), 31, Reason::TimedOut),
+        (
+            DatasetOp::Restore(restore.clone()),
+            111,
+            Reason::RestoreTimeout,
+        ),
+        // Within its longer limit, a restore gets as far as its own checks.
+        (DatasetOp::Restore(restore), 20, Reason::Stale),
+        (DatasetOp::Snapshot(snapshot), 600, Reason::Stale),
+    ] {
+        let label = format!("{op:?}");
+        let mut root = Fake::inventory(&["idle"]);
+        root.read_time = std::time::Duration::from_secs(seconds);
+        root.set(
+            Query::Snapshots("tank/media".into()),
+            listing(&["tank/media@daily"]),
+        );
+        let body = serde_json::to_vec(&DatasetRequest::new(media(), op)).unwrap();
+        // Deadlines start from the real clock, so each case needs a fresh paused one.
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .start_paused(true)
+            .build()
+            .unwrap();
+        let grants = granted(Some(&media()));
+        let response = runtime.block_on(helper::handle(&root, false, &grants, &body));
+        assert_eq!(response.reason, Some(reason), "{label}");
+        assert!(root.commands().is_empty(), "{label}");
+    }
+}
+
+#[tokio::test]
+async fn every_refusal_says_whether_the_helper_is_read_only() {
+    let root = Fake::inventory(&["idle"]);
+    let unsupported = br#"{"version":9}"#;
+    for read_only in [false, true] {
+        for body in [&unsupported[..], b"no json"] {
+            let response = ask(&root, read_only, body).await;
+            assert!(!response.ok());
+            assert_eq!(response.read_only, read_only);
+        }
+    }
+}

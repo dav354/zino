@@ -14,12 +14,16 @@ fn with_snapshot() -> Lab {
 }
 
 fn after(lab: &Lab, origin: &str, edit: impl FnOnce(&mut serde_json::Value)) {
+    after_at(lab, DEST, origin, edit);
+}
+
+fn after_at(lab: &Lab, target: &str, origin: &str, edit: impl FnOnce(&mut serde_json::Value)) {
     let listed = Fake::inventory(&["idle"]);
     listed.edit(Query::DatasetList, |doc| {
         let mut row = doc["datasets"]["tank/media/photos"].clone();
-        row["name"] = json!(DEST);
+        row["name"] = json!(target);
         row["properties"]["guid"]["value"] = json!("4242");
-        doc["datasets"][DEST] = row;
+        doc["datasets"][target] = row;
         edit(doc);
     });
     let capture = common::lifecycle_probe("clones-root");
@@ -27,12 +31,13 @@ fn after(lab: &Lab, origin: &str, edit: impl FnOnce(&mut serde_json::Value)) {
         serde_json::from_str(capture["stdout"].as_str().unwrap()).unwrap();
     let mut row = doc["datasets"][DEST].clone();
     row["properties"]["guid"] = json!({"value":"4242", "source":{"type":"NONE","data":"-"}});
+    row["name"] = json!(target);
     row["properties"]["origin"]["value"] = json!(origin);
-    doc["datasets"] = json!({DEST: row});
+    doc["datasets"] = json!({target: row});
     lab.root.after_all([
         (Query::DatasetList, listed.reading(&Query::DatasetList)),
         (
-            Query::Origin(DEST.into()),
+            Query::Origin(target.into()),
             common::ok(&serde_json::to_vec(&doc).unwrap()),
         ),
     ]);
@@ -105,6 +110,28 @@ async fn a_clone_whose_surroundings_changed_meanwhile_is_unverified() {
         let submit = format!("plan={}", plan_id(&page));
         let (_, page) = lab.post("/changes/apply", Some(&cookie), &submit).await;
         assert_eq!(reason(&page), "unverified", "{case}");
+    }
+}
+
+#[tokio::test]
+async fn a_clone_below_another_parent_checks_that_parent_too() {
+    const BELOW: &str = "tank/media/photos/check";
+    for (replaced, code) in [(false, None), (true, Some("unverified"))] {
+        let lab = with_snapshot();
+        let cookie = session(&lab.router).await;
+        let body = format!("snapshot={SNAPSHOT}&target={BELOW}");
+        let (_, page) = lab.post("/changes/clone", Some(&cookie), &body).await;
+        after_at(&lab, BELOW, SNAPSHOT, |doc| {
+            if replaced {
+                doc["datasets"]["tank/media/photos"]["properties"]["guid"]["value"] = json!("7");
+            }
+        });
+        let submit = format!("plan={}", plan_id(&page));
+        let (status, page) = lab.post("/changes/apply", Some(&cookie), &submit).await;
+        match code {
+            Some(code) => assert_eq!(reason(&page), code),
+            None => assert_eq!(status, StatusCode::OK, "{page}"),
+        }
     }
 }
 

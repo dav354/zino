@@ -268,3 +268,65 @@ async fn rollback_uses_plain_rollback_for_the_latest_snapshot() {
     assert_eq!(status, StatusCode::OK, "{page}");
     assert_eq!(lab.root.commands(), [["rollback", "--", LATER]]);
 }
+
+const ORIGIN: &str = "tank/media@base";
+
+/// Make the leaf a clone of `ORIGIN`, whose snapshot record says `clones` and `deferred`.
+fn cloned(lab: &Lab, clones: &str, deferred: &str) {
+    lab.edit(Query::Origin(PHOTOS.into()), |doc| {
+        doc["datasets"][PHOTOS]["properties"]["origin"] = native(ORIGIN);
+    });
+    observation(lab, state(ORIGIN, false), rows(&[ORIGIN]));
+    lab.edit(state(ORIGIN, false), |doc| {
+        let props = &mut doc["datasets"][ORIGIN]["properties"];
+        props["clones"] = native(clones);
+        props["defer_destroy"] = native(deferred);
+    });
+}
+
+#[tokio::test]
+async fn a_clone_is_destroyed_only_while_its_origin_certainly_stays() {
+    for (clones, deferred, planned) in [
+        (PHOTOS, "off", true),
+        ("tank/media/other,tank/media/photos", "off", true),
+        // Destroying the last clone would also remove the origin.
+        (PHOTOS, "on", false),
+        // The origin does not know this clone, so its state is uncertain.
+        ("tank/media/other", "off", false),
+        ("-", "off", false),
+    ] {
+        let lab = leaf();
+        cloned(&lab, clones, deferred);
+        let cookie = session(&lab.router).await;
+        let (status, page) = review(&lab, &cookie, LEAF).await;
+        let label = format!("{clones} {deferred}");
+        assert_eq!(status.is_success(), planned, "{label}: {page}");
+        assert_eq!(page.contains(r#"name="plan""#), planned, "{label}");
+        assert_eq!(page.contains("is deferred for deletion"), !planned);
+    }
+}
+
+#[tokio::test]
+async fn a_recursive_destroy_leaves_other_snapshots_of_the_tree_alone() {
+    const FULL: &str = "tank/media@daily";
+    const CHILD: &str = "tank/media/photos@daily";
+    let lab = leaf();
+    let cookie = session(&lab.router).await;
+    let tree = state("tank/media", true);
+    let all = ["tank/media@other", FULL, CHILD, LATER];
+    observation(&lab, tree.clone(), rows(&all));
+    let doomed = format!("destroy\t{FULL}\ndestroy\t{CHILD}\nreclaim\t0\n");
+    dry(&lab, FULL, true, doomed);
+    let body = "action=destroy_snapshot&name=tank/media@daily&recursive=on";
+    let (status, page) = review(&lab, &cookie, body).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    let heading = "<h1>Review: destroy tank/media@daily and matching descendant snapshots</h1>";
+    assert!(page.contains(heading), "{page}");
+    for kept in ["tank/media@other", LATER] {
+        assert!(!page.contains(&format!("Remove snapshot: {kept}")));
+    }
+    lab.root.after(tree, rows(&["tank/media@other", LATER]));
+    let (status, page) = apply(&lab, &cookie, &page, FULL).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert_eq!(lab.root.commands(), [["destroy", "-r", "--", FULL]]);
+}

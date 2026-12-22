@@ -1,0 +1,2 @@
+# Only the Debian guest runs these: they start the real zfs and zpool or read /sys.
+exclude_re = ["impl Root for System"]

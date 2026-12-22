@@ -8,7 +8,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use tokio::sync::oneshot;
 use zfsui::change::Passphrase;
 use zfsui::dataset::{FileFacts, RestoreInput};
@@ -29,6 +29,8 @@ pub struct Fake {
     /// Readings that replace the above once a `zfs` command ran.
     pub after_zfs: Mutex<HashMap<Query, Run>>,
     pub max_recordsize: Option<u64>,
+    /// How long each root reading takes.
+    pub read_time: Duration,
     pub restore_facts: Mutex<Result<FileFacts, Reason>>,
     pub restore_error: Mutex<Option<Reason>>,
     pub restore_gate: Mutex<Option<RestoreGate>>,
@@ -50,6 +52,7 @@ impl Fake {
             after_zfs: Mutex::new(HashMap::new()),
             // The guest read 16 MiB.
             max_recordsize: Some(16 << 20),
+            read_time: Duration::ZERO,
             restore_facts: Mutex::new(Err(Reason::UnsafeFile)),
             restore_error: Mutex::new(None),
             restore_gate: Mutex::new(None),
@@ -185,6 +188,7 @@ impl Root for Fake {
     }
 
     async fn read(&self, query: Query) -> Run {
+        tokio::time::sleep(self.read_time).await;
         let readings = self.readings.lock().unwrap();
         readings
             .get(&query)
