@@ -11,3 +11,11 @@ check:
     cargo clippy --locked --workspace --all-targets -- -D warnings
     cargo test --locked --workspace
     bash tests/fixtures/check.sh
+
+[doc('Line coverage of the workspace tests')]
+cov:
+    cargo llvm-cov --locked --workspace --summary-only
+
+[doc('Mutation testing of plan and helper checks; pass extra cargo-mutants options')]
+mutants *args:
+    cargo mutants --package zfsui --file 'crates/zfsui/src/change/**' --file 'crates/zfsui/src/helper/**' {{ args }}

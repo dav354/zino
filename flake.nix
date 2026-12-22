@@ -51,6 +51,11 @@
         devShells.default = pkgs.mkShell {
           # Linked by the PAM binding (ADR 0014).
           buildInputs = [pkgs.pam];
+          # cargo-llvm-cov needs the LLVM that rustc was built with.
+          env = {
+            LLVM_COV = "${pkgs.rustc.llvmPackages.llvm}/bin/llvm-cov";
+            LLVM_PROFDATA = "${pkgs.rustc.llvmPackages.llvm}/bin/llvm-profdata";
+          };
           packages = [
             config.treefmt.build.wrapper
             # keep-sorted start
@@ -58,6 +63,7 @@
             pkgs.cargo-audit
             pkgs.cargo-deny
             pkgs.cargo-llvm-cov
+            pkgs.cargo-mutants
             pkgs.cargo-nextest
             pkgs.clippy
             pkgs.git

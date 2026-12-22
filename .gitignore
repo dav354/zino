@@ -2,3 +2,4 @@
 /result*
 /target/
 /tests/oidc-lab/target/
+/mutants.out*/
