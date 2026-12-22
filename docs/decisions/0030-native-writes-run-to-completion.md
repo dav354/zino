@@ -1,6 +1,6 @@
 # 0030. Let native writes run to completion, one at a time
 
-**Status:** Accepted
+**Status:** Accepted; process group and lock are amended by [ADR 0035](0035-writes-survive-helper-restart.md)
 
 ## Context
 

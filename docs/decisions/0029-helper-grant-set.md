@@ -1,6 +1,6 @@
 # 0029. Authorize helper requests against a set of grants
 
-**Status:** Accepted
+**Status:** Accepted; roles in the managed service are amended by [ADR 0031](0031-roles-in-serve.md)
 
 ## Context
 

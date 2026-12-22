@@ -9,6 +9,11 @@ The helper SHALL never terminate a native write it started, SHALL run at most on
 - **WHEN** a native write takes longer than `serve` waits for the answer
 - **THEN** the command completes, the browser reports an unknown outcome and asks the operator to check the state, and nothing is reported as failed
 
+#### Scenario: Helper stops during a write
+
+- **WHEN** the helper is stopped with Ctrl-C, SIGTERM or SIGKILL during a write and started again
+- **THEN** the native command completes, and further writes are refused as busy until it ends
+
 #### Scenario: Second write during a write
 
 - **WHEN** a write request arrives while another write runs

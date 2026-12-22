@@ -1,6 +1,6 @@
 # 0025. Compare snapshots and restore files through the helper
 
-**Status:** Proposed
+**Status:** Accepted, lifecycle evidence pending; amended by [ADR 0031](0031-roles-in-serve.md) for the managed service
 
 ## Context
 
@@ -25,4 +25,4 @@ Resolve every path from the dataset's mountpoint with `openat2`. Enter `.zfs/sna
 
 The helper reads file names and contents as root. Anyone under the operator's UID can therefore list changed names and copy any file of a snapshot within the granted subtree while it runs. The copy keeps its original owner and mode, so a file with a meaningful name, such as an old `authorized_keys2` or a `sudoers.d` entry, could restore revoked access. The write check limits this to directories the account could already change; it does not hide snapshot contents from the account. The copy can fill the dataset, so the preview shows the size and available space. Extended attributes, ACLs and sparse regions are not preserved and the preview says so.
 
-Keep this decision proposed until the [dataset lifecycle change](../../openspec/changes/add-dataset-lifecycle/design.md) has guest evidence for path resolution, refused symlinks and mount crossings, existing targets and verified contents.
+Reconsider this decision unless the [dataset lifecycle change](../../openspec/changes/add-dataset-lifecycle/design.md) delivers guest evidence for path resolution, refused symlinks and mount crossings, existing targets and verified contents.

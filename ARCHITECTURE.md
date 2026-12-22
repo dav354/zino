@@ -34,7 +34,7 @@ Use Rust and a small Cargo workspace. The following is the intended stack, not a
 
 | Area                      | Preferred approach                                                                                        | Boundary or remaining choice                                                                                                                                                        |
 | ------------------------- | --------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| HTTP and async            | Axum (`axum`) on Tokio (`tokio`), REST for requests and SSE for one-way updates                           | No per-browser polling loop. The UI consumes the same versioned API as other clients.                                                                                               |
+| HTTP and async            | Axum (`axum`) on Tokio (`tokio`), REST for requests and SSE for one-way updates                           | No per-browser polling loop. Browser and API share the same read models and plan service; HTML forms need no JSON round trip.                                                       |
 | Web UI                    | Askama (`askama`) for compile-time HTML templates, HTMX and small vanilla JS enhancements, custom CSS     | Embed HTML, icons, scripts and styles with `include_bytes!` or `rust-embed`. No CDN.                                                                                                |
 | Native queries            | `tokio::process::Command`, Serde (`serde`) and `serde_json`                                               | Fixed executable and argument vector, typed JSON fixtures, no shell and initially no `libzfs` bindings.                                                                             |
 | Application configuration | TOML, Rust types and `schemars` for JSON Schema                                                           | Generate one schema for server validation, local setup, static configurator and reference docs. Keep native NAS state out of it.                                                    |
@@ -97,11 +97,11 @@ The preview implements this path for [scrubs and TRIM](openspec/specs/maintenanc
 3. Require explicit review and target confirmation for destructive steps. Bind approval to the plan, actor and observed state. Serialize conflicting work, re-read under the appropriate lock and refuse stale plans. A lock inside zfsui cannot exclude SSH edits.
 4. The helper validates the local peer, operation, target, arguments, allowed paths and preconditions independently. No arbitrary command, path, shell script or generic systemd method. Use fixed executables with argument vectors and reject option injection. The browser never supplies raw argv.
 5. For owned files, stage on the same filesystem with restricted permissions, validate the resulting configuration, check for conflicts, replace atomically and reload only the affected service. Verify effective state and mount identity. On failure report what changed and whether safe restoration succeeded. Multi-command ZFS changes are not a transaction.
-6. Re-read state and record sanitized results. A failed history push does not undo a successful storage change. Never blindly replay a destructive operation after a disconnect. Native writes run to completion and one at a time ([ADR 0030](docs/decisions/0030-native-writes-run-to-completion.md)); an answer that does not arrive in time is an unknown outcome.
+6. Re-read state and record sanitized results. A failed history push does not undo a successful storage change. Never blindly replay a destructive operation after a disconnect. Native writes run to completion and one at a time ([ADR 0030](docs/decisions/0030-native-writes-run-to-completion.md)), also across a helper restart once [ADR 0035](docs/decisions/0035-writes-survive-helper-restart.md) is implemented; an answer that does not arrive in time is an unknown outcome.
 
 ## Identity, secrets and deployment
 
-[ADR 0004](docs/decisions/0004-privilege-separation.md) defines the process boundary. The [CLI](docs/CLI.md) shows how each deployment starts those processes. Map authenticated callers to these proposed grants:
+[ADR 0004](docs/decisions/0004-privilege-separation.md) defines the process boundary. The [CLI](docs/CLI.md) shows how each deployment starts those processes. `serve` maps authenticated callers to these roles; the helper enforces the maximum for the service ([ADR 0031](docs/decisions/0031-roles-in-serve.md)):
 
 | Principal               | Proposed maximum access                                                                             |
 | ----------------------- | --------------------------------------------------------------------------------------------------- |
@@ -164,9 +164,14 @@ Exercise concurrency, full filesystem, unavailable remote, missing mount, lost p
 | [0022](docs/decisions/0022-foreground-helper.md)               | Accepted | Foreground write helper started with sudo               |
 | [0023](docs/decisions/0023-dataset-write-scope.md)             | Accepted | Explicit dataset subtree for writes                     |
 | [0024](docs/decisions/0024-pool-and-disk-grants.md)            | Proposed | Pool and disk grants by explicit name                   |
-| [0025](docs/decisions/0025-file-access-in-snapshots.md)        | Proposed | Snapshot comparison and file restore through the helper |
-| [0026](docs/decisions/0026-encryption-key-input.md)            | Proposed | Encryption passphrases only at Apply                    |
+| [0025](docs/decisions/0025-file-access-in-snapshots.md)        | Accepted | Snapshot comparison and file restore through the helper |
+| [0026](docs/decisions/0026-encryption-key-input.md)            | Accepted | Encryption passphrases only at Apply                    |
 | [0027](docs/decisions/0027-libc-for-system-calls.md)           | Accepted | `libc` for Linux system calls                           |
 | [0028](docs/decisions/0028-internal-helper-protocol.md)        | Accepted | Internal helper protocol with typed responses           |
 | [0029](docs/decisions/0029-helper-grant-set.md)                | Accepted | Helper requests checked against a set of grants         |
 | [0030](docs/decisions/0030-native-writes-run-to-completion.md) | Accepted | Native writes run to completion, one at a time          |
+| [0031](docs/decisions/0031-roles-in-serve.md)                  | Accepted | Roles in `serve`, maximum in the helper                 |
+| [0032](docs/decisions/0032-snapshot-retention-with-sanoid.md)  | Accepted | Snapshot schedules and retention with sanoid            |
+| [0033](docs/decisions/0033-share-grants-and-smb-passwords.md)  | Accepted | Share grants and SMB passwords                          |
+| [0034](docs/decisions/0034-interface-foundation.md)            | Accepted | Server-rendered workspace with HTMX                     |
+| [0035](docs/decisions/0035-writes-survive-helper-restart.md)   | Accepted | Writes survive a helper restart                         |
