@@ -53,9 +53,6 @@ pub(super) fn effect(plan: &KeyPlan) -> Vec<String> {
         KeyAction::Change => "loaded → new passphrase, key remains loaded",
     };
     let mut lines = vec![format!("{}: {state}", plan.name)];
-    if plan.action == KeyAction::Change && plan.file().is_some() {
-        lines.push("keylocation: configured local file → prompt".into());
-    }
     lines.extend(
         plan.members
             .iter()

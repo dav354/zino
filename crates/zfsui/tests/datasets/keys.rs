@@ -219,3 +219,48 @@ async fn key_changes_refuse_members_outside_the_grant_and_path_overrides() {
     assert_eq!(answer.reason, Some(zfsui::helper::Reason::BadRequest));
     assert!(lab.root.commands().is_empty());
 }
+
+#[tokio::test]
+async fn a_key_stored_in_a_file_is_never_changed_to_a_prompt() {
+    let lab = start(Helper::Granting(Some(media())));
+    let cookie = session(&lab.router).await;
+    let mut reading = key_reading(&lab, "file:///root/key", "on");
+    set_source(&mut reading, ROOT, "keystatus", "available", "NONE", "-");
+    set_keys(&lab, &reading);
+    let (status, page) = lab
+        .post(
+            "/changes/key",
+            Some(&cookie),
+            &format!("dataset={ROOT}&action=change"),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{page}");
+    assert!(page.contains("loads its key from a file"), "{page}");
+    assert!(!page.contains(r#"name="plan""#));
+
+    // A request that bypasses the preview with a forged prompt plan is refused too.
+    let target = &reading["datasets"][ROOT]["properties"];
+    let request = json!({
+        "version": 2,
+        "grant": media(),
+        "op": {"key": {"plan": {
+            "name": ROOT,
+            "action": "change",
+            "before": {
+                "guid": target["guid"]["value"].as_str().unwrap().parse::<u64>().unwrap(),
+                "root": ROOT, "format": "passphrase", "location": "file:///root/key", "status": "available",
+                "mount": {"mounted": false, "mountpoint": target["mountpoint"]["value"], "canmount": "on", "shared": false},
+            },
+            "members": [],
+        }, "passphrase": FIXTURE_PASSPHRASE}},
+    });
+    let answer = zfsui::helper::handle(
+        &*lab.root,
+        false,
+        &granted(Some(&media())),
+        &serde_json::to_vec(&request).unwrap(),
+    )
+    .await;
+    assert_eq!(answer.reason, Some(zfsui::helper::Reason::BadRequest));
+    assert!(lab.root.commands().is_empty());
+}

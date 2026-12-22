@@ -135,6 +135,11 @@ impl KeyPlan {
                 })
                 .collect(),
         };
+        if action == KeyAction::Change && plan.file().is_some() {
+            return Err(
+                "This root loads its key from a file. Change that key outside zfsui; a new passphrase here would switch it to a prompt and stop unattended unlocking.",
+            );
+        }
         if !plan.supported() {
             return Err(
                 "This action requires a passphrase encryption root in the appropriate key state.",
@@ -177,7 +182,11 @@ impl KeyPlan {
                     self.before.status == "unavailable"
                         && !self.before.mount.as_ref().is_some_and(|m| m.mounted)
                 }
-                KeyAction::Unload | KeyAction::Change => self.before.status == "available",
+                KeyAction::Unload => self.before.status == "available",
+                // A prompt would replace the configured key file (ADR 0026).
+                KeyAction::Change => {
+                    self.before.status == "available" && self.before.location == "prompt"
+                }
             }
     }
 
