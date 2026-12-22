@@ -1,6 +1,6 @@
 //! Render the available actions and turn submitted forms into preview requests.
 
-use super::{access, review::review};
+use super::review::review;
 use crate::change::{SETTINGS, Setting, Volume};
 use crate::dataset;
 use crate::discovery::Discovery;
@@ -50,7 +50,7 @@ pub(in crate::web) async fn changes<R: Runner, V: Verifier>(
 ) -> Option<Changes> {
     let dataset = found.datasets.as_ref().ok()?.get(name)?;
     let volume = matches!(dataset.kind, dataset::DatasetKind::Volume { .. });
-    let (allowed, allow_live_removal, note) = match access(app, name).await {
+    let (allowed, allow_live_removal, note) = match app.access_note(name).await {
         Ok(grant) => (
             true,
             grant.name != name,

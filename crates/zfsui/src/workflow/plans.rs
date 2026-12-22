@@ -9,7 +9,7 @@ use tokio::time::Instant;
 
 use super::PLAN_LIFETIME;
 
-pub(super) struct Plans<T>(Mutex<HashMap<String, Stored<T>>>);
+pub(crate) struct Plans<T>(Mutex<HashMap<String, Stored<T>>>);
 
 struct Stored<T> {
     session: String,
@@ -19,7 +19,7 @@ struct Stored<T> {
 }
 
 /// What Apply found under a plan ID.
-pub(super) enum Taken<T> {
+pub(crate) enum Taken<T> {
     /// Unknown, already used, or another session's plan, which stays untouched.
     Missing,
     Expired(T),
@@ -29,12 +29,12 @@ pub(super) enum Taken<T> {
 }
 
 impl<T> Plans<T> {
-    pub(super) fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self(Mutex::new(HashMap::new()))
     }
 
     /// Store `work` for `session`, dropping expired plans. `confirm` is the name to type.
-    pub(super) fn insert(&self, session: &str, work: T, confirm: Option<String>) -> Option<String> {
+    pub(crate) fn insert(&self, session: &str, work: T, confirm: Option<String>) -> Option<String> {
         let id = crate::session::random_token().ok()?;
         let mut plans = self.0.lock().unwrap_or_else(|p| p.into_inner());
         plans.retain(|_, plan| plan.created.elapsed() < PLAN_LIFETIME);
@@ -51,7 +51,7 @@ impl<T> Plans<T> {
     }
 
     /// Take a plan for Apply. Taking it under the lock makes it single-use, even across tabs.
-    pub(super) fn take(&self, id: &str, session: &str, typed: &str) -> Taken<T> {
+    pub(crate) fn take(&self, id: &str, session: &str, typed: &str) -> Taken<T> {
         let stored = {
             let mut plans = self.0.lock().unwrap_or_else(|p| p.into_inner());
             match plans.get(id) {

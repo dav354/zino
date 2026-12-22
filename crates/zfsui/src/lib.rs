@@ -12,6 +12,7 @@ pub mod helper;
 pub mod host;
 pub mod live;
 pub mod maintenance;
+mod messages;
 pub mod metrics;
 pub mod pam;
 mod preview;
@@ -20,6 +21,7 @@ pub mod session;
 pub mod task;
 mod view;
 pub mod web;
+mod workflow;
 pub mod zpool;
 
 /// One imported pool. Space values are independent native observations.

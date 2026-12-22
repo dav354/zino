@@ -18,7 +18,7 @@ use crate::format::iec;
 use crate::helper::{DatasetOp, DatasetRequest, Grant, WithPassphrase};
 use crate::host::{Query, Runner, ZFS, ZPOOL};
 use crate::maintenance::{self, Observed, Op};
-use crate::view::source;
+use crate::messages::{describe, source};
 use crate::zpool::ReadError;
 
 /// What a preview shows before anything runs.
@@ -64,7 +64,7 @@ fn read_failed(what: &str, error: ReadError) -> Refusal {
         Refused::ReadFailed,
         format!(
             "Could not read {what}: {}. Nothing was planned.",
-            crate::view::describe(error)
+            describe(error)
         ),
     )
 }
@@ -138,6 +138,19 @@ impl Work {
             Self::Destructive(plan) => &plan.dataset.name,
             Self::Restore(review) => review.plan.input.names().map_or("", |names| names.dataset),
             Self::Property(plan) => &plan.dataset,
+        }
+    }
+
+    pub(crate) fn kind(&self) -> crate::messages::Kind {
+        use crate::messages::Kind;
+        match self {
+            Self::Create { .. } => Kind::Create,
+            Self::Key(_) => Kind::Key,
+            Self::Snapshot(_) => Kind::Snapshot,
+            Self::Clone(_) => Kind::Clone,
+            Self::Destructive(_) => Kind::Destructive,
+            Self::Restore(_) => Kind::Restore,
+            Self::Property(_) => Kind::Property,
         }
     }
 

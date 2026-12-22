@@ -3,9 +3,11 @@
 use crate::dataset::Compare;
 use crate::helper::{self, DatasetOp, DatasetRequest, Payload, Reason};
 use crate::host::Runner;
+use crate::messages::Kind;
 use crate::view::Outcome;
 use crate::web::auth::WriteSession;
-use crate::web::{App, ValidForm, Verifier, refusal};
+use crate::web::{App, ValidForm, Verifier};
+use crate::workflow::{Access, Problem};
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -35,42 +37,25 @@ pub(in crate::web) async fn compare<R: Runner, V: Verifier>(
     };
     let mut outcome = Outcome::dataset(&dataset, heading);
     let request = DatasetRequest::new(grant, DatasetOp::Compare(input));
-    let status = match helper::call(&session.socket, &request).await {
-        Ok(reply) => {
-            match (reply.result, reply.evidence) {
-                (Ok(()), Payload::Comparison(changes)) => {
-                    outcome.state_title = "Changed paths";
-                    outcome.message = Some(match changes.total {
-                        0 => "No changed paths.".into(),
-                        total if total > changes.entries.len() => format!(
-                            "Showing {} of {total} changed paths. The result is truncated.",
-                            changes.entries.len()
-                        ),
-                        total => format!("Changed paths: {total}."),
-                    });
-                    outcome.state = changes.entries.iter().map(|entry| entry.label()).collect();
-                    StatusCode::OK
-                }
-                (Err(reason), _) => {
-                    outcome.problem = Some(match reason {
-                    Reason::Unsupported => "Compare snapshots on a mounted filesystem.",
-                    Reason::Stale => "The filesystem or its snapshots changed. Refresh and compare again.",
-                    Reason::StatusFailed => "Could not read the native comparison.",
-                    Reason::TimedOut => "The native comparison took too long. Choose closer snapshots.",
-                    other => refusal(other),
-                }.into());
-                    StatusCode::CONFLICT
-                }
-                _ => {
-                    outcome.problem = Some("The helper did not return a comparison.".into());
-                    StatusCode::BAD_GATEWAY
-                }
+    let problem = match helper::call(&session.socket, &request).await {
+        Ok(reply) => match (reply.result, reply.evidence) {
+            (Ok(()), Payload::Comparison(changes)) => {
+                outcome.state_title = "Changed paths";
+                outcome.message = Some(match changes.total {
+                    0 => "No changed paths.".into(),
+                    total if total > changes.entries.len() => format!(
+                        "Showing {} of {total} changed paths. The result is truncated.",
+                        changes.entries.len()
+                    ),
+                    total => format!("Changed paths: {total}."),
+                });
+                outcome.state = changes.entries.iter().map(|entry| entry.label()).collect();
+                return app.outcome(StatusCode::OK, outcome).await;
             }
-        }
-        Err(_) => {
-            outcome.problem = Some("The helper did not answer the comparison.".into());
-            StatusCode::SERVICE_UNAVAILABLE
-        }
+            (Err(reason), _) => Problem::Helper(reason),
+            _ => Problem::Helper(Reason::BadRequest),
+        },
+        Err(_) => Problem::Access(Access::NoAnswer),
     };
-    app.outcome(status, outcome).await
+    app.refuse(outcome, &problem, Kind::Compare, &dataset).await
 }

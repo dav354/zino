@@ -1,54 +1,15 @@
-//! Ask the helper to inspect the two paths before storing a reviewed restore.
+//! The file restore form: the helper inspects both paths before a plan is stored.
 
 use super::review::review_granted;
 use crate::dataset::RestoreInput;
-use crate::helper::{self, DatasetOp, DatasetRequest, Grant, Payload};
 use crate::host::Runner;
-use crate::preview::{Refusal, Refused, Work};
 use crate::web::auth::WriteSession;
-use crate::web::{App, ValidForm, Verifier, refusal};
+use crate::web::{App, ValidForm, Verifier};
+use crate::workflow::datasets::inspect_restore;
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use std::path::Path;
 use std::sync::Arc;
-
-pub(super) async fn inspect(
-    socket: &Path,
-    grant: &Grant,
-    input: RestoreInput,
-) -> Result<Work, Refusal> {
-    let fail = |kind, problem: &str| Refusal {
-        kind,
-        heading: "Review file restore".into(),
-        problem: format!(
-            "{} Nothing was planned.",
-            problem.trim_end_matches(" Nothing ran.")
-        ),
-        state: Vec::new(),
-    };
-    let request = DatasetRequest::new(grant.clone(), DatasetOp::RestorePreview(input));
-    if !helper::fits(&request) {
-        return Err(fail(
-            Refused::Invalid,
-            "The file names do not fit in one helper request.",
-        ));
-    }
-    let answer = helper::call(socket, &request).await.map_err(|_| {
-        fail(
-            Refused::ReadFailed,
-            "The helper did not answer the restore preview.",
-        )
-    })?;
-    match (answer.result, answer.evidence) {
-        (Ok(()), Payload::RestoreReview(review)) => Ok(Work::Restore(review)),
-        (Err(reason), _) => Err(fail(Refused::Conflict, refusal(reason))),
-        _ => Err(fail(
-            Refused::ReadFailed,
-            "The helper did not return a restore preview.",
-        )),
-    }
-}
 
 pub(in crate::web) async fn preview_restore<R: Runner, V: Verifier>(
     State(app): State<Arc<App<R, V>>>,
@@ -62,6 +23,6 @@ pub(in crate::web) async fn preview_restore<R: Runner, V: Verifier>(
         Ok(grant) => grant,
         Err(page) => return page,
     };
-    let planned = inspect(&session.socket, &grant, input).await;
+    let planned = inspect_restore(&session.socket, &grant, input).await;
     review_granted(&app, &session.token, &dataset, planned, None, Some(grant)).await
 }

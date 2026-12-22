@@ -23,17 +23,21 @@ pub use crate::format::{iec, rfc3339};
 use crate::helper::Reason;
 use crate::host::{Runner, observe_pools, read_history};
 use crate::live::{self, Hub};
+use crate::messages::Kind;
 use crate::metrics::{Metrics, Proc, Reader};
 use crate::pam::{self, Account, LoginError, Password};
 use crate::session::{IDLE, LIFETIME, Sessions};
 use crate::view::{self, Frame, Outcome, Panel};
+use crate::workflow::Problem;
+use crate::workflow::datasets::Pending;
+use crate::workflow::maintenance::Plan;
+use crate::workflow::plans::Plans;
 use crate::zpool::ReadError;
 
 pub(crate) mod auth;
 mod datasets;
 mod demo;
 mod maintenance;
-mod plans;
 mod stream;
 
 pub use demo::demo_router;
@@ -75,13 +79,12 @@ pub struct App<R, V> {
     reader: Arc<dyn Reader>,
     /// The helper socket; set only when `serve` runs without `--read-only`.
     writes: std::sync::OnceLock<std::path::PathBuf>,
-    plans: plans::Plans<maintenance::Plan>,
+    plans: Plans<Plan>,
     /// Reviewed dataset changes, kept apart so neither apply route can take the other's plan.
-    changes: plans::Plans<datasets::Pending>,
+    changes: Plans<Pending>,
 }
 
-/// How long a preview may be applied.
-pub const PLAN_LIFETIME: Duration = Duration::from_secs(120);
+pub use crate::workflow::PLAN_LIFETIME;
 
 impl<R: Runner, V: Verifier> App<R, V> {
     pub fn new(runner: R, verifier: V, account: Account, port: u16) -> Arc<Self> {
@@ -129,8 +132,8 @@ impl<R: Runner, V: Verifier> App<R, V> {
             metrics: Arc::new(Metrics::default()),
             reader,
             writes: std::sync::OnceLock::new(),
-            plans: plans::Plans::new(),
-            changes: plans::Plans::new(),
+            plans: Plans::new(),
+            changes: Plans::new(),
         })
     }
 
@@ -487,7 +490,13 @@ impl<T: serde::de::DeserializeOwned, S: Send + Sync> axum::extract::FromRequest<
         axum::Form::<T>::from_request(request, state)
             .await
             .map(|axum::Form(form)| Self(form))
-            .map_err(|_| (StatusCode::BAD_REQUEST, "Invalid form.\n").into_response())
+            .map_err(|error| {
+                let status = match error.status() {
+                    StatusCode::PAYLOAD_TOO_LARGE => StatusCode::PAYLOAD_TOO_LARGE,
+                    _ => StatusCode::BAD_REQUEST,
+                };
+                (status, "Invalid form. Nothing ran.\n").into_response()
+            })
     }
 }
 
@@ -503,70 +512,38 @@ pub(crate) fn checkbox<'de, D: serde::Deserializer<'de>>(field: D) -> Result<boo
     }
 }
 
-/// What a refusal means for the operator. Never raw command output.
-fn refusal(reason: Reason) -> &'static str {
-    match reason {
-        Reason::ReadOnly => "The helper was started with --read-only and refuses every operation.",
-        Reason::Stale => "The pool changed after the preview. Nothing ran.",
-        Reason::NotAllowed => "The current state does not allow this operation. Nothing ran.",
-        Reason::UnknownPool | Reason::IdentityChanged => {
-            "The pool is no longer imported under this name and GUID. Nothing ran."
+/// The HTTP status of a problem; the text and code come from [`crate::messages`].
+fn problem_status(problem: &Problem) -> StatusCode {
+    match problem {
+        Problem::Access(_) | Problem::NotRunning => StatusCode::SERVICE_UNAVAILABLE,
+        Problem::Planning(refusal) => datasets::status(refusal.kind),
+        Problem::OutsideGrant(_) => StatusCode::FORBIDDEN,
+        Problem::TooLarge | Problem::RequestTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
+        Problem::NoPlan => StatusCode::INTERNAL_SERVER_ERROR,
+        Problem::Missing => StatusCode::GONE,
+        Problem::Passphrase(_) => StatusCode::BAD_REQUEST,
+        Problem::Helper(Reason::CommandFailed) => StatusCode::BAD_GATEWAY,
+        Problem::Expired | Problem::Unconfirmed | Problem::Changed(_) | Problem::Helper(_) => {
+            StatusCode::CONFLICT
         }
-        Reason::StatusFailed => "The helper could not read the native state. Nothing ran.",
-        Reason::OutputLimit => {
-            "The comparison exceeded the native output limit. Choose closer snapshots."
+        Problem::UnknownOutcome => StatusCode::GATEWAY_TIMEOUT,
+    }
+}
+
+impl<R: Runner, V: Verifier> App<R, V> {
+    /// Show `problem` with an operation of `kind` on `target` and answer with its status.
+    async fn refuse(
+        &self,
+        mut outcome: Outcome,
+        problem: &Problem,
+        kind: Kind,
+        target: &str,
+    ) -> Response {
+        outcome.notice(problem, kind, target);
+        if outcome.state.is_empty() {
+            outcome.state = problem.state().to_vec();
         }
-        Reason::UnsafeFile => {
-            "Could not safely open a regular file and its destination directory. Symlinks, mount crossings, and setuid or setgid files are refused."
-        }
-        Reason::FileTooLarge => "The source exceeds the 1 GiB restore limit.",
-        Reason::NoSpace => {
-            "The filesystem does not have enough available space to restore the file."
-        }
-        Reason::DestinationExists => "The destination already exists. It was not overwritten.",
-        Reason::RestoreTimeout => {
-            "Restore stopped before publication because its deadline expired or the client disconnected."
-        }
-        Reason::RestoreFailed => {
-            "Could not stage, verify or publish the copy. No new file was published."
-        }
-        Reason::NotGranted => {
-            "The running helper was not started with --datasets for this dataset, or with another one. Nothing ran."
-        }
-        Reason::Exists => "A dataset or snapshot with this name already exists. Nothing ran.",
-        Reason::Unverified => {
-            "The helper ran the command, but the result could not be read back. Check the dataset before retrying."
-        }
-        Reason::Unsupported => {
-            "The pool, dataset type, a pool feature or a received or temporary value does not allow this change. Nothing ran."
-        }
-        Reason::ScopeChanged => {
-            "The dataset granted to the helper was renamed, replaced or removed. Restart the helper. Nothing ran."
-        }
-        Reason::UnsafeKeyFile => {
-            "The configured key file must be a root-owned regular file with mode 0400 or 0600, with 8 to 512 bytes and an optional final newline. Its path must not use symlinks. Nothing ran."
-        }
-        Reason::KeyUnchanged => {
-            "OpenZFS refused the operation. The key and mount state did not change. Check the passphrase or whether the filesystem is busy."
-        }
-        Reason::KeyPartlyApplied => {
-            "Only part of the key operation completed. Check whether the filesystem is mounted and whether its key is loaded before retrying."
-        }
-        Reason::Busy => {
-            "The helper is still running an earlier change. Nothing ran. Check that change's result before trying again."
-        }
-        Reason::TimedOut => "The native reading took too long. Nothing ran.",
-        Reason::TargetNotWritable => {
-            "Your account cannot create files in the target directory. The helper restores only where you could write yourself. Nothing was written."
-        }
-        Reason::CommandFailed => "zpool reported a failure. Check the observed state below.",
-        Reason::WrongPeer => "The helper serves a different account.",
-        Reason::BadRequest
-        | Reason::UnsupportedVersion
-        | Reason::UnknownOperation
-        | Reason::InvalidPool => {
-            "The helper did not accept the request. Restart serve and the helper from the same zfsui build."
-        }
+        self.outcome(problem_status(problem), outcome).await
     }
 }
 

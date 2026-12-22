@@ -20,9 +20,9 @@
 
 ## 4. serve
 
-- [ ] 4.1 Move review, helper access and apply into a plan service with typed results. Keep it independent of datasets so that shares and schedules can use it, and move the text helpers `preview` and `cli` take from the HTML views.
+- [x] 4.1 Move review, helper access and apply into a plan service with typed results. Keep it independent of datasets so that shares and schedules can use it, and move the text helpers `preview` and `cli` take from the HTML views.
 - [x] 4.2 Add a write-session extractor, checkbox fields, one denial helper and `Outcome` constructors.
-- [ ] 4.3 Keep user-facing text in one message table and render a stable `data-reason` marker.
+- [x] 4.3 Keep user-facing text in one message table and render a stable `data-reason` marker.
 - [ ] 4.4 Use `current-password` and a minimum length for the load-key passphrase field.
 - [ ] 4.5 Check one sign-in at a time and refuse concurrent attempts.
 - [ ] 4.6 Quote apostrophes in displayed commands and name every granted operation on dataset pages.

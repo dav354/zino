@@ -1,77 +1,19 @@
-//! Bind a reviewed change to a session and recheck it before Apply.
+//! Render reviews and Apply results of dataset changes from the plan service.
 
-use super::Pending;
 use crate::change::{Passphrase, in_subtree};
 use crate::format::rfc3339;
-use crate::helper::{self, Grant, Payload, Reason, Unreachable};
+use crate::helper::{Grant, Payload};
 use crate::host::Runner;
-use crate::preview::{self, Refusal, Refused, Work, create::create};
+use crate::messages::Kind;
+use crate::preview::{self, Refusal, Work};
 use crate::view::Outcome;
 use crate::web::auth::WriteSession;
-use crate::web::{App, ValidForm, Verifier, plans::Taken, refusal};
+use crate::web::{App, ValidForm, Verifier};
+use crate::workflow::{self, Problem, datasets as flow, plans::Taken};
 use axum::extract::State;
-use axum::http::StatusCode;
 use axum::response::Response;
 use serde::Deserialize;
 use std::collections::BTreeMap;
-
-pub(in crate::web) fn status(kind: Refused) -> StatusCode {
-    match kind {
-        Refused::ReadFailed => StatusCode::BAD_GATEWAY,
-        Refused::NotFound => StatusCode::NOT_FOUND,
-        Refused::Invalid => StatusCode::BAD_REQUEST,
-        Refused::Conflict => StatusCode::CONFLICT,
-    }
-}
-
-/// Plan the same operation again from fresh readings.
-async fn replan<R: Runner, V: Verifier>(
-    app: &App<R, V>,
-    work: &Work,
-    grant: &Grant,
-) -> Result<Work, Refusal> {
-    let dataset = work.dataset();
-    match work {
-        Work::Restore(review) => {
-            let socket = app.writes.get().ok_or_else(|| Refusal {
-                kind: Refused::ReadFailed,
-                heading: work.label(),
-                problem: "The dataset helper is required. Nothing ran.".into(),
-                state: Vec::new(),
-            })?;
-            super::restore::inspect(socket, grant, review.plan.input.clone()).await
-        }
-        Work::Destructive(plan) => {
-            preview::destructive::preview(&app.runner, &plan.action, &grant.name).await
-        }
-        Work::Create { plan, preset } => {
-            create(
-                &app.runner,
-                dataset,
-                plan.name.clone(),
-                *preset,
-                plan.volume,
-                plan.properties.clone(),
-                plan.encrypted,
-            )
-            .await
-        }
-        Work::Key(plan) => {
-            preview::keys::preview(&app.runner, dataset, plan.action, &grant.name).await
-        }
-        Work::Clone(plan) => {
-            preview::clone::clone_snapshot(&app.runner, &plan.snapshot.name, &plan.name).await
-        }
-        Work::Snapshot(plan) => preview::snapshot(&app.runner, dataset, plan.recursive, &plan.name)
-            .await
-            .map(Work::Snapshot),
-        Work::Property(plan) => {
-            preview::property(&app.runner, dataset, plan.setting, plan.action.clone())
-                .await
-                .map(Work::Property)
-        }
-    }
-}
 
 /// Check access and size, store the plan and show it, with `notice` as the problem if given.
 pub(super) async fn review<R: Runner, V: Verifier>(
@@ -79,7 +21,7 @@ pub(super) async fn review<R: Runner, V: Verifier>(
     session: &str,
     dataset: &str,
     planned: Result<Work, Refusal>,
-    notice: Option<&str>,
+    notice: Option<Problem>,
 ) -> Response {
     review_granted(app, session, dataset, planned, notice, None).await
 }
@@ -89,7 +31,7 @@ pub(super) async fn review_granted<R: Runner, V: Verifier>(
     session: &str,
     dataset: &str,
     planned: Result<Work, Refusal>,
-    notice: Option<&str>,
+    notice: Option<Problem>,
     grant: Option<Grant>,
 ) -> Response {
     let previewed = match planned {
@@ -101,17 +43,13 @@ pub(super) async fn review_granted<R: Runner, V: Verifier>(
     let (work, preview) = match previewed {
         Ok(previewed) => previewed,
         Err(refusal) => {
-            let mut outcome = Outcome::dataset(dataset, refusal.heading);
-            outcome.problem = Some(refusal.problem);
-            outcome.state = refusal.state;
-            return app.outcome(status(refusal.kind), outcome).await;
+            let outcome = Outcome::dataset(dataset, refusal.heading.clone());
+            let problem = Problem::Planning(refusal);
+            return app.refuse(outcome, &problem, Kind::Dataset, dataset).await;
         }
     };
     let mut outcome = Outcome::dataset(dataset, preview.heading);
-    let fail = |mut outcome: Outcome, status: StatusCode, problem: String| async move {
-        outcome.problem = Some(problem);
-        app.outcome(status, outcome).await
-    };
+    let kind = work.kind();
     let grant = match grant {
         Some(grant) => grant,
         None => match app.granted(dataset, outcome.heading.clone()).await {
@@ -119,24 +57,6 @@ pub(super) async fn review_granted<R: Runner, V: Verifier>(
             Err(page) => return page,
         },
     };
-    if let Work::Clone(plan) = &work
-        && !in_subtree(&plan.parent.name, &grant.name)
-    {
-        return fail(
-            outcome,
-            StatusCode::FORBIDDEN,
-            format!(
-                "The clone target must be inside {}. Nothing was planned.",
-                grant.name
-            ),
-        )
-        .await;
-    }
-    let request = work.request(&grant, None);
-    if !helper::fits_apply(&request, work.passphrase()) {
-        let problem = "The plan names too many datasets or files for one request. Choose a smaller subtree or shorter names. Nothing was planned.";
-        return fail(outcome, StatusCode::PAYLOAD_TOO_LARGE, problem.into()).await;
-    }
     outcome.state_title = preview.state_title;
     outcome.state = preview.state;
     outcome.message = Some(preview.message);
@@ -144,16 +64,14 @@ pub(super) async fn review_granted<R: Runner, V: Verifier>(
     outcome.confirm = work.confirm();
     outcome.passphrase = work.passphrase();
     outcome.repeat_passphrase = work.repeat_passphrase();
-    outcome.problem = notice.map(str::to_owned);
-    let confirm = work.confirm();
-    outcome.plan = app
-        .changes
-        .insert(session, Pending { grant, work }, confirm);
-    if outcome.plan.is_none() {
-        let problem = "Could not create a plan. Nothing was planned.";
-        return fail(outcome, StatusCode::INTERNAL_SERVER_ERROR, problem.into()).await;
+    match flow::store(&app.changes, session, work, grant) {
+        Ok(plan) => outcome.plan = Some(plan),
+        Err(problem) => return app.refuse(outcome, &problem, kind, dataset).await,
     }
-    app.outcome(StatusCode::OK, outcome).await
+    if let Some(notice) = notice {
+        outcome.notice(&notice, kind, dataset);
+    }
+    app.outcome(axum::http::StatusCode::OK, outcome).await
 }
 
 #[derive(Deserialize)]
@@ -168,27 +86,6 @@ pub(in crate::web) struct ApplyForm {
     repeat_passphrase: Option<Passphrase>,
 }
 
-impl ApplyForm {
-    fn secret(self, work: &Work) -> Result<Option<Passphrase>, &'static str> {
-        if !work.passphrase() {
-            return if self.passphrase.is_none() && self.repeat_passphrase.is_none() {
-                Ok(None)
-            } else {
-                Err("This plan does not accept a passphrase. Nothing ran.")
-            };
-        }
-        if work.repeat_passphrase() && self.passphrase != self.repeat_passphrase {
-            return Err("The passphrases did not match. Nothing ran. Review the operation again.");
-        }
-        if !work.repeat_passphrase() && self.repeat_passphrase.is_some() {
-            return Err("This plan accepts one passphrase. Nothing ran.");
-        }
-        self.passphrase.filter(Passphrase::valid).map(Some).ok_or(
-            "Use a passphrase of 8 to 512 bytes with no control characters. Nothing ran. Review the operation again.",
-        )
-    }
-}
-
 pub(in crate::web) async fn apply<R: Runner, V: Verifier>(
     State(app): State<std::sync::Arc<App<R, V>>>,
     session: WriteSession,
@@ -198,9 +95,11 @@ pub(in crate::web) async fn apply<R: Runner, V: Verifier>(
     let pending = match app.changes.take(&form.plan, &session, &form.confirm) {
         Taken::Ready(pending) => pending,
         Taken::Expired(pending) => {
-            let mut outcome = Outcome::dataset(pending.work.dataset(), pending.work.label());
-            outcome.problem = Some("The preview is older than two minutes. Nothing ran.".into());
-            return app.outcome(StatusCode::CONFLICT, outcome).await;
+            let work = &pending.work;
+            let outcome = Outcome::dataset(work.dataset(), work.label());
+            return app
+                .refuse(outcome, &Problem::Expired, work.kind(), work.dataset())
+                .await;
         }
         // The typed text is not shown again; a fresh review asks for it anew.
         Taken::Unconfirmed(pending) => {
@@ -209,122 +108,56 @@ pub(in crate::web) async fn apply<R: Runner, V: Verifier>(
                 Ok(grant) => grant,
                 Err(page) => return page,
             };
-            let planned = replan(&app, &pending.work, &grant).await;
-            let notice = "The typed name did not match. Nothing ran. Review the plan and type the name again.";
-            return review_granted(&app, &session, &dataset, planned, Some(notice), Some(grant))
-                .await;
+            let planned = flow::replan(&app.runner, socket, &pending.work, &grant).await;
+            let notice = Some(Problem::Unconfirmed);
+            return review_granted(&app, &session, &dataset, planned, notice, Some(grant)).await;
         }
         Taken::Missing => {
-            let mut outcome = Outcome::pool("", "Plan not available");
-            outcome.problem = Some(
-                "This plan was already applied, belongs to another session or no longer exists. Nothing ran."
-                    .into(),
-            );
-            return app.outcome(StatusCode::GONE, outcome).await;
+            let outcome = Outcome::pool("", "Plan not available");
+            return app
+                .refuse(outcome, &Problem::Missing, Kind::Dataset, "")
+                .await;
         }
     };
     let work = &pending.work;
     let dataset = work.dataset().to_owned();
     let mut outcome = Outcome::dataset(&dataset, work.label());
-    let passphrase = match form.secret(work) {
-        Ok(secret) => secret,
-        Err(problem) => {
-            outcome.problem = Some(problem.into());
-            return app.outcome(StatusCode::BAD_REQUEST, outcome).await;
+    let passphrase = match flow::passphrase(work, form.passphrase, form.repeat_passphrase) {
+        Ok(passphrase) => passphrase,
+        Err(wrong) => {
+            let problem = Problem::Passphrase(wrong);
+            return app.refuse(outcome, &problem, work.kind(), &dataset).await;
         }
     };
-    // The same checks as the preview; any difference means a fresh review.
-    let again = replan(&app, work, &pending.grant).await;
-    if !again
-        .as_ref()
-        .is_ok_and(|observed| work.same_plan(observed))
-    {
-        outcome.problem = Some(match again {
-            Err(refusal) => {
-                outcome.state = refusal.state;
-                refusal
-                    .problem
-                    .replace("Nothing was planned.", "Nothing ran.")
-            }
-            Ok(_) => "The dataset changed after the preview. Nothing ran. Review it again.".into(),
-        });
-        return app.outcome(StatusCode::CONFLICT, outcome).await;
-    }
-    let request = work.request(&pending.grant, passphrase);
-    if !helper::fits(&request) {
-        outcome.problem = Some("The request is too large. Nothing ran.".into());
-        return app.outcome(StatusCode::PAYLOAD_TOO_LARGE, outcome).await;
-    }
-    let answer = helper::call(socket, &request).await;
-    drop(request);
+    let applied = workflow::apply(&pending, &app.runner, socket, passphrase).await;
     // The next page must not show the reading from before the change.
     *app.reading.lock().await = None;
-    let status = match answer {
-        Ok(response) => {
-            if let (Payload::Created(created), Work::Snapshot(plan)) = (&response.evidence, work) {
-                outcome.state_title = "Snapshots found afterwards";
-                outcome.state = created_lines(&plan.names(), created);
-            }
-            if let (Payload::Rows(rows), Work::Property(plan)) = (&response.evidence, work) {
-                outcome.state_title = "Read afterwards";
-                outcome.state = rows
-                    .iter()
-                    .filter(|r| in_subtree(&r.name, &plan.dataset))
-                    .map(|r| format!("{}: {}", r.name, preview::shown(plan.setting, r)))
-                    .collect();
-            }
-            match response.result {
-                Ok(()) => {
-                    outcome.heading = format!("Done: {}", work.label());
-                    outcome.message = Some(match response.evidence {
-                        Payload::Restored(bytes) => format!(
-                            "The helper verified {bytes} bytes before publishing the new file."
-                        ),
-                        _ => "The helper ran the command and read the result back.".into(),
-                    });
-                    StatusCode::OK
-                }
-                Err(reason) => {
-                    outcome.problem = Some(match reason {
-                        Reason::Stale => {
-                            "The dataset changed after the preview. Nothing ran. Review it again."
-                        }
-                        Reason::CommandFailed if matches!(work, Work::Create { .. } | Work::Clone(_)) => {
-                            "zfs reported a failure. Check whether the dataset exists before trying again."
-                        }
-                        Reason::CommandFailed if matches!(work, Work::Key(_)) => {
-                            "OpenZFS reported a failure. Check the key and mount state before trying again."
-                        }
-                        Reason::CommandFailed if matches!(work, Work::Destructive(_)) => {
-                            "zfs reported a failure. Some data may already have changed. Check the dataset before trying again."
-                        }
-                        Reason::CommandFailed => {
-                            "zfs reported a failure. Check the state read afterwards."
-                        }
-                        other => refusal(other),
-                    }
-                    .into());
-                    if reason == Reason::CommandFailed {
-                        StatusCode::BAD_GATEWAY
-                    } else {
-                        StatusCode::CONFLICT
-                    }
-                }
-            }
+    match (&applied.evidence, work) {
+        (Some(Payload::Created(created)), Work::Snapshot(plan)) => {
+            outcome.state_title = "Snapshots found afterwards";
+            outcome.state = created_lines(&plan.names(), created);
         }
-        Err(Unreachable::NotRunning) => {
-            outcome.problem = Some("No helper is running for your account. Nothing ran.".into());
-            StatusCode::SERVICE_UNAVAILABLE
+        (Some(Payload::Rows(rows)), Work::Property(plan)) => {
+            outcome.state_title = "Read afterwards";
+            outcome.state = rows
+                .iter()
+                .filter(|r| in_subtree(&r.name, &plan.dataset))
+                .map(|r| format!("{}: {}", r.name, preview::shown(plan.setting, r)))
+                .collect();
         }
-        Err(Unreachable::NoAnswer) => {
-            // The command may have run; never claim either way.
-            outcome.problem = Some(
-                "The helper did not answer within two minutes. The change may still be running; its outcome is unknown. Check the dataset before trying again.".into(),
-            );
-            StatusCode::GATEWAY_TIMEOUT
+        _ => {}
+    }
+    if let Err(problem) = applied.result {
+        return app.refuse(outcome, &problem, work.kind(), &dataset).await;
+    }
+    outcome.heading = format!("Done: {}", work.label());
+    outcome.message = Some(match applied.evidence {
+        Some(Payload::Restored(bytes)) => {
+            format!("The helper verified {bytes} bytes before publishing the new file.")
         }
-    };
-    app.outcome(status, outcome).await
+        _ => "The helper ran the command and read the result back.".into(),
+    });
+    app.outcome(axum::http::StatusCode::OK, outcome).await
 }
 
 /// One line per planned snapshot, in plan order, with its native creation time.

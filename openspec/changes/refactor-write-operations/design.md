@@ -27,7 +27,9 @@ The socket reads the peer's UID, GID and supplementary groups with `SO_PEERCRED`
 
 ## Plan service and messages
 
-A new `crate::workflow` module owns the session-bound plan store, helper access with a typed `Access` result, review, and apply with a typed `Applied` result. It knows nothing about HTML. The web handlers obtain a `WriteSession` through an Axum extractor, call the service and render the result. User-facing text lives in one table in `web/messages.rs`, keyed by a `Problem`: a helper reason with the operation kind, or a `serve` condition such as an expired, missing or unconfirmed plan. Each problem has a stable code, rendered as `data-reason` on the problem paragraph. Tests assert on the code and status; a few tests keep checking the wording that matters, such as "Nothing ran".
+`crate::workflow` knows neither HTML nor any kind of resource. It owns the session-bound plan store and one `apply`, which rechecks a plan, sends it to the helper once and returns a typed result. Each kind of resource implements the `Change` trait in its own module; maintenance and datasets do today, shares and schedules can follow. The web handlers obtain a `WriteSession` through an Axum extractor, call the service and render the result.
+
+User-facing text for the browser and the terminal lives in `crate::messages`, keyed by a `Problem`: a helper reason with the operation kind, or a `serve` condition such as an expired, missing or unconfirmed plan. Each problem has a stable code, rendered as `data-reason` on the problem paragraph. Tests assert on the code and status; a few tests keep checking the wording that matters, such as "Nothing ran".
 
 ## Secrets
 

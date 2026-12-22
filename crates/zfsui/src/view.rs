@@ -5,10 +5,11 @@ use axum::http::StatusCode;
 use axum::response::Response;
 
 use crate::PoolSummary;
-use crate::dataset::{DatasetKind, Property, Source};
+use crate::dataset::{DatasetKind, Property};
 use crate::discovery::{Discovery, Kept, Observation, Vdev};
 use crate::format::{duration, iec, rfc3339};
 use crate::maintenance::{OPS, Observed, Op, describe as describe_observed};
+use crate::messages::{describe, explain, source};
 use crate::task::{Entry, Kind, Origin, Task};
 use crate::web::page;
 use crate::zpool::ReadError;
@@ -180,37 +181,6 @@ impl<T> Reading<'_, T> {
     }
 }
 
-pub(crate) fn describe(error: ReadError) -> String {
-    serde_json::to_value(error)
-        .ok()
-        .and_then(|v| v.as_str().map(|s| s.replace('_', " ")))
-        .unwrap_or_else(|| "unknown error".into())
-}
-
-/// What an operator can do about each failure. Never includes raw command output.
-pub(crate) fn explain(error: ReadError) -> &'static str {
-    match error {
-        ReadError::Denied => {
-            "The account running zfsui cannot open /dev/zfs. zfsui never retries as root."
-        }
-        ReadError::Unavailable => "The OpenZFS tool or its output is not available on this host.",
-        ReadError::UnsupportedOption => {
-            "This OpenZFS release does not offer JSON output for the query."
-        }
-        ReadError::UnsupportedVersion => {
-            "The JSON output version is not one zfsui has been tested with."
-        }
-        ReadError::TimedOut => "The query took longer than 10 seconds and was stopped.",
-        ReadError::Truncated => "The output exceeded the 4 MiB limit.",
-        ReadError::InvalidOutput => "The output could not be decoded.",
-        ReadError::InconsistentIdentity => {
-            "The readings disagreed on names or GUIDs, probably because of a concurrent change. Refresh to try again."
-        }
-        ReadError::UnconfirmedEmpty => "An empty pool list could not be confirmed.",
-        ReadError::CommandFailed => "The query failed.",
-    }
-}
-
 /// Percent-encode a dataset name for a path, keeping `/` as a separator.
 pub(crate) fn href(prefix: &str, name: &str) -> String {
     let mut out = String::from(prefix);
@@ -223,18 +193,6 @@ pub(crate) fn href(prefix: &str, name: &str) -> String {
         }
     }
     out
-}
-
-pub(crate) fn source(source: &Source) -> String {
-    match source {
-        Source::Local => "Local".into(),
-        Source::Inherited(from) => format!("Inherited from {from}"),
-        Source::Default => "Default".into(),
-        Source::Received => "Received".into(),
-        Source::Temporary => "Temporary".into(),
-        Source::None => "\u{2014}".into(),
-        Source::Other(kind) => kind.to_lowercase(),
-    }
 }
 
 fn aria(current: bool) -> &'static str {
@@ -528,6 +486,8 @@ pub(crate) struct Outcome {
     pub(crate) heading: String,
     /// Shown as an alert: why nothing ran or what went wrong.
     pub(crate) problem: Option<String>,
+    /// The stable code of `problem`, rendered as `data-reason`.
+    pub(crate) reason: &'static str,
     pub(crate) message: Option<String>,
     pub(crate) pool: String,
     /// Set for a dataset change; links back to the dataset instead of the pool.
@@ -553,6 +513,7 @@ impl Outcome {
         Self {
             heading: heading.into(),
             problem: None,
+            reason: "",
             message: None,
             pool: pool.into(),
             dataset: None,
@@ -566,6 +527,17 @@ impl Outcome {
             repeat_passphrase: false,
             retry: None,
         }
+    }
+
+    /// Show `problem` about an operation of `kind` on `target`.
+    pub(crate) fn notice(
+        &mut self,
+        problem: &crate::workflow::Problem,
+        kind: crate::messages::Kind,
+        target: &str,
+    ) {
+        self.problem = Some(crate::messages::problem(problem, kind, target));
+        self.reason = crate::messages::problem_code(problem);
     }
 
     /// A dataset change page that links back to `dataset`.

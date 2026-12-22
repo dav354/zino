@@ -11,7 +11,7 @@
   <a href="#tasks">Tasks</a>
 </p>
 {% endif %} {% if let Some(problem) = outcome.problem %}
-<p role="alert">{{ problem }}</p>
+<p role="alert" data-reason="{{ outcome.reason }}">{{ problem }}</p>
 {% endif %} {% if let Some(message) = outcome.message %}
 <p>{{ message }}</p>
 {% endif %} {% if let Some(command) = outcome.command %}

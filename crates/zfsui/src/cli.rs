@@ -17,9 +17,9 @@ use crate::format::{duration, iec, rfc3339};
 use crate::host::{Query, Runner, observe_pools, read_history};
 use crate::live::{self, Hub};
 use crate::maintenance::{Op, valid_pool_name};
+use crate::messages::{Kind as Change, describe, explain, helper_command};
 use crate::preview::{self, Preview, Refused, Work};
 use crate::task::{Entry, Kind, Origin, State, Task};
-use crate::view::{describe, explain};
 use crate::zpool::ReadError;
 
 /// Exit codes. Usage errors (2) are reported before any of these run.
@@ -475,7 +475,7 @@ pub async fn plan(
             preview::maintenance(runner, *op, pool)
                 .await
                 .map(|(p, _)| p),
-            "sudo zfsui helper".to_owned(),
+            helper_command(Change::Maintenance, pool),
         ),
         Plan::Snapshot {
             dataset,
@@ -486,7 +486,7 @@ pub async fn plan(
                 Ok(snapshot) => preview::change(runner, &Work::Snapshot(snapshot)).await,
                 Err(refusal) => Err(refusal),
             },
-            datasets_grant(dataset),
+            helper_command(Change::Dataset, dataset),
         ),
         Plan::Set {
             dataset, setting, ..
@@ -501,7 +501,7 @@ pub async fn plan(
                     Ok(change) => preview::change(runner, &Work::Property(change)).await,
                     Err(refusal) => Err(refusal),
                 },
-                datasets_grant(dataset),
+                helper_command(Change::Dataset, dataset),
             )
         }
     };
@@ -520,10 +520,6 @@ pub async fn plan(
             })
         }
     }
-}
-
-fn datasets_grant(dataset: &str) -> String {
-    format!("sudo zfsui helper --datasets {}", preview::quote(dataset))
 }
 
 fn write_lines(out: &mut impl Write, title: &str, lines: &[String]) -> io::Result<()> {
