@@ -256,8 +256,8 @@ pub(crate) fn problem(problem: &Problem, kind: Kind, target: &str) -> String {
         Problem::Changed(None) => reason(Reason::Stale, kind).into(),
         Problem::Helper(refused) => reason(*refused, kind).into(),
         Problem::NotRunning => "No helper is running for your account. Nothing ran.".into(),
-        Problem::UnknownOutcome if kind == Kind::Maintenance => "The helper did not answer within two minutes; the outcome is unknown. Check the pool and the task panel before trying again.".into(),
-        Problem::UnknownOutcome => "The helper did not answer within two minutes. The change may still be running; its outcome is unknown. Check the dataset before trying again.".into(),
+        Problem::UnknownOutcome if kind == Kind::Maintenance => "The helper stopped or did not answer within two minutes; the outcome is unknown. Check the pool and the task panel before trying again.".into(),
+        Problem::UnknownOutcome => "The helper stopped or did not answer within two minutes. The change may still be running; its outcome is unknown. Check the dataset before trying again.".into(),
     }
 }
 
