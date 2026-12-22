@@ -186,7 +186,11 @@ fn is_zfs_mount(text: &str, id: u64, at: &str, source: &str) -> bool {
         && properties.next().and_then(unescape).as_deref() == Some(source.as_bytes())
 }
 
-fn mount_id(file: &File, mountinfo: &str, at: &str, source: &str) -> Result<u64, Reason> {
+/// The mount `file` lies on, if it is `source` mounted at `at`. Local tests replace it.
+type MountCheck = fn(file: &File, at: &str, source: &str) -> Result<u64, Reason>;
+
+/// Require the root of a ZFS mount and return its ID.
+fn zfs_mount(file: &File, at: &str, source: &str) -> Result<u64, Reason> {
     let info = std::fs::read_to_string(format!("/proc/self/fdinfo/{}", file.as_raw_fd()))
         .map_err(|_| Reason::UnsafeFile)?;
     let id = info
@@ -194,7 +198,7 @@ fn mount_id(file: &File, mountinfo: &str, at: &str, source: &str) -> Result<u64,
         .find_map(|line| line.strip_prefix("mnt_id:\t"))
         .and_then(|id| id.parse().ok())
         .ok_or(Reason::UnsafeFile)?;
-    is_zfs_mount(mountinfo, id, at, source)
+    is_zfs_mount(&mounts()?, id, at, source)
         .then_some(id)
         .ok_or(Reason::UnsafeFile)
 }
@@ -234,7 +238,12 @@ fn live_directory(loc: &str, names: &RestoreNames<'_>) -> Result<(File, File), R
     Ok((live, dir))
 }
 
-fn inspect(input: &RestoreInput, loc: &str, peer: &Peer) -> Result<Opened, Reason> {
+fn inspect(
+    input: &RestoreInput,
+    loc: &str,
+    peer: &Peer,
+    mount: MountCheck,
+) -> Result<Opened, Reason> {
     let names = input.names().ok_or(Reason::BadRequest)?;
     let (live, dir) = live_directory(loc, &names)?;
     let mounted = format!(".zfs/snapshot/{}", names.snapshot);
@@ -247,10 +256,9 @@ fn inspect(input: &RestoreInput, loc: &str, peer: &Peer) -> Result<Opened, Reaso
         0,
     )
     .map_err(|_| Reason::UnsafeFile)?;
-    let paths = mounts()?;
-    let base_id = mount_id(&live, &paths, loc, names.dataset)?;
+    let base_id = mount(&live, loc, names.dataset)?;
     let snap_path = format!("{}/{mounted}", loc.trim_end_matches('/'));
-    if mount_id(&snap_dir, &paths, &snap_path, &input.snapshot)? == base_id {
+    if mount(&snap_dir, &snap_path, &input.snapshot)? == base_id {
         return Err(Reason::UnsafeFile);
     }
 
@@ -305,7 +313,7 @@ pub(super) fn check(
     location: &str,
     peer: &Peer,
 ) -> Result<FileFacts, Reason> {
-    Ok(inspect(input, location, peer)?.facts)
+    Ok(inspect(input, location, peer, zfs_mount)?.facts)
 }
 
 fn verify_metadata(meta: &Metadata, expected: &FileFacts) -> bool {
@@ -351,13 +359,14 @@ pub(super) struct Staged {
     parent: (u64, u64),
     deadline: Instant,
     peer: Peer,
+    mount: MountCheck,
 }
 
 impl Staged {
     pub(super) fn publish(self, connected: &dyn Fn() -> bool) -> Result<(), Reason> {
         let names = self.input.names().ok_or(Reason::BadRequest)?;
         let (live, dir) = live_directory(&self.location, &names)?;
-        mount_id(&live, &mounts()?, &self.location, names.dataset)?;
+        (self.mount)(&live, &self.location, names.dataset)?;
         let current = dir.metadata().map_err(|_| Reason::RestoreFailed)?;
         if (current.dev(), current.ino()) != self.parent {
             return Err(Reason::Stale);
@@ -394,9 +403,20 @@ pub(super) fn stage(
     deadline: Instant,
     peer: Peer,
 ) -> Result<Staged, Reason> {
+    stage_on(input, location, expected, deadline, peer, zfs_mount)
+}
+
+fn stage_on(
+    input: &RestoreInput,
+    location: &str,
+    expected: &FileFacts,
+    deadline: Instant,
+    peer: Peer,
+    mount: MountCheck,
+) -> Result<Staged, Reason> {
     deadline_ok(deadline)?;
     let names = input.names().ok_or(Reason::BadRequest)?;
-    let opened = inspect(input, location, &peer)?;
+    let opened = inspect(input, location, &peer, mount)?;
     if &opened.facts != expected {
         return Err(Reason::Stale);
     }
@@ -448,6 +468,7 @@ pub(super) fn stage(
         parent: (expected.directory_dev, expected.directory_inode),
         deadline,
         peer,
+        mount,
     })
 }
 
@@ -457,75 +478,4 @@ fn chunks(bytes: u64, chunk: usize) -> impl Iterator<Item = usize> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use std::os::unix::net::UnixStream;
-
-    fn directory(mode: u32) -> (std::path::PathBuf, File) {
-        static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let path = std::env::temp_dir().join(format!("zfsui-may-{}-{n}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&path);
-        std::fs::create_dir(&path).unwrap();
-        std::fs::set_permissions(&path, Permissions::from_mode(mode)).unwrap();
-        let file = open(AT_FDCWD, path.to_str().unwrap(), PATH | DIRECTORY, 0, 0).unwrap();
-        (path, file)
-    }
-
-    #[test]
-    fn a_restore_target_needs_the_peers_own_write_permission() {
-        let me = Peer::current();
-        if me.uid == 0 {
-            // Root may write anywhere; the Debian guest checks other accounts.
-            return;
-        }
-        let (open_path, open_dir) = directory(0o700);
-        assert_eq!(may_create(&open_dir, &me), Ok(()));
-        let (closed_path, closed_dir) = directory(0o500);
-        assert_eq!(may_create(&closed_dir, &me), Err(Reason::TargetNotWritable));
-        let unknown = Peer {
-            groups: None,
-            ..me.clone()
-        };
-        assert_eq!(
-            may_create(&open_dir, &unknown),
-            Err(Reason::TargetNotWritable)
-        );
-        // The check ran in its own thread; this one may still write here.
-        std::fs::write(open_path.join("still-mine"), b"").unwrap();
-        for path in [open_path, closed_path] {
-            std::fs::set_permissions(&path, Permissions::from_mode(0o700)).unwrap();
-            std::fs::remove_dir_all(path).unwrap();
-        }
-    }
-
-    #[test]
-    fn the_socket_reports_the_peers_groups() {
-        let (ours, _theirs) = UnixStream::pair().unwrap();
-        let mut reported = peer_groups(ours.as_raw_fd()).unwrap();
-        let mut own = own_groups().unwrap();
-        reported.sort_unstable();
-        own.sort_unstable();
-        assert_eq!(reported, own);
-    }
-
-    #[test]
-    fn mount_identity_requires_the_exact_zfs_root_at_the_expected_location() {
-        let entry = "77 20 0:44 / /mnt/my\\040docs rw - zfs tank/my\\040docs rw\n";
-        assert!(is_zfs_mount(entry, 77, "/mnt/my docs", "tank/my docs"));
-        assert!(!is_zfs_mount(entry, 78, "/mnt/my docs", "tank/my docs"));
-        assert!(!is_zfs_mount(entry, 77, "/mnt/my docs", "tank/other"));
-        assert!(!is_zfs_mount(
-            &entry.replace("44 / /mnt", "44 /sub /mnt"),
-            77,
-            "/mnt/my docs",
-            "tank/my docs"
-        ));
-        assert!(!is_zfs_mount(
-            &entry.replace("- zfs", "- ext4"),
-            77,
-            "/mnt/my docs",
-            "tank/my docs"
-        ));
-    }
-}
+mod tests;
