@@ -348,3 +348,27 @@ fn key_files_must_belong_to_root_and_have_no_symlink_in_their_path() {
     assert!(key_file(link.to_str().unwrap()).is_err());
     assert!(key_file("/nonexistent/key").is_err());
 }
+
+proptest::proptest! {
+    #[test]
+    fn mount_paths_survive_the_kernels_escaping(path in r"/[ -~\t\n]{0,20}") {
+        let escaped: String = path
+            .chars()
+            .map(|c| match c {
+                ' ' | '\t' | '\n' | '\\' => format!("\\{:03o}", c as u32),
+                _ => c.to_string(),
+            })
+            .collect();
+        proptest::prop_assert_eq!(unescape(&escaped), Some(path.clone().into_bytes()));
+        let row = format!("7 1 0:4 / {escaped} rw shared:1 - zfs tank/media rw\n");
+        proptest::prop_assert!(is_zfs_mount(&row, 7, &path, "tank/media"));
+        let twice = row.repeat(2);
+        proptest::prop_assert!(!is_zfs_mount(&twice, 7, &path, "tank/media"));
+    }
+
+    #[test]
+    fn mount_rows_never_panic(text in "([0-9 /\\\\a-z:-]|\n| - zfs ){0,60}") {
+        let _ = is_zfs_mount(&text, 1, "/", "tank");
+        let _ = unescape(&text);
+    }
+}

@@ -353,3 +353,44 @@ fn dry_run(capture: Capture<'_>) -> Result<(BTreeSet<&str>, Option<u64>), ReadEr
     }
     Ok((targets, estimate))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    fn success(stdout: &str) -> Capture<'_> {
+        Capture::Success {
+            stdout: stdout.as_bytes(),
+            stderr: b"",
+        }
+    }
+
+    proptest! {
+        #[test]
+        fn a_dry_run_reports_exactly_its_targets(
+            targets in proptest::collection::btree_set("[a-z]{1,6}@[a-z]{1,6}", 1..6),
+            reclaim in proptest::option::of(any::<u64>()),
+        ) {
+            let mut text: String = targets.iter().map(|t| format!("destroy\t{t}\n")).collect();
+            let repeated = format!("{text}destroy\t{}\n", targets.first().unwrap());
+            prop_assert!(dry_run(success(&repeated)).is_err());
+            if let Some(bytes) = reclaim {
+                text += &format!("reclaim\t{bytes}\n");
+            }
+            let (found, estimate) = dry_run(success(&text)).unwrap();
+            prop_assert!(found.iter().copied().eq(targets.iter().map(String::as_str)));
+            prop_assert_eq!(estimate, reclaim);
+            prop_assert!(dry_run(success(text.trim_end())).is_err(), "cut off");
+        }
+
+        #[test]
+        fn an_accepted_dry_run_has_no_unread_line(
+            text in "((destroy|reclaim|warn)\t?[a-z0-9@]{0,5}\n?){0,6}",
+        ) {
+            if let Ok((found, estimate)) = dry_run(success(&text)) {
+                prop_assert_eq!(found.len() + usize::from(estimate.is_some()), text.lines().count());
+            }
+        }
+    }
+}

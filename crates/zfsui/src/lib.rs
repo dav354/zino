@@ -16,6 +16,8 @@ mod messages;
 pub mod metrics;
 pub mod pam;
 mod preview;
+#[cfg(test)]
+mod properties;
 mod secret;
 pub mod session;
 pub mod task;
