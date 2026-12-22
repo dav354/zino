@@ -198,6 +198,8 @@ pub enum Reason {
     Unsupported,
     /// Another write is still running; this one did not start (ADR 0030).
     Busy,
+    /// The write lock could not be opened.
+    LockFailed,
     /// A native reading did not finish within its limit.
     TimedOut,
     /// The requesting account could not create a file in the restore's target directory.

@@ -1,6 +1,9 @@
-use std::path::PathBuf;
+use std::os::fd::AsFd;
+use std::os::unix::process::CommandExt;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use zfsui::helper::{Reason, WriteLock};
 use zfsui::host::{Query, Run, observe_pools, run, write};
 use zfsui::zpool::ReadError;
 
@@ -360,28 +363,89 @@ fn the_settable_query_and_decoder_match_the_dataset_probe() {
     );
 }
 
+/// A native write as the helper runs it: mark the start, take a while, mark the end.
+async fn slow_write(dir: &Path) -> bool {
+    let lock = WriteLock::beside(&dir.join("helper.sock"));
+    let writing = lock.acquire().unwrap();
+    let code = format!(
+        "{touch} {dir}/started; {sleep} 1; echo noise; echo noise >&2; {touch} {dir}/done",
+        touch = tool("touch"),
+        sleep = tool("sleep"),
+        dir = dir.display()
+    );
+    write(&sh(), &["-c".into(), code], None, writing.as_fd()).await
+}
+
+async fn appears(path: &Path) {
+    for _ in 0..500 {
+        if path.exists() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("{} never appeared", path.display());
+}
+
+const DOOMED: &str = "ZFSUI_TEST_DOOMED_HELPER";
+
 #[tokio::test]
-async fn writes_drain_long_output_and_outlive_their_caller() {
-    let flood = format!("{} -c 100000 /dev/zero", tool("head"));
-    let drained = write(&sh(), &["-c", &flood], 64).await;
-    assert!(
-        matches!(&drained, Run::Success { stdout, .. } if stdout.len() == 64),
-        "{drained:?}"
-    );
-    let dir = std::env::temp_dir().join(format!("zfsui-write-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir(&dir).unwrap();
-    let marker = dir.join("done");
-    let slow = format!(
-        "{} 0.3; {} {}",
-        tool("sleep"),
-        tool("touch"),
-        marker.display()
-    );
-    let args = ["-c", slow.as_str()];
-    let gave_up = tokio::time::timeout(Duration::from_millis(50), write(&sh(), &args, 64)).await;
-    assert!(gave_up.is_err(), "the caller stopped waiting");
-    tokio::time::sleep(Duration::from_millis(800)).await;
-    assert!(marker.exists(), "the dropped write still completed");
-    std::fs::remove_dir_all(&dir).unwrap();
+async fn a_write_outlives_its_helper_and_keeps_the_lock_until_it_ends() {
+    // This test runs itself as the helper that is about to be stopped.
+    if let Some(dir) = std::env::var_os(DOOMED) {
+        slow_write(Path::new(&dir)).await;
+        return;
+    }
+    for signal in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP, libc::SIGKILL] {
+        let scratch = common::helper::Scratch::new();
+        let dir = &scratch.0;
+        let mut helper = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "a_write_outlives_its_helper_and_keeps_the_lock_until_it_ends",
+            ])
+            .env(DOOMED, dir)
+            .stdout(std::process::Stdio::null())
+            .process_group(0)
+            .spawn()
+            .unwrap();
+        appears(&dir.join("started")).await;
+        // The whole foreground process group gets the signal, as with Ctrl-C in a terminal.
+        // SAFETY: the group was created above and its leader has not been waited for.
+        assert_eq!(
+            unsafe { libc::kill(-(helper.id() as i32), signal) },
+            0,
+            "{signal}"
+        );
+        assert!(!helper.wait().unwrap().success(), "{signal}");
+        assert!(!dir.join("done").exists(), "{signal}: still writing");
+        let restarted = WriteLock::beside(&dir.join("helper.sock"));
+        assert_eq!(restarted.acquire().err(), Some(Reason::Busy), "{signal}");
+        appears(&dir.join("done")).await;
+        // The shell exits right after its last command.
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert!(restarted.acquire().is_ok(), "{signal}: released at the end");
+    }
+}
+
+#[tokio::test]
+async fn writes_report_success_and_take_a_secret_on_standard_input() {
+    let scratch = common::helper::Scratch::new();
+    let lock = WriteLock::beside(&scratch.0.join("helper.sock"));
+    let writing = lock.acquire().unwrap();
+    assert_eq!(lock.acquire().err(), Some(Reason::Busy), "one at a time");
+    let run = async |code: &str, secret: Option<&[u8]>| {
+        write(&sh(), &["-c".into(), code.into()], secret, writing.as_fd()).await
+    };
+    assert!(run("true", None).await);
+    assert!(!run("exit 3", None).await);
+    let check = r#"read -r line; [ "$line" = "example words" ]"#;
+    assert!(run(check, Some(b"example words")).await);
+    assert!(!run(check, Some(b"something else")).await);
+    assert!(!run(check, None).await, "no terminal or inherited input");
+    let missing = write(Path::new("/nonexistent/zfs"), &[], None, writing.as_fd()).await;
+    assert!(!missing);
+    drop(writing);
+    assert!(lock.acquire().is_ok());
+    let nowhere = WriteLock::beside(&scratch.0.join("missing/helper.sock"));
+    assert_eq!(nowhere.acquire().err(), Some(Reason::LockFailed));
 }

@@ -4,6 +4,7 @@
 //! inventory names after `--`. Failures stay distinct from empty results (ADR 0012).
 
 use std::future::Future;
+use std::os::fd::{AsRawFd, BorrowedFd};
 use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
@@ -310,70 +311,50 @@ fn command(program: &Path) -> Command {
     command
 }
 
-/// Key operations can return only success or failure, never native diagnostics.
-/// Like [`write`], the command runs to completion (ADR 0030).
-pub(crate) async fn quiet_zfs(args: &[String], passphrase: Option<&[u8]>) -> bool {
-    let work = async {
-        let mut child = command(Path::new(ZFS))
-            .kill_on_drop(false)
-            .args(args)
-            .stdin(if passphrase.is_some() {
-                Stdio::piped()
-            } else {
-                Stdio::null()
-            })
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()?;
-        let sent = match passphrase {
-            Some(secret) => match child.stdin.take() {
-                Some(mut stdin) => {
-                    stdin.write_all(secret).await.is_ok() && stdin.write_all(b"\n").await.is_ok()
-                }
-                None => false,
-            },
-            None => true,
-        };
-        Ok::<_, std::io::Error>(child.wait().await?.success() && sent)
-    };
-    matches!(work.await, Ok(true))
-}
-
-/// Run a native write to completion: no timeout, no kill when the caller goes
-/// away, and output beyond `limit` drained instead of closing the pipe (ADR 0030).
-pub async fn write(program: &Path, args: &[&str], limit: usize) -> Run {
-    let spawned = command(program)
+/// Run a native write to completion and report only whether it succeeded.
+///
+/// Nothing stops it: there is no timeout, dropping the caller does not kill it,
+/// and its own process group keeps Ctrl-C in the helper's terminal away from it.
+/// Without output pipes, losing the helper cannot end it either. It inherits
+/// `lock` and so holds the write lock until it exits (ADR 0030, ADR 0035).
+pub async fn write(
+    program: &Path,
+    args: &[String],
+    secret: Option<&[u8]>,
+    lock: BorrowedFd<'_>,
+) -> bool {
+    let mut command = command(program);
+    command
         .kill_on_drop(false)
+        .process_group(0)
         .args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn();
-    let mut child = match spawned {
-        Ok(child) => child,
-        Err(error) => return Run::Error(spawn_error(&error)),
-    };
-    let (stdout, stderr) = (child.stdout.take(), child.stderr.take());
-    let (stdout, stderr) = tokio::join!(drain(stdout, limit), drain(stderr, limit));
-    match child.wait().await {
-        Ok(status) if status.success() => Run::Success { stdout, stderr },
-        Ok(status) if status.code().is_some() => Run::Error(failure(args, &stderr)),
-        _ => Run::Error(ReadError::CommandFailed),
+        .stdin(if secret.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    let lock = lock.as_raw_fd();
+    // SAFETY: fcntl is async-signal-safe, and the forked child still has `lock`
+    // open. Clearing close-on-exec there keeps other children from inheriting it.
+    unsafe {
+        command.pre_exec(move || match libc::fcntl(lock, libc::F_SETFD, 0) {
+            -1 => Err(std::io::Error::last_os_error()),
+            _ => Ok(()),
+        });
     }
-}
-
-/// Keep the first `limit` bytes and discard the rest, so a chatty child never blocks or gets `EPIPE`.
-async fn drain(pipe: Option<impl AsyncRead + Unpin>, limit: usize) -> Vec<u8> {
-    let mut kept = Vec::new();
-    let Some(mut pipe) = pipe else {
-        return kept;
+    let Ok(mut child) = command.spawn() else {
+        return false;
     };
-    let mut chunk = [0_u8; 8192];
-    while let Ok(n @ 1..) = pipe.read(&mut chunk).await {
-        let room = limit.saturating_sub(kept.len());
-        kept.extend_from_slice(&chunk[..n.min(room)]);
-    }
-    kept
+    let sent = match (secret, child.stdin.take()) {
+        (None, _) => true,
+        (Some(secret), Some(mut stdin)) => {
+            stdin.write_all(secret).await.is_ok() && stdin.write_all(b"\n").await.is_ok()
+        }
+        (Some(_), None) => false,
+    };
+    child.wait().await.is_ok_and(|status| status.success()) && sent
 }
 
 fn spawn_error(error: &std::io::Error) -> ReadError {

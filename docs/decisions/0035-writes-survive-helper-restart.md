@@ -1,6 +1,6 @@
 # 0035. Keep native writes running and locked across a helper restart
 
-**Status:** Accepted, implementation pending; amends [ADR 0030](0030-native-writes-run-to-completion.md)
+**Status:** Accepted, guest verification pending; amends [ADR 0030](0030-native-writes-run-to-completion.md)
 
 ## Context
 
@@ -10,7 +10,7 @@ ADR 0030 promises that stopping the helper does not kill a running write and tha
 
 - Start every native write in its own process group.
 - Hold an exclusive `flock` on a root-owned lock file below `/run/zfsui` and let the child inherit the open descriptor. The kernel keeps the lock until the last holder exits, so a restarted helper, or a second helper for another account, refuses writes as busy.
-- Losing the helper must not end the write through a closed output pipe. Choose the mechanism in the probe.
+- Losing the helper must not end the write through a closed output pipe. A write therefore has no pipes: its output goes to `/dev/null` and only its exit status counts. The helper never showed or logged that output.
 - The 0.5 unit uses `KillMode=process`.
 
 ## Alternatives

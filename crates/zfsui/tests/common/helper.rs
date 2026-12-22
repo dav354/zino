@@ -12,7 +12,7 @@ use std::time::Instant;
 use tokio::sync::oneshot;
 use zfsui::change::Passphrase;
 use zfsui::dataset::{FileFacts, RestoreInput};
-use zfsui::helper::{Grant, Grants, Listen, Peer, Publication, Reason, Root};
+use zfsui::helper::{Grant, Grants, Listen, Peer, Publication, Reason, Root, Writing};
 use zfsui::host::{Query, Run};
 
 use super::{ok, stage};
@@ -111,20 +111,16 @@ impl Root for Fake {
         }
     }
 
-    async fn zpool(&self, args: Vec<String>) -> Run {
+    async fn zpool(&self, args: Vec<String>, _: &Writing) -> bool {
         self.commands.lock().unwrap().push(args);
-        self.command.clone()
+        matches!(self.command, Run::Success { .. })
     }
 
-    async fn zfs(&self, args: Vec<String>) -> Run {
+    async fn zfs(&self, args: Vec<String>, _: Option<&Passphrase>, _: &Writing) -> bool {
         self.commands.lock().unwrap().push(args);
         let after = std::mem::take(&mut *self.after_zfs.lock().unwrap());
         self.readings.lock().unwrap().extend(after);
-        self.command.clone()
-    }
-
-    async fn zfs_key(&self, args: Vec<String>, _: Option<&Passphrase>) -> bool {
-        matches!(self.zfs(args).await, Run::Success { .. })
+        matches!(self.command, Run::Success { .. })
     }
 
     async fn inspect_file(&self, _: RestoreInput, _: String, _: Peer) -> Result<FileFacts, Reason> {

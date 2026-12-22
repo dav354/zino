@@ -38,7 +38,7 @@ impl DatasetOperation for Snapshot {
         if names.iter().any(|n| existing.contains_key(n)) {
             return refuse(Reason::Exists);
         }
-        let result = root.zfs(self.args()).await;
+        let success = cx.zfs(self.args(), None).await;
         let after = read(root.read(query).await).ok();
         let created = after.map(|after| {
             names
@@ -49,10 +49,10 @@ impl DatasetOperation for Snapshot {
                 })
                 .collect::<BTreeMap<_, _>>()
         });
-        let reason = match (&result, &created) {
-            (Run::Error(_), _) => Some(Reason::CommandFailed),
-            (Run::Success { .. }, Some(found)) if found.len() == names.len() => None,
-            (Run::Success { .. }, _) => Some(Reason::Unverified),
+        let reason = match &created {
+            _ if !success => Some(Reason::CommandFailed),
+            Some(found) if found.len() == names.len() => None,
+            _ => Some(Reason::Unverified),
         };
         Response::answer(reason, created.map_or(Payload::None, Payload::Created))
     }

@@ -3,7 +3,6 @@
 use super::datasets::{Context, DatasetOperation, Needs, writable, written};
 use super::{Reason, Response, Root};
 use crate::change::{CloneBlocked, CloneSnapshot};
-use crate::host::Run;
 
 impl DatasetOperation for CloneSnapshot {
     fn needs(&self) -> Option<Needs<'_>> {
@@ -22,7 +21,7 @@ impl DatasetOperation for CloneSnapshot {
             Err(CloneBlocked::Occupied) => return Response::refused(Reason::Exists),
             _ => return Response::refused(Reason::Stale),
         }
-        let success = matches!(root.zfs(self.args()).await, Run::Success { .. });
+        let success = cx.zfs(self.args(), None).await;
         written(success, self.verified(|query| root.read(query)).await)
     }
 }

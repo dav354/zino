@@ -4,7 +4,7 @@ use super::datasets::{Context, DatasetOperation, Needs, PoolNeeds};
 use super::{Payload, Reason, Response, Root};
 use crate::change::{PropertyChange, property_rows};
 use crate::dataset;
-use crate::host::{Query, Run};
+use crate::host::Query;
 
 impl DatasetOperation for PropertyChange {
     fn needs(&self) -> Option<Needs<'_>> {
@@ -39,14 +39,14 @@ impl DatasetOperation for PropertyChange {
         if !self.changes() {
             return refuse(Reason::NotAllowed);
         }
-        let result = root.zfs(self.args()).await;
+        let success = cx.zfs(self.args(), None).await;
         let after = dataset::settable(root.read(Query::Settable).await.capture())
             .ok()
             .and_then(|now| property_rows(&now, &self.dataset, self.setting));
-        let reason = match (&result, &after) {
-            (Run::Error(_), _) => Some(Reason::CommandFailed),
-            (Run::Success { .. }, Some(rows)) if self.verified(rows) => None,
-            (Run::Success { .. }, _) => Some(Reason::Unverified),
+        let reason = match &after {
+            _ if !success => Some(Reason::CommandFailed),
+            Some(rows) if self.verified(rows) => None,
+            _ => Some(Reason::Unverified),
         };
         Response::answer(reason, after.map_or(Payload::None, Payload::Rows))
     }

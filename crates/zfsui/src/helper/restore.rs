@@ -54,7 +54,7 @@ impl DatasetOperation for RestoreInput {
         let result = async {
             let (identity, available_bytes) = reading(root, input).await?;
             let file = root
-                .inspect_file(input.clone(), identity.mountpoint, cx.peer.clone())
+                .inspect_file(input.clone(), identity.mountpoint, cx.caller.peer.clone())
                 .await?;
             if file.bytes > available_bytes {
                 return Err(Reason::NoSpace);
@@ -81,9 +81,9 @@ impl DatasetOperation for RestorePlan {
     }
 
     async fn run<R: Root>(&self, cx: &Context<'_, R>) -> Response {
-        let (root, plan, connected) = (cx.root, self, cx.connected);
+        let (root, plan) = (cx.root, self);
         let result = async {
-            if !connected() {
+            if !cx.connected() {
                 return Err(Reason::RestoreTimeout);
             }
             let (before, available) = reading(root, &plan.input).await?;
@@ -98,18 +98,18 @@ impl DatasetOperation for RestorePlan {
                     plan.input.clone(),
                     before.mountpoint.clone(),
                     plan.file.clone(),
-                    cx.deadline,
-                    cx.peer.clone(),
+                    cx.caller.deadline,
+                    cx.caller.peer.clone(),
                 )
                 .await?;
             recheck(root, cx.grant).await?;
             if reading(root, &plan.input).await?.0 != before {
                 return Err(Reason::Stale);
             }
-            if Instant::now() >= cx.deadline || !connected() {
+            if Instant::now() >= cx.caller.deadline || !cx.connected() {
                 return Err(Reason::RestoreTimeout);
             }
-            publish.finish(connected)?;
+            publish.finish(cx.caller.connected)?;
             Ok(Payload::Restored(plan.file.bytes))
         }
         .await;

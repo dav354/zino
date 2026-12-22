@@ -4,7 +4,7 @@ use super::datasets::{Context, DatasetOperation, Needs, PoolNeeds, written};
 use super::{Reason, Response, Root, WithPassphrase};
 use crate::change::{Create, DEFAULT_VOLBLOCKSIZE, ENCRYPTION_FEATURE};
 use crate::dataset::{self, DatasetKind};
-use crate::host::{Query, Run};
+use crate::host::Query;
 
 impl DatasetOperation for WithPassphrase<Create> {
     fn needs(&self) -> Option<Needs<'_>> {
@@ -63,14 +63,10 @@ impl DatasetOperation for WithPassphrase<Create> {
         {
             return refuse(Reason::Stale);
         }
-        let success = if plan.encrypted {
-            if !(cx.connected)() {
-                return refuse(Reason::NotAllowed);
-            }
-            root.zfs_key(plan.args(), self.passphrase.as_ref()).await
-        } else {
-            matches!(root.zfs(plan.args()).await, Run::Success { .. })
-        };
+        if plan.encrypted && !cx.connected() {
+            return refuse(Reason::NotAllowed);
+        }
+        let success = cx.zfs(plan.args(), self.passphrase.as_ref()).await;
         written(success, verified(root, plan).await)
     }
 }

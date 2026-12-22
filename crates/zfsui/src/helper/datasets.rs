@@ -7,8 +7,10 @@ use std::future::Future;
 use std::time::Instant;
 
 use super::grants::recheck;
-use super::{DatasetOp, DatasetRequest, Grant, Grants, Payload, Peer, Reason, Response, Root};
-use crate::change::Setting;
+use super::{
+    DatasetOp, DatasetRequest, Grant, Grants, Payload, Peer, Reason, Response, Root, Writing,
+};
+use crate::change::{Passphrase, Setting};
 use crate::dataset::DatasetName;
 use crate::host::Query;
 
@@ -27,14 +29,36 @@ pub(super) struct PoolNeeds<'a> {
     pub(super) features: Vec<&'static str>,
 }
 
-/// What an operation may use once the dispatcher has checked it.
-pub(super) struct Context<'a, R> {
-    pub(super) root: &'a R,
-    pub(super) grant: &'a Grant,
+/// What the socket knows about one request.
+#[derive(Clone, Copy)]
+pub(super) struct Caller<'a> {
+    /// Held by every request that may change native state.
+    pub(super) writing: Option<&'a Writing>,
     pub(super) deadline: Instant,
     /// Who asked; a restore publishes only where this account could write.
     pub(super) peer: &'a Peer,
     pub(super) connected: &'a (dyn Fn() -> bool + Send + Sync),
+}
+
+/// What an operation may use once the dispatcher has checked it.
+pub(super) struct Context<'a, R> {
+    pub(super) root: &'a R,
+    pub(super) grant: &'a Grant,
+    pub(super) caller: Caller<'a>,
+}
+
+impl<R: Root> Context<'_, R> {
+    /// Run one native write; without the write lock nothing runs.
+    pub(super) async fn zfs(&self, args: Vec<String>, secret: Option<&Passphrase>) -> bool {
+        match self.caller.writing {
+            Some(lock) => self.root.zfs(args, secret, lock).await,
+            None => false,
+        }
+    }
+
+    pub(super) fn connected(&self) -> bool {
+        (self.caller.connected)()
+    }
 }
 
 pub(super) trait DatasetOperation: Sync {
@@ -50,9 +74,7 @@ pub(super) async fn datasets(
     read_only: bool,
     grants: &Grants,
     request: DatasetRequest,
-    deadline: Instant,
-    peer: &Peer,
-    connected: &(dyn Fn() -> bool + Send + Sync),
+    caller: Caller<'_>,
 ) -> Response {
     let Some(grant) = request.grant.as_ref() else {
         return scope(root, grants).await;
@@ -60,9 +82,7 @@ pub(super) async fn datasets(
     let cx = Context {
         root,
         grant,
-        deadline,
-        peer,
-        connected,
+        caller,
     };
     let checks = Checks { read_only, grants };
     match &request.op {

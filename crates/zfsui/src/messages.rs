@@ -57,6 +57,7 @@ pub(crate) fn reason_code(reason: Reason) -> &'static str {
         Reason::Unverified => "unverified",
         Reason::Unsupported => "unsupported",
         Reason::Busy => "busy",
+        Reason::LockFailed => "lock_failed",
         Reason::TimedOut => "timed_out",
         Reason::TargetNotWritable => "target_not_writable",
     }
@@ -139,7 +140,10 @@ pub(crate) fn reason(reason: Reason, kind: Kind) -> &'static str {
             "Only part of the key operation completed. Check whether the filesystem is mounted and whether its key is loaded before retrying."
         }
         (Reason::Busy, _) => {
-            "The helper is still running an earlier change. Nothing ran. Check that change's result before trying again."
+            "An earlier native command is still running, perhaps from before the helper was restarted. Nothing ran. Check that change's result before trying again."
+        }
+        (Reason::LockFailed, _) => {
+            "The helper could not open its write lock below /run/zfsui. Nothing ran. Restart the helper."
         }
         (Reason::TimedOut, _) => "The native reading took too long. Nothing ran.",
         (Reason::TargetNotWritable, _) => {
@@ -362,6 +366,7 @@ mod tests {
             Reason::Unverified,
             Reason::Unsupported,
             Reason::Busy,
+            Reason::LockFailed,
             Reason::TimedOut,
             Reason::TargetNotWritable,
         ] {

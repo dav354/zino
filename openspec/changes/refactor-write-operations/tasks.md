@@ -16,7 +16,7 @@
 - [x] 3.5 Overwrite passphrases and request buffers before release.
 - [x] 3.6 Restore only into directories the requesting account could write (ADR 0025).
 - [x] 3.7 Refuse key changes for roots that use a key file (ADR 0026).
-- [ ] 3.8 Keep a native write running and locked when the helper stops or restarts ([ADR 0035](../../../docs/decisions/0035-writes-survive-helper-restart.md)).
+- [x] 3.8 Keep a native write running and locked when the helper stops or restarts ([ADR 0035](../../../docs/decisions/0035-writes-survive-helper-restart.md)).
 
 ## 4. serve
 
@@ -33,7 +33,7 @@
 - [ ] 5.2 Add property tests for validators and native output parsers.
 - [ ] 5.3 Assert on reason markers, split long scenario tests and build the fake root with a builder.
 - [ ] 5.4 Run mutation testing on `change/` and `helper/`, cover surviving mutants that hide a missing check and record the rest.
-- [ ] 5.5 Test write completion, busy refusal, concurrent reads and timed-out comparisons.
+- [x] 5.5 Test write completion, busy refusal, concurrent reads and timed-out comparisons.
 
 ## 6. Acceptance
 

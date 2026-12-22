@@ -3,7 +3,6 @@
 use super::datasets::{Context, DatasetOperation, Needs, writable, written};
 use super::{Reason, Response, Root};
 use crate::change::{Destructive, DestructiveBlocked};
-use crate::host::Run;
 
 impl DatasetOperation for Destructive {
     fn needs(&self) -> Option<Needs<'_>> {
@@ -23,7 +22,7 @@ impl DatasetOperation for Destructive {
             Err(DestructiveBlocked::Read(..)) => return Response::refused(Reason::StatusFailed),
             _ => return Response::refused(Reason::Stale),
         }
-        let success = matches!(root.zfs(self.args()).await, Run::Success { .. });
+        let success = cx.zfs(self.args(), None).await;
         written(success, self.verified(|query| root.read(query)).await)
     }
 }

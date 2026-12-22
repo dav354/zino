@@ -19,7 +19,7 @@ One dispatcher refuses read-only mode, checks the named grant against the set, c
 
 ## Long-running writes
 
-Follow [ADR 0030](../../../docs/decisions/0030-native-writes-run-to-completion.md). `host::write` runs a native write without a timeout and without killing it on drop, and drains output beyond the size limit instead of closing the pipe. Key operations keep their quiet variant without output. Native reads keep the 10-second timeout. `serve` in the helper spawns one task per connection, bounded by a semaphore. A write takes a `try_lock` on one mutex and is refused as `busy` if another write holds it. The log callback becomes shared. `serve` waits up to 120 seconds for a write and reports an unknown outcome after that. A comparison whose native reading times out is refused as `timed_out`.
+Follow [ADR 0030](../../../docs/decisions/0030-native-writes-run-to-completion.md) and [ADR 0035](../../../docs/decisions/0035-writes-survive-helper-restart.md). `host::write` runs every native write without a timeout, output pipes or a kill on drop, in its own process group, and reports only success. Native reads keep the 10-second timeout. `serve` in the helper spawns one task per connection, bounded by a semaphore. A write takes a non-blocking `flock` on `/run/zfsui/write.lock` and is refused as `busy` if another write holds it. The native command inherits that lock. `Root::zfs` and `Root::zpool` require the lock as an argument, so no write can run without it. The log callback becomes shared. `serve` waits up to 120 seconds for a write and reports an unknown outcome after that. A comparison whose native reading times out is refused as `timed_out`.
 
 ## Restore permission check
 

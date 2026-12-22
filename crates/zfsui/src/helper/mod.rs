@@ -16,6 +16,7 @@ mod destructive;
 mod files;
 mod grants;
 mod keys;
+mod lock;
 mod maintenance;
 mod property;
 mod protocol;
@@ -27,6 +28,7 @@ mod socket;
 pub use reply::{Operation, Reply};
 
 pub use grants::{GrantError, Grants, covering, resolve};
+pub use lock::{WriteLock, Writing};
 pub(crate) use protocol::fits_apply;
 pub use protocol::{
     DATASET_VERSION, DatasetOp, DatasetRequest, Grant, Payload, Reason, Request, Response, VERSION,
@@ -37,9 +39,11 @@ pub use socket::{
 };
 
 use std::future::Future;
+use std::os::fd::AsFd;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+use datasets::Caller;
 use serde::Deserialize;
 
 use crate::change::Passphrase;
@@ -49,17 +53,16 @@ use crate::host::{self, OpenZfs, Query, Run, Runner};
 /// Native access as root. The live implementation is [`System`].
 pub trait Root: Send + Sync + 'static {
     fn status(&self) -> impl Future<Output = Run> + Send;
-    /// A native write; it runs to completion even if the caller goes away (ADR 0030).
-    fn zpool(&self, args: Vec<String>) -> impl Future<Output = Run> + Send;
-    /// A native write; it runs to completion even if the caller goes away (ADR 0030).
-    fn zfs(&self, args: Vec<String>) -> impl Future<Output = Run> + Send;
-    fn zfs_key(
+    /// A native write under the write lock. It runs to completion even if the
+    /// helper goes away, and reports only success (ADR 0035).
+    fn zpool(&self, args: Vec<String>, lock: &Writing) -> impl Future<Output = bool> + Send;
+    /// Like [`Self::zpool`], with an optional passphrase on standard input.
+    fn zfs(
         &self,
-        _args: Vec<String>,
-        _secret: Option<&Passphrase>,
-    ) -> impl Future<Output = bool> + Send {
-        std::future::ready(false)
-    }
+        args: Vec<String>,
+        secret: Option<&Passphrase>,
+        lock: &Writing,
+    ) -> impl Future<Output = bool> + Send;
     /// One of the fixed read queries, as root.
     fn read(&self, query: Query) -> impl Future<Output = Run> + Send;
     /// Check a restore source and its target directory, which `peer` must be able to write.
@@ -110,18 +113,13 @@ impl Root for System {
         OpenZfs.run(Query::TaskStatus).await
     }
 
-    async fn zpool(&self, args: Vec<String>) -> Run {
-        let args: Vec<&str> = args.iter().map(String::as_str).collect();
-        host::write(Path::new(host::ZPOOL), &args, host::MAX_OUTPUT).await
+    async fn zpool(&self, args: Vec<String>, lock: &Writing) -> bool {
+        host::write(Path::new(host::ZPOOL), &args, None, lock.as_fd()).await
     }
 
-    async fn zfs(&self, args: Vec<String>) -> Run {
-        let args: Vec<&str> = args.iter().map(String::as_str).collect();
-        host::write(Path::new(host::ZFS), &args, host::MAX_OUTPUT).await
-    }
-
-    async fn zfs_key(&self, args: Vec<String>, secret: Option<&Passphrase>) -> bool {
-        host::quiet_zfs(&args, secret.map(Passphrase::bytes)).await
+    async fn zfs(&self, args: Vec<String>, secret: Option<&Passphrase>, lock: &Writing) -> bool {
+        let secret = secret.map(Passphrase::bytes);
+        host::write(Path::new(host::ZFS), &args, secret, lock.as_fd()).await
     }
 
     async fn read(&self, query: Query) -> Run {
@@ -209,21 +207,22 @@ impl Incoming {
         root: &impl Root,
         read_only: bool,
         grants: &Grants,
-        writing: &WriteLock,
+        lock: &WriteLock,
         peer: &Peer,
         connected: &(dyn Fn() -> bool + Send + Sync),
     ) -> Response {
-        // Refuse rather than queue: a queued plan could run after its state changed.
-        let _writing = match self.writes() && !read_only {
-            true => match writing.0.try_lock() {
-                Ok(guard) => Some(guard),
-                Err(_) => return refusal(read_only, Reason::Busy),
+        let writing = match self.writes() && !read_only {
+            true => match lock.acquire() {
+                Ok(writing) => Some(writing),
+                Err(reason) => return refusal(read_only, reason),
             },
             false => None,
         };
         Response {
             read_only,
-            ..self.answer(root, read_only, grants, peer, connected).await
+            ..self
+                .answer(root, read_only, grants, writing.as_ref(), peer, connected)
+                .await
         }
     }
 
@@ -232,12 +231,13 @@ impl Incoming {
         root: &impl Root,
         read_only: bool,
         grants: &Grants,
+        writing: Option<&Writing>,
         peer: &Peer,
         connected: &(dyn Fn() -> bool + Send + Sync),
     ) -> Response {
         let request = match self {
             Self::Maintenance(request) => {
-                return maintenance::maintain(root, read_only, request).await;
+                return maintenance::maintain(root, read_only, writing, request).await;
             }
             Self::Dataset(request) => request,
         };
@@ -248,7 +248,13 @@ impl Incoming {
             _ => None,
         };
         let deadline = Instant::now() + budget.unwrap_or_default();
-        let work = datasets::datasets(root, read_only, grants, request, deadline, peer, connected);
+        let cx = Caller {
+            writing,
+            deadline,
+            peer,
+            connected,
+        };
+        let work = datasets::datasets(root, read_only, grants, request, cx);
         if budget.is_some() {
             tokio::time::timeout_at(deadline.into(), work)
                 .await
@@ -269,7 +275,7 @@ impl Incoming {
 pub async fn handle(root: &impl Root, read_only: bool, grants: &Grants, line: &[u8]) -> Response {
     match Incoming::decode(line) {
         Ok(request) => {
-            let (writing, peer) = (WriteLock::default(), Peer::current());
+            let (writing, peer) = (WriteLock::alone(), Peer::current());
             request
                 .run(root, read_only, grants, &writing, &peer, &|| true)
                 .await
@@ -299,10 +305,6 @@ impl Peer {
         }
     }
 }
-
-/// At most one native write at a time (ADR 0030).
-#[derive(Default)]
-pub struct WriteLock(tokio::sync::Mutex<()>);
 
 fn refusal(read_only: bool, reason: Reason) -> Response {
     Response {

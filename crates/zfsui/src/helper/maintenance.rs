@@ -1,10 +1,14 @@
 //! Scrub and TRIM, version 1 of the protocol (ADR 0022).
 
-use super::{Payload, Reason, Request, Response, Root};
-use crate::host::Run;
+use super::{Payload, Reason, Request, Response, Root, Writing};
 use crate::maintenance::{Op, observe, valid_pool_name};
 
-pub(super) async fn maintain(root: &impl Root, read_only: bool, request: Request) -> Response {
+pub(super) async fn maintain(
+    root: &impl Root,
+    read_only: bool,
+    writing: Option<&Writing>,
+    request: Request,
+) -> Response {
     if request.op == "hello" {
         if request.pool.is_some() || request.guid.is_some() || request.expect.is_some() {
             return Response::refused(Reason::BadRequest);
@@ -14,9 +18,9 @@ pub(super) async fn maintain(root: &impl Root, read_only: bool, request: Request
     let Some(op) = Op::parse(&request.op) else {
         return Response::refused(Reason::UnknownOperation);
     };
-    if read_only {
+    let (false, Some(writing)) = (read_only, writing) else {
         return Response::refused(Reason::ReadOnly);
-    }
+    };
     let (Some(pool), Some(guid), Some(expect)) = (request.pool, request.guid, request.expect)
     else {
         return Response::refused(Reason::BadRequest);
@@ -40,14 +44,11 @@ pub(super) async fn maintain(root: &impl Root, read_only: bool, request: Request
     if !op.allowed(&observed) {
         return refuse(Reason::NotAllowed, observed);
     }
-    let result = root.zpool(op.args(&pool)).await;
+    let success = root.zpool(op.args(&pool), writing).await;
     let after = observe(root.status().await.capture(), &pool)
         .ok()
         .flatten()
         .map_or(Payload::None, Payload::Observed);
-    let reason = match result {
-        Run::Success { .. } => None,
-        Run::Error(_) => Some(Reason::CommandFailed),
-    };
+    let reason = (!success).then_some(Reason::CommandFailed);
     Response::answer(reason, after)
 }

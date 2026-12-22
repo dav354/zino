@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::os::fd::AsRawFd;
 
 use super::datasets::{Context, DatasetOperation, Needs, writable};
-use super::{Grant, Payload, Reason, Response, Root, WithPassphrase, files};
+use super::{Payload, Reason, Response, Root, WithPassphrase, files};
 use crate::change::{KeyAction, KeyPlan, KeyState, Passphrase};
 use crate::dataset;
 use crate::host::Query;
@@ -25,21 +25,19 @@ impl DatasetOperation for WithPassphrase<KeyPlan> {
     }
 
     async fn run<R: Root>(&self, cx: &Context<'_, R>) -> Response {
-        let passphrase = self.passphrase.as_ref();
-        match run(cx.root, cx.grant, &self.plan, passphrase, cx.connected).await {
+        match run(cx, &self.plan, self.passphrase.as_ref()).await {
             Err(reason) => Response::refused(reason),
             Ok(()) => Response::done(Payload::None),
         }
     }
 }
 
-async fn run(
-    root: &impl Root,
-    grant: &Grant,
+async fn run<R: Root>(
+    cx: &Context<'_, R>,
     plan: &KeyPlan,
     passphrase: Option<&Passphrase>,
-    connected: &(dyn Fn() -> bool + Send + Sync),
 ) -> Result<(), Reason> {
+    let (root, grant) = (cx.root, cx.grant);
     let pool = plan.name.split('/').next().unwrap_or(&plan.name);
     let grant_current = |keys: &BTreeMap<String, KeyState>| {
         keys.get(&grant.name)
@@ -81,11 +79,11 @@ async fn run(
             Reason::CommandFailed
         }
     };
-    if !connected() {
+    if !cx.connected() {
         return Err(Reason::NotAllowed);
     }
     if plan.unmount() {
-        let unmounted = root.zfs_key(mount("unmount"), None).await;
+        let unmounted = cx.zfs(mount("unmount"), None).await;
         let now = observed().await?;
         if !unmounted {
             return Err(failure(&now));
@@ -95,11 +93,11 @@ async fn run(
         if let Some(mount) = &mut next.before.mount {
             mount.mounted = false;
         }
-        if expected.as_ref() != Some(&next) || !grant_current(&now) || !connected() {
+        if expected.as_ref() != Some(&next) || !grant_current(&now) || !cx.connected() {
             return Err(Reason::KeyPartlyApplied);
         }
     }
-    let success = root.zfs_key(args, passphrase).await;
+    let success = cx.zfs(args, passphrase).await;
     drop(key_file);
     let now = observed().await?;
     let state = now.get(&plan.name);
@@ -116,7 +114,7 @@ async fn run(
         return Err(Reason::Unverified);
     }
     if plan.mount() {
-        if !grant_current(&now) || !connected() || !root.zfs_key(mount("mount"), None).await {
+        if !grant_current(&now) || !cx.connected() || !cx.zfs(mount("mount"), None).await {
             return Err(Reason::KeyPartlyApplied);
         }
         if observed().await?.get(&plan.name) != Some(&plan.expected(true)) {

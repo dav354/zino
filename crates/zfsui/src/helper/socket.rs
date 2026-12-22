@@ -100,8 +100,9 @@ const MAX_CONNECTIONS: usize = 16;
 /// Answer requests until `stop`, then remove the socket.
 ///
 /// Connections are answered concurrently, but at most one native write runs at
-/// a time (ADR 0030). Stopping drops unfinished answers; a native write they
-/// started keeps running, and its outcome is then unknown to `serve`.
+/// a time on this host (ADR 0030). Stopping drops unfinished answers; a native
+/// write they started keeps running and keeps the lock (ADR 0035), and its
+/// outcome is then unknown to `serve`.
 pub async fn serve(
     root: &impl Root,
     listen: &Listen,
@@ -109,7 +110,7 @@ pub async fn serve(
     stop: impl Future<Output = ()>,
     mut log: impl FnMut(String),
 ) {
-    let writing = WriteLock::default();
+    let lock = WriteLock::beside(&listen.socket);
     let mut answering = FuturesUnordered::new();
     let mut stop = std::pin::pin!(stop);
     loop {
@@ -122,7 +123,7 @@ pub async fn serve(
             }
             accepted = listener.accept(), if answering.len() < MAX_CONNECTIONS => {
                 if let Ok((stream, _)) = accepted {
-                    answering.push(respond(root, listen, &writing, stream));
+                    answering.push(respond(root, listen, &lock, stream));
                 }
             }
         }
@@ -140,13 +141,13 @@ fn connected(stream: &UnixStream) -> bool {
 
 /// Check the peer, answer one request and return the log entry.
 pub async fn answer(root: &impl Root, listen: &Listen, stream: UnixStream) -> Option<String> {
-    respond(root, listen, &WriteLock::default(), stream).await
+    respond(root, listen, &WriteLock::alone(), stream).await
 }
 
 async fn respond(
     root: &impl Root,
     listen: &Listen,
-    writing: &WriteLock,
+    lock: &WriteLock,
     stream: UnixStream,
 ) -> Option<String> {
     let credentials = stream.peer_cred().ok();
@@ -193,7 +194,7 @@ async fn respond(
                     root,
                     listen.read_only,
                     &listen.grants,
-                    writing,
+                    lock,
                     &peer,
                     &still_there,
                 )
