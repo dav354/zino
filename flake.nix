@@ -69,6 +69,7 @@
             pkgs.git
             pkgs.jq
             pkgs.just
+            pkgs.mold
             pkgs.openspec
             pkgs.rust-analyzer
             pkgs.rustc
