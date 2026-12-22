@@ -13,7 +13,7 @@ use tokio::sync::broadcast::error::TryRecvError;
 use crate::change::Setting;
 use crate::dataset::valid_name;
 use crate::discovery::Versions;
-use crate::format::{duration, iec, rfc3339};
+use crate::format::{duration, iec, misleading, rfc3339};
 use crate::host::{Query, Runner, observe_pools, read_history};
 use crate::live::{self, Hub};
 use crate::maintenance::{Op, valid_pool_name};
@@ -550,7 +550,7 @@ fn write_preview(out: &mut impl Write, preview: &Preview, grant: &str) -> io::Re
 pub fn clean(text: &str) -> String {
     text.chars()
         .map(|c| {
-            if c.is_control() || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}') {
+            if misleading(c) {
                 format!("\\u{{{:x}}}", c as u32)
             } else {
                 c.to_string()

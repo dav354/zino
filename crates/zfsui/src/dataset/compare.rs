@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::SnapshotName;
+use crate::format::misleading;
 use crate::zpool::{Capture, ReadError};
 
 pub(crate) const MAX_DIFF_REPLY: u64 = 256 * 1024;
@@ -49,7 +50,7 @@ impl Entry {
     }
 
     fn safe(&self) -> bool {
-        let name = |p: &str| relative(p.as_bytes()) && !p.chars().any(unsafe_char);
+        let name = |p: &str| relative(p.as_bytes()) && !p.chars().any(misleading);
         match self {
             Self::Added(p) | Self::Removed(p) | Self::Modified(p) => name(p),
             Self::Renamed { from, to } => name(from) && name(to),
@@ -145,11 +146,6 @@ fn relative(path: &[u8]) -> bool {
                 .all(|c| !matches!(c, b"" | b"." | b".."))
 }
 
-fn unsafe_char(c: char) -> bool {
-    c.is_control()
-        || matches!(c, '\u{061c}' | '\u{200e}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
-}
-
 fn name(mut raw: &[u8], root: &[u8]) -> Option<String> {
     let mut decoded = Vec::with_capacity(raw.len());
     while let Some((&byte, rest)) = raw.split_first() {
@@ -178,7 +174,7 @@ fn name(mut raw: &[u8], root: &[u8]) -> Option<String> {
     }
     let mut shown = String::new();
     for c in String::from_utf8_lossy(path).chars() {
-        if unsafe_char(c) || c == '\\' {
+        if misleading(c) || c == '\\' {
             shown.extend(c.escape_default());
         } else {
             shown.push(c);

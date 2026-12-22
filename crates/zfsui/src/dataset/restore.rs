@@ -87,7 +87,7 @@ fn component(name: &str) -> bool {
     !matches!(name, "" | "." | ".." | ".zfs")
         && name.len() <= 255
         && !name.contains('/')
-        && !name.chars().any(|c| c.is_control() || matches!(c, '\u{061c}' | '\u{200e}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}'))
+        && !name.chars().any(crate::format::misleading)
 }
 
 #[cfg(test)]
