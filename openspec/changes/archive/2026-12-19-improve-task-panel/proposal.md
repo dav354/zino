@@ -12,7 +12,7 @@ Checking a scrub's journal entries currently takes the operator away from the se
 - Let operators collapse, expand and resize the panel with a pointer or keyboard. Keep the connection status visible.
 - Remember height and collapsed state in the current browser tab. On navigation or reload select Tasks. Load inline history only when requested.
 
-No general system log, journal polling, task controls, new permissions or user profiles. The [0.5 layout preferences](../../../../ROADMAP.md#05--maintenance-and-integration) remain separate.
+No general system log, journal polling, task controls, new permissions or user profiles. The [0.5 layout preferences](../../../../ROADMAP.md#05--installation-maintenance-and-first-external-testers) remain separate.
 
 ## Capabilities
 

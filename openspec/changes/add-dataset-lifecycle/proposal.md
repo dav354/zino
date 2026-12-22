@@ -31,4 +31,4 @@
 
 ## Impact
 
-New typed dataset requests, helper file access and secret input, new forms and CLI previews for each operation. System calls such as `openat2` come from `libc` ([ADR 0027](../../../docs/decisions/0027-libc-for-system-calls.md)). See the [design](design.md) and [tasks](tasks.md).
+New typed dataset requests, helper file access and secret input, and new forms for each operation. System calls such as `openat2` come from `libc` ([ADR 0027](../../../docs/decisions/0027-libc-for-system-calls.md)). See the [design](design.md) and [tasks](tasks.md).

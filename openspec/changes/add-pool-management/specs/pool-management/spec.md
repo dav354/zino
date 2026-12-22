@@ -21,7 +21,7 @@ The explorer SHALL create mirror and RAIDZ pools from granted, available disks a
 #### Scenario: Compare and create
 
 - **WHEN** the operator selects four granted blank disks and compares layouts
-- **THEN** two mirrors, RAIDZ1 and RAIDZ2 show capacity and failure tolerance computed from the disk sizes, and the chosen pool is created with by-id paths and no mounted datasets
+- **THEN** two mirrors, RAIDZ1 and RAIDZ2 show capacity and failure tolerance computed from the disk sizes, and the chosen pool is created with by-id paths and the reviewed mountpoint
 
 #### Scenario: Mixed or unsuitable disks
 
@@ -40,7 +40,12 @@ The explorer SHALL import a granted pool by GUID without mounting its datasets a
 #### Scenario: Export and import again
 
 - **WHEN** the operator exports an idle granted pool and imports it again
-- **THEN** native readings show the same pool GUID and datasets, and no dataset is mounted until the operator or a later action mounts it
+- **THEN** native readings show the same pool GUID and datasets, and no dataset is mounted until the operator applies the mount step or mounts it natively
+
+#### Scenario: Mount after import
+
+- **WHEN** the operator reviews and applies the mount step for an imported pool
+- **THEN** the listed datasets are mounted at the reviewed mountpoints, and datasets with a locked key or a conflicting directory stay unmounted with the reason
 
 #### Scenario: Busy or foreign pool
 

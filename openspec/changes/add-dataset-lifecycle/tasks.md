@@ -1,7 +1,7 @@
 ## 1. Review
 
 - [x] 1.1 Review the scope, presets, confirmation and open questions with the maintainer, together with [ADR 0025](../../../docs/decisions/0025-file-access-in-snapshots.md) and [ADR 0026](../../../docs/decisions/0026-encryption-key-input.md).
-- [x] 1.2 Probe the native contract in the disposable Debian guest as listed in the [design](design.md#probe-the-native-contract-first). Record the results and reconcile the design. Production changes need approval after the probe.
+- [x] 1.2 Probe the native contract in the disposable Debian guest as listed in the [design](design.md#native-contract). Record the results and reconcile the design. Production changes need approval after the probe.
 
 ## 2. Implementation and acceptance
 
@@ -11,7 +11,7 @@
 - [x] 2.4 Destroy datasets and snapshots, clone and roll back.
 - [x] 2.5 Compare snapshots and restore a file through the helper.
 - [x] 2.6 Create encrypted filesystems; load, unload and change keys.
-- [ ] 2.7 Build each preview in the [shared preview module](../../specs/cli-previews/spec.md) and add its `zfsui plan` form.
+- [ ] 2.7 Build each preview in the shared preview module. New `zfsui plan` forms were dropped; see the [roadmap](../../../ROADMAP.md#03--controlled-zfs-writes).
 - [ ] 2.8 Exercise every operation, refusal and failure in the Debian guest with and without scripts. Restore a test file and verify its contents. Check pool history, the journal, logs and reports for the test passphrase.
 - [ ] 2.9 Map every scenario to evidence, review ADRs 0025 and 0026, update operator documentation and request review.
 - [ ] 2.10 After merge, archive the change, reconcile baseline specs and update links.

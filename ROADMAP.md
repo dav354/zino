@@ -30,12 +30,12 @@ An [internal checkpoint inside 0.1](openspec/changes/archive/2026-12-18-add-read
 - Implemented: [snapshots and property changes](openspec/specs/dataset-changes/spec.md) within an [explicit dataset subtree](docs/decisions/0023-dataset-write-scope.md), so existing sudo grants do not expand on upgrade. See the [guest and fixture evidence](openspec/changes/archive/2026-12-20-add-dataset-changes/evidence.md).
 - Implemented: [read-only CLI previews](openspec/specs/cli-previews/spec.md) with `zfsui plan`, sharing the browser's preview code. See the [guest and fixture evidence](openspec/changes/archive/2026-12-20-add-cli-previews/evidence.md). For SSH users they add little over native commands until destructive operations arrive.
 - In progress after review and the [Debian probe](tests/vm/README.md#dataset-lifecycle-for-03): the [dataset lifecycle](openspec/changes/add-dataset-lifecycle/tasks.md) with creation, presets, recursive resets, destroy, clones, rollback, comparison, file restore and encryption ([ADR 0025](docs/decisions/0025-file-access-in-snapshots.md), [ADR 0026](docs/decisions/0026-encryption-key-input.md)).
-- In progress before the lifecycle acceptance run: [rebuild the write path](openspec/changes/refactor-write-operations/proposal.md) after a whole-project review. One module per helper operation with uniform checks, typed helper responses, a grant set, native writes that run to completion one at a time, a plan service apart from HTML, and stronger tests ([ADRs 0027 to 0030](ARCHITECTURE.md#decision-index)). Pool management builds on it.
-- Next proposal: [pool management](openspec/changes/add-pool-management/proposal.md) with disk protection, layouts, import, export and device operations ([ADR 0024](docs/decisions/0024-pool-and-disk-grants.md)). Review the grants and probe the native commands before implementation.
-- In 0.3 the helper's explicit grants are the operator permissions: a single signed-in account, scoped by `--datasets`, `--pool` and `--disk`. Viewer, Operator and Administrator roles need further identities and move to 0.5 with the managed service and login profiles.
-- Pools, import/export, mirror and RAIDZ layouts, VDEV expansion and replacement, device failure and resilver, scrub and TRIM controls, filesystems, zvols, recursive properties and inheritance, quotas, reservations, encryption and key handling, snapshots, comparisons, clones and rollback.
-- Add deterministic guided pool layout comparisons, optional hardware checks, versioned workload presets and advanced controls. Trial Ubuntu LTS in the VM matrix.
-- **Exit:** VM tests cover successful changes, stale plans, interruption, failure and refusal, including attempts against system disks. Restore a test file and verify its contents. Do not ship untested destructive operations.
+- In progress before the lifecycle acceptance run: [rebuild the write path](openspec/changes/refactor-write-operations/proposal.md) after a whole-project review. One module per helper operation with uniform checks, typed helper responses, a grant set, native writes that run to completion one at a time, a plan service apart from HTML, and stronger tests ([ADRs 0027 to 0030](ARCHITECTURE.md#decision-index)). Writes must also survive a helper restart ([ADR 0035](docs/decisions/0035-writes-survive-helper-restart.md)). Shares, schedules and pool management build on it, so the plan service must not assume datasets.
+- Moved to 0.6: [pool management](openspec/changes/add-pool-management/proposal.md) and the Ubuntu LTS trial. Operators with existing pools rarely need pool creation, it carries the highest risk, and the foreground grants would make replacing a disk slower than the native command. Sharing and installation show what is different about zfsui sooner.
+- In 0.3 the helper's explicit grants are the operator permissions: a single signed-in account, scoped by `--datasets`. Viewer, Operator and Administrator roles need further identities and move to 0.5 with the managed service and login profiles.
+- Scrub and TRIM controls, filesystems, zvols, recursive properties and inheritance, quotas, reservations, encryption and key handling, snapshots, comparisons, clones and rollback.
+- Add versioned workload presets and advanced controls. CLI previews for the dataset lifecycle were dropped: the browser is the product, and `zfsui plan` keeps its existing forms.
+- **Exit:** VM tests cover successful changes, stale plans, interruption, failure and refusal. Restore a test file and verify its contents. Do not ship untested destructive operations.
 
 #### Dataset lifecycle work in 0.3
 
@@ -44,25 +44,31 @@ An [internal checkpoint inside 0.1](openspec/changes/archive/2026-12-18-add-read
 - Use the [dataset lifecycle limits](openspec/changes/add-dataset-lifecycle/design.md#files-and-secrets) for larger comparison replies and a separate restore deadline. Keep other operations' limits unchanged.
 - Keep file and key operations in separate modules of the existing helper. Extra processes would need their own grants and coordination. Keep Apply-only secrets out of clonable plans and debug output.
 
-### 0.4 — native file sharing
+### 0.4 — interface and native file sharing
 
+- First: [rebuild the interface](openspec/changes/rebuild-interface/proposal.md) as a dense workspace with tree, tabs, toolbar and dialogs ([ADR 0034](docs/decisions/0034-interface-foundation.md)). The [interaction design](docs/UX.md) had no milestone until now, and shares would otherwise be built twice.
+- Share changes and SMB passwords need [their own grants](docs/decisions/0033-share-grants-and-smb-passwords.md). Decide in the share proposal how a dataset gets its mountpoint, because an unmounted dataset cannot be shared.
 - Samba includes, NFS exports, effective versus saved configuration, external and conflicting shares, explicit adoption previews, `sharesmb` and `sharenfs` detection, mount guards and session visibility. Native users, groups, UID/GID, POSIX ACLs and a combined dataset and share wizard.
 - Investigate Windows Previous Versions via `shadow_copy2` and snapshot schedules. Verify the native NFS `mountpoint` guard. Offer a browser-only GitHub Pages configurator that downloads a plan with packages, commands, TOML, systemd snippets, proxy examples and OIDC redirects. Never collect host credentials online.
 - **Exit:** another VM mounts both protocols, tests allowed and denied access, reconnects after reboot and verifies that external configuration survives. An unmounted dataset never exposes the underlying directory.
 
-### 0.5 — maintenance and integration
+### 0.5 — installation, maintenance and first external testers
 
+- This is the first release for people outside the project. Order the work: installation and configuration, roles and login, schedules, then notifications.
+- [Roles are enforced in `serve`](docs/decisions/0031-roles-in-serve.md); the helper enforces the maximum for the whole service. Snapshot schedules and retention use [sanoid](docs/decisions/0032-snapshot-retention-with-sanoid.md) so they survive uninstall.
+- Add the dismissible [first visit and guided setup](docs/UX.md#first-visit), derived from actual state.
+- Offer a JSON write API on the same plan service as the browser, once automation tokens exist.
 - [Native scheduling](docs/decisions/0006-systemd-task-management.md) for scrub, TRIM, snapshot, retention and SMART jobs; long tests, disk temperatures and health. Reuse existing timers and detect duplicates, including Debian's `/etc/cron.d/zfsutils-linux`. Narrow host controls: relevant services, logs, hostname, clock, power actions and backend-aware network status. Keep DNS, firewall and kernel or package updates external.
-- Static operator documentation, moved from 0.2: the preview is small enough for the README, so a separate site was not worth building yet. Choose the build tool then; mdBook, Astro/Starlight and Zola were the candidates. Build it locally first and publish only after explicit approval.
+- Moved to 0.9: static operator documentation, first planned for 0.2: the preview is small enough for the README, so a separate site was not worth building yet. Choose the build tool then; mdBook, Astro/Starlight and Zola were the candidates. Build it locally first and publish only after explicit approval.
 - Require an independent rollback timer and reconnect confirmation before enabling any supported network edits. Otherwise keep network state read-only.
 - Add Apprise targets, routing, MiniJinja templates, retries, recovery messages, maintenance windows, history, tests and external heartbeat monitoring. Support protected files and systemd credentials. Extend login profiles with audited local recovery, trusted reverse proxy settings and automation tokens. Map signed-in identities to the [Viewer, Operator and Administrator](ARCHITECTURE.md#identity-secrets-and-deployment) grants, moved from 0.3 where the helper's flags are the only permissions.
-- Serve the scoped Homepage summary (`GET /api/v1/summary`) with automation tokens; it was planned for exploration in 0.2.
 - Introduce TOML configuration and an exportable JSON Schema shared by the server, setup and configurator. The port is the only setting in 0.1, so a file parser and schema generator would add dependencies without a second consumer.
-- Add the [CLI setup and install flow](docs/CLI.md): keep manual foreground use, offer optional configuration, and provision a non-login service account, systemd units, restricted helper socket and scoped credentials only when requested. Test idempotent install, manual configuration and safe uninstall. Explore a generic Linux binary. Add operator-defined themes, Base16/Base24 palette import, a high-contrast theme, live preview and per-user layout settings. High contrast was planned for 0.2 but left out of the built-in palettes in favor of the palettes operators asked for. Ship the [built-in palettes](docs/decisions/0021-built-in-palettes.md) as theme files in the same format, so there is one theme path.
-- **Exit:** maintenance runs with the UI stopped. Test failed delivery and recovery, lost identity provider, missing secrets and removal of the UI. Check native jobs after reboot.
+- Add the [CLI setup and install flow](docs/CLI.md): keep manual foreground use, offer optional configuration, and provision a non-login service account, systemd units, restricted helper socket and scoped credentials only when requested. Test idempotent install, manual configuration and safe uninstall. Explore a generic Linux binary. Add per-user layout settings. Moved to 0.7: operator-defined themes, Base16/Base24 palette import, a high-contrast theme and live preview. High contrast was planned for 0.2 but left out of the built-in palettes in favor of the palettes operators asked for. Ship the [built-in palettes](docs/decisions/0021-built-in-palettes.md) as theme files in the same format, so there is one theme path.
+- **Exit:** a tester outside the project installs zfsui on an existing Debian server, uses it and removes it with the published instructions. Maintenance runs with the UI stopped. Test failed delivery and recovery, lost identity provider, missing secrets and removal of the UI. Check native jobs after reboot.
 
-### 0.6 — explain changes and rehearse recovery
+### 0.6 — pools, change history and recovery
 
+- [Pool management](openspec/changes/add-pool-management/proposal.md) with disk protection and [explicit grants](docs/decisions/0024-pool-and-disk-grants.md), device replacement first. Then import and export, creation with deterministic layout comparisons, optional hardware checks, expansion and an Ubuntu LTS trial in the VM matrix. Refuse attempts against system disks in VM tests.
 - [Optional local Git history](docs/decisions/0007-git-configuration-history.md), redacted external change detection, diffs, tags, remote backup and selective restore. Add NAS Doctor, space breakdown, growth projections, restore verification, a standalone rebuild guide, encrypted recovery export and a reviewable redacted support bundle with Markdown or BBCode excerpts.
 - Correlate latency regressions with Git changes, journal events and tasks. Compare, investigate or propose a selective revert, then monitor the result. Explore snapshot browsing, individual file and directory restore, temporary clones and read-only recovery shares. Demonstrate mixed SSH and UI changes followed by uninstall.
 - **Exit:** survive an offline Git remote, full system partition and missed events. Restore selected configuration on a fresh VM without copying secrets or pretending to restore data. Verify the separate key recovery procedure.
@@ -70,12 +76,13 @@ An [internal checkpoint inside 0.1](openspec/changes/archive/2026-12-18-add-read
 ### 0.7 — stable interfaces for other tools
 
 - Stabilize REST v1, generated OpenAPI, event and task schemas, CLI, webhooks, scoped tokens and local sockets. Start with the [extension manifest and reference service](docs/INTEGRATIONS.md), reviewable permissions, simple widgets and SDK. Leave rich third-party pages for later. Share secret-free community presets via URL fragments and review declarative themes, presets and notification rules through GitHub pull requests.
+- Serve the scoped Homepage summary (`GET /api/v1/summary`) with automation tokens. Add the theme files, palette imports and high-contrast theme moved from 0.5.
 - Trial Rocky Linux and AlmaLinux. Document service names, security policy differences and capability failures.
 - **Exit:** a separately upgraded reference extension adds a view and task, cannot escape its grants, and can crash without breaking storage. Validate client compatibility and revocation.
 
 ### 0.8 — replication and verification
 
-- ZFS send/receive over SSH, source and destination selection, initial and incremental transfers, progress, interruption and resumption where supported, retention, scheduling and remote status. Separate replication success from verified restore. Compare built-in needs with sanoid and zrepl integration.
+- ZFS send/receive over SSH, source and destination selection, initial and incremental transfers, progress, interruption and resumption where supported, retention, scheduling and remote status. Separate replication success from verified restore. Compare syncoid, which comes with [sanoid](docs/decisions/0032-snapshot-retention-with-sanoid.md), with zrepl and built-in transfers.
 - **Exit:** interrupt a two-guest transfer, recover without destroying an unrelated destination, verify restored data, and demonstrate bounded access and safe retention when snapshots are shared.
 
 ### 0.9 — hardening and beta
@@ -104,6 +111,15 @@ An [internal checkpoint inside 0.1](openspec/changes/archive/2026-12-18-add-read
 | Internationalization             | Move user-facing strings into one JSON translation file per language.                                                                                                                                        | Render the same workflow in two languages and verify that missing translations fall back to English.                                                              |
 | Nix and developer experience     | Package, optional NixOS service module, declarative mode exporting Nix rather than editing generated files. Consider one-command demo and VM lab entry points.                                               | Prove generated configuration remains untouched, and Debian remains independent of Nix.                                                                           |
 
+### Engineering baseline by milestone
+
+- **0.3:** choose a license before publishing the repository. Add a `deny.toml` for licenses, sources and advisories, and workspace lints that require a safety comment on every `unsafe` block.
+- **0.4:** automated accessibility checks and screenshot comparisons in Playwright. Fuzz the helper protocol and the native output parsers with `cargo-fuzz`; property tests cover known shapes, not arbitrary bytes from a peer.
+- **0.5:** a written threat model and `SECURITY.md` before external testers. Harden both systemd units and check them with `systemd-analyze security`. Run CI once a remote exists, with automated dependency updates.
+- **0.9:** signed releases with checksums, an SBOM and dependency data embedded by `cargo-auditable`.
+- **Crates:** keep one published binary. Split internal crates before 0.5 so that the privileged helper cannot depend on HTTP or HTML code. Do not publish a general ZFS crate: [zfskit](https://crates.io/crates/zfskit) already wraps the JSON commands, and a public API would add a second product to maintain. Publish a small client crate for zfsui's own API with 0.7 if extensions need it.
+- **Minimum OpenZFS version:** 2.3, the first release with the JSON output from [ADR 0003](docs/decisions/0003-zfs-cli-over-libzfs.md). Verify and state it in the support matrix; older hosts get an explanation instead of an empty inventory.
+
 ### Planned libraries by milestone
 
 The [technology choices](ARCHITECTURE.md#technology-choices) name libraries the preview does not use yet. The preview has in-tree sessions, PAM, logging to standard error and embedded assets instead. Revisit each one when its milestone needs it, not earlier:
@@ -112,7 +128,7 @@ The [technology choices](ARCHITECTURE.md#technology-choices) name libraries the 
 - `secrecy`: 0.5, with systemd credentials and stored automation tokens. Until then `Passphrase` and the PAM binding overwrite their own buffers.
 - `tracing`: 0.5, when systemd units need structured journald fields. Until then the foreground processes write plain lines to standard error.
 - `zbus`: 0.5, for native scheduling and service state over D-Bus ([ADR 0006](docs/decisions/0006-systemd-task-management.md)).
-- `rust-embed`: only if embedded assets outgrow `include_str!`, for example operator themes or icons in 0.5.
+- `rust-embed`: only if embedded assets outgrow `include_str!`, for example icons in 0.4 or operator themes in 0.7.
 
 ## Platform strategy
 
@@ -126,6 +142,7 @@ Use GitHub milestones for the active release, issues linked to reviewed scenario
 
 ## Open decisions
 
+- Which license? AGPL-3.0 keeps modified versions open even when they are only offered as a service; MIT or Apache-2.0 allows the widest reuse. Decide before publishing the repository.
 - Which Debian/OpenZFS combinations and output variants beyond the [OpenZFS 2.3.9 guest](tests/vm/README.md#inventory-probes-for-01) can we support? Verify unprivileged access and each command's output contract per [ADR 0003](docs/decisions/0003-zfs-cli-over-libzfs.md).
 - Decide how a managed service verifies additional identities without giving HTTP access to password hashes.
 - How large can a host get? Every dataset write reads all datasets with a 4 MiB output limit per native reading, so a host with thousands of datasets may refuse every write as unreadable. Measure in the lab before 0.9 and decide between scoped readings and a larger limit.

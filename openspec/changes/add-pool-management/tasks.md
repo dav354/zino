@@ -9,9 +9,9 @@
 - [ ] 2.1 Read disks with stable identities and protection reasons without a helper.
 - [ ] 2.2 Resolve `--pool` and `--disk` grants at startup and before each write.
 - [ ] 2.3 Create pools with the layout comparison, Advanced options and optional hardware checks.
-- [ ] 2.4 Import and export pools with consumer checks.
+- [ ] 2.4 Import and export pools with consumer checks, and mount the datasets of an imported pool.
 - [ ] 2.5 Replace, offline, online, attach, detach, add VDEVs and expand RAIDZ; observe resilver and expansion as tasks.
-- [ ] 2.6 Build each preview in the [shared preview module](../../specs/cli-previews/spec.md) and add its `zfsui plan` form.
+- [ ] 2.6 Build each preview in the [shared preview module](../../specs/cli-previews/spec.md).
 - [ ] 2.7 Exercise each operation, refusal, failure and interruption in the guest, including every attempt against the system disk, a disk outside the grant and a swapped disk under the same by-id path.
 - [ ] 2.8 Map every scenario to evidence, review ADR 0024, update operator documentation and request review.
 - [ ] 2.9 After merge, archive the change, reconcile baseline specs, including the startup options changed by other changes, and update links.
