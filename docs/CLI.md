@@ -277,7 +277,6 @@ These are proposed recipe names, not product commands. Today `just` lists only `
   themes/           color tokens
   notifications.d/  destinations and routing
   templates/        message templates
-  extensions.d/     external service manifests
   secrets/          protected source files, never part of a history export
 ```
 

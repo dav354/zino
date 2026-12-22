@@ -46,6 +46,8 @@ Other event families include `pool.health.changed`, `pool.scrub.started`, `pool.
 
 ## External service example: UPS monitoring
 
+The extension system is a [later candidate](../ROADMAP.md#later-candidates--retain-do-not-schedule-yet), not part of 0.7. This sketch keeps the idea.
+
 A Debian package could ship `zfsui-nut`, its own systemd unit, a private socket and a TOML manifest. The service can be written in any language. It is installed, logged and upgraded by the host, not by an in-process plugin loader.
 
 ```toml
@@ -100,11 +102,11 @@ nas-monitoring = "viewer"
 
 Use a local test IdP for group mapping, missing claims, expired sessions, wrong issuer and outages. Mapping uses issuer and subject, not email. Authelia, Authentik, Keycloak and Entra ID are potential providers. OIDC is not proof of MFA: enforce MFA at the provider. When storage for the provider's VM is unavailable, recovery must still be possible through a trusted local administrator, never an automatic downgrade.
 
-Use `credential:` references for SMTP, Apprise and webhook tokens as well. SOPS, agenix, sops-nix, Vault Agent, Bitwarden Secrets Manager, Ansible Vault or `systemd-creds` can provision the protected source without provider-specific code. See [the CLI mock-up](CLI.md) for the service boundary.
+Use `credential:` references for Apprise and webhook tokens as well. SOPS, agenix, sops-nix, Vault Agent, Bitwarden Secrets Manager, Ansible Vault or `systemd-creds` can provision the protected source without provider-specific code. See [the CLI mock-up](CLI.md) for the service boundary.
 
 ## Notification routing
 
-A destination defines delivery, a rule selects events and a template renders approved fields. Let Apprise handle services such as Signal, Telegram, Discord and Gotify instead of building each connector. A rule can send a separate webhook to n8n or an MQTT message to Home Assistant.
+Only Apprise and webhooks are planned as destinations. A destination defines delivery, a rule selects events and a template renders approved fields. Let Apprise handle mail and services such as Signal, Telegram, Discord and Gotify instead of building each connector. A rule can send a separate webhook to n8n or Home Assistant.
 
 ```toml
 [[notifications.targets]]
@@ -115,14 +117,14 @@ key = "credential:apprise-key"
 tag = "storage"
 
 [[notifications.targets]]
-name = "admin"
-type = "sendmail"
-recipient = "admin@example.org"
+name = "automation"
+type = "webhook"
+url = "https://n8n.home.arpa/webhook/nas"
 
 [[notifications.rules]]
 name = "Critical storage events"
 events = ["pool.degraded", "disk.failed"]
-targets = ["homelab", "admin"]
+targets = ["homelab", "automation"]
 cooldown = "15m"
 repeat = "6h"
 ```

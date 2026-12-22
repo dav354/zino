@@ -41,9 +41,9 @@ Prefer installed scrub and TRIM timers. Show upcoming and last runs, persistent 
 
 ## Notify the right person
 
-Route events from OpenZFS/ZED, SMART, tasks, login failures, configuration changes and extensions by severity, category and resource. Separate target definitions from rules and templates. A sample policy sends a degraded pool to Apprise and email immediately, a successful scrub to a webhook digest, and recovery to the same people who saw the failure.
+Route events from OpenZFS/ZED, SMART, tasks, login failures and configuration changes by severity, category and resource. Separate target definitions from rules and templates. A sample policy sends a degraded pool to Apprise immediately, a successful scrub to a webhook digest, and recovery to the same people who saw the failure.
 
-Consider journald, sendmail, SMTP, webhooks, Apprise API or CLI, ntfy and MQTT. Include a test action, bounded retries, deduplication, repeat intervals, quiet hours, maintenance windows, summaries, recovery messages and delivery history. Show failed delivery separately from the triggering incident. A proposed `notify` mode accepts structured input from scripts or services without a running browser or web server. A separate heartbeat timer can alert an external Healthchecks-style service when the entire NAS stops responding.
+Deliver through the Apprise API or CLI and webhooks, and log every notification to journald. Include a test action, bounded retries, deduplication, repeat intervals, quiet hours, maintenance windows, summaries, recovery messages and delivery history. Show failed delivery separately from the triggering incident. A proposed `notify` mode accepts structured input from scripts or services without a running browser or web server. A separate heartbeat timer can alert an external Healthchecks-style service when the entire NAS stops responding.
 
 ## Reconstruct configuration and recover data
 

@@ -57,11 +57,11 @@ The planned **Build your NAS** configurator on GitHub Pages generates package in
 | Identity           | Existing Linux users via PAM, OIDC with your identity provider, or explicitly enable both. Delegate MFA and passkeys to the provider. Scope automation tokens separately.          |
 | Network access     | Local browser or SSH tunnel, or your own Caddy, Traefik or nginx reverse proxy for HTTPS.                                                                                          |
 | Secrets            | Protected files, systemd credentials or encrypted credentials supplied by your existing provisioning tools.                                                                        |
-| Notifications      | Local mail, webhooks or Apprise. Route a failed disk immediately, group routine completions and send a recovery notice when the pool is healthy again.                             |
+| Notifications      | Webhooks or Apprise. Route a failed disk immediately, group routine completions and send a recovery notice when the pool is healthy again.                                         |
 | Monitoring         | Live ZFS and kernel metrics, SMART, ZED events and journald. Keep the local view or consume the API and event stream from your own tools.                                          |
 | History and backup | Keep history off, use a local Git repository or push sanitized configuration to a private remote. Protect actual data separately with snapshots, replication and verified backups. |
 | Interface          | Standard or Advanced, light or dark, high contrast, custom palettes and adjustable density. The same permissions and safety checks apply in every view.                            |
-| Automation         | Use the CLI, versioned REST API, server-sent events, webhooks or a separately deployed extension. No native plugins loaded into the privileged process.                            |
+| Automation         | Use the CLI, versioned REST API, server-sent events and webhooks. No plugins loaded into the privileged process.                                                                   |
 
 ## From the first pool to a busy storage server
 
@@ -160,7 +160,7 @@ The preview has been tested on x86_64 Debian 13 with kernel 6.12, OpenZFS 2.3.9 
 | What would a manual run or systemd install look like? | [CLI mock-up and operating modes](docs/CLI.md)           |
 | What runs with privileges, and who owns state?        | [Architecture and decision index](ARCHITECTURE.md)       |
 | Which libraries and native interfaces are planned?    | [Technology choices](ARCHITECTURE.md#technology-choices) |
-| How do clients, alerts and extensions fit together?   | [Integration examples](docs/INTEGRATIONS.md)             |
+| How do clients and alerts fit together?               | [Integration examples](docs/INTEGRATIONS.md)             |
 | How do we work, commit and version changes?           | [Contributor and agent rules](AGENTS.md)                 |
 
 The [baseline specs](openspec/specs/) describe the reviewed explorer, including [task observation](openspec/specs/task-observation/spec.md) and [live updates](openspec/specs/live-updates/spec.md). New work starts as a change under `openspec/changes/`.
