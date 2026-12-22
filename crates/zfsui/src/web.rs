@@ -543,6 +543,10 @@ fn refusal(reason: Reason) -> &'static str {
         Reason::KeyPartlyApplied => {
             "Only part of the key operation completed. Check whether the filesystem is mounted and whether its key is loaded before retrying."
         }
+        Reason::Busy => {
+            "The helper is still running an earlier change. Nothing ran. Check that change's result before trying again."
+        }
+        Reason::TimedOut => "The native reading took too long. Nothing ran.",
         Reason::CommandFailed => "zpool reported a failure. Check the observed state below.",
         Reason::WrongPeer => "The helper serves a different account.",
         Reason::BadRequest

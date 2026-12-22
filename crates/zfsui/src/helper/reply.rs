@@ -38,6 +38,14 @@ impl Response {
 impl Operation for Request {
     type Evidence = Option<Observed>;
 
+    fn client_timeout(&self) -> std::time::Duration {
+        if self.op == "hello" {
+            super::socket::CLIENT_TIMEOUT
+        } else {
+            super::socket::WRITE_TIMEOUT
+        }
+    }
+
     fn evidence(&self, response: Response) -> Option<Self::Evidence> {
         let applies = self.op == "hello" || !response.ok() || !response.read_only;
         let observed = match response.payload {
@@ -54,8 +62,8 @@ impl Operation for DatasetRequest {
     type Evidence = Payload;
 
     fn client_timeout(&self) -> std::time::Duration {
-        if matches!(self.op, DatasetOp::Restore(_)) {
-            std::time::Duration::from_secs(120)
+        if self.op.writes() {
+            super::socket::WRITE_TIMEOUT
         } else {
             super::socket::CLIENT_TIMEOUT
         }

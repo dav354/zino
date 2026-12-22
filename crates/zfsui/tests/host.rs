@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use zfsui::host::{Query, Run, observe_pools, run};
+use zfsui::host::{Query, Run, observe_pools, run, write};
 use zfsui::zpool::ReadError;
 
 mod common;
@@ -358,4 +358,30 @@ fn the_settable_query_and_decoder_match_the_dataset_probe() {
         (quota.value.as_str(), &quota.source),
         ("0", &zfsui::dataset::Source::Local)
     );
+}
+
+#[tokio::test]
+async fn writes_drain_long_output_and_outlive_their_caller() {
+    let flood = format!("{} -c 100000 /dev/zero", tool("head"));
+    let drained = write(&sh(), &["-c", &flood], 64).await;
+    assert!(
+        matches!(&drained, Run::Success { stdout, .. } if stdout.len() == 64),
+        "{drained:?}"
+    );
+    let dir = std::env::temp_dir().join(format!("zfsui-write-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir(&dir).unwrap();
+    let marker = dir.join("done");
+    let slow = format!(
+        "{} 0.3; {} {}",
+        tool("sleep"),
+        tool("touch"),
+        marker.display()
+    );
+    let args = ["-c", slow.as_str()];
+    let gave_up = tokio::time::timeout(Duration::from_millis(50), write(&sh(), &args, 64)).await;
+    assert!(gave_up.is_err(), "the caller stopped waiting");
+    tokio::time::sleep(Duration::from_millis(800)).await;
+    assert!(marker.exists(), "the dropped write still completed");
+    std::fs::remove_dir_all(&dir).unwrap();
 }

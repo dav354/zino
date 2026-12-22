@@ -145,3 +145,19 @@ async fn a_direct_comparison_cannot_expand_or_omit_the_grant() {
         assert_eq!(result.payload, Payload::None);
     }
 }
+
+#[tokio::test]
+async fn a_slow_native_comparison_is_reported_as_timed_out() {
+    let lab = setup();
+    lab.root.set(
+        Query::Diff {
+            from: FROM.into(),
+            to: Some(TO.into()),
+        },
+        Run::Error(zfsui::zpool::ReadError::TimedOut),
+    );
+    let cookie = session(&lab.router).await;
+    let (status, page) = lab.post("/changes/compare", Some(&cookie), BOTH).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{page}");
+    assert!(page.contains("took too long"), "{page}");
+}

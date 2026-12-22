@@ -311,9 +311,11 @@ fn command(program: &Path) -> Command {
 }
 
 /// Key operations can return only success or failure, never native diagnostics.
+/// Like [`write`], the command runs to completion (ADR 0030).
 pub(crate) async fn quiet_zfs(args: &[String], passphrase: Option<&[u8]>) -> bool {
     let work = async {
         let mut child = command(Path::new(ZFS))
+            .kill_on_drop(false)
             .args(args)
             .stdin(if passphrase.is_some() {
                 Stdio::piped()
@@ -334,7 +336,52 @@ pub(crate) async fn quiet_zfs(args: &[String], passphrase: Option<&[u8]>) -> boo
         };
         Ok::<_, std::io::Error>(child.wait().await?.success() && sent)
     };
-    matches!(tokio::time::timeout(TIMEOUT, work).await, Ok(Ok(true)))
+    matches!(work.await, Ok(true))
+}
+
+/// Run a native write to completion: no timeout, no kill when the caller goes
+/// away, and output beyond `limit` drained instead of closing the pipe (ADR 0030).
+pub async fn write(program: &Path, args: &[&str], limit: usize) -> Run {
+    let spawned = command(program)
+        .kill_on_drop(false)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn();
+    let mut child = match spawned {
+        Ok(child) => child,
+        Err(error) => return Run::Error(spawn_error(&error)),
+    };
+    let (stdout, stderr) = (child.stdout.take(), child.stderr.take());
+    let (stdout, stderr) = tokio::join!(drain(stdout, limit), drain(stderr, limit));
+    match child.wait().await {
+        Ok(status) if status.success() => Run::Success { stdout, stderr },
+        Ok(status) if status.code().is_some() => Run::Error(failure(args, &stderr)),
+        _ => Run::Error(ReadError::CommandFailed),
+    }
+}
+
+/// Keep the first `limit` bytes and discard the rest, so a chatty child never blocks or gets `EPIPE`.
+async fn drain(pipe: Option<impl AsyncRead + Unpin>, limit: usize) -> Vec<u8> {
+    let mut kept = Vec::new();
+    let Some(mut pipe) = pipe else {
+        return kept;
+    };
+    let mut chunk = [0_u8; 8192];
+    while let Ok(n @ 1..) = pipe.read(&mut chunk).await {
+        let room = limit.saturating_sub(kept.len());
+        kept.extend_from_slice(&chunk[..n.min(room)]);
+    }
+    kept
+}
+
+fn spawn_error(error: &std::io::Error) -> ReadError {
+    match error.kind() {
+        std::io::ErrorKind::NotFound => ReadError::Unavailable,
+        std::io::ErrorKind::PermissionDenied => ReadError::Denied,
+        _ => ReadError::CommandFailed,
+    }
 }
 
 /// Run a fixed program without a shell, inherited environment or stdin.
@@ -347,13 +394,7 @@ pub async fn run(program: &Path, args: &[&str], limit: usize, timeout: Duration)
         .spawn();
     let mut child = match spawned {
         Ok(child) => child,
-        Err(error) => {
-            return Run::Error(match error.kind() {
-                std::io::ErrorKind::NotFound => ReadError::Unavailable,
-                std::io::ErrorKind::PermissionDenied => ReadError::Denied,
-                _ => ReadError::CommandFailed,
-            });
-        }
+        Err(error) => return Run::Error(spawn_error(&error)),
     };
     let (stdout, stderr) = (child.stdout.take(), child.stderr.take());
     let work = async {

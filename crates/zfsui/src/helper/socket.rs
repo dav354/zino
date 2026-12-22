@@ -10,8 +10,12 @@ use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
 
+use futures_util::StreamExt;
+use futures_util::stream::FuturesUnordered;
+
 use super::{
-    DatasetOp, Grants, Incoming, Operation, Reason, Reply, Response, Root, protocol::MAX_REQUEST,
+    DatasetOp, Grants, Incoming, Operation, Reason, Reply, Response, Root, WriteLock,
+    protocol::MAX_REQUEST, refusal,
 };
 use crate::change::PropertyAction;
 use crate::dataset::valid_name;
@@ -20,8 +24,10 @@ use crate::maintenance::{Op, valid_pool_name};
 pub const SOCKET_DIR: &str = "/run/zfsui";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
 pub(super) const MAX_REPLY: u64 = 16 * 1024;
-/// Longer than one `zpool` command plus two status readings.
+/// Longer than a few bounded native readings.
 pub(super) const CLIENT_TIMEOUT: Duration = Duration::from_secs(40);
+/// How long `serve` waits for a write before calling its outcome unknown (ADR 0030).
+pub(super) const WRITE_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// The socket that serves `uid`.
 pub fn socket_path(uid: u32) -> PathBuf {
@@ -85,7 +91,14 @@ pub fn bind(listen: &Listen) -> Result<UnixListener, StartError> {
     Ok(listener)
 }
 
-/// Answer requests one at a time until `stop`, then remove the socket.
+/// How many connections the helper answers at once; more wait to be accepted.
+const MAX_CONNECTIONS: usize = 16;
+
+/// Answer requests until `stop`, then remove the socket.
+///
+/// Connections are answered concurrently, but at most one native write runs at
+/// a time (ADR 0030). Stopping drops unfinished answers; a native write they
+/// started keeps running, and its outcome is then unknown to `serve`.
 pub async fn serve(
     root: &impl Root,
     listen: &Listen,
@@ -93,17 +106,22 @@ pub async fn serve(
     stop: impl Future<Output = ()>,
     mut log: impl FnMut(String),
 ) {
+    let writing = WriteLock::default();
+    let mut answering = FuturesUnordered::new();
     let mut stop = std::pin::pin!(stop);
     loop {
-        let stream = tokio::select! {
+        tokio::select! {
             () = &mut stop => break,
-            accepted = listener.accept() => match accepted {
-                Ok((stream, _)) => stream,
-                Err(_) => continue,
-            },
-        };
-        if let Some(line) = answer(root, listen, stream).await {
-            log(line);
+            Some(entry) = answering.next(), if !answering.is_empty() => {
+                if let Some(line) = entry {
+                    log(line);
+                }
+            }
+            accepted = listener.accept(), if answering.len() < MAX_CONNECTIONS => {
+                if let Ok((stream, _)) = accepted {
+                    answering.push(respond(root, listen, &writing, stream));
+                }
+            }
         }
     }
     let _ = std::fs::remove_file(&listen.socket);
@@ -119,6 +137,15 @@ fn connected(stream: &UnixStream) -> bool {
 
 /// Check the peer, answer one request and return the log entry.
 pub async fn answer(root: &impl Root, listen: &Listen, stream: UnixStream) -> Option<String> {
+    respond(root, listen, &WriteLock::default(), stream).await
+}
+
+async fn respond(
+    root: &impl Root,
+    listen: &Listen,
+    writing: &WriteLock,
+    stream: UnixStream,
+) -> Option<String> {
     let peer = stream.peer_cred().ok().map(|c| c.uid());
     let (read, mut write) = stream.into_split();
     let (response, entry, reply_limit) = if peer != Some(listen.operator) {
@@ -146,7 +173,7 @@ pub async fn answer(root: &impl Root, listen: &Listen, stream: UnixStream) -> Op
                     let reply_limit = request.reply_limit();
                     (
                         request
-                            .run(root, listen.read_only, &listen.grants, &|| {
+                            .run(root, listen.read_only, &listen.grants, writing, &|| {
                                 reader.buffer().is_empty()
                                     && connected(reader.get_ref().get_ref().as_ref())
                             })
@@ -182,13 +209,6 @@ pub async fn answer(root: &impl Root, listen: &Listen, stream: UnixStream) -> Op
         return Some(format!("{entry} reply=undelivered"));
     }
     Some(entry)
-}
-
-fn refusal(read_only: bool, reason: Reason) -> Response {
-    Response {
-        read_only,
-        ..Response::refused(reason)
-    }
 }
 
 /// A log label built only from validated names, never from raw input.

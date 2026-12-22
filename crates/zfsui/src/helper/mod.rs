@@ -49,7 +49,9 @@ use crate::host::{self, OpenZfs, Query, Run, Runner};
 /// Native access as root. The live implementation is [`System`].
 pub trait Root: Send + Sync + 'static {
     fn status(&self) -> impl Future<Output = Run> + Send;
+    /// A native write; it runs to completion even if the caller goes away (ADR 0030).
     fn zpool(&self, args: Vec<String>) -> impl Future<Output = Run> + Send;
+    /// A native write; it runs to completion even if the caller goes away (ADR 0030).
     fn zfs(&self, args: Vec<String>) -> impl Future<Output = Run> + Send;
     fn zfs_key(
         &self,
@@ -107,18 +109,12 @@ impl Root for System {
 
     async fn zpool(&self, args: Vec<String>) -> Run {
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
-        host::run(
-            Path::new(host::ZPOOL),
-            &args,
-            host::MAX_OUTPUT,
-            host::TIMEOUT,
-        )
-        .await
+        host::write(Path::new(host::ZPOOL), &args, host::MAX_OUTPUT).await
     }
 
     async fn zfs(&self, args: Vec<String>) -> Run {
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
-        host::run(Path::new(host::ZFS), &args, host::MAX_OUTPUT, host::TIMEOUT).await
+        host::write(Path::new(host::ZFS), &args, host::MAX_OUTPUT).await
     }
 
     async fn zfs_key(&self, args: Vec<String>, secret: Option<&Passphrase>) -> bool {
@@ -195,13 +191,30 @@ impl Incoming {
         }
     }
 
+    /// Whether this request may change native state and so takes the write lock.
+    fn writes(&self) -> bool {
+        match self {
+            Self::Maintenance(request) => request.op != "hello",
+            Self::Dataset(request) => request.op.writes(),
+        }
+    }
+
     async fn run(
         self,
         root: &impl Root,
         read_only: bool,
         grants: &Grants,
+        writing: &WriteLock,
         connected: &(dyn Fn() -> bool + Send + Sync),
     ) -> Response {
+        // Refuse rather than queue: a queued plan could run after its state changed.
+        let _writing = match self.writes() && !read_only {
+            true => match writing.0.try_lock() {
+                Ok(guard) => Some(guard),
+                Err(_) => return refusal(read_only, Reason::Busy),
+            },
+            false => None,
+        };
         Response {
             read_only,
             ..self.answer(root, read_only, grants, connected).await
@@ -236,7 +249,7 @@ impl Incoming {
                     Response::refused(if apply {
                         Reason::RestoreTimeout
                     } else {
-                        Reason::StatusFailed
+                        Reason::TimedOut
                     })
                 })
         } else {
@@ -248,10 +261,23 @@ impl Incoming {
 /// Validate one request and run at most one command.
 pub async fn handle(root: &impl Root, read_only: bool, grants: &Grants, line: &[u8]) -> Response {
     match Incoming::decode(line) {
-        Ok(request) => request.run(root, read_only, grants, &|| true).await,
-        Err(reason) => Response {
-            read_only,
-            ..Response::refused(reason)
-        },
+        Ok(request) => {
+            let writing = WriteLock::default();
+            request
+                .run(root, read_only, grants, &writing, &|| true)
+                .await
+        }
+        Err(reason) => refusal(read_only, reason),
+    }
+}
+
+/// At most one native write at a time (ADR 0030).
+#[derive(Default)]
+pub struct WriteLock(tokio::sync::Mutex<()>);
+
+fn refusal(read_only: bool, reason: Reason) -> Response {
+    Response {
+        read_only,
+        ..Response::refused(reason)
     }
 }

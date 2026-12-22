@@ -70,6 +70,7 @@ impl DatasetOperation for Compare {
         let comparison = match dataset::compare::parse(output.capture(), &before.mountpoint) {
             Ok(comparison) => comparison,
             Err(ReadError::Truncated) => return deny(Reason::OutputLimit),
+            Err(ReadError::TimedOut) => return deny(Reason::TimedOut),
             Err(_) => return deny(Reason::StatusFailed),
         };
         // Never return names from an observation that crossed a replacement or remount.

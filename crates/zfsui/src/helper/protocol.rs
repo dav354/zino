@@ -90,6 +90,16 @@ pub struct WithPassphrase<T> {
     pub passphrase: Option<Passphrase>,
 }
 
+impl DatasetOp {
+    /// Scope, comparisons and restore previews only read; everything else takes the write lock.
+    pub(super) fn writes(&self) -> bool {
+        !matches!(
+            self,
+            Self::Scope | Self::Compare(_) | Self::RestorePreview(_)
+        )
+    }
+}
+
 impl<T> WithPassphrase<T> {
     /// A passphrase is present exactly when the plan needs one, and is acceptable.
     pub(super) fn passphrase_fits(&self, required: bool) -> bool {
@@ -184,6 +194,10 @@ pub enum Reason {
     Unverified,
     /// The pool, dataset type, a feature or a source does not support this value.
     Unsupported,
+    /// Another write is still running; this one did not start (ADR 0030).
+    Busy,
+    /// A native reading did not finish within its limit.
+    TimedOut,
 }
 
 /// What a response carries besides its result; one kind per operation.

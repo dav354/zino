@@ -332,7 +332,7 @@ pub(in crate::web) async fn apply<R: Runner, V: Verifier>(
         Err(Unreachable::NoAnswer) => {
             // The command may have run; never claim either way.
             outcome.problem = Some(
-                "The helper did not answer in time. Check the dataset before trying again.".into(),
+                "The helper did not answer within two minutes. The change may still be running; its outcome is unknown. Check the dataset before trying again.".into(),
             );
             StatusCode::GATEWAY_TIMEOUT
         }

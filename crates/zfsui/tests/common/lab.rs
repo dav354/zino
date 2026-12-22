@@ -58,6 +58,11 @@ impl Lab {
         }
     }
 
+    /// The helper's socket, for requests that bypass `serve`.
+    pub fn socket(&self) -> std::path::PathBuf {
+        self.scratch.listen(own_uid()).socket
+    }
+
     pub async fn post(&self, uri: &str, cookie: Option<&str>, body: &str) -> (StatusCode, String) {
         post(&self.router, uri, cookie, body, None).await
     }

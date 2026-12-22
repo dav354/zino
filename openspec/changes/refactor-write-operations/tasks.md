@@ -12,7 +12,7 @@
 - [x] 3.1 Type responses with one payload and name the grant once per request (ADR 0028).
 - [x] 3.2 Hold grants in one set and answer scope with all of them (ADR 0029).
 - [x] 3.3 Move each dataset operation into one module behind a trait and check grant, subtree and pool in one dispatcher. Check pool writability before snapshots too.
-- [ ] 3.4 Let native writes run to completion, one at a time, answer reads concurrently and report timed-out comparisons (ADR 0030).
+- [x] 3.4 Let native writes run to completion, one at a time, answer reads concurrently and report timed-out comparisons (ADR 0030).
 - [ ] 3.5 Overwrite passphrases and request buffers before release.
 - [ ] 3.6 Restore only into directories the requesting account could write (ADR 0025).
 - [ ] 3.7 Refuse key changes for roots that use a key file (ADR 0026).
@@ -25,6 +25,7 @@
 - [ ] 4.4 Use `current-password` and a minimum length for the load-key passphrase field.
 - [ ] 4.5 Check one sign-in at a time and refuse concurrent attempts.
 - [ ] 4.6 Quote apostrophes in displayed commands and name every granted operation on dataset pages.
+      AT_FDCWDAT_FDCWDAT_FDCWDAT_FDCWDAT_FDCWD
 
 ## 5. Tests
 

@@ -148,3 +148,63 @@ async fn disconnected(during_stage: bool) {
     assert!(log.contains("result=restore_timeout"), "{log}");
     assert_eq!(lab.root.published.load(Ordering::SeqCst), 0);
 }
+
+#[tokio::test]
+async fn a_running_write_refuses_another_but_still_answers_reads() {
+    let lab = fixture();
+    let grant = media();
+    let input = RestoreInput {
+        snapshot: SNAPSHOT.into(),
+        path: "dir/file".into(),
+        name: "restored".into(),
+    };
+    let preview = DatasetRequest::new(grant.clone(), DatasetOp::RestorePreview(input));
+    let socket = lab.socket();
+    let review = match helper::call(&socket, &preview).await.unwrap().evidence {
+        helper::Payload::RestoreReview(review) => review,
+        other => panic!("{other:?}"),
+    };
+    let (staging, staged) = tokio::sync::oneshot::channel();
+    let (release, resume) = tokio::sync::oneshot::channel();
+    *lab.root.restore_gate.lock().unwrap() = Some((staging, resume));
+    let restore = DatasetRequest::new(grant.clone(), DatasetOp::Restore(review.plan));
+    let first = tokio::spawn({
+        let socket = socket.clone();
+        async move { helper::call(&socket, &restore).await }
+    });
+    staged.await.unwrap();
+
+    let scope = helper::call(&socket, &DatasetRequest::scope())
+        .await
+        .unwrap();
+    assert_eq!(scope.result, Ok(()), "reads are answered during a write");
+    let compare = DatasetRequest::new(
+        grant.clone(),
+        DatasetOp::Compare(zfsui::dataset::Compare {
+            from: SNAPSHOT.into(),
+            to: None,
+        }),
+    );
+    assert_ne!(
+        helper::call(&socket, &compare).await.unwrap().result,
+        Err(Reason::Busy)
+    );
+    let snapshot = zfsui::change::Snapshot {
+        dataset: "tank/media".into(),
+        recursive: false,
+        name: "second".into(),
+        targets: vec![zfsui::change::Target {
+            name: "tank/media".into(),
+            guid: grant.guid.clone(),
+        }],
+    };
+    let second = DatasetRequest::new(grant, DatasetOp::Snapshot(snapshot));
+    let refused = helper::call(&socket, &second).await.unwrap();
+    assert_eq!(refused.result, Err(Reason::Busy));
+    assert!(lab.root.commands().is_empty(), "the second write never ran");
+
+    release.send(()).unwrap();
+    let done = first.await.unwrap().unwrap();
+    assert_eq!(done.result, Ok(()));
+    assert_eq!(lab.root.published.load(Ordering::SeqCst), 1);
+}

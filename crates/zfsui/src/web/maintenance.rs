@@ -240,7 +240,7 @@ pub(super) async fn apply<R: Runner, V: Verifier>(
         Err(Unreachable::NoAnswer) => {
             // The command may have run; never claim either way.
             outcome.problem = Some(
-                "The helper did not answer in time. Check the pool and the task panel before trying again."
+                "The helper did not answer within two minutes; the outcome is unknown. Check the pool and the task panel before trying again."
                     .into(),
             );
             StatusCode::GATEWAY_TIMEOUT

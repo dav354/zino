@@ -70,6 +70,7 @@ pub(in crate::web) async fn compare<R: Runner, V: Verifier>(
                     Reason::Unsupported => "Compare snapshots on a mounted filesystem.",
                     Reason::Stale => "The filesystem or its snapshots changed. Refresh and compare again.",
                     Reason::StatusFailed => "Could not read the native comparison.",
+                    Reason::TimedOut => "The native comparison took too long. Choose closer snapshots.",
                     other => refusal(other),
                 }.into());
                     StatusCode::CONFLICT
