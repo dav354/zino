@@ -995,3 +995,58 @@ async fn host_data_is_escaped_in_html() {
     assert!(!page.body.contains("<script>"));
     assert!(page.body.contains("&#60;script&#62;") || page.body.contains("&lt;script&gt;"));
 }
+
+/// Holds each check until the test releases it.
+struct SlowPam {
+    started: std::sync::mpsc::Sender<()>,
+    release: std::sync::Mutex<std::sync::mpsc::Receiver<()>>,
+}
+
+impl Verifier for SlowPam {
+    fn verify(&self, _: &Account, _: Password) -> Result<(), LoginError> {
+        self.started.send(()).unwrap();
+        self.release.lock().unwrap().recv().unwrap();
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn a_second_sign_in_is_refused_while_another_is_checked() {
+    let (started, checking) = std::sync::mpsc::channel();
+    let (release, released) = std::sync::mpsc::channel();
+    let account = Account {
+        uid: 1000,
+        name: "alice".into(),
+    };
+    let verifier = SlowPam {
+        started,
+        release: std::sync::Mutex::new(released),
+    };
+    let app = App::with_timeouts(
+        Arc::new(Recorder::new(ok(LIST), ok(EMPTY))),
+        verifier,
+        account,
+        8080,
+        IDLE,
+        LIFETIME,
+    );
+    let login = || request(Method::POST, "/login", None, Some("password=correct"));
+    let first = tokio::spawn(router(app.clone()).oneshot(login()));
+    let checking = tokio::task::spawn_blocking(move || {
+        checking.recv().unwrap();
+        checking
+    })
+    .await
+    .unwrap();
+    let second = router(app.clone()).oneshot(login()).await.unwrap();
+    assert_eq!(second.status(), StatusCode::TOO_MANY_REQUESTS);
+    assert!(second.headers().get(header::SET_COOKIE).is_none());
+    assert!(checking.try_recv().is_err(), "no second PAM transaction");
+    release.send(()).unwrap();
+    let first = first.await.unwrap().unwrap();
+    assert_eq!(first.status(), StatusCode::SEE_OTHER);
+    // The next attempt is checked again.
+    release.send(()).unwrap();
+    let third = router(app).oneshot(login()).await.unwrap();
+    assert_eq!(third.status(), StatusCode::SEE_OTHER);
+}

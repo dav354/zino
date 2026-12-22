@@ -46,12 +46,19 @@ pub(super) async fn login<R: Runner, V: Verifier>(
     Form(form): Form<LoginForm>,
 ) -> Response {
     let password = Password::from(form.password);
-    let worker = app.clone();
-    let result =
-        tokio::task::spawn_blocking(move || worker.verifier.verify(&worker.account, password))
-            .await
-            .unwrap_or(Err(LoginError::Unavailable(-1)));
     let user = &app.account.name;
+    let Ok(checking) = app.signing_in.clone().try_lock_owned() else {
+        let error = Some("Another sign-in is being checked. Try again in a few seconds.");
+        return page(StatusCode::TOO_MANY_REQUESTS, &LoginPage { user, error });
+    };
+    let worker = app.clone();
+    let result = tokio::task::spawn_blocking(move || {
+        // Released when PAM is done, even if this client has gone away.
+        let _checking = checking;
+        worker.verifier.verify(&worker.account, password)
+    })
+    .await
+    .unwrap_or(Err(LoginError::Unavailable(-1)));
     match result {
         Ok(()) => match app.sessions().create(Instant::now().into_std()) {
             Ok(token) => {

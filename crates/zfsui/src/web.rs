@@ -71,6 +71,8 @@ pub struct App<R, V> {
     account: Account,
     port: u16,
     sessions: Mutex<Sessions>,
+    /// Held while PAM checks a password; a second sign-in is refused, not queued.
+    signing_in: Arc<tokio::sync::Mutex<()>>,
     memory: Mutex<Memory>,
     /// The latest inventory and its completion time.
     reading: tokio::sync::Mutex<Option<(Instant, Arc<Discovery>)>>,
@@ -126,6 +128,7 @@ impl<R: Runner, V: Verifier> App<R, V> {
             account,
             port,
             sessions: Mutex::new(Sessions::new(idle, lifetime)),
+            signing_in: Arc::default(),
             memory: Mutex::new(Memory::default()),
             reading: tokio::sync::Mutex::new(None),
             hub: Arc::new(Hub::default()),
