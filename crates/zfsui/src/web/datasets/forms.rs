@@ -55,7 +55,7 @@ pub(in crate::web) async fn changes<R: Runner, V: Verifier>(
             true,
             grant.name != name,
             format!(
-                "The helper allows dataset creation, snapshots, clones and property changes in {} and its descendants.",
+                "The helper allows creating, cloning, destroying and rolling back datasets, snapshots, file restores, property and encryption key changes in {} and its descendants.",
                 grant.name
             ),
         ),

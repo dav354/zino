@@ -253,7 +253,7 @@ impl Work {
     }
 }
 
-/// Display argv as a shell line; names may contain spaces.
+/// Display argv as a shell line that can be pasted.
 pub(crate) fn shell(args: &[String]) -> String {
     std::iter::once(ZFS)
         .chain(args.iter().map(String::as_str))
@@ -263,13 +263,14 @@ pub(crate) fn shell(args: &[String]) -> String {
 }
 
 pub(crate) fn quote(arg: &str) -> String {
-    if arg
-        .bytes()
-        .all(|b| b.is_ascii_alphanumeric() || b"/@=_-.:".contains(&b))
+    if !arg.is_empty()
+        && arg
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"/@=_-.:".contains(&b))
     {
         arg.to_owned()
     } else {
-        format!("'{arg}'")
+        format!("'{}'", arg.replace('\'', r"'\''"))
     }
 }
 
@@ -557,5 +558,7 @@ mod tests {
             shell(&args),
             "/usr/sbin/zfs snapshot -- 'tank/my data@daily'"
         );
+        assert_eq!(quote("it's"), r"'it'\''s'");
+        assert_eq!(quote(""), "''");
     }
 }
