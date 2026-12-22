@@ -1,30 +1,21 @@
 //! Plain-form, read-only snapshot comparison through the dataset helper.
 
-use super::{access, page};
 use crate::dataset::Compare;
 use crate::helper::{self, DatasetOp, DatasetRequest, Payload, Reason};
 use crate::host::Runner;
-use crate::web::{App, Verifier, refusal, unauthenticated};
-use axum::extract::{Form, State};
-use axum::http::{HeaderMap, StatusCode};
+use crate::view::Outcome;
+use crate::web::auth::WriteSession;
+use crate::web::{App, ValidForm, Verifier, refusal};
+use axum::extract::State;
+use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use std::sync::Arc;
 
 pub(in crate::web) async fn compare<R: Runner, V: Verifier>(
     State(app): State<Arc<App<R, V>>>,
-    headers: HeaderMap,
-    Form(mut input): Form<Compare>,
+    session: WriteSession,
+    ValidForm(mut input): ValidForm<Compare>,
 ) -> Response {
-    if !app.signed_in(&headers) {
-        return unauthenticated();
-    }
-    let Some(socket) = app.writes.get() else {
-        return (
-            StatusCode::FORBIDDEN,
-            "Snapshot comparisons require the dataset helper.\n",
-        )
-            .into_response();
-    };
     input.to = input.to.filter(|value| !value.is_empty());
     let Some(dataset) = input.dataset().map(str::to_owned) else {
         return (
@@ -33,23 +24,18 @@ pub(in crate::web) async fn compare<R: Runner, V: Verifier>(
         )
             .into_response();
     };
-    let mut outcome = page(
-        &dataset,
-        format!(
-            "Compare {} with {}",
-            input.from,
-            input.to.as_deref().unwrap_or("the live dataset")
-        ),
+    let heading = format!(
+        "Compare {} with {}",
+        input.from,
+        input.to.as_deref().unwrap_or("the live dataset")
     );
-    let grant = match access(&app, &dataset).await {
+    let grant = match app.granted(&dataset, heading.clone()).await {
         Ok(grant) => grant,
-        Err(note) => {
-            outcome.problem = Some(note);
-            return app.outcome(StatusCode::SERVICE_UNAVAILABLE, outcome).await;
-        }
+        Err(page) => return page,
     };
+    let mut outcome = Outcome::dataset(&dataset, heading);
     let request = DatasetRequest::new(grant, DatasetOp::Compare(input));
-    let status = match helper::call(socket, &request).await {
+    let status = match helper::call(&session.socket, &request).await {
         Ok(reply) => {
             match (reply.result, reply.evidence) {
                 (Ok(()), Payload::Comparison(changes)) => {

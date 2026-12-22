@@ -547,6 +547,38 @@ pub(crate) struct Outcome {
     pub(crate) retry: Option<Control>,
 }
 
+impl Outcome {
+    /// A scrub or TRIM page for `pool`; an empty pool name links nowhere.
+    pub(crate) fn pool(pool: &str, heading: impl Into<String>) -> Self {
+        Self {
+            heading: heading.into(),
+            problem: None,
+            message: None,
+            pool: pool.into(),
+            dataset: None,
+            apply: "/maintenance/apply",
+            state_title: "Observed state",
+            state: Vec::new(),
+            command: None,
+            plan: None,
+            confirm: None,
+            passphrase: false,
+            repeat_passphrase: false,
+            retry: None,
+        }
+    }
+
+    /// A dataset change page that links back to `dataset`.
+    pub(crate) fn dataset(dataset: &str, heading: impl Into<String>) -> Self {
+        Self {
+            dataset: Some(dataset.into()),
+            apply: "/changes/apply",
+            state_title: "Effect",
+            ..Self::pool(dataset.split('/').next().unwrap_or(dataset), heading)
+        }
+    }
+}
+
 #[derive(Template)]
 #[template(path = "maintenance.html")]
 struct OutcomePage<'a> {

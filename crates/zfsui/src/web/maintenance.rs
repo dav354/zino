@@ -2,18 +2,19 @@
 
 use std::sync::Arc;
 
-use axum::extract::{Form, Path, State};
-use axum::http::{HeaderMap, StatusCode};
+use axum::extract::{Path, State};
+use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
 
+use super::auth::WriteSession;
 use super::plans::Taken;
-use super::{App, Verifier, blank, datasets, refusal, token, unauthenticated};
+use super::{App, ValidForm, Verifier, datasets, refusal};
 use crate::discovery::Discovery;
 use crate::helper::{self, Reason, Request as HelperRequest, Unreachable};
 use crate::host::{Query, Runner};
 use crate::maintenance::{self, Observed, Op};
-use crate::view::{self, Control, Maintenance};
+use crate::view::{self, Control, Maintenance, Outcome};
 use crate::zpool::ReadError;
 
 /// A reviewed operation waiting for Apply, with the state it was planned from.
@@ -63,23 +64,14 @@ pub(super) struct PreviewForm {
 /// Build a plan from a fresh reading and show what Apply would run.
 pub(super) async fn preview<R: Runner, V: Verifier>(
     State(app): State<Arc<App<R, V>>>,
-    headers: HeaderMap,
+    session: WriteSession,
     Path(pool): Path<String>,
-    Form(form): Form<PreviewForm>,
+    ValidForm(form): ValidForm<PreviewForm>,
 ) -> Response {
-    let Some(session) = token(&headers)
-        .filter(|_| app.signed_in(&headers))
-        .map(str::to_owned)
-    else {
-        return unauthenticated();
-    };
-    let Some(socket) = app.writes.get() else {
-        return (StatusCode::FORBIDDEN, "serve runs with --read-only.\n").into_response();
-    };
     let (Some(op), true) = (Op::parse(&form.op), maintenance::valid_pool_name(&pool)) else {
         return (StatusCode::BAD_REQUEST, "Unknown operation or pool name.\n").into_response();
     };
-    planned(&app, &session, socket, op, &pool).await
+    planned(&app, &session.token, &session.socket, op, &pool).await
 }
 
 async fn planned<R: Runner, V: Verifier>(
@@ -89,7 +81,7 @@ async fn planned<R: Runner, V: Verifier>(
     op: Op,
     pool: &str,
 ) -> Response {
-    let mut outcome = blank(pool, "Review");
+    let mut outcome = Outcome::pool(pool, "Review");
     let (preview, observed) = match crate::preview::maintenance(&app.runner, op, pool).await {
         Ok(previewed) => previewed,
         Err(refusal) => {
@@ -148,30 +140,22 @@ pub(super) struct ApplyForm {
 /// Apply a plan once, after checking it is this session's, recent and still true.
 pub(super) async fn apply<R: Runner, V: Verifier>(
     State(app): State<Arc<App<R, V>>>,
-    headers: HeaderMap,
-    Form(form): Form<ApplyForm>,
+    session: WriteSession,
+    ValidForm(form): ValidForm<ApplyForm>,
 ) -> Response {
-    let Some(session) = token(&headers)
-        .filter(|_| app.signed_in(&headers))
-        .map(str::to_owned)
-    else {
-        return unauthenticated();
-    };
-    let Some(socket) = app.writes.get() else {
-        return (StatusCode::FORBIDDEN, "serve runs with --read-only.\n").into_response();
-    };
+    let (socket, session) = (&session.socket, session.token);
     // Another session can neither use nor discard a plan.
     let plan = match app.plans.take(&form.plan, &session, "") {
         Taken::Ready(plan) => plan,
         Taken::Expired(plan) => {
-            let mut outcome = blank(&plan.pool, plan.op.label(&plan.expect));
+            let mut outcome = Outcome::pool(&plan.pool, plan.op.label(&plan.expect));
             outcome.problem = Some("The preview is older than two minutes. Nothing ran.".into());
             outcome.retry = Some(Control::new(&plan.pool, plan.op, &plan.expect));
             return app.outcome(StatusCode::CONFLICT, outcome).await;
         }
         // Maintenance plans never ask for a typed name.
         Taken::Missing | Taken::Unconfirmed(_) => {
-            let mut outcome = blank("", "Plan not available");
+            let mut outcome = Outcome::pool("", "Plan not available");
             outcome.problem = Some(
                 "This plan was already applied, belongs to another session or no longer exists. Nothing ran."
                     .into(),
@@ -180,7 +164,7 @@ pub(super) async fn apply<R: Runner, V: Verifier>(
         }
     };
     let retry = |observed: &Observed| Some(Control::new(&plan.pool, plan.op, observed));
-    let mut outcome = blank(&plan.pool, plan.op.label(&plan.expect));
+    let mut outcome = Outcome::pool(&plan.pool, plan.op.label(&plan.expect));
     match app.observe(&plan.pool).await {
         Ok(Some(now)) if now == plan.expect => {}
         Ok(Some(now)) => {

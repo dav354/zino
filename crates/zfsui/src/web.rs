@@ -29,7 +29,7 @@ use crate::session::{IDLE, LIFETIME, Sessions};
 use crate::view::{self, Frame, Outcome, Panel};
 use crate::zpool::ReadError;
 
-mod auth;
+pub(crate) mod auth;
 mod datasets;
 mod demo;
 mod maintenance;
@@ -475,22 +475,31 @@ impl<R: Runner, V: Verifier> App<R, V> {
     }
 }
 
-fn blank(pool: &str, heading: &str) -> Outcome {
-    Outcome {
-        heading: heading.into(),
-        problem: None,
-        message: None,
-        pool: pool.into(),
-        dataset: None,
-        apply: "/maintenance/apply",
-        state_title: "Observed state",
-        state: Vec::new(),
-        command: None,
-        plan: None,
-        confirm: None,
-        passphrase: false,
-        repeat_passphrase: false,
-        retry: None,
+/// A form body; any malformed or unexpected field is one plain 400.
+pub(crate) struct ValidForm<T>(pub(crate) T);
+
+impl<T: serde::de::DeserializeOwned, S: Send + Sync> axum::extract::FromRequest<S>
+    for ValidForm<T>
+{
+    type Rejection = Response;
+
+    async fn from_request(request: Request, state: &S) -> Result<Self, Self::Rejection> {
+        axum::Form::<T>::from_request(request, state)
+            .await
+            .map(|axum::Form(form)| Self(form))
+            .map_err(|_| (StatusCode::BAD_REQUEST, "Invalid form.\n").into_response())
+    }
+}
+
+/// An HTML checkbox: absent is false, `on` is true, anything else is invalid.
+pub(crate) fn checkbox<'de, D: serde::Deserializer<'de>>(field: D) -> Result<bool, D::Error> {
+    use serde::Deserialize;
+    match Option::<String>::deserialize(field)?.as_deref() {
+        None => Ok(false),
+        Some("on") => Ok(true),
+        Some(_) => Err(serde::de::Error::custom(
+            "a checkbox is either absent or on",
+        )),
     }
 }
 

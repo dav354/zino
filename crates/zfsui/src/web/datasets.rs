@@ -4,12 +4,13 @@
 //! to the helper's grant. Apply re-reads, then the helper checks everything
 //! again as root. Forms work without JavaScript.
 
-use super::{App, Verifier, blank, refusal, token};
+use super::{App, Verifier, refusal};
 use crate::helper::{self, DatasetRequest, Grant, Payload, Reason, Unreachable};
 use crate::host::Runner;
 use crate::preview::{self, Work};
 use crate::view::Outcome;
-use axum::http::HeaderMap;
+use axum::http::StatusCode;
+use axum::response::Response;
 
 mod compare;
 mod destructive;
@@ -26,24 +27,23 @@ pub(super) use keys::preview_key;
 pub(super) use restore::preview_restore;
 pub(super) use review::{apply, status};
 
-fn session<R: Runner, V: Verifier>(app: &App<R, V>, headers: &HeaderMap) -> Option<String> {
-    token(headers)
-        .filter(|_| app.signed_in(headers))
-        .map(str::to_owned)
-}
-
 /// A reviewed change waiting for Apply, with the grant it was planned under.
 pub(super) struct Pending {
     grant: Grant,
     work: Work,
 }
 
-fn page(dataset: &str, heading: String) -> Outcome {
-    Outcome {
-        dataset: Some(dataset.into()),
-        apply: "/changes/apply",
-        state_title: "Effect",
-        ..blank(dataset.split('/').next().unwrap_or(dataset), &heading)
+impl<R: Runner, V: Verifier> App<R, V> {
+    /// The helper's grant for `dataset`, or the page that explains why there is none.
+    async fn granted(&self, dataset: &str, heading: impl Into<String>) -> Result<Grant, Response> {
+        match access(self, dataset).await {
+            Ok(grant) => Ok(grant),
+            Err(note) => {
+                let mut outcome = Outcome::dataset(dataset, heading);
+                outcome.problem = Some(note);
+                Err(self.outcome(StatusCode::SERVICE_UNAVAILABLE, outcome).await)
+            }
+        }
     }
 }
 

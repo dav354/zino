@@ -1,16 +1,17 @@
 //! Bind a reviewed change to a session and recheck it before Apply.
 
-use super::{Pending, access, page, session};
+use super::Pending;
 use crate::change::{Passphrase, in_subtree};
 use crate::format::rfc3339;
 use crate::helper::{self, Grant, Payload, Reason, Unreachable};
 use crate::host::Runner;
 use crate::preview::{self, Refusal, Refused, Work, create::create};
 use crate::view::Outcome;
-use crate::web::{App, Verifier, blank, plans::Taken, refusal, unauthenticated};
-use axum::extract::{Form, State, rejection::FormRejection};
-use axum::http::{HeaderMap, StatusCode};
-use axum::response::{IntoResponse, Response};
+use crate::web::auth::WriteSession;
+use crate::web::{App, ValidForm, Verifier, plans::Taken, refusal};
+use axum::extract::State;
+use axum::http::StatusCode;
+use axum::response::Response;
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
@@ -100,22 +101,22 @@ pub(super) async fn review_granted<R: Runner, V: Verifier>(
     let (work, preview) = match previewed {
         Ok(previewed) => previewed,
         Err(refusal) => {
-            let mut outcome = page(dataset, refusal.heading);
+            let mut outcome = Outcome::dataset(dataset, refusal.heading);
             outcome.problem = Some(refusal.problem);
             outcome.state = refusal.state;
             return app.outcome(status(refusal.kind), outcome).await;
         }
     };
-    let mut outcome = page(dataset, preview.heading);
+    let mut outcome = Outcome::dataset(dataset, preview.heading);
     let fail = |mut outcome: Outcome, status: StatusCode, problem: String| async move {
         outcome.problem = Some(problem);
         app.outcome(status, outcome).await
     };
     let grant = match grant {
         Some(grant) => grant,
-        None => match access(app, dataset).await {
+        None => match app.granted(dataset, outcome.heading.clone()).await {
             Ok(grant) => grant,
-            Err(note) => return fail(outcome, StatusCode::SERVICE_UNAVAILABLE, note).await,
+            Err(page) => return page,
         },
     };
     if let Work::Clone(plan) = &work
@@ -190,38 +191,23 @@ impl ApplyForm {
 
 pub(in crate::web) async fn apply<R: Runner, V: Verifier>(
     State(app): State<std::sync::Arc<App<R, V>>>,
-    headers: HeaderMap,
-    form: Result<Form<ApplyForm>, FormRejection>,
+    session: WriteSession,
+    ValidForm(form): ValidForm<ApplyForm>,
 ) -> Response {
-    let Some(session) = session(&app, &headers) else {
-        return unauthenticated();
-    };
-    let Some(socket) = app.writes.get() else {
-        return (StatusCode::FORBIDDEN, "serve runs with --read-only.\n").into_response();
-    };
-    let Form(form) = match form {
-        Ok(form) => form,
-        Err(error) => {
-            return (error.status(), "Invalid Apply form. Nothing ran.\n").into_response();
-        }
-    };
+    let (socket, session) = (&session.socket, session.token);
     let pending = match app.changes.take(&form.plan, &session, &form.confirm) {
         Taken::Ready(pending) => pending,
         Taken::Expired(pending) => {
-            let mut outcome = page(pending.work.dataset(), pending.work.label());
+            let mut outcome = Outcome::dataset(pending.work.dataset(), pending.work.label());
             outcome.problem = Some("The preview is older than two minutes. Nothing ran.".into());
             return app.outcome(StatusCode::CONFLICT, outcome).await;
         }
         // The typed text is not shown again; a fresh review asks for it anew.
         Taken::Unconfirmed(pending) => {
             let dataset = pending.work.dataset().to_owned();
-            let grant = match access(&app, &dataset).await {
+            let grant = match app.granted(&dataset, pending.work.label()).await {
                 Ok(grant) => grant,
-                Err(note) => {
-                    let mut outcome = page(&dataset, pending.work.label());
-                    outcome.problem = Some(note);
-                    return app.outcome(StatusCode::SERVICE_UNAVAILABLE, outcome).await;
-                }
+                Err(page) => return page,
             };
             let planned = replan(&app, &pending.work, &grant).await;
             let notice = "The typed name did not match. Nothing ran. Review the plan and type the name again.";
@@ -229,7 +215,7 @@ pub(in crate::web) async fn apply<R: Runner, V: Verifier>(
                 .await;
         }
         Taken::Missing => {
-            let mut outcome = blank("", "Plan not available");
+            let mut outcome = Outcome::pool("", "Plan not available");
             outcome.problem = Some(
                 "This plan was already applied, belongs to another session or no longer exists. Nothing ran."
                     .into(),
@@ -239,7 +225,7 @@ pub(in crate::web) async fn apply<R: Runner, V: Verifier>(
     };
     let work = &pending.work;
     let dataset = work.dataset().to_owned();
-    let mut outcome = page(&dataset, work.label());
+    let mut outcome = Outcome::dataset(&dataset, work.label());
     let passphrase = match form.secret(work) {
         Ok(secret) => secret,
         Err(problem) => {

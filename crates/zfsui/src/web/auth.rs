@@ -102,3 +102,29 @@ pub(super) async fn keepalive<R: Runner, V: Verifier>(
     }
     StatusCode::NO_CONTENT.into_response()
 }
+
+/// A signed-in session in a `serve` that offers writes through the helper.
+pub(crate) struct WriteSession {
+    pub(crate) token: String,
+    pub(crate) socket: std::path::PathBuf,
+}
+
+impl<R: Runner, V: Verifier> axum::extract::FromRequestParts<Arc<App<R, V>>> for WriteSession {
+    type Rejection = Response;
+
+    async fn from_request_parts(
+        parts: &mut axum::http::request::Parts,
+        app: &Arc<App<R, V>>,
+    ) -> Result<Self, Self::Rejection> {
+        let token = token(&parts.headers)
+            .filter(|_| app.signed_in(&parts.headers))
+            .ok_or_else(unauthenticated)?;
+        let socket = app.writes.get().ok_or_else(|| {
+            (StatusCode::FORBIDDEN, "serve runs with --read-only.\n").into_response()
+        })?;
+        Ok(Self {
+            token: token.to_owned(),
+            socket: socket.clone(),
+        })
+    }
+}

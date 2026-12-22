@@ -1,6 +1,6 @@
 //! Render the available actions and turn submitted forms into preview requests.
 
-use super::{access, review::review, session};
+use super::{access, review::review};
 use crate::change::{SETTINGS, Setting, Volume};
 use crate::dataset;
 use crate::discovery::Discovery;
@@ -8,9 +8,10 @@ use crate::host::{Query, Runner};
 use crate::preview::create::{PRESETS, Preset, create};
 use crate::preview::{self, Work};
 use crate::view::{Changes, CreateField, CreateForm};
-use crate::web::{App, Verifier, unauthenticated};
-use axum::extract::{Form, State};
-use axum::http::{HeaderMap, StatusCode};
+use crate::web::auth::WriteSession;
+use crate::web::{App, ValidForm, Verifier, checkbox};
+use axum::extract::State;
+use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
 
@@ -114,20 +115,15 @@ pub(in crate::web) struct CreateInput {
     recordsize: Option<String>,
     quota: Option<String>,
     reservation: Option<String>,
-    encrypted: Option<String>,
+    #[serde(default, deserialize_with = "checkbox")]
+    encrypted: bool,
 }
 
 pub(in crate::web) async fn preview_create<R: Runner, V: Verifier>(
     State(app): State<std::sync::Arc<App<R, V>>>,
-    headers: HeaderMap,
-    Form(form): Form<CreateInput>,
+    session: WriteSession,
+    ValidForm(form): ValidForm<CreateInput>,
 ) -> Response {
-    let Some(session) = session(&app, &headers) else {
-        return unauthenticated();
-    };
-    if app.writes.get().is_none() {
-        return (StatusCode::FORBIDDEN, "serve runs with --read-only.\n").into_response();
-    }
     let invalid = || {
         (
             StatusCode::BAD_REQUEST,
@@ -167,11 +163,6 @@ pub(in crate::web) async fn preview_create<R: Runner, V: Verifier>(
     .filter_map(|(s, value)| Some((s, value.filter(|v| !v.is_empty())?)))
     .collect();
     let name = format!("{}/{}", form.dataset, form.name);
-    let encrypted = match form.encrypted.as_deref() {
-        Some("on") => true,
-        None => false,
-        Some(_) => return (StatusCode::BAD_REQUEST, "Invalid form.\n").into_response(),
-    };
     let planned = create(
         &app.runner,
         &form.dataset,
@@ -179,39 +170,29 @@ pub(in crate::web) async fn preview_create<R: Runner, V: Verifier>(
         preset,
         volume,
         properties,
-        encrypted,
+        form.encrypted,
     )
     .await;
-    review(&app, &session, &form.dataset, planned, None).await
+    review(&app, &session.token, &form.dataset, planned, None).await
 }
 
 #[derive(Deserialize)]
 pub(in crate::web) struct SnapshotForm {
     dataset: String,
     name: String,
-    recursive: Option<String>,
+    #[serde(default, deserialize_with = "checkbox")]
+    recursive: bool,
 }
 
 pub(in crate::web) async fn preview_snapshot<R: Runner, V: Verifier>(
     State(app): State<std::sync::Arc<App<R, V>>>,
-    headers: HeaderMap,
-    Form(form): Form<SnapshotForm>,
+    session: WriteSession,
+    ValidForm(form): ValidForm<SnapshotForm>,
 ) -> Response {
-    let Some(session) = session(&app, &headers) else {
-        return unauthenticated();
-    };
-    if app.writes.get().is_none() {
-        return (StatusCode::FORBIDDEN, "serve runs with --read-only.\n").into_response();
-    }
-    let recursive = match form.recursive.as_deref() {
-        None => false,
-        Some("on") => true,
-        Some(_) => return (StatusCode::BAD_REQUEST, "Invalid form.\n").into_response(),
-    };
-    let planned = preview::snapshot(&app.runner, &form.dataset, recursive, &form.name)
+    let planned = preview::snapshot(&app.runner, &form.dataset, form.recursive, &form.name)
         .await
         .map(Work::Snapshot);
-    review(&app, &session, &form.dataset, planned, None).await
+    review(&app, &session.token, &form.dataset, planned, None).await
 }
 
 #[derive(Deserialize)]
@@ -223,15 +204,9 @@ pub(in crate::web) struct CloneForm {
 
 pub(in crate::web) async fn preview_clone<R: Runner, V: Verifier>(
     State(app): State<std::sync::Arc<App<R, V>>>,
-    headers: HeaderMap,
-    Form(form): Form<CloneForm>,
+    session: WriteSession,
+    ValidForm(form): ValidForm<CloneForm>,
 ) -> Response {
-    let Some(session) = session(&app, &headers) else {
-        return unauthenticated();
-    };
-    if app.writes.get().is_none() {
-        return (StatusCode::FORBIDDEN, "serve runs with --read-only.\n").into_response();
-    }
     let Some(snapshot) = dataset::SnapshotName::parse(&form.snapshot) else {
         return (
             StatusCode::BAD_REQUEST,
@@ -240,7 +215,14 @@ pub(in crate::web) async fn preview_clone<R: Runner, V: Verifier>(
             .into_response();
     };
     let planned = preview::clone::clone_snapshot(&app.runner, &form.snapshot, &form.target).await;
-    review(&app, &session, snapshot.dataset().as_str(), planned, None).await
+    review(
+        &app,
+        &session.token,
+        snapshot.dataset().as_str(),
+        planned,
+        None,
+    )
+    .await
 }
 
 #[derive(Deserialize)]
@@ -254,15 +236,9 @@ pub(in crate::web) struct PropertyForm {
 
 pub(in crate::web) async fn preview_property<R: Runner, V: Verifier>(
     State(app): State<std::sync::Arc<App<R, V>>>,
-    headers: HeaderMap,
-    Form(form): Form<PropertyForm>,
+    session: WriteSession,
+    ValidForm(form): ValidForm<PropertyForm>,
 ) -> Response {
-    let Some(session) = session(&app, &headers) else {
-        return unauthenticated();
-    };
-    if app.writes.get().is_none() {
-        return (StatusCode::FORBIDDEN, "serve runs with --read-only.\n").into_response();
-    }
     let Some(setting) = Setting::parse(&form.property) else {
         return (StatusCode::BAD_REQUEST, "Unknown property.\n").into_response();
     };
@@ -275,5 +251,5 @@ pub(in crate::web) async fn preview_property<R: Runner, V: Verifier>(
     let planned = preview::property(&app.runner, &form.dataset, setting, action)
         .await
         .map(Work::Property);
-    review(&app, &session, &form.dataset, planned, None).await
+    review(&app, &session.token, &form.dataset, planned, None).await
 }
