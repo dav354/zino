@@ -31,4 +31,4 @@
 
 ## Impact
 
-New typed dataset requests, helper file access and secret input, new forms and CLI previews for each operation. No new runtime dependency is expected: `openat2` can be declared like the [in-tree PAM binding](../../../docs/decisions/0014-pam-binding.md). A crate such as `rustix` would need an ADR. See the [design](design.md) and [tasks](tasks.md).
+New typed dataset requests, helper file access and secret input, new forms and CLI previews for each operation. System calls such as `openat2` come from `libc` ([ADR 0027](../../../docs/decisions/0027-libc-for-system-calls.md)). See the [design](design.md) and [tasks](tasks.md).

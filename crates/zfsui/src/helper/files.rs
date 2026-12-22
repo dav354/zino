@@ -1,72 +1,42 @@
 //! Linux descriptor-relative file access for the privileged adapter.
 #![deny(clippy::undocumented_unsafe_blocks)]
 
-use std::ffi::{CString, c_char, c_int, c_long};
+use std::ffi::CString;
 use std::fs::{File, FileTimes, Metadata, Permissions};
 use std::io::{self, Read, Seek, Write};
 use std::os::fd::{AsRawFd, FromRawFd, RawFd};
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::time::Instant;
 
+use libc::{AT_FDCWD, RESOLVE_BENEATH, RESOLVE_NO_SYMLINKS, RESOLVE_NO_XDEV};
+
 use super::Reason;
 use crate::change::Passphrase;
 use crate::dataset::{FileFacts, RestoreInput, RestoreNames, restore::MAX_RESTORE_BYTES};
 
-const AT_FDCWD: RawFd = -100;
-const AT_EMPTY_PATH: c_int = 0x1000;
-const RDONLY: u64 = 0;
-const RDWR: u64 = 2;
-const NONBLOCK: u64 = 0o4000;
-const PATH: u64 = 0o10000000;
-const CLOEXEC: u64 = 0o2000000;
-#[cfg(any(target_arch = "aarch64", target_arch = "arm"))]
-const DIRECTORY: u64 = 0o40000;
-#[cfg(not(any(target_arch = "aarch64", target_arch = "arm")))]
-const DIRECTORY: u64 = 0o200000;
-const TMPFILE: u64 = 0o20000000 | DIRECTORY;
-const NO_XDEV: u64 = 0x01;
-const NO_SYMLINKS: u64 = 0x04;
-const BENEATH: u64 = 0x08;
-const INSIDE: u64 = BENEATH | NO_SYMLINKS | NO_XDEV;
-
-#[repr(C)]
-struct OpenHow {
-    flags: u64,
-    mode: u64,
-    resolve: u64,
-}
-
-unsafe extern "C" {
-    fn syscall(number: c_long, ...) -> c_long;
-    fn fchown(fd: c_int, owner: u32, group: u32) -> c_int;
-    fn fremovexattr(fd: c_int, name: *const c_char) -> c_int;
-    fn linkat(
-        from: c_int,
-        old: *const c_char,
-        to: c_int,
-        new: *const c_char,
-        flags: c_int,
-    ) -> c_int;
-}
+const RDONLY: u64 = libc::O_RDONLY as u64;
+const RDWR: u64 = libc::O_RDWR as u64;
+const NONBLOCK: u64 = libc::O_NONBLOCK as u64;
+const PATH: u64 = libc::O_PATH as u64;
+const DIRECTORY: u64 = libc::O_DIRECTORY as u64;
+const TMPFILE: u64 = libc::O_TMPFILE as u64;
+const INSIDE: u64 = RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS | RESOLVE_NO_XDEV;
 
 fn open(dir: RawFd, name: &str, flags: u64, resolve: u64, mode: u64) -> io::Result<File> {
-    if !cfg!(any(target_arch = "x86_64", target_arch = "aarch64")) {
-        return Err(io::ErrorKind::Unsupported.into());
-    }
     let name = CString::new(name)?;
-    let how = OpenHow {
-        flags: flags | CLOEXEC,
-        mode,
-        resolve,
-    };
-    // SAFETY: Linux openat2 on these architectures takes a live C string and open_how.
+    // SAFETY: open_how is plain integers, so all zeroes is a valid value.
+    let mut how: libc::open_how = unsafe { std::mem::zeroed() };
+    how.flags = flags | libc::O_CLOEXEC as u64;
+    how.mode = mode;
+    how.resolve = resolve;
+    // SAFETY: openat2 takes a live C string and a live open_how of the given size.
     let fd = unsafe {
-        syscall(
-            437,
+        libc::syscall(
+            libc::SYS_openat2,
             dir,
             name.as_ptr(),
-            &how as *const OpenHow,
-            size_of::<OpenHow>(),
+            &raw const how,
+            size_of::<libc::open_how>(),
         )
     };
     if fd < 0 {
@@ -78,7 +48,8 @@ fn open(dir: RawFd, name: &str, flags: u64, resolve: u64, mode: u64) -> io::Resu
 
 /// Pin the configured key file without opening its data for reading.
 pub(super) fn key_file(path: &str) -> Result<File, Reason> {
-    let file = open(AT_FDCWD, path, PATH, NO_SYMLINKS, 0).map_err(|_| Reason::UnsafeKeyFile)?;
+    let file =
+        open(AT_FDCWD, path, PATH, RESOLVE_NO_SYMLINKS, 0).map_err(|_| Reason::UnsafeKeyFile)?;
     let meta = file.metadata().map_err(|_| Reason::UnsafeKeyFile)?;
     (meta.is_file()
         && meta.uid() == 0
@@ -162,8 +133,8 @@ fn live_directory(loc: &str, names: &RestoreNames<'_>) -> Result<(File, File), R
     if !loc.starts_with('/') {
         return Err(Reason::UnsafeFile);
     }
-    let live =
-        open(AT_FDCWD, loc, PATH | DIRECTORY, NO_SYMLINKS, 0).map_err(|_| Reason::UnsafeFile)?;
+    let live = open(AT_FDCWD, loc, PATH | DIRECTORY, RESOLVE_NO_SYMLINKS, 0)
+        .map_err(|_| Reason::UnsafeFile)?;
     let dir = open(
         live.as_raw_fd(),
         names.directory,
@@ -184,7 +155,7 @@ fn inspect(input: &RestoreInput, loc: &str) -> Result<Opened, Reason> {
         live.as_raw_fd(),
         &mounted,
         RDONLY | DIRECTORY,
-        BENEATH | NO_SYMLINKS,
+        RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS,
         0,
     )
     .map_err(|_| Reason::UnsafeFile)?;
@@ -256,13 +227,13 @@ fn verify_metadata(meta: &Metadata, expected: &FileFacts) -> bool {
 fn prepare(file: &File, source: &Metadata, target: &FileFacts) -> io::Result<()> {
     let fd = file.as_raw_fd();
     // SAFETY: The descriptor owns the unnamed staging inode.
-    if unsafe { fchown(fd, target.uid, target.gid) } != 0 {
+    if unsafe { libc::fchown(fd, target.uid, target.gid) } != 0 {
         return Err(io::Error::last_os_error());
     }
     // SAFETY: The descriptor is live and the attribute name is a static C string.
-    if unsafe { fremovexattr(fd, c"system.posix_acl_access".as_ptr()) } != 0 {
+    if unsafe { libc::fremovexattr(fd, c"system.posix_acl_access".as_ptr()) } != 0 {
         let error = io::Error::last_os_error();
-        if !matches!(error.raw_os_error(), Some(61 | 95)) {
+        if !matches!(error.raw_os_error(), Some(libc::ENODATA | libc::EOPNOTSUPP)) {
             return Err(error);
         }
     }
@@ -303,12 +274,12 @@ impl Staged {
         }
         // SAFETY: Both descriptors remain live and both path arguments are C strings.
         if unsafe {
-            linkat(
+            libc::linkat(
                 self.file.as_raw_fd(),
                 c"".as_ptr(),
                 dir.as_raw_fd(),
                 self.target.as_ptr(),
-                AT_EMPTY_PATH,
+                libc::AT_EMPTY_PATH,
             )
         } == 0
         {

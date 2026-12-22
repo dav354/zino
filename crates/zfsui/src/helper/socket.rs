@@ -110,14 +110,11 @@ pub async fn serve(
     let _ = std::fs::remove_file(&listen.socket);
 }
 
-unsafe extern "C" {
-    fn recv(fd: std::ffi::c_int, buffer: *mut u8, len: usize, flags: std::ffi::c_int) -> isize;
-}
-
 fn connected(stream: &UnixStream) -> bool {
-    let mut byte = 0;
+    let mut byte = 0_u8;
+    let flags = libc::MSG_PEEK | libc::MSG_DONTWAIT;
     // SAFETY: The socket and one-byte buffer are live; MSG_PEEK | MSG_DONTWAIT consumes nothing.
-    let result = unsafe { recv(stream.as_raw_fd(), &mut byte, 1, 0x02 | 0x40) };
+    let result = unsafe { libc::recv(stream.as_raw_fd(), (&raw mut byte).cast(), 1, flags) };
     result < 0 && io::Error::last_os_error().kind() == io::ErrorKind::WouldBlock
 }
 

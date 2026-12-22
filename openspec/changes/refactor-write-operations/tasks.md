@@ -5,7 +5,7 @@
 ## 2. Foundations
 
 - [x] 2.1 Add `just cov` and `just mutants` with matching LLVM tools and `cargo-mutants` in the dev shell.
-- [ ] 2.2 Replace hand-written C declarations with `libc` (ADR 0027).
+- [x] 2.2 Replace hand-written C declarations with `libc` (ADR 0027).
 
 ## 3. Helper
 

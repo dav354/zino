@@ -1,7 +1,7 @@
 //! Foreground login for the invoking account through Linux-PAM.
 //!
 //! See ADR 0013 for the policy and ADR 0014 for the binding. All PAM and NSS
-//! FFI lives in this module.
+//! FFI lives in this module; C library declarations come from `libc` (ADR 0027).
 #![deny(clippy::undocumented_unsafe_blocks)]
 
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
@@ -29,7 +29,6 @@ const PAM_PROMPT_ECHO_OFF: c_int = 1;
 const PAM_ERROR_MSG: c_int = 3;
 const PAM_TEXT_INFO: c_int = 4;
 const PAM_MAX_NUM_MSG: usize = 32;
-const ERANGE: c_int = 34;
 
 #[repr(C)]
 struct PamMessage {
@@ -61,18 +60,6 @@ struct PamHandle {
     _opaque: [u8; 0],
 }
 
-// glibc's struct passwd on Linux.
-#[repr(C)]
-struct Passwd {
-    pw_name: *mut c_char,
-    pw_passwd: *mut c_char,
-    pw_uid: u32,
-    pw_gid: u32,
-    pw_gecos: *mut c_char,
-    pw_dir: *mut c_char,
-    pw_shell: *mut c_char,
-}
-
 #[link(name = "pam")]
 unsafe extern "C" {
     fn pam_start(
@@ -84,20 +71,6 @@ unsafe extern "C" {
     fn pam_authenticate(handle: *mut PamHandle, flags: c_int) -> c_int;
     fn pam_acct_mgmt(handle: *mut PamHandle, flags: c_int) -> c_int;
     fn pam_end(handle: *mut PamHandle, status: c_int) -> c_int;
-}
-
-unsafe extern "C" {
-    fn calloc(count: usize, size: usize) -> *mut c_void;
-    fn free(ptr: *mut c_void);
-    fn getuid() -> u32;
-    fn geteuid() -> u32;
-    fn getpwuid_r(
-        uid: u32,
-        pwd: *mut Passwd,
-        buf: *mut c_char,
-        len: usize,
-        result: *mut *mut Passwd,
-    ) -> c_int;
 }
 
 /// The only identity foreground mode accepts.
@@ -163,7 +136,7 @@ impl Drop for Password {
 /// Check process privileges without consulting NSS or PAM in demo mode.
 pub fn unprivileged_uid() -> Result<u32, AccountError> {
     // SAFETY: both UID queries have no preconditions and cannot fail.
-    let (uid, effective) = unsafe { (getuid(), geteuid()) };
+    let (uid, effective) = unsafe { (libc::getuid(), libc::geteuid()) };
     if uid == 0 || effective == 0 {
         return Err(AccountError::Root);
     }
@@ -178,7 +151,7 @@ pub fn invoking_account() -> Result<Account, AccountError> {
 /// Whether the process runs with root's real and effective UID, as under `sudo`.
 pub fn running_as_root() -> bool {
     // SAFETY: both UID queries have no preconditions and cannot fail.
-    unsafe { getuid() == 0 && geteuid() == 0 }
+    unsafe { libc::getuid() == 0 && libc::geteuid() == 0 }
 }
 
 /// Look up a non-root account by UID through NSS.
@@ -189,11 +162,12 @@ pub fn account(uid: u32) -> Result<Account, AccountError> {
     let mut len = 1024;
     loop {
         let mut buf = vec![0 as c_char; len];
-        let mut pwd = MaybeUninit::<Passwd>::uninit();
+        let mut pwd = MaybeUninit::<libc::passwd>::uninit();
         let mut found = ptr::null_mut();
         // SAFETY: every pointer refers to live, writable storage of the stated size.
-        let rc = unsafe { getpwuid_r(uid, pwd.as_mut_ptr(), buf.as_mut_ptr(), len, &mut found) };
-        if rc == ERANGE && len < 1 << 20 {
+        let rc =
+            unsafe { libc::getpwuid_r(uid, pwd.as_mut_ptr(), buf.as_mut_ptr(), len, &mut found) };
+        if rc == libc::ERANGE && len < 1 << 20 {
             len *= 2;
             continue;
         }
@@ -284,7 +258,7 @@ unsafe extern "C" fn converse(
     // SAFETY: `data` is the `Answer` that `verify` keeps alive during the PAM transaction.
     let answer = unsafe { &mut *data.cast::<Answer<'_>>() };
     // SAFETY: PAM frees the array with free(); calloc zeroes every `resp` pointer.
-    let out = unsafe { calloc(count, size_of::<PamResponse>()) }.cast::<PamResponse>();
+    let out = unsafe { libc::calloc(count, size_of::<PamResponse>()) }.cast::<PamResponse>();
     if out.is_null() {
         return PAM_BUF_ERR;
     }
@@ -298,7 +272,7 @@ unsafe extern "C" fn converse(
             Some(PAM_PROMPT_ECHO_OFF) if !answer.used => {
                 let len = answer.password.len();
                 // SAFETY: room for the password and a NUL; PAM wipes and frees it.
-                let copy = unsafe { calloc(len + 1, 1) }.cast::<u8>();
+                let copy = unsafe { libc::calloc(len + 1, 1) }.cast::<u8>();
                 if copy.is_null() {
                     // SAFETY: `out` holds `count` responses allocated above.
                     unsafe { release(out, count) };
@@ -339,11 +313,11 @@ unsafe fn release(out: *mut PamResponse, count: usize) {
                 unsafe { ptr::write_volatile(resp.add(j), 0) };
             }
             // SAFETY: allocated with calloc and not yet freed.
-            unsafe { free(resp.cast()) };
+            unsafe { libc::free(resp.cast()) };
         }
     }
     // SAFETY: allocated with calloc and not yet freed.
-    unsafe { free(out.cast()) };
+    unsafe { libc::free(out.cast()) };
 }
 
 #[cfg(test)]
@@ -473,7 +447,7 @@ mod tests {
     #[test]
     fn the_invoking_account_matches_the_real_uid() {
         // SAFETY: getuid has no preconditions.
-        match (unsafe { getuid() }, invoking_account()) {
+        match (unsafe { libc::getuid() }, invoking_account()) {
             (0, result) => assert_eq!(result, Err(AccountError::Root)),
             (uid, result) => assert_eq!(result.unwrap().uid, uid),
         }
