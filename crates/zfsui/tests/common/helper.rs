@@ -7,10 +7,16 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use zfsui::helper::{Grant, Listen, Root};
+use std::sync::Arc;
+use std::time::Instant;
+use tokio::sync::oneshot;
+use zfsui::dataset::{FileFacts, RestoreInput};
+use zfsui::helper::{Grant, Listen, Publication, Reason, Root};
 use zfsui::host::{Query, Run};
 
 use super::{ok, stage};
+
+type RestoreGate = (oneshot::Sender<()>, oneshot::Receiver<()>);
 
 /// Answers status from a list of guest stages, one per call, and records every command.
 pub struct Fake {
@@ -22,6 +28,10 @@ pub struct Fake {
     /// Readings that replace the above once a `zfs` command ran.
     pub after_zfs: Mutex<HashMap<Query, Run>>,
     pub max_recordsize: Option<u64>,
+    pub restore_facts: Mutex<Result<FileFacts, Reason>>,
+    pub restore_error: Mutex<Option<Reason>>,
+    pub restore_gate: Mutex<Option<RestoreGate>>,
+    pub published: Arc<AtomicU32>,
 }
 
 impl Fake {
@@ -39,6 +49,10 @@ impl Fake {
             after_zfs: Mutex::new(HashMap::new()),
             // The guest read 16 MiB.
             max_recordsize: Some(16 << 20),
+            restore_facts: Mutex::new(Err(Reason::UnsafeFile)),
+            restore_error: Mutex::new(None),
+            restore_gate: Mutex::new(None),
+            published: Arc::new(AtomicU32::new(0)),
         }
     }
 
@@ -106,6 +120,38 @@ impl Root for Fake {
         let after = std::mem::take(&mut *self.after_zfs.lock().unwrap());
         self.readings.lock().unwrap().extend(after);
         self.command.clone()
+    }
+
+    async fn inspect_file(&self, _: RestoreInput, _: String) -> Result<FileFacts, Reason> {
+        self.restore_facts.lock().unwrap().clone()
+    }
+
+    async fn stage_file(
+        &self,
+        _: RestoreInput,
+        _: String,
+        expected: FileFacts,
+        deadline: Instant,
+    ) -> Result<Publication, Reason> {
+        if let Some(reason) = *self.restore_error.lock().unwrap() {
+            return Err(reason);
+        }
+        if self.restore_facts.lock().unwrap().as_ref() != Ok(&expected) {
+            return Err(Reason::Stale);
+        }
+        let gate = self.restore_gate.lock().unwrap().take();
+        if let Some((staging, resume)) = gate {
+            staging.send(()).map_err(|_| Reason::RestoreFailed)?;
+            resume.await.map_err(|_| Reason::RestoreFailed)?;
+        }
+        let published = self.published.clone();
+        Ok(Publication::new(move |connected| {
+            if !connected() || Instant::now() >= deadline {
+                return Err(Reason::RestoreTimeout);
+            }
+            published.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        }))
     }
 
     async fn max_recordsize(&self) -> Option<u64> {

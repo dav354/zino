@@ -136,7 +136,7 @@ case $scenario in
           "observe", "observe", "observe", "observe", "peer", "helper-ro", "helper-stop",
           "datasets", "observe", "observe", "observe", "observe", "ssh-atime", "observe",
           "observe", "observe", "observe", "observe", "observe",
-          "lifecycle-setup", "observe", "lifecycle-add-snapshot", "observe", "observe",
+          "lifecycle-setup", "lifecycle-restore-race", "observe", "observe", "lifecycle-add-snapshot", "observe", "observe",
           "lifecycle-release", "lifecycle-add-bookmark", "lifecycle-remove-bookmark", "observe", "lifecycle-unbusy",
           "replace-root", "datasets-stop", "empty"] and
         .helper_exits == [0, 0, 0] and
@@ -179,6 +179,7 @@ case $scenario in
           test("op=dataset.create dataset=tank/media/too-large type=volume result=command_failed") and
           test("op=dataset.clone snapshot=tank/media@browser target=tank/media/check result=done") and
           ([scan("op=dataset.compare dataset=tank/media/docs result=done")] | length == 2) and
+          ([scan("op=dataset.restore result=done")] | length == 1) and
           test("op=dataset.destroy target=tank/media/old result=done") and
           test("op=dataset.destroy target=tank/media@clean result=done") and
           test("op=dataset.rollback target=tank/media/docs@latest result=done") and

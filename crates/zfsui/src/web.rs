@@ -221,6 +221,7 @@ pub fn router<R: Runner, V: Verifier>(app: Arc<App<R, V>>) -> Router {
         .route("/changes/create", post(datasets::preview_create::<R, V>))
         .route("/changes/clone", post(datasets::preview_clone::<R, V>))
         .route("/changes/compare", post(datasets::compare::<R, V>))
+        .route("/changes/restore", post(datasets::preview_restore::<R, V>))
         .route(
             "/changes/destructive",
             post(datasets::preview_destructive::<R, V>),
@@ -502,6 +503,20 @@ fn refusal(reason: Reason) -> &'static str {
         Reason::StatusFailed => "The helper could not read the native state. Nothing ran.",
         Reason::OutputLimit => {
             "The comparison exceeded the native output limit. Choose closer snapshots."
+        }
+        Reason::UnsafeFile => {
+            "Could not safely open a regular file and its destination directory. Symlinks, mount crossings, and setuid or setgid files are refused."
+        }
+        Reason::FileTooLarge => "The source exceeds the 1 GiB restore limit.",
+        Reason::NoSpace => {
+            "The filesystem does not have enough available space to restore the file."
+        }
+        Reason::DestinationExists => "The destination already exists. It was not overwritten.",
+        Reason::RestoreTimeout => {
+            "Restore stopped before publication because its deadline expired or the client disconnected."
+        }
+        Reason::RestoreFailed => {
+            "Could not stage, verify or publish the copy. No new file was published."
         }
         Reason::NotGranted => {
             "The running helper was not started with --datasets for this dataset, or with another one. Nothing ran."

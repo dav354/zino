@@ -78,7 +78,7 @@ Use the active task row or the pool page to pause or stop a scrub, suspend or ca
 
 #### Snapshots and dataset properties
 
-The plain `helper` command never changes datasets. Name one existing filesystem or volume to allow creation, snapshots, clones, property changes, destruction and rollback in that subtree, in addition to scrub and TRIM:
+The plain `helper` command never changes datasets. Name one existing filesystem or volume to allow creation, snapshots, clones, property changes, destruction, rollback, comparison and file restore in that subtree, in addition to scrub and TRIM:
 
 ```sh
 sudo /usr/local/bin/zfsui helper --datasets tank/media   # terminal 2
@@ -95,6 +95,7 @@ A pool name grants its whole dataset tree. Siblings such as `tank/media-old` are
 On a dataset page, **Changes** explains the missing access or offers these actions:
 
 - **Compare snapshots**: on a mounted filesystem, choose an older snapshot, then a newer one or the live dataset. The helper lists changes with paths relative to that filesystem. OpenZFS uses a temporary snapshot for a live comparison and removes it when the command ends. The comparison issues no Apply plan. The result reports the total and shows at most 1,000 entries within 256 KiB.
+- **Preview file restore**: choose a snapshot on a granted mounted filesystem, enter the file path relative to the snapshot, and choose a new filename in the same live directory. Review the size, available space and attributes. The helper verifies contents and metadata before the name appears. It never replaces an existing entry and refuses symlinks, mount crossings, setuid or setgid files, and files over 1 GiB. Extended attributes, ACLs and sparse regions are not preserved.
 
 - **Preview clone**: select a snapshot and enter the full name of a new dataset below a filesystem in the same grant. The clone is writable and keeps its origin snapshot from being removed. The helper checks the origin after creation. If `feature@livelist` is enabled on the pool, cloning activates it and can affect read-write import on older OpenZFS versions.
 - **Preview snapshot** names every snapshot to create. **Include descendants** adds one per descendant, created atomically by one `zfs snapshot` with the explicit list. A name already taken on any of them gets no plan.

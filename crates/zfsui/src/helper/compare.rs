@@ -74,5 +74,6 @@ pub(super) async fn compare(root: &impl Root, input: &Compare) -> Response {
         created: None,
         rows: None,
         comparison: Some(comparison),
+        restore: None,
     }
 }

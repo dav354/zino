@@ -1,0 +1,150 @@
+use super::*;
+use std::sync::atomic::Ordering;
+use zfsui::dataset::{FileFacts, RestoreInput};
+use zfsui::helper::{self, DatasetRequest, Reason};
+
+const SNAPSHOT: &str = "tank/media/photos@daily";
+const FORM: &str = "snapshot=tank/media/photos@daily&path=dir/report.txt&name=recovered.txt";
+
+fn fixture() -> Lab {
+    let lab = start(Helper::Granting(Some(media())));
+    lab.edit(Query::DatasetList, |doc| {
+        let props = &mut doc["datasets"]["tank/media/photos"]["properties"];
+        props["mounted"]["value"] = json!("yes");
+    });
+    lab.root.set(
+        Query::Snapshots("tank/media/photos".into()),
+        listing(&[SNAPSHOT]),
+    );
+    *lab.root.restore_facts.lock().unwrap() = Ok(FileFacts {
+        bytes: 13,
+        uid: 1001,
+        gid: 1001,
+        mode: 0o640,
+        mtime: 1600000000,
+        mtime_ns: 123456789,
+        inode: 9,
+        directory_dev: 44,
+        directory_inode: 12,
+    });
+    lab
+}
+
+#[tokio::test]
+async fn restore_reviews_the_exact_target_and_publishes_only_once() {
+    let lab = fixture();
+    let cookie = session(&lab.router).await;
+    let (status, page) = lab.post("/changes/restore", Some(&cookie), FORM).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    for expected in [
+        "Target in the live filesystem: dir/recovered.txt",
+        "Size: 13 B (13 bytes)",
+        "1001:1001, mode 0640",
+    ] {
+        assert!(page.contains(expected), "{page}");
+    }
+    assert!(!page.contains("Native command") && lab.root.published.load(Ordering::SeqCst) == 0);
+    let submit = format!("plan={}", plan_id(&page));
+    let (status, answer) = lab.post("/changes/apply", Some(&cookie), &submit).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert!(answer.contains("verified 13 bytes"));
+    let (status, _) = lab.post("/changes/apply", Some(&cookie), &submit).await;
+    assert_eq!(status, StatusCode::GONE);
+    assert_eq!(lab.root.published.load(Ordering::SeqCst), 1);
+    assert!(lab.root.commands().is_empty());
+}
+
+#[tokio::test]
+async fn restore_refuses_stale_facts_and_a_destination_race() {
+    for changed in [true, false] {
+        let lab = fixture();
+        let cookie = session(&lab.router).await;
+        let (status, page) = lab.post("/changes/restore", Some(&cookie), FORM).await;
+        assert_eq!(status, StatusCode::OK, "{page}");
+        if changed {
+            lab.root
+                .restore_facts
+                .lock()
+                .unwrap()
+                .as_mut()
+                .unwrap()
+                .directory_inode += 1;
+        } else {
+            *lab.root.restore_error.lock().unwrap() = Some(Reason::DestinationExists);
+        }
+        let (status, answer) = lab
+            .post(
+                "/changes/apply",
+                Some(&cookie),
+                &format!("plan={}", plan_id(&page)),
+            )
+            .await;
+        assert_eq!(status, StatusCode::CONFLICT, "{answer}");
+        assert!(answer.contains(if changed {
+            "changed after the preview"
+        } else {
+            "not overwritten"
+        }));
+        assert_eq!(lab.root.published.load(Ordering::SeqCst), 0);
+    }
+}
+
+#[tokio::test]
+async fn a_disconnected_socket_does_not_publish_before_or_after_staging() {
+    disconnected(false).await;
+    disconnected(true).await;
+}
+
+async fn disconnected(during_stage: bool) {
+    use common::helper::{Scratch, own_uid};
+    let lab = fixture();
+    let grant = media();
+    let input = RestoreInput {
+        snapshot: SNAPSHOT.into(),
+        path: "dir/file".into(),
+        name: "restored".into(),
+    };
+    let preview = DatasetRequest::restore_preview(grant.clone(), input);
+    let read = helper::handle(
+        lab.root.as_ref(),
+        false,
+        Some(&grant),
+        &serde_json::to_vec(&preview).unwrap(),
+    )
+    .await;
+    let Some(helper::RestoreResult::Review(review)) = read.restore else {
+        panic!("{read:?}");
+    };
+    let apply = DatasetRequest::restore(grant.clone(), review.plan);
+    let scratch = Scratch::new();
+    let listen = Listen {
+        datasets: Some(grant),
+        ..scratch.listen(own_uid())
+    };
+    let (mut client, server) = tokio::net::UnixStream::pair().unwrap();
+    let mut body = serde_json::to_vec(&apply).unwrap();
+    body.push(b'\n');
+    tokio::io::AsyncWriteExt::write_all(&mut client, &body)
+        .await
+        .unwrap();
+    let log = if during_stage {
+        let (staging, staged) = tokio::sync::oneshot::channel();
+        let (release, resume) = tokio::sync::oneshot::channel();
+        *lab.root.restore_gate.lock().unwrap() = Some((staging, resume));
+        let (log, ()) = tokio::join!(helper::answer(lab.root.as_ref(), &listen, server), async {
+            tokio::time::timeout(std::time::Duration::from_secs(2), staged)
+                .await
+                .unwrap()
+                .unwrap();
+            drop(client);
+            release.send(()).unwrap();
+        });
+        log
+    } else {
+        drop(client);
+        helper::answer(lab.root.as_ref(), &listen, server).await
+    }
+    .unwrap();
+    assert!(log.contains("result=restore_timeout"), "{log}");
+    assert_eq!(lab.root.published.load(Ordering::SeqCst), 0);
+}

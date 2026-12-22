@@ -10,16 +10,19 @@
 
 mod compare;
 mod datasets;
+mod files;
 mod maintenance;
 mod protocol;
 mod reply;
+mod restore;
 mod socket;
 
 pub use reply::{DatasetEvidence, Operation, Reply};
 
 pub use datasets::{GrantError, resolve};
 pub use protocol::{
-    DATASET_VERSION, DatasetOp, DatasetRequest, Grant, Reason, Request, Response, VERSION, fits,
+    DATASET_VERSION, DatasetOp, DatasetRequest, Grant, Reason, Request, Response, RestoreResult,
+    VERSION, fits,
 };
 pub use socket::{
     Listen, SOCKET_DIR, StartError, Unreachable, answer, bind, call, serve, socket_path,
@@ -27,9 +30,11 @@ pub use socket::{
 
 use std::future::Future;
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 use serde::Deserialize;
 
+use crate::dataset::{FileFacts, RestoreInput};
 use crate::host::{self, OpenZfs, Query, Run, Runner};
 use crate::maintenance::Observed;
 
@@ -40,8 +45,41 @@ pub trait Root: Send + Sync + 'static {
     fn zfs(&self, args: Vec<String>) -> impl Future<Output = Run> + Send;
     /// One of the fixed read queries, as root.
     fn read(&self, query: Query) -> impl Future<Output = Run> + Send;
+    fn inspect_file(
+        &self,
+        _input: RestoreInput,
+        _mountpoint: String,
+    ) -> impl Future<Output = Result<FileFacts, Reason>> + Send {
+        std::future::ready(Err(Reason::UnsafeFile))
+    }
+    fn stage_file(
+        &self,
+        _input: RestoreInput,
+        _mountpoint: String,
+        _expected: FileFacts,
+        _deadline: Instant,
+    ) -> impl Future<Output = Result<Publication, Reason>> + Send {
+        std::future::ready(Err(Reason::RestoreFailed))
+    }
     /// The host's largest record size in bytes.
     fn max_recordsize(&self) -> impl Future<Output = Option<u64>> + Send;
+}
+
+type Publish = dyn FnOnce(&dyn Fn() -> bool) -> Result<(), Reason> + Send;
+
+/// A verified but not yet named copy.
+pub struct Publication(Box<Publish>);
+
+impl Publication {
+    pub fn new(
+        publish: impl FnOnce(&dyn Fn() -> bool) -> Result<(), Reason> + Send + 'static,
+    ) -> Self {
+        Self(Box::new(publish))
+    }
+
+    fn finish(self, connected: &dyn Fn() -> bool) -> Result<(), Reason> {
+        (self.0)(connected)
+    }
 }
 
 /// Fixed absolute paths, a cleared environment and the usual limits.
@@ -72,6 +110,31 @@ impl Root for System {
         OpenZfs.run(query).await
     }
 
+    async fn inspect_file(
+        &self,
+        input: RestoreInput,
+        mountpoint: String,
+    ) -> Result<FileFacts, Reason> {
+        tokio::task::spawn_blocking(move || files::check(&input, &mountpoint))
+            .await
+            .map_err(|_| Reason::RestoreFailed)?
+    }
+
+    async fn stage_file(
+        &self,
+        input: RestoreInput,
+        mountpoint: String,
+        expected: FileFacts,
+        deadline: Instant,
+    ) -> Result<Publication, Reason> {
+        let staged = tokio::task::spawn_blocking(move || {
+            files::stage(&input, &mountpoint, &expected, deadline)
+        })
+        .await
+        .map_err(|_| Reason::RestoreFailed)??;
+        Ok(Publication::new(move |connected| staged.publish(connected)))
+    }
+
     async fn max_recordsize(&self) -> Option<u64> {
         // A sysfs read does not block.
         let text = std::fs::read_to_string(host::MAX_RECORDSIZE).ok()?;
@@ -89,6 +152,7 @@ fn refuse(read_only: bool, reason: Reason, observed: Option<Observed>) -> Respon
         created: None,
         rows: None,
         comparison: None,
+        restore: None,
     }
 }
 
@@ -122,19 +186,45 @@ impl Incoming {
         }
     }
 
-    async fn run(self, root: &impl Root, read_only: bool, grant: Option<&Grant>) -> Response {
-        match self {
-            Self::Maintenance(request) => maintenance::maintain(root, read_only, request).await,
-            Self::Dataset(request) if matches!(request.op, DatasetOp::Compare { .. }) => {
-                // Leave time to send the larger reply within the existing client deadline.
-                tokio::time::timeout(
-                    std::time::Duration::from_secs(30),
-                    datasets::datasets(root, read_only, grant, request),
-                )
-                .await
-                .unwrap_or_else(|_| refuse(read_only, Reason::StatusFailed, None))
+    async fn run(
+        self,
+        root: &impl Root,
+        read_only: bool,
+        grant: Option<&Grant>,
+        connected: impl Fn() -> bool + Send + Sync,
+    ) -> Response {
+        let request = match self {
+            Self::Maintenance(request) => {
+                return maintenance::maintain(root, read_only, request).await;
             }
-            Self::Dataset(request) => datasets::datasets(root, read_only, grant, request).await,
+            Self::Dataset(request) => request,
+        };
+        let apply = matches!(request.op, DatasetOp::Restore { .. });
+        let budget = match request.op {
+            DatasetOp::Compare { .. } | DatasetOp::RestorePreview { .. } => {
+                Some(Duration::from_secs(30))
+            }
+            DatasetOp::Restore { .. } => Some(Duration::from_secs(110)),
+            _ => None,
+        };
+        let deadline = Instant::now() + budget.unwrap_or_default();
+        let work = datasets::datasets(root, read_only, grant, request, deadline, connected);
+        if budget.is_some() {
+            tokio::time::timeout_at(deadline.into(), work)
+                .await
+                .unwrap_or_else(|_| {
+                    refuse(
+                        read_only,
+                        if apply {
+                            Reason::RestoreTimeout
+                        } else {
+                            Reason::StatusFailed
+                        },
+                        None,
+                    )
+                })
+        } else {
+            work.await
         }
     }
 }
@@ -147,7 +237,7 @@ pub async fn handle(
     line: &[u8],
 ) -> Response {
     match Incoming::decode(line) {
-        Ok(request) => request.run(root, read_only, grant).await,
+        Ok(request) => request.run(root, read_only, grant, || true).await,
         Err(reason) => refuse(read_only, reason, None),
     }
 }

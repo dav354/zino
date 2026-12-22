@@ -31,6 +31,15 @@ async fn replan<R: Runner, V: Verifier>(
 ) -> Result<Work, Refusal> {
     let dataset = work.dataset();
     match work {
+        Work::Restore(review) => {
+            let socket = app.writes.get().ok_or_else(|| Refusal {
+                kind: Refused::ReadFailed,
+                heading: work.label(),
+                problem: "The dataset helper is required. Nothing ran.".into(),
+                state: Vec::new(),
+            })?;
+            super::restore::inspect(socket, grant, review.plan.input.clone()).await
+        }
         Work::Destructive(plan) => {
             preview::destructive::preview(&app.runner, &plan.action, &grant.name).await
         }
@@ -119,13 +128,13 @@ pub(super) async fn review_granted<R: Runner, V: Verifier>(
         .await;
     }
     if !helper::fits(&work.request(&grant)) {
-        let problem = "The plan names too many datasets for one request. Choose a smaller subtree. Nothing was planned.";
+        let problem = "The plan names too many datasets or files for one request. Choose a smaller subtree or shorter names. Nothing was planned.";
         return fail(outcome, StatusCode::PAYLOAD_TOO_LARGE, problem.into()).await;
     }
     outcome.state_title = preview.state_title;
     outcome.state = preview.state;
     outcome.message = Some(preview.message);
-    outcome.command = Some(preview.command);
+    outcome.command = preview.command;
     outcome.confirm = work.confirm();
     outcome.problem = notice.map(str::to_owned);
     let confirm = work.confirm();
@@ -195,7 +204,10 @@ pub(in crate::web) async fn apply<R: Runner, V: Verifier>(
     let mut outcome = page(&dataset, work.label());
     // The same checks as the preview; any difference means a fresh review.
     let again = replan(&app, work, &pending.grant).await;
-    if again.as_ref().ok() != Some(work) {
+    if !again
+        .as_ref()
+        .is_ok_and(|observed| work.same_plan(observed))
+    {
         outcome.problem = Some(match again {
             Err(refusal) => {
                 outcome.state = refusal.state;
@@ -231,8 +243,12 @@ pub(in crate::web) async fn apply<R: Runner, V: Verifier>(
             match response.result {
                 Ok(()) => {
                     outcome.heading = format!("Done: {}", work.label());
-                    outcome.message =
-                        Some("The helper ran the command and read the result back.".into());
+                    outcome.message = Some(match response.evidence {
+                        DatasetEvidence::Restored(bytes) => format!(
+                            "The helper verified {bytes} bytes before publishing the new file."
+                        ),
+                        _ => "The helper ran the command and read the result back.".into(),
+                    });
                     StatusCode::OK
                 }
                 Err(reason) => {

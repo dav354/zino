@@ -129,6 +129,25 @@
   </label>
   <button type="submit">Compare snapshots</button>
 </form>
+<form method="post" action="/changes/restore" data-form="restore">
+  <label
+    >Restore from snapshot
+    <select name="snapshot">
+      {% for row in rows %}
+      <option value="{{ row.name }}">{{ row.name }}</option>
+      {% endfor %}
+    </select>
+  </label>
+  <label
+    >File path relative to the snapshot
+    <input name="path" required maxlength="4095" autocomplete="off" />
+  </label>
+  <label
+    >New filename in the same directory
+    <input name="name" required maxlength="255" autocomplete="off" />
+  </label>
+  <button type="submit">Preview file restore</button>
+</form>
 {% endif %} {% endif %} {% endif %}
 <form method="post" action="/changes/property" data-form="property">
   <input type="hidden" name="dataset" value="{{ changes.dataset }}" />

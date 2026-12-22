@@ -1,4 +1,5 @@
 const { expect } = require("@playwright/test");
+const { restore } = require("./restore");
 
 async function preview(page, dataset, action, snapshot, recursive = false) {
   await page.goto(`/datasets/${dataset}`);
@@ -55,6 +56,8 @@ async function destructive(page, step) {
   await expect(state).toContainText("Modified: sample.txt");
   await expect(page.getByRole("button", { name: "Apply" })).toHaveCount(0);
 
+  await restore(page, step);
+
   await preview(page, media, "destroy-snapshot", `${media}@browser`);
   await blocked(page, `dependent clones: ${media}/check`);
   await preview(page, `${media}/marked`, "destroy-dataset");
@@ -84,7 +87,7 @@ async function destructive(page, step) {
     Object.keys(gone.snapshots.datasets)
       .filter((name) => name.startsWith(`${docs}@`))
       .sort(),
-  ).toEqual([before, latest]);
+  ).toEqual([before, latest, `${docs}@recovery`]);
 
   await preview(page, media, "destroy-snapshot", clean, true);
   await expect(state).not.toContainText(child);

@@ -540,7 +540,9 @@ fn write_preview(out: &mut impl Write, preview: &Preview, grant: &str) -> io::Re
     writeln!(out, "{}", clean(&preview.heading))?;
     write_lines(out, preview.state_title, &preview.state)?;
     writeln!(out, "\n{}", clean(&preview.message))?;
-    writeln!(out, "\nNative command\n  {}", clean(&preview.command))?;
+    if let Some(command) = &preview.command {
+        writeln!(out, "\nNative command\n  {}", clean(command))?;
+    }
     writeln!(
         out,
         "\nApply it in the browser while `{}` or a wider grant runs. zfsui plan never applies.",

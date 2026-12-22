@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::change::{CloneSnapshot, Create, Destructive, PropertyChange, Row, Snapshot};
-use crate::dataset::{Compare, Comparison};
+use crate::dataset::{Compare, Comparison, RestoreInput, RestorePlan, RestoreReview};
 use crate::maintenance::{Observed, Op};
 
 pub const VERSION: u32 = 1;
@@ -61,17 +61,43 @@ pub enum DatasetOp {
     /// Which subtree this helper may change, checked against a fresh reading.
     Scope,
     /// Create the listed snapshots under the grant the plan was made with.
-    Snapshot { grant: Grant, plan: Snapshot },
+    Snapshot {
+        grant: Grant,
+        plan: Snapshot,
+    },
     /// Set or inherit one property under the grant the plan was made with.
-    Property { grant: Grant, plan: PropertyChange },
+    Property {
+        grant: Grant,
+        plan: PropertyChange,
+    },
     /// Create a filesystem or volume below a granted filesystem.
-    Create { grant: Grant, plan: Create },
+    Create {
+        grant: Grant,
+        plan: Create,
+    },
     /// Clone a snapshot to a new dataset inside the same grant.
-    Clone { grant: Grant, plan: CloneSnapshot },
+    Clone {
+        grant: Grant,
+        plan: CloneSnapshot,
+    },
     /// A destroy or rollback with independently reviewed targets.
-    Destructive { grant: Grant, plan: Destructive },
+    Destructive {
+        grant: Grant,
+        plan: Destructive,
+    },
     /// A read-only native comparison inside the same dataset.
-    Compare { grant: Grant, input: Compare },
+    Compare {
+        grant: Grant,
+        input: Compare,
+    },
+    RestorePreview {
+        grant: Grant,
+        input: RestoreInput,
+    },
+    Restore {
+        grant: Grant,
+        plan: RestorePlan,
+    },
 }
 
 impl DatasetRequest {
@@ -117,6 +143,20 @@ impl DatasetRequest {
         }
     }
 
+    pub fn restore_preview(grant: Grant, input: RestoreInput) -> Self {
+        Self {
+            version: DATASET_VERSION,
+            op: DatasetOp::RestorePreview { grant, input },
+        }
+    }
+
+    pub fn restore(grant: Grant, plan: RestorePlan) -> Self {
+        Self {
+            version: DATASET_VERSION,
+            op: DatasetOp::Restore { grant, plan },
+        }
+    }
+
     pub fn property(grant: Grant, plan: PropertyChange) -> Self {
         Self {
             version: DATASET_VERSION,
@@ -155,6 +195,12 @@ pub enum Reason {
     NotAllowed,
     StatusFailed,
     OutputLimit,
+    UnsafeFile,
+    FileTooLarge,
+    NoSpace,
+    DestinationExists,
+    RestoreTimeout,
+    RestoreFailed,
     CommandFailed,
     /// The granted root was renamed, replaced or removed.
     ScopeChanged,
@@ -166,6 +212,13 @@ pub enum Reason {
     Unverified,
     /// The pool, dataset type, a feature or a source does not support this value.
     Unsupported,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum RestoreResult {
+    Review(RestoreReview),
+    Verified(u64),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -189,4 +242,6 @@ pub struct Response {
     pub rows: Option<Vec<Row>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub comparison: Option<Comparison>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub restore: Option<RestoreResult>,
 }

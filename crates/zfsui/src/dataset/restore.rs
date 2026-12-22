@@ -4,6 +4,46 @@ use serde::{Deserialize, Serialize};
 
 use super::SnapshotName;
 
+pub(crate) const MAX_RESTORE_BYTES: u64 = 1 << 30;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FileFacts {
+    pub bytes: u64,
+    pub uid: u32,
+    pub gid: u32,
+    pub mode: u32,
+    pub mtime: i64,
+    pub mtime_ns: i64,
+    pub inode: u64,
+    pub directory_dev: u64,
+    pub directory_inode: u64,
+}
+
+impl FileFacts {
+    pub(crate) fn supported(&self) -> bool {
+        self.bytes <= MAX_RESTORE_BYTES
+            && self.mode & !0o1777 == 0
+            && (0..1_000_000_000).contains(&self.mtime_ns)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RestorePlan {
+    pub input: RestoreInput,
+    pub dataset_guid: u64,
+    pub snapshot_guid: u64,
+    pub file: FileFacts,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RestoreReview {
+    pub plan: RestorePlan,
+    pub available_bytes: u64,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RestoreInput {

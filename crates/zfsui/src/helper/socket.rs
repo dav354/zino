@@ -2,6 +2,7 @@
 
 use std::future::Future;
 use std::io;
+use std::os::fd::AsRawFd;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -21,7 +22,7 @@ pub const SOCKET_DIR: &str = "/run/zfsui";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
 pub(super) const MAX_REPLY: u64 = 16 * 1024;
 /// Longer than one `zpool` command plus two status readings.
-const CLIENT_TIMEOUT: Duration = Duration::from_secs(40);
+pub(super) const CLIENT_TIMEOUT: Duration = Duration::from_secs(40);
 
 /// The socket that serves `uid`.
 pub fn socket_path(uid: u32) -> PathBuf {
@@ -109,6 +110,17 @@ pub async fn serve(
     let _ = std::fs::remove_file(&listen.socket);
 }
 
+unsafe extern "C" {
+    fn recv(fd: std::ffi::c_int, buffer: *mut u8, len: usize, flags: std::ffi::c_int) -> isize;
+}
+
+fn connected(stream: &UnixStream) -> bool {
+    let mut byte = 0;
+    // SAFETY: The socket and one-byte buffer are live; MSG_PEEK | MSG_DONTWAIT consumes nothing.
+    let result = unsafe { recv(stream.as_raw_fd(), &mut byte, 1, 0x02 | 0x40) };
+    result < 0 && io::Error::last_os_error().kind() == io::ErrorKind::WouldBlock
+}
+
 /// Check the peer, answer one request and return the log entry.
 pub async fn answer(root: &impl Root, listen: &Listen, stream: UnixStream) -> Option<String> {
     let peer = stream.peer_cred().ok().map(|c| c.uid());
@@ -137,7 +149,10 @@ pub async fn answer(root: &impl Root, listen: &Listen, stream: UnixStream) -> Op
                     let reply_limit = request.reply_limit();
                     (
                         request
-                            .run(root, listen.read_only, listen.datasets.as_ref())
+                            .run(root, listen.read_only, listen.datasets.as_ref(), || {
+                                reader.buffer().is_empty()
+                                    && connected(reader.get_ref().get_ref().as_ref())
+                            })
                             .await,
                         op,
                         reply_limit,
@@ -239,6 +254,8 @@ fn describe(request: &Incoming) -> String {
                 let dataset = input.dataset().unwrap_or("?");
                 format!("op=dataset.compare dataset={dataset}")
             }
+            DatasetOp::RestorePreview { .. } => "op=dataset.restore_preview".into(),
+            DatasetOp::Restore { .. } => "op=dataset.restore".into(),
             DatasetOp::Property { plan, .. } => {
                 let dataset = Some(plan.dataset.as_str())
                     .filter(|name| valid_name(name))
@@ -294,7 +311,7 @@ pub async fn call<T: Operation>(
             .and_then(|r| r.check(request))
             .ok_or(Unreachable::NoAnswer)
     };
-    tokio::time::timeout(CLIENT_TIMEOUT, work)
+    tokio::time::timeout(request.client_timeout(), work)
         .await
         .unwrap_or(Err(Unreachable::NoAnswer))
 }

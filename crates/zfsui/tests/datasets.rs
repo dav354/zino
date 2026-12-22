@@ -17,6 +17,8 @@ mod dependencies;
 mod destructive;
 #[path = "datasets/property.rs"]
 mod property;
+#[path = "datasets/restore.rs"]
+mod restore;
 
 use std::sync::Arc;
 use std::time::Duration;

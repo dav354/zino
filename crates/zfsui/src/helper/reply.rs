@@ -1,8 +1,8 @@
 //! Check the wire response against the request before the browser reports success.
 
-use super::{DatasetOp, DatasetRequest, Grant, Reason, Request, Response};
+use super::{DatasetOp, DatasetRequest, Grant, Reason, Request, Response, RestoreResult};
 use crate::change::Row;
-use crate::dataset::{Comparison, compare::MAX_DIFF_REPLY};
+use crate::dataset::{Comparison, RestoreReview, compare::MAX_DIFF_REPLY};
 use crate::maintenance::Observed;
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -23,6 +23,8 @@ pub enum DatasetEvidence {
     Created,
     DestructiveVerified,
     Comparison(Comparison),
+    RestoreReview(RestoreReview),
+    Restored(u64),
     Unavailable,
 }
 
@@ -30,6 +32,9 @@ pub trait Operation: Serialize {
     type Evidence;
     fn reply_limit(&self) -> u64 {
         super::socket::MAX_REPLY
+    }
+    fn client_timeout(&self) -> std::time::Duration {
+        super::socket::CLIENT_TIMEOUT
     }
     fn evidence(&self, response: Response) -> Option<Self::Evidence>;
 }
@@ -55,6 +60,7 @@ impl Operation for Request {
             || response.created.is_some()
             || response.rows.is_some()
             || response.comparison.is_some()
+            || response.restore.is_some()
         {
             return None;
         }
@@ -69,6 +75,14 @@ impl Operation for Request {
 impl Operation for DatasetRequest {
     type Evidence = DatasetEvidence;
 
+    fn client_timeout(&self) -> std::time::Duration {
+        if matches!(self.op, DatasetOp::Restore { .. }) {
+            std::time::Duration::from_secs(120)
+        } else {
+            super::socket::CLIENT_TIMEOUT
+        }
+    }
+
     fn reply_limit(&self) -> u64 {
         if matches!(self.op, DatasetOp::Compare { .. }) {
             MAX_DIFF_REPLY
@@ -81,6 +95,32 @@ impl Operation for DatasetRequest {
         use DatasetEvidence::*;
         if response.observed.is_some() {
             return None;
+        }
+        if let Some(restore) = response.restore {
+            if !response.ok
+                || response.read_only
+                || response.scope.is_some()
+                || response.created.is_some()
+                || response.rows.is_some()
+                || response.comparison.is_some()
+            {
+                return None;
+            }
+            return match (&self.op, restore) {
+                (DatasetOp::RestorePreview { input, .. }, RestoreResult::Review(review))
+                    if &review.plan.input == input
+                        && review.plan.file.supported()
+                        && review.available_bytes >= review.plan.file.bytes =>
+                {
+                    Some(RestoreReview(review))
+                }
+                (DatasetOp::Restore { plan, .. }, RestoreResult::Verified(bytes))
+                    if plan.file.bytes == bytes =>
+                {
+                    Some(Restored(bytes))
+                }
+                _ => None,
+            };
         }
         if let Some(comparison) = response.comparison {
             return (matches!(self.op, DatasetOp::Compare { .. })

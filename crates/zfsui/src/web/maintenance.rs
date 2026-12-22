@@ -121,7 +121,7 @@ async fn planned<R: Runner, V: Verifier>(
         }
     }
     outcome.message = Some(preview.message);
-    outcome.command = Some(preview.command);
+    outcome.command = preview.command;
     outcome.plan = app.plans.insert(
         session,
         Plan {

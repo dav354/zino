@@ -128,17 +128,24 @@ reading() {
     if [[ -f /mnt/media/docs/sample.txt ]]; then
         cp /mnt/media/docs/sample.txt "$dir/rollback"
     fi
+    printf '{}\n' >"$dir/restored"
+    if [[ -f /mnt/media/docs/remove-me.restored ]]; then
+        jq -nc --rawfile copy /mnt/media/docs/remove-me.restored --rawfile race /mnt/media/docs/race \
+            --arg copy_stat "$(stat -c '%u:%g:%a:%y' /mnt/media/docs/remove-me.restored)" \
+            --arg snapshot_stat "$(stat -c '%u:%g:%a:%y' /mnt/media/docs/.zfs/snapshot/recovery/remove-me)" \
+            '{copy:$copy,race:$race,copy_stat:$copy_stat,snapshot_stat:$snapshot_stat}' >"$dir/restored"
+    fi
     for device in /sys/block/*; do
         echo "${device##*/} $(<"$device/removable")"
     done >"$dir/block"
     jq -nc --arg step "$1" --rawfile list "$dir/list" --rawfile status "$dir/status" \
         --rawfile datasets "$dir/datasets" --rawfile properties "$dir/properties" \
         --rawfile snapshots "$dir/snapshots" --rawfile settable "$dir/settable" --rawfile tasks "$dir/tasks" --rawfile cli /run/cli.json \
-        --rawfile diskstats /proc/diskstats --rawfile block "$dir/block" --rawfile rollback "$dir/rollback" \
+        --rawfile diskstats /proc/diskstats --rawfile block "$dir/block" --rawfile rollback "$dir/rollback" --slurpfile restored "$dir/restored" \
         'def doc: if . == "" then null else fromjson end;
         {step: $step, list: ($list | doc), status: ($status | doc),
          datasets: ($datasets | doc), properties: ($properties | doc), tasks: ($tasks | doc),
-         snapshots: ($snapshots | doc), settable: ($settable | doc), cli: ($cli | doc), diskstats: $diskstats, block: $block, rollback: $rollback}'
+         snapshots: ($snapshots | doc), settable: ($settable | doc), cli: ($cli | doc), diskstats: $diskstats, block: $block, rollback: $rollback, restored: $restored[0]}'
 }
 # Local commands as an SSH user would run them; root must be refused (ADR 0019).
 cli() {
@@ -328,8 +335,19 @@ while IFS= read -r step <&3; do
             zfs snapshot tank/media/old@two
             zfs create tank/media/docs
             printf 'before\n' >/mnt/media/docs/sample.txt
-            touch /mnt/media/docs/remove-me /mnt/media/docs/from-name
+            printf 'saved report\n' >/mnt/media/docs/remove-me
+            chown alice:alice /mnt/media/docs/remove-me
+            chmod 0640 /mnt/media/docs/remove-me
+            touch -m -d '@1600000000.123456789' /mnt/media/docs/remove-me
+            touch /mnt/media/docs/from-name /mnt/media/docs/privileged
+            chmod 4755 /mnt/media/docs/privileged
+            ln -s /etc/passwd /mnt/media/docs/link
+            truncate -s 1073741825 /mnt/media/docs/huge
+            mkdir /mnt/media/docs/project
+            touch /mnt/media/docs/project/file
             zfs snapshot tank/media/docs@before
+            zfs snapshot tank/media/docs@recovery
+            mount -t tmpfs -o size=1m tmpfs /mnt/media/docs/project
             printf 'latest\n' >/mnt/media/docs/sample.txt
             touch '/mnt/media/docs/added name'
             rm /mnt/media/docs/remove-me
@@ -348,6 +366,10 @@ while IFS= read -r step <&3; do
             zfs create tank/media/busy
             (cd /mnt/media/busy && exec sleep 600) &
             lifecycle_busy=$!
+            ;;
+        lifecycle-restore-race)
+            umount /mnt/media/docs/project
+            printf 'not replaced\n' >/mnt/media/docs/race
             ;;
         lifecycle-add-snapshot) zfs snapshot tank/media/photos@clean ;;
         lifecycle-release) zfs release keep tank/media/docs@latest ;;

@@ -15,12 +15,14 @@ use axum::http::HeaderMap;
 mod compare;
 mod destructive;
 mod forms;
+mod restore;
 mod review;
 pub(super) use compare::compare;
 pub(super) use destructive::preview_destructive;
 pub(super) use forms::{
     changes, preview_clone, preview_create, preview_property, preview_snapshot,
 };
+pub(super) use restore::preview_restore;
 pub(super) use review::{apply, status};
 
 fn session<R: Runner, V: Verifier>(app: &App<R, V>, headers: &HeaderMap) -> Option<String> {

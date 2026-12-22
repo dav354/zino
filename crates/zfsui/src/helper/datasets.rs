@@ -1,6 +1,7 @@
 //! Dataset operations under the explicit `--datasets` grant (ADR 0023).
 
 use std::collections::BTreeMap;
+use std::time::Instant;
 
 use super::{DatasetOp, DatasetRequest, Grant, Reason, Response, Root, refuse};
 use crate::change::{
@@ -45,7 +46,7 @@ pub async fn resolve(root: &impl Root, name: &str) -> Result<Grant, GrantError> 
 }
 
 /// A rename or replacement never transfers a grant; a new helper resolves the name again.
-async fn recheck(root: &impl Root, grant: &Grant) -> Result<(), Reason> {
+pub(super) async fn recheck(root: &impl Root, grant: &Grant) -> Result<(), Reason> {
     match resolve(root, &grant.name).await {
         Ok(current) if current == *grant => Ok(()),
         Ok(_) | Err(GrantError::Missing) => Err(Reason::ScopeChanged),
@@ -58,6 +59,8 @@ pub(super) async fn datasets(
     read_only: bool,
     grant: Option<&Grant>,
     request: DatasetRequest,
+    deadline: Instant,
+    connected: impl Fn() -> bool + Send + Sync,
 ) -> Response {
     let (planned, name, valid): (&Grant, &str, bool) = match &request.op {
         DatasetOp::Scope => {
@@ -74,6 +77,7 @@ pub(super) async fn datasets(
                 created: None,
                 rows: None,
                 comparison: None,
+                restore: None,
             };
         }
         DatasetOp::Snapshot { grant, plan } => (grant, &plan.dataset, plan.well_formed()),
@@ -81,6 +85,22 @@ pub(super) async fn datasets(
         DatasetOp::Create { grant, plan } => (grant, &plan.parent.name, plan.well_formed()),
         DatasetOp::Clone { grant, plan } => (grant, &plan.source.name, plan.well_formed()),
         DatasetOp::Destructive { grant, plan } => (grant, &plan.dataset.name, plan.well_formed()),
+        DatasetOp::RestorePreview { grant, input } => {
+            let names = input.names();
+            (
+                grant,
+                names.as_ref().map_or("", |n| n.dataset),
+                names.is_some(),
+            )
+        }
+        DatasetOp::Restore { grant, plan } => {
+            let names = plan.input.names();
+            (
+                grant,
+                names.as_ref().map_or("", |n| n.dataset),
+                names.is_some() && plan.file.supported(),
+            )
+        }
         DatasetOp::Compare { grant, input } => {
             let name = input.dataset();
             (grant, name.unwrap_or_default(), name.is_some())
@@ -96,6 +116,18 @@ pub(super) async fn datasets(
         DatasetOp::Clone { plan, .. } => clone_snapshot(root, planned, plan).await,
         DatasetOp::Destructive { plan, .. } => destructive(root, planned, plan).await,
         DatasetOp::Compare { input, .. } => super::compare::compare(root, input).await,
+        DatasetOp::RestorePreview { input, .. } => {
+            if let Err(reason) = pool_allows(root, planned, std::iter::empty()).await {
+                return refuse(false, reason, None);
+            }
+            super::restore::preview(root, input).await
+        }
+        DatasetOp::Restore { plan, .. } => {
+            if let Err(reason) = pool_allows(root, planned, std::iter::empty()).await {
+                return refuse(false, reason, None);
+            }
+            super::restore::restore(root, planned, plan, deadline, connected).await
+        }
         DatasetOp::Scope => unreachable!("scope is read-only"),
     }
 }
@@ -235,6 +267,7 @@ async fn create(root: &impl Root, grant: &Grant, plan: &Create) -> Response {
         created: None,
         rows: None,
         comparison: None,
+        restore: None,
     }
 }
 
@@ -268,6 +301,7 @@ async fn destructive(root: &impl Root, grant: &Grant, plan: &Destructive) -> Res
         created: None,
         rows: None,
         comparison: None,
+        restore: None,
     }
 }
 
@@ -301,6 +335,7 @@ async fn clone_snapshot(root: &impl Root, grant: &Grant, plan: &CloneSnapshot) -
         created: None,
         rows: None,
         comparison: None,
+        restore: None,
     }
 }
 
@@ -342,6 +377,7 @@ async fn property(root: &impl Root, grant: &Grant, plan: &PropertyChange) -> Res
         created: None,
         rows: after,
         comparison: None,
+        restore: None,
     }
 }
 
@@ -394,5 +430,6 @@ async fn snapshot(root: &impl Root, plan: &Snapshot) -> Response {
         created,
         rows: None,
         comparison: None,
+        restore: None,
     }
 }

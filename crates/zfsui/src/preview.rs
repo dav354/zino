@@ -1,7 +1,7 @@
 //! Previews shared by the browser and `zfsui plan`.
 //!
-//! Each preview comes from fresh unprivileged readings and never contacts the
-//! helper. Both front ends refuse the same inputs with the same sentences.
+//! Native changes use fresh unprivileged readings. File restore uses a scoped
+//! helper reading because `serve` cannot see the snapshot's files.
 
 pub(crate) mod clone;
 pub(crate) mod create;
@@ -10,7 +10,7 @@ pub(crate) mod destructive;
 use crate::change::{
     CloneSnapshot, Create, Destructive, PropertyChange, Row, Setting, Snapshot, in_subtree,
 };
-use crate::dataset;
+use crate::dataset::{self, RestoreReview};
 use crate::discovery::pool_features;
 use crate::format::iec;
 use crate::helper::{DatasetRequest, Grant};
@@ -25,7 +25,7 @@ pub(crate) struct Preview {
     pub(crate) state_title: &'static str,
     pub(crate) state: Vec<String>,
     pub(crate) message: String,
-    pub(crate) command: String,
+    pub(crate) command: Option<String>,
 }
 
 /// Why nothing can be planned.
@@ -106,7 +106,7 @@ pub(crate) async fn maintenance(
         state_title: "Observed state",
         state,
         message: op.effect().into(),
-        command: format!("{ZPOOL} {}", op.args(pool).join(" ")),
+        command: Some(format!("{ZPOOL} {}", op.args(pool).join(" "))),
     };
     Ok((preview, observed))
 }
@@ -121,6 +121,7 @@ pub(crate) enum Work {
     Snapshot(Snapshot),
     Clone(CloneSnapshot),
     Destructive(Destructive),
+    Restore(RestoreReview),
     Property(PropertyChange),
 }
 
@@ -131,6 +132,7 @@ impl Work {
             Self::Snapshot(plan) => &plan.dataset,
             Self::Clone(plan) => &plan.source.name,
             Self::Destructive(plan) => &plan.dataset.name,
+            Self::Restore(review) => review.plan.input.names().map_or("", |names| names.dataset),
             Self::Property(plan) => &plan.dataset,
         }
     }
@@ -148,6 +150,10 @@ impl Work {
             ),
             Self::Clone(plan) => format!("clone {} to {}", plan.snapshot.name, plan.name),
             Self::Destructive(plan) => plan.action.label(),
+            Self::Restore(review) => format!(
+                "restore {} as {}",
+                review.plan.input.path, review.plan.input.name
+            ),
             Self::Snapshot(plan) if plan.recursive => {
                 format!("snapshot {}@{} and descendants", plan.dataset, plan.name)
             }
@@ -167,7 +173,11 @@ impl Work {
     /// The name to type before Apply, for operations that cannot be undone.
     pub(crate) fn confirm(&self) -> Option<String> {
         match self {
-            Self::Create { .. } | Self::Snapshot(_) | Self::Clone(_) | Self::Property(_) => None,
+            Self::Create { .. }
+            | Self::Snapshot(_)
+            | Self::Clone(_)
+            | Self::Property(_)
+            | Self::Restore(_) => None,
             Self::Destructive(plan) => Some(plan.action.name().into()),
         }
     }
@@ -178,18 +188,27 @@ impl Work {
             Self::Snapshot(plan) => DatasetRequest::snapshot(grant.clone(), plan.clone()),
             Self::Clone(plan) => DatasetRequest::clone_snapshot(grant.clone(), plan.clone()),
             Self::Destructive(plan) => DatasetRequest::destructive(grant.clone(), plan.clone()),
+            Self::Restore(review) => DatasetRequest::restore(grant.clone(), review.plan.clone()),
             Self::Property(plan) => DatasetRequest::property(grant.clone(), plan.clone()),
         }
     }
 
-    pub(crate) fn args(&self) -> Vec<String> {
-        match self {
+    pub(crate) fn same_plan(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Restore(a), Self::Restore(b)) => a.plan == b.plan,
+            _ => self == other,
+        }
+    }
+
+    fn args(&self) -> Option<Vec<String>> {
+        Some(match self {
             Self::Create { plan, .. } => plan.args(),
             Self::Snapshot(plan) => plan.args(),
             Self::Clone(plan) => plan.args(),
             Self::Destructive(plan) => plan.args(),
             Self::Property(plan) => plan.args(),
-        }
+            Self::Restore(_) => return None,
+        })
     }
 }
 
@@ -303,7 +322,7 @@ pub(crate) async fn property(
 /// Pool checks for a property change: read-only import, features, first use.
 async fn pool_notes(runner: &impl Runner, work: &Work) -> Result<Vec<String>, Refusal> {
     let required = match work {
-        Work::Snapshot(_) => return Ok(Vec::new()),
+        Work::Snapshot(_) | Work::Restore(_) => return Ok(Vec::new()),
         Work::Create { plan, .. } => plan.features(),
         Work::Clone(_) | Work::Destructive(_) => Vec::new(),
         Work::Property(plan) => plan
@@ -358,7 +377,7 @@ pub(crate) async fn change(runner: &impl Runner, work: &Work) -> Result<Preview,
             .chain(notes)
             .collect::<Vec<_>>()
             .join(" "),
-        command: shell(&work.args()),
+        command: work.args().map(|args| shell(&args)),
     })
 }
 
@@ -380,6 +399,25 @@ fn effect(work: &Work) -> Vec<String> {
         Work::Create { plan, preset } => create::effect(plan, *preset),
         Work::Snapshot(plan) => plan.names(),
         Work::Destructive(plan) => destructive::effect(plan),
+        Work::Restore(review) => {
+            let input = &review.plan.input;
+            let file = &review.plan.file;
+            let target = input.path.rsplit_once('/').map_or_else(
+                || input.name.clone(),
+                |(dir, _)| format!("{dir}/{}", input.name),
+            );
+            vec![
+                format!("Snapshot: {}", input.snapshot),
+                format!("Source: {}", input.path),
+                format!("Target in the live filesystem: {target}"),
+                format!("Size: {} ({} bytes)", iec(file.bytes), file.bytes),
+                format!("Available: {}", iec(review.available_bytes)),
+                format!(
+                    "Owner and group: {}:{}, mode {:04o}",
+                    file.uid, file.gid, file.mode
+                ),
+            ]
+        }
         Work::Clone(plan) => vec![
             format!("New dataset: {}", plan.name),
             format!("Origin: {}", plan.snapshot.name),
@@ -432,6 +470,7 @@ fn explain(work: &Work) -> String {
         Work::Create { plan, .. } if plan.volume.is_some() => "OpenZFS reserves space for the volume. The block size cannot be changed after writing data.".into(),
         Work::Create { .. } => "Only explicit choices are set locally. Inherited properties follow future changes on the parent.".into(),
         Work::Destructive(plan) => destructive::explain(plan),
+        Work::Restore(_) => "The helper verifies the copy and only then creates the new name. An existing file is never replaced. Owner, group, mode and modification time are kept; extended attributes, ACLs and sparse regions are not preserved.".into(),
         Work::Clone(_) => "The clone is writable and shares blocks with its origin snapshot. The origin cannot be destroyed while the clone depends on it. If the pool already has feature@livelist enabled, cloning activates it; older OpenZFS may then refuse a read-write import.".into(),
         Work::Snapshot(_) => "Snapshots keep the blocks that later writes replace or delete, so their space grows as the data changes. One native command creates all of them or none.".into(),
         Work::Property(plan) => {
