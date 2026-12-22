@@ -90,6 +90,11 @@ The explorer SHALL show the changes between two snapshots of a dataset or betwee
 - **WHEN** the source is a symlink, a directory, crosses a mount, exceeds the size limit, has setuid or setgid bits, or the target name exists
 - **THEN** nothing is written and the preview explains why
 
+#### Scenario: Target directory not writable by the operator
+
+- **WHEN** the operator's account could not create a file in the target directory itself, for example another user's `.ssh`
+- **THEN** no plan is issued, a request that bypasses the preview is refused before staging and nothing is written
+
 #### Scenario: Compare
 
 - **WHEN** the operator compares two snapshots
@@ -123,6 +128,11 @@ The explorer SHALL create passphrase-encrypted filesystems and load, unload and 
 
 - **WHEN** the operator loads a root configured to use a protected local passphrase file
 - **THEN** the helper loads only from that file without changing the configured path; an unsafe file is refused
+
+#### Scenario: Change a key stored in a file
+
+- **WHEN** the operator asks to change the key of a root configured with a key file
+- **THEN** no plan is issued and the helper refuses a request that bypasses the preview, so the configured key location stays unchanged
 
 #### Scenario: Key shared outside the grant
 
