@@ -5,7 +5,6 @@
 //! again as root. Forms work without JavaScript.
 
 use super::{App, Verifier, blank, refusal, token};
-use crate::change::in_subtree;
 use crate::helper::{self, DatasetRequest, Grant, Payload, Reason, Unreachable};
 use crate::host::Runner;
 use crate::preview::{self, Work};
@@ -66,14 +65,21 @@ async fn access<R: Runner, V: Verifier>(app: &App<R, V>, dataset: &str) -> Resul
         Ok(r) if r.read_only => Err(refusal(Reason::ReadOnly).into()),
         Ok(r) => match (r.result, r.evidence) {
             (Err(reason), _) => Err(refusal(reason).into()),
-            (Ok(()), Payload::Scope(None)) => Err(format!(
+            (Ok(()), Payload::Scope(grants)) if grants.is_empty() => Err(format!(
                 "The running helper allows only scrub and TRIM. Restart it with `{start}` to change this dataset."
             )),
-            (Ok(()), Payload::Scope(Some(grant))) if in_subtree(dataset, &grant.name) => Ok(grant),
-            (Ok(()), Payload::Scope(Some(grant))) => Err(format!(
-                "The running helper allows changes only in {} and its descendants.",
-                grant.name
-            )),
+            (Ok(()), Payload::Scope(grants)) => match helper::covering(&grants, dataset) {
+                Some(grant) => Ok(grant.clone()),
+                None => Err(format!(
+                    "The running helper allows changes only in {} and {} descendants.",
+                    grants
+                        .iter()
+                        .map(|grant| grant.name.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                    if grants.len() == 1 { "its" } else { "their" }
+                )),
+            },
             _ => Err("The helper did not return its scope.".into()),
         },
     }

@@ -174,7 +174,7 @@ async fn a_helper_restarted_with_less_access_runs_no_pending_plan() {
         (|l| l, "not started with --datasets for this dataset"),
         (
             |l| Listen {
-                datasets: Some(Grant {
+                grants: Grants::dataset(Grant {
                     name: "tank/media/photos".into(),
                     pool_guid: "6087070891990499838".into(),
                     guid: "8299729217290187709".into(),
@@ -186,7 +186,7 @@ async fn a_helper_restarted_with_less_access_runs_no_pending_plan() {
     ];
     for (restart, text) in restarts {
         lab.restart(|l| Listen {
-            datasets: Some(media()),
+            grants: Grants::dataset(media()),
             ..l
         })
         .await;

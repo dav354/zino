@@ -69,16 +69,8 @@ pub enum DatasetOp {
     /// Set or inherit one property.
     Property(PropertyChange),
     /// Create a filesystem or volume below a granted filesystem.
-    Create {
-        plan: Create,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        passphrase: Option<Passphrase>,
-    },
-    Key {
-        plan: KeyPlan,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        passphrase: Option<Passphrase>,
-    },
+    Create(WithPassphrase<Create>),
+    Key(WithPassphrase<KeyPlan>),
     /// Clone a snapshot to a new dataset inside the same grant.
     Clone(CloneSnapshot),
     /// A destroy or rollback with independently reviewed targets.
@@ -87,6 +79,25 @@ pub enum DatasetOp {
     Compare(Compare),
     RestorePreview(RestoreInput),
     Restore(RestorePlan),
+}
+
+/// A plan and the passphrase that only Apply supplies (ADR 0026).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WithPassphrase<T> {
+    pub plan: T,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub passphrase: Option<Passphrase>,
+}
+
+impl<T> WithPassphrase<T> {
+    /// A passphrase is present exactly when the plan needs one, and is acceptable.
+    pub(super) fn passphrase_fits(&self, required: bool) -> bool {
+        match &self.passphrase {
+            None => !required,
+            Some(secret) => required && secret.valid(),
+        }
+    }
 }
 
 impl DatasetRequest {
@@ -183,8 +194,8 @@ pub enum Payload {
     None,
     /// The pool state after a maintenance command, or the one that refused it.
     Observed(Observed),
-    /// The dataset grant, answered to `scope` only.
-    Scope(Option<Grant>),
+    /// Every dataset grant, answered to `scope` only.
+    Scope(Vec<Grant>),
     /// Planned snapshots found afterwards, with native creation time in Unix seconds.
     Created(BTreeMap<String, u64>),
     /// The property's rows after a change, as the helper read them.

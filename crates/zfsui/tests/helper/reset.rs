@@ -72,7 +72,7 @@ async fn a_reset_removes_every_local_value_below_the_dataset() {
         helper::handle(
             &plain,
             false,
-            Some(&media()),
+            &granted(Some(&media())),
             &serde_json::to_vec(&forged).unwrap()
         )
         .await

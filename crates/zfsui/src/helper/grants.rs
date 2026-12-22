@@ -1,0 +1,83 @@
+//! What this helper may change, resolved once at startup (ADR 0023, ADR 0029).
+
+use super::{Grant, Reason, Root};
+use crate::change::in_subtree;
+use crate::dataset::{self, valid_name};
+use crate::host::Query;
+use crate::zpool::parse_pools;
+
+/// Every grant this helper serves. Scrub and TRIM need none.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Grants {
+    datasets: Vec<Grant>,
+}
+
+impl Grants {
+    pub fn new(datasets: Vec<Grant>) -> Self {
+        Self { datasets }
+    }
+
+    /// One dataset subtree, as `--datasets` grants it.
+    pub fn dataset(grant: Grant) -> Self {
+        Self::new(vec![grant])
+    }
+
+    pub fn datasets(&self) -> &[Grant] {
+        &self.datasets
+    }
+
+    /// Whether `grant`, with its name and both GUIDs, is one of ours.
+    pub(super) fn holds(&self, grant: &Grant) -> bool {
+        self.datasets.contains(grant)
+    }
+}
+
+/// The narrowest grant whose subtree contains `dataset`.
+pub fn covering<'a>(grants: &'a [Grant], dataset: &str) -> Option<&'a Grant> {
+    grants
+        .iter()
+        .filter(|grant| in_subtree(dataset, &grant.name))
+        .max_by_key(|grant| grant.name.len())
+}
+
+/// Why `--datasets` cannot be served.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GrantError {
+    /// Not a filesystem or volume name.
+    InvalidName,
+    /// No such filesystem or volume is imported.
+    Missing,
+    /// The native reading failed or disagreed with itself.
+    Unreadable,
+}
+
+/// Read the name, pool GUID and dataset GUID of `name` as root.
+pub async fn resolve(root: &impl Root, name: &str) -> Result<Grant, GrantError> {
+    if !valid_name(name) {
+        return Err(GrantError::InvalidName);
+    }
+    let listed = dataset::list(root.read(Query::DatasetList).await.capture())
+        .map_err(|_| GrantError::Unreadable)?;
+    let target = listed.get(name).ok_or(GrantError::Missing)?;
+    let pool = name.split('/').next().unwrap_or(name);
+    let pools = parse_pools(root.read(Query::PoolList).await.capture(), None)
+        .map_err(|_| GrantError::Unreadable)?;
+    let pool = pools
+        .iter()
+        .find(|p| p.name == pool)
+        .ok_or(GrantError::Unreadable)?;
+    Ok(Grant {
+        name: name.to_owned(),
+        pool_guid: pool.guid.to_string(),
+        guid: target.guid.to_string(),
+    })
+}
+
+/// A rename or replacement never transfers a grant; a new helper resolves the name again.
+pub(super) async fn recheck(root: &impl Root, grant: &Grant) -> Result<(), Reason> {
+    match resolve(root, &grant.name).await {
+        Ok(current) if current == *grant => Ok(()),
+        Ok(_) | Err(GrantError::Missing) => Err(Reason::ScopeChanged),
+        Err(_) => Err(Reason::StatusFailed),
+    }
+}

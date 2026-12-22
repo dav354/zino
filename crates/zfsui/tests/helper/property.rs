@@ -39,7 +39,7 @@ async fn change(root: &Fake, grant: &Grant, plan: PropertyChange) -> Response {
         DatasetOp::Property(plan),
     ))
     .unwrap();
-    helper::handle(root, false, Some(grant), &body).await
+    helper::handle(root, false, &granted(Some(grant)), &body).await
 }
 
 #[tokio::test]
@@ -282,7 +282,7 @@ async fn property_plans_that_are_stale_ambiguous_or_unsupported_run_nothing() {
         DatasetOp::Property(zstd(&root)),
     ))
     .unwrap();
-    let other = helper::handle(&root, false, Some(&media()), &body).await;
+    let other = helper::handle(&root, false, &granted(Some(&media())), &body).await;
     assert_eq!(other.reason, Some(Reason::NotGranted));
     let mut bad = zstd(&root);
     bad.action = PropertyAction::Set("gzip-9".into());

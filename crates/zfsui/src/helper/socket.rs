@@ -11,7 +11,7 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
 
 use super::{
-    DatasetOp, Grant, Incoming, Operation, Reason, Reply, Response, Root, protocol::MAX_REQUEST,
+    DatasetOp, Grants, Incoming, Operation, Reason, Reply, Response, Root, protocol::MAX_REQUEST,
 };
 use crate::change::PropertyAction;
 use crate::dataset::valid_name;
@@ -52,8 +52,8 @@ pub struct Listen {
     /// Who must own the socket directory: root in production.
     pub directory_owner: u32,
     pub read_only: bool,
-    /// The subtree `--datasets` granted at startup.
-    pub datasets: Option<Grant>,
+    /// What the helper may change, resolved at startup.
+    pub grants: Grants,
 }
 
 /// Create the socket for the operator only; refuse an unsafe directory.
@@ -146,7 +146,7 @@ pub async fn answer(root: &impl Root, listen: &Listen, stream: UnixStream) -> Op
                     let reply_limit = request.reply_limit();
                     (
                         request
-                            .run(root, listen.read_only, listen.datasets.as_ref(), || {
+                            .run(root, listen.read_only, &listen.grants, &|| {
                                 reader.buffer().is_empty()
                                     && connected(reader.get_ref().get_ref().as_ref())
                             })
@@ -217,7 +217,8 @@ fn describe(request: &Incoming) -> String {
                     plan.targets.len()
                 )
             }
-            DatasetOp::Create { plan, .. } => {
+            DatasetOp::Create(request) => {
+                let plan = &request.plan;
                 let name = Some(plan.name.as_str())
                     .filter(|name| valid_name(name))
                     .unwrap_or("?");
@@ -228,7 +229,8 @@ fn describe(request: &Incoming) -> String {
                 };
                 format!("op=dataset.create dataset={name} type={kind}")
             }
-            DatasetOp::Key { plan, .. } => {
+            DatasetOp::Key(request) => {
+                let plan = &request.plan;
                 let name = if valid_name(&plan.name) {
                     &plan.name
                 } else {

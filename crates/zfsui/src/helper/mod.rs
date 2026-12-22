@@ -8,23 +8,29 @@
 //! Version 1 carries scrub and TRIM. Version 2 carries dataset operations,
 //! available only with an explicit `--datasets` subtree (ADR 0023).
 
+mod clone;
 mod compare;
+mod create;
 mod datasets;
+mod destructive;
 mod files;
+mod grants;
 mod keys;
 mod maintenance;
+mod property;
 mod protocol;
 mod reply;
 mod restore;
+mod snapshot;
 mod socket;
 
 pub use reply::{Operation, Reply};
 
-pub use datasets::{GrantError, resolve};
+pub use grants::{GrantError, Grants, covering, resolve};
 pub(crate) use protocol::fits_apply;
 pub use protocol::{
     DATASET_VERSION, DatasetOp, DatasetRequest, Grant, Payload, Reason, Request, Response, VERSION,
-    fits,
+    WithPassphrase, fits,
 };
 pub use socket::{
     Listen, SOCKET_DIR, StartError, Unreachable, answer, bind, call, serve, socket_path,
@@ -193,12 +199,12 @@ impl Incoming {
         self,
         root: &impl Root,
         read_only: bool,
-        grant: Option<&Grant>,
-        connected: impl Fn() -> bool + Send + Sync,
+        grants: &Grants,
+        connected: &(dyn Fn() -> bool + Send + Sync),
     ) -> Response {
         Response {
             read_only,
-            ..self.answer(root, read_only, grant, connected).await
+            ..self.answer(root, read_only, grants, connected).await
         }
     }
 
@@ -206,8 +212,8 @@ impl Incoming {
         self,
         root: &impl Root,
         read_only: bool,
-        grant: Option<&Grant>,
-        connected: impl Fn() -> bool + Send + Sync,
+        grants: &Grants,
+        connected: &(dyn Fn() -> bool + Send + Sync),
     ) -> Response {
         let request = match self {
             Self::Maintenance(request) => {
@@ -215,16 +221,14 @@ impl Incoming {
             }
             Self::Dataset(request) => request,
         };
-        let apply = matches!(request.op, DatasetOp::Restore { .. });
+        let apply = matches!(request.op, DatasetOp::Restore(_));
         let budget = match request.op {
-            DatasetOp::Compare { .. } | DatasetOp::RestorePreview { .. } => {
-                Some(Duration::from_secs(30))
-            }
-            DatasetOp::Restore { .. } => Some(Duration::from_secs(110)),
+            DatasetOp::Compare(_) | DatasetOp::RestorePreview(_) => Some(Duration::from_secs(30)),
+            DatasetOp::Restore(_) => Some(Duration::from_secs(110)),
             _ => None,
         };
         let deadline = Instant::now() + budget.unwrap_or_default();
-        let work = datasets::datasets(root, read_only, grant, request, deadline, connected);
+        let work = datasets::datasets(root, read_only, grants, request, deadline, connected);
         if budget.is_some() {
             tokio::time::timeout_at(deadline.into(), work)
                 .await
@@ -242,14 +246,9 @@ impl Incoming {
 }
 
 /// Validate one request and run at most one command.
-pub async fn handle(
-    root: &impl Root,
-    read_only: bool,
-    grant: Option<&Grant>,
-    line: &[u8],
-) -> Response {
+pub async fn handle(root: &impl Root, read_only: bool, grants: &Grants, line: &[u8]) -> Response {
     match Incoming::decode(line) {
-        Ok(request) => request.run(root, read_only, grant, || true).await,
+        Ok(request) => request.run(root, read_only, grants, &|| true).await,
         Err(reason) => Response {
             read_only,
             ..Response::refused(reason)

@@ -139,7 +139,8 @@ async fn a_direct_comparison_cannot_expand_or_omit_the_grant() {
             Reason::NotGranted,
         ),
     ] {
-        let result = helper::handle(lab.root.as_ref(), readonly, active, &input(from)).await;
+        let result =
+            helper::handle(lab.root.as_ref(), readonly, &granted(active), &input(from)).await;
         assert_eq!(result.reason, Some(expected));
         assert_eq!(result.payload, Payload::None);
     }

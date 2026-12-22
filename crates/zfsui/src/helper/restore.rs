@@ -2,7 +2,9 @@
 
 use std::time::Instant;
 
-use super::{Grant, Payload, Reason, Response, Root, datasets::recheck};
+use super::datasets::{Context, DatasetOperation, Needs, writable};
+use super::grants::recheck;
+use super::{Payload, Reason, Response, Root};
 use crate::dataset::{self, DatasetKind, RestoreInput, RestorePlan, RestoreReview};
 use crate::host::Query;
 
@@ -41,65 +43,75 @@ async fn reading(root: &impl Root, input: &RestoreInput) -> Result<(Identity, u6
     ))
 }
 
-pub(super) async fn preview(root: &impl Root, input: &RestoreInput) -> Response {
-    let result = async {
-        let (identity, available_bytes) = reading(root, input).await?;
-        let file = root
-            .inspect_file(input.clone(), identity.mountpoint)
-            .await?;
-        if file.bytes > available_bytes {
-            return Err(Reason::NoSpace);
-        }
-        Ok(Payload::RestoreReview(RestoreReview {
-            plan: RestorePlan {
-                input: input.clone(),
-                dataset_guid: identity.dataset,
-                snapshot_guid: identity.snapshot,
-                file,
-            },
-            available_bytes,
-        }))
+/// Inspecting reads as root but still needs a pool the restore could write to.
+impl DatasetOperation for RestoreInput {
+    fn needs(&self) -> Option<Needs<'_>> {
+        Some(writable(vec![self.names()?.dataset]))
     }
-    .await;
-    result.map_or_else(Response::refused, Response::done)
+
+    async fn run<R: Root>(&self, cx: &Context<'_, R>) -> Response {
+        let (root, input) = (cx.root, self);
+        let result = async {
+            let (identity, available_bytes) = reading(root, input).await?;
+            let file = root
+                .inspect_file(input.clone(), identity.mountpoint)
+                .await?;
+            if file.bytes > available_bytes {
+                return Err(Reason::NoSpace);
+            }
+            Ok(Payload::RestoreReview(RestoreReview {
+                plan: RestorePlan {
+                    input: input.clone(),
+                    dataset_guid: identity.dataset,
+                    snapshot_guid: identity.snapshot,
+                    file,
+                },
+                available_bytes,
+            }))
+        }
+        .await;
+        result.map_or_else(Response::refused, Response::done)
+    }
 }
 
-pub(super) async fn restore(
-    root: &impl Root,
-    grant: &Grant,
-    plan: &RestorePlan,
-    deadline: Instant,
-    connected: impl Fn() -> bool,
-) -> Response {
-    let result = async {
-        if !connected() {
-            return Err(Reason::RestoreTimeout);
-        }
-        let (before, available) = reading(root, &plan.input).await?;
-        if before.dataset != plan.dataset_guid || before.snapshot != plan.snapshot_guid {
-            return Err(Reason::Stale);
-        }
-        if plan.file.bytes > available {
-            return Err(Reason::NoSpace);
-        }
-        let publish = root
-            .stage_file(
-                plan.input.clone(),
-                before.mountpoint.clone(),
-                plan.file.clone(),
-                deadline,
-            )
-            .await?;
-        recheck(root, grant).await?;
-        if reading(root, &plan.input).await?.0 != before {
-            return Err(Reason::Stale);
-        }
-        if Instant::now() >= deadline || !connected() {
-            return Err(Reason::RestoreTimeout);
-        }
-        publish.finish(&connected)?;
-        Ok(Payload::Restored(plan.file.bytes))
+impl DatasetOperation for RestorePlan {
+    fn needs(&self) -> Option<Needs<'_>> {
+        let dataset = self.input.names()?.dataset;
+        self.file.supported().then(|| writable(vec![dataset]))
     }
-    .await;
-    result.map_or_else(Response::refused, Response::done)
+
+    async fn run<R: Root>(&self, cx: &Context<'_, R>) -> Response {
+        let (root, plan, connected) = (cx.root, self, cx.connected);
+        let result = async {
+            if !connected() {
+                return Err(Reason::RestoreTimeout);
+            }
+            let (before, available) = reading(root, &plan.input).await?;
+            if before.dataset != plan.dataset_guid || before.snapshot != plan.snapshot_guid {
+                return Err(Reason::Stale);
+            }
+            if plan.file.bytes > available {
+                return Err(Reason::NoSpace);
+            }
+            let publish = root
+                .stage_file(
+                    plan.input.clone(),
+                    before.mountpoint.clone(),
+                    plan.file.clone(),
+                    cx.deadline,
+                )
+                .await?;
+            recheck(root, cx.grant).await?;
+            if reading(root, &plan.input).await?.0 != before {
+                return Err(Reason::Stale);
+            }
+            if Instant::now() >= cx.deadline || !connected() {
+                return Err(Reason::RestoreTimeout);
+            }
+            publish.finish(connected)?;
+            Ok(Payload::Restored(plan.file.bytes))
+        }
+        .await;
+        result.map_or_else(Response::refused, Response::done)
+    }
 }

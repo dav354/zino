@@ -3,7 +3,8 @@
 use std::collections::BTreeMap;
 use std::os::fd::AsRawFd;
 
-use super::{Grant, Payload, Reason, Response, Root, files};
+use super::datasets::{Context, DatasetOperation, Needs, writable};
+use super::{Grant, Payload, Reason, Response, Root, WithPassphrase, files};
 use crate::change::{KeyAction, KeyPlan, KeyState, Passphrase};
 use crate::dataset;
 use crate::host::Query;
@@ -13,16 +14,22 @@ async fn read(root: &impl Root, pool: &str) -> Result<BTreeMap<String, KeyState>
         .map_err(|_| Reason::StatusFailed)
 }
 
-pub(super) async fn apply(
-    root: &impl Root,
-    grant: &Grant,
-    plan: &KeyPlan,
-    passphrase: Option<&Passphrase>,
-    connected: impl Fn() -> bool,
-) -> Response {
-    match run(root, grant, plan, passphrase, connected).await {
-        Err(reason) => Response::refused(reason),
-        Ok(()) => Response::done(Payload::None),
+impl DatasetOperation for WithPassphrase<KeyPlan> {
+    fn needs(&self) -> Option<Needs<'_>> {
+        let plan = &self.plan;
+        // Every dataset sharing the key changes with it, so all of them must be granted.
+        (plan.supported() && self.passphrase_fits(plan.needs_passphrase())).then(|| {
+            let members = plan.members.iter().map(|member| member.name.as_str());
+            writable(std::iter::once(plan.name.as_str()).chain(members).collect())
+        })
+    }
+
+    async fn run<R: Root>(&self, cx: &Context<'_, R>) -> Response {
+        let passphrase = self.passphrase.as_ref();
+        match run(cx.root, cx.grant, &self.plan, passphrase, cx.connected).await {
+            Err(reason) => Response::refused(reason),
+            Ok(()) => Response::done(Payload::None),
+        }
     }
 }
 
@@ -31,7 +38,7 @@ async fn run(
     grant: &Grant,
     plan: &KeyPlan,
     passphrase: Option<&Passphrase>,
-    connected: impl Fn() -> bool,
+    connected: &(dyn Fn() -> bool + Send + Sync),
 ) -> Result<(), Reason> {
     let pool = plan.name.split('/').next().unwrap_or(&plan.name);
     let grant_current = |keys: &BTreeMap<String, KeyState>| {

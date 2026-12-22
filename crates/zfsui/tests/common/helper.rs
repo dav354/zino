@@ -12,7 +12,7 @@ use std::time::Instant;
 use tokio::sync::oneshot;
 use zfsui::change::Passphrase;
 use zfsui::dataset::{FileFacts, RestoreInput};
-use zfsui::helper::{Grant, Listen, Publication, Reason, Root};
+use zfsui::helper::{Grant, Grants, Listen, Publication, Reason, Root};
 use zfsui::host::{Query, Run};
 
 use super::{ok, stage};
@@ -245,7 +245,7 @@ impl Scratch {
             operator,
             directory_owner: owner,
             read_only: false,
-            datasets: None,
+            grants: Grants::default(),
         }
     }
 }
@@ -343,4 +343,9 @@ pub fn set_source(
 ) {
     doc["datasets"][dataset]["properties"][key] =
         serde_json::json!({"value": value, "source": {"type": source, "data": data}});
+}
+
+/// The grant set a helper holds: none, or one dataset subtree.
+pub fn granted(grant: Option<&Grant>) -> Grants {
+    grant.map_or_else(Grants::default, |grant| Grants::dataset(grant.clone()))
 }

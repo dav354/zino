@@ -24,7 +24,7 @@ fn media_tree(name: &str) -> Snapshot {
 async fn take(root: &Fake, grant: Option<&Grant>, plan: Snapshot) -> Response {
     let body =
         serde_json::to_vec(&DatasetRequest::new(media(), DatasetOp::Snapshot(plan))).unwrap();
-    helper::handle(root, false, grant, &body).await
+    helper::handle(root, false, &granted(grant), &body).await
 }
 
 #[tokio::test]
@@ -153,7 +153,7 @@ async fn snapshot_plans_outside_the_grant_or_malformed_run_nothing() {
         DatasetOp::Snapshot(media_tree("d")),
     ))
     .unwrap();
-    let read_only = helper::handle(&root, true, Some(&media()), &body).await;
+    let read_only = helper::handle(&root, true, &granted(Some(&media())), &body).await;
     assert_eq!(read_only.reason, Some(Reason::ReadOnly));
     // Unknown fields inside the plan are not ignored.
     let mut doc: serde_json::Value = serde_json::from_slice(&body).unwrap();
@@ -161,7 +161,7 @@ async fn snapshot_plans_outside_the_grant_or_malformed_run_nothing() {
     let extra = helper::handle(
         &root,
         false,
-        Some(&media()),
+        &granted(Some(&media())),
         &serde_json::to_vec(&doc).unwrap(),
     )
     .await;
@@ -289,7 +289,7 @@ async fn oversized_plans_are_detected_before_sending_and_refused_on_the_socket()
 
     let scratch = Scratch::new();
     let listen = Listen {
-        datasets: Some(media()),
+        grants: Grants::dataset(media()),
         ..scratch.listen(own_uid())
     };
     let (mut ours, theirs) = tokio::net::UnixStream::pair().unwrap();
@@ -309,7 +309,7 @@ async fn oversized_plans_are_detected_before_sending_and_refused_on_the_socket()
 async fn the_snapshot_log_names_the_validated_dataset_and_count() {
     let scratch = Scratch::new();
     let listen = Listen {
-        datasets: Some(media()),
+        grants: Grants::dataset(media()),
         ..scratch.listen(own_uid())
     };
     let root = Fake::inventory(&["idle"]);

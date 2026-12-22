@@ -15,7 +15,7 @@ use crate::change::{
 use crate::dataset::{self, RestoreReview};
 use crate::discovery::pool_features;
 use crate::format::iec;
-use crate::helper::{DatasetOp, DatasetRequest, Grant};
+use crate::helper::{DatasetOp, DatasetRequest, Grant, WithPassphrase};
 use crate::host::{Query, Runner, ZFS, ZPOOL};
 use crate::maintenance::{self, Observed, Op};
 use crate::view::source;
@@ -204,14 +204,14 @@ impl Work {
 
     pub(crate) fn request(&self, grant: &Grant, passphrase: Option<Passphrase>) -> DatasetRequest {
         let op = match self {
-            Self::Create { plan, .. } => DatasetOp::Create {
+            Self::Create { plan, .. } => DatasetOp::Create(WithPassphrase {
                 plan: plan.clone(),
                 passphrase,
-            },
-            Self::Key(plan) => DatasetOp::Key {
+            }),
+            Self::Key(plan) => DatasetOp::Key(WithPassphrase {
                 plan: plan.clone(),
                 passphrase,
-            },
+            }),
             Self::Snapshot(plan) => DatasetOp::Snapshot(plan.clone()),
             Self::Clone(plan) => DatasetOp::Clone(plan.clone()),
             Self::Destructive(plan) => DatasetOp::Destructive(plan.clone()),

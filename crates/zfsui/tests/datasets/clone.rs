@@ -135,7 +135,7 @@ async fn helper_requires_the_destination_to_be_inside_the_same_grant() {
     let response = helper::handle(
         lab.root.as_ref(),
         false,
-        Some(&grant),
+        &granted(Some(&grant)),
         &serde_json::to_vec(&input).unwrap(),
     )
     .await;

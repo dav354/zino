@@ -1,4 +1,5 @@
 use super::{property::settable_now, snapshot::target, *};
+use zfsui::helper::WithPassphrase;
 
 fn films(properties: &[(Setting, &str)]) -> zfsui::change::Create {
     let mut plan = zfsui::change::Create {
@@ -20,13 +21,13 @@ fn films(properties: &[(Setting, &str)]) -> zfsui::change::Create {
 async fn make(root: &Fake, grant: &Grant, plan: zfsui::change::Create) -> Response {
     let body = serde_json::to_vec(&DatasetRequest::new(
         grant.clone(),
-        DatasetOp::Create {
+        DatasetOp::Create(WithPassphrase {
             plan,
             passphrase: None,
-        },
+        }),
     ))
     .unwrap();
-    helper::handle(root, false, Some(grant), &body).await
+    helper::handle(root, false, &granted(Some(grant)), &body).await
 }
 
 /// Root's readings after `zfs create` added `name` as a copy of `tank/media/photos`.
@@ -150,10 +151,10 @@ async fn create_checks_the_grant_and_key_status_even_without_serve() {
     let grant = media();
     let body = serde_json::to_vec(&DatasetRequest::new(
         grant.clone(),
-        DatasetOp::Create {
+        DatasetOp::Create(WithPassphrase {
             plan: films(&[]),
             passphrase: None,
-        },
+        }),
     ))
     .unwrap();
     for (read_only, active, expected) in [
@@ -162,7 +163,9 @@ async fn create_checks_the_grant_and_key_status_even_without_serve() {
         (false, Some(&whole_tank()), Reason::NotGranted),
     ] {
         assert_eq!(
-            helper::handle(&root, read_only, active, &body).await.reason,
+            helper::handle(&root, read_only, &granted(active), &body)
+                .await
+                .reason,
             Some(expected)
         );
     }

@@ -13,14 +13,14 @@ mod snapshot;
 use std::os::unix::fs::PermissionsExt;
 use std::sync::Mutex;
 
-use common::helper::{Fake, Scratch, listing, media, own_uid, set_source, whole_tank};
+use common::helper::{Fake, Scratch, granted, listing, media, own_uid, set_source, whole_tank};
 use common::stage;
 use serde_json::json;
 use zfsui::change::{PropertyChange, Setting, Snapshot, Target};
 use zfsui::dataset::Source;
 use zfsui::helper::{
-    self, DatasetOp, DatasetRequest, Grant, GrantError, Listen, Payload, Reason, Request, Response,
-    StartError, Unreachable,
+    self, DatasetOp, DatasetRequest, Grant, GrantError, Grants, Listen, Payload, Reason, Request,
+    Response, StartError, Unreachable,
 };
 use zfsui::host::{Query, Run};
 use zfsui::maintenance::{Observed, Op, observe};
@@ -35,12 +35,12 @@ fn line(request: &Request) -> Vec<u8> {
 }
 
 async fn ask(root: &Fake, read_only: bool, body: &[u8]) -> Response {
-    helper::handle(root, read_only, None, body).await
+    helper::handle(root, read_only, &granted(None), body).await
 }
 
 async fn scope(root: &Fake, grant: Option<&Grant>) -> Response {
     let body = serde_json::to_vec(&DatasetRequest::scope()).unwrap();
-    helper::handle(root, false, grant, &body).await
+    helper::handle(root, false, &granted(grant), &body).await
 }
 
 #[tokio::test]
@@ -89,13 +89,13 @@ async fn scope_reports_the_grant_only_while_it_still_names_the_same_dataset() {
     // The existing helper command grants no dataset writes.
     for read_only in [false, true] {
         let body = serde_json::to_vec(&DatasetRequest::scope()).unwrap();
-        let plain = helper::handle(&root, read_only, None, &body).await;
-        assert!(plain.ok() && plain.payload == Payload::Scope(None));
+        let plain = helper::handle(&root, read_only, &granted(None), &body).await;
+        assert!(plain.ok() && plain.payload == Payload::Scope(vec![]));
         assert_eq!(plain.read_only, read_only);
     }
     let granted = scope(&root, Some(&media())).await;
     assert!(granted.ok(), "{granted:?}");
-    assert_eq!(granted.payload, Payload::Scope(Some(media())));
+    assert_eq!(granted.payload, Payload::Scope(vec![media()]));
 
     // Replaced under the same name.
     root.edit(Query::DatasetList, |doc| {
@@ -104,7 +104,7 @@ async fn scope_reports_the_grant_only_while_it_still_names_the_same_dataset() {
     let replaced = scope(&root, Some(&media())).await;
     assert!(!replaced.ok());
     assert_eq!(replaced.reason, Some(Reason::ScopeChanged));
-    assert_eq!(replaced.payload, Payload::Scope(Some(media())));
+    assert_eq!(replaced.payload, Payload::Scope(vec![media()]));
 
     // Renamed away, then the pool re-created with another GUID.
     let root = Fake::inventory(&["idle"]);
@@ -172,7 +172,7 @@ async fn dataset_requests_never_fall_back_to_another_version_or_shape() {
         ),
     ] {
         let line = serde_json::to_vec(&body).unwrap();
-        let response = helper::handle(&root, false, grant.as_ref(), &line).await;
+        let response = helper::handle(&root, false, &granted(grant.as_ref()), &line).await;
         assert!(!response.ok(), "{body}");
         assert_eq!(response.reason, Some(reason), "{body}");
         assert_eq!(response.payload, Payload::None, "{body}");
@@ -402,7 +402,7 @@ async fn the_socket_serves_its_operator_and_disappears_on_stop() {
 async fn the_socket_answers_scope_and_logs_only_the_operation() {
     let scratch = Scratch::new();
     let listen = Listen {
-        datasets: Some(media()),
+        grants: Grants::dataset(media()),
         ..scratch.listen(own_uid())
     };
     let (mut ours, theirs) = tokio::net::UnixStream::pair().unwrap();
@@ -419,7 +419,7 @@ async fn the_socket_answers_scope_and_logs_only_the_operation() {
         .await
         .unwrap();
     let response: Response = serde_json::from_str(&reply).unwrap();
-    assert_eq!(response.payload, Payload::Scope(Some(media())));
+    assert_eq!(response.payload, Payload::Scope(vec![media()]));
 }
 
 #[tokio::test]

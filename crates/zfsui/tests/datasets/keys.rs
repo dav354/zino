@@ -203,7 +203,7 @@ async fn key_changes_refuse_members_outside_the_grant_and_path_overrides() {
     let answer = zfsui::helper::handle(
         &*lab.root,
         false,
-        Some(&media()),
+        &granted(Some(&media())),
         &serde_json::to_vec(&request).unwrap(),
     )
     .await;
@@ -212,7 +212,7 @@ async fn key_changes_refuse_members_outside_the_grant_and_path_overrides() {
     let answer = zfsui::helper::handle(
         &*lab.root,
         false,
-        Some(&media()),
+        &granted(Some(&media())),
         &serde_json::to_vec(&request).unwrap(),
     )
     .await;

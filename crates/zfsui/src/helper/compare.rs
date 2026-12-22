@@ -1,5 +1,6 @@
 //! A read-only native comparison, after the socket has checked its explicit grant.
 
+use super::datasets::{Context, DatasetOperation, Needs};
 use super::{Payload, Reason, Response, Root};
 use crate::dataset::{self, Compare, DatasetKind};
 use crate::host::Query;
@@ -41,29 +42,40 @@ async fn read(root: &impl Root, dataset: &str, input: &Compare) -> Result<Readin
     })
 }
 
-pub(super) async fn compare(root: &impl Root, input: &Compare) -> Response {
-    let deny = Response::refused;
-    let Some(dataset) = input.dataset() else {
-        return deny(Reason::BadRequest);
-    };
-    let before = match read(root, dataset, input).await {
-        Ok(reading) => reading,
-        Err(reason) => return deny(reason),
-    };
-    let output = root
-        .read(Query::Diff {
-            from: input.from.clone(),
-            to: input.to.clone(),
+/// Comparing only reads, so it needs no writable pool.
+impl DatasetOperation for Compare {
+    fn needs(&self) -> Option<Needs<'_>> {
+        Some(Needs {
+            datasets: vec![self.dataset()?],
+            pool: None,
         })
-        .await;
-    let comparison = match dataset::compare::parse(output.capture(), &before.mountpoint) {
-        Ok(comparison) => comparison,
-        Err(ReadError::Truncated) => return deny(Reason::OutputLimit),
-        Err(_) => return deny(Reason::StatusFailed),
-    };
-    // Never return names from an observation that crossed a replacement or remount.
-    if read(root, dataset, input).await.as_ref() != Ok(&before) {
-        return deny(Reason::Stale);
     }
-    Response::done(Payload::Comparison(comparison))
+
+    async fn run<R: Root>(&self, cx: &Context<'_, R>) -> Response {
+        let (root, input) = (cx.root, self);
+        let deny = Response::refused;
+        let Some(dataset) = input.dataset() else {
+            return deny(Reason::BadRequest);
+        };
+        let before = match read(root, dataset, input).await {
+            Ok(reading) => reading,
+            Err(reason) => return deny(reason),
+        };
+        let output = root
+            .read(Query::Diff {
+                from: input.from.clone(),
+                to: input.to.clone(),
+            })
+            .await;
+        let comparison = match dataset::compare::parse(output.capture(), &before.mountpoint) {
+            Ok(comparison) => comparison,
+            Err(ReadError::Truncated) => return deny(Reason::OutputLimit),
+            Err(_) => return deny(Reason::StatusFailed),
+        };
+        // Never return names from an observation that crossed a replacement or remount.
+        if read(root, dataset, input).await.as_ref() != Ok(&before) {
+            return deny(Reason::Stale);
+        }
+        Response::done(Payload::Comparison(comparison))
+    }
 }

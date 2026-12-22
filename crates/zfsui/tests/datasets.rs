@@ -28,11 +28,11 @@ use std::time::Duration;
 use axum::http::StatusCode;
 use serde_json::json;
 
-use common::helper::{Fake, listing, media, set_source, settable, whole_tank};
+use common::helper::{Fake, granted, listing, media, set_source, settable, whole_tank};
 use common::lab::Lab;
 use common::router::{Pam, plan_id, post, session, text};
 use common::{Recorder, guest};
-use zfsui::helper::{Grant, Listen};
+use zfsui::helper::{Grant, Grants, Listen};
 use zfsui::host::{Query, Run};
 use zfsui::pam::Account;
 use zfsui::session::{IDLE, LIFETIME};
@@ -80,7 +80,10 @@ fn start(helper: Helper) -> Lab {
             read_only: true,
             ..listen
         }),
-        Helper::Granting(datasets) => Some(Listen { datasets, ..listen }),
+        Helper::Granting(grant) => Some(Listen {
+            grants: granted(grant.as_ref()),
+            ..listen
+        }),
     })
 }
 

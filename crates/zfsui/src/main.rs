@@ -297,10 +297,10 @@ fn helper(read_only: bool, datasets: Option<&str>) -> ExitCode {
     };
     runtime.block_on(async {
         // Resolve before binding, so a refused grant never serves anything.
-        let grant = match datasets {
-            None => None,
+        let grants = match datasets {
+            None => helper::Grants::default(),
             Some(name) => match helper::resolve(&helper::System, name).await {
-                Ok(grant) => Some(grant),
+                Ok(grant) => helper::Grants::dataset(grant),
                 Err(error) => {
                     let why = match error {
                         helper::GrantError::InvalidName => "is not a filesystem or volume name",
@@ -317,7 +317,7 @@ fn helper(read_only: bool, datasets: Option<&str>) -> ExitCode {
             operator: uid,
             directory_owner: 0,
             read_only,
-            datasets: grant,
+            grants,
         };
         let listener = match helper::bind(&listen) {
             Ok(listener) => listener,
@@ -337,13 +337,21 @@ fn helper(read_only: bool, datasets: Option<&str>) -> ExitCode {
                 return ExitCode::FAILURE;
             }
         };
-        let mode = match (&listen.datasets, read_only) {
+        let datasets = listen.grants.datasets();
+        let mode = match (datasets, read_only) {
             (_, true) => "read-only, refuses every operation".to_owned(),
-            (None, false) => "scrub and TRIM".to_owned(),
-            (Some(grant), false) => format!("scrub and TRIM, datasets in {}", grant.name),
+            ([], false) => "scrub and TRIM".to_owned(),
+            (grants, false) => format!(
+                "scrub and TRIM, datasets in {}",
+                grants
+                    .iter()
+                    .map(|grant| grant.name.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
         };
         println!("Helper     serving {} (uid {uid}) · {mode}", account.name);
-        if let Some(grant) = &listen.datasets {
+        for grant in datasets {
             println!(
                 "Datasets   {} and descendants · dataset GUID {} · pool GUID {}",
                 grant.name, grant.guid, grant.pool_guid

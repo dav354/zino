@@ -108,7 +108,7 @@ async fn disconnected(during_stage: bool) {
     let read = helper::handle(
         lab.root.as_ref(),
         false,
-        Some(&grant),
+        &granted(Some(&grant)),
         &serde_json::to_vec(&preview).unwrap(),
     )
     .await;
@@ -118,7 +118,7 @@ async fn disconnected(during_stage: bool) {
     let apply = DatasetRequest::new(grant.clone(), DatasetOp::Restore(review.plan));
     let scratch = Scratch::new();
     let listen = Listen {
-        datasets: Some(grant),
+        grants: Grants::dataset(grant),
         ..scratch.listen(own_uid())
     };
     let (mut client, server) = tokio::net::UnixStream::pair().unwrap();
