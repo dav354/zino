@@ -547,6 +547,9 @@ fn refusal(reason: Reason) -> &'static str {
             "The helper is still running an earlier change. Nothing ran. Check that change's result before trying again."
         }
         Reason::TimedOut => "The native reading took too long. Nothing ran.",
+        Reason::TargetNotWritable => {
+            "Your account cannot create files in the target directory. The helper restores only where you could write yourself. Nothing was written."
+        }
         Reason::CommandFailed => "zpool reported a failure. Check the observed state below.",
         Reason::WrongPeer => "The helper serves a different account.",
         Reason::BadRequest

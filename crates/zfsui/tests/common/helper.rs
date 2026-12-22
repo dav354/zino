@@ -12,7 +12,7 @@ use std::time::Instant;
 use tokio::sync::oneshot;
 use zfsui::change::Passphrase;
 use zfsui::dataset::{FileFacts, RestoreInput};
-use zfsui::helper::{Grant, Grants, Listen, Publication, Reason, Root};
+use zfsui::helper::{Grant, Grants, Listen, Peer, Publication, Reason, Root};
 use zfsui::host::{Query, Run};
 
 use super::{ok, stage};
@@ -127,7 +127,7 @@ impl Root for Fake {
         matches!(self.zfs(args).await, Run::Success { .. })
     }
 
-    async fn inspect_file(&self, _: RestoreInput, _: String) -> Result<FileFacts, Reason> {
+    async fn inspect_file(&self, _: RestoreInput, _: String, _: Peer) -> Result<FileFacts, Reason> {
         self.restore_facts.lock().unwrap().clone()
     }
 
@@ -137,6 +137,7 @@ impl Root for Fake {
         _: String,
         expected: FileFacts,
         deadline: Instant,
+        _: Peer,
     ) -> Result<Publication, Reason> {
         if let Some(reason) = *self.restore_error.lock().unwrap() {
             return Err(reason);

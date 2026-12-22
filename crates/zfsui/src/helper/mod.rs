@@ -62,10 +62,12 @@ pub trait Root: Send + Sync + 'static {
     }
     /// One of the fixed read queries, as root.
     fn read(&self, query: Query) -> impl Future<Output = Run> + Send;
+    /// Check a restore source and its target directory, which `peer` must be able to write.
     fn inspect_file(
         &self,
         _input: RestoreInput,
         _mountpoint: String,
+        _peer: Peer,
     ) -> impl Future<Output = Result<FileFacts, Reason>> + Send {
         std::future::ready(Err(Reason::UnsafeFile))
     }
@@ -75,6 +77,7 @@ pub trait Root: Send + Sync + 'static {
         _mountpoint: String,
         _expected: FileFacts,
         _deadline: Instant,
+        _peer: Peer,
     ) -> impl Future<Output = Result<Publication, Reason>> + Send {
         std::future::ready(Err(Reason::RestoreFailed))
     }
@@ -129,8 +132,9 @@ impl Root for System {
         &self,
         input: RestoreInput,
         mountpoint: String,
+        peer: Peer,
     ) -> Result<FileFacts, Reason> {
-        tokio::task::spawn_blocking(move || files::check(&input, &mountpoint))
+        tokio::task::spawn_blocking(move || files::check(&input, &mountpoint, &peer))
             .await
             .map_err(|_| Reason::RestoreFailed)?
     }
@@ -141,9 +145,10 @@ impl Root for System {
         mountpoint: String,
         expected: FileFacts,
         deadline: Instant,
+        peer: Peer,
     ) -> Result<Publication, Reason> {
         let staged = tokio::task::spawn_blocking(move || {
-            files::stage(&input, &mountpoint, &expected, deadline)
+            files::stage(&input, &mountpoint, &expected, deadline, peer)
         })
         .await
         .map_err(|_| Reason::RestoreFailed)??;
@@ -205,6 +210,7 @@ impl Incoming {
         read_only: bool,
         grants: &Grants,
         writing: &WriteLock,
+        peer: &Peer,
         connected: &(dyn Fn() -> bool + Send + Sync),
     ) -> Response {
         // Refuse rather than queue: a queued plan could run after its state changed.
@@ -217,7 +223,7 @@ impl Incoming {
         };
         Response {
             read_only,
-            ..self.answer(root, read_only, grants, connected).await
+            ..self.answer(root, read_only, grants, peer, connected).await
         }
     }
 
@@ -226,6 +232,7 @@ impl Incoming {
         root: &impl Root,
         read_only: bool,
         grants: &Grants,
+        peer: &Peer,
         connected: &(dyn Fn() -> bool + Send + Sync),
     ) -> Response {
         let request = match self {
@@ -241,7 +248,7 @@ impl Incoming {
             _ => None,
         };
         let deadline = Instant::now() + budget.unwrap_or_default();
-        let work = datasets::datasets(root, read_only, grants, request, deadline, connected);
+        let work = datasets::datasets(root, read_only, grants, request, deadline, peer, connected);
         if budget.is_some() {
             tokio::time::timeout_at(deadline.into(), work)
                 .await
@@ -262,12 +269,34 @@ impl Incoming {
 pub async fn handle(root: &impl Root, read_only: bool, grants: &Grants, line: &[u8]) -> Response {
     match Incoming::decode(line) {
         Ok(request) => {
-            let writing = WriteLock::default();
+            let (writing, peer) = (WriteLock::default(), Peer::current());
             request
-                .run(root, read_only, grants, &writing, &|| true)
+                .run(root, read_only, grants, &writing, &peer, &|| true)
                 .await
         }
         Err(reason) => refusal(read_only, reason),
+    }
+}
+
+/// The credentials of the process at the other end of the socket.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Peer {
+    pub uid: u32,
+    pub gid: u32,
+    /// Supplementary groups, or `None` if the kernel did not report them.
+    pub groups: Option<Vec<u32>>,
+}
+
+impl Peer {
+    /// This process, for requests that do not come through the socket.
+    pub fn current() -> Self {
+        // SAFETY: these queries have no preconditions and cannot fail.
+        let (uid, gid) = unsafe { (libc::getuid(), libc::getgid()) };
+        Self {
+            uid,
+            gid,
+            groups: files::own_groups().ok(),
+        }
     }
 }
 

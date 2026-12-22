@@ -54,7 +54,7 @@ impl DatasetOperation for RestoreInput {
         let result = async {
             let (identity, available_bytes) = reading(root, input).await?;
             let file = root
-                .inspect_file(input.clone(), identity.mountpoint)
+                .inspect_file(input.clone(), identity.mountpoint, cx.peer.clone())
                 .await?;
             if file.bytes > available_bytes {
                 return Err(Reason::NoSpace);
@@ -99,6 +99,7 @@ impl DatasetOperation for RestorePlan {
                     before.mountpoint.clone(),
                     plan.file.clone(),
                     cx.deadline,
+                    cx.peer.clone(),
                 )
                 .await?;
             recheck(root, cx.grant).await?;

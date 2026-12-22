@@ -200,6 +200,8 @@ pub enum Reason {
     Busy,
     /// A native reading did not finish within its limit.
     TimedOut,
+    /// The requesting account could not create a file in the restore's target directory.
+    TargetNotWritable,
 }
 
 /// What a response carries besides its result; one kind per operation.

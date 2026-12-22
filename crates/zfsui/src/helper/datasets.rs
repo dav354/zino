@@ -7,7 +7,7 @@ use std::future::Future;
 use std::time::Instant;
 
 use super::grants::recheck;
-use super::{DatasetOp, DatasetRequest, Grant, Grants, Payload, Reason, Response, Root};
+use super::{DatasetOp, DatasetRequest, Grant, Grants, Payload, Peer, Reason, Response, Root};
 use crate::change::Setting;
 use crate::dataset::DatasetName;
 use crate::host::Query;
@@ -32,6 +32,8 @@ pub(super) struct Context<'a, R> {
     pub(super) root: &'a R,
     pub(super) grant: &'a Grant,
     pub(super) deadline: Instant,
+    /// Who asked; a restore publishes only where this account could write.
+    pub(super) peer: &'a Peer,
     pub(super) connected: &'a (dyn Fn() -> bool + Send + Sync),
 }
 
@@ -49,6 +51,7 @@ pub(super) async fn datasets(
     grants: &Grants,
     request: DatasetRequest,
     deadline: Instant,
+    peer: &Peer,
     connected: &(dyn Fn() -> bool + Send + Sync),
 ) -> Response {
     let Some(grant) = request.grant.as_ref() else {
@@ -58,6 +61,7 @@ pub(super) async fn datasets(
         root,
         grant,
         deadline,
+        peer,
         connected,
     };
     let checks = Checks { read_only, grants };

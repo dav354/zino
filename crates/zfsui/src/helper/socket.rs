@@ -17,7 +17,7 @@ use futures_util::StreamExt;
 use futures_util::stream::FuturesUnordered;
 
 use super::{
-    DatasetOp, Grants, Incoming, Operation, Reason, Reply, Response, Root, WriteLock,
+    DatasetOp, Grants, Incoming, Operation, Peer, Reason, Reply, Response, Root, WriteLock, files,
     protocol::MAX_REQUEST, refusal,
 };
 use crate::change::PropertyAction;
@@ -149,10 +149,15 @@ async fn respond(
     writing: &WriteLock,
     stream: UnixStream,
 ) -> Option<String> {
-    let peer = stream.peer_cred().ok().map(|c| c.uid());
+    let credentials = stream.peer_cred().ok();
+    let peer = credentials.map(|c| Peer {
+        uid: c.uid(),
+        gid: c.gid(),
+        groups: files::peer_groups(stream.as_raw_fd()).ok(),
+    });
     let (mut read, write) = stream.into_split();
-    if peer != Some(listen.operator) {
-        let peer = peer.map_or("unknown".into(), |uid| uid.to_string());
+    let Some(peer) = peer.filter(|peer| peer.uid == listen.operator) else {
+        let peer = credentials.map_or("unknown".into(), |c| c.uid().to_string());
         let response = refusal(listen.read_only, Reason::WrongPeer);
         return reply(
             write,
@@ -161,7 +166,7 @@ async fn respond(
             MAX_REPLY,
         )
         .await;
-    }
+    };
     // The request may carry a passphrase, so it lives in one buffer that is wiped on drop.
     let mut line = Wiped::with_capacity(MAX_REQUEST as usize);
     let got = tokio::time::timeout(REQUEST_TIMEOUT, read_line(&mut read, &mut line.0)).await;
@@ -189,6 +194,7 @@ async fn respond(
                     listen.read_only,
                     &listen.grants,
                     writing,
+                    &peer,
                     &still_there,
                 )
                 .await;

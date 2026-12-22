@@ -208,3 +208,18 @@ async fn a_running_write_refuses_another_but_still_answers_reads() {
     assert_eq!(done.result, Ok(()));
     assert_eq!(lab.root.published.load(Ordering::SeqCst), 1);
 }
+
+#[tokio::test]
+async fn a_target_directory_the_operator_cannot_write_gets_no_plan() {
+    let lab = fixture();
+    *lab.root.restore_facts.lock().unwrap() = Err(Reason::TargetNotWritable);
+    let cookie = session(&lab.router).await;
+    let (status, page) = lab.post("/changes/restore", Some(&cookie), FORM).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{page}");
+    assert!(
+        page.contains("cannot create files in the target directory"),
+        "{page}"
+    );
+    assert!(!page.contains(r#"name="plan""#));
+    assert_eq!(lab.root.published.load(Ordering::SeqCst), 0);
+}
