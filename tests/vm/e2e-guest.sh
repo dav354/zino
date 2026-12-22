@@ -12,6 +12,8 @@ trap 'echo "Guest setup failed at line $LINENO"' ERR
 [[ $(< /sys/block/vdc/serial) == zfsui-mirror1 ]]
 [[ $(< /sys/block/vdd/serial) == zfsui-mirror2 ]]
 export DEBIAN_FRONTEND=noninteractive LC_ALL=C
+# An automatic upgrade during the run would change files under /etc.
+systemctl mask --now apt-daily.timer apt-daily-upgrade.timer
 
 mkdir -p /mnt/seed /opt/zfsui
 mount -o ro /dev/disk/by-label/cidata /mnt/seed
@@ -55,6 +57,26 @@ if os.getuid() != 0:
     s.sendall(b'{"version":1,"op":"hello"}\n')
 print(s.recv(4096).decode().strip())
 PY2
+# Runs a command on its own terminal. SIGUSR1 types Ctrl-C; killing this script closes the terminal.
+cat >/usr/local/lib/zfsui-lab/terminal.py <<'PY3'
+import os, pty, signal, sys
+pid, fd = pty.fork()
+if pid == 0:
+    # A background shell job ignores SIGINT; an operator's terminal does not.
+    for s in (signal.SIGINT, signal.SIGQUIT, signal.SIGHUP, signal.SIGTERM):
+        signal.signal(s, signal.SIG_DFL)
+    os.execvp(sys.argv[1], sys.argv[1:])
+signal.signal(signal.SIGUSR1, lambda *_: os.write(fd, b"\x03"))
+while True:
+    try:
+        data = os.read(fd, 4096)
+    except OSError:
+        break
+    if not data:
+        break
+    os.write(1, data)
+os.waitpid(pid, 0)
+PY3
 
 tar -C /opt/zfsui -xf /mnt/seed/src.tar
 (cd /opt/zfsui && cargo build --offline --locked --release --bin zfsui)
@@ -238,6 +260,43 @@ stop_helper() {
     helper_exits+=("$code")
     [[ ! -e /run/zfsui/$(id -u alice).sock ]]
 }
+# A helper on a real terminal, for stopping it during a write (ADR 0035).
+terminal=
+helper_pid() { pgrep -f '^/usr/local/bin/zfsui helper --datasets tank/media$'; }
+start_terminal() {
+    python3 /usr/local/lib/zfsui-lab/terminal.py \
+        setpriv --reuid=alice --regid=alice --init-groups sudo -n /usr/local/bin/zfsui helper --datasets tank/media \
+        >>/run/helper.log 2>&1 &
+    terminal=$!
+    # A killed helper leaves its socket file behind, so ask for an answer instead.
+    for _ in {1..50}; do
+        python3 /usr/local/lib/zfsui-lab/peer.py "/run/zfsui/$(id -u alice).sock" >/dev/null && return
+        sleep 0.2
+    done
+    return 1
+}
+# Stop the helper while its native write waits, then start another one.
+interrupt_write() {
+    local write
+    for _ in {1..100}; do
+        [[ -s /opt/slow/started ]] && break
+        sleep 0.1
+    done
+    write=$(</opt/slow/started)
+    case $1 in
+        ctrl-c) kill -USR1 "$terminal" ;;
+        close) kill -KILL "$terminal" ;;
+        kill) kill -KILL "$(helper_pid)" ;;
+    esac
+    wait "$terminal" || true
+    for _ in {1..50}; do
+        helper_pid >/dev/null || break
+        sleep 0.1
+    done
+    ! helper_pid >/dev/null
+    kill -0 "$write"
+    start_terminal
+}
 restarts=()
 stop_server() {
     local code=0
@@ -342,6 +401,10 @@ while IFS= read -r step <&3; do
             zfs snapshot tank/media/old@one
             zfs snapshot tank/media/old@two
             zfs create tank/media/docs
+            # Restores need a directory that alice could write herself (ADR 0025).
+            chown alice:alice /mnt/media/docs
+            mkdir /mnt/media/docs/closed
+            touch /mnt/media/docs/closed/file
             printf 'before\n' >/mnt/media/docs/sample.txt
             printf 'saved report\n' >/mnt/media/docs/remove-me
             chown alice:alice /mnt/media/docs/remove-me
@@ -404,11 +467,48 @@ while IFS= read -r step <&3; do
             chmod 0644 /run/zfsui-keys/passphrase
             ;;
         key-file-mode) chmod 0400 /run/zfsui-keys/passphrase ;;
+        # From here on `zfs snapshot` waits until the harness releases it. /run is noexec.
+        slow-setup)
+            stop_helper
+            wait "$key_tracer"
+            mkdir /opt/slow
+            cp /usr/sbin/zfs /opt/slow/zfs
+            cat >/opt/slow/wrapper <<'SLOW'
+#!/bin/bash
+if [[ ${1-} == snapshot ]]; then
+    echo $$ >/opt/slow/started
+    until [[ -e /opt/slow/release ]]; do sleep 0.1; done
+fi
+exec /opt/slow/zfs "$@"
+SLOW
+            chmod 0755 /opt/slow/wrapper
+            mount --bind /opt/slow/wrapper /usr/sbin/zfs
+            start_terminal
+            ;;
+        slow-ctrl-c) interrupt_write ctrl-c ;;
+        slow-close) interrupt_write close ;;
+        slow-kill) interrupt_write kill ;;
+        slow-release)
+            touch /opt/slow/release
+            write=$(</opt/slow/started)
+            for _ in {1..100}; do
+                kill -0 "$write" 2>/dev/null || break
+                sleep 0.1
+            done
+            ! kill -0 "$write" 2>/dev/null
+            rm /opt/slow/release /opt/slow/started
+            ;;
+        slow-end)
+            kill -USR1 "$terminal"
+            wait "$terminal"
+            umount /usr/sbin/zfs
+            start_helper --datasets tank/media
+            ;;
         replace-root)
             zfs rename tank/media tank/moved
             zfs create tank/media
             ;;
-        datasets-stop) stop_helper; wait "$key_tracer" ;;
+        datasets-stop) stop_helper ;;
         empty)
             zpool history -il tank >/run/key-history
             zpool export -a

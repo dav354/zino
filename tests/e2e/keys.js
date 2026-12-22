@@ -139,6 +139,11 @@ async function encryption(page, scripted, step) {
   );
   await apply(scripted);
   await expect(scripted.locator("h1")).toHaveText(`Done: load key on ${file}`);
+  await previewKey(scripted, file, "change");
+  await expect(scripted.getByRole("alert")).toContainText(
+    "loads its key from a file",
+  );
+  await expect(scripted.getByRole("button", { name: "Apply" })).toHaveCount(0);
   const root = step("observe");
   expect(state(root, file)).toEqual(fileState);
   expect(state(root, name)).toEqual(loaded);

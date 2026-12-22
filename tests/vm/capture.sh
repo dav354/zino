@@ -154,8 +154,9 @@ case $scenario in
           "lifecycle-setup", "lifecycle-restore-race", "observe", "observe", "lifecycle-add-snapshot", "observe", "observe",
           "lifecycle-release", "lifecycle-add-bookmark", "lifecycle-remove-bookmark", "observe", "lifecycle-unbusy",
           "key-busy", "key-unbusy", "observe", "observe", "observe", "observe", "observe", "observe",
-          "key-file-setup", "key-file-mode", "observe", "replace-root", "datasets-stop", "empty"] and
-        .helper_exits == [0, 0, 0] and
+          "key-file-setup", "key-file-mode", "observe",
+          "slow-setup", "slow-ctrl-c", "slow-release", "slow-close", "slow-release", "slow-kill", "slow-release", "slow-end", "replace-root", "datasets-stop", "empty"] and
+        .helper_exits == [0, 0, 0, 0] and
         .allowed_features == ["< tank\tfeature@livelist\tenabled\tlocal", "> tank\tfeature@livelist\tactive\tlocal",
           "< tank\tfeature@encryption\tenabled\tlocal", "> tank\tfeature@encryption\tactive\tlocal"] and
         (.allowed_writes | map(sub("^> [0-9.:-]+ "; "") | sub("file:///proc/[0-9]+/fd/[0-9]+"; "file://validated"))) == [
@@ -214,6 +215,8 @@ case $scenario in
           test("op=dataset.change-key dataset=tank/media/private result=done") and
           test("op=dataset.load-key dataset=tank/media/key-file result=unsafe_key_file") and
           test("op=dataset.load-key dataset=tank/media/key-file result=done") and
+          ([scan("op=dataset.snapshot dataset=tank/media/photos targets=1 result=busy")] | length == 3) and
+          test("op=dataset.restore_preview result=target_not_writable") and
           test("op=dataset.scope result=scope_changed"))' ;;
     tasks) check='.timers_present' ;;
     helper) check='(.zpool | length) == 16 and (.socket | length) == 6' ;;

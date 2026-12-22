@@ -562,7 +562,9 @@ test("two clients rediscover the same SSH scrub after SIGTERM", async ({
 }) => {
   test.setTimeout(240000);
   let other = await browser.newPage();
-  await Promise.all([signIn(page), signIn(other)]);
+  // serve refuses a second sign-in while PAM checks the first.
+  await signIn(page);
+  await signIn(other);
   const denied = await page.request.get("/api/v1/history");
   const history = (await denied.json()).history;
   const scrubbing = step("scrub");
@@ -589,7 +591,8 @@ test("two clients rediscover the same SSH scrub after SIGTERM", async ({
   );
   expect((await page.request.get("/api/v1/tasks")).status()).toBe(401);
   other = await browser.newPage();
-  await Promise.all([signIn(page), signIn(other)]);
+  await signIn(page);
+  await signIn(other);
   for (const client of [page, other]) {
     await checkScrub(client, id, "running");
     const current = await tasks(client);
@@ -993,6 +996,8 @@ test("dataset changes stay inside the helper's subtree and match root", async ({
   await encryption(page, scripted, step);
   await scripted.close();
 
+  await interruptedWrites(page);
+
   // A rename does not carry the grant, and a new dataset does not inherit it.
   step("replace-root");
   await page.goto("/datasets/tank/media");
@@ -1001,6 +1006,35 @@ test("dataset changes stay inside the helper's subtree and match root", async ({
   step("datasets-stop");
   await page.close();
 });
+
+// A native write outlives its helper and keeps the next helper from writing (ADR 0035).
+async function interruptedWrites(page) {
+  const problem = page.locator("[data-reason]");
+  const photos = "tank/media/photos";
+  const apply = page.getByRole("button", { name: "Apply" });
+  step("slow-setup");
+  for (const way of ["ctrl-c", "close", "kill"]) {
+    await page.goto(`/datasets/${photos}`);
+    await previewSnapshot(page, `slow-${way}`, false);
+    await expect(apply).toBeVisible();
+    const answered = page.waitForResponse("**/changes/apply");
+    await apply.click({ noWaitAfter: true });
+    step(`slow-${way}`);
+    await answered;
+    await expect(problem).toHaveAttribute("data-reason", "unknown_outcome");
+
+    // Planning only reads, so it works while the write is still running.
+    await page.goto(`/datasets/${photos}`);
+    await previewSnapshot(page, "second", false);
+    await apply.click();
+    await expect(problem).toHaveAttribute("data-reason", "busy");
+
+    const { datasets } = step("slow-release").snapshots;
+    expect(datasets).toHaveProperty([`${photos}@slow-${way}`]);
+    expect(datasets).not.toHaveProperty([`${photos}@second`]);
+  }
+  step("slow-end");
+}
 
 async function previewChild(page, preset, name, size) {
   await page.goto("/datasets/tank/media");
