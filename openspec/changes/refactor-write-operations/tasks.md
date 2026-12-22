@@ -37,6 +37,6 @@
 
 ## 6. Acceptance
 
-- [ ] 6.1 Run the Debian guest end-to-end, including restore permission across accounts, a busy refusal and a helper stopped and restarted during a write, and record the evidence.
+- [x] 6.1 Run the Debian guest end-to-end, including restore permission across accounts, a busy refusal and a helper stopped and restarted during a write, and record the evidence.
 - [ ] 6.2 Map every scenario to evidence, update operator documentation and request review.
 - [ ] 6.3 After merge, archive the change, reconcile baseline specs and update links.
