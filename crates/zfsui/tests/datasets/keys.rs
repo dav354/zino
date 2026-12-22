@@ -9,7 +9,7 @@ fn key_query() -> Query {
 }
 
 fn key_reading(lab: &Lab, location: &str, canmount: &str) -> serde_json::Value {
-    let run = lab.root.readings.lock().unwrap()[&Query::DatasetList].clone();
+    let run = lab.root.reading(&Query::DatasetList);
     let Run::Success { stdout, .. } = run else {
         panic!("expected a listing")
     };
@@ -111,13 +111,13 @@ async fn helper_refuses_changed_key_location_and_checks_loaded_key() {
     });
     let (status, page) = lab.post("/changes/apply", Some(&cookie), &body).await;
     assert_eq!(status, StatusCode::CONFLICT);
-    assert!(page.contains("changed after the preview"));
+    assert_eq!(reason(&page), "stale");
     assert!(!page.contains(FIXTURE_PASSPHRASE));
     assert!(lab.root.commands().is_empty());
     set_keys(&lab, &reading);
     let (_, review) = load_preview(&lab, &cookie).await;
     set_source(&mut reading, ROOT, "keystatus", "available", "NONE", "-");
-    lab.root.after_zfs.lock().unwrap().insert(
+    lab.root.after(
         key_query(),
         common::ok(&serde_json::to_vec(&reading).unwrap()),
     );
@@ -144,7 +144,7 @@ async fn a_replaced_grant_after_loading_does_not_mount_the_root() {
     assert!(review.contains("key loaded and filesystem mounted"));
     set_source(&mut reading, ROOT, "keystatus", "available", "NONE", "-");
     set_source(&mut reading, "tank/media", "guid", "424242", "NONE", "-");
-    lab.root.after_zfs.lock().unwrap().insert(
+    lab.root.after(
         key_query(),
         common::ok(&serde_json::to_vec(&reading).unwrap()),
     );
@@ -156,7 +156,7 @@ async fn a_replaced_grant_after_loading_does_not_mount_the_root() {
         )
         .await;
     assert_eq!(status, StatusCode::CONFLICT, "{result}");
-    assert!(result.contains("Only part of the key operation completed"));
+    assert_eq!(reason(&result), "key_partly_applied");
     assert_eq!(lab.root.commands(), [["load-key", "--", ROOT]]);
 }
 

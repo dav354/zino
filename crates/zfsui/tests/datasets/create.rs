@@ -34,7 +34,7 @@ async fn media_choices_are_removable_and_follow_the_reviewed_parent() {
     };
     // First only the helper sees a new source, then serve sees it too.
     lab.root.edit(Query::Settable, change);
-    for preview in [page, cleared] {
+    for (preview, noticed_by) in [(page, "stale"), (cleared, "changed")] {
         let (status, result) = lab
             .post(
                 "/changes/apply",
@@ -43,7 +43,7 @@ async fn media_choices_are_removable_and_follow_the_reviewed_parent() {
             )
             .await;
         assert_eq!(status, StatusCode::CONFLICT, "{result}");
-        assert!(result.contains("changed after the preview"));
+        assert_eq!(reason(&result), noticed_by);
         lab.recorder.edit(Query::Settable, change);
     }
     assert!(lab.root.commands().is_empty());
@@ -129,8 +129,8 @@ async fn volume_creation_checks_the_reported_block_size_and_guid() {
                 record["properties"]["guid"]["value"] = json!("4242");
                 doc["datasets"][name] = record;
             });
-            let reading = after.readings.lock().unwrap()[&query].clone();
-            lab.root.after_zfs.lock().unwrap().insert(query, reading);
+            let reading = after.reading(&query);
+            lab.root.after(query, reading);
         }
         let probe = common::lifecycle_probe("create-props");
         let mut doc: serde_json::Value =

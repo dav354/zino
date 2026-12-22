@@ -96,6 +96,30 @@ impl Fake {
         *stdout = serde_json::to_vec(&doc).unwrap();
     }
 
+    /// Every native write reports failure.
+    pub fn failing(mut self) -> Self {
+        self.command = Run::Error(zfsui::zpool::ReadError::CommandFailed);
+        self
+    }
+
+    pub fn max_recordsize(mut self, bytes: Option<u64>) -> Self {
+        self.max_recordsize = bytes;
+        self
+    }
+
+    pub fn reading(&self, query: &Query) -> Run {
+        self.readings.lock().unwrap()[query].clone()
+    }
+
+    /// What `query` reads once a `zfs` command ran.
+    pub fn after(&self, query: Query, run: Run) {
+        self.after_zfs.lock().unwrap().insert(query, run);
+    }
+
+    pub fn after_all(&self, readings: impl IntoIterator<Item = (Query, Run)>) {
+        self.after_zfs.lock().unwrap().extend(readings);
+    }
+
     pub fn commands(&self) -> Vec<Vec<String>> {
         self.commands.lock().unwrap().clone()
     }

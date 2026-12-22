@@ -15,7 +15,7 @@ use crate::change::{
 use crate::dataset::{self, RestoreReview};
 use crate::discovery::pool_features;
 use crate::format::iec;
-use crate::helper::{DatasetOp, DatasetRequest, Grant, WithPassphrase};
+use crate::helper::{DatasetOp, DatasetRequest, Grant, Reason, WithPassphrase};
 use crate::host::{Query, Runner, ZFS, ZPOOL};
 use crate::maintenance::{self, Observed, Op};
 use crate::messages::{describe, source};
@@ -48,14 +48,17 @@ pub(crate) struct Refusal {
     pub(crate) problem: String,
     /// The observed state, where it explains the refusal.
     pub(crate) state: Vec<String>,
+    /// The helper's own reason, if it refused the preview.
+    pub(crate) reason: Option<Reason>,
 }
 
-fn refuse(kind: Refused, problem: String) -> Refusal {
+pub(crate) fn refuse(kind: Refused, problem: String) -> Refusal {
     Refusal {
         kind,
         heading: "Review".into(),
         problem,
         state: Vec::new(),
+        reason: None,
     }
 }
 
@@ -97,10 +100,12 @@ pub(crate) async fn maintenance(
     let state = maintenance::describe(&observed);
     if !op.allowed(&observed) {
         return Err(Refusal {
-            kind: Refused::Conflict,
             heading,
-            problem: "The current state does not allow this operation. Nothing ran.".into(),
             state,
+            ..refuse(
+                Refused::Conflict,
+                "The current state does not allow this operation. Nothing ran.".into(),
+            )
         });
     }
     let preview = Preview {

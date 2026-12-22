@@ -28,11 +28,8 @@ fn after(lab: &Lab, origin: &str) {
     row["properties"]["guid"] = json!({"value":"4242", "source":{"type":"NONE","data":"-"}});
     row["properties"]["origin"]["value"] = json!(origin);
     doc["datasets"] = json!({DEST: row});
-    lab.root.after_zfs.lock().unwrap().extend([
-        (
-            Query::DatasetList,
-            listed.readings.lock().unwrap()[&Query::DatasetList].clone(),
-        ),
+    lab.root.after_all([
+        (Query::DatasetList, listed.reading(&Query::DatasetList)),
         (
             Query::Origin(DEST.into()),
             common::ok(&serde_json::to_vec(&doc).unwrap()),
@@ -103,7 +100,7 @@ async fn invalid_targets_and_changed_snapshot_guids_are_refused() {
         )
         .await;
     assert_eq!(status, StatusCode::CONFLICT, "{page}");
-    assert!(page.contains("changed after the preview"));
+    assert_eq!(reason(&page), "stale");
     assert!(lab.root.commands().is_empty());
 }
 

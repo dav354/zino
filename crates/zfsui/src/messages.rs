@@ -265,7 +265,9 @@ pub(crate) fn problem(problem: &Problem, kind: Kind, target: &str) -> String {
 pub(crate) fn problem_code(problem: &Problem) -> &'static str {
     match problem {
         Problem::Access(denied) => access_code(denied),
-        Problem::Planning(refusal) => planning_code(refusal.kind),
+        Problem::Planning(refusal) => refusal
+            .reason
+            .map_or(planning_code(refusal.kind), reason_code),
         Problem::OutsideGrant(_) => "outside_grant",
         Problem::TooLarge | Problem::RequestTooLarge => "too_large",
         Problem::NoPlan => "no_plan",

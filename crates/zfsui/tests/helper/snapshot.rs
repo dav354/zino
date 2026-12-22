@@ -32,7 +32,7 @@ async fn a_recursive_snapshot_runs_one_explicit_command_and_reads_back_every_nam
     let root = Fake::inventory(&["idle"]);
     let tree = Query::SnapshotTree("tank/media".into());
     root.set(tree.clone(), listing(&["tank/media/photos@taken"]));
-    root.after_zfs.lock().unwrap().insert(
+    root.after(
         tree,
         listing(&[
             "tank/media@daily",
@@ -66,10 +66,7 @@ async fn a_single_snapshot_names_only_the_selected_dataset() {
     let root = Fake::inventory(&["idle"]);
     let own = Query::Snapshots("tank/media/photos".into());
     root.set(own.clone(), listing(&[]));
-    root.after_zfs
-        .lock()
-        .unwrap()
-        .insert(own, listing(&["tank/media/photos@daily"]));
+    root.after(own, listing(&["tank/media/photos@daily"]));
     let plan = Snapshot {
         dataset: "tank/media/photos".into(),
         recursive: false,
@@ -147,6 +144,12 @@ async fn snapshot_plans_outside_the_grant_or_malformed_run_nothing() {
         assert!(!response.ok(), "{label}");
         assert_eq!(response.reason, Some(reason), "{label}");
     }
+    assert!(root.commands().is_empty());
+}
+
+#[tokio::test]
+async fn read_only_helpers_and_unknown_fields_stop_a_valid_snapshot_plan() {
+    let root = Fake::inventory(&["idle"]);
     // A read-only helper never has a grant, but refuses on its own too.
     let body = serde_json::to_vec(&DatasetRequest::new(
         media(),
@@ -171,74 +174,63 @@ async fn snapshot_plans_outside_the_grant_or_malformed_run_nothing() {
 
 #[tokio::test]
 async fn a_changed_subtree_or_new_collision_stops_the_plan() {
-    let tree = Query::SnapshotTree("tank/media".into());
-    let fresh = || {
+    fn tree() -> Query {
+        Query::SnapshotTree("tank/media".into())
+    }
+    fn replace(root: &Fake, dataset: &str) {
+        root.edit(Query::DatasetList, |doc| {
+            doc["datasets"][dataset]["properties"]["guid"]["value"] = json!("77");
+        });
+    }
+    type Case = (&'static str, fn(&Fake), Reason);
+    let cases: [Case; 5] = [
+        (
+            "a child was added after review",
+            |root| {
+                root.edit(Query::DatasetList, |doc| {
+                    let mut child = doc["datasets"]["tank/media/photos"].clone();
+                    child["name"] = json!("tank/media/new");
+                    child["properties"]["guid"]["value"] = json!("77");
+                    doc["datasets"]["tank/media/new"] = child;
+                })
+            },
+            Reason::Stale,
+        ),
+        (
+            "a child was replaced under the same name",
+            |root| replace(root, "tank/media/photos"),
+            Reason::Stale,
+        ),
+        (
+            "someone took the name over SSH",
+            |root| root.set(tree(), listing(&["tank/media/photos@daily"])),
+            Reason::Exists,
+        ),
+        (
+            "the granted root itself was replaced",
+            |root| replace(root, "tank/media"),
+            Reason::ScopeChanged,
+        ),
+        (
+            "without a reading there is no collision check",
+            |root| root.set(tree(), Run::Error(ReadError::Denied)),
+            Reason::StatusFailed,
+        ),
+    ];
+    for (case, later, reason) in cases {
         let root = Fake::inventory(&["idle"]);
-        root.set(tree.clone(), listing(&[]));
-        root
-    };
-    // A child was added after review.
-    let root = fresh();
-    root.edit(Query::DatasetList, |doc| {
-        let mut child = doc["datasets"]["tank/media/photos"].clone();
-        child["name"] = json!("tank/media/new");
-        child["properties"]["guid"]["value"] = json!("77");
-        doc["datasets"]["tank/media/new"] = child;
-    });
-    assert_eq!(
-        take(&root, Some(&media()), media_tree("daily"))
-            .await
-            .reason,
-        Some(Reason::Stale)
-    );
-    // A child was replaced under the same name.
-    let root = fresh();
-    root.edit(Query::DatasetList, |doc| {
-        doc["datasets"]["tank/media/photos"]["properties"]["guid"]["value"] = json!("77");
-    });
-    assert_eq!(
-        take(&root, Some(&media()), media_tree("daily"))
-            .await
-            .reason,
-        Some(Reason::Stale)
-    );
-    // A plan that omits a child.
-    let root = fresh();
+        root.set(tree(), listing(&[]));
+        later(&root);
+        let response = take(&root, Some(&media()), media_tree("daily")).await;
+        assert_eq!(response.reason, Some(reason), "{case}");
+        assert!(root.commands().is_empty(), "{case}");
+    }
+    let root = Fake::inventory(&["idle"]);
+    root.set(tree(), listing(&[]));
     let mut partial = media_tree("daily");
     partial.targets.pop();
-    assert_eq!(
-        take(&root, Some(&media()), partial).await.reason,
-        Some(Reason::Stale)
-    );
-    // Someone took the name over SSH.
-    let root = fresh();
-    root.set(tree.clone(), listing(&["tank/media/photos@daily"]));
-    assert_eq!(
-        take(&root, Some(&media()), media_tree("daily"))
-            .await
-            .reason,
-        Some(Reason::Exists)
-    );
-    // The granted root itself was replaced.
-    let root = fresh();
-    root.edit(Query::DatasetList, |doc| {
-        doc["datasets"]["tank/media"]["properties"]["guid"]["value"] = json!("78");
-    });
-    assert_eq!(
-        take(&root, Some(&media()), media_tree("daily"))
-            .await
-            .reason,
-        Some(Reason::ScopeChanged)
-    );
-    // Without a snapshot reading there is no collision check.
-    let root = fresh();
-    root.set(tree.clone(), Run::Error(ReadError::Denied));
-    assert_eq!(
-        take(&root, Some(&media()), media_tree("daily"))
-            .await
-            .reason,
-        Some(Reason::StatusFailed)
-    );
+    let response = take(&root, Some(&media()), partial).await;
+    assert_eq!(response.reason, Some(Reason::Stale), "a child is missing");
     assert!(root.commands().is_empty());
 }
 
@@ -257,8 +249,7 @@ async fn a_read_only_pool_refuses_snapshots_before_any_command() {
 async fn failed_or_unconfirmed_snapshots_are_never_reported_as_done() {
     let tree = Query::SnapshotTree("tank/media".into());
     // OpenZFS refused; nothing appeared.
-    let mut root = Fake::inventory(&["idle"]);
-    root.command = Run::Error(ReadError::CommandFailed);
+    let root = Fake::inventory(&["idle"]).failing();
     root.set(tree.clone(), listing(&[]));
     let failed = take(&root, Some(&media()), media_tree("daily")).await;
     assert_eq!(failed.reason, Some(Reason::CommandFailed));
@@ -267,20 +258,14 @@ async fn failed_or_unconfirmed_snapshots_are_never_reported_as_done() {
     // Success, but only one of two snapshots is visible.
     let root = Fake::inventory(&["idle"]);
     root.set(tree.clone(), listing(&[]));
-    root.after_zfs
-        .lock()
-        .unwrap()
-        .insert(tree.clone(), listing(&["tank/media@daily"]));
+    root.after(tree.clone(), listing(&["tank/media@daily"]));
     let partial = take(&root, Some(&media()), media_tree("daily")).await;
     assert_eq!(partial.reason, Some(Reason::Unverified));
     assert!(matches!(partial.payload, Payload::Created(found) if found.len() == 1));
     // Success, but the reading afterwards failed.
     let root = Fake::inventory(&["idle"]);
     root.set(tree.clone(), listing(&[]));
-    root.after_zfs
-        .lock()
-        .unwrap()
-        .insert(tree, Run::Error(ReadError::TimedOut));
+    root.after(tree, Run::Error(ReadError::TimedOut));
     let unread = take(&root, Some(&media()), media_tree("daily")).await;
     assert_eq!(unread.reason, Some(Reason::Unverified));
     assert_eq!(unread.payload, Payload::None);
@@ -326,7 +311,7 @@ async fn the_snapshot_log_names_the_validated_dataset_and_count() {
     let root = Fake::inventory(&["idle"]);
     let tree = Query::SnapshotTree("tank/media".into());
     root.set(tree.clone(), listing(&[]));
-    root.after_zfs.lock().unwrap().insert(
+    root.after(
         tree,
         listing(&["tank/media@daily", "tank/media/photos@daily"]),
     );

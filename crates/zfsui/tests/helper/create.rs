@@ -34,7 +34,7 @@ async fn make(root: &Fake, grant: &Grant, plan: zfsui::change::Create) -> Respon
 fn created(root: &Fake, name: &str, edit: impl Fn(&mut serde_json::Value)) {
     let mut readings = Vec::new();
     for query in [Query::DatasetList, Query::Settable] {
-        let Run::Success { stdout, .. } = root.readings.lock().unwrap()[&query].clone() else {
+        let Run::Success { stdout, .. } = root.reading(&query) else {
             panic!()
         };
         let mut doc: serde_json::Value = serde_json::from_slice(&stdout).unwrap();
@@ -47,7 +47,7 @@ fn created(root: &Fake, name: &str, edit: impl Fn(&mut serde_json::Value)) {
         }
         readings.push((query, common::ok(&serde_json::to_vec(&doc).unwrap())));
     }
-    root.after_zfs.lock().unwrap().extend(readings);
+    root.after_all(readings);
 }
 
 #[tokio::test]

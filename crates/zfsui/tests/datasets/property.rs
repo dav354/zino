@@ -70,12 +70,8 @@ async fn a_property_preview_shows_inheritance_and_runs_one_set() {
         set_source(doc, "tank", "compression", "zstd", "LOCAL", "-");
         set_source(doc, "tank/media/photos", "compression", "off", "LOCAL", "-");
     });
-    let after = fake.readings.lock().unwrap()[&Query::Settable].clone();
-    lab.root
-        .after_zfs
-        .lock()
-        .unwrap()
-        .insert(Query::Settable, after);
+    let after = fake.reading(&Query::Settable);
+    lab.root.after(Query::Settable, after);
     let (status, page) = lab
         .post(
             "/changes/apply",

@@ -9,7 +9,7 @@ use axum::http::StatusCode;
 
 use common::helper::Fake;
 use common::lab::Lab;
-use common::router::{Pam, plan_id, post, session, text};
+use common::router::{Pam, plan_id, post, reason, session, text};
 use common::{guest, tank_stage};
 use zfsui::helper::Listen;
 use zfsui::host::{Query, Run};
@@ -146,7 +146,7 @@ async fn preview_then_apply_runs_exactly_one_command() {
         .post("/maintenance/apply", Some(&cookie), &format!("plan={plan}"))
         .await;
     assert_eq!(status, StatusCode::GONE);
-    assert!(page.contains("already applied"));
+    assert_eq!(reason(&page), "plan_missing");
     assert_eq!(lab.root.commands().len(), 1);
 }
 
@@ -180,7 +180,7 @@ async fn a_change_over_ssh_after_the_preview_stops_the_plan() {
         .post("/maintenance/apply", Some(&cookie), &format!("plan={plan}"))
         .await;
     assert_eq!(status, StatusCode::CONFLICT);
-    assert!(page.contains("changed after the preview"));
+    assert_eq!(reason(&page), "changed");
     assert!(page.contains("<li>Scrub: paused</li>"));
     assert!(page.contains("Preview again"));
     assert!(lab.root.commands().is_empty());
@@ -206,7 +206,7 @@ async fn plans_expire_and_belong_to_their_session() {
         .post("/maintenance/apply", Some(&alice), &format!("plan={plan}"))
         .await;
     assert_eq!(status, StatusCode::CONFLICT);
-    assert!(page.contains("older than two minutes"));
+    assert_eq!(reason(&page), "expired");
     assert!(lab.root.commands().is_empty());
 }
 
@@ -284,7 +284,7 @@ async fn a_native_failure_shows_the_observed_state_without_success() {
         )
         .await;
     assert_eq!(status, StatusCode::BAD_GATEWAY);
-    assert!(page.contains("zpool reported a failure"));
+    assert_eq!(reason(&page), "command_failed");
     assert!(page.contains("Scrub: paused"));
     assert!(!page.contains("Done:"));
     assert_eq!(lab.root.commands().len(), 1);
@@ -307,7 +307,7 @@ async fn a_disappearing_pool_blocks_apply() {
         )
         .await;
     assert_eq!(status, StatusCode::CONFLICT);
-    assert!(page.contains("no longer imported"));
+    assert_eq!(reason(&page), "unknown_pool");
     assert!(lab.root.commands().is_empty());
 }
 
@@ -325,7 +325,7 @@ async fn a_failed_root_reading_is_never_reported_as_done() {
         .post("/maintenance/apply", Some(&cookie), &format!("plan={plan}"))
         .await;
     assert_eq!(status, StatusCode::CONFLICT);
-    assert!(page.contains("could not read the native state"));
+    assert_eq!(reason(&page), "status_failed");
     assert!(!page.contains("Done:"));
     assert!(lab.root.commands().is_empty());
 }

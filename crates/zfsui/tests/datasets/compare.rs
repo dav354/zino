@@ -85,7 +85,7 @@ async fn comparison_refuses_foreign_snapshots_and_sanitizes_unsafe_native_output
     lab.root
         .set(query, Run::Error(zfsui::zpool::ReadError::Truncated));
     let (_, page) = lab.post("/changes/compare", Some(&cookie), BOTH).await;
-    assert!(page.contains("exceeded the native output limit"));
+    assert_eq!(reason(&page), "output_limit");
     assert!(lab.root.commands().is_empty());
 }
 
@@ -159,5 +159,5 @@ async fn a_slow_native_comparison_is_reported_as_timed_out() {
     let cookie = session(&lab.router).await;
     let (status, page) = lab.post("/changes/compare", Some(&cookie), BOTH).await;
     assert_eq!(status, StatusCode::CONFLICT, "{page}");
-    assert!(page.contains("took too long"), "{page}");
+    assert_eq!(reason(&page), "timed_out");
 }

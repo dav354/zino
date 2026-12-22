@@ -216,10 +216,7 @@ async fn a_target_directory_the_operator_cannot_write_gets_no_plan() {
     let cookie = session(&lab.router).await;
     let (status, page) = lab.post("/changes/restore", Some(&cookie), FORM).await;
     assert_eq!(status, StatusCode::CONFLICT, "{page}");
-    assert!(
-        page.contains("cannot create files in the target directory"),
-        "{page}"
-    );
+    assert_eq!(reason(&page), "target_not_writable");
     assert!(!page.contains(r#"name="plan""#));
     assert_eq!(lab.root.published.load(Ordering::SeqCst), 0);
 }

@@ -57,7 +57,7 @@ fn leaf() -> Lab {
     let lab = start(Helper::Granting(Some(media())));
     observation(&lab, state(PHOTOS, false), rows(&[FIRST, LATER]));
     marks(&lab, &[]);
-    let listed = lab.root.readings.lock().unwrap()[&Query::DatasetList].clone();
+    let listed = lab.root.reading(&Query::DatasetList);
     let Run::Success { stdout, .. } = listed else {
         unreachable!()
     };
@@ -118,7 +118,7 @@ async fn destroy_requires_an_exact_confirmation_and_verifies_the_leaf_is_gone() 
     }
     let (_, fresh) = apply(&lab, &cookie, &page, "tank/media/photo").await;
     assert_ne!(plan_id(&page), plan_id(&fresh));
-    assert!(fresh.contains("The typed name did not match"));
+    assert_eq!(reason(&fresh), "name_mismatch");
     assert!(lab.root.commands().is_empty());
     let (status, _) = apply(&lab, &cookie, &page, PHOTOS).await;
     assert_eq!(status, StatusCode::GONE);
@@ -127,10 +127,8 @@ async fn destroy_requires_an_exact_confirmation_and_verifies_the_leaf_is_gone() 
     fake.edit(Query::DatasetList, |doc| {
         doc["datasets"].as_object_mut().unwrap().remove(PHOTOS);
     });
-    lab.root.after_zfs.lock().unwrap().insert(
-        Query::DatasetList,
-        fake.readings.lock().unwrap()[&Query::DatasetList].clone(),
-    );
+    lab.root
+        .after(Query::DatasetList, fake.reading(&Query::DatasetList));
     let (status, page) = apply(&lab, &cookie, &fresh, PHOTOS).await;
     assert_eq!(status, StatusCode::OK, "{page}");
     assert_eq!(lab.root.commands(), [["destroy", "-r", "--", PHOTOS]]);
@@ -152,9 +150,7 @@ async fn bookmarks_block_both_planning_and_apply_with_independent_readings() {
     assert_eq!(status, StatusCode::OK, "{page}");
     assert!(page.contains("rollback -r -- tank/media/photos@before"));
     assert!(page.contains("Remove snapshot: tank/media/photos@later"));
-    let Run::Success { stdout, .. } =
-        lab.root.readings.lock().unwrap()[&Query::Bookmarks(PHOTOS.into())].clone()
-    else {
+    let Run::Success { stdout, .. } = lab.root.reading(&Query::Bookmarks(PHOTOS.into())) else {
         unreachable!()
     };
     let mut new: serde_json::Value = serde_json::from_slice(&stdout).unwrap();
@@ -198,7 +194,7 @@ async fn recursive_destroy_refuses_an_added_target_even_when_the_dry_run_agrees(
     );
     let (status, page) = apply(&lab, &cookie, &page, FULL).await;
     assert_eq!(status, StatusCode::CONFLICT, "{page}");
-    assert!(page.contains("changed after the preview"));
+    assert_eq!(reason(&page), "stale");
     assert!(lab.root.commands().is_empty());
 }
 
@@ -228,7 +224,7 @@ async fn single_snapshot_destroy_checks_the_dry_run_and_does_not_claim_unverifie
     assert!(page.contains("Estimated space reclaimed: 2.0 KiB (2048 bytes)"));
     let (status, page) = apply(&lab, &cookie, &page, FIRST).await;
     assert_eq!(status, StatusCode::CONFLICT, "{page}");
-    assert!(page.contains("could not be read back"));
+    assert_eq!(reason(&page), "unverified");
     assert_eq!(lab.root.commands(), [["destroy", "--", FIRST]]);
 }
 

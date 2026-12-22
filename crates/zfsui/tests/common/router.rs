@@ -97,3 +97,11 @@ pub fn plan_id(page: &str) -> String {
     let start = page.find(r#"name="plan" value=""#).expect("a plan form") + 19;
     page[start..start + 64].to_owned()
 }
+
+/// The stable code of the problem on a result page.
+pub fn reason(page: &str) -> &str {
+    let (_, rest) = page
+        .split_once(r#"data-reason=""#)
+        .unwrap_or_else(|| panic!("no problem on {page}"));
+    rest.split_once('"').unwrap().0
+}

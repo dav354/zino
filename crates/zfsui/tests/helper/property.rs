@@ -11,7 +11,7 @@ mod reset;
 pub(super) fn settable_now(
     root: &Fake,
 ) -> std::collections::BTreeMap<String, zfsui::dataset::Settable> {
-    let reading = root.readings.lock().unwrap()[&Query::Settable].clone();
+    let reading = root.reading(&Query::Settable);
     zfsui::dataset::settable(reading.capture()).unwrap()
 }
 
@@ -21,13 +21,12 @@ fn plan(root: &Fake, dataset: &str, setting: Setting, value: Option<&str>) -> Pr
 
 /// Root's settable reading after the next `zfs` command.
 fn after(root: &Fake, edit: impl FnOnce(&mut serde_json::Value)) {
-    let Run::Success { stdout, .. } = root.readings.lock().unwrap()[&Query::Settable].clone()
-    else {
+    let Run::Success { stdout, .. } = root.reading(&Query::Settable) else {
         panic!()
     };
     let mut doc = serde_json::from_slice(&stdout).unwrap();
     edit(&mut doc);
-    root.after_zfs.lock().unwrap().insert(
+    root.after(
         Query::Settable,
         common::ok(&serde_json::to_vec(&doc).unwrap()),
     );
@@ -173,141 +172,178 @@ async fn unsupported_targets_values_and_inheritance_are_never_planned() {
     }
 }
 
-#[tokio::test]
-async fn property_plans_that_are_stale_ambiguous_or_unsupported_run_nothing() {
-    let fresh = || Fake::inventory(&["idle"]);
-    let zstd = |root: &Fake| plan(root, "tank/media", Setting::Compression, Some("zstd"));
+fn zstd(root: &Fake) -> PropertyChange {
+    plan(root, "tank/media", Setting::Compression, Some("zstd"))
+}
 
-    // The ancestor's value changed after review.
-    let root = fresh();
-    let reviewed = zstd(&root);
-    root.edit(Query::Settable, |doc| {
-        set_source(doc, "tank", "compression", "zstd", "LOCAL", "-")
-    });
-    assert_eq!(
-        change(&root, &media(), reviewed).await.reason,
-        Some(Reason::Stale)
-    );
-    // Only a descendant's source changed; the value is the same.
-    let root = fresh();
-    let reviewed = zstd(&root);
-    root.edit(Query::Settable, |doc| {
-        set_source(doc, "tank/media/photos", "compression", "lz4", "LOCAL", "-")
-    });
-    assert_eq!(
-        change(&root, &media(), reviewed).await.reason,
-        Some(Reason::Stale)
-    );
-    // A forged row for a property the volume does not have.
-    let root = fresh();
-    let mut forged = plan(&root, "tank/volume", Setting::Compression, Some("zstd"));
-    forged.setting = Setting::Atime;
-    forged.action = PropertyAction::Set("off".into());
-    assert_eq!(
-        change(&root, &whole_tank(), forged).await.reason,
-        Some(Reason::Stale)
-    );
-    // A received value somewhere in the chain.
-    let root = fresh();
-    root.edit(Query::Settable, |doc| {
-        set_source(
-            doc,
-            "tank/media/photos",
-            "compression",
-            "lz4",
-            "RECEIVED",
-            "-",
-        )
-    });
-    assert_eq!(
-        change(&root, &media(), zstd(&root)).await.reason,
-        Some(Reason::Unsupported)
-    );
-    // Nothing to change.
-    let root = fresh();
-    let same = plan(&root, "tank/media", Setting::Quota, Some("134217728"));
-    assert_eq!(
-        change(&root, &media(), same).await.reason,
-        Some(Reason::NotAllowed)
-    );
-    let inherited = plan(&root, "tank/media", Setting::Compression, None);
-    assert_eq!(
-        change(&root, &media(), inherited).await.reason,
-        Some(Reason::NotAllowed)
-    );
-    // Features are never enabled for a plan.
-    let root = fresh();
+fn megabyte_records(root: &Fake) -> PropertyChange {
+    plan(root, "tank/media", Setting::Recordsize, Some("1048576"))
+}
+
+fn disable(root: &Fake, feature: &str) {
     root.edit(Query::PoolFeatures, |doc| {
-        doc["pools"]["tank"]["properties"]["feature@zstd_compress"]["value"] = json!("disabled");
+        doc["pools"]["tank"]["properties"][feature]["value"] = json!("disabled");
     });
-    assert_eq!(
-        change(&root, &media(), zstd(&root)).await.reason,
-        Some(Reason::Unsupported)
-    );
-    let root = fresh();
-    root.edit(Query::PoolFeatures, |doc| {
-        doc["pools"]["tank"]["properties"]["feature@large_blocks"]["value"] = json!("disabled");
+}
+
+fn compression(root: &Fake, dataset: &str, value: &str, source: &str) {
+    root.edit(Query::Settable, |doc| {
+        set_source(doc, dataset, "compression", value, source, "-")
     });
-    let large = plan(&root, "tank/media", Setting::Recordsize, Some("1048576"));
-    assert_eq!(
-        change(&root, &media(), large).await.reason,
-        Some(Reason::Unsupported)
-    );
-    for limit in [None, Some(524_288)] {
-        let mut root = fresh();
-        root.max_recordsize = limit;
-        let large = plan(&root, "tank/media", Setting::Recordsize, Some("1048576"));
-        assert_eq!(
-            change(&root, &media(), large).await.reason,
-            Some(Reason::Unsupported)
-        );
+}
+
+/// Change the root's readings before (`setup`) or after (`later`) the plan was reviewed.
+struct Refused {
+    case: &'static str,
+    setup: fn(&Fake),
+    plan: fn(&Fake) -> PropertyChange,
+    later: fn(&Fake),
+    reason: Reason,
+}
+
+#[tokio::test]
+async fn property_plans_are_refused_before_any_command() {
+    let base = Refused {
+        case: "",
+        setup: |_| (),
+        plan: zstd,
+        later: |_| (),
+        reason: Reason::Stale,
+    };
+    let cases = [
+        Refused {
+            case: "the ancestor's value changed after review",
+            later: |root| compression(root, "tank", "zstd", "LOCAL"),
+            ..base
+        },
+        Refused {
+            case: "only a descendant's source changed",
+            later: |root| compression(root, "tank/media/photos", "lz4", "LOCAL"),
+            ..base
+        },
+        Refused {
+            case: "a received value in the chain",
+            setup: |root| compression(root, "tank/media/photos", "lz4", "RECEIVED"),
+            reason: Reason::Unsupported,
+            ..base
+        },
+        Refused {
+            case: "the value is already set",
+            plan: |root| plan(root, "tank/media", Setting::Quota, Some("134217728")),
+            reason: Reason::NotAllowed,
+            ..base
+        },
+        Refused {
+            case: "the value is already inherited",
+            plan: |root| plan(root, "tank/media", Setting::Compression, None),
+            reason: Reason::NotAllowed,
+            ..base
+        },
+        Refused {
+            case: "the compression feature is disabled",
+            setup: |root| disable(root, "feature@zstd_compress"),
+            reason: Reason::Unsupported,
+            ..base
+        },
+        Refused {
+            case: "the large block feature is disabled",
+            setup: |root| disable(root, "feature@large_blocks"),
+            plan: megabyte_records,
+            reason: Reason::Unsupported,
+            ..base
+        },
+        Refused {
+            case: "the pool is read-only",
+            setup: |root| {
+                root.edit(Query::PoolFeatures, |doc| {
+                    doc["pools"]["tank"]["properties"]["readonly"]["value"] = json!("on");
+                })
+            },
+            reason: Reason::Unsupported,
+            ..base
+        },
+        Refused {
+            case: "the dataset is outside the grant",
+            plan: |root| plan(root, "tank", Setting::Atime, Some("off")),
+            reason: Reason::NotGranted,
+            ..base
+        },
+        Refused {
+            case: "an unsupported value",
+            plan: |root| PropertyChange {
+                action: PropertyAction::Set("gzip-9".into()),
+                ..zstd(root)
+            },
+            reason: Reason::BadRequest,
+            ..base
+        },
+        Refused {
+            case: "an option instead of a dataset",
+            plan: |root| PropertyChange {
+                dataset: "-r".into(),
+                ..zstd(root)
+            },
+            reason: Reason::BadRequest,
+            ..base
+        },
+        Refused {
+            case: "the properties cannot be read",
+            later: |root| root.set(Query::Settable, Run::Error(ReadError::Denied)),
+            reason: Reason::StatusFailed,
+            ..base
+        },
+    ];
+    for Refused {
+        case,
+        setup,
+        plan,
+        later,
+        reason,
+    } in cases
+    {
+        let root = Fake::inventory(&["idle"]);
+        setup(&root);
+        let reviewed = plan(&root);
+        later(&root);
+        let response = change(&root, &media(), reviewed).await;
+        assert_eq!(response.reason, Some(reason), "{case}");
+        assert!(root.commands().is_empty(), "{case}");
     }
-    let root = fresh();
-    root.edit(Query::PoolFeatures, |doc| {
-        doc["pools"]["tank"]["properties"]["readonly"]["value"] = json!("on");
-    });
-    assert_eq!(
-        change(&root, &media(), zstd(&root)).await.reason,
-        Some(Reason::Unsupported)
-    );
-    // Outside the grant, under another grant, or malformed.
-    let root = fresh();
-    let parent = plan(&root, "tank", Setting::Atime, Some("off"));
-    assert_eq!(
-        change(&root, &media(), parent).await.reason,
-        Some(Reason::NotGranted)
-    );
-    let body = serde_json::to_vec(&DatasetRequest::new(
-        whole_tank(),
-        DatasetOp::Property(zstd(&root)),
-    ))
-    .unwrap();
+}
+
+#[tokio::test]
+async fn a_record_size_above_the_hosts_limit_is_refused() {
+    for limit in [None, Some(524_288)] {
+        let root = Fake::inventory(&["idle"]).max_recordsize(limit);
+        let large = megabyte_records(&root);
+        let response = change(&root, &media(), large).await;
+        assert_eq!(response.reason, Some(Reason::Unsupported), "{limit:?}");
+        assert!(root.commands().is_empty());
+    }
+}
+
+#[tokio::test]
+async fn a_property_plan_cannot_change_its_target_or_grant() {
+    let root = Fake::inventory(&["idle"]);
+    // A forged row for a property the volume does not have.
+    let forged = PropertyChange {
+        setting: Setting::Atime,
+        action: PropertyAction::Set("off".into()),
+        ..plan(&root, "tank/volume", Setting::Compression, Some("zstd"))
+    };
+    let response = change(&root, &whole_tank(), forged).await;
+    assert_eq!(response.reason, Some(Reason::Stale));
+    // A plan made under another grant than the helper's.
+    let request = DatasetRequest::new(whole_tank(), DatasetOp::Property(zstd(&root)));
+    let body = serde_json::to_vec(&request).unwrap();
     let other = helper::handle(&root, false, &granted(Some(&media())), &body).await;
     assert_eq!(other.reason, Some(Reason::NotGranted));
-    let mut bad = zstd(&root);
-    bad.action = PropertyAction::Set("gzip-9".into());
-    assert_eq!(
-        change(&root, &media(), bad).await.reason,
-        Some(Reason::BadRequest)
-    );
-    let mut flag = zstd(&root);
-    flag.dataset = "-r".into();
-    assert_eq!(
-        change(&root, &media(), flag).await.reason,
-        Some(Reason::BadRequest)
-    );
-    root.set(Query::Settable, Run::Error(ReadError::Denied));
-    assert_eq!(
-        change(&root, &media(), zstd(&fresh())).await.reason,
-        Some(Reason::StatusFailed)
-    );
     assert!(root.commands().is_empty());
 }
 
 #[tokio::test]
 async fn a_native_refusal_reports_the_rows_without_success() {
-    let mut root = Fake::inventory(&["idle"]);
-    root.command = Run::Error(ReadError::CommandFailed);
+    let root = Fake::inventory(&["idle"]).failing();
     let reserve = plan(
         &root,
         "tank/media",

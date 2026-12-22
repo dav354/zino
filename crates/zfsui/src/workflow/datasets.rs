@@ -53,13 +53,14 @@ pub(crate) async fn inspect_restore(
     input: RestoreInput,
 ) -> Result<Work, Refusal> {
     let fail = |kind, problem: &str| Refusal {
-        kind,
         heading: "Review file restore".into(),
-        problem: format!(
-            "{} Nothing was planned.",
-            problem.trim_end_matches(" Nothing ran.")
-        ),
-        state: Vec::new(),
+        ..preview::refuse(
+            kind,
+            format!(
+                "{} Nothing was planned.",
+                problem.trim_end_matches(" Nothing ran.")
+            ),
+        )
     };
     let request = DatasetRequest::new(grant.clone(), DatasetOp::RestorePreview(input));
     if !helper::fits(&request) {
@@ -76,10 +77,10 @@ pub(crate) async fn inspect_restore(
     })?;
     match (answer.result, answer.evidence) {
         (Ok(()), Payload::RestoreReview(review)) => Ok(Work::Restore(review)),
-        (Err(reason), _) => Err(fail(
-            Refused::Conflict,
-            messages::reason(reason, Kind::Restore),
-        )),
+        (Err(reason), _) => Err(Refusal {
+            reason: Some(reason),
+            ..fail(Refused::Conflict, messages::reason(reason, Kind::Restore))
+        }),
         _ => Err(fail(
             Refused::ReadFailed,
             "The helper did not return a restore preview.",

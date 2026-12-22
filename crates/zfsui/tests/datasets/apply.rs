@@ -20,7 +20,7 @@ async fn a_change_after_the_preview_stops_the_plan_in_serve() {
         .post("/changes/apply", Some(&cookie), &format!("plan={plan}"))
         .await;
     assert_eq!(status, StatusCode::CONFLICT, "{page}");
-    assert!(page.contains("changed after the preview"));
+    assert_eq!(reason(&page), "changed");
     assert!(lab.root.commands().is_empty());
 
     // A snapshot name taken over SSH between preview and apply.
@@ -39,7 +39,7 @@ async fn a_change_after_the_preview_stops_the_plan_in_serve() {
         )
         .await;
     assert_eq!(status, StatusCode::CONFLICT, "{page}");
-    assert!(page.contains("Already exists"));
+    assert_eq!(reason(&page), "changed");
     assert!(page.contains("Nothing ran."));
     assert!(lab.root.commands().is_empty());
 }
@@ -64,7 +64,7 @@ async fn the_helper_refuses_what_serve_did_not_see() {
         )
         .await;
     assert_eq!(status, StatusCode::CONFLICT, "{page}");
-    assert!(page.contains("already exists"));
+    assert_eq!(reason(&page), "exists");
     assert!(lab.root.commands().is_empty());
 }
 
@@ -83,7 +83,7 @@ async fn plans_expire_belong_to_their_session_and_run_at_most_once() {
         .post("/changes/snapshot", Some(&alice), SNAPSHOT_TREE)
         .await;
     let second = format!("plan={}", plan_id(&page));
-    lab.root.after_zfs.lock().unwrap().insert(
+    lab.root.after(
         Query::SnapshotTree("tank/media".into()),
         listing(&["tank/media@daily", "tank/media/photos@daily"]),
     );
@@ -98,7 +98,7 @@ async fn plans_expire_belong_to_their_session_and_run_at_most_once() {
     tokio::time::advance(zfsui::web::PLAN_LIFETIME + Duration::from_secs(1)).await;
     let (status, page) = lab.post("/changes/apply", Some(&alice), &body).await;
     assert_eq!(status, StatusCode::CONFLICT);
-    assert!(page.contains("older than two minutes"));
+    assert_eq!(reason(&page), "expired");
     assert_eq!(lab.root.commands().len(), 1);
 }
 
@@ -115,7 +115,7 @@ async fn a_lost_helper_or_native_failure_is_never_reported_as_done() {
     tokio::time::sleep(Duration::from_millis(50)).await;
     let (status, page) = lab.post("/changes/apply", Some(&cookie), &body).await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{page}");
-    assert!(page.contains("No helper is running for your account. Nothing ran."));
+    assert_eq!(reason(&page), "helper_missing");
     assert!(!page.contains("Done:"));
 }
 
@@ -139,7 +139,7 @@ async fn an_unconfirmed_change_tells_the_operator_to_check_first() {
         )
         .await;
     assert_eq!(status, StatusCode::CONFLICT, "{page}");
-    assert!(page.contains("could not be read back"));
+    assert_eq!(reason(&page), "unverified");
     assert!(page.contains("<li>tank/media: on (Default)</li>"));
     assert!(!page.contains("Done:"));
     assert_eq!(lab.root.commands().len(), 1);

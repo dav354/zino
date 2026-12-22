@@ -1,7 +1,7 @@
 use super::*;
 
-#[tokio::test]
-async fn a_reset_removes_every_local_value_below_the_dataset() {
+/// Local compression on `tank/media` and its child, and the plan to reset both.
+fn overridden() -> (Fake, PropertyChange) {
     let root = Fake::inventory(&["idle"]);
     root.edit(Query::Settable, |doc| {
         set_source(doc, "tank/media", "compression", "zstd", "LOCAL", "-");
@@ -14,6 +14,12 @@ async fn a_reset_removes_every_local_value_below_the_dataset() {
         PropertyAction::Reset,
     )
     .unwrap();
+    (root, reset)
+}
+
+#[tokio::test]
+async fn a_reset_removes_every_local_value_below_the_dataset() {
+    let (root, reset) = overridden();
     assert_eq!(
         reset
             .affected()
@@ -33,18 +39,17 @@ async fn a_reset_removes_every_local_value_below_the_dataset() {
             "tank",
         );
     });
-    let response = change(&root, &media(), reset.clone()).await;
+    let response = change(&root, &media(), reset).await;
     assert!(response.ok(), "{response:?}");
     assert_eq!(
         root.commands(),
         [["inherit", "-r", "--", "compression", "tank/media"]]
     );
-    // A descendant still local afterwards is not a verified reset.
-    let root = Fake::inventory(&["idle"]);
-    root.edit(Query::Settable, |doc| {
-        set_source(doc, "tank/media", "compression", "zstd", "LOCAL", "-");
-        set_source(doc, "tank/media/photos", "compression", "off", "LOCAL", "-");
-    });
+}
+
+#[tokio::test]
+async fn a_reset_that_leaves_a_local_descendant_is_unverified() {
+    let (root, reset) = overridden();
     after(&root, |doc| {
         set_source(doc, "tank/media", "compression", "lz4", "INHERITED", "tank");
     });
@@ -52,7 +57,10 @@ async fn a_reset_removes_every_local_value_below_the_dataset() {
         change(&root, &media(), reset).await.reason,
         Some(Reason::Unverified)
     );
-    // Nothing local below: nothing to reset; quota is never reset.
+}
+
+#[tokio::test]
+async fn a_reset_needs_local_values_an_inheritable_property_and_no_value() {
     let plain = Fake::inventory(&["idle"]);
     let settable = settable_now(&plain);
     let reset =

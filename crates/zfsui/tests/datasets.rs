@@ -30,7 +30,7 @@ use serde_json::json;
 
 use common::helper::{Fake, granted, listing, media, set_source, settable, whole_tank};
 use common::lab::Lab;
-use common::router::{Pam, plan_id, post, session, text};
+use common::router::{Pam, plan_id, post, reason, session, text};
 use common::{Recorder, guest};
 use zfsui::helper::{Grant, Grants, Listen};
 use zfsui::host::{Query, Run};
@@ -215,7 +215,7 @@ async fn a_recursive_snapshot_is_previewed_and_applied_once_without_scripts() {
     assert!(lab.root.commands().is_empty(), "a preview runs nothing");
 
     let tree = Query::SnapshotTree("tank/media".into());
-    lab.root.after_zfs.lock().unwrap().insert(
+    lab.root.after(
         tree,
         listing(&["tank/media@daily", "tank/media/photos@daily"]),
     );
@@ -235,7 +235,7 @@ async fn a_recursive_snapshot_is_previewed_and_applied_once_without_scripts() {
     );
     let (status, page) = lab.post("/changes/apply", Some(&cookie), &body).await;
     assert_eq!(status, StatusCode::GONE);
-    assert!(page.contains("already applied"));
+    assert_eq!(reason(&page), "plan_missing");
     // A maintenance apply cannot take a dataset plan either.
     let (status, _) = lab.post("/maintenance/apply", Some(&cookie), &body).await;
     assert_eq!(status, StatusCode::GONE);
@@ -258,7 +258,7 @@ async fn a_single_snapshot_of_a_volume_names_one_snapshot() {
         page.contains("/usr/sbin/zfs snapshot -- &#39;tank/volume@before upgrade&#39;"),
         "{page}"
     );
-    lab.root.after_zfs.lock().unwrap().insert(
+    lab.root.after(
         Query::Snapshots("tank/volume".into()),
         listing(&["tank/volume@before upgrade"]),
     );
@@ -277,7 +277,7 @@ async fn a_single_snapshot_of_a_volume_names_one_snapshot() {
 }
 
 #[tokio::test]
-async fn invalid_taken_or_oversized_snapshots_get_no_plan() {
+async fn invalid_or_taken_snapshots_get_no_plan() {
     let lab = start(Helper::Granting(Some(media())));
     let cookie = session(&lab.router).await;
     lab.recorder.replace(
@@ -326,7 +326,14 @@ async fn invalid_taken_or_oversized_snapshots_get_no_plan() {
         assert!(page.contains(text), "{body}: {page}");
         assert!(!page.contains(r#"name="plan""#), "{body}");
     }
-    // Sixty long-named children do not fit one helper request.
+    assert!(lab.root.commands().is_empty());
+}
+
+#[tokio::test]
+async fn a_snapshot_plan_must_fit_one_helper_request() {
+    let lab = start(Helper::Granting(Some(media())));
+    let cookie = session(&lab.router).await;
+    // Sixty long-named children do not.
     lab.recorder.edit(Query::DatasetList, |doc| {
         let template = doc["datasets"]["tank/media/photos"].clone();
         for i in 0..60 {
