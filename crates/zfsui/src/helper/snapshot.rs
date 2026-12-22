@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use super::datasets::{Context, DatasetOperation, Needs};
+use super::datasets::{Context, DatasetOperation, Needs, writable};
 use super::{Payload, Reason, Response, Root};
 use crate::change::Snapshot;
 use crate::dataset;
@@ -10,10 +10,7 @@ use crate::host::{Query, Run};
 
 impl DatasetOperation for Snapshot {
     fn needs(&self) -> Option<Needs<'_>> {
-        self.well_formed().then(|| Needs {
-            datasets: vec![&self.dataset],
-            pool: None,
-        })
+        self.well_formed().then(|| writable(vec![&self.dataset]))
     }
 
     /// Check the plan against a fresh root reading, then run one `zfs snapshot`.

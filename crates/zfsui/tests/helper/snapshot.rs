@@ -243,6 +243,17 @@ async fn a_changed_subtree_or_new_collision_stops_the_plan() {
 }
 
 #[tokio::test]
+async fn a_read_only_pool_refuses_snapshots_before_any_command() {
+    let root = Fake::inventory(&["idle"]);
+    root.edit(Query::PoolFeatures, |doc| {
+        doc["pools"]["tank"]["properties"]["readonly"]["value"] = json!("on");
+    });
+    let response = take(&root, Some(&media()), media_tree("daily")).await;
+    assert_eq!(response.reason, Some(Reason::Unsupported));
+    assert!(root.commands().is_empty());
+}
+
+#[tokio::test]
 async fn failed_or_unconfirmed_snapshots_are_never_reported_as_done() {
     let tree = Query::SnapshotTree("tank/media".into());
     // OpenZFS refused; nothing appeared.
