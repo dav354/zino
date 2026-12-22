@@ -13,13 +13,14 @@ fn with_snapshot() -> Lab {
     lab
 }
 
-fn after(lab: &Lab, origin: &str) {
+fn after(lab: &Lab, origin: &str, edit: impl FnOnce(&mut serde_json::Value)) {
     let listed = Fake::inventory(&["idle"]);
     listed.edit(Query::DatasetList, |doc| {
         let mut row = doc["datasets"]["tank/media/photos"].clone();
         row["name"] = json!(DEST);
         row["properties"]["guid"]["value"] = json!("4242");
         doc["datasets"][DEST] = row;
+        edit(doc);
     });
     let capture = common::lifecycle_probe("clones-root");
     let mut doc: serde_json::Value =
@@ -53,7 +54,7 @@ async fn clone_runs_one_command_and_verifies_the_origin() {
         assert!(page.contains("Origin: tank/media@daily"));
         assert!(page.contains("cloning activates it"));
         assert!(!page.contains(r#"name="confirm""#));
-        after(&lab, origin);
+        after(&lab, origin, |_| ());
         let (status, page) = lab
             .post(
                 "/changes/apply",
@@ -65,6 +66,77 @@ async fn clone_runs_one_command_and_verifies_the_origin() {
         assert_eq!(lab.root.commands(), [["clone", "--", SNAPSHOT, DEST]]);
         assert_eq!(page.contains("Done: clone"), status.is_success());
     }
+}
+
+#[tokio::test]
+async fn a_clone_whose_surroundings_changed_meanwhile_is_unverified() {
+    type Change = fn(&mut serde_json::Value);
+    let cases: [(&str, Change); 4] = [
+        ("the source was replaced", |doc| {
+            doc["datasets"]["tank/media"]["properties"]["guid"]["value"] = json!("7");
+        }),
+        ("the clone is missing", |doc| {
+            doc["datasets"].as_object_mut().unwrap().remove(DEST);
+        }),
+        ("the clone is another type", |doc| {
+            let mut volume = doc["datasets"]["tank/volume"].clone();
+            volume["name"] = json!(DEST);
+            volume["properties"]["guid"]["value"] = json!("4242");
+            doc["datasets"][DEST] = volume;
+        }),
+        ("the snapshot was replaced", |_| ()),
+    ];
+    for (case, change) in cases {
+        let lab = with_snapshot();
+        let cookie = session(&lab.router).await;
+        let (_, page) = lab.post("/changes/clone", Some(&cookie), BODY).await;
+        after(&lab, SNAPSHOT, change);
+        if case == "the snapshot was replaced" {
+            let query = Query::Snapshots("tank/media".into());
+            let Run::Success { stdout, stderr } = listing(&[SNAPSHOT]) else {
+                unreachable!()
+            };
+            let stdout = String::from_utf8(stdout)
+                .unwrap()
+                .replace("\"1000\"", "\"1001\"");
+            let stdout = stdout.into_bytes();
+            lab.root.after(query, Run::Success { stdout, stderr });
+        }
+        let submit = format!("plan={}", plan_id(&page));
+        let (_, page) = lab.post("/changes/apply", Some(&cookie), &submit).await;
+        assert_eq!(reason(&page), "unverified", "{case}");
+    }
+}
+
+#[tokio::test]
+async fn a_forged_clone_plan_cannot_name_another_source_or_parent() {
+    use zfsui::change::{CloneSnapshot, Target};
+    use zfsui::helper::{self, DatasetOp, DatasetRequest, Reason};
+    let lab = with_snapshot();
+    let own = |name: &str| Target {
+        name: name.into(),
+        guid: media().guid,
+    };
+    for (source, parent) in [
+        ("tank/media/photos", "tank/media"),
+        ("tank/media", "tank/media/photos"),
+    ] {
+        let forged = CloneSnapshot {
+            source: own(source),
+            snapshot: Target {
+                name: SNAPSHOT.into(),
+                guid: "1000".into(),
+            },
+            parent: own(parent),
+            name: DEST.into(),
+        };
+        let request = DatasetRequest::new(media(), DatasetOp::Clone(forged));
+        let body = serde_json::to_vec(&request).unwrap();
+        let grants = granted(Some(&media()));
+        let response = helper::handle(lab.root.as_ref(), false, &grants, &body).await;
+        assert_eq!(response.reason, Some(Reason::BadRequest));
+    }
+    assert!(lab.root.commands().is_empty());
 }
 
 #[tokio::test]
