@@ -91,9 +91,9 @@ snapshot() {
 # Once the helper runs, zfsui may scrub and trim tank and change datasets under
 # tank/media, and nothing else. The checker compares the exact commands.
 writes=false
-allowed_write='^> [0-9.:-]+ (zpool (scrub|trim)( -[psc])? -- tank|zfs (snapshot|set|inherit( -r)?|create .*|clone|destroy( -r)?|rollback( -r)?) -- .*)$'
-allowed_property=$'^[<>] tank/media(/[^\t]+)?\t(compression|atime|recordsize|quota|reservation|volsize|refreservation)\t'
-allowed_feature=$'^< tank\tfeature@livelist\tenabled\tlocal$|^> tank\tfeature@livelist\tactive\tlocal$'
+allowed_write='^> [0-9.:-]+ (zpool (scrub|trim)( -[psc])? -- tank|zfs (snapshot|set|inherit( -r)?|create .*|clone|destroy( -r)?|rollback( -r)?|change-key .*|load-key( -L file:///proc/[0-9]+/fd/[0-9]+)?|unload-key) -- .*)$'
+allowed_property=$'^[<>] tank/media(/[^\t]+)?\t(compression|atime|recordsize|quota|reservation|volsize|refreservation)\t|^> tank/media/private\tkeylocation\t'
+allowed_feature=$'^< tank\tfeature@(livelist|encryption)\tenabled\tlocal$|^> tank\tfeature@(livelist|encryption)\tactive\tlocal$'
 : >allowed
 : >allowed_properties
 : >allowed_features
@@ -118,7 +118,7 @@ reading() {
     zpool status -j >"$dir/status"
     zfs list -jp -t filesystem,volume -o name,guid,type,used,available,referenced,mounted,mountpoint,volsize \
         >"$dir/datasets" 2>/dev/null
-    zfs get -jp -t filesystem,volume guid,compression,quota,encryption,keystatus,origin >"$dir/properties"
+    zfs get -jp -t filesystem,volume guid,compression,quota,encryption,keystatus,origin,encryptionroot,keyformat,keylocation >"$dir/properties"
     # An empty host may answer with a diagnostic; the browser tests only read these with pools.
     zfs list -jp -t snapshot -o name,guid,creation >"$dir/snapshots" 2>/dev/null || true
     zfs get -jp -t filesystem,volume guid,compression,atime,recordsize,quota,reservation,volsize,volblocksize \
@@ -326,6 +326,14 @@ while IFS= read -r step <&3; do
             zfs create tank/media-old
             zfs snapshot -- tank/media/photos@taken
             start_helper --datasets tank/media
+            key_helper=$(pgrep -f '^/usr/local/bin/zfsui helper --datasets tank/media$')
+            strace -f -qq -s 4096 -e trace=execve,execveat -o /run/key-exec -p "$key_helper" &
+            key_tracer=$!
+            for _ in {1..50}; do
+                grep -q "^TracerPid:[[:space:]]*$key_tracer$" "/proc/$key_helper/status" && break
+                sleep 0.1
+            done
+            grep -q "^TracerPid:[[:space:]]*$key_tracer$" "/proc/$key_helper/status"
             cli_check plan_commands
             ;;
         ssh-atime) zfs set atime=on tank ;;
@@ -376,12 +384,35 @@ while IFS= read -r step <&3; do
         lifecycle-add-bookmark) zfs bookmark tank/media/docs@latest tank/media/docs#send ;;
         lifecycle-remove-bookmark) zfs destroy tank/media/docs#send ;;
         lifecycle-unbusy) kill "$lifecycle_busy"; wait "$lifecycle_busy" || true ;;
+        key-busy)
+            (cd /mnt/media/private && exec sleep 600) &
+            key_busy=$!
+            for _ in {1..50}; do
+                [[ $(readlink "/proc/$key_busy/cwd") == /mnt/media/private ]] && break
+                sleep 0.1
+            done
+            [[ $(readlink "/proc/$key_busy/cwd") == /mnt/media/private ]]
+            ;;
+        key-unbusy) kill "$key_busy"; wait "$key_busy" || true ;;
+        key-file-setup)
+            install -d -m 0700 /run/zfsui-keys
+            head -n 1 /mnt/seed/key-input >/run/zfsui-keys/passphrase
+            chmod 0600 /run/zfsui-keys/passphrase
+            zfs create -o encryption=on -o keyformat=passphrase -o keylocation=file:///run/zfsui-keys/passphrase tank/media/key-file
+            zfs unmount tank/media/key-file
+            zfs unload-key tank/media/key-file
+            chmod 0644 /run/zfsui-keys/passphrase
+            ;;
+        key-file-mode) chmod 0400 /run/zfsui-keys/passphrase ;;
         replace-root)
             zfs rename tank/media tank/moved
             zfs create tank/media
             ;;
-        datasets-stop) stop_helper ;;
-        empty) zpool export -a ;;
+        datasets-stop) stop_helper; wait "$key_tracer" ;;
+        empty)
+            zpool history -il tank >/run/key-history
+            zpool export -a
+            ;;
         *) break ;;
     esac
     steps+=("$step")
@@ -389,7 +420,7 @@ while IFS= read -r step <&3; do
     udevadm settle
     snapshot
     # Let the previous shared inventory expire before testing a new host state.
-    case $step in inventory|change|remove|deny|allow|empty|lifecycle-setup) sleep 2 ;; esac
+    case $step in inventory|change|remove|deny|allow|empty|lifecycle-setup|key-file-setup) sleep 2 ;; esac
     reading "$step" >&3
 done
 
@@ -407,14 +438,24 @@ traced=$(wc -l /run/strace.* | awk 'END {print $1}')
 outgoing=$(awk '/(connect|sendto|sendmsg)\(/ && /AF_INET/ {n++} END {print n+0}' /run/strace.*)
 password_logged=false
 touch /run/helper.log
-if grep -qF -- "$(< /mnt/seed/password)" /run/zfsui.log /run/helper.log; then
+if grep -qFf /mnt/seed/password /run/zfsui.log /run/helper.log; then
     echo 'Found guest credentials in a log; withholding report.'
     exit 1
+fi
+key_logged=false
+if [[ -f /run/key-exec ]]; then
+    # Capture diagnostics for the scan without exporting them.
+    [[ -s /run/key-history ]] || zpool history -il tank >/run/key-history
+    journalctl --no-pager >/run/key-journal
+    if grep -qFf /mnt/seed/key-input /run/key-exec /run/key-history /run/key-journal /run/zfsui.log /run/helper.log allowed drift; then
+        echo 'Found key material in guest diagnostics; withholding report.'
+        exit 1
+    fi
 fi
 restart_exits=$(jq -n --args '$ARGS.positional | map(tonumber)' -- "${restarts[@]}")
 helper_exit_codes=$(jq -n --args '$ARGS.positional | map(tonumber)' -- "${helper_exits[@]}")
 jq -n --argjson running "$running" --argjson exit "$exit_code" --argjson changed "$changed" \
-    --argjson password_logged "$password_logged" --rawfile log /run/zfsui.log \
+    --argjson password_logged "$password_logged" --argjson key_logged "$key_logged" --rawfile log /run/zfsui.log \
     --rawfile zed_error /run/zed.err --rawfile unit_error /run/units.err \
     --rawfile drift drift --arg rustc "$(rustc --version)" --argjson restarts "$restart_exits" \
     --argjson traced "$traced" --argjson outgoing "$outgoing" --args \
@@ -427,5 +468,5 @@ jq -n --argjson running "$running" --argjson exit "$exit_code" --argjson changed
       helper_log: $helper_log,
       journal_diagnostics: [$zed_error, $unit_error],
       storage_unchanged: ($drift == ""), drift: $drift, steps: $ARGS.positional,
-      changed_files: $changed, password_logged: $password_logged, server_log: $log}' -- "${steps[@]}" \
+      changed_files: $changed, password_logged: $password_logged, key_logged: $key_logged, server_log: $log}' -- "${steps[@]}" \
     >"$ports.report"

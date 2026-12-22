@@ -4,6 +4,7 @@ const { execFileSync } = require("node:child_process");
 const { test, expect } = require("@playwright/test");
 const { background } = require("./display");
 const { destructive } = require("./destructive");
+const { encryption } = require("./keys");
 
 const user = process.env.ZFSUI_USER;
 const password = process.env.ZFSUI_PASSWORD;
@@ -989,6 +990,10 @@ test("dataset changes stay inside the helper's subtree and match root", async ({
   await expect(page.locator("main")).toContainText("tank/media@browser");
 
   await destructive(page, step);
+  const scripted = await browser.newPage();
+  await signIn(scripted);
+  await encryption(page, scripted, step);
+  await scripted.close();
 
   // A rename does not carry the grant, and a new dataset does not inherit it.
   step("replace-root");

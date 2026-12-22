@@ -22,4 +22,4 @@ Unloading a key unmounts the selected filesystem first and refuses when the file
 
 The passphrase crosses the loopback connection or SSH tunnel in the form body and sits briefly in two processes' memory. Any process under the operator's UID can request a key load while the helper runs. Fixtures and guest logs must be checked for the test passphrase.
 
-Keep this decision proposed until the [dataset lifecycle change](../../openspec/changes/add-dataset-lifecycle/design.md) shows in the guest that the passphrase never appears in logs, plans, process arguments or reports.
+The [Debian browser run](../../openspec/changes/add-dataset-lifecycle/evidence.md#26--encryption-and-keys) checks for passphrases in plans, results, logs, process arguments, history and reports. Keep this decision proposed until the lifecycle review.

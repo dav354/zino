@@ -42,7 +42,11 @@ fi
 if [[ $scenario == e2e ]]; then
     # A throwaway password for the guest's test account, shared with Playwright.
     od -An -N18 -tx1 /dev/urandom | tr -d ' \n' >password
-    seed+=(password)
+    for _ in {1..2}; do
+        od -An -N18 -tx1 /dev/urandom | tr -d ' \n'
+        printf '\n'
+    done >key-input
+    seed+=(password key-input)
 fi
 xorriso -as mkisofs -quiet -V cidata -J -r -o seed.iso "${seed[@]}" >&2
 qemu-img create -q -f qcow2 -F qcow2 -b "$base" system.qcow2 12G
@@ -106,14 +110,25 @@ if [[ $scenario == e2e ]]; then
     echo 'zfsui is running in the guest; starting Playwright…' >&2
     ZFSUI_URL="http://127.0.0.1:$port" ZFSUI_USER=alice ZFSUI_PASSWORD="$(<password)" \
         ZFSUI_REFERENCE="$work/ready.json" ZFSUI_OUTPUT="$work/playwright" ZFSUI_CONTROL="$work/control" \
-        playwright test --config "$repo/tests/e2e/playwright.config.js" >&2 || browser=$?
+        ZFSUI_KEY_INPUT="$work/key-input" \
+        playwright test --config "$repo/tests/e2e/playwright.config.js" >browser.log 2>&1 || browser=$?
     echo 'done' >&4
+    if grep -qFf key-input browser.log; then
+        echo 'Found key material in the browser log; withholding output.' >&2
+        browser=1
+    else
+        cat browser.log >&2
+    fi
 fi
 wait "$qemu" || true
 qemu=
 if [[ ! -s report.json ]]; then
     tail -n 25 progress >&2
     echo 'Guest returned no report.' >&2
+    exit 1
+fi
+if [[ $scenario == e2e ]] && grep -qFf key-input report.json; then
+    echo 'Found key material in the guest report; withholding output.' >&2
     exit 1
 fi
 jq -e . report.json
@@ -128,7 +143,7 @@ case $scenario in
           ["alice", "unavailable"], ["alice", "idle"], ["alice", "lifetime"], ["alice", "logout"]
         ]' ;;
     e2e) check='.running_until_stop and .exit_after_sigterm == 0 and .storage_unchanged and
-        .changed_files == [] and .password_logged == false and
+        .changed_files == [] and .password_logged == false and .key_logged == false and
         .restart_exits == [0, 0, 0] and .traced_calls > 0 and .outgoing == 0 and
         .steps == ["inventory", "change", "remove", "deny", "allow",
           "scrub", "restart", "pause", "resume", "journal", "unit",
@@ -138,10 +153,12 @@ case $scenario in
           "observe", "observe", "observe", "observe", "observe",
           "lifecycle-setup", "lifecycle-restore-race", "observe", "observe", "lifecycle-add-snapshot", "observe", "observe",
           "lifecycle-release", "lifecycle-add-bookmark", "lifecycle-remove-bookmark", "observe", "lifecycle-unbusy",
-          "replace-root", "datasets-stop", "empty"] and
+          "key-busy", "key-unbusy", "observe", "observe", "observe", "observe", "observe", "observe",
+          "key-file-setup", "key-file-mode", "observe", "replace-root", "datasets-stop", "empty"] and
         .helper_exits == [0, 0, 0] and
-        .allowed_features == ["< tank\tfeature@livelist\tenabled\tlocal", "> tank\tfeature@livelist\tactive\tlocal"] and
-        (.allowed_writes | map(sub("^> [0-9.:-]+ "; ""))) == [
+        .allowed_features == ["< tank\tfeature@livelist\tenabled\tlocal", "> tank\tfeature@livelist\tactive\tlocal",
+          "< tank\tfeature@encryption\tenabled\tlocal", "> tank\tfeature@encryption\tactive\tlocal"] and
+        (.allowed_writes | map(sub("^> [0-9.:-]+ "; "") | sub("file:///proc/[0-9]+/fd/[0-9]+"; "file://validated"))) == [
           "zpool scrub -- tank", "zpool scrub -p -- tank", "zpool scrub -p -- tank", "zpool scrub -- tank",
           "zpool scrub -s -- tank", "zpool trim -- tank", "zpool trim -s -- tank", "zpool trim -- tank",
           "zpool trim -c -- tank",
@@ -156,13 +173,19 @@ case $scenario in
           "zfs destroy -r -- tank/media/old",
           "zfs destroy -r -- tank/media@clean",
           "zfs rollback -- tank/media/docs@latest",
-          "zfs rollback -r -- tank/media/docs@before"] and
+          "zfs rollback -r -- tank/media/docs@before",
+          "zfs create -o encryption=on -o keyformat=passphrase -o keylocation=prompt -- tank/media/private",
+          "zfs unload-key -- tank/media/private", "zfs load-key -- tank/media/private",
+          "zfs change-key -o keyformat=passphrase -o keylocation=prompt -- tank/media/private",
+          "zfs unload-key -- tank/media/private", "zfs load-key -- tank/media/private",
+          "zfs load-key -L file://validated -- tank/media/key-file"] and
         .allowed_properties == [
           "< tank/media\tcompression\tzstd\tlocal", "< tank/media\tquota\t128M\tlocal",
           "> tank/media\tquota\tnone\tlocal", "> tank/media/photos\tatime\toff\tlocal",
           "> tank/media/films\trecordsize\t1M\tlocal", "> tank/media/films\tatime\toff\tlocal",
           "< tank/media/films\tatime\toff\tlocal", "< tank/media/photos\tatime\toff\tlocal",
-          "> tank/media/vm-disk\tvolsize\t16M\tlocal", "> tank/media/vm-disk\trefreservation\t18M\tlocal"] and
+          "> tank/media/vm-disk\tvolsize\t16M\tlocal", "> tank/media/vm-disk\trefreservation\t18M\tlocal",
+          "> tank/media/private\tkeylocation\tprompt\tlocal"] and
         (.helper_log | test("op=scrub.start pool=tank result=done") and
           test("op=scrub.pause pool=tank result=done") and test("op=scrub.stop pool=tank result=done") and
           test("op=trim.start pool=tank result=done") and test("op=trim.suspend pool=tank result=done") and
@@ -185,6 +208,12 @@ case $scenario in
           test("op=dataset.rollback target=tank/media/docs@latest result=done") and
           test("op=dataset.rollback target=tank/media/docs@before result=done") and
           test("op=dataset.destroy target=tank/media/busy result=command_failed") and
+          test("op=dataset.create dataset=tank/media/private type=filesystem result=done") and
+          test("op=dataset.unload-key dataset=tank/media/private result=key_unchanged") and
+          ([scan("op=dataset.load-key dataset=tank/media/private result=key_unchanged")] | length == 2) and
+          test("op=dataset.change-key dataset=tank/media/private result=done") and
+          test("op=dataset.load-key dataset=tank/media/key-file result=unsafe_key_file") and
+          test("op=dataset.load-key dataset=tank/media/key-file result=done") and
           test("op=dataset.scope result=scope_changed"))' ;;
     tasks) check='.timers_present' ;;
     helper) check='(.zpool | length) == 16 and (.socket | length) == 6' ;;
