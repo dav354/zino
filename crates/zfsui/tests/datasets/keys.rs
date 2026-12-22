@@ -75,6 +75,7 @@ async fn encrypted_creation_accepts_a_passphrase_only_at_apply() {
         let (status, page) = lab.post("/changes/create", Some(&cookie), form).await;
         assert_eq!(status, StatusCode::OK, "{page}");
         assert!(page.contains(r#"name="repeat_passphrase""#));
+        assert!(!page.contains("current-password"));
         let body = format!("plan={}{suffix}", plan_id(&page));
         let (status, page) = lab.post("/changes/apply", Some(&cookie), &body).await;
         assert_eq!(status, StatusCode::BAD_REQUEST);
@@ -102,6 +103,8 @@ async fn helper_refuses_changed_key_location_and_checks_loaded_key() {
     let (status, review) = load_preview(&lab, &cookie).await;
     assert_eq!(status, StatusCode::OK, "{review}");
     assert!(review.contains("key loaded (no mount)"));
+    assert!(review.contains(r#"autocomplete="current-password""#));
+    assert!(!review.contains("minlength"));
     let body = format!("plan={}&passphrase={FIXTURE_PASSPHRASE}", plan_id(&review));
     lab.root.edit(key_query(), |doc| {
         set_source(doc, ROOT, "keylocation", "file:///root/key", "LOCAL", "-")

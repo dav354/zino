@@ -38,23 +38,33 @@
       autocapitalize="off"
       spellcheck="false"
   /></label>
-  {% endif %} {% if outcome.passphrase %}
+  {% endif %} {% if outcome.repeat_passphrase %}
   <label
     >Passphrase
     <input
       type="password"
       name="passphrase"
       required
+      minlength="8"
       autocomplete="new-password"
   /></label>
-  {% endif %} {% if outcome.repeat_passphrase %}
   <label
     >Repeat passphrase
     <input
       type="password"
       name="repeat_passphrase"
       required
+      minlength="8"
       autocomplete="new-password"
+  /></label>
+  {% else if outcome.passphrase %}
+  <label
+    >Passphrase
+    <input
+      type="password"
+      name="passphrase"
+      required
+      autocomplete="current-password"
   /></label>
   {% endif %}
   <button type="submit">Apply</button>
