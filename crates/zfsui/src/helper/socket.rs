@@ -12,7 +12,6 @@ use tokio::net::{UnixListener, UnixStream};
 
 use super::{
     DatasetOp, Grant, Incoming, Operation, Reason, Reply, Response, Root, protocol::MAX_REQUEST,
-    refuse,
 };
 use crate::change::PropertyAction;
 use crate::dataset::valid_name;
@@ -125,7 +124,7 @@ pub async fn answer(root: &impl Root, listen: &Listen, stream: UnixStream) -> Op
     let (response, entry, reply_limit) = if peer != Some(listen.operator) {
         let peer = peer.map_or("unknown".into(), |uid| uid.to_string());
         (
-            refuse(listen.read_only, Reason::WrongPeer, None),
+            refusal(listen.read_only, Reason::WrongPeer),
             format!("refused peer uid={peer}"),
             MAX_REPLY,
         )
@@ -135,7 +134,7 @@ pub async fn answer(root: &impl Root, listen: &Listen, stream: UnixStream) -> Op
         let read = tokio::time::timeout(REQUEST_TIMEOUT, reader.read_until(b'\n', &mut line)).await;
         if !matches!(read, Ok(Ok(_))) || !line.ends_with(b"\n") {
             (
-                refuse(listen.read_only, Reason::BadRequest, None),
+                refusal(listen.read_only, Reason::BadRequest),
                 "refused unreadable request".into(),
                 MAX_REPLY,
             )
@@ -156,11 +155,7 @@ pub async fn answer(root: &impl Root, listen: &Listen, stream: UnixStream) -> Op
                         reply_limit,
                     )
                 }
-                Err(reason) => (
-                    refuse(listen.read_only, reason, None),
-                    "op=?".into(),
-                    MAX_REPLY,
-                ),
+                Err(reason) => (refusal(listen.read_only, reason), "op=?".into(), MAX_REPLY),
             };
             let result = match response.reason {
                 None => "done".to_owned(),
@@ -189,6 +184,13 @@ pub async fn answer(root: &impl Root, listen: &Listen, stream: UnixStream) -> Op
     Some(entry)
 }
 
+fn refusal(read_only: bool, reason: Reason) -> Response {
+    Response {
+        read_only,
+        ..Response::refused(reason)
+    }
+}
+
 /// A log label built only from validated names, never from raw input.
 fn describe(request: &Incoming) -> String {
     match request {
@@ -206,7 +208,7 @@ fn describe(request: &Incoming) -> String {
         }
         Incoming::Dataset(r) => match &r.op {
             DatasetOp::Scope => "op=dataset.scope".into(),
-            DatasetOp::Snapshot { plan, .. } => {
+            DatasetOp::Snapshot(plan) => {
                 let dataset = Some(plan.dataset.as_str())
                     .filter(|name| valid_name(name))
                     .unwrap_or("?");
@@ -234,7 +236,7 @@ fn describe(request: &Incoming) -> String {
                 };
                 format!("op=dataset.{} dataset={name}", plan.action.command())
             }
-            DatasetOp::Clone { plan, .. } => {
+            DatasetOp::Clone(plan) => {
                 if plan.well_formed() {
                     format!(
                         "op=dataset.clone snapshot={} target={}",
@@ -244,7 +246,7 @@ fn describe(request: &Incoming) -> String {
                     "op=dataset.clone snapshot=? target=?".into()
                 }
             }
-            DatasetOp::Destructive { plan, .. } => {
+            DatasetOp::Destructive(plan) => {
                 let op = match plan.action {
                     crate::change::DestructiveAction::Rollback(_) => "rollback",
                     _ => "destroy",
@@ -256,13 +258,13 @@ fn describe(request: &Incoming) -> String {
                 };
                 format!("op=dataset.{op} target={target}")
             }
-            DatasetOp::Compare { input, .. } => {
+            DatasetOp::Compare(input) => {
                 let dataset = input.dataset().unwrap_or("?");
                 format!("op=dataset.compare dataset={dataset}")
             }
-            DatasetOp::RestorePreview { .. } => "op=dataset.restore_preview".into(),
-            DatasetOp::Restore { .. } => "op=dataset.restore".into(),
-            DatasetOp::Property { plan, .. } => {
+            DatasetOp::RestorePreview(_) => "op=dataset.restore_preview".into(),
+            DatasetOp::Restore(_) => "op=dataset.restore".into(),
+            DatasetOp::Property(plan) => {
                 let dataset = Some(plan.dataset.as_str())
                     .filter(|name| valid_name(name))
                     .unwrap_or("?");

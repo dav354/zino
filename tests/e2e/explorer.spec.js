@@ -773,13 +773,11 @@ test("the helper checks peers, refuses a pending write after restart and leaves 
   expect(cli["peer-bob"].exit).toBe(1);
   expect(cli["peer-bob"].out).toContain("Permission denied");
   expect(JSON.parse(cli["peer-root"].out)).toMatchObject({
-    ok: false,
     reason: "wrong_peer",
   });
-  expect(JSON.parse(cli["peer-alice"].out)).toMatchObject({
-    ok: true,
-    read_only: false,
-  });
+  const hello = JSON.parse(cli["peer-alice"].out);
+  expect(hello).toMatchObject({ read_only: false, payload: "none" });
+  expect(hello).not.toHaveProperty("reason");
   await signIn(page);
   await page.goto("/pools/tank");
   await review(page, page.locator("main"), "Start scrub", "scrub");

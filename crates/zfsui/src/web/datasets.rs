@@ -6,7 +6,7 @@
 
 use super::{App, Verifier, blank, refusal, token};
 use crate::change::in_subtree;
-use crate::helper::{self, DatasetEvidence, DatasetRequest, Grant, Reason, Unreachable};
+use crate::helper::{self, DatasetRequest, Grant, Payload, Reason, Unreachable};
 use crate::host::Runner;
 use crate::preview::{self, Work};
 use crate::view::Outcome;
@@ -66,13 +66,11 @@ async fn access<R: Runner, V: Verifier>(app: &App<R, V>, dataset: &str) -> Resul
         Ok(r) if r.read_only => Err(refusal(Reason::ReadOnly).into()),
         Ok(r) => match (r.result, r.evidence) {
             (Err(reason), _) => Err(refusal(reason).into()),
-            (Ok(()), DatasetEvidence::Scope(None)) => Err(format!(
+            (Ok(()), Payload::Scope(None)) => Err(format!(
                 "The running helper allows only scrub and TRIM. Restart it with `{start}` to change this dataset."
             )),
-            (Ok(()), DatasetEvidence::Scope(Some(grant))) if in_subtree(dataset, &grant.name) => {
-                Ok(grant)
-            }
-            (Ok(()), DatasetEvidence::Scope(Some(grant))) => Err(format!(
+            (Ok(()), Payload::Scope(Some(grant))) if in_subtree(dataset, &grant.name) => Ok(grant),
+            (Ok(()), Payload::Scope(Some(grant))) => Err(format!(
                 "The running helper allows changes only in {} and its descendants.",
                 grant.name
             )),

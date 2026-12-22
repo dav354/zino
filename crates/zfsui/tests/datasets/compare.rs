@@ -115,17 +115,17 @@ async fn large_names_stop_at_the_encoded_byte_limit_and_still_count_all_changes(
 #[tokio::test]
 async fn a_direct_comparison_cannot_expand_or_omit_the_grant() {
     use zfsui::dataset::Compare;
-    use zfsui::helper::{self, DatasetRequest, Reason};
+    use zfsui::helper::{self, DatasetOp, DatasetRequest, Payload, Reason};
 
     let lab = setup();
     let grant = media();
     let input = |from: &str| {
-        serde_json::to_vec(&DatasetRequest::compare(
+        serde_json::to_vec(&DatasetRequest::new(
             grant.clone(),
-            Compare {
+            DatasetOp::Compare(Compare {
                 from: from.into(),
                 to: None,
-            },
+            }),
         ))
         .unwrap()
     };
@@ -141,6 +141,6 @@ async fn a_direct_comparison_cannot_expand_or_omit_the_grant() {
     ] {
         let result = helper::handle(lab.root.as_ref(), readonly, active, &input(from)).await;
         assert_eq!(result.reason, Some(expected));
-        assert!(result.comparison.is_none());
+        assert_eq!(result.payload, Payload::None);
     }
 }

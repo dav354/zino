@@ -9,7 +9,7 @@
 
 ## 3. Helper
 
-- [ ] 3.1 Type responses with one payload and name the grant once per request (ADR 0028).
+- [x] 3.1 Type responses with one payload and name the grant once per request (ADR 0028).
 - [ ] 3.2 Hold grants in one set and answer scope with all of them (ADR 0029).
 - [ ] 3.3 Move each dataset operation into one module behind a trait and check grant, subtree and pool in one dispatcher. Check pool writability before snapshots too.
 - [ ] 3.4 Let native writes run to completion, one at a time, answer reads concurrently and report timed-out comparisons (ADR 0030).

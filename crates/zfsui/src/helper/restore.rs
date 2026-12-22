@@ -2,7 +2,7 @@
 
 use std::time::Instant;
 
-use super::{Grant, Reason, Response, RestoreResult, Root, datasets::recheck, refuse};
+use super::{Grant, Payload, Reason, Response, Root, datasets::recheck};
 use crate::dataset::{self, DatasetKind, RestoreInput, RestorePlan, RestoreReview};
 use crate::host::Query;
 
@@ -41,20 +41,6 @@ async fn reading(root: &impl Root, input: &RestoreInput) -> Result<(Identity, u6
     ))
 }
 
-fn evidence(result: RestoreResult) -> Response {
-    Response {
-        ok: true,
-        read_only: false,
-        reason: None,
-        observed: None,
-        scope: None,
-        created: None,
-        rows: None,
-        comparison: None,
-        restore: Some(result),
-    }
-}
-
 pub(super) async fn preview(root: &impl Root, input: &RestoreInput) -> Response {
     let result = async {
         let (identity, available_bytes) = reading(root, input).await?;
@@ -64,7 +50,7 @@ pub(super) async fn preview(root: &impl Root, input: &RestoreInput) -> Response 
         if file.bytes > available_bytes {
             return Err(Reason::NoSpace);
         }
-        Ok(RestoreResult::Review(RestoreReview {
+        Ok(Payload::RestoreReview(RestoreReview {
             plan: RestorePlan {
                 input: input.clone(),
                 dataset_guid: identity.dataset,
@@ -75,7 +61,7 @@ pub(super) async fn preview(root: &impl Root, input: &RestoreInput) -> Response 
         }))
     }
     .await;
-    result.map_or_else(|reason| refuse(false, reason, None), evidence)
+    result.map_or_else(Response::refused, Response::done)
 }
 
 pub(super) async fn restore(
@@ -112,8 +98,8 @@ pub(super) async fn restore(
             return Err(Reason::RestoreTimeout);
         }
         publish.finish(&connected)?;
-        Ok(RestoreResult::Verified(plan.file.bytes))
+        Ok(Payload::Restored(plan.file.bytes))
     }
     .await;
-    result.map_or_else(|reason| refuse(false, reason, None), evidence)
+    result.map_or_else(Response::refused, Response::done)
 }

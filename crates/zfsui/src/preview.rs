@@ -15,7 +15,7 @@ use crate::change::{
 use crate::dataset::{self, RestoreReview};
 use crate::discovery::pool_features;
 use crate::format::iec;
-use crate::helper::{DATASET_VERSION, DatasetOp, DatasetRequest, Grant};
+use crate::helper::{DatasetOp, DatasetRequest, Grant};
 use crate::host::{Query, Runner, ZFS, ZPOOL};
 use crate::maintenance::{self, Observed, Op};
 use crate::view::source;
@@ -203,29 +203,22 @@ impl Work {
     }
 
     pub(crate) fn request(&self, grant: &Grant, passphrase: Option<Passphrase>) -> DatasetRequest {
-        match self {
-            Self::Create { plan, .. } => DatasetRequest {
-                version: DATASET_VERSION,
-                op: DatasetOp::Create {
-                    grant: grant.clone(),
-                    plan: plan.clone(),
-                    passphrase,
-                },
+        let op = match self {
+            Self::Create { plan, .. } => DatasetOp::Create {
+                plan: plan.clone(),
+                passphrase,
             },
-            Self::Key(plan) => DatasetRequest {
-                version: DATASET_VERSION,
-                op: DatasetOp::Key {
-                    grant: grant.clone(),
-                    plan: plan.clone(),
-                    passphrase,
-                },
+            Self::Key(plan) => DatasetOp::Key {
+                plan: plan.clone(),
+                passphrase,
             },
-            Self::Snapshot(plan) => DatasetRequest::snapshot(grant.clone(), plan.clone()),
-            Self::Clone(plan) => DatasetRequest::clone_snapshot(grant.clone(), plan.clone()),
-            Self::Destructive(plan) => DatasetRequest::destructive(grant.clone(), plan.clone()),
-            Self::Restore(review) => DatasetRequest::restore(grant.clone(), review.plan.clone()),
-            Self::Property(plan) => DatasetRequest::property(grant.clone(), plan.clone()),
-        }
+            Self::Snapshot(plan) => DatasetOp::Snapshot(plan.clone()),
+            Self::Clone(plan) => DatasetOp::Clone(plan.clone()),
+            Self::Destructive(plan) => DatasetOp::Destructive(plan.clone()),
+            Self::Restore(review) => DatasetOp::Restore(review.plan.clone()),
+            Self::Property(plan) => DatasetOp::Property(plan.clone()),
+        };
+        DatasetRequest::new(grant.clone(), op)
     }
 
     pub(crate) fn same_plan(&self, other: &Self) -> bool {

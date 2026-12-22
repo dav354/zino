@@ -188,7 +188,8 @@ async fn key_changes_refuse_members_outside_the_grant_and_path_overrides() {
     let target = &reading["datasets"][ROOT]["properties"];
     let mut request = json!({
         "version": 2,
-        "op": {"key": {"grant": media(), "plan": {
+        "grant": media(),
+        "op": {"key": {"plan": {
             "name": ROOT,
             "action": "load",
             "before": {

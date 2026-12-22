@@ -34,7 +34,11 @@ fn after(root: &Fake, edit: impl FnOnce(&mut serde_json::Value)) {
 }
 
 async fn change(root: &Fake, grant: &Grant, plan: PropertyChange) -> Response {
-    let body = serde_json::to_vec(&DatasetRequest::property(grant.clone(), plan)).unwrap();
+    let body = serde_json::to_vec(&DatasetRequest::new(
+        grant.clone(),
+        DatasetOp::Property(plan),
+    ))
+    .unwrap();
     helper::handle(root, false, Some(grant), &body).await
 }
 
@@ -57,12 +61,14 @@ async fn overriding_an_inherited_value_runs_one_set_and_verifies_the_local_sourc
         );
     });
     let response = change(&root, &media(), change_plan).await;
-    assert!(response.ok, "{response:?}");
+    assert!(response.ok(), "{response:?}");
     assert_eq!(
         root.commands(),
         [["set", "--", "compression=zstd", "tank/media"]]
     );
-    let rows = response.rows.unwrap();
+    let Payload::Rows(rows) = response.payload else {
+        panic!("no rows: {response:?}")
+    };
     assert_eq!(rows[2].source, Source::Inherited("tank/media".into()));
 }
 
@@ -82,7 +88,7 @@ async fn returning_to_inheritance_expects_the_nearest_local_ancestor_or_the_defa
         set_source(doc, "tank/media", "compression", "lz4", "INHERITED", "tank")
     });
     let response = change(&root, &media(), inherit).await;
-    assert!(response.ok, "{response:?}");
+    assert!(response.ok(), "{response:?}");
     assert_eq!(
         root.commands(),
         [["inherit", "--", "compression", "tank/media"]]
@@ -98,7 +104,7 @@ async fn returning_to_inheritance_expects_the_nearest_local_ancestor_or_the_defa
     after(&root, |doc| {
         set_source(doc, "tank", "atime", "on", "DEFAULT", "-")
     });
-    assert!(change(&root, &whole_tank(), inherit).await.ok);
+    assert!(change(&root, &whole_tank(), inherit).await.ok());
 
     // Reported as still local: not verified, and never retried.
     let root = Fake::inventory(&["idle"]);
@@ -120,7 +126,7 @@ async fn clearing_a_limit_expects_a_local_zero_not_the_default() {
         set_source(doc, "tank/media", "quota", "0", "LOCAL", "-")
     });
     let response = change(&root, &media(), clear.clone()).await;
-    assert!(response.ok, "{response:?}");
+    assert!(response.ok(), "{response:?}");
     assert_eq!(root.commands(), [["set", "--", "quota=none", "tank/media"]]);
 
     let root = Fake::inventory(&["idle"]);
@@ -137,7 +143,7 @@ async fn clearing_a_limit_expects_a_local_zero_not_the_default() {
     after(&root, |doc| {
         set_source(doc, "tank/volume", "reservation", "8388608", "LOCAL", "-")
     });
-    assert!(change(&root, &whole_tank(), reserve).await.ok);
+    assert!(change(&root, &whole_tank(), reserve).await.ok());
     assert_eq!(
         root.commands(),
         [["set", "--", "reservation=8388608", "tank/volume"]]
@@ -271,7 +277,11 @@ async fn property_plans_that_are_stale_ambiguous_or_unsupported_run_nothing() {
         change(&root, &media(), parent).await.reason,
         Some(Reason::NotGranted)
     );
-    let body = serde_json::to_vec(&DatasetRequest::property(whole_tank(), zstd(&root))).unwrap();
+    let body = serde_json::to_vec(&DatasetRequest::new(
+        whole_tank(),
+        DatasetOp::Property(zstd(&root)),
+    ))
+    .unwrap();
     let other = helper::handle(&root, false, Some(&media()), &body).await;
     assert_eq!(other.reason, Some(Reason::NotGranted));
     let mut bad = zstd(&root);
@@ -306,7 +316,10 @@ async fn a_native_refusal_reports_the_rows_without_success() {
     );
     let response = change(&root, &media(), reserve).await;
     assert_eq!(response.reason, Some(Reason::CommandFailed));
-    assert_eq!(response.rows.unwrap()[1].value, "0");
+    let Payload::Rows(rows) = response.payload else {
+        panic!("no rows")
+    };
+    assert_eq!(rows[1].value, "0");
     assert_eq!(root.commands().len(), 1);
 }
 
@@ -319,7 +332,7 @@ async fn access_time_and_record_size_are_verified_like_any_local_value() {
             set_source(doc, "tank/media", setting.name(), value, "LOCAL", "-")
         });
         let response = change(&root, &media(), reviewed).await;
-        assert!(response.ok, "{setting:?}: {response:?}");
+        assert!(response.ok(), "{setting:?}: {response:?}");
         assert_eq!(
             root.commands(),
             [vec![

@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::time::Instant;
 
-use super::{DatasetOp, DatasetRequest, Grant, Reason, Response, Root, refuse};
+use super::{DatasetOp, DatasetRequest, Grant, Payload, Reason, Response, Root};
 use crate::change::{
     CloneBlocked, CloneSnapshot, Create, DEFAULT_VOLBLOCKSIZE, Destructive, DestructiveBlocked,
     Passphrase, PropertyChange, Setting, Snapshot, in_subtree, property_rows,
@@ -62,103 +62,78 @@ pub(super) async fn datasets(
     deadline: Instant,
     connected: impl Fn() -> bool + Send + Sync,
 ) -> Response {
-    let (planned, name, valid): (&Grant, &str, bool) = match &request.op {
-        DatasetOp::Scope => {
-            let reason = match grant {
-                Some(grant) => recheck(root, grant).await.err(),
-                None => None,
-            };
-            return Response {
-                ok: reason.is_none(),
-                read_only,
-                reason,
-                observed: None,
-                scope: grant.cloned(),
-                created: None,
-                rows: None,
-                comparison: None,
-                restore: None,
-            };
-        }
-        DatasetOp::Snapshot { grant, plan } => (grant, &plan.dataset, plan.well_formed()),
-        DatasetOp::Property { grant, plan } => (grant, &plan.dataset, plan.well_formed()),
-        DatasetOp::Create {
-            grant,
-            plan,
-            passphrase,
-        } => (
-            grant,
+    let Some(planned) = request.grant.as_ref() else {
+        // Only scope goes without a grant; the socket refused anything else.
+        let reason = match grant {
+            Some(grant) => recheck(root, grant).await.err(),
+            None => None,
+        };
+        return Response::answer(reason, Payload::Scope(grant.cloned()));
+    };
+    let (name, valid): (&str, bool) = match &request.op {
+        DatasetOp::Scope => return Response::refused(Reason::BadRequest),
+        DatasetOp::Snapshot(plan) => (&plan.dataset, plan.well_formed()),
+        DatasetOp::Property(plan) => (&plan.dataset, plan.well_formed()),
+        DatasetOp::Create { plan, passphrase } => (
             &plan.parent.name,
             plan.well_formed() && valid_secret(plan.encrypted, passphrase.as_ref()),
         ),
-        DatasetOp::Key {
-            grant,
-            plan,
-            passphrase,
-        } => (
-            grant,
+        DatasetOp::Key { plan, passphrase } => (
             &plan.name,
             plan.supported() && valid_secret(plan.needs_passphrase(), passphrase.as_ref()),
         ),
-        DatasetOp::Clone { grant, plan } => (grant, &plan.source.name, plan.well_formed()),
-        DatasetOp::Destructive { grant, plan } => (grant, &plan.dataset.name, plan.well_formed()),
-        DatasetOp::RestorePreview { grant, input } => {
+        DatasetOp::Clone(plan) => (&plan.source.name, plan.well_formed()),
+        DatasetOp::Destructive(plan) => (&plan.dataset.name, plan.well_formed()),
+        DatasetOp::RestorePreview(input) => {
             let names = input.names();
-            (
-                grant,
-                names.as_ref().map_or("", |n| n.dataset),
-                names.is_some(),
-            )
+            (names.as_ref().map_or("", |n| n.dataset), names.is_some())
         }
-        DatasetOp::Restore { grant, plan } => {
+        DatasetOp::Restore(plan) => {
             let names = plan.input.names();
             (
-                grant,
                 names.as_ref().map_or("", |n| n.dataset),
                 names.is_some() && plan.file.supported(),
             )
         }
-        DatasetOp::Compare { grant, input } => {
+        DatasetOp::Compare(input) => {
             let name = input.dataset();
-            (grant, name.unwrap_or_default(), name.is_some())
+            (name.unwrap_or_default(), name.is_some())
         }
     };
     if let Err(reason) = authorize(root, read_only, grant, planned, name, valid).await {
-        return refuse(read_only, reason, None);
+        return Response::refused(reason);
     }
     match &request.op {
-        DatasetOp::Snapshot { plan, .. } => snapshot(root, plan).await,
-        DatasetOp::Property { plan, .. } => property(root, planned, plan).await,
-        DatasetOp::Create {
-            plan, passphrase, ..
-        } => create(root, planned, plan, passphrase.as_ref(), connected).await,
-        DatasetOp::Key {
-            plan, passphrase, ..
-        } => {
+        DatasetOp::Snapshot(plan) => snapshot(root, plan).await,
+        DatasetOp::Property(plan) => property(root, planned, plan).await,
+        DatasetOp::Create { plan, passphrase } => {
+            create(root, planned, plan, passphrase.as_ref(), connected).await
+        }
+        DatasetOp::Key { plan, passphrase } => {
             if !plan.in_grant(&planned.name) {
-                return refuse(false, Reason::NotGranted, None);
+                return Response::refused(Reason::NotGranted);
             }
             if let Err(reason) = pool_allows(root, planned, std::iter::empty(), &[]).await {
-                return refuse(false, reason, None);
+                return Response::refused(reason);
             }
             super::keys::apply(root, planned, plan, passphrase.as_ref(), connected).await
         }
-        DatasetOp::Clone { plan, .. } => clone_snapshot(root, planned, plan).await,
-        DatasetOp::Destructive { plan, .. } => destructive(root, planned, plan).await,
-        DatasetOp::Compare { input, .. } => super::compare::compare(root, input).await,
-        DatasetOp::RestorePreview { input, .. } => {
+        DatasetOp::Clone(plan) => clone_snapshot(root, planned, plan).await,
+        DatasetOp::Destructive(plan) => destructive(root, planned, plan).await,
+        DatasetOp::Compare(input) => super::compare::compare(root, input).await,
+        DatasetOp::RestorePreview(input) => {
             if let Err(reason) = pool_allows(root, planned, std::iter::empty(), &[]).await {
-                return refuse(false, reason, None);
+                return Response::refused(reason);
             }
             super::restore::preview(root, input).await
         }
-        DatasetOp::Restore { plan, .. } => {
+        DatasetOp::Restore(plan) => {
             if let Err(reason) = pool_allows(root, planned, std::iter::empty(), &[]).await {
-                return refuse(false, reason, None);
+                return Response::refused(reason);
             }
             super::restore::restore(root, planned, plan, deadline, connected).await
         }
-        DatasetOp::Scope => unreachable!("scope is read-only"),
+        DatasetOp::Scope => unreachable!("scope returned above"),
     }
 }
 
@@ -251,7 +226,7 @@ async fn create(
     passphrase: Option<&Passphrase>,
     connected: impl Fn() -> bool,
 ) -> Response {
-    let refuse = |reason| refuse(false, reason, None);
+    let refuse = Response::refused;
     let Ok(listed) = dataset::list(root.read(Query::DatasetList).await.capture()) else {
         return refuse(Reason::StatusFailed);
     };
@@ -335,21 +310,11 @@ async fn create(
     } else {
         None
     };
-    Response {
-        ok: reason.is_none(),
-        read_only: false,
-        reason,
-        observed: None,
-        scope: None,
-        created: None,
-        rows: None,
-        comparison: None,
-        restore: None,
-    }
+    Response::answer(reason, Payload::None)
 }
 
 async fn destructive(root: &impl Root, grant: &Grant, plan: &Destructive) -> Response {
-    let deny = |reason| refuse(false, reason, None);
+    let deny = Response::refused;
     if let Err(reason) = pool_allows(root, grant, std::iter::empty(), &[]).await {
         return deny(reason);
     }
@@ -369,21 +334,11 @@ async fn destructive(root: &impl Root, grant: &Grant, plan: &Destructive) -> Res
         Run::Success { .. } if !verified => Some(Reason::Unverified),
         Run::Success { .. } => None,
     };
-    Response {
-        ok: reason.is_none(),
-        read_only: false,
-        reason,
-        observed: None,
-        scope: None,
-        created: None,
-        rows: None,
-        comparison: None,
-        restore: None,
-    }
+    Response::answer(reason, Payload::None)
 }
 
 async fn clone_snapshot(root: &impl Root, grant: &Grant, plan: &CloneSnapshot) -> Response {
-    let deny = |reason| refuse(false, reason, None);
+    let deny = Response::refused;
     if !in_subtree(&plan.parent.name, &grant.name) {
         return deny(Reason::NotGranted);
     }
@@ -403,22 +358,12 @@ async fn clone_snapshot(root: &impl Root, grant: &Grant, plan: &CloneSnapshot) -
         Run::Success { .. } if !verified => Some(Reason::Unverified),
         Run::Success { .. } => None,
     };
-    Response {
-        ok: reason.is_none(),
-        read_only: false,
-        reason,
-        observed: None,
-        scope: None,
-        created: None,
-        rows: None,
-        comparison: None,
-        restore: None,
-    }
+    Response::answer(reason, Payload::None)
 }
 
 /// Check the plan's rows, the dataset type and the pool, then run one `zfs set` or `zfs inherit`.
 async fn property(root: &impl Root, grant: &Grant, plan: &PropertyChange) -> Response {
-    let refuse = |reason| refuse(false, reason, None);
+    let refuse = Response::refused;
     let Ok(settable) = dataset::settable(root.read(Query::Settable).await.capture()) else {
         return refuse(Reason::StatusFailed);
     };
@@ -445,22 +390,12 @@ async fn property(root: &impl Root, grant: &Grant, plan: &PropertyChange) -> Res
         (Run::Success { .. }, Some(rows)) if plan.verified(rows) => None,
         (Run::Success { .. }, _) => Some(Reason::Unverified),
     };
-    Response {
-        ok: reason.is_none(),
-        read_only: false,
-        reason,
-        observed: None,
-        scope: None,
-        created: None,
-        rows: after,
-        comparison: None,
-        restore: None,
-    }
+    Response::answer(reason, after.map_or(Payload::None, Payload::Rows))
 }
 
 /// Check the plan against a fresh root reading, then run one `zfs snapshot`.
 async fn snapshot(root: &impl Root, plan: &Snapshot) -> Response {
-    let refuse = |reason| refuse(false, reason, None);
+    let refuse = Response::refused;
     let Ok(listed) = dataset::list(root.read(Query::DatasetList).await.capture()) else {
         return refuse(Reason::StatusFailed);
     };
@@ -498,15 +433,5 @@ async fn snapshot(root: &impl Root, plan: &Snapshot) -> Response {
         (Run::Success { .. }, Some(found)) if found.len() == names.len() => None,
         (Run::Success { .. }, _) => Some(Reason::Unverified),
     };
-    Response {
-        ok: reason.is_none(),
-        read_only: false,
-        reason,
-        observed: None,
-        scope: None,
-        created,
-        rows: None,
-        comparison: None,
-        restore: None,
-    }
+    Response::answer(reason, created.map_or(Payload::None, Payload::Created))
 }

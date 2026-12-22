@@ -110,13 +110,13 @@ async fn invalid_targets_and_changed_snapshot_guids_are_refused() {
 #[tokio::test]
 async fn helper_requires_the_destination_to_be_inside_the_same_grant() {
     use zfsui::change::{CloneSnapshot, Target};
-    use zfsui::helper::{self, DatasetRequest, Reason};
+    use zfsui::helper::{self, DatasetOp, DatasetRequest, Reason};
 
     let lab = with_snapshot();
     let grant = media();
-    let input = DatasetRequest::clone_snapshot(
+    let input = DatasetRequest::new(
         grant.clone(),
-        CloneSnapshot {
+        DatasetOp::Clone(CloneSnapshot {
             source: Target {
                 name: grant.name.clone(),
                 guid: grant.guid.clone(),
@@ -130,7 +130,7 @@ async fn helper_requires_the_destination_to_be_inside_the_same_grant() {
                 guid: whole_tank().guid,
             },
             name: "tank/outside".into(),
-        },
+        }),
     );
     let response = helper::handle(
         lab.root.as_ref(),

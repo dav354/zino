@@ -1,11 +1,9 @@
 //! Check the wire response against the request before the browser reports success.
 
-use super::{DatasetOp, DatasetRequest, Grant, Reason, Request, Response, RestoreResult};
-use crate::change::Row;
-use crate::dataset::{Comparison, RestoreReview, compare::MAX_DIFF_REPLY};
+use super::{DatasetOp, DatasetRequest, Payload, Reason, Request, Response};
+use crate::dataset::compare::MAX_DIFF_REPLY;
 use crate::maintenance::Observed;
 use serde::Serialize;
-use std::collections::BTreeMap;
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct Reply<T> {
@@ -13,20 +11,6 @@ pub struct Reply<T> {
     pub result: Result<(), Reason>,
     /// A failed command may still have a useful reading.
     pub evidence: T,
-}
-
-#[derive(Debug, PartialEq, Eq)]
-pub enum DatasetEvidence {
-    Scope(Option<Grant>),
-    Snapshots(BTreeMap<String, u64>),
-    Property(Vec<Row>),
-    Created,
-    KeyVerified,
-    DestructiveVerified,
-    Comparison(Comparison),
-    RestoreReview(RestoreReview),
-    Restored(u64),
-    Unavailable,
 }
 
 pub trait Operation: Serialize {
@@ -37,14 +21,12 @@ pub trait Operation: Serialize {
     fn client_timeout(&self) -> std::time::Duration {
         super::socket::CLIENT_TIMEOUT
     }
+    /// The payload if it is the kind this request can receive, else `None`.
     fn evidence(&self, response: Response) -> Option<Self::Evidence>;
 }
 
 impl Response {
     pub(super) fn check<T: Operation>(self, request: &T) -> Option<Reply<T::Evidence>> {
-        if self.ok != self.reason.is_none() {
-            return None;
-        }
         Some(Reply {
             read_only: self.read_only,
             result: self.reason.map_or(Ok(()), Err),
@@ -57,27 +39,22 @@ impl Operation for Request {
     type Evidence = Option<Observed>;
 
     fn evidence(&self, response: Response) -> Option<Self::Evidence> {
-        if response.scope.is_some()
-            || response.created.is_some()
-            || response.rows.is_some()
-            || response.comparison.is_some()
-            || response.restore.is_some()
-        {
-            return None;
-        }
-        if self.op == "hello" {
-            return response.observed.is_none().then_some(None);
-        }
+        let applies = self.op == "hello" || !response.ok() || !response.read_only;
+        let observed = match response.payload {
+            Payload::None => None,
+            Payload::Observed(observed) if self.op != "hello" => Some(observed),
+            _ => return None,
+        };
         // A task can finish before the helper reads its state back.
-        (!response.ok || !response.read_only).then_some(response.observed)
+        applies.then_some(observed)
     }
 }
 
 impl Operation for DatasetRequest {
-    type Evidence = DatasetEvidence;
+    type Evidence = Payload;
 
     fn client_timeout(&self) -> std::time::Duration {
-        if matches!(self.op, DatasetOp::Restore { .. }) {
+        if matches!(self.op, DatasetOp::Restore(_)) {
             std::time::Duration::from_secs(120)
         } else {
             super::socket::CLIENT_TIMEOUT
@@ -85,7 +62,7 @@ impl Operation for DatasetRequest {
     }
 
     fn reply_limit(&self) -> u64 {
-        if matches!(self.op, DatasetOp::Compare { .. }) {
+        if matches!(self.op, DatasetOp::Compare(_)) {
             MAX_DIFF_REPLY
         } else {
             super::socket::MAX_REPLY
@@ -93,77 +70,49 @@ impl Operation for DatasetRequest {
     }
 
     fn evidence(&self, response: Response) -> Option<Self::Evidence> {
-        use DatasetEvidence::*;
-        if response.observed.is_some() {
-            return None;
-        }
-        if let Some(restore) = response.restore {
-            if !response.ok
-                || response.read_only
-                || response.scope.is_some()
-                || response.created.is_some()
-                || response.rows.is_some()
-                || response.comparison.is_some()
-            {
-                return None;
-            }
-            return match (&self.op, restore) {
-                (DatasetOp::RestorePreview { input, .. }, RestoreResult::Review(review))
-                    if &review.plan.input == input
-                        && review.plan.file.supported()
-                        && review.available_bytes >= review.plan.file.bytes =>
-                {
-                    Some(RestoreReview(review))
-                }
-                (DatasetOp::Restore { plan, .. }, RestoreResult::Verified(bytes))
-                    if plan.file.bytes == bytes =>
-                {
-                    Some(Restored(bytes))
-                }
-                _ => None,
+        let ok = response.ok();
+        if let DatasetOp::Scope = self.op {
+            // A helper without dataset support refuses before it can answer a scope.
+            let valid = match response.payload {
+                Payload::Scope(_) => true,
+                Payload::None => !ok,
+                _ => false,
             };
+            return valid.then_some(response.payload);
         }
-        if let Some(comparison) = response.comparison {
-            return (matches!(self.op, DatasetOp::Compare { .. })
-                && response.ok
-                && !response.read_only
-                && response.scope.is_none()
-                && response.created.is_none()
-                && response.rows.is_none()
-                && comparison.valid())
-            .then_some(Comparison(comparison));
-        }
-        if matches!(self.op, DatasetOp::Scope) {
-            return (response.created.is_none() && response.rows.is_none())
-                .then_some(Scope(response.scope));
-        }
-        if response.scope.is_some() || response.ok && response.read_only {
+        // Only scope succeeds in a read-only helper.
+        if ok && response.read_only {
             return None;
         }
-        match (&self.op, response.created, response.rows) {
-            (_, None, None) if !response.ok => Some(Unavailable),
-            (DatasetOp::Create { .. } | DatasetOp::Clone { .. }, None, None) => Some(Created),
-            (DatasetOp::Destructive { .. }, None, None) => Some(DestructiveVerified),
-            (DatasetOp::Key { .. }, None, None) => Some(KeyVerified),
-            (DatasetOp::Snapshot { plan, .. }, Some(created), None) => {
+        let valid = match (&self.op, &response.payload) {
+            (_, Payload::None) => !ok || self.op.succeeds_without_payload(),
+            (DatasetOp::Snapshot(plan), Payload::Created(created)) => {
                 let names = plan.names();
-                if response.ok && names.len() != created.len() {
-                    return None;
-                }
-                if created
-                    .iter()
-                    .any(|(name, at)| !names.contains(name) || *at > 253_402_300_799)
-                {
-                    return None;
-                }
-                Some(Snapshots(created))
+                (!ok || names.len() == created.len())
+                    && created
+                        .iter()
+                        .all(|(name, at)| names.contains(name) && *at <= 253_402_300_799)
             }
-            (DatasetOp::Property { plan, .. }, None, Some(rows))
-                if !response.ok || plan.verified(&rows) =>
-            {
-                Some(Property(rows))
+            (DatasetOp::Property(plan), Payload::Rows(rows)) => !ok || plan.verified(rows),
+            (DatasetOp::Compare(_), Payload::Comparison(comparison)) => ok && comparison.valid(),
+            (DatasetOp::RestorePreview(input), Payload::RestoreReview(review)) => {
+                ok && &review.plan.input == input
+                    && review.plan.file.supported()
+                    && review.available_bytes >= review.plan.file.bytes
             }
-            _ => None,
-        }
+            (DatasetOp::Restore(plan), Payload::Restored(bytes)) => ok && plan.file.bytes == *bytes,
+            _ => false,
+        };
+        valid.then_some(response.payload)
+    }
+}
+
+impl DatasetOp {
+    /// Operations whose success is confirmed by the helper's readback alone.
+    fn succeeds_without_payload(&self) -> bool {
+        matches!(
+            self,
+            Self::Create { .. } | Self::Key { .. } | Self::Clone(_) | Self::Destructive(_)
+        )
     }
 }

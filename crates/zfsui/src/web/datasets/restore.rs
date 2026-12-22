@@ -2,7 +2,7 @@
 
 use super::{access, page, review::review_granted, session};
 use crate::dataset::RestoreInput;
-use crate::helper::{self, DatasetEvidence, DatasetRequest, Grant};
+use crate::helper::{self, DatasetOp, DatasetRequest, Grant, Payload};
 use crate::host::Runner;
 use crate::preview::{Refusal, Refused, Work};
 use crate::web::{App, Verifier, refusal, unauthenticated};
@@ -26,7 +26,7 @@ pub(super) async fn inspect(
         ),
         state: Vec::new(),
     };
-    let request = DatasetRequest::restore_preview(grant.clone(), input);
+    let request = DatasetRequest::new(grant.clone(), DatasetOp::RestorePreview(input));
     if !helper::fits(&request) {
         return Err(fail(
             Refused::Invalid,
@@ -40,7 +40,7 @@ pub(super) async fn inspect(
         )
     })?;
     match (answer.result, answer.evidence) {
-        (Ok(()), DatasetEvidence::RestoreReview(review)) => Ok(Work::Restore(review)),
+        (Ok(()), Payload::RestoreReview(review)) => Ok(Work::Restore(review)),
         (Err(reason), _) => Err(fail(Refused::Conflict, refusal(reason))),
         _ => Err(fail(
             Refused::ReadFailed,

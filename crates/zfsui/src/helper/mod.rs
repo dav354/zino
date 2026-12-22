@@ -18,13 +18,13 @@ mod reply;
 mod restore;
 mod socket;
 
-pub use reply::{DatasetEvidence, Operation, Reply};
+pub use reply::{Operation, Reply};
 
 pub use datasets::{GrantError, resolve};
 pub(crate) use protocol::fits_apply;
 pub use protocol::{
-    DATASET_VERSION, DatasetOp, DatasetRequest, Grant, Reason, Request, Response, RestoreResult,
-    VERSION, fits,
+    DATASET_VERSION, DatasetOp, DatasetRequest, Grant, Payload, Reason, Request, Response, VERSION,
+    fits,
 };
 pub use socket::{
     Listen, SOCKET_DIR, StartError, Unreachable, answer, bind, call, serve, socket_path,
@@ -39,7 +39,6 @@ use serde::Deserialize;
 use crate::change::Passphrase;
 use crate::dataset::{FileFacts, RestoreInput};
 use crate::host::{self, OpenZfs, Query, Run, Runner};
-use crate::maintenance::Observed;
 
 /// Native access as root. The live implementation is [`System`].
 pub trait Root: Send + Sync + 'static {
@@ -156,20 +155,6 @@ impl Root for System {
     }
 }
 
-fn refuse(read_only: bool, reason: Reason, observed: Option<Observed>) -> Response {
-    Response {
-        ok: false,
-        read_only,
-        reason: Some(reason),
-        observed,
-        scope: None,
-        created: None,
-        rows: None,
-        comparison: None,
-        restore: None,
-    }
-}
-
 /// Only the version decides which request type to accept.
 #[derive(Deserialize)]
 struct Envelope {
@@ -191,6 +176,10 @@ impl Incoming {
             _ => return Err(Reason::UnsupportedVersion),
         }
         .map_err(|_| Reason::BadRequest)
+        .and_then(|incoming| match &incoming {
+            Self::Dataset(request) if !request.well_formed() => Err(Reason::BadRequest),
+            _ => Ok(incoming),
+        })
     }
 
     fn reply_limit(&self) -> u64 {
@@ -201,6 +190,19 @@ impl Incoming {
     }
 
     async fn run(
+        self,
+        root: &impl Root,
+        read_only: bool,
+        grant: Option<&Grant>,
+        connected: impl Fn() -> bool + Send + Sync,
+    ) -> Response {
+        Response {
+            read_only,
+            ..self.answer(root, read_only, grant, connected).await
+        }
+    }
+
+    async fn answer(
         self,
         root: &impl Root,
         read_only: bool,
@@ -227,15 +229,11 @@ impl Incoming {
             tokio::time::timeout_at(deadline.into(), work)
                 .await
                 .unwrap_or_else(|_| {
-                    refuse(
-                        read_only,
-                        if apply {
-                            Reason::RestoreTimeout
-                        } else {
-                            Reason::StatusFailed
-                        },
-                        None,
-                    )
+                    Response::refused(if apply {
+                        Reason::RestoreTimeout
+                    } else {
+                        Reason::StatusFailed
+                    })
                 })
         } else {
             work.await
@@ -252,6 +250,9 @@ pub async fn handle(
 ) -> Response {
     match Incoming::decode(line) {
         Ok(request) => request.run(root, read_only, grant, || true).await,
-        Err(reason) => refuse(read_only, reason, None),
+        Err(reason) => Response {
+            read_only,
+            ..Response::refused(reason)
+        },
     }
 }

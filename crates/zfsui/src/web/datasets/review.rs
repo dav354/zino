@@ -3,7 +3,7 @@
 use super::{Pending, access, page, session};
 use crate::change::{Passphrase, in_subtree};
 use crate::format::rfc3339;
-use crate::helper::{self, DatasetEvidence, Grant, Reason, Unreachable};
+use crate::helper::{self, Grant, Payload, Reason, Unreachable};
 use crate::host::Runner;
 use crate::preview::{self, Refusal, Refused, Work, create::create};
 use crate::view::Outcome;
@@ -274,15 +274,11 @@ pub(in crate::web) async fn apply<R: Runner, V: Verifier>(
     *app.reading.lock().await = None;
     let status = match answer {
         Ok(response) => {
-            if let (DatasetEvidence::Snapshots(created), Work::Snapshot(plan)) =
-                (&response.evidence, work)
-            {
+            if let (Payload::Created(created), Work::Snapshot(plan)) = (&response.evidence, work) {
                 outcome.state_title = "Snapshots found afterwards";
                 outcome.state = created_lines(&plan.names(), created);
             }
-            if let (DatasetEvidence::Property(rows), Work::Property(plan)) =
-                (&response.evidence, work)
-            {
+            if let (Payload::Rows(rows), Work::Property(plan)) = (&response.evidence, work) {
                 outcome.state_title = "Read afterwards";
                 outcome.state = rows
                     .iter()
@@ -294,7 +290,7 @@ pub(in crate::web) async fn apply<R: Runner, V: Verifier>(
                 Ok(()) => {
                     outcome.heading = format!("Done: {}", work.label());
                     outcome.message = Some(match response.evidence {
-                        DatasetEvidence::Restored(bytes) => format!(
+                        Payload::Restored(bytes) => format!(
                             "The helper verified {bytes} bytes before publishing the new file."
                         ),
                         _ => "The helper ran the command and read the result back.".into(),

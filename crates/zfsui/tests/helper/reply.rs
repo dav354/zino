@@ -5,7 +5,7 @@ use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixListener;
 
-async fn answer(body: &[u8]) -> Result<helper::Reply<helper::DatasetEvidence>, Unreachable> {
+async fn answer(body: &[u8]) -> Result<helper::Reply<Payload>, Unreachable> {
     let scratch = Scratch::new();
     let socket = scratch.0.join("reply.sock");
     let listener = UnixListener::bind(&socket).unwrap();
@@ -18,21 +18,21 @@ async fn answer(body: &[u8]) -> Result<helper::Reply<helper::DatasetEvidence>, U
             .unwrap();
         stream.write_all(body).await.unwrap();
     };
-    let request = DatasetRequest::snapshot(
+    let request = DatasetRequest::new(
         media(),
-        Snapshot {
+        DatasetOp::Snapshot(Snapshot {
             dataset: "tank/media".into(),
             name: "s".into(),
             recursive: false,
             targets: vec![snapshot::target("tank/media", &media().guid)],
-        },
+        }),
     );
     tokio::join!(peer, helper::call(&socket, &request)).1
 }
 
 #[tokio::test]
 async fn only_complete_matching_evidence_confirms_a_write() {
-    let ok = json!({"ok":true,"read_only":false,"created":{"tank/media@s":1}});
+    let ok = json!({"read_only":false,"payload":{"created":{"tank/media@s":1}}});
     assert!(
         answer(format!("{ok}\n").as_bytes())
             .await
@@ -41,12 +41,12 @@ async fn only_complete_matching_evidence_confirms_a_write() {
             .is_ok()
     );
     for wrong in [
-        json!({"ok":false,"read_only":false}),
-        json!({"ok":true,"read_only":false,"reason":"stale"}),
-        json!({"ok":true,"read_only":false}),
-        json!({"ok":true,"read_only":true,"created":{"tank/media@s":1}}),
-        json!({"ok":true,"read_only":false,"created":{"tank/media@other":1}}),
-        json!({"ok":true,"read_only":false,"created":{"tank/media@s":1},"rows":[]}),
+        json!({"read_only":false}),
+        json!({"ok":true,"read_only":false,"payload":{"created":{"tank/media@s":1}}}),
+        json!({"read_only":true,"payload":{"created":{"tank/media@s":1}}}),
+        json!({"read_only":false,"payload":{"created":{"tank/media@other":1}}}),
+        json!({"read_only":false,"payload":{"rows":[]}}),
+        json!({"read_only":false,"payload":{"created":{"tank/media@s":1},"rows":[]}}),
     ] {
         assert_eq!(
             answer(format!("{wrong}\n").as_bytes()).await,

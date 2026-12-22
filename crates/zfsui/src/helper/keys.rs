@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::os::fd::AsRawFd;
 
-use super::{Grant, Reason, Response, Root, files, refuse};
+use super::{Grant, Payload, Reason, Response, Root, files};
 use crate::change::{KeyAction, KeyPlan, KeyState, Passphrase};
 use crate::dataset;
 use crate::host::Query;
@@ -21,18 +21,8 @@ pub(super) async fn apply(
     connected: impl Fn() -> bool,
 ) -> Response {
     match run(root, grant, plan, passphrase, connected).await {
-        Err(reason) => refuse(false, reason, None),
-        Ok(()) => Response {
-            ok: true,
-            read_only: false,
-            reason: None,
-            observed: None,
-            scope: None,
-            created: None,
-            rows: None,
-            comparison: None,
-            restore: None,
-        },
+        Err(reason) => Response::refused(reason),
+        Ok(()) => Response::done(Payload::None),
     }
 }
 

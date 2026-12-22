@@ -34,7 +34,7 @@ async fn a_reset_removes_every_local_value_below_the_dataset() {
         );
     });
     let response = change(&root, &media(), reset.clone()).await;
-    assert!(response.ok, "{response:?}");
+    assert!(response.ok(), "{response:?}");
     assert_eq!(
         root.commands(),
         [["inherit", "-r", "--", "compression", "tank/media"]]
@@ -63,11 +63,11 @@ async fn a_reset_removes_every_local_value_below_the_dataset() {
         Some(Reason::NotAllowed)
     );
     assert!(reset(Setting::Quota).is_none());
-    let mut forged = json!(DatasetRequest::property(
+    let mut forged = json!(DatasetRequest::new(
         media(),
-        reset(Setting::Atime).unwrap()
+        DatasetOp::Property(reset(Setting::Atime).unwrap())
     ));
-    forged["op"]["property"]["plan"]["value"] = json!("off");
+    forged["op"]["property"]["value"] = json!("off");
     assert_eq!(
         helper::handle(
             &plain,

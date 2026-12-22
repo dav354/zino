@@ -19,8 +19,8 @@ use serde_json::json;
 use zfsui::change::{PropertyChange, Setting, Snapshot, Target};
 use zfsui::dataset::Source;
 use zfsui::helper::{
-    self, DatasetRequest, Grant, GrantError, Listen, Reason, Request, Response, StartError,
-    Unreachable,
+    self, DatasetOp, DatasetRequest, Grant, GrantError, Listen, Payload, Reason, Request, Response,
+    StartError, Unreachable,
 };
 use zfsui::host::{Query, Run};
 use zfsui::maintenance::{Observed, Op, observe};
@@ -90,21 +90,21 @@ async fn scope_reports_the_grant_only_while_it_still_names_the_same_dataset() {
     for read_only in [false, true] {
         let body = serde_json::to_vec(&DatasetRequest::scope()).unwrap();
         let plain = helper::handle(&root, read_only, None, &body).await;
-        assert!(plain.ok && plain.scope.is_none() && plain.reason.is_none());
+        assert!(plain.ok() && plain.payload == Payload::Scope(None));
         assert_eq!(plain.read_only, read_only);
     }
     let granted = scope(&root, Some(&media())).await;
-    assert!(granted.ok, "{granted:?}");
-    assert_eq!(granted.scope, Some(media()));
+    assert!(granted.ok(), "{granted:?}");
+    assert_eq!(granted.payload, Payload::Scope(Some(media())));
 
     // Replaced under the same name.
     root.edit(Query::DatasetList, |doc| {
         doc["datasets"]["tank/media"]["properties"]["guid"]["value"] = json!("42");
     });
     let replaced = scope(&root, Some(&media())).await;
-    assert!(!replaced.ok);
+    assert!(!replaced.ok());
     assert_eq!(replaced.reason, Some(Reason::ScopeChanged));
-    assert_eq!(replaced.scope, Some(media()));
+    assert_eq!(replaced.payload, Payload::Scope(Some(media())));
 
     // Renamed away, then the pool re-created with another GUID.
     let root = Fake::inventory(&["idle"]);
@@ -129,7 +129,7 @@ async fn scope_reports_the_grant_only_while_it_still_names_the_same_dataset() {
     );
     root.set(Query::DatasetList, Run::Error(ReadError::Denied));
     let unreadable = scope(&root, Some(&media())).await;
-    assert!(!unreadable.ok);
+    assert!(!unreadable.ok());
     assert_eq!(unreadable.reason, Some(Reason::StatusFailed));
     assert!(root.commands().is_empty());
 }
@@ -150,6 +150,15 @@ async fn dataset_requests_never_fall_back_to_another_version_or_shape() {
             Reason::BadRequest,
         ),
         (json!({"version": 2}), Reason::BadRequest),
+        // Only scope goes without a grant, and scope never carries one.
+        (
+            json!({"version": 2, "grant": media(), "op": "scope"}),
+            Reason::BadRequest,
+        ),
+        (
+            json!({"version": 2, "op": {"compare": {"from": "tank/media@a"}}}),
+            Reason::BadRequest,
+        ),
         (json!({"version": "2", "op": "scope"}), Reason::BadRequest),
         (json!([2, "scope"]), Reason::BadRequest),
         // A dataset operation sent as version 1.
@@ -164,9 +173,9 @@ async fn dataset_requests_never_fall_back_to_another_version_or_shape() {
     ] {
         let line = serde_json::to_vec(&body).unwrap();
         let response = helper::handle(&root, false, grant.as_ref(), &line).await;
-        assert!(!response.ok, "{body}");
+        assert!(!response.ok(), "{body}");
         assert_eq!(response.reason, Some(reason), "{body}");
-        assert!(response.scope.is_none(), "{body}");
+        assert_eq!(response.payload, Payload::None, "{body}");
     }
     assert!(root.commands().is_empty());
 }
@@ -176,7 +185,7 @@ async fn hello_reports_the_mode_and_runs_nothing() {
     let root = Fake::new(&["idle"]);
     for read_only in [false, true] {
         let response = ask(&root, read_only, &line(&Request::hello())).await;
-        assert!(response.ok);
+        assert!(response.ok());
         assert_eq!(response.read_only, read_only);
     }
     assert!(root.commands().is_empty());
@@ -210,7 +219,7 @@ async fn malformed_and_unknown_requests_run_nothing() {
     ];
     for (body, reason) in cases {
         let response = ask(&root, false, &body).await;
-        assert!(!response.ok);
+        assert!(!response.ok());
         assert_eq!(
             response.reason,
             Some(reason),
@@ -226,9 +235,12 @@ async fn a_valid_pause_runs_one_fixed_command_and_reports_the_new_state() {
     let root = Fake::new(&["scrub-running", "scrub-paused"]);
     let request = Request::apply(Op::ScrubPause, "tank", observed("scrub-running"));
     let response = ask(&root, false, &line(&request)).await;
-    assert!(response.ok, "{response:?}");
+    assert!(response.ok(), "{response:?}");
     assert_eq!(root.commands(), [["scrub", "-p", "--", "tank"]]);
-    assert_eq!(response.observed, Some(observed("scrub-paused")));
+    assert_eq!(
+        response.payload,
+        Payload::Observed(observed("scrub-paused"))
+    );
 }
 
 #[tokio::test]
@@ -238,7 +250,10 @@ async fn stale_wrong_and_disallowed_requests_are_refused_with_the_current_state(
     let stale = Request::apply(Op::ScrubPause, "tank", observed("scrub-running"));
     let response = ask(&root, false, &line(&stale)).await;
     assert_eq!(response.reason, Some(Reason::Stale));
-    assert_eq!(response.observed, Some(observed("scrub-paused")));
+    assert_eq!(
+        response.payload,
+        Payload::Observed(observed("scrub-paused"))
+    );
 
     let current = observed("scrub-paused");
     let not_allowed = Request::apply(Op::ScrubPause, "tank", current.clone());
@@ -283,9 +298,12 @@ async fn unreadable_status_and_failed_commands_never_report_success() {
     let mut failing = Fake::new(&["scrub-running"]);
     failing.command = Run::Error(ReadError::CommandFailed);
     let response = ask(&failing, false, &line(&request)).await;
-    assert!(!response.ok);
+    assert!(!response.ok());
     assert_eq!(response.reason, Some(Reason::CommandFailed));
-    assert_eq!(response.observed, Some(observed("scrub-running")));
+    assert_eq!(
+        response.payload,
+        Payload::Observed(observed("scrub-running"))
+    );
     assert_eq!(failing.commands().len(), 1);
 }
 
@@ -317,7 +335,7 @@ async fn every_operation_uses_its_fixed_arguments() {
             &line(&Request::apply(op, "tank", observed(stage_name))),
         )
         .await;
-        assert!(response.ok, "{op:?}: {response:?}");
+        assert!(response.ok(), "{op:?}: {response:?}");
         assert_eq!(root.commands(), [args], "{op:?}");
     }
 }
@@ -401,7 +419,7 @@ async fn the_socket_answers_scope_and_logs_only_the_operation() {
         .await
         .unwrap();
     let response: Response = serde_json::from_str(&reply).unwrap();
-    assert_eq!(response.scope, Some(media()));
+    assert_eq!(response.payload, Payload::Scope(Some(media())));
 }
 
 #[tokio::test]

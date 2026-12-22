@@ -1,7 +1,7 @@
 use super::*;
 use std::sync::atomic::Ordering;
 use zfsui::dataset::{FileFacts, RestoreInput};
-use zfsui::helper::{self, DatasetRequest, Reason};
+use zfsui::helper::{self, DatasetOp, DatasetRequest, Reason};
 
 const SNAPSHOT: &str = "tank/media/photos@daily";
 const FORM: &str = "snapshot=tank/media/photos@daily&path=dir/report.txt&name=recovered.txt";
@@ -104,7 +104,7 @@ async fn disconnected(during_stage: bool) {
         path: "dir/file".into(),
         name: "restored".into(),
     };
-    let preview = DatasetRequest::restore_preview(grant.clone(), input);
+    let preview = DatasetRequest::new(grant.clone(), DatasetOp::RestorePreview(input));
     let read = helper::handle(
         lab.root.as_ref(),
         false,
@@ -112,10 +112,10 @@ async fn disconnected(during_stage: bool) {
         &serde_json::to_vec(&preview).unwrap(),
     )
     .await;
-    let Some(helper::RestoreResult::Review(review)) = read.restore else {
+    let helper::Payload::RestoreReview(review) = read.payload else {
         panic!("{read:?}");
     };
-    let apply = DatasetRequest::restore(grant.clone(), review.plan);
+    let apply = DatasetRequest::new(grant.clone(), DatasetOp::Restore(review.plan));
     let scratch = Scratch::new();
     let listen = Listen {
         datasets: Some(grant),

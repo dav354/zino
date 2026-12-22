@@ -1,6 +1,6 @@
 //! A read-only native comparison, after the socket has checked its explicit grant.
 
-use super::{Reason, Response, Root, refuse};
+use super::{Payload, Reason, Response, Root};
 use crate::dataset::{self, Compare, DatasetKind};
 use crate::host::Query;
 use crate::zpool::ReadError;
@@ -42,7 +42,7 @@ async fn read(root: &impl Root, dataset: &str, input: &Compare) -> Result<Readin
 }
 
 pub(super) async fn compare(root: &impl Root, input: &Compare) -> Response {
-    let deny = |reason| refuse(false, reason, None);
+    let deny = Response::refused;
     let Some(dataset) = input.dataset() else {
         return deny(Reason::BadRequest);
     };
@@ -65,15 +65,5 @@ pub(super) async fn compare(root: &impl Root, input: &Compare) -> Response {
     if read(root, dataset, input).await.as_ref() != Ok(&before) {
         return deny(Reason::Stale);
     }
-    Response {
-        ok: true,
-        read_only: false,
-        reason: None,
-        observed: None,
-        scope: None,
-        created: None,
-        rows: None,
-        comparison: Some(comparison),
-        restore: None,
-    }
+    Response::done(Payload::Comparison(comparison))
 }

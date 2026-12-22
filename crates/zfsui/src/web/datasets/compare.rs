@@ -2,7 +2,7 @@
 
 use super::{access, page};
 use crate::dataset::Compare;
-use crate::helper::{self, DatasetEvidence, DatasetRequest, Reason};
+use crate::helper::{self, DatasetOp, DatasetRequest, Payload, Reason};
 use crate::host::Runner;
 use crate::web::{App, Verifier, refusal, unauthenticated};
 use axum::extract::{Form, State};
@@ -48,11 +48,11 @@ pub(in crate::web) async fn compare<R: Runner, V: Verifier>(
             return app.outcome(StatusCode::SERVICE_UNAVAILABLE, outcome).await;
         }
     };
-    let request = DatasetRequest::compare(grant, input);
+    let request = DatasetRequest::new(grant, DatasetOp::Compare(input));
     let status = match helper::call(socket, &request).await {
         Ok(reply) => {
             match (reply.result, reply.evidence) {
-                (Ok(()), DatasetEvidence::Comparison(changes)) => {
+                (Ok(()), Payload::Comparison(changes)) => {
                     outcome.state_title = "Changed paths";
                     outcome.message = Some(match changes.total {
                         0 => "No changed paths.".into(),

@@ -49,11 +49,13 @@ impl Request {
     }
 }
 
-/// A dataset request. Each operation names its own fields; nothing else is accepted.
+/// A dataset request. Every operation except `scope` names the grant it was planned under.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DatasetRequest {
     pub version: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grant: Option<Grant>,
     pub op: DatasetOp,
 }
 
@@ -62,120 +64,52 @@ pub struct DatasetRequest {
 pub enum DatasetOp {
     /// Which subtree this helper may change, checked against a fresh reading.
     Scope,
-    /// Create the listed snapshots under the grant the plan was made with.
-    Snapshot {
-        grant: Grant,
-        plan: Snapshot,
-    },
-    /// Set or inherit one property under the grant the plan was made with.
-    Property {
-        grant: Grant,
-        plan: PropertyChange,
-    },
+    /// Create the listed snapshots.
+    Snapshot(Snapshot),
+    /// Set or inherit one property.
+    Property(PropertyChange),
     /// Create a filesystem or volume below a granted filesystem.
     Create {
-        grant: Grant,
         plan: Create,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         passphrase: Option<Passphrase>,
     },
     Key {
-        grant: Grant,
         plan: KeyPlan,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         passphrase: Option<Passphrase>,
     },
     /// Clone a snapshot to a new dataset inside the same grant.
-    Clone {
-        grant: Grant,
-        plan: CloneSnapshot,
-    },
+    Clone(CloneSnapshot),
     /// A destroy or rollback with independently reviewed targets.
-    Destructive {
-        grant: Grant,
-        plan: Destructive,
-    },
+    Destructive(Destructive),
     /// A read-only native comparison inside the same dataset.
-    Compare {
-        grant: Grant,
-        input: Compare,
-    },
-    RestorePreview {
-        grant: Grant,
-        input: RestoreInput,
-    },
-    Restore {
-        grant: Grant,
-        plan: RestorePlan,
-    },
+    Compare(Compare),
+    RestorePreview(RestoreInput),
+    Restore(RestorePlan),
 }
 
 impl DatasetRequest {
     pub fn scope() -> Self {
         Self {
             version: DATASET_VERSION,
+            grant: None,
             op: DatasetOp::Scope,
         }
     }
 
-    pub fn snapshot(grant: Grant, plan: Snapshot) -> Self {
+    /// An operation planned under `grant`.
+    pub fn new(grant: Grant, op: DatasetOp) -> Self {
         Self {
             version: DATASET_VERSION,
-            op: DatasetOp::Snapshot { grant, plan },
+            grant: Some(grant),
+            op,
         }
     }
 
-    pub fn create(grant: Grant, plan: Create) -> Self {
-        Self {
-            version: DATASET_VERSION,
-            op: DatasetOp::Create {
-                grant,
-                plan,
-                passphrase: None,
-            },
-        }
-    }
-
-    pub fn clone_snapshot(grant: Grant, plan: CloneSnapshot) -> Self {
-        Self {
-            version: DATASET_VERSION,
-            op: DatasetOp::Clone { grant, plan },
-        }
-    }
-
-    pub fn destructive(grant: Grant, plan: Destructive) -> Self {
-        Self {
-            version: DATASET_VERSION,
-            op: DatasetOp::Destructive { grant, plan },
-        }
-    }
-
-    pub fn compare(grant: Grant, input: Compare) -> Self {
-        Self {
-            version: DATASET_VERSION,
-            op: DatasetOp::Compare { grant, input },
-        }
-    }
-
-    pub fn restore_preview(grant: Grant, input: RestoreInput) -> Self {
-        Self {
-            version: DATASET_VERSION,
-            op: DatasetOp::RestorePreview { grant, input },
-        }
-    }
-
-    pub fn restore(grant: Grant, plan: RestorePlan) -> Self {
-        Self {
-            version: DATASET_VERSION,
-            op: DatasetOp::Restore { grant, plan },
-        }
-    }
-
-    pub fn property(grant: Grant, plan: PropertyChange) -> Self {
-        Self {
-            version: DATASET_VERSION,
-            op: DatasetOp::Property { grant, plan },
-        }
+    /// Only `scope` goes without a grant.
+    pub(super) fn well_formed(&self) -> bool {
+        matches!(self.op, DatasetOp::Scope) == self.grant.is_none()
     }
 }
 
@@ -241,34 +175,57 @@ pub enum Reason {
     Unsupported,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// What a response carries besides its result; one kind per operation.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
-pub enum RestoreResult {
-    Review(RestoreReview),
-    Verified(u64),
+pub enum Payload {
+    #[default]
+    None,
+    /// The pool state after a maintenance command, or the one that refused it.
+    Observed(Observed),
+    /// The dataset grant, answered to `scope` only.
+    Scope(Option<Grant>),
+    /// Planned snapshots found afterwards, with native creation time in Unix seconds.
+    Created(BTreeMap<String, u64>),
+    /// The property's rows after a change, as the helper read them.
+    Rows(Vec<Row>),
+    Comparison(Comparison),
+    RestoreReview(RestoreReview),
+    /// The verified size of a published restore.
+    Restored(u64),
 }
 
+/// One answer: a refusal reason or success, and exactly one payload (ADR 0028).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Response {
-    pub ok: bool,
     pub read_only: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<Reason>,
-    /// The state after the command, or the one that refused it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub observed: Option<Observed>,
-    /// The dataset grant, answered to `scope` only.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub scope: Option<Grant>,
-    /// Planned snapshots found afterwards, with native creation time in Unix seconds.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub created: Option<BTreeMap<String, u64>>,
-    /// The property's rows after a change, as the helper read them.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub rows: Option<Vec<Row>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub comparison: Option<Comparison>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub restore: Option<RestoreResult>,
+    #[serde(default)]
+    pub payload: Payload,
+}
+
+impl Response {
+    pub fn ok(&self) -> bool {
+        self.reason.is_none()
+    }
+
+    /// Success with `payload`. The socket sets `read_only` from its own mode.
+    pub(super) fn done(payload: Payload) -> Self {
+        Self::answer(None, payload)
+    }
+
+    pub(super) fn refused(reason: Reason) -> Self {
+        Self::answer(Some(reason), Payload::None)
+    }
+
+    /// `None` for success; a failed operation may still carry what it read.
+    pub(super) fn answer(reason: Option<Reason>, payload: Payload) -> Self {
+        Self {
+            read_only: false,
+            reason,
+            payload,
+        }
+    }
 }

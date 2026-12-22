@@ -18,7 +18,14 @@ fn films(properties: &[(Setting, &str)]) -> zfsui::change::Create {
 }
 
 async fn make(root: &Fake, grant: &Grant, plan: zfsui::change::Create) -> Response {
-    let body = serde_json::to_vec(&DatasetRequest::create(grant.clone(), plan)).unwrap();
+    let body = serde_json::to_vec(&DatasetRequest::new(
+        grant.clone(),
+        DatasetOp::Create {
+            plan,
+            passphrase: None,
+        },
+    ))
+    .unwrap();
     helper::handle(root, false, Some(grant), &body).await
 }
 
@@ -58,7 +65,7 @@ async fn a_filesystem_is_created_with_only_its_explicit_values() {
         );
     });
     let response = make(&root, &media(), plan.clone()).await;
-    assert!(response.ok, "{response:?}");
+    assert!(response.ok(), "{response:?}");
     assert_eq!(
         root.commands(),
         [[
@@ -141,7 +148,14 @@ async fn create_plans_outside_the_grant_occupied_or_malformed_run_nothing() {
 async fn create_checks_the_grant_and_key_status_even_without_serve() {
     let root = Fake::inventory(&["idle"]);
     let grant = media();
-    let body = serde_json::to_vec(&DatasetRequest::create(grant.clone(), films(&[]))).unwrap();
+    let body = serde_json::to_vec(&DatasetRequest::new(
+        grant.clone(),
+        DatasetOp::Create {
+            plan: films(&[]),
+            passphrase: None,
+        },
+    ))
+    .unwrap();
     for (read_only, active, expected) in [
         (true, Some(&grant), Reason::ReadOnly),
         (false, None, Reason::NotGranted),

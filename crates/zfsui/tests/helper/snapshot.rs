@@ -22,7 +22,8 @@ fn media_tree(name: &str) -> Snapshot {
 }
 
 async fn take(root: &Fake, grant: Option<&Grant>, plan: Snapshot) -> Response {
-    let body = serde_json::to_vec(&DatasetRequest::snapshot(media(), plan)).unwrap();
+    let body =
+        serde_json::to_vec(&DatasetRequest::new(media(), DatasetOp::Snapshot(plan))).unwrap();
     helper::handle(root, false, grant, &body).await
 }
 
@@ -40,7 +41,7 @@ async fn a_recursive_snapshot_runs_one_explicit_command_and_reads_back_every_nam
         ]),
     );
     let response = take(&root, Some(&media()), media_tree("daily")).await;
-    assert!(response.ok, "{response:?}");
+    assert!(response.ok(), "{response:?}");
     assert_eq!(
         root.commands(),
         [[
@@ -50,7 +51,9 @@ async fn a_recursive_snapshot_runs_one_explicit_command_and_reads_back_every_nam
             "tank/media/photos@daily"
         ]]
     );
-    let created = response.created.unwrap();
+    let Payload::Created(created) = response.payload else {
+        panic!("nothing created: {response:?}")
+    };
     assert_eq!(
         created.keys().collect::<Vec<_>>(),
         ["tank/media/photos@daily", "tank/media@daily"]
@@ -74,7 +77,7 @@ async fn a_single_snapshot_names_only_the_selected_dataset() {
         targets: vec![target("tank/media/photos", "8299729217290187709")],
     };
     let response = take(&root, Some(&media()), plan).await;
-    assert!(response.ok, "{response:?}");
+    assert!(response.ok(), "{response:?}");
     assert_eq!(
         root.commands(),
         [["snapshot", "--", "tank/media/photos@daily"]]
@@ -141,16 +144,20 @@ async fn snapshot_plans_outside_the_grant_or_malformed_run_nothing() {
     for (grant, plan, reason) in cases {
         let label = format!("{grant:?} {plan:?}");
         let response = take(&root, grant, plan).await;
-        assert!(!response.ok, "{label}");
+        assert!(!response.ok(), "{label}");
         assert_eq!(response.reason, Some(reason), "{label}");
     }
     // A read-only helper never has a grant, but refuses on its own too.
-    let body = serde_json::to_vec(&DatasetRequest::snapshot(media(), media_tree("d"))).unwrap();
+    let body = serde_json::to_vec(&DatasetRequest::new(
+        media(),
+        DatasetOp::Snapshot(media_tree("d")),
+    ))
+    .unwrap();
     let read_only = helper::handle(&root, true, Some(&media()), &body).await;
     assert_eq!(read_only.reason, Some(Reason::ReadOnly));
     // Unknown fields inside the plan are not ignored.
     let mut doc: serde_json::Value = serde_json::from_slice(&body).unwrap();
-    doc["op"]["snapshot"]["plan"]["flags"] = json!(["-r"]);
+    doc["op"]["snapshot"]["flags"] = json!(["-r"]);
     let extra = helper::handle(
         &root,
         false,
@@ -244,7 +251,7 @@ async fn failed_or_unconfirmed_snapshots_are_never_reported_as_done() {
     root.set(tree.clone(), listing(&[]));
     let failed = take(&root, Some(&media()), media_tree("daily")).await;
     assert_eq!(failed.reason, Some(Reason::CommandFailed));
-    assert_eq!(failed.created, Some(Default::default()));
+    assert_eq!(failed.payload, Payload::Created(Default::default()));
     assert_eq!(root.commands().len(), 1);
     // Success, but only one of two snapshots is visible.
     let root = Fake::inventory(&["idle"]);
@@ -255,7 +262,7 @@ async fn failed_or_unconfirmed_snapshots_are_never_reported_as_done() {
         .insert(tree.clone(), listing(&["tank/media@daily"]));
     let partial = take(&root, Some(&media()), media_tree("daily")).await;
     assert_eq!(partial.reason, Some(Reason::Unverified));
-    assert_eq!(partial.created.unwrap().len(), 1);
+    assert!(matches!(partial.payload, Payload::Created(found) if found.len() == 1));
     // Success, but the reading afterwards failed.
     let root = Fake::inventory(&["idle"]);
     root.set(tree.clone(), listing(&[]));
@@ -265,19 +272,19 @@ async fn failed_or_unconfirmed_snapshots_are_never_reported_as_done() {
         .insert(tree, Run::Error(ReadError::TimedOut));
     let unread = take(&root, Some(&media()), media_tree("daily")).await;
     assert_eq!(unread.reason, Some(Reason::Unverified));
-    assert!(unread.created.is_none());
+    assert_eq!(unread.payload, Payload::None);
     assert_eq!(root.commands().len(), 1, "never retried");
 }
 
 #[tokio::test]
 async fn oversized_plans_are_detected_before_sending_and_refused_on_the_socket() {
-    let small = DatasetRequest::snapshot(media(), media_tree("daily"));
+    let small = DatasetRequest::new(media(), DatasetOp::Snapshot(media_tree("daily")));
     assert!(helper::fits(&small));
     let mut big = media_tree("daily");
     big.targets = (0..60)
         .map(|i| target(&format!("tank/media/{i:0>40}"), "1"))
         .collect();
-    let big = DatasetRequest::snapshot(media(), big);
+    let big = DatasetRequest::new(media(), DatasetOp::Snapshot(big));
     assert!(!helper::fits(&big));
 
     let scratch = Scratch::new();
@@ -313,8 +320,11 @@ async fn the_snapshot_log_names_the_validated_dataset_and_count() {
         listing(&["tank/media@daily", "tank/media/photos@daily"]),
     );
     let (mut ours, theirs) = tokio::net::UnixStream::pair().unwrap();
-    let mut body =
-        serde_json::to_vec(&DatasetRequest::snapshot(media(), media_tree("daily"))).unwrap();
+    let mut body = serde_json::to_vec(&DatasetRequest::new(
+        media(),
+        DatasetOp::Snapshot(media_tree("daily")),
+    ))
+    .unwrap();
     body.push(b'\n');
     tokio::io::AsyncWriteExt::write_all(&mut ours, &body)
         .await
