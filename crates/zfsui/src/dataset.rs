@@ -424,6 +424,51 @@ pub fn settable(capture: Capture<'_>) -> Result<BTreeMap<String, Settable>, Read
     })
 }
 
+pub(crate) fn keys(
+    capture: Capture<'_>,
+    pool: &str,
+) -> Result<BTreeMap<String, crate::change::KeyState>, ReadError> {
+    use crate::change::{KeyMount, KeyState};
+    let reading = decode(capture, "zfs get", |record, guid| {
+        if !valid_name(&record.name) || record.pool != pool {
+            return Err(ReadError::InconsistentIdentity);
+        }
+        let mount = match (record.kind.as_str(), record.value("mounted")?) {
+            ("FILESYSTEM", mounted @ ("yes" | "no")) => Some(KeyMount {
+                mounted: mounted == "yes",
+                mountpoint: record.value("mountpoint")?.into(),
+                canmount: record.value("canmount")?.into(),
+                shared: record.value("sharenfs")? != "off" || record.value("sharesmb")? != "off",
+            }),
+            ("VOLUME", "-") => None,
+            _ => return Err(ReadError::InvalidOutput),
+        };
+        let root = record.value("encryptionroot")?;
+        if root != "-" && (!valid_name(root) || root.split('/').next() != Some(pool)) {
+            return Err(ReadError::InconsistentIdentity);
+        }
+        Ok(KeyState {
+            guid,
+            mount,
+            root: root.into(),
+            format: record.value("keyformat")?.into(),
+            location: record.value("keylocation")?.into(),
+            status: record.value("keystatus")?.into(),
+        })
+    })?;
+    if !reading.contains_key(pool)
+        || reading.values().any(|key| {
+            key.root != "-"
+                && !reading
+                    .get(&key.root)
+                    .is_some_and(|root| root.root == key.root)
+        })
+    {
+        return Err(ReadError::InconsistentIdentity);
+    }
+    Ok(reading)
+}
+
 pub(crate) fn list(capture: Capture<'_>) -> Result<BTreeMap<String, Dataset>, ReadError> {
     decode(capture, "zfs list", |record, guid| {
         let kind = match (record.kind.as_str(), record.value("type")?) {

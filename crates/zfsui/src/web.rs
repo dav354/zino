@@ -219,6 +219,7 @@ pub fn router<R: Runner, V: Verifier>(app: Arc<App<R, V>>) -> Router {
             post(datasets::preview_property::<R, V>),
         )
         .route("/changes/create", post(datasets::preview_create::<R, V>))
+        .route("/changes/key", post(datasets::preview_key::<R, V>))
         .route("/changes/clone", post(datasets::preview_clone::<R, V>))
         .route("/changes/compare", post(datasets::compare::<R, V>))
         .route("/changes/restore", post(datasets::preview_restore::<R, V>))
@@ -339,7 +340,7 @@ async fn live_page<R: Runner, V: Verifier>(
             let dependencies =
                 crate::dataset::observe_dependencies(&app.runner, &found.datasets, &name).await;
             let changes = match app.writes.get() {
-                Some(_) => datasets::changes(app, &found, &name).await,
+                Some(_) => datasets::changes(app, &found, &name, dependencies.as_ref().ok()).await,
                 None => None,
             };
             view::dataset(
@@ -487,6 +488,8 @@ fn blank(pool: &str, heading: &str) -> Outcome {
         command: None,
         plan: None,
         confirm: None,
+        passphrase: false,
+        repeat_passphrase: false,
         retry: None,
     }
 }
@@ -530,6 +533,15 @@ fn refusal(reason: Reason) -> &'static str {
         }
         Reason::ScopeChanged => {
             "The dataset granted to the helper was renamed, replaced or removed. Restart the helper. Nothing ran."
+        }
+        Reason::UnsafeKeyFile => {
+            "The configured key file must be a root-owned regular file with mode 0400 or 0600, with 8 to 512 bytes and an optional final newline. Its path must not use symlinks. Nothing ran."
+        }
+        Reason::KeyUnchanged => {
+            "OpenZFS refused the operation. The key and mount state did not change. Check the passphrase or whether the filesystem is busy."
+        }
+        Reason::KeyPartlyApplied => {
+            "Only part of the key operation completed. Check whether the filesystem is mounted and whether its key is loaded before retrying."
         }
         Reason::CommandFailed => "zpool reported a failure. Check the observed state below.",
         Reason::WrongPeer => "The helper serves a different account.",

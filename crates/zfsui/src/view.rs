@@ -541,6 +541,8 @@ pub(crate) struct Outcome {
     pub(crate) plan: Option<String>,
     /// The name the operator must type before an irreversible plan runs.
     pub(crate) confirm: Option<String>,
+    pub(crate) passphrase: bool,
+    pub(crate) repeat_passphrase: bool,
     /// Offer a fresh preview of this operation.
     pub(crate) retry: Option<Control>,
 }
@@ -717,6 +719,8 @@ pub(crate) struct Changes {
     /// A grant root can lose snapshots but not its live dataset.
     pub(crate) allow_live_removal: bool,
     pub(crate) allow_compare: bool,
+    pub(crate) key_loaded: bool,
+    pub(crate) key_locked: bool,
 }
 
 pub(crate) struct CreateForm {

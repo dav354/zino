@@ -174,7 +174,18 @@
     effect and the native command before anything runs.</small
   >
 </p>
-{% if !changes.presets.is_empty() %}
+{% if changes.key_loaded || changes.key_locked %}
+<h3>Encryption key</h3>
+<form method="post" action="/changes/key" data-form="key">
+  <input type="hidden" name="dataset" value="{{ changes.dataset }}" />
+  {% if changes.key_locked %}
+  <button type="submit" name="action" value="load">Preview load key</button>
+  {% else %}
+  <button type="submit" name="action" value="unload">Preview unload key</button>
+  <button type="submit" name="action" value="change">Preview change key</button>
+  {% endif %}
+</form>
+{% endif %} {% if !changes.presets.is_empty() %}
 <h3>Create a child dataset</h3>
 <p>
   Choose a preset. Clear any proposed value in Advanced to use inheritance or
@@ -197,6 +208,11 @@
     <label
       >Volume size <input name="size" required inputmode="numeric"
     /></label>
+    {% else %}
+    <label
+      ><input type="checkbox" name="encrypted" value="on" /> Encrypt with a new
+      passphrase</label
+    >
     {% endif %}
     <details>
       <summary>Advanced</summary>

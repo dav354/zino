@@ -6,14 +6,16 @@
 pub(crate) mod clone;
 pub(crate) mod create;
 pub(crate) mod destructive;
+pub(crate) mod keys;
 
 use crate::change::{
-    CloneSnapshot, Create, Destructive, PropertyChange, Row, Setting, Snapshot, in_subtree,
+    CloneSnapshot, Create, Destructive, KeyAction, KeyPlan, Passphrase, PropertyChange, Row,
+    Setting, Snapshot, in_subtree,
 };
 use crate::dataset::{self, RestoreReview};
 use crate::discovery::pool_features;
 use crate::format::iec;
-use crate::helper::{DatasetRequest, Grant};
+use crate::helper::{DATASET_VERSION, DatasetOp, DatasetRequest, Grant};
 use crate::host::{Query, Runner, ZFS, ZPOOL};
 use crate::maintenance::{self, Observed, Op};
 use crate::view::source;
@@ -118,6 +120,7 @@ pub(crate) enum Work {
         plan: Create,
         preset: create::Preset,
     },
+    Key(KeyPlan),
     Snapshot(Snapshot),
     Clone(CloneSnapshot),
     Destructive(Destructive),
@@ -129,6 +132,7 @@ impl Work {
     pub(crate) fn dataset(&self) -> &str {
         match self {
             Self::Create { plan, .. } => &plan.parent.name,
+            Self::Key(plan) => &plan.name,
             Self::Snapshot(plan) => &plan.dataset,
             Self::Clone(plan) => &plan.source.name,
             Self::Destructive(plan) => &plan.dataset.name,
@@ -143,11 +147,14 @@ impl Work {
                 "create {} {}",
                 if plan.volume.is_some() {
                     "volume"
+                } else if plan.encrypted {
+                    "encrypted filesystem"
                 } else {
                     "filesystem"
                 },
                 plan.name
             ),
+            Self::Key(plan) => format!("{} on {}", plan.action.label(), plan.name),
             Self::Clone(plan) => format!("clone {} to {}", plan.snapshot.name, plan.name),
             Self::Destructive(plan) => plan.action.label(),
             Self::Restore(review) => format!(
@@ -174,6 +181,7 @@ impl Work {
     pub(crate) fn confirm(&self) -> Option<String> {
         match self {
             Self::Create { .. }
+            | Self::Key(_)
             | Self::Snapshot(_)
             | Self::Clone(_)
             | Self::Property(_)
@@ -182,9 +190,36 @@ impl Work {
         }
     }
 
-    pub(crate) fn request(&self, grant: &Grant) -> DatasetRequest {
+    pub(crate) fn passphrase(&self) -> bool {
         match self {
-            Self::Create { plan, .. } => DatasetRequest::create(grant.clone(), plan.clone()),
+            Self::Create { plan, .. } => plan.encrypted,
+            Self::Key(plan) => plan.needs_passphrase(),
+            _ => false,
+        }
+    }
+
+    pub(crate) fn repeat_passphrase(&self) -> bool {
+        self.passphrase() && !matches!(self, Self::Key(plan) if plan.action == KeyAction::Load)
+    }
+
+    pub(crate) fn request(&self, grant: &Grant, passphrase: Option<Passphrase>) -> DatasetRequest {
+        match self {
+            Self::Create { plan, .. } => DatasetRequest {
+                version: DATASET_VERSION,
+                op: DatasetOp::Create {
+                    grant: grant.clone(),
+                    plan: plan.clone(),
+                    passphrase,
+                },
+            },
+            Self::Key(plan) => DatasetRequest {
+                version: DATASET_VERSION,
+                op: DatasetOp::Key {
+                    grant: grant.clone(),
+                    plan: plan.clone(),
+                    passphrase,
+                },
+            },
             Self::Snapshot(plan) => DatasetRequest::snapshot(grant.clone(), plan.clone()),
             Self::Clone(plan) => DatasetRequest::clone_snapshot(grant.clone(), plan.clone()),
             Self::Destructive(plan) => DatasetRequest::destructive(grant.clone(), plan.clone()),
@@ -207,7 +242,7 @@ impl Work {
             Self::Clone(plan) => plan.args(),
             Self::Destructive(plan) => plan.args(),
             Self::Property(plan) => plan.args(),
-            Self::Restore(_) => return None,
+            Self::Key(_) | Self::Restore(_) => return None,
         })
     }
 }
@@ -324,7 +359,7 @@ async fn pool_notes(runner: &impl Runner, work: &Work) -> Result<Vec<String>, Re
     let required = match work {
         Work::Snapshot(_) | Work::Restore(_) => return Ok(Vec::new()),
         Work::Create { plan, .. } => plan.features(),
-        Work::Clone(_) | Work::Destructive(_) => Vec::new(),
+        Work::Clone(_) | Work::Destructive(_) | Work::Key(_) => Vec::new(),
         Work::Property(plan) => plan
             .action
             .value()
@@ -377,7 +412,10 @@ pub(crate) async fn change(runner: &impl Runner, work: &Work) -> Result<Preview,
             .chain(notes)
             .collect::<Vec<_>>()
             .join(" "),
-        command: work.args().map(|args| shell(&args)),
+        command: match work {
+            Work::Key(plan) => Some(keys::commands(plan)),
+            _ => work.args().map(|args| shell(&args)),
+        },
     })
 }
 
@@ -397,6 +435,7 @@ pub(crate) fn shown(setting: Setting, row: &Row) -> String {
 fn effect(work: &Work) -> Vec<String> {
     match work {
         Work::Create { plan, preset } => create::effect(plan, *preset),
+        Work::Key(plan) => keys::effect(plan),
         Work::Snapshot(plan) => plan.names(),
         Work::Destructive(plan) => destructive::effect(plan),
         Work::Restore(review) => {
@@ -468,7 +507,9 @@ fn effect(work: &Work) -> Vec<String> {
 fn explain(work: &Work) -> String {
     match work {
         Work::Create { plan, .. } if plan.volume.is_some() => "OpenZFS reserves space for the volume. The block size cannot be changed after writing data.".into(),
+        Work::Create { plan, .. } if plan.encrypted => "Enter the new passphrase at Apply. Losing the passphrase means losing access to the data. Inherited properties follow future changes on the parent.".into(),
         Work::Create { .. } => "Only explicit choices are set locally. Inherited properties follow future changes on the parent.".into(),
+        Work::Key(plan) => keys::explain(plan).into(),
         Work::Destructive(plan) => destructive::explain(plan),
         Work::Restore(_) => "The helper verifies the copy and only then creates the new name. An existing file is never replaced. Owner, group, mode and modification time are kept; extended attributes, ACLs and sparse regions are not preserved.".into(),
         Work::Clone(_) => "The clone is writable and shares blocks with its origin snapshot. The origin cannot be destroyed while the clone depends on it. If the pool already has feature@livelist enabled, cloning activates it; older OpenZFS may then refuse a read-write import.".into(),

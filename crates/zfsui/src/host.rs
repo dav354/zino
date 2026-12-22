@@ -8,7 +8,7 @@ use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
 
-use tokio::io::{AsyncRead, AsyncReadExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command;
 
 use crate::PoolSummary;
@@ -37,6 +37,8 @@ pub enum Query {
     PoolFeatures,
     DatasetList,
     DatasetProperties,
+    /// Key roots, members and mount policy for one pool.
+    Keys(String),
     VolumeBlockSize(String),
     /// A clone's origin, bound to its GUID.
     Origin(String),
@@ -81,6 +83,7 @@ impl Query {
             Self::Version
             | Self::DatasetList
             | Self::DatasetProperties
+            | Self::Keys(_)
             | Self::VolumeBlockSize(_)
             | Self::Origin(_)
             | Self::Settable
@@ -112,6 +115,18 @@ impl Query {
             ],
             Self::DatasetProperties => {
                 &["get", "-jp", "-t", "filesystem,volume", DATASET_PROPERTIES]
+            }
+            Self::Keys(pool) => {
+                return vec![
+                    "get",
+                    "-jp",
+                    "-r",
+                    "-t",
+                    "filesystem,volume",
+                    "guid,encryptionroot,keystatus,keyformat,keylocation,mounted,mountpoint,canmount,sharenfs,sharesmb",
+                    "--",
+                    pool,
+                ];
             }
             Self::VolumeBlockSize(name) => {
                 return vec!["get", "-jp", "guid,volblocksize", "--", name];
@@ -285,17 +300,50 @@ pub async fn observe_pools(runner: &impl Runner) -> Result<Vec<PoolSummary>, Rea
     parse_pools(list.capture(), status.as_ref().map(Run::capture))
 }
 
-/// Run a fixed program without a shell, inherited environment or stdin.
-pub async fn run(program: &Path, args: &[&str], limit: usize, timeout: Duration) -> Run {
-    let spawned = Command::new(program)
-        .args(args)
+fn command(program: &Path) -> Command {
+    let mut command = Command::new(program);
+    command
         .env_clear()
         .env("LC_ALL", "C")
         .env("PATH", "/usr/sbin:/usr/bin:/sbin:/bin")
+        .kill_on_drop(true);
+    command
+}
+
+/// Key operations can return only success or failure, never native diagnostics.
+pub(crate) async fn quiet_zfs(args: &[String], passphrase: Option<&[u8]>) -> bool {
+    let work = async {
+        let mut child = command(Path::new(ZFS))
+            .args(args)
+            .stdin(if passphrase.is_some() {
+                Stdio::piped()
+            } else {
+                Stdio::null()
+            })
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()?;
+        let sent = match passphrase {
+            Some(secret) => match child.stdin.take() {
+                Some(mut stdin) => {
+                    stdin.write_all(secret).await.is_ok() && stdin.write_all(b"\n").await.is_ok()
+                }
+                None => false,
+            },
+            None => true,
+        };
+        Ok::<_, std::io::Error>(child.wait().await?.success() && sent)
+    };
+    matches!(tokio::time::timeout(TIMEOUT, work).await, Ok(Ok(true)))
+}
+
+/// Run a fixed program without a shell, inherited environment or stdin.
+pub async fn run(program: &Path, args: &[&str], limit: usize, timeout: Duration) -> Run {
+    let spawned = command(program)
+        .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .kill_on_drop(true)
         .spawn();
     let mut child = match spawned {
         Ok(child) => child,

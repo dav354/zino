@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
 use tokio::sync::oneshot;
+use zfsui::change::Passphrase;
 use zfsui::dataset::{FileFacts, RestoreInput};
 use zfsui::helper::{Grant, Listen, Publication, Reason, Root};
 use zfsui::host::{Query, Run};
@@ -120,6 +121,10 @@ impl Root for Fake {
         let after = std::mem::take(&mut *self.after_zfs.lock().unwrap());
         self.readings.lock().unwrap().extend(after);
         self.command.clone()
+    }
+
+    async fn zfs_key(&self, args: Vec<String>, _: Option<&Passphrase>) -> bool {
+        matches!(self.zfs(args).await, Run::Success { .. })
     }
 
     async fn inspect_file(&self, _: RestoreInput, _: String) -> Result<FileFacts, Reason> {

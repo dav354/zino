@@ -1,14 +1,14 @@
 //! Bind a reviewed change to a session and recheck it before Apply.
 
 use super::{Pending, access, page, session};
-use crate::change::in_subtree;
+use crate::change::{Passphrase, in_subtree};
 use crate::format::rfc3339;
 use crate::helper::{self, DatasetEvidence, Grant, Reason, Unreachable};
 use crate::host::Runner;
 use crate::preview::{self, Refusal, Refused, Work, create::create};
 use crate::view::Outcome;
 use crate::web::{App, Verifier, blank, plans::Taken, refusal, unauthenticated};
-use axum::extract::{Form, State};
+use axum::extract::{Form, State, rejection::FormRejection};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
@@ -51,8 +51,12 @@ async fn replan<R: Runner, V: Verifier>(
                 *preset,
                 plan.volume,
                 plan.properties.clone(),
+                plan.encrypted,
             )
             .await
+        }
+        Work::Key(plan) => {
+            preview::keys::preview(&app.runner, dataset, plan.action, &grant.name).await
         }
         Work::Clone(plan) => {
             preview::clone::clone_snapshot(&app.runner, &plan.snapshot.name, &plan.name).await
@@ -127,7 +131,8 @@ pub(super) async fn review_granted<R: Runner, V: Verifier>(
         )
         .await;
     }
-    if !helper::fits(&work.request(&grant)) {
+    let request = work.request(&grant, None);
+    if !helper::fits_apply(&request, work.passphrase()) {
         let problem = "The plan names too many datasets or files for one request. Choose a smaller subtree or shorter names. Nothing was planned.";
         return fail(outcome, StatusCode::PAYLOAD_TOO_LARGE, problem.into()).await;
     }
@@ -136,6 +141,8 @@ pub(super) async fn review_granted<R: Runner, V: Verifier>(
     outcome.message = Some(preview.message);
     outcome.command = preview.command;
     outcome.confirm = work.confirm();
+    outcome.passphrase = work.passphrase();
+    outcome.repeat_passphrase = work.repeat_passphrase();
     outcome.problem = notice.map(str::to_owned);
     let confirm = work.confirm();
     outcome.plan = app
@@ -149,23 +156,53 @@ pub(super) async fn review_granted<R: Runner, V: Verifier>(
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(in crate::web) struct ApplyForm {
     plan: String,
     /// The typed target name, only for irreversible plans.
     #[serde(default)]
     confirm: String,
+    passphrase: Option<String>,
+    repeat_passphrase: Option<String>,
+}
+
+impl ApplyForm {
+    fn secret(self, work: &Work) -> Result<Option<Passphrase>, &'static str> {
+        if !work.passphrase() {
+            return if self.passphrase.is_none() && self.repeat_passphrase.is_none() {
+                Ok(None)
+            } else {
+                Err("This plan does not accept a passphrase. Nothing ran.")
+            };
+        }
+        if work.repeat_passphrase() && self.passphrase != self.repeat_passphrase {
+            return Err("The passphrases did not match. Nothing ran. Review the operation again.");
+        }
+        if !work.repeat_passphrase() && self.repeat_passphrase.is_some() {
+            return Err("This plan accepts one passphrase. Nothing ran.");
+        }
+        self.passphrase.and_then(Passphrase::new).map(Some).ok_or(
+            "Use a passphrase of 8 to 512 bytes with no control characters. Nothing ran. Review the operation again.",
+        )
+    }
 }
 
 pub(in crate::web) async fn apply<R: Runner, V: Verifier>(
     State(app): State<std::sync::Arc<App<R, V>>>,
     headers: HeaderMap,
-    Form(form): Form<ApplyForm>,
+    form: Result<Form<ApplyForm>, FormRejection>,
 ) -> Response {
     let Some(session) = session(&app, &headers) else {
         return unauthenticated();
     };
     let Some(socket) = app.writes.get() else {
         return (StatusCode::FORBIDDEN, "serve runs with --read-only.\n").into_response();
+    };
+    let Form(form) = match form {
+        Ok(form) => form,
+        Err(error) => {
+            return (error.status(), "Invalid Apply form. Nothing ran.\n").into_response();
+        }
     };
     let pending = match app.changes.take(&form.plan, &session, &form.confirm) {
         Taken::Ready(pending) => pending,
@@ -202,6 +239,13 @@ pub(in crate::web) async fn apply<R: Runner, V: Verifier>(
     let work = &pending.work;
     let dataset = work.dataset().to_owned();
     let mut outcome = page(&dataset, work.label());
+    let passphrase = match form.secret(work) {
+        Ok(secret) => secret,
+        Err(problem) => {
+            outcome.problem = Some(problem.into());
+            return app.outcome(StatusCode::BAD_REQUEST, outcome).await;
+        }
+    };
     // The same checks as the preview; any difference means a fresh review.
     let again = replan(&app, work, &pending.grant).await;
     if !again
@@ -219,7 +263,13 @@ pub(in crate::web) async fn apply<R: Runner, V: Verifier>(
         });
         return app.outcome(StatusCode::CONFLICT, outcome).await;
     }
-    let answer = helper::call(socket, &work.request(&pending.grant)).await;
+    let request = work.request(&pending.grant, passphrase);
+    if !helper::fits(&request) {
+        outcome.problem = Some("The request is too large. Nothing ran.".into());
+        return app.outcome(StatusCode::PAYLOAD_TOO_LARGE, outcome).await;
+    }
+    let answer = helper::call(socket, &request).await;
+    drop(request);
     // The next page must not show the reading from before the change.
     *app.reading.lock().await = None;
     let status = match answer {
@@ -258,6 +308,9 @@ pub(in crate::web) async fn apply<R: Runner, V: Verifier>(
                         }
                         Reason::CommandFailed if matches!(work, Work::Create { .. } | Work::Clone(_)) => {
                             "zfs reported a failure. Check whether the dataset exists before trying again."
+                        }
+                        Reason::CommandFailed if matches!(work, Work::Key(_)) => {
+                            "OpenZFS reported a failure. Check the key and mount state before trying again."
                         }
                         Reason::CommandFailed if matches!(work, Work::Destructive(_)) => {
                             "zfs reported a failure. Some data may already have changed. Check the dataset before trying again."

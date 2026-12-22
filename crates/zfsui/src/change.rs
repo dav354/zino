@@ -13,6 +13,7 @@ use crate::dataset::{Dataset, valid_name};
 mod clone;
 mod create;
 mod destructive;
+mod keys;
 mod property;
 #[cfg(test)]
 mod tests;
@@ -22,6 +23,8 @@ pub use clone::CloneSnapshot;
 pub use create::{Create, DEFAULT_VOLBLOCKSIZE, Volume};
 pub(crate) use destructive::Blocked as DestructiveBlocked;
 pub use destructive::{Destructive, DestructiveAction};
+pub(crate) use keys::{ENCRYPTION_FEATURE, KeyMount};
+pub use keys::{KeyAction, KeyPlan, KeyState, Passphrase};
 pub use property::{PropertyAction, PropertyChange, Row, SETTINGS, Setting, property_rows};
 
 /// OpenZFS rejects longer names, including the snapshot component.

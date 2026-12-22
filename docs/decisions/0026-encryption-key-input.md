@@ -8,9 +8,9 @@ Creating an encrypted dataset, loading its key and changing it need a passphrase
 
 ## Decision
 
-Support `keyformat=passphrase` with `keylocation=prompt` and existing `keylocation=file://` keys. A passphrase reaches zfsui only in the Apply form, never in the preview or the stored plan. `serve` keeps it in memory just long enough to send it to the helper over the socket, which writes it to the standard input of one `zfs create`, `zfs load-key` or `zfs change-key`. Neither process logs, stores or returns it. For a key file, the operator names the path; the helper accepts only an absolute path to a root-owned regular file with mode `0400` or `0600` and passes it as `keylocation`, never reading the key itself.
+Support `keyformat=passphrase` with `keylocation=prompt` and existing `keylocation=file://` keys. A passphrase reaches zfsui only in the Apply form, never in the preview or the stored plan. `serve` keeps it in memory just long enough to send it to the helper over the socket, which writes it to the standard input of one `zfs create`, `zfs load-key` or `zfs change-key`. Neither process logs, stores or returns it. For a key file, use only the dataset's existing `keylocation=file://…`. The operator cannot override it in Apply. The helper pins the configured file without following symlinks, verifies it is a root-owned regular file with mode `0400` or `0600`, and passes a descriptor path to `zfs load-key -L` without reading the contents or changing the stored `keylocation`.
 
-Unloading a key unmounts first and refuses when the filesystem is busy. zfsui does not generate, back up or escrow keys; the preview reminds the operator that losing the key loses the data.
+Unloading a key unmounts the selected filesystem first and refuses when the filesystem is busy. Loading mounts the selected filesystem afterwards if its native settings allow mounting. Refuse when another dataset uses the same key outside the grant, or when unmounting would take down other mounted datasets. Report partial outcomes without retrying. zfsui does not generate, back up or escrow keys; the preview reminds the operator that losing the key loses the data.
 
 ## Alternatives
 

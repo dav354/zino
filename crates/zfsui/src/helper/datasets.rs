@@ -6,7 +6,7 @@ use std::time::Instant;
 use super::{DatasetOp, DatasetRequest, Grant, Reason, Response, Root, refuse};
 use crate::change::{
     CloneBlocked, CloneSnapshot, Create, DEFAULT_VOLBLOCKSIZE, Destructive, DestructiveBlocked,
-    PropertyChange, Setting, Snapshot, in_subtree, property_rows,
+    Passphrase, PropertyChange, Setting, Snapshot, in_subtree, property_rows,
 };
 use crate::dataset::{self, DatasetName, valid_name};
 use crate::host::{Query, Run};
@@ -82,7 +82,24 @@ pub(super) async fn datasets(
         }
         DatasetOp::Snapshot { grant, plan } => (grant, &plan.dataset, plan.well_formed()),
         DatasetOp::Property { grant, plan } => (grant, &plan.dataset, plan.well_formed()),
-        DatasetOp::Create { grant, plan } => (grant, &plan.parent.name, plan.well_formed()),
+        DatasetOp::Create {
+            grant,
+            plan,
+            passphrase,
+        } => (
+            grant,
+            &plan.parent.name,
+            plan.well_formed() && valid_secret(plan.encrypted, passphrase.as_ref()),
+        ),
+        DatasetOp::Key {
+            grant,
+            plan,
+            passphrase,
+        } => (
+            grant,
+            &plan.name,
+            plan.supported() && valid_secret(plan.needs_passphrase(), passphrase.as_ref()),
+        ),
         DatasetOp::Clone { grant, plan } => (grant, &plan.source.name, plan.well_formed()),
         DatasetOp::Destructive { grant, plan } => (grant, &plan.dataset.name, plan.well_formed()),
         DatasetOp::RestorePreview { grant, input } => {
@@ -112,23 +129,43 @@ pub(super) async fn datasets(
     match &request.op {
         DatasetOp::Snapshot { plan, .. } => snapshot(root, plan).await,
         DatasetOp::Property { plan, .. } => property(root, planned, plan).await,
-        DatasetOp::Create { plan, .. } => create(root, planned, plan).await,
+        DatasetOp::Create {
+            plan, passphrase, ..
+        } => create(root, planned, plan, passphrase.as_ref(), connected).await,
+        DatasetOp::Key {
+            plan, passphrase, ..
+        } => {
+            if !plan.in_grant(&planned.name) {
+                return refuse(false, Reason::NotGranted, None);
+            }
+            if let Err(reason) = pool_allows(root, planned, std::iter::empty(), &[]).await {
+                return refuse(false, reason, None);
+            }
+            super::keys::apply(root, planned, plan, passphrase.as_ref(), connected).await
+        }
         DatasetOp::Clone { plan, .. } => clone_snapshot(root, planned, plan).await,
         DatasetOp::Destructive { plan, .. } => destructive(root, planned, plan).await,
         DatasetOp::Compare { input, .. } => super::compare::compare(root, input).await,
         DatasetOp::RestorePreview { input, .. } => {
-            if let Err(reason) = pool_allows(root, planned, std::iter::empty()).await {
+            if let Err(reason) = pool_allows(root, planned, std::iter::empty(), &[]).await {
                 return refuse(false, reason, None);
             }
             super::restore::preview(root, input).await
         }
         DatasetOp::Restore { plan, .. } => {
-            if let Err(reason) = pool_allows(root, planned, std::iter::empty()).await {
+            if let Err(reason) = pool_allows(root, planned, std::iter::empty(), &[]).await {
                 return refuse(false, reason, None);
             }
             super::restore::restore(root, planned, plan, deadline, connected).await
         }
         DatasetOp::Scope => unreachable!("scope is read-only"),
+    }
+}
+
+fn valid_secret(required: bool, passphrase: Option<&Passphrase>) -> bool {
+    match passphrase {
+        None => !required,
+        Some(secret) => required && secret.valid(),
     }
 }
 
@@ -160,6 +197,7 @@ async fn pool_allows<'a>(
     root: &impl Root,
     grant: &Grant,
     values: impl Iterator<Item = (Setting, &'a str)>,
+    features_required: &[&str],
 ) -> Result<(), Reason> {
     let Ok(features) =
         crate::discovery::pool_features(root.read(Query::PoolFeatures).await.capture(), None)
@@ -177,13 +215,19 @@ async fn pool_allows<'a>(
     if pool.readonly.as_deref() != Some("off") {
         return Err(Reason::Unsupported);
     }
+    let enabled = |feature| {
+        matches!(
+            pool.flags.get(feature).map(String::as_str),
+            Some("enabled" | "active")
+        )
+    };
+    if !features_required.iter().copied().all(enabled) {
+        return Err(Reason::Unsupported);
+    }
     for (setting, value) in values {
-        // Never enable a feature to make a plan work.
-        if let Some(feature) = setting.feature(value)
-            && !matches!(
-                pool.flags.get(feature).map(String::as_str),
-                Some("enabled" | "active")
-            )
+        if setting
+            .feature(value)
+            .is_some_and(|feature| !enabled(feature))
         {
             return Err(Reason::Unsupported);
         }
@@ -200,7 +244,13 @@ async fn pool_allows<'a>(
 }
 
 /// Check the parent, the name and the pool, then run one `zfs create` and read the result back.
-async fn create(root: &impl Root, grant: &Grant, plan: &Create) -> Response {
+async fn create(
+    root: &impl Root,
+    grant: &Grant,
+    plan: &Create,
+    passphrase: Option<&Passphrase>,
+    connected: impl Fn() -> bool,
+) -> Response {
     let refuse = |reason| refuse(false, reason, None);
     let Ok(listed) = dataset::list(root.read(Query::DatasetList).await.capture()) else {
         return refuse(Reason::StatusFailed);
@@ -236,14 +286,39 @@ async fn create(root: &impl Root, grant: &Grant, plan: &Create) -> Response {
         return refuse(Reason::Stale);
     }
     let values = plan.properties.iter().map(|(s, v)| (*s, v.as_str()));
-    if let Err(reason) = pool_allows(root, grant, values).await {
+    let encryption: &[&str] = if plan.encrypted {
+        &[crate::change::ENCRYPTION_FEATURE]
+    } else {
+        &[]
+    };
+    if let Err(reason) = pool_allows(root, grant, values, encryption).await {
         return refuse(reason);
     }
-    let result = root.zfs(plan.args()).await;
+    let success = if plan.encrypted {
+        if !connected() {
+            return refuse(Reason::NotAllowed);
+        }
+        root.zfs_key(plan.args(), passphrase).await
+    } else {
+        matches!(root.zfs(plan.args()).await, Run::Success { .. })
+    };
     let listed = dataset::list(root.read(Query::DatasetList).await.capture());
     let settable = dataset::settable(root.read(Query::Settable).await.capture());
     let verified = match (&listed, &settable) {
         (Ok(listed), Ok(settable)) if plan.verified(listed, settable) => match plan.volume {
+            None if plan.encrypted => {
+                let pool = plan.name.split('/').next().unwrap_or(&plan.name);
+                let reading = root.read(Query::Keys(pool.into())).await;
+                dataset::keys(reading.capture(), pool).is_ok_and(|keys| {
+                    keys.get(&plan.name).is_some_and(|key| {
+                        key.guid == listed[&plan.name].guid
+                            && key.root == plan.name
+                            && key.status == "available"
+                            && key.format == "passphrase"
+                            && key.location == "prompt"
+                    })
+                })
+            }
             None => true,
             Some(v) => {
                 let reading = root.read(Query::VolumeBlockSize(plan.name.clone())).await;
@@ -253,10 +328,12 @@ async fn create(root: &impl Root, grant: &Grant, plan: &Create) -> Response {
         },
         _ => false,
     };
-    let reason = match result {
-        Run::Error(_) => Some(Reason::CommandFailed),
-        Run::Success { .. } if verified => None,
-        Run::Success { .. } => Some(Reason::Unverified),
+    let reason = if !success {
+        Some(Reason::CommandFailed)
+    } else if !verified {
+        Some(Reason::Unverified)
+    } else {
+        None
     };
     Response {
         ok: reason.is_none(),
@@ -273,7 +350,7 @@ async fn create(root: &impl Root, grant: &Grant, plan: &Create) -> Response {
 
 async fn destructive(root: &impl Root, grant: &Grant, plan: &Destructive) -> Response {
     let deny = |reason| refuse(false, reason, None);
-    if let Err(reason) = pool_allows(root, grant, std::iter::empty()).await {
+    if let Err(reason) = pool_allows(root, grant, std::iter::empty(), &[]).await {
         return deny(reason);
     }
     let inspected = plan
@@ -310,7 +387,7 @@ async fn clone_snapshot(root: &impl Root, grant: &Grant, plan: &CloneSnapshot) -
     if !in_subtree(&plan.parent.name, &grant.name) {
         return deny(Reason::NotGranted);
     }
-    if let Err(reason) = pool_allows(root, grant, std::iter::empty()).await {
+    if let Err(reason) = pool_allows(root, grant, std::iter::empty(), &[]).await {
         return deny(reason);
     }
     match CloneSnapshot::inspect(|query| root.read(query), &plan.snapshot.name, &plan.name).await {
@@ -356,7 +433,7 @@ async fn property(root: &impl Root, grant: &Grant, plan: &PropertyChange) -> Res
         return refuse(Reason::NotAllowed);
     }
     let values = plan.action.value().into_iter().map(|v| (plan.setting, v));
-    if let Err(reason) = pool_allows(root, grant, values).await {
+    if let Err(reason) = pool_allows(root, grant, values, &[]).await {
         return refuse(reason);
     }
     let result = root.zfs(plan.args()).await;

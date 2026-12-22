@@ -11,6 +11,7 @@
 mod compare;
 mod datasets;
 mod files;
+mod keys;
 mod maintenance;
 mod protocol;
 mod reply;
@@ -20,6 +21,7 @@ mod socket;
 pub use reply::{DatasetEvidence, Operation, Reply};
 
 pub use datasets::{GrantError, resolve};
+pub(crate) use protocol::fits_apply;
 pub use protocol::{
     DATASET_VERSION, DatasetOp, DatasetRequest, Grant, Reason, Request, Response, RestoreResult,
     VERSION, fits,
@@ -34,6 +36,7 @@ use std::time::{Duration, Instant};
 
 use serde::Deserialize;
 
+use crate::change::Passphrase;
 use crate::dataset::{FileFacts, RestoreInput};
 use crate::host::{self, OpenZfs, Query, Run, Runner};
 use crate::maintenance::Observed;
@@ -43,6 +46,13 @@ pub trait Root: Send + Sync + 'static {
     fn status(&self) -> impl Future<Output = Run> + Send;
     fn zpool(&self, args: Vec<String>) -> impl Future<Output = Run> + Send;
     fn zfs(&self, args: Vec<String>) -> impl Future<Output = Run> + Send;
+    fn zfs_key(
+        &self,
+        _args: Vec<String>,
+        _secret: Option<&Passphrase>,
+    ) -> impl Future<Output = bool> + Send {
+        std::future::ready(false)
+    }
     /// One of the fixed read queries, as root.
     fn read(&self, query: Query) -> impl Future<Output = Run> + Send;
     fn inspect_file(
@@ -104,6 +114,10 @@ impl Root for System {
     async fn zfs(&self, args: Vec<String>) -> Run {
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
         host::run(Path::new(host::ZFS), &args, host::MAX_OUTPUT, host::TIMEOUT).await
+    }
+
+    async fn zfs_key(&self, args: Vec<String>, secret: Option<&Passphrase>) -> bool {
+        host::quiet_zfs(&args, secret.map(Passphrase::bytes)).await
     }
 
     async fn read(&self, query: Query) -> Run {

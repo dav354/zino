@@ -54,6 +54,7 @@ pub(crate) async fn create(
     preset: Preset,
     volume: Option<Volume>,
     properties: Vec<(Setting, String)>,
+    encrypted: bool,
 ) -> Result<Work, Refusal> {
     let listed = dataset::list(runner.run(Query::DatasetList).await.capture())
         .map_err(|e| read_failed("datasets", e))?;
@@ -65,9 +66,16 @@ pub(crate) async fn create(
         },
         name,
         volume,
+        encrypted,
         properties,
         inherited: Vec::new(),
     };
+    if encrypted && volume.is_some() {
+        return Err(refuse(
+            Refused::Invalid,
+            "Only new filesystems can have a new encryption key. Nothing was planned.".into(),
+        ));
+    }
     if preset.block_size.is_some() != volume.is_some() || !plan.well_formed() {
         return Err(refuse(Refused::Invalid, "Use one valid child name and supported property values. Volume size must be a positive multiple of the block size (a power of two from 512 to 131072 bytes).".into()));
     }
@@ -115,6 +123,11 @@ pub(super) fn effect(plan: &Create, preset: Preset) -> Vec<String> {
                 "native default"
             }
         ));
+    }
+    if plan.encrypted {
+        lines.push(
+            "New encryption root: encryption=on, keyformat=passphrase, keylocation=prompt".into(),
+        );
     }
     for (setting, value) in &plan.properties {
         let value = match (setting, value.as_str()) {

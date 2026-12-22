@@ -114,6 +114,21 @@ The explorer SHALL create passphrase-encrypted filesystems and load, unload and 
 - **WHEN** the passphrase is wrong or the filesystem is busy
 - **THEN** the key state is unchanged and the result says so without the native diagnostic
 
+#### Scenario: Change a key
+
+- **WHEN** the operator changes a loaded encryption root's key using a new passphrase entered twice and later locks it
+- **THEN** the old passphrase no longer unlocks it, and the new one does
+
+#### Scenario: Configured key file
+
+- **WHEN** the operator loads a root configured to use a protected local passphrase file
+- **THEN** the helper loads only from that file without changing the configured path; an unsafe file is refused
+
+#### Scenario: Key shared outside the grant
+
+- **WHEN** a dataset outside the grant depends on the selected encryption root
+- **THEN** no key change is planned and the helper refuses a request that bypasses the preview
+
 ### Requirement: Reset overrides below a dataset
 
 The explorer SHALL remove local values of `compression`, `atime` or `recordsize` from a dataset and its descendants with one recursive `zfs inherit`, previewing every override removed and the value each dataset will inherit.

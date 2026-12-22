@@ -1,4 +1,4 @@
-//! Linux descriptor-relative restore I/O. Only the privileged adapter calls it.
+//! Linux descriptor-relative file access for the privileged adapter.
 #![deny(clippy::undocumented_unsafe_blocks)]
 
 use std::ffi::{CString, c_char, c_int, c_long};
@@ -9,6 +9,7 @@ use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::time::Instant;
 
 use super::Reason;
+use crate::change::Passphrase;
 use crate::dataset::{FileFacts, RestoreInput, RestoreNames, restore::MAX_RESTORE_BYTES};
 
 const AT_FDCWD: RawFd = -100;
@@ -73,6 +74,18 @@ fn open(dir: RawFd, name: &str, flags: u64, resolve: u64, mode: u64) -> io::Resu
     }
     // SAFETY: A successful openat2 returns a new file descriptor owned by the caller.
     Ok(unsafe { File::from_raw_fd(fd as RawFd) })
+}
+
+/// Pin the configured key file without opening its data for reading.
+pub(super) fn key_file(path: &str) -> Result<File, Reason> {
+    let file = open(AT_FDCWD, path, PATH, NO_SYMLINKS, 0).map_err(|_| Reason::UnsafeKeyFile)?;
+    let meta = file.metadata().map_err(|_| Reason::UnsafeKeyFile)?;
+    (meta.is_file()
+        && meta.uid() == 0
+        && matches!(meta.mode() & 0o7777, 0o400 | 0o600)
+        && (Passphrase::MIN_BYTES as u64..=Passphrase::MAX_BYTES as u64 + 1).contains(&meta.len()))
+    .then_some(file)
+    .ok_or(Reason::UnsafeKeyFile)
 }
 
 fn unescape(raw: &str) -> Option<Vec<u8>> {

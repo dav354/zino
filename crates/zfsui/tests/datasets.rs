@@ -15,6 +15,8 @@ mod create;
 mod dependencies;
 #[path = "datasets/destructive.rs"]
 mod destructive;
+#[path = "datasets/keys.rs"]
+mod keys;
 #[path = "datasets/property.rs"]
 mod property;
 #[path = "datasets/restore.rs"]
@@ -154,6 +156,7 @@ async fn read_only_serve_and_the_demo_offer_no_changes() {
             "dataset=tank%2Fmedia&property=atime&action=set&value=off",
         ),
         ("/changes/apply", "plan=x"),
+        ("/changes/key", "dataset=tank/media&action=load"),
     ] {
         let (status, _) = post(&router, uri, Some(&cookie), body, None).await;
         assert_eq!(status, StatusCode::FORBIDDEN, "{uri}");
@@ -163,6 +166,7 @@ async fn read_only_serve_and_the_demo_offer_no_changes() {
         "/changes/snapshot",
         "/changes/property",
         "/changes/create",
+        "/changes/key",
         "/changes/apply",
     ] {
         let (status, _) = post(&demo, uri, None, "plan=x", None).await;

@@ -145,6 +145,7 @@ pub async fn answer(root: &impl Root, listen: &Listen, stream: UnixStream) -> Op
         } else {
             let (response, op, reply_limit) = match Incoming::decode(&line) {
                 Ok(request) => {
+                    drop(line);
                     let op = describe(&request);
                     let reply_limit = request.reply_limit();
                     (
@@ -228,6 +229,14 @@ fn describe(request: &Incoming) -> String {
                 };
                 format!("op=dataset.create dataset={name} type={kind}")
             }
+            DatasetOp::Key { plan, .. } => {
+                let name = if valid_name(&plan.name) {
+                    &plan.name
+                } else {
+                    "?"
+                };
+                format!("op=dataset.{} dataset={name}", plan.action.command())
+            }
             DatasetOp::Clone { plan, .. } => {
                 if plan.well_formed() {
                     format!(
@@ -298,6 +307,7 @@ pub async fn call<T: Operation>(
             .write_all(&body)
             .await
             .map_err(|_| Unreachable::NoAnswer)?;
+        drop(body);
         let mut answer = Vec::new();
         BufReader::new(stream.take(request.reply_limit()))
             .read_until(b'\n', &mut answer)

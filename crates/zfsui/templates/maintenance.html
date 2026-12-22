@@ -38,6 +38,24 @@
       autocapitalize="off"
       spellcheck="false"
   /></label>
+  {% endif %} {% if outcome.passphrase %}
+  <label
+    >Passphrase
+    <input
+      type="password"
+      name="passphrase"
+      required
+      autocomplete="new-password"
+  /></label>
+  {% endif %} {% if outcome.repeat_passphrase %}
+  <label
+    >Repeat passphrase
+    <input
+      type="password"
+      name="repeat_passphrase"
+      required
+      autocomplete="new-password"
+  /></label>
   {% endif %}
   <button type="submit">Apply</button>
   <a href="{{ back_href }}">Cancel</a>

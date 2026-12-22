@@ -78,7 +78,7 @@ Use the active task row or the pool page to pause or stop a scrub, suspend or ca
 
 #### Snapshots and dataset properties
 
-The plain `helper` command never changes datasets. Name one existing filesystem or volume to allow creation, snapshots, clones, property changes, destruction, rollback, comparison and file restore in that subtree, in addition to scrub and TRIM:
+The plain `helper` command never changes datasets. Name one existing filesystem or volume to allow creation, snapshots, clones, property changes, destruction, rollback, comparison, file restore and encryption key changes in that subtree, in addition to scrub and TRIM:
 
 ```sh
 sudo /usr/local/bin/zfsui helper --datasets tank/media   # terminal 2
@@ -104,7 +104,9 @@ On a dataset page, **Changes** explains the missing access or offers these actio
 - **Create a child dataset** on a filesystem: enter one name, not a path. General and Documents propose no overrides. Media proposes `atime=off` and a 1 MiB record size, Backups proposes `compression=zstd`. VM volume requires a size in bytes and proposes a 16 KiB block size. The volume reserves pool space. In **Advanced**, edit or clear proposed values before **Preview creation**. Empty fields use inheritance or native defaults. The preset name and version appear in the review only.
 - **Destroy or roll back**: review and type the full dataset or snapshot name before **Apply**. Dataset destruction is limited to leaves and removes their snapshots. Snapshot destruction can include snapshots with the same short name below that dataset. Rollback discards later writes and lists newer snapshots it would remove. It never removes clones. The grant root cannot be destroyed or rolled back. Holds, dependent clones, deferred clone origins and at-risk replication bookmarks block the relevant operation. Avoid concurrent SSH changes to the same datasets while applying a plan.
 
-Creation, cloning, destruction, rollback and recursive reset are browser-only for now. zfsui never enables a pool feature or retries. It refuses received or temporary values instead of guessing their outcome. **Apply** works once, in the same session, for two minutes, and stops if any related value or source changed. Clearing a limit with `none` leaves a local `0`, not the default.
+- **Encrypt with a new passphrase** on a filesystem creation form starts a separate encryption root. In **Encryption key** on a root's page, review loading, unloading or changing its key. Enter a new passphrase twice at Apply, or an existing passphrase once to unlock. A dataset configured with a local key file uses only that file; see [ADR 0026](decisions/0026-encryption-key-input.md) for the file checks and mount behavior. A busy filesystem stays unlocked. Check both the mount and key status before retrying a partial or unverified operation. Keep an independent copy of the key; zfsui cannot recover it.
+
+Creation, cloning, destruction, rollback, recursive reset and encryption key changes are browser-only for now. zfsui never enables a pool feature or retries. It refuses received or temporary values instead of guessing their outcome. **Apply** works once, in the same session, for two minutes, and stops if any related value or source changed. Clearing a limit with `none` leaves a local `0`, not the default.
 
 ### 3. Check a host from a terminal
 

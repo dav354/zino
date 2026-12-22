@@ -4,7 +4,9 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::change::{CloneSnapshot, Create, Destructive, PropertyChange, Row, Snapshot};
+use crate::change::{
+    CloneSnapshot, Create, Destructive, KeyPlan, Passphrase, PropertyChange, Row, Snapshot,
+};
 use crate::dataset::{Compare, Comparison, RestoreInput, RestorePlan, RestoreReview};
 use crate::maintenance::{Observed, Op};
 
@@ -74,6 +76,14 @@ pub enum DatasetOp {
     Create {
         grant: Grant,
         plan: Create,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        passphrase: Option<Passphrase>,
+    },
+    Key {
+        grant: Grant,
+        plan: KeyPlan,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        passphrase: Option<Passphrase>,
     },
     /// Clone a snapshot to a new dataset inside the same grant.
     Clone {
@@ -118,7 +128,11 @@ impl DatasetRequest {
     pub fn create(grant: Grant, plan: Create) -> Self {
         Self {
             version: DATASET_VERSION,
-            op: DatasetOp::Create { grant, plan },
+            op: DatasetOp::Create {
+                grant,
+                plan,
+                passphrase: None,
+            },
         }
     }
 
@@ -167,7 +181,17 @@ impl DatasetRequest {
 
 /// Whether `request` fits the helper's request limit, including the newline.
 pub fn fits(request: &impl Serialize) -> bool {
-    serde_json::to_vec(request).is_ok_and(|body| body.len() < MAX_REQUEST as usize)
+    fits_apply(request, false)
+}
+
+pub(crate) fn fits_apply(request: &impl Serialize, needs_passphrase: bool) -> bool {
+    // Quotes and backslashes can double the encoded passphrase size.
+    let extra = if needs_passphrase {
+        2 * Passphrase::MAX_BYTES + b",\"passphrase\":\"\"".len()
+    } else {
+        0
+    };
+    serde_json::to_vec(request).is_ok_and(|body| body.len() + extra < MAX_REQUEST as usize)
 }
 
 /// The subtree `--datasets` grants, bound to the identities read at startup.
@@ -202,6 +226,9 @@ pub enum Reason {
     RestoreTimeout,
     RestoreFailed,
     CommandFailed,
+    UnsafeKeyFile,
+    KeyUnchanged,
+    KeyPartlyApplied,
     /// The granted root was renamed, replaced or removed.
     ScopeChanged,
     /// This helper has no grant, another grant, or the target is outside it.

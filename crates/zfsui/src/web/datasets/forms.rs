@@ -45,6 +45,7 @@ pub(in crate::web) async fn changes<R: Runner, V: Verifier>(
     app: &App<R, V>,
     found: &Discovery,
     name: &str,
+    dependencies: Option<&dataset::Dependencies>,
 ) -> Option<Changes> {
     let dataset = found.datasets.as_ref().ok()?.get(name)?;
     let volume = matches!(dataset.kind, dataset::DatasetKind::Volume { .. });
@@ -78,8 +79,16 @@ pub(in crate::web) async fn changes<R: Runner, V: Verifier>(
         .filter(|s| s.applies(volume))
         .map(Setting::name)
         .collect();
+    let key_status = dependencies
+        .filter(|deps| deps.encryption_root.as_deref() == Some(name))
+        .and_then(|_| found.properties.as_ref().ok()?.get(name))
+        .filter(|properties| properties.guid == dataset.guid)
+        .and_then(|properties| properties.key_status.as_ref())
+        .map(|status| status.value.as_str());
     Some(Changes {
         note,
+        key_loaded: key_status == Some("available"),
+        key_locked: key_status == Some("unavailable"),
         allowed,
         dataset: name.into(),
         settings,
@@ -105,6 +114,7 @@ pub(in crate::web) struct CreateInput {
     recordsize: Option<String>,
     quota: Option<String>,
     reservation: Option<String>,
+    encrypted: Option<String>,
 }
 
 pub(in crate::web) async fn preview_create<R: Runner, V: Verifier>(
@@ -157,7 +167,21 @@ pub(in crate::web) async fn preview_create<R: Runner, V: Verifier>(
     .filter_map(|(s, value)| Some((s, value.filter(|v| !v.is_empty())?)))
     .collect();
     let name = format!("{}/{}", form.dataset, form.name);
-    let planned = create(&app.runner, &form.dataset, name, preset, volume, properties).await;
+    let encrypted = match form.encrypted.as_deref() {
+        Some("on") => true,
+        None => false,
+        Some(_) => return (StatusCode::BAD_REQUEST, "Invalid form.\n").into_response(),
+    };
+    let planned = create(
+        &app.runner,
+        &form.dataset,
+        name,
+        preset,
+        volume,
+        properties,
+        encrypted,
+    )
+    .await;
     review(&app, &session, &form.dataset, planned, None).await
 }
 

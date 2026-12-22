@@ -90,7 +90,7 @@ Per-pool compatibility settings constrain feature enablement; they do not prove 
 
 ## Write path
 
-The preview implements this path for [scrubs and TRIM](openspec/specs/maintenance-controls/spec.md) and, within an [explicit subtree](docs/decisions/0023-dataset-write-scope.md), for [snapshots and property changes](openspec/specs/dataset-changes/spec.md) and for [creation, cloning, recursive resets, destruction, rollback and single-file restore](openspec/changes/add-dataset-lifecycle/specs/dataset-lifecycle/spec.md) through the [foreground helper](openspec/specs/write-helper/spec.md). Changes to owned files outside OpenZFS are future work.
+The preview implements this path for [scrubs and TRIM](openspec/specs/maintenance-controls/spec.md) and, within an [explicit subtree](docs/decisions/0023-dataset-write-scope.md), for [snapshots and property changes](openspec/specs/dataset-changes/spec.md) and for [creation, cloning, recursive resets, destruction, rollback, single-file restore and encryption key changes](openspec/changes/add-dataset-lifecycle/specs/dataset-lifecycle/spec.md) through the [foreground helper](openspec/specs/write-helper/spec.md). Changes to owned files outside OpenZFS are future work.
 
 1. Authorize the exact actor, operation and resource. Reject writes in read-only mode at the service and helper boundaries, including requests from extensions or the CLI.
 2. Build a plan from fresh state: stable IDs, expected values, affected dependents, actual changes, native operations, service reloads and irreversible steps. Treat missing dependency information as uncertainty. Never put secrets in previews.

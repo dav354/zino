@@ -6,6 +6,7 @@ fn films(properties: &[(Setting, &str)]) -> zfsui::change::Create {
         parent: target("tank/media", "11342623268545973122"),
         name: "tank/media/films".into(),
         volume: None,
+        encrypted: false,
         properties: properties
             .iter()
             .map(|(s, v)| (*s, (*v).to_owned()))

@@ -23,6 +23,8 @@ pub struct Create {
     pub parent: Target,
     pub name: String,
     pub volume: Option<Volume>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub encrypted: bool,
     /// Explicit values by property; inherited values are never copied here.
     pub properties: Vec<(Setting, String)>,
     /// Effective values and sources to recheck, never command arguments.
@@ -47,6 +49,7 @@ impl Create {
                 .rsplit_once('/')
                 .is_some_and(|(parent, last)| parent == self.parent.name && valid_component(last))
             && sizes
+            && (!self.encrypted || !volume)
             && self.properties.windows(2).all(|w| w[0].0 < w[1].0)
             && self.properties.iter().all(|(setting, value)| {
                 setting.applies(volume)
@@ -78,6 +81,7 @@ impl Create {
         self.properties
             .iter()
             .filter_map(|(setting, value)| setting.feature(value))
+            .chain(self.encrypted.then_some(super::ENCRYPTION_FEATURE))
             .collect()
     }
 
@@ -88,6 +92,14 @@ impl Create {
             args.extend(["-V".into(), v.size.to_string()]);
             if let Some(block) = v.block_size {
                 args.extend(["-b".into(), block.to_string()]);
+            }
+        }
+        if self.encrypted {
+            for option in ["encryption=on"]
+                .into_iter()
+                .chain(super::keys::KEY_PROPERTIES.iter().copied())
+            {
+                args.extend(["-o".into(), option.into()]);
             }
         }
         for (setting, value) in &self.properties {
