@@ -1,7 +1,7 @@
 //! A read-only native comparison, after the socket has checked its explicit grant.
 
-use super::datasets::{Context, DatasetOperation, Needs};
-use super::{Payload, Reason, Response, Root};
+use super::{Context, DatasetOperation, Needs};
+use crate::{Payload, Reason, Response, Root};
 use zino_core::dataset::{self, Compare, DatasetKind};
 use zino_core::query::Query;
 use zino_core::zpool::ReadError;

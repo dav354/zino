@@ -9,23 +9,15 @@
 //! available only with an explicit `--datasets` subtree (ADR 0023). Version 3
 //! reads the SMART data of a pool member (ADR 0041).
 
-mod clone;
-mod compare;
-mod create;
 mod datasets;
-mod destructive;
 mod disk;
 mod files;
 mod grants;
 mod jobs;
-mod keys;
 mod lock;
 mod maintenance;
-mod property;
 mod protocol;
 mod reply;
-mod restore;
-mod snapshot;
 mod socket;
 
 pub use reply::{Operation, Reply};

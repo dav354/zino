@@ -1,7 +1,7 @@
 //! Set, inherit or reset one property with one `zfs set` or `zfs inherit`.
 
-use super::datasets::{Context, DatasetOperation, Needs, PoolNeeds};
-use super::{Payload, Reason, Response, Root};
+use super::{Context, DatasetOperation, Needs, PoolNeeds};
+use crate::{Payload, Reason, Response, Root};
 use std::collections::BTreeMap;
 
 use zino_core::change::{PropertyChange, Setting, property_rows};

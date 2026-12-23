@@ -3,6 +3,15 @@
 //! Each operation lives in its own module and only states what it touches and
 //! what the pool must allow. The checks below run the same way for all of them.
 
+mod clone;
+mod compare;
+mod create;
+mod destructive;
+mod keys;
+mod property;
+mod restore;
+mod snapshot;
+
 use std::future::Future;
 use std::time::Instant;
 
