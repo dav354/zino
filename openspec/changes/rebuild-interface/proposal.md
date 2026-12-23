@@ -20,6 +20,7 @@ The preview proves the behavior but looks like a plain document: narrow tables, 
 ### Modified Capabilities
 
 - `explorer-ui`: [Workspace, dialogs and detail level](specs/explorer-ui/spec.md).
+- `explorer-access`: [Simulated changes in the demo](specs/explorer-access/spec.md).
 - `task-observation`: [Results of zfsui operations](specs/task-observation/spec.md).
 
 ## Impact
