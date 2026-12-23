@@ -271,7 +271,9 @@ class Drift:
 
     @classmethod
     def newer_files(cls, marker):
-        return output(f"find {cls.WATCHED} -newer {marker} -print").splitlines()
+        return output(
+            f"find {cls.WATCHED} -newer {marker} -printf '%TT %p\\n'"
+        ).splitlines()
 
     def snapshot(self):
         self.expected = self.state()
@@ -287,7 +289,12 @@ class Drift:
                 self.features.append(line)
             else:
                 self.unexpected.append(line)
-        self.changed_files += self.newer_files(self.MARKER)
+        if changed := self.newer_files(self.MARKER):
+            self.changed_files += changed
+            # Name the unit that ran at that time; the guest is gone afterwards.
+            self.changed_files += output(
+                "journalctl -o short-iso -t systemd --since -5min --no-pager"
+            ).splitlines()
 
 
 def differences(before, after):
