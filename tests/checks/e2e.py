@@ -1,9 +1,13 @@
 """What a browser scenario may leave behind: exact commands, properties and log entries."""
 
 import re
+import sys
 from dataclasses import dataclass, field
+from pathlib import Path
 
 from . import equal, expect
+
+TESTS = Path(__file__).resolve().parent.parent
 
 
 def lines(text):
@@ -209,6 +213,19 @@ def command(line):
     """A pool history line without its time and with the validated key descriptor hidden."""
     line = re.sub(r"^> [0-9.:-]+ ", "", unnumbered(line))
     return re.sub(r"file:///proc/[0-9]+/fd/[0-9]+", "file://validated", line)
+
+
+def check_names():
+    """A scenario is guest code, a Playwright file and expected writes under one name."""
+    sys.path.append(str(TESTS / "vm/guest"))
+    from scenarios import SCENARIOS
+
+    specs = {path.name.split(".")[0] for path in (TESTS / "e2e").glob("*.spec.js")}
+    # The workspace tests need no guest.
+    with expect("a browser scenario lacks its Playwright file or expected writes"):
+        equal(specs ^ {"workspace", *EXPECTED}, set())
+    with expect("a browser scenario lacks its guest code or expected writes"):
+        equal(SCENARIOS.keys() ^ EXPECTED, set())
 
 
 def checker(scenario):

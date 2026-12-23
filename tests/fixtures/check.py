@@ -15,6 +15,7 @@ from checks import (
     CheckFailed,
     datasets,
     decode,
+    e2e,
     equal,
     expect,
     helper,
@@ -146,6 +147,7 @@ def check_vendored_assets():
 
 def main():
     check_vendored_assets()
+    e2e.check_names()
     check_first_capture()
     documents = load_inventory(GUEST)
     inventory.check_inventory(*documents)

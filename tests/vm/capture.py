@@ -299,9 +299,10 @@ def make_seed(work, scenario, files, source=False):
 
 def browser_files(work, name):
     """Guest code, throwaway secrets shared with Playwright, and the forwarded port."""
-    modules = ("harness.py", "scenarios.py", "peer.py", "terminal.py")
-    for module in modules:
-        shutil.copy(HERE / "guest" / module, work)
+    # main.py is the user data.
+    paths = [path for path in (HERE / "guest").glob("*.py") if path.name != "main.py"]
+    for path in paths:
+        shutil.copy(path, work)
     contents = {
         "scenario": name.removeprefix("e2e-"),
         "password": secrets.token_hex(18),
@@ -311,7 +312,7 @@ def browser_files(work, name):
     }
     for file, text in contents.items():
         (work / file).write_text(text)
-    return [*modules, *contents]
+    return [*(path.name for path in paths), *contents]
 
 
 def drive(name, file, extra=""):
@@ -523,11 +524,12 @@ def main():
     # Let the cleanup run when the lab is stopped from outside.
     signal.signal(signal.SIGTERM, stop_everything)
     try:
+        e2e.check_names()
         with cache_lock():
             prepared = prepared_image(arguments.rebuild_image)
             needs_build = any(SCENARIOS[name].built for name in names)
             built = built_image(prepared) if needs_build else None
-    except LabError as error:
+    except (CheckFailed, LabError) as error:
         sys.exit(str(error))
     images = [built if SCENARIOS[name].built else prepared for name in names]
     with ThreadPoolExecutor(arguments.jobs) as pool:
