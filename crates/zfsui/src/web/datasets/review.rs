@@ -4,7 +4,7 @@ use crate::change::{Passphrase, in_subtree};
 use crate::format::rfc3339;
 use crate::helper::{Grant, Payload};
 use crate::host::Runner;
-use crate::messages::Kind;
+use crate::messages::{self, Kind};
 use crate::preview::{self, Preview, Refusal, Work};
 use crate::view::{Outcome, Step};
 use crate::web::auth::WriteSession;
@@ -188,7 +188,22 @@ pub(in crate::web) async fn apply<R: Runner, V: Verifier>(
                 .await;
         }
     };
-    let applied = workflow::apply(&pending, &app.runner, socket, passphrase).await;
+    let operation = app.hub.begin(&work.label(), &dataset, &app.account.name);
+    let mut applied = workflow::apply(&pending, &app.runner, socket, passphrase).await;
+    applied.result = applied.result.map_err(|problem| match work {
+        Work::Property(plans) if applied.completed > 0 => {
+            let mut names = plans.iter().map(|plan| plan.setting.name());
+            Problem::Partial {
+                done: names.by_ref().take(applied.completed).collect(),
+                failed: names.next().unwrap_or_default(),
+                skipped: names.collect(),
+                cause: Box::new(problem),
+            }
+        }
+        _ => problem,
+    });
+    let (state, note) = messages::outcome(applied.result.as_ref(), work.kind(), &dataset);
+    operation.finish(state, note);
     // The next page must not show the reading from before the change.
     *app.reading.lock().await = None;
     match (applied.evidence.as_slice(), work) {
@@ -215,18 +230,6 @@ pub(in crate::web) async fn apply<R: Runner, V: Verifier>(
         _ => {}
     }
     if let Err(problem) = applied.result {
-        let problem = match work {
-            Work::Property(plans) if applied.completed > 0 => {
-                let mut names = plans.iter().map(|plan| plan.setting.name());
-                Problem::Partial {
-                    done: names.by_ref().take(applied.completed).collect(),
-                    failed: names.next().unwrap_or_default(),
-                    skipped: names.collect(),
-                    cause: Box::new(problem),
-                }
-            }
-            _ => problem,
-        };
         return app
             .refuse(shape, outcome, &problem, work.kind(), &dataset)
             .await;

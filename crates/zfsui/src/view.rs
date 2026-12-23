@@ -14,7 +14,7 @@ use crate::discovery::{Discovery, Kept, Topology, Vdev};
 use crate::format::{duration, iec, rfc3339};
 use crate::maintenance::{OPS, Observed, Op, describe as describe_observed};
 use crate::messages::{describe, explain};
-use crate::task::{Entry, Kind, Origin, Task};
+use crate::task::{self, Entry, Kind, Operation, Origin, Task};
 use crate::zpool::ReadError;
 use icon::Icon;
 
@@ -100,9 +100,9 @@ struct TaskRow {
     id: String,
     started: String,
     origin: String,
-    actor: &'static str,
+    actor: String,
     target: String,
-    kind: &'static str,
+    kind: String,
     progress: String,
     rate: String,
     remaining: String,
@@ -135,9 +135,9 @@ impl TaskRow {
                 Origin::External => "External".into(),
                 Origin::Unknown => UNKNOWN.into(),
             },
-            actor: UNKNOWN,
+            actor: UNKNOWN.into(),
             target: task.pool.clone(),
-            kind: kind_name(task.kind),
+            kind: kind_name(task.kind).into(),
             progress,
             rate: task
                 .rate_bytes_per_second
@@ -170,6 +170,33 @@ impl TaskRow {
     }
 }
 
+impl From<&Operation> for TaskRow {
+    fn from(operation: &Operation) -> Self {
+        let started = operation.started_at.unwrap_or_default();
+        Self {
+            id: operation.id.clone(),
+            started: rfc3339(std::time::UNIX_EPOCH + std::time::Duration::from_secs(started)),
+            origin: "zfsui".into(),
+            actor: operation.account.clone(),
+            target: operation.target.clone(),
+            kind: operation.label.clone(),
+            progress: operation.note.clone(),
+            rate: String::new(),
+            remaining: String::new(),
+            state: operation.outcome.name(),
+            class: match operation.outcome {
+                task::Outcome::Failed => "bad",
+                task::Outcome::Unknown => "warn",
+                task::Outcome::Running | task::Outcome::Completed => "",
+            },
+            // Commands report no progress to follow.
+            active: false,
+            stale: false,
+            controls: Vec::new(),
+        }
+    }
+}
+
 /// Cancelled work stands out; the others need no color.
 fn task_class(task: &Task) -> &'static str {
     match task.state {
@@ -179,25 +206,26 @@ fn task_class(task: &Task) -> &'static str {
 }
 
 /// How many tasks run and what the newest two are. `tasks.js` repeats this for updates.
-fn summary(tasks: &[&Task]) -> String {
-    let active: Vec<_> = tasks.iter().filter(|t| t.state.is_active()).collect();
+fn summary(tasks: &[&Task], operations: &[Operation]) -> String {
+    let changes = operations
+        .iter()
+        .rev()
+        .filter(|o| o.outcome == task::Outcome::Running)
+        .map(|o| o.label.clone());
+    let work = tasks.iter().filter(|t| t.state.is_active()).map(|t| {
+        let done = match t.total_bytes {
+            0 => String::new(),
+            total => format!(
+                " {:.0} %",
+                t.done_bytes.min(total) as f64 * 100.0 / total as f64
+            ),
+        };
+        format!("{} {}{done}", kind_name(t.kind), t.pool)
+    });
+    let active: Vec<_> = changes.chain(work).collect();
     if active.is_empty() {
         return "Nothing running".into();
     }
-    let named: Vec<_> = active
-        .iter()
-        .take(2)
-        .map(|t| {
-            let done = match t.total_bytes {
-                0 => String::new(),
-                total => format!(
-                    " {:.0} %",
-                    t.done_bytes.min(total) as f64 * 100.0 / total as f64
-                ),
-            };
-            format!("{} {}{done}", kind_name(t.kind), t.pool)
-        })
-        .collect();
     let count = if active.len() > 1 {
         format!("{} running: ", active.len())
     } else {
@@ -208,6 +236,7 @@ fn summary(tasks: &[&Task]) -> String {
     } else {
         String::new()
     };
+    let named = &active[..active.len().min(2)];
     format!("{count}{}{more}", named.join(", "))
 }
 
@@ -222,20 +251,28 @@ fn kind_name(kind: Kind) -> &'static str {
 impl Panel {
     pub(crate) fn new(
         tasks: &[Task],
+        operations: &[Operation],
         error: Option<ReadError>,
         pool_errors: &BTreeMap<String, ReadError>,
         writes: bool,
     ) -> Self {
-        let mut rows: Vec<_> = tasks.iter().collect();
+        let mut native: Vec<_> = tasks.iter().collect();
+        native.sort_by_key(|t| std::cmp::Reverse(t.started_at));
+        let work = native.iter().map(|t| {
+            let row = TaskRow::new(t, writes && error.is_none());
+            (t.state.is_active(), t.started_at, row)
+        });
+        let changes = operations.iter().rev().map(|o| {
+            let running = o.outcome == task::Outcome::Running;
+            (running, o.started_at, TaskRow::from(o))
+        });
+        let mut rows: Vec<_> = changes.chain(work).collect();
         // Active work first, then the most recent.
-        rows.sort_by_key(|t| (!t.state.is_active(), std::cmp::Reverse(t.started_at)));
+        rows.sort_by_key(|(active, started, _)| (!active, std::cmp::Reverse(*started)));
         Self {
             writes,
-            summary: summary(&rows),
-            rows: rows
-                .into_iter()
-                .map(|t| TaskRow::new(t, writes && error.is_none()))
-                .collect(),
+            summary: summary(&native, operations),
+            rows: rows.into_iter().map(|(.., row)| row).collect(),
             note: match error {
                 Some(e) => Some(unreadable("task status", e)),
                 None if pool_errors.is_empty() => None,

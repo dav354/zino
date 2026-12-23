@@ -181,7 +181,13 @@ impl<R: Runner, V: Verifier> App<R, V> {
         self.fresh_tasks().await;
         let (tasks, _, error) = self.hub.tasks();
         let writes = self.writes.get().is_some();
-        Panel::new(&tasks, error, &self.hub.pool_errors(), writes)
+        Panel::new(
+            &tasks,
+            &self.hub.operations(),
+            error,
+            &self.hub.pool_errors(),
+            writes,
+        )
     }
 
     fn sessions(&self) -> std::sync::MutexGuard<'_, Sessions> {

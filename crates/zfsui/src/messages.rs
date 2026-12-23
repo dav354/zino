@@ -7,6 +7,7 @@
 use crate::dataset::Source;
 use crate::helper::Reason;
 use crate::preview::{Refused, listed};
+use crate::task::Outcome;
 use crate::workflow::{Access, PassphraseProblem, Problem};
 use crate::zpool::ReadError;
 
@@ -222,6 +223,33 @@ fn planning_code(kind: Refused) -> &'static str {
         Refused::NotFound => "not_found",
         Refused::Invalid => "invalid",
         Refused::Conflict => "conflict",
+    }
+}
+
+/// How the task list reports an applied change.
+pub(crate) fn outcome(
+    result: Result<&(), &Problem>,
+    kind: Kind,
+    target: &str,
+) -> (Outcome, String) {
+    match result {
+        Ok(()) => (Outcome::Completed, String::new()),
+        Err(failure) => (
+            match unanswered(failure) {
+                true => Outcome::Unknown,
+                false => Outcome::Failed,
+            },
+            problem(failure, kind, target),
+        ),
+    }
+}
+
+fn unanswered(problem: &Problem) -> bool {
+    match problem {
+        // The command ran, but nobody saw its result.
+        Problem::UnknownOutcome | Problem::Helper(Reason::Unverified) => true,
+        Problem::Partial { cause, .. } => unanswered(cause),
+        _ => false,
     }
 }
 

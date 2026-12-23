@@ -588,7 +588,27 @@ async fn several_properties_take_one_review_and_stop_at_the_first_failure() {
     );
     assert!(result.contains("Not tried: reservation."));
     assert!(!result.contains("Nothing ran"));
+    // The task list keeps both results with the account, also for scripts.
+    let (_, tasks) = site.get("/api/v1/tasks").await;
+    let tasks: serde_json::Value = serde_json::from_str(&tasks).unwrap();
+    let operations = tasks["operations"].as_array().unwrap();
+    let outcomes: Vec<_> = operations.iter().map(|o| &o["outcome"]).collect();
+    assert_eq!(outcomes, ["completed", "failed"]);
+    let failed = &operations[1];
+    assert_eq!(
+        (&failed["account"], &failed["target"]),
+        (&"alice".into(), &"demo-media/photos".into())
+    );
+    assert!(
+        failed["note"]
+            .as_str()
+            .unwrap()
+            .starts_with("Changed: atime.")
+    );
     let (_, after) = site.get("/datasets/demo-media/photos").await;
+    let panel = between(&after, r#"id="task-list""#, "</table>");
+    assert!(panel.contains("Change atime, compression and recordsize on demo-media/photos"));
+    assert!(panel.contains(r#"class="bad""#));
     let row = |name: &str| between(&after, &format!(r#"data-property="{name}""#), "</tr>");
     assert!(row("atime").contains("off") && row("atime").contains("Local"));
     assert!(row("reservation").contains("none"));

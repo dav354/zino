@@ -83,6 +83,45 @@ pub struct Task {
     pub stale: bool,
 }
 
+/// A change applied through zfsui. It never holds a secret or a typed value.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Operation {
+    pub id: String,
+    pub label: String,
+    /// The pool or dataset it was planned for.
+    pub target: String,
+    pub account: String,
+    pub outcome: Outcome,
+    /// What went wrong; empty otherwise.
+    pub note: String,
+    #[serde(serialize_with = "time")]
+    pub started_at: Option<u64>,
+    #[serde(serialize_with = "time")]
+    pub ended_at: Option<u64>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Outcome {
+    Running,
+    Completed,
+    Failed,
+    /// Nobody knows whether the command ran.
+    #[default]
+    Unknown,
+}
+
+impl Outcome {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Running => "running",
+            Self::Completed => "completed",
+            Self::Failed => "failed",
+            Self::Unknown => "unknown",
+        }
+    }
+}
+
 fn time<S: Serializer>(value: &Option<u64>, serializer: S) -> Result<S::Ok, S::Error> {
     match value {
         Some(secs) => serializer.collect_str(&rfc3339(

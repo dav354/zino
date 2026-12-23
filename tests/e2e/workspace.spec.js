@@ -226,6 +226,7 @@ test("the task panel names a pool whose status is unreadable", async ({
     error: null,
     pool_errors: { archive: "invalid_output" },
     tasks: [],
+    operations: [],
   };
   await page.route("**/api/v1/events", (route) =>
     route.fulfill({
@@ -864,6 +865,12 @@ test("properties change together in one dialog with a live command", async ({
   await dialog.getByRole("button", { name: "Preview change" }).click();
   await dialog.getByRole("button", { name: "Apply" }).click();
   await expect(dialog).toContainText("ran each command");
+  // The result reaches the task list on its own.
+  const result = page
+    .locator('[data-task^="zfsui-"]')
+    .filter({ hasText: `Change atime and quota on ${media}` });
+  await expect(result).toHaveAttribute("data-state", "completed");
+  await expect(result).toContainText("zfsui, account alice");
   await page.keyboard.press("Escape");
   await expect(page.locator('tr[data-property="quota"]')).toContainText(
     "500.0 GiB",

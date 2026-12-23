@@ -11,7 +11,7 @@ The task panel SHALL list operations applied through zfsui with time, account, t
 
 #### Scenario: Unknown outcome
 
-- **WHEN** the helper does not answer a write in time
+- **WHEN** the helper does not answer a write in time, cannot read the result back, or the browser closes the request first
 - **THEN** the panel shows the outcome as unknown, not as failed or completed
 
 #### Scenario: Restart

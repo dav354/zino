@@ -139,6 +139,7 @@
   const stream = panel.querySelector("[data-stream]");
   const empty = panel.querySelector("[data-no-tasks]");
   const tasks = new Map();
+  const operations = new Map();
   const unknown = "unknown";
 
   // Same rules as the server: binary units with one decimal.
@@ -167,7 +168,7 @@
       : `${((Math.min(t.done_bytes, t.total_bytes) * 100) / t.total_bytes).toFixed(1)} % (${iec(t.done_bytes)} of ${iec(t.total_bytes)})`;
 
   const active = (t) => t.state === "running" || t.state === "paused";
-  const colors = { cancelled: "warn" };
+  const colors = { cancelled: "warn", failed: "bad" };
   const span = (field, text, className) => {
     const element = document.createElement("span");
     if (field) element.dataset.field = field;
@@ -210,11 +211,38 @@
     ];
   };
 
+  // A change applied through zfsui reports a result but no progress.
+  const change = (o) => [
+    ["started", [o.started_at ?? unknown]],
+    ["kind", [o.label]],
+    ["target", [o.target]],
+    [
+      null,
+      [
+        span("origin", "zfsui"),
+        span(null, [", account ", span("actor", o.account)], "muted"),
+      ],
+    ],
+    [
+      null,
+      [
+        span(
+          "state",
+          o.outcome,
+          o.outcome === unknown ? "warn" : colors[o.outcome],
+        ),
+        " ",
+        span("progress", o.note),
+      ],
+    ],
+  ];
+
   // The same sentence as the server's for the first paint.
   const summary = (rows) => {
     const running = rows.filter(active);
     if (!running.length) return "Nothing running";
     const named = running.slice(0, 2).map((t) => {
+      if (t.label) return t.label;
       const share =
         (Math.min(t.done_bytes, t.total_bytes) * 100) / t.total_bytes;
       const done = t.total_bytes ? ` ${share.toFixed(0)} %` : "";
@@ -258,7 +286,11 @@
     return cell;
   };
   const render = () => {
-    const rows = [...tasks.values()].sort(
+    const changes = [...operations.values()].reverse();
+    const rows = [
+      ...changes.map((o) => ({ ...o, state: o.outcome, stale: false })),
+      ...tasks.values(),
+    ].sort(
       (a, b) =>
         active(b) - active(a) ||
         (b.started_at ?? "").localeCompare(a.started_at ?? ""),
@@ -269,13 +301,15 @@
         tr.dataset.task = t.id;
         tr.dataset.state = t.state;
         tr.dataset.stale = String(t.stale);
-        for (const [field, content] of cells(t)) {
+        for (const [field, content] of t.label ? change(t) : cells(t)) {
           const td = document.createElement("td");
           if (field) td.dataset.field = field;
           td.append(...content);
           tr.append(td);
         }
-        if (panel.dataset.writes === "true") tr.append(maintenance(t));
+        if (panel.dataset.writes === "true") {
+          tr.append(t.label ? document.createElement("td") : maintenance(t));
+        }
         return tr;
       }),
     );
@@ -307,12 +341,23 @@
       const data = JSON.parse(event.data);
       tasks.clear();
       for (const t of data.tasks) tasks.set(t.id, t);
+      operations.clear();
+      for (const o of data.operations) operations.set(o.id, o);
       render();
       status(data);
     });
     source.addEventListener("task", (event) => {
       const t = JSON.parse(event.data);
       tasks.set(t.id, t);
+      render();
+    });
+    source.addEventListener("operation", (event) => {
+      const o = JSON.parse(event.data);
+      operations.set(o.id, o);
+      // The server keeps as many.
+      if (operations.size > 100) {
+        operations.delete(operations.keys().next().value);
+      }
       render();
     });
     source.addEventListener("removed", (event) => {

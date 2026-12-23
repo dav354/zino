@@ -13,7 +13,7 @@ use crate::discovery::Discovery;
 use crate::helper::Reason;
 use crate::host::Runner;
 use crate::maintenance::{self, Op};
-use crate::messages::Kind;
+use crate::messages::{self, Kind};
 use crate::view::{Control, Maintenance, Outcome};
 use crate::workflow::maintenance::{Plan, access};
 use crate::workflow::{self, Access, Problem, plans::Taken};
@@ -159,11 +159,15 @@ pub(super) async fn apply<R: Runner, V: Verifier>(
                 .await;
         }
     };
+    let label = plan.op.label(&plan.expect);
+    let operation = app.hub.begin(label, &plan.pool, &app.account.name);
     let applied = workflow::apply(&plan, &app.runner, &session.socket, None).await;
+    let result = applied.result.as_ref();
+    let (state, note) = messages::outcome(result, Kind::Maintenance, &plan.pool);
+    operation.finish(state, note);
     // Let the task panel show the result without waiting for the next sample.
     app.hub.sample(&app.runner).await;
     let observed = applied.evidence.into_iter().next().flatten();
-    let label = plan.op.label(&plan.expect);
     let mut outcome = Outcome::pool(&plan.pool, label);
     outcome.state = observed
         .as_ref()

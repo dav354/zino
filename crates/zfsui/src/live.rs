@@ -14,7 +14,8 @@ use tokio::sync::broadcast;
 
 use crate::format::rfc3339;
 use crate::host::{Query, Runner};
-use crate::task::{self, Reading, State, Task};
+use crate::metrics::unix_now;
+use crate::task::{self, Operation, Outcome, Reading, State, Task};
 use crate::zpool::ReadError;
 
 /// Sampling interval while work is running or paused, and otherwise.
@@ -22,6 +23,8 @@ pub const BUSY: Duration = Duration::from_secs(2);
 pub const IDLE: Duration = Duration::from_secs(10);
 /// Events a reconnecting client can replay before it needs a snapshot.
 pub const RETAINED: usize = 64;
+/// Results of zfsui operations kept until `serve` ends.
+pub const OPERATIONS: usize = 100;
 
 /// One numbered change. `data` is the JSON body sent to clients.
 #[derive(Debug, Clone, PartialEq)]
@@ -38,6 +41,9 @@ struct Inner {
     error: Option<ReadError>,
     /// Pools the last good reading could not describe.
     pool_errors: BTreeMap<String, ReadError>,
+    /// Changes applied through zfsui, oldest first.
+    operations: VecDeque<Operation>,
+    started: u64,
     log: VecDeque<Arc<Event>>,
     sampling: bool,
 }
@@ -91,6 +97,8 @@ impl Hub {
                 observed_at: None,
                 error: None,
                 pool_errors: BTreeMap::new(),
+                operations: VecDeque::new(),
+                started: 0,
                 log: VecDeque::new(),
                 sampling: false,
             }),
@@ -119,6 +127,7 @@ impl Hub {
                 "error": inner.error,
                 "pool_errors": inner.pool_errors,
                 "tasks": inner.tasks.values().collect::<Vec<_>>(),
+                "operations": inner.operations,
             }),
         }
     }
@@ -132,6 +141,38 @@ impl Hub {
     /// Pools whose tasks are unknown although the reading succeeded.
     pub fn pool_errors(&self) -> BTreeMap<String, ReadError> {
         self.lock().pool_errors.clone()
+    }
+
+    pub fn operations(&self) -> Vec<Operation> {
+        self.lock().operations.iter().cloned().collect()
+    }
+
+    /// Record that `account` applied a change. The result follows through the guard.
+    pub(crate) fn begin(self: &Arc<Self>, label: &str, target: &str, account: &str) -> Underway {
+        let mut inner = self.lock();
+        inner.started += 1;
+        let mut letters = label.chars();
+        let first = letters.next().map(|c| c.to_ascii_uppercase());
+        let operation = Operation {
+            id: format!("zfsui-{}-{}", self.epoch, inner.started),
+            label: first.into_iter().chain(letters).collect(),
+            target: target.into(),
+            account: account.into(),
+            outcome: Outcome::Running,
+            note: String::new(),
+            started_at: Some(unix_now()),
+            ended_at: None,
+        };
+        if inner.operations.len() == OPERATIONS {
+            inner.operations.pop_front();
+        }
+        inner.operations.push_back(operation.clone());
+        self.publish(&mut inner, "operation", json!(operation));
+        Underway {
+            hub: self.clone(),
+            id: operation.id,
+            result: (Outcome::Unknown, String::new()),
+        }
     }
 
     pub fn receiver(&self) -> broadcast::Receiver<Arc<Event>> {
@@ -277,24 +318,55 @@ impl Hub {
             }
         }
         for (name, data) in changes {
-            inner.seq += 1;
-            let event = Arc::new(Event {
-                seq: inner.seq,
-                name,
-                data,
-            });
-            if inner.log.len() == RETAINED {
-                inner.log.pop_front();
-            }
-            inner.log.push_back(event.clone());
-            // No receivers is fine; the log keeps the event for replay.
-            let _ = self.events.send(event);
+            self.publish(&mut inner, name, data);
         }
+    }
+
+    fn publish(&self, inner: &mut Inner, name: &'static str, data: Value) {
+        inner.seq += 1;
+        let event = Arc::new(Event {
+            seq: inner.seq,
+            name,
+            data,
+        });
+        if inner.log.len() == RETAINED {
+            inner.log.pop_front();
+        }
+        inner.log.push_back(event.clone());
+        // No receivers is fine; the log keeps the event for replay.
+        let _ = self.events.send(event);
     }
 
     /// `<epoch>-<seq>`, the SSE event ID.
     pub fn id(&self, seq: u64) -> String {
         format!("{}-{seq}", self.epoch)
+    }
+}
+
+/// A change that was sent. If its request ends early, the outcome stays unknown.
+pub(crate) struct Underway {
+    hub: Arc<Hub>,
+    id: String,
+    result: (Outcome, String),
+}
+
+impl Underway {
+    pub(crate) fn finish(mut self, outcome: Outcome, note: String) {
+        self.result = (outcome, note);
+    }
+}
+
+impl Drop for Underway {
+    fn drop(&mut self) {
+        let mut inner = self.hub.lock();
+        // A hundred newer ones may have displaced it.
+        let Some(operation) = inner.operations.iter_mut().find(|o| o.id == self.id) else {
+            return;
+        };
+        (operation.outcome, operation.note) = std::mem::take(&mut self.result);
+        operation.ended_at = Some(unix_now());
+        let data = json!(operation);
+        self.hub.publish(&mut inner, "operation", data);
     }
 }
 
@@ -328,4 +400,30 @@ fn rate(task: &mut Task, old: &Task, before: Option<SystemTime>, now: SystemTime
     task.rate_bytes_per_second = Some(per_second);
     task.eta_seconds =
         (per_second > 0).then(|| task.total_bytes.saturating_sub(task.done_bytes) / per_second);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_abandoned_change_ends_unknown_and_old_ones_make_room() {
+        let hub = Arc::new(Hub::default());
+        drop(hub.begin("snapshot tank@a", "tank", "alice"));
+        let only = &hub.operations()[0];
+        assert_eq!(
+            (only.label.as_str(), only.outcome),
+            ("Snapshot tank@a", Outcome::Unknown)
+        );
+        assert!(only.ended_at.is_some());
+        let displaced = hub.begin("destroy tank/a", "tank/a", "alice");
+        for _ in 0..OPERATIONS {
+            hub.begin("start", "tank", "alice")
+                .finish(Outcome::Completed, String::new());
+        }
+        displaced.finish(Outcome::Completed, String::new());
+        let kept = hub.operations();
+        assert_eq!(kept.len(), OPERATIONS);
+        assert!(kept.iter().all(|o| o.label == "Start"));
+    }
 }
