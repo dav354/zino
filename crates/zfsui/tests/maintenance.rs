@@ -46,10 +46,12 @@ async fn the_pool_page_offers_only_what_the_state_allows() {
     let cookie = session(&lab.router).await;
     let (status, page) = text(&lab.router, "/pools/tank", Some(&cookie)).await;
     assert_eq!(status, StatusCode::OK);
+    let controls = page.split("data-controls").nth(1).unwrap();
+    let controls = controls.split("</ul>").next().unwrap();
     for label in ["Pause scrub", "Stop scrub", "Start TRIM"] {
-        assert!(page.contains(&format!(">{label}</button>")), "{label}");
+        assert!(controls.contains(label), "{label}");
     }
-    assert!(!page.contains(">Start scrub</button>"));
+    assert!(!page.contains("Start scrub"));
     assert!(page.contains(r#"action="/pools/tank/maintenance""#));
     assert!(page.contains("<li>Scrub: running</li>"));
     let row = page

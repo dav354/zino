@@ -59,14 +59,14 @@ struct TabLink {
 }
 
 /// One toolbar entry. An unavailable one stays visible and says why.
-struct Action {
-    id: &'static str,
-    label: &'static str,
-    icon: Icon,
+pub(super) struct Action {
+    pub(super) id: &'static str,
+    pub(super) label: &'static str,
+    pub(super) icon: Icon,
     /// Where it leads: a form of its own, or straight to the review of `fields`.
-    href: String,
-    fields: Vec<(&'static str, String)>,
-    reason: Option<String>,
+    pub(super) href: String,
+    pub(super) fields: Vec<(&'static str, String)>,
+    pub(super) reason: Option<String>,
 }
 
 struct Fact {
@@ -182,14 +182,14 @@ pub(super) struct SnapshotRow {
     pub(super) clones: String,
 }
 
-struct ChildRow {
-    label: String,
-    href: String,
-    kind: &'static str,
-    used: String,
-    available: String,
-    referenced: String,
-    state: State,
+pub(super) struct ChildRow {
+    pub(super) label: String,
+    pub(super) href: String,
+    pub(super) kind: &'static str,
+    pub(super) used: String,
+    pub(super) available: String,
+    pub(super) referenced: String,
+    pub(super) state: State,
 }
 
 /// What the dataset page may offer, and why it offers nothing.
@@ -362,7 +362,7 @@ fn actions(
 }
 
 /// Direct children in name order.
-fn children(
+pub(super) fn children(
     datasets: &BTreeMap<String, Dataset>,
     properties: Option<&BTreeMap<String, DatasetProperties>>,
     parent: &str,

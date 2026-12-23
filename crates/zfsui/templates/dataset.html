@@ -4,27 +4,7 @@
   <h1>{{ name }}</h1>
   <span class="state {{ state.class }}">{{ state.text }}</span>
 </div>
-<div class="toolbar" role="group" aria-label="Actions">
-  {% for action in actions %} {% if let Some(reason) = action.reason %}
-  <details name="toolbar" data-action="{{ action.id }}" data-available="false">
-    <summary>
-      {{ action.icon|safe }} {{ action.label }}
-      <span class="visually-hidden">(unavailable, show why)</span>
-    </summary>
-    <p>{{ reason }}</p>
-  </details>
-  {% else %} {% include "action.html" %} {% endif %} {% endfor %}
-  <details class="menu" id="more-actions">
-    <summary>More</summary>
-    <div>
-      {% for action in more %} {% if let Some(reason) = action.reason %}
-      <p data-action="{{ action.id }}" data-available="false">
-        {{ action.label }}<small>{{ reason }}</small>
-      </p>
-      {% else %} {% include "action.html" %} {% endif %} {% endfor %}
-    </div>
-  </details>
-</div>
+{% include "toolbar.html" %}
 <p class="hint" data-access="{{ changes.allowed }}">{{ changes.note }}</p>
 <nav class="tabs" aria-label="Dataset" hx-boost="true">
   {% for tab in tabs %}
@@ -93,32 +73,7 @@ properties_note %}
     <h2>Child datasets</h2>
     {% if children.is_empty() %}
     <p>This dataset has no children.</p>
-    {% else %}
-    <table data-sortable data-section="children" hx-boost="true">
-      <thead>
-        <tr>
-          <th>Name</th>
-          <th>Type</th>
-          <th class="num">Used</th>
-          <th class="num">Referenced</th>
-          <th class="num">Available</th>
-          <th>State</th>
-        </tr>
-      </thead>
-      <tbody>
-        {% for child in children %}
-        <tr>
-          <td><a href="{{ child.href }}">{{ child.label }}</a></td>
-          <td>{{ child.kind }}</td>
-          <td class="num">{{ child.used }}</td>
-          <td class="num">{{ child.referenced }}</td>
-          <td class="num">{{ child.available }}</td>
-          <td class="{{ child.state.class }}">{{ child.state.text }}</td>
-        </tr>
-        {% endfor %}
-      </tbody>
-    </table>
-    {% endif %}
+    {% else %} {% include "children.html" %} {% endif %}
   </section>
 </div>
 {% when Tab::Snapshots %} {% if let Some(note) = dependencies_note %}

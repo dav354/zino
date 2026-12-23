@@ -16,7 +16,9 @@ use tokio::time::Instant;
 use crate::format::rfc3339;
 use crate::zpool::ReadError;
 
+mod device;
 mod history;
+pub use device::{Device, Media};
 pub use history::{History, Range};
 
 /// Time between samples.
@@ -63,6 +65,10 @@ impl Source {
 /// Reads a [`Source`]. The live implementation is [`Proc`]; tests replay captures.
 pub trait Reader: Send + Sync + 'static {
     fn read(&self, source: Source) -> BoxFuture<'_, Result<String, ReadError>>;
+
+    /// What the kernel knows about the disks behind these device nodes. An unknown one is
+    /// absent.
+    fn devices(&self, paths: Vec<String>) -> BoxFuture<'_, BTreeMap<String, Device>>;
 }
 
 /// Reads the real files as the current, unprivileged user.
@@ -78,6 +84,21 @@ impl Reader for Proc {
                 Ok(Err(_)) => Err(ReadError::CommandFailed),
                 Err(_) => Err(ReadError::TimedOut),
             }
+        })
+    }
+
+    fn devices(&self, paths: Vec<String>) -> BoxFuture<'_, BTreeMap<String, Device>> {
+        Box::pin(async move {
+            let work = tokio::task::spawn_blocking(move || {
+                let known = paths.into_iter().filter_map(|path| {
+                    let device = Device::find(&path)?;
+                    Some((path, device))
+                });
+                known.collect()
+            });
+            // The page then calls the devices unknown.
+            let found = tokio::time::timeout(TIMEOUT, work).await;
+            found.ok().and_then(Result::ok).unwrap_or_default()
         })
     }
 }

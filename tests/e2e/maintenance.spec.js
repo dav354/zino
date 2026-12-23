@@ -6,7 +6,8 @@ test.describe.configure({ mode: "serial" });
 
 async function review(page, from, label, command) {
   await from.getByRole("button", { name: label, exact: true }).click();
-  await expect(page.locator("h1")).toHaveText(`Review: ${label}`);
+  // With scripts the review opens in a dialog over the page.
+  await expect(page.locator("h1").last()).toHaveText(`Review: ${label}`);
   await expect(page.locator("[data-command]")).toHaveText(
     `/usr/sbin/zpool ${command} -- tank`,
   );
@@ -14,7 +15,9 @@ async function review(page, from, label, command) {
 
 async function apply(page, label) {
   await page.getByRole("button", { name: "Apply" }).click();
-  await expect(page.locator("h1")).toHaveText(`Done: ${label}`);
+  await expect(page.locator("h1").last()).toHaveText(`Done: ${label}`);
+  const close = page.getByRole("link", { name: "Close", exact: true });
+  if (await close.count()) await close.click();
   return step("observe").tasks.pools.tank;
 }
 

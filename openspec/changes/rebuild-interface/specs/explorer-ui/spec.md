@@ -196,3 +196,22 @@ The task list SHALL load journal entries below the tasks only when the operator 
 **Reason**: The demo command is gone; its data moved to a test program.
 
 **Migration**: See the requirement "Journal entries in the task list".
+
+### Requirement: Devices of a pool
+
+The pool page SHALL list every device the pool reports with its role, kind, state, error counts and recent load, and SHALL draw each disk by its medium and width as far as the kernel reports them.
+
+#### Scenario: Log, cache and spare
+
+- **WHEN** a pool has special, dedup, log, cache or spare devices beside its data
+- **THEN** the page lists them with their role, and a spare that is available does not count as a problem
+
+#### Scenario: Unknown disk
+
+- **WHEN** a device is a file, belongs to a virtual machine or is gone
+- **THEN** the page uses a neutral symbol, claims no medium and does not look up a disk that may have taken its name
+
+#### Scenario: Load of a disk
+
+- **WHEN** the operator opens the page after the server has sampled for some time
+- **THEN** each disk shows how busy it was during the last hour, and a gap stays a gap

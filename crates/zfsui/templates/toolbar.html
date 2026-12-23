@@ -1,0 +1,23 @@
+<div class="toolbar" role="group" aria-label="Actions">
+  {% for action in actions %} {% if let Some(reason) = action.reason %}
+  <details name="toolbar" data-action="{{ action.id }}" data-available="false">
+    <summary>
+      {{ action.icon|safe }} {{ action.label }}
+      <span class="visually-hidden">(unavailable, show why)</span>
+    </summary>
+    <p>{{ reason }}</p>
+  </details>
+  {% else %} {% include "action.html" %} {% endif %} {% endfor %} {% if
+  !more.is_empty() %}
+  <details class="menu" id="more-actions">
+    <summary>More</summary>
+    <div>
+      {% for action in more %} {% if let Some(reason) = action.reason %}
+      <p data-action="{{ action.id }}" data-available="false">
+        {{ action.label }}<small>{{ reason }}</small>
+      </p>
+      {% else %} {% include "action.html" %} {% endif %} {% endfor %}
+    </div>
+  </details>
+  {% endif %}
+</div>

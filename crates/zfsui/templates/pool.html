@@ -1,75 +1,118 @@
 {% extends "layout.html" %} {% block main %}
-<h1>Pool {{ name }}</h1>
-{% if let Some(note) = summary_note %}
-<p role="alert">{{ note }}</p>
-{% endif %} {% if let Some(row) = summary %}
-<dl data-pool="{{ row.name }}" data-guid="{{ row.guid }}">
-  <dt>Health</dt>
-  <dd class="{{ row.class }}">{{ row.health }}</dd>
-  <dt>GUID</dt>
-  <dd>{{ row.guid }}</dd>
-  <dt>Size</dt>
-  <dd data-bytes="{{ row.size_bytes }}">{{ row.size }}</dd>
-  <dt>Allocated</dt>
-  <dd data-bytes="{{ row.allocated_bytes }}">{{ row.allocated }}</dd>
-  <dt>Free</dt>
-  <dd data-bytes="{{ row.free_bytes }}">{{ row.free }}</dd>
-</dl>
-{% endif %} {% if let Some(href) = root_dataset %}
-<p><a href="{{ href }}">Root dataset properties</a></p>
-{% endif %} {% if let Some(maintenance) = maintenance %}
-<h2>Maintenance</h2>
-<ul data-maintenance-state>
-  {% for line in maintenance.state %}
+<div class="title">
+  {{ icon|safe }}
+  <h1>{{ name }}</h1>
+  {% if let Some(row) = summary %}
+  <span class="state {{ row.class }}">{{ row.health }}</span>
+  {% endif %}
+</div>
+{% if let Some(state) = maintenance %} {% if !actions.is_empty() %}
+<div data-controls>{% include "toolbar.html" %}</div>
+{% endif %}
+<ul class="hint" data-maintenance-state>
+  {% for line in state %}
   <li>{{ line }}</li>
   {% endfor %}
 </ul>
-<div data-controls>
-  {% for control in maintenance.controls %}
-  <form method="post" action="{{ control.action }}">
-    <input type="hidden" name="op" value="{{ control.op }}" />
-    <button type="submit">{{ control.label }}</button>
-  </form>
-  {% endfor %}
-</div>
-<p>
-  <small
-    >Each action shows the native command first. It runs through the helper you
-    start with <code>sudo zfsui helper</code>.</small
-  >
-</p>
+{% endif %} {% if let Some(note) = summary_note %}
+<p role="alert">{{ note }}</p>
+{% endif %} {% if let Some(row) = summary %}
+<figure class="space" data-pool="{{ row.name }}" data-guid="{{ row.guid }}">
+  <figcaption>
+    <strong data-bytes="{{ row.allocated_bytes }}">{{ row.allocated }}</strong>
+    of <span data-bytes="{{ row.size_bytes }}">{{ row.size }}</span> allocated,
+    {{ row.percent }} %,
+    <span data-bytes="{{ row.free_bytes }}">{{ row.free }}</span>
+    free
+  </figcaption>
+  <svg viewBox="0 0 1000 10" preserveAspectRatio="none" aria-hidden="true">
+    <rect class="available" width="1000" height="10" />
+    <rect class="data" width="{{ row.share }}" height="10" />
+  </svg>
+</figure>
 {% endif %}
-
-<h2>Topology</h2>
+<h2>Devices</h2>
 {% if let Some(note) = topology_note %}
 <p role="alert">{{ note }}</p>
-{% endif %} {% if !vdevs.is_empty() %}
+{% endif %} {% if !rows.is_empty() %}
+<div class="groups">
+  {% for group in groups %}
+  <figure>
+    <figcaption>
+      {{ group.role }} <span class="muted">{{ group.name }}</span>
+    </figcaption>
+    <ul>
+      {% for disk in group.disks() %}
+      <li class="{{ disk.class }}" title="{{ disk.model }}">
+        {% if let Some(icon) = disk.icon %}{{ icon|safe }}{% endif %}
+        <span>{{ disk.name }}</span>
+        {% if disk.class != "ok" %}<small>{{ disk.state }}</small> {% else if
+        let Some((_, size)) = disk.size %}<small>{{ size }}</small>
+        {% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+  </figure>
+  {% endfor %}
+</div>
 <table data-sortable data-section="topology">
   <thead>
     <tr>
       <th>Device</th>
-      <th>Type</th>
+      <th>Kind</th>
+      <th>Role</th>
+      <th class="num">Size</th>
       <th>State</th>
+      <th>Activity, last hour</th>
+      <th class="num">Busy now</th>
+      <th>Errors</th>
     </tr>
   </thead>
   <tbody>
-    {% for vdev in vdevs %}
+    {% for vdev in rows %}
     <tr data-vdev="{{ vdev.name }}">
       <td data-depth="{{ vdev.depth }}">{{ vdev.name }}</td>
-      <td>{{ vdev.kind }}</td>
+      <td title="{{ vdev.model }}">{{ vdev.kind }}</td>
+      <td>{{ vdev.role }}</td>
+      {% if let Some((bytes, size)) = vdev.size %}
+      <td class="num" data-bytes="{{ bytes }}">{{ size }}</td>
+      {% else %}
+      <td></td>
+      {% endif %}
       <td class="{{ vdev.class }}">{{ vdev.state }}</td>
+      <td class="activity">
+        {% if let Some(path) = vdev.activity %}
+        <svg
+          viewBox="0 0 120 100"
+          preserveAspectRatio="none"
+          aria-hidden="true"
+        >
+          <path d="{{ path }}" />
+        </svg>
+        {% endif %}
+      </td>
+      <td class="num">{% if let Some(now) = vdev.now %}{{ now }}{% endif %}</td>
+      <td class="{% if vdev.failing %}bad{% endif %}">
+        {% if let Some(errors) = vdev.errors %}{{ errors }}{% endif %}
+      </td>
     </tr>
     {% endfor %}
   </tbody>
 </table>
+{% endif %} {% if let Some(href) = root_dataset %}
+<h2>Datasets</h2>
+{% if !children.is_empty() %} {% include "children.html" %} {% endif %}
+<p><a href="{{ href }}">Root dataset properties</a></p>
 {% endif %}
-
 <h2>Features</h2>
 {% if let Some(note) = features_note %}
 <p role="alert">{{ note }}</p>
 {% endif %}
 <dl>
-  {% if let Some(value) = compatibility %}
+  {% if let Some(row) = summary %}
+  <dt>GUID</dt>
+  <dd>{{ row.guid }}</dd>
+  {% endif %} {% if let Some(value) = compatibility %}
   <dt>compatibility</dt>
   <dd>{{ value }}</dd>
   {% endif %} {% if let Some(value) = imported_readonly %}
@@ -78,26 +121,29 @@
   {% endif %}
 </dl>
 {% if !flags.is_empty() %}
-<table data-sortable data-section="features">
-  <thead>
-    <tr>
-      <th>Feature</th>
-      <th>State</th>
-    </tr>
-  </thead>
-  <tbody>
-    {% for (flag, state) in flags %}
-    <tr data-feature="{{ flag }}">
-      <td>{{ flag }}</td>
-      <td>{{ state }}</td>
-    </tr>
-    {% endfor %}
-  </tbody>
-</table>
-<p>
-  <small
-    >Each pool reports its own states. <em>enabled</em> permits use;
-    <em>active</em> means the feature affects the on-disk format.</small
-  >
-</p>
+<details>
+  <summary>Feature flags</summary>
+  <table data-sortable data-section="features">
+    <thead>
+      <tr>
+        <th>Feature</th>
+        <th>State</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for (flag, state) in flags %}
+      <tr data-feature="{{ flag }}">
+        <td>{{ flag }}</td>
+        <td>{{ state }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  <p>
+    <small
+      >Each pool reports its own states. <em>enabled</em> permits use;
+      <em>active</em> means the feature affects the on-disk format.</small
+    >
+  </p>
+</details>
 {% endif %} {% endblock %}

@@ -902,6 +902,41 @@ test("the menu and a snapshot lead to reviewed actions", async ({ page }) => {
   );
 });
 
+test("maintenance opens in the dialog and refreshes the pool page", async ({
+  page,
+}) => {
+  const problems = watch(page);
+  const dialog = page.getByRole("dialog");
+  await page.goto("/pools/demo-backup");
+  await page.getByRole("button", { name: "Start scrub" }).click();
+  await expect(dialog.locator("[data-command]")).toHaveText(
+    "/usr/sbin/zpool scrub -- demo-backup",
+  );
+  await dialog.getByRole("button", { name: "Apply" }).click();
+  await expect(dialog.locator("h1")).toHaveText("Done: Start scrub");
+  await dialog.getByRole("link", { name: "Close" }).click();
+  const pause = page.locator("main").getByRole("button", {
+    name: "Pause scrub",
+  });
+  await expect(pause).toBeVisible();
+  // Leave the pool as the other tests expect it.
+  await page
+    .locator("main")
+    .getByRole("button", { name: "Stop scrub" })
+    .click();
+  await dialog.getByRole("button", { name: "Apply" }).click();
+  await expect(dialog.locator("h1")).toHaveText("Done: Stop scrub");
+  // The load of a device appears once it was sampled.
+  await page.goto("/pools/demo-media");
+  await expect
+    .poll(async () => {
+      await page.reload();
+      return page.locator('tr[data-vdev="sda"] .activity path').count();
+    })
+    .toBe(1);
+  expect(problems).toEqual([]);
+});
+
 test("closing the dialog cancels a review but not Apply", async ({ page }) => {
   const dialog = page.getByRole("dialog");
   const slow = async (path, action) => {

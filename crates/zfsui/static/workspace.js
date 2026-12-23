@@ -256,7 +256,8 @@
   let applied = false;
   // The request whose answer belongs into the dialog.
   let pending = null;
-  const applying = () => pending?.path === "/changes/apply";
+  const applies = ["/changes/apply", "/maintenance/apply"];
+  const applying = () => applies.includes(pending?.path);
   const say = (text) => {
     const alert = document.createElement("p");
     alert.setAttribute("role", "alert");
@@ -294,12 +295,12 @@
   );
   document.body.addEventListener("htmx:sendError", (event) => {
     const { elt, requestConfig } = event.detail;
-    const apply = requestConfig.path === "/changes/apply";
+    const apply = applies.includes(requestConfig.path);
     if (dialog.open || apply) {
       if (!dialog.open) dialog.showModal();
       say(
         apply
-          ? "Cannot reach the server. The outcome is unknown. Check the dataset before trying again."
+          ? "Cannot reach the server. The outcome is unknown. Check the current state before trying again."
           : "Cannot reach the server. Nothing ran.",
       );
     } else if (elt.href) location.assign(elt.href);

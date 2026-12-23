@@ -618,3 +618,28 @@ async fn a_snapshot_has_its_own_page_with_what_it_allows() {
     assert_eq!(status, StatusCode::CONFLICT);
     assert!(page.contains("Already exists") && page.contains(r#"value="daily""#));
 }
+
+#[tokio::test]
+async fn the_pool_page_lists_every_device_with_its_role_and_kind() {
+    let site = Site::open().await;
+    let (status, page) = site.get("/pools/demo-media").await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    let row = |name: &str| between(&page, &format!(r#"<tr data-vdev="{name}">"#), "</tr>");
+    for (name, role, kind, state) in [
+        ("mirror-0", "Data", "mirror", "ONLINE"),
+        ("sda", "Data", "HDD 3.5 in", "ONLINE"),
+        ("nvme0n1", "Log", "NVMe SSD", "ONLINE"),
+        ("nvme1n1", "Cache", "NVMe SSD", "ONLINE"),
+        ("sdg", "Spare", "HDD 3.5 in", "AVAIL"),
+    ] {
+        for text in [role, kind, state] {
+            assert!(row(name).contains(text), "{name}: {text}: {}", row(name));
+        }
+    }
+    assert!(row("sda").contains("3.6 TiB") && row("sda").contains("none"));
+    // A spare counts no errors, so the page claims nothing about them.
+    assert!(!row("sdg").contains("none"));
+    let (_, backup) = site.get("/pools/demo-backup").await;
+    assert!(backup.contains("214 checksum"));
+    assert!(between(&backup, r#"class="groups""#, "</figure>").contains("FAULTED"));
+}

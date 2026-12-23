@@ -146,7 +146,7 @@ test("the tree leads to pool and dataset details that match the API", async ({
     .getByRole("link", { name: pool.name })
     .click();
   await expect(page).toHaveURL(new RegExp(`/pools/${pool.name}$`));
-  await expect(page.locator(`dl[data-guid="${pool.guid}"]`)).toBeVisible();
+  await expect(page.locator(`main [data-guid="${pool.guid}"]`)).toBeVisible();
   for (const vdev of Object.values(inventory.topology.data[pool.name].vdevs)) {
     await expect(page.locator(`tr[data-vdev="${vdev.name}"]`)).toContainText(
       vdev.state,

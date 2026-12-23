@@ -27,3 +27,33 @@ pub(super) const SLIDERS: Icon =
     icon("M1.5 4.5h7M12.5 4.5h2M1.5 11.5h2M7.5 11.5h7M8.5 2.5v4h4v-4zM3.5 9.5v4h4v-4z");
 pub(super) const LOCK: Icon = icon("M3 7.5h10v6.5H3zM5 7.5V5a3 3 0 0 1 6 0v2.5");
 pub(super) const TRASH: Icon = icon("M2 4h12M6 4V2h4v2M3.5 4l.8 10h7.4l.8-10M6.5 7v4.5M9.5 7v4.5");
+pub(super) const START: Icon = icon("M4.5 2.5l8.5 5.5-8.5 5.5z");
+pub(super) const PAUSE: Icon = icon("M5 3v10M11 3v10");
+pub(super) const STOP: Icon = icon("M3.5 3.5h9v9h-9z");
+
+/// A disk by its shape, on a 24 pixel grid.
+#[derive(Debug, Clone, Copy, Template)]
+#[template(
+    source = r#"<svg class="disk-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ path }}"/></svg>"#,
+    ext = "html"
+)]
+pub(super) struct DiskIcon {
+    path: &'static str,
+}
+
+/// Platters and arm.
+pub(super) const HDD: DiskIcon = DiskIcon {
+    path: "M5 1.5h14v21H5zM17.5 9a5.5 5.5 0 1 1-11 0 5.5 5.5 0 0 1 11 0zM13.3 9a1.3 1.3 0 1 1-2.6 0 1.3 1.3 0 0 1 2.6 0zM16.5 19.5l-3-7M7 19.5h5",
+};
+/// A flat case with a label and the connector.
+pub(super) const SSD: DiskIcon = DiskIcon {
+    path: "M5 3h14v18H5zM8 6.5h8v6H8zM8 15.5h5M9 21v-1.5h6V21",
+};
+/// Chips on a board; the kernel does not tell M.2, U.2 and cards apart.
+pub(super) const NVME: DiskIcon = DiskIcon {
+    path: "M2 7h18v10H2zM20 9h2v6h-2M4.5 9.5h4v5h-4zM10.5 9.5h3v5h-3zM15.5 9.5h2.5v5h-2.5z",
+};
+/// Medium unknown.
+pub(super) const DISK: DiskIcon = DiskIcon {
+    path: "M4 5h16v14H4zM4 15h16M7 17h5M16.5 17h.5",
+};

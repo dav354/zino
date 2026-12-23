@@ -22,6 +22,7 @@ pub(crate) mod create;
 pub(crate) mod dataset;
 pub(crate) mod field;
 mod icon;
+pub(crate) mod pool;
 pub(crate) mod property;
 pub(crate) mod settings;
 pub(crate) mod snapshot;
@@ -763,45 +764,6 @@ pub(crate) fn dashboard(found: &Discovery, frame: Frame<'_>) -> Response {
     page(StatusCode::OK, &page_data)
 }
 
-struct VdevRow {
-    name: String,
-    kind: String,
-    state: String,
-    class: &'static str,
-    depth: usize,
-}
-
-fn flatten(vdev: &Vdev, depth: usize, rows: &mut Vec<VdevRow>) {
-    rows.push(VdevRow {
-        name: vdev.name.clone(),
-        kind: vdev.vdev_type.clone(),
-        state: vdev.state.clone(),
-        class: health(&vdev.state),
-        depth,
-    });
-    for child in vdev.vdevs.values() {
-        flatten(child, depth + 1, rows);
-    }
-}
-
-#[derive(Template)]
-#[template(path = "pool.html")]
-struct PoolPage<'a> {
-    frame: Frame<'a>,
-    maintenance: Option<Maintenance>,
-    nav: Vec<Branch>,
-    name: &'a str,
-    summary: Option<Row>,
-    summary_note: Option<String>,
-    vdevs: Vec<VdevRow>,
-    topology_note: Option<String>,
-    compatibility: Option<String>,
-    imported_readonly: Option<String>,
-    flags: Vec<(String, String)>,
-    features_note: Option<String>,
-    root_dataset: Option<String>,
-}
-
 #[derive(Template)]
 #[template(path = "notice.html")]
 struct Notice<'a> {
@@ -862,7 +824,7 @@ impl Control {
     }
 }
 
-/// The pool page's maintenance section; absent in read-only mode.
+/// What the pool page offers to run; absent in read-only mode.
 pub(crate) struct Maintenance {
     pub(crate) controls: Vec<Control>,
     pub(crate) state: Vec<String>,
@@ -1032,82 +994,6 @@ pub(crate) fn outcome(
         frame,
     };
     page(status, &page_data)
-}
-
-pub(crate) fn pool(
-    found: &Discovery,
-    frame: Frame<'_>,
-    name: &str,
-    maintenance: Option<Maintenance>,
-) -> Response {
-    let stale = &found.stale;
-    let pools = reading(&found.pools, &stale.pools);
-    let topology = reading(&found.status, &stale.status);
-    let features = reading(&found.features, &stale.features);
-    let datasets = reading(&found.datasets, &stale.datasets);
-    let summary = pools.data.and_then(|p| p.iter().find(|p| p.name == name));
-    let mut root = topology.data.and_then(|t| t.pools.get(name));
-    let mut topology_note = topology.note("the pool topology");
-    if let Some(error) = topology.data.and_then(|t| t.errors.get(name)) {
-        topology_note = Some(unreadable("the topology of this pool", *error));
-    }
-    if let (Some(pool), Some(vdev)) = (summary, root)
-        && pool.guid != vdev.guid
-    {
-        // A stale and a fresh reading can describe two different pools with this name.
-        root = None;
-        topology_note = Some(
-            "The topology reading describes a different pool with this name. Refresh to try again."
-                .into(),
-        );
-    }
-    let Some(guid) = summary.map(|p| p.guid).or(root.map(|r| r.guid)) else {
-        return match pools.data {
-            Some(_) => missing(found, frame, "Pool", name),
-            None => {
-                let message = pools.note("pools").unwrap_or_default();
-                notice(
-                    found,
-                    frame,
-                    StatusCode::BAD_GATEWAY,
-                    format!("Pool {name}"),
-                    message,
-                )
-            }
-        };
-    };
-    let mut vdevs = Vec::new();
-    if let Some(root) = root {
-        for child in root.vdevs.values() {
-            flatten(child, 0, &mut vdevs);
-        }
-    }
-    let pool_features = features
-        .data
-        .and_then(|f| f.get(&guid))
-        .filter(|f| f.name == name);
-    let root_dataset = datasets
-        .data
-        .filter(|d| d.contains_key(name))
-        .map(|_| href("/datasets/", name));
-    let page_data = PoolPage {
-        nav: nav(found, Some(name), false),
-        name,
-        summary: summary.map(|p| row(p, topology.data)),
-        summary_note: pools.note("pools"),
-        vdevs,
-        topology_note,
-        compatibility: pool_features.and_then(|f| f.compatibility.clone()),
-        imported_readonly: pool_features.and_then(|f| f.readonly.clone()),
-        flags: pool_features
-            .map(|f| f.flags.clone().into_iter().collect())
-            .unwrap_or_default(),
-        features_note: features.note("pool features"),
-        root_dataset,
-        maintenance,
-        frame,
-    };
-    page(StatusCode::OK, &page_data)
 }
 
 struct HistoryRow {

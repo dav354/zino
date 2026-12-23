@@ -1,0 +1,24 @@
+<table data-sortable data-section="children" hx-boost="true">
+  <thead>
+    <tr>
+      <th>Name</th>
+      <th>Type</th>
+      <th class="num">Used</th>
+      <th class="num">Referenced</th>
+      <th class="num">Available</th>
+      <th>State</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for child in children %}
+    <tr>
+      <td><a href="{{ child.href }}">{{ child.label }}</a></td>
+      <td>{{ child.kind }}</td>
+      <td class="num">{{ child.used }}</td>
+      <td class="num">{{ child.referenced }}</td>
+      <td class="num">{{ child.available }}</td>
+      <td class="{{ child.state.class }}">{{ child.state.text }}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>

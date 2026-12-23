@@ -5,12 +5,12 @@ pub mod lab;
 pub mod nas;
 pub mod router;
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Mutex;
 
 use futures_util::future::BoxFuture;
 use zfsui::host::{Query, Run, Runner};
-use zfsui::metrics::{Reader, Source};
+use zfsui::metrics::{Device, Reader, Source};
 use zfsui::zpool::ReadError;
 
 pub const LIST: &[u8] =
@@ -196,6 +196,10 @@ impl Reader for Files {
             .cloned()
             .unwrap_or(Err(ReadError::Unavailable));
         Box::pin(async move { reply })
+    }
+
+    fn devices(&self, _: Vec<String>) -> BoxFuture<'_, BTreeMap<String, Device>> {
+        Box::pin(std::future::ready(BTreeMap::new()))
     }
 }
 

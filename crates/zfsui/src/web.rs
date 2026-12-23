@@ -23,7 +23,7 @@ use crate::helper::Reason;
 use crate::host::{Query, Runner, observe_pools, read_history};
 use crate::live::{self, Hub};
 use crate::messages::Kind;
-use crate::metrics::{Metrics, Proc, Reader};
+use crate::metrics::{Metrics, Proc, Range, Reader, unix_now};
 use crate::pam::{self, Account, LoginError, Password};
 use crate::session::{IDLE, LIFETIME, Sessions};
 use crate::view::{self, Frame, Outcome, Panel, Shape, Site, dataset::Tab};
@@ -367,7 +367,22 @@ async fn live_page<R: Runner, V: Verifier>(
                 .writes
                 .get()
                 .and_then(|_| app.maintenance(&found, &name));
-            view::pool(&found, frame(name.clone()), &name, maintenance)
+            let root = found.status.as_ref().ok().and_then(|t| t.pools.get(&name));
+            let paths = root.map(view::pool::paths).unwrap_or_default();
+            let devices = app.reader.devices(paths).await;
+            let history = app.metrics.history();
+            let disks = devices
+                .into_iter()
+                .map(|(path, device)| {
+                    let series = format!("busy:{}", device.name);
+                    let busy = history.read(&series, Range::Hour, unix_now());
+                    let busy = busy.into_iter().map(|p| p.map(|(average, _)| average));
+                    let busy = busy.collect();
+                    (path, view::pool::Disk { device, busy })
+                })
+                .collect();
+            drop(history);
+            view::pool::pool(&found, frame(name.clone()), &name, maintenance, &disks)
         }
         Target::Dataset(name) => {
             let snapshots =

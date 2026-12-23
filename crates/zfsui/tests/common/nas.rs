@@ -16,7 +16,7 @@ use zfsui::change::{DEFAULT_VOLBLOCKSIZE, Passphrase, SETTINGS, Setting, in_subt
 use zfsui::dataset::Source;
 use zfsui::helper::{self, Grants, Listen, Root, Writing};
 use zfsui::host::{Query, Run, Runner};
-use zfsui::metrics::{Reader, Source as File};
+use zfsui::metrics::{Device, Media, Reader, Source as File};
 use zfsui::pam::Account;
 use zfsui::session::{IDLE, LIFETIME};
 use zfsui::web::{App, Verifier, router};
@@ -630,7 +630,8 @@ impl State {
                     "checksum_errors": if state == "FAULTED" { "214" } else { "0" },
                 });
                 if children.is_empty() {
-                    node["path"] = json!(format!("/dev/{name}1"));
+                    let part = if name.starts_with("nvme") { "p1" } else { "1" };
+                    node["path"] = json!(format!("/dev/{name}{part}"));
                     node["trim_state"] = json!("UNTRIMMED");
                     node["trim_notsup"] = json!("0");
                 } else {
@@ -656,6 +657,19 @@ impl State {
                     "vdevs": Map::from_iter([root]),
                     "error_count": "0",
                 });
+                if name == "demo-media" {
+                    let single = |name: &str, guid| {
+                        let (key, node) = vdev(name, "disk", guid, "ONLINE", Map::new());
+                        Map::from_iter([(key, node)])
+                    };
+                    record["logs"] = single("nvme0n1", 3010).into();
+                    record["l2cache"] = single("nvme1n1", 3011).into();
+                    let spare = json!({
+                        "name": "sdg", "vdev_type": "disk", "guid": "3012",
+                        "path": "/dev/sdg1", "class": "spare", "state": "AVAIL",
+                    });
+                    record["spares"] = json!({ "sdg": spare });
+                }
                 if let Some(scrub) = self.scrubs.get(name) {
                     record["scan_stats"] = json!({
                         "function": "SCRUB",
@@ -939,6 +953,28 @@ impl Reader for Nas {
             File::Interfaces => "eth0 1\nlo 0".into(),
         };
         Box::pin(std::future::ready(Ok(text)))
+    }
+
+    fn devices(&self, paths: Vec<String>) -> BoxFuture<'_, BTreeMap<String, Device>> {
+        let known = paths.into_iter().filter_map(|path| {
+            let node = path.strip_prefix("/dev/")?;
+            let (name, media, inches, bytes) = match node.strip_suffix("p1") {
+                Some(name) => (name, Media::Nvme, None, 256_060_514_304),
+                None => match node.strip_suffix('1')? {
+                    name @ ("sde" | "sdf") => (name, Media::Ssd, Some(25), 7_681_501_126_656),
+                    name => (name, Media::Hdd, Some(35), 4_000_787_030_016),
+                },
+            };
+            let device = Device {
+                name: name.into(),
+                media,
+                inches,
+                bytes: Some(bytes),
+                model: Some("Invented disk".into()),
+            };
+            Some((path, device))
+        });
+        Box::pin(std::future::ready(known.collect()))
     }
 }
 
