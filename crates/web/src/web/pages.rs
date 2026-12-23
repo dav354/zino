@@ -6,7 +6,7 @@ use axum::extract::{Path, State};
 use axum::http::{HeaderMap, Uri};
 use axum::response::Response;
 
-use super::{App, Verifier, datasets, shape, sign_in};
+use super::{App, Verifier, datasets, shape, sign_in, token, unauthenticated};
 use crate::preview;
 use crate::view::dataset::Tab;
 use crate::view::{self, Frame};
@@ -178,4 +178,15 @@ pub(super) async fn history_page<R: Runner, V: Verifier>(
     let site = app.site(shape(&headers));
     let frame = Frame::new(&found, site, uri.path().into(), "History".into(), panel);
     view::history(&found, frame, &entries)
+}
+
+/// The task list for a page that follows the event stream, so like it no activity (ADR 0018).
+pub(super) async fn tasks<R: Runner, V: Verifier>(
+    State(app): State<Arc<App<R, V>>>,
+    headers: HeaderMap,
+) -> Response {
+    if !token(&headers, app.port).is_some_and(|token| app.session_valid(token)) {
+        return unauthenticated();
+    }
+    view::panel::tasks(app.panel().await)
 }

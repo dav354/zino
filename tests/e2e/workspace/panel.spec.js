@@ -167,77 +167,22 @@ test("inline history is on demand and shares the existing task stream", async ({
 test("a task update received while collapsed replaces the previous row", async ({
   page,
 }) => {
-  // Stop real progress after the snapshot so it cannot overwrite the injected pause.
-  await page.addInitScript(() => {
-    window.EventSource = class extends EventSource {
-      constructor(url) {
-        super(url);
-        if (url !== "/api/v1/events") return;
-        this.addEventListener(
-          "snapshot",
-          (event) => {
-            this.close();
-            window.pauseTask = (id) => {
-              const task = JSON.parse(event.data).tasks.find(
-                (t) => t.id === id,
-              );
-              task.state = "paused";
-              this.dispatchEvent(
-                new MessageEvent("task", { data: JSON.stringify(task) }),
-              );
-            };
-          },
-          { once: true },
-        );
-      }
-    };
-  });
   await page.goto("/");
   const scrub = page.locator('[data-state="running"]');
   await expect(scrub).toBeVisible();
   const id = await scrub.getAttribute("data-task");
   await toggle(page).click();
-  await page.waitForFunction(() => window.pauseTask !== undefined);
-  await page.evaluate((id) => window.pauseTask(id), id);
-  await toggle(page).click();
+  // The scrub makes progress all the time, so the next event loads this answer.
+  await page.route("**/tasks", async (route) => {
+    const response = await route.fetch();
+    const body = (await response.text()).replaceAll("running", "paused");
+    await route.fulfill({ response, body });
+  });
   const updated = page.locator(`[data-task="${id}"]`);
+  await expect(updated).toHaveAttribute("data-state", "paused");
+  await toggle(page).click();
   await expect(updated).toHaveCount(1);
   await expect(updated.locator('[data-field="state"]')).toHaveText("paused");
-});
-
-test("the task panel names a pool whose status is unreadable", async ({
-  page,
-}) => {
-  const snapshot = {
-    epoch: "x",
-    observed_at: null,
-    error: null,
-    pool_errors: { archive: "invalid_output" },
-    tasks: [],
-    operations: [],
-  };
-  await page.route("**/api/v1/events", (route) =>
-    route.fulfill({
-      contentType: "text/event-stream",
-      // Keep the message on screen instead of reconnecting at once.
-      body: `retry: 60000\nevent: snapshot\ndata: ${JSON.stringify(snapshot)}\n\n`,
-    }),
-  );
-  await page.addInitScript(() => {
-    window.said = [];
-    document.addEventListener("DOMContentLoaded", () => {
-      const stream = document.querySelector("[data-stream]");
-      new MutationObserver(() => window.said.push(stream.textContent)).observe(
-        stream,
-        { childList: true },
-      );
-    });
-  });
-  await page.goto("/");
-  await expect
-    .poll(() => page.evaluate(() => window.said))
-    .toContain("Unreadable: archive invalid_output.");
-  await expect(page.locator("[data-no-tasks]")).toBeHidden();
 });
 
 test("history distinguishes empty, denied, failed and signed-out responses", async ({

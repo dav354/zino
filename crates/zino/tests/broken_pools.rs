@@ -249,7 +249,11 @@ async fn an_unreadable_pool_shows_its_own_error_and_refuses_plans() {
         let (_, dashboard) = text(&lab.router, "/", Some(&cookie)).await;
         assert!(dashboard.contains("DEGRADED (status unreadable)"));
         assert!(!dashboard.contains("ONLINE (status unreadable)"));
-        assert!(dashboard.contains("Could not read task status of archive"));
+        let (_, list) = text(&lab.router, "/tasks", Some(&cookie)).await;
+        for page in [&dashboard, &list] {
+            assert!(page.contains("Could not read task status of archive"));
+            assert!(!page.contains("No scrub, resilver or TRIM observed"));
+        }
         let (_, page) = text(&lab.router, "/pools/archive", Some(&cookie)).await;
         assert!(page.contains("Could not read the topology of this pool"));
         assert!(!page.contains("data-controls"));

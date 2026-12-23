@@ -5,7 +5,6 @@
   const panel = document.querySelector("[data-tasks]");
   if (!panel) return;
   const content = panel.querySelector("#panel-body");
-  const list = panel.querySelector("#task-list");
   const toggle = panel.querySelector("#panel-toggle");
   const handle = panel.querySelector("#panel-resize");
   const key = "zino.panel";
@@ -135,232 +134,45 @@
   layout();
 
   if (!window.EventSource) return;
-  const body = list.querySelector("tbody");
   const stream = panel.querySelector("[data-stream]");
-  const empty = panel.querySelector("[data-no-tasks]");
-  const tasks = new Map();
-  const operations = new Map();
-  const unknown = "unknown";
-
-  const { iec } = window.zino;
-  const duration = (secs) => {
-    if (secs < 60) return `${secs} s`;
-    if (secs < 3600) return `${Math.floor(secs / 60)} min`;
-    return `${Math.floor(secs / 3600)} h ${Math.floor(secs / 60) % 60} min`;
-  };
-  const kinds = {
-    scrub: "Scrub",
-    resilver: "Resilver",
-    trim: "TRIM",
-    expansion: "RAIDZ expansion",
-  };
-  const origin = (o) =>
-    o.type === "unit" ? o.unit : o.type === "external" ? "External" : unknown;
-  const progress = (t) =>
-    t.total_bytes === 0
-      ? unknown
-      : `${((Math.min(t.done_bytes, t.total_bytes) * 100) / t.total_bytes).toFixed(1)} % (${iec(t.done_bytes)} of ${iec(t.total_bytes)})`;
-
-  const active = (t) => t.state === "running" || t.state === "paused";
-  const colors = { cancelled: "warn", failed: "bad" };
-  const span = (field, text, className) => {
-    const element = document.createElement("span");
-    if (field) element.dataset.field = field;
-    if (className) element.className = className;
-    element.append(...[text].flat());
-    return element;
-  };
-  const cells = (t) => {
-    const status = [
-      span("state", t.stale ? `${t.state} (stale)` : t.state, colors[t.state]),
-      " ",
-      span("progress", progress(t)),
-    ];
-    if (active(t)) {
-      const rate = t.rate_bytes_per_second;
-      status.push(
-        " ",
-        span(
-          null,
-          [
-            "rate ",
-            span("rate", rate == null ? unknown : `${iec(rate)}/s`),
-            ", time left ",
-            span(
-              "remaining",
-              t.eta_seconds == null ? unknown : duration(t.eta_seconds),
-            ),
-          ],
-          "muted",
-        ),
-      );
-    }
-    const account = [", account ", span("actor", t.actor ?? unknown)];
-    return [
-      ["started", [t.started_at ?? unknown]],
-      ["kind", [kinds[t.kind] ?? t.kind]],
-      ["target", [t.pool]],
-      [null, [span("origin", origin(t.origin)), span(null, account, "muted")]],
-      [null, status],
-    ];
-  };
-
-  // A change applied through Zino reports a result but no progress.
-  const change = (o) => [
-    ["started", [o.started_at ?? unknown]],
-    ["kind", [o.label]],
-    ["target", [o.target]],
-    [
-      null,
-      [
-        span("origin", "Zino"),
-        span(null, [", account ", span("actor", o.account)], "muted"),
-      ],
-    ],
-    [
-      null,
-      [
-        span(
-          "state",
-          o.outcome,
-          o.outcome === unknown ? "warn" : colors[o.outcome],
-        ),
-        " ",
-        span("progress", o.note),
-      ],
-    ],
-  ];
-
-  // The same sentence as the server's for the first paint.
-  const summary = (rows) => {
-    const running = rows.filter(active);
-    if (!running.length) return "Nothing running";
-    const named = running.slice(0, 2).map((t) => {
-      if (t.label) return t.label;
-      const share =
-        (Math.min(t.done_bytes, t.total_bytes) * 100) / t.total_bytes;
-      const done = t.total_bytes ? ` ${share.toFixed(0)} %` : "";
-      return `${kinds[t.kind] ?? t.kind} ${t.pool}${done}`;
-    });
-    const count = running.length > 1 ? `${running.length} running: ` : "";
-    const rest = running.length > 2 ? ` and ${running.length - 2} more` : "";
-    return `${count}${named.join(", ")}${rest}`;
-  };
-  // Live replacements keep the same preview forms as the server-rendered rows.
-  const maintenance = (t) => {
-    const cell = document.createElement("td");
-    if (
-      t.stale ||
-      !active(t) ||
-      !/^[A-Za-z][A-Za-z0-9_.:-]{0,254}$/.test(t.pool)
-    )
-      return cell;
-    const paused = t.state === "paused";
-    const add = (op, label) => {
-      const form = document.createElement("form");
-      form.method = "post";
-      form.action = `/pools/${encodeURIComponent(t.pool)}/maintenance`;
-      const button = document.createElement("button");
-      button.type = "submit";
-      button.name = "op";
-      button.value = op;
-      button.textContent = label;
-      form.append(button);
-      cell.append(form);
-    };
-    if (t.kind === "scrub") {
-      if (paused) add("scrub.start", "Resume scrub");
-      else add("scrub.pause", "Pause scrub");
-      add("scrub.stop", "Stop scrub");
-    } else if (t.kind === "trim") {
-      if (paused) add("trim.start", "Resume TRIM");
-      else add("trim.suspend", "Suspend TRIM");
-      add("trim.cancel", "Cancel TRIM");
-    }
-    return cell;
-  };
-  const render = () => {
-    const changes = [...operations.values()].reverse();
-    const rows = [
-      ...changes.map((o) => ({ ...o, state: o.outcome, stale: false })),
-      ...tasks.values(),
-    ].sort(
-      (a, b) =>
-        active(b) - active(a) ||
-        (b.started_at ?? "").localeCompare(a.started_at ?? ""),
-    );
-    body.replaceChildren(
-      ...rows.map((t) => {
-        const tr = document.createElement("tr");
-        tr.dataset.task = t.id;
-        tr.dataset.state = t.state;
-        tr.dataset.stale = String(t.stale);
-        for (const [field, content] of t.label ? change(t) : cells(t)) {
-          const td = document.createElement("td");
-          if (field) td.dataset.field = field;
-          td.append(...content);
-          tr.append(td);
-        }
-        if (panel.dataset.writes === "true") {
-          tr.append(t.label ? document.createElement("td") : maintenance(t));
-        }
-        return tr;
-      }),
-    );
-    empty.dataset.noTasks = String(rows.length === 0);
-    panel.querySelector("#panel-summary").textContent = summary(rows);
-    window.zinoSort?.(list);
-  };
   const say = (text) => {
     stream.textContent = text;
   };
+  // The server renders the rows. One request runs at a time, and a change meanwhile repeats it.
+  let changed = false;
+  let loading = false;
+  const refresh = async () => {
+    changed = true;
+    if (loading) return;
+    loading = true;
+    try {
+      while (changed) {
+        changed = false;
+        const reply = await fetch("/tasks");
+        if (!reply.ok) throw new Error();
+        const html = await reply.text();
+        const news = new DOMParser().parseFromString(html, "text/html");
+        for (const id of ["panel-summary", "task-list"]) {
+          document.getElementById(id).replaceWith(news.getElementById(id));
+        }
+        window.zinoSort?.(panel);
+      }
+      if (source.readyState === EventSource.OPEN) say("Live.");
+    } catch {
+      say("Could not load the tasks.");
+    } finally {
+      loading = false;
+    }
+  };
 
   let source = null;
-  let last = { error: null, pool_errors: {} };
-  const status = (reading) => {
-    last = reading;
-    panel.querySelector("[data-task-note]")?.remove();
-    const pools = Object.entries(reading.pool_errors);
-    empty.hidden = Boolean(reading.error) || pools.length > 0;
-    if (reading.error) say(`Last reading failed: ${reading.error}.`);
-    else if (pools.length)
-      say(`Unreadable: ${pools.map((p) => p.join(" ")).join(", ")}.`);
-    else say("Live.");
-  };
   // Browsers open few connections per host, so a hidden tab must not hold one.
   const connect = () => {
     source = new EventSource("/api/v1/events");
-    source.addEventListener("open", () => status(last));
-    source.addEventListener("snapshot", (event) => {
-      const data = JSON.parse(event.data);
-      tasks.clear();
-      for (const t of data.tasks) tasks.set(t.id, t);
-      operations.clear();
-      for (const o of data.operations) operations.set(o.id, o);
-      render();
-      status(data);
-    });
-    source.addEventListener("task", (event) => {
-      const t = JSON.parse(event.data);
-      tasks.set(t.id, t);
-      render();
-    });
-    source.addEventListener("operation", (event) => {
-      const o = JSON.parse(event.data);
-      operations.set(o.id, o);
-      // The server keeps as many.
-      if (operations.size > 100) {
-        operations.delete(operations.keys().next().value);
-      }
-      render();
-    });
-    source.addEventListener("removed", (event) => {
-      tasks.delete(JSON.parse(event.data).id);
-      render();
-    });
-    source.addEventListener("status", (event) => {
-      status(JSON.parse(event.data));
-    });
+    source.addEventListener("open", () => say("Live."));
+    for (const name of ["snapshot", "task", "operation", "removed", "status"]) {
+      source.addEventListener(name, refresh);
+    }
     source.addEventListener("error", () => {
       say(
         source.readyState === EventSource.CLOSED

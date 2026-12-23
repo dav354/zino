@@ -29,7 +29,7 @@ mod history;
 mod icon;
 mod nav;
 mod outcome;
-mod panel;
+pub(crate) mod panel;
 pub(crate) mod pool;
 pub(crate) mod property;
 pub(crate) mod settings;

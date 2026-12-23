@@ -30,6 +30,7 @@ use crate::workflow::plans::Plans;
 use api::{api_history, api_inventory, api_pools, api_tasks};
 use pages::{
     dashboard, dataset_page, disk_page, history_page, pool_page, settings_page, snapshot_page,
+    tasks,
 };
 use zino_core::change::Job;
 use zino_core::dataset::{observe_dependencies, observe_snapshots};
@@ -250,6 +251,7 @@ pub fn router<R: Runner, V: Verifier>(app: Arc<App<R, V>>) -> Router {
         .route("/api/v1/pools", get(api_pools::<R, V>))
         .route("/api/v1/inventory", get(api_inventory::<R, V>))
         .route("/history", get(history_page::<R, V>))
+        .route("/tasks", get(tasks::<R, V>))
         .route("/api/v1/tasks", get(api_tasks::<R, V>))
         .route("/api/v1/events", get(stream::api_events::<R, V>))
         .route("/api/v1/history", get(api_history::<R, V>))

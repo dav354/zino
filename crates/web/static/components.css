@@ -215,9 +215,6 @@ table[data-stale="true"],
 [data-metrics][data-stale="true"] :is([data-charts], table) {
   color: var(--muted);
 }
-[data-no-tasks="false"] {
-  display: none;
-}
 dl {
   display: grid;
   grid-template-columns: max-content 1fr;

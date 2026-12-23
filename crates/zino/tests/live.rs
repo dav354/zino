@@ -104,7 +104,12 @@ impl Stream {
 async fn task_routes_require_a_session_and_run_no_query_without_one() {
     let recorder = recorder(stage("scrub-running"));
     let router = router(app(recorder.clone()));
-    for path in ["/api/v1/tasks", "/api/v1/events", "/api/v1/history"] {
+    for path in [
+        "/tasks",
+        "/api/v1/tasks",
+        "/api/v1/events",
+        "/api/v1/history",
+    ] {
         let (status, body) = text(&router, path, None).await;
         assert_eq!(status, StatusCode::UNAUTHORIZED, "{path}");
         assert!(!body.contains("tank"));
@@ -315,7 +320,12 @@ async fn an_open_stream_does_not_keep_a_session_alive() {
     let cookie = session(&router).await;
     let mut stream = Stream::open(&router, Some(&cookie), None).await;
     assert!(stream.next().await.is_some());
-    tokio::time::advance(idle).await;
+    tokio::time::advance(idle / 2).await;
+    // What the page loads after an event is no activity either.
+    let (status, list) = text(&router, "/tasks", Some(&cookie)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(list.starts_with(r#"<span id="panel-summary">Nothing running</span>"#));
+    tokio::time::advance(idle / 2).await;
     assert!(stream.ended().await);
     let (status, _) = text(&router, "/api/v1/tasks", Some(&cookie)).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);

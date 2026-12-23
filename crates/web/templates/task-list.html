@@ -1,0 +1,61 @@
+<div id="task-list">
+  {% if let Some(note) = panel.note %}
+  <p>{{ note }}</p>
+  {% endif %}
+  <table data-sortable data-section="tasks">
+    <thead>
+      <tr>
+        <th>Started</th>
+        <th>Task</th>
+        <th>Target</th>
+        <th>Started by</th>
+        <th>Status</th>
+        {% if panel.writes %}
+        <th>Maintenance</th>
+        {% endif %}
+      </tr>
+    </thead>
+    <tbody>
+      {% for task in panel.rows %}
+      <tr
+        data-task="{{ task.id }}"
+        data-state="{{ task.state }}"
+        data-stale="{{ task.stale }}"
+      >
+        <td data-field="started">{{ task.started }}</td>
+        <td data-field="kind">{{ task.kind }}</td>
+        <td data-field="target">{{ task.target }}</td>
+        <td>
+          <span data-field="origin">{{ task.origin }}</span
+          ><span class="muted"
+            >, account <span data-field="actor">{{ task.actor }}</span></span
+          >
+        </td>
+        <td>
+          <span data-field="state" class="{{ task.class }}"
+            >{{ task.state }}{% if task.stale %} (stale){% endif %}</span
+          >
+          <span data-field="progress">{{ task.progress }}</span>
+          {% if task.active %}<span class="muted"
+            >rate <span data-field="rate">{{ task.rate }}</span>, time left
+            <span data-field="remaining">{{ task.remaining }}</span></span
+          >{% endif %}
+        </td>
+        {% if panel.writes %}
+        <td>
+          {% for control in task.controls %}
+          <form method="post" action="{{ control.action }}">
+            <input type="hidden" name="op" value="{{ control.op }}" />
+            <button type="submit">{{ control.label }}</button>
+          </form>
+          {% endfor %}
+        </td>
+        {% endif %}
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% if panel.rows.is_empty() && panel.note.is_none() %}
+  <p>No scrub, resilver or TRIM observed.</p>
+  {% endif %}
+</div>

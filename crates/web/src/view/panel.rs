@@ -4,7 +4,11 @@ use std::cmp::Reverse;
 use std::collections::BTreeMap;
 use std::time::{Duration, UNIX_EPOCH};
 
-use super::{Control, unreadable};
+use askama::Template;
+use axum::http::StatusCode;
+use axum::response::Response;
+
+use super::{Control, page, unreadable};
 use zino_core::format::{duration, iec, rfc3339};
 use zino_core::maintenance::Op;
 use zino_core::task::{self, Kind, Operation, Origin, Task};
@@ -17,6 +21,17 @@ pub(crate) struct Panel {
     pub(super) writes: bool,
     /// What the folded panel still says.
     pub(super) summary: String,
+}
+
+/// The parts of the panel that change, for a page that is already open.
+#[derive(Template)]
+#[template(path = "tasks.html")]
+struct Tasks {
+    panel: Panel,
+}
+
+pub(crate) fn tasks(panel: Panel) -> Response {
+    page(StatusCode::OK, &Tasks { panel })
 }
 
 pub(super) struct TaskRow {
@@ -38,9 +53,14 @@ pub(super) struct TaskRow {
 
 pub(super) const UNKNOWN: &str = "unknown";
 
+fn started(at: Option<u64>) -> String {
+    at.map_or(UNKNOWN.into(), |secs| {
+        rfc3339(UNIX_EPOCH + Duration::from_secs(secs))
+    })
+}
+
 impl TaskRow {
     fn new(task: &Task, writes: bool) -> Self {
-        let at = |secs: u64| rfc3339(UNIX_EPOCH + Duration::from_secs(secs));
         let progress = match task.total_bytes {
             0 => UNKNOWN.into(),
             total => format!(
@@ -52,7 +72,7 @@ impl TaskRow {
         };
         Self {
             id: task.id.clone(),
-            started: task.started_at.map_or(UNKNOWN.into(), at),
+            started: started(task.started_at),
             origin: match &task.origin {
                 Origin::Unit(unit) => unit.clone(),
                 Origin::External => "External".into(),
@@ -98,10 +118,9 @@ impl TaskRow {
 
 impl From<&Operation> for TaskRow {
     fn from(operation: &Operation) -> Self {
-        let started = operation.started_at.unwrap_or_default();
         Self {
             id: operation.id.clone(),
-            started: rfc3339(UNIX_EPOCH + Duration::from_secs(started)),
+            started: started(operation.started_at),
             origin: "Zino".into(),
             actor: operation.account.clone(),
             target: operation.target.clone(),
@@ -131,7 +150,7 @@ fn task_class(task: &Task) -> &'static str {
     }
 }
 
-/// How many tasks run and what the newest two are. `tasks.js` repeats this for updates.
+/// How many tasks run and what the newest two are.
 pub(super) fn summary(tasks: &[&Task], operations: &[Operation]) -> String {
     let changes = operations
         .iter()
