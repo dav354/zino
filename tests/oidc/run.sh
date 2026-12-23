@@ -70,10 +70,8 @@ done
 status=0
 OIDC_WORK=$work OIDC_URL=http://127.0.0.1:$lab_port OIDC_PROVIDER=$here/provider.sh \
     playwright test --config "$here/playwright.config.js" "$@" >"$work/playwright.log" 2>&1 || status=$?
-cat "$work/playwright.log"
-echo '--- client log' && cat "$work/client.log"
 
-# Nothing we keep may contain a credential or a JWT.
+# Nothing we print or keep may contain a credential or a JWT.
 leaked=false
 for file in client.secret viewer.password stranger.password outsider.password; do
     grep -qF -- "$(<"$work/$file")" "$work/playwright.log" "$work/client.log" && leaked=true
@@ -81,4 +79,6 @@ done
 grep -q 'eyJ' "$work/playwright.log" "$work/client.log" && leaked=true
 echo "credentials in retained output: $leaked"
 $leaked && exit 1
+cat "$work/playwright.log"
+echo '--- client log' && cat "$work/client.log"
 exit "$status"
