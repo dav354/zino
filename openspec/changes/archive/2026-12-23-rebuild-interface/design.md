@@ -1,10 +1,10 @@
 # Interface design
 
-**Scope approved.** Follow the [interaction design](../../../docs/UX.md) and [ADR 0034](../../../docs/decisions/0034-interface-foundation.md).
+**Scope approved.** Follow the [interaction design](../../../../docs/UX.md) and [ADR 0034](../../../../docs/decisions/0034-interface-foundation.md).
 
 ## Direction
 
-The [mockup](mockup.html) is the visual reference with invented data; the specs decide behavior. The maintainer reviewed the first slice on it:
+The maintainer reviewed the first slice on a mockup with invented data; the specs decide behavior:
 
 - One dense layout with flat surfaces and lines instead of cards. Color marks state and measurements only, so buttons and the selection stay neutral.
 - The dashboard starts with problems, then pools, load and the largest datasets. Sizes appear as bars inside the tables.
@@ -35,7 +35,7 @@ Sizes accept units such as `128K` or `1.5T`; the review shows exact bytes. A pro
 
 ## Metric history
 
-`serve` samples for as long as it runs and keeps averages and peaks for the hour, 6 hours, day, week and month in memory ([ADR 0037](../../../docs/decisions/0037-metric-history.md)). The dashboard loads the chosen range once and extends it from the stream. A gap stays a gap.
+`serve` samples for as long as it runs and keeps averages and peaks for the hour, 6 hours, day, week and month in memory ([ADR 0037](../../../../docs/decisions/0037-metric-history.md)). The dashboard loads the chosen range once and extends it from the stream. A gap stays a gap.
 
 ## Connections and late answers
 
@@ -43,8 +43,8 @@ Browsers open about six connections per host, and every event stream holds one. 
 
 Closing the dialog aborts a pending form or review. Apply cannot be taken back, so its answer opens the dialog again.
 
-The palettes lose the accent role of [ADR 0021](../../../docs/decisions/0021-built-in-palettes.md), because color now stands only for state and measurements.
+The palettes lose the accent role of [ADR 0021](../../../../docs/decisions/0021-built-in-palettes.md), because color now stands only for state and measurements.
 
 ## Invented NAS
 
-[`nas`](../../../crates/zino/examples/nas.rs) is a test program and never part of a release. It runs the real server and the real helper socket over [storage in memory](../../../crates/zino/tests/common/nas.rs) that answers native queries and obeys native commands. Browser tests therefore cover sessions, plans and the helper protocol. OpenZFS itself is only tested in the Debian guest.
+[`nas`](../../../../crates/zino/examples/nas.rs) is a test program and never part of a release. It runs the real server and the real helper socket over [storage in memory](../../../../crates/zino/tests/common/nas.rs) that answers native queries and obeys native commands. Browser tests therefore cover sessions, plans and the helper protocol. OpenZFS itself is only tested in the Debian guest.

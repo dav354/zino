@@ -56,7 +56,7 @@ The explorer SHALL create snapshots of an existing dataset, optionally recursive
 
 ### Requirement: Property changes with inheritance preview
 
-The explorer SHALL preview one property at a time with the current and proposed values and sources, affected descendants and effects on existing data or space. It SHALL support setting and inheriting `compression` on filesystems and volumes and `atime` and `recordsize` on filesystems. It SHALL support setting or clearing `quota` on filesystems and `reservation` on filesystems and volumes.
+The explorer SHALL preview one or several property changes of one dataset together, each with the current and proposed values and sources, affected descendants and effects on existing data or space. It SHALL support setting and inheriting `compression` on filesystems and volumes and `atime` and `recordsize` on filesystems. It SHALL support setting or clearing `quota` on filesystems and `reservation` on filesystems and volumes.
 
 #### Scenario: Override an inherited value
 
@@ -97,6 +97,21 @@ The explorer SHALL preview one property at a time with the current and proposed 
 
 - **WHEN** a request names a property outside the allowlist, a value the property does not accept, a property invalid for the dataset type, an unsupported feature or an unverifiable inheritance source
 - **THEN** it is refused before a plan exists
+
+#### Scenario: Several changes in one review
+
+- **WHEN** the operator chooses values for `atime`, `compression` and `recordsize` of one dataset and submits the form once
+- **THEN** one review names every change with its own command in the order it will run, leaves out values already in effect, and one Apply runs them one after another
+
+#### Scenario: Failure among several changes
+
+- **WHEN** the second of three commands fails
+- **THEN** the third never runs, and the result names what changed, what failed and what was not tried
+
+#### Scenario: Refused value keeps the form
+
+- **WHEN** one of several entered values is refused
+- **THEN** the form returns with the reason, which names the property, and keeps every entry
 
 ### Requirement: Synchronous writes
 

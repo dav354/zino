@@ -35,15 +35,6 @@ The explorer SHALL offer start, pause, resume and stop for scrubs and start, sus
 - **WHEN** the command fails or the pool disappears before it runs
 - **THEN** the result shows a sanitized failure and the observed state and never reports success
 
-### Requirement: No controls without write access
-
-The explorer SHALL show maintenance controls only in `serve` without `--read-only`. The demo SHALL show none.
-
-#### Scenario: Read-only and demo
-
-- **WHEN** `serve --read-only` or the demo renders a pool page, or a client posts directly to a write route there
-- **THEN** no control is shown and the request is refused without contacting a helper
-
 ### Requirement: Scrub of damaged files
 
 The explorer SHALL offer a scrub of only the blocks with known errors when a pool lists data errors and no scrub or resilver runs or is paused, through the same reviewed plan as other maintenance.
@@ -57,3 +48,12 @@ The explorer SHALL offer a scrub of only the blocks with known errors when a poo
 
 - **WHEN** the pool lists no data errors, or another scan runs or is paused
 - **THEN** the page does not offer it, and a direct request is refused without running anything
+
+### Requirement: Controls only with write access
+
+The explorer SHALL show maintenance controls only in `serve` without `--read-only`.
+
+#### Scenario: Read-only pool page
+
+- **WHEN** `serve --read-only` renders a pool page, or a client posts directly to a write route there
+- **THEN** no control is shown and the request is refused without contacting a helper

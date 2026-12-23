@@ -1,10 +1,10 @@
 # Rebuild the interface as a storage workspace
 
-**Status: scope approved as the first change of [0.4](../../../ROADMAP.md#04--interface-and-native-file-sharing). Starts after section 4 of the [write path rebuild](../refactor-write-operations/tasks.md), which separates plans from HTML.**
+**Status: implemented for [0.4](../../../../ROADMAP.md#04--interface-and-native-file-sharing), reviewed and archived.** See the [evidence](evidence.md).
 
 ## Why
 
-The preview proves the behavior but looks like a plain document: narrow tables, long pages and a full page load for each action. The [interaction design](../../../docs/UX.md) describes a dense workspace close to Proxmox VE, but no milestone delivered it. Shares and wizards add many forms, so the shared layout has to come first.
+The preview proves the behavior but looks like a plain document: narrow tables, long pages and a full page load for each action. The [interaction design](../../../../docs/UX.md) describes a dense workspace close to Proxmox VE, but no milestone delivered it. Shares and wizards add many forms, so the shared layout has to come first.
 
 ## What Changes
 
@@ -29,4 +29,4 @@ The preview proves the behavior but looks like a plain document: narrow tables, 
 
 ## Impact
 
-Templates, styles, scripts, CSP and browser tests. Adds HTMX as an embedded asset ([ADR 0034](../../../docs/decisions/0034-interface-foundation.md)). See the [design](design.md) and [tasks](tasks.md).
+Templates, styles, scripts, CSP and browser tests. Adds HTMX as an embedded asset ([ADR 0034](../../../../docs/decisions/0034-interface-foundation.md)). See the [design](design.md) and [tasks](tasks.md).

@@ -2,7 +2,7 @@
 
 ## Purpose
 
-How the dashboard reads current ARC, CPU, pressure, network and disk load without escalation and shares the latest sample among dashboards.
+How the dashboard reads current ARC, CPU, pressure, network and disk load without escalation, shares the latest sample among dashboards and keeps a history in memory.
 
 ## Requirements
 
@@ -18,7 +18,7 @@ The collector SHALL read fixed, bounded sources without escalation, preserve ind
 #### Scenario: Independent device rates
 
 - **WHEN** two samples list a disk, its partition, a zvol, a removable drive, a device without I/O since boot, loopback and another interface
-- **THEN** reads and writes appear in bytes/s for the disk and the marked zvol only, the other interface keeps its own RX and TX rates, and no partition, removable or idle device, loopback or total appears
+- **THEN** reads and writes appear in bytes/s for the disk and for the zvol, which is marked as virtual, only, the other interface keeps its own RX and TX rates, no partition, removable or idle device or loopback appears, and the totals leave out the zvol because its I/O repeats that of the disk
 
 #### Scenario: Missing baseline or reset
 
@@ -30,26 +30,70 @@ The collector SHALL read fixed, bounded sources without escalation, preserve ind
 - **WHEN** ARC is denied or a pressure file is missing, malformed, oversized or slow
 - **THEN** the affected source reports a sanitized error, valid readings remain available and no privileged retry runs
 
-### Requirement: Shared dashboard stream
+#### Scenario: Stacked devices
 
-The metrics stream SHALL share the latest sample among authorized subscribers, stop periodic work without subscribers and leave task replay independent.
+- **WHEN** a bridge or a software RAID passes on the traffic of a network card or a disk
+- **THEN** the totals count that traffic once, and in a container without any hardware interface they use the visible ones
+
+### Requirement: Metric history in memory
+
+`serve` SHALL keep averages and peaks of CPU, memory, disk and network load for an hour, 6 hours, a day, a week and a month in a fixed amount of memory and SHALL offer them to signed-in sessions.
+
+#### Scenario: Open the dashboard later
+
+- **WHEN** `serve` ran without an open dashboard and the operator then signs in
+- **THEN** the charts already show the load since the start
+
+#### Scenario: Range cannot be loaded
+
+- **WHEN** the operator chooses another range and its history cannot be loaded
+- **THEN** the charts keep the old range and the status names it
+
+#### Scenario: Load of single devices
+
+- **WHEN** the operator opens the disks or interfaces below their chart
+- **THEN** the same chart shows one line per physical disk or per interface in its own color, each of which can be hidden, and only then their history is requested
+
+#### Scenario: Interrupted measurement
+
+- **WHEN** a reading failed or the host was suspended
+- **THEN** the chart shows a gap instead of zero or a connecting line
+
+#### Scenario: Short peak
+
+- **WHEN** a short peak falls into a long range
+- **THEN** the range still shows its height next to the average
+
+#### Scenario: Restart
+
+- **WHEN** `serve` restarts
+- **THEN** the history starts empty and says since when it measures
+
+#### Scenario: Memory with a large ARC
+
+- **WHEN** the ARC holds most of the memory
+- **THEN** the memory chart shows the ARC apart from other used memory and names the free rest and the ARC limits
+
+### Requirement: One metrics stream for every dashboard
+
+The metrics stream SHALL share the latest sample among authorized subscribers, continue sampling without subscribers and leave task replay independent.
 
 #### Scenario: Two dashboards and a task-only page
 
 - **WHEN** two dashboards subscribe and then both close while another page still observes tasks
-- **THEN** each interval uses one metrics collection for both dashboards and no further periodic metric reads occur after the last metrics subscriber leaves
+- **THEN** each interval uses one metrics collection for both dashboards, and sampling continues at the same rate after the last subscriber leaves
+
+#### Scenario: Many tabs
+
+- **WHEN** seven dashboards are open and one of them is visible
+- **THEN** only the visible one holds streams, and a tab shown again starts from current values
 
 #### Scenario: Lag and reconnect
 
-- **WHEN** a client stalls for more than 64 samples or reconnects after an idle gap
-- **THEN** it receives a current sample without a backlog, idle time does not contribute to rates and the retained task events are unaffected
+- **WHEN** a client stalls for more than 64 samples or reconnects after a pause
+- **THEN** it receives a current sample without a backlog, a pause does not contribute to rates and the retained task events are unaffected
 
 #### Scenario: Missing or expired session
 
 - **WHEN** a client requests live metrics without a session or its session expires or ends during streaming
 - **THEN** no anonymous request starts a read, delivery stops on session loss and the stream itself never extends the session
-
-#### Scenario: Demo isolation
-
-- **WHEN** the demo dashboard subscribes
-- **THEN** only synthetic measurements are sent and no native collector starts

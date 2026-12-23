@@ -4,11 +4,11 @@
 
 - On x86_64 Linux: `nix flake check`, strict OpenSpec validation, Clippy, all Rust tests and the fixture checks passed. Nix omitted aarch64 Linux.
 - `tests/e2e/workspace/` in Chromium against the invented NAS: 43 tests passed, among them axe-core with the WCAG 2.2 A and AA rules on twelve pages, the menu and a dialog, in light, dark and at 400 pixels, and image comparisons of four views in light and dark.
-- `tests/vm/capture.py e2e`: all six browser scenarios (`explorer`, `datasets`, `lifecycle`, `keys`, `maintenance`, `interruption`) passed in Debian 13 guests.
+- `tests/vm/capture.py e2e`: all seven browser scenarios (`explorer`, `datasets`, `lifecycle`, `keys`, `maintenance`, `files`, `interruption`) passed in Debian 13 guests. The last run on 2026-12-24 repeated `explorer` alone after one of its expectations was corrected.
 
 ## Scenario map
 
-**R** means Rust tests, **B** the browser tests against the [invented NAS](../../../crates/zino/tests/common/nas.rs), which are fixture-only, and **G** browser tests against a Debian guest with real pools.
+**R** means Rust tests, **B** the browser tests against the [invented NAS](../../../../crates/zino/tests/common/nas.rs), which are fixture-only, and **G** browser tests against a Debian guest with real pools.
 
 ### explorer-ui
 

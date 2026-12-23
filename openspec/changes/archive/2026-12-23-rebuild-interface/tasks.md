@@ -1,6 +1,6 @@
 ## 1. Review
 
-- [x] 1.1 Review the scope and [ADR 0034](../../../docs/decisions/0034-interface-foundation.md) with the maintainer.
+- [x] 1.1 Review the scope and [ADR 0034](../../../../docs/decisions/0034-interface-foundation.md) with the maintainer.
 - [x] 1.2 Extend the demo data and simulate actions without host access.
 
 ## 2. Vertical slice
@@ -8,7 +8,7 @@
 - [x] 2.1 Move styles into embedded files with tokens and components; remove `unsafe-inline` for styles.
 - [x] 2.2 Embed HTMX, restrict it through its configuration and the CSP, and handle expired sessions.
 - [x] 2.3 Rebuild the dataset page with tree, tabs, toolbar and one complete dialog.
-- [x] 2.4 Review screenshots with the maintainer. The result is the [mockup](mockup.html) and the direction in the [design](design.md).
+- [x] 2.4 Review screenshots with the maintainer. The result is the direction in the [design](design.md).
 
 ## 3. Workspace after the review
 
@@ -22,5 +22,5 @@
 ## 4. Acceptance
 
 - [x] 4.1 Test every workflow in Playwright with and without scripts, by keyboard, at 200% zoom and on a narrow screen. Add automated accessibility checks and screenshot comparisons.
-- [ ] 4.2 Run the Debian guest end-to-end, map every scenario to evidence, update the documentation and request review.
-- [ ] 4.3 After merge, archive the change, reconcile baseline specs and update links.
+- [x] 4.2 Run the Debian guest end-to-end, map every scenario to evidence, update the documentation and request review.
+- [x] 4.3 After merge, archive the change, reconcile baseline specs and update links.

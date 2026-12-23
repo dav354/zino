@@ -4,7 +4,7 @@
 
 ## Why
 
-Checking a scrub's journal entries currently takes the operator away from the selected pool or dataset. The [task panel](../../../../openspec/specs/explorer-ui/spec.md#requirement-task-panel) can already resize in some browsers, but loses its height on every page load and cannot collapse.
+Checking a scrub's journal entries currently takes the operator away from the selected pool or dataset. The [task panel](../../../../openspec/specs/explorer-ui/spec.md#requirement-task-panel-on-every-page) can already resize in some browsers, but loses its height on every page load and cannot collapse.
 
 ## What Changes
 

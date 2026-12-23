@@ -2,7 +2,7 @@
 
 ## Purpose
 
-How the browser and the versioned read API present the same observations, their source and their freshness.
+How the browser and the versioned read API present the same observations, their source and their freshness, and how the workspace opens actions and shows tasks.
 
 ## Requirements
 
@@ -35,49 +35,6 @@ The explorer SHALL provide a versioned read API, dashboard, navigable storage tr
 - **WHEN** an external change removes the selected resource before refresh
 - **THEN** the interface explains that the target disappeared instead of silently substituting another resource
 
-### Requirement: Visible source and freshness
-
-The explorer SHALL identify demo data persistently and distinguish a successful empty result, current observation, partial failure and stale data.
-
-#### Scenario: Demo navigation
-
-- **WHEN** the user navigates from the synthetic dashboard to a pool and then a dataset
-- **THEN** each view identifies itself as demo data and exposes no storage write controls
-
-#### Scenario: Refresh failure
-
-- **WHEN** a refresh fails after a valid reading
-- **THEN** any retained reading is labeled stale with its observation time and an actionable sanitized error
-
-#### Scenario: Host with no pools
-
-- **WHEN** a live host successfully reports zero imported pools
-- **THEN** the dashboard shows a valid empty state without offering to create a pool or substituting demo data
-
-### Requirement: Task panel
-
-Every page SHALL show a task panel with start time, origin, actor, target, kind, progress and state, rendered from the shared snapshot and updated live when scripts are available.
-
-#### Scenario: Navigation keeps the panel
-
-- **WHEN** the user moves from the dashboard to a pool and a dataset during a scrub
-- **THEN** each page shows the same task with current progress
-
-#### Scenario: Without JavaScript
-
-- **WHEN** a browser does not run scripts
-- **THEN** the panel shows the tasks as of page load and the inventory works as before
-
-#### Scenario: Unknown values
-
-- **WHEN** the actor, rate or remaining time is not known
-- **THEN** the panel shows it as unknown instead of a guess or zero
-
-#### Scenario: Demo task
-
-- **WHEN** the user opens the demo
-- **THEN** the panel shows a synthetic running scrub marked as demo data
-
 ### Requirement: Adjustable task panel
 
 With JavaScript, the explorer SHALL let the operator collapse, expand and resize the bottom panel by keyboard and pointer. It SHALL retain the expanded height and collapse state across page loads in the current browser tab when tab storage is available.
@@ -100,51 +57,7 @@ With JavaScript, the explorer SHALL let the operator collapse, expand and resize
 #### Scenario: Unusable preferences
 
 - **WHEN** tab storage is unavailable or contains invalid layout values
-- **THEN** the panel opens with safe defaults and resizing, switching views and live task updates still work
-
-### Requirement: Inline maintenance history
-
-The explorer SHALL offer the existing maintenance history on demand in the panel without leaving the selected resource. It SHALL keep live task updates independent of the history snapshot and retain the full-page fallback.
-
-#### Scenario: Check history while inspecting a dataset
-
-- **WHEN** the operator opens History from the panel on a dataset page
-- **THEN** the dataset and URL stay selected and one request shows the same entries as the full page for that reading, newest first, with time, source, unit or pool, and message rendered as text
-
-#### Scenario: No automatic journal reads
-
-- **WHEN** the operator leaves History open, collapses and expands the panel, then navigates to another pool or reloads the inventory page
-- **THEN** no further inline history request runs until the operator explicitly selects History again and the new page starts on Tasks
-
-#### Scenario: Updates while tasks are out of view
-
-- **WHEN** a scrub changes state while History is selected or the panel is collapsed
-- **THEN** returning to Tasks shows the latest state of that scrub once, without starting a second event stream or keepalive timer
-
-#### Scenario: History is empty or unavailable
-
-- **WHEN** history returns no entries, access is denied or a read fails
-- **THEN** the panel distinguishes an empty result from denied access and other failures, shows no old entries as current and leaves task progress available
-
-#### Scenario: Session expires before opening History
-
-- **WHEN** the inline history request returns HTTP 401
-- **THEN** the panel prompts the operator to sign in again and shows no history entries
-
-#### Scenario: Late history response
-
-- **WHEN** the operator switches back to Tasks and reopens History before an earlier request finishes
-- **THEN** only the latest request can populate the history view and no response changes the selected view
-
-#### Scenario: Demo history
-
-- **WHEN** the operator opens History in the demo panel
-- **THEN** the demo remains labeled, shows only synthetic entries and sends no keepalives
-
-#### Scenario: History without scripts
-
-- **WHEN** JavaScript is disabled
-- **THEN** the panel shows the server-rendered task snapshot and a working link to the full History page without unusable script controls
+- **THEN** the panel opens with safe defaults and resizing and live task updates still work
 
 ### Requirement: Dashboard metrics
 
@@ -153,7 +66,7 @@ The dashboard SHALL identify current ARC, CPU, pressure, network and disk readin
 #### Scenario: Current and missing values
 
 - **WHEN** a dashboard receives a partial sample
-- **THEN** available values show units and sample time, unavailable measurements are distinguished from zero and demo readings remain labeled
+- **THEN** available values show units and sample time, unavailable measurements are distinguished from zero
 
 #### Scenario: Interrupted metrics connection
 
@@ -165,33 +78,9 @@ The dashboard SHALL identify current ARC, CPU, pressure, network and disk readin
 - **WHEN** the operator opens the dashboard with scripts disabled
 - **THEN** the page explains that live metrics need scripting, keeps inventory accessible and requests no metrics stream
 
-### Requirement: Readable appearance and density
-
-The explorer SHALL support light, dark and system appearance and compact and comfortable spacing through keyboard-accessible controls without changing inventory, access or task behavior. In these appearances, text and status colors SHALL reach a contrast of 4.5:1 and focus indicators 3:1 against the page background.
-
-#### Scenario: System and explicit appearance
-
-- **WHEN** the operating system switches appearance and the operator then chooses a fixed theme
-- **THEN** System follows the operating system and the explicit choice survives another system change and navigation in that tab
-
-#### Scenario: Change density during a scrub
-
-- **WHEN** the operator changes spacing on a dataset page
-- **THEN** table spacing changes without losing the selection, panel size, scrub identity or live updates
-
-#### Scenario: Health and focus remain readable
-
-- **WHEN** an operator uses the keyboard at 200 percent zoom in each light and dark density combination
-- **THEN** focus remains visible, controls are reachable, and degraded, denied and stale states are readable without relying on color alone
-
-#### Scenario: Defaults and isolation
-
-- **WHEN** scripts are disabled, storage is blocked or saved choices are invalid
-- **THEN** the default presentation remains usable, no external assets load and the demo stays marked and read-only
-
 ### Requirement: Built-in palettes
 
-The same control SHALL offer Nord, Dracula, Gruvbox Dark and Light, Rosé Pine and Dawn, GitHub Dark and Light, Catppuccin Mocha and Latte, Solarized Dark and Light, Tokyo Night and One Dark with their original colors. Each palette's main text SHALL reach 4.5:1; states SHALL stay recognizable from their text, not color alone.
+The theme control SHALL also offer Nord, Dracula, Gruvbox Dark and Light, Rosé Pine and Dawn, GitHub Dark and Light, Catppuccin Mocha and Latte, Solarized Dark and Light, Tokyo Night and One Dark with their original colors. Each palette's main text SHALL reach 4.5:1; states SHALL stay recognizable from their text, not color alone.
 
 #### Scenario: Named palette
 
@@ -211,3 +100,198 @@ The explorer SHALL name a pool checkpoint and data errors on the page of the poo
 
 - **WHEN** a pool is `ONLINE` and lists data errors
 - **THEN** the dashboard names the pool as a problem
+
+### Requirement: Storage workspace
+
+The explorer SHALL use the available window for a resource tree, resource tabs, a contextual toolbar and the task panel, and SHALL give every resource tab its own URL.
+
+#### Scenario: Move between resources
+
+- **WHEN** the operator opens the Snapshots tab of a dataset, selects another dataset and uses the browser's Back button
+- **THEN** the earlier dataset and tab return, and the tree and task panel keep their state
+
+#### Scenario: Unavailable action
+
+- **WHEN** an action is not possible because of the grant, read-only mode or the resource's state
+- **THEN** the toolbar or its menu still shows it as unavailable with the reason
+
+#### Scenario: Edit a property from its row
+
+- **WHEN** the operator clicks the row of a property that may change
+- **THEN** a form for that property opens with its current value, its source and what inheriting would lead to, and shows the native command while the operator chooses
+
+#### Scenario: Act on a snapshot
+
+- **WHEN** the operator selects a snapshot in the list
+- **THEN** its own page or dialog offers comparison, file restore, clone, rollback and destruction as far as the dataset allows them
+
+### Requirement: Actions in dialogs
+
+The explorer SHALL open forms, reviews and results in a dialog when scripts are available and SHALL offer the same workflow as pages without scripts.
+
+#### Scenario: Create a dataset in a dialog
+
+- **WHEN** the operator creates a dataset from the toolbar
+- **THEN** form, review and result appear in one dialog, and closing it returns focus to the button and shows the new dataset
+
+#### Scenario: Session expires in a dialog
+
+- **WHEN** the session expires before Apply
+- **THEN** nothing runs and the dialog asks the operator to sign in again
+
+#### Scenario: Workflow without scripts
+
+- **WHEN** scripts are unavailable
+- **THEN** the same action completes through full pages with the same checks and confirmation
+
+#### Scenario: Close a dialog early
+
+- **WHEN** the operator closes the dialog while a review or an Apply is still being answered
+- **THEN** the review is dropped, and the result of Apply opens the dialog again and refreshes the page behind it
+
+### Requirement: Values with units
+
+Forms SHALL accept sizes in bytes or with a binary unit, SHALL offer fixed value sets as lists and SHALL show the exact bytes in the review.
+
+#### Scenario: Quota with a unit
+
+- **WHEN** the operator enters `1.5T` as quota
+- **THEN** the review shows 1649267441664 bytes and the native command that sets them
+
+#### Scenario: Invalid size
+
+- **WHEN** a value is no size, not whole bytes or outside the property's limits
+- **THEN** nothing is planned and the form keeps the value next to the reason
+
+### Requirement: Sortable tables
+
+The explorer SHALL let the operator sort inventory and task tables by column with pointer and keyboard and SHALL compare sizes and times by value.
+
+#### Scenario: Sort by size
+
+- **WHEN** the operator sorts datasets of 900 MiB, 2 GiB and 1 TiB by size
+- **THEN** they are ordered by bytes, and activating the heading again reverses and then restores the order
+
+### Requirement: Context menu
+
+The explorer SHALL offer a context menu in the tree by pointer and keyboard, and every entry SHALL also exist as a visible control or documented key.
+
+#### Scenario: Fold a subtree
+
+- **WHEN** the operator chooses Collapse all below on a dataset
+- **THEN** its descendants fold and stay folded after navigation in that tab
+
+### Requirement: Readable appearance
+
+The explorer SHALL support light, dark and system appearance on a settings page through keyboard-accessible controls without changing inventory, access or task behavior. It SHALL use one compact spacing. In these appearances, text and status colors SHALL reach a contrast of 4.5:1 and focus indicators 3:1 against the page background.
+
+#### Scenario: System and explicit appearance
+
+- **WHEN** the operating system switches appearance and the operator then chooses a fixed theme
+- **THEN** System follows the operating system and the explicit choice survives another system change and navigation in that tab
+
+#### Scenario: Health and focus remain readable
+
+- **WHEN** an operator uses the keyboard at 200 percent zoom in the light and dark appearance
+- **THEN** focus remains visible, controls are reachable, and degraded, denied and stale states are readable without relying on color alone
+
+#### Scenario: Defaults and isolation
+
+- **WHEN** scripts are disabled, storage is blocked or saved choices are invalid
+- **THEN** the default presentation remains usable and no external assets load
+
+### Requirement: Visible freshness
+
+The explorer SHALL distinguish a successful empty result, current observation, partial failure and stale data.
+
+#### Scenario: Refresh failure
+
+- **WHEN** a refresh fails after a valid reading
+- **THEN** any retained reading is labeled stale with its observation time and an actionable sanitized error
+
+#### Scenario: Host with no pools
+
+- **WHEN** a live host successfully reports zero imported pools
+- **THEN** the dashboard shows a valid empty state without offering to create a pool or showing invented data
+
+#### Scenario: Host without OpenZFS
+
+- **WHEN** the OpenZFS tools are not installed
+- **THEN** the dashboard names the missing packages once instead of one error for each reading, and still shows the load of the host
+
+### Requirement: Task panel on every page
+
+Every page SHALL show a task panel with start time, origin, actor, target, kind, progress and state, rendered from the shared snapshot and updated live when scripts are available.
+
+#### Scenario: Navigation keeps the panel
+
+- **WHEN** the user moves from the dashboard to a pool and a dataset during a scrub
+- **THEN** each page shows the same task with current progress
+
+#### Scenario: Without JavaScript
+
+- **WHEN** a browser does not run scripts
+- **THEN** the panel shows the tasks as of page load and the inventory works as before
+
+#### Scenario: Unknown values
+
+- **WHEN** the actor, rate or remaining time is not known
+- **THEN** the panel shows it as unknown instead of a guess or zero
+
+### Requirement: Journal entries in the task list
+
+The task list SHALL load journal entries below the tasks only when the operator asks for them, without leaving the selected resource. It SHALL keep live task updates independent of that reading and retain the full-page fallback.
+
+#### Scenario: Check history while inspecting a dataset
+
+- **WHEN** the operator chooses to show earlier events on a dataset page
+- **THEN** the dataset and URL stay selected and one request adds the same entries as the full page, newest first, with time, source, unit or pool, and message rendered as text
+
+#### Scenario: No automatic journal reads
+
+- **WHEN** the operator folds and unfolds the panel, navigates or reloads the page
+- **THEN** no journal request runs until the operator asks again
+
+#### Scenario: Updates while tasks are out of view
+
+- **WHEN** a scrub changes state while the panel is folded or scrolled to earlier events
+- **THEN** its row shows the latest state once and the events stay, without a second event stream or keepalive timer
+
+#### Scenario: Session expires before opening History
+
+- **WHEN** the request for earlier events returns HTTP 401
+- **THEN** the panel prompts the operator to sign in again and shows no entries
+
+#### Scenario: Late history response
+
+- **WHEN** the operator asks again before an earlier request finishes
+- **THEN** only the latest request can fill the list
+
+#### Scenario: History is empty or unavailable
+
+- **WHEN** history returns no entries, access is denied, the session ended or a read fails
+- **THEN** the list says which of these happened, shows no old entries as current and leaves task progress available
+
+#### Scenario: History without scripts
+
+- **WHEN** JavaScript is disabled
+- **THEN** the panel shows the server-rendered tasks and a working link to the full History page without unusable script controls
+
+### Requirement: Devices of a pool
+
+The pool page SHALL list every device the pool reports with its role, kind, state, error counts and recent load, and SHALL draw each disk by its medium and width as far as the kernel reports them.
+
+#### Scenario: Log, cache and spare
+
+- **WHEN** a pool has special, dedup, log, cache or spare devices beside its data
+- **THEN** the page lists them with their role, and a spare that is available does not count as a problem
+
+#### Scenario: Unknown disk
+
+- **WHEN** a device is a file, belongs to a virtual machine or is gone
+- **THEN** the page uses a neutral symbol, claims no medium and does not look up a disk that may have taken its name
+
+#### Scenario: Load of a disk
+
+- **WHEN** the operator opens the page after the server has sampled for some time
+- **THEN** each disk shows how busy it was during the last hour, and a gap stays a gap

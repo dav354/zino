@@ -2,7 +2,7 @@
 
 ## Context
 
-`serve` runs unprivileged and reads native state ([ADR 0016](../../../../docs/decisions/0016-observe-native-work.md)). Before this change the explorer refused every mutation. The [access rules](../../../specs/explorer-access/spec.md#requirement-read-only-enforcement-below-the-browser) now allow reviewed maintenance. The [write path](../../../../ARCHITECTURE.md#write-path) describes plans, confirmation and helper validation.
+`serve` runs unprivileged and reads native state ([ADR 0016](../../../../docs/decisions/0016-observe-native-work.md)). Before this change the explorer refused every mutation. The [access rules](../../../specs/explorer-access/spec.md#requirement-writes-refused-below-the-browser) now allow reviewed maintenance. The [write path](../../../../ARCHITECTURE.md#write-path) describes plans, confirmation and helper validation.
 
 ## Goals / Non-Goals
 
