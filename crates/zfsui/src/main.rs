@@ -10,7 +10,7 @@ use tokio::signal::unix::{SignalKind, signal};
 use zfsui::host::OpenZfs;
 use zfsui::pam::{AccountError, invoking_account, unprivileged_uid};
 use zfsui::web::{App, Pam, router};
-use zfsui::{cli, helper};
+use zfsui::{cli, helper, server};
 
 const USAGE: &str = "\
 Usage: zfsui serve [--read-only] [--port PORT]
@@ -161,8 +161,6 @@ fn main() -> ExitCode {
         println!("Listen     http://{address}");
         println!("Login      {} via PAM (service login)", account.name);
         println!("Install    none");
-        // An SSE response can outlive every finite HTTP request.
-        let (shutdown, signal) = tokio::sync::oneshot::channel();
         let socket = helper::socket_path(account.uid);
         let app = App::new(OpenZfs, Pam, account, options.port.get());
         // Writes go only through the helper; --read-only never contacts it.
@@ -170,27 +168,8 @@ fn main() -> ExitCode {
             app.enable_writes(socket);
         }
         tokio::spawn(app.clone().measure());
-        let server = axum::serve(listener, router(app)).with_graceful_shutdown(async {
-            let _ = signal.await;
-        });
-        let mut serving = std::pin::pin!(std::future::IntoFuture::into_future(server));
-        let result = tokio::select! {
-            result = &mut serving => result,
-            () = stop() => {
-                let _ = shutdown.send(());
-                match tokio::time::timeout(std::time::Duration::from_secs(2), serving).await {
-                    Ok(result) => result,
-                    Err(_) => return ExitCode::SUCCESS,
-                }
-            }
-        };
-        match result {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(error) => {
-                eprintln!("zfsui: server error: {error}");
-                ExitCode::FAILURE
-            }
-        }
+        server::serve(listener, router(app), stop()).await;
+        ExitCode::SUCCESS
     });
     // A PAM module may still hang in its own thread.
     runtime.shutdown_background();

@@ -11,6 +11,9 @@ askama = { version = "0.16", default-features = false, features = ["derive", "st
 axum = { version = "0.8", default-features = false, features = ["form", "http1", "json", "tokio"] }
 # SSE streams over Tokio channels (ADR 0017).
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
+# The HTTP code below Axum, for connection limits (ADR 0042).
+hyper = { version = "1", default-features = false, features = ["http1", "server"] }
+hyper-util = { version = "0.1", default-features = false, features = ["http1", "server-graceful", "service", "tokio"] }
 # C library declarations for system calls (ADR 0027); already pulled in by Tokio.
 libc = "0.2"
 serde = { version = "1", features = ["derive"] }

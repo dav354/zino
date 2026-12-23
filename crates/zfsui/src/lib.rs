@@ -18,6 +18,7 @@ mod preview;
 #[cfg(test)]
 mod properties;
 pub mod secret;
+pub mod server;
 pub mod session;
 pub mod smart;
 pub mod task;

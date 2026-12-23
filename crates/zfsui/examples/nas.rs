@@ -27,7 +27,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await?;
     println!("Listen     http://127.0.0.1:{port}");
     tokio::select! {
-        result = axum::serve(listener, router) => result?,
+        () = zfsui::server::serve(listener, router, std::future::pending()) => {}
         _ = tokio::signal::ctrl_c() => {}
     }
     std::fs::remove_dir_all(dir)?;
