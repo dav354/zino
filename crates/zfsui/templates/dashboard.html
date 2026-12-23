@@ -4,28 +4,9 @@
 <section class="missing" role="alert" data-missing>
   <h2>Required packages are missing</h2>
   <p>
-    zfsui found no OpenZFS on this host. It never installs packages itself.
-    Install these, then refresh:
+    zfsui needs OpenZFS 2.3 or newer. Install its command line tools and kernel
+    module with the package manager of this system, then refresh.
   </p>
-  <table>
-    <tbody>
-      <tr>
-        <th scope="row">Debian</th>
-        <td><code>zfsutils-linux zfs-dkms</code></td>
-        <td class="muted">from the contrib section</td>
-      </tr>
-      <tr>
-        <th scope="row">Ubuntu</th>
-        <td><code>zfsutils-linux</code></td>
-        <td class="muted">the kernel already has the module</td>
-      </tr>
-      <tr>
-        <th scope="row">Other systems</th>
-        <td><code>/usr/sbin/zpool</code> and <code>/usr/sbin/zfs</code></td>
-        <td class="muted">have to exist</td>
-      </tr>
-    </tbody>
-  </table>
 </section>
 {% else %} {% for (labels, check) in checks %}
 <p role="alert" data-check="{{ check.state }}">

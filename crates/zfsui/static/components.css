@@ -108,12 +108,6 @@ pre {
 .missing h2 {
   margin-top: 0;
 }
-.missing table {
-  width: auto;
-}
-.missing tbody tr:hover {
-  background: none;
-}
 .warning {
   max-width: none;
   padding: 0.5rem 0.75rem;
