@@ -221,9 +221,8 @@ def check_names():
     from scenarios import SCENARIOS
 
     specs = {path.name.split(".")[0] for path in (TESTS / "e2e").glob("*.spec.js")}
-    # The workspace tests need no guest.
     with expect("a browser scenario lacks its Playwright file or expected writes"):
-        equal(specs ^ {"workspace", *EXPECTED}, set())
+        equal(specs ^ EXPECTED.keys(), set())
     with expect("a browser scenario lacks its guest code or expected writes"):
         equal(SCENARIOS.keys() ^ EXPECTED, set())
 
