@@ -1,7 +1,7 @@
 //! Foreground login for the invoking account through Linux-PAM.
 //!
 //! See ADR 0013 for the policy and ADR 0014 for the binding. All PAM and NSS
-//! FFI lives in this module; C library declarations come from `libc` (ADR 0027).
+//! FFI lives in this module; C library declarations come from `libc` (ADR 0045).
 
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::mem::{MaybeUninit, size_of};
@@ -247,10 +247,8 @@ unsafe extern "C" fn converse(
         return PAM_BUF_ERR;
     }
     for i in 0..count {
-        // SAFETY: Linux-PAM passes an array of `count` message pointers.
-        let message = unsafe { *messages.add(i) };
-        // SAFETY: a non-null message pointer refers to a valid pam_message.
-        let style = (!message.is_null()).then(|| unsafe { (*message).msg_style });
+        // SAFETY: Linux-PAM passes an array of `count` pointers, each null or to a valid pam_message.
+        let style = unsafe { (*messages.add(i)).as_ref() }.map(|message| message.msg_style);
         match style {
             Some(PAM_TEXT_INFO | PAM_ERROR_MSG) => {}
             Some(PAM_PROMPT_ECHO_OFF) if !answer.used => {
@@ -286,22 +284,21 @@ unsafe extern "C" fn converse(
 /// # Safety
 /// `out` must come from `calloc` in `converse` with `count` entries.
 unsafe fn release(out: *mut PamResponse, count: usize) {
-    for i in 0..count {
-        // SAFETY: `i < count`, per the caller's contract.
-        let resp = unsafe { (*out.add(i)).resp };
-        if !resp.is_null() {
-            // SAFETY: `resp` is a NUL-terminated copy made by `converse`.
-            let len = unsafe { CStr::from_ptr(resp) }.to_bytes().len();
-            for j in 0..len {
-                // SAFETY: `j` is within the copy.
-                unsafe { ptr::write_volatile(resp.add(j), 0) };
+    // SAFETY: `out` has `count` entries. Each `resp` is null or a NUL-terminated copy made by
+    // `converse`. All of them come from calloc and are freed only here.
+    unsafe {
+        for i in 0..count {
+            let resp = (*out.add(i)).resp;
+            if resp.is_null() {
+                continue;
             }
-            // SAFETY: allocated with calloc and not yet freed.
-            unsafe { libc::free(resp.cast()) };
+            for j in 0..CStr::from_ptr(resp).to_bytes().len() {
+                ptr::write_volatile(resp.add(j), 0);
+            }
+            libc::free(resp.cast());
         }
+        libc::free(out.cast());
     }
-    // SAFETY: allocated with calloc and not yet freed.
-    unsafe { libc::free(out.cast()) };
 }
 
 #[cfg(test)]
