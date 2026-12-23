@@ -27,6 +27,15 @@ async fn clones_holds_and_snapshot_space_appear_without_a_helper() {
     assert!(page.contains("<td>tank/media/photos</td>"));
     let (_, summary) = text(&lab.router, "/datasets/tank/media", Some(&cookie)).await;
     assert!(summary.contains(r#"data-property="usedbysnapshots""#));
+    // A child's reservation can cost the parent more than the child's own `used`.
+    for part in [
+        "This dataset <b>8.0 KiB",
+        "Children <b>32.0 KiB",
+        "Snapshots <b>4.0 KiB",
+        "Refreservation <b>4.0 KiB",
+    ] {
+        assert!(summary.contains(part), "{part}");
+    }
     assert!(!page.contains("Could not read clones"));
     // The clone itself names its origin.
     lab.recorder.replace(
@@ -39,6 +48,9 @@ async fn clones_holds_and_snapshot_space_appear_without_a_helper() {
         ),
     );
     let (_, clone) = text(&lab.router, "/datasets/tank/media/photos", Some(&cookie)).await;
+    // These parts no longer add up to this dataset's used space.
+    assert!(clone.contains("Used <b>24.0 KiB"));
+    assert!(!clone.contains("Children <b>"));
     let origin = clone.split(r#"data-property="origin""#).nth(1).unwrap();
     assert!(origin[..origin.find("</tr>").unwrap()].contains("tank/media@daily"));
 }

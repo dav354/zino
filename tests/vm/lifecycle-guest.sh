@@ -179,7 +179,7 @@ zfs bookmark tank/media/docs@later tank/media/docs#send
 zfs destroy -- tank/media/docs@later
 for user in alice root; do
     probe "bookmarks-$user" "$user" "$zfs" "${marks[@]}"
-    probe "marked-deps-$user" "$user" "$zfs" get -jp -t filesystem,volume,snapshot -d 1 guid,origin,clones,userrefs,usedbysnapshots,encryptionroot -- tank/media/docs
+    probe "marked-deps-$user" "$user" "$zfs" get -jp -t filesystem,volume,snapshot -d 1 guid,origin,clones,userrefs,usedbysnapshots,usedbydataset,usedbychildren,usedbyrefreservation,encryptionroot -- tank/media/docs
     probe "dry-marked-$user" "$user" "$zfs" destroy -nvp -r -- tank/media/docs
 done
 probe rollback-marked root "$zfs" rollback -- tank/media/docs@a

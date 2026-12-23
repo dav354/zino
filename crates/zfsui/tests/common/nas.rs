@@ -469,9 +469,13 @@ impl State {
         let mut records = self.records(
             |name| name == wanted,
             |name, entry| {
+                let snapshots = entry.snapshots.values().map(|s| s.used).sum::<u64>();
                 json!({
                     "origin": plain(entry.origin.as_deref().unwrap_or("-")),
-                    "usedbysnapshots": plain(entry.snapshots.values().map(|s| s.used).sum::<u64>()),
+                    "usedbysnapshots": plain(snapshots),
+                    "usedbydataset": plain(entry.referenced),
+                    "usedbychildren": plain(self.used(name) - entry.referenced - snapshots),
+                    "usedbyrefreservation": plain(0),
                     "encryptionroot": plain(self.key(name).map_or("-", |(root, _)| root)),
                 })
             },

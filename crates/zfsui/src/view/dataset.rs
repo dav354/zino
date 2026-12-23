@@ -134,37 +134,42 @@ struct Part {
 }
 
 impl Space {
-    fn new(dataset: &Dataset, snapshots: Option<u64>, children: u64) -> Self {
+    fn new(dataset: &Dataset, dependencies: Option<&Dependencies>) -> Self {
         let used = dataset.used_bytes;
-        // Without the snapshot reading their share cannot be told apart.
-        let own = snapshots.map_or("Dataset and snapshots", |_| "This dataset");
         let total = u128::from(used) + u128::from(dataset.available_bytes);
-        let snapshots = snapshots.unwrap_or(0).min(used);
-        let children = children.min(used - snapshots);
+        let mut segments = Vec::new();
+        if let Some(d) = dependencies {
+            segments.extend([
+                ("This dataset", "data", d.used_by_dataset),
+                ("Snapshots", "snapshots", d.used_by_snapshots),
+                ("Children", "children", d.used_by_children),
+                ("Refreservation", "reserved", d.used_by_refreservation),
+            ]);
+        }
+        // The inventory and the breakdown can come from different transactions.
+        if segments.iter().map(|s| u128::from(s.2)).sum::<u128>() != u128::from(used) {
+            segments = vec![("Used", "data", used)];
+        }
+        segments.push(("Available", "available", dataset.available_bytes));
         let mut x = 0;
-        let parts = [
-            (own, "data", used - snapshots - children),
-            ("Snapshots", "snapshots", snapshots),
-            ("Children", "children", children),
-            ("Available", "available", dataset.available_bytes),
-        ]
-        .into_iter()
-        .filter(|(.., bytes)| *bytes > 0)
-        .map(|(label, class, bytes)| {
-            // Never invisible: a small share still gets a sliver.
-            let share = u128::from(bytes) * 1000 / total.max(1);
-            let width = u64::try_from(share).unwrap_or(1000).max(4);
-            let part = Part {
-                label,
-                class,
-                value: iec(bytes),
-                x,
-                width,
-            };
-            x += width;
-            part
-        })
-        .collect();
+        let parts = segments
+            .into_iter()
+            .filter(|(.., bytes)| *bytes > 0)
+            .map(|(label, class, bytes)| {
+                // Never invisible: a small share still gets a sliver.
+                let share = u128::from(bytes) * 1000 / total.max(1);
+                let width = u64::try_from(share).unwrap_or(1000).max(4);
+                let part = Part {
+                    label,
+                    class,
+                    value: iec(bytes),
+                    x,
+                    width,
+                };
+                x += width;
+                part
+            })
+            .collect();
         Self {
             parts,
             used: iec(used),
@@ -569,16 +574,6 @@ pub(crate) fn dataset(
     let locked = is_locked(dataset, props);
     let snapshots = snapshot_rows(selection.snapshots, dependencies);
     let (kind, icon) = kind(dataset);
-    let child_bytes = datasets
-        .data
-        .into_iter()
-        .flatten()
-        .filter(|(child, _)| {
-            let rest = child.strip_prefix(name).and_then(|c| c.strip_prefix('/'));
-            rest.is_some_and(|rest| !rest.contains('/'))
-        })
-        .map(|(_, child)| child.used_bytes)
-        .sum();
     let (actions, more) = actions(&changes, volume, locked, key_root);
     let mut facts = facts(dataset, dependencies);
     facts.extend(settings(props, settable).into_iter().map(|fact| {
@@ -612,11 +607,7 @@ pub(crate) fn dataset(
         actions,
         more,
         state,
-        space: Space::new(
-            dataset,
-            dependencies.map(|d| d.used_by_snapshots),
-            child_bytes,
-        ),
+        space: Space::new(dataset, dependencies),
         facts,
         children: datasets
             .data

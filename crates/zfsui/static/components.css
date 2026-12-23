@@ -689,6 +689,9 @@ ul.hint[data-maintenance-state] {
 .space .children {
   --part: color-mix(in srgb, var(--chart-read) 45%, var(--surface));
 }
+.space .reserved {
+  --part: color-mix(in srgb, var(--chart-write) 50%, var(--surface));
+}
 .space .available {
   --part: var(--track);
 }

@@ -317,6 +317,9 @@ pub struct Dependencies {
     /// The snapshot this dataset was cloned from.
     pub origin: Option<String>,
     pub used_by_snapshots: u64,
+    pub used_by_dataset: u64,
+    pub used_by_children: u64,
+    pub used_by_refreservation: u64,
     pub encryption_root: Option<String>,
     /// Clones and user holds per snapshot, keyed by full name.
     pub snapshots: BTreeMap<String, SnapshotDependencies>,
@@ -334,7 +337,7 @@ fn optional(value: &str) -> Option<String> {
 
 fn dependencies(capture: Capture<'_>, target: &str, guid: u64) -> Result<Dependencies, ReadError> {
     enum Entry {
-        Own(Option<String>, u64, Option<String>),
+        Own(Dependencies),
         Snapshot(SnapshotDependencies),
         /// A child dataset; `-d 1` includes them.
         Other,
@@ -344,11 +347,15 @@ fn dependencies(capture: Capture<'_>, target: &str, guid: u64) -> Result<Depende
             if found != guid || record.kind == "SNAPSHOT" {
                 return Err(ReadError::InconsistentIdentity);
             }
-            return Ok(Entry::Own(
-                optional(record.value("origin")?),
-                decimal(record.value("usedbysnapshots")?)?,
-                optional(record.value("encryptionroot")?),
-            ));
+            return Ok(Entry::Own(Dependencies {
+                origin: optional(record.value("origin")?),
+                used_by_snapshots: decimal(record.value("usedbysnapshots")?)?,
+                used_by_dataset: decimal(record.value("usedbydataset")?)?,
+                used_by_children: decimal(record.value("usedbychildren")?)?,
+                used_by_refreservation: decimal(record.value("usedbyrefreservation")?)?,
+                encryption_root: optional(record.value("encryptionroot")?),
+                snapshots: BTreeMap::new(),
+            }));
         }
         if record.kind != "SNAPSHOT" || record.snapshot_name()?.dataset.0 != target {
             return Ok(Entry::Other);
@@ -359,14 +366,7 @@ fn dependencies(capture: Capture<'_>, target: &str, guid: u64) -> Result<Depende
     let mut snapshots = BTreeMap::new();
     for (name, entry) in entries {
         match entry {
-            Entry::Own(origin, used_by_snapshots, encryption_root) => {
-                deps = Some(Dependencies {
-                    origin,
-                    used_by_snapshots,
-                    encryption_root,
-                    snapshots: BTreeMap::new(),
-                })
-            }
+            Entry::Own(own) => deps = Some(own),
             Entry::Snapshot(snapshot) => {
                 snapshots.insert(name, snapshot);
             }

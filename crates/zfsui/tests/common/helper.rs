@@ -336,7 +336,10 @@ pub fn dependencies(
         ("origin", origin),
         ("clones", "-"),
         ("userrefs", "-"),
-        ("usedbysnapshots", "1048576"),
+        ("usedbysnapshots", "4096"),
+        ("usedbydataset", "8192"),
+        ("usedbychildren", "32768"),
+        ("usedbyrefreservation", "4096"),
         ("encryptionroot", "-"),
     ] {
         props.insert(key.into(), property(value));

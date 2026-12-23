@@ -2,7 +2,7 @@
 
 ## Scope so far
 
-2.1: dependencies on the dataset page. 2.2: one plan store and typed confirmation. 2.3: creation and recursive resets. The [native probe](../../../tests/vm/README.md#dataset-lifecycle-for-03) now checks the exact dependency query as `alice` and root (`marked-deps`). Both saw the same dataset and snapshot. The inventory page with active holds and clones and no helper still needs browser acceptance in 2.8.
+2.1: dependencies on the dataset page. 2.2: one plan store and typed confirmation. 2.3: creation and recursive resets. The [native probe](../../../tests/vm/README.md#dataset-lifecycle-for-03) now checks the exact dependency query as `alice` and root (`marked-deps`). Both saw the same dataset, snapshot and four `usedby*` values. The reservation split and fallback to total usage when the readings disagree are fixture-only. The inventory page with active holds and clones and no helper still needs browser acceptance in 2.8.
 
 ## zfs-inventory
 

@@ -25,7 +25,7 @@ const JOURNALCTL: &str = "/usr/bin/journalctl";
 const JOURNAL_FIELDS: &str = "--output-fields=MESSAGE,UNIT,MESSAGE_ID,_UID,_PID";
 const DATASET_COLUMNS: &str = "name,guid,type,used,available,referenced,mounted,mountpoint,volsize";
 const DATASET_PROPERTIES: &str = "guid,compression,quota,encryption,keystatus";
-const DEPENDENCIES: &str = "guid,origin,clones,userrefs,usedbysnapshots,encryptionroot";
+const DEPENDENCIES: &str = "guid,origin,clones,userrefs,usedbysnapshots,usedbydataset,usedbychildren,usedbyrefreservation,encryptionroot";
 const SETTABLE: &str = "guid,compression,atime,recordsize,sync,quota,reservation";
 const DEFAULT_QUOTAS: &str = "guid,defaultuserquota,defaultgroupquota";
 /// Read by the helper before a large record size; not a [`Query`].
