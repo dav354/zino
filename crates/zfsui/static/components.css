@@ -148,6 +148,7 @@ tbody tr:hover {
 }
 .num {
   text-align: right;
+  white-space: nowrap;
 }
 /* Words and sizes share this column, so sizes align with the words. */
 [data-property] .num {

@@ -187,7 +187,6 @@ pub(super) struct ChildRow {
     pub(super) href: String,
     pub(super) kind: &'static str,
     pub(super) used: String,
-    pub(super) available: String,
     pub(super) referenced: String,
     pub(super) state: State,
 }
@@ -376,7 +375,6 @@ pub(super) fn children(
                 href: href("/datasets/", name),
                 kind: kind(dataset).0,
                 used: iec(dataset.used_bytes),
-                available: iec(dataset.available_bytes),
                 referenced: iec(dataset.referenced_bytes),
                 state: state(dataset, properties.and_then(|p| p.get(name))),
             })

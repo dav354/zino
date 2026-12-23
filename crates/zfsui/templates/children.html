@@ -5,7 +5,6 @@
       <th>Type</th>
       <th class="num">Used</th>
       <th class="num">Referenced</th>
-      <th class="num">Available</th>
       <th>State</th>
     </tr>
   </thead>
@@ -16,7 +15,6 @@
       <td>{{ child.kind }}</td>
       <td class="num">{{ child.used }}</td>
       <td class="num">{{ child.referenced }}</td>
-      <td class="num">{{ child.available }}</td>
       <td class="{{ child.state.class }}">{{ child.state.text }}</td>
     </tr>
     {% endfor %}

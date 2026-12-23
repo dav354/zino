@@ -1125,3 +1125,30 @@ for (const [appearance, width] of [
     await page.close();
   });
 }
+
+// Views that no other test changes. Update the images with --update-snapshots.
+for (const appearance of ["light", "dark"]) {
+  test(`pages look as reviewed in ${appearance}`, async ({ browser }) => {
+    const context = await browser.newContext({
+      colorScheme: appearance,
+      viewport: { width: 1280, height: 900 },
+    });
+    const page = await context.newPage();
+    const matches = (part, name) =>
+      expect.soft(part).toHaveScreenshot(`${name}-${appearance}.png`, {
+        mask: [page.locator("time")],
+      });
+    await page.goto("/settings");
+    await matches(page.locator("main"), "settings");
+    await page.goto("/datasets/demo-media/library");
+    await matches(page.locator("main"), "dataset");
+    await page.locator("#edit-recordsize").click();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog.locator("h1")).toBeVisible();
+    await matches(dialog, "property");
+    await context.clearCookies();
+    await page.goto("/login");
+    await matches(page, "sign-in");
+    await context.close();
+  });
+}

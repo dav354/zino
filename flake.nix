@@ -106,6 +106,8 @@
             pkgs.qemu_kvm
             pkgs.xorriso
           ];
+          # One font, so that screenshots match on every machine.
+          FONTCONFIG_FILE = pkgs.makeFontsConf {fontDirectories = [pkgs.dejavu_fonts];};
           # Accessibility rules that the browser tests run inside each page (MPL-2.0).
           ZFSUI_AXE = "${pkgs.fetchzip {
             url = "https://registry.npmjs.org/axe-core/-/axe-core-4.11.0.tgz";
