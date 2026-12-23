@@ -366,6 +366,15 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_dry_run_ends_with_its_only_estimate() {
+        let text = "destroy\ta@b\nreclaim\t1\n";
+        assert!(dry_run(success(text)).is_ok());
+        for more in ["reclaim\t2\n", "destroy\ta@c\n"] {
+            assert!(dry_run(success(&format!("{text}{more}"))).is_err());
+        }
+    }
+
     proptest! {
         #[test]
         fn a_dry_run_reports_exactly_its_targets(

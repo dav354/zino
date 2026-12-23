@@ -157,14 +157,15 @@ async fn bookmarks_block_both_planning_and_apply_with_independent_readings() {
     new["datasets"]["tank/media/photos#same"]["createtxg"] = json!("12");
     new["datasets"]["tank/media/photos#same"]["properties"]["createtxg"] = native("12");
     // The helper must refuse a new bookmark or an unreadable query even if serve still sees the old state.
-    for reading in [
-        common::ok(&serde_json::to_vec(&new).unwrap()),
-        Run::Error(zfsui::zpool::ReadError::Denied),
+    for (reading, code) in [
+        (common::ok(&serde_json::to_vec(&new).unwrap()), "stale"),
+        (Run::Error(zfsui::zpool::ReadError::Denied), "status_failed"),
     ] {
         let (_, page) = review(&lab, &cookie, ROLLBACK).await;
         lab.root.set(Query::Bookmarks(PHOTOS.into()), reading);
-        let (status, _) = apply(&lab, &cookie, &page, FIRST).await;
+        let (status, page) = apply(&lab, &cookie, &page, FIRST).await;
         assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(reason(&page), code);
     }
     assert!(lab.root.commands().is_empty());
 }
@@ -329,4 +330,85 @@ async fn a_recursive_destroy_leaves_other_snapshots_of_the_tree_alone() {
     let (status, page) = apply(&lab, &cookie, &page, FULL).await;
     assert_eq!(status, StatusCode::OK, "{page}");
     assert_eq!(lab.root.commands(), [["destroy", "-r", "--", FULL]]);
+}
+
+#[tokio::test]
+async fn a_rollback_is_done_only_when_the_selected_snapshot_is_the_latest() {
+    const NEWER: &str = "tank/media/photos@newer";
+    type After = fn(&Lab);
+    let cases: [(&str, After, Option<&str>); 4] = [
+        ("only the selected snapshot is left", |_| (), None),
+        (
+            "a newer snapshot appeared",
+            |lab| lab.root.after(state(PHOTOS, false), rows(&[FIRST, NEWER])),
+            Some("unverified"),
+        ),
+        (
+            "another snapshot has the name",
+            |lab| {
+                let Run::Success { stdout, stderr } = rows(&[FIRST]) else {
+                    unreachable!()
+                };
+                let text = String::from_utf8(stdout).unwrap();
+                let stdout = text.replace("\"1000\"", "\"7\"").into_bytes();
+                let replaced = Run::Success { stdout, stderr };
+                lab.root.after(state(PHOTOS, false), replaced);
+            },
+            Some("unverified"),
+        ),
+        (
+            "another dataset has the name",
+            |lab| {
+                let fake = Fake::inventory(&["idle"]);
+                fake.edit(Query::DatasetList, |doc| {
+                    doc["datasets"][PHOTOS]["properties"]["guid"]["value"] = json!("7");
+                });
+                lab.root
+                    .after(Query::DatasetList, fake.reading(&Query::DatasetList));
+            },
+            Some("unverified"),
+        ),
+    ];
+    for (case, after, code) in cases {
+        let lab = leaf();
+        let cookie = session(&lab.router).await;
+        let (_, page) = review(&lab, &cookie, ROLLBACK).await;
+        lab.root.after(state(PHOTOS, false), rows(&[FIRST]));
+        after(&lab);
+        let (status, page) = apply(&lab, &cookie, &page, FIRST).await;
+        match code {
+            None => assert_eq!(status, StatusCode::OK, "{case}: {page}"),
+            Some(code) => assert_eq!(reason(&page), code, "{case}"),
+        }
+        assert_eq!(lab.root.commands(), [["rollback", "-r", "--", FIRST]]);
+    }
+}
+
+#[tokio::test]
+async fn a_forged_plan_cannot_destroy_another_dataset_than_it_names() {
+    use zfsui::change::{Destructive, DestructiveAction, Target};
+    use zfsui::helper::{self, DatasetOp, DatasetRequest, Reason};
+    let lab = leaf();
+    for action in [
+        DestructiveAction::Dataset("tank/volume".into()),
+        DestructiveAction::Rollback("tank/volume@daily".into()),
+        DestructiveAction::Dataset(FIRST.into()),
+    ] {
+        let forged = Destructive {
+            action,
+            dataset: Target {
+                name: PHOTOS.into(),
+                guid: "1".into(),
+            },
+            snapshots: Vec::new(),
+            rollback_to: None,
+            reclaim: None,
+        };
+        let request = DatasetRequest::new(media(), DatasetOp::Destructive(forged));
+        let body = serde_json::to_vec(&request).unwrap();
+        let grants = granted(Some(&media()));
+        let response = helper::handle(lab.root.as_ref(), false, &grants, &body).await;
+        assert_eq!(response.reason, Some(Reason::BadRequest));
+    }
+    assert!(lab.root.commands().is_empty());
 }

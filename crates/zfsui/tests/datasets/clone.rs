@@ -238,3 +238,33 @@ async fn helper_requires_the_destination_to_be_inside_the_same_grant() {
     assert_eq!(response.reason, Some(Reason::NotGranted));
     assert!(lab.root.commands().is_empty());
 }
+
+#[tokio::test]
+async fn the_helper_says_why_a_reviewed_clone_no_longer_fits() {
+    type Later = fn(&Lab);
+    let cases: [(&str, Later); 2] = [
+        ("exists", |lab| {
+            lab.root.edit(Query::DatasetList, |doc| {
+                let mut row = doc["datasets"]["tank/media/photos"].clone();
+                row["name"] = json!(DEST);
+                row["properties"]["guid"]["value"] = json!("4242");
+                doc["datasets"][DEST] = row;
+            });
+        }),
+        ("status_failed", |lab| {
+            let denied = Run::Error(zfsui::zpool::ReadError::Denied);
+            lab.root.set(Query::Snapshots("tank/media".into()), denied);
+        }),
+    ];
+    for (code, later) in cases {
+        let lab = with_snapshot();
+        let cookie = session(&lab.router).await;
+        let (_, page) = lab.post("/changes/clone", Some(&cookie), BODY).await;
+        // Only the helper sees the change; `serve` still has the reviewed state.
+        later(&lab);
+        let submit = format!("plan={}", plan_id(&page));
+        let (_, page) = lab.post("/changes/apply", Some(&cookie), &submit).await;
+        assert_eq!(reason(&page), code);
+        assert!(lab.root.commands().is_empty());
+    }
+}
