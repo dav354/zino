@@ -11,7 +11,7 @@ export DEBIAN_FRONTEND=noninteractive LC_ALL=C
 printf 'deb https://deb.debian.org/debian trixie contrib\n' >/etc/apt/sources.list.d/zfs.list
 apt-get update -o APT::Update::Error-Mode=any
 apt-get install -y --no-install-recommends "linux-headers-$(uname -r)" zfs-dkms zfsutils-linux zfs-zed smartmontools \
-    jq python3 socat strace sudo dmsetup openssh-client openssh-server pamtester cargo-web rustc-web libpam0g-dev
+    jq python3 socat strace sudo dmsetup openssh-client openssh-server pamtester rsync acl cargo-web rustc-web libpam0g-dev
 apt-get clean
 # Scenarios load the module themselves, with their own parameters.
 modinfo zfs >/dev/null

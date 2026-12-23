@@ -108,7 +108,7 @@ Playwright starts the [invented NAS](../../crates/zfsui/examples/nas.rs) on `127
 
 ## The explorer end to end
 
-`capture.py e2e` runs six scenarios, each in a fresh guest with its own storage. A Playwright file in [tests/e2e](../e2e/) drives the [scenario class](guest/scenarios.py) of the same name:
+`capture.py e2e` runs seven scenarios, each in a fresh guest with its own storage. A Playwright file in [tests/e2e](../e2e/) drives the [scenario class](guest/scenarios.py) of the same name:
 
 | Scenario           | What the browser and native state must agree on                                                                                                                                                       |
 | ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -117,6 +117,7 @@ Playwright starts the [invented NAS](../../crates/zfsui/examples/nas.rs) on `127
 | `e2e-datasets`     | Grant boundary, `zfsui plan`, snapshots, properties, creation, recursive reset, clone and a replaced grant root                                                                                       |
 | `e2e-lifecycle`    | Comparison, refused and verified file restores, destruction, holds, bookmarks, deferred origins and rollback                                                                                          |
 | `e2e-keys`         | Encrypted creation, load, unload and change with passphrases and a key file, without key material in pages, logs, arguments, history or the journal                                                   |
+| `e2e-files`        | Existing files copied to a new record size with a busy writer, a waiting reader and a stop, then compressed anew, with hard links, ACLs, attributes, owners and times compared                        |
 | `e2e-interruption` | A native write outlives a helper stopped by Ctrl-C, a closed terminal or SIGKILL, and the next helper refuses a second write ([ADR 0035](../../docs/decisions/0035-writes-survive-helper-restart.md)) |
 
 The guest creates `tank` and an account `alice` with a random password shared only with Playwright, and starts `zfsui serve` as `alice` on the forwarded port. `socat` stands in for an SSH tunnel: QEMU forwards the host port to it, and it connects to zfsui's loopback listener. The guest then reads `zpool list -jp` as root, independently of zfsui, and hands that reading to the host.

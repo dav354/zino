@@ -143,6 +143,53 @@ op=dataset.load-key dataset=tank/media/key-file result=done
             "op=dataset.load-key dataset=tank/media/private result=key_unchanged": 2
         },
     ),
+    # A refused, a stopped and a completed copy, then a new compression.
+    "files": Expected(
+        writes=lines("""
+zfs create -o canmount=noauto -o mountpoint=/run/zfsui/copy/JOB -o recordsize=1048576 -o casesensitivity=sensitive -o normalization=none -o utf8only=off -o acltype=posix -o compression=off -o quota=104857600 -- tank/media/library-new
+zfs destroy -r -- tank/media/library-new
+zfs create -o canmount=noauto -o mountpoint=/run/zfsui/copy/JOB -o recordsize=1048576 -o casesensitivity=sensitive -o normalization=none -o utf8only=off -o acltype=posix -o compression=off -o quota=104857600 -- tank/media/library-new
+zfs set -- canmount=noauto tank/media/library
+zfs rename -- tank/media/library tank/media/library-old
+zfs rename -- tank/media/library-new tank/media/library
+zfs inherit -- mountpoint tank/media/library
+zfs set -- canmount=on tank/media/library
+zfs set -- compression=zstd tank/media/library
+"""),
+        properties=lines("""
+> tank/media/library-new\tquota\t100M\tlocal
+> tank/media/library-new\trecordsize\t1M\tlocal
+> tank/media/library-new\tmountpoint\t/run/zfsui/copy/JOB\tlocal
+> tank/media/library-new\tcompression\toff\tlocal
+> tank/media/library-new\tcanmount\tnoauto\tlocal
+> tank/media/library-new\tacltype\tposix\tlocal
+< tank/media/library-new\tmountpoint\t/run/zfsui/copy/JOB\tlocal
+> tank/media/library-new\tmountpoint\t/run/zfsui/copy/JOB\tlocal
+> tank/media/library\trecordsize\t1M\tlocal
+> tank/media/library\tcanmount\ton\tlocal
+< tank/media/library-new\tquota\t100M\tlocal
+< tank/media/library-new\trecordsize\t1M\tlocal
+< tank/media/library-new\tmountpoint\t/run/zfsui/copy/JOB\tlocal
+< tank/media/library-new\tcompression\toff\tlocal
+< tank/media/library-new\tcanmount\tnoauto\tlocal
+< tank/media/library-new\tacltype\tposix\tlocal
+> tank/media/library-old\tquota\t100M\tlocal
+> tank/media/library-old\tcompression\toff\tlocal
+> tank/media/library-old\tcanmount\tnoauto\tlocal
+> tank/media/library-old\tacltype\tposix\tlocal
+< tank/media/library\tcompression\toff\tlocal
+> tank/media/library\tcompression\tzstd\tlocal
+"""),
+        features=activated("feature@large_blocks"),
+        logged=lines("""
+job dataset=tank/media/library result=in_use
+job dataset=tank/media/library result=stopped
+job dataset=tank/media/library result=done
+op=dataset.stop_job dataset=tank/media/library result=done
+op=dataset.set dataset=tank/media/library property=compression result=done
+"""),
+        counted={"op=dataset.copy dataset=tank/media/library result=done": 3},
+    ),
     # The three interrupted snapshots end inside a harness step; the browser checks them.
     "interruption": Expected(
         counted={
@@ -153,9 +200,14 @@ op=dataset.load-key dataset=tank/media/key-file result=done
 }
 
 
+def unnumbered(line):
+    """A line without the number of the job."""
+    return re.sub(r"/run/zfsui/copy/[0-9]+", "/run/zfsui/copy/JOB", line)
+
+
 def command(line):
     """A pool history line without its time and with the validated key descriptor hidden."""
-    line = re.sub(r"^> [0-9.:-]+ ", "", line)
+    line = re.sub(r"^> [0-9.:-]+ ", "", unnumbered(line))
     return re.sub(r"file:///proc/[0-9]+/fd/[0-9]+", "file://validated", line)
 
 
@@ -182,7 +234,8 @@ def check_report(report, expected):
         equal(report["drift"], [])
         assert report["storage_unchanged"] is True
         equal([command(line) for line in report["allowed_writes"]], expected.writes)
-        equal(report["allowed_properties"], expected.properties)
+        changed = [unnumbered(line) for line in report["allowed_properties"]]
+        equal(changed, expected.properties)
         equal(report["allowed_features"], expected.features)
 
     with expect("no watched file changed"):

@@ -1,5 +1,6 @@
 """What every browser scenario in the guest shares: accounts, storage, zfsui and the report."""
 
+import hashlib
 import json
 import os
 import pwd
@@ -66,6 +67,36 @@ def terminate(process):
 def spawn_in(directory):
     """Keep a filesystem busy until the process is killed."""
     return subprocess.Popen(["sleep", "600"], cwd=directory)
+
+
+def manifest(directory):
+    """Everything a copy of the files must keep."""
+    shared = {}
+    entries = {}
+    for path in sorted(directory.rglob("*")):
+        facts = path.lstat()
+        name = str(path.relative_to(directory))
+        shared.setdefault(facts.st_ino, []).append(name)
+        attributes = {
+            key: os.getxattr(path, key, follow_symlinks=False).hex()
+            for key in os.listxattr(path, follow_symlinks=False)
+        }
+        content = None
+        if path.is_symlink():
+            content = str(path.readlink())
+        elif path.is_file():
+            content = hashlib.sha256(path.read_bytes()).hexdigest()
+        entries[name] = (
+            facts.st_mode,
+            facts.st_uid,
+            facts.st_gid,
+            facts.st_size,
+            facts.st_mtime_ns,
+            attributes,
+            content,
+        )
+    links = sorted(names for names in shared.values() if len(names) > 1)
+    return entries, links
 
 
 def trace(pid, options, log):
@@ -229,20 +260,23 @@ class Drift:
 
     WRITE = re.compile(
         r"> [0-9.:-]+ (zpool (scrub|trim)( -[psc])? -- tank|zpool scrub -e -- worn"
-        r"|zfs (snapshot|set|inherit( -r)?|create .*|clone|destroy( -r)?|rollback( -r)?"
+        r"|zfs (snapshot|set|inherit( -r)?|create .*|clone|rename|destroy( -r)?|rollback( -r)?"
         r"|change-key .*|load-key( -L file:///proc/[0-9]+/fd/[0-9]+)?|unload-key) -- .*)"
     )
     PROPERTY = re.compile(
         r"[<>] tank/media(/[^\t]+)?\t"
-        r"(compression|atime|recordsize|sync|quota|reservation|volsize|refreservation)\t.*"
+        r"(compression|atime|recordsize|sync|quota|reservation|volsize|refreservation"
+        r"|acltype|canmount|mountpoint)\t.*"
         r"|> tank/media/private\tkeylocation\t.*"
     )
     FEATURE = re.compile(
-        r"< tank\tfeature@(livelist|encryption)\tenabled\tlocal"
-        r"|> tank\tfeature@(livelist|encryption)\tactive\tlocal"
+        r"< tank\tfeature@(livelist|encryption|large_blocks)\tenabled\tlocal"
+        r"|> tank\tfeature@(livelist|encryption|large_blocks)\tactive\tlocal"
     )
+    # The last one follows the intent log, not a command.
     ACCOUNTING = re.compile(
-        r"\s(allocated|free|capacity|fragmentation|freeing|leaked|load_guid|expandsize)\s"
+        r"\s(allocated|free|capacity|fragmentation|freeing|leaked|load_guid|expandsize"
+        r"|feature@zilsaxattr)\s"
     )
     WATCHED = "/etc /home/alice /usr/local"
     MARKER = Path("/run/marker")

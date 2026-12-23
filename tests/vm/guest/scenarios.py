@@ -22,6 +22,7 @@ from harness import (
     as_user,
     document,
     exit_code,
+    manifest,
     output,
     prepare_media,
     run,
@@ -341,6 +342,69 @@ class Keys(Granted):
         self.finish_trace(self.key_tracer)
 
 
+class Files(Granted):
+    """Existing files get a new record size or compression while programs use them."""
+
+    LIBRARY = MEDIA / "library"
+
+    def prepare(self):
+        super().prepare()
+        run(
+            "zfs create -o compression=off -o acltype=posix -o quota=100M "
+            "tank/media/library"
+        )
+        files = self.LIBRARY
+        (files / "many").mkdir(mode=0o750)
+        (files / "text").write_bytes(b"zfsui rewrites this line.\n" * 400_000)
+        (files / "random").write_bytes(os.urandom(6 << 20))
+        for number in range(200):
+            (files / f"many/{number}").write_text(f"{number}\n")
+        with (files / "sparse").open("wb") as sparse:
+            sparse.truncate(64 << 20)
+        (files / "hard link").hardlink_to(files / "random")
+        (files / "symlink").symlink_to("many/1")
+        os.setxattr(files / "text", "user.origin", b"kept")
+        run(["setfacl", "-m", "u:alice:r", str(files / "text")])
+        os.chown(files / "many/2", 1234, 1235)
+        (files / "many/2").chmod(0o4711)
+        os.utime(files / "many/3", ns=(1, 1_234_567_890_123_456_789))
+        run("zpool sync tank")
+        self.before = manifest(files)
+        self.size = self.used()
+
+    @staticmethod
+    def used():
+        return int(output("zfs get -Hpo value used tank/media/library"))
+
+    def step_write(self):
+        self.writer = (self.LIBRARY / "text").open("ab")
+
+    def step_read(self):
+        self.writer.close()
+        self.check_files()
+        # The original is writable again after the refused attempt.
+        (self.LIBRARY / "probe").touch()
+        (self.LIBRARY / "probe").unlink()
+        self.reader = spawn_in(self.LIBRARY)
+
+    def step_leave(self):
+        self.check_files()
+        terminate(self.reader)
+
+    def step_check(self):
+        self.check_files()
+
+    def step_smaller(self):
+        self.check_files()
+        run("zpool sync tank")
+        if self.used() > self.size - (8 << 20):
+            raise RuntimeError("the existing files were not compressed")
+
+    def check_files(self):
+        if manifest(self.LIBRARY) != self.before:
+            raise RuntimeError("the files or their attributes changed")
+
+
 SLOW = Path("/opt/slow")  # /run is noexec.
 WRAPPER = f"""\
 #!/bin/bash
@@ -442,5 +506,6 @@ SCENARIOS = {
     "datasets": Datasets,
     "lifecycle": Lifecycle,
     "keys": Keys,
+    "files": Files,
     "interruption": Interruption,
 }
