@@ -154,6 +154,8 @@ async fn a_new_record_size_copies_compares_and_swaps() {
         site.nas
             .by_hand(&format!("set -- org.example:note=mine {PHOTOS}"))
     );
+    assert!(site.nas.by_hand(&format!("set -- sharenfs=on {PHOTOS}")));
+    assert!(site.nas.by_hand(&format!("set -- readonly=off {PHOTOS}")));
     let (status, review) = site.post("/changes/property", &copying()).await;
     assert_eq!(status, StatusCode::OK, "{review}");
     for told in ["raw-new", "raw-old", "read-only", "128K", "1M", "rsync"] {
@@ -165,17 +167,19 @@ async fn a_new_record_size_copies_compares_and_swaps() {
     site.job(|job| job.step == JobStep::Waiting).await;
     assert_eq!(site.ended().await, JobResult::Done);
     let ran = site.nas.ran();
-    let create = &ran[3];
+    let create = &ran[5];
     for option in [
         "-o canmount=noauto -o mountpoint=/run/zino/copy/",
         "-o recordsize=1048576",
         "-o casesensitivity=sensitive",
         "-o quota=8796093022208",
         "-o org.example:note=mine",
+        "-o readonly=off",
     ] {
         assert!(create.contains(option), "{create}");
     }
-    assert_eq!(ran[2], format!("mount -o remount,ro -- {PHOTOS}"));
+    assert!(!create.contains("sharenfs"), "{create}");
+    assert_eq!(ran[4], format!("mount -o remount,ro -- {PHOTOS}"));
     let rest = [
         "mount -- demo-media/photos/raw-new",
         "copy /srv/media/photos/raw demo-media/photos/raw-new",
@@ -188,9 +192,11 @@ async fn a_new_record_size_copies_compares_and_swaps() {
         "rename -- demo-media/photos/raw-new demo-media/photos/raw",
         "inherit -- mountpoint demo-media/photos/raw",
         "set -- canmount=on demo-media/photos/raw",
+        "set -- sharenfs=on demo-media/photos/raw",
         "mount -- demo-media/photos/raw",
+        "share -- demo-media/photos/raw",
     ];
-    assert_eq!(ran[4..], rest);
+    assert_eq!(ran[6..], rest);
     let page = site.get(&format!("/datasets/{PHOTOS}")).await;
     assert!(page.contains("1.0 MiB") && page.contains("/srv/media/photos/raw<"));
     let kept = site.get(&format!("/datasets/{PHOTOS}-old")).await;
@@ -228,6 +234,43 @@ async fn a_failed_copy_leaves_the_original_writable_in_its_place() {
         site.nas.trouble(Trouble::default());
         assert!(site.unchanged().await, "{reason:?}: {:?}", site.nas.ran());
     }
+}
+
+#[tokio::test]
+async fn a_shared_dataset_is_shared_again() {
+    let share = format!("share -- {PHOTOS}");
+    for (commands, result) in [
+        (
+            vec!["rename -- demo-media/photos/raw-new".into()],
+            JobResult::Failed(Reason::CommandFailed),
+        ),
+        (vec![share.clone()], JobResult::Failed(Reason::NotShared)),
+    ] {
+        let site = Site::open(Trouble {
+            commands,
+            ..Trouble::default()
+        })
+        .await;
+        assert!(site.nas.by_hand(&format!("set -- sharenfs=on {PHOTOS}")));
+        site.apply("/changes/property", &copying()).await;
+        assert_eq!(site.ended().await, result);
+        assert_eq!(site.nas.ran().last(), Some(&share));
+    }
+}
+
+#[tokio::test]
+async fn a_property_changed_meanwhile_is_not_lost() {
+    let site = Site::open(Trouble {
+        time: Duration::from_millis(300),
+        ..Trouble::default()
+    })
+    .await;
+    site.apply("/changes/property", &copying()).await;
+    site.job(|job| job.step == JobStep::Copying).await;
+    let limited = format!("set -- quota=8796093022208 {PHOTOS}");
+    assert!(site.nas.by_hand(&limited));
+    assert_eq!(site.ended().await, JobResult::Failed(Reason::Stale));
+    assert!(site.unchanged().await);
 }
 
 #[tokio::test]

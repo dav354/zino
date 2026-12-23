@@ -504,6 +504,9 @@ impl State {
                 plain(self.value(name, Setting::DefaultUserQuota).0),
             );
             for (name, value) in &entry.other {
+                if name == "readonly" && entry.read_only {
+                    continue;
+                }
                 add(name, field(value, &Source::Local));
             }
             all.into()
@@ -947,6 +950,7 @@ impl State {
                     "unload-key" => entry.key = Some(false),
                     "change-key" => {}
                     "mount" => entry.unmounted = false,
+                    "share" => return !entry.unmounted,
                     "unmount" => (entry.unmounted, entry.read_only) = (true, false),
                     _ => return false,
                 }

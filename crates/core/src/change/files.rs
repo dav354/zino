@@ -46,9 +46,8 @@ pub enum FilesBlocked {
 
 /// What the copy does not take over as it is: chosen anew, set after the swap or bound to
 /// the encryption root.
-const NOT_COPIED: [&str; 9] = [
+const NOT_COPIED: [&str; 8] = [
     "recordsize",
-    "readonly",
     "mountpoint",
     "canmount",
     "encryption",
@@ -57,7 +56,7 @@ const NOT_COPIED: [&str; 9] = [
     "pbkdf2iters",
     "version",
 ];
-/// These would share the unfinished copy, so they follow after the swap.
+/// Sharing a dataset is for its users, so these follow after the swap.
 const SHARES: [&str; 2] = ["sharenfs", "sharesmb"];
 /// Fixed at creation; OpenZFS reports no source for them.
 const AT_CREATION: [&str; 3] = ["casesensitivity", "normalization", "utf8only"];
@@ -218,6 +217,19 @@ impl PlannedFiles {
         self.source.value("mountpoint").unwrap_or_default()
     }
 
+    /// Whether the original still has the properties that the copy was created with.
+    pub fn same_settings(&self, now: &AllProperties) -> bool {
+        self.source.settings().eq(now.settings())
+    }
+
+    /// Whether OpenZFS shares the dataset. Unmounting ends that, and mounting does not bring it
+    /// back.
+    pub fn shared(&self) -> bool {
+        SHARES
+            .iter()
+            .any(|share| self.source.value(share).is_some_and(|value| value != "off"))
+    }
+
     /// Create the copy with everything set on the original, mounted at `at` only by hand.
     pub fn create(&self, at: &str) -> Vec<String> {
         let FileAction::Recordsize(size) = &self.work.action else {
@@ -246,10 +258,7 @@ impl PlannedFiles {
         let mut args = args(&["set", "--"]);
         args.extend(
             self.source
-                .values()
-                .filter(|(name, value)| {
-                    name.starts_with("default") && name.ends_with("quota") && *value != "0"
-                })
+                .default_quotas()
                 .map(|(name, value)| set(name, value)),
         );
         (args.len() > 2).then(|| {
@@ -313,6 +322,18 @@ impl AllProperties {
     fn local(&self) -> impl Iterator<Item = (&str, &str)> {
         self.values()
             .filter(|(name, _)| self.set_here(name).is_some())
+    }
+
+    fn default_quotas(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.values().filter(|(name, value)| {
+            name.starts_with("default") && name.ends_with("quota") && *value != "0"
+        })
+    }
+
+    /// What an operator set here. The remount hides the source of `readonly`.
+    fn settings(&self) -> impl Iterator<Item = (&str, &str)> {
+        let local = self.local().filter(|(name, _)| *name != "readonly");
+        local.chain(self.default_quotas())
     }
 }
 

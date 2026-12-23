@@ -14,6 +14,7 @@ use std::collections::BTreeMap;
 use zino_core::change::{Job, Passphrase, in_subtree};
 use zino_core::format::rfc3339;
 use zino_core::query::Runner;
+use zino_core::reason::Reason;
 use zino_helper::{Grant, Payload};
 
 /// Add the pool checks and the text of the review to a plan.
@@ -227,6 +228,10 @@ async fn run<R: Runner, V: Verifier>(
     let (state, note) = messages::outcome(applied.result.as_ref(), work.kind(), &dataset);
     if let Some(job) = applied.evidence.iter().find_map(started) {
         app.show(job);
+        tokio::spawn(app.clone().follow());
+    }
+    // Started before this server could ask, so it is not in the task panel yet.
+    if let Err(Problem::Helper(Reason::JobRunning)) = applied.result {
         tokio::spawn(app.clone().follow());
     }
     if applied.result.is_err() || operation.is_some() {

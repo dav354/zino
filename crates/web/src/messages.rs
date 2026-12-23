@@ -71,6 +71,7 @@ pub(crate) fn reason_code(reason: Reason) -> &'static str {
         Reason::CopyDiffers => "copy_differs",
         Reason::PartlySwapped => "partly_swapped",
         Reason::NotRestored => "not_restored",
+        Reason::NotShared => "not_shared",
     }
 }
 
@@ -190,6 +191,9 @@ pub(crate) fn reason(reason: Reason, kind: Kind) -> &'static str {
         }
         (Reason::NotRestored, _) => {
             "The original is unchanged but may still be read-only or not mounted."
+        }
+        (Reason::NotShared, _) => {
+            "The dataset is in its place, but OpenZFS could not share it again. Run zfs share for it."
         }
         (Reason::WrongPeer, _) => "The helper serves a different account.",
         (
@@ -411,7 +415,19 @@ pub(crate) fn job(job: &Job) -> (Outcome, String) {
             Outcome::Cancelled,
             "Files that were already rewritten stay that way.".into(),
         ),
+        JobResult::Failed(Reason::Stale) if copying => (
+            Outcome::Failed,
+            format!(
+                "{name} changed during the work, so it was not replaced. Destroy {copy}, if it exists, before trying again."
+            ),
+        ),
         JobResult::Failed(why) => (Outcome::Failed, reason(why, Kind::Files).into()),
+        JobResult::Unknown if job.step == JobStep::Swapping => (
+            Outcome::Unknown,
+            format!(
+                "The helper stopped while swapping the names. No data was removed. Check which of {name}, {copy} and {original} exist and whether {name} is mounted."
+            ),
+        ),
         JobResult::Unknown if copying => (
             Outcome::Unknown,
             format!(
@@ -560,6 +576,7 @@ mod tests {
             Reason::CopyDiffers,
             Reason::PartlySwapped,
             Reason::NotRestored,
+            Reason::NotShared,
         ] {
             assert_eq!(
                 serde_json::to_value(reason).unwrap(),

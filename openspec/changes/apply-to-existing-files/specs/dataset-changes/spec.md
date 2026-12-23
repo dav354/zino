@@ -23,6 +23,16 @@ The explorer SHALL copy a filesystem to a new one with the chosen record size, c
 - **WHEN** the copy matches the original
 - **THEN** the new filesystem has the name, mountpoint and local properties of the original, which stays unmounted under a name ending in `-old`
 
+#### Scenario: Shared dataset
+
+- **WHEN** OpenZFS shares the original over NFS or SMB
+- **THEN** the copy is not shared before the swap, and the dataset is shared again after the swap or a failed swap
+
+#### Scenario: Property changed during the work
+
+- **WHEN** a property of the original changes before the swap
+- **THEN** the work fails, and the original keeps its name and the change
+
 #### Scenario: Copy fails or differs
 
 - **WHEN** a step fails, or the comparison finds a difference

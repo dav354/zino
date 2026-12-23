@@ -101,17 +101,13 @@ impl Jobs {
     /// The running or the last job.
     fn last(&self) -> Option<Job> {
         let file = File::open(&self.path).ok()?;
+        let before = record(&file)?;
         let held = held(&file);
+        // A job may have ended or started meanwhile. Otherwise nobody saw the end of this one.
         let mut last = record(&file)?;
-        if last.result.is_some() || held {
-            return Some(last);
+        if last.result.is_none() && !held && last.id == before.id {
+            last.result = Some(JobResult::Unknown);
         }
-        // It may have ended between the two readings. Otherwise nobody saw its end.
-        let again = record(&file)?;
-        if again.id != last.id || again.result.is_some() {
-            return Some(again);
-        }
-        last.result = Some(JobResult::Unknown);
         Some(last)
     }
 
@@ -412,7 +408,10 @@ async fn copy(root: &impl Root, lock: &WriteLock, running: &mut Running) -> Resu
     let result = match copied.await {
         Ok(writing) => {
             running.step(JobStep::Swapping);
-            swap(root, &writing, running, &planned).await
+            match swap(root, &writing, running, &planned).await {
+                Ok(()) => return Ok(share(root, &writing, &planned).await?),
+                failed => failed,
+            }
         }
         Err(halt) => Err(halt),
     };
@@ -464,8 +463,11 @@ async fn release(
         let writing = writing(lock, running).await?;
         let now = root.read(Query::AllProperties(name.into())).await;
         let now = dataset::all_properties(now.capture(), name).map_err(|_| Reason::StatusFailed)?;
-        // Writable again means that the copy may be out of date.
-        if now.guid != planned.source.guid || now.value("readonly") != Some("on") {
+        // Otherwise the copy may be out of date.
+        if now.guid != planned.source.guid
+            || now.value("readonly") != Some("on")
+            || !planned.same_settings(&now)
+        {
             return Err(Reason::Stale.into());
         }
         if root
@@ -546,6 +548,15 @@ async fn swap(
     }
 }
 
+/// Share the mounted dataset again.
+async fn share(root: &impl Root, writing: &Writing, planned: &PlannedFiles) -> Result<(), Reason> {
+    let name = planned.work.dataset.name.as_str();
+    match planned.shared() {
+        true => zfs(root, writing, ["share", "--", name], Reason::NotShared).await,
+        false => Ok(()),
+    }
+}
+
 async fn guid(root: &impl Root, name: &str) -> Result<u64, Reason> {
     dataset::list(root.read(Query::DatasetList).await.capture())
         .map_err(|_| Reason::StatusFailed)?
@@ -585,7 +596,8 @@ async fn restore(root: &impl Root, lock: &WriteLock, planned: &PlannedFiles) -> 
     }
     // The swap had already unmounted it.
     zfs_args(root, &writing, planned.canmount(), Reason::NotRestored).await?;
-    zfs(root, &writing, ["mount", "--", name], Reason::NotRestored).await
+    zfs(root, &writing, ["mount", "--", name], Reason::NotRestored).await?;
+    share(root, &writing, planned).await
 }
 
 /// A directory only root can enter, where the copy is mounted until the swap.

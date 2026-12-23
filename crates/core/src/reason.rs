@@ -59,4 +59,6 @@ pub enum Reason {
     PartlySwapped,
     /// The original is still read-only or not mounted.
     NotRestored,
+    /// OpenZFS could not share the dataset again.
+    NotShared,
 }
