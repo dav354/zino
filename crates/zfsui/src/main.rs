@@ -16,7 +16,7 @@ const USAGE: &str = "\
 Usage: zfsui serve [--read-only] [--port PORT]
        zfsui status
        zfsui tasks [follow]
-       zfsui plan scrub start|pause|stop POOL
+       zfsui plan scrub start|errors|pause|stop POOL
        zfsui plan trim start|suspend|cancel POOL
        zfsui plan snapshot DATASET@NAME [--recursive]
        zfsui plan set DATASET PROPERTY=VALUE

@@ -152,8 +152,11 @@ impl TaskRow {
                 && task.state.is_active()
                 && crate::maintenance::valid_pool_name(&task.pool)
             {
-                let observed =
-                    crate::maintenance::summarize(task.pool_guid, std::slice::from_ref(task));
+                let observed = crate::maintenance::summarize(
+                    task.pool_guid,
+                    std::slice::from_ref(task),
+                    false,
+                );
                 let ops = match task.kind {
                     Kind::Scrub => &[Op::ScrubStart, Op::ScrubPause, Op::ScrubStop][..],
                     Kind::Trim => &[Op::TrimStart, Op::TrimSuspend, Op::TrimCancel],

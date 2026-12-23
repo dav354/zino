@@ -318,6 +318,33 @@ async fn unreadable_status_and_failed_commands_never_report_success() {
 }
 
 #[tokio::test]
+async fn only_a_damaged_pool_takes_an_error_scrub() {
+    let clean = Fake::new(&["idle"]);
+    let request = Request::apply(Op::ScrubErrors, "tank", observed("idle"));
+    let refused = ask(&clean, false, &line(&request)).await;
+    assert_eq!(refused.reason, Some(Reason::NotAllowed));
+    // The review saw errors that are gone by now.
+    let mut expect = observed("idle");
+    expect.damaged = true;
+    let request = Request::apply(Op::ScrubErrors, "tank", expect.clone());
+    let refused = ask(&clean, false, &line(&request)).await;
+    assert_eq!(refused.reason, Some(Reason::Stale));
+    assert!(clean.commands().is_empty());
+
+    let Run::Success { stdout, stderr } = stage("idle") else {
+        panic!("no reading")
+    };
+    let mut doc: serde_json::Value = serde_json::from_slice(&stdout).unwrap();
+    doc["pools"]["tank"]["error_count"] = json!("35");
+    let stdout = serde_json::to_vec(&doc).unwrap();
+    let damaged = Fake::with(vec![Run::Success { stdout, stderr }]);
+    let response = ask(&damaged, false, &line(&request)).await;
+    assert!(response.ok(), "{response:?}");
+    assert_eq!(response.payload, Payload::Observed(expect));
+    assert_eq!(damaged.commands(), [["scrub", "-e", "--", "tank"]]);
+}
+
+#[tokio::test]
 async fn every_operation_uses_its_fixed_arguments() {
     for (op, stage_name, args) in [
         (Op::ScrubStart, "idle", vec!["scrub", "--", "tank"]),

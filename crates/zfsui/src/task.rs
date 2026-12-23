@@ -136,6 +136,7 @@ struct PoolStatus {
     name: String,
     pool_guid: String,
     scan_stats: Option<Object<Scan>>,
+    error_count: Option<String>,
     #[serde(deserialize_with = "unique_objects")]
     vdevs: BTreeMap<String, Node>,
     #[serde(flatten)]
@@ -182,6 +183,8 @@ struct Node {
 pub struct Reading {
     pub tasks: Vec<Task>,
     pub errors: BTreeMap<String, ReadError>,
+    /// Pools that list data errors.
+    pub damaged: BTreeSet<String>,
 }
 
 /// Decode `zpool status -jpt`. Origins start as unknown; see [`attribute`].
@@ -189,7 +192,12 @@ pub fn parse(capture: Capture<'_>) -> Result<Reading, ReadError> {
     let mut reading = Reading::default();
     for (name, pool) in pools(capture)? {
         match pool {
-            Ok(pool) => reading.tasks.extend(pool.tasks),
+            Ok(pool) => {
+                if pool.damaged {
+                    reading.damaged.insert(name);
+                }
+                reading.tasks.extend(pool.tasks);
+            }
             Err(error) => {
                 reading.errors.insert(name, error);
             }
@@ -202,6 +210,8 @@ pub fn parse(capture: Capture<'_>) -> Result<Reading, ReadError> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PoolTasks {
     pub guid: u64,
+    /// Whether the pool lists data errors.
+    pub damaged: bool,
     pub tasks: Vec<Task>,
 }
 
@@ -243,7 +253,15 @@ fn pool_tasks(
         trim_leaves(device, node, root, guids, &mut leaves)?;
     }
     tasks.extend(trim_task(name, guid, &leaves)?);
-    Ok(PoolTasks { guid, tasks })
+    let damaged = match pool.error_count.as_deref() {
+        Some(count) => decimal(count)? > 0,
+        None => false,
+    };
+    Ok(PoolTasks {
+        guid,
+        damaged,
+        tasks,
+    })
 }
 
 fn base(id: String, kind: Kind, pool: &str, guid: u64, state: State) -> Task {

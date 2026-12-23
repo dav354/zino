@@ -61,7 +61,7 @@ Do not grant `ALL` commands or `SETENV` for this purpose. They can let the calle
 
 Choose a pool and **Start scrub** or **Start TRIM**. The preview shows the native command and observed state. **Apply** works once, in the same session, for two minutes. If the pool or work changes first, review the current state before trying again. A change over SSH can still race the final native command. If the reply is lost, check **Tasks** or `zpool status -t` before retrying.
 
-Use the active task row or the pool page to pause or stop a scrub, suspend or cancel a TRIM, or resume either. The task panel still labels work without a matching unit **External**; it cannot identify who started it. `sudo /usr/local/bin/zfsui helper --read-only` answers the server but refuses operations. Stop the helper with Ctrl-C to remove its socket. Reading still works, and native work continues. A change that is still running also finishes. Until it does, every helper on the host refuses further changes as busy, even after a restart.
+Use the active task row or the pool page to pause or stop a scrub, suspend or cancel a TRIM, or resume either. If a pool lists data errors, **Scrub damaged files** reads only the affected blocks again. The task panel still labels work without a matching unit **External**; it cannot identify who started it. `sudo /usr/local/bin/zfsui helper --read-only` answers the server but refuses operations. Stop the helper with Ctrl-C to remove its socket. Reading still works, and native work continues. A change that is still running also finishes. Until it does, every helper on the host refuses further changes as busy, even after a restart.
 
 #### Snapshots and dataset properties
 
@@ -150,7 +150,7 @@ Apply it in the browser while `sudo zfsui helper --datasets tank/media` or a wid
 `plan` builds the same preview as the browser from the same readings, as your account, and refuses the same inputs with the same reasons. It never contacts the helper, stores a plan or changes the host, so it cannot tell which helper runs. Forms:
 
 ```text
-zfsui plan scrub start|pause|stop POOL
+zfsui plan scrub start|errors|pause|stop POOL
 zfsui plan trim start|suspend|cancel POOL
 zfsui plan snapshot DATASET@NAME [--recursive]
 zfsui plan set DATASET PROPERTY=VALUE

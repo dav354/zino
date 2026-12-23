@@ -3,7 +3,7 @@
 //! Nothing is stored durably. After a gap or a restart a client gets a
 //! snapshot built from a fresh reading (ADR 0016).
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs::File;
 use std::io::Read;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -41,6 +41,8 @@ struct Inner {
     error: Option<ReadError>,
     /// Pools the last good reading could not describe.
     pool_errors: BTreeMap<String, ReadError>,
+    /// Pools that list data errors.
+    damaged: BTreeSet<String>,
     /// Changes applied through zfsui, oldest first.
     operations: VecDeque<Operation>,
     started: u64,
@@ -97,6 +99,7 @@ impl Hub {
                 observed_at: None,
                 error: None,
                 pool_errors: BTreeMap::new(),
+                damaged: BTreeSet::new(),
                 operations: VecDeque::new(),
                 started: 0,
                 log: VecDeque::new(),
@@ -141,6 +144,10 @@ impl Hub {
     /// Pools whose tasks are unknown although the reading succeeded.
     pub fn pool_errors(&self) -> BTreeMap<String, ReadError> {
         self.lock().pool_errors.clone()
+    }
+
+    pub fn damaged(&self, pool: &str) -> bool {
+        self.lock().damaged.contains(pool)
     }
 
     pub fn operations(&self) -> Vec<Operation> {
@@ -258,7 +265,9 @@ impl Hub {
             Ok(Reading {
                 tasks: fresh,
                 errors,
+                damaged,
             }) => {
+                inner.damaged = damaged;
                 let old = std::mem::take(&mut inner.tasks);
                 let mut next = BTreeMap::new();
                 for mut task in fresh {
@@ -308,6 +317,7 @@ impl Hub {
                     }
                 }
                 inner.pool_errors.clear();
+                inner.damaged.clear();
                 if inner.error != Some(error) {
                     inner.error = Some(error);
                     changes.push((

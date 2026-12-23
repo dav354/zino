@@ -13,6 +13,9 @@ use crate::zpool::{Capture, ReadError};
 pub enum Op {
     #[serde(rename = "scrub.start")]
     ScrubStart,
+    /// Reads only the blocks with known errors.
+    #[serde(rename = "scrub.errors")]
+    ScrubErrors,
     #[serde(rename = "scrub.pause")]
     ScrubPause,
     #[serde(rename = "scrub.stop")]
@@ -25,8 +28,9 @@ pub enum Op {
     TrimCancel,
 }
 
-pub const OPS: [Op; 6] = [
+pub const OPS: [Op; 7] = [
     Op::ScrubStart,
+    Op::ScrubErrors,
     Op::ScrubPause,
     Op::ScrubStop,
     Op::TrimStart,
@@ -51,17 +55,19 @@ pub struct Observed {
     pub guid: String,
     pub scan: Option<Scan>,
     pub trim: Option<State>,
+    /// Whether the pool lists data errors. Their number changes while a scan runs.
+    pub damaged: bool,
 }
 
 /// The state of `pool`, or `None` if it is not imported.
 pub fn observe(capture: Capture<'_>, pool: &str) -> Result<Option<Observed>, ReadError> {
     let found = task::pools(capture)?.remove(pool).transpose()?;
-    Ok(found.map(|p| summarize(p.guid, &p.tasks)))
+    Ok(found.map(|p| summarize(p.guid, &p.tasks, p.damaged)))
 }
 
 /// The state from one pool's tasks, e.g. those the shared sampler holds.
 /// A sequential rebuild counts before the scan that ran earlier.
-pub fn summarize(guid: u64, tasks: &[Task]) -> Observed {
+pub fn summarize(guid: u64, tasks: &[Task], damaged: bool) -> Observed {
     let scan = tasks
         .iter()
         .filter(|t| matches!(t.kind, Kind::Scrub | Kind::Resilver))
@@ -78,6 +84,7 @@ pub fn summarize(guid: u64, tasks: &[Task]) -> Observed {
         guid: guid.to_string(),
         scan,
         trim,
+        damaged,
     }
 }
 
@@ -95,6 +102,7 @@ impl Op {
     pub fn name(self) -> &'static str {
         match self {
             Self::ScrubStart => "scrub.start",
+            Self::ScrubErrors => "scrub.errors",
             Self::ScrubPause => "scrub.pause",
             Self::ScrubStop => "scrub.stop",
             Self::TrimStart => "trim.start",
@@ -113,6 +121,7 @@ impl Op {
         match self {
             Self::ScrubStart if paused(observed) => "Resume scrub",
             Self::ScrubStart => "Start scrub",
+            Self::ScrubErrors => "Scrub damaged files",
             Self::ScrubPause => "Pause scrub",
             Self::ScrubStop => "Stop scrub",
             Self::TrimStart if observed.trim == Some(State::Paused) => "Resume TRIM",
@@ -127,6 +136,9 @@ impl Op {
         match self {
             Self::ScrubStart => {
                 "Reads and verifies all data in the pool; a paused scrub continues where it stopped."
+            }
+            Self::ScrubErrors => {
+                "Reads only the blocks with known errors again and clears those that are fine now. OpenZFS shows its progress in zpool status, not in the task panel."
             }
             Self::ScrubPause => "Stops reading for now; the scrub keeps its progress.",
             Self::ScrubStop => "Cancels the scrub; a new one starts from the beginning.",
@@ -148,6 +160,8 @@ impl Op {
         let trim = observed.trim;
         match self {
             Self::ScrubStart => !scan_busy || scrub == Some(State::Paused),
+            // OpenZFS refuses it beside a running or paused scan.
+            Self::ScrubErrors => observed.damaged && !scan_busy,
             Self::ScrubPause => scrub == Some(State::Running),
             Self::ScrubStop => scrub.is_some_and(State::is_active),
             Self::TrimStart => !matches!(trim, Some(State::Running | State::Unknown)),
@@ -160,6 +174,7 @@ impl Op {
     pub fn args(self, pool: &str) -> Vec<String> {
         let fixed: &[&str] = match self {
             Self::ScrubStart => &["scrub"],
+            Self::ScrubErrors => &["scrub", "-e"],
             Self::ScrubPause => &["scrub", "-p"],
             Self::ScrubStop => &["scrub", "-s"],
             Self::TrimStart => &["trim"],
@@ -189,7 +204,11 @@ pub fn describe(observed: &Observed) -> Vec<String> {
     let trim = observed.trim.map_or("TRIM: none recorded".into(), |t| {
         format!("TRIM: {}", name(t))
     });
-    vec![scan, trim]
+    let mut lines = vec![scan, trim];
+    if observed.damaged {
+        lines.push("Data errors: found".into());
+    }
+    lines
 }
 
 fn scrub_state(observed: &Observed) -> Option<State> {
@@ -213,7 +232,29 @@ mod tests {
                 state,
             }),
             trim,
+            damaged: false,
         }
+    }
+
+    #[test]
+    fn damaged_files_are_scrubbed_only_beside_no_other_scan() {
+        let damaged = |scan| Observed {
+            damaged: true,
+            ..with(scan, None)
+        };
+        let allowed = |o: &Observed| Op::ScrubErrors.allowed(o);
+        assert!(!allowed(&with(Some((Kind::Scrub, State::Completed)), None)));
+        assert!(allowed(&damaged(None)));
+        assert!(allowed(&damaged(Some((Kind::Scrub, State::Completed)))));
+        for state in [State::Running, State::Paused, State::Unknown] {
+            assert!(!allowed(&damaged(Some((Kind::Scrub, state)))), "{state:?}");
+        }
+        assert!(!allowed(&damaged(Some((Kind::Resilver, State::Running)))));
+        assert_eq!(Op::ScrubErrors.args("tank"), ["scrub", "-e", "--", "tank"]);
+        assert_eq!(
+            describe(&damaged(None)).last().unwrap(),
+            "Data errors: found"
+        );
     }
 
     #[test]

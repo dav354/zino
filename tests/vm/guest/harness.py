@@ -223,12 +223,12 @@ def reading(step, cli):
 class Drift:
     """Only zfsui runs between two harness steps, so nothing else may change then.
 
-    With the helper, zfsui may scrub and trim tank and change datasets under
-    tank/media, and nothing else. The host compares the exact commands.
+    With the helper, zfsui may scrub and trim tank, scrub the errors of worn and
+    change datasets under tank/media, and nothing else. The host compares the exact commands.
     """
 
     WRITE = re.compile(
-        r"> [0-9.:-]+ (zpool (scrub|trim)( -[psc])? -- tank"
+        r"> [0-9.:-]+ (zpool (scrub|trim)( -[psc])? -- tank|zpool scrub -e -- worn"
         r"|zfs (snapshot|set|inherit( -r)?|create .*|clone|destroy( -r)?|rollback( -r)?"
         r"|change-key .*|load-key( -L file:///proc/[0-9]+/fd/[0-9]+)?|unload-key) -- .*)"
     )

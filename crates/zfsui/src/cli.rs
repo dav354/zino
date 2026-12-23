@@ -446,6 +446,7 @@ impl Plan {
             [kind @ ("scrub" | "trim"), action, pool] => {
                 let op = match (*kind, *action) {
                     ("scrub", "start") => Op::ScrubStart,
+                    ("scrub", "errors") => Op::ScrubErrors,
                     ("scrub", "pause") => Op::ScrubPause,
                     ("scrub", "stop") => Op::ScrubStop,
                     ("trim", "start") => Op::TrimStart,

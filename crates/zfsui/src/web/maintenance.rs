@@ -42,7 +42,7 @@ impl<R: Runner, V: Verifier> App<R, V> {
         }
         Some(Maintenance::new(
             pool,
-            &maintenance::summarize(guid, &tasks),
+            &maintenance::summarize(guid, &tasks, self.hub.damaged(pool)),
         ))
     }
 }

@@ -144,6 +144,24 @@ class Maintenance(Lab):
     def step_helper_stop(self):
         self.stop_helper()
 
+    # Data errors: blocks overwritten while the pool was exported.
+    def step_damage(self):
+        run("zpool create -O compression=off -m /mnt/worn worn /dev/vdc")
+        Path("/mnt/worn/data").write_bytes(os.urandom(64 << 20))
+        run("zpool export worn")
+        with Path("/dev/vdc").open("r+b") as disk:
+            for offset in range(16 << 20, 200 << 20, 1 << 20):
+                disk.seek(offset)
+                disk.write(os.urandom(64 << 10))
+        run("zpool import worn")
+        run("zpool scrub -w worn")
+        self.start_helper()
+
+    def step_history(self):
+        self.local_commands(
+            lambda: self.local("history", "root", "/usr/sbin/zpool history worn")
+        )
+
 
 class Granted(Lab):
     """A running helper that may change tank/media and its descendants."""

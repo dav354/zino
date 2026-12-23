@@ -41,6 +41,7 @@ zpool trim -- tank
 zpool trim -s -- tank
 zpool trim -- tank
 zpool trim -c -- tank
+zpool scrub -e -- worn
 """),
         logged=lines("""
 op=scrub.start pool=tank result=done
@@ -51,8 +52,9 @@ op=trim.suspend pool=tank result=done
 op=trim.cancel pool=tank result=done
 refused peer uid=0
 op=scrub.start pool=tank result=read_only
+op=scrub.errors pool=worn result=done
 """),
-        helper_stops=2,
+        helper_stops=3,
     ),
     "datasets": Expected(
         writes=lines("""

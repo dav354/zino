@@ -145,3 +145,29 @@ test("the helper checks peers, refuses a pending write after restart and leaves 
   expect((await inventory(page)).status).toBe(200);
   expect((await tasks(page)).tasks).not.toHaveLength(0);
 });
+
+test("a pool with data errors offers a scrub of the damaged files", async ({
+  page,
+}) => {
+  const { worn } = step("damage").tasks.pools;
+  expect(Number(worn.error_count)).toBeGreaterThan(0);
+  await signIn(page);
+  await page.goto("/pools/tank");
+  const button = { name: "Scrub damaged files", exact: true };
+  await expect(page.getByRole("button", button)).toHaveCount(0);
+  await expect
+    .poll(async () => {
+      await page.goto("/pools/worn");
+      return page.locator("[data-maintenance-state]").textContent();
+    })
+    .toContain("Data errors: found");
+  await page.getByRole("button", button).click();
+  await expect(page.locator("[data-command]")).toHaveText(
+    "/usr/sbin/zpool scrub -e -- worn",
+  );
+  await page.getByRole("button", { name: "Apply" }).click();
+  await expect(page.locator("h1").last()).toHaveText(
+    "Done: Scrub damaged files",
+  );
+  expect(step("history").cli.history.out).toContain("zpool scrub -e");
+});

@@ -414,3 +414,37 @@ async fn the_terminal_shows_the_same_maintenance_preview_and_refusal() {
     assert!(err.contains("Pool archive2 is not imported."));
     assert!(lab.root.commands().is_empty());
 }
+
+#[tokio::test]
+async fn data_errors_offer_a_scrub_of_the_damaged_files() {
+    let lab = start("idle", Some(false));
+    let cookie = session(&lab.router).await;
+    let button = r#"value="scrub.errors""#;
+    let (_, page) = text(&lab.router, "/pools/tank", Some(&cookie)).await;
+    assert!(!page.contains(button) && !page.contains("Data errors"));
+
+    let lab = start("idle", Some(false));
+    lab.recorder.edit(Query::TaskStatus, |doc| {
+        doc["pools"]["tank"]["error_count"] = serde_json::json!("35")
+    });
+    let cookie = session(&lab.router).await;
+    let (_, page) = text(&lab.router, "/pools/tank", Some(&cookie)).await;
+    assert!(
+        page.contains(button) && page.contains("Data errors: found"),
+        "{page}"
+    );
+    let (_, page) = lab
+        .post("/pools/tank/maintenance", Some(&cookie), "op=scrub.errors")
+        .await;
+    assert!(page.contains("/usr/sbin/zpool scrub -e -- tank"));
+    assert!(page.contains("not in the task panel"));
+    // The helper still reads a clean pool, so the plan no longer holds.
+    let plan = plan_id(&page);
+    let (_, page) = lab
+        .post("/maintenance/apply", Some(&cookie), &format!("plan={plan}"))
+        .await;
+    assert!(
+        !page.contains("Done:") && lab.root.commands().is_empty(),
+        "{page}"
+    );
+}
