@@ -91,3 +91,31 @@ Task, history and event routes SHALL require the same session as live inventory.
 
 - **WHEN** one page with the task panel stays visible and another in a separate session stays hidden for longer than the idle timeout
 - **THEN** the visible page keeps its session until the absolute limit and the hidden page's session expires
+
+### Requirement: One sign-in check at a time
+
+`serve` SHALL verify at most one password at a time. Another sign-in SHALL wait at most ten seconds for its turn, and no sign-in SHALL wait longer than 30 seconds for PAM.
+
+#### Scenario: Concurrent sign-in attempts
+
+- **WHEN** a second sign-in request arrives while PAM checks another
+- **THEN** no second PAM transaction starts, and the second sign-in is refused with status 429 if the first check takes longer than ten seconds
+
+#### Scenario: PAM does not answer
+
+- **WHEN** a PAM module has not answered after 30 seconds
+- **THEN** the sign-in ends with status 503 and without a session, and a later one is checked once the module has returned
+
+### Requirement: Typed confirmation for destructive plans
+
+The explorer SHALL issue a plan for an irreversible operation only with a confirmation the operator typed after reviewing it, matching the exact target name, and SHALL bind that confirmation to the single plan.
+
+#### Scenario: Wrong or missing confirmation
+
+- **WHEN** the typed name differs from the target in any character, or is missing
+- **THEN** nothing runs and the preview is shown again without the typed text
+
+#### Scenario: Stale destructive plan
+
+- **WHEN** the target or its dependents change after confirmation
+- **THEN** nothing runs, and a fresh review requires typing the name again

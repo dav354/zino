@@ -1,6 +1,6 @@
 # 0026. Pass encryption passphrases through Apply only
 
-**Status:** Accepted, lifecycle evidence pending
+**Status:** Accepted
 
 ## Context
 

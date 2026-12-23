@@ -8,7 +8,7 @@ An administrator working over SSH should see what a change would do before openi
 
 ## What Changes
 
-- Add `zino plan` for the reviewed operations that exist when it ships: scrub and TRIM, snapshots, and setting or inheriting the five dataset properties. The [dataset lifecycle](../../add-dataset-lifecycle/proposal.md) and [pool management](../../add-pool-management/proposal.md) changes add their operations to it.
+- Add `zino plan` for the reviewed operations that exist when it ships: scrub and TRIM, snapshots, and setting or inheriting the five dataset properties. The [dataset lifecycle](../2026-12-23-add-dataset-lifecycle/proposal.md) and [pool management](../../add-pool-management/proposal.md) changes add their operations to it.
 - Print the same preview as the browser from the same fresh readings: target, effect, affected datasets, native command and the helper grant Apply would need.
 - Read only, as the calling non-root user; never contact the helper, store a plan or write.
 - Not in this change: applying from the terminal, JSON output and machine-readable plans. Record CLI apply as a later candidate in the roadmap.

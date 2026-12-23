@@ -1,6 +1,6 @@
 # Rebuild the write path before pool management
 
-**Status: approved for [0.3](../../../ROADMAP.md#03--controlled-zfs-writes), before the remaining acceptance tasks of the [dataset lifecycle](../add-dataset-lifecycle/tasks.md) and before [pool management](../add-pool-management/proposal.md).**
+**Status: implemented for [0.3](../../../../ROADMAP.md#03--controlled-zfs-writes), reviewed and archived.** See the [evidence](evidence.md).
 
 ## Why
 
@@ -8,10 +8,10 @@ A review of the whole project found that each new write operation touches about 
 
 ## What Changes
 
-- Decide and implement four cross-cutting rules: `libc` for system calls ([ADR 0027](../../../docs/decisions/0027-libc-for-system-calls.md)), an internal helper protocol with typed responses ([ADR 0028](../../../docs/decisions/0028-internal-helper-protocol.md)), a grant set ([ADR 0029](../../../docs/decisions/0029-helper-grant-set.md)), and native writes that run to completion one at a time ([ADR 0030](../../../docs/decisions/0030-native-writes-run-to-completion.md)).
+- Decide and implement four cross-cutting rules: `libc` for system calls ([ADR 0027](../../../../docs/decisions/0027-libc-for-system-calls.md)), an internal helper protocol with typed responses ([ADR 0028](../../../../docs/decisions/0028-internal-helper-protocol.md)), a grant set ([ADR 0029](../../../../docs/decisions/0029-helper-grant-set.md)), and native writes that run to completion one at a time ([ADR 0030](../../../../docs/decisions/0030-native-writes-run-to-completion.md)).
 - Give each helper operation one module that declares the resources it touches and the pool capabilities it needs; one dispatcher checks grant, subtree and pool for every operation.
 - Move review and apply out of the HTML handlers into a plan service with typed results. The handlers render them through one message table and a stable `data-reason` marker.
-- Fix review findings: restore only where the requesting account could write ([ADR 0025](../../../docs/decisions/0025-file-access-in-snapshots.md)), refuse key changes for key files ([ADR 0026](../../../docs/decisions/0026-encryption-key-input.md)), wipe passphrases after use, refuse concurrent sign-in checks, use `current-password` for loading a key and quote apostrophes in displayed commands.
+- Fix review findings: restore only where the requesting account could write ([ADR 0025](../../../../docs/decisions/0025-file-access-in-snapshots.md)), refuse key changes for key files ([ADR 0026](../../../../docs/decisions/0026-encryption-key-input.md)), wipe passphrases after use, check one sign-in at a time, use `current-password` for loading a key and quote apostrophes in displayed commands.
 - Improve the tests: local tests of the restore path, property tests for validators and parsers, mutation testing, markers instead of prose, and named cases instead of long scripts. Add `just cov` and `just mutants`.
 - Not in this change: new storage operations, a JSON write API, CLI apply, more than one `--datasets` flag and any change to the technology table.
 
@@ -21,7 +21,7 @@ A review of the whole project found that each new write operation touches about 
 
 - `write-helper`: [Writes run to completion, one at a time, and every dataset write checks its pool](specs/write-helper/spec.md).
 - `explorer-access`: [One sign-in check at a time](specs/explorer-access/spec.md).
-- `dataset-lifecycle`, still in its own change: [restore target permission and key files](../add-dataset-lifecycle/specs/dataset-lifecycle/spec.md).
+- `dataset-lifecycle`, still in its own change: [restore target permission and key files](../2026-12-23-add-dataset-lifecycle/specs/dataset-lifecycle/spec.md).
 
 ## Impact
 

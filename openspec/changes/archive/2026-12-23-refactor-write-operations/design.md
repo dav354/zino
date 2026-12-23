@@ -4,7 +4,7 @@ Behavior stays the same unless a scenario says otherwise. Each step below is one
 
 ## Helper protocol and grants
 
-Follow [ADR 0028](../../../docs/decisions/0028-internal-helper-protocol.md) and [ADR 0029](../../../docs/decisions/0029-helper-grant-set.md). A response is `{read_only, reason?, payload}` with `payload` one of `none`, `observed`, `scopes`, `created`, `rows`, `comparison`, `restore_review` or `restored`. A dataset request is `{version, grant?, op}`; `scope` carries no grant, every other operation exactly one. `Listen` holds a `Grants` set instead of one optional dataset grant. `scope` answers the list of grants and `serve` picks the narrowest one covering the dataset.
+Follow [ADR 0028](../../../../docs/decisions/0028-internal-helper-protocol.md) and [ADR 0029](../../../../docs/decisions/0029-helper-grant-set.md). A response is `{read_only, reason?, payload}` with `payload` one of `none`, `observed`, `scopes`, `created`, `rows`, `comparison`, `restore_review` or `restored`. A dataset request is `{version, grant?, op}`; `scope` carries no grant, every other operation exactly one. `Listen` holds a `Grants` set instead of one optional dataset grant. `scope` answers the list of grants and `serve` picks the narrowest one covering the dataset.
 
 ## One module per operation
 
@@ -19,7 +19,7 @@ One dispatcher refuses read-only mode, checks the named grant against the set, c
 
 ## Long-running writes
 
-Follow [ADR 0030](../../../docs/decisions/0030-native-writes-run-to-completion.md) and [ADR 0035](../../../docs/decisions/0035-writes-survive-helper-restart.md). `host::write` runs every native write without a timeout, output pipes or a kill on drop, in its own process group, and reports only success. Native reads keep the 10-second timeout. `serve` in the helper spawns one task per connection, bounded by a semaphore. A write takes a non-blocking `flock` on `/run/zino/write.lock` and is refused as `busy` if another write holds it. The native command inherits that lock. `Root::zfs` and `Root::zpool` require the lock as an argument, so no write can run without it. The log callback becomes shared. `serve` waits up to 120 seconds for a write and reports an unknown outcome after that. A comparison whose native reading times out is refused as `timed_out`.
+Follow [ADR 0030](../../../../docs/decisions/0030-native-writes-run-to-completion.md) and [ADR 0035](../../../../docs/decisions/0035-writes-survive-helper-restart.md). `host::write` runs every native write without a timeout, output pipes or a kill on drop, in its own process group, and reports only success. Native reads keep the 10-second timeout. `serve` in the helper spawns one task per connection, bounded by a semaphore. A write takes a non-blocking `flock` on `/run/zino/write.lock` and is refused as `busy` if another write holds it. The native command inherits that lock. `Root::zfs` and `Root::zpool` require the lock as an argument, so no write can run without it. The log callback becomes shared. `serve` waits up to 120 seconds for a write and reports an unknown outcome after that. A comparison whose native reading times out is refused as `timed_out`.
 
 ## Restore permission check
 

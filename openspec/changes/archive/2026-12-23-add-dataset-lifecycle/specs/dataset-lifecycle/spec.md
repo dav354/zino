@@ -78,7 +78,7 @@ The explorer SHALL create a clone of a snapshot inside the grant and SHALL roll 
 
 ### Requirement: Compare snapshots and restore a file
 
-The explorer SHALL show the changes between two snapshots of a dataset or between a snapshot and the live dataset, and SHALL restore one regular file from a snapshot to a new name in the same directory and verify its contents.
+The explorer SHALL show the changes between two snapshots of a dataset or between a snapshot and the live dataset, and SHALL restore one regular file from a snapshot to a new name in the same directory and verify its contents. A comparison SHALL list at most 1,000 entries within 256 KiB. A restore SHALL copy at most 1 GiB and only what fits the space available to the dataset, and the preview SHALL say that extended attributes, ACLs and sparse regions are not preserved.
 
 #### Scenario: Restore a test file
 
@@ -102,7 +102,7 @@ The explorer SHALL show the changes between two snapshots of a dataset or betwee
 
 ### Requirement: Encryption and keys
 
-The explorer SHALL create passphrase-encrypted filesystems and load, unload and change keys, accepting the passphrase only at Apply and never storing, logging or returning it.
+The explorer SHALL create passphrase-encrypted filesystems and load, unload and change keys, accepting the passphrase only at Apply and never storing, logging or returning it. A new passphrase SHALL have 8 to 512 bytes without control characters.
 
 #### Scenario: Encrypted filesystem
 
@@ -113,6 +113,16 @@ The explorer SHALL create passphrase-encrypted filesystems and load, unload and 
 
 - **WHEN** the operator unloads the key of an unused encryption root and later loads it with the passphrase
 - **THEN** the filesystem is unmounted and locked in between, and mounted again afterwards
+
+#### Scenario: Filesystem that does not mount
+
+- **WHEN** the operator loads the key of an encryption root with `canmount=off`
+- **THEN** the preview announces no mount, and the key is loaded while the filesystem stays unmounted
+
+#### Scenario: Grant replaced while a key loads
+
+- **WHEN** the granted dataset is replaced between loading the key and mounting the filesystem
+- **THEN** the helper does not mount it, and the result says that only part of the operation completed
 
 #### Scenario: Wrong passphrase or busy filesystem
 
@@ -127,7 +137,7 @@ The explorer SHALL create passphrase-encrypted filesystems and load, unload and 
 #### Scenario: Configured key file
 
 - **WHEN** the operator loads a root configured to use a protected local passphrase file
-- **THEN** the helper loads only from that file without changing the configured path; an unsafe file is refused
+- **THEN** the helper loads only from that file without changing the configured path; a file that is not a regular file of root with mode `0400` or `0600`, or that is reached through a symlink, is refused
 
 #### Scenario: Change a key stored in a file
 

@@ -6,7 +6,7 @@ The helper SHALL never terminate a native write it started, SHALL run at most on
 
 #### Scenario: Slow write
 
-- **WHEN** a native write takes longer than `serve` waits for the answer
+- **WHEN** a native write takes longer than the two minutes `serve` waits for the answer
 - **THEN** the command completes, the browser reports an unknown outcome and asks the operator to check the state, and nothing is reported as failed
 
 #### Scenario: Helper stops during a write

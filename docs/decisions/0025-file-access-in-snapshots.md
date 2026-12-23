@@ -1,6 +1,6 @@
 # 0025. Compare snapshots and restore files through the helper
 
-**Status:** Accepted, lifecycle evidence pending; amended by [ADR 0031](0031-roles-in-serve.md) for the managed service
+**Status:** Accepted; amended by [ADR 0031](0031-roles-in-serve.md) for the managed service
 
 ## Context
 

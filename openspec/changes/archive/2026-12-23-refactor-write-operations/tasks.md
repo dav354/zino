@@ -16,7 +16,7 @@
 - [x] 3.5 Overwrite passphrases and request buffers before release.
 - [x] 3.6 Restore only into directories the requesting account could write (ADR 0025).
 - [x] 3.7 Refuse key changes for roots that use a key file (ADR 0026).
-- [x] 3.8 Keep a native write running and locked when the helper stops or restarts ([ADR 0035](../../../docs/decisions/0035-writes-survive-helper-restart.md)).
+- [x] 3.8 Keep a native write running and locked when the helper stops or restarts ([ADR 0035](../../../../docs/decisions/0035-writes-survive-helper-restart.md)).
 
 ## 4. serve
 
@@ -24,7 +24,7 @@
 - [x] 4.2 Add a write-session extractor, checkbox fields, one denial helper and `Outcome` constructors.
 - [x] 4.3 Keep user-facing text in one message table and render a stable `data-reason` marker.
 - [x] 4.4 Use `current-password` for the load-key passphrase field and a minimum length for new passphrases. An existing passphrase can have fewer than eight characters because OpenZFS counts bytes.
-- [x] 4.5 Check one sign-in at a time and refuse concurrent attempts.
+- [x] 4.5 Check one sign-in at a time; another waits at most ten seconds.
 - [x] 4.6 Quote apostrophes in displayed commands and name every granted operation on dataset pages.
 
 ## 5. Tests
@@ -38,5 +38,5 @@
 ## 6. Acceptance
 
 - [x] 6.1 Run the Debian guest end-to-end, including restore permission across accounts, a busy refusal and a helper stopped and restarted during a write, and record the evidence.
-- [ ] 6.2 Map every scenario to evidence, update operator documentation and request review.
-- [ ] 6.3 After merge, archive the change, reconcile baseline specs and update links.
+- [x] 6.2 Map every scenario to evidence, update operator documentation and request review.
+- [x] 6.3 After merge, archive the change, reconcile baseline specs and update links.

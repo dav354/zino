@@ -77,3 +77,64 @@ The helper SHALL allow dataset operations only for an explicitly selected existi
 
 - **WHEN** an operator applies a pending dataset plan after the helper restarts read-only, without dataset access or with another scope
 - **THEN** the plan cannot run, even if the dataset still exists
+
+### Requirement: Native writes run to completion
+
+The helper SHALL never terminate a native write it started, SHALL run at most one write at a time and SHALL refuse another write while one runs instead of queueing it. It SHALL keep answering read requests during a write.
+
+#### Scenario: Slow write
+
+- **WHEN** a native write takes longer than the two minutes `serve` waits for the answer
+- **THEN** the command completes, the browser reports an unknown outcome and asks the operator to check the state, and nothing is reported as failed
+
+#### Scenario: Helper stops during a write
+
+- **WHEN** the helper is stopped with Ctrl-C, SIGTERM or SIGKILL during a write and started again
+- **THEN** the native command completes, and further writes are refused as busy until it ends
+
+#### Scenario: Second write during a write
+
+- **WHEN** a write request arrives while another write runs
+- **THEN** the helper refuses it as busy without running a command, and the first write is unaffected
+
+#### Scenario: Reads during a write
+
+- **WHEN** a dataset page loads, or a comparison or restore preview is requested, while a write runs
+- **THEN** the helper answers it without waiting for the write
+
+#### Scenario: Slow comparison
+
+- **WHEN** the native comparison does not finish within its read limit
+- **THEN** the helper reports a timed-out reading, not a failed or empty comparison
+
+### Requirement: Uniform dataset write checks
+
+The helper SHALL apply the same grant, subtree and pool checks to every dataset write before its operation-specific checks.
+
+#### Scenario: Snapshot on a read-only pool
+
+- **WHEN** a snapshot request reaches the helper for a pool imported read-only
+- **THEN** the helper refuses it as unsupported without running a command
+
+### Requirement: File access inside the dataset grant
+
+The helper SHALL read changed names and copy single files only below the mountpoint of a granted, mounted filesystem, resolving each path without symlinks or mount crossings, and SHALL never replace an existing entry. A restore SHALL publish the target name only after the copy and metadata have been verified.
+
+#### Scenario: Path escapes
+
+- **WHEN** a request names `..`, an absolute path, a symlink in any component or a path through another mounted filesystem
+- **THEN** the helper refuses without opening the target
+
+#### Scenario: Race with the target
+
+- **WHEN** the target name is created between preview and apply
+- **THEN** the copy fails without changing the existing entry
+
+### Requirement: Secret input
+
+The helper SHALL accept an encryption passphrase only in the request that uses it, pass it to the native command on standard input and keep it out of logs, responses, process arguments and history.
+
+#### Scenario: Passphrase handling
+
+- **WHEN** an encrypted filesystem is created or a key is loaded or changed
+- **THEN** the passphrase appears in no log, response, plan, process argument list or pool history entry
