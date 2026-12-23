@@ -21,6 +21,6 @@
 
 ## 4. Acceptance
 
-- [ ] 4.1 Test every workflow in Playwright with and without scripts, by keyboard, at 200% zoom and on a narrow screen. Add automated accessibility checks and screenshot comparisons.
+- [x] 4.1 Test every workflow in Playwright with and without scripts, by keyboard, at 200% zoom and on a narrow screen. Add automated accessibility checks and screenshot comparisons.
 - [ ] 4.2 Run the Debian guest end-to-end, map every scenario to evidence, update the documentation and request review.
 - [ ] 4.3 After merge, archive the change, reconcile baseline specs and update links.
