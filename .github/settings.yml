@@ -1,0 +1,23 @@
+# Applied by https://github.com/apps/settings once it is installed for the repository.
+repository:
+  description: Native OpenZFS administration for Linux.
+  topics: zfs, openzfs, nas, linux, storage, web-ui, rust
+  has_projects: false
+  has_wiki: false
+  # Squash and rebase on GitHub would replace the maintainer's signed commits.
+  allow_merge_commit: true
+  allow_squash_merge: false
+  allow_rebase_merge: false
+  delete_branch_on_merge: true
+  enable_vulnerability_alerts: true
+
+branches:
+  - name: main
+    # The API wants all four keys.
+    protection:
+      required_pull_request_reviews: null
+      required_status_checks:
+        strict: false
+        contexts: [smoke]
+      enforce_admins: false
+      restrictions: null
