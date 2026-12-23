@@ -4,7 +4,7 @@
 
 - `nix develop -c just fmt`, `nix develop -c just check` and `git diff --check` on x86_64 Linux: 121 Rust tests, fixture checks, Clippy, formatting and 15 strict OpenSpec validations passed. Nix omitted aarch64 Linux.
 - `nix develop -c cargo build --locked` followed by `nix develop .#lab -c playwright test --config tests/e2e/playwright.config.js`: 11 Chromium tests passed against the local demo. The first run compared entire rows and failed on whitespace between server-rendered cells. The test now compares the individual cell values in order. The resize, collapsed-update and late-response cases also passed three repeated runs each.
-- `nix develop .#lab -c bash tests/vm/capture.sh e2e`: all 16 Chromium tests and all 12 harness steps passed in the [disposable Debian 13 guest](../../../../tests/vm/README.md#the-explorer-end-to-end).
+- `nix develop .#lab -c bash tests/vm/capture.sh e2e`: all 16 Chromium tests and all 12 harness steps passed in the [disposable Debian 13 guest](../../../../tests/vm/README.md#browser-scenarios).
 
 ## Scenario map
 

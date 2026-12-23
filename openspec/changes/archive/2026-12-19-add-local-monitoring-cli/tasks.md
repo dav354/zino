@@ -10,6 +10,6 @@
 
 ## 3. Acceptance
 
-- [x] 3.1 In the [Debian guest](../../../../tests/vm/README.md#the-explorer-end-to-end), run commands as the test account with no web server. Compare with native readings and the explorer for the same paused scrub. Interrupt follow and verify native continuity and no writes.
+- [x] 3.1 In the [Debian guest](../../../../tests/vm/README.md#browser-scenarios), run commands as the test account with no web server. Compare with native readings and the explorer for the same paused scrub. Interrupt follow and verify native continuity and no writes.
 - [x] 3.2 Run project checks, map both deltas to results in [evidence.md](evidence.md), update the CLI guide and README and request review.
 - [x] 3.3 After merge, archive and reconcile both baseline specs and links.

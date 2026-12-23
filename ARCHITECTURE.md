@@ -59,7 +59,7 @@ Keep `cargo build --release` possible without Nix. The pinned development shell 
 3. Normalize IDs, units, health and property sources once for the browser, CLI and API. Share short-lived, timestamped samples, but filter resources, events, errors and logs per caller.
 4. Refresh on demand from the [native sources](docs/decisions/0002-system-as-source-of-truth.md). Keep property provenance separate from actor attribution.
 
-[ADR 0003](docs/decisions/0003-zfs-cli-over-libzfs.md) covers the [verified Debian guest probes](tests/vm/README.md#inventory-probes-for-01). Test property sources, alternative units, missing fields, malformed output and unknown flags.
+[ADR 0003](docs/decisions/0003-zfs-cli-over-libzfs.md) covers the [verified Debian guest probes](tests/vm/README.md#inventory-queries). Test property sources, alternative units, missing fields, malformed output and unknown flags.
 
 ### ZFS capabilities: host support is not pool state
 

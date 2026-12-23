@@ -8,7 +8,7 @@ The host supplies OpenZFS tools, but installed userspace and the loaded kernel m
 
 ## Decision
 
-Start with the fixed, unprivileged `zpool` and `zfs` queries in the [Debian 13 lab](../../tests/vm/README.md#inventory-probes-for-01). Use the two native `zfs version` lines and the verified JSON 0.1 formats for inventory. Check each command independently. A version match alone does not establish support.
+Start with the fixed, unprivileged `zpool` and `zfs` queries in the [Debian 13 lab](../../tests/vm/README.md#inventory-queries). Use the two native `zfs version` lines and the verified JSON 0.1 formats for inventory. Check each command independently. A version match alone does not establish support.
 
 Normalize results behind the storage adapter. Match pools by GUID and dataset readings by full name and GUID. Keep [pool listing rules](0012-pool-summary-parser.md) separate from the dataset listing contract: the guest returns valid empty dataset JSON with a diagnostic on stderr. A denied probe is neither an empty result nor evidence of an unsupported command. Do not retry as root.
 

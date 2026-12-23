@@ -1,5 +1,6 @@
 #!/bin/bash
 # Native pool and disk contract in a disposable guest, not the Zino helper. See README.md.
+# Belongs to the postponed openspec/changes/add-pool-management/design.md; capture.py does not run it.
 # Usage: pools-probe.sh RESULTS SECTION..., where each section writes RESULTS/SECTION.json.
 set -euo pipefail
 

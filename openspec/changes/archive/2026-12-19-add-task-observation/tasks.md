@@ -1,6 +1,6 @@
 ## 1. Review
 
-- [x] 1.1 Capture unprivileged status, events, history, journal and timer evidence in the [Debian guest](../../../../tests/vm/README.md#task-observation-for-02).
+- [x] 1.1 Capture unprivileged status, events, history, journal and timer evidence in the [Debian guest](../../../../tests/vm/README.md#native-tasks).
 - [x] 1.2 Decide the stream dependency ([ADR 0017](../../../../docs/decisions/0017-stream-dependency.md)) and session activity ([ADR 0018](../../../../docs/decisions/0018-visible-panel-activity.md)).
 - [x] 1.3 Review this change, [ADR 0016](../../../../docs/decisions/0016-observe-native-work.md) and the narrowed [ADR 0006](../../../../docs/decisions/0006-systemd-task-management.md).
 

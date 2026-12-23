@@ -40,7 +40,7 @@ Import uses `-N`, so nothing mounts over existing paths unseen. **Mount datasets
 
 ## Probe results
 
-Probed with [`pools-probe.sh`](../../../tests/vm/README.md#pools-and-disks-for-06) on two virtual machines with 16 blank SCSI disks. Every row holds for both unless it names one. No result comes from real hardware.
+Probed with [`pools-probe.sh`](../../../tests/vm/README.md#probe-pools-and-disks-by-hand) on two virtual machines with 16 blank SCSI disks. Every row holds for both unless it names one. No result comes from real hardware.
 
 | Guest          | Kernel                 | OpenZFS | util-linux | sudo           |
 | -------------- | ---------------------- | ------- | ---------- | -------------- |

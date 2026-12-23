@@ -10,7 +10,7 @@ Deliver a vertical slice: a guest reports a pool, the adapter parses it, an auth
 
 ## Process boundary for 0.0.1
 
-Apply [ADR 0004](../../../../docs/decisions/0004-privilege-separation.md) to the [two verified pool queries](../../../../tests/vm/README.md#observations-for-001). Use direct unprivileged reads only. Report denied access without invoking a helper or retrying as root. [ADR 0013](../../../../docs/decisions/0013-foreground-login.md) defines the foreground login policy.
+Apply [ADR 0004](../../../../docs/decisions/0004-privilege-separation.md) to the [two verified pool queries](../../../../tests/vm/README.md#pool-queries). Use direct unprivileged reads only. Report denied access without invoking a helper or retrying as root. [ADR 0013](../../../../docs/decisions/0013-foreground-login.md) defines the foreground login policy.
 
 ## Decisions to review
 

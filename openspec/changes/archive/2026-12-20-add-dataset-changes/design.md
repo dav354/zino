@@ -4,7 +4,7 @@
 
 ## Check the native contract first
 
-The [Debian probe](../../../../tests/vm/README.md#dataset-writes-for-03) confirmed the unprivileged reads required by [ADR 0004](../../../../docs/decisions/0004-privilege-separation.md). Use its property query and read snapshots on demand: `-d 1` for the dataset page, `-r` for a subtree collision check. Validate the full name against `dataset` and `snapshot_name`. A failed snapshot reading must not hide independent filesystem or volume details. No retry as root for display.
+The [Debian probe](../../../../tests/vm/README.md#dataset-writes) confirmed the unprivileged reads required by [ADR 0004](../../../../docs/decisions/0004-privilege-separation.md). Use its property query and read snapshots on demand: `-d 1` for the dataset page, `-r` for a subtree collision check. Validate the full name against `dataset` and `snapshot_name`. A failed snapshot reading must not hide independent filesystem or volume details. No retry as root for display.
 
 ## From a form to a native command
 

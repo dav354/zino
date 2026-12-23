@@ -9,7 +9,7 @@
 
 ## Scenario map
 
-The [helper tests](../../../../crates/zino/tests/helper.rs) and [router tests](../../../../crates/zino/tests/maintenance.rs) use recorded Debian status, a fake privileged runner and real Unix sockets. Guest steps refer to [Playwright](../../../../tests/e2e/explorer.spec.js) and the [Debian harness](../../../../tests/vm/README.md#the-explorer-end-to-end). The [earlier helper probe](../../../../tests/vm/README.md#write-helper-for-03) tested the sudo and socket assumptions separately from the executable.
+The [helper tests](../../../../crates/zino/tests/helper.rs) and [router tests](../../../../crates/zino/tests/maintenance.rs) use recorded Debian status, a fake privileged runner and real Unix sockets. Guest steps refer to [Playwright](../../../../tests/e2e/explorer.spec.js) and the [Debian harness](../../../../tests/vm/README.md#browser-scenarios). The [earlier helper probe](../../../../tests/vm/README.md#sudo-and-the-helper-socket) tested the sudo and socket assumptions separately from the executable.
 
 ### write-helper
 

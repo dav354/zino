@@ -4,7 +4,7 @@
 
 ## Native contract
 
-The [Debian probe](../../../tests/vm/README.md#dataset-lifecycle-for-03) settled the readings and native behavior:
+The [Debian probe](../../../tests/vm/README.md#dataset-lifecycle) settled the readings and native behavior:
 
 - `serve` reads origins, clones and holds and runs `zfs destroy -nvp` without privileges. `zfs holds` has no JSON output; parse its `-H` lines. A dry run does not see holds, so a destroy preview also needs the hold reading.
 - `zfs diff` and files below `.zfs/snapshot` need root, so comparison and restore go through the helper. Decode the octal escapes of `zfs diff -H` and strip the mountpoint before showing names.

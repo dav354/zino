@@ -1,6 +1,6 @@
 # Write path rebuild evidence
 
-Guest steps refer to [Playwright](../../../tests/e2e/) against the [Debian harness](../../../tests/vm/README.md#the-explorer-end-to-end), with the installed release build, a literal sudo rule and OpenZFS 2.3.9. "Fixture" means `cargo test` with a fake root or real files in a temporary directory.
+Guest steps refer to [Playwright](../../../tests/e2e/) against the [Debian harness](../../../tests/vm/README.md#browser-scenarios), with the installed release build, a literal sudo rule and OpenZFS 2.3.9. "Fixture" means `cargo test` with a fake root or real files in a temporary directory.
 
 ## write-helper
 

@@ -4,7 +4,7 @@
 
 ## Context
 
-0.2 must show a scrub started over SSH, survive a browser close and a restart of `serve`, and recover the running task without duplicates. [ADR 0006](0006-systemd-task-management.md) originally covered this together with scheduling, which cannot be accepted before the installer exists. The [task observation lab](../../tests/vm/README.md#task-observation-for-02) on Debian 13 and OpenZFS 2.3.9 found:
+0.2 must show a scrub started over SSH, survive a browser close and a restart of `serve`, and recover the running task without duplicates. [ADR 0006](0006-systemd-task-management.md) originally covered this together with scheduling, which cannot be accepted before the installer exists. The [task observation lab](../../tests/vm/README.md#native-tasks) on Debian 13 and OpenZFS 2.3.9 found:
 
 - An unprivileged reader gets scrub, resilver and TRIM progress from `zpool status -jpt`. A scan keeps its `start_time` across pause, resume and a restarted timer unit. TRIM is reported per leaf vdev and has no stable start time.
 - `zpool events` and `zpool history` are denied without root. There is no JSON event output.

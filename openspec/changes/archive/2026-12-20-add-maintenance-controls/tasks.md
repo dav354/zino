@@ -15,6 +15,6 @@
 
 ## 4. Acceptance
 
-- [x] 4.1 Extend the [guest harness](../../../../tests/vm/README.md#the-explorer-end-to-end): run `sudo zino helper` for `alice`, then start, pause, resume and stop a scrub and a TRIM from the browser, change state over SSH between preview and apply, connect as another account, restart the helper and start it with `--read-only`. Compare every step with root readings and confirm no other storage change.
+- [x] 4.1 Extend the [guest harness](../../../../tests/vm/README.md#browser-scenarios): run `sudo zino helper` for `alice`, then start, pause, resume and stop a scrub and a TRIM from the browser, change state over SSH between preview and apply, connect as another account, restart the helper and start it with `--read-only`. Compare every step with root readings and confirm no other storage change.
 - [x] 4.2 Run project checks, record [evidence](evidence.md) and [promises](../../../../VISION.md#promises-worth-testing), update README and CLI guide and request review. Accept ADR 0022 only if the guest confirms it.
 - [x] 4.3 After merge, archive and reconcile the specs.

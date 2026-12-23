@@ -4,7 +4,7 @@
 
 ## Context
 
-The [Debian 13 capture](../../tests/vm/README.md#observations-for-001) shows that the two pool queries disagree on how to represent an empty inventory. A blank listing alone cannot distinguish that result from lost output. The [broader CLI proposal](0003-zfs-cli-over-libzfs.md) still lacks evidence for the other commands. This decision covers only the fixture-backed pool summary parser for 0.0.1, not process execution, permissions or authentication.
+The [Debian 13 capture](../../tests/vm/README.md#pool-queries) shows that the two pool queries disagree on how to represent an empty inventory. A blank listing alone cannot distinguish that result from lost output. The [broader CLI proposal](0003-zfs-cli-over-libzfs.md) still lacks evidence for the other commands. This decision covers only the fixture-backed pool summary parser for 0.0.1, not process execution, permissions or authentication.
 
 ## Decision
 

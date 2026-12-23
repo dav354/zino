@@ -1,12 +1,12 @@
 # Task observation evidence
 
-The [tasks lab](../../../../tests/vm/README.md#task-observation-for-02) supplied [Debian 13 / OpenZFS 2.3.9 recordings](../../../../tests/fixtures/debian-13/openzfs-2.3.9/tasks.json). Fixture tests feed these to Rust without running host tools. The guest harness, not Zino, changes storage and accounts.
+The [tasks lab](../../../../tests/vm/README.md#native-tasks) supplied [Debian 13 / OpenZFS 2.3.9 recordings](../../../../tests/fixtures/debian-13/openzfs-2.3.9/tasks.json). Fixture tests feed these to Rust without running host tools. The guest harness, not Zino, changes storage and accounts.
 
 ## Checks
 
 - `nix develop -c just check`: 121 Rust tests, fixture checks, Clippy, formatting and five strict OpenSpec validations on x86_64 Linux. No aarch64 run.
 - `nix develop .#lab -c playwright test --config tests/e2e/playwright.config.js` after `cargo build --locked`: four local Chromium tests passed, including a context without JavaScript.
-- `nix develop .#lab -c bash tests/vm/capture.sh e2e`: 16 Chromium tests passed against Debian 13, built with Debian Rust 1.96.0. All 13 [harness steps](../../../../tests/vm/README.md#the-explorer-end-to-end) passed. Two previous runs caught an unclassified journal refusal and a scrub that completed before the restart. The final run selects the system journal explicitly and tests the restart before pausing.
+- `nix develop .#lab -c bash tests/vm/capture.sh e2e`: 16 Chromium tests passed against Debian 13, built with Debian Rust 1.96.0. All 13 [harness steps](../../../../tests/vm/README.md#browser-scenarios) passed. Two previous runs caught an unclassified journal refusal and a scrub that completed before the restart. The final run selects the system journal explicitly and tests the restart before pausing.
 - `cargo audit` and `cargo deny check advisories bans sources` passed. Cargo-deny used its defaults. The lockfile adds a direct edge to the existing `futures-util` 0.3.34.
 
 ## Scenario map
