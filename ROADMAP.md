@@ -133,7 +133,7 @@ An [internal checkpoint inside 0.1](openspec/changes/archive/2026-12-18-add-read
 
 ### Engineering baseline by milestone
 
-- **0.3:** choose a license before publishing the repository. Add a `deny.toml` for licenses, sources and advisories, and workspace lints that require a safety comment on every `unsafe` block.
+- **0.3:** Zino is licensed under [AGPL-3.0-or-later](LICENSE), which keeps modified versions open even when they are only offered as a service. MIT or Apache-2.0 would have allowed the widest reuse. Add a `deny.toml` for licenses, sources and advisories, and workspace lints that require a safety comment on every `unsafe` block.
 - **0.3:** [rebuild the guest lab in Python](openspec/changes/rebuild-test-lab/proposal.md) with a prepared image and independent scenarios, before the interface changes the browser tests.
 - **0.4:** automated accessibility checks and screenshot comparisons in Playwright. Fuzz the helper protocol and the native output parsers with `cargo-fuzz`; property tests cover known shapes, not arbitrary bytes from a peer.
 - **0.5:** a written threat model and `SECURITY.md` before external testers. Harden both systemd units and check them with `systemd-analyze security`. Run CI once a remote exists, with automated dependency updates.
@@ -164,7 +164,6 @@ Use GitHub milestones for the active release, issues linked to reviewed scenario
 
 ## Open decisions
 
-- Which license? AGPL-3.0 keeps modified versions open even when they are only offered as a service; MIT or Apache-2.0 allows the widest reuse. Decide before publishing the repository.
 - Which Debian/OpenZFS combinations and output variants beyond the [OpenZFS 2.3.9 guest](tests/vm/README.md#inventory-queries) can we support? Verify unprivileged access and each command's output contract per [ADR 0003](docs/decisions/0003-zfs-cli-over-libzfs.md).
 - How should Zino handle the pool states below? A trial of the preview on Ubuntu 26.04 (OpenZFS 2.4.1) and Proxmox VE 9.3 (2.4.4) needed no code change, but found these gaps. They likely affect 2.3.9 too, which was not tested for them.
   - A sequential rebuild shows neither progress nor its end, and a device named like its pool shows the type, GUID and state of the root, because `zpool status -j` prints those.

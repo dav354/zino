@@ -18,7 +18,7 @@ Before asking about prior decisions, read the relevant documents and any supplie
 1. For a feature, propose one change under `openspec/changes/<verb-name>/`: why, scope, design where needed, tasks and testable deltas in `specs/<capability>/spec.md`. `openspec/specs/` is for the implemented baseline, never a wishlist.
 2. Review scope and unresolved questions with the maintainer. Only implement approved work. A roadmap entry alone is not approval. A small bug fix can use an issue and regression test instead.
 3. Test each scenario and check the applicable [Promises worth testing](VISION.md#promises-worth-testing). Record evidence in the change's `evidence.md`, mapping each scenario to guest, fixture or browser tests and naming fixture-only cases. Update the docs, then request review. After merge, archive the change, reconcile baseline specs and update links to point to the new baseline. Never mark untested work done.
-4. There is no remote yet. "Merge" means the maintainer approved the reviewed state on `main`. Start the next change on a branch from there.
+4. "Merge" means the maintainer approved the reviewed state on `main`. GitHub holds a copy; push only when asked. Start the next change on a branch from there.
 
 ## Before touching host integration
 
