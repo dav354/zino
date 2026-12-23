@@ -1,7 +1,10 @@
 //! Embedded styles and scripts. The CSP allows no others and nothing inline.
 
+use std::hash::{DefaultHasher, Hash, Hasher};
+
 use axum::Router;
-use axum::http::header;
+use axum::http::{HeaderMap, StatusCode, header};
+use axum::response::IntoResponse;
 use axum::routing::get;
 
 const CSS: &str = "text/css; charset=utf-8";
@@ -61,9 +64,22 @@ pub(super) fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
     FILES
         .into_iter()
         .fold(Router::new(), |routes, (path, kind, body)| {
-            routes.route(
-                path,
-                get(move || async move { ([(header::CONTENT_TYPE, kind)], body) }),
-            )
+            // The browser keeps the file and asks whether it is still the same.
+            let mut hash = DefaultHasher::new();
+            body.hash(&mut hash);
+            let tag = format!("\"{:016x}\"", hash.finish());
+            let answer = move |headers: HeaderMap| {
+                let known = headers.get(header::IF_NONE_MATCH);
+                let same = known.is_some_and(|known| known.as_bytes() == tag.as_bytes());
+                let caching = [
+                    (header::CACHE_CONTROL, "no-cache".to_owned()),
+                    (header::ETAG, tag),
+                ];
+                std::future::ready(match same {
+                    true => (StatusCode::NOT_MODIFIED, caching).into_response(),
+                    false => (caching, [(header::CONTENT_TYPE, kind)], body).into_response(),
+                })
+            };
+            routes.route(path, get(answer))
         })
 }

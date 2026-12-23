@@ -374,12 +374,18 @@ pub(crate) fn unsupported(setting: Setting, value: &str) -> String {
     )
 }
 
-/// The settable properties of every dataset, as far as this OpenZFS has them.
+/// The settable properties `query` reads, with the default quotas of `dataset` as far as
+/// this OpenZFS has them.
 pub(crate) async fn readable(
     runner: &impl Runner,
+    query: Query,
+    dataset: &str,
 ) -> Result<BTreeMap<String, dataset::Settable>, ReadError> {
-    let mut settable = dataset::settable(runner.run(Query::Settable).await.capture())?;
-    let quotas = runner.run(Query::DefaultQuotas).await;
+    let mut settable = dataset::settable(runner.run(query).await.capture())?;
+    if !settable.contains_key(dataset) {
+        return Ok(settable);
+    }
+    let quotas = runner.run(Query::DefaultQuotas(dataset.into())).await;
     match dataset::add_default_quotas(&mut settable, quotas.capture()) {
         // OpenZFS before 2.4 does not know them, so they are not offered.
         Ok(()) | Err(ReadError::UnsupportedOption) => Ok(settable),
@@ -392,7 +398,7 @@ pub(crate) async fn settable(
     runner: &impl Runner,
     dataset: &str,
 ) -> Result<BTreeMap<String, dataset::Settable>, Refusal> {
-    let settable = readable(runner)
+    let settable = readable(runner, Query::Settable, dataset)
         .await
         .map_err(|e| read_failed("dataset properties", e))?;
     if !settable.contains_key(dataset) {

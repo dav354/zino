@@ -165,7 +165,7 @@ async fn read_only_serve_offers_no_changes_and_says_why() {
         let (status, _) = post(&router, uri, Some(&cookie), body, None).await;
         assert_eq!(status, StatusCode::FORBIDDEN, "{uri}");
     }
-    let settable = |query: &&Query| matches!(query, Query::Settable);
+    let settable = |query: &&Query| matches!(query, Query::SettableOf(_) | Query::Settable);
     assert_eq!(
         recorder.calls().iter().filter(settable).count(),
         1,

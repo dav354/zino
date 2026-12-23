@@ -148,11 +148,13 @@ pub async fn discover(runner: &impl Runner) -> Discovery {
     let listed = pools.as_deref().ok();
     let status = pool_status(status.capture(), listed);
     let features = pool_features(runner.run(Query::PoolFeatures).await.capture(), listed);
-    let datasets = dataset::list(runner.run(Query::DatasetList).await.capture());
-    let properties = dataset::properties(
-        runner.run(Query::DatasetProperties).await.capture(),
-        datasets.as_ref().ok(),
+    // Each of these visits every dataset, which takes seconds on a host with a thousand.
+    let (list, properties) = tokio::join!(
+        runner.run(Query::DatasetList),
+        runner.run(Query::DatasetProperties),
     );
+    let datasets = dataset::list(list.capture());
+    let properties = dataset::properties(properties.capture(), datasets.as_ref().ok());
     Discovery {
         observed_at,
         versions,

@@ -29,7 +29,7 @@ impl DatasetOperation for PropertyChange {
     async fn run<R: Root>(&self, cx: &Context<'_, R>) -> Response {
         let refuse = Response::refused;
         let root = cx.root;
-        let Ok(settable) = read(root, self.setting).await else {
+        let Ok(settable) = read(root, self.setting, &self.dataset).await else {
             return refuse(Reason::StatusFailed);
         };
         // Any change to an ancestor, the dataset or a descendant, even of the source alone.
@@ -43,7 +43,7 @@ impl DatasetOperation for PropertyChange {
             return refuse(Reason::NotAllowed);
         }
         let success = cx.zfs(self.args(), None).await;
-        let after = read(root, self.setting)
+        let after = read(root, self.setting, &self.dataset)
             .await
             .ok()
             .and_then(|now| property_rows(&now, &self.dataset, self.setting));
@@ -57,10 +57,14 @@ impl DatasetOperation for PropertyChange {
 }
 
 /// The settable properties, with the default quotas only if the plan is about one.
-async fn read(root: &impl Root, setting: Setting) -> Result<BTreeMap<String, Settable>, ReadError> {
+async fn read(
+    root: &impl Root,
+    setting: Setting,
+    dataset: &str,
+) -> Result<BTreeMap<String, Settable>, ReadError> {
     let mut settable = dataset::settable(root.read(Query::Settable).await.capture())?;
     if setting.sourceless() {
-        let quotas = root.read(Query::DefaultQuotas).await;
+        let quotas = root.read(Query::DefaultQuotas(dataset.into())).await;
         dataset::add_default_quotas(&mut settable, quotas.capture())?;
     }
     Ok(settable)

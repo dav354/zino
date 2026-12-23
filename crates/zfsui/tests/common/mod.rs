@@ -146,13 +146,18 @@ impl Runner for Recorder {
         // Unscripted queries behave like a host without that tool.
         let missing = Run::Error(match query {
             // The captures come from OpenZFS 2.3.9, which has none.
-            Query::DefaultQuotas => zfsui::zpool::ReadError::UnsupportedOption,
+            Query::DefaultQuotas(_) => zfsui::zpool::ReadError::UnsupportedOption,
             _ => zfsui::zpool::ReadError::Unavailable,
         });
-        let later = self.later.lock().unwrap().get(&query).cloned();
-        later
-            .or_else(|| self.replies.get(&query).cloned())
-            .unwrap_or(missing)
+        let scripted = |query: &Query| {
+            let later = self.later.lock().unwrap().get(query).cloned();
+            later.or_else(|| self.replies.get(query).cloned())
+        };
+        let found = scripted(&query).or_else(|| match &query {
+            Query::SettableOf(name) => Some(nas::only(scripted(&Query::Settable)?, name)),
+            _ => None,
+        });
+        found.unwrap_or(missing)
     }
 }
 

@@ -46,9 +46,12 @@ pub enum Query {
     /// A clone's origin, bound to its GUID.
     Origin(String),
     /// The properties a reviewed change may set, with their sources.
+    /// The settable properties of every dataset.
     Settable,
-    /// Fails before OpenZFS 2.4.
-    DefaultQuotas,
+    /// Those of one dataset, which stays fast on a host with thousands of them.
+    SettableOf(String),
+    /// Of one dataset. Fails before OpenZFS 2.4.
+    DefaultQuotas(String),
     /// Origin, encryption root and snapshot space of a dataset; clones and holds of its snapshots.
     Dependencies(String),
     /// Snapshots of exactly this dataset.
@@ -92,7 +95,8 @@ impl Query {
             | Self::VolumeBlockSize(_)
             | Self::Origin(_)
             | Self::Settable
-            | Self::DefaultQuotas
+            | Self::SettableOf(_)
+            | Self::DefaultQuotas(_)
             | Self::Dependencies(_)
             | Self::Snapshots(_)
             | Self::SnapshotTree(_)
@@ -139,7 +143,8 @@ impl Query {
             }
             Self::Origin(name) => return vec!["get", "-jp", "guid,origin", "--", name],
             Self::Settable => &["get", "-jp", "-t", "filesystem,volume", SETTABLE],
-            Self::DefaultQuotas => &["get", "-jp", "-t", "filesystem", DEFAULT_QUOTAS],
+            Self::SettableOf(name) => return vec!["get", "-jp", SETTABLE, "--", name],
+            Self::DefaultQuotas(name) => return vec!["get", "-jp", DEFAULT_QUOTAS, "--", name],
             Self::Dependencies(name) => {
                 return vec![
                     "get",

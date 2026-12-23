@@ -20,7 +20,7 @@ use serde_json::{Value, json};
 use crate::discovery::{Discovery, Kept, Memory, discover};
 pub use crate::format::{iec, rfc3339};
 use crate::helper::Reason;
-use crate::host::{Runner, observe_pools, read_history};
+use crate::host::{Query, Runner, observe_pools, read_history};
 use crate::live::{self, Hub};
 use crate::messages::Kind;
 use crate::metrics::{Metrics, Proc, Range, Reader, unix_now};
@@ -297,8 +297,11 @@ async fn guard(State(port): State<u16>, request: Request, next: Next) -> Respons
         _ => (StatusCode::MISDIRECTED_REQUEST, "Unexpected Host header.\n").into_response(),
     };
     let headers = response.headers_mut();
+    // Only the embedded styles and scripts say otherwise.
+    headers
+        .entry(header::CACHE_CONTROL)
+        .or_insert(HeaderValue::from_static("no-store"));
     for (name, value) in [
-        (header::CACHE_CONTROL, "no-store"),
         (header::CONTENT_SECURITY_POLICY, CSP),
         // `no-referrer` makes Chromium send `Origin: null` on form posts, failing the check above.
         (header::REFERRER_POLICY, "same-origin"),
@@ -434,7 +437,10 @@ async fn live_page<R: Runner, V: Verifier>(
                         .as_ref()
                         .is_ok_and(|all| all.contains_key(&name)) =>
                 {
-                    Some(crate::preview::readable(&app.runner).await)
+                    Some({
+                        let query = Query::SettableOf(name.clone());
+                        crate::preview::readable(&app.runner, query, &name).await
+                    })
                 }
                 _ => None,
             };

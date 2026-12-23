@@ -525,7 +525,7 @@ async fn a_vanished_selection_is_explained_and_never_replaced() {
     assert_eq!(calls[6], Query::TaskStatus);
     assert_eq!(calls[7], Query::Snapshots("tank/media/photos".into()));
     assert_eq!(calls[8], Query::Dependencies("tank/media/photos".into()));
-    assert_eq!(calls[9], Query::Settable);
+    assert_eq!(calls[9], Query::SettableOf("tank/media/photos".into()));
     assert_eq!(calls[..7], calls[10..]);
 }
 
@@ -970,4 +970,24 @@ async fn a_second_sign_in_is_refused_while_another_is_checked() {
     release.send(()).unwrap();
     let third = router(app).oneshot(login()).await.unwrap();
     assert_eq!(third.status(), StatusCode::SEE_OTHER);
+}
+
+#[tokio::test]
+async fn browsers_keep_styles_and_scripts_but_never_pages() {
+    let h = Harness::with_recorder(guest(), IDLE);
+    let cookie = h.session().await;
+    let page = h.get("/", Some(&cookie)).await;
+    assert_eq!(page.headers[header::CACHE_CONTROL], "no-store");
+    let style = h.get("/static/tokens.css", None).await;
+    assert_eq!(style.headers[header::CACHE_CONTROL], "no-cache");
+    let ask = async |tag: header::HeaderValue| {
+        let mut again = request(Method::GET, "/static/tokens.css", None, None);
+        again.headers_mut().insert(header::IF_NONE_MATCH, tag);
+        h.send(again).await
+    };
+    let same = ask(style.headers[header::ETAG].clone()).await;
+    assert_eq!(same.status, StatusCode::NOT_MODIFIED);
+    assert!(same.body.is_empty());
+    let old = ask(header::HeaderValue::from_static("\"old\"")).await;
+    assert_eq!((old.status, old.body), (StatusCode::OK, style.body));
 }

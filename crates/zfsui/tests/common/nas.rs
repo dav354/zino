@@ -513,7 +513,8 @@ impl State {
             Query::DatasetList => self.list(),
             Query::DatasetProperties => self.properties(),
             Query::Settable => self.settable(),
-            Query::DefaultQuotas => self.default_quotas(),
+            Query::SettableOf(name) => only(self.settable(), name),
+            Query::DefaultQuotas(name) => only(self.default_quotas(), name),
             Query::Version => success(b"zfs-2.3.9\nzfs-kmod-2.3.9\n".to_vec()),
             Query::PoolList => pool_list(),
             Query::PoolStatus | Query::TaskStatus => self.status(),
@@ -973,6 +974,23 @@ fn smart(path: &str) -> Run {
     Run::Success {
         stdout: serde_json::to_vec(&doc).unwrap(),
         stderr: Vec::new(),
+    }
+}
+
+/// The record of one dataset out of a reading of all.
+pub fn only(run: Run, name: &str) -> Run {
+    let Run::Success { stdout, stderr } = run else {
+        return run;
+    };
+    let mut doc: Value = serde_json::from_slice(&stdout).unwrap();
+    let records = doc["datasets"].as_object_mut().unwrap();
+    records.retain(|dataset, _| dataset == name);
+    if records.is_empty() {
+        return Run::Error(ReadError::CommandFailed);
+    }
+    Run::Success {
+        stdout: serde_json::to_vec(&doc).unwrap(),
+        stderr,
     }
 }
 

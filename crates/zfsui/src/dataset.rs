@@ -430,10 +430,10 @@ pub fn add_default_quotas(
     capture: Capture<'_>,
 ) -> Result<(), ReadError> {
     let quotas = decode(capture, "zfs get", |record, guid| {
-        if record.kind != "FILESYSTEM" {
-            return Err(ReadError::InvalidOutput);
-        }
         let mut values = Vec::new();
+        if record.kind == "VOLUME" {
+            return Ok((guid, values));
+        }
         for setting in crate::change::DEFAULT_QUOTAS {
             let bytes = record.bytes(setting.name())?;
             let source = match bytes.value {
