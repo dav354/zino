@@ -2,12 +2,12 @@
 
 ### Requirement: Startup options
 
-The executable SHALL distinguish the `serve` and `demo` listener modes from the local commands `status`, `tasks`, `tasks follow` and `plan` and from `helper` with its grant options. Both listener modes SHALL bind only to `127.0.0.1`, use port 8080 by default and accept a single `--port` with a decimal value from 1 to 65535. Local commands and the helper SHALL NOT open a TCP listener or accept listener options. No mode SHALL read a configuration file.
+The executable SHALL distinguish the listener mode `serve` from the local commands `status`, `tasks`, `tasks follow` and `plan` and from `helper` with its grant options. `serve` SHALL bind only to `127.0.0.1`, use port 8080 by default and accept a single `--port` with a decimal value from 1 to 65535. Local commands and the helper SHALL NOT open a TCP listener or accept listener options. No mode SHALL read a configuration file.
 
 #### Scenario: Explicit port
 
-- **WHEN** an unprivileged user starts `zino demo --port 18082`
-- **THEN** the demo is available on `127.0.0.1:18082` without login
+- **WHEN** an unprivileged user starts `zino serve --port 18082`
+- **THEN** the login page is available on `127.0.0.1:18082` only
 
 #### Scenario: Invalid mode or options
 
