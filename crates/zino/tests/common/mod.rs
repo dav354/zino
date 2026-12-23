@@ -19,11 +19,29 @@ pub const LIST: &[u8] =
 pub const EMPTY: &[u8] =
     include_bytes!("../../../../tests/fixtures/debian-13/openzfs-2.3.9/empty-status.json");
 
+/// A recorded file below `tests/fixtures`.
+pub fn fixture(path: &str) -> Vec<u8> {
+    let fixtures = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/fixtures");
+    std::fs::read(format!("{fixtures}/{path}")).unwrap()
+}
+
+/// A recording of the Debian guest.
+fn debian(name: &str) -> Vec<u8> {
+    fixture(&format!("debian-13/openzfs-2.3.9/{name}"))
+}
+
+fn debian_json(name: &str) -> serde_json::Value {
+    serde_json::from_slice(&debian(name)).unwrap()
+}
+
+/// The entry of a recorded list whose `key` is `name`.
+fn named(list: &serde_json::Value, key: &str, name: &str) -> serde_json::Value {
+    let mut entries = list.as_array().unwrap().iter();
+    entries.find(|e| e[key] == name).unwrap().clone()
+}
+
 pub fn probes() -> serde_json::Value {
-    serde_json::from_str(include_str!(
-        "../../../../tests/fixtures/debian-13/openzfs-2.3.9/probes.json"
-    ))
-    .unwrap()
+    debian_json("probes.json")
 }
 
 pub fn ok(stdout: &[u8]) -> Run {
@@ -34,31 +52,11 @@ pub fn ok(stdout: &[u8]) -> Run {
 }
 
 pub fn lifecycle_probe(name: &str) -> serde_json::Value {
-    let report: serde_json::Value = serde_json::from_str(include_str!(
-        "../../../../tests/fixtures/debian-13/openzfs-2.3.9/lifecycle.json"
-    ))
-    .unwrap();
-    report["probes"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|p| p["name"] == name)
-        .unwrap()
-        .clone()
+    named(&debian_json("lifecycle.json")["probes"], "name", name)
 }
 
 pub fn dataset_probe(name: &str) -> serde_json::Value {
-    let report: serde_json::Value = serde_json::from_str(include_str!(
-        "../../../../tests/fixtures/debian-13/openzfs-2.3.9/datasets.json"
-    ))
-    .unwrap();
-    report["probes"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|p| p["name"] == name)
-        .unwrap()
-        .clone()
+    named(&debian_json("datasets.json")["probes"], "name", name)
 }
 
 /// Answers from fixtures and records every query.
@@ -100,17 +98,9 @@ impl Recorder {
     }
 }
 
-const FIXTURES: &str = concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/../../tests/fixtures/debian-13/openzfs-2.3.9"
-);
-
-fn fixture(name: &str) -> Run {
-    ok(&std::fs::read(format!("{FIXTURES}/{name}")).unwrap())
-}
-
 /// The two-pool Debian guest capture, answering all six queries.
 pub fn guest() -> Recorder {
+    let fixture = |name| ok(&debian(name));
     let mut runner = Recorder::new(
         fixture("inventory-list.json"),
         fixture("inventory-status.json"),
@@ -228,16 +218,7 @@ pub const SOURCES: [Source; 10] = [
 ];
 
 pub fn guest_metrics(phase: &str, when: &str) -> HashMap<Source, Result<String, ReadError>> {
-    let report: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(format!("{FIXTURES}/metrics.json")).unwrap())
-            .unwrap();
-    let reading = report["phases"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|p| p["name"] == phase)
-        .unwrap()[when]
-        .clone();
+    let reading = named(&debian_json("metrics.json")["phases"], "name", phase)[when].clone();
     SOURCES
         .iter()
         .map(|s| {
@@ -250,16 +231,7 @@ pub fn guest_metrics(phase: &str, when: &str) -> HashMap<Source, Result<String, 
 
 /// The `/proc/uptime` difference between two guest readings, in seconds.
 pub fn guest_elapsed(phase: &str) -> f64 {
-    let report: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(format!("{FIXTURES}/metrics.json")).unwrap())
-            .unwrap();
-    let phase = report["phases"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|p| p["name"] == phase)
-        .unwrap()
-        .clone();
+    let phase = named(&debian_json("metrics.json")["phases"], "name", phase);
     let up = |when: &str| -> f64 {
         phase[when]["/proc/uptime"]["stdout"]
             .as_str()
@@ -273,25 +245,14 @@ pub fn guest_elapsed(phase: &str) -> f64 {
     up("after") - up("before")
 }
 
-fn tasks_report() -> &'static str {
-    include_str!("../../../../tests/fixtures/debian-13/openzfs-2.3.9/tasks.json")
-}
-
 /// The task observation capture from the Debian guest.
 pub fn report() -> serde_json::Value {
-    serde_json::from_str(tasks_report()).unwrap()
+    debian_json("tasks.json")
 }
 
 /// `zpool status -jpt` from one stage of the guest capture.
 pub fn stage(name: &str) -> Run {
-    let report = report();
-    let stage = report["stages"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|s| s["stage"] == name)
-        .unwrap()
-        .clone();
+    let stage = named(&report()["stages"], "stage", name);
     ok(stage["probes"][0]["stdout"].as_str().unwrap().as_bytes())
 }
 
@@ -309,9 +270,7 @@ pub fn tank_stage(name: &str) -> Run {
     let Run::Success { stdout, .. } = stage(name) else {
         unreachable!()
     };
-    let list: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(format!("{FIXTURES}/inventory-list.json")).unwrap())
-            .unwrap();
+    let list = debian_json("inventory-list.json");
     let guid = list["pools"]["tank"]["pool_guid"].clone();
     let mut doc: serde_json::Value = serde_json::from_slice(&stdout).unwrap();
     doc["pools"]["tank"]["pool_guid"] = guid.clone();

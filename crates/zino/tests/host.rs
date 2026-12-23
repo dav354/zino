@@ -209,10 +209,7 @@ fn lifecycle_queries_match_the_native_probes() {
 
 #[test]
 fn the_task_status_query_matches_the_guest_capture() {
-    let report: serde_json::Value = serde_json::from_str(include_str!(
-        "../../../tests/fixtures/debian-13/openzfs-2.3.9/tasks.json"
-    ))
-    .unwrap();
+    let report = common::report();
     let argv: Vec<_> = std::iter::once(Query::TaskStatus.program())
         .chain(Query::TaskStatus.args().iter().copied())
         .collect();
@@ -231,10 +228,7 @@ fn the_task_status_query_matches_the_guest_capture() {
 
 #[tokio::test]
 async fn journal_permission_errors_are_denials() {
-    let report: serde_json::Value = serde_json::from_str(include_str!(
-        "../../../tests/fixtures/debian-13/openzfs-2.3.9/tasks.json"
-    ))
-    .unwrap();
+    let report = common::report();
     let denied = &report["journal"][0];
     assert_eq!(denied["as"], "watcher");
     let result = run(
@@ -255,10 +249,8 @@ async fn journal_permission_errors_are_denials() {
 #[tokio::test]
 async fn only_explicit_diagnostics_identify_denied_or_unsupported_queries() {
     let probes = common::probes();
-    let unsupported: serde_json::Value = serde_json::from_str(include_str!(
-        "../../../tests/fixtures/synthetic/unsupported-get.json"
-    ))
-    .unwrap();
+    let unsupported: serde_json::Value =
+        serde_json::from_slice(&common::fixture("synthetic/unsupported-get.json")).unwrap();
     let diagnostic = unsupported["stderr"].as_str().unwrap();
     for (message, flag, expected) in [
         (
