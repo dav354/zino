@@ -94,7 +94,7 @@ The default shell includes Cargo, rustc, rust-analyzer, rustfmt, Clippy, nextest
 
 ### Try the preview
 
-Build with Rust 1.88 or newer and the PAM development files: on Debian 13, `rustc-web`, `cargo-web` and `libpam0g-dev`. Nix is not required. Run it as a non-root user.
+Build with Rust 1.89 or newer and the PAM development files: on Debian 13, `rustc-web`, `cargo-web` and `libpam0g-dev`. Nix is not required. Run it as a non-root user.
 
 ```sh
 cargo build --locked --release

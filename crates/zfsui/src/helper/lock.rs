@@ -1,8 +1,7 @@
 //! One native write at a time, across every helper on the host (ADR 0035).
 
-use std::fs::{File, OpenOptions};
-use std::io;
-use std::os::fd::{AsFd, AsRawFd, BorrowedFd};
+use std::fs::{File, OpenOptions, TryLockError};
+use std::os::fd::{AsFd, BorrowedFd};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
@@ -43,14 +42,11 @@ impl WriteLock {
             .custom_flags(libc::O_NOFOLLOW)
             .open(path)
             .map_err(|_| Reason::LockFailed)?;
-        // SAFETY: the descriptor is live; flock touches no memory.
-        if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
-            return Ok(Writing(file));
+        match file.try_lock() {
+            Ok(()) => Ok(Writing(file)),
+            Err(TryLockError::WouldBlock) => Err(Reason::Busy),
+            Err(TryLockError::Error(_)) => Err(Reason::LockFailed),
         }
-        Err(match io::Error::last_os_error().kind() {
-            io::ErrorKind::WouldBlock => Reason::Busy,
-            _ => Reason::LockFailed,
-        })
     }
 }
 

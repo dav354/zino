@@ -3,7 +3,7 @@ name = "zfsui"
 version = "0.0.1"
 edition = "2024"
 # Highest minimum among dependencies (Askama); see ADR 0015.
-rust-version = "1.88"
+rust-version = "1.89"
 publish = false
 
 [dependencies]

@@ -64,8 +64,8 @@ impl fmt::Display for Hex<'_> {
 
 impl Drop for Passphrase {
     fn drop(&mut self) {
-        // SAFETY: the bytes become zeroes, which is valid UTF-8, and the String is dropped next.
-        crate::secret::wipe(unsafe { self.0.as_mut_vec() });
+        // Taking the bytes keeps their allocation, so this wipes the original.
+        crate::secret::wipe(&mut std::mem::take(&mut self.0).into_bytes());
     }
 }
 
