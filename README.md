@@ -75,7 +75,7 @@ The planned **Build your NAS** configurator on GitHub Pages generates package in
 
 The release test is simple: remove zfsui, reboot and connect from another machine. Pools, files, native SMB and NFS exports, permissions and native maintenance timers must still work. The web UI, its API and optional zfsui-only integrations stop. You do not need a configuration export to keep running your own NAS.
 
-**Beyond 1.0:** dedicated Proxmox storage integration, iSCSI, NVMe/TCP, Prometheus and OpenTelemetry export, physical bay mapping, a performance flight recorder, eBPF diagnostics, MCP and additional platform backends are [later candidates](ROADMAP.md), not prerequisites for the first stable release.
+**Beyond 1.0:** dedicated Proxmox storage integration, iSCSI, NVMe/TCP, physical bay mapping, a performance flight recorder, eBPF diagnostics, MCP and additional platform backends are [later candidates](ROADMAP.md), not prerequisites for the first stable release.
 
 ## Work on the project today
 
