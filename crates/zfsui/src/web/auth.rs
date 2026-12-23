@@ -17,6 +17,7 @@ use crate::view::{Shape, expired, page};
 #[derive(Template)]
 #[template(path = "login.html")]
 struct LoginPage<'a> {
+    host: &'a str,
     user: &'a str,
     read_only: bool,
     error: Option<&'a str>,
@@ -32,6 +33,7 @@ pub(super) async fn login_page<R: Runner, V: Verifier>(
     page(
         StatusCode::OK,
         &LoginPage {
+            host: &app.host,
             user: &app.account.name,
             read_only: app.writes.get().is_none(),
             error: None,
@@ -56,6 +58,7 @@ pub(super) async fn login<R: Runner, V: Verifier>(
         return page(
             StatusCode::TOO_MANY_REQUESTS,
             &LoginPage {
+                host: &app.host,
                 user,
                 read_only,
                 error,
@@ -90,6 +93,7 @@ pub(super) async fn login<R: Runner, V: Verifier>(
             page(
                 StatusCode::SERVICE_UNAVAILABLE,
                 &LoginPage {
+                    host: &app.host,
                     user,
                     read_only,
                     error,
@@ -101,6 +105,7 @@ pub(super) async fn login<R: Runner, V: Verifier>(
             page(
                 StatusCode::UNAUTHORIZED,
                 &LoginPage {
+                    host: &app.host,
                     user,
                     read_only,
                     error: Some("Sign-in failed."),

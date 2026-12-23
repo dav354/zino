@@ -183,8 +183,45 @@ body.plain {
   height: auto;
 }
 .plain main {
-  max-width: 26rem;
-  margin: 12vh auto 0;
+  max-width: 28rem;
+  margin: 14vh auto 0;
+  padding: 0 0.75rem;
+}
+.window {
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  background: var(--raised);
+}
+.window h1 {
+  margin: 0;
+  padding: 0.4375rem 0.75rem;
+  border-bottom: 1px solid var(--border);
+  background: var(--selected);
+  font-size: var(--size);
+  overflow-wrap: anywhere;
+}
+.window [role="alert"] {
+  margin: 0;
+}
+.window .inputs {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  align-items: center;
+  gap: 0.625rem 1rem;
+  padding: 1.125rem 0.75rem;
+}
+.window input[readonly] {
+  background: none;
+  border-color: transparent;
+}
+.window .foot {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1rem;
+  padding: 0.5rem 0.75rem;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
 }
 
 /* Too narrow or too low for separate panes, which includes 200% zoom. */

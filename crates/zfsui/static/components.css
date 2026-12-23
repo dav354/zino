@@ -99,6 +99,18 @@ pre {
   padding: 0.5rem 0.75rem;
   background: color-mix(in srgb, var(--error) 12%, var(--surface));
 }
+.missing {
+  padding: 0.75rem 1rem;
+}
+.missing h2 {
+  margin-top: 0;
+}
+.missing table {
+  width: auto;
+}
+.missing tbody tr:hover {
+  background: none;
+}
 .warning {
   max-width: none;
   padding: 0.5rem 0.75rem;

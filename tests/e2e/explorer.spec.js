@@ -23,7 +23,8 @@ test("the guest reports one healthy pool", () => {
 test("anonymous visitors see only the sign-in form", async ({ page }) => {
   await page.goto("/");
   await expect(page).toHaveURL(/\/login$/);
-  await expect(page.getByLabel(`Password for ${user}`)).toBeVisible();
+  await expect(page.getByLabel("User name")).toHaveValue(user);
+  await expect(page.getByLabel("Password")).toBeVisible();
   await expect(page.locator("body")).not.toContainText("tank");
   for (const path of [
     "/api/v1/pools",
@@ -40,7 +41,7 @@ test("anonymous visitors see only the sign-in form", async ({ page }) => {
 
 test("a wrong password is refused without a session", async ({ page }) => {
   await page.goto("/login");
-  await page.getByLabel(/Password for/).fill(`not-${password}`);
+  await page.getByLabel("Password").fill(`not-${password}`);
   await page.getByRole("button", { name: "Sign in" }).click();
   await expect(page.getByRole("alert")).toHaveText("Sign-in failed.");
   expect(await page.context().cookies()).toEqual([]);

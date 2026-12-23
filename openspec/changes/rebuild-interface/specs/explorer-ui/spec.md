@@ -113,6 +113,11 @@ The explorer SHALL distinguish a successful empty result, current observation, p
 - **WHEN** a live host successfully reports zero imported pools
 - **THEN** the dashboard shows a valid empty state without offering to create a pool or showing invented data
 
+#### Scenario: Host without OpenZFS
+
+- **WHEN** the OpenZFS tools are not installed
+- **THEN** the dashboard names the missing packages once instead of one error for each reading, and still shows the load of the host
+
 ### Requirement: Task panel on every page
 
 Every page SHALL show a task panel with start time, origin, actor, target, kind, progress and state, rendered from the shared snapshot and updated live when scripts are available.

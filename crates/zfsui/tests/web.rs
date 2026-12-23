@@ -644,7 +644,7 @@ async fn anonymous_requests_see_no_inventory_and_run_nothing() {
     assert_eq!(page.status, StatusCode::SEE_OTHER);
     assert_eq!(page.headers[header::LOCATION], "/login");
     let login = h.get("/login", None).await;
-    assert!(login.body.contains("Password for <strong>alice</strong>"));
+    assert!(login.body.contains(r#"value="alice""#));
     let api = h.get("/api/v1/pools", None).await;
     assert_eq!(api.status, StatusCode::UNAUTHORIZED);
     assert_eq!(
@@ -746,10 +746,13 @@ async fn a_failed_reading_is_an_error_not_an_empty_inventory() {
         assert_eq!(body["error"], code);
         assert!(body.get("pools").is_none());
         let page = h.get("/", Some(&cookie)).await;
-        assert!(page.body.contains(&format!(
-            "Could not read pools: {}.",
-            code.replace('_', " ")
-        )));
+        // Without OpenZFS the page says so once instead of once for every reading.
+        let expected = match error {
+            ReadError::Unavailable => "Required packages are missing".into(),
+            _ => format!("Could not read pools: {}.", code.replace('_', " ")),
+        };
+        assert!(page.body.contains(&expected));
+        assert!(page.body.matches("role=\"alert\"").count() <= 2, "{code}");
         assert!(!page.body.contains("No imported pools."));
     }
 }

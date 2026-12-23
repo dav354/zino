@@ -278,6 +278,8 @@ impl Panel {
             summary: summary(&native, operations),
             rows: rows.into_iter().map(|(.., row)| row).collect(),
             note: match error {
+                // The dashboard already explains this.
+                Some(ReadError::Unavailable) => Some("No tasks without OpenZFS.".into()),
                 Some(e) => Some(unreadable("task status", e)),
                 None if pool_errors.is_empty() => None,
                 None => Some(
@@ -737,13 +739,46 @@ struct Dashboard<'a> {
     rows: Vec<Row>,
     note: Option<String>,
     stale: bool,
-    checks: Vec<Check>,
+    checks: Vec<(String, Check)>,
+    not_installed: bool,
     problems: Vec<Problem>,
     largest: Vec<Largest>,
 }
 
+/// Neither tool is there, so every reading fails for the same reason.
+fn not_installed(found: &Discovery) -> bool {
+    let missing = Some(ReadError::Unavailable);
+    found.versions.userland.as_ref().err().copied() == missing
+        && found.pools.as_ref().err().copied() == missing
+}
+
+/// Failed probes, with those that failed for the same reason in one line.
+fn failures(checks: Vec<Check>) -> Vec<(String, Check)> {
+    let mut failures: Vec<(String, Check)> = Vec::new();
+    for check in checks {
+        if check.state == "ok" || check.label == "Pool list" {
+            continue;
+        }
+        match failures.iter_mut().find(|(_, c)| c.text == check.text) {
+            Some((labels, _)) => {
+                labels.push_str(", ");
+                labels.push_str(check.label);
+            }
+            None => failures.push((check.label.into(), check)),
+        }
+    }
+    failures
+}
+
 /// Every probe of the host with its result, in a fixed order.
 fn checks(found: &Discovery) -> Vec<Check> {
+    if not_installed(found) {
+        return vec![Check {
+            label: "OpenZFS",
+            state: "error",
+            text: "Not installed. The dashboard names the packages.".into(),
+        }];
+    }
     let stale = &found.stale;
     let userland = reading(&found.versions.userland, &stale.userland);
     let module = reading(&found.versions.module, &stale.module);
@@ -833,10 +868,8 @@ pub(crate) fn dashboard(
         note: pools.note("pools"),
         stale: pools.since.is_some(),
         // The pool list has its own note above the table.
-        checks: checks(found)
-            .into_iter()
-            .filter(|c| c.state != "ok" && c.label != "Pool list")
-            .collect(),
+        checks: failures(checks(found)),
+        not_installed: not_installed(found),
         frame,
     };
     page(StatusCode::OK, &page_data)
