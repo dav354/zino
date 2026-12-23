@@ -495,7 +495,7 @@ class Lab:
 
     # A new inventory reading needs the previous shared one to expire.
     SYNC = ("inventory", "change", "remove")
-    EXPIRE = (*SYNC, "deny", "allow", "empty", "file-setup")
+    EXPIRE = (*SYNC, "deny", "allow", "empty", "file-setup", "hold-load")
 
     def answer_steps(self):
         known = self.step_names()

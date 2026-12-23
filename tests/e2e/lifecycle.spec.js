@@ -1,10 +1,11 @@
-// Comparison, file restore, destruction and rollback, without scripts.
+// Comparison, file restore, destruction and rollback, without and with scripts.
 const { test, expect } = require("@playwright/test");
 const { signIn, step } = require("./guest");
 
-// Unfold one action on the page of a snapshot.
+// Unfold one action of a snapshot, on its page or with scripts in the dialog.
 async function open(page, snapshot, action) {
-  await page.goto(`/snapshots/${snapshot}`);
+  await page.goto(`/datasets/${snapshot.split("@")[0]}?tab=snapshots`);
+  await page.getByRole("link", { name: snapshot, exact: true }).click();
   await page.locator(`#${action} summary`).click();
   return page.locator(`[data-form="${action}"]`);
 }
@@ -31,8 +32,14 @@ async function blocked(page, message) {
   await expect(page.getByRole("button", { name: "Apply" })).toHaveCount(0);
 }
 
-async function previewRestore(page, path, name) {
-  const form = await open(page, "tank/media/docs@recovery", "restore");
+async function done(page, what) {
+  await expect(page.locator("h1").last()).toHaveText(`Done: ${what}`);
+}
+
+const recovery = "tank/media/docs@recovery";
+
+async function previewRestore(page, path, name, snapshot = recovery) {
+  const form = await open(page, snapshot, "restore");
   await form.getByLabel("File path").fill(path);
   await form.getByLabel("New filename").fill(name);
   await form.getByRole("button", { name: "Preview file restore" }).click();
@@ -88,12 +95,60 @@ async function restore(page) {
   expect(root.copy_stat).toBe(root.snapshot_stat);
 }
 
+async function withoutHelper(page) {
+  const row = (name) =>
+    page.locator('[data-section="snapshots"] tbody tr', { hasText: name });
+  await page.goto("/datasets/tank/media/docs?tab=snapshots");
+  await expect(row("@latest")).toHaveAttribute("data-holds", "1");
+  await expect(row("@before")).toHaveAttribute("data-holds", "0");
+  await page.goto("/datasets/tank/media?tab=snapshots");
+  await expect(row("@browser")).toContainText("tank/media/check");
+  await page.goto("/datasets/tank/media/check");
+  await expect(page.locator("main")).toContainText("tank/media@browser");
+  await expect(page.locator('main [href^="/changes/"]')).toHaveCount(0);
+}
+
+// The main path once more, in dialogs, on a dataset of its own.
+async function withScripts(browser) {
+  const page = await browser.newPage();
+  await signIn(page);
+  const name = "tank/media/scripted";
+  const first = `${name}@first`;
+  const compare = async () => {
+    const form = await open(page, first, "compare");
+    await form.getByRole("button").click();
+    await expect(page.locator("dialog h1")).toHaveText(
+      `Compare ${first} with the live dataset`,
+    );
+    return page.getByRole("dialog");
+  };
+  await previewRestore(page, "note", "note.restored", first);
+  await page.getByRole("button", { name: "Apply" }).click();
+  await done(page, "restore note as note.restored");
+  const changes = await compare();
+  await expect(changes).toContainText("Removed: note");
+  await expect(changes).toContainText("Added: note.restored");
+
+  await preview(page, name, "rollback", first);
+  await apply(page, first);
+  await done(page, `roll back to ${first}`);
+  await expect(await compare()).toContainText("No changed paths.");
+
+  await preview(page, name, "destroy-dataset");
+  await apply(page, name);
+  await done(page, `destroy ${name}`);
+  expect(step("observe").datasets.datasets[name]).toBeUndefined();
+  await page.close();
+}
+
 test("comparison, restore, destruction and rollback match native state", async ({
   browser,
 }) => {
   test.setTimeout(240000);
   const page = await browser.newPage({ javaScriptEnabled: false });
   await signIn(page);
+  await withoutHelper(page);
+  step("helper");
   const media = "tank/media";
   const old = `${media}/old`;
   const docs = `${media}/docs`;
@@ -129,6 +184,8 @@ test("comparison, restore, destruction and rollback match native state", async (
 
   await preview(page, media, "destroy-snapshot", `${media}@browser`);
   await blocked(page, `dependent clones: ${media}/check`);
+  await preview(page, docs, "destroy-snapshot", latest);
+  await blocked(page, "1 user hold(s)");
   await preview(page, `${media}/marked`, "destroy-dataset");
   await blocked(
     page,
@@ -224,4 +281,5 @@ test("comparison, restore, destruction and rollback match native state", async (
   await expect(alert).toContainText("zfs reported a failure");
   expect(step("observe").datasets.datasets[`${media}/busy`]).toBeDefined();
   await page.close();
+  await withScripts(browser);
 });

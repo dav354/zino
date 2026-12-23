@@ -157,6 +157,40 @@ test("passphrases and key files unlock, change and stay out of the page", async 
   const root = step("observe");
   expect(state(root, file)).toEqual(fileState);
   expect(state(root, name)).toEqual(loaded);
+
+  step("share-key");
+  await previewKey(scripted, file, "unload");
+  await expect(scripted.getByRole("alert")).toContainText(
+    "shared by a dataset outside the helper's grant",
+  );
+  await expect(scripted.getByRole("button", { name: "Apply" })).toHaveCount(0);
+
+  step("no-mount");
+  await previewKey(page, name, "unload");
+  await apply(page);
+  await expect(page.locator("h1")).toHaveText(`Done: unload key on ${name}`);
+  await previewKey(page, name, "load");
+  await expect(page.locator("ul[data-state]")).toContainText("no mount");
+  await apply(page, changed);
+  await expect(page.locator("h1")).toHaveText(`Done: load key on ${name}`);
+  const unmounted = { ...loaded, mounted: "no" };
+  expect(state(step("observe"), name)).toEqual(unmounted);
+  expect(state(step("hold-load"), name)).toEqual(locked);
+
+  // The key loads, but the mount would follow under a grant that is gone.
+  await previewKey(page, name, "load");
+  await page.getByLabel("Passphrase", { exact: true }).fill(changed);
+  const answered = page.waitForResponse("**/changes/apply");
+  await page.getByRole("button", { name: "Apply" }).click({
+    noWaitAfter: true,
+  });
+  expect(state(step("replace-grant"), name)).toEqual(unmounted);
+  await answered;
+  await expect(page.locator("[data-reason]")).toHaveAttribute(
+    "data-reason",
+    "key_partly_applied",
+  );
+  expect(state(step("observe"), name)).toEqual(unmounted);
   await scripted.close();
   await page.close();
 });

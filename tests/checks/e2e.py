@@ -109,6 +109,8 @@ zfs destroy -r -- tank/media@clean
 zfs destroy -- tank/media/many@a,c
 zfs rollback -- tank/media/docs@latest
 zfs rollback -r -- tank/media/docs@before
+zfs rollback -- tank/media/scripted@first
+zfs destroy -r -- tank/media/scripted
 """),
         logged=lines("""
 op=dataset.restore_preview result=target_not_writable
@@ -118,10 +120,13 @@ op=dataset.destroy target=tank/media/many@a,c result=done
 op=dataset.rollback target=tank/media/docs@latest result=done
 op=dataset.rollback target=tank/media/docs@before result=done
 op=dataset.destroy target=tank/media/busy result=command_failed
+op=dataset.rollback target=tank/media/scripted@first result=done
+op=dataset.destroy target=tank/media/scripted result=done
 """),
         counted={
             "op=dataset.compare dataset=tank/media/docs result=done": 2,
-            "op=dataset.restore result=done": 1,
+            "op=dataset.compare dataset=tank/media/scripted result=done": 2,
+            "op=dataset.restore result=done": 2,
         },
     ),
     "keys": Expected(
@@ -133,6 +138,8 @@ zfs change-key -o keyformat=passphrase -o keylocation=prompt -- tank/media/priva
 zfs unload-key -- tank/media/private
 zfs load-key -- tank/media/private
 zfs load-key -L file://validated -- tank/media/key-file
+zfs unload-key -- tank/media/private
+zfs load-key -- tank/media/private
 """),
         properties=["> tank/media/private\tkeylocation\tprompt\tlocal"],
         features=activated("feature@encryption"),
@@ -142,6 +149,7 @@ op=dataset.unload-key dataset=tank/media/private result=key_unchanged
 op=dataset.change-key dataset=tank/media/private result=done
 op=dataset.load-key dataset=tank/media/key-file result=unsafe_key_file
 op=dataset.load-key dataset=tank/media/key-file result=done
+op=dataset.load-key dataset=tank/media/private result=key_partly_applied
 """),
         counted={
             "op=dataset.load-key dataset=tank/media/private result=key_unchanged": 2

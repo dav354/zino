@@ -33,6 +33,35 @@ from harness import (
     words,
 )
 
+SLOW = Path("/opt/slow")  # /run is noexec.
+# A snapshot waits before it runs, until the harness releases it.
+HELD_SNAPSHOT = f"""\
+if [[ ${{1-}} == snapshot ]]; then
+    echo $$ >{SLOW}/started
+    until [[ -e {SLOW}/release ]]; do sleep 0.1; done
+fi
+"""
+# The helper learns that a key was loaded only after the harness replaced the grant.
+HELD_LOAD = f"""\
+if [[ ${{1-}} == load-key ]]; then
+    until [[ -e {SLOW}/load ]]; do sleep 0.1; done
+    {SLOW}/zfs "$@" || exit
+    touch {SLOW}/loaded
+    until [[ -e {SLOW}/replaced ]]; do sleep 0.1; done
+    exit
+fi
+"""
+
+
+def wrap_zfs(script):
+    """Run a script before every native `zfs` command, until it is unmounted."""
+    SLOW.mkdir()
+    shutil.copy2("/usr/sbin/zfs", SLOW / "zfs")
+    wrapper = SLOW / "wrapper"
+    wrapper.write_text(f'#!/bin/bash\n{script}exec {SLOW}/zfs "$@"\n')
+    wrapper.chmod(0o755)
+    run(f"mount --bind {wrapper} /usr/sbin/zfs")
+
 
 def fill_pool():
     """Enough data that the throttled disk keeps a scrub running for minutes."""
@@ -221,7 +250,10 @@ class Datasets(Granted):
 
 
 class Lifecycle(Granted):
-    """Comparison, file restore, destruction and rollback."""
+    """Comparison, file restore, destruction and rollback.
+
+    The first pages are read without a helper.
+    """
 
     def prepare(self):
         super().prepare()
@@ -231,6 +263,7 @@ class Lifecycle(Granted):
         run("zfs snapshot tank/media/old@one")
         run("zfs snapshot tank/media/old@two")
         self.prepare_docs()
+        self.prepare_scripted()
         run("zfs create tank/media/marked")
         run("zfs snapshot tank/media/marked@replicate")
         run("zfs bookmark tank/media/marked@replicate tank/media/marked#send")
@@ -248,6 +281,21 @@ class Lifecycle(Granted):
         run("zfs snapshot tank/media/many@kept")
         run("zfs create tank/media/busy")
         self.busy = spawn_in(MEDIA / "busy")
+
+    def start(self):
+        self.start_server()
+
+    def step_helper(self):
+        self.start_helper(GRANT)
+
+    def prepare_scripted(self):
+        """One dataset for the run with scripts."""
+        note = MEDIA / "scripted/note"
+        run("zfs create tank/media/scripted")
+        shutil.chown(note.parent, "alice", "alice")
+        note.write_text("kept\n")
+        run("zfs snapshot tank/media/scripted@first")
+        note.unlink()
 
     def prepare_docs(self):
         docs = MEDIA / "docs"
@@ -337,7 +385,29 @@ class Keys(Granted):
     def step_file_mode(self):
         self.KEY.chmod(0o400)
 
+    def step_share_key(self):
+        run("zfs snapshot tank/media/key-file@shared")
+        run("zfs clone tank/media/key-file@shared tank/outside")
+
+    def step_no_mount(self):
+        run("zfs set canmount=off tank/media/private")
+
+    def step_hold_load(self):
+        run("zfs unload-key tank/media/private")
+        run("zfs set canmount=on tank/media/private")
+        wrap_zfs(HELD_LOAD)
+
+    # The grant root is another dataset once the key is loaded.
+    def step_replace_grant(self):
+        (SLOW / "load").touch()
+        wait_until("the loaded key", (SLOW / "loaded").exists, 100)
+        run("zfs rename tank/media tank/moved")
+        run(f"zfs create -u -o mountpoint={MEDIA} tank/media")
+        run("zfs rename -u tank/moved/private tank/media/private")
+        (SLOW / "replaced").touch()
+
     def finish(self):
+        run("umount /usr/sbin/zfs")
         super().finish()
         self.finish_trace(self.key_tracer)
 
@@ -405,17 +475,6 @@ class Files(Granted):
             raise RuntimeError("the files or their attributes changed")
 
 
-SLOW = Path("/opt/slow")  # /run is noexec.
-WRAPPER = f"""\
-#!/bin/bash
-if [[ ${{1-}} == snapshot ]]; then
-    echo $$ >{SLOW}/started
-    until [[ -e {SLOW}/release ]]; do sleep 0.1; done
-fi
-exec {SLOW}/zfs "$@"
-"""
-
-
 class Interruption(Lab):
     """A native write outlives its helper and keeps the next one from writing (ADR 0035)."""
 
@@ -424,12 +483,7 @@ class Interruption(Lab):
 
     def start(self):
         super().start()
-        # From here on `zfs snapshot` waits until the harness releases it.
-        SLOW.mkdir()
-        shutil.copy2("/usr/sbin/zfs", SLOW / "zfs")
-        (SLOW / "wrapper").write_text(WRAPPER)
-        (SLOW / "wrapper").chmod(0o755)
-        run(f"mount --bind {SLOW}/wrapper /usr/sbin/zfs")
+        wrap_zfs(HELD_SNAPSHOT)
         self.start_terminal()
 
     # The helper on a real terminal, so that Ctrl-C and a closed window can be tested.
