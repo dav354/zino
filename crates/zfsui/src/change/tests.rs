@@ -152,3 +152,151 @@ fn a_created_dataset_must_report_every_planned_value_and_source() {
     assert!(!reported(7, ("off", Local), ("zstd", Default)));
     assert!(!reported(7, ("off", Local), ("lz4", Local)));
 }
+
+#[test]
+fn a_passphrase_is_passed_on_unchanged_but_never_printed() {
+    let text = "ä \\ \"example\" words";
+    let secret: Passphrase = serde_json::from_value(serde_json::json!(text)).unwrap();
+    assert_eq!(secret.bytes(), text.as_bytes());
+    assert_eq!(format!("{secret:?}"), "Passphrase([redacted])");
+}
+
+const PHOTOS: &str = "tank/media/photos";
+
+/// A filesystem that uses the key of `root`.
+fn keyed(root: &str, status: &str, mounted: bool) -> KeyState {
+    KeyState {
+        guid: 1,
+        root: root.into(),
+        format: "passphrase".into(),
+        location: "prompt".into(),
+        status: status.into(),
+        mount: Some(KeyMount {
+            mounted,
+            mountpoint: "/mnt/photos".into(),
+            canmount: "on".into(),
+            shared: false,
+        }),
+    }
+}
+
+#[test]
+fn a_key_action_needs_the_matching_key_state() {
+    use KeyAction::*;
+    const FILE: &str = "file:///etc/zfs/photos.key";
+    for (action, status, mounted, location, planned) in [
+        (Load, "unavailable", false, "prompt", true),
+        (Load, "unavailable", false, FILE, true),
+        (Load, "available", false, "prompt", false),
+        (Load, "unavailable", true, "prompt", false),
+        (Unload, "available", false, "prompt", true),
+        (Unload, "available", true, FILE, true),
+        (Unload, "unavailable", false, "prompt", false),
+        (Change, "available", true, "prompt", true),
+        (Change, "unavailable", false, "prompt", false),
+        (Change, "available", false, FILE, false),
+    ] {
+        let state = KeyState {
+            location: location.into(),
+            ..keyed(PHOTOS, status, mounted)
+        };
+        let plan = KeyPlan::inspect(&[(PHOTOS.into(), state)].into(), PHOTOS, action, "tank");
+        let case = format!("{action:?} {status} mounted={mounted} {location}");
+        assert_eq!(plan.is_ok(), planned, "{case}");
+    }
+}
+
+#[test]
+fn only_a_plain_absolute_path_is_a_key_file() {
+    for (location, path) in [
+        ("file:///etc/zfs/key", Some("/etc/zfs/key")),
+        ("file:///my key", Some("/my key")),
+        ("file://etc/zfs/key", None),
+        ("file:///", None),
+        ("file:///etc/../key", None),
+        ("file:///etc/./key", None),
+        ("file:///etc//key", None),
+        ("file:///etc/key\n", None),
+        ("https://example.invalid/key", None),
+        ("prompt", None),
+    ] {
+        let state = KeyState {
+            location: location.into(),
+            ..keyed(PHOTOS, "unavailable", false)
+        };
+        let states = [(PHOTOS.into(), state)].into();
+        let plan = KeyPlan::inspect(&states, PHOTOS, KeyAction::Load, "tank").ok();
+        let found = plan.as_ref().and_then(KeyPlan::file);
+        assert_eq!(found, path, "{location:?}");
+    }
+}
+
+#[test]
+fn a_key_stays_loaded_while_another_mounted_filesystem_needs_it() {
+    let photos = |edit: fn(&mut KeyMount)| {
+        let mut state = keyed(PHOTOS, "available", true);
+        edit(state.mount.as_mut().unwrap());
+        state
+    };
+    let mounted = || photos(|_| ());
+    let unmounted = || photos(|mount| mount.mounted = false);
+    let sibling = "tank/media/clone";
+    let child = "tank/media/photos/2026";
+    for (case, state, other, planned) in [
+        ("alone and mounted", mounted(), None, true),
+        ("alone and unmounted", unmounted(), None, true),
+        (
+            "exported while mounted",
+            photos(|m| m.shared = true),
+            None,
+            false,
+        ),
+        (
+            "mounted by something else",
+            photos(|m| m.mountpoint = "legacy".into()),
+            None,
+            false,
+        ),
+        (
+            "exported but not mounted",
+            photos(|m| (m.shared, m.mounted) = (true, false)),
+            None,
+            true,
+        ),
+        (
+            "a mounted clone uses the key",
+            unmounted(),
+            Some((sibling, keyed(PHOTOS, "available", true))),
+            false,
+        ),
+        (
+            "an unmounted clone uses the key",
+            mounted(),
+            Some((sibling, keyed(PHOTOS, "available", false))),
+            true,
+        ),
+        (
+            "a child with its own key would be unmounted too",
+            mounted(),
+            Some((child, keyed(child, "available", true))),
+            false,
+        ),
+        (
+            "nothing is unmounted, so that child stays",
+            unmounted(),
+            Some((child, keyed(child, "available", true))),
+            true,
+        ),
+        (
+            "an unrelated filesystem is mounted",
+            mounted(),
+            Some((sibling, keyed(sibling, "available", true))),
+            true,
+        ),
+    ] {
+        let mut states = BTreeMap::from([(PHOTOS.to_owned(), state)]);
+        states.extend(other.map(|(name, state)| (name.to_owned(), state)));
+        let plan = KeyPlan::inspect(&states, PHOTOS, KeyAction::Unload, "tank/media");
+        assert_eq!(plan.is_ok(), planned, "{case}");
+    }
+}

@@ -18,15 +18,22 @@ fn films(properties: &[(Setting, &str)]) -> zfsui::change::Create {
     plan
 }
 
-async fn make(root: &Fake, grant: &Grant, plan: zfsui::change::Create) -> Response {
-    let body = serde_json::to_vec(&DatasetRequest::new(
+fn body(grant: &Grant, plan: zfsui::change::Create) -> Vec<u8> {
+    let passphrase = plan.encrypted.then(passphrase);
+    let request = WithPassphrase { plan, passphrase };
+    serde_json::to_vec(&DatasetRequest::new(
         grant.clone(),
-        DatasetOp::Create(WithPassphrase {
-            plan,
-            passphrase: None,
-        }),
+        DatasetOp::Create(request),
     ))
-    .unwrap();
+    .unwrap()
+}
+
+fn passphrase() -> zfsui::change::Passphrase {
+    serde_json::from_value(json!("fixture-not-a-real-key")).unwrap()
+}
+
+async fn make(root: &Fake, grant: &Grant, plan: zfsui::change::Create) -> Response {
+    let body = body(grant, plan);
     helper::handle(root, false, &granted(Some(grant)), &body).await
 }
 
@@ -149,14 +156,7 @@ async fn create_plans_outside_the_grant_occupied_or_malformed_run_nothing() {
 async fn create_checks_the_grant_and_key_status_even_without_serve() {
     let root = Fake::inventory(&["idle"]);
     let grant = media();
-    let body = serde_json::to_vec(&DatasetRequest::new(
-        grant.clone(),
-        DatasetOp::Create(WithPassphrase {
-            plan: films(&[]),
-            passphrase: None,
-        }),
-    ))
-    .unwrap();
+    let body = body(&grant, films(&[]));
     for (read_only, active, expected) in [
         (true, Some(&grant), Reason::ReadOnly),
         (false, None, Reason::NotGranted),
@@ -182,5 +182,114 @@ async fn create_checks_the_grant_and_key_status_even_without_serve() {
         make(&root, &grant, films(&[])).await.reason,
         Some(Reason::StatusFailed)
     );
+    assert!(root.commands().is_empty());
+}
+
+#[tokio::test]
+async fn a_volume_cannot_be_the_parent() {
+    let root = Fake::inventory(&["idle"]);
+    let mut plan = zfsui::change::Create {
+        parent: target("tank/volume", ""),
+        name: "tank/volume/disk".into(),
+        volume: Some(zfsui::change::Volume {
+            size: 16 << 20,
+            block_size: None,
+        }),
+        ..films(&[])
+    };
+    let parent = &settable_now(&root)["tank/volume"];
+    plan.parent.guid = parent.guid.to_string();
+    plan.inherited = plan.inheritance(parent).unwrap();
+    let response = make(&root, &whole_tank(), plan).await;
+    assert_eq!(response.reason, Some(Reason::Stale));
+    assert!(root.commands().is_empty());
+}
+
+#[tokio::test]
+async fn an_encrypted_filesystem_must_be_its_own_root_with_a_loaded_passphrase() {
+    use common::helper::{ENCRYPTED, key_query, key_reading};
+    const FILMS: &str = "tank/media/films";
+    let plan = zfsui::change::Create {
+        encrypted: true,
+        ..films(&[])
+    };
+    for (case, property, value, reason) in [
+        ("as planned", "keystatus", "available", None),
+        (
+            "another dataset has the name",
+            "guid",
+            "7",
+            Some(Reason::Unverified),
+        ),
+        (
+            "it uses its parent's key",
+            "encryptionroot",
+            ENCRYPTED,
+            Some(Reason::Unverified),
+        ),
+        (
+            "its key is not loaded",
+            "keystatus",
+            "unavailable",
+            Some(Reason::Unverified),
+        ),
+        (
+            "it uses a raw key",
+            "keyformat",
+            "raw",
+            Some(Reason::Unverified),
+        ),
+        (
+            "it reads its key from a file",
+            "keylocation",
+            "file:///root/key",
+            Some(Reason::Unverified),
+        ),
+    ] {
+        let root = Fake::inventory(&["idle"]);
+        created(&root, FILMS, |_| {});
+        let mut keys = key_reading(&root, "prompt", "on");
+        let mut record = keys["datasets"][ENCRYPTED].clone();
+        record["name"] = json!(FILMS);
+        keys["datasets"][FILMS] = record;
+        for (key, value) in [
+            ("guid", "4242"),
+            ("encryptionroot", FILMS),
+            ("keystatus", "available"),
+            (property, value),
+        ] {
+            set_source(&mut keys, FILMS, key, value, "NONE", "-");
+        }
+        root.after(key_query(), common::ok(&serde_json::to_vec(&keys).unwrap()));
+        let response = make(&root, &media(), plan.clone()).await;
+        assert_eq!(response.reason, reason, "{case}");
+        let properties = [
+            "encryption=on",
+            "keyformat=passphrase",
+            "keylocation=prompt",
+        ];
+        let mut expected = vec!["create"];
+        expected.extend(properties.iter().flat_map(|p| ["-o", *p]));
+        expected.extend(["--", FILMS]);
+        assert_eq!(root.commands(), [expected], "{case}");
+        assert_eq!(*root.secrets.lock().unwrap(), [Some(passphrase())]);
+    }
+
+    // Whoever typed the passphrase is gone.
+    let root = Fake::inventory(&["idle"]);
+    let mut request = body(&media(), plan);
+    request.push(b'\n');
+    let (mut client, server) = tokio::net::UnixStream::pair().unwrap();
+    tokio::io::AsyncWriteExt::write_all(&mut client, &request)
+        .await
+        .unwrap();
+    drop(client);
+    let scratch = Scratch::new();
+    let listen = Listen {
+        grants: Grants::dataset(media()),
+        ..scratch.listen(own_uid())
+    };
+    let log = helper::answer(&root, &listen, server).await.unwrap();
+    assert!(log.contains("result=not_allowed"), "{log}");
     assert!(root.commands().is_empty());
 }

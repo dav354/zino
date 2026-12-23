@@ -3,6 +3,8 @@
 mod common;
 #[path = "helper/create.rs"]
 mod create;
+#[path = "helper/keys.rs"]
+mod keys;
 #[path = "helper/property.rs"]
 mod property;
 #[path = "helper/reply.rs"]

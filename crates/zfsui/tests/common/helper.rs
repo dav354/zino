@@ -1,7 +1,7 @@
 //! A fake root for the write helper and scratch directories for its socket.
 #![allow(dead_code)]
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::os::unix::fs::MetadataExt;
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -19,6 +19,15 @@ use super::{ok, stage};
 
 type RestoreGate = (oneshot::Sender<()>, oneshot::Receiver<()>);
 
+/// How one `zfs` command of a longer sequence ends.
+pub struct Step {
+    pub ok: bool,
+    /// What root reads from then on.
+    pub readings: Vec<(Query, Run)>,
+    /// Something else that happens while the command runs.
+    pub meanwhile: Option<Box<dyn FnOnce() + Send>>,
+}
+
 /// Answers status from a list of guest stages, one per call, and records every command.
 pub struct Fake {
     pub statuses: Mutex<Vec<Run>>,
@@ -28,6 +37,10 @@ pub struct Fake {
     pub readings: Mutex<HashMap<Query, Run>>,
     /// Readings that replace the above once a `zfs` command ran.
     pub after_zfs: Mutex<HashMap<Query, Run>>,
+    /// One entry per `zfs` command; without one, `command` decides.
+    pub steps: Mutex<VecDeque<Step>>,
+    /// The passphrase each `zfs` command received.
+    pub secrets: Mutex<Vec<Option<Passphrase>>>,
     pub max_recordsize: Option<u64>,
     /// How long each root reading takes.
     pub read_time: Duration,
@@ -50,6 +63,8 @@ impl Fake {
             command: ok(b""),
             readings: Mutex::new(HashMap::new()),
             after_zfs: Mutex::new(HashMap::new()),
+            steps: Mutex::new(VecDeque::new()),
+            secrets: Mutex::new(Vec::new()),
             // The guest read 16 MiB.
             max_recordsize: Some(16 << 20),
             read_time: Duration::ZERO,
@@ -143,10 +158,18 @@ impl Root for Fake {
         matches!(self.command, Run::Success { .. })
     }
 
-    async fn zfs(&self, args: Vec<String>, _: Option<&Passphrase>, _: &Writing) -> bool {
+    async fn zfs(&self, args: Vec<String>, secret: Option<&Passphrase>, _: &Writing) -> bool {
         self.commands.lock().unwrap().push(args);
+        self.secrets.lock().unwrap().push(secret.cloned());
         let after = std::mem::take(&mut *self.after_zfs.lock().unwrap());
         self.readings.lock().unwrap().extend(after);
+        if let Some(step) = self.steps.lock().unwrap().pop_front() {
+            self.readings.lock().unwrap().extend(step.readings);
+            if let Some(meanwhile) = step.meanwhile {
+                meanwhile();
+            }
+            return step.ok;
+        }
         matches!(self.command, Run::Success { .. })
     }
 
@@ -368,6 +391,73 @@ pub fn set_source(
 ) {
     doc["datasets"][dataset]["properties"][key] =
         serde_json::json!({"value": value, "source": {"type": source, "data": data}});
+}
+
+/// The encryption root in [`key_reading`].
+pub const ENCRYPTED: &str = "tank/media/photos";
+
+pub fn key_query() -> Query {
+    Query::Keys("tank".into())
+}
+
+/// Encryption properties of `tank`, where only [`ENCRYPTED`] is an encryption root and is locked.
+pub fn key_reading(root: &Fake, location: &str, canmount: &str) -> serde_json::Value {
+    let Run::Success { stdout, .. } = root.reading(&Query::DatasetList) else {
+        panic!("expected a listing")
+    };
+    let mut reading: serde_json::Value = serde_json::from_slice(&stdout).unwrap();
+    reading["output_version"]["command"] = serde_json::json!("zfs get");
+    let records = reading["datasets"].as_object_mut().unwrap();
+    records.retain(|_, record| record["pool"] == "tank");
+    for (name, record) in records {
+        let volume = record["type"] == "VOLUME";
+        let root = name == ENCRYPTED;
+        let props = record["properties"].as_object_mut().unwrap();
+        for (key, value) in [
+            ("encryptionroot", if root { ENCRYPTED } else { "-" }),
+            ("keystatus", if root { "unavailable" } else { "-" }),
+            ("keyformat", if root { "passphrase" } else { "none" }),
+            ("keylocation", if root { location } else { "none" }),
+            ("mounted", if volume { "-" } else { "no" }),
+            ("canmount", if volume { "-" } else { canmount }),
+            ("sharenfs", if volume { "-" } else { "off" }),
+            ("sharesmb", if volume { "-" } else { "off" }),
+        ] {
+            props.insert(
+                key.into(),
+                serde_json::json!({"value": value, "source": {"type": "NONE", "data": "-"}}),
+            );
+        }
+    }
+    reading
+}
+
+/// A request to change the key of [`ENCRYPTED`] as `reading` shows it, without a passphrase.
+pub fn key_request(reading: &serde_json::Value, action: &str) -> serde_json::Value {
+    let props = &reading["datasets"][ENCRYPTED]["properties"];
+    let value = |key: &str| props[key]["value"].as_str().unwrap();
+    serde_json::json!({
+        "version": 2,
+        "grant": media(),
+        "op": {"key": {"plan": {
+            "name": ENCRYPTED,
+            "action": action,
+            "before": {
+                "guid": value("guid").parse::<u64>().unwrap(),
+                "root": value("encryptionroot"),
+                "format": value("keyformat"),
+                "location": value("keylocation"),
+                "status": value("keystatus"),
+                "mount": {
+                    "mounted": value("mounted") == "yes",
+                    "mountpoint": value("mountpoint"),
+                    "canmount": value("canmount"),
+                    "shared": false,
+                },
+            },
+            "members": [],
+        }}},
+    })
 }
 
 /// The grant set a helper holds: none, or one dataset subtree.
