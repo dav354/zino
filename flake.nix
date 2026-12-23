@@ -25,13 +25,18 @@
 
       perSystem = {
         config,
+        lib,
         pkgs,
         ...
-      }: {
+      }: let
+        # The first Cargo that reports unused dependencies. The compiler stays the cached default.
+        inherit (pkgs.rustPackages_1_100) cargo;
+      in {
         treefmt = {
           projectRootFile = "flake.nix";
           programs = {
             # keep-sorted start block=yes
+            actionlint.enable = true;
             alejandra.enable = true;
             deadnix.enable = true;
             just.enable = true;
@@ -46,6 +51,7 @@
               indent_size = 4;
             };
             statix.enable = true;
+            zizmor.enable = true;
             # keep-sorted end
           };
           settings = {
@@ -69,13 +75,13 @@
           buildInputs = [pkgs.pam];
           # cargo-llvm-cov needs the LLVM that rustc was built with.
           env = {
-            LLVM_COV = "${pkgs.rustc.llvmPackages.llvm}/bin/llvm-cov";
-            LLVM_PROFDATA = "${pkgs.rustc.llvmPackages.llvm}/bin/llvm-profdata";
+            LLVM_COV = lib.getExe' pkgs.rustc.llvmPackages.llvm "llvm-cov";
+            LLVM_PROFDATA = lib.getExe' pkgs.rustc.llvmPackages.llvm "llvm-profdata";
           };
           packages = [
             config.treefmt.build.wrapper
             # keep-sorted start
-            pkgs.cargo
+            cargo
             pkgs.cargo-audit
             pkgs.cargo-deny
             pkgs.cargo-llvm-cov
