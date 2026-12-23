@@ -5,6 +5,8 @@
 use zino_web::pam::{Account, LoginError, Password};
 use zino_web::web::Verifier;
 
+// Only the tests cause trouble on it.
+#[allow(dead_code)]
 #[path = "../tests/common/nas.rs"]
 mod nas;
 

@@ -1,16 +1,14 @@
 //! Maintenance previews and plans in `serve`, with a real helper socket and a fake root.
 
-mod common;
-
 use std::sync::Arc;
 use std::time::Duration;
 
 use axum::http::StatusCode;
 
-use common::helper::Fake;
-use common::lab::Lab;
-use common::router::{Pam, plan_id, post, reason, session, text};
-use common::{guest, tank_stage};
+use crate::common::helper::Fake;
+use crate::common::lab::Lab;
+use crate::common::router::{Pam, plan_id, post, reason, session, text};
+use crate::common::{self, guest, tank_stage};
 use zino_core::query::{Query, Run};
 use zino_core::zpool::ReadError;
 use zino_helper::Listen;

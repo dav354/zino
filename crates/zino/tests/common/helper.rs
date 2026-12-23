@@ -1,5 +1,4 @@
 //! A fake root for the write helper and scratch directories for its socket.
-#![allow(dead_code)]
 
 use std::collections::{HashMap, VecDeque};
 use std::os::unix::fs::MetadataExt;

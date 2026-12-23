@@ -1,25 +1,14 @@
 //! Dataset change previews and plans in `serve`, with a real helper socket and a fake root.
 
-#[path = "datasets/apply.rs"]
 mod apply;
-#[path = "datasets/cli.rs"]
 mod cli;
-#[path = "datasets/clone.rs"]
 mod clone;
-mod common;
-#[path = "datasets/compare.rs"]
 mod compare;
-#[path = "datasets/create.rs"]
 mod create;
-#[path = "datasets/dependencies.rs"]
 mod dependencies;
-#[path = "datasets/destructive.rs"]
 mod destructive;
-#[path = "datasets/keys.rs"]
 mod keys;
-#[path = "datasets/property.rs"]
 mod property;
-#[path = "datasets/restore.rs"]
 mod restore;
 
 use std::sync::Arc;
@@ -28,10 +17,10 @@ use std::time::Duration;
 use axum::http::StatusCode;
 use serde_json::json;
 
-use common::helper::{Fake, granted, listing, media, set_source, settable, whole_tank};
-use common::lab::Lab;
-use common::router::{Pam, plan_id, post, reason, session, text};
-use common::{Recorder, guest};
+use crate::common::helper::{Fake, granted, listing, media, set_source, settable, whole_tank};
+use crate::common::lab::Lab;
+use crate::common::router::{Pam, plan_id, post, reason, session, text};
+use crate::common::{self, Recorder, guest};
 use zino_core::query::{Query, Run};
 use zino_helper::{Grant, Grants, Listen};
 use zino_web::pam::Account;

@@ -1,7 +1,7 @@
 //! What the socket accepts, sends and logs around one operation.
 
 use super::*;
-use common::helper::{ENCRYPTED, key_query, key_reading, key_request, set_passphrase};
+use crate::common::helper::{ENCRYPTED, key_query, key_reading, key_request, set_passphrase};
 use zino_core::change::{Destructive, DestructiveAction};
 use zino_helper::MAX_REQUEST;
 

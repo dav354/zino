@@ -6,7 +6,7 @@
 - [fixtures](fixtures/) keeps recorded output of real systems. `tests/fixtures/check.py` checks it without a guest.
 - [oidc](oidc/README.md) tries login through an identity provider with the client in [oidc/client](oidc/client/), which is never shipped.
 
-Rust tests live next to the [crates](../crates/).
+Rust tests live next to the [crates](../crates/). Those of the whole program share one binary, [suite](../crates/zino/tests/suite/main.rs); `cargo test -p zino --test suite helper::` runs one subject.
 
 ## Browser tests without a guest
 

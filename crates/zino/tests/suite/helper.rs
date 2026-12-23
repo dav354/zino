@@ -1,24 +1,19 @@
 //! The write helper's validation and socket, without root or ZFS.
 
-mod common;
-#[path = "helper/create.rs"]
 mod create;
-#[path = "helper/keys.rs"]
 mod keys;
-#[path = "helper/property.rs"]
 mod property;
-#[path = "helper/reply.rs"]
 mod reply;
-#[path = "helper/snapshot.rs"]
 mod snapshot;
-#[path = "helper/socket.rs"]
 mod socket;
 
 use std::os::unix::fs::PermissionsExt;
 use std::sync::Mutex;
 
-use common::helper::{Fake, Scratch, granted, listing, media, own_uid, set_source, whole_tank};
-use common::stage;
+use crate::common::helper::{
+    Fake, Scratch, granted, listing, media, own_uid, set_source, whole_tank,
+};
+use crate::common::{self, stage};
 use serde_json::json;
 use zino_core::change::{PropertyChange, Setting, Snapshot, Target};
 use zino_core::dataset::Source;

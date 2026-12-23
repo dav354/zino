@@ -7,11 +7,9 @@ use std::time::Duration;
 use axum::Router;
 use axum::http::StatusCode;
 
-mod common;
-
-use common::helper::Scratch;
-use common::nas::{Nas, Trouble};
-use common::router::{Pam, plan_id, post, session, text};
+use crate::common::nas::{Nas, Trouble};
+use crate::common::router::{Pam, plan_id, post, session, text};
+use crate::common::{self, helper::Scratch};
 use zino_core::change::{FileAction, FileWork, Job, JobResult, JobStep, Target};
 use zino_core::reason::Reason;
 use zino_helper::{self as helper, DatasetOp, DatasetRequest, Grants, Listen, Payload, StopJob};

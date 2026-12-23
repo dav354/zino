@@ -8,7 +8,7 @@
 
 ## Scenario map
 
-Router and CLI tests share the same fake readings: [datasets.rs](../../../../crates/zino/tests/datasets.rs) and [maintenance.rs](../../../../crates/zino/tests/maintenance.rs). Guest steps refer to [Playwright](../../../../tests/e2e/explorer.spec.js) and the [Debian harness](../../../../tests/vm/README.md#browser-scenarios).
+Router and CLI tests share the same fake readings: [datasets.rs](../../../../crates/zino/tests/suite/datasets.rs) and [maintenance.rs](../../../../crates/zino/tests/suite/maintenance.rs). Guest steps refer to [Playwright](../../../../tests/e2e/explorer.spec.js) and the [Debian harness](../../../../tests/vm/README.md#browser-scenarios).
 
 ### cli-previews
 

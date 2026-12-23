@@ -1,7 +1,5 @@
 //! Access contract of the foreground explorer, exercised without PAM or ZFS.
 
-mod common;
-
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
@@ -12,8 +10,8 @@ use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
-use common::nas::versions;
-use common::{EMPTY, LIST, Recorder, change, guest, ok};
+use crate::common::nas::versions;
+use crate::common::{self, EMPTY, LIST, Recorder, change, guest, ok};
 use zino_core::query::Query;
 use zino_core::query::Run;
 use zino_core::zpool::ReadError;

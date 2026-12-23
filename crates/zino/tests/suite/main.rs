@@ -1,0 +1,15 @@
+//! Everything that can share one process. `host` and `secrets` cannot and say why.
+
+mod broken_pools;
+mod cli;
+#[path = "../common/mod.rs"]
+mod common;
+mod datasets;
+mod discovery;
+mod files;
+mod helper;
+mod live;
+mod maintenance;
+mod metrics;
+mod web;
+mod workspace;

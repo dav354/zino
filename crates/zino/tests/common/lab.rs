@@ -1,5 +1,4 @@
 //! `serve` with a recorded reader and, optionally, a real helper socket over a fake root.
-#![allow(dead_code)]
 
 use std::sync::Arc;
 use std::time::Duration;

@@ -1,13 +1,11 @@
 //! Metric readers and rates against guest captures and synthetic files, without /proc.
 
-mod common;
-
 use std::collections::HashMap;
 use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use common::{Files, guest_elapsed, guest_metrics};
+use crate::common::{Files, guest_elapsed, guest_metrics};
 use zino_core::zpool::ReadError;
 use zino_system::metrics::{Collector, Source};
 

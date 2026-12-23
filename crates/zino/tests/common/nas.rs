@@ -2,7 +2,6 @@
 //!
 //! Browser and workspace tests put it below the real `serve` and the real
 //! helper socket, so only OpenZFS itself is replaced. It never reads the host.
-#![allow(dead_code)]
 
 use std::collections::BTreeMap;
 use std::path::Path;

@@ -5,7 +5,6 @@ fn action(value: Option<&str>) -> PropertyAction {
     value.map_or(PropertyAction::Inherit, |v| PropertyAction::Set(v.into()))
 }
 
-#[path = "reset.rs"]
 mod reset;
 
 pub(super) fn settable_now(

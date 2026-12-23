@@ -1,8 +1,7 @@
 //! Discovery runs against captured output only, never the developer's storage.
-mod common;
 
-use common::nas::versions;
-use common::{change, guest, ok, probes};
+use crate::common::nas::versions;
+use crate::common::{self, change, guest, ok, probes};
 use serde_json::{Value, json};
 use zino_core::dataset::{DatasetKind, Property, Source};
 use zino_core::discovery::discover;
@@ -430,7 +429,7 @@ async fn an_online_pool_with_a_degraded_root_is_never_accepted() {
 fn with_device_classes() -> common::Recorder {
     let mut runner = guest();
     let status = include_bytes!(
-        "../../../tests/fixtures/proxmox-9.3/openzfs-2.4.4/device-classes-status.json"
+        "../../../../tests/fixtures/proxmox-9.3/openzfs-2.4.4/device-classes-status.json"
     );
     runner.replies.insert(Query::PoolStatus, ok(status));
     runner
@@ -485,7 +484,7 @@ async fn a_spare_may_repeat_a_device_but_a_cache_may_not() {
 async fn a_spare_in_use_appears_in_both_places() {
     let mut runner = with_device_classes();
     let status = include_bytes!(
-        "../../../tests/fixtures/proxmox-9.3/openzfs-2.4.4/spare-in-use-status.json"
+        "../../../../tests/fixtures/proxmox-9.3/openzfs-2.4.4/spare-in-use-status.json"
     );
     runner.replies.insert(Query::PoolStatus, ok(status));
     let topology = discover(&runner).await.status.unwrap();

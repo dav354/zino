@@ -1,15 +1,13 @@
 //! `status`, `tasks` and `tasks follow` against guest captures, without ZFS.
 
-mod common;
-
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde_json::Value;
 
-use common::nas::versions;
-use common::{EMPTY, Recorder, guest, journal, ok, probes, report, stage};
+use crate::common::nas::versions;
+use crate::common::{self, EMPTY, Recorder, guest, journal, ok, probes, report, stage};
 use zino::cli::{self, FAILED, OK};
 use zino_core::query::{Query, Run, Runner};
 use zino_core::zpool::ReadError;

@@ -1,5 +1,4 @@
 //! Router helpers: a fake PAM, requests with the expected Host and a session.
-#![allow(dead_code)]
 
 use axum::Router;
 use axum::body::Body;

@@ -1,4 +1,4 @@
-#![allow(dead_code)]
+//! Fixtures and fakes for every test binary.
 
 pub mod helper;
 pub mod lab;

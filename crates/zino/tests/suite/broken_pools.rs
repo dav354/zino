@@ -2,7 +2,6 @@
 //!
 //! No guest capture contains these states. The edits follow what `zpool status -j`
 //! prints in OpenZFS 2.3.9 and 2.4.4 (`cmd/zpool/zpool_main.c`).
-mod common;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -10,10 +9,10 @@ use std::time::Duration;
 use axum::http::StatusCode;
 use serde_json::{Value, json};
 
-use common::helper::{Fake, granted};
-use common::lab::Lab;
-use common::router::{plan_id, reason, session, text};
-use common::{Recorder, change, guest, ok, tank_stage};
+use crate::common::helper::{Fake, granted};
+use crate::common::lab::Lab;
+use crate::common::router::{plan_id, reason, session, text};
+use crate::common::{Recorder, change, guest, ok, tank_stage};
 use zino::cli::{self, FAILED};
 use zino_core::maintenance::{OPS, Op, observe};
 use zino_core::query::{Query, Run};

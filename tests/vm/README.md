@@ -53,7 +53,7 @@ The local commands must match the root reading of the same step, refuse root and
 
 After each `serve` listener opens, the harness attaches `strace` to the process and its descendants. It counts IP destinations in `connect`, `sendto` and `sendmsg`, without exporting addresses or payloads. The check excludes startup before attachment. The browser test advances the page clock and simulates hidden visibility to check keepalives. Separate router tests exercise the actual session deadlines.
 
-A failure of a single query cannot be induced on this guest without replacing system tools. [Router tests](../../crates/zino/tests/web.rs) cover partial inventories with fixture data.
+A failure of a single query cannot be induced on this guest without replacing system tools. [Router tests](../../crates/zino/tests/suite/web.rs) cover partial inventories with fixture data.
 
 ## Renew a fixture
 

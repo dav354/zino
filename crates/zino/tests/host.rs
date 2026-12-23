@@ -1,3 +1,8 @@
+//! Native commands and the write lock.
+//!
+//! A process shares every open descriptor, and so the lock, until it runs its program. Commands
+//! started here would block helpers under test elsewhere, so this needs a test binary of its own.
+
 use std::os::fd::AsFd;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -11,6 +16,8 @@ use zino_core::zpool::ReadError;
 use zino_helper::WriteLock;
 use zino_system::host::{run, write};
 
+// Only a part is used here; `suite` compiles it without this.
+#[allow(dead_code)]
 mod common;
 use common::{EMPTY, LIST, Recorder, ok};
 

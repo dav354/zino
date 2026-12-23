@@ -9,7 +9,7 @@
 
 ## Scenario map
 
-**F** means [collector tests](../../../../crates/zino/tests/metrics.rs) or [router tests](../../../../crates/zino/tests/live.rs) with a paused clock. Guest captures are replayed from the fixture with the guest's own elapsed time. **L** means local demo tests (`tests/e2e/demo.spec.js`, removed in 8cacb84), with intercepted responses where noted. **G** means [Chromium against the Debian guest](../../../../tests/e2e/explorer.spec.js).
+**F** means [collector tests](../../../../crates/zino/tests/suite/metrics.rs) or [router tests](../../../../crates/zino/tests/suite/live.rs) with a paused clock. Guest captures are replayed from the fixture with the guest's own elapsed time. **L** means local demo tests (`tests/e2e/demo.spec.js`, removed in 8cacb84), with intercepted responses where noted. **G** means [Chromium against the Debian guest](../../../../tests/e2e/explorer.spec.js).
 
 ### live-metrics
 

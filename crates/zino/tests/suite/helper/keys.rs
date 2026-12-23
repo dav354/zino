@@ -1,7 +1,7 @@
 //! Key changes run up to two commands; each can fail, and the state can change in between.
 
 use super::*;
-use common::helper::{ENCRYPTED, Step, key_query, key_reading, key_request, set_passphrase};
+use crate::common::helper::{ENCRYPTED, Step, key_query, key_reading, key_request, set_passphrase};
 use serde_json::Value;
 
 const PASSPHRASE: &str = "fixture-not-a-real-key";

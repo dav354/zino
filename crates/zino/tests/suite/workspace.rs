@@ -1,7 +1,5 @@
 //! The workspace: page parts, dialogs without scripts, ended sessions and changes on an invented NAS.
 
-mod common;
-
 use axum::Router;
 use axum::body::Body;
 use axum::http::{HeaderMap, Method, Request, StatusCode, header};
@@ -9,12 +7,12 @@ use http_body_util::BodyExt;
 use serde_json::json;
 use tower::ServiceExt;
 
-use common::guest;
-use common::helper::Scratch;
-use common::helper::{Fake, granted, media};
-use common::lab::Lab;
-use common::nas;
-use common::router::{HOST, Pam, plan_id, post, reason, session, text};
+use crate::common::guest;
+use crate::common::helper::Scratch;
+use crate::common::helper::{Fake, granted, media};
+use crate::common::lab::Lab;
+use crate::common::nas;
+use crate::common::router::{HOST, Pam, plan_id, post, reason, session, text};
 use zino_core::query::Query;
 use zino_helper::Listen;
 

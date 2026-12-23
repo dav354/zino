@@ -11,7 +11,7 @@ The [tasks lab](../../../../tests/vm/README.md#native-tasks) supplied [Debian 13
 
 ## Scenario map
 
-**F** means fixture or in-process tests only unless another source is listed. [Parser](../../../../crates/core/tests/tasks.rs), [host](../../../../crates/zino/tests/host.rs) and [router and sampler](../../../../crates/zino/tests/live.rs) tests run with `cargo test --locked --workspace`. **L** means local demo (`tests/e2e/demo.spec.js`, removed in 8cacb84). **G** means [Chromium against the disposable guest](../../../../tests/e2e/explorer.spec.js).
+**F** means fixture or in-process tests only unless another source is listed. [Parser](../../../../crates/core/tests/tasks.rs), [host](../../../../crates/zino/tests/host.rs) and [router and sampler](../../../../crates/zino/tests/suite/live.rs) tests run with `cargo test --locked --workspace`. **L** means local demo (`tests/e2e/demo.spec.js`, removed in 8cacb84). **G** means [Chromium against the disposable guest](../../../../tests/e2e/explorer.spec.js).
 
 ### task-observation
 

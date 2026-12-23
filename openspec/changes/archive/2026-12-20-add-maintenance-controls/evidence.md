@@ -9,7 +9,7 @@
 
 ## Scenario map
 
-The [helper tests](../../../../crates/zino/tests/helper.rs) and [router tests](../../../../crates/zino/tests/maintenance.rs) use recorded Debian status, a fake privileged runner and real Unix sockets. Guest steps refer to [Playwright](../../../../tests/e2e/explorer.spec.js) and the [Debian harness](../../../../tests/vm/README.md#browser-scenarios). The [earlier helper probe](../../../../tests/vm/README.md#sudo-and-the-helper-socket) tested the sudo and socket assumptions separately from the executable.
+The [helper tests](../../../../crates/zino/tests/suite/helper.rs) and [router tests](../../../../crates/zino/tests/suite/maintenance.rs) use recorded Debian status, a fake privileged runner and real Unix sockets. Guest steps refer to [Playwright](../../../../tests/e2e/explorer.spec.js) and the [Debian harness](../../../../tests/vm/README.md#browser-scenarios). The [earlier helper probe](../../../../tests/vm/README.md#sudo-and-the-helper-socket) tested the sudo and socket assumptions separately from the executable.
 
 ### write-helper
 
@@ -35,13 +35,13 @@ The [helper tests](../../../../crates/zino/tests/helper.rs) and [router tests](.
 
 ### explorer-access
 
-| Scenario                                     | Evidence                                                                                                                                                                                                           |
-| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Direct write request                         | Guest read-only posts, `write_attempts_are_refused_without_running_commands` in [web.rs](../../../../crates/zino/tests/web.rs) and `invalid_or_disallowed_requests_get_no_plan`.                                   |
-| Invalid native target                        | Fixture only: `invalid_or_disallowed_requests_get_no_plan` rejects an option and an absent pool; [task_names_are_escaped_in_the_panel](../../../../crates/zino/tests/live.rs) checks a hostile name in write mode. |
-| Cross-origin or anonymous write              | Router only: `anonymous_and_cross_origin_writes_are_refused_before_planning` and `preview_then_apply_runs_exactly_one_command` cover preview and apply.                                                            |
-| Explicit port                                | Demo Chromium on port 18082; guest `serve` on 18080.                                                                                                                                                               |
-| Invalid mode or options, Mixed command forms | Startup tests `invalid_options_never_fall_back_to_another_mode_or_port` and `local_commands_are_distinct_from_listeners`; exit checks above.                                                                       |
+| Scenario                                     | Evidence                                                                                                                                                                                                                 |
+| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Direct write request                         | Guest read-only posts, `write_attempts_are_refused_without_running_commands` in [web.rs](../../../../crates/zino/tests/suite/web.rs) and `invalid_or_disallowed_requests_get_no_plan`.                                   |
+| Invalid native target                        | Fixture only: `invalid_or_disallowed_requests_get_no_plan` rejects an option and an absent pool; [task_names_are_escaped_in_the_panel](../../../../crates/zino/tests/suite/live.rs) checks a hostile name in write mode. |
+| Cross-origin or anonymous write              | Router only: `anonymous_and_cross_origin_writes_are_refused_before_planning` and `preview_then_apply_runs_exactly_one_command` cover preview and apply.                                                                  |
+| Explicit port                                | Demo Chromium on port 18082; guest `serve` on 18080.                                                                                                                                                                     |
+| Invalid mode or options, Mixed command forms | Startup tests `invalid_options_never_fall_back_to_another_mode_or_port` and `local_commands_are_distinct_from_listeners`; exit checks above.                                                                             |
 
 ## Promises and limits
 

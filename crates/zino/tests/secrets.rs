@@ -3,6 +3,8 @@
 //! Every block this test process releases passes through [`Watching`], so this
 //! needs a test binary of its own.
 
+// Only a part is used here; `suite` compiles it without this.
+#[allow(dead_code)]
 mod common;
 
 use std::alloc::{GlobalAlloc, Layout, System};

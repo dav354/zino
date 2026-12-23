@@ -1,7 +1,5 @@
 //! Shared sampling, the task stream and the panel, without PAM or ZFS.
 
-mod common;
-
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
@@ -12,8 +10,8 @@ use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
-use common::router::{Pam, request, session, text};
-use common::{Files, Recorder, guest, guest_metrics, journal, ok, report, stage};
+use crate::common::router::{Pam, request, session, text};
+use crate::common::{Files, Recorder, guest, guest_metrics, journal, ok, report, stage};
 use zino_core::query::{Query, Run, Runner};
 use zino_core::task::{self, State};
 use zino_core::zpool::ReadError;
