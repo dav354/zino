@@ -460,6 +460,12 @@ pub fn key_request(reading: &serde_json::Value, action: &str) -> serde_json::Val
     })
 }
 
+/// Add a passphrase to a [`key_request`] the way `serve` sends it.
+pub fn set_passphrase(request: &mut serde_json::Value, text: &str) {
+    let hex: String = text.bytes().map(|b| format!("{b:02x}")).collect();
+    request["op"]["key"]["passphrase_hex"] = hex.into();
+}
+
 /// The grant set a helper holds: none, or one dataset subtree.
 pub fn granted(grant: Option<&Grant>) -> Grants {
     grant.map_or_else(Grants::default, |grant| Grants::dataset(grant.clone()))

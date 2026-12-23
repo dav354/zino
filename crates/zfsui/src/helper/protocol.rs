@@ -86,8 +86,51 @@ pub enum DatasetOp {
 #[serde(deny_unknown_fields)]
 pub struct WithPassphrase<T> {
     pub plan: T,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        rename = "passphrase_hex",
+        with = "passphrase_hex",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub passphrase: Option<Passphrase>,
+}
+
+/// Hex never needs JSON escapes, which `serde_json` would resolve in a buffer it does not wipe.
+mod passphrase_hex {
+    use serde::de::{Deserializer, Error, Visitor};
+    use serde::ser::Serializer;
+
+    use super::Passphrase;
+
+    pub fn serialize<S: Serializer>(
+        secret: &Option<Passphrase>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        match secret {
+            Some(secret) => serializer.collect_str(&secret.hex()),
+            None => serializer.serialize_none(),
+        }
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Option<Passphrase>, D::Error> {
+        struct Hex;
+
+        impl Visitor<'_> for Hex {
+            type Value = Passphrase;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("a passphrase in hex")
+            }
+
+            fn visit_str<E: Error>(self, text: &str) -> Result<Passphrase, E> {
+                Passphrase::from_hex(text).ok_or_else(|| E::custom("not a passphrase in hex"))
+            }
+        }
+
+        deserializer.deserialize_str(Hex).map(Some)
+    }
 }
 
 impl DatasetOp {
@@ -140,9 +183,9 @@ pub fn fits(request: &impl Serialize) -> bool {
 }
 
 pub(crate) fn fits_apply(request: &impl Serialize, needs_passphrase: bool) -> bool {
-    // Quotes and backslashes can double the encoded passphrase size.
+    // Hex takes two characters for each byte.
     let extra = if needs_passphrase {
-        2 * Passphrase::MAX_BYTES + b",\"passphrase\":\"\"".len()
+        2 * Passphrase::MAX_BYTES + b",\"passphrase_hex\":\"\"".len()
     } else {
         0
     };
@@ -267,18 +310,12 @@ mod tests {
 
     #[test]
     fn a_plan_that_fits_leaves_room_for_the_longest_passphrase() {
-        #[derive(Serialize)]
-        struct Plan {
-            name: String,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            passphrase: Option<String>,
-        }
-        // Every byte is escaped.
-        let longest = "\"".repeat(Passphrase::MAX_BYTES);
+        let longest: Passphrase =
+            serde_json::from_value("x".repeat(Passphrase::MAX_BYTES).into()).unwrap();
         let mut outcomes = Vec::new();
         for length in 0..MAX_REQUEST as usize {
-            let plan = |passphrase| Plan {
-                name: "x".repeat(length),
+            let plan = |passphrase| WithPassphrase {
+                plan: "x".repeat(length),
                 passphrase,
             };
             let reserved = fits_apply(&plan(None), true);

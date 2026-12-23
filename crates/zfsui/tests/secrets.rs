@@ -14,6 +14,8 @@ use common::helper::{
 use zfsui::helper::{self, DatasetOp, DatasetRequest, Grants, Listen};
 
 const PASSPHRASE: &[u8] = b"fixture-not-a-real-key";
+/// The same bytes as they cross the socket.
+const HEX: &[u8] = b"666978747572652d6e6f742d612d7265616c2d6b6579";
 
 /// Freed blocks that still held the passphrase.
 static LEFT: AtomicUsize = AtomicUsize::new(0);
@@ -30,7 +32,8 @@ unsafe impl GlobalAlloc for Watching {
     unsafe fn dealloc(&self, block: *mut u8, layout: Layout) {
         // SAFETY: the block is live until the call below and was initialized above.
         let bytes = unsafe { std::slice::from_raw_parts(block, layout.size()) };
-        if bytes.windows(PASSPHRASE.len()).any(|w| w == PASSPHRASE) {
+        let holds = |secret: &[u8]| bytes.windows(secret.len()).any(|w| w == secret);
+        if holds(PASSPHRASE) || holds(HEX) {
             LEFT.fetch_add(1, Ordering::SeqCst);
         }
         unsafe { System.dealloc(block, layout) }
@@ -44,8 +47,10 @@ static ALLOCATOR: Watching = Watching;
 async fn left_behind(passphrase: &str) -> usize {
     static ONE_AT_A_TIME: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
     let _counting = ONE_AT_A_TIME.lock().await;
-    drop(std::hint::black_box(PASSPHRASE.to_vec()));
-    assert_eq!(LEFT.swap(0, Ordering::SeqCst), 1, "a forgotten copy counts");
+    for copy in [PASSPHRASE, HEX] {
+        drop(std::hint::black_box(copy.to_vec()));
+        assert_eq!(LEFT.swap(0, Ordering::SeqCst), 1, "a forgotten copy counts");
+    }
 
     let root = Fake::inventory(&["idle"]);
     let mut doc = key_reading(&root, "prompt", "off");
@@ -98,7 +103,6 @@ async fn no_side_of_the_socket_releases_a_readable_passphrase() {
 }
 
 #[tokio::test]
-#[ignore = "known gap: serde_json unescapes into a buffer that it releases without wiping"]
 async fn a_passphrase_with_escaped_characters_leaves_no_copy_either() {
     assert_eq!(left_behind(r#"fixture-not-a-real-key"\"#).await, 0);
 }

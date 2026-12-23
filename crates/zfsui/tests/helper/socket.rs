@@ -1,7 +1,7 @@
 //! What the socket accepts, sends and logs around one operation.
 
 use super::*;
-use common::helper::{ENCRYPTED, key_query, key_reading, key_request};
+use common::helper::{ENCRYPTED, key_query, key_reading, key_request, set_passphrase};
 use zfsui::change::{Destructive, DestructiveAction};
 
 /// Send `body` and keep the connection open; return the log entry.
@@ -30,7 +30,7 @@ async fn a_client_that_keeps_sending_is_not_waiting_for_its_answer() {
     let doc = key_reading(&root, "prompt", "on");
     root.set(key_query(), common::ok(&serde_json::to_vec(&doc).unwrap()));
     let mut request = key_request(&doc, "load");
-    request["op"]["key"]["passphrase"] = json!("fixture-not-a-real-key");
+    set_passphrase(&mut request, "fixture-not-a-real-key");
     let two = format!("{request}\n{request}\n");
     let log = send(&root, Grants::dataset(media()), two.as_bytes()).await;
     assert!(log.ends_with("result=not_allowed"), "{log}");

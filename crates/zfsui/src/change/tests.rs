@@ -161,6 +161,25 @@ fn a_passphrase_is_passed_on_unchanged_but_never_printed() {
     assert_eq!(format!("{secret:?}"), "Passphrase([redacted])");
 }
 
+#[test]
+fn a_passphrase_survives_hex_and_anything_else_is_refused() {
+    let text = "ä \\ \"example\" words";
+    let secret: Passphrase = serde_json::from_value(serde_json::json!(text)).unwrap();
+    let hex = secret.hex().to_string();
+    assert_eq!(hex, "c3a4205c20226578616d706c652220776f726473");
+    assert!(Passphrase::from_hex(&hex) == Some(secret));
+    for (case, wrong) in [
+        ("plain text", "example words"),
+        ("odd length", "616"),
+        ("sign", "+1"),
+        ("not a digit", "6g"),
+        ("two-byte character", "é"),
+        ("not UTF-8", "ff"),
+    ] {
+        assert!(Passphrase::from_hex(wrong).is_none(), "{case}");
+    }
+}
+
 const PHOTOS: &str = "tank/media/photos";
 
 /// A filesystem that uses the key of `root`.

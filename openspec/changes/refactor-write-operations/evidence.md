@@ -28,7 +28,7 @@ Guest steps refer to [Playwright](../../../tests/e2e/explorer.spec.js) against t
 
 ## Mutation testing
 
-`just mutants` changed `change/` and `helper/` in 861 ways. The first run left 148 undetected and hung on 9. After adding tests, a rerun of those 157 left 35 undetected and hung on 1. In total 744 are caught, 81 do not compile and these remain:
+`just mutants` changed `change/` and `helper/` in 861 ways. The first run left 148 undetected and hung on 9. After adding tests, a rerun of those 157 left 35 undetected and hung on 1. In total 744 are caught, 81 do not compile and these remain (counted before the socket carried passphrases as hex):
 
 | Remaining                                                                                         | Count | Why no test                                                                                                                                                                                                                           |
 | ------------------------------------------------------------------------------------------------- | ----- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -39,7 +39,7 @@ Guest steps refer to [Playwright](../../../tests/e2e/explorer.spec.js) against t
 | Descriptor 0 for an opened file, and removing an ACL that does not exist                          | 2     | The first needs closed standard input. The second depends on the file system: on the test host's tmpfs the removal succeeds.                                                                                                          |
 | Reading a full request buffer forever                                                             | 1     | The mutant is an endless loop, so the hang is the detection.                                                                                                                                                                          |
 
-Known gap, not fixed: [secrets.rs](../../../crates/zfsui/tests/secrets.rs) watches every block the process frees. An ordinary passphrase leaves no copy between `serve`'s helper client and the native command. One containing `"` or `\` does, because `serde_json` unescapes it into a buffer that it frees without wiping. That test is ignored until the gap is closed.
+[secrets.rs](../../../crates/zfsui/tests/secrets.rs) watches every block the process frees and finds no copy of a passphrase between `serve`'s helper client and the native command. It first failed for a passphrase containing `"` or `\`, which `serde_json` unescaped into a buffer that it freed without wiping; the socket now carries hex.
 
 ## Checks
 

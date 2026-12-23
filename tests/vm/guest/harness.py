@@ -482,7 +482,9 @@ class Lab:
     # --- the report ---
 
     def secrets_in(self, name, *texts):
-        secrets = (SEED / name).read_text().split()
+        plain = (SEED / name).read_text().split()
+        # The helper socket carries a passphrase as hex.
+        secrets = [*plain, *(secret.encode().hex() for secret in plain)]
         return any(secret in text for secret in secrets for text in texts)
 
     def logs(self):

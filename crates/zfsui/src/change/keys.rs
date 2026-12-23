@@ -7,12 +7,13 @@ use serde::{Deserialize, Serialize};
 
 use super::{Target, in_subtree};
 use crate::dataset::DatasetName;
+use crate::secret::Wiped;
 
 pub(crate) const ENCRYPTION_FEATURE: &str = "feature@encryption";
 pub(super) const KEY_PROPERTIES: &[&str] = &["keyformat=passphrase", "keylocation=prompt"];
 
 /// The Apply request can carry a passphrase; debug output cannot.
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Deserialize)]
 #[serde(transparent)]
 pub struct Passphrase(String);
 
@@ -33,6 +34,31 @@ impl Passphrase {
 
     pub(crate) fn bytes(&self) -> &[u8] {
         self.0.as_bytes()
+    }
+
+    pub(crate) fn hex(&self) -> Hex<'_> {
+        Hex(self.bytes())
+    }
+
+    pub(crate) fn from_hex(text: &str) -> Option<Self> {
+        let digit = |b: u8| char::from(b).to_digit(16);
+        let (pairs, rest) = text.as_bytes().as_chunks::<2>();
+        let mut bytes = Wiped::with_capacity(pairs.len());
+        for &[high, low] in pairs {
+            bytes.0.push((digit(high)? << 4 | digit(low)?) as u8);
+        }
+        std::str::from_utf8(&bytes.0).ok()?;
+        let text = String::from_utf8(std::mem::take(&mut bytes.0)).ok()?;
+        rest.is_empty().then_some(Self(text))
+    }
+}
+
+/// Writes each byte directly to the output, so no other buffer holds the passphrase.
+pub(crate) struct Hex<'a>(&'a [u8]);
+
+impl fmt::Display for Hex<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.iter().try_for_each(|b| write!(f, "{b:02x}"))
     }
 }
 

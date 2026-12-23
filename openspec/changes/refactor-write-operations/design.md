@@ -33,7 +33,7 @@ User-facing text for the browser and the terminal lives in `crate::messages`, ke
 
 ## Secrets
 
-`Passphrase` and the request buffers on both sides overwrite their bytes with volatile writes before release, like the PAM binding. This limits how long a passphrase stays in freed memory; it is not a guarantee against core dumps or swap.
+`Passphrase` and the request buffers on both sides overwrite their bytes with volatile writes before release, like the PAM binding. The socket carries the passphrase as hex, because the JSON decoder would resolve escapes in a buffer it does not wipe. This limits how long a passphrase stays in freed memory; it is not a guarantee against core dumps or swap.
 
 ## Tests
 

@@ -1,7 +1,7 @@
 //! Key changes run up to two commands; each can fail, and the state can change in between.
 
 use super::*;
-use common::helper::{ENCRYPTED, Step, key_query, key_reading, key_request};
+use common::helper::{ENCRYPTED, Step, key_query, key_reading, key_request, set_passphrase};
 use serde_json::Value;
 
 const PASSPHRASE: &str = "fixture-not-a-real-key";
@@ -30,7 +30,7 @@ fn prepared(action: &str, before: (&str, &str), steps: &[(bool, Edit)]) -> (Fake
     root.set(key_query(), reading(&doc));
     let mut request = key_request(&doc, action);
     if action != "unload" {
-        request["op"]["key"]["passphrase"] = json!(PASSPHRASE);
+        set_passphrase(&mut request, PASSPHRASE);
     }
     for (ok, edit) in steps {
         edit(&mut doc);

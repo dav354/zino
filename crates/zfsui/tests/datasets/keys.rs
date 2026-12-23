@@ -1,6 +1,6 @@
 use super::*;
 
-use common::helper::{ENCRYPTED as ROOT, key_query, key_reading, key_request};
+use common::helper::{ENCRYPTED as ROOT, key_query, key_reading, key_request, set_passphrase};
 
 const FIXTURE_PASSPHRASE: &str = "fixture-not-a-real-key";
 
@@ -164,7 +164,7 @@ async fn key_changes_refuse_members_outside_the_grant_and_path_overrides() {
     )
     .await;
     assert_eq!(answer.reason, Some(zfsui::helper::Reason::Stale));
-    request["op"]["key"]["passphrase"] = json!(FIXTURE_PASSPHRASE);
+    set_passphrase(&mut request, FIXTURE_PASSPHRASE);
     let answer = zfsui::helper::handle(
         &*lab.root,
         false,
@@ -196,7 +196,7 @@ async fn a_key_stored_in_a_file_is_never_changed_to_a_prompt() {
 
     // A request that bypasses the preview with a forged prompt plan is refused too.
     let mut request = key_request(&reading, "change");
-    request["op"]["key"]["passphrase"] = json!(FIXTURE_PASSPHRASE);
+    set_passphrase(&mut request, FIXTURE_PASSPHRASE);
     let answer = zfsui::helper::handle(
         &*lab.root,
         false,

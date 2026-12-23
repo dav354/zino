@@ -390,7 +390,9 @@ def wait_for_ready(process, work, deadline):
 
 
 def contains_key_material(work, text):
-    return any(key in text for key in (work / "key-input").read_text().split())
+    keys = (work / "key-input").read_text().split()
+    # The helper socket carries a passphrase as hex.
+    return any(key in text or key.encode().hex() in text for key in keys)
 
 
 def run_browser(work, name):
