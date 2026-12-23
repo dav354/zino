@@ -5,7 +5,7 @@ use std::ffi::{CString, c_int, c_long};
 use std::fs::{File, FileTimes, Metadata, Permissions};
 use std::io::{self, Read, Seek, Write};
 use std::os::fd::{AsRawFd, FromRawFd, RawFd};
-use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::os::unix::fs::{MetadataExt, PermissionsExt, fchown};
 use std::time::Instant;
 
 use libc::{AT_FDCWD, RESOLVE_BENEATH, RESOLVE_NO_SYMLINKS, RESOLVE_NO_XDEV};
@@ -341,11 +341,8 @@ fn verify_metadata(meta: &Metadata, expected: &FileFacts) -> bool {
 }
 
 fn prepare(file: &File, source: &Metadata, target: &FileFacts) -> io::Result<()> {
+    fchown(file, Some(target.uid), Some(target.gid))?;
     let fd = file.as_raw_fd();
-    // SAFETY: The descriptor owns the unnamed staging inode.
-    if unsafe { libc::fchown(fd, target.uid, target.gid) } != 0 {
-        return Err(io::Error::last_os_error());
-    }
     // SAFETY: The descriptor is live and the attribute name is a static C string.
     if unsafe { libc::fremovexattr(fd, c"system.posix_acl_access".as_ptr()) } != 0 {
         let error = io::Error::last_os_error();
@@ -449,18 +446,16 @@ fn stage_on(
     if !meta.is_file() || meta.ino() != expected.inode || !verify_metadata(&meta, expected) {
         return Err(Reason::Stale);
     }
-    let mut writer =
+    let mut copy =
         open(opened.dir.as_raw_fd(), ".", TMPFILE | RDWR, INSIDE, 0o600).map_err(failed)?;
-    let mut copy = writer.try_clone().map_err(failed)?;
     let mut buffer = vec![0_u8; 128 << 10];
     let mut read_back = vec![0_u8; buffer.len()];
     for size in chunks(expected.bytes, buffer.len()) {
         deadline_ok(deadline)?;
         source.read_exact(&mut buffer[..size]).map_err(failed)?;
-        writer.write_all(&buffer[..size]).map_err(failed)?;
+        copy.write_all(&buffer[..size]).map_err(failed)?;
     }
-    prepare(&writer, &meta, expected).map_err(failed)?;
-    drop(writer);
+    prepare(&copy, &meta, expected).map_err(failed)?;
     source.rewind().map_err(failed)?;
     copy.rewind().map_err(failed)?;
     for size in chunks(expected.bytes, buffer.len()) {
