@@ -168,3 +168,5 @@ The preview has been tested on x86_64 Debian 13 with kernel 6.12, OpenZFS 2.3.9 
 | How do we work, commit and version changes?           | [Contributor and agent rules](AGENTS.md)                 |
 
 The [baseline specs](openspec/specs/) describe the reviewed explorer, including [task observation](openspec/specs/task-observation/spec.md) and [live updates](openspec/specs/live-updates/spec.md). New work starts as a change under `openspec/changes/`.
+
+Zino is licensed under [AGPL-3.0-or-later](LICENSE).
