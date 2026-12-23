@@ -406,6 +406,23 @@ test("one range and one crosshair serve every chart", async ({ page }) => {
   await expect.poll(() => asked.at(-1)).toBe("week");
 });
 
+test("a range that cannot be loaded leaves the old one named", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const status = page.locator("[data-metrics-status]");
+  await expect(page.locator('[data-chart="CPU"] svg')).toBeVisible();
+  await page.route("**/api/v1/metrics/history/week", (route) => route.abort());
+  const range = (name) => page.locator(`[data-range="${name}"]`);
+  const shown = (await range("hour").textContent()).trim();
+  await range("week").click();
+  await expect(status).toHaveText(
+    `Could not load the history. Still showing ${shown}.`,
+  );
+  await range("day").click();
+  await expect(status).toHaveText("Line: average. Shading: peak.");
+});
+
 test("a gap in the history is neither zero nor a line", async ({ page }) => {
   const values = Array(120).fill(50);
   values.fill(null, 40, 60);
@@ -816,6 +833,81 @@ test("a dialog explains an ended session and a lost connection", async ({
   await apply();
   await expect(dialog.locator("h1")).toHaveText("Sign in again");
   await expect(dialog).toHaveCount(1);
+});
+
+test("closing the dialog cancels a review but not Apply", async ({ page }) => {
+  const dialog = page.getByRole("dialog");
+  const slow = async (path, action) => {
+    let release;
+    const gate = new Promise((resolve) => (release = resolve));
+    await page.route(
+      path,
+      async (route) => {
+        await gate;
+        await route.continue().catch(() => {});
+      },
+      { times: 1 },
+    );
+    const sent = page.waitForRequest(path);
+    await action();
+    await sent;
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+    return release;
+  };
+  const fill = async (name) => {
+    await page.getByRole("link", { name: "Create dataset" }).click();
+    await dialog.locator('[name="name"]').fill(name);
+  };
+  const preview = () =>
+    dialog.getByRole("button", { name: "Preview creation" }).click();
+  await page.goto("/datasets/demo-media/exchange");
+  await fill("dropped");
+  const drop = await slow("**/changes/create", preview);
+  drop();
+  // The next dialog shows only its own content.
+  await fill("kept");
+  await expect(dialog.locator('[name="name"]')).toHaveValue("kept");
+  await preview();
+  await expect(dialog.getByRole("button", { name: "Apply" })).toBeVisible();
+  const finish = await slow("**/changes/apply", () =>
+    dialog.getByRole("button", { name: "Apply" }).click(),
+  );
+  const kept = page.locator(
+    '#tree a[href="/datasets/demo-media/exchange/kept"]',
+  );
+  await expect(kept).toHaveCount(0);
+  finish();
+  await expect(dialog).toContainText("read the result back");
+  await page.keyboard.press("Escape");
+  await expect(kept).toBeVisible();
+});
+
+test("hidden tabs leave connections for the visible one", async ({
+  context,
+}) => {
+  const setHidden = (page, hidden) =>
+    page.evaluate((value) => {
+      Object.defineProperty(document, "hidden", {
+        configurable: true,
+        value,
+      });
+      document.dispatchEvent(new Event("visibilitychange"));
+    }, hidden);
+  const pages = [];
+  for (let i = 0; i < 7; i += 1) {
+    const page = await context.newPage();
+    await page.goto("/", { timeout: 10_000 });
+    await expect(page.locator("[data-stream]")).toHaveText("Live.");
+    await setHidden(page, true);
+    pages.push(page);
+  }
+  const [first] = pages;
+  await setHidden(first, false);
+  await expect(first.locator("[data-stream]")).toHaveText("Live.");
+  await expect(
+    first.locator('[data-metrics][data-stale="false"]'),
+  ).toBeVisible();
 });
 
 test("without scripts the same creation completes on full pages", async ({

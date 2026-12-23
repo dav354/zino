@@ -62,7 +62,7 @@ Planned: open a row for duration, bytes scanned or sent, rate, ETA, repairs, err
 
 ## Color and layout API
 
-The preview already ships System, Light, Dark and 14 built-in palettes chosen per browser tab. Colors are nine roles (surface, text, muted, border, accent, focus, success, warning, error); System, Light and Dark reach 4.5:1 for text and 3:1 for focus, while the palettes keep their original colors ([ADR 0021](decisions/0021-built-in-palettes.md)). For 0.7, plan versioned TOML themes mapped to allowlisted CSS custom properties, with the built-in palettes as theme files in the same format. Separate surfaces, borders, text and accents from success, warning, error, chart read/write, network RX/TX and storage health tokens. Share tokens with extension widgets; do not allow executable theme code. Preview locally and reject invalid values without losing the last working palette.
+The preview already ships System, Light, Dark and 14 built-in palettes chosen per browser tab. Colors are eight roles (surface, text, muted, border, focus, success, warning, error); System, Light and Dark reach 4.5:1 for text and 3:1 for focus, while the palettes keep their original colors ([ADR 0021](decisions/0021-built-in-palettes.md)). For 0.7, plan versioned TOML themes mapped to allowlisted CSS custom properties, with the built-in palettes as theme files in the same format. Separate surfaces, borders, text and accents from success, warning, error, chart read/write, network RX/TX and storage health tokens. Share tokens with extension widgets; do not allow executable theme code. Preview locally and reject invalid values without losing the last working palette.
 
 Example palette excerpt, not a complete theme:
 
@@ -75,7 +75,7 @@ mode = "dark"
 [colors]
 background = "#282828"
 text = "#ebdbb2"
-accent = "#fe8019"
+focus = "#fe8019"
 
 [charts]
 read = "#83a598"

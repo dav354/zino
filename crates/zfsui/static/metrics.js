@@ -167,6 +167,12 @@
     }
     let sample = null;
     let history = null;
+    // The range the loaded history covers, which can lag behind the chosen one.
+    let shown = range;
+    let failure = null;
+    const describe = () => {
+      status.textContent = failure ?? "Line: average. Shading: peak.";
+    };
     let hover = null;
 
     const strips = charts.map((chart, i) => {
@@ -228,14 +234,14 @@
       for (let i = 0; i < count; i += 1) {
         const at = time(i);
         const local = at.getTime() / 1000 - at.getTimezoneOffset() * 60;
-        const mark = Math.floor(local / every[range]);
+        const mark = Math.floor(local / every[shown]);
         if (previous != null && mark !== previous) {
           picture.append(
             svg("line", { x1: x(i), x2: x(i), y1: above, y2: height - axis }),
           );
           if (last && x(i) < width - 16) {
             const text =
-              range === "week" || range === "month" ? day(at) : clock(at);
+              shown === "week" || shown === "month" ? day(at) : clock(at);
             picture.append(
               svg(
                 "text",
@@ -310,7 +316,7 @@
 
       const show = (v) => (v == null ? "no data" : chart.format(v));
       const stamp = (d) =>
-        range === "hour" || range === "six_hours"
+        shown === "hour" || shown === "six_hours"
           ? clock(d)
           : `${day(d)} ${clock(d)}`;
       const head = document.createElement("tr");
@@ -389,20 +395,30 @@
     let request = 0;
     const load = async () => {
       const current = ++request;
+      const wanted = range;
       try {
-        const response = await fetch(`/api/v1/metrics/history/${range}`, {
+        const response = await fetch(`/api/v1/metrics/history/${wanted}`, {
           headers: { Accept: "application/json" },
         });
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
         const body = await response.json();
         if (current !== request) return;
         history = body;
+        shown = wanted;
+        failure = null;
         drawAll();
       } catch (error) {
-        // The stream reports a lost connection; the last curves stay.
+        if (current !== request) return;
         console.warn("Could not load the metric history.", error);
+        failure =
+          history == null
+            ? "Could not load the history."
+            : `Could not load the history. Still showing ${nameOf(shown)}.`;
       }
+      if (box.dataset.stale === "false") describe();
     };
+    const nameOf = (name) =>
+      ranges.querySelector(`[data-range="${name}"]`).textContent.trim();
     const choose = (next) => {
       range = next;
       for (const button of ranges.children) {
@@ -421,7 +437,6 @@
     });
     choose(range);
     ranges.hidden = false;
-    load();
     const timer = setInterval(() => {
       if (!document.hidden) load();
     }, 10000);
@@ -446,27 +461,40 @@
     resized.observe(place);
 
     let observed = null;
-    const source = new EventSource("/api/v1/metrics");
-    source.addEventListener("metrics", (event) => {
-      sample = JSON.parse(event.data);
-      observed = sample.observed_at;
-      box.dataset.stale = "false";
-      status.textContent = "Line: average. Shading: peak.";
-      status.title = `Sampled ${observed}`;
-      list();
-      drawAll();
-    });
-    source.addEventListener("error", () => {
-      box.dataset.stale = "true";
-      const stale = observed ? ` Values from ${observed} are stale.` : "";
-      status.textContent =
-        source.readyState === EventSource.CLOSED
-          ? `Updates stopped. Reload the page to sign in again.${stale}`
-          : `Reconnecting…${stale}`;
-    });
+    let source = null;
+    // Browsers open few connections per host, so a hidden tab must not hold one.
+    const connect = () => {
+      source = new EventSource("/api/v1/metrics");
+      source.addEventListener("metrics", (event) => {
+        sample = JSON.parse(event.data);
+        observed = sample.observed_at;
+        box.dataset.stale = "false";
+        describe();
+        status.title = `Sampled ${observed}`;
+        list();
+        drawAll();
+      });
+      source.addEventListener("error", () => {
+        box.dataset.stale = "true";
+        const stale = observed ? ` Values from ${observed} are stale.` : "";
+        status.textContent =
+          source.readyState === EventSource.CLOSED
+            ? `Updates stopped. Reload the page to sign in again.${stale}`
+            : `Reconnecting…${stale}`;
+      });
+    };
+    const visible = () => {
+      source?.close();
+      if (document.hidden) return;
+      load();
+      connect();
+    };
+    document.addEventListener("visibilitychange", visible);
     status.textContent = "Connecting…";
+    visible();
     return () => {
-      source.close();
+      document.removeEventListener("visibilitychange", visible);
+      source?.close();
       clearInterval(timer);
       resized.disconnect();
     };

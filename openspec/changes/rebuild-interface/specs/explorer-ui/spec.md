@@ -33,6 +33,11 @@ The explorer SHALL open forms, reviews and results in a dialog when scripts are 
 - **WHEN** scripts are unavailable
 - **THEN** the same action completes through full pages with the same checks and confirmation
 
+#### Scenario: Close a dialog early
+
+- **WHEN** the operator closes the dialog while a review or an Apply is still being answered
+- **THEN** the review is dropped, and the result of Apply opens the dialog again and refreshes the page behind it
+
 ### Requirement: Values with units
 
 Forms SHALL accept sizes in bytes or with a binary unit, SHALL offer fixed value sets as lists and SHALL show the exact bytes in the review.

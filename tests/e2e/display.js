@@ -38,7 +38,6 @@ async function roles(page) {
         "surface",
         "text",
         "muted",
-        "accent",
         "focus",
         "success",
         "warning",
@@ -54,14 +53,7 @@ async function roles(page) {
 
 async function expectReadable(page, label) {
   const r = await roles(page);
-  for (const role of [
-    "text",
-    "muted",
-    "accent",
-    "success",
-    "warning",
-    "error",
-  ]) {
+  for (const role of ["text", "muted", "success", "warning", "error"]) {
     expect(
       await contrast(page, r[role], r.surface),
       `${label} ${role}`,
@@ -70,15 +62,13 @@ async function expectReadable(page, label) {
   for (const [role, surface] of [
     ["text", "raised"],
     ["muted", "raised"],
-    ["accent", "raised"],
     ["muted", "sunken"],
     ["warning", "sunken"],
     ["error", "sunken"],
     ["text", "hover"],
     ["muted", "hover"],
     ["text", "selected"],
-    // Button text on the primary and the irreversible action.
-    ["surface", "accent"],
+    // Button text on the irreversible action; the primary one inverts text and surface.
     ["surface", "error"],
   ]) {
     expect(

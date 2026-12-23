@@ -37,6 +37,14 @@ Sizes accept units such as `128K` or `1.5T`; the review shows exact bytes. A pro
 
 `serve` samples for as long as it runs and keeps averages and peaks for the hour, 6 hours, day, week and month in memory ([ADR 0037](../../../docs/decisions/0037-metric-history.md)). The dashboard loads the chosen range once and extends it from the stream. A gap stays a gap.
 
+## Connections and late answers
+
+Browsers open about six connections per host, and every event stream holds one. A hidden tab therefore closes its streams and starts from a fresh snapshot when it is shown again. More than three visible dashboards in one browser still exceed the limit; a shared stream or HTTP/2 can solve that later.
+
+Closing the dialog aborts a pending form or review. Apply cannot be taken back, so its answer opens the dialog again.
+
+The palettes lose the accent role of [ADR 0021](../../../docs/decisions/0021-built-in-palettes.md), because color now stands only for state and measurements.
+
 ## Invented NAS
 
 [`nas`](../../../crates/zfsui/examples/nas.rs) is a test program and never part of a release. It runs the real server and the real helper socket over [storage in memory](../../../crates/zfsui/tests/common/nas.rs) that answers native queries and obeys native commands. Browser tests therefore cover sessions, plans and the helper protocol. OpenZFS itself is only tested in the Debian guest.

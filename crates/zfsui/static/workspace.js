@@ -109,7 +109,14 @@
       ["Open", () => link.click()],
       [
         "Copy name",
-        () => navigator.clipboard?.writeText(row.dataset.name).catch(() => {}),
+        async () => {
+          try {
+            await navigator.clipboard.writeText(row.dataset.name);
+          } catch {
+            // Refused or missing: offer the name for copying by hand.
+            window.prompt("Copy the name:", row.dataset.name);
+          }
+        },
       ],
     ];
     if (row.querySelector("[data-branch]")) {
@@ -219,6 +226,9 @@
 
   // Set once Apply was sent: the page behind the dialog may be out of date.
   let applied = false;
+  // The request whose answer belongs into the dialog.
+  let pending = null;
+  const applying = () => pending?.path === "/changes/apply";
   const say = (text) => {
     const alert = document.createElement("p");
     alert.setAttribute("role", "alert");
@@ -226,7 +236,13 @@
     body.prepend(alert);
   };
   document.body.addEventListener("htmx:beforeRequest", (event) => {
-    if (event.detail.requestConfig.path === "/changes/apply") applied = true;
+    const { target, xhr, requestConfig } = event.detail;
+    if (target !== body) return;
+    pending = { xhr, path: requestConfig.path };
+    if (applying()) applied = true;
+  });
+  document.body.addEventListener("htmx:afterRequest", (event) => {
+    if (event.detail.xhr === pending?.xhr) pending = null;
   });
   document.body.addEventListener("htmx:afterSwap", (event) => {
     if (event.detail.target === workspace) {
@@ -250,9 +266,11 @@
   );
   document.body.addEventListener("htmx:sendError", (event) => {
     const { elt, requestConfig } = event.detail;
-    if (dialog.open) {
+    const apply = requestConfig.path === "/changes/apply";
+    if (dialog.open || apply) {
+      if (!dialog.open) dialog.showModal();
       say(
-        requestConfig.path === "/changes/apply"
+        apply
           ? "Cannot reach the server. The outcome is unknown. Check the dataset before trying again."
           : "Cannot reach the server. Nothing ran.",
       );
@@ -272,6 +290,15 @@
   );
   // The browser returns focus to the opener; HTMX keeps it there by ID after the swap.
   dialog.addEventListener("close", () => {
+    if (applying()) {
+      // Apply cannot be taken back; its answer opens the dialog again.
+      for (const input of body.querySelectorAll("[type=password]")) {
+        input.value = "";
+      }
+      return;
+    }
+    pending?.xhr.abort();
+    pending = null;
     // A passphrase or an old plan must not stay in the page.
     body.replaceChildren();
     if (!applied) return;

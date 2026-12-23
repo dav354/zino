@@ -287,7 +287,7 @@
     stream.textContent = text;
   };
 
-  const source = new EventSource("/api/v1/events");
+  let source = null;
   let last = { error: null, pool_errors: {} };
   const status = (reading) => {
     last = reading;
@@ -299,33 +299,44 @@
       say(`Unreadable: ${pools.map((p) => p.join(" ")).join(", ")}.`);
     else say("Live.");
   };
-  source.addEventListener("open", () => status(last));
-  source.addEventListener("snapshot", (event) => {
-    const data = JSON.parse(event.data);
-    tasks.clear();
-    for (const t of data.tasks) tasks.set(t.id, t);
-    render();
-    status(data);
+  // Browsers open few connections per host, so a hidden tab must not hold one.
+  const connect = () => {
+    source = new EventSource("/api/v1/events");
+    source.addEventListener("open", () => status(last));
+    source.addEventListener("snapshot", (event) => {
+      const data = JSON.parse(event.data);
+      tasks.clear();
+      for (const t of data.tasks) tasks.set(t.id, t);
+      render();
+      status(data);
+    });
+    source.addEventListener("task", (event) => {
+      const t = JSON.parse(event.data);
+      tasks.set(t.id, t);
+      render();
+    });
+    source.addEventListener("removed", (event) => {
+      tasks.delete(JSON.parse(event.data).id);
+      render();
+    });
+    source.addEventListener("status", (event) => {
+      status(JSON.parse(event.data));
+    });
+    source.addEventListener("error", () => {
+      say(
+        source.readyState === EventSource.CLOSED
+          ? "Updates stopped. Reload the page to sign in again."
+          : "Reconnecting…",
+      );
+    });
+  };
+  let signedOut = false;
+  document.addEventListener("visibilitychange", () => {
+    if (signedOut) return;
+    source?.close();
+    if (!document.hidden) connect();
   });
-  source.addEventListener("task", (event) => {
-    const t = JSON.parse(event.data);
-    tasks.set(t.id, t);
-    render();
-  });
-  source.addEventListener("removed", (event) => {
-    tasks.delete(JSON.parse(event.data).id);
-    render();
-  });
-  source.addEventListener("status", (event) => {
-    status(JSON.parse(event.data));
-  });
-  source.addEventListener("error", () => {
-    say(
-      source.readyState === EventSource.CLOSED
-        ? "Updates stopped. Reload the page to sign in again."
-        : "Reconnecting…",
-    );
-  });
+  if (!document.hidden) connect();
 
   // A visible page counts as activity; a hidden one does not (ADR 0018).
   const timer = setInterval(
@@ -334,6 +345,7 @@
       try {
         const reply = await fetch("/api/v1/keepalive", { method: "POST" });
         if (reply.status === 401) {
+          signedOut = true;
           clearInterval(timer);
           source.close();
           say("Signed out. Reload the page to sign in again.");

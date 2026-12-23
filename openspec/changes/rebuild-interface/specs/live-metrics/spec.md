@@ -9,6 +9,11 @@
 - **WHEN** `serve` ran without an open dashboard and the operator then signs in
 - **THEN** the charts already show the load since the start
 
+#### Scenario: Range cannot be loaded
+
+- **WHEN** the operator chooses another range and its history cannot be loaded
+- **THEN** the charts keep the old range and the status names it
+
 #### Scenario: Interrupted measurement
 
 - **WHEN** a reading failed or the host was suspended
@@ -37,6 +42,11 @@ The metrics stream SHALL share the latest sample among authorized subscribers, c
 
 - **WHEN** two dashboards subscribe and then both close while another page still observes tasks
 - **THEN** each interval uses one metrics collection for both dashboards, and sampling continues at the same rate after the last subscriber leaves
+
+#### Scenario: Many tabs
+
+- **WHEN** seven dashboards are open and one of them is visible
+- **THEN** only the visible one holds streams, and a tab shown again starts from current values
 
 #### Scenario: Lag and reconnect
 
