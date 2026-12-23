@@ -190,12 +190,28 @@ test("inline history is on demand and shares the existing task stream", async ({
 test("a task update received while collapsed replaces the previous row", async ({
   page,
 }) => {
-  // Inject the pause into the real stream.
+  // Stop real progress after the snapshot so it cannot overwrite the injected pause.
   await page.addInitScript(() => {
     window.EventSource = class extends EventSource {
       constructor(url) {
         super(url);
-        window.taskStream = this;
+        if (url !== "/api/v1/events") return;
+        this.addEventListener(
+          "snapshot",
+          (event) => {
+            this.close();
+            window.pauseTask = (id) => {
+              const task = JSON.parse(event.data).tasks.find(
+                (t) => t.id === id,
+              );
+              task.state = "paused";
+              this.dispatchEvent(
+                new MessageEvent("task", { data: JSON.stringify(task) }),
+              );
+            };
+          },
+          { once: true },
+        );
       }
     };
   });
@@ -204,14 +220,8 @@ test("a task update received while collapsed replaces the previous row", async (
   await expect(scrub).toBeVisible();
   const id = await scrub.getAttribute("data-task");
   await toggle(page).click();
-  await page.evaluate(async (id) => {
-    const { tasks } = await (await fetch("/api/v1/tasks")).json();
-    const task = tasks.find((t) => t.id === id);
-    task.state = "paused";
-    window.taskStream.dispatchEvent(
-      new MessageEvent("task", { data: JSON.stringify(task) }),
-    );
-  }, id);
+  await page.waitForFunction(() => window.pauseTask !== undefined);
+  await page.evaluate((id) => window.pauseTask(id), id);
   await toggle(page).click();
   const updated = page.locator(`[data-task="${id}"]`);
   await expect(updated).toHaveCount(1);
@@ -427,6 +437,46 @@ test("one range and one crosshair serve every chart", async ({ page }) => {
   await expect.poll(() => asked.at(-1)).toBe("week");
 });
 
+test("new metric intervals refresh history without a polling timer", async ({
+  page,
+}) => {
+  await page.clock.install();
+  await page.addInitScript(() => {
+    window.EventSource = class extends EventSource {
+      constructor(url) {
+        super(url);
+        if (url !== "/api/v1/metrics") return;
+        this.addEventListener(
+          "metrics",
+          (event) => {
+            this.close();
+            const sample = JSON.parse(event.data);
+            window.nextInterval = () => {
+              sample.observed_at = new Date(
+                Date.parse(sample.observed_at) + 30000,
+              ).toISOString();
+              this.dispatchEvent(
+                new MessageEvent("metrics", { data: JSON.stringify(sample) }),
+              );
+            };
+          },
+          { once: true },
+        );
+      }
+    };
+  });
+  let requests = 0;
+  page.on("request", (r) => {
+    if (r.url().endsWith("/metrics/history/hour")) requests++;
+  });
+  await page.goto("/");
+  await expect(page.locator('[data-chart="CPU"] svg')).toBeVisible();
+  await page.clock.fastForward(12000);
+  expect(requests).toBe(1);
+  await page.evaluate(() => window.nextInterval());
+  await expect.poll(() => requests).toBe(2);
+});
+
 test("a range that cannot be loaded leaves the old one named", async ({
   page,
 }) => {
@@ -448,19 +498,36 @@ test("a range that cannot be loaded leaves the old one named", async ({
 
 test("a gap in the history is neither zero nor a line", async ({ page }) => {
   const values = Array(120).fill(50);
+  values[0] = 0;
   values.fill(null, 40, 60);
   await page.route("**/api/v1/metrics/history/*", (route) =>
     route.fulfill({
       json: {
         step_seconds: 30,
         end: 1797000000,
-        series: { cpu: { average: values, peak: values } },
+        series: { cpu: { average: values, peak: values, mean: 37.5 } },
       },
     }),
   );
   await page.goto("/");
   const line = page.locator('[data-chart="CPU"] path.average');
   await expect(line).toHaveAttribute("d", /^M[^M]+M[^M]+$/);
+  await expect(page.locator('tr[data-series="cpu"] td').nth(1)).toHaveText(
+    "37.5 %",
+  );
+  // Moving across a gap must not recreate the curves.
+  const kept = await line.evaluate((path) => {
+    const plot = path.closest(".chart");
+    const { left, width } = plot.getBoundingClientRect();
+    plot.dispatchEvent(
+      new PointerEvent("pointermove", {
+        bubbles: true,
+        clientX: left + 68 + (width - 69) * 0.4,
+      }),
+    );
+    return path.isConnected && !!plot.querySelector(".cursor");
+  });
+  expect(kept).toBe(true);
   // This reading does not say when it began, so the page does not either.
   await expect(page.locator("[data-metrics-status]")).toHaveText(
     "Line: average. Shading: peak.",

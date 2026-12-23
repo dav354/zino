@@ -278,6 +278,12 @@ async fn stacked_devices_do_not_count_twice() {
     assert_eq!(second["now"]["disk_read"], 524288.0);
     assert_eq!(second["now"]["net_receive"], 524288.0);
     assert_eq!(second["now"]["busy:sda"], 25.6);
+    // A failed sysfs read does not prove that the interfaces are virtual.
+    let mut unknown = files(1050624, "");
+    unknown.insert(Source::Interfaces, Err(ReadError::Denied));
+    let (_, second) = pair(&Files::new(files(2048, "")), unknown, two).await;
+    assert!(second["now"].get("net_receive").is_none());
+    assert_eq!(second["now"]["net_receive:eno1"], 524288.0);
     // A container sees no hardware behind any interface.
     let container = Files::new(files(2048, "eno1 0\nvmbr0 0"));
     let (_, second) = pair(&container, files(1050624, "eno1 0\nvmbr0 0"), two).await;

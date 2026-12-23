@@ -91,12 +91,6 @@
     return element;
   };
   const known = (values) => values.filter((v) => v != null);
-  const mean = (values) => {
-    const found = known(values);
-    return found.length
-      ? found.reduce((a, b) => a + b, 0) / found.length
-      : null;
-  };
   // The next power of two leaves the scale still while a rate moves.
   const scale = (value) => {
     let top = 2 ** 20;
@@ -447,18 +441,7 @@
           }),
         );
       }
-      const at = hover == null ? null : Math.round(hover * (count - 1));
-      if (at != null) {
-        picture.append(
-          svg("line", {
-            x1: x(at),
-            x2: x(at),
-            y1: 0,
-            y2: height - axis,
-            class: "cursor",
-          }),
-        );
-      }
+      const cursor = svg("line", { y1: 0, y2: height - axis, class: "cursor" });
       plot.replaceChildren(picture);
 
       const show = (v) => (v == null ? "no data" : chart.format(v));
@@ -466,14 +449,31 @@
         shown === "hour" || shown === "six_hours"
           ? clock(d)
           : `${day(d)} ${clock(d)}`;
-      const when = at == null ? "Now" : stamp(time(at));
-      if (split) {
-        legend(strip, devices, at, when, averageOf);
-        return;
-      }
+      // Moving the crosshair changes only the cursor and the selected readings.
+      let previousPoint;
+      strip.point = () => {
+        const at = hover == null ? null : Math.round(hover * (count - 1));
+        if (at === previousPoint) return;
+        previousPoint = at;
+        if (at == null) cursor.remove();
+        else {
+          cursor.setAttribute("x1", x(at));
+          cursor.setAttribute("x2", x(at));
+          if (!cursor.isConnected) picture.append(cursor);
+        }
+        const when = at == null ? "Now" : stamp(time(at));
+        if (split) return legend(strip, devices, at, when, averageOf);
+        table.rows[0].cells[1].textContent = when;
+        chart.series.forEach(([name], k) => {
+          table.rows[k + 1].cells[1].textContent = show(
+            at == null ? sample.now[name] : average[k][at],
+          );
+        });
+      };
+      if (split) return strip.point();
       delete table.dataset.names;
       const head = document.createElement("tr");
-      for (const text of ["", when, "Average", "Peak"]) {
+      for (const text of ["", "Now", "Average", "Peak"]) {
         const th = document.createElement(text ? "th" : "td");
         if (text) th.className = "num";
         th.textContent = text;
@@ -490,8 +490,8 @@
         row.append(key);
         const peaks = known(peak[k]);
         for (const value of [
-          at == null ? sample.now[name] : average[k][at],
-          mean(average[k]),
+          null,
+          history.series[name]?.mean,
           peaks.length ? Math.max(...peaks) : null,
         ]) {
           const td = document.createElement("td");
@@ -502,6 +502,7 @@
         return row;
       });
       table.replaceChildren(head, ...rows);
+      strip.point();
     };
     const drawAll = () => strips.forEach(draw);
 
@@ -554,9 +555,6 @@
     });
     choose(range);
     ranges.hidden = false;
-    const timer = setInterval(() => {
-      if (!document.hidden) load();
-    }, 10000);
 
     // One crosshair for all charts.
     place.addEventListener("pointermove", (event) => {
@@ -568,11 +566,11 @@
             Math.min(1, (event.clientX - area.left - 68) / (area.width - 69)),
           )
         : null;
-      drawAll();
+      strips.forEach((s) => s.point?.());
     });
     place.addEventListener("pointerleave", () => {
       hover = null;
-      drawAll();
+      strips.forEach((s) => s.point?.());
     });
     const resized = new ResizeObserver(drawAll);
     resized.observe(place);
@@ -584,6 +582,11 @@
       source = new EventSource("/api/v1/metrics");
       source.addEventListener("metrics", (event) => {
         sample = JSON.parse(event.data);
+        // Let the stream advance the chart; retry failed history reads every 30 s.
+        const step = failure ? 30 : history?.step_seconds;
+        const bucket = (date) => Math.floor(Date.parse(date) / (1000 * step));
+        if (observed && step && bucket(observed) !== bucket(sample.observed_at))
+          load();
         observed = sample.observed_at;
         box.dataset.stale = "false";
         describe();
@@ -611,7 +614,6 @@
     return () => {
       document.removeEventListener("visibilitychange", visible);
       source?.close();
-      clearInterval(timer);
       resized.disconnect();
     };
   };

@@ -3,7 +3,7 @@
 ## Checks
 
 - On x86_64 Linux: `nix flake check`, strict OpenSpec validation, Clippy, all Rust tests and the fixture checks passed. Nix omitted aarch64 Linux.
-- `workspace.spec.js` in Chromium against the invented NAS: 41 tests passed, among them axe-core with the WCAG 2.2 A and AA rules on twelve pages, the menu and a dialog, in light, dark and at 400 pixels, and image comparisons of four views in light and dark.
+- `workspace.spec.js` in Chromium against the invented NAS: 43 tests passed, among them axe-core with the WCAG 2.2 A and AA rules on twelve pages, the menu and a dialog, in light, dark and at 400 pixels, and image comparisons of four views in light and dark.
 - `tests/vm/capture.py e2e`: all six browser scenarios (`explorer`, `datasets`, `lifecycle`, `keys`, `maintenance`, `interruption`) passed in Debian 13 guests.
 
 ## Scenario map
@@ -76,7 +76,7 @@
 | Range cannot be loaded              | B `a range that cannot be loaded leaves the old one named`                                                                                                         |
 | Interrupted measurement             | R `missing_readings_stay_a_gap_and_old_rounds_disappear`; B `a gap in the history is neither zero nor a line`                                                      |
 | Load of single devices              | R `device_series_are_reported_only_on_request`; B `the dashboard shows the host load from one stream`; G `two clients rediscover the same SSH scrub after SIGTERM` |
-| Short peak                          | R `a_short_peak_survives_in_a_long_range`                                                                                                                          |
+| Short peak                          | R `a_short_peak_survives_in_a_long_range`, `range_mean_weights_samples_not_intervals`; B `new metric intervals refresh history without a polling timer`            |
 | Restart                             | R `metrics_need_a_session_but_are_measured_without_one`; B `the dashboard shows the host load from one stream`                                                     |
 | Memory with a large ARC             | B `the dashboard shows the host load from one stream`                                                                                                              |
 | Two dashboards and a task-only page | R `dashboards_share_one_collector_that_outlives_them`                                                                                                              |
@@ -87,7 +87,7 @@
 | Independent device rates            | R `only_whole_devices_with_io_are_listed_and_zvols_are_marked`                                                                                                     |
 | Missing baseline or reset           | R `resets_replacements_and_missing_time_are_unknown_but_zero_is_zero`                                                                                              |
 | Partial source failure              | R `one_failed_source_leaves_the_others`                                                                                                                            |
-| Stacked devices                     | R `stacked_devices_do_not_count_twice`                                                                                                                             |
+| Stacked devices                     | R `stacked_devices_do_not_count_twice`, including a failed interface lookup                                                                                        |
 
 ### task-observation
 

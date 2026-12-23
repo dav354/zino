@@ -115,7 +115,7 @@ fn read_bounded(source: Source) -> Result<String, ReadError> {
             let name = entry.file_name().into_string();
             let name = name.map_err(|_| ReadError::InvalidOutput)?;
             // The kernel links stacked and virtual devices to no hardware.
-            let hardware = u8::from(entry.path().join("device").exists());
+            let hardware = u8::from(entry.path().join("device").try_exists().map_err(io)?);
             if source == Source::Interfaces {
                 devices.insert(name, hardware.to_string());
                 continue;
@@ -314,8 +314,8 @@ fn now_values(sample: &Value) -> BTreeMap<String, f64> {
         };
         // Stacked devices repeat the I/O of those below them.
         let mut counted: Vec<_> = rows.iter().filter(|r| r["hardware"] == true).collect();
-        // Containers see only virtual interfaces.
-        if counted.is_empty() && section == "network" {
+        // Only a known all-virtual network is a container fallback.
+        if section == "network" && rows.iter().all(|r| r["hardware"] == false) {
             counted = rows.iter().collect();
         }
         for (name, field) in rates {
@@ -547,7 +547,15 @@ impl Metrics {
         let mut collector = Collector::default();
         loop {
             let sample = collector.sample(&*reader).await;
-            self.history().record(unix_now(), now_values(&sample));
+            let now = sample["now"]
+                .as_object()
+                .expect("now is a map of chart values");
+            self.history().record(
+                unix_now(),
+                now.iter().map(|(name, value)| {
+                    (name.clone(), value.as_f64().expect("numeric chart value"))
+                }),
+            );
             self.latest.send_replace(Some(Arc::new(sample)));
             tokio::time::sleep(INTERVAL).await;
         }

@@ -108,17 +108,20 @@ impl History {
         });
     }
 
-    /// Averages and peaks up to `at`, oldest first. An interval without a reading is `None`.
-    pub fn read(&self, name: &str, range: Range, at: u64) -> Vec<Option<(f32, f32)>> {
+    /// Only slots in the current window, oldest first. Missing readings stay gaps.
+    fn slots(&self, name: &str, range: Range, at: u64) -> impl Iterator<Item = Option<Slot>> + '_ {
         let last = index(at, range);
         let slots = self.series.get(name).map(|s| &s[range as usize]);
-        (0..SLOTS as u32)
-            .rev()
-            .map(|back| {
-                let index = last.checked_sub(back)?;
-                let slot = slots?[index as usize % SLOTS];
-                (slot.index == index && slot.count > 0).then_some((slot.average, slot.peak))
-            })
+        (0..SLOTS as u32).rev().map(move |back| {
+            let index = last.checked_sub(back)?;
+            let slot = slots?[index as usize % SLOTS];
+            (slot.index == index && slot.count > 0).then_some(slot)
+        })
+    }
+
+    pub fn read(&self, name: &str, range: Range, at: u64) -> Vec<Option<(f32, f32)>> {
+        self.slots(name, range, at)
+            .map(|p| p.map(|s| (s.average, s.peak)))
             .collect()
     }
 
@@ -129,11 +132,26 @@ impl History {
             .keys()
             .filter(|name| devices || !name.contains(':'))
             .map(|name| {
-                let points = self.read(name, range, at);
-                let round = |v: f32| (f64::from(v) * 10.0).round() / 10.0;
-                let average: Vec<_> = points.iter().map(|p| p.map(|(v, _)| round(v))).collect();
-                let peak: Vec<_> = points.iter().map(|p| p.map(|(_, v)| round(v))).collect();
-                (name.clone(), json!({ "average": average, "peak": peak }))
+                let mut sum = 0.0;
+                let mut count = 0_u64;
+                let round = |v: f64| (v * 10.0).round() / 10.0;
+                let (average, peak): (Vec<_>, Vec<_>) = self
+                    .slots(name, range, at)
+                    .map(|point| {
+                        let Some(slot) = point else {
+                            return (None, None);
+                        };
+                        let value = f64::from(slot.average);
+                        sum += value * f64::from(slot.count);
+                        count += u64::from(slot.count);
+                        (Some(round(value)), Some(round(f64::from(slot.peak))))
+                    })
+                    .unzip();
+                let mean = (count > 0).then(|| round(sum / count as f64));
+                (
+                    name.clone(),
+                    json!({ "average": average, "peak": peak, "mean": mean }),
+                )
             })
             .collect();
         json!({
@@ -173,6 +191,18 @@ mod tests {
         assert_eq!(peak, 90.0);
         assert_eq!(day.len(), SLOTS);
         assert_eq!(day.iter().flatten().count(), 1, "nothing before the start");
+    }
+
+    #[test]
+    fn range_mean_weights_samples_not_intervals() {
+        let mut history = History::default();
+        one(&mut history, START, 0.0);
+        one(&mut history, START + 2, 0.0);
+        one(&mut history, START + 60, 90.0);
+        let mean = |at| history.report(Range::Hour, at, false)["series"]["cpu"]["mean"].clone();
+        assert_eq!(mean(START + 60), 30.0);
+        assert_eq!(mean(START + 3600), 90.0);
+        assert!(mean(START + 3660).is_null());
     }
 
     #[test]
