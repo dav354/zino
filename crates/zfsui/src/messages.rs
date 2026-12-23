@@ -93,9 +93,7 @@ pub(crate) fn reason(reason: Reason, kind: Kind) -> &'static str {
             "zfs reported a failure. Some data may already have changed. Check the dataset before trying again."
         }
         (Reason::CommandFailed, _) => "zfs reported a failure. Check the state read afterwards.",
-        (Reason::ReadOnly, _) => {
-            "The helper was started with --read-only and refuses every operation."
-        }
+        (Reason::ReadOnly, _) => "The helper was started with --read-only and changes nothing.",
         (Reason::NotAllowed, _) => "The current state does not allow this operation. Nothing ran.",
         (Reason::UnknownPool | Reason::IdentityChanged, _) => {
             "The pool is no longer imported under this name and GUID. Nothing ran."

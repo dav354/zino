@@ -178,13 +178,15 @@ fn latest(
                 }
                 let ready = first && rx.borrow().is_some();
                 if !ready {
-                    match tokio::time::timeout(HEARTBEAT, rx.changed()).await {
+                    let news = tokio::time::timeout(HEARTBEAT, rx.changed()).await;
+                    // The session may have ended in the meantime.
+                    if !alive() {
+                        return None;
+                    }
+                    match news {
                         Ok(Ok(())) => {}
                         Ok(Err(_)) => return None,
                         Err(_) => {
-                            if !alive() {
-                                return None;
-                            }
                             let event = SseEvent::default().comment("heartbeat");
                             return Some((Ok::<_, Infallible>(event), (rx, alive, false)));
                         }

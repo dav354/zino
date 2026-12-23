@@ -96,6 +96,24 @@ probe_access() {
     probe_access alice logout
 } >access.json
 
+# A module that never answers must not keep zfsui from stopping.
+echo 'auth required pam_exec.so /usr/bin/sleep 600' >hanging
+cat >hang.sh <<'EOF'
+mount --bind hanging /etc/pam.d/login
+setpriv --reuid=alice --regid=alice --init-groups env -u SUDO_UID zfsui serve --read-only &
+server=$!
+sleep 1
+curl --silent --max-time 2 --data password=example http://127.0.0.1:8080/login || test $? = 28
+pgrep -u alice -x sleep
+kill -TERM $server
+wait $server
+EOF
+started=$SECONDS
+hanging_exit=0
+unshare --mount --propagation private sh -e hang.sh >&2 || hanging_exit=$?
+hanging_secs=$((SECONDS - started))
+pkill -u alice -x sleep || true
+
 journalctl --sync
 journalctl --no-pager -o cat >journal
 # Never forward a report if a password appears in the captured output.
@@ -110,8 +128,8 @@ jq -n --arg pam "$(dpkg-query -W -f '${Version}' libpam-modules)" --arg chkpwd "
     --rawfile login /etc/pam.d/login --rawfile other /etc/pam.d/other \
     --rawfile auth /etc/pam.d/common-auth --rawfile account /etc/pam.d/common-account \
     --slurpfile probes probes --slurpfile binding binding.json --slurpfile access access.json \
-    --arg rustc "$(rustc --version)" \
+    --arg rustc "$(rustc --version)" --argjson hanging "[$hanging_exit, $hanging_secs]" \
     '{libpam_modules: $pam, unix_chkpwd: $chkpwd, secrets_in_journal: false, probes: $probes,
-      rustc: $rustc, binding: $binding, access: $access,
+      rustc: $rustc, binding: $binding, access: $access, hanging: $hanging,
       pam_d: {login: $login, other: $other, "common-auth": $auth, "common-account": $account}}' \
     >/dev/virtio-ports/org.zfsui.report

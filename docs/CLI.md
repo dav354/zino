@@ -38,7 +38,7 @@ Login      alice via PAM (service login)
 Install    none
 ```
 
-Run under an existing unprivileged account. Open the loopback address locally or use an SSH tunnel; a tunnel does not replace PAM login. Never expose a plaintext login form on the LAN. Stop the foreground process to end the UI and its sessions. With `--read-only`, the server hides maintenance controls and rejects writes even if the helper is running.
+Run under an existing unprivileged account. Open the loopback address locally or use an SSH tunnel; a tunnel does not replace PAM login. Never expose a plaintext login form on the LAN. Stop the foreground process to end the UI and its sessions. Close the tunnel as well: another account on the host could now take the port and show a copied sign-in page. With `--read-only`, the server hides maintenance controls and rejects writes even if the helper is running.
 
 Follow scrubs, resilvers and TRIM in the browser. History needs permission to read the system journal (for example via `systemd-journal` on Debian). That group grants broad log access. If the account lacks it, live progress still works. After an administrator changes group membership, start a new login session and restart `serve` to pick up the change.
 

@@ -70,7 +70,7 @@ pub struct App<R, V> {
     host: String,
     port: u16,
     sessions: Mutex<Sessions>,
-    /// Held while PAM checks a password; a second sign-in is refused, not queued.
+    /// Held while PAM checks a password; the next sign-in waits for its turn.
     signing_in: Arc<tokio::sync::Mutex<()>>,
     memory: Mutex<Memory>,
     /// The latest inventory and its completion time.

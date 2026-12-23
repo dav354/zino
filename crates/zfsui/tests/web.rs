@@ -932,7 +932,7 @@ impl Verifier for SlowPam {
 }
 
 #[tokio::test]
-async fn a_second_sign_in_is_refused_while_another_is_checked() {
+async fn a_sign_in_waits_for_its_turn_but_never_forever() {
     let (started, checking) = std::sync::mpsc::channel();
     let (release, released) = std::sync::mpsc::channel();
     let account = Account {
@@ -959,13 +959,31 @@ async fn a_second_sign_in_is_refused_while_another_is_checked() {
     })
     .await
     .unwrap();
-    let second = router(app.clone()).oneshot(login()).await.unwrap();
+    // Time stands still while the check runs, so only `advance` moves it.
+    tokio::time::pause();
+    let wait = async |secs, reply: &tokio::task::JoinHandle<_>| {
+        for _ in 0..50 {
+            tokio::task::yield_now().await;
+        }
+        tokio::time::advance(Duration::from_secs(secs)).await;
+        for _ in 0..50 {
+            tokio::task::yield_now().await;
+        }
+        reply.is_finished()
+    };
+    let second = tokio::spawn(router(app.clone()).oneshot(login()));
+    assert!(!wait(9, &second).await);
+    assert!(wait(2, &second).await);
+    let second = second.await.unwrap().unwrap();
     assert_eq!(second.status(), StatusCode::TOO_MANY_REQUESTS);
     assert!(second.headers().get(header::SET_COOKIE).is_none());
     assert!(checking.try_recv().is_err(), "no second PAM transaction");
-    release.send(()).unwrap();
+    // A module that hangs ends the request, not the check.
+    assert!(wait(20, &first).await);
     let first = first.await.unwrap().unwrap();
-    assert_eq!(first.status(), StatusCode::SEE_OTHER);
+    assert_eq!(first.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert!(first.headers().get(header::SET_COOKIE).is_none());
+    release.send(()).unwrap();
     // The next attempt is checked again.
     release.send(()).unwrap();
     let third = router(app).oneshot(login()).await.unwrap();

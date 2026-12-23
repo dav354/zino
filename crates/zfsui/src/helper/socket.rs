@@ -3,7 +3,7 @@
 use std::future::Future;
 use std::io;
 use std::os::fd::AsRawFd;
-use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -76,7 +76,7 @@ pub fn bind(listen: &Listen) -> Result<UnixListener, StartError> {
             }
         }
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
-            std::fs::create_dir(dir)?;
+            std::fs::DirBuilder::new().mode(0o755).create(dir)?;
             std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o755))?;
         }
         Err(e) => return Err(e.into()),

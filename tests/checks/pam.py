@@ -25,3 +25,8 @@ def check_report(report):
                 ("alice", "logout"),
             ],
         )
+
+    with expect("a hanging PAM module does not keep zfsui from stopping"):
+        code, seconds = report["hanging"]
+        equal(code, 0)
+        assert seconds < 15, seconds

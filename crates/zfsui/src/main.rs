@@ -121,6 +121,7 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    zfsui::secret::keep_out_of_core_dumps();
     let account = match invoking_account() {
         Ok(account) => account,
         Err(AccountError::Root) => {
@@ -142,7 +143,7 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    runtime.block_on(async {
+    let code = runtime.block_on(async {
         let address = SocketAddr::from((Ipv4Addr::LOCALHOST, options.port.get()));
         let listener = match TcpListener::bind(address).await {
             Ok(listener) => listener,
@@ -190,7 +191,10 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         }
-    })
+    });
+    // A PAM module may still hang in its own thread.
+    runtime.shutdown_background();
+    code
 }
 
 /// Run a local command as the caller. Root is refused before any query.
@@ -243,6 +247,7 @@ fn helper(read_only: bool, datasets: Option<&str>) -> ExitCode {
         eprintln!("zfsui: start the helper with sudo: sudo zfsui helper");
         return ExitCode::FAILURE;
     }
+    zfsui::secret::keep_out_of_core_dumps();
     // A full sudo rule lets the caller choose this; such a caller is root anyway.
     let Some(uid) = operator_uid(std::env::var("SUDO_UID").ok().as_deref()) else {
         eprintln!(
@@ -308,7 +313,7 @@ fn helper(read_only: bool, datasets: Option<&str>) -> ExitCode {
         };
         let datasets = listen.grants.datasets();
         let mode = match (datasets, read_only) {
-            (_, true) => "read-only, refuses every operation".to_owned(),
+            (_, true) => "read-only, changes nothing".to_owned(),
             ([], false) => "scrub and TRIM".to_owned(),
             (grants, false) => format!(
                 "scrub and TRIM, datasets in {}",

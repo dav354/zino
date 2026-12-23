@@ -6,6 +6,16 @@
 use std::io;
 use std::sync::atomic::{Ordering, compiler_fence};
 
+/// A crash must not write a password or passphrase to disk.
+pub fn keep_out_of_core_dumps() {
+    let none = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    // SAFETY: setrlimit reads one live rlimit. Lowering a limit is always allowed.
+    unsafe { libc::setrlimit(libc::RLIMIT_CORE, &raw const none) };
+}
+
 /// Zero every byte of the allocation, including spare capacity.
 pub(crate) fn wipe(bytes: &mut Vec<u8>) {
     let start = bytes.as_mut_ptr();

@@ -1,6 +1,7 @@
 //! Sign-in, sign-out and session keepalive with the invoking account (ADR 0013).
 
 use std::sync::Arc;
+use std::time::Duration;
 use tokio::time::Instant;
 
 use askama::Template;
@@ -41,6 +42,13 @@ pub(super) async fn login_page<R: Runner, V: Verifier>(
     )
 }
 
+/// How long a sign-in waits for the one before it.
+const QUEUE: Duration = Duration::from_secs(10);
+/// How long PAM may take; its modules can ask other hosts.
+const ANSWER: Duration = Duration::from_secs(30);
+/// How long a refused password keeps the next one waiting, whatever delay PAM has.
+const DENIAL: Duration = Duration::from_secs(2);
+
 #[derive(Deserialize)]
 pub(super) struct LoginForm {
     password: String,
@@ -53,8 +61,11 @@ pub(super) async fn login<R: Runner, V: Verifier>(
     let password = Password::from(form.password);
     let user = &app.account.name;
     let read_only = app.writes.get().is_none();
-    let Ok(checking) = app.signing_in.clone().try_lock_owned() else {
-        let error = Some("Another sign-in is being checked. Try again in a few seconds.");
+    let turn = tokio::time::timeout(QUEUE, app.signing_in.clone().lock_owned());
+    let Ok(checking) = turn.await else {
+        let error = Some(
+            "Another sign-in is still being checked. Try again, or restart zfsui if this stays.",
+        );
         return page(
             StatusCode::TOO_MANY_REQUESTS,
             &LoginPage {
@@ -66,13 +77,23 @@ pub(super) async fn login<R: Runner, V: Verifier>(
         );
     };
     let worker = app.clone();
-    let result = tokio::task::spawn_blocking(move || {
+    let check = tokio::task::spawn_blocking(move || {
         // Released when PAM is done, even if this client has gone away.
         let _checking = checking;
-        worker.verifier.verify(&worker.account, password)
-    })
-    .await
-    .unwrap_or(Err(LoginError::Unavailable(-1)));
+        let started = std::time::Instant::now();
+        let result = worker.verifier.verify(&worker.account, password);
+        if result.is_err() {
+            std::thread::sleep(DENIAL.saturating_sub(started.elapsed()));
+        }
+        result
+    });
+    let result = match tokio::time::timeout(ANSWER, check).await {
+        Ok(result) => result.unwrap_or(Err(LoginError::Unavailable(-1))),
+        Err(_) => {
+            eprintln!("login: PAM has not answered for {} s", ANSWER.as_secs());
+            Err(LoginError::Unavailable(-1))
+        }
+    };
     match result {
         Ok(()) => match app.sessions().create(Instant::now().into_std()) {
             Ok(token) => {
