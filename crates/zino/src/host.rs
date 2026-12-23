@@ -363,7 +363,7 @@ pub(crate) struct Ended {
 }
 
 /// Run a command on the files below `dir`, its working directory, for as long as it takes.
-/// `started` learns its process ID. Only a comparison has its output read, so losing the
+/// `stop` ends it early. Only a comparison has its output read, so losing the
 /// helper can end nothing that matters.
 pub(crate) async fn on_files(
     program: &Path,
@@ -371,7 +371,7 @@ pub(crate) async fn on_files(
     dir: &std::fs::File,
     lock: BorrowedFd<'_>,
     listen: bool,
-    started: impl FnOnce(u32),
+    stop: impl Future<Output = ()>,
 ) -> std::io::Result<Ended> {
     let mut command = lasting(program, lock);
     command
@@ -381,16 +381,30 @@ pub(crate) async fn on_files(
         command.stdout(Stdio::piped());
     }
     let mut child = command.spawn()?;
-    if let Some(pid) = child.id() {
-        started(pid);
-    }
-    let output = match child.stdout.take() {
-        // The rest does not matter; closing the pipe ends the command.
-        Some(mut stdout) => stdout.read(&mut [0]).await? > 0,
-        None => false,
+    let stdout = child.stdout.take();
+    let ended = async {
+        let output = match stdout {
+            // The rest does not matter; closing the pipe ends the command.
+            Some(mut stdout) => stdout.read(&mut [0]).await? > 0,
+            None => false,
+        };
+        let code = child.wait().await?.code();
+        Ok(Ended { code, output })
     };
+    tokio::select! {
+        ended = ended => return ended,
+        () = stop => {}
+    }
+    // SIGTERM lets rsync end its own processes too, unlike the SIGKILL of `Child::kill`.
+    if let Some(pid) = child.id() {
+        // SAFETY: nothing has waited for the child yet, so the ID is still its own.
+        unsafe { libc::kill(pid as libc::pid_t, libc::SIGTERM) };
+    }
     let code = child.wait().await?.code();
-    Ok(Ended { code, output })
+    Ok(Ended {
+        code,
+        output: false,
+    })
 }
 
 /// Run a native write to completion and report only whether it succeeded.
@@ -526,5 +540,22 @@ async fn read(pipe: Option<impl AsyncRead + Unpin>, limit: usize) -> Read {
         Ok(_) if buf.len() > limit => Read::TooLong,
         Ok(_) => Read::Done(buf),
         Err(_) => Read::Error,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::fd::AsFd;
+
+    #[tokio::test]
+    async fn a_stop_lets_the_command_end_itself() {
+        let dir = std::fs::File::open("/").unwrap();
+        let script = "trap 'exit 7' TERM; while :; do :; done";
+        let args = ["-c", script];
+        let stop = tokio::time::sleep(Duration::from_millis(200));
+        let shell = Path::new("/bin/sh");
+        let ended = on_files(shell, &args, &dir, dir.as_fd(), true, stop).await;
+        assert_eq!(ended.unwrap().code, Some(7));
     }
 }

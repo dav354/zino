@@ -5,15 +5,14 @@
 
 use std::fs::{File, OpenOptions, TryLockError};
 use std::io;
-use std::os::fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, OwnedFd};
+use std::os::fd::{AsFd, BorrowedFd};
 use std::os::unix::fs::{FileExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 
 use super::datasets::{Context, DatasetOperation, Needs, PoolNeeds};
 use super::grants::recheck;
@@ -31,19 +30,14 @@ const RECORD: usize = 2048;
 /// How often a job looks again for something it waits for.
 const RETRY: Duration = Duration::from_secs(2);
 
-#[derive(Clone, Serialize, Deserialize)]
-struct Record {
-    job: Job,
-    /// The native command at work, if there is one.
-    pid: Option<u32>,
-}
-
 /// The one job of this host.
 pub struct Jobs {
     path: PathBuf,
     queue: mpsc::UnboundedSender<Running>,
+    /// The ID of the job that this helper started last.
+    own: AtomicU64,
     /// The ID of the job that should stop.
-    stop: Arc<AtomicU64>,
+    stop: watch::Sender<u64>,
 }
 
 /// A started job. It holds the lock until it is dropped and its last command has ended.
@@ -51,7 +45,7 @@ pub struct Running {
     file: File,
     job: Job,
     grant: Grant,
-    stop: Arc<AtomicU64>,
+    stop: watch::Receiver<u64>,
 }
 
 /// Whether a job holds the lock. The test takes it for a moment itself.
@@ -84,7 +78,7 @@ fn open(path: &Path) -> io::Result<File> {
         .open(path)
 }
 
-fn record(file: &File) -> Option<Record> {
+fn record(file: &File) -> Option<Job> {
     let mut text = [0; RECORD];
     file.read_exact_at(&mut text, 0).ok()?;
     serde_json::from_slice(&text).ok()
@@ -97,31 +91,32 @@ impl Jobs {
         let jobs = Self {
             path: socket.with_file_name("job"),
             queue,
-            stop: Arc::default(),
+            own: AtomicU64::default(),
+            stop: watch::Sender::default(),
         };
         (jobs, started)
     }
 
     /// The running or the last job.
-    fn last(&self) -> Option<Record> {
+    fn last(&self) -> Option<Job> {
         let file = File::open(&self.path).ok()?;
         let held = held(&file);
         let mut last = record(&file)?;
-        if last.job.result.is_some() || held {
+        if last.result.is_some() || held {
             return Some(last);
         }
         // It may have ended between the two readings. Otherwise nobody saw its end.
         let again = record(&file)?;
-        if again.job.id != last.job.id || again.job.result.is_some() {
+        if again.id != last.id || again.result.is_some() {
             return Some(again);
         }
-        last.job.result = Some(JobResult::Unknown);
+        last.result = Some(JobResult::Unknown);
         Some(last)
     }
 
     /// The last job, if it concerns a granted dataset.
     pub(super) fn status(&self, grants: &Grants) -> Option<Job> {
-        let job = self.last()?.job;
+        let job = self.last()?;
         let name = &job.work.dataset.name;
         let granted = |grant: &Grant| in_subtree(name, &grant.name);
         grants.datasets().iter().any(granted).then_some(job)
@@ -143,59 +138,31 @@ impl Jobs {
             file,
             job: job.clone(),
             grant,
-            stop: self.stop.clone(),
+            stop: self.stop.subscribe(),
         };
-        running.save(None).map_err(|_| Reason::LockFailed)?;
+        running.save().map_err(|_| Reason::LockFailed)?;
+        self.own.store(job.id, Ordering::SeqCst);
         self.queue.send(running).map_err(|_| Reason::LockFailed)?;
         Ok(job)
     }
 
-    /// Ask the job to stop, also one that an earlier helper started.
     fn stop(&self, stop: &StopJob) -> Result<(), Reason> {
-        let current = |last: &Record| {
-            last.job.id == stop.id && last.job.work.dataset == stop.dataset && !ended(&last.job)
-        };
-        let last = self.last().filter(current).ok_or(Reason::Stale)?;
-        self.stop.store(stop.id, Ordering::SeqCst);
-        let Some(pid) = last.pid else { return Ok(()) };
-        // SAFETY: pidfd_open takes no pointers and returns a new descriptor owned by the caller.
-        let process = unsafe {
-            match libc::syscall(libc::SYS_pidfd_open, pid, 0) {
-                -1 => return Ok(()),
-                fd => OwnedFd::from_raw_fd(fd as i32),
-            }
-        };
-        // The process could have ended before. Only if the job still names it, it is ours.
-        if self
-            .last()
-            .is_some_and(|now| current(&now) && now.pid == last.pid)
-        {
-            // SAFETY: a null siginfo makes this a plain signal to the process of a live descriptor.
-            unsafe {
-                libc::syscall(
-                    libc::SYS_pidfd_send_signal,
-                    process.as_raw_fd(),
-                    libc::SIGTERM,
-                    std::ptr::null::<libc::siginfo_t>(),
-                    0,
-                );
-            }
+        self.last()
+            .filter(|last| {
+                last.id == stop.id && last.work.dataset == stop.dataset && last.result.is_none()
+            })
+            .ok_or(Reason::Stale)?;
+        if self.own.load(Ordering::SeqCst) != stop.id {
+            return Err(Reason::EarlierHelper);
         }
+        self.stop.send_replace(stop.id);
         Ok(())
     }
 }
 
-fn ended(job: &Job) -> bool {
-    job.result.is_some()
-}
-
 impl Running {
-    fn save(&self, pid: Option<u32>) -> io::Result<()> {
-        let record = Record {
-            job: self.job.clone(),
-            pid,
-        };
-        let mut text = serde_json::to_vec(&record)?;
+    fn save(&self) -> io::Result<()> {
+        let mut text = serde_json::to_vec(&self.job)?;
         if text.len() > RECORD {
             return Err(io::ErrorKind::InvalidData.into());
         }
@@ -206,26 +173,26 @@ impl Running {
     fn step(&mut self, step: JobStep) {
         self.job.step = step;
         // Without it the panel shows an older step.
-        let _ = self.save(None);
+        let _ = self.save();
     }
 
     /// Whether someone asked it to stop.
     pub fn stopped(&self) -> bool {
-        self.stop.load(Ordering::SeqCst) == self.job.id
+        *self.stop.borrow() == self.job.id
     }
 
     fn end(&mut self, result: JobResult) {
         self.job.result = Some(result);
         self.job.ended_at = Some(unix_now());
-        let _ = self.save(None);
+        let _ = self.save();
     }
 
-    /// Note the process a stop has to reach. A stop that came just before is repeated here.
-    pub(super) fn started(&self, pid: u32) {
-        let _ = self.save(Some(pid));
-        if self.stopped() {
-            // SAFETY: the caller has not waited for its child yet, so the ID is still its own.
-            unsafe { libc::kill(pid as libc::pid_t, libc::SIGTERM) };
+    /// Wait until someone asks it to stop.
+    pub(super) async fn stop(&self) {
+        let mut stop = self.stop.clone();
+        if stop.wait_for(|id| *id == self.job.id).await.is_err() {
+            // The helper ends, but the work goes on.
+            std::future::pending().await
         }
     }
 }
@@ -657,14 +624,13 @@ pub(super) async fn run(
         }
     };
     let listen = matches!(command, FileCommand::Compare(_));
-    let started = |pid| job.started(pid);
     let ended = host::on_files(
         Path::new(program),
         &args,
         &dir,
         job.as_fd(),
         listen,
-        started,
+        job.stop(),
     )
     .await
     .map_err(|_| Reason::CommandFailed)?;

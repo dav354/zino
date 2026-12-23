@@ -286,6 +286,8 @@ pub enum Reason {
     TargetNotWritable,
     /// Work on files is still running; only one such job runs at a time.
     JobRunning,
+    /// The job belongs to a helper that is gone.
+    EarlierHelper,
     /// A program has a file of the dataset open for writing.
     InUse,
     CopyFailed,

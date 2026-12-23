@@ -64,6 +64,7 @@ pub(crate) fn reason_code(reason: Reason) -> &'static str {
         Reason::TimedOut => "timed_out",
         Reason::TargetNotWritable => "target_not_writable",
         Reason::JobRunning => "job_running",
+        Reason::EarlierHelper => "earlier_helper",
         Reason::InUse => "in_use",
         Reason::CopyFailed => "copy_failed",
         Reason::CopyDiffers => "copy_differs",
@@ -170,6 +171,9 @@ pub(crate) fn reason(reason: Reason, kind: Kind) -> &'static str {
         }
         (Reason::JobRunning, _) => {
             "Work on files is still running. Wait for it or stop it first. Nothing ran."
+        }
+        (Reason::EarlierHelper, _) => {
+            "An earlier helper started this work, so this one cannot stop it. It ends on its own."
         }
         (Reason::InUse, _) => {
             "A program has a file open for writing. Stop it and try again. Nothing changed."
@@ -552,6 +556,7 @@ mod tests {
             Reason::TimedOut,
             Reason::TargetNotWritable,
             Reason::JobRunning,
+            Reason::EarlierHelper,
             Reason::InUse,
             Reason::CopyFailed,
             Reason::CopyDiffers,

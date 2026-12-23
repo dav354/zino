@@ -404,6 +404,19 @@ async fn a_job_whose_helper_is_gone_has_an_unknown_outcome() {
         panic!("{:?}", told.result)
     };
     assert_eq!(job.result, Some(JobResult::Unknown));
+    // A native command that outlives its helper holds the lock and cannot be stopped from here.
+    let left = std::fs::File::open(socket.with_file_name("job")).unwrap();
+    left.lock().unwrap();
+    let grant = helper::resolve(&*nas, PHOTOS).await.unwrap();
+    let stop = DatasetOp::StopJob(StopJob {
+        id: job.id,
+        dataset: job.work.dataset,
+    });
+    let stopped = helper::call(&next, &DatasetRequest::new(grant, stop)).await;
+    assert_eq!(stopped.unwrap().result, Err(Reason::EarlierHelper));
+    let busy = helper::call(&next, &start).await.unwrap();
+    assert_eq!(busy.result, Err(Reason::JobRunning));
+    drop(left);
     // Nothing keeps the next one from starting.
     assert_eq!(helper::call(&next, &start).await.unwrap().result, Ok(()));
 }
