@@ -44,23 +44,21 @@ test("the dashboard shows the host load from one stream", async ({ page }) => {
   await expect(load.locator(".chart svg")).toHaveCount(4);
   const count = await disks.locator('[aria-pressed="true"]').count();
   await expect(lines).toHaveCount(2 * count);
-  await expect(
-    disks.locator('[data-device="sda"]').getByRole("button"),
-  ).toHaveClass("key device-1");
-  // A zvol repeats the traffic of the disks, so it starts hidden.
-  const zvol = disks.locator('[data-device="zd0"]');
-  await expect(zvol.locator("td")).toHaveText(["0 B/s", /B\/s$/, "0.0 %"]);
-  const name = zvol.getByRole("button", { name: "zd0 (zvol)" });
-  await expect(name).toHaveAttribute("aria-pressed", "false");
-  await name.press("Enter");
+  // A volume repeats the traffic of the disks.
+  await expect(disks.locator('[data-device="zd0"]')).toHaveCount(0);
+  const disk = disks.locator('[data-device="sda"]');
+  const name = disk.getByRole("button");
+  await expect(name).toHaveClass("key device-1");
   await expect(name).toHaveAttribute("aria-pressed", "true");
-  await expect(lines).toHaveCount(2 * count + 2);
+  await name.press("Enter");
+  await expect(name).toHaveAttribute("aria-pressed", "false");
+  await expect(lines).toHaveCount(2 * count - 2);
   await expect(name).toBeFocused();
   // The choice of the charts stays for this tab.
   await page.reload();
-  await expect(zvol).toBeVisible();
+  await expect(disk).toBeVisible();
   await unfold.click();
-  await expect(zvol).toHaveCount(0);
+  await expect(disk).toHaveCount(0);
   await expect(lines).toHaveCount(2);
   expect(streams).toEqual(Array(2).fill(new URL("/", page.url()).href));
 });

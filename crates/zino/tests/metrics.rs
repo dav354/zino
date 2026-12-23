@@ -166,7 +166,7 @@ async fn guest_workloads_give_the_expected_rates() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn only_whole_devices_with_io_are_listed_and_zvols_are_marked() {
+async fn only_whole_devices_with_io_are_listed_and_virtual_ones_are_marked() {
     let files = Files::guest("idle", "before");
     let sample = Collector::default().sample(&files).await;
     let shown = names(&sample["disks"]);
@@ -176,8 +176,6 @@ async fn only_whole_devices_with_io_are_listed_and_zvols_are_marked() {
     for disk in ["vda", "vdb", "vdc", "vdd", "zd0"] {
         assert!(shown.contains(&disk), "{disk} missing from {shown:?}");
     }
-    assert_eq!(row(&sample["disks"], "zd0")["zvol"], true);
-    assert_eq!(row(&sample["disks"], "vdb")["zvol"], false);
     assert_eq!(row(&sample["disks"], "zd0")["hardware"], false);
     assert_eq!(row(&sample["disks"], "vdb")["hardware"], true);
 }

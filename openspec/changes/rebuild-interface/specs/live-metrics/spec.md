@@ -17,7 +17,7 @@
 #### Scenario: Load of single devices
 
 - **WHEN** the operator opens the disks or interfaces below their chart
-- **THEN** the same chart shows one line per device in its own color, each of which can be hidden, and only then their history is requested
+- **THEN** the same chart shows one line per physical disk or per interface in its own color, each of which can be hidden, and only then their history is requested
 
 #### Scenario: Interrupted measurement
 
@@ -77,7 +77,7 @@ The collector SHALL read fixed, bounded sources without escalation, preserve ind
 #### Scenario: Independent device rates
 
 - **WHEN** two samples list a disk, its partition, a zvol, a removable drive, a device without I/O since boot, loopback and another interface
-- **THEN** reads and writes appear in bytes/s for the disk and the marked zvol only, the other interface keeps its own RX and TX rates, no partition, removable or idle device or loopback appears, and the totals leave out the zvol because its I/O repeats that of the disk
+- **THEN** reads and writes appear in bytes/s for the disk and for the zvol, which is marked as virtual, only, the other interface keeps its own RX and TX rates, no partition, removable or idle device or loopback appears, and the totals leave out the zvol because its I/O repeats that of the disk
 
 #### Scenario: Missing baseline or reset
 

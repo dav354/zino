@@ -387,13 +387,15 @@ test("only a visible panel sends keepalives", async ({ page }) => {
 
 // Two dashboards during the throttled scrub against the guest's own block devices.
 async function checkHostLoad(page, other, reading) {
-  // Whole devices from /sys/block that are not removable.
+  // Physical disks from /sys/block that are not removable.
   const block = new Set(
     reading.block
       .trim()
       .split("\n")
       .map((line) => line.split(" "))
-      .filter(([, removable]) => removable === "0")
+      .filter(
+        ([, removable, hardware]) => removable === "0" && hardware === "1",
+      )
       .map(([name]) => name),
   );
   const busy = reading.diskstats

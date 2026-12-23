@@ -242,7 +242,11 @@ def reading(step, cli):
         "tasks": document("zpool status -jpt"),
         "cli": cli,
         "diskstats": Path("/proc/diskstats").read_text(),
-        "block": "".join(f"{d.name} {(d / 'removable').read_text()}" for d in devices),
+        # Virtual devices have no `device` link.
+        "block": "".join(
+            f"{d.name} {(d / 'removable').read_text().strip()} {int((d / 'device').exists())}\n"
+            for d in devices
+        ),
         "rollback": sample.read_text() if sample.is_file() else "",
         "restored": restored_file(),
     }

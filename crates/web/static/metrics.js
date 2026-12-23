@@ -212,21 +212,23 @@
     });
     const isOpen = ({ button }) => button?.ariaExpanded === "true";
 
-    // The devices of a chart, each with the color it keeps. Hardware comes first.
+    // The devices of a chart, each with the color it keeps. Hardware comes first. Other
+    // devices repeat its traffic, and a host can have a volume for every virtual machine.
     const list = (strip) => {
       const { chart, chosen, button } = strip;
       if (!button) return [];
       const rows = sample[chart.devices].data ?? [];
       const real = rows.filter((d) => d.hardware);
-      const all = [...real, ...rows.filter((d) => !d.hardware)];
+      const all =
+        chart.devices === "disks" && real.length
+          ? real
+          : [...real, ...rows.filter((d) => !d.hardware)];
       button.hidden = all.length === 0;
       button.textContent = `${all.length} ${chart.noun}${all.length === 1 ? "" : "s"}`;
       if (!isOpen(strip)) return [];
       return all.map((d, i) => ({
         name: d.name,
-        note: d.zvol ? " (zvol)" : "",
         color: i < 8 ? `device-${i + 1}` : "device-more",
-        // Other devices repeat the traffic of the hardware below them.
         shown: chosen.get(d.name) ?? (d.hardware || real.length === 0),
       }));
     };

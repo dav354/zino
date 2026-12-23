@@ -241,7 +241,6 @@ impl Collector {
                         let old = before.disks.get(&name).filter(|o| o.id == disk.id);
                         let value = json!({
                             "name": name,
-                            "zvol": is_zvol(&name),
                             "hardware": disk.hardware,
                             "read_bytes_per_second": old.and_then(|o| rate(o.read, disk.read, elapsed)),
                             "write_bytes_per_second": old.and_then(|o| rate(o.written, disk.written, elapsed)),
@@ -513,12 +512,6 @@ fn disks(text: &str, block: &str) -> Result<Vec<(String, Disk)>, ReadError> {
     Ok(rows)
 }
 
-/// OpenZFS names zvol block devices `zd` followed by their minor number.
-fn is_zvol(name: &str) -> bool {
-    name.strip_prefix("zd")
-        .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
-}
-
 /// The latest sample and the history, shared by every page of one process.
 pub struct Metrics {
     latest: watch::Sender<Option<Arc<Value>>>,
@@ -580,11 +573,5 @@ mod tests {
         assert_eq!(rate(100, 100, 2.0), Some(0));
         assert_eq!(rate(200, 100, 2.0), None);
         assert_eq!(rate(100, 200, 0.0), None);
-    }
-
-    #[test]
-    fn zvols_are_recognized_by_name() {
-        assert!(is_zvol("zd0") && is_zvol("zd16"));
-        assert!(!is_zvol("zd") && !is_zvol("zda") && !is_zvol("vdb"));
     }
 }
