@@ -1,6 +1,6 @@
 # 0027. Declare Linux system calls through `libc`
 
-**Status:** Accepted
+**Status:** Superseded by [ADR 0045](0045-rustix-for-system-calls.md)
 
 ## Context
 
