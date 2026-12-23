@@ -10,7 +10,7 @@
 
 ## Scenario map
 
-All cases ran against a real provider through Chromium ([cases](../../../../tests/oidc/lab.spec.js), [client](../../../../tests/oidc-lab/src/main.rs)). The faults are injected in the test-only client; the provider, the code exchange and the `openidconnect` verifier are real.
+All cases ran against a real provider through Chromium ([cases](../../../../tests/oidc/lab.spec.js), [client](../../../../tests/oidc/client/src/main.rs)). The faults are injected in the test-only client; the provider, the code exchange and the `openidconnect` verifier are real.
 
 | Scenario                     | Evidence                                                                                                                                                                                                                                                                                                                         |
 | ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
