@@ -451,10 +451,8 @@
       sample = JSON.parse(event.data);
       observed = sample.observed_at;
       box.dataset.stale = "false";
-      status.textContent = observed
-        ? "Line: average. Shading: peak."
-        : "Synthetic sample.";
-      status.title = observed ? `Sampled ${observed}` : "";
+      status.textContent = "Line: average. Shading: peak.";
+      status.title = `Sampled ${observed}`;
       list();
       drawAll();
     });

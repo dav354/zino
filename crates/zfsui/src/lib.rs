@@ -5,7 +5,6 @@ use serde::{Serialize, Serializer};
 pub mod change;
 pub mod cli;
 pub mod dataset;
-mod demo;
 pub mod discovery;
 pub mod format;
 pub mod helper;

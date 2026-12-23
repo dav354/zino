@@ -17,7 +17,7 @@
 - [ ] 3.3 Rebuild the forms: units, value lists, one dialog per property, several changes in one review. Merge the dataset tabs.
 - [ ] 3.4 Rebuild the pool page with device symbols and activity.
 - [ ] 3.5 Show zfsui operations and journal entries in the task list.
-- [ ] 3.6 Move the browser tests off the demo and remove the command.
+- [x] 3.6 Move the browser tests off the demo and remove the command.
 
 ## 4. Acceptance
 

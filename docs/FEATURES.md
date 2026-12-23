@@ -6,7 +6,7 @@ This is a catalogue of intended workflows, not a list of working features. The [
 
 Start with pool health, then drill into a filesystem or zvol to inspect space, mount or volume information and compression. Use the [inventory scenarios](../openspec/specs/zfs-inventory/spec.md) to check property origins and discovery outcomes.
 
-The dashboard grows with capability detection: ARC, temperatures, SMART, network, utilization, recent faults and active scrubs or resilvers. The proposed demo fixture contains two pools, twelve HDDs, four NVMe devices, simulated SMART, a failed drive, running scrub, example shares and metrics as the relevant views arrive.
+The dashboard grows with capability detection: ARC, temperatures, SMART, network, utilization, recent faults and active scrubs or resilvers. The invented NAS for tests should grow to two pools, twelve HDDs, four NVMe devices, simulated SMART, a failed drive, running scrub, example shares and metrics as the relevant views arrive.
 
 ## Follow a task across sessions
 

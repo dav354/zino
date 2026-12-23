@@ -1,27 +1,37 @@
+const path = require("node:path");
 const { defineConfig } = require("@playwright/test");
 
-// Only the Debian harness supplies an independent pool reading.
+// The Debian harness supplies an independent pool reading; without it, tests use the invented NAS.
 const guest = Boolean(process.env.ZFSUI_REFERENCE);
-// Shards run side by side, each with its own demo.
-const demoPort = process.env.ZFSUI_DEMO_PORT || "18082";
-const demoURL = `http://127.0.0.1:${demoPort}`;
+// Shards run side by side, each with its own NAS.
+const port = process.env.ZFSUI_NAS_PORT || "18082";
+const nasURL = `http://127.0.0.1:${port}`;
+const outputDir = path.resolve(
+  __dirname,
+  process.env.ZFSUI_OUTPUT || "../../target/playwright",
+);
 
 module.exports = defineConfig({
   testDir: __dirname,
-  testMatch: guest ? `${process.env.ZFSUI_SCENARIO}.spec.js` : "demo.spec.js",
-  outputDir: process.env.ZFSUI_OUTPUT || "../../target/playwright",
+  testMatch: guest
+    ? `${process.env.ZFSUI_SCENARIO}.spec.js`
+    : "workspace.spec.js",
+  outputDir,
+  globalSetup: guest ? undefined : "./sign-in.js",
   webServer: guest
     ? undefined
     : {
-        command: `../../target/debug/zfsui demo --port ${demoPort}`,
-        url: demoURL,
+        command: `../../target/debug/examples/nas ${port}`,
+        url: `${nasURL}/login`,
         reuseExistingServer: false,
       },
   reporter: "line",
   workers: 1,
   timeout: 60_000,
   use: {
-    baseURL: guest ? process.env.ZFSUI_URL : demoURL,
+    baseURL: guest ? process.env.ZFSUI_URL : nasURL,
+    // Beside the output directory, which each run empties.
+    storageState: guest ? undefined : `${outputDir}-session.json`,
     browserName: "chromium",
     headless: true,
   },

@@ -36,15 +36,13 @@
 <section>
   <h2>Access</h2>
   <dl>
-    {% if let Some(user) = frame.site.user %}
     <dt>Signed in as</dt>
-    <dd>{{ user }}</dd>
-    {% endif %}
+    <dd>{{ frame.site.user }}</dd>
     <dt>Changes</dt>
     <dd>
-      {% if frame.demo() %}Simulated in memory{% else if frame.panel.writes
-      %}Possible while a helper runs, within the grant it was started with{%
-      else %}Off, because zfsui was started read-only{% endif %}
+      {% if frame.panel.writes %}Possible while a helper runs, within the grant
+      it was started with{% else %}Off, because zfsui was started read-only{%
+      endif %}
     </dd>
   </dl>
 </section>

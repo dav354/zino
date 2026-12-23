@@ -20,7 +20,7 @@ use zfsui::metrics::{INTERVAL, Source};
 use zfsui::pam::Account;
 use zfsui::session::{IDLE, LIFETIME};
 use zfsui::task::{self, State};
-use zfsui::web::{App, HEARTBEAT, demo_router, router};
+use zfsui::web::{App, HEARTBEAT, router};
 use zfsui::zpool::ReadError;
 
 /// Delays every query so concurrent requests overlap.
@@ -605,7 +605,6 @@ async fn every_page_shows_the_task_panel() {
     for path in ["/", "/pools/tank", "/datasets/tank", "/history"] {
         let (status, page) = text(&router, path, Some(&cookie)).await;
         assert_eq!(status, StatusCode::OK, "{path}");
-        assert!(page.contains(r#"data-keepalive="true""#), "{path}");
         assert!(page.contains(r#"id="panel-toggle""#), "{path}");
         assert!(
             page.contains(r#"<a href="/history">Full history</a>"#),
@@ -643,30 +642,6 @@ async fn the_csp_allows_only_own_scripts_and_connections() {
     assert!(csp.contains("connect-src 'self'"));
     assert!(csp.contains("style-src 'self'"));
     assert!(!csp.contains("unsafe-"));
-}
-
-#[tokio::test(start_paused = true)]
-async fn the_demo_streams_synthetic_tasks_without_a_session() {
-    let demo = demo_router(8080);
-    let mut stream = Stream::open(&demo, None, None).await;
-    let snapshot = stream.next().await.unwrap();
-    assert_eq!(snapshot.event.as_deref(), Some("snapshot"));
-    assert_eq!(snapshot.data["epoch"], "demo");
-    let tasks = snapshot.data["tasks"].as_array().unwrap();
-    assert_eq!(tasks[0]["pool"], "demo-media");
-    assert_eq!(tasks[0]["state"], "running");
-    assert!(stream.next().await.is_none(), "then only heartbeats");
-    let (_, page) = text(&demo, "/", None).await;
-    assert!(page.contains(r#"data-keepalive="false""#));
-    assert!(page.contains("demo-media"));
-    let (status, history) = text(&demo, "/history", None).await;
-    assert_eq!(status, StatusCode::OK);
-    assert!(history.contains("Demo · synthetic data"));
-    let keepalive = demo
-        .oneshot(request(Method::POST, "/api/v1/keepalive", None))
-        .await
-        .unwrap();
-    assert_eq!(keepalive.status(), StatusCode::NOT_FOUND);
 }
 
 fn metered(files: Arc<Files>, idle: Duration) -> Live<Arc<Recorder>> {
@@ -777,29 +752,12 @@ async fn the_metrics_stream_ends_with_the_session_and_does_not_extend_it() {
     }
 }
 
-#[tokio::test(start_paused = true)]
-async fn the_demo_streams_synthetic_metrics() {
-    let demo = demo_router(8080);
-    let mut stream = Stream::at(&demo, "/api/v1/metrics", None, None).await;
-    let sample = stream.next().await.unwrap();
-    assert_eq!(sample.event.as_deref(), Some("metrics"));
-    assert_eq!(sample.data["observed_at"], Value::Null);
-    assert_eq!(sample.data["network"]["data"][0]["name"], "demo0");
-    assert!(stream.next().await.is_none(), "then only heartbeats");
-    let (status, page) = text(&demo, "/", None).await;
-    assert_eq!(status, StatusCode::OK);
-    assert!(page.contains(r#"<script src="/static/metrics.js" defer></script>"#));
-    assert!(page.contains("The load charts need JavaScript."));
-    let (status, script) = text(&demo, "/static/metrics.js", None).await;
-    assert_eq!(status, StatusCode::OK);
-    assert!(script.contains("/api/v1/metrics"));
-}
-
 #[tokio::test]
 async fn theme_choices_match_the_script_and_the_stylesheet() {
-    let demo = demo_router(8080);
-    let (_, page) = text(&demo, "/settings", None).await;
-    let (status, script) = text(&demo, "/static/display.js", None).await;
+    let router = router(app(recorder(stage("idle"))));
+    let cookie = session(&router).await;
+    let (_, page) = text(&router, "/settings", Some(&cookie)).await;
+    let (status, script) = text(&router, "/static/display.js", None).await;
     assert_eq!(status, StatusCode::OK);
     let select = page
         .split(r#"data-display="theme""#)
@@ -827,7 +785,7 @@ async fn theme_choices_match_the_script_and_the_stylesheet() {
         .collect();
     assert_eq!(options, allowed);
     assert_eq!(options.len(), 17);
-    let (_, stylesheet) = text(&demo, "/static/tokens.css", None).await;
+    let (_, stylesheet) = text(&router, "/static/tokens.css", None).await;
     for theme in &options[3..] {
         assert!(
             stylesheet.contains(&format!(r#":root[data-theme="{theme}"] {{"#)),
@@ -835,7 +793,6 @@ async fn theme_choices_match_the_script_and_the_stylesheet() {
         );
     }
     // The login page gets the same appearance without the controls.
-    let router = router(app(recorder(stage("idle"))));
     let (_, login) = text(&router, "/login", None).await;
     assert!(login.contains(r#"<script src="/static/display.js"></script>"#));
     assert!(!login.contains(r#"id="display-controls""#));

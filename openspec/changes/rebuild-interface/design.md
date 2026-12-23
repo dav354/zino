@@ -37,6 +37,6 @@ Sizes accept units such as `128K` or `1.5T`; the review shows exact bytes. A pro
 
 `serve` samples for as long as it runs and keeps averages and peaks for the hour, 6 hours, day, week and month in memory ([ADR 0037](../../../docs/decisions/0037-metric-history.md)). The dashboard loads the chosen range once and extends it from the stream. A gap stays a gap.
 
-## Demo
+## Invented NAS
 
-The demo command goes away once the browser tests have another source for their data. Until then it keeps simulated actions, labeled and away from host adapters.
+[`nas`](../../../crates/zfsui/examples/nas.rs) is a test program and never part of a release. It runs the real server and the real helper socket over [storage in memory](../../../crates/zfsui/tests/common/nas.rs) that answers native queries and obeys native commands. Browser tests therefore cover sessions, plans and the helper protocol. OpenZFS itself is only tested in the Debian guest.

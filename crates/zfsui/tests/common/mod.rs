@@ -2,6 +2,7 @@
 
 pub mod helper;
 pub mod lab;
+pub mod nas;
 pub mod router;
 
 use std::collections::HashMap;

@@ -1,6 +1,6 @@
-## MODIFIED Requirements
+## ADDED Requirements
 
-### Requirement: Read-only enforcement below the browser
+### Requirement: Writes refused below the browser
 
 The explorer SHALL reject storage and host mutations at every reachable backend boundary, except allowlisted maintenance and scoped dataset operations that a signed-in session applies through a reviewed plan in `serve` without `--read-only` and that a running helper accepts.
 
@@ -19,7 +19,72 @@ The explorer SHALL reject storage and host mutations at every reachable backend 
 - **WHEN** a write request lacks a valid session or comes from another origin
 - **THEN** it is rejected before a plan is built or the helper is contacted
 
-#### Scenario: Read-only and demo dataset pages
+#### Scenario: Read-only dataset pages
 
-- **WHEN** the operator opens a dataset page in `serve --read-only` or the demo, or posts a dataset change there
-- **THEN** neither mode contacts the helper; read-only mode shows its actions as unavailable and refuses direct posts, and the demo applies supported actions only to its synthetic data
+- **WHEN** the operator opens a dataset page in `serve --read-only` or posts a dataset change there
+- **THEN** the page shows its actions as unavailable, direct posts are refused and the helper is not contacted
+
+### Requirement: Session-bound event stream
+
+Task, history and event routes SHALL require the same session as live inventory. An open stream SHALL NOT count as session activity; only a keepalive from a visible page SHALL.
+
+#### Scenario: Stream without a session
+
+- **WHEN** a client opens the task list, history or event stream without a valid session
+- **THEN** it receives no task, history or host details
+
+#### Scenario: Session ends during a stream
+
+- **WHEN** the user signs out or the session expires while a stream is open
+- **THEN** the stream ends and does not resume without a new login
+
+#### Scenario: Visible and hidden panels
+
+- **WHEN** one page with the task panel stays visible and another in a separate session stays hidden for longer than the idle timeout
+- **THEN** the visible page keeps its session until the absolute limit and the hidden page's session expires
+
+## MODIFIED Requirements
+
+### Requirement: Startup options
+
+The executable SHALL distinguish the listener mode `serve` from the local commands `status`, `tasks`, `tasks follow` and `plan` and from `helper [--read-only | --datasets DATASET]`. `serve` SHALL bind only to `127.0.0.1`, use port 8080 by default and accept a single `--port` with a decimal value from 1 to 65535. Local commands and the helper SHALL NOT open a TCP listener or accept listener options. No mode SHALL read a configuration file.
+
+#### Scenario: Explicit port
+
+- **WHEN** an unprivileged user starts `zfsui serve --port 18082`
+- **THEN** the login page is available on `127.0.0.1:18082` only
+
+#### Scenario: Invalid mode or options
+
+- **WHEN** the command is missing, the options conflict, or a port is invalid or repeated
+- **THEN** startup fails before creating a listener and never falls back to another mode
+
+#### Scenario: Mixed command forms
+
+- **WHEN** the caller runs `tasks --port 8080`, `status --read-only`, `tasks follow extra`, `helper --port 8080` or `plan --port 8080`
+- **THEN** usage fails with exit 2 before a host query, socket or listener starts
+
+#### Scenario: Invalid dataset grant syntax
+
+- **WHEN** `--datasets` is missing its argument, repeated, combined with `--read-only` or supplied outside `helper`
+- **THEN** usage fails with exit 2 before a host query, socket or listener starts
+
+## REMOVED Requirements
+
+### Requirement: Read-only enforcement below the browser
+
+**Reason**: The demo command is gone; its data moved to a test program.
+
+**Migration**: See the requirement "Writes refused below the browser".
+
+### Requirement: Isolated demo
+
+**Reason**: The demo command is gone; its data moved to a test program.
+
+**Migration**: Run `serve` without installing it, on a real host or in a virtual machine.
+
+### Requirement: Authorized event stream
+
+**Reason**: The demo command is gone; its data moved to a test program.
+
+**Migration**: See the requirement "Session-bound event stream".

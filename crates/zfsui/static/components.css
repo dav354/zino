@@ -99,11 +99,6 @@ pre {
   padding: 0.5rem 0.75rem;
   background: color-mix(in srgb, var(--error) 12%, var(--surface));
 }
-.simulated {
-  padding: 0.25rem 0.75rem;
-  background: color-mix(in srgb, var(--warning) 12%, var(--surface));
-}
-
 /* Tables */
 table {
   width: 100%;

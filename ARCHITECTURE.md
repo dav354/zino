@@ -1,6 +1,6 @@
 # Architecture
 
-This document describes the intended system. The [working preview](README.md#try-the-preview) has two web modes, `serve` and `demo`, local monitoring commands and a [foreground helper](docs/decisions/0022-foreground-helper.md) for scrub and TRIM. The [Debian test lab](tests/vm/README.md) supplies fixtures for the inventory readers. Accepted ADRs set design constraints; proposed ADRs still need review. Candidate libraries, command names and paths below illustrate the boundaries, not a shipping API.
+This document describes the intended system. The [working preview](README.md#try-the-preview) has the web server `serve`, local monitoring commands and a [foreground helper](docs/decisions/0022-foreground-helper.md) for scrub and TRIM. The [Debian test lab](tests/vm/README.md) supplies fixtures for the inventory readers. Accepted ADRs set design constraints; proposed ADRs still need review. Candidate libraries, command names and paths below illustrate the boundaries, not a shipping API.
 
 ## One executable, distinct trust boundaries
 
@@ -11,7 +11,6 @@ flowchart TD
   X[External service] --> W
   W --> P[Authentication and policy]
   P --> Q[Read models and change plans]
-  Q --> D[Isolated demo fixtures]
   Q --> R[Unprivileged host readers]
   Q --> H[Typed local helper socket]
   H --> Z[OpenZFS adapter]
@@ -26,7 +25,7 @@ flowchart TD
 
 The [local monitoring commands](docs/decisions/0019-local-monitoring-cli.md) use the read models directly under the caller's identity. The diagram's client path applies to requests to a running service.
 
-[Startup](crates/zfsui/src/main.rs) constructs only the selected [router](crates/zfsui/src/web.rs). Both share the loopback listener and HTTP protections. Only `serve` resolves an account, creates sessions and has access to a PAM verifier and host reader. The demo has no login routes or backend selector. See the [isolation scenarios](openspec/specs/explorer-access/spec.md#requirement-isolated-demo).
+[Startup](crates/zfsui/src/main.rs) resolves the calling account and gives the [router](crates/zfsui/src/web.rs) its host reader and PAM verifier. Tests replace both behind the same traits; the program has no switch for it.
 
 ## Technology choices
 

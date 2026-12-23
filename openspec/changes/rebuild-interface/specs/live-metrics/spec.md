@@ -29,6 +29,25 @@
 - **WHEN** the ARC holds most of the memory
 - **THEN** the memory chart shows the ARC apart from other used memory and names the free rest and the ARC limits
 
+### Requirement: One metrics stream for every dashboard
+
+The metrics stream SHALL share the latest sample among authorized subscribers, continue sampling without subscribers and leave task replay independent.
+
+#### Scenario: Two dashboards and a task-only page
+
+- **WHEN** two dashboards subscribe and then both close while another page still observes tasks
+- **THEN** each interval uses one metrics collection for both dashboards, and sampling continues at the same rate after the last subscriber leaves
+
+#### Scenario: Lag and reconnect
+
+- **WHEN** a client stalls for more than 64 samples or reconnects after a pause
+- **THEN** it receives a current sample without a backlog, a pause does not contribute to rates and the retained task events are unaffected
+
+#### Scenario: Missing or expired session
+
+- **WHEN** a client requests live metrics without a session or its session expires or ends during streaming
+- **THEN** no anonymous request starts a read, delivery stops on session loss and the stream itself never extends the session
+
 ## MODIFIED Requirements
 
 ### Requirement: Current Linux measurements
@@ -60,26 +79,10 @@ The collector SHALL read fixed, bounded sources without escalation, preserve ind
 - **WHEN** a bridge or a software RAID passes on the traffic of a network card or a disk
 - **THEN** the totals count that traffic once, and in a container without any hardware interface they use the visible ones
 
+## REMOVED Requirements
+
 ### Requirement: Shared dashboard stream
 
-The metrics stream SHALL share the latest sample among authorized subscribers, continue sampling without subscribers and leave task replay independent.
+**Reason**: The demo command is gone; its data moved to a test program.
 
-#### Scenario: Two dashboards and a task-only page
-
-- **WHEN** two dashboards subscribe and then both close while another page still observes tasks
-- **THEN** each interval uses one metrics collection for both dashboards, and sampling continues at the same rate after the last subscriber leaves
-
-#### Scenario: Lag and reconnect
-
-- **WHEN** a client stalls for more than 64 samples or reconnects after a pause
-- **THEN** it receives a current sample without a backlog, a pause does not contribute to rates and the retained task events are unaffected
-
-#### Scenario: Missing or expired session
-
-- **WHEN** a client requests live metrics without a session or its session expires or ends during streaming
-- **THEN** no anonymous request starts a read, delivery stops on session loss and the stream itself never extends the session
-
-#### Scenario: Demo isolation
-
-- **WHEN** the demo dashboard subscribes
-- **THEN** only synthetic measurements are sent and no native collector starts
+**Migration**: See the requirement "One metrics stream for every dashboard".

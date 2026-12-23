@@ -4,7 +4,7 @@
 
 ## Context
 
-In the foreground deployment the helper's peer is the person who signed in. In the [managed service](../CLI.md#5-install-a-persistent-service) every request comes from the service account `zfsui`, whoever is using the browser. The helper then cannot tell a Viewer from an Administrator. ADR 0029 assumed its checks would stay the same, and ADR 0025 checks whether the peer could write the restore target. For the service account that answer is meaningless, and an OIDC user may have no Unix account at all.
+In the foreground deployment the helper's peer is the person who signed in. In the [managed service](../CLI.md#4-install-a-persistent-service) every request comes from the service account `zfsui`, whoever is using the browser. The helper then cannot tell a Viewer from an Administrator. ADR 0029 assumed its checks would stay the same, and ADR 0025 checks whether the peer could write the restore target. For the service account that answer is meaningless, and an OIDC user may have no Unix account at all.
 
 ## Decision
 

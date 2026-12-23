@@ -1,6 +1,6 @@
 # CLI and deployment modes
 
-**Mostly a design mock-up.** The unreleased [preview](../README.md#try-the-preview) implements `zfsui demo [--port PORT]`, `zfsui serve [--read-only] [--port PORT]`, `zfsui status`, `zfsui tasks`, `zfsui tasks follow`, `zfsui plan` and `sudo zfsui helper [--read-only | --datasets DATASET]`. Only the helper runs as root. The port defaults to 8080 and accepts a single decimal value from 1 to 65535. The monitoring commands take no options. Nothing reads a configuration file. Other commands are proposals.
+**Mostly a design mock-up.** The unreleased [preview](../README.md#try-the-preview) implements `zfsui serve [--read-only] [--port PORT]`, `zfsui status`, `zfsui tasks`, `zfsui tasks follow`, `zfsui plan` and `sudo zfsui helper [--read-only | --datasets DATASET]`. Only the helper runs as root. The port defaults to 8080 and accepts a single decimal value from 1 to 65535. The monitoring commands take no options. Nothing reads a configuration file. Other commands are proposals.
 
 ## Try, run or install
 
@@ -8,7 +8,6 @@
 $ zfsui --help
 Usage: zfsui <command>
 
-  demo                 Explore synthetic data without accessing the host
   serve [--read-only]  Run the web interface in the foreground
   setup                Review local configuration choices and a setup plan
   install              Review and install the systemd service
@@ -29,19 +28,7 @@ Usage: zfsui <command>
 
 The original CLI sketch used `install` for the systemd path. A separate `setup` entry point is a proposal for people who want a configuration but no installer. It could also be an interactive step of `install`. There is no need for a second daemon implementation: systemd supervises the same foreground `serve` process.
 
-### 1. Explore without a NAS
-
-```text
-$ ./zfsui demo
-Mode       demo · synthetic pools · no host access · simulated changes
-Listen     http://127.0.0.1:8080
-Login      none
-Install    none
-```
-
-Open the printed address to see two built-in pools, a simulated scrub and sample history without signing in. The page labels them as demo data and `GET /api/v1/pools` returns `source: "demo"` and `observed_at: null`. Stop the demo with Ctrl-C. To inspect real pools, start `serve` separately.
-
-### 2. Run manually on an existing machine
+### 1. Run manually on an existing machine
 
 ```text
 $ ./zfsui serve --read-only
@@ -108,7 +95,7 @@ A dataset page offers these actions in its toolbar and tabs, or says why one is 
 
 Creation, cloning, destruction, rollback, recursive reset and encryption key changes are browser-only for now. zfsui never enables a pool feature or retries. It refuses received or temporary values instead of guessing their outcome. **Apply** works once, in the same session, for two minutes, and stops if any related value or source changed. Clearing a limit with `none` leaves a local `0`, not the default.
 
-### 3. Check a host from a terminal
+### 2. Check a host from a terminal
 
 ```text
 $ zfsui status
@@ -175,7 +162,7 @@ zfsui plan inherit DATASET PROPERTY
 
 Exit 0 means the change is possible now, 1 that a reading failed or root ran it, 2 a usage error and 3 a refusal. A refusal prints its reason on stderr and, where the browser shows one, the observed state on stdout. Apply from the terminal is not planned for 0.3.
 
-### 4. Prepare configuration without taking over the host
+### 3. Prepare configuration without taking over the host
 
 ```text
 $ zfsui setup
@@ -189,7 +176,7 @@ Next             Preview / save configuration / cancel
 
 The local wizard is optional. A person using Ansible or a text editor can provide the same settings manually. Choose which existing users or groups may sign in and their roles. Creating a human Linux account is a separate, explicit administration action, never a side effect of choosing a login provider. Inspect existing files, show conflicts and validate the plan before saving. Saving a configuration alone does not enable a service.
 
-### 5. Install a persistent service
+### 4. Install a persistent service
 
 ```text
 $ zfsui install
@@ -218,7 +205,7 @@ Omit `LoadCredential=oidc-secret:…` for a PAM-only installation. Choose web lo
 
 Source secrets can be root-owned `0600` files below a `0700` directory. These permissions are not encryption. Resolve `credential:oidc-secret` from the service's `$CREDENTIALS_DIRECTORY`, not the original file. Evaluate `LoadCredentialEncrypted=` with a recovery plan for machine-bound material. Never pass secret values on a command line. Supply credentials only to services that use them.
 
-### 6. Remove the management layer
+### 5. Remove the management layer
 
 ```text
 $ zfsui uninstall
@@ -244,7 +231,7 @@ NFS                  not installed · optional
 Tracing              bpftrace unavailable · optional
 ```
 
-Use `doctor` to explain [probe results](../ARCHITECTURE.md#zfs-capabilities-host-support-is-not-pool-state). `status` and `tasks follow` already work [locally](#3-check-a-host-from-a-terminal).
+Use `doctor` to explain [probe results](../ARCHITECTURE.md#zfs-capabilities-host-support-is-not-pool-state). `status` and `tasks follow` already work [locally](#2-check-a-host-from-a-terminal).
 
 ```text
 $ zfsui auth status
@@ -262,11 +249,11 @@ The recovery command under `auth` would require an authorized local administrato
 
 These are proposed recipe names, not product commands. Today `just` lists only `fmt` and `check`. Add recipes only alongside their implementation:
 
-- `just dev`, `just demo`, `just test`, `just lint` for the workspace.
+- `just dev`, `just test`, `just lint` for the workspace.
 - `just vm-up`, `just vm-ssh`, `just vm-reset`, `just vm-down` for disposable guests.
 - `just test-zfs`, `just test-smb`, `just test-nfs`, `just test-replication`, `just test-e2e` and `just test-all` for scenarios.
 - `just test-vm debian` and `just test-all-distros` for the platform matrix.
-- `just build-release` and `just build-deb` for artifacts; consider `nix run .#demo` and `nix run .#testlab` once those targets work.
+- `just build-release` and `just build-deb` for artifacts; consider `nix run .#testlab` once that target works.
 
 ## Configuration layout under consideration
 

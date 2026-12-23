@@ -97,18 +97,14 @@ The same `capture.py pam` run uses [`access-check`](../../crates/zfsui/examples/
 
 The expiry cases set one timeout to zero in the test app. They exercise rejection immediately after login, not a wall-clock wait. The [session tests](../../crates/zfsui/src/session.rs) cover activity and time boundaries. The production server exposes no timeout override.
 
-## Local demo without a guest
-
-Run as an unprivileged user from the repository root:
+## Browser tests without a guest
 
 ```sh
-nix develop .#lab -c cargo build --locked
+nix develop .#lab -c cargo build --locked --example nas
 nix develop .#lab -c playwright test --config tests/e2e/playwright.config.js
 ```
 
-Without a guest reference, Playwright starts `zfsui demo` on `127.0.0.1:18082` and stops it after the [browser test](../e2e/demo.spec.js). The tests check the demo marker on the dashboard, pool and dataset pages, synthetic pool values, task updates and history, the server-rendered panel without scripts, the absence of forms and session cookies, rejected writes and attempts to select live data. The [router tests](../../crates/zfsui/tests/web.rs) also exercise the reverse case: requesting demo data from `serve` cannot bypass login.
-
-A local `strace` of the demo on x86_64 Linux during page and API reads and rejected login, logout and write attempts showed only the server executable, a loopback bind and no outgoing connections or file writes. It did not open `/dev/zfs`, account files or PAM configuration. The binary still links the PAM library for `serve`.
+Playwright starts the [invented NAS](../../crates/zfsui/examples/nas.rs) on `127.0.0.1:18082`, signs in once and runs the [workspace tests](../e2e/workspace.spec.js). To look around yourself, run `target/debug/examples/nas 8080` and sign in with `correct`.
 
 ## The explorer end to end
 

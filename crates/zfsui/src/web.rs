@@ -17,7 +17,7 @@ use axum::{Json, Router};
 use serde::Serialize;
 use serde_json::{Value, json};
 
-use crate::discovery::{Discovery, Kept, Memory, Observation, discover};
+use crate::discovery::{Discovery, Kept, Memory, discover};
 pub use crate::format::{iec, rfc3339};
 use crate::helper::Reason;
 use crate::host::{Query, Runner, observe_pools, read_history};
@@ -36,11 +36,8 @@ use crate::zpool::ReadError;
 mod assets;
 pub(crate) mod auth;
 mod datasets;
-mod demo;
 mod maintenance;
 mod stream;
-
-pub use demo::demo_router;
 
 const COOKIE: &str = "zfsui_session";
 const CSP: &str = "default-src 'none'; style-src 'self'; script-src 'self'; \
@@ -180,7 +177,7 @@ impl<R: Runner, V: Verifier> App<R, V> {
     async fn panel(&self) -> Panel {
         self.fresh_tasks().await;
         let (tasks, _, error) = self.hub.tasks();
-        Panel::new(&tasks, error, true, self.writes.get().is_some())
+        Panel::new(&tasks, error, self.writes.get().is_some())
     }
 
     fn sessions(&self) -> std::sync::MutexGuard<'_, Sessions> {
@@ -251,10 +248,6 @@ pub fn router<R: Runner, V: Verifier>(app: Arc<App<R, V>>) -> Router {
         )
         .merge(assets::routes())
         .with_state(app);
-    guarded(routes, port)
-}
-
-fn guarded(routes: Router, port: u16) -> Router {
     routes
         .layer(DefaultBodyLimit::max(4096))
         .layer(middleware::from_fn_with_state(port, guard))
@@ -501,7 +494,7 @@ impl<R: Runner, V: Verifier> App<R, V> {
     fn site(&self, shape: Shape) -> Site<'_> {
         Site {
             host: &self.host,
-            user: Some(&self.account.name),
+            user: &self.account.name,
             shape,
         }
     }
@@ -604,10 +597,6 @@ fn unauthenticated() -> Response {
 
 /// Each section carries data or its own error, so one failed probe hides nothing else.
 fn inventory(found: &Discovery) -> Response {
-    let (source, observed_at) = match found.observation {
-        Observation::Live(time) => ("live", json!(rfc3339(time))),
-        Observation::Demo => ("demo", Value::Null),
-    };
     // Without either listing there is no inventory to show, only diagnostics.
     let status = if found.pools.is_err() && found.datasets.is_err() {
         StatusCode::BAD_GATEWAY
@@ -616,8 +605,7 @@ fn inventory(found: &Discovery) -> Response {
     };
     let (versions, stale) = (&found.versions, &found.stale);
     let body = json!({
-        "source": source,
-        "observed_at": observed_at,
+        "observed_at": rfc3339(found.observed_at),
         "versions": {
             "userland": section(&versions.userland, &stale.userland),
             "module": section(&versions.module, &stale.module),

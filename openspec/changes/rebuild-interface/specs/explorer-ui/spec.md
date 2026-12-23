@@ -82,23 +82,11 @@ The explorer SHALL support light, dark and system appearance on a settings page 
 #### Scenario: Defaults and isolation
 
 - **WHEN** scripts are disabled, storage is blocked or saved choices are invalid
-- **THEN** the default presentation remains usable, no external assets load and the demo stays marked and isolated from the host
+- **THEN** the default presentation remains usable and no external assets load
 
-## MODIFIED Requirements
+### Requirement: Visible freshness
 
-### Requirement: Visible source and freshness
-
-The explorer SHALL identify demo data persistently and distinguish a successful empty result, current observation, partial failure and stale data.
-
-#### Scenario: Demo navigation
-
-- **WHEN** the user navigates from the synthetic dashboard to a pool and then a dataset
-- **THEN** each view identifies itself as demo data and offers no change that could reach a host
-
-#### Scenario: Simulated change
-
-- **WHEN** the user reviews and applies a dataset change in the demo
-- **THEN** only the synthetic data in memory changes, and review and result say that no host command ran
+The explorer SHALL distinguish a successful empty result, current observation, partial failure and stale data.
 
 #### Scenario: Refresh failure
 
@@ -108,9 +96,28 @@ The explorer SHALL identify demo data persistently and distinguish a successful 
 #### Scenario: Host with no pools
 
 - **WHEN** a live host successfully reports zero imported pools
-- **THEN** the dashboard shows a valid empty state without offering to create a pool or substituting demo data
+- **THEN** the dashboard shows a valid empty state without offering to create a pool or showing invented data
 
-### Requirement: Inline maintenance history
+### Requirement: Task panel on every page
+
+Every page SHALL show a task panel with start time, origin, actor, target, kind, progress and state, rendered from the shared snapshot and updated live when scripts are available.
+
+#### Scenario: Navigation keeps the panel
+
+- **WHEN** the user moves from the dashboard to a pool and a dataset during a scrub
+- **THEN** each page shows the same task with current progress
+
+#### Scenario: Without JavaScript
+
+- **WHEN** a browser does not run scripts
+- **THEN** the panel shows the tasks as of page load and the inventory works as before
+
+#### Scenario: Unknown values
+
+- **WHEN** the actor, rate or remaining time is not known
+- **THEN** the panel shows it as unknown instead of a guess or zero
+
+### Requirement: Journal entries in the task list
 
 The task list SHALL load journal entries below the tasks only when the operator asks for them, without leaving the selected resource. It SHALL keep live task updates independent of that reading and retain the full-page fallback.
 
@@ -139,11 +146,6 @@ The task list SHALL load journal entries below the tasks only when the operator 
 - **WHEN** the operator asks again before an earlier request finishes
 - **THEN** only the latest request can fill the list
 
-#### Scenario: Demo history
-
-- **WHEN** the operator shows earlier events in the demo
-- **THEN** the demo remains labeled, shows only synthetic entries and sends no keepalives
-
 #### Scenario: History is empty or unavailable
 
 - **WHEN** history returns no entries, access is denied, the session ended or a read fails
@@ -161,3 +163,21 @@ The task list SHALL load journal entries below the tasks only when the operator 
 **Reason**: One compact spacing replaces the choice between two densities.
 
 **Migration**: The new requirement "Readable appearance" keeps the themes and contrast targets. A saved density is ignored.
+
+### Requirement: Visible source and freshness
+
+**Reason**: The demo command is gone; its data moved to a test program.
+
+**Migration**: See the requirement "Visible freshness".
+
+### Requirement: Task panel
+
+**Reason**: The demo command is gone; its data moved to a test program.
+
+**Migration**: See the requirement "Task panel on every page".
+
+### Requirement: Inline maintenance history
+
+**Reason**: The demo command is gone; its data moved to a test program.
+
+**Migration**: See the requirement "Journal entries in the task list".

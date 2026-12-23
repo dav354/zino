@@ -14,19 +14,17 @@
       <strong class="brand">zfsui</strong>
       <span class="host">{{ frame.site.host }}</span>
       <span class="mode"
-        >{% if frame.demo() %}Demo · synthetic data{% else if frame.panel.writes
-        %}scrub and TRIM{% else %}read-only{% endif %}</span
+        >{% if frame.panel.writes %}scrub and TRIM{% else %}read-only{% endif
+        %}</span
       >
-      {% if let Some(user) = frame.site.user %}
       <details class="menu" id="user-menu">
-        <summary>{{ user }}</summary>
+        <summary>{{ frame.site.user }}</summary>
         <div>
           <form method="post" action="/logout">
             <button type="submit">Sign out</button>
           </form>
         </div>
       </details>
-      {% endif %}
     </header>
     <div id="workspace" hx-history-elt hx-target="#workspace">
       {% endif %} {% if !frame.dialog() %} {% if !frame.page() %}
@@ -63,15 +61,12 @@
             <li><a href="{{ crumb.href }}">{{ crumb.label }}</a></li>
             {% endfor %}
           </ol>
-          {% endif %} {% if let Some(observed) = frame.observed %}
+          {% endif %}
           <p>
             Observed
-            <time datetime="{{ observed }}">{{ observed }}</time>
+            <time datetime="{{ frame.observed }}">{{ frame.observed }}</time>
             <a href="{{ frame.path }}">Refresh</a>
           </p>
-          {% else %}
-          <p>These example pools are built in. No host storage is queried.</p>
-          {% endif %}
         </div>
         {% endif %} {% block main %}{% endblock %} {% if !frame.dialog() %}
       </main>
@@ -83,7 +78,6 @@
       id="tasks"
       data-tasks
       data-writes="{{ frame.panel.writes }}"
-      data-keepalive="{{ frame.panel.keepalive }}"
     >
       <div
         id="panel-resize"

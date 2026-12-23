@@ -17,7 +17,7 @@ use zfsui::host::Query;
 use zfsui::host::Run;
 use zfsui::pam::{Account, LoginError, Password};
 use zfsui::session::{IDLE, LIFETIME};
-use zfsui::web::{App, Verifier, demo_router, router};
+use zfsui::web::{App, Verifier, router};
 use zfsui::zpool::ReadError;
 
 const HOST: &str = "127.0.0.1:8080";
@@ -122,48 +122,6 @@ fn request(method: Method, uri: &str, cookie: Option<&str>, form: Option<&str>) 
     .unwrap()
 }
 
-#[tokio::test]
-async fn demo_has_no_login_session_or_switch_to_live_inventory() {
-    let demo = demo_router(8080);
-    for (method, path, status) in [
-        (Method::GET, "/login", StatusCode::NOT_FOUND),
-        (Method::POST, "/login", StatusCode::NOT_FOUND),
-        (Method::POST, "/logout", StatusCode::NOT_FOUND),
-        (
-            Method::POST,
-            "/api/v1/pools",
-            StatusCode::METHOD_NOT_ALLOWED,
-        ),
-        (Method::POST, "/api/v1/live", StatusCode::NOT_FOUND),
-        (Method::GET, "/api/v1/pools?source=live", StatusCode::OK),
-    ] {
-        let req = request(method, path, Some("zfsui_session=00ff"), None);
-        let response = demo.clone().oneshot(req).await.unwrap();
-        assert_eq!(response.status(), status, "{path}");
-        assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
-        assert!(!response.headers().contains_key(header::SET_COOKIE));
-        if status == StatusCode::OK {
-            let bytes = response.into_body().collect().await.unwrap().to_bytes();
-            let json: Value = serde_json::from_slice(&bytes).unwrap();
-            assert_eq!(json["source"], "demo");
-            assert_eq!(json["pools"][0]["name"], "demo-media");
-        }
-    }
-    let wrong_port = demo_router(8888)
-        .oneshot(request(Method::GET, "/", None, None))
-        .await
-        .unwrap();
-    assert_eq!(wrong_port.status(), StatusCode::MISDIRECTED_REQUEST);
-}
-
-#[tokio::test]
-async fn a_demo_parameter_cannot_bypass_live_authentication() {
-    let h = Harness::new(ok(LIST));
-    let api = h.get("/api/v1/pools?source=demo", None).await;
-    assert_eq!(api.status, StatusCode::UNAUTHORIZED);
-    assert!(h.recorder.calls().is_empty());
-}
-
 async fn inventory(h: &Harness) -> (StatusCode, Value) {
     let cookie = h.session().await;
     let reply = h.get("/api/v1/inventory", Some(&cookie)).await;
@@ -186,9 +144,7 @@ async fn inventory_reports_every_section_from_one_round_of_fixed_queries() {
     let h = Harness::with_recorder(guest(), IDLE);
     let cookie = h.session().await;
     // Query parameters cannot select a target or a different source.
-    let reply = h
-        .get("/api/v1/inventory?pool=--help&source=demo", Some(&cookie))
-        .await;
+    let reply = h.get("/api/v1/inventory?pool=--help", Some(&cookie)).await;
     assert_eq!(reply.status, StatusCode::OK);
     let body: Value = serde_json::from_str(&reply.body).unwrap();
     assert_eq!(
@@ -202,7 +158,6 @@ async fn inventory_reports_every_section_from_one_round_of_fixed_queries() {
             Query::DatasetProperties
         ]
     );
-    assert_eq!(body["source"], "live");
     assert!(body["observed_at"].as_str().unwrap().ends_with('Z'));
     assert_eq!(
         body["versions"]["module"]["data"],
@@ -280,39 +235,6 @@ async fn without_either_listing_the_inventory_is_an_error() {
     assert_eq!(body["pools"], json!({"error": "denied"}));
     assert_eq!(body["datasets"], json!({"error": "denied"}));
     assert!(body["versions"]["userland"]["data"].is_string());
-}
-
-#[tokio::test]
-async fn demo_inventory_is_synthetic_and_shaped_like_the_live_one() {
-    let reply = demo_router(8080)
-        .oneshot(request(
-            Method::GET,
-            "/api/v1/inventory?source=live",
-            None,
-            None,
-        ))
-        .await
-        .unwrap();
-    assert_eq!(reply.status(), StatusCode::OK);
-    let bytes = reply.into_body().collect().await.unwrap().to_bytes();
-    let body: Value = serde_json::from_slice(&bytes).unwrap();
-    assert_eq!(body["source"], "demo");
-    assert_eq!(body["observed_at"], Value::Null);
-    for section in ["pools", "topology", "features", "datasets", "properties"] {
-        assert!(body[section].get("data").is_some(), "{section}");
-    }
-    assert_eq!(
-        body["topology"]["data"]["demo-backup"]["vdevs"]["mirror-0"]["vdevs"]["sdf"]["state"],
-        "FAULTED"
-    );
-    assert_eq!(body["datasets"]["data"]["demo-media/vm"]["type"], "volume");
-    let names: Vec<_> = body["pools"]["data"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|p| &p["name"])
-        .collect();
-    assert_eq!(names, ["demo-media", "demo-backup"]);
 }
 
 #[tokio::test]
@@ -718,39 +640,6 @@ async fn stale_datasets_never_borrow_properties_of_a_replacement() {
             .iter()
             .any(|q| matches!(q, Query::Snapshots(_)))
     );
-}
-
-#[tokio::test]
-async fn demo_pages_stay_synthetic_and_marked_on_every_view() {
-    let demo = demo_router(8080);
-    for (path, fragment) in [
-        ("/", "demo-backup"),
-        ("/settings", "Simulated in memory"),
-        ("/pools/demo-backup", r#"data-vdev="sdf""#),
-        (
-            "/datasets/demo-media/photos?tab=properties",
-            "Inherited from demo-media",
-        ),
-        ("/datasets/demo-media/vm", "<dd>Volume</dd>"),
-    ] {
-        let reply = demo
-            .clone()
-            .oneshot(request(Method::GET, path, None, None))
-            .await
-            .unwrap();
-        assert_eq!(reply.status(), StatusCode::OK, "{path}");
-        let bytes = reply.into_body().collect().await.unwrap().to_bytes();
-        let body = String::from_utf8(bytes.to_vec()).unwrap();
-        let body = body.split_whitespace().collect::<Vec<_>>().join(" ");
-        assert!(body.contains("Demo · synthetic data"), "{path}");
-        assert!(body.contains(fragment), "{path}: {fragment}");
-        assert!(body.contains(r#"aria-controls="panel-body""#), "{path}");
-    }
-    let missing = demo
-        .oneshot(request(Method::GET, "/datasets/tank", None, None))
-        .await
-        .unwrap();
-    assert_eq!(missing.status(), StatusCode::NOT_FOUND);
 }
 
 #[tokio::test]

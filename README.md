@@ -3,7 +3,7 @@
 **Build your perfect NAS. Keep it yours.**
 
 > [!WARNING]
-> **Design preview for v1.0 — nothing has been released.** The [working preview](#try-the-preview) has two loopback-only web commands. `zfsui demo` shows synthetic pools and tasks without signing in. `zfsui serve --read-only` shows imported pools and native work after a Linux PAM login. **Without `--read-only`, `serve` can control real scrubs and TRIM when you also run `sudo zfsui helper`, and create filesystems and volumes, take and clone snapshots, change or recursively reset properties, manage encryption keys, and review destructive operations before confirming them by name with `sudo zfsui helper --datasets DATASET`.** In a terminal, `zfsui status`, `zfsui tasks [follow]` and `zfsui plan` only read the host. Everything else below describes the intended experience. There is no installer or package yet. The demo runs locally or in a VM only. See the [baseline specs](openspec/specs/) and the [Debian test lab](tests/vm/README.md).
+> **Design preview for v1.0 — nothing has been released.** The [working preview](#try-the-preview) has one loopback-only web command. `zfsui serve --read-only` shows imported pools and native work after a Linux PAM login. **Without `--read-only`, `serve` can control real scrubs and TRIM when you also run `sudo zfsui helper`, and create filesystems and volumes, take and clone snapshots, change or recursively reset properties, manage encryption keys, and review destructive operations before confirming them by name with `sudo zfsui helper --datasets DATASET`.** In a terminal, `zfsui status`, `zfsui tasks [follow]` and `zfsui plan` only read the host. Everything else below describes the intended experience. There is no installer or package yet. See the [baseline specs](openspec/specs/) and the [Debian test lab](tests/vm/README.md).
 
 Manage OpenZFS, SMB and NFS on the Debian server you already run. Keep your configuration files, automation and terminal. Add a single Rust binary when you want a web interface. Remove it when you don't.
 
@@ -23,7 +23,6 @@ Start with Debian and a working OpenZFS installation. Add only the services you 
 
 | If you want…                        | Start with…                                                                              | Leave out…                                            |
 | ----------------------------------- | ---------------------------------------------------------------------------------------- | ----------------------------------------------------- |
-| A look around                       | **Demo** with synthetic pools, a degraded mirror and a running scrub                     | Host access, real disks and credentials               |
 | A second opinion on an existing NAS | **Read-only** foreground mode, local PAM login and an SSH tunnel                         | Service installation, new accounts and storage writes |
 | A home file server                  | **Home NAS** with Samba, SMART, snapshots and Apprise                                    | NFS, external identity and remote monitoring          |
 | Shared office storage               | **SOHO** with SMB permissions, Windows Previous Versions, OIDC and configuration history | A separate web password store and custom MFA          |
@@ -35,7 +34,6 @@ Mix these choices freely. A storage-only server does not need Samba. Adding SMB 
 ### Run once or stay installed
 
 ```text
-zfsui demo                Try the interface with synthetic data
 zfsui serve --read-only   Inspect an existing server without provisioning it
 zfsui serve               Run in the foreground with your configuration
 zfsui install             Review a persistent systemd installation
@@ -96,14 +94,11 @@ The default shell includes Cargo, rustc, rust-analyzer, rustfmt, Clippy, nextest
 
 ### Try the preview
 
-Build with Rust 1.88 or newer and the PAM development files: on Debian 13, `rustc-web`, `cargo-web` and `libpam0g-dev`. Nix is not required. Run either command as a non-root user.
+Build with Rust 1.88 or newer and the PAM development files: on Debian 13, `rustc-web`, `cargo-web` and `libpam0g-dev`. Nix is not required. Run it as a non-root user.
 
 ```sh
 cargo build --locked --release
-target/release/zfsui demo                 # http://127.0.0.1:8080
 ```
-
-The local demo needs no ZFS installation or login. It shows an online pool, a degraded pool, a running scrub and sample history. Dataset changes there are simulated in memory. Stop it with Ctrl-C before reusing the port, or pass `--port PORT` to either command.
 
 To inspect real pools, run the server on the storage host:
 
@@ -137,7 +132,7 @@ target/release/zfsui tasks follow   # report changes until Ctrl-C
 target/release/zfsui plan set tank/media compression=zstd   # preview only, as in the browser
 ```
 
-They run as your account, refuse root and print journal limitations on stderr. `status` and `tasks` exit 1 if the pool or task reading fails and 0 for any successful reading, including a degraded pool or none at all. `follow` keeps reporting through failures and marks progress stale until the next reading. Journal entries are recent context, not a complete log. `plan` previews a scrub, TRIM, snapshot or property change without applying it and exits 3 if the change is not possible. See the [CLI guide](docs/CLI.md#3-check-a-host-from-a-terminal).
+They run as your account, refuse root and print journal limitations on stderr. `status` and `tasks` exit 1 if the pool or task reading fails and 0 for any successful reading, including a degraded pool or none at all. `follow` keeps reporting through failures and marks progress stale until the next reading. Journal entries are recent context, not a complete log. `plan` previews a scrub, TRIM, snapshot or property change without applying it and exits 3 if the change is not possible. See the [CLI guide](docs/CLI.md#2-check-a-host-from-a-terminal).
 
 `cargo test --locked --workspace` runs without PAM or ZFS. [`tests/vm/capture.py e2e`](tests/vm/README.md) checks the preview end to end in a Debian guest.
 

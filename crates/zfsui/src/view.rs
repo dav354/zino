@@ -1,4 +1,4 @@
-//! Server-rendered pages shared by `serve` and `demo`. The URL holds the selection.
+//! Server-rendered pages. The URL holds the selection.
 
 use std::collections::BTreeMap;
 
@@ -10,7 +10,7 @@ use crate::PoolSummary;
 use crate::change::in_subtree;
 use crate::dataset::Dataset;
 use crate::dataset::DatasetKind;
-use crate::discovery::{Discovery, Kept, Observation, Vdev};
+use crate::discovery::{Discovery, Kept, Vdev};
 use crate::format::{duration, iec, rfc3339};
 use crate::maintenance::{OPS, Observed, Op, describe as describe_observed};
 use crate::messages::{describe, explain};
@@ -38,8 +38,7 @@ pub(crate) enum Shape {
 #[derive(Clone, Copy)]
 pub(crate) struct Site<'a> {
     pub(crate) host: &'a str,
-    /// `None` only in the demo.
-    pub(crate) user: Option<&'a str>,
+    pub(crate) user: &'a str,
     pub(crate) shape: Shape,
 }
 
@@ -73,7 +72,7 @@ pub(crate) fn expired(shape: Shape) -> Response {
 pub(crate) struct Frame<'a> {
     site: Site<'a>,
     crumbs: Vec<Crumb>,
-    observed: Option<String>,
+    observed: String,
     path: String,
     title: String,
     panel: Panel,
@@ -88,8 +87,6 @@ struct Crumb {
 pub(crate) struct Panel {
     rows: Vec<TaskRow>,
     note: Option<String>,
-    /// Whether the script may send keepalives (ADR 0018); never in the demo.
-    keepalive: bool,
     writes: bool,
     /// What the folded panel still says.
     summary: String,
@@ -219,12 +216,7 @@ fn kind_name(kind: Kind) -> &'static str {
 }
 
 impl Panel {
-    pub(crate) fn new(
-        tasks: &[Task],
-        error: Option<ReadError>,
-        keepalive: bool,
-        writes: bool,
-    ) -> Self {
+    pub(crate) fn new(tasks: &[Task], error: Option<ReadError>, writes: bool) -> Self {
         let mut rows: Vec<_> = tasks.iter().collect();
         // Active work first, then the most recent.
         rows.sort_by_key(|t| (!t.state.is_active(), std::cmp::Reverse(t.started_at)));
@@ -242,7 +234,6 @@ impl Panel {
                     explain(e)
                 )
             }),
-            keepalive,
         }
     }
 }
@@ -449,14 +440,10 @@ impl<'a> Frame<'a> {
         title: String,
         panel: Panel,
     ) -> Self {
-        let observed = match found.observation {
-            Observation::Live(time) => Some(rfc3339(time)),
-            Observation::Demo => None,
-        };
         Self {
             site,
             crumbs: Vec::new(),
-            observed,
+            observed: rfc3339(found.observed_at),
             path,
             title,
             panel,
@@ -485,10 +472,6 @@ impl<'a> Frame<'a> {
 
     fn dialog(&self) -> bool {
         self.site.shape == Shape::Dialog
-    }
-
-    fn demo(&self) -> bool {
-        self.site.user.is_none()
     }
 }
 
@@ -827,7 +810,7 @@ impl Control {
     }
 }
 
-/// The pool page's maintenance section; absent in read-only mode and the demo.
+/// The pool page's maintenance section; absent in read-only mode.
 pub(crate) struct Maintenance {
     pub(crate) controls: Vec<Control>,
     pub(crate) state: Vec<String>,

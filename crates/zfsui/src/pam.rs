@@ -123,7 +123,7 @@ impl Drop for Password {
     }
 }
 
-/// Check process privileges without consulting NSS or PAM in demo mode.
+/// Check process privileges without consulting NSS or PAM.
 pub fn unprivileged_uid() -> Result<u32, AccountError> {
     // SAFETY: both UID queries have no preconditions and cannot fail.
     let (uid, effective) = unsafe { (libc::getuid(), libc::geteuid()) };

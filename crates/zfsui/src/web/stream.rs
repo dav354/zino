@@ -73,30 +73,30 @@ pub(super) async fn api_events<R: Runner, V: Verifier>(
     }
     follow(Follow {
         queue,
-        rx: Some(rx),
-        hub: Some(hub),
+        rx,
+        hub,
         last,
         alive: Box::new(move || app.session_valid(&token)),
     })
 }
 
-pub(super) fn sse(id: String, event: &live::Event) -> SseEvent {
+fn sse(id: String, event: &live::Event) -> SseEvent {
     SseEvent::default()
         .id(id)
         .event(event.name)
         .data(event.data.to_string())
 }
 
-pub(super) struct Follow {
-    pub(super) queue: VecDeque<SseEvent>,
-    pub(super) rx: Option<broadcast::Receiver<Arc<live::Event>>>,
-    pub(super) hub: Option<Arc<Hub>>,
+struct Follow {
+    queue: VecDeque<SseEvent>,
+    rx: broadcast::Receiver<Arc<live::Event>>,
+    hub: Arc<Hub>,
     /// Highest sequence already queued; older broadcasts are duplicates.
-    pub(super) last: u64,
-    pub(super) alive: Box<dyn Fn() -> bool + Send>,
+    last: u64,
+    alive: Box<dyn Fn() -> bool + Send>,
 }
 
-pub(super) fn follow(state: Follow) -> Response {
+fn follow(state: Follow) -> Response {
     let stream = futures_util::stream::unfold(state, |mut f| async move {
         loop {
             if !(f.alive)() {
@@ -105,14 +105,7 @@ pub(super) fn follow(state: Follow) -> Response {
             if let Some(event) = f.queue.pop_front() {
                 return Some((Ok::<_, Infallible>(event), f));
             }
-            let received = match f.rx.as_mut() {
-                Some(rx) => tokio::time::timeout(HEARTBEAT, rx.recv()).await.ok(),
-                None => {
-                    tokio::time::sleep(HEARTBEAT).await;
-                    None
-                }
-            };
-            let (Some(received), Some(hub)) = (received, f.hub.clone()) else {
+            let Ok(received) = tokio::time::timeout(HEARTBEAT, f.rx.recv()).await else {
                 if !(f.alive)() {
                     return None;
                 }
@@ -122,13 +115,13 @@ pub(super) fn follow(state: Follow) -> Response {
                 Ok(event) if event.seq <= f.last => {}
                 Ok(event) => {
                     f.last = event.seq;
-                    f.queue.push_back(sse(hub.id(event.seq), &event));
+                    f.queue.push_back(sse(f.hub.id(event.seq), &event));
                 }
                 // Too slow for the bounded queue: start over from the current state.
                 Err(broadcast::error::RecvError::Lagged(_)) => {
-                    let snapshot = hub.snapshot();
+                    let snapshot = f.hub.snapshot();
                     f.last = snapshot.seq;
-                    f.queue.push_back(sse(hub.id(snapshot.seq), &snapshot));
+                    f.queue.push_back(sse(f.hub.id(snapshot.seq), &snapshot));
                 }
                 Err(broadcast::error::RecvError::Closed) => return None,
             }
@@ -167,13 +160,13 @@ pub(super) async fn api_metric_history<R: Runner, V: Verifier>(
     Json(app.metrics.history().host(range, unix_now())).into_response()
 }
 
-pub(super) fn unknown_range() -> Response {
+fn unknown_range() -> Response {
     let body = Json(serde_json::json!({ "error": "unknown_range" }));
     (StatusCode::BAD_REQUEST, body).into_response()
 }
 
 /// Send the newest sample whenever it changes; intermediate values are skipped.
-pub(super) fn latest(
+fn latest(
     rx: tokio::sync::watch::Receiver<Option<Arc<Value>>>,
     alive: Box<dyn Fn() -> bool + Send>,
 ) -> Response {
@@ -187,21 +180,13 @@ pub(super) fn latest(
                 if !ready {
                     match tokio::time::timeout(HEARTBEAT, rx.changed()).await {
                         Ok(Ok(())) => {}
-                        // The demo's sender is gone after its single sample.
-                        Ok(Err(_)) => {
-                            tokio::time::sleep(HEARTBEAT).await;
-                            if !alive() {
-                                return None;
-                            }
-                            let event = SseEvent::default().comment("heartbeat");
-                            return Some((Ok::<_, Infallible>(event), (rx, alive, false)));
-                        }
+                        Ok(Err(_)) => return None,
                         Err(_) => {
                             if !alive() {
                                 return None;
                             }
                             let event = SseEvent::default().comment("heartbeat");
-                            return Some((Ok(event), (rx, alive, false)));
+                            return Some((Ok::<_, Infallible>(event), (rx, alive, false)));
                         }
                     }
                 }

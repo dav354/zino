@@ -7,54 +7,9 @@ const earlier = (page) =>
   page.getByRole("button", { name: /(Show|Reload) earlier events/ });
 const photosPath = "/datasets/demo-media/photos";
 
-// Only dataset pages simulate changes; the others offer no storage form.
-async function expectDemoControls(page) {
-  await expect(
-    page.locator(
-      "form, input, button:not([data-tasks] button, th button, [data-range])",
-    ),
-  ).toHaveCount(0);
-  await expect(
-    page.locator("[data-tasks]").getByRole("button", { name: "Tasks" }),
-  ).toBeVisible();
-}
-
-test("demo stays synthetic without a login or a session", async ({ page }) => {
-  await page.goto("/?source=live");
-  await expect(page.getByText("Demo · synthetic data")).toBeVisible();
-  await expectDemoControls(page);
-  await expect(page.locator("main tr[data-pool]")).toHaveCount(2);
-  const response = await page.request.get("/api/v1/pools?source=live");
-  expect(response.status()).toBe(200);
-  const body = await response.json();
-  expect(body.source).toBe("demo");
-  expect(body.observed_at).toBeNull();
-  expect(body.pools.map((p) => p.name)).toEqual(["demo-media", "demo-backup"]);
-  for (const pool of body.pools) {
-    const row = page.locator(`tr[data-pool="${pool.name}"]`);
-    await expect(row).toHaveAttribute("data-guid", pool.guid);
-    await expect(row.locator('[data-field="health"]')).toHaveText(pool.health);
-    await expect(row.locator('[data-field="size_bytes"]')).toHaveAttribute(
-      "data-bytes",
-      String(pool.size_bytes),
-    );
-  }
-  const inventory = await (
-    await page.request.get("/api/v1/inventory?source=live")
-  ).json();
-  expect(inventory.source).toBe("demo");
-  expect(inventory.pools.data).toEqual(body.pools);
-  expect((await page.request.get("/login")).status()).toBe(404);
-  expect((await page.request.post("/api/v1/pools")).status()).toBe(405);
-  for (const path of ["/pools/demo-media/maintenance", "/maintenance/apply"]) {
-    expect((await page.request.post(path)).status()).toBe(404);
-  }
-  await page.reload();
-  await expect(page.getByText("Demo · synthetic data")).toBeVisible();
-  expect(await page.context().cookies()).toEqual([]);
-});
-
-test("every demo view stays marked while navigating", async ({ page }) => {
+test("tree and tabs lead to devices, properties and snapshots", async ({
+  page,
+}) => {
   await page.goto("/");
   await page.getByRole("link", { name: "demo-backup" }).first().click();
   await expect(page).toHaveURL(/\/pools\/demo-backup$/);
@@ -71,22 +26,11 @@ test("every demo view stays marked while navigating", async ({ page }) => {
   await expect(snapshots.locator("time").first()).toHaveText(
     "2026-12-18T00:00:00Z",
   );
-  await expect(page.getByText("Demo · synthetic data")).toBeVisible();
-  for (const path of ["/", "/pools/demo-backup", "/history"]) {
-    await page.goto(path);
-    await expect(page.getByText("Demo · synthetic data")).toBeVisible();
-    await expectDemoControls(page);
-  }
 });
 
-test("the task panel follows the synthetic scrub on every page", async ({
+test("the task panel follows a running scrub on every page", async ({
   page,
 }) => {
-  await page.clock.install();
-  const keepalives = [];
-  page.on("request", (r) => {
-    if (r.url().endsWith("/api/v1/keepalive")) keepalives.push(r.url());
-  });
   for (const path of ["/", "/pools/demo-media", "/datasets/demo-media/vm"]) {
     await page.goto(path);
     const panel = page.getByRole("region", { name: "Tasks" });
@@ -99,25 +43,21 @@ test("the task panel follows the synthetic scrub on every page", async ({
     await expect(scrub.locator('[data-field="origin"]')).toHaveText("External");
     await expect(scrub.locator('[data-field="actor"]')).toHaveText("unknown");
     await expect(scrub.locator('[data-field="progress"]')).toHaveText(
-      "63.9 % (3.2 TiB of 5.0 TiB)",
+      /^6\d\.\d % \(3\.\d TiB of 5\.0 TiB\)$/,
     );
     await expect(
       panel.locator('tr[data-state="completed"] [data-field="origin"]'),
-    ).toHaveText("zfs-scrub@demo-backup.service");
+    ).toHaveText("External");
   }
   await earlier(page).click();
   const history = page.locator("#panel-history tbody tr");
   await expect(history).toHaveCount(4);
   await expect(history.first()).toContainText("eid=14");
   await expect(page).toHaveURL(/\/datasets\/demo-media\/vm$/);
-  await expect(page.getByText("Demo · synthetic data")).toBeVisible();
-  await page.clock.fastForward("05:01");
   const cells = await history.locator("td").allTextContents();
   await page.getByRole("link", { name: "Full history" }).click();
   await expect(page).toHaveURL(/\/history$/);
   await expect(page.locator("tr[data-source] td")).toHaveText(cells);
-  await expect(page.getByText("Demo · synthetic data")).toBeVisible();
-  expect(keepalives).toEqual([]);
 });
 
 test("without scripts the panel shows the tasks as of page load", async ({
@@ -129,11 +69,12 @@ test("without scripts the panel shows the tasks as of page load", async ({
   const panel = page.getByRole("region", { name: "Tasks" });
   await expect(panel.locator("[data-stream]")).toHaveText("as of page load");
   await expect(panel.locator("tbody tr")).toHaveCount(2);
-  await expect(panel.getByRole("button")).toHaveCount(0);
+  await expect(toggle(page)).toBeHidden();
+  await expect(earlier(page)).toBeHidden();
   await expect(panel.getByRole("separator")).toHaveCount(0);
   await expect(
     panel.locator('tr[data-state="running"] [data-field="remaining"]'),
-  ).toHaveText("2 h 2 min");
+  ).toHaveText(/^(\d+ h.*|unknown)$/);
   await panel.getByRole("link", { name: "Full history" }).click();
   await expect(page.locator("[data-history] tbody tr")).toHaveCount(4);
   await context.close();
@@ -174,7 +115,7 @@ test("resize and collapse stay local to the tab across navigation", async ({
   await expect(panel).toHaveCSS("height", `${chosen}px`);
   expect(
     await page.evaluate(() =>
-      JSON.parse(sessionStorage.getItem("zfsui.panel.demo")),
+      JSON.parse(sessionStorage.getItem("zfsui.panel")),
     ),
   ).toEqual({ height: chosen, collapsed: false });
   await other.reload();
@@ -201,10 +142,7 @@ for (const mode of ["invalid", "blocked"]) {
   test(`panel still works with ${mode} tab storage`, async ({ page }) => {
     await page.addInitScript((mode) => {
       if (mode === "invalid")
-        sessionStorage.setItem(
-          "zfsui.panel.demo",
-          '{"height":-1,"collapsed":true}',
-        );
+        sessionStorage.setItem("zfsui.panel", '{"height":-1,"collapsed":true}');
       else
         Object.defineProperty(window, "sessionStorage", {
           get() {
@@ -252,7 +190,7 @@ test("inline history is on demand and shares the existing task stream", async ({
 test("a task update received while collapsed replaces the previous row", async ({
   page,
 }) => {
-  // The demo sends one snapshot, so inject the pause into its real stream.
+  // Inject the pause into the real stream.
   await page.addInitScript(() => {
     window.EventSource = class extends EventSource {
       constructor(url) {
@@ -362,9 +300,7 @@ test("late history cannot replace a newer snapshot or inject markup", async ({
   );
 });
 
-test("the dashboard shows synthetic host load from one stream", async ({
-  page,
-}) => {
+test("the dashboard shows the host load from one stream", async ({ page }) => {
   const streams = [];
   page.on("request", (r) => {
     if (r.url().endsWith("/api/v1/metrics")) streams.push(page.url());
@@ -374,7 +310,7 @@ test("the dashboard shows synthetic host load from one stream", async ({
   await page.goto("/");
   const load = page.getByRole("region", { name: "Host load" });
   await expect(load.locator("[data-metrics-status]")).toHaveText(
-    "Synthetic sample.",
+    "Line: average. Shading: peak.",
   );
   await expect(load).toHaveAttribute("data-stale", "false");
   const memory = load.locator('[data-chart="Memory"]');
@@ -385,25 +321,24 @@ test("the dashboard shows synthetic host load from one stream", async ({
     load.locator(`tr[data-series="${series}"] td`).first();
   await expect(now("arc")).toHaveText("12.0 GiB");
   await expect(now("other")).toHaveText("6.0 GiB");
-  await expect(now("cpu")).toHaveText("23.5 %");
-  await expect(now("disk_read")).toHaveText("418.0 MiB/s");
+  await expect(now("cpu")).toHaveText(/^2[23]\.\d %$/);
+  await expect(now("disk_read")).toHaveText(/^4[23]\d\.\d MiB\/s$/);
   await expect(load.locator('[data-chart="Disks"]')).toContainText(
     "Pressure 6.2 %",
   );
   await expect(load.locator(".chart svg")).toHaveCount(4);
   await load.getByText("Load by interface and disk").click();
-  await expect(load.locator('tr[data-name="demo0"] td')).toHaveText([
-    "demo0",
-    "48.0 MiB/s",
-    "3.0 MiB/s",
+  await expect(load.locator('tr[data-name="eth0"] td')).toHaveText([
+    "eth0",
+    /^4\d\.\d MiB\/s$/,
+    /^[23]\.\d MiB\/s$/,
   ]);
   await expect(load.locator('tr[data-name="zd0"] td')).toHaveText([
     "zd0 (zvol)",
-    "unknown",
-    "unknown",
-    "unknown",
+    "0 B/s",
+    /B\/s$/,
+    "0.0 %",
   ]);
-  await expect(page.getByText("Demo · synthetic data")).toBeVisible();
   expect(streams).toEqual([new URL("/", page.url()).href]);
 });
 
@@ -657,6 +592,7 @@ test("keyboard focus and health labels stay readable at 200 percent zoom", async
       await page.goto("/settings");
       await page.getByRole("combobox", { name: "Theme" }).selectOption(theme);
       await page.goto("/pools/demo-backup");
+      await page.locator("#user-menu summary").focus();
       await page.keyboard.press("Tab");
       const focused = page.locator(":focus");
       await expect(focused).toHaveAccessibleName("Storage");
@@ -699,8 +635,6 @@ for (const mode of ["invalid", "blocked"]) {
     await expect(page.locator("html")).not.toHaveAttribute("data-theme");
     await page.getByRole("combobox", { name: "Theme" }).selectOption("nord");
     await expect(page.locator("html")).toHaveAttribute("data-theme", "nord");
-    await expect(page.getByText("Demo · synthetic data")).toBeVisible();
-    await expectDemoControls(page);
     expect(external).toEqual([]);
   });
 }
@@ -807,7 +741,7 @@ test("a dataset is created in one dialog that returns to its button", async ({
   await expect(dialog.locator("h1")).toHaveText(
     `Done: create filesystem demo-media/exchange/${child}`,
   );
-  await expect(dialog).toContainText("No host command ran.");
+  await expect(dialog).toContainText("read the result back");
   await dialog.getByRole("link", { name: "Close" }).click();
   await expect(dialog).toHaveCount(0);
   await expect(
@@ -833,27 +767,21 @@ test("a dialog explains an ended session and a lost connection", async ({
     await page.getByRole("link", { name: "Create dataset" }).click();
     await dialog.locator('[name="name"]').fill("never");
     await dialog.getByRole("button", { name: "Preview creation" }).click();
-    await dialog.getByRole("button", { name: "Apply" }).click();
+    await expect(dialog.getByRole("button", { name: "Apply" })).toBeVisible();
   };
-  // The demo has no sessions, so inject the answer `serve` gives.
-  await page.route(
-    "**/changes/apply",
-    (route) =>
-      route.fulfill({
-        status: 401,
-        contentType: "text/html",
-        body: '<h1>Sign in again</h1><p role="alert">Your session has ended.</p>',
-      }),
-    { times: 1 },
-  );
+  const apply = () => dialog.getByRole("button", { name: "Apply" }).click();
+  await page.route("**/changes/apply", (route) => route.abort(), { times: 1 });
   await review();
-  await expect(dialog.getByRole("alert")).toHaveText("Your session has ended.");
-  await page.keyboard.press("Escape");
-  await page.route("**/changes/apply", (route) => route.abort());
-  await review();
+  await apply();
   await expect(dialog.getByRole("alert")).toContainText(
     "The outcome is unknown.",
   );
+  await page.keyboard.press("Escape");
+  await review();
+  await page.context().clearCookies();
+  await apply();
+  await expect(dialog.locator("h1")).toHaveText("Sign in again");
+  await expect(dialog).toHaveCount(1);
 });
 
 test("without scripts the same creation completes on full pages", async ({

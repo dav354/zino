@@ -56,7 +56,7 @@ const FILES: [(&str, &str, &str); 9] = [
     ),
 ];
 
-/// The routes of every file, shared by `serve` and the demo.
+/// The routes of every file.
 pub(super) fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
     FILES
         .into_iter()

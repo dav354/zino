@@ -8,8 +8,7 @@
   const list = panel.querySelector("#task-list");
   const toggle = panel.querySelector("#panel-toggle");
   const handle = panel.querySelector("#panel-resize");
-  const live = panel.dataset.keepalive === "true";
-  const key = `zfsui.panel.${live ? "serve" : "demo"}`;
+  const key = "zfsui.panel";
   let height = 160;
 
   try {
@@ -325,22 +324,20 @@
   });
 
   // A visible page counts as activity; a hidden one does not (ADR 0018).
-  if (live) {
-    const timer = setInterval(
-      async () => {
-        if (document.visibilityState !== "visible") return;
-        try {
-          const reply = await fetch("/api/v1/keepalive", { method: "POST" });
-          if (reply.status === 401) {
-            clearInterval(timer);
-            source.close();
-            say("Signed out. Reload the page to sign in again.");
-          } else if (!reply.ok) say("Session keepalive failed.");
-        } catch {
-          say("Cannot reach the server.");
-        }
-      },
-      5 * 60 * 1000,
-    );
-  }
+  const timer = setInterval(
+    async () => {
+      if (document.visibilityState !== "visible") return;
+      try {
+        const reply = await fetch("/api/v1/keepalive", { method: "POST" });
+        if (reply.status === 401) {
+          clearInterval(timer);
+          source.close();
+          say("Signed out. Reload the page to sign in again.");
+        } else if (!reply.ok) say("Session keepalive failed.");
+      } catch {
+        say("Cannot reach the server.");
+      }
+    },
+    5 * 60 * 1000,
+  );
 })();

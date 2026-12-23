@@ -13,6 +13,7 @@ The preview proves the behavior but looks like a plain document: narrow tables, 
 - Move styles into embedded files with a small set of components and add tokens for raised surfaces, storage health and charts.
 - Add sortable tables, a tree filter, a context menu, a settings page and charts with metric history in memory.
 - Show zfsui's own operations, such as a created snapshot, in the task panel with their result.
+- Remove the demo command. Browser tests run the real server over an invented NAS.
 - Not in this change: new storage operations, theme files, metrics on disk, onboarding and a JSON write API.
 
 ## Capabilities
@@ -20,7 +21,7 @@ The preview proves the behavior but looks like a plain document: narrow tables, 
 ### Modified Capabilities
 
 - `explorer-ui`: [Workspace, dialogs, tables and charts](specs/explorer-ui/spec.md).
-- `explorer-access`: [Simulated changes in the demo](specs/explorer-access/spec.md).
+- `explorer-access`, `maintenance-controls`: [No demo command](specs/explorer-access/spec.md).
 - `live-metrics`: [History in memory](specs/live-metrics/spec.md).
 - `task-observation`: [Results of zfsui operations](specs/task-observation/spec.md).
 

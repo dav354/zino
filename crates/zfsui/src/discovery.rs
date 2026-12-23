@@ -10,15 +10,9 @@ use crate::dataset::{self, Dataset, DatasetProperties};
 use crate::host::{Query, Runner};
 use crate::zpool::{Capture, Property, ReadError, decimal, decode, parse_pools, unique_objects};
 
-#[derive(Debug, Clone, Copy)]
-pub enum Observation {
-    Live(SystemTime),
-    Demo,
-}
-
 #[derive(Debug)]
 pub struct Discovery {
-    pub observation: Observation,
+    pub observed_at: SystemTime,
     pub versions: Versions,
     pub pools: Result<Vec<PoolSummary>, ReadError>,
     pub status: Result<BTreeMap<String, Vdev>, ReadError>,
@@ -54,9 +48,7 @@ pub struct Memory(Sections);
 impl Memory {
     /// Remember fresh sections and attach the retained copy to failed ones.
     pub fn retain(&mut self, found: &mut Discovery) {
-        let Observation::Live(at) = found.observation else {
-            return;
-        };
+        let at = found.observed_at;
         let (kept, stale) = (&mut self.0, &mut found.stale);
         keep(
             &mut kept.userland,
@@ -149,7 +141,7 @@ pub async fn discover(runner: &impl Runner) -> Discovery {
         datasets.as_ref().ok(),
     );
     Discovery {
-        observation: Observation::Live(observed_at),
+        observed_at,
         versions,
         pools,
         status,
