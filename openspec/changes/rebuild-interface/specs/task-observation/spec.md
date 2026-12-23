@@ -1,13 +1,13 @@
 ## ADDED Requirements
 
-### Requirement: Results of zfsui operations
+### Requirement: Results of Zino operations
 
-The task panel SHALL list operations applied through zfsui with time, account, target and outcome, separate from observed native work and without secrets.
+The task panel SHALL list operations applied through Zino with time, account, target and outcome, separate from observed native work and without secrets.
 
 #### Scenario: Snapshot created in the browser
 
 - **WHEN** an operator applies a snapshot plan
-- **THEN** the panel shows the operation with origin zfsui, the account, the target and its verified result on every open page
+- **THEN** the panel shows the operation with origin Zino, the account, the target and its verified result on every open page
 
 #### Scenario: Unknown outcome
 

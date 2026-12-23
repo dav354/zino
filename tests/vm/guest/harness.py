@@ -1,4 +1,4 @@
-"""What every browser scenario in the guest shares: accounts, storage, zfsui and the report."""
+"""What every browser scenario in the guest shares: accounts, storage, Zino and the report."""
 
 import hashlib
 import json
@@ -14,10 +14,10 @@ import tempfile
 import time
 from pathlib import Path
 
-PORTS = "/dev/virtio-ports/org.zfsui."
+PORTS = "/dev/virtio-ports/org.zino."
 SEED = Path("/root/seed")  # Out of reach for the test accounts.
-TOOLS = Path("/usr/local/lib/zfsui-lab")
-ZFSUI = "/usr/local/bin/zfsui"
+TOOLS = Path("/usr/local/lib/zino-lab")
+ZINO = "/usr/local/bin/zino"
 MEDIA = Path("/mnt/media")
 CLEAN = {"LC_ALL": "C", "PATH": "/usr/sbin:/usr/bin:/sbin:/bin"}
 GRANT = "--datasets tank/media"
@@ -133,12 +133,12 @@ def prepare_storage():
     # Slow small discards so an unthrottled TRIM lasts through browser actions.
     sectors = output("blockdev --getsz /dev/vdb").strip()
     run(
-        f"dmsetup create zfsui-tank --table '0 {sectors} delay /dev/vdb 0 0 /dev/vdb 0 10'"
+        f"dmsetup create zino-tank --table '0 {sectors} delay /dev/vdb 0 0 /dev/vdb 0 10'"
     )
     parameters = Path("/sys/module/zfs/parameters")
     (parameters / "zfs_trim_extent_bytes_max").write_text("131072\n")
     (parameters / "zfs_trim_queue_limit").write_text("1\n")
-    run("zpool create -m none tank /dev/mapper/zfsui-tank")
+    run("zpool create -m none tank /dev/mapper/zino-tank")
     run("zpool sync tank")
 
 
@@ -157,8 +157,8 @@ def prepare_accounts():
         run(f"useradd --create-home --shell /bin/bash {user}")
     password = (SEED / "password").read_text().strip()
     run("chpasswd", input=f"alice:{password}\n".encode())
-    helper = f"{ZFSUI} helper"
-    rule = Path("/etc/sudoers.d/zfsui-helper")
+    helper = f"{ZINO} helper"
+    rule = Path("/etc/sudoers.d/zino-helper")
     rule.write_text(
         f"alice ALL=(root) NOPASSWD: {helper}, {helper} --read-only, {helper} {GRANT}\n"
     )
@@ -220,7 +220,7 @@ def restored_file():
 
 
 def reading(step, cli):
-    """Root readings with zfsui's own arguments, for an independent comparison."""
+    """Root readings with Zino's own arguments, for an independent comparison."""
     every = "-jp -t filesystem,volume"
     columns = "name,guid,type,used,available,referenced,mounted,mountpoint,volsize"
     properties = "guid,compression,quota,encryption,keystatus,origin,encryptionroot,keyformat,keylocation"
@@ -248,13 +248,13 @@ def reading(step, cli):
     }
 
 
-# --- what zfsui may change ---
+# --- what Zino may change ---
 
 
 class Drift:
-    """Only zfsui runs between two harness steps, so nothing else may change then.
+    """Only Zino runs between two harness steps, so nothing else may change then.
 
-    With the helper, zfsui may scrub and trim tank, scrub the errors of worn and
+    With the helper, Zino may scrub and trim tank, scrub the errors of worn and
     change datasets under tank/media, and nothing else. The host compares the exact commands.
     """
 
@@ -340,20 +340,20 @@ def differences(before, after):
     return [line for line in text.split("\n") if line.startswith(("<", ">"))]
 
 
-# --- zfsui and its steps ---
+# --- Zino and its steps ---
 
 
 class Lab:
-    """A guest with zfsui, driven step by step from the browser.
+    """A guest with Zino, driven step by step from the browser.
 
     A scenario prepares storage, starts what it needs and adds one method per harness
     step, named step_NAME. Anything else the host sends ends the run.
     """
 
     SERVE = ""
-    # zfsui may change storage from the start. Exact changes are compared on the host.
+    # Zino may change storage from the start. Exact changes are compared on the host.
     WRITES = True
-    SERVER_LOG = Path("/run/zfsui.log")
+    SERVER_LOG = Path("/run/zino.log")
     HELPER_LOG = Path("/run/helper.log")
     KEY_TRACE = Path("/run/key-exec")
 
@@ -365,7 +365,7 @@ class Lab:
         self.HELPER_LOG.touch()
 
     def prepare(self):
-        """Storage the scenario expects, before zfsui starts."""
+        """Storage the scenario expects, before Zino starts."""
 
     def start(self):
         self.start_server()
@@ -376,7 +376,7 @@ class Lab:
             self.stop_helper()
 
     def run(self):
-        # The harness, not zfsui, prepares storage and the operator account.
+        # The harness, not Zino, prepares storage and the operator account.
         prepare_storage()
         prepare_accounts()
         self.prepare()
@@ -399,10 +399,10 @@ class Lab:
         self.drift.verify()
         send("report", json.dumps(self.report(running, code)))
 
-    # setpriv execs zfsui, so this process is the server itself and receives SIGTERM.
-    # strace runs as root, attached from outside, to record zfsui's network calls.
+    # setpriv execs Zino, so this process is the server itself and receives SIGTERM.
+    # strace runs as root, attached from outside, to record Zino's network calls.
     def start_server(self):
-        command = as_user("alice", f"{ZFSUI} serve {self.SERVE} --port {self.port}")
+        command = as_user("alice", f"{ZINO} serve {self.SERVE} --port {self.port}")
         with self.SERVER_LOG.open("ab") as log:
             self.server = subprocess.Popen(
                 command, stdout=log, stderr=subprocess.STDOUT
@@ -426,17 +426,17 @@ class Lab:
 
     def trace_helper(self):
         """Record every command the helper runs, to look for key material later."""
-        pid = int(output(f"pgrep -f '^{ZFSUI} helper {GRANT}$'"))
+        pid = int(output(f"pgrep -f '^{ZINO} helper {GRANT}$'"))
         calls = "-s 4096 -e trace=execve,execveat"
         self.key_tracer = trace(pid, calls, self.KEY_TRACE)
 
     @property
     def socket(self):
-        return Path(f"/run/zfsui/{pwd.getpwnam('alice').pw_uid}.sock")
+        return Path(f"/run/zino/{pwd.getpwnam('alice').pw_uid}.sock")
 
     # alice starts the helper through her narrow sudo rule, as an operator would.
     def start_helper(self, options=""):
-        command = as_user("alice", f"sudo -n {ZFSUI} helper {options}")
+        command = as_user("alice", f"sudo -n {ZINO} helper {options}")
         with self.HELPER_LOG.open("ab") as log:
             self.helper = subprocess.Popen(
                 command, stdout=log, stderr=subprocess.STDOUT

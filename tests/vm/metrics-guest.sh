@@ -2,14 +2,14 @@
 set -euo pipefail
 
 # Never touch storage or accounts outside the disposable guest.
-[[ $(</sys/class/dmi/id/product_serial) == zfsui-lab ]]
-[[ -c /dev/virtio-ports/org.zfsui.progress && -c /dev/virtio-ports/org.zfsui.report ]]
+[[ $(</sys/class/dmi/id/product_serial) == zino-lab ]]
+[[ -c /dev/virtio-ports/org.zino.progress && -c /dev/virtio-ports/org.zino.report ]]
 trap 'systemctl --no-block poweroff' EXIT
-exec >/dev/virtio-ports/org.zfsui.progress 2>&1
+exec >/dev/virtio-ports/org.zino.progress 2>&1
 trap 'echo "Guest setup failed at line $LINENO"' ERR
-[[ $(</sys/block/vdb/serial) == zfsui-pool ]]
-[[ $(</sys/block/vdc/serial) == zfsui-mirror1 ]]
-[[ $(</sys/block/vdd/serial) == zfsui-mirror2 ]]
+[[ $(</sys/block/vdb/serial) == zino-pool ]]
+[[ $(</sys/block/vdc/serial) == zino-mirror1 ]]
+[[ $(</sys/block/vdd/serial) == zino-mirror2 ]]
 export LC_ALL=C
 modprobe zfs
 udevadm settle
@@ -109,4 +109,4 @@ phase pool "256 MiB written to and read from tank" pool_io
 jq -n --arg kernel "$(uname -r)" --arg zfs "$(zfs version | tr '\n' ' ')" --rawfile permissions permissions \
     --argjson cpus "$(<cpus)" --slurpfile phases phases \
     '{kernel: $kernel, zfs: $zfs, cpus: $cpus, permissions: ($permissions | rtrimstr("\n") | split("\n")),
-      phases: $phases}' >/dev/virtio-ports/org.zfsui.report
+      phases: $phases}' >/dev/virtio-ports/org.zino.report

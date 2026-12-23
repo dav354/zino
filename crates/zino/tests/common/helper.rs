@@ -1,0 +1,483 @@
+//! A fake root for the write helper and scratch directories for its socket.
+#![allow(dead_code)]
+
+use std::collections::{HashMap, VecDeque};
+use std::os::unix::fs::MetadataExt;
+use std::path::PathBuf;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicU32, Ordering};
+
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+use tokio::sync::oneshot;
+use zino::change::Passphrase;
+use zino::dataset::{FileFacts, RestoreInput};
+use zino::helper::{Grant, Grants, Listen, Peer, Publication, Reason, Root, Writing};
+use zino::host::{Query, Run};
+
+use super::{ok, stage};
+
+type RestoreGate = (oneshot::Sender<()>, oneshot::Receiver<()>);
+
+/// How one `zfs` command of a longer sequence ends.
+pub struct Step {
+    pub ok: bool,
+    /// What root reads from then on.
+    pub readings: Vec<(Query, Run)>,
+    /// Something else that happens while the command runs.
+    pub meanwhile: Option<Box<dyn FnOnce() + Send>>,
+}
+
+/// Answers status from a list of guest stages, one per call, and records every command.
+pub struct Fake {
+    pub statuses: Mutex<Vec<Run>>,
+    pub commands: Mutex<Vec<Vec<String>>>,
+    pub command: Run,
+    /// Root readings other than status; unscripted ones are unavailable.
+    pub readings: Mutex<HashMap<Query, Run>>,
+    /// Readings that replace the above once a `zfs` command ran.
+    pub after_zfs: Mutex<HashMap<Query, Run>>,
+    /// One entry per `zfs` command; without one, `command` decides.
+    pub steps: Mutex<VecDeque<Step>>,
+    /// The passphrase each `zfs` command received.
+    pub secrets: Mutex<Vec<Option<Passphrase>>>,
+    pub max_recordsize: Option<u64>,
+    /// How long each root reading takes.
+    pub read_time: Duration,
+    pub restore_facts: Mutex<Result<FileFacts, Reason>>,
+    pub restore_error: Mutex<Option<Reason>>,
+    pub restore_gate: Mutex<Option<RestoreGate>>,
+    pub published: Arc<AtomicU32>,
+}
+
+impl Fake {
+    pub fn new(statuses: &[&str]) -> Self {
+        Self::with(statuses.iter().map(|s| stage(s)).collect())
+    }
+
+    /// Answer status with these readings in turn, then repeat the last.
+    pub fn with(statuses: Vec<Run>) -> Self {
+        Self {
+            statuses: Mutex::new(statuses.into_iter().rev().collect()),
+            commands: Mutex::new(Vec::new()),
+            command: ok(b""),
+            readings: Mutex::new(HashMap::new()),
+            after_zfs: Mutex::new(HashMap::new()),
+            steps: Mutex::new(VecDeque::new()),
+            secrets: Mutex::new(Vec::new()),
+            // The guest read 16 MiB.
+            max_recordsize: Some(16 << 20),
+            read_time: Duration::ZERO,
+            restore_facts: Mutex::new(Err(Reason::UnsafeFile)),
+            restore_error: Mutex::new(None),
+            restore_gate: Mutex::new(None),
+            published: Arc::new(AtomicU32::new(0)),
+        }
+    }
+
+    /// Root sees the two-pool Debian inventory.
+    pub fn inventory(statuses: &[&str]) -> Self {
+        let fake = Self::new(statuses);
+        let guest = super::guest();
+        for query in [
+            Query::PoolList,
+            Query::DatasetList,
+            Query::DatasetProperties,
+            Query::PoolFeatures,
+        ] {
+            fake.set(query.clone(), guest.replies[&query].clone());
+        }
+        // The trimmed feature fixture omits Zstandard; tank had it enabled in the dataset probe.
+        fake.edit(Query::PoolFeatures, |doc| {
+            doc["pools"]["tank"]["properties"]["feature@zstd_compress"] =
+                serde_json::json!({"value": "enabled", "source": {"type": "LOCAL", "data": "-"}});
+        });
+        fake.set(
+            Query::Settable,
+            settable(&guest.replies[&Query::DatasetProperties]),
+        );
+        fake
+    }
+
+    pub fn set(&self, query: Query, run: Run) {
+        self.readings.lock().unwrap().insert(query, run);
+    }
+
+    /// Edit the JSON a root reading returns from now on.
+    pub fn edit(&self, query: Query, edit: impl FnOnce(&mut serde_json::Value)) {
+        let mut readings = self.readings.lock().unwrap();
+        let Some(Run::Success { stdout, .. }) = readings.get_mut(&query) else {
+            panic!("{query:?} has no successful reading")
+        };
+        let mut doc = serde_json::from_slice(stdout).unwrap();
+        edit(&mut doc);
+        *stdout = serde_json::to_vec(&doc).unwrap();
+    }
+
+    /// Every native write reports failure.
+    pub fn failing(mut self) -> Self {
+        self.command = Run::Error(zino::zpool::ReadError::CommandFailed);
+        self
+    }
+
+    pub fn max_recordsize(mut self, bytes: Option<u64>) -> Self {
+        self.max_recordsize = bytes;
+        self
+    }
+
+    pub fn reading(&self, query: &Query) -> Run {
+        self.readings.lock().unwrap()[query].clone()
+    }
+
+    /// What `query` reads once a `zfs` command ran.
+    pub fn after(&self, query: Query, run: Run) {
+        self.after_zfs.lock().unwrap().insert(query, run);
+    }
+
+    pub fn after_all(&self, readings: impl IntoIterator<Item = (Query, Run)>) {
+        self.after_zfs.lock().unwrap().extend(readings);
+    }
+
+    pub fn commands(&self) -> Vec<Vec<String>> {
+        self.commands.lock().unwrap().clone()
+    }
+}
+
+impl Root for Fake {
+    async fn status(&self) -> Run {
+        let mut statuses = self.statuses.lock().unwrap();
+        if statuses.len() > 1 {
+            statuses.pop().unwrap()
+        } else {
+            statuses[0].clone()
+        }
+    }
+
+    async fn zpool(&self, args: Vec<String>, _: &Writing) -> bool {
+        self.commands.lock().unwrap().push(args);
+        matches!(self.command, Run::Success { .. })
+    }
+
+    async fn zfs(&self, args: Vec<String>, secret: Option<&Passphrase>, _: &Writing) -> bool {
+        self.commands.lock().unwrap().push(args);
+        self.secrets.lock().unwrap().push(secret.cloned());
+        let after = std::mem::take(&mut *self.after_zfs.lock().unwrap());
+        self.readings.lock().unwrap().extend(after);
+        if let Some(step) = self.steps.lock().unwrap().pop_front() {
+            self.readings.lock().unwrap().extend(step.readings);
+            if let Some(meanwhile) = step.meanwhile {
+                meanwhile();
+            }
+            return step.ok;
+        }
+        matches!(self.command, Run::Success { .. })
+    }
+
+    async fn smart(&self, _: String) -> Run {
+        Run::Error(zino::zpool::ReadError::Unavailable)
+    }
+
+    async fn inspect_file(&self, _: RestoreInput, _: String, _: Peer) -> Result<FileFacts, Reason> {
+        self.restore_facts.lock().unwrap().clone()
+    }
+
+    async fn stage_file(
+        &self,
+        _: RestoreInput,
+        _: String,
+        expected: FileFacts,
+        deadline: Instant,
+        _: Peer,
+    ) -> Result<Publication, Reason> {
+        if let Some(reason) = *self.restore_error.lock().unwrap() {
+            return Err(reason);
+        }
+        if self.restore_facts.lock().unwrap().as_ref() != Ok(&expected) {
+            return Err(Reason::Stale);
+        }
+        let gate = self.restore_gate.lock().unwrap().take();
+        if let Some((staging, resume)) = gate {
+            staging.send(()).map_err(|_| Reason::RestoreFailed)?;
+            resume.await.map_err(|_| Reason::RestoreFailed)?;
+        }
+        let published = self.published.clone();
+        Ok(Publication::new(move |connected| {
+            if !connected() || Instant::now() >= deadline {
+                return Err(Reason::RestoreTimeout);
+            }
+            published.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        }))
+    }
+
+    async fn max_recordsize(&self) -> Option<u64> {
+        self.max_recordsize
+    }
+
+    async fn read(&self, query: Query) -> Run {
+        tokio::time::sleep(self.read_time).await;
+        let readings = self.readings.lock().unwrap();
+        if let Query::SettableOf(name) = &query {
+            return super::nas::only(readings[&Query::Settable].clone(), name);
+        }
+        readings
+            .get(&query)
+            .cloned()
+            .unwrap_or(Run::Error(zino::zpool::ReadError::Unavailable))
+    }
+}
+
+/// The inventory's properties as the settable query reports them, with the
+/// defaults and `-` values the dataset probe observed for each type.
+pub fn settable(properties: &Run) -> Run {
+    let Run::Success { stdout, .. } = properties else {
+        panic!("no property reading")
+    };
+    let mut doc: serde_json::Value = serde_json::from_slice(stdout).unwrap();
+    let property = |value: &str, source: &str| serde_json::json!({"value": value, "source": {"type": source, "data": "-"}});
+    for record in doc["datasets"].as_object_mut().unwrap().values_mut() {
+        let volume = record["type"] == "VOLUME";
+        let props = record["properties"].as_object_mut().unwrap();
+        props.remove("encryption");
+        props.remove("keystatus");
+        let (atime, recordsize) = if volume {
+            (property("-", "NONE"), property("-", "NONE"))
+        } else {
+            (property("on", "DEFAULT"), property("131072", "DEFAULT"))
+        };
+        props.insert("atime".into(), atime);
+        props.insert("recordsize".into(), recordsize);
+        props.insert("sync".into(), property("standard", "DEFAULT"));
+        props.insert("reservation".into(), property("0", "DEFAULT"));
+    }
+    ok(&serde_json::to_vec(&doc).unwrap())
+}
+
+/// A snapshot listing in the captured Debian shape, all created at the same second.
+pub fn listing(names: &[&str]) -> Run {
+    let probe = super::dataset_probe("depth-one");
+    let mut doc: serde_json::Value =
+        serde_json::from_str(probe["stdout"].as_str().unwrap()).unwrap();
+    let template = doc["datasets"]["tank/media@daily"].clone();
+    let mut records = serde_json::Map::new();
+    for (i, full) in names.iter().enumerate() {
+        let (dataset, name) = full.split_once('@').unwrap();
+        let mut record = template.clone();
+        record["name"] = serde_json::json!(full);
+        record["dataset"] = serde_json::json!(dataset);
+        record["snapshot_name"] = serde_json::json!(name);
+        record["pool"] = serde_json::json!(dataset.split('/').next().unwrap());
+        record["properties"]["guid"]["value"] = serde_json::json!((1000 + i).to_string());
+        records.insert((*full).to_owned(), record);
+    }
+    doc["datasets"] = serde_json::Value::Object(records);
+    Run::Success {
+        stdout: serde_json::to_vec(&doc).unwrap(),
+        stderr: if names.is_empty() {
+            b"no datasets available\n".to_vec()
+        } else {
+            Vec::new()
+        },
+    }
+}
+
+/// A fresh directory for one socket test, removed afterwards.
+pub struct Scratch(pub PathBuf);
+
+impl Scratch {
+    pub fn new() -> Self {
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("zino-helper-{}-{n}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir(&dir).unwrap();
+        Self(dir)
+    }
+
+    pub fn listen(&self, operator: u32) -> Listen {
+        let owner = std::fs::metadata(&self.0).unwrap().uid();
+        Listen {
+            socket: self.0.join("run").join(format!("{operator}.sock")),
+            operator,
+            directory_owner: owner,
+            read_only: false,
+            grants: Grants::default(),
+        }
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// A directory this process creates carries its UID.
+pub fn own_uid() -> u32 {
+    let scratch = Scratch::new();
+    std::fs::metadata(&scratch.0).unwrap().uid()
+}
+
+/// A dependency reading in the shape the lifecycle probe captured: the dataset first, then snapshots.
+pub fn dependencies(
+    dataset: &str,
+    guid: &str,
+    origin: &str,
+    snapshots: &[(&str, &str, u64)],
+) -> Run {
+    let probe = super::lifecycle_probe("clones-root");
+    let mut doc: serde_json::Value =
+        serde_json::from_str(probe["stdout"].as_str().unwrap()).unwrap();
+    let property =
+        |value: &str| serde_json::json!({"value": value, "source": {"type": "NONE", "data": "-"}});
+    let mut own = doc["datasets"]["tank/media/check"].clone();
+    own["name"] = serde_json::json!(dataset);
+    own["pool"] = serde_json::json!(dataset.split('/').next().unwrap());
+    let props = own["properties"].as_object_mut().unwrap();
+    for (key, value) in [
+        ("guid", guid),
+        ("origin", origin),
+        ("clones", "-"),
+        ("userrefs", "-"),
+        ("usedbysnapshots", "4096"),
+        ("usedbydataset", "8192"),
+        ("usedbychildren", "32768"),
+        ("usedbyrefreservation", "4096"),
+        ("encryptionroot", "-"),
+    ] {
+        props.insert(key.into(), property(value));
+    }
+    let template = doc["datasets"]["tank/media/docs@b"].clone();
+    let mut records = serde_json::Map::new();
+    records.insert(dataset.into(), own);
+    for (i, (name, clones, holds)) in snapshots.iter().enumerate() {
+        let mut record = template.clone();
+        record["name"] = serde_json::json!(name);
+        record["pool"] = serde_json::json!(dataset.split('/').next().unwrap());
+        record["dataset"] = serde_json::json!(dataset);
+        record["snapshot_name"] = serde_json::json!(name.split_once('@').unwrap().1);
+        let props = record["properties"].as_object_mut().unwrap();
+        for (key, value) in [
+            ("guid", (5000 + i).to_string()),
+            ("origin", "-".into()),
+            ("clones", (*clones).into()),
+            ("userrefs", holds.to_string()),
+            ("usedbysnapshots", "-".into()),
+            ("encryptionroot", "-".into()),
+        ] {
+            props.insert(key.into(), property(&value));
+        }
+        records.insert((*name).into(), record);
+    }
+    doc["datasets"] = serde_json::Value::Object(records);
+    super::ok(&serde_json::to_vec(&doc).unwrap())
+}
+
+/// The grant for `tank/media` in the Debian inventory.
+pub fn media() -> Grant {
+    Grant {
+        name: "tank/media".into(),
+        pool_guid: "6087070891990499838".into(),
+        guid: "11342623268545973122".into(),
+    }
+}
+
+/// The grant for the whole `tank` pool in the Debian inventory.
+pub fn whole_tank() -> Grant {
+    Grant {
+        name: "tank".into(),
+        pool_guid: "6087070891990499838".into(),
+        guid: "802567820450114399".into(),
+    }
+}
+
+/// Replace one property's value and source in a `zfs get` document.
+pub fn set_source(
+    doc: &mut serde_json::Value,
+    dataset: &str,
+    key: &str,
+    value: &str,
+    source: &str,
+    data: &str,
+) {
+    doc["datasets"][dataset]["properties"][key] =
+        serde_json::json!({"value": value, "source": {"type": source, "data": data}});
+}
+
+/// The encryption root in [`key_reading`].
+pub const ENCRYPTED: &str = "tank/media/photos";
+
+pub fn key_query() -> Query {
+    Query::Keys("tank".into())
+}
+
+/// Encryption properties of `tank`, where only [`ENCRYPTED`] is an encryption root and is locked.
+pub fn key_reading(root: &Fake, location: &str, canmount: &str) -> serde_json::Value {
+    let Run::Success { stdout, .. } = root.reading(&Query::DatasetList) else {
+        panic!("expected a listing")
+    };
+    let mut reading: serde_json::Value = serde_json::from_slice(&stdout).unwrap();
+    reading["output_version"]["command"] = serde_json::json!("zfs get");
+    let records = reading["datasets"].as_object_mut().unwrap();
+    records.retain(|_, record| record["pool"] == "tank");
+    for (name, record) in records {
+        let volume = record["type"] == "VOLUME";
+        let root = name == ENCRYPTED;
+        let props = record["properties"].as_object_mut().unwrap();
+        for (key, value) in [
+            ("encryptionroot", if root { ENCRYPTED } else { "-" }),
+            ("keystatus", if root { "unavailable" } else { "-" }),
+            ("keyformat", if root { "passphrase" } else { "none" }),
+            ("keylocation", if root { location } else { "none" }),
+            ("mounted", if volume { "-" } else { "no" }),
+            ("canmount", if volume { "-" } else { canmount }),
+            ("sharenfs", if volume { "-" } else { "off" }),
+            ("sharesmb", if volume { "-" } else { "off" }),
+        ] {
+            props.insert(
+                key.into(),
+                serde_json::json!({"value": value, "source": {"type": "NONE", "data": "-"}}),
+            );
+        }
+    }
+    reading
+}
+
+/// A request to change the key of [`ENCRYPTED`] as `reading` shows it, without a passphrase.
+pub fn key_request(reading: &serde_json::Value, action: &str) -> serde_json::Value {
+    let props = &reading["datasets"][ENCRYPTED]["properties"];
+    let value = |key: &str| props[key]["value"].as_str().unwrap();
+    serde_json::json!({
+        "version": 2,
+        "grant": media(),
+        "op": {"key": {"plan": {
+            "name": ENCRYPTED,
+            "action": action,
+            "before": {
+                "guid": value("guid").parse::<u64>().unwrap(),
+                "root": value("encryptionroot"),
+                "format": value("keyformat"),
+                "location": value("keylocation"),
+                "status": value("keystatus"),
+                "mount": {
+                    "mounted": value("mounted") == "yes",
+                    "mountpoint": value("mountpoint"),
+                    "canmount": value("canmount"),
+                    "shared": false,
+                },
+            },
+            "members": [],
+        }}},
+    })
+}
+
+/// Add a passphrase to a [`key_request`] the way `serve` sends it.
+pub fn set_passphrase(request: &mut serde_json::Value, text: &str) {
+    let hex: String = text.bytes().map(|b| format!("{b:02x}")).collect();
+    request["op"]["key"]["passphrase_hex"] = hex.into();
+}
+
+/// The grant set a helper holds: none, or one dataset subtree.
+pub fn granted(grant: Option<&Grant>) -> Grants {
+    grant.map_or_else(Grants::default, |grant| Grants::dataset(grant.clone()))
+}

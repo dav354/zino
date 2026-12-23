@@ -1,5 +1,5 @@
 // Delegated login against a local Keycloak. Every case asserts what the
-// test-only client grants; none reaches zfsui or host data.
+// test-only client grants; none reaches Zino or host data.
 const fs = require("node:fs");
 const { execFileSync } = require("node:child_process");
 const { test, expect } = require("@playwright/test");

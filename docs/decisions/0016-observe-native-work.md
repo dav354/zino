@@ -19,9 +19,9 @@ Running `serve` as root through `sudo` was considered. It would contradict [ADR 
 - Treat `zpool status -jpt` as the source of truth for running and last completed work. Identify a scrub or resilver by pool GUID, function and `start_time`. Identify TRIM by pool GUID alone: at most one TRIM entry per pool, replaced by the next run.
 - Attribute an origin only from evidence: a matching active `zfs-scrub@` or `zfs-trim@` unit means the timer unit; anything else is external with an unknown initiator. Never infer an actor.
 - Read history from journald with fixed `journalctl` arguments and bounded output: ZED lines and messages for the ZFS units. Without journal access, report history as denied; live tasks still work.
-- Read unit state with fixed `systemctl show` and `systemctl list-units` arguments. Defer `zbus` until zfsui controls units ([ADR 0006](0006-systemd-task-management.md)).
+- Read unit state with fixed `systemctl show` and `systemctl list-units` arguments. Defer `zbus` until Zino controls units ([ADR 0006](0006-systemd-task-management.md)).
 - Keep no durable event store. After a restart or a gap, rebuild from a fresh observation. A task that vanishes without a terminal state becomes unknown, not completed.
-- Never escalate. No helper, `sudo` or root fallback for these reads. The foreground operator may add their own account to `systemd-journal`; zfsui does not change group membership.
+- Never escalate. No helper, `sudo` or root fallback for these reads. The foreground operator may add their own account to `systemd-journal`; Zino does not change group membership.
 
 ## Alternatives
 
@@ -29,4 +29,4 @@ Running `serve` as root reads events and history directly but makes every web bu
 
 ## Consequences
 
-Initiators stay unknown for SSH and cron work. History depends on journal retention and group membership. A TRIM completed and restarted while zfsui was down is indistinguishable from one long TRIM. A scan cancelled and restarted within one second would share an identity. The [0.2 exit test](../../openspec/changes/archive/2026-12-19-add-task-observation/evidence.md#live-updates) passed in the Debian guest.
+Initiators stay unknown for SSH and cron work. History depends on journal retention and group membership. A TRIM completed and restarted while Zino was down is indistinguishable from one long TRIM. A scan cancelled and restarted within one second would share an identity. The [0.2 exit test](../../openspec/changes/archive/2026-12-19-add-task-observation/evidence.md#live-updates) passed in the Debian guest.

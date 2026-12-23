@@ -8,15 +8,15 @@
 
 ## Decision
 
-- The operator starts `sudo zfsui helper` in a second terminal. It runs as root in the foreground, installs and persists nothing, and stops with Ctrl-C or SIGTERM.
-- It serves only the account that invoked `sudo`, as reported by `SUDO_UID`, and prints that account at startup. It refuses to start without that information and never serves root. It listens on `/run/zfsui/<uid>.sock` (mode `0600`, owned by that account) and checks every connecting peer's UID with `SO_PEERCRED`, since root passes the file mode.
-- It clears the child environment and runs commands by absolute path with a fixed `PATH` and `LC_ALL`; no caller-supplied environment variables reach them. Documentation recommends a sudoers rule for `zfsui helper` alone: unlike `ALL`, such a rule refuses caller-set variables, including `SUDO_UID`.
+- The operator starts `sudo zino helper` in a second terminal. It runs as root in the foreground, installs and persists nothing, and stops with Ctrl-C or SIGTERM.
+- It serves only the account that invoked `sudo`, as reported by `SUDO_UID`, and prints that account at startup. It refuses to start without that information and never serves root. It listens on `/run/zino/<uid>.sock` (mode `0600`, owned by that account) and checks every connecting peer's UID with `SO_PEERCRED`, since root passes the file mode.
+- It clears the child environment and runs commands by absolute path with a fixed `PATH` and `LC_ALL`; no caller-supplied environment variables reach them. Documentation recommends a sudoers rule for `zino helper` alone: unlike `ALL`, such a rule refuses caller-set variables, including `SUDO_UID`.
 - It accepts a small, versioned set of typed operations. For each it validates the target against a fresh native reading, maps it to a fixed executable and argument vector and refuses anything else. No shell, paths or generic commands.
 - `serve` sends writes only when started without `--read-only` and only for a signed-in session. The helper refuses all writes when started with `--read-only`. Without a running helper, writes fail with an explanation, and reading works as before.
 
 ## Alternatives
 
-Running `serve` as root makes every web bug a root bug. A sudoers rule for selected `zpool` commands is a general command channel that zfsui cannot validate. Delegating with `zfs allow` avoids root for datasets but cannot cover scrub, TRIM or mounts. Waiting for the installer would postpone every write until 0.5.
+Running `serve` as root makes every web bug a root bug. A sudoers rule for selected `zpool` commands is a general command channel that Zino cannot validate. Delegating with `zfs allow` avoids root for datasets but cannot cover scrub, TRIM or mounts. Waiting for the installer would postpone every write until 0.5.
 
 ## Consequences
 

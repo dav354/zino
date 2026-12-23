@@ -6,7 +6,7 @@ The executable SHALL distinguish the `serve` and `demo` listener modes from the 
 
 #### Scenario: Explicit port
 
-- **WHEN** an unprivileged user starts `zfsui demo --port 18082`
+- **WHEN** an unprivileged user starts `zino demo --port 18082`
 - **THEN** the demo is available on `127.0.0.1:18082` without login
 
 #### Scenario: Invalid mode or options

@@ -1,0 +1,409 @@
+//! Rewriting files and changing their record size, through the real `serve` and helper
+//! socket over an invented NAS (ADR 0043).
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use axum::Router;
+use axum::http::StatusCode;
+
+mod common;
+
+use common::helper::Scratch;
+use common::nas::{Nas, Trouble};
+use common::router::{Pam, plan_id, post, session, text};
+use zino::change::{FileAction, FileWork, Job, JobResult, JobStep, Target};
+use zino::helper::{self, DatasetOp, DatasetRequest, Grants, Listen, Payload, Reason, StopJob};
+
+const PHOTOS: &str = "demo-media/photos/raw";
+
+struct Site {
+    nas: Arc<Nas>,
+    router: Router,
+    cookie: String,
+    scratch: Scratch,
+}
+
+impl Site {
+    async fn open(trouble: Trouble) -> Self {
+        let scratch = Scratch::new();
+        let nas = Arc::new(Nas::default());
+        nas.trouble(trouble);
+        let dir = scratch.0.join("nas");
+        let router = common::nas::open_with(nas.clone(), Pam, &dir, 8080).await;
+        let cookie = session(&router).await;
+        Self {
+            nas,
+            router,
+            cookie,
+            scratch,
+        }
+    }
+
+    async fn post(&self, uri: &str, body: &str) -> (StatusCode, String) {
+        post(&self.router, uri, Some(&self.cookie), body, None).await
+    }
+
+    async fn get(&self, uri: &str) -> String {
+        text(&self.router, uri, Some(&self.cookie)).await.1
+    }
+
+    /// Review and apply a form.
+    async fn apply(&self, uri: &str, body: &str) -> (StatusCode, String) {
+        let (status, review) = self.post(uri, body).await;
+        assert_eq!(status, StatusCode::OK, "{review}");
+        let plan = format!("plan={}", plan_id(&review));
+        self.post("/changes/apply", &plan).await
+    }
+
+    fn socket(&self) -> std::path::PathBuf {
+        self.scratch.0.join("nas/run/helper.sock")
+    }
+
+    /// What the helper says about its job once `wanted` is true for it.
+    async fn job(&self, wanted: impl Fn(&Job) -> bool) -> Job {
+        for _ in 0..500 {
+            let reply = helper::call(&self.socket(), &DatasetRequest::job()).await;
+            if let Ok(Payload::Job(Some(job))) = reply.map(|r| r.evidence)
+                && wanted(&job)
+            {
+                return job;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        panic!("the job never got there")
+    }
+
+    async fn ended(&self) -> JobResult {
+        self.job(|job| job.result.is_some()).await.result.unwrap()
+    }
+
+    /// Whether the original is where it was, writable, with its record size.
+    async fn unchanged(&self) -> bool {
+        let page = self.get(&format!("/datasets/{PHOTOS}")).await;
+        page.contains("Mounted")
+            && page.contains("128.0 KiB")
+            && self
+                .nas
+                .by_hand(&format!("mount -o remount,rw -- {PHOTOS}"))
+    }
+}
+
+fn copying() -> String {
+    format!("dataset={PHOTOS}&property=recordsize&action=set&value=1M&existing=on")
+}
+
+#[tokio::test]
+async fn files_are_rewritten_in_the_background_and_shown_as_a_task() {
+    let site = Site::open(Trouble::default()).await;
+    let (status, result) = site
+        .apply("/changes/rewrite", &format!("dataset={PHOTOS}"))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{result}");
+    assert!(result.contains("Started: rewrite the files of demo-media/photos/raw"));
+    assert_eq!(site.ended().await, JobResult::Done);
+    assert_eq!(site.nas.ran(), ["rewrite /srv/media/photos/raw"]);
+    for _ in 0..200 {
+        let tasks = site.get("/api/v1/tasks").await;
+        let tasks: serde_json::Value = serde_json::from_str(&tasks).unwrap();
+        let shown = &tasks["operations"];
+        assert_eq!(shown.as_array().unwrap().len(), 1, "{shown}");
+        if shown[0]["outcome"] == "completed" {
+            assert_eq!(shown[0]["account"], "alice");
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("the task never completed");
+}
+
+#[tokio::test]
+async fn new_compression_can_be_applied_to_existing_files() {
+    let site = Site::open(Trouble::default()).await;
+    let form = site
+        .get(&format!(
+            "/changes/property?dataset={PHOTOS}&property=compression"
+        ))
+        .await;
+    assert!(form.contains(r#"name="existing""#));
+    let body = format!("dataset={PHOTOS}&property=compression&action=set&value=zstd&existing=on");
+    let (status, result) = site.apply("/changes/property", &body).await;
+    assert_eq!(status, StatusCode::OK, "{result}");
+    assert_eq!(site.ended().await, JobResult::Done);
+    let expected = [
+        "set -- compression=zstd demo-media/photos/raw",
+        "rewrite /srv/media/photos/raw",
+    ];
+    assert_eq!(site.nas.ran(), expected);
+}
+
+#[tokio::test]
+async fn a_new_record_size_copies_compares_and_swaps() {
+    let site = Site::open(Trouble {
+        busy: 1,
+        ..Trouble::default()
+    })
+    .await;
+    assert!(
+        site.nas
+            .by_hand(&format!("set -- quota=8796093022208 {PHOTOS}"))
+    );
+    assert!(
+        site.nas
+            .by_hand(&format!("set -- org.example:note=mine {PHOTOS}"))
+    );
+    let (status, review) = site.post("/changes/property", &copying()).await;
+    assert_eq!(status, StatusCode::OK, "{review}");
+    for told in ["raw-new", "raw-old", "read-only", "128K", "1M", "rsync"] {
+        assert!(review.contains(told), "{told}: {review}");
+    }
+    let plan = format!("plan={}", plan_id(&review));
+    assert_eq!(site.post("/changes/apply", &plan).await.0, StatusCode::OK);
+    // Programs still use the original at first.
+    site.job(|job| job.step == JobStep::Waiting).await;
+    assert_eq!(site.ended().await, JobResult::Done);
+    let ran = site.nas.ran();
+    let create = &ran[3];
+    for option in [
+        "-o canmount=noauto -o mountpoint=/run/zino/copy/",
+        "-o recordsize=1048576",
+        "-o casesensitivity=sensitive",
+        "-o quota=8796093022208",
+        "-o org.example:note=mine",
+    ] {
+        assert!(create.contains(option), "{create}");
+    }
+    assert_eq!(ran[2], format!("mount -o remount,ro -- {PHOTOS}"));
+    let rest = [
+        "mount -- demo-media/photos/raw-new",
+        "copy /srv/media/photos/raw demo-media/photos/raw-new",
+        "compare /srv/media/photos/raw demo-media/photos/raw-new",
+        "unmount -- demo-media/photos/raw",
+        "unmount -- demo-media/photos/raw",
+        "unmount -- demo-media/photos/raw-new",
+        "set -- canmount=noauto demo-media/photos/raw",
+        "rename -- demo-media/photos/raw demo-media/photos/raw-old",
+        "rename -- demo-media/photos/raw-new demo-media/photos/raw",
+        "inherit -- mountpoint demo-media/photos/raw",
+        "set -- canmount=on demo-media/photos/raw",
+        "mount -- demo-media/photos/raw",
+    ];
+    assert_eq!(ran[4..], rest);
+    let page = site.get(&format!("/datasets/{PHOTOS}")).await;
+    assert!(page.contains("1.0 MiB") && page.contains("/srv/media/photos/raw<"));
+    let kept = site.get(&format!("/datasets/{PHOTOS}-old")).await;
+    assert!(kept.contains("Not mounted"));
+}
+
+#[tokio::test]
+async fn a_failed_copy_leaves_the_original_writable_in_its_place() {
+    let failing = |command: &str| Trouble {
+        commands: vec![command.into()],
+        ..Trouble::default()
+    };
+    for (trouble, reason) in [
+        (failing("mount -o remount,ro"), Reason::InUse),
+        (failing("create"), Reason::CommandFailed),
+        (
+            Trouble {
+                files: Some(Reason::CopyDiffers),
+                ..Trouble::default()
+            },
+            Reason::CopyDiffers,
+        ),
+        (
+            failing("rename -- demo-media/photos/raw "),
+            Reason::CommandFailed,
+        ),
+        (
+            failing("rename -- demo-media/photos/raw-new"),
+            Reason::CommandFailed,
+        ),
+    ] {
+        let site = Site::open(trouble).await;
+        site.apply("/changes/property", &copying()).await;
+        assert_eq!(site.ended().await, JobResult::Failed(reason));
+        site.nas.trouble(Trouble::default());
+        assert!(site.unchanged().await, "{reason:?}: {:?}", site.nas.ran());
+    }
+}
+
+#[tokio::test]
+async fn a_swap_that_cannot_be_undone_says_so() {
+    let site = Site::open(Trouble {
+        commands: vec!["inherit -- mountpoint".into()],
+        ..Trouble::default()
+    })
+    .await;
+    site.apply("/changes/property", &copying()).await;
+    assert_eq!(site.ended().await, JobResult::Failed(Reason::PartlySwapped));
+}
+
+#[tokio::test]
+async fn an_original_that_became_writable_is_not_replaced() {
+    let site = Site::open(Trouble {
+        time: Duration::from_millis(300),
+        ..Trouble::default()
+    })
+    .await;
+    site.apply("/changes/property", &copying()).await;
+    site.job(|job| job.step == JobStep::Comparing).await;
+    assert!(
+        site.nas
+            .by_hand(&format!("mount -o remount,rw -- {PHOTOS}"))
+    );
+    assert_eq!(site.ended().await, JobResult::Failed(Reason::Stale));
+    assert!(site.unchanged().await);
+}
+
+#[tokio::test]
+async fn work_can_be_stopped_and_only_one_runs_at_a_time() {
+    let site = Site::open(Trouble {
+        time: Duration::from_secs(30),
+        ..Trouble::default()
+    })
+    .await;
+    site.apply("/changes/property", &copying()).await;
+    let job = site.job(|job| job.step == JobStep::Copying).await;
+    let (status, refused) = site
+        .apply("/changes/rewrite", "dataset=demo-media/downloads")
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(
+        refused.contains(r#"data-reason="job_running""#),
+        "{refused}"
+    );
+    // The page follows the job a moment later than the helper reports it.
+    let stop = format!("dataset={PHOTOS}&id={}", job.id);
+    let page = site.get(&format!("/datasets/{PHOTOS}")).await;
+    assert!(page.contains(r#"action="/jobs/stop""#));
+    let wrong = site.post("/jobs/stop", &format!("{stop}1")).await;
+    assert_eq!(wrong.0, StatusCode::CONFLICT);
+    let (status, page) = site.post("/jobs/stop", &stop).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert_eq!(site.ended().await, JobResult::Stopped);
+    assert!(site.unchanged().await);
+}
+
+#[tokio::test]
+async fn work_that_cannot_succeed_is_refused_before_it_starts() {
+    let site = Site::open(Trouble::default()).await;
+    let copy = |dataset: &str| copying().replace(PHOTOS, dataset);
+    for (uri, body, told) in [
+        ("property", copy("demo-media"), "cannot be replaced"),
+        ("property", copy("demo-media/photos"), "has children"),
+        ("property", copy("demo-media/vault"), "key of its own"),
+        (
+            "property",
+            copying().replace("1M", "128K"),
+            "already has this record size",
+        ),
+        (
+            "property",
+            copying().replace("action=set", "action=inherit"),
+            "select Set",
+        ),
+        (
+            "property",
+            copying() + "&atime=off",
+            "leave the other properties",
+        ),
+        (
+            "property",
+            format!("dataset={PHOTOS}&property=atime&action=set&value=on&existing=on"),
+            "Only compression and record size",
+        ),
+        ("rewrite", "dataset=demo-media/vm".into(), "no files"),
+    ] {
+        let (status, page) = site.post(&format!("/changes/{uri}"), &body).await;
+        assert!(!status.is_success(), "{body}");
+        assert!(page.contains(told), "{told}: {page}");
+    }
+    assert!(site.nas.by_hand(&format!("unmount -- {PHOTOS}")));
+    let (_, page) = site
+        .post("/changes/rewrite", &format!("dataset={PHOTOS}"))
+        .await;
+    assert!(page.contains("Mount the filesystem first."), "{page}");
+}
+
+/// A helper on its own socket, with the grant for `dataset` and nothing else.
+async fn limited(
+    nas: &Arc<Nas>,
+    scratch: &Scratch,
+    dataset: &str,
+) -> (std::path::PathBuf, tokio::task::JoinHandle<()>) {
+    let grant = helper::resolve(&**nas, dataset).await.unwrap();
+    let listen = Listen {
+        grants: Grants::dataset(grant),
+        ..scratch.listen(common::helper::own_uid())
+    };
+    let socket = listen.socket.clone();
+    let listener = helper::bind(&listen).unwrap();
+    let nas = nas.clone();
+    let served = tokio::spawn(async move {
+        helper::serve(&*nas, &listen, listener, std::future::pending(), |_| {}).await;
+    });
+    (socket, served)
+}
+
+#[tokio::test]
+async fn a_job_is_told_and_stopped_only_inside_the_grant() {
+    let nas = Arc::new(Nas::default());
+    let scratch = Scratch::new();
+    let raw = helper::resolve(&*nas, PHOTOS).await.unwrap();
+    let work = FileWork {
+        dataset: Target {
+            name: raw.name.clone(),
+            guid: raw.guid.clone(),
+        },
+        action: FileAction::Rewrite,
+    };
+    let (socket, _) = limited(&nas, &scratch, PHOTOS).await;
+    let start = DatasetRequest::new(raw, DatasetOp::Files(work.clone()));
+    let reply = helper::call(&socket, &start).await.unwrap();
+    let Payload::Job(Some(job)) = reply.evidence else {
+        panic!("{:?}", reply.result)
+    };
+    std::fs::remove_file(&socket).unwrap();
+    // Another helper with the same job file, but for another dataset.
+    let (other, _) = limited(&nas, &scratch, "demo-media/downloads").await;
+    let told = helper::call(&other, &DatasetRequest::job()).await.unwrap();
+    assert_eq!(told.evidence, Payload::Job(None));
+    let grant = helper::resolve(&*nas, "demo-media/downloads")
+        .await
+        .unwrap();
+    let stop = DatasetOp::StopJob(StopJob {
+        id: job.id,
+        dataset: work.dataset,
+    });
+    let stopped = helper::call(&other, &DatasetRequest::new(grant, stop)).await;
+    assert_eq!(stopped.unwrap().result, Err(Reason::NotGranted));
+}
+
+#[tokio::test]
+async fn a_job_whose_helper_is_gone_has_an_unknown_outcome() {
+    let nas = Arc::new(Nas::default());
+    let scratch = Scratch::new();
+    let raw = helper::resolve(&*nas, PHOTOS).await.unwrap();
+    let work = FileWork {
+        dataset: Target {
+            name: raw.name.clone(),
+            guid: raw.guid.clone(),
+        },
+        action: FileAction::Rewrite,
+    };
+    let (socket, served) = limited(&nas, &scratch, PHOTOS).await;
+    let start = DatasetRequest::new(raw, DatasetOp::Files(work));
+    assert_eq!(helper::call(&socket, &start).await.unwrap().result, Ok(()));
+    served.abort();
+    assert!(served.await.unwrap_err().is_cancelled());
+    std::fs::remove_file(&socket).unwrap();
+    let (next, _) = limited(&nas, &scratch, PHOTOS).await;
+    let told = helper::call(&next, &DatasetRequest::job()).await.unwrap();
+    let Payload::Job(Some(job)) = told.evidence else {
+        panic!("{:?}", told.result)
+    };
+    assert_eq!(job.result, Some(JobResult::Unknown));
+    // Nothing keeps the next one from starting.
+    assert_eq!(helper::call(&next, &start).await.unwrap().result, Ok(()));
+}

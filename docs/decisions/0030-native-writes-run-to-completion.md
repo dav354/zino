@@ -8,7 +8,7 @@ The helper ran every native command with the 10-second read timeout and killed i
 
 ## Decision
 
-- **Writes run to completion.** The helper never kills a native write, imposes no timeout on it and keeps draining its output beyond the size limit. Stopping the helper does not kill a running write either; its result is then unknown to zfsui.
+- **Writes run to completion.** The helper never kills a native write, imposes no timeout on it and keeps draining its output beyond the size limit. Stopping the helper does not kill a running write either; its result is then unknown to Zino.
 - **One write at a time.** A write that arrives while another runs is refused at once as busy instead of queueing behind it, so no stale plan runs later.
 - **Reads stay concurrent and bounded.** Scope, `hello`, comparisons and restore previews are answered while a write runs, with the existing 10-second timeout per native read. A timed-out read is reported as such, not as a failed reading.
 - **Unknown outcomes stay unknown.** `serve` waits up to 120 seconds for a write's answer, then reports that the outcome is unknown and asks the operator to check the state. A retry during the write is refused as busy.

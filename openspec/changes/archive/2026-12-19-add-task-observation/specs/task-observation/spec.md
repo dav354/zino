@@ -64,4 +64,4 @@ Task observation MUST NOT start, pause, stop or cancel native work or units, and
 #### Scenario: Denied native events
 
 - **WHEN** a read such as `zpool events` or `zpool history` is denied
-- **THEN** zfsui does not run it with other privileges and the guest shows no command changed storage or unit state
+- **THEN** Zino does not run it with other privileges and the guest shows no command changed storage or unit state

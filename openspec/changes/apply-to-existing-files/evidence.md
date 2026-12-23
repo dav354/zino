@@ -2,7 +2,7 @@
 
 Probed on OpenZFS 2.4.4 in a disposable VM first: `zfs rewrite` ends cleanly on SIGTERM, `remount,ro` is refused while a file is open for writing, and `rsync` in checksum mode prints nothing when both sides match.
 
-`tests/vm/capture.py e2e-files` ([steps](../../../tests/e2e/files.spec.js), [expected commands](../../../tests/checks/e2e.py)) runs in a Debian 13 guest with OpenZFS 2.3.9. After each step root compares contents, hard links, symbolic links, owners, modes, times, ACLs and attributes with the state before. The other names are fixture tests in [`files.rs`](../../../crates/zfsui/tests/files.rs) through the real helper socket.
+`tests/vm/capture.py e2e-files` ([steps](../../../tests/e2e/files.spec.js), [expected commands](../../../tests/checks/e2e.py)) runs in a Debian 13 guest with OpenZFS 2.3.9. After each step root compares contents, hard links, symbolic links, owners, modes, times, ACLs and attributes with the state before. The other names are fixture tests in [`files.rs`](../../../crates/zino/tests/files.rs) through the real helper socket.
 
 - **Compression for existing files:** guest, which also checks that the files take less space; `new_compression_can_be_applied_to_existing_files`.
 - **Older OpenZFS:** unit test of `can_rewrite` (fixture only).

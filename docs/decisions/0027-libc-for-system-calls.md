@@ -8,7 +8,7 @@ The helper resolves restore paths with `openat2`, publishes with `linkat`, peeks
 
 ## Decision
 
-Use the `libc` crate for C library functions, system call numbers, structures and constants. It is already in `Cargo.lock` through Tokio, so the dependency adds no new code to the build. Keep the Linux-PAM declarations in [`pam.rs`](../../crates/zfsui/src/pam.rs) as in ADR 0014, since `libc` does not cover libpam. Keep every `unsafe` block small and documented.
+Use the `libc` crate for C library functions, system call numbers, structures and constants. It is already in `Cargo.lock` through Tokio, so the dependency adds no new code to the build. Keep the Linux-PAM declarations in [`pam.rs`](../../crates/zino/src/pam.rs) as in ADR 0014, since `libc` does not cover libpam. Keep every `unsafe` block small and documented.
 
 ## Alternatives
 

@@ -146,9 +146,9 @@ op=dataset.load-key dataset=tank/media/key-file result=done
     # A refused, a stopped and a completed copy, then a new compression.
     "files": Expected(
         writes=lines("""
-zfs create -o canmount=noauto -o mountpoint=/run/zfsui/copy/JOB -o recordsize=1048576 -o casesensitivity=sensitive -o normalization=none -o utf8only=off -o acltype=posix -o compression=off -o quota=104857600 -- tank/media/library-new
+zfs create -o canmount=noauto -o mountpoint=/run/zino/copy/JOB -o recordsize=1048576 -o casesensitivity=sensitive -o normalization=none -o utf8only=off -o acltype=posix -o compression=off -o quota=104857600 -- tank/media/library-new
 zfs destroy -r -- tank/media/library-new
-zfs create -o canmount=noauto -o mountpoint=/run/zfsui/copy/JOB -o recordsize=1048576 -o casesensitivity=sensitive -o normalization=none -o utf8only=off -o acltype=posix -o compression=off -o quota=104857600 -- tank/media/library-new
+zfs create -o canmount=noauto -o mountpoint=/run/zino/copy/JOB -o recordsize=1048576 -o casesensitivity=sensitive -o normalization=none -o utf8only=off -o acltype=posix -o compression=off -o quota=104857600 -- tank/media/library-new
 zfs set -- canmount=noauto tank/media/library
 zfs rename -- tank/media/library tank/media/library-old
 zfs rename -- tank/media/library-new tank/media/library
@@ -159,17 +159,17 @@ zfs set -- compression=zstd tank/media/library
         properties=lines("""
 > tank/media/library-new\tquota\t100M\tlocal
 > tank/media/library-new\trecordsize\t1M\tlocal
-> tank/media/library-new\tmountpoint\t/run/zfsui/copy/JOB\tlocal
+> tank/media/library-new\tmountpoint\t/run/zino/copy/JOB\tlocal
 > tank/media/library-new\tcompression\toff\tlocal
 > tank/media/library-new\tcanmount\tnoauto\tlocal
 > tank/media/library-new\tacltype\tposix\tlocal
-< tank/media/library-new\tmountpoint\t/run/zfsui/copy/JOB\tlocal
-> tank/media/library-new\tmountpoint\t/run/zfsui/copy/JOB\tlocal
+< tank/media/library-new\tmountpoint\t/run/zino/copy/JOB\tlocal
+> tank/media/library-new\tmountpoint\t/run/zino/copy/JOB\tlocal
 > tank/media/library\trecordsize\t1M\tlocal
 > tank/media/library\tcanmount\ton\tlocal
 < tank/media/library-new\tquota\t100M\tlocal
 < tank/media/library-new\trecordsize\t1M\tlocal
-< tank/media/library-new\tmountpoint\t/run/zfsui/copy/JOB\tlocal
+< tank/media/library-new\tmountpoint\t/run/zino/copy/JOB\tlocal
 < tank/media/library-new\tcompression\toff\tlocal
 < tank/media/library-new\tcanmount\tnoauto\tlocal
 < tank/media/library-new\tacltype\tposix\tlocal
@@ -202,7 +202,7 @@ op=dataset.set dataset=tank/media/library property=compression result=done
 
 def unnumbered(line):
     """A line without the number of the job."""
-    return re.sub(r"/run/zfsui/copy/[0-9]+", "/run/zfsui/copy/JOB", line)
+    return re.sub(r"/run/zino/copy/[0-9]+", "/run/zino/copy/JOB", line)
 
 
 def command(line):
@@ -221,7 +221,7 @@ def checker(scenario):
 
 
 def check_report(report, expected):
-    with expect("zfsui ran until it was stopped, and stopped cleanly"):
+    with expect("Zino ran until it was stopped, and stopped cleanly"):
         assert report["running_until_stop"] is True
         equal(report["exit_after_sigterm"], 0)
         equal(report["restart_exits"], [0] * expected.server_restarts)
@@ -230,7 +230,7 @@ def check_report(report, expected):
     with expect("every harness step ran"):
         equal(report["unused_steps"], [])
 
-    with expect("only zfsui's reviewed commands changed storage"):
+    with expect("only Zino's reviewed commands changed storage"):
         equal(report["drift"], [])
         assert report["storage_unchanged"] is True
         equal([command(line) for line in report["allowed_writes"]], expected.writes)
@@ -244,7 +244,7 @@ def check_report(report, expected):
     with expect("no secret was logged"):
         assert report["password_logged"] is False and report["key_logged"] is False
 
-    with expect("zfsui made no outgoing connection"):
+    with expect("Zino made no outgoing connection"):
         assert report["traced_calls"] > 0
         equal(report["outgoing"], 0)
 

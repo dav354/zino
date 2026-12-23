@@ -2,10 +2,10 @@
 set -euo pipefail
 
 # Never create accounts outside the disposable guest.
-[[ $(</sys/class/dmi/id/product_serial) == zfsui-lab ]]
-[[ -c /dev/virtio-ports/org.zfsui.progress && -c /dev/virtio-ports/org.zfsui.report ]]
+[[ $(</sys/class/dmi/id/product_serial) == zino-lab ]]
+[[ -c /dev/virtio-ports/org.zino.progress && -c /dev/virtio-ports/org.zino.report ]]
 trap 'systemctl --no-block poweroff' EXIT
-exec >/dev/virtio-ports/org.zfsui.progress 2>&1
+exec >/dev/virtio-ports/org.zino.progress 2>&1
 trap 'echo "Guest setup failed at line $LINENO"' ERR
 export LC_ALL=C
 systemctl is-active --quiet systemd-user-sessions.service
@@ -51,7 +51,7 @@ probe_binding() {
     wrong) input=wrong-${secret[$caller]} ;;
     empty) input= ;;
     esac
-    output=$(printf '%s\n' "$input" | runuser -u "$caller" -- /usr/local/bin/zfsui-pam-check 2>&1 || true)
+    output=$(printf '%s\n' "$input" | runuser -u "$caller" -- /usr/local/bin/zino-pam-check 2>&1 || true)
     jq -n --arg caller "$caller" --arg password "$password" --arg expected "$expected" --arg output "$output" \
         '{caller: $caller, password: $password, expected: $expected, output: $output}'
 }
@@ -66,7 +66,7 @@ probe_binding() {
     touch /etc/nologin
     probe_binding alice correct Denied
     rm /etc/nologin
-    jq -n --arg output "$(printf 'x\n' | /usr/local/bin/zfsui-pam-check 2>&1 || true)" \
+    jq -n --arg output "$(printf 'x\n' | /usr/local/bin/zino-pam-check 2>&1 || true)" \
         '{caller: "root", password: "any", expected: "account:Root", output: $output}'
 } >binding.json
 
@@ -74,7 +74,7 @@ probe_binding() {
 printf '%s\n' 'auth required pam_debug.so auth=authinfo_unavail' 'account required pam_deny.so' >unavailable
 probe_access() {
     local caller=$1 scenario=$2
-    local -a command=(setpriv --reuid="$caller" --regid="$caller" --init-groups /usr/local/bin/zfsui-access-check "$scenario")
+    local -a command=(setpriv --reuid="$caller" --regid="$caller" --init-groups /usr/local/bin/zino-access-check "$scenario")
     if [[ $scenario == unavailable ]]; then
         command=(unshare --mount --propagation private sh -ec '
             mount --bind unavailable /etc/pam.d/login
@@ -96,11 +96,11 @@ probe_access() {
     probe_access alice logout
 } >access.json
 
-# A module that never answers must not keep zfsui from stopping.
+# A module that never answers must not keep Zino from stopping.
 echo 'auth required pam_exec.so /usr/bin/sleep 600' >hanging
 cat >hang.sh <<'EOF'
 mount --bind hanging /etc/pam.d/login
-setpriv --reuid=alice --regid=alice --init-groups env -u SUDO_UID zfsui serve --read-only &
+setpriv --reuid=alice --regid=alice --init-groups env -u SUDO_UID zino serve --read-only &
 server=$!
 sleep 1
 curl --silent --max-time 2 --data password=example http://127.0.0.1:8080/login || test $? = 28
@@ -132,4 +132,4 @@ jq -n --arg pam "$(dpkg-query -W -f '${Version}' libpam-modules)" --arg chkpwd "
     '{libpam_modules: $pam, unix_chkpwd: $chkpwd, secrets_in_journal: false, probes: $probes,
       rustc: $rustc, binding: $binding, access: $access, hanging: $hanging,
       pam_d: {login: $login, other: $other, "common-auth": $auth, "common-account": $account}}' \
-    >/dev/virtio-ports/org.zfsui.report
+    >/dev/virtio-ports/org.zino.report

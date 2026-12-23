@@ -1,4 +1,4 @@
-"""Native dataset operations in the disposable Debian guest, not the zfsui helper."""
+"""Native dataset operations in the disposable Debian guest, not the Zino helper."""
 
 import copy
 import re

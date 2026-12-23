@@ -74,4 +74,4 @@ The explorer SHALL replace, offline, online, attach and detach devices, add VDEV
 #### Scenario: Interrupted work
 
 - **WHEN** the host restarts during a resilver or expansion
-- **THEN** the task panel shows the native state after the restart and never reports completion zfsui did not observe
+- **THEN** the task panel shows the native state after the restart and never reports completion Zino did not observe

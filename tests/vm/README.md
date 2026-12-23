@@ -4,18 +4,18 @@ From the repository root on x86_64 Linux with access to KVM, run as a regular us
 
 ```sh
 nix develop .#lab -c tests/vm/capture.py all        # every scenario, three guests at once
-nix develop .#lab -c tests/vm/capture.py e2e        # zfsui serve against Playwright
+nix develop .#lab -c tests/vm/capture.py e2e        # zino serve against Playwright
 nix develop .#lab -c tests/vm/capture.py e2e-keys   # one browser scenario
 nix develop .#lab -c tests/vm/capture.py zfs pam    # native probes, see below
 ```
 
 One scenario prints its report. Several print one object with a report for each.
 
-This is a lab command, not part of zfsui. Each guest gets four virtual CPUs and 4 GiB of RAM; lower `--jobs` on a small machine. The first run needs network access: it downloads Debian's [generic amd64 cloud image](https://cloud.debian.org/images/cloud/trixie/20261217-2695/) into the Nix store. The runner pins its SHA-512 digest. `generic` uses the regular Debian kernel rather than the cloud kernel.
+This is a lab command, not part of Zino. Each guest gets four virtual CPUs and 4 GiB of RAM; lower `--jobs` on a small machine. The first run needs network access: it downloads Debian's [generic amd64 cloud image](https://cloud.debian.org/images/cloud/trixie/20261217-2695/) into the Nix store. The runner pins its SHA-512 digest. `generic` uses the regular Debian kernel rather than the cloud kernel.
 
-The first run also [prepares an image](prepare-image.sh): it boots that Debian image once, installs matching kernel headers, OpenZFS and the build tools with `contrib` enabled, and keeps the disk of about 3 GB under `~/.cache/zfsui-lab`. Building the kernel module takes most of that time. The file name contains a hash of the Debian image and the preparation script, so changing either builds a new image; delete old ones when you no longer need them. The repositories are live, so use `--rebuild-image` to pick up newer packages on purpose. If the kernel headers disappear, review a newer image and its checksum together rather than building for another kernel.
+The first run also [prepares an image](prepare-image.sh): it boots that Debian image once, installs matching kernel headers, OpenZFS and the build tools with `contrib` enabled, and keeps the disk of about 3 GB under `~/.cache/zino-lab`. Building the kernel module takes most of that time. The file name contains a hash of the Debian image and the preparation script, so changing either builds a new image; delete old ones when you no longer need them. The repositories are live, so use `--rebuild-image` to pick up newer packages on purpose. If the kernel headers disappear, review a newer image and its checksum together rather than building for another kernel.
 
-Scenarios that need zfsui start from a second, thin image with [zfsui built](build-zfsui.sh) offline from the working tree. A change to the crates builds a new one; the runner keeps the latest three.
+Scenarios that need Zino start from a second, thin image with [Zino built](build-zino.sh) offline from the working tree. A change to the crates builds a new one; the runner keeps the latest three.
 
 Each run boots a fresh QCOW2 overlay and never writes to an image. A NoCloud seed supplies the scenario's guest script. The ZFS module does not load at boot; each scenario loads it with its own parameters.
 
@@ -73,7 +73,7 @@ No test password appeared in the journal. Both stacks reach `pam_unix.so nullok`
 
 ### The in-tree binding
 
-The runner copies the Git-tracked working tree and vendored crates into the seed. The [build image](build-zfsui.sh) contains the [`pam-check` example](../../crates/zfsui/examples/pam-check.rs), built offline with Debian's `rustc-web` (Rust 1.96.0 in the latest run), without Nix, then runs it as each account. It uses the [foreground login policy](../../docs/decisions/0013-foreground-login.md): the invoking account and the `login` service.
+The runner copies the Git-tracked working tree and vendored crates into the seed. The [build image](build-zino.sh) contains the [`pam-check` example](../../crates/zino/examples/pam-check.rs), built offline with Debian's `rustc-web` (Rust 1.96.0 in the latest run), without Nix, then runs it as each account. It uses the [foreground login policy](../../docs/decisions/0013-foreground-login.md): the invoking account and the `login` service.
 
 | Caller and input                          | Output         |
 | ----------------------------------------- | -------------- |
@@ -89,13 +89,13 @@ The runner checks each output against the expected prefix. Before forwarding a r
 
 ### HTTP access with real PAM
 
-The same `capture.py pam` run uses [`access-check`](../../crates/zfsui/examples/access-check.rs). It sends requests through the real Axum router in the guest without opening a network port. Any attempt to query storage fails the test. The `access` array records seven successful checks:
+The same `capture.py pam` run uses [`access-check`](../../crates/zino/examples/access-check.rs). It sends requests through the real Axum router in the guest without opening a network port. Any attempt to query storage fails the test. The `access` array records seven successful checks:
 
 - Locked, expired and password-change-required accounts each received HTTP 401 and no session cookie.
 - A private mount namespace gave one process a `login` stack with `pam_debug.so auth=authinfo_unavail`. It received HTTP 503 and no session cookie. The next login used the original stack.
 - Three successful logins as `alice` tested idle expiry, absolute expiry and logout. Each replay of the original cookie received HTTP 401 from `GET /api/v1/pools`.
 
-The expiry cases set one timeout to zero in the test app. They exercise rejection immediately after login, not a wall-clock wait. The [session tests](../../crates/zfsui/src/session.rs) cover activity and time boundaries. The production server exposes no timeout override.
+The expiry cases set one timeout to zero in the test app. They exercise rejection immediately after login, not a wall-clock wait. The [session tests](../../crates/zino/src/session.rs) cover activity and time boundaries. The production server exposes no timeout override.
 
 ## Browser tests without a guest
 
@@ -104,7 +104,7 @@ nix develop .#lab -c cargo build --locked --example nas
 nix develop .#lab -c playwright test --config tests/e2e/playwright.config.js
 ```
 
-Playwright starts the [invented NAS](../../crates/zfsui/examples/nas.rs) on `127.0.0.1:18082`, signs in once and runs the [workspace tests](../e2e/workspace.spec.js). To look around yourself, run `target/debug/examples/nas 8080` and sign in with `correct`.
+Playwright starts the [invented NAS](../../crates/zino/examples/nas.rs) on `127.0.0.1:18082`, signs in once and runs the [workspace tests](../e2e/workspace.spec.js). To look around yourself, run `target/debug/examples/nas 8080` and sign in with `correct`.
 
 ## The explorer end to end
 
@@ -114,17 +114,17 @@ Playwright starts the [invented NAS](../../crates/zfsui/examples/nas.rs) on `127
 | ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `e2e-explorer`     | Read-only mode: sign-in, inventory, external changes, denied access, a scrub over SSH across a restart of `serve`, local commands, history, an active unit and an empty host                          |
 | `e2e-maintenance`  | Scrub and TRIM with and without scripts, a plan made stale over SSH, socket peers, a read-only helper and a stopped one                                                                               |
-| `e2e-datasets`     | Grant boundary, `zfsui plan`, snapshots, properties, creation, recursive reset, clone and a replaced grant root                                                                                       |
+| `e2e-datasets`     | Grant boundary, `zino plan`, snapshots, properties, creation, recursive reset, clone and a replaced grant root                                                                                        |
 | `e2e-lifecycle`    | Comparison, refused and verified file restores, destruction, holds, bookmarks, deferred origins and rollback                                                                                          |
 | `e2e-keys`         | Encrypted creation, load, unload and change with passphrases and a key file, without key material in pages, logs, arguments, history or the journal                                                   |
 | `e2e-files`        | Existing files copied to a new record size with a busy writer, a waiting reader and a stop, then compressed anew, with hard links, ACLs, attributes, owners and times compared                        |
 | `e2e-interruption` | A native write outlives a helper stopped by Ctrl-C, a closed terminal or SIGKILL, and the next helper refuses a second write ([ADR 0035](../../docs/decisions/0035-writes-survive-helper-restart.md)) |
 
-The guest creates `tank` and an account `alice` with a random password shared only with Playwright, and starts `zfsui serve` as `alice` on the forwarded port. `socat` stands in for an SSH tunnel: QEMU forwards the host port to it, and it connects to zfsui's loopback listener. The guest then reads `zpool list -jp` as root, independently of zfsui, and hands that reading to the host.
+The guest creates `tank` and an account `alice` with a random password shared only with Playwright, and starts `zino serve` as `alice` on the forwarded port. `socat` stands in for an SSH tunnel: QEMU forwards the host port to it, and it connects to Zino's loopback listener. The guest then reads `zpool list -jp` as root, independently of Zino, and hands that reading to the host.
 
 [Playwright](../e2e/explorer.spec.js) runs Chromium on the host. It checks that anonymous visitors get only the sign-in form and a 401 from the API, that a wrong password creates no session, and that the table, its exact byte counts, the binary units and the API all match the root reading. Signed in, it reads `GET /api/v1/inventory` as `alice` and checks that every section has data and that pool and dataset GUIDs match across sections. It follows the tree to the pool page and the root dataset and compares the VDEV states, GUID and mount state with that response. In read-only mode it also checks that the only form is sign-out, that maintenance posts return 403 and unsupported writes return 404 or 405, that a cross-origin post is refused and that sign-out ends the session.
 
-Playwright changes the guest through fixed harness steps, one method each in the scenario class. It writes a step name to the `control` FIFO, the guest runs the matching commands as root and replies with root readings from the same queries zfsui uses. Any other name ends the loop. A step that Playwright never names fails the run.
+Playwright changes the guest through fixed harness steps, one method each in the scenario class. It writes a step name to the `control` FIFO, the guest runs the matching commands as root and replies with root readings from the same queries Zino uses. Any other name ends the loop. A step that Playwright never names fails the run.
 
 The runner limits disk reads to 2 MiB/s and the guest limits in-flight scrub I/O so the scrub lasts past the restart. For TRIM the guest adds a `dm-delay` mapping over `vdb` with a 10 ms write delay, 128 KiB TRIM extents and a queue limit of one. This keeps discards observable without adding rate options to the helper. The guest uses a temporary loopback SSH listener and a guest-only key restricted to `zpool scrub tank`. No SSH port is forwarded. The harness stops that listener after each SSH command. Inventory steps allow two seconds for the previous shared reading to expire.
 
@@ -132,7 +132,7 @@ The local commands must match the root reading of the same step, refuse root and
 
 After each `serve` listener opens, the harness attaches `strace` to the process and its descendants. It counts IP destinations in `connect`, `sendto` and `sendmsg`, without exporting addresses or payloads. The check excludes startup before attachment. The browser test advances the page clock and simulates hidden visibility to check keepalives. Separate router tests exercise the actual session deadlines.
 
-A failure of a single query cannot be induced on this guest without replacing system tools. [Router tests](../../crates/zfsui/tests/web.rs) cover partial inventories with fixture data.
+A failure of a single query cannot be induced on this guest without replacing system tools. [Router tests](../../crates/zino/tests/web.rs) cover partial inventories with fixture data.
 
 ## Task observation for 0.2
 
@@ -180,19 +180,19 @@ All reads succeeded with empty stderr. The run does not cover other kernels, con
 
 `capture.py helper` boots [the helper guest](helper-guest.sh) on the same image with `tank` on the throttled `vdb`. `alice` may run anything with `sudo` without a password; `bob` may run only `/usr/bin/env`, as a narrow helper rule would allow. Each probe runs with a 30-second limit. The runner checks the report with [the helper check](../checks/helper.py), which also validates the saved [helper.json](../fixtures/debian-13/openzfs-2.3.9/helper.json).
 
-| Question                    | Observation                                                                                                                                                                                                                                                                                                                  |
-| --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| What does sudo pass on?     | sudo 1.9.16p2 runs as root with `SUDO_UID=1001`, `SUDO_USER=alice` and a reset `PATH`.                                                                                                                                                                                                                                       |
-| Can the caller change that? | With `ALL`, sudo implies `SETENV`: `sudo ZFSUI_EVIL=1 …`, `--preserve-env=PATH` and even `SUDO_UID=1002 SUDO_USER=bob` reached the root process. With the narrow rule, sudo refused `ZFSUI_EVIL` and `SUDO_UID` and every other command.                                                                                     |
-| Who reaches the socket?     | A root process created `/run/zfsui/1001.sock` (directory `0755 root`, socket `0600 alice`). `alice` connected and `SO_PEERCRED` reported UID 1001. `bob` got `Permission denied`. Root connected and was refused after `SO_PEERCRED` reported UID 0. `alice` could not remove the socket, and the server removed it on exit. |
-| Which commands need root?   | As `alice`, `zpool scrub` and `zpool trim` were denied; `zpool status -jpt` worked. As root, start, pause, resume and stop changed `scan_stats` as in the [task lab](#task-observation-for-02), and TRIM moved `ACTIVE`, `SUSPENDED`, `ACTIVE`, `CANCELED`.                                                                  |
-| How does `zpool` refuse?    | A second scrub, a second pause, stopping without a scrub and cancelling without a TRIM all exit non-zero with a reason. `zpool scrub -- -h` reports that a name must begin with a letter.                                                                                                                                    |
+| Question                    | Observation                                                                                                                                                                                                                                                                                                                 |
+| --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| What does sudo pass on?     | sudo 1.9.16p2 runs as root with `SUDO_UID=1001`, `SUDO_USER=alice` and a reset `PATH`.                                                                                                                                                                                                                                      |
+| Can the caller change that? | With `ALL`, sudo implies `SETENV`: `sudo ZINO_EVIL=1 …`, `--preserve-env=PATH` and even `SUDO_UID=1002 SUDO_USER=bob` reached the root process. With the narrow rule, sudo refused `ZINO_EVIL` and `SUDO_UID` and every other command.                                                                                      |
+| Who reaches the socket?     | A root process created `/run/zino/1001.sock` (directory `0755 root`, socket `0600 alice`). `alice` connected and `SO_PEERCRED` reported UID 1001. `bob` got `Permission denied`. Root connected and was refused after `SO_PEERCRED` reported UID 0. `alice` could not remove the socket, and the server removed it on exit. |
+| Which commands need root?   | As `alice`, `zpool scrub` and `zpool trim` were denied; `zpool status -jpt` worked. As root, start, pause, resume and stop changed `scan_stats` as in the [task lab](#task-observation-for-02), and TRIM moved `ACTIVE`, `SUSPENDED`, `ACTIVE`, `CANCELED`.                                                                 |
+| How does `zpool` refuse?    | A second scrub, a second pause, stopping without a scrub and cancelling without a TRIM all exit non-zero with a reason. `zpool scrub -- -h` reports that a name must begin with a letter.                                                                                                                                   |
 
-Consequences for the helper: identify the operator by `SUDO_UID` but print it at startup, because a full sudo rule lets the caller choose it; recommend a rule for `zfsui helper` alone; clear the environment and use absolute paths for every command; check `SO_PEERCRED` in addition to the socket mode, because root passes the mode.
+Consequences for the helper: identify the operator by `SUDO_UID` but print it at startup, because a full sudo rule lets the caller choose it; recommend a rule for `zino helper` alone; clear the environment and use absolute paths for every command; check `SO_PEERCRED` in addition to the socket mode, because root passes the mode.
 
 ## Dataset writes for 0.3
 
-`capture.py datasets` runs [native commands](datasets-guest.sh) in a fresh Debian 13 guest. It does not run a dataset-capable zfsui helper. The [fixture check](../checks/datasets.py) compares successful reads, refusals and state transitions in both the live report and the [saved capture](../fixtures/debian-13/openzfs-2.3.9/datasets.json). Each probe records the user, argv, exit code and both output streams. Guest setup commands are not probes.
+`capture.py datasets` runs [native commands](datasets-guest.sh) in a fresh Debian 13 guest. It does not run a dataset-capable zino helper. The [fixture check](../checks/datasets.py) compares successful reads, refusals and state transitions in both the live report and the [saved capture](../fixtures/debian-13/openzfs-2.3.9/datasets.json). Each probe records the user, argv, exit code and both output streams. Guest setup commands are not probes.
 
 On kernel `6.12.122+deb13-amd64` and OpenZFS 2.3.9, `alice` and root got the same JSON for the following readings. `alice` could not run `zfs snapshot`, `set` or `inherit` without delegation. The denied `set` exited 255, the other two exited 1. Treat any nonzero exit as a failure.
 
@@ -234,7 +234,7 @@ On kernel `6.12.122+deb13-amd64` and OpenZFS 2.3.9:
 
 ## Pools and disks for 0.6
 
-[`pools-probe.sh`](pools-probe.sh) records how OpenZFS, util-linux, sudo and smartctl behave for [pool management](../../openspec/changes/add-pool-management/design.md#probe-results). It runs outside `capture.py`, in a disposable QEMU guest with 16 SCSI data disks in slots 1 to 16 and the serials `zfsui-01` to `zfsui-16`. Disks 13 and 14 are larger, 15 is 512e and 16 is 4Kn. The script refuses any other machine and **erases these disks**. It also creates the user `alice` and temporary sudo rules, so take a snapshot first. The guest needs `jq`, `smartmontools`, `lvm2`, `mdadm`, `nfs-kernel-server`, `psmisc` and `parted`.
+[`pools-probe.sh`](pools-probe.sh) records how OpenZFS, util-linux, sudo and smartctl behave for [pool management](../../openspec/changes/add-pool-management/design.md#probe-results). It runs outside `capture.py`, in a disposable QEMU guest with 16 SCSI data disks in slots 1 to 16 and the serials `zino-01` to `zino-16`. Disks 13 and 14 are larger, 15 is 512e and 16 is 4Kn. The script refuses any other machine and **erases these disks**. It also creates the user `alice` and temporary sudo rules, so take a snapshot first. The guest needs `jq`, `smartmontools`, `lvm2`, `mdadm`, `nfs-kernel-server`, `psmisc` and `parted`.
 
 ```sh
 sudo bash pools-probe.sh RESULTS inventory create import export devices sudo smart
@@ -242,10 +242,10 @@ sudo bash pools-probe.sh RESULTS inventory create import export devices sudo sma
 
 Each section writes `RESULTS/SECTION.json`. These steps need the hypervisor:
 
-| Step                              | Before                                                             | On the hypervisor                                                               | After                                                                                               |
-| --------------------------------- | ------------------------------------------------------------------ | ------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
-| Export with a zvol in use         | `hang-opened`, `hang-mounted` or `hang-swap`, one at a time        | Reset the guest                                                                 | Any section cleans up                                                                               |
-| Interrupted resilver or expansion | `hold-resilver` or `hold-expand`                                   | Reset the guest                                                                 | `state`, then set the module parameter in `/etc/modprobe.d/zfsui-probe.conf` to 0 and `state` again |
-| Pulled, returned and swapped disk | Add disks in slots 17 and 18, create a mirror `probe-pull` on them | Unplug slot 18, plug it in again, then plug in a new volume with another serial | `state` after each step; repeat with an idle pool                                                   |
+| Step                              | Before                                                             | On the hypervisor                                                               | After                                                                                              |
+| --------------------------------- | ------------------------------------------------------------------ | ------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| Export with a zvol in use         | `hang-opened`, `hang-mounted` or `hang-swap`, one at a time        | Reset the guest                                                                 | Any section cleans up                                                                              |
+| Interrupted resilver or expansion | `hold-resilver` or `hold-expand`                                   | Reset the guest                                                                 | `state`, then set the module parameter in `/etc/modprobe.d/zino-probe.conf` to 0 and `state` again |
+| Pulled, returned and swapped disk | Add disks in slots 17 and 18, create a mirror `probe-pull` on them | Unplug slot 18, plug it in again, then plug in a new volume with another serial | `state` after each step; repeat with an idle pool                                                  |
 
 `state` only reads and accepts a missing or swapped disk.

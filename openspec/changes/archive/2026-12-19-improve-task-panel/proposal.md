@@ -8,7 +8,7 @@ Checking a scrub's journal entries currently takes the operator away from the se
 
 ## What Changes
 
-- Offer Tasks and History in the bottom panel. Keep live tasks up to date while the operator reads the existing ZED and systemd history. Keep the full [History page](../../../../crates/zfsui/templates/history.html) available without JavaScript.
+- Offer Tasks and History in the bottom panel. Keep live tasks up to date while the operator reads the existing ZED and systemd history. Keep the full [History page](../../../../crates/zino/templates/history.html) available without JavaScript.
 - Let operators collapse, expand and resize the panel with a pointer or keyboard. Keep the connection status visible.
 - Remember height and collapsed state in the current browser tab. On navigation or reload select Tasks. Load inline history only when requested.
 

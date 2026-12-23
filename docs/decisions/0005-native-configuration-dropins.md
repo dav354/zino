@@ -4,7 +4,7 @@
 
 ## Context
 
-A hand-written Samba configuration may use ordered includes, variables and settings zfsui cannot safely round-trip. Other tools may manage adjacent exports and service overrides.
+A hand-written Samba configuration may use ordered includes, variables and settings Zino cannot safely round-trip. Other tools may manage adjacent exports and service overrides.
 
 ## Decision
 

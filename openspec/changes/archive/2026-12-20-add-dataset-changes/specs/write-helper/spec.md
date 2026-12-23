@@ -6,7 +6,7 @@ The helper SHALL allow dataset operations only for an explicitly selected existi
 
 #### Scenario: Existing sudo rule
 
-- **WHEN** the operator can invoke only `zfsui helper` and `zfsui helper --read-only` through sudo
+- **WHEN** the operator can invoke only `zino helper` and `zino helper --read-only` through sudo
 - **THEN** neither command accepts a dataset write even from the authorized UID, and the original maintenance permissions are unchanged
 
 #### Scenario: Missing or invalid scope

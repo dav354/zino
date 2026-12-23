@@ -11,6 +11,6 @@
 
 ## 3. Acceptance
 
-- [x] 3.1 Compare native guest readings with two authenticated dashboards under load. Confirm only dashboard subscriptions trigger collection, no outbound monitoring traffic and no storage changes by zfsui.
+- [x] 3.1 Compare native guest readings with two authenticated dashboards under load. Confirm only dashboard subscriptions trigger collection, no outbound monitoring traffic and no storage changes by Zino.
 - [x] 3.2 Run project checks. Record both scenario maps, observed collection cost and unverified cases in [evidence.md](evidence.md). Update preview and API docs and request review.
 - [x] 3.3 After merge, archive and reconcile specs and links.

@@ -2,10 +2,10 @@
 set -euo pipefail
 
 # Installs everything the scenarios need. capture.py keeps the resulting disk.
-[[ $(</sys/class/dmi/id/product_serial) == zfsui-lab ]]
-[[ -c /dev/virtio-ports/org.zfsui.progress && -c /dev/virtio-ports/org.zfsui.report ]]
+[[ $(</sys/class/dmi/id/product_serial) == zino-lab ]]
+[[ -c /dev/virtio-ports/org.zino.progress && -c /dev/virtio-ports/org.zino.report ]]
 trap 'systemctl --no-block poweroff' EXIT
-exec >/dev/virtio-ports/org.zfsui.progress 2>&1
+exec >/dev/virtio-ports/org.zino.progress 2>&1
 trap 'echo "Image preparation failed at line $LINENO"' ERR
 export DEBIAN_FRONTEND=noninteractive LC_ALL=C
 printf 'deb https://deb.debian.org/debian trixie contrib\n' >/etc/apt/sources.list.d/zfs.list
@@ -24,4 +24,4 @@ packages=$(dpkg-query -W -f '${Package} ${Version}\n' zfs-dkms zfsutils-linux ca
 cloud-init clean --logs --machine-id
 sync
 jq -n --arg kernel "$(uname -r)" --arg packages "$packages" \
-    '{prepared: true, kernel: $kernel, packages: ($packages | split("\n"))}' >/dev/virtio-ports/org.zfsui.report
+    '{prepared: true, kernel: $kernel, packages: ($packages | split("\n"))}' >/dev/virtio-ports/org.zino.report

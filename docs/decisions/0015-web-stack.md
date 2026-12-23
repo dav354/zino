@@ -8,7 +8,7 @@ The next 0.0.1 steps need an HTTP listener, a login form, in-memory sessions per
 
 ## Decision
 
-- Use `axum` 0.8, `tokio` 1 and `askama` 0.16 in `crates/zfsui`. Enable only the features the explorer uses: HTTP/1, forms, JSON, process, time, signal and a current-thread or small multi-threaded runtime.
+- Use `axum` 0.8, `tokio` 1 and `askama` 0.16 in `crates/zino`. Enable only the features the explorer uses: HTTP/1, forms, JSON, process, time, signal and a current-thread or small multi-threaded runtime.
 - Set `rust-version` to 1.89, for the file locks of the standard library. Raise it when a dependency needs it or the standard library replaces unsafe code, as long as `rustc-web` in Debian 13 meets it. Develop with the pinned toolchain from the Nix shell.
 - Build binaries for Debian in a Debian environment with any toolchain that meets `rust-version`. The guest uses `rustc-web` and `cargo-web` from Debian 13 `main` because they need no extra repository.
 - Escape all HTML through Askama templates. Embed templates and static assets in the binary.
@@ -17,7 +17,7 @@ The next 0.0.1 steps need an HTTP listener, a login form, in-memory sessions per
 
 ## Alternatives
 
-Limiting ourselves to Debian's default `rustc` 1.85 would pin Askama 0.14 from April 2025 or require hand-written HTML escaping, only to support building from source with that exact package. Nothing in the plan needs that; revisit it if zfsui ever enters the Debian archive. Hyper without Axum needs hand-written routing and extractors. `tower-sessions` adds abstractions over a store we keep in memory anyway.
+Limiting ourselves to Debian's default `rustc` 1.85 would pin Askama 0.14 from April 2025 or require hand-written HTML escaping, only to support building from source with that exact package. Nothing in the plan needs that; revisit it if Zino ever enters the Debian archive. Hyper without Axum needs hand-written routing and extractors. `tower-sessions` adds abstractions over a store we keep in memory anyway.
 
 ## Consequences
 

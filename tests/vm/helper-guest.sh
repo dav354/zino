@@ -2,13 +2,13 @@
 set -euo pipefail
 
 # Never touch storage or accounts outside the disposable guest.
-[[ $(</sys/class/dmi/id/product_serial) == zfsui-lab ]]
-[[ -c /dev/virtio-ports/org.zfsui.progress && -c /dev/virtio-ports/org.zfsui.report ]]
+[[ $(</sys/class/dmi/id/product_serial) == zino-lab ]]
+[[ -c /dev/virtio-ports/org.zino.progress && -c /dev/virtio-ports/org.zino.report ]]
 trap 'systemctl --no-block poweroff' EXIT
-exec >/dev/virtio-ports/org.zfsui.progress 2>&1
+exec >/dev/virtio-ports/org.zino.progress 2>&1
 trap 'echo "Guest setup failed at line $LINENO"' ERR
-[[ $(</sys/block/vdb/serial) == zfsui-pool ]]
-[[ $(</sys/block/vdc/serial) == zfsui-mirror1 ]]
+[[ $(</sys/block/vdb/serial) == zino-pool ]]
+[[ $(</sys/block/vdc/serial) == zino-mirror1 ]]
 export LC_ALL=C
 modprobe zfs
 udevadm settle
@@ -16,8 +16,8 @@ udevadm settle
 useradd --create-home --shell /bin/bash alice
 useradd --create-home --shell /bin/bash bob
 # alice may run anything; bob only one fixed command, as a narrow helper rule would allow.
-printf 'alice ALL=(root) NOPASSWD: ALL\nbob ALL=(root) NOPASSWD: /usr/bin/env\n' >/etc/sudoers.d/zfsui-lab
-chmod 0440 /etc/sudoers.d/zfsui-lab
+printf 'alice ALL=(root) NOPASSWD: ALL\nbob ALL=(root) NOPASSWD: /usr/bin/env\n' >/etc/sudoers.d/zino-lab
+chmod 0440 /etc/sudoers.d/zino-lab
 visudo -cq
 
 cd "$(mktemp -d)"
@@ -49,11 +49,11 @@ echo 'Packages installed; probing sudo'
 # 1. What sudo passes on, and whether the caller can inject environment.
 {
     probe sudo-env alice sudo /usr/bin/env
-    probe sudo-inject alice sudo ZFSUI_EVIL=1 /usr/bin/env
+    probe sudo-inject alice sudo ZINO_EVIL=1 /usr/bin/env
     probe sudo-preserve alice sudo --preserve-env=PATH /usr/bin/env
     probe sudo-forge alice sudo SUDO_UID=1002 SUDO_USER=bob /usr/bin/env
     probe sudo-narrow bob sudo -n /usr/bin/env
-    probe sudo-narrow-inject bob sudo -n ZFSUI_EVIL=1 /usr/bin/env
+    probe sudo-narrow-inject bob sudo -n ZINO_EVIL=1 /usr/bin/env
     probe sudo-narrow-forge bob sudo -n SUDO_UID=1001 /usr/bin/env
     probe sudo-narrow-other bob sudo -n /usr/bin/id
     probe sudo-uid alice sudo /usr/bin/id -u
@@ -63,8 +63,8 @@ echo 'Packages installed; probing sudo'
 cat >server.py <<'PY'
 import os, socket, struct, sys
 alice = int(sys.argv[1])
-os.makedirs("/run/zfsui", mode=0o755, exist_ok=True)
-path = f"/run/zfsui/{alice}.sock"
+os.makedirs("/run/zino", mode=0o755, exist_ok=True)
+path = f"/run/zino/{alice}.sock"
 if os.path.exists(path):
     os.unlink(path)
 srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -99,7 +99,7 @@ except OSError as e:
 print(s.recv(64).decode().strip())
 PY
 alice=$(id -u alice)
-sock=/run/zfsui/$alice.sock
+sock=/run/zino/$alice.sock
 python3 server.py "$alice" 2 >server.out &
 server=$!
 for _ in {1..50}; do
@@ -107,7 +107,7 @@ for _ in {1..50}; do
     sleep 0.1
 done
 {
-    probe socket-stat root /usr/bin/stat -c '%a %U %G' /run/zfsui "$sock"
+    probe socket-stat root /usr/bin/stat -c '%a %U %G' /run/zino "$sock"
     probe connect-alice alice /usr/bin/python3 client.py "$sock"
     probe connect-bob bob /usr/bin/python3 client.py "$sock"
     # The socket still exists here; alice must not be able to remove or replace it.
@@ -153,4 +153,4 @@ jq -n --arg kernel "$(uname -r)" --arg zfs "$(zfs version | tr '\n' ' ')" --arg 
     --argjson alice "$alice" --rawfile server server.log \
     --slurpfile sudo sudo.jsonl --slurpfile socket socket.jsonl --slurpfile zpool zpool.jsonl \
     '{kernel: $kernel, zfs: $zfs, sudo_version: $sudo_version, alice: $alice, server: $server,
-      sudo: $sudo, socket: $socket, zpool: $zpool}' >/dev/virtio-ports/org.zfsui.report
+      sudo: $sudo, socket: $socket, zpool: $zpool}' >/dev/virtio-ports/org.zino.report

@@ -8,8 +8,8 @@ An operator checking a running scrub over SSH should not need a browser, a secon
 
 ## What Changes
 
-- `zfsui status` prints OpenZFS versions and imported pool health and space.
-- `zfsui tasks` lists currently observable work, native terminal states and recent maintenance history. `zfsui tasks follow` keeps reporting changes until interrupted.
+- `zino status` prints OpenZFS versions and imported pool health and space.
+- `zino tasks` lists currently observable work, native terminal states and recent maintenance history. `zino tasks follow` keeps reporting changes until interrupted.
 - Reuse the native readers under the [local account](../../../../docs/decisions/0019-local-monitoring-cli.md). No remote client, write controls, `doctor` or stable scripting format.
 
 ## Capabilities
@@ -24,4 +24,4 @@ An operator checking a running scrub over SSH should not need a browser, a secon
 
 ## Impact
 
-Extend [startup](../../../../crates/zfsui/src/main.rs), tests and the [CLI guide](../../../../docs/CLI.md). No new host operations or runtime dependencies. See [design](design.md) and [tasks](tasks.md).
+Extend [startup](../../../../crates/zino/src/main.rs), tests and the [CLI guide](../../../../docs/CLI.md). No new host operations or runtime dependencies. See [design](design.md) and [tasks](tasks.md).

@@ -140,7 +140,7 @@ test("the helper checks peers, refuses a pending write after restart and leaves 
     .locator("main")
     .getByRole("button", { name: "Start scrub" })
     .click();
-  await expect(page.getByRole("alert")).toContainText("sudo zfsui helper");
+  await expect(page.getByRole("alert")).toContainText("sudo zino helper");
   await expect(page.getByRole("button", { name: "Apply" })).toHaveCount(0);
   expect((await inventory(page)).status).toBe(200);
   expect((await tasks(page)).tasks).not.toHaveLength(0);
@@ -161,11 +161,11 @@ test("the disk pages show what smartctl reads as root", async ({ page }) => {
   const health = page.locator('[data-section="health"]');
   await devices.getByRole("link", { name: "sda", exact: true }).click();
   await expect(page.locator("h1")).toHaveText("sda");
-  await expect(page.locator("main")).toContainText("serial number zfsui-ata");
+  await expect(page.locator("main")).toContainText("serial number zino-ata");
   await expect(health).toContainText(`${read("sda").temperature.current} °C`);
   await page.goBack();
   await devices.getByRole("link", { name: "nvme0n1", exact: true }).click();
-  await expect(page.locator("main")).toContainText("serial number zfsui-nvme");
+  await expect(page.locator("main")).toContainText("serial number zino-nvme");
   const log = read("nvme0n1").nvme_smart_health_information_log;
   await expect(health).toContainText(`${log.temperature} °C`);
   await expect(page.locator("[data-verdict]")).toHaveText("No known problems.");

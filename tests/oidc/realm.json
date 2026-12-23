@@ -7,7 +7,7 @@
   "groups": [{ "name": "nas-viewers" }, { "name": "nas-other" }],
   "clients": [
     {
-      "clientId": "zfsui-lab",
+      "clientId": "zino-lab",
       "enabled": true,
       "publicClient": false,
       "clientAuthenticatorType": "client-secret",

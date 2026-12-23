@@ -8,11 +8,11 @@ Which local account the foreground helper serves and how it checks each requeste
 
 ### Requirement: Helper for the invoking account only
 
-`zfsui helper` SHALL run in the foreground under `sudo`, serve only the account that invoked it over a local socket, persist nothing and refuse to serve root.
+`zino helper` SHALL run in the foreground under `sudo`, serve only the account that invoked it over a local socket, persist nothing and refuse to serve root.
 
 #### Scenario: Started through sudo
 
-- **WHEN** `alice` runs `sudo zfsui helper`
+- **WHEN** `alice` runs `sudo zino helper`
 - **THEN** a socket reachable only by `alice` appears, a request from `alice`'s `serve` is answered and the socket disappears when the helper stops
 
 #### Scenario: Wrong peer or no sudo
@@ -50,7 +50,7 @@ The helper SHALL allow dataset operations only for an explicitly selected existi
 
 #### Scenario: Existing sudo rule
 
-- **WHEN** the operator can invoke only `zfsui helper` and `zfsui helper --read-only` through sudo
+- **WHEN** the operator can invoke only `zino helper` and `zino helper --read-only` through sudo
 - **THEN** neither command accepts a dataset write even from the authorized UID, and the original maintenance permissions are unchanged
 
 #### Scenario: Missing or invalid scope

@@ -1,4 +1,4 @@
-"""Native dataset lifecycle operations in the disposable Debian guest, not the zfsui helper."""
+"""Native dataset lifecycle operations in the disposable Debian guest, not the Zino helper."""
 
 from . import Probes, decode, equal, expect
 

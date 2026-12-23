@@ -5,4 +5,4 @@
 - **A sleeping disk:** the same fixture answers with the status 3 that `-n standby,3` asks for. No disk was put to sleep for a test.
 - **Not a member:** `smart_data_is_read_for_open_members_only`.
 
-`tests/vm/capture.py e2e-maintenance` reads an emulated SATA disk and an emulated NVMe drive through the helper in a Debian 13 guest and compares the page with `smartctl` run as root. No real disk was read through zfsui.
+`tests/vm/capture.py e2e-maintenance` reads an emulated SATA disk and an emulated NVMe drive through the helper in a Debian 13 guest and compares the page with `smartctl` run as root. No real disk was read through Zino.

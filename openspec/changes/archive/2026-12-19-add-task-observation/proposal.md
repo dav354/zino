@@ -4,7 +4,7 @@
 
 ## Why
 
-An administrator who starts a scrub over SSH should see it in zfsui, close the browser, restart `serve` and find the same scrub again. This is the [0.2 exit criterion](../../../../ROADMAP.md#02--watch-work-happen) and the [vision promise](../../../../VISION.md#promises-worth-testing) that SSH and the UI are peers. The [task observation lab](../../../../tests/vm/README.md#task-observation-for-02) showed which reads an unprivileged account can do. [ADR 0016](../../../../docs/decisions/0016-observe-native-work.md) defines how to use them.
+An administrator who starts a scrub over SSH should see it in Zino, close the browser, restart `serve` and find the same scrub again. This is the [0.2 exit criterion](../../../../ROADMAP.md#02--watch-work-happen) and the [vision promise](../../../../VISION.md#promises-worth-testing) that SSH and the UI are peers. The [task observation lab](../../../../tests/vm/README.md#task-observation-for-02) showed which reads an unprivileged account can do. [ADR 0016](../../../../docs/decisions/0016-observe-native-work.md) defines how to use them.
 
 ## What Changes
 

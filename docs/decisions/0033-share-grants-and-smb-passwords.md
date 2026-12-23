@@ -4,7 +4,7 @@
 
 ## Context
 
-[ADR 0005](0005-native-configuration-dropins.md) says which files zfsui may own, not who may write them. Existing helper grants cover pools and datasets, so an upgrade must not let them publish data on the network. Samba also cannot check Linux password hashes: each SMB user needs an entry in Samba's own password database, and nothing in the plan said who creates it.
+[ADR 0005](0005-native-configuration-dropins.md) says which files Zino may own, not who may write them. Existing helper grants cover pools and datasets, so an upgrade must not let them publish data on the network. Samba also cannot check Linux password hashes: each SMB user needs an entry in Samba's own password database, and nothing in the plan said who creates it.
 
 ## Decision
 

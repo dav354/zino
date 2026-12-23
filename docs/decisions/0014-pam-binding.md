@@ -8,7 +8,7 @@
 
 ## Decision
 
-Write a private module in `crates/zfsui` that declares the five Linux-PAM symbols and links `libpam`. Expose one safe function that takes the service, user name and password and returns success or a denial kind. No new crates.
+Write a private module in `crates/zino` that declares the five Linux-PAM symbols and links `libpam`. Expose one safe function that takes the service, user name and password and returns success or a denial kind. No new crates.
 
 - Keep every `unsafe` block in that module with a comment on the invariant it relies on. Answer only `PAM_PROMPT_ECHO_OFF`; fail the conversation on any other prompt type or a second password prompt. Allocate replies with `calloc` as PAM requires and never free memory PAM owns.
 - Copy the password into a buffer that is zeroed after `pam_end`, including on error paths.

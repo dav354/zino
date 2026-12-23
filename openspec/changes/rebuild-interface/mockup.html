@@ -4,7 +4,7 @@
     name="viewport"
     content="width=device-width,initial-scale=1"
   />
-  <title>zfsui mockup</title>
+  <title>Zino mockup</title>
   <style>
     :root {
       color-scheme: light dark;
@@ -882,7 +882,7 @@
     }
   </style>
   <header>
-    <b>zfsui</b><span class="host">nas01</span
+    <b>Zino</b><span class="host">nas01</span
     ><input
       class="find"
       id="find"
@@ -1761,7 +1761,7 @@ ${tabs([
       },
       {
         st: "Today 13:02",
-        by: "root in zfsui",
+        by: "root in zino",
         what: "Create snapshot",
         on: "tank/documents@before-upgrade",
         r: "Done",
@@ -1782,7 +1782,7 @@ ${tabs([
       },
       {
         st: "Yesterday 18:40",
-        by: "root in zfsui",
+        by: "root in zino",
         what: "Set quota",
         on: "tank/homes/alex",
         r: "Done",
@@ -1806,7 +1806,7 @@ ${tabs([
     const log = (what, on) => {
       tasks.unshift({
         st: "Just now",
-        by: "root in zfsui",
+        by: "root in zino",
         what,
         on,
         r: "Done",
@@ -1900,7 +1900,7 @@ ${tabs([
           if ($("#rw")?.checked) {
             tasks.unshift({
               st: "Just now",
-              by: "root in zfsui",
+              by: "root in zino",
               what: P.rw == 2 ? "Copy files" : "Rewrite files",
               on: n,
               p: 0,
@@ -2121,9 +2121,9 @@ ${tabs([
         () =>
           sf(
             "Keep history for",
-            opt(["1 month", "1 year", "Only while zfsui runs"]),
+            opt(["1 month", "1 year", "Only while Zino runs"]),
             "Uses a fixed amount of space. Older values become averages and peaks.",
-          ) + sf("Stored in", "<code>/var/lib/zfsui/metrics</code>"),
+          ) + sf("Stored in", "<code>/var/lib/zino/metrics</code>"),
       ],
       access: [
         "Access",
@@ -2139,7 +2139,7 @@ ${tabs([
       about: [
         "About",
         () =>
-          sf("zfsui", "<span>0.4 preview</span>") +
+          sf("zino", "<span>0.4 preview</span>") +
           sf("OpenZFS", "<span>2.3.9</span>") +
           sf("System", "<span>Debian 13</span>") +
           sf("Memory", "<span>32 GiB, with ECC</span>"),
@@ -2370,7 +2370,7 @@ ${tabs([
       } else if ((x = q("[data-scrub]"))) {
         tasks.unshift({
           st: "Just now",
-          by: "root in zfsui",
+          by: "root in zino",
           what: "Scrub",
           on: x.dataset.scrub,
           p: 0,

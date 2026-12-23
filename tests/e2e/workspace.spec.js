@@ -114,9 +114,7 @@ test("resize and collapse stay local to the tab across navigation", async ({
   await expand.click();
   await expect(panel).toHaveCSS("height", `${chosen}px`);
   expect(
-    await page.evaluate(() =>
-      JSON.parse(sessionStorage.getItem("zfsui.panel")),
-    ),
+    await page.evaluate(() => JSON.parse(sessionStorage.getItem("zino.panel"))),
   ).toEqual({ height: chosen, collapsed: false });
   await other.reload();
   await expect(other.locator("[data-tasks]")).toHaveCSS(
@@ -142,7 +140,7 @@ for (const mode of ["invalid", "blocked"]) {
   test(`panel still works with ${mode} tab storage`, async ({ page }) => {
     await page.addInitScript((mode) => {
       if (mode === "invalid")
-        sessionStorage.setItem("zfsui.panel", '{"height":-1,"collapsed":true}');
+        sessionStorage.setItem("zino.panel", '{"height":-1,"collapsed":true}');
       else
         Object.defineProperty(window, "sessionStorage", {
           get() {
@@ -766,7 +764,7 @@ for (const mode of ["invalid", "blocked"]) {
     });
     await page.addInitScript((mode) => {
       if (mode === "invalid")
-        sessionStorage.setItem("zfsui.display", '{"theme":"url(x)"}');
+        sessionStorage.setItem("zino.display", '{"theme":"url(x)"}');
       else
         Object.defineProperty(window, "sessionStorage", {
           get() {
@@ -959,10 +957,10 @@ test("properties change together in one dialog with a live command", async ({
   await expect(dialog).toContainText("ran each command");
   // The result reaches the task list on its own.
   const result = page
-    .locator('[data-task^="zfsui-"]')
+    .locator('[data-task^="zino-"]')
     .filter({ hasText: `Change atime and quota on ${media}` });
   await expect(result).toHaveAttribute("data-state", "completed");
-  await expect(result).toContainText("zfsui, account alice");
+  await expect(result).toContainText("Zino, account alice");
   await page.keyboard.press("Escape");
   await expect(page.locator('tr[data-property="quota"]')).toContainText(
     "500.0 GiB",
@@ -1049,9 +1047,9 @@ test("the menu and a snapshot lead to reviewed actions", async ({
   // The other open page hears of it without a reload.
   await expect(
     other
-      .locator('[data-task^="zfsui-"][data-state="completed"]')
+      .locator('[data-task^="zino-"][data-state="completed"]')
       .filter({ hasText: "demo-media/photos@menu" }),
-  ).toContainText("zfsui, account alice");
+  ).toContainText("Zino, account alice");
   await page.keyboard.press("Escape");
   await page.getByRole("link", { name: /^Snapshots/ }).click();
   await page
@@ -1271,7 +1269,7 @@ for (const [appearance, width] of [
   test(`axe finds no barriers in ${appearance} at ${width} pixels`, async ({
     browser,
   }) => {
-    const rules = readFileSync(process.env.ZFSUI_AXE, "utf8");
+    const rules = readFileSync(process.env.ZINO_AXE, "utf8");
     const page = await browser.newPage({
       colorScheme: appearance,
       // Tall enough that nothing is half covered by a scrolling edge.

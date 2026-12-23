@@ -9,7 +9,7 @@ Operators set `sync` for databases, virtual machines and NFS, and need to see wh
 ## What Changes
 
 - Show `sync` with its source and offer it in the property dialog and under **Advanced** when creating a dataset.
-- Warn in the review, in the browser and in `zfsui plan`, when the result is `disabled`.
+- Warn in the review, in the browser and in `zino plan`, when the result is `disabled`.
 - Let the helper set and inherit `sync` within the dataset grant ([ADR 0038](../../../docs/decisions/0038-sync-in-the-dataset-grant.md)).
 - Not in this change: log devices, `logbias` and facts about power-loss protection.
 

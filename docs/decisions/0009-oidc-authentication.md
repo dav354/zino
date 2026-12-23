@@ -22,6 +22,6 @@ The [isolated Keycloak trial](../../openspec/changes/archive/2026-12-20-explore-
 
 - A local session outlives a revocation at the provider until it expires. Choose short sessions, a check back with the provider or both.
 - The provider's redirect to the callback is a cross-site navigation when the provider runs elsewhere; the login binding cookie then needs `SameSite=Lax`, separate from the `Strict` session cookie.
-- Groups reach zfsui only if the provider puts them into the ID token. Document the mapper and keep denial as the default.
+- Groups reach Zino only if the provider puts them into the ID token. Document the mapper and keep denial as the default.
 - `openidconnect` 4.1 fails the advisory check through `rsa` 0.9 and the unmaintained `chrono`. Decide the client library with that in view.
 - TLS, a provider on another site, refresh tokens, back-channel logout, key rotation and local recovery were not tested.

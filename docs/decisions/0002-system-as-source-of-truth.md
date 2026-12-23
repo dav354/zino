@@ -8,7 +8,7 @@ SSH, Ansible, native tools and the web interface may all change the same machine
 
 ## Decision
 
-Read storage from OpenZFS and service configuration from native sources. Keep only zfsui preferences, disposable observations and optional history separately. Re-read before applying a plan and verify the actual result. Distinguish configuration on disk from active state.
+Read storage from OpenZFS and service configuration from native sources. Keep only Zino preferences, disposable observations and optional history separately. Re-read before applying a plan and verify the actual result. Distinguish configuration on disk from active state.
 
 ## Alternatives
 

@@ -23,7 +23,7 @@ Recorded on 2026-12-22 on an 8-core x86_64 host that also ran other builds and g
 | `e2e`       | 588 s, with a build     |
 
 - All eight scenarios passed. `e2e` ran all 21 browser tests and every harness step while another end-to-end guest used port 18080.
-- Of the `e2e` run, 6.6 minutes are browser steps and about 2.5 minutes compile zfsui. Only splitting it will make it much faster.
+- Of the `e2e` run, 6.6 minutes are browser steps and about 2.5 minutes compile Zino. Only splitting it will make it much faster.
 - Changing the preparation script built a new image without further action.
 - One earlier run reported a change below `/etc/systemd/system/timers.target.wants`. It did not recur after the image masked Debian's automatic package updates; the cause was not traced further.
 - `metrics` first missed the virtual floppy drive because it now runs seconds after boot. It waits for the drive.

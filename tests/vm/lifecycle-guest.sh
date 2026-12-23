@@ -2,12 +2,12 @@
 set -euo pipefail
 
 # Never touch storage or accounts outside the disposable guest.
-[[ $(</sys/class/dmi/id/product_serial) == zfsui-lab ]]
-[[ -c /dev/virtio-ports/org.zfsui.progress && -c /dev/virtio-ports/org.zfsui.report ]]
+[[ $(</sys/class/dmi/id/product_serial) == zino-lab ]]
+[[ -c /dev/virtio-ports/org.zino.progress && -c /dev/virtio-ports/org.zino.report ]]
 trap 'systemctl --no-block poweroff' EXIT
-exec >/dev/virtio-ports/org.zfsui.progress 2>&1
+exec >/dev/virtio-ports/org.zino.progress 2>&1
 trap 'echo "Guest setup failed at line $LINENO"' ERR
-[[ $(</sys/block/vdb/serial) == zfsui-pool ]]
+[[ $(</sys/block/vdb/serial) == zino-pool ]]
 export LC_ALL=C
 modprobe zfs
 udevadm settle
@@ -28,7 +28,7 @@ probe() {
 # Feeds a probe's standard input from a file in guest RAM.
 with_input() {
     local file
-    file=$(mktemp /run/zfsui-input.XXXXXXXX)
+    file=$(mktemp /run/zino-input.XXXXXXXX)
     printf '%s' "$1" >"$file"
     shift
     stdin=$file "$@"
@@ -238,7 +238,7 @@ probe inherit-r root "$zfs" inherit -r -- compression tank/media
 probe inherit-after alice "$zfs" get -jp -r compression -- tank/media
 
 # Encryption with passphrases on standard input; the passphrase must not leak.
-pass='zfsui-lab-passphrase'
+pass='zino-lab-passphrase'
 with_input "$pass" probe enc-short root "$zfs" create -o encryption=on -o keyformat=passphrase -o keylocation=prompt -- tank/media/short
 with_input "short" probe enc-tooshort root "$zfs" create -o encryption=on -o keyformat=passphrase -o keylocation=prompt -- tank/media/tiny
 with_input "$pass"$'\n'"$pass"$'\n' probe enc-create root "$zfs" create -o encryption=on -o keyformat=passphrase -o keylocation=prompt -- tank/media/private
@@ -263,4 +263,4 @@ fi
 
 jq -n --arg kernel "$(uname -r)" --arg zfs "$(zfs version | tr '\n' ' ')" --argjson leaked "$leaked" \
     --slurpfile probes probes '{kernel: $kernel, zfs: $zfs, passphrase_leaked: $leaked, probes: $probes}' \
-    >/dev/virtio-ports/org.zfsui.report
+    >/dev/virtio-ports/org.zino.report

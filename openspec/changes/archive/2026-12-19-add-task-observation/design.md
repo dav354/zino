@@ -22,7 +22,7 @@ Recover one running task after a `serve` restart without interrupting or duplica
 
 ## Risks / Trade-offs
 
-- TRIM identity by pool cannot tell one long TRIM from a completed and a new one while zfsui was down.
+- TRIM identity by pool cannot tell one long TRIM from a completed and a new one while Zino was down.
 - A scan cancelled and restarted in the same second would keep its ID.
 - Pausing changes neither `state` nor `start_time`; only `scrub_pause` shows it, so parser tests must cover it explicitly.
 - Polling every 2 seconds costs one `zpool status` per interval while someone watches. ZED journal follow as a sampling hint can come later.

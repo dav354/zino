@@ -12,7 +12,7 @@ New compression or a new record size applies only to blocks written later. `zfs 
 - `serve` asks for the job, shows it in the task panel and can stop it. Reading and stopping need the same dataset grant as starting.
 - Rewriting runs `zfs rewrite -r -x` in the mounted filesystem.
 - For a record size, mount the original read-only, create `NAME-new` with the same local properties, copy with `rsync`, compare every file by checksum, then swap the names. The original stays as `NAME-old`. If a step fails, undo it and make the original writable again.
-- `rsync` is optional. Without it, zfsui offers no change of the record size for existing files.
+- `rsync` is optional. Without it, Zino offers no change of the record size for existing files.
 - Refuse what a copy would lose or break: pool roots, volumes, children, reservations, keys of its own and mountpoints outside ZFS.
 
 ## Alternatives

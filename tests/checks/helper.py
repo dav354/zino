@@ -34,7 +34,7 @@ def check_report(report):
         equal(sudo.out("sudo-uid"), "0\n")
 
     with expect("a full sudo rule lets the caller set variables, even SUDO_UID"):
-        equal(environment(sudo["sudo-inject"])["ZFSUI_EVIL"], "1")
+        equal(environment(sudo["sudo-inject"])["ZINO_EVIL"], "1")
         equal(environment(sudo["sudo-forge"])["SUDO_UID"], "1002")
 
     with expect("a narrow rule allows its command only"):

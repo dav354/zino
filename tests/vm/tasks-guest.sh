@@ -2,14 +2,14 @@
 set -euo pipefail
 
 # Never touch storage or accounts outside the disposable guest.
-[[ $(</sys/class/dmi/id/product_serial) == zfsui-lab ]]
-[[ -c /dev/virtio-ports/org.zfsui.progress && -c /dev/virtio-ports/org.zfsui.report ]]
+[[ $(</sys/class/dmi/id/product_serial) == zino-lab ]]
+[[ -c /dev/virtio-ports/org.zino.progress && -c /dev/virtio-ports/org.zino.report ]]
 trap 'systemctl --no-block poweroff' EXIT
-exec >/dev/virtio-ports/org.zfsui.progress 2>&1
+exec >/dev/virtio-ports/org.zino.progress 2>&1
 trap 'echo "Guest setup failed at line $LINENO"' ERR
-[[ $(</sys/block/vdb/serial) == zfsui-pool ]]
-[[ $(</sys/block/vdc/serial) == zfsui-mirror1 ]]
-[[ $(</sys/block/vdd/serial) == zfsui-mirror2 ]]
+[[ $(</sys/block/vdb/serial) == zino-pool ]]
+[[ $(</sys/block/vdc/serial) == zino-mirror1 ]]
+[[ $(</sys/block/vdd/serial) == zino-mirror2 ]]
 export LC_ALL=C
 modprobe zfs
 # Small TRIM extents let the rate limit apply; 128 MiB extents finished within a second.
@@ -170,4 +170,4 @@ jq -n --arg kernel "$(uname -r)" --argjson timers "$timers" --slurpfile baseline
     --slurpfile events events.json --slurpfile journal journal.json --slurpfile reference reference \
     '{kernel: $kernel, timers_present: $timers, baseline: $baseline, schedules: $schedules,
       stages: $stages, history: $history, events: $events, journal: $journal, root_reference: $reference}' \
-    >/dev/virtio-ports/org.zfsui.report
+    >/dev/virtio-ports/org.zino.report

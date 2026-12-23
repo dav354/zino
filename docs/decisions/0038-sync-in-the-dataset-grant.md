@@ -10,7 +10,7 @@ Extends the operations of [ADR 0023](0023-dataset-write-scope.md). The scope of 
 
 ## Decision
 
-`zfsui helper --datasets` may set and inherit `sync` on filesystems and volumes in its subtree, with `standard`, `always` and `disabled`. A review that leads to `disabled`, whether chosen or inherited, carries a warning. No typed confirmation is needed, because the change is reversible and destroys nothing by itself.
+`zino helper --datasets` may set and inherit `sync` on filesystems and volumes in its subtree, with `standard`, `always` and `disabled`. A review that leads to `disabled`, whether chosen or inherited, carries a warning. No typed confirmation is needed, because the change is reversible and destroys nothing by itself.
 
 ## Alternatives
 

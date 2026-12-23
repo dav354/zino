@@ -2,14 +2,14 @@
 set -euo pipefail
 
 # Never run storage setup outside the disposable guest.
-[[ $(</sys/class/dmi/id/product_serial) == zfsui-lab ]]
-[[ -c /dev/virtio-ports/org.zfsui.progress && -c /dev/virtio-ports/org.zfsui.report ]]
+[[ $(</sys/class/dmi/id/product_serial) == zino-lab ]]
+[[ -c /dev/virtio-ports/org.zino.progress && -c /dev/virtio-ports/org.zino.report ]]
 trap 'systemctl --no-block poweroff' EXIT
-exec >/dev/virtio-ports/org.zfsui.progress 2>&1
+exec >/dev/virtio-ports/org.zino.progress 2>&1
 trap 'echo "Guest setup failed at line $LINENO"' ERR
-[[ $(</sys/block/vdb/serial) == zfsui-pool ]]
-[[ $(</sys/block/vdc/serial) == zfsui-mirror1 ]]
-[[ $(</sys/block/vdd/serial) == zfsui-mirror2 ]]
+[[ $(</sys/block/vdb/serial) == zino-pool ]]
+[[ $(</sys/block/vdc/serial) == zino-mirror1 ]]
+[[ $(</sys/block/vdd/serial) == zino-mirror2 ]]
 export LC_ALL=C
 modprobe zfs
 udevadm settle
@@ -49,7 +49,7 @@ zfs create -o mountpoint=/mnt/media -o quota=128M tank/media
 zfs create -u tank/media/photos
 zfs create -V 32M tank/volume
 # The random key stays in guest RAM and never enters the report.
-key=$(mktemp /run/zfsui-key.XXXXXXXX)
+key=$(mktemp /run/zino-key.XXXXXXXX)
 head -c 32 /dev/urandom >"$key"
 zfs create -u -o encryption=on -o keyformat=raw -o keylocation="file://$key" tank/locked
 rm -- "$key"
@@ -66,4 +66,4 @@ probe_inventory >denied
 jq -n --arg kernel "$(uname -r)" --slurpfile baseline baseline --slurpfile empty empty \
     --slurpfile healthy healthy --slurpfile inventory inventory --slurpfile denied denied \
     '{kernel: $kernel, baseline: $baseline, empty: $empty, healthy: $healthy, inventory: $inventory, denied: $denied}' \
-    >/dev/virtio-ports/org.zfsui.report
+    >/dev/virtio-ports/org.zino.report

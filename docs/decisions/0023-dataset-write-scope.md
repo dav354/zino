@@ -8,7 +8,7 @@
 
 ## Decision
 
-Keep `sudo zfsui helper` limited to its current scrub and TRIM commands. Use `sudo zfsui helper --datasets tank/media` to add the reviewed dataset operations for one existing filesystem or volume and its descendants. This does not narrow or extend the pool maintenance grant. `--read-only` remains a separate mode with no writes.
+Keep `sudo zino helper` limited to its current scrub and TRIM commands. Use `sudo zino helper --datasets tank/media` to add the reviewed dataset operations for one existing filesystem or volume and its descendants. This does not narrow or extend the pool maintenance grant. `--read-only` remains a separate mode with no writes.
 
 Use a literal dataset argument in a narrow sudoers rule, not a wildcard. At startup resolve the full name, pool GUID and dataset GUID from native state and display the grant. Reject a missing or ambiguous root. Before each dataset write check all three again and enforce the subtree on every target, even on requests that bypass `serve`. A rename or replacement does not transfer an active grant. A new helper invocation resolves the name again.
 

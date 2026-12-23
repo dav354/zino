@@ -25,7 +25,7 @@ flowchart TD
 
 The [local monitoring commands](docs/decisions/0019-local-monitoring-cli.md) use the read models directly under the caller's identity. The diagram's client path applies to requests to a running service.
 
-[Startup](crates/zfsui/src/main.rs) resolves the calling account and gives the [router](crates/zfsui/src/web.rs) its host reader and PAM verifier. Tests replace both behind the same traits; the program has no switch for it.
+[Startup](crates/zino/src/main.rs) resolves the calling account and gives the [router](crates/zino/src/web.rs) its host reader and PAM verifier. Tests replace both behind the same traits; the program has no switch for it.
 
 ## Technology choices
 
@@ -75,15 +75,15 @@ Per-pool compatibility settings constrain feature enablement; they do not prove 
 
 ## Who owns what?
 
-| Resource                                    | Read or compare                                               | Permitted ownership after write support                                                       |
-| ------------------------------------------- | ------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
-| Pools, VDEVs, filesystems, zvols, snapshots | OpenZFS CLI and native history                                | Validated operations on explicit targets, no mirrored configuration tree                      |
-| Samba                                       | Saved includes, `testparm -s`, active sessions and `sharesmb` | A dedicated include such as `/etc/samba/zfsui.conf` after explicit bootstrap approval         |
-| NFS                                         | Saved exports, `exportfs -s`, mount identity and `sharenfs`   | `/etc/exports.d/zfsui.exports`, optionally `/etc/nfs.conf.d/zfsui.conf`                       |
-| Services and schedules                      | Installed units, timers and D-Bus state                       | Dedicated `*.d/zfsui.conf` overrides or clearly named native units                            |
-| Kernel and ZFS module settings              | Effective settings and ordered configuration                  | Only approved fragments such as `/etc/sysctl.d/90-zfsui.conf` or `/etc/modprobe.d/zfsui.conf` |
-| Users, groups and permissions               | OS identities, ACLs and protocol status                       | Native tools with explicit policy; never rewrite account databases directly                   |
-| zfsui preferences                           | Own TOML and optional theme, rule and extension fragments     | Only zfsui settings and credential references; no duplicate source of storage truth           |
+| Resource                                    | Read or compare                                               | Permitted ownership after write support                                                     |
+| ------------------------------------------- | ------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| Pools, VDEVs, filesystems, zvols, snapshots | OpenZFS CLI and native history                                | Validated operations on explicit targets, no mirrored configuration tree                    |
+| Samba                                       | Saved includes, `testparm -s`, active sessions and `sharesmb` | A dedicated include such as `/etc/samba/zino.conf` after explicit bootstrap approval        |
+| NFS                                         | Saved exports, `exportfs -s`, mount identity and `sharenfs`   | `/etc/exports.d/zino.exports`, optionally `/etc/nfs.conf.d/zino.conf`                       |
+| Services and schedules                      | Installed units, timers and D-Bus state                       | Dedicated `*.d/zino.conf` overrides or clearly named native units                           |
+| Kernel and ZFS module settings              | Effective settings and ordered configuration                  | Only approved fragments such as `/etc/sysctl.d/90-zino.conf` or `/etc/modprobe.d/zino.conf` |
+| Users, groups and permissions               | OS identities, ACLs and protocol status                       | Native tools with explicit policy; never rewrite account databases directly                 |
+| Zino preferences                            | Own TOML and optional theme, rule and extension fragments     | Only Zino settings and credential references; no duplicate source of storage truth          |
 
 `testparm` and `exportfs` report effective state, not file ownership. Combine their output with fragment provenance to apply [ADR 0005](docs/decisions/0005-native-configuration-dropins.md).
 
@@ -93,7 +93,7 @@ The preview implements this path for [scrubs and TRIM](openspec/specs/maintenanc
 
 1. Authorize the exact actor, operation and resource. Reject writes in read-only mode at the service and helper boundaries, including requests from extensions or the CLI.
 2. Build a plan from fresh state: stable IDs, expected values, affected dependents, actual changes, native operations, service reloads and irreversible steps. Treat missing dependency information as uncertainty. Never put secrets in previews.
-3. Require explicit review and target confirmation for destructive steps. Bind approval to the plan, actor and observed state. Serialize conflicting work, re-read under the appropriate lock and refuse stale plans. A lock inside zfsui cannot exclude SSH edits.
+3. Require explicit review and target confirmation for destructive steps. Bind approval to the plan, actor and observed state. Serialize conflicting work, re-read under the appropriate lock and refuse stale plans. A lock inside Zino cannot exclude SSH edits.
 4. The helper validates the local peer, operation, target, arguments, allowed paths and preconditions independently. No arbitrary command, path, shell script or generic systemd method. Use fixed executables with argument vectors and reject option injection. The browser never supplies raw argv.
 5. For owned files, stage on the same filesystem with restricted permissions, validate the resulting configuration, check for conflicts, replace atomically and reload only the affected service. Verify effective state and mount identity. On failure report what changed and whether safe restoration succeeded. Multi-command ZFS changes are not a transaction.
 6. Re-read state and record sanitized results. A failed history push does not undo a successful storage change. Never blindly replay a destructive operation after a disconnect. Native writes run to completion and one at a time ([ADR 0030](docs/decisions/0030-native-writes-run-to-completion.md)), also across a helper restart once [ADR 0035](docs/decisions/0035-writes-survive-helper-restart.md) is implemented; an answer that does not arrive in time is an unknown outcome.

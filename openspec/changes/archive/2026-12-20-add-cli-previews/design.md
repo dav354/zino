@@ -5,14 +5,14 @@
 ## Commands
 
 ```text
-zfsui plan scrub start|pause|stop POOL
-zfsui plan trim start|suspend|cancel POOL
-zfsui plan snapshot DATASET@NAME [--recursive]
-zfsui plan set DATASET PROPERTY=VALUE
-zfsui plan inherit DATASET PROPERTY
+zino plan scrub start|pause|stop POOL
+zino plan trim start|suspend|cancel POOL
+zino plan snapshot DATASET@NAME [--recursive]
+zino plan set DATASET PROPERTY=VALUE
+zino plan inherit DATASET PROPERTY
 ```
 
-The two words map to the helper's operation names (`scrub pause` is `scrub.pause`). Arguments are validated as in the browser before any reading. A preview prints the target, effect lines, explanation, native command and the grant Apply would need, for example `sudo zfsui helper --datasets tank/media`. It cannot know which helper runs and says so.
+The two words map to the helper's operation names (`scrub pause` is `scrub.pause`). Arguments are validated as in the browser before any reading. A preview prints the target, effect lines, explanation, native command and the grant Apply would need, for example `sudo zino helper --datasets tank/media`. It cannot know which helper runs and says so.
 
 | Exit | Meaning                                                  |
 | ---- | -------------------------------------------------------- |

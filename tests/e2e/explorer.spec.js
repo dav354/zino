@@ -434,7 +434,7 @@ async function checkHostLoad(page, other, reading) {
   await expect(vdb).not.toHaveText("0 B/s", { timeout: 10000 });
 }
 
-// zfsui status and tasks as alice while serve was stopped, and as root.
+// zino status and tasks as alice while serve was stopped, and as root.
 function checkStatusCommands(reading, id) {
   const { status, tasks, root, unchanged } = reading.cli;
   expect(unchanged).toBe(true);

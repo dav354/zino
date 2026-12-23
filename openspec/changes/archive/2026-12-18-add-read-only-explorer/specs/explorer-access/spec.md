@@ -39,7 +39,7 @@ The explorer SHALL select either `serve` or `demo` at startup. Both modes SHALL 
 
 #### Scenario: Explicit port
 
-- **WHEN** an unprivileged user starts `zfsui demo --port 18082`
+- **WHEN** an unprivileged user starts `zino demo --port 18082`
 - **THEN** the demo is available on `127.0.0.1:18082` without login
 
 #### Scenario: Invalid mode or options

@@ -16,7 +16,7 @@
 
 ## Alternatives
 
-`other` behaves identically on Debian but is the fallback for unknown services and skips `pam_nologin`. A dedicated `/etc/pam.d/zfsui` would be clearer but violates the no-provisioning promise of foreground mode; reconsider it for the installed service. Verifying arbitrary accounts needs a privileged helper or broker, which [ADR 0004](0004-privilege-separation.md) and ADR 0009 defer. Skipping the password for the already-running user would let anyone who reaches the loopback port read inventory as that user.
+`other` behaves identically on Debian but is the fallback for unknown services and skips `pam_nologin`. A dedicated `/etc/pam.d/zino` would be clearer but violates the no-provisioning promise of foreground mode; reconsider it for the installed service. Verifying arbitrary accounts needs a privileged helper or broker, which [ADR 0004](0004-privilege-separation.md) and ADR 0009 defer. Skipping the password for the already-running user would let anyone who reaches the loopback port read inventory as that user.
 
 ## Consequences
 

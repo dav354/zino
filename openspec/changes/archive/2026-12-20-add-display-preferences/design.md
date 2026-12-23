@@ -2,7 +2,7 @@
 
 ## Context
 
-[The base template](../../../../crates/zfsui/templates/base.html) sets `color-scheme: light dark` but uses literal text colors for success and failure. The common shell covers both login and explorer pages.
+[The base template](../../../../crates/zino/templates/base.html) sets `color-scheme: light dark` but uses literal text colors for success and failure. The common shell covers both login and explorer pages.
 
 ## Goals / Non-Goals
 

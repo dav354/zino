@@ -8,18 +8,18 @@
 
 ## Decision
 
-Keep `sudo zfsui helper` and `--datasets` as they are. Add two repeatable options, each matched literally by sudoers:
+Keep `sudo zino helper` and `--datasets` as they are. Add two repeatable options, each matched literally by sudoers:
 
 - `--pool NAME` allows export, device replacement, online and offline, attach and detach, adding a VDEV and RAIDZ expansion on that imported pool, and import of an exported pool with that name. At startup and before each write, bind an imported pool to its name and GUID. An importable pool is bound to its GUID when the operator reviews the import.
 - `--disk /dev/disk/by-id/ID` allows that whole disk to become a member of a granted pool, by creation, replacement, attach, add or expansion. Accept only `by-id` paths that resolve to a whole disk. At startup record the resolved device and its serial or WWN, and check them again before each write.
 
-A pool is created only with both a `--pool` for the new name and a `--disk` for every member. Regardless of the flags, refuse a disk that holds a mounted filesystem, the root or boot filesystem, swap, a member of another pool, an LVM, MD or device-mapper holder or any partition table or filesystem signature. zfsui never wipes a disk.
+A pool is created only with both a `--pool` for the new name and a `--disk` for every member. Regardless of the flags, refuse a disk that holds a mounted filesystem, the root or boot filesystem, swap, a member of another pool, an LVM, MD or device-mapper holder or any partition table or filesystem signature. Zino never wipes a disk.
 
 ## Alternatives
 
 - One `--storage-admin` switch is simpler but turns a narrow sudo rule into control over every disk.
 - Accepting `/dev/sdX` names is shorter, but they move between boots and hot swaps.
-- Wiping signatures inside zfsui would make the most dangerous step a single click. The operator does it with `wipefs` outside the browser.
+- Wiping signatures inside Zino would make the most dangerous step a single click. The operator does it with `wipefs` outside the browser.
 
 ## Consequences
 

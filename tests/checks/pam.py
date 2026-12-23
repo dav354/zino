@@ -26,7 +26,7 @@ def check_report(report):
             ],
         )
 
-    with expect("a hanging PAM module does not keep zfsui from stopping"):
+    with expect("a hanging PAM module does not keep Zino from stopping"):
         code, seconds = report["hanging"]
         equal(code, 0)
         assert seconds < 15, seconds

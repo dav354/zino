@@ -160,7 +160,7 @@ For the maintainer to decide, ordered by safety. Nothing above or in ADR 0024 ha
 4. **Sudo:** let ADR 0024 forbid wildcards, name the escape for `:`, and require the helper to reject any argument it does not know exactly. Sort order and pool names with spaces need a rule too.
 5. **Another host:** do not rely on the host ID or on the native refusal. Require typing the name for every pool whose label is not marked as exported.
 6. **Never use `-f`** for create, add, attach and replace.
-7. **Mounting:** check directories, symlinks and hidden children in zfsui, mount parents first, and decide who runs `zfs share`, because mounting alone does not bring shares back.
+7. **Mounting:** check directories, symlinks and hidden children in Zino, mount parents first, and decide who runs `zfs share`, because mounting alone does not bring shares back.
 8. **Failed operations:** say that a failed command can leave a partition table. The disk is then protected until the operator runs `wipefs`. Run the dry run and all size and sector checks first. The same applies to detached and replaced disks.
 9. **Redundancy:** count a member as healthy only without a running resilver, and read the state again after each command instead of trusting exit 0 or old GUIDs. Say that `ONLINE` can be outdated for an idle pool.
 10. **Import scan:** needs a read request to the helper, which the design does not have yet.

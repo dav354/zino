@@ -10,7 +10,7 @@ Extends the operations of [ADR 0022](0022-foreground-helper.md). Who may use the
 
 ## Decision
 
-The helper accepts `scrub.errors`, with or without `--datasets`, and runs `zpool scrub -e` only if its own reading lists data errors and no scan is active. zfsui does not pause or stop an error scrub, since it could not show the state it changes.
+The helper accepts `scrub.errors`, with or without `--datasets`, and runs `zpool scrub -e` only if its own reading lists data errors and no scan is active. Zino does not pause or stop an error scrub, since it could not show the state it changes.
 
 ## Alternatives
 
@@ -19,4 +19,4 @@ The helper accepts `scrub.errors`, with or without `--datasets`, and runs `zpool
 
 ## Consequences
 
-A plain `zfsui helper` allows one more read-only pass over a pool. An operator who paused an error scrub in a terminal has to resume it there before a normal scrub can start.
+A plain `zino helper` allows one more read-only pass over a pool. An operator who paused an error scrub in a terminal has to resume it there before a normal scrub can start.

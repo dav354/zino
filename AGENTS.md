@@ -1,4 +1,4 @@
-# Working on zfsui
+# Working on Zino
 
 Use English for repository content, code, issues and commits. Reply to the maintainer in their language. Ask before resolving ambiguous requirements, changing architecture or security boundaries, adding production dependencies, publishing anything or performing irreversible operations.
 

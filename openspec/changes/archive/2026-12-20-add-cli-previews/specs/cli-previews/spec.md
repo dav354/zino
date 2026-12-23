@@ -2,11 +2,11 @@
 
 ### Requirement: Read-only plans in the terminal
 
-The CLI SHALL preview each reviewed operation with `zfsui plan` as the calling non-root user, from the same fresh readings and with the same refusals as the browser, and SHALL never contact the helper, store a plan or change the host.
+The CLI SHALL preview each reviewed operation with `zino plan` as the calling non-root user, from the same fresh readings and with the same refusals as the browser, and SHALL never contact the helper, store a plan or change the host.
 
 #### Scenario: Same preview as the browser
 
-- **WHEN** a caller runs `zfsui plan set tank/media compression=zstd` and opens the same preview in the browser
+- **WHEN** a caller runs `zino plan set tank/media compression=zstd` and opens the same preview in the browser
 - **THEN** both show the same current and proposed values, affected datasets and native command, and the CLI exits 0
 
 #### Scenario: Refused change
@@ -21,5 +21,5 @@ The CLI SHALL preview each reviewed operation with `zfsui plan` as the calling n
 
 #### Scenario: No side effects
 
-- **WHEN** root runs `zfsui plan`, or a caller runs it while the helper is running
+- **WHEN** root runs `zino plan`, or a caller runs it while the helper is running
 - **THEN** root is refused before any reading, the helper socket is never opened and storage is unchanged

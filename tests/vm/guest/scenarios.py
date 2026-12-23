@@ -17,7 +17,7 @@ from harness import (
     POOLS,
     SEED,
     TOOLS,
-    ZFSUI,
+    ZINO,
     Lab,
     as_user,
     document,
@@ -43,7 +43,7 @@ def fill_pool():
 
 
 class Explorer(Lab):
-    """Reading, sign-in, stale data and native work, with zfsui in read-only mode."""
+    """Reading, sign-in, stale data and native work, with Zino in read-only mode."""
 
     SERVE = "--read-only"
     WRITES = False
@@ -80,19 +80,19 @@ class Explorer(Lab):
         self.start_server()
 
     def status_commands(self):
-        self.local("status", "alice", f"{ZFSUI} status")
+        self.local("status", "alice", f"{ZINO} status")
         # Scrub progress changes allocation each sync, so read root right after.
         self.cli["root_list"] = document(POOLS)
-        self.local("tasks", "alice", f"{ZFSUI} tasks")
-        self.local("root", "root", f"{ZFSUI} status")
+        self.local("tasks", "alice", f"{ZINO} tasks")
+        self.local("root", "root", f"{ZINO} status")
 
     def step_pause(self):
         run("zpool scrub -p tank")
         self.local_commands(self.follow_commands)
 
     def follow_commands(self):
-        self.local("tasks", "alice", f"{ZFSUI} tasks")
-        follow = f"timeout --preserve-status -s INT 6 {ZFSUI} tasks follow"
+        self.local("tasks", "alice", f"{ZINO} tasks")
+        follow = f"timeout --preserve-status -s INT 6 {ZINO} tasks follow"
         self.local("follow", "alice", follow)
 
     def step_resume(self):
@@ -204,7 +204,7 @@ class Datasets(Granted):
 
     # Previews as an SSH user would run them, next to the browser; root is refused.
     def plan_commands(self):
-        plan = f"{ZFSUI} plan"
+        plan = f"{ZINO} plan"
         self.local("plan-scrub", "alice", f"{plan} scrub start tank")
         self.local("plan-inherit", "alice", f"{plan} inherit tank/media compression")
         self.local(
@@ -310,7 +310,7 @@ class Lifecycle(Granted):
 class Keys(Granted):
     """Encryption with passphrases and a key file, looking for leaked key material."""
 
-    KEY = Path("/run/zfsui-keys/passphrase")
+    KEY = Path("/run/zino-keys/passphrase")
 
     def start(self):
         super().start()
@@ -355,7 +355,7 @@ class Files(Granted):
         )
         files = self.LIBRARY
         (files / "many").mkdir(mode=0o750)
-        (files / "text").write_bytes(b"zfsui rewrites this line.\n" * 400_000)
+        (files / "text").write_bytes(b"zino rewrites this line.\n" * 400_000)
         (files / "random").write_bytes(os.urandom(6 << 20))
         for number in range(200):
             (files / f"many/{number}").write_text(f"{number}\n")
@@ -434,7 +434,7 @@ class Interruption(Lab):
 
     # The helper on a real terminal, so that Ctrl-C and a closed window can be tested.
     def start_terminal(self):
-        helper = as_user("alice", f"sudo -n {ZFSUI} helper {GRANT}")
+        helper = as_user("alice", f"sudo -n {ZINO} helper {GRANT}")
         with self.HELPER_LOG.open("ab") as log:
             self.terminal = subprocess.Popen(
                 [sys.executable, str(SEED / "terminal.py"), *helper],
@@ -454,7 +454,7 @@ class Interruption(Lab):
 
     @staticmethod
     def helper_pids():
-        found = output(f"pgrep -f '^{ZFSUI} helper {GRANT}$'", check=False)
+        found = output(f"pgrep -f '^{ZINO} helper {GRANT}$'", check=False)
         return [int(pid) for pid in found.split()]
 
     @staticmethod

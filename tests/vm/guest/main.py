@@ -10,19 +10,19 @@ import sys
 import traceback
 from pathlib import Path
 
-PORTS = "/dev/virtio-ports/org.zfsui."
+PORTS = "/dev/virtio-ports/org.zino."
 SEED = Path("/root/seed")  # Out of reach for the test accounts.
 
 
 def guard():
     """Never touch storage or accounts outside the disposable guest."""
-    if Path("/sys/class/dmi/id/product_serial").read_text().strip() != "zfsui-lab":
-        sys.exit("This is not the zfsui lab guest.")
+    if Path("/sys/class/dmi/id/product_serial").read_text().strip() != "zino-lab":
+        sys.exit("This is not the Zino lab guest.")
     for port in ("progress", "report", "ready", "control"):
         if not Path(PORTS + port).is_char_device():
             sys.exit(f"Missing port {port}.")
     for disk, serial in (("vdb", "pool"), ("vdc", "mirror1"), ("vdd", "mirror2")):
-        if Path(f"/sys/block/{disk}/serial").read_text().strip() != f"zfsui-{serial}":
+        if Path(f"/sys/block/{disk}/serial").read_text().strip() != f"zino-{serial}":
             sys.exit(f"Unexpected disk {disk}.")
 
 

@@ -2,7 +2,7 @@
 
 **Build your perfect NAS. Keep it yours.**
 
-Imagine a Debian machine that has run for five years. Its pools predate the dashboard, some shares come from Ansible, and an administrator still starts scrubs over SSH. Installing zfsui should make that machine easier to understand without migrating it to a new source of configuration. Removing zfsui should be equally uneventful.
+Imagine a Debian machine that has run for five years. Its pools predate the dashboard, some shares come from Ansible, and an administrator still starts scrubs over SSH. Installing Zino should make that machine easier to understand without migrating it to a new source of configuration. Removing Zino should be equally uneventful.
 
 ## Who benefits
 
@@ -36,6 +36,6 @@ Do not build an OS installer, package manager, container or VM manager, app stor
 
 The useful comparison is not who has the most ZFS screens. Compare the same workflow in a CLI, Cockpit with file-sharing modules, a focused tool such as [WebZFS](https://github.com/webzfs/webzfs) or [dumpstore](https://github.com/langerma/dumpstore), and an appliance such as TrueNAS. Also watch ZNAS, ZfDash, Poolsman, FreedomNAS, OpenMediaVault and rynas for design ideas. Do not claim exclusivity or publish a feature comparison without checking current releases.
 
-The first public demonstration can show a read-only dashboard and an external scrub. The full demonstration needs sharing and history: start with manually configured SMB and NFS, add a separate share through the UI, modify another over SSH, inspect both diffs, then remove zfsui and reconnect from a client. That sequence tests the product better than a gallery of screenshots.
+The first public demonstration can show a read-only dashboard and an external scrub. The full demonstration needs sharing and history: start with manually configured SMB and NFS, add a separate share through the UI, modify another over SSH, inspect both diffs, then remove Zino and reconnect from a client. That sequence tests the product better than a gallery of screenshots.
 
 [Roadmap and release gates](ROADMAP.md) · [Feature catalogue](docs/FEATURES.md) · [Interaction design](docs/UX.md)

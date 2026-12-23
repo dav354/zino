@@ -41,7 +41,7 @@ test("passphrases and key files unlock, change and stay out of the page", async 
   await signIn(page);
   const scripted = await browser.newPage();
   await signIn(scripted);
-  const [original, changed] = readFileSync(process.env.ZFSUI_KEY_INPUT, "utf8")
+  const [original, changed] = readFileSync(process.env.ZINO_KEY_INPUT, "utf8")
     .trim()
     .split("\n");
   const name = "tank/media/private";
@@ -123,7 +123,7 @@ test("passphrases and key files unlock, change and stay out of the page", async 
   const fileState = {
     ...loaded,
     root: file,
-    location: "file:///run/zfsui-keys/passphrase",
+    location: "file:///run/zino-keys/passphrase",
   };
   expect(state(step("file-setup"), file)).toEqual({
     ...fileState,

@@ -10,7 +10,7 @@ OpenZFS 2.4 adds a quota for every user or group without one of their own. The p
 
 ## Decision
 
-`zfsui helper --datasets` may set `defaultuserquota` and `defaultgroupquota` on filesystems in its subtree. zfsui treats a value other than 0 as set there, because OpenZFS does not say.
+`zino helper --datasets` may set `defaultuserquota` and `defaultgroupquota` on filesystems in its subtree. Zino treats a value other than 0 as set there, because OpenZFS does not say.
 
 ## Alternatives
 

@@ -8,7 +8,7 @@
 
 ## Scenario map
 
-**F** means [CLI tests](../../../../crates/zfsui/tests/cli.rs) with recorded guest output and a paused clock. **U** means the [startup unit tests](../../../../crates/zfsui/src/main.rs). **G** means the [Debian guest harness](../../../../tests/vm/README.md#the-explorer-end-to-end) with checks in [Playwright](../../../../tests/e2e/explorer.spec.js).
+**F** means [CLI tests](../../../../crates/zino/tests/cli.rs) with recorded guest output and a paused clock. **U** means the [startup unit tests](../../../../crates/zino/src/main.rs). **G** means the [Debian guest harness](../../../../tests/vm/README.md#the-explorer-end-to-end) with checks in [Playwright](../../../../tests/e2e/explorer.spec.js).
 
 ### monitoring-cli
 

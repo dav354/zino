@@ -8,7 +8,7 @@ The [Debian 13 capture](../../tests/vm/README.md#observations-for-001) shows tha
 
 ## Decision
 
-Use `serde` 1 with `derive` for typed input records and `serde_json` 1 for JSON decoding in `crates/zfsui`. These are the first production dependencies. Keep the native field layout out of the read model.
+Use `serde` 1 with `derive` for typed input records and `serde_json` 1 for JSON decoding in `crates/zino`. These are the first production dependencies. Keep the native field layout out of the read model.
 
 - Decode the captured `zpool list` output contract (version 0.1). Check the command and version, pool identity, health and exact unsigned decimal byte counts. Never substitute zero for missing or invalid values. Preserve unfamiliar health strings.
 - For a successful, complete listing with zero stdout bytes and no diagnostic, require a successful, valid `zpool status` response with an empty `pools` object before reporting an empty inventory. If the readings disagree, report an observation error rather than inventing a pool or a capacity.

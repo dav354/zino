@@ -10,7 +10,7 @@ set -euo pipefail
 }
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(git -C "$here" rev-parse --show-toplevel)
-work=$(mktemp -d /tmp/zfsui-oidc.XXXXXXXX)
+work=$(mktemp -d /tmp/zino-oidc.XXXXXXXX)
 client=
 # Clean up even when a step fails; `set -e` must not stop the trap halfway.
 # shellcheck disable=SC2329 # called by the trap
@@ -58,7 +58,7 @@ jq --arg secret "$(<"$work/client.secret")" --arg redirect "http://127.0.0.1:$la
 echo 'Starting Keycloak…' >&2
 bash "$here/provider.sh" start "$work"
 cargo build --locked --quiet --manifest-path "$repo/tests/oidc-lab/Cargo.toml"
-LAB_PORT=$lab_port LAB_ISSUER=$(<"$work/issuer") LAB_CLIENT_ID=zfsui-lab \
+LAB_PORT=$lab_port LAB_ISSUER=$(<"$work/issuer") LAB_CLIENT_ID=zino-lab \
     LAB_SECRET_FILE=$work/client.secret LAB_SESSION_SECS=45 \
     "$repo/tests/oidc-lab/target/debug/oidc-lab" 2>>"$work/client.log" &
 client=$!

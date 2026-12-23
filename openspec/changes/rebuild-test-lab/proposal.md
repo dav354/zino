@@ -13,7 +13,7 @@ The guest lab grew to about 1,750 lines of Bash and 400 lines of jq. A new end-t
 - Prepare one Debian image with all packages and reuse it through a fresh overlay per run.
 - Split the end-to-end run into independent scenarios.
 - Format and lint Python and shell in `treefmt`.
-- Not in this change: new test cases for zfsui, other distributions and CI runners.
+- Not in this change: new test cases for Zino, other distributions and CI runners.
 
 ## Capabilities
 
@@ -23,4 +23,4 @@ The guest lab grew to about 1,750 lines of Bash and 400 lines of jq. A new end-t
 
 ## Impact
 
-`tests/vm`, `tests/checks`, `tests/fixtures`, the dev shell, `just check` and the smoke workflow. Python joins the development tools; nothing changes for the zfsui binary. See the [design](design.md) and [tasks](tasks.md).
+`tests/vm`, `tests/checks`, `tests/fixtures`, the dev shell, `just check` and the smoke workflow. Python joins the development tools; nothing changes for the Zino binary. See the [design](design.md) and [tasks](tasks.md).

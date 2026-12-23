@@ -8,7 +8,7 @@
 
 ## Scenario map
 
-**R** means [router tests](../../../../crates/zfsui/tests/live.rs). **L** means [local demo tests](../../../../tests/e2e/demo.spec.js) with [shared contrast checks](../../../../tests/e2e/display.js), which compute WCAG ratios from the rendered roles. **G** means [Chromium against the Debian guest](../../../../tests/e2e/explorer.spec.js).
+**R** means [router tests](../../../../crates/zino/tests/live.rs). **L** means [local demo tests](../../../../tests/e2e/demo.spec.js) with [shared contrast checks](../../../../tests/e2e/display.js), which compute WCAG ratios from the rendered roles. **G** means [Chromium against the Debian guest](../../../../tests/e2e/explorer.spec.js).
 
 | Scenario                         | Evidence                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | -------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

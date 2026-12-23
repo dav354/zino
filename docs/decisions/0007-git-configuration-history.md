@@ -4,7 +4,7 @@
 
 ## Context
 
-Operators need to compare a working setup with the current one and include changes made outside zfsui. They must not depend on remote availability or confuse configuration recovery with data backup.
+Operators need to compare a working setup with the current one and include changes made outside Zino. They must not depend on remote availability or confuse configuration recovery with data backup.
 
 ## Decision
 

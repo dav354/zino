@@ -51,7 +51,7 @@ The executable SHALL distinguish the listener mode `serve` from the local comman
 
 #### Scenario: Explicit port
 
-- **WHEN** an unprivileged user starts `zfsui serve --port 18082`
+- **WHEN** an unprivileged user starts `zino serve --port 18082`
 - **THEN** the login page is available on `127.0.0.1:18082` only
 
 #### Scenario: Invalid mode or options

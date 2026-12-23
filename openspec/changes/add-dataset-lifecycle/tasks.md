@@ -11,7 +11,7 @@
 - [x] 2.4 Destroy datasets and snapshots, clone and roll back.
 - [x] 2.5 Compare snapshots and restore a file through the helper.
 - [x] 2.6 Create encrypted filesystems; load, unload and change keys.
-- [ ] 2.7 Build each preview in the shared preview module. New `zfsui plan` forms were dropped; see the [roadmap](../../../ROADMAP.md#03--controlled-zfs-writes).
+- [ ] 2.7 Build each preview in the shared preview module. New `zino plan` forms were dropped; see the [roadmap](../../../ROADMAP.md#03--controlled-zfs-writes).
 - [ ] 2.8 Exercise every operation, refusal and failure in the Debian guest with and without scripts. Restore a test file and verify its contents. Check pool history, the journal, logs and reports for the test passphrase.
 - [ ] 2.9 Map every scenario to evidence, review ADRs 0025 and 0026, update operator documentation and request review.
 - [ ] 2.10 After merge, archive the change, reconcile baseline specs and update links.

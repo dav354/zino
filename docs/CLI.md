@@ -1,12 +1,12 @@
 # CLI and deployment modes
 
-**Mostly a design mock-up.** The unreleased [preview](../README.md#try-the-preview) implements `zfsui serve [--read-only] [--port PORT]`, `zfsui status`, `zfsui tasks`, `zfsui tasks follow`, `zfsui plan` and `sudo zfsui helper [--read-only | --datasets DATASET]`. Only the helper runs as root. The port defaults to 8080 and accepts a single decimal value from 1 to 65535. The monitoring commands take no options. Nothing reads a configuration file. Other commands are proposals.
+**Mostly a design mock-up.** The unreleased [preview](../README.md#try-the-preview) implements `zino serve [--read-only] [--port PORT]`, `zino status`, `zino tasks`, `zino tasks follow`, `zino plan` and `sudo zino helper [--read-only | --datasets DATASET]`. Only the helper runs as root. The port defaults to 8080 and accepts a single decimal value from 1 to 65535. The monitoring commands take no options. Nothing reads a configuration file. Other commands are proposals.
 
 ## Try, run or install
 
 ```text
-$ zfsui --help
-Usage: zfsui <command>
+$ zino --help
+Usage: zino <command>
 
   serve [--read-only]  Run the web interface in the foreground
   setup                Review local configuration choices and a setup plan
@@ -31,7 +31,7 @@ The original CLI sketch used `install` for the systemd path. A separate `setup` 
 ### 1. Run manually on an existing machine
 
 ```text
-$ ./zfsui serve --read-only
+$ ./zino serve --read-only
 Mode       foreground · read-only
 Listen     http://127.0.0.1:8080
 Login      alice via PAM (service login)
@@ -47,34 +47,34 @@ Follow scrubs, resilvers and TRIM in the browser. History needs permission to re
 Use the same trusted, root-owned build in both terminals. Start the server as your regular account. In another terminal on the same host, start the helper through `sudo` from that account:
 
 ```sh
-/usr/local/bin/zfsui serve                  # terminal 1
-sudo /usr/local/bin/zfsui helper            # terminal 2
+/usr/local/bin/zino serve                  # terminal 1
+sudo /usr/local/bin/zino helper            # terminal 2
 ```
 
 Check the account and UID printed by the helper. While it runs, **any process under that UID** can request the allowed operations on imported pools. The browser requires sign-in and review; the helper checks the local peer and native state, not the browser session. Prefer a narrow sudoers rule like this one for `alice`, with a binary and parent directories that `alice` cannot replace:
 
 ```sudoers
-alice ALL=(root) /usr/local/bin/zfsui helper, /usr/local/bin/zfsui helper --read-only
+alice ALL=(root) /usr/local/bin/zino helper, /usr/local/bin/zino helper --read-only
 ```
 
 Do not grant `ALL` commands or `SETENV` for this purpose. They can let the caller override `SUDO_UID` ([ADR 0022](decisions/0022-foreground-helper.md)). Never run the web server with `sudo`.
 
 Choose a pool and **Start scrub** or **Start TRIM**. The preview shows the native command and observed state. **Apply** works once, in the same session, for two minutes. If the pool or work changes first, review the current state before trying again. A change over SSH can still race the final native command. If the reply is lost, check **Tasks** or `zpool status -t` before retrying.
 
-Use the active task row or the pool page to pause or stop a scrub, suspend or cancel a TRIM, or resume either. If a pool lists data errors, **Scrub damaged files** reads only the affected blocks again. The task panel still labels work without a matching unit **External**; it cannot identify who started it. `sudo /usr/local/bin/zfsui helper --read-only` answers the server but refuses operations. Stop the helper with Ctrl-C to remove its socket. Reading still works, and native work continues. A change that is still running also finishes. Until it does, every helper on the host refuses further changes as busy, even after a restart.
+Use the active task row or the pool page to pause or stop a scrub, suspend or cancel a TRIM, or resume either. If a pool lists data errors, **Scrub damaged files** reads only the affected blocks again. The task panel still labels work without a matching unit **External**; it cannot identify who started it. `sudo /usr/local/bin/zino helper --read-only` answers the server but refuses operations. Stop the helper with Ctrl-C to remove its socket. Reading still works, and native work continues. A change that is still running also finishes. Until it does, every helper on the host refuses further changes as busy, even after a restart.
 
 #### Snapshots and dataset properties
 
 The plain `helper` command never changes datasets. Name one existing filesystem or volume to allow creation, snapshots, clones, property changes, destruction, rollback, comparison, file restore and encryption key changes in that subtree, in addition to scrub and TRIM:
 
 ```sh
-sudo /usr/local/bin/zfsui helper --datasets tank/media   # terminal 2
+sudo /usr/local/bin/zino helper --datasets tank/media   # terminal 2
 ```
 
 The helper prints the dataset with its GUID and its pool's GUID. It refuses to start for a missing or invalid name. Add each grant to sudoers literally, never with a wildcard ([ADR 0023](decisions/0023-dataset-write-scope.md)):
 
 ```sudoers
-alice ALL=(root) /usr/local/bin/zfsui helper --datasets tank/media
+alice ALL=(root) /usr/local/bin/zino helper --datasets tank/media
 ```
 
 A pool name grants its whole dataset tree. Siblings such as `tank/media-old` are outside `tank/media`. A rename or a new dataset under the same name ends the grant; restart the helper to resolve the name again. To choose another subtree, restart the helper with a different `--datasets`. The grant limits which datasets change, not space: snapshots and reservations still use pool capacity.
@@ -88,14 +88,14 @@ A dataset page offers these actions, or says why one is unavailable. **Create da
 - **Restore a file**: enter the file path relative to the snapshot and a new filename for the same live directory. Review the size, available space and attributes. The helper verifies contents and metadata before the name appears. It never replaces an existing entry and refuses symlinks, mount crossings, setuid or setgid files, files over 1 GiB, and target directories your account could not write to itself. Extended attributes, ACLs and sparse regions are not preserved.
 - **Clone**: enter the full name of a new dataset below a filesystem in the same grant. The clone is writable and keeps its origin snapshot from being removed. If `feature@livelist` is enabled on the pool, cloning activates it and can affect read-write import on older OpenZFS versions.
 - **Destroy** a dataset or snapshot, or **Roll back** to a snapshot: review and type the full name before **Apply**. Dataset destruction is limited to leaves and removes their snapshots. Snapshot destruction can include snapshots with the same short name below that dataset. Rollback discards later writes and lists newer snapshots it would remove. It never removes clones. The grant root cannot be destroyed or rolled back. Holds, dependent clones, deferred clone origins and at-risk replication bookmarks block the relevant operation. Avoid concurrent SSH changes to the same datasets while applying a plan.
-- **Encrypt with a new passphrase** on a filesystem creation form starts a separate encryption root. **Load key**, **Unload key** and **Change key** appear on that root. Enter a new passphrase twice at Apply, or an existing passphrase once to unlock. A dataset configured with a local key file uses only that file, and its key is changed outside zfsui; see [ADR 0026](decisions/0026-encryption-key-input.md) for the file checks and mount behavior. A busy filesystem stays unlocked. Check both the mount and key status before retrying a partial or unverified operation. Keep an independent copy of the key; zfsui cannot recover it.
+- **Encrypt with a new passphrase** on a filesystem creation form starts a separate encryption root. **Load key**, **Unload key** and **Change key** appear on that root. Enter a new passphrase twice at Apply, or an existing passphrase once to unlock. A dataset configured with a local key file uses only that file, and its key is changed outside Zino; see [ADR 0026](decisions/0026-encryption-key-input.md) for the file checks and mount behavior. A busy filesystem stays unlocked. Check both the mount and key status before retrying a partial or unverified operation. Keep an independent copy of the key; Zino cannot recover it.
 
-Creation, cloning, destruction, rollback, recursive reset and encryption key changes are browser-only for now. zfsui never enables a pool feature or retries. It refuses received or temporary values instead of guessing their outcome. **Apply** works once, in the same session, for two minutes, and stops if any related value or source changed. Clearing a limit with `none` leaves a local `0`, not the default.
+Creation, cloning, destruction, rollback, recursive reset and encryption key changes are browser-only for now. Zino never enables a pool feature or retries. It refuses received or temporary values instead of guessing their outcome. **Apply** works once, in the same session, for two minutes, and stops if any related value or source changed. Clearing a limit with `none` leaves a local `0`, not the default.
 
 ### 2. Check a host from a terminal
 
 ```text
-$ zfsui status
+$ zino status
 OpenZFS tools   zfs-2.3.9-0+deb13u1
 OpenZFS module  zfs-kmod-2.3.9-0+deb13u1
 Observed        2026-12-19T20:45:00Z
@@ -106,7 +106,7 @@ tank
   size       960.0 MiB (1006632960 bytes)
   ...
 
-$ zfsui tasks follow
+$ zino tasks follow
 Tasks observed 2026-12-19T20:45:02Z
 
 scrub-5381206763181087289-1797626685
@@ -132,7 +132,7 @@ These commands read the host directly under your own account, as [ADR 0019](deci
 #### Preview a change
 
 ```text
-$ zfsui plan inherit tank/media compression
+$ zino plan inherit tank/media compression
 Review: inherit compression on tank/media
 
 Effect
@@ -144,17 +144,17 @@ Only data written afterwards uses the new compression; existing blocks are not r
 Native command
   /usr/sbin/zfs inherit -- compression tank/media
 
-Apply it in the browser while `sudo zfsui helper --datasets tank/media` or a wider grant runs. zfsui plan never applies.
+Apply it in the browser while `sudo zino helper --datasets tank/media` or a wider grant runs. zino plan never applies.
 ```
 
 `plan` builds the same preview as the browser from the same readings, as your account, and refuses the same inputs with the same reasons. It never contacts the helper, stores a plan or changes the host, so it cannot tell which helper runs. Forms:
 
 ```text
-zfsui plan scrub start|errors|pause|stop POOL
-zfsui plan trim start|suspend|cancel POOL
-zfsui plan snapshot DATASET@NAME [--recursive]
-zfsui plan set DATASET PROPERTY=VALUE
-zfsui plan inherit DATASET PROPERTY
+zino plan scrub start|errors|pause|stop POOL
+zino plan trim start|suspend|cancel POOL
+zino plan snapshot DATASET@NAME [--recursive]
+zino plan set DATASET PROPERTY=VALUE
+zino plan inherit DATASET PROPERTY
 ```
 
 Exit 0 means the change is possible now, 1 that a reading failed or root ran it, 2 a usage error and 3 a refusal. A refusal prints its reason on stderr and, where the browser shows one, the observed state on stdout. Apply from the terminal is not planned for 0.3.
@@ -162,7 +162,7 @@ Exit 0 means the change is possible now, 1 that a reading failed or root ran it,
 ### 3. Prepare configuration without taking over the host
 
 ```text
-$ zfsui setup
+$ zino setup
 Deployment       Foreground / systemd
 Web login        Existing PAM accounts / OIDC / both
 Allowed users    Select existing accounts or groups
@@ -176,26 +176,26 @@ The local wizard is optional. A person using Ansible or a text editor can provid
 ### 4. Install a persistent service
 
 ```text
-$ zfsui install
+$ zino install
 Proposed changes on nas01
-  + create non-login service account zfsui
-  + write /etc/zfsui/config.toml
-  + write /etc/systemd/system/zfsui.service
+  + create non-login service account zino
+  + write /etc/zino/config.toml
+  + write /etc/systemd/system/zino.service
   + attach selected credentials using LoadCredential=
   = reuse operator-selected PAM accounts for web login
   = leave pools, shares and maintenance timers unchanged
 Apply these changes? [y/N]
 ```
 
-Review the plan with administrative privileges. A pre-existing account or unit is not automatically owned by the installer. Re-running an unchanged installation should have an empty diff. Add `zfsui-helper.service` only when required by the [privilege model](decisions/0004-privilege-separation.md).
+Review the plan with administrative privileges. A pre-existing account or unit is not automatically owned by the installer. Re-running an unchanged installation should have an empty diff. Add `zino-helper.service` only when required by the [privilege model](decisions/0004-privilege-separation.md).
 
 Illustrative unit fragment for a deployment with OIDC enabled:
 
 ```ini
 [Service]
-User=zfsui
-ExecStart=/usr/local/bin/zfsui serve --read-only
-LoadCredential=oidc-secret:/etc/zfsui/secrets/oidc-client-secret
+User=zino
+ExecStart=/usr/local/bin/zino serve --read-only
+LoadCredential=oidc-secret:/etc/zino/secrets/oidc-client-secret
 ```
 
 Omit `LoadCredential=oidc-secret:…` for a PAM-only installation. Choose web login identities separately from `User=` as described in [ADR 0009](decisions/0009-oidc-authentication.md).
@@ -205,7 +205,7 @@ Source secrets can be root-owned `0600` files below a `0700` directory. These pe
 ### 5. Remove the management layer
 
 ```text
-$ zfsui uninstall
+$ zino uninstall
 Remove   managed web and helper units, sockets and service registration
 Review   owned service account, private configuration, credentials and history
 Keep     users, pools, datasets, shares, native drop-ins and maintenance timers
@@ -216,7 +216,7 @@ Preview ownership and dependencies. Preserve externally provisioned accounts, se
 ## Inspect and troubleshoot
 
 ```text
-$ zfsui doctor
+$ zino doctor
 Host                 Debian 13 · systemd
 OpenZFS userspace    2.3.x
 OpenZFS module       2.3.x
@@ -231,13 +231,13 @@ Tracing              bpftrace unavailable · optional
 Use `doctor` to explain [probe results](../ARCHITECTURE.md#zfs-capabilities-host-support-is-not-pool-state). `status` and `tasks follow` already work [locally](#2-check-a-host-from-a-terminal).
 
 ```text
-$ zfsui auth status
-$ zfsui auth oidc test
-$ zfsui auth recovery --ttl 15m
-$ zfsui notify --event pool.degraded --pool tank
-$ zfsui notify --stdin < event.json
-$ zfsui notify --severity warning --title Backup --message "Remote server unavailable"
-$ zfsui recovery import nas01-backup.tar.zst
+$ zino auth status
+$ zino auth oidc test
+$ zino auth recovery --ttl 15m
+$ zino notify --event pool.degraded --pool tank
+$ zino notify --stdin < event.json
+$ zino notify --severity warning --title Backup --message "Remote server unavailable"
+$ zino recovery import nas01-backup.tar.zst
 ```
 
 The recovery command under `auth` would require an authorized local administrator, expire and leave an audit entry. It is not an automatic PAM fallback when the IdP is down. `recovery import` concerns configuration, starts with a plan and never restores deleted data from Git. `notify` can work without a running web UI if the binary and configuration remain installed.
@@ -255,7 +255,7 @@ These are proposed recipe names, not product commands. Today `just` lists only `
 ## Configuration layout under consideration
 
 ```text
-/etc/zfsui/
+/etc/zino/
   config.toml
   config.d/         ordered overrides, e.g. 10-server.toml and 90-local.toml
   themes/           color tokens

@@ -22,4 +22,4 @@ cov:
 
 [doc('Mutation testing of plan and helper checks; pass extra cargo-mutants options')]
 mutants *args:
-    RUSTFLAGS='-Clink-arg=-fuse-ld=mold' CARGO_PROFILE_DEV_DEBUG=0 cargo mutants --test-tool nextest --package zfsui --file 'crates/zfsui/src/change/**' --file 'crates/zfsui/src/helper/**' {{ args }}
+    RUSTFLAGS='-Clink-arg=-fuse-ld=mold' CARGO_PROFILE_DEV_DEBUG=0 cargo mutants --test-tool nextest --package zino --file 'crates/zino/src/change/**' --file 'crates/zino/src/helper/**' {{ args }}

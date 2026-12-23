@@ -5,7 +5,7 @@ edition = "2024"
 publish = false
 description = "Test-only OIDC client for the isolated delegated-login trial. Never shipped."
 
-# A separate workspace keeps these dependencies out of zfsui's lockfile.
+# A separate workspace keeps these dependencies out of Zino's lockfile.
 [workspace]
 
 [dependencies]

@@ -1,9 +1,18 @@
-# zfsui
+# Zino
 
-**Build your perfect NAS. Keep it yours.**
+**Zino Is Not an OS.**
+
+Native OpenZFS administration for Linux.
+
+```bash
+zino serve
+zino serve --read-only
+zino status
+sudo zino helper
+```
 
 > [!WARNING]
-> **Design preview for v1.0 — nothing has been released.** The [working preview](#try-the-preview) has one loopback-only web command. `zfsui serve --read-only` shows imported pools and native work after a Linux PAM login. **Without `--read-only`, `serve` can control real scrubs and TRIM when you also run `sudo zfsui helper`, and create filesystems and volumes, take and clone snapshots, change or recursively reset properties, manage encryption keys, and review destructive operations before confirming them by name with `sudo zfsui helper --datasets DATASET`.** In a terminal, `zfsui status`, `zfsui tasks [follow]` and `zfsui plan` only read the host. Everything else below describes the intended experience. There is no installer or package yet. See the [baseline specs](openspec/specs/) and the [Debian test lab](tests/vm/README.md).
+> **Design preview for v1.0 — nothing has been released.** The [working preview](#try-the-preview) has one loopback-only web command. `zino serve --read-only` shows imported pools and native work after a Linux PAM login. **Without `--read-only`, `serve` can control real scrubs and TRIM when you also run `sudo zino helper`, and create filesystems and volumes, take and clone snapshots, change or recursively reset properties, manage encryption keys, and review destructive operations before confirming them by name with `sudo zino helper --datasets DATASET`.** In a terminal, `zino status`, `zino tasks [follow]` and `zino plan` only read the host. Everything else below describes the intended experience. There is no installer or package yet. See the [baseline specs](openspec/specs/) and the [Debian test lab](tests/vm/README.md).
 
 Manage OpenZFS, SMB and NFS on the Debian server you already run. Keep your configuration files, automation and terminal. Add a single Rust binary when you want a web interface. Remove it when you don't.
 
@@ -11,9 +20,9 @@ Manage OpenZFS, SMB and NFS on the Debian server you already run. Keep your conf
 
 ## Your system is the source of truth
 
-Start a scrub over SSH. Open zfsui and see it in the task panel as **External**, with progress, throughput and estimated time remaining. Close the browser. Restart the web service. The scrub keeps running because OpenZFS owns it. When you return, zfsui finds it again.
+Start a scrub over SSH. Open Zino and see it in the task panel as **External**, with progress, throughput and estimated time remaining. Close the browser. Restart the web service. The scrub keeps running because OpenZFS owns it. When you return, Zino finds it again.
 
-The same principle applies to configuration. A share created by Ansible stays visible but belongs to Ansible. A share you add through zfsui lives in a dedicated native fragment. If someone edits that fragment over SSH, you see a conflict and a diff before anything gets overwritten.
+The same principle applies to configuration. A share created by Ansible stays visible but belongs to Ansible. A share you add through Zino lives in a dedicated native fragment. If someone edits that fragment over SSH, you see a conflict and a diff before anything gets overwritten.
 
 No new NAS distribution. No configuration database to keep in sync. No mandatory container, cloud account, telemetry or internet connection.
 
@@ -34,12 +43,12 @@ Mix these choices freely. A storage-only server does not need Samba. Adding SMB 
 ### Run once or stay installed
 
 ```text
-zfsui serve --read-only   Inspect an existing server without provisioning it
-zfsui serve               Run in the foreground with your configuration
-zfsui install             Review a persistent systemd installation
-zfsui doctor              Explain detected capabilities and problems
-zfsui tasks follow        Watch the same work from your terminal
-zfsui uninstall           Remove the management layer, not your NAS
+zino serve --read-only   Inspect an existing server without provisioning it
+zino serve               Run in the foreground with your configuration
+zino install             Review a persistent systemd installation
+zino doctor              Explain detected capabilities and problems
+zino tasks follow        Watch the same work from your terminal
+zino uninstall           Remove the management layer, not your NAS
 ```
 
 Prefer manual configuration? Supply your own TOML and native service definitions. Prefer a guided setup? Preview the generated files, service account, units and credential references before applying them. The service account runs the process; you sign in with your own identity. **Read-only is enforced in the backend**, not just by hiding buttons.
@@ -73,7 +82,7 @@ The planned **Build your NAS** configurator on GitHub Pages generates package in
 
 ## Remove it anytime
 
-The release test is simple: remove zfsui, reboot and connect from another machine. Pools, files, native SMB and NFS exports, permissions and native maintenance timers must still work. The web UI, its API and optional zfsui-only integrations stop. You do not need a configuration export to keep running your own NAS.
+The release test is simple: remove Zino, reboot and connect from another machine. Pools, files, native SMB and NFS exports, permissions and native maintenance timers must still work. The web UI, its API and optional Zino-only integrations stop. You do not need a configuration export to keep running your own NAS.
 
 **Beyond 1.0:** dedicated Proxmox storage integration, iSCSI, NVMe/TCP, physical bay mapping, a performance flight recorder, eBPF diagnostics, MCP and additional platform backends are [later candidates](ROADMAP.md), not prerequisites for the first stable release.
 
@@ -103,7 +112,7 @@ cargo build --locked --release
 To inspect real pools, run the server on the storage host:
 
 ```sh
-target/release/zfsui serve --read-only    # http://127.0.0.1:8080
+target/release/zino serve --read-only    # http://127.0.0.1:8080
 ssh -L 8080:127.0.0.1:8080 nas            # from another machine; keep the port identical
 ```
 
@@ -126,10 +135,10 @@ A failed pool query reports an error instead of an empty host. If access is deni
 Over SSH, the same reads work without the server:
 
 ```sh
-target/release/zfsui status         # versions, pool health and space in exact bytes
-target/release/zfsui tasks          # scrubs, resilvers and TRIM, then recent journal entries
-target/release/zfsui tasks follow   # report changes until Ctrl-C
-target/release/zfsui plan set tank/media compression=zstd   # preview only, as in the browser
+target/release/zino status         # versions, pool health and space in exact bytes
+target/release/zino tasks          # scrubs, resilvers and TRIM, then recent journal entries
+target/release/zino tasks follow   # report changes until Ctrl-C
+target/release/zino plan set tank/media compression=zstd   # preview only, as in the browser
 ```
 
 They run as your account, refuse root and print journal limitations on stderr. `status` and `tasks` exit 1 if the pool or task reading fails and 0 for any successful reading, including a degraded pool or none at all. `follow` keeps reporting through failures and marks progress stale until the next reading. Journal entries are recent context, not a complete log. `plan` previews a scrub, TRIM, snapshot or property change without applying it and exits 3 if the change is not possible. See the [CLI guide](docs/CLI.md#2-check-a-host-from-a-terminal).
@@ -138,9 +147,9 @@ They run as your account, refuse root and print journal limitations on stderr. `
 
 #### Tested environment and limits
 
-The preview has been tested on x86_64 Debian 13 with kernel 6.12, OpenZFS 2.3.9 from `contrib` and the default PAM stack. Other releases may work. zfsui checks each query on its own and reports unsupported output instead of guessing. See the test evidence for [inventory and access](openspec/changes/archive/2026-12-18-add-read-only-explorer/evidence.md) [task observation](openspec/changes/archive/2026-12-19-add-task-observation/evidence.md), [maintenance controls](openspec/changes/archive/2026-12-20-add-maintenance-controls/evidence.md) and [dataset changes](openspec/changes/archive/2026-12-20-add-dataset-changes/evidence.md).
+The preview has been tested on x86_64 Debian 13 with kernel 6.12, OpenZFS 2.3.9 from `contrib` and the default PAM stack. Other releases may work. Zino checks each query on its own and reports unsupported output instead of guessing. See the test evidence for [inventory and access](openspec/changes/archive/2026-12-18-add-read-only-explorer/evidence.md) [task observation](openspec/changes/archive/2026-12-19-add-task-observation/evidence.md), [maintenance controls](openspec/changes/archive/2026-12-20-add-maintenance-controls/evidence.md) and [dataset changes](openspec/changes/archive/2026-12-20-add-dataset-changes/evidence.md).
 
-- **Sign-in:** only the account running zfsui, through the existing `login` PAM service. Root is refused. Stacks that prompt for more than a password deny every attempt. Sessions live in memory and expire after 15 minutes idle or 8 hours total. With JavaScript, a visible task panel sends a keepalive every five minutes. Lock unattended screens.
+- **Sign-in:** only the account running Zino, through the existing `login` PAM service. Root is refused. Stacks that prompt for more than a password deny every attempt. Sessions live in memory and expire after 15 minutes idle or 8 hours total. With JavaScript, a visible task panel sends a keepalive every five minutes. Lock unattended screens.
 - **Network:** plain HTTP on `127.0.0.1` only. Use an SSH tunnel. There is no TLS, proxy or multi-user mode.
 - **Storage:** the only writes are scrub and TRIM controls and, inside an explicit `--datasets` grant, filesystem and volume creation, snapshot creation and cloning, five dataset properties, destruction, rollback, verified single-file restores and encryption key changes. Recursive resets cover `compression`, `atime` and `recordsize`. Destruction of leaf datasets or snapshots and rollback require typed confirmation. The grant root cannot be destroyed or rolled back. Pool layout, feature flags and other properties are read-only. No shares yet.
 

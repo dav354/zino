@@ -9,7 +9,7 @@ ADR 0030 promises that stopping the helper does not kill a running write and tha
 ## Decision
 
 - Start every native write in its own process group.
-- Hold an exclusive `flock` on a root-owned lock file below `/run/zfsui` and let the child inherit the open descriptor. The kernel keeps the lock until the last holder exits, so a restarted helper, or a second helper for another account, refuses writes as busy.
+- Hold an exclusive `flock` on a root-owned lock file below `/run/zino` and let the child inherit the open descriptor. The kernel keeps the lock until the last holder exits, so a restarted helper, or a second helper for another account, refuses writes as busy.
 - Losing the helper must not end the write through a closed output pipe. A write therefore has no pipes: its output goes to `/dev/null` and only its exit status counts. The helper never showed or logged that output.
 - The 0.5 unit uses `KillMode=process`.
 

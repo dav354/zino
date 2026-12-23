@@ -3,12 +3,12 @@ const fs = require("node:fs");
 const { execFileSync } = require("node:child_process");
 const { expect } = require("@playwright/test");
 
-const user = process.env.ZFSUI_USER;
-const password = process.env.ZFSUI_PASSWORD;
+const user = process.env.ZINO_USER;
+const password = process.env.ZINO_PASSWORD;
 
 // `zpool list -jp` run as root in the guest; byte counts stay decimal strings.
 const reference = JSON.parse(
-  fs.readFileSync(process.env.ZFSUI_REFERENCE, "utf8"),
+  fs.readFileSync(process.env.ZINO_REFERENCE, "utf8"),
 );
 const pools = Object.values(reference.pools).map((pool) => ({
   guid: pool.pool_guid,
@@ -47,7 +47,7 @@ function step(name) {
     'printf "%s\\n" "$1" >"$2.in" && IFS= read -r line <"$2.out" && printf "%s" "$line"';
   const out = execFileSync(
     "bash",
-    ["-c", script, "step", name, process.env.ZFSUI_CONTROL],
+    ["-c", script, "step", name, process.env.ZINO_CONTROL],
     {
       encoding: "utf8",
       timeout: 120_000,

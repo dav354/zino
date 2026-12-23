@@ -7,7 +7,7 @@ The explorer SHALL show a RAIDZ expansion reported by native status as a task of
 #### Scenario: Running expansion
 
 - **WHEN** a disk was attached to a RAIDZ VDEV and the expansion runs
-- **THEN** the panel, the API and `zfsui tasks` show it with the bytes moved and to move
+- **THEN** the panel, the API and `zino tasks` show it with the bytes moved and to move
 
 #### Scenario: Finished expansion
 

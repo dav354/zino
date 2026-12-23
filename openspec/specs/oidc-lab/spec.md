@@ -2,7 +2,7 @@
 
 ## Purpose
 
-What the isolated delegated-login trial in `tests/oidc` must show. It is a test contract, not a supported authentication mode of zfsui.
+What the isolated delegated-login trial in `tests/oidc` must show. It is a test contract, not a supported authentication mode of Zino.
 
 ## Requirements
 

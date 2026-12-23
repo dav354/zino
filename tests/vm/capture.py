@@ -75,7 +75,7 @@ class Scenario:
 
 
 def browser(name):
-    """zfsui against tests/e2e/NAME.spec.js, with slow reads so that a scrub lasts."""
+    """zino against tests/e2e/NAME.spec.js, with slow reads so that a scrub lasts."""
     check = e2e.checker(name)
     disk = SLOW.format(2 << 20)
     return Scenario(
@@ -159,7 +159,7 @@ def read_report(work):
 
 def cache_directory():
     cache = (
-        Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "zfsui-lab"
+        Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "zino-lab"
     )
     cache.mkdir(parents=True, exist_ok=True)
     return cache
@@ -203,7 +203,7 @@ def prepared_image(rebuild):
         log(f"Preparing {image}. This happens once…")
         make_image(image, debian_image(), script.name, flat=True)
         # A layer built on the old contents would read garbage.
-        for stale in image.parent.glob(f"zfsui-{key}-*.qcow2"):
+        for stale in image.parent.glob(f"zino-{key}-*.qcow2"):
             stale.unlink()
     return image
 
@@ -224,21 +224,21 @@ def source_files():
 
 
 def built_image(base):
-    """The prepared image with zfsui built from the working tree, as a thin layer."""
-    digest = hashlib.sha256((HERE / "build-zfsui.sh").read_bytes())
+    """The prepared image with Zino built from the working tree, as a thin layer."""
+    digest = hashlib.sha256((HERE / "build-zino.sh").read_bytes())
     for name in source_files():
         digest.update(
             f"{name}\0".encode() + hashlib.sha256((REPO / name).read_bytes()).digest()
         )
-    prefix = f"zfsui-{base.stem.removeprefix('debian-13-')}"
+    prefix = f"zino-{base.stem.removeprefix('debian-13-')}"
     image = base.parent / f"{prefix}-{digest.hexdigest()[:16]}.qcow2"
     if image.exists():
         os.utime(image)
         return image
-    log("Building zfsui in a guest…")
-    make_image(image, base, "build-zfsui.sh", flat=False, source=True)
+    log("Building Zino in a guest…")
+    make_image(image, base, "build-zino.sh", flat=False, source=True)
     builds = sorted(
-        base.parent.glob("zfsui-*.qcow2"), key=lambda path: path.stat().st_mtime
+        base.parent.glob("zino-*.qcow2"), key=lambda path: path.stat().st_mtime
     )
     for old in builds[:-KEPT_BUILDS]:
         old.unlink()
@@ -276,9 +276,7 @@ def free_port():
 def make_seed(work, scenario, files, source=False):
     """The disk cloud-init reads: the guest script and the files it needs."""
     shutil.copy(HERE / scenario.guest, work / "user-data")
-    (work / "meta-data").write_text(
-        "instance-id: zfsui-lab\nlocal-hostname: zfsui-lab\n"
-    )
+    (work / "meta-data").write_text("instance-id: zino-lab\nlocal-hostname: zino-lab\n")
     if source:
         pack_source(work)
     options = ("-quiet", "-V", "cidata", "-J", "-r", "-o", "seed.iso")
@@ -303,7 +301,7 @@ def browser_files(work, name):
         "scenario": name.removeprefix("e2e-"),
         "password": secrets.token_hex(18),
         "key-input": "".join(f"{secrets.token_hex(18)}\n" for _ in range(2)),
-        # zfsui must listen on the forwarded port, because it checks the Host header.
+        # Zino must listen on the forwarded port, because it checks the Host header.
         "port": str(free_port()),
     }
     for file, text in contents.items():
@@ -316,8 +314,8 @@ def drive(name, file, extra=""):
 
 
 def serial_port(name, chardev):
-    """A virtio port the guest sees as org.zfsui.NAME."""
-    port = f"virtserialport,chardev={name},name=org.zfsui.{name}"
+    """A virtio port the guest sees as org.zino.NAME."""
+    port = f"virtserialport,chardev={name},name=org.zino.{name}"
     return ("-chardev", chardev, "-device", port)
 
 
@@ -330,11 +328,11 @@ def qemu_command(work, base, scenario):
     devices = []
     for disk, model in SMART.items() if scenario.smart else ():
         run(*create, f"{disk}.qcow2", "1G", cwd=work)
-        device = f"{model},drive={disk},serial=zfsui-{disk}"
+        device = f"{model},drive={disk},serial=zino-{disk}"
         devices += [*drive(disk, f"{disk}.qcow2"), "-device", device]
     for disk in disks:
         run(*create, f"{disk}.qcow2", "1G", cwd=work)
-        device = f"virtio-blk-pci,drive={disk},serial=zfsui-{disk}"
+        device = f"virtio-blk-pci,drive={disk},serial=zino-{disk}"
         devices += [*drive(disk, f"{disk}.qcow2", scenario.disk), "-device", device]
     if scenario.browser:
         port = (work / "port").read_text()
@@ -357,7 +355,7 @@ def qemu_command(work, base, scenario):
             "4096",
         ),
         *("-display", "none", "-monitor", "none", "-no-reboot"),
-        *("-smbios", "type=1,serial=zfsui-lab", "-nic", network),
+        *("-smbios", "type=1,serial=zino-lab", "-nic", network),
         *drive("system", "system.qcow2"),
         *("-device", "virtio-blk-pci,drive=system,bootindex=1"),
         *("-drive", "file=seed.iso,format=raw,media=cdrom,readonly=on"),
@@ -406,7 +404,7 @@ def wait_for_ready(process, work, deadline):
             pass
         if process.poll() is not None or time.monotonic() > deadline:
             raise LabError(
-                f"{tail(work / 'progress')}\nGuest stopped before zfsui was ready."
+                f"{tail(work / 'progress')}\nGuest stopped before Zino was ready."
             )
         time.sleep(1)
 
@@ -419,18 +417,18 @@ def contains_key_material(work, text):
 
 def run_browser(work, name):
     """Run Playwright against the guest and tell the guest when it has finished."""
-    log(f"{name}: zfsui is running in the guest; starting Playwright…")
+    log(f"{name}: Zino is running in the guest; starting Playwright…")
     # Hold the control FIFO open so QEMU never sees EOF before we answer.
     control = os.open(work / "control.in", os.O_RDWR)
     environment = os.environ | {
-        "ZFSUI_URL": f"http://127.0.0.1:{(work / 'port').read_text()}",
-        "ZFSUI_SCENARIO": name.removeprefix("e2e-"),
-        "ZFSUI_USER": "alice",
-        "ZFSUI_PASSWORD": (work / "password").read_text(),
-        "ZFSUI_REFERENCE": str(work / "ready.json"),
-        "ZFSUI_OUTPUT": str(work / "playwright"),
-        "ZFSUI_CONTROL": str(work / "control"),
-        "ZFSUI_KEY_INPUT": str(work / "key-input"),
+        "ZINO_URL": f"http://127.0.0.1:{(work / 'port').read_text()}",
+        "ZINO_SCENARIO": name.removeprefix("e2e-"),
+        "ZINO_USER": "alice",
+        "ZINO_PASSWORD": (work / "password").read_text(),
+        "ZINO_REFERENCE": str(work / "ready.json"),
+        "ZINO_OUTPUT": str(work / "playwright"),
+        "ZINO_CONTROL": str(work / "control"),
+        "ZINO_KEY_INPUT": str(work / "key-input"),
     }
     config = REPO / "tests/e2e/playwright.config.js"
     command = ("playwright", "test", "--config", str(config))
@@ -456,7 +454,7 @@ def run_browser(work, name):
 def capture(name, image):
     """Run one scenario and return its report and the problem it had, if any."""
     scenario = SCENARIOS[name]
-    with tempfile.TemporaryDirectory(prefix="zfsui-lab.", dir="/tmp") as directory:
+    with tempfile.TemporaryDirectory(prefix="zino-lab.", dir="/tmp") as directory:
         work = Path(directory)
         make_seed(work, scenario, browser_files(work, name) if scenario.browser else [])
         command = qemu_command(work, image, scenario)

@@ -8,7 +8,7 @@ An expansion runs for hours or days and was missing from the task panel. A forgo
 
 ## What Changes
 
-- Follow a RAIDZ expansion as a task in the browser, the API and `zfsui tasks`.
+- Follow a RAIDZ expansion as a task in the browser, the API and `zino tasks`.
 - Name a checkpoint, its age and the space it holds on the pool page and the dashboard.
 - Name data errors on the dashboard.
 

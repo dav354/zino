@@ -1,6 +1,6 @@
 # Task observation evidence
 
-The [tasks lab](../../../../tests/vm/README.md#task-observation-for-02) supplied [Debian 13 / OpenZFS 2.3.9 recordings](../../../../tests/fixtures/debian-13/openzfs-2.3.9/tasks.json). Fixture tests feed these to Rust without running host tools. The guest harness, not zfsui, changes storage and accounts.
+The [tasks lab](../../../../tests/vm/README.md#task-observation-for-02) supplied [Debian 13 / OpenZFS 2.3.9 recordings](../../../../tests/fixtures/debian-13/openzfs-2.3.9/tasks.json). Fixture tests feed these to Rust without running host tools. The guest harness, not Zino, changes storage and accounts.
 
 ## Checks
 
@@ -11,7 +11,7 @@ The [tasks lab](../../../../tests/vm/README.md#task-observation-for-02) supplied
 
 ## Scenario map
 
-**F** means fixture or in-process tests only unless another source is listed. [Parser](../../../../crates/zfsui/tests/tasks.rs), [host](../../../../crates/zfsui/tests/host.rs) and [router and sampler](../../../../crates/zfsui/tests/live.rs) tests run with `cargo test --locked --workspace`. **L** means [local demo](../../../../tests/e2e/demo.spec.js). **G** means [Chromium against the disposable guest](../../../../tests/e2e/explorer.spec.js).
+**F** means fixture or in-process tests only unless another source is listed. [Parser](../../../../crates/zino/tests/tasks.rs), [host](../../../../crates/zino/tests/host.rs) and [router and sampler](../../../../crates/zino/tests/live.rs) tests run with `cargo test --locked --workspace`. **L** means [local demo](../../../../tests/e2e/demo.spec.js). **G** means [Chromium against the disposable guest](../../../../tests/e2e/explorer.spec.js).
 
 ### task-observation
 
@@ -26,7 +26,7 @@ The [tasks lab](../../../../tests/vm/README.md#task-observation-for-02) supplied
 | Work disappears               | F: `vanished_work_becomes_unknown_and_replaced_work_is_removed` checks disappearance and denied reads.                                                                                                                                                                    |
 | Journal denied                | F: `journal_permission_errors_are_denials`, `history_is_denied_without_the_journal_group`. G: both system journal queries reported insufficient permissions as `alice`; the API returned `denied`.                                                                        |
 | Journal readable              | F: `history_merges_zed_and_unit_lines_by_time`, `journal_tags_and_arbitrary_message_text_are_not_trusted`, `history_lists_zed_and_unit_lines_newest_first`. G: after `journal`, the page showed a ZED scrub event and the scrub service; the API included `scrub_resume`. |
-| Denied native events          | F: the saved lab refusals are checked by `tests/fixtures/tasks.jq`. Neither privileged command is a zfsui query. `the_task_status_query_matches_the_guest_capture` and the recording runner check the permitted reads.                                                    |
+| Denied native events          | F: the saved lab refusals are checked by `tests/fixtures/tasks.jq`. Neither privileged command is a Zino query. `the_task_status_query_matches_the_guest_capture` and the recording runner check the permitted reads.                                                     |
 
 ### live-updates
 

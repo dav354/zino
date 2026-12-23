@@ -8,7 +8,7 @@
 
 ## Scenario map
 
-**R** means Rust tests, **B** the browser tests against the [invented NAS](../../../crates/zfsui/tests/common/nas.rs), which are fixture-only, and **G** browser tests against a Debian guest with real pools.
+**R** means Rust tests, **B** the browser tests against the [invented NAS](../../../crates/zino/tests/common/nas.rs), which are fixture-only, and **G** browser tests against a Debian guest with real pools.
 
 ### explorer-ui
 

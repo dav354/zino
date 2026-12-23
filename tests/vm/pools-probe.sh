@@ -1,5 +1,5 @@
 #!/bin/bash
-# Native pool and disk contract in a disposable guest, not the zfsui helper. See README.md.
+# Native pool and disk contract in a disposable guest, not the Zino helper. See README.md.
 # Usage: pools-probe.sh RESULTS SECTION..., where each section writes RESULTS/SECTION.json.
 set -euo pipefail
 
@@ -13,7 +13,7 @@ die() {
 [[ $(</sys/class/dmi/id/sys_vendor) == QEMU ]] || die 'not a QEMU guest'
 declare -a disk
 for n in {1..16}; do
-    printf -v serial 'zfsui-%02d' "$n"
+    printf -v serial 'zino-%02d' "$n"
     disk[n]=/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_drive-scsi$n
     # Only the read-only state section accepts a pulled or swapped disk.
     [[ ${*:2} != state ]] || continue
@@ -87,7 +87,7 @@ clean() {
     ! dmsetup info probe-crypt &>/dev/null || dmsetup remove probe-crypt
     ! vgs probevg &>/dev/null || vgremove -qqfy probevg
     [[ ! -e /dev/md/probe ]] || mdadm --quiet --stop /dev/md/probe
-    rm -rf /srv/probe /etc/modprobe.d/zfsui-probe.conf
+    rm -rf /srv/probe /etc/modprobe.d/zino-probe.conf
     udevadm settle
     blank "${!disk[@]}"
 }
@@ -625,7 +625,7 @@ devices() {
 
 # Leave work running for a reset from the hypervisor; the options hold it after the boot too.
 hold-resilver() {
-    echo 'options zfs zfs_scan_suspend_progress=1' >/etc/modprobe.d/zfsui-probe.conf
+    echo 'options zfs zfs_scan_suspend_progress=1' >/etc/modprobe.d/zino-probe.conf
     sync
     zpool create -m /srv/probe/probe-hold probe-hold "${disk[1]}"
     fill probe-hold 1500
@@ -635,7 +635,7 @@ hold-resilver() {
     probe before alice zpool status -jpPt probe-hold
 }
 hold-expand() {
-    echo 'options zfs raidz_expand_max_reflow_bytes=1' >/etc/modprobe.d/zfsui-probe.conf
+    echo 'options zfs raidz_expand_max_reflow_bytes=1' >/etc/modprobe.d/zino-probe.conf
     sync
     zpool create -m /srv/probe/probe-hold probe-hold raidz1 "${disk[@]:1:3}"
     fill probe-hold 1000
@@ -660,7 +660,7 @@ state() {
 
 sudo_() {
     # The stand-in prints its arguments and has no privileged effect.
-    local bin=/usr/local/bin/zfsui-argv d=/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_drive-scsi1 rules=/etc/sudoers.d/zfsui-probe
+    local bin=/usr/local/bin/zino-argv d=/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_drive-scsi1 rules=/etc/sudoers.d/zino-probe
     printf '%s\n' '#!/bin/sh' "printf '[%s]' \"\$@\"" >"$bin"
     chmod 0755 "$bin"
     rule() { # NAME ARGUMENTS: install one rule if it parses, and record the parser's answer.

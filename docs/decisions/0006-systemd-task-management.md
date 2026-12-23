@@ -16,4 +16,4 @@ An in-process scheduler couples storage to web service uptime. A persistent job 
 
 ## Consequences
 
-Before adoption, prove that essential timers still work after uninstall. Stopping a `zfs-scrub@` unit pauses its scrub, so zfsui must not stop a unit to cancel work.
+Before adoption, prove that essential timers still work after uninstall. Stopping a `zfs-scrub@` unit pauses its scrub, so Zino must not stop a unit to cancel work.

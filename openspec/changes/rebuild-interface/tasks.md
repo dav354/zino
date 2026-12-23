@@ -16,7 +16,7 @@
 - [x] 3.2 Keep metric history and rebuild the dashboard with problems, pools, load charts and the largest datasets.
 - [x] 3.3 Rebuild the forms: units, value lists, one dialog per property, several changes in one review. Merge the dataset tabs.
 - [x] 3.4 Rebuild the pool page with device symbols and activity.
-- [x] 3.5 Show zfsui operations and journal entries in the task list.
+- [x] 3.5 Show Zino operations and journal entries in the task list.
 - [x] 3.6 Move the browser tests off the demo and remove the command.
 
 ## 4. Acceptance

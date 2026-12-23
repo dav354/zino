@@ -2,20 +2,20 @@
 set -euo pipefail
 
 # Never touch storage or accounts outside the disposable guest.
-[[ $(</sys/class/dmi/id/product_serial) == zfsui-lab ]]
-[[ -c /dev/virtio-ports/org.zfsui.progress && -c /dev/virtio-ports/org.zfsui.report ]]
+[[ $(</sys/class/dmi/id/product_serial) == zino-lab ]]
+[[ -c /dev/virtio-ports/org.zino.progress && -c /dev/virtio-ports/org.zino.report ]]
 trap 'systemctl --no-block poweroff' EXIT
-exec >/dev/virtio-ports/org.zfsui.progress 2>&1
+exec >/dev/virtio-ports/org.zino.progress 2>&1
 trap 'echo "Guest setup failed at line $LINENO"' ERR
-[[ $(</sys/block/vdb/serial) == zfsui-pool ]]
-[[ $(</sys/block/vdc/serial) == zfsui-mirror1 ]]
+[[ $(</sys/block/vdb/serial) == zino-pool ]]
+[[ $(</sys/block/vdc/serial) == zino-mirror1 ]]
 export LC_ALL=C
 modprobe zfs
 udevadm settle
 useradd --create-home --shell /bin/bash alice
 # Test sudo's argument matching without granting any privileged storage command.
-printf 'alice ALL=(root) NOPASSWD: /usr/bin/echo helper --datasets tank/media\n' >/etc/sudoers.d/zfsui-lab
-chmod 0440 /etc/sudoers.d/zfsui-lab
+printf 'alice ALL=(root) NOPASSWD: /usr/bin/echo helper --datasets tank/media\n' >/etc/sudoers.d/zino-lab
+chmod 0440 /etc/sudoers.d/zino-lab
 visudo -cq
 cd "$(mktemp -d)"
 probe() {
@@ -47,7 +47,7 @@ zfs create tank/media/local/child
 zfs create -s -V 32M tank/media/volume
 zfs create tank/media-old
 # The key stays in guest RAM, outside the probed properties.
-key=$(mktemp /run/zfsui-key.XXXXXXXX)
+key=$(mktemp /run/zino-key.XXXXXXXX)
 head -c 32 /dev/urandom >"$key"
 zfs create -u -o encryption=on -o keyformat=raw -o keylocation="file://$key" tank/locked
 rm -- "$key"
@@ -120,4 +120,4 @@ probe denied alice "$zfs" "${snaps[@]}" -r -- tank/media
 
 jq -n --arg kernel "$(uname -r)" --arg zfs "$(zfs version | tr '\n' ' ')" --arg sudo "$(sudo -V | head -1)" \
     --slurpfile probes probes '{kernel: $kernel, zfs: $zfs, sudo: $sudo, probes: $probes}' \
-    >/dev/virtio-ports/org.zfsui.report
+    >/dev/virtio-ports/org.zino.report

@@ -8,7 +8,7 @@ If the only goal were to add ZFS screens to an existing Linux console, a Cockpit
 
 ## Decision
 
-Build and test zfsui as a standalone application. Owning the full application gives the experiment more behavior to exercise directly: foreground versus service startup, login and session handling, the privilege boundary, API and browser interaction, task recovery after restart, and removal. [ADR 0001](0001-rust-single-binary.md) covers how we distribute it.
+Build and test Zino as a standalone application. Owning the full application gives the experiment more behavior to exercise directly: foreground versus service startup, login and session handling, the privilege boundary, API and browser interaction, task recovery after restart, and removal. [ADR 0001](0001-rust-single-binary.md) covers how we distribute it.
 
 ## Alternatives
 
@@ -16,4 +16,4 @@ A Cockpit module could reuse the host console's login, session infrastructure an
 
 ## Consequences
 
-We own the security review, maintenance and end-to-end tests for those boundaries. A representative test starts a scrub outside zfsui, restarts the management process, reconnects the browser and verifies that the same scrub is still running. Revisit Cockpit only if the experiment's scope changes or evidence shows that owning these boundaries is no longer worth the cost.
+We own the security review, maintenance and end-to-end tests for those boundaries. A representative test starts a scrub outside Zino, restarts the management process, reconnects the browser and verifies that the same scrub is still running. Revisit Cockpit only if the experiment's scope changes or evidence shows that owning these boundaries is no longer worth the cost.

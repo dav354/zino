@@ -17,7 +17,7 @@ The web UI, CLI, Proxmox adapter, external services and optional MCP client shou
 
 ### Preview task stream
 
-In `serve`, use the same session as the inventory. `GET /api/v1/tasks` returns `tasks`, `operations`, `observed_at`, `epoch`, `error` and `pool_errors`. `operations` holds the last 100 changes applied through zfsui with account, target, times, a `note` and the `outcome` `running`, `completed`, `failed` or `unknown`; a restart clears them. `pool_errors` maps each pool whose status alone was unreadable to its error; its last known tasks stay marked `stale`. `GET /api/v1/history` returns `history.data` or a sanitized `history.error` such as `denied`. History reads up to 200 recent journal records per source and returns recognized events in time order.
+In `serve`, use the same session as the inventory. `GET /api/v1/tasks` returns `tasks`, `operations`, `observed_at`, `epoch`, `error` and `pool_errors`. `operations` holds the last 100 changes applied through Zino with account, target, times, a `note` and the `outcome` `running`, `completed`, `failed` or `unknown`; a restart clears them. `pool_errors` maps each pool whose status alone was unreadable to its error; its last known tasks stay marked `stale`. `GET /api/v1/history` returns `history.data` or a sanitized `history.error` such as `denied`. History reads up to 200 recent journal records per source and returns recognized events in time order.
 
 Open `GET /api/v1/events` for server-sent events. Replace the entire list on `snapshot`, upsert by `id` on `task` and `operation`, delete by `id` on `removed` and update `error` and `pool_errors` on `status`. A task ID identifies native work, not an SSE message. TRIM has one row per pool; separate runs during downtime cannot be distinguished.
 
@@ -50,7 +50,7 @@ Other event families include `pool.health.changed`, `pool.scrub.started`, `pool.
 
 The extension system is a [later candidate](../ROADMAP.md#later-candidates--retain-do-not-schedule-yet), not part of 0.7. This sketch keeps the idea.
 
-A Debian package could ship `zfsui-nut`, its own systemd unit, a private socket and a TOML manifest. The service can be written in any language. It is installed, logged and upgraded by the host, not by an in-process plugin loader.
+A Debian package could ship `zino-nut`, its own systemd unit, a private socket and a TOML manifest. The service can be written in any language. It is installed, logged and upgraded by the host, not by an in-process plugin loader.
 
 ```toml
 [extension]
@@ -60,8 +60,8 @@ version = "1.2.0"
 api_version = 1
 
 [service]
-unit = "zfsui-nut.service"
-socket = "/run/zfsui-nut/api.sock"
+unit = "zino-nut.service"
+socket = "/run/zino-nut/api.sock"
 
 [ui]
 section = "system"
@@ -89,8 +89,8 @@ allowed_groups = ["nas-admins"]
 
 [auth.oidc]
 enabled = true
-issuer = "https://auth.home.arpa/application/o/zfsui/"
-client_id = "zfsui"
+issuer = "https://auth.home.arpa/application/o/zino/"
+client_id = "zino"
 client_secret = "credential:oidc-secret"
 scopes = ["openid", "profile", "email", "groups"]
 groups_claim = "groups"
@@ -141,13 +141,13 @@ Time: {{ timestamp }}
 {{ dashboard_url }}
 ```
 
-Preview with synthetic data. Missing fields or invalid templates should be reported before activation. Show an event-by-target matrix and distinguish delivery tests, incident reminders, retries and recovery notices. Accept events from ZED, systemd and scripts through `zfsui notify` even if `serve` is stopped.
+Preview with synthetic data. Missing fields or invalid templates should be reported before activation. Show an event-by-target matrix and distinguish delivery tests, incident reminders, retries and recovery notices. Accept events from ZED, systemd and scripts through `zino notify` even if `serve` is stopped.
 
 ## Proxmox: keep data traffic off the API
 
 Install a small adapter on the PVE nodes, not a hypervisor stack on the NAS. Verify the supported plugin schema and Perl adapter requirements against the targeted PVE version. Prefer built-in NFS where adequate. Compare the plugin with existing SSH-based ZFS over iSCSI before duplicating transport logic.
 
-Example storage definition: `nas01-vm`, HTTPS endpoint, token restricted to `tank/proxmox`, selected nodes, iSCSI transport, volume block size, compression inheritance and thin provisioning. A disk request provisions a zvol and target mapping. Grow changes volume size; snapshot, clone and rollback require dependency checks. Deletion must validate detachment and remove the correct mapping before destroying a volume. Existing guest traffic goes directly to Linux LIO or, later, `nvmet`. Warn that uninstalling zfsui removes API-driven management, even if an existing kernel export remains usable.
+Example storage definition: `nas01-vm`, HTTPS endpoint, token restricted to `tank/proxmox`, selected nodes, iSCSI transport, volume block size, compression inheritance and thin provisioning. A disk request provisions a zvol and target mapping. Grow changes volume size; snapshot, clone and rollback require dependency checks. Deletion must validate detachment and remove the correct mapping before destroying a volume. Existing guest traffic goes directly to Linux LIO or, later, `nvmet`. Warn that uninstalling Zino removes API-driven management, even if an existing kernel export remains usable.
 
 ## Static configurator and local setup
 
@@ -157,7 +157,7 @@ The local wizard adds capability detection, validation against existing state, c
 
 ## Optional diagnostics and MCP
 
-- **Disabled by default.** No required AI service or external model. A local `zfsui mcp` process could use stdio and the normal application policy.
+- **Disabled by default.** No required AI service or external model. A local `zino mcp` process could use stdio and the normal application policy.
 - **Read only:** `get_pool_health`, `get_dataset_properties`, `get_arc_stats`, `get_io_latency`, `get_disk_health`, `get_zfs_events`, `get_task_history`, `get_metrics_range` and `analyze_configuration` expose scoped, sanitized evidence.
 - **Diagnostics:** `run_trace` accepts only reviewed profiles with tracepoint, device, memory, output and duration limits. Expose trace status and results through the task panel.
 - **Assisted administration:** `propose_change` prepares a normal plan, not a write. Exclude destructive actions, disabling synchronous writes, arbitrary commands and generated BPF scripts. Offer **Reject**, **Apply** and **Apply and monitor** to the authorized human, not to the model.

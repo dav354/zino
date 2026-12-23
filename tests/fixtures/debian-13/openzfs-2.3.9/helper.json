@@ -16,9 +16,9 @@
     {
       "name": "sudo-inject",
       "user": "alice",
-      "argv": ["sudo", "ZFSUI_EVIL=1", "/usr/bin/env"],
+      "argv": ["sudo", "ZINO_EVIL=1", "/usr/bin/env"],
       "exit": 0,
-      "stdout": "LC_ALL=C\nPATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\nMAIL=/var/mail/root\nLOGNAME=root\nUSER=root\nHOME=/root\nSHELL=/bin/bash\nTERM=unknown\nSUDO_COMMAND=/usr/bin/env\nSUDO_USER=alice\nSUDO_UID=1001\nSUDO_GID=1001\nSUDO_HOME=/home/alice\nZFSUI_EVIL=1\n",
+      "stdout": "LC_ALL=C\nPATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\nMAIL=/var/mail/root\nLOGNAME=root\nUSER=root\nHOME=/root\nSHELL=/bin/bash\nTERM=unknown\nSUDO_COMMAND=/usr/bin/env\nSUDO_USER=alice\nSUDO_UID=1001\nSUDO_GID=1001\nSUDO_HOME=/home/alice\nZINO_EVIL=1\n",
       "stderr": ""
     },
     {
@@ -48,10 +48,10 @@
     {
       "name": "sudo-narrow-inject",
       "user": "bob",
-      "argv": ["sudo", "-n", "ZFSUI_EVIL=1", "/usr/bin/env"],
+      "argv": ["sudo", "-n", "ZINO_EVIL=1", "/usr/bin/env"],
       "exit": 1,
       "stdout": "",
-      "stderr": "sudo: sorry, you are not allowed to set the following environment variables: ZFSUI_EVIL\n"
+      "stderr": "sudo: sorry, you are not allowed to set the following environment variables: ZINO_EVIL\n"
     },
     {
       "name": "sudo-narrow-forge",
@@ -86,8 +86,8 @@
         "/usr/bin/stat",
         "-c",
         "%a %U %G",
-        "/run/zfsui",
-        "/run/zfsui/1001.sock"
+        "/run/zino",
+        "/run/zino/1001.sock"
       ],
       "exit": 0,
       "stdout": "755 root root\n600 alice root\n",
@@ -96,7 +96,7 @@
     {
       "name": "connect-alice",
       "user": "alice",
-      "argv": ["/usr/bin/python3", "client.py", "/run/zfsui/1001.sock"],
+      "argv": ["/usr/bin/python3", "client.py", "/run/zino/1001.sock"],
       "exit": 0,
       "stdout": "accepted\n",
       "stderr": ""
@@ -104,7 +104,7 @@
     {
       "name": "connect-bob",
       "user": "bob",
-      "argv": ["/usr/bin/python3", "client.py", "/run/zfsui/1001.sock"],
+      "argv": ["/usr/bin/python3", "client.py", "/run/zino/1001.sock"],
       "exit": 1,
       "stdout": "connect failed: Permission denied\n",
       "stderr": ""
@@ -112,15 +112,15 @@
     {
       "name": "replace-alice",
       "user": "alice",
-      "argv": ["/usr/bin/rm", "/run/zfsui/1001.sock"],
+      "argv": ["/usr/bin/rm", "/run/zino/1001.sock"],
       "exit": 1,
       "stdout": "",
-      "stderr": "rm: cannot remove '/run/zfsui/1001.sock': Permission denied\n"
+      "stderr": "rm: cannot remove '/run/zino/1001.sock': Permission denied\n"
     },
     {
       "name": "connect-root",
       "user": "root",
-      "argv": ["/usr/bin/python3", "client.py", "/run/zfsui/1001.sock"],
+      "argv": ["/usr/bin/python3", "client.py", "/run/zino/1001.sock"],
       "exit": 0,
       "stdout": "refused\n",
       "stderr": ""
@@ -128,7 +128,7 @@
     {
       "name": "socket-gone",
       "user": "root",
-      "argv": ["/usr/bin/test", "!", "-e", "/run/zfsui/1001.sock"],
+      "argv": ["/usr/bin/test", "!", "-e", "/run/zino/1001.sock"],
       "exit": 0,
       "stdout": "",
       "stderr": ""

@@ -2,19 +2,19 @@ const path = require("node:path");
 const { defineConfig } = require("@playwright/test");
 
 // The Debian harness supplies an independent pool reading; without it, tests use the invented NAS.
-const guest = Boolean(process.env.ZFSUI_REFERENCE);
+const guest = Boolean(process.env.ZINO_REFERENCE);
 // Shards run side by side, each with its own NAS.
-const port = process.env.ZFSUI_NAS_PORT || "18082";
+const port = process.env.ZINO_NAS_PORT || "18082";
 const nasURL = `http://127.0.0.1:${port}`;
 const outputDir = path.resolve(
   __dirname,
-  process.env.ZFSUI_OUTPUT || "../../target/playwright",
+  process.env.ZINO_OUTPUT || "../../target/playwright",
 );
 
 module.exports = defineConfig({
   testDir: __dirname,
   testMatch: guest
-    ? `${process.env.ZFSUI_SCENARIO}.spec.js`
+    ? `${process.env.ZINO_SCENARIO}.spec.js`
     : "workspace.spec.js",
   outputDir,
   globalSetup: guest ? undefined : "./sign-in.js",
@@ -31,7 +31,7 @@ module.exports = defineConfig({
   use: {
     // Name the step that hangs instead of waiting for the whole test.
     actionTimeout: guest ? 0 : 10_000,
-    baseURL: guest ? process.env.ZFSUI_URL : nasURL,
+    baseURL: guest ? process.env.ZINO_URL : nasURL,
     // Beside the output directory, which each run empties.
     storageState: guest ? undefined : `${outputDir}-session.json`,
     browserName: "chromium",
