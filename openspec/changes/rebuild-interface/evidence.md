@@ -84,7 +84,7 @@
 | Lag and reconnect                   | R `a_stalled_dashboard_gets_the_latest_sample_without_a_backlog`                                                                                                   |
 | Missing or expired session          | R `metrics_need_a_session_but_are_measured_without_one`, `the_metrics_stream_ends_with_the_session_and_does_not_extend_it`                                         |
 | Known counter deltas                | R `guest_workloads_give_the_expected_rates`                                                                                                                        |
-| Independent device rates            | R `only_whole_devices_with_io_are_listed_and_zvols_are_marked`                                                                                                     |
+| Independent device rates            | R `only_whole_devices_with_io_are_listed_and_virtual_ones_are_marked`                                                                                              |
 | Missing baseline or reset           | R `resets_replacements_and_missing_time_are_unknown_but_zero_is_zero`                                                                                              |
 | Partial source failure              | R `one_failed_source_leaves_the_others`                                                                                                                            |
 | Stacked devices                     | R `stacked_devices_do_not_count_twice`, including a failed interface lookup                                                                                        |

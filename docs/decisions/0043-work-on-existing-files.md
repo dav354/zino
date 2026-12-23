@@ -1,6 +1,8 @@
 # 0043. Run long work on files in the helper
 
-**Status:** Accepted
+**Status:** Accepted; amends [ADR 0030](0030-native-writes-run-to-completion.md) for jobs, which can be stopped
+
+Extends the operations of [ADR 0023](0023-dataset-write-scope.md). The scope of the grant stays the same.
 
 ## Context
 

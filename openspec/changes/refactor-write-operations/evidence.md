@@ -15,9 +15,10 @@ Guest steps refer to [Playwright](../../../tests/e2e/) against the [Debian harne
 
 ## explorer-access
 
-| Scenario                    | Evidence                                                                                                                                                                                                                                    |
-| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Concurrent sign-in attempts | Fixture: `a_second_sign_in_is_refused_while_another_is_checked` in [web.rs](../../../crates/zino/tests/web.rs). Guest: two browsers that signed in at the same moment first exposed the refusal; the test now signs in one after the other. |
+| Scenario                    | Evidence                                                                                                                                                                                                                                                 |
+| --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Concurrent sign-in attempts | Fixture: `a_sign_in_waits_for_its_turn_but_never_forever` in [web.rs](../../../crates/zino/tests/web.rs). A second sign-in was first refused at once, which two browsers in the guest exposed. It now waits, and the guest signs in one after the other. |
+| PAM does not answer         | The same fixture test holds PAM back for more than 30 seconds.                                                                                                                                                                                           |
 
 ## dataset-lifecycle, added by this review
 

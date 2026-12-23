@@ -1,6 +1,6 @@
 # 0034. Keep server-rendered pages and add HTMX for the workspace
 
-**Status:** Accepted, implementation pending
+**Status:** Accepted; built with template includes instead of macros
 
 ## Context
 
