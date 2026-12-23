@@ -5,7 +5,7 @@
 ## 2. Layout
 
 - [x] 2.1 Separate the panel header and scrollable body in the shared layout. Preserve the server-rendered snapshot, stream status and full History link. Check the fallback in Rust and Playwright without scripts.
-- [x] 2.2 Add collapse, pointer and keyboard resizing, viewport bounds and tab-local restoration. Test navigation, reload, two tabs, blocked storage, invalid values and keyboard focus in [demo Playwright tests](../../../../tests/e2e/demo.spec.js).
+- [x] 2.2 Add collapse, pointer and keyboard resizing, viewport bounds and tab-local restoration. Test navigation, reload, two tabs, blocked storage, invalid values and keyboard focus in demo Playwright tests (`tests/e2e/demo.spec.js`, removed in 8cacb84).
 - [x] 2.3 Update the Rust and browser assertions that forbid every button. Allow only the intended presentation controls in the panel and keep the checks against login or mutation controls in the demo.
 
 ## 3. Inline history

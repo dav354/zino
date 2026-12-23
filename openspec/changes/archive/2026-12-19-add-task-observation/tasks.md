@@ -19,7 +19,7 @@
 ## 4. Interface
 
 - [x] 4.1 Render the task panel on every page, add the embedded script and widen the CSP. Test escaping, the no-script view, unknown values and that a hidden page sends no keepalive.
-- [x] 4.2 Extend the [local demo test](../../../../tests/e2e/demo.spec.js) with the synthetic task panel.
+- [x] 4.2 Extend the local demo test (`tests/e2e/demo.spec.js`, removed in 8cacb84) with the synthetic task panel.
 
 ## 5. Guest acceptance
 

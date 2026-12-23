@@ -61,11 +61,11 @@ Do not grant `ALL` commands or `SETENV` for this purpose. They can let the calle
 
 Choose a pool and **Start scrub** or **Start TRIM**. The preview shows the native command and observed state. **Apply** works once, in the same session, for two minutes. If the pool or work changes first, review the current state before trying again. A change over SSH can still race the final native command. If the reply is lost, check **Tasks** or `zpool status -t` before retrying.
 
-Use the active task row or the pool page to pause or stop a scrub, suspend or cancel a TRIM, or resume either. If a pool lists data errors, **Scrub damaged files** reads only the affected blocks again. The task panel still labels work without a matching unit **External**; it cannot identify who started it. `sudo /usr/local/bin/zino helper --read-only` answers the server but refuses operations. Stop the helper with Ctrl-C to remove its socket. Reading still works, and native work continues. A change that is still running also finishes. Until it does, every helper on the host refuses further changes as busy, even after a restart.
+Use the active task row or the pool page to pause or stop a scrub, suspend or cancel a TRIM, or resume either. If a pool lists data errors, **Scrub damaged files** reads only the affected blocks again. The task panel still labels work without a matching unit **External**; it cannot identify who started it. `sudo /usr/local/bin/zino helper --read-only` answers the server and reads SMART values but refuses changes. Stop the helper with Ctrl-C to remove its socket. Reading still works, and native work continues. A change that is still running also finishes. Until it does, every helper on the host refuses further changes as busy, even after a restart.
 
 #### Snapshots and dataset properties
 
-The plain `helper` command never changes datasets. Name one existing filesystem or volume to allow creation, snapshots, clones, property changes, destruction, rollback, comparison, file restore and encryption key changes in that subtree, in addition to scrub and TRIM:
+The plain `helper` command never changes datasets. Name one existing filesystem or volume to allow creation, snapshots, clones, property changes, destruction, rollback, comparison, file restore, work on existing files and encryption key changes in that subtree, in addition to scrub and TRIM:
 
 ```sh
 sudo /usr/local/bin/zino helper --datasets tank/media   # terminal 2
@@ -90,7 +90,7 @@ A dataset page offers these actions, or says why one is unavailable. **Create da
 - **Destroy** a dataset or snapshot, or **Roll back** to a snapshot: review and type the full name before **Apply**. Dataset destruction is limited to leaves and removes their snapshots. Snapshot destruction can include snapshots with the same short name below that dataset. Rollback discards later writes and lists newer snapshots it would remove. It never removes clones. The grant root cannot be destroyed or rolled back. Holds, dependent clones, deferred clone origins and at-risk replication bookmarks block the relevant operation. Avoid concurrent SSH changes to the same datasets while applying a plan.
 - **Encrypt with a new passphrase** on a filesystem creation form starts a separate encryption root. **Load key**, **Unload key** and **Change key** appear on that root. Enter a new passphrase twice at Apply, or an existing passphrase once to unlock. A dataset configured with a local key file uses only that file, and its key is changed outside Zino; see [ADR 0026](decisions/0026-encryption-key-input.md) for the file checks and mount behavior. A busy filesystem stays unlocked. Check both the mount and key status before retrying a partial or unverified operation. Keep an independent copy of the key; Zino cannot recover it.
 
-Creation, cloning, destruction, rollback, recursive reset and encryption key changes are browser-only for now. Zino never enables a pool feature or retries. It refuses received or temporary values instead of guessing their outcome. **Apply** works once, in the same session, for two minutes, and stops if any related value or source changed. Clearing a limit with `none` leaves a local `0`, not the default.
+Creation, cloning, destruction, rollback, comparison, file restore, recursive reset, work on existing files and encryption key changes are browser-only for now. Zino never enables a pool feature or retries. It refuses received or temporary values instead of guessing their outcome. **Apply** works once, in the same session, for two minutes, and stops if any related value or source changed. Clearing a limit with `none` leaves a local `0`, not the default.
 
 ### 2. Check a host from a terminal
 
@@ -244,7 +244,7 @@ The recovery command under `auth` would require an authorized local administrato
 
 ## Future developer commands
 
-These are proposed recipe names, not product commands. Today `just` lists only `fmt` and `check`. Add recipes only alongside their implementation:
+These are proposed recipe names, not product commands. Today `just` lists `fmt`, `check`, `audit`, `cov` and `mutants`. Add recipes only alongside their implementation:
 
 - `just dev`, `just test`, `just lint` for the workspace.
 - `just vm-up`, `just vm-ssh`, `just vm-reset`, `just vm-down` for disposable guests.

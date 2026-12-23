@@ -121,7 +121,7 @@ impl FilesReview {
                 "OpenZFS writes every file again, so that existing files get the current compression. Their contents, times and record size stay the same. This runs in the background and can take hours."
             }
             FileAction::Recordsize(_) => {
-                "zino copies every file to a new dataset with the new record size, compares both and then swaps the names. This runs in the background and can take hours."
+                "Zino copies every file to a new dataset with the new record size, compares both and then swaps the names. This runs in the background and can take hours."
             }
         }
     }

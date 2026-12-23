@@ -31,7 +31,7 @@ Sizes accept units such as `128K` or `1.5T`; the review shows exact bytes. A pro
 
 ## Task list
 
-`serve` keeps the last 100 results in memory: time, account, operation, target and outcome, never secrets. They use the task stream with the origin `zino`. A write still running shows as running, an unanswered one as unknown. A restart clears the list; durable records come with structured journald logs in 0.5. Journal entries load below the tasks only on request. The bar counts running tasks and names the newest two.
+`serve` keeps the last 100 results in memory: time, account, operation, target and outcome, never secrets. They use the task stream with the origin Zino. A write still running shows as running, an unanswered one as unknown. A restart clears the list; durable records come with structured journald logs in 0.5. Journal entries load below the tasks only on request. The bar counts running tasks and names the newest two.
 
 ## Metric history
 

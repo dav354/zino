@@ -41,7 +41,7 @@ GitHub Actions has not run yet (task 1.4). Kinds of evidence: **G** guest run ag
 | Partial inventory    | F only: [`a_failed_section_keeps_the_others_…`](../../../../crates/zino/tests/web.rs), [`without_either_listing_…`](../../../../crates/zino/tests/web.rs).                                |
 | Inspect a dataset    | G: tree navigation and the `inventory` step. F: [`dataset_pages_label_…`](../../../../crates/zino/tests/web.rs), [`stale_datasets_never_borrow_…`](../../../../crates/zino/tests/web.rs). |
 | Selection disappears | G: `remove` step. F: [`a_vanished_selection_is_explained_…`](../../../../crates/zino/tests/web.rs).                                                                                       |
-| Demo navigation      | L: [demo navigation](../../../../tests/e2e/demo.spec.js). F: [`demo_pages_stay_synthetic_…`](../../../../crates/zino/tests/web.rs).                                                       |
+| Demo navigation      | L: demo navigation (`tests/e2e/demo.spec.js`, removed in 8cacb84). F: [`demo_pages_stay_synthetic_…`](../../../../crates/zino/tests/web.rs).                                              |
 | Refresh failure      | G: `deny` and `allow` steps. F: [`a_failed_refresh_keeps_the_last_reading_…`](../../../../crates/zino/tests/web.rs), [`the_pool_summary_shares_…`](../../../../crates/zino/tests/web.rs). |
 | Host with no pools   | G: `empty` step. F: [`an_empty_host_is_not_an_error`](../../../../crates/zino/tests/web.rs).                                                                                              |
 
@@ -56,7 +56,7 @@ GitHub Actions has not run yet (task 1.4). Kinds of evidence: **G** guest run ag
 | Invalid native target          | F: option-like and unknown targets return 404 after the same six fixed queries ([`a_vanished_selection_…`](../../../../crates/zino/tests/web.rs)), [`fixed_queries_match_the_debian_guest`](../../../../crates/zino/tests/host.rs). |
 | Explicit port                  | G: port 18080. L: port 18082. F: [startup tests](../../../../crates/zino/src/main.rs).                                                                                                                                              |
 | Invalid mode or options        | F: [startup tests](../../../../crates/zino/src/main.rs).                                                                                                                                                                            |
-| Demo on a developer machine    | L: [demo tests](../../../../tests/e2e/demo.spec.js), [`strace` run](../../../../tests/vm/README.md#local-demo-without-a-guest). F: [`demo_has_no_login_session_…`](../../../../crates/zino/tests/web.rs).                           |
+| Demo on a developer machine    | L: demo tests (`tests/e2e/demo.spec.js`, removed in 8cacb84), `strace` run. F: [`demo_has_no_login_session_…`](../../../../crates/zino/tests/web.rs).                                                                               |
 
 ## Promises worth testing
 

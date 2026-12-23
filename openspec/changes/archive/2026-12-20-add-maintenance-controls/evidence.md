@@ -31,7 +31,7 @@ The [helper tests](../../../../crates/zino/tests/helper.rs) and [router tests](.
 | Stale plan             | Guest `ssh-resume`: a real SSH resume invalidates a stop plan. Fixture only for expiry: `plans_expire_and_belong_to_their_session` advances the clock past two minutes and also tests a second session.                                                                          |
 | Applied twice          | Fixture only: `preview_then_apply_runs_exactly_one_command` and `concurrent_submissions_take_the_plan_once` cover sequential and simultaneous replay.                                                                                                                            |
 | Native failure         | Fixture only: `a_native_failure_shows_the_observed_state_without_success`, `a_disappearing_pool_blocks_apply` and `a_failed_root_reading_is_never_reported_as_done`.                                                                                                             |
-| Read-only and demo     | Guest before `helper`, [demo browser tests](../../../../tests/e2e/demo.spec.js) and `read_only_serve_has_no_controls_and_never_plans`.                                                                                                                                           |
+| Read-only and demo     | Guest before `helper`, demo browser tests (`tests/e2e/demo.spec.js`, removed in 8cacb84) and `read_only_serve_has_no_controls_and_never_plans`.                                                                                                                                  |
 
 ### explorer-access
 

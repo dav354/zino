@@ -137,6 +137,7 @@ An [internal checkpoint inside 0.1](openspec/changes/archive/2026-12-18-add-read
 - **0.4:** automated accessibility checks and screenshot comparisons in Playwright. Fuzz the helper protocol and the native output parsers with `cargo-fuzz`; property tests cover known shapes, not arbitrary bytes from a peer.
 - **0.5:** a written threat model and `SECURITY.md` before external testers. Harden both systemd units and check them with `systemd-analyze security`. Run CI once a remote exists, with automated dependency updates.
 - **0.9:** signed releases with checksums, an SBOM and dependency data embedded by `cargo-auditable`.
+- **Name:** Zino, for "Zino Is Not an OS": it runs on the system already installed, and the name leaves room for SMB and NFS. Commands, paths and units are called `zino`. The name is taken on crates.io, so the crates stay unpublished.
 - **Crates:** keep one published binary. Split internal crates after the lifecycle acceptance and before the 0.4 interface, so that the privileged helper cannot depend on HTTP or HTML code ([ADR 0036](docs/decisions/0036-functional-core-and-crates.md)). Do not publish a general ZFS crate: [zfskit](https://crates.io/crates/zfskit) already wraps the JSON commands, and a public API would add a second product to maintain. Publish a small client crate for Zino's own API after 0.7 if someone needs it.
 - **Minimum OpenZFS version:** 2.3, the first release with the JSON output from [ADR 0003](docs/decisions/0003-zfs-cli-over-libzfs.md). Verify and state it in the support matrix; older hosts get an explanation instead of an empty inventory.
 
@@ -162,7 +163,6 @@ Use GitHub milestones for the active release, issues linked to reviewed scenario
 
 ## Open decisions
 
-- What is the public name? `zino` is internal: it is generic and leaves out SMB and NFS. The name should not suggest an operating system, since Zino runs on the one already installed. Decide with the license, and rename paths, units and commands before 0.5 installs them.
 - Which license? AGPL-3.0 keeps modified versions open even when they are only offered as a service; MIT or Apache-2.0 allows the widest reuse. Decide before publishing the repository.
 - Which Debian/OpenZFS combinations and output variants beyond the [OpenZFS 2.3.9 guest](tests/vm/README.md#inventory-probes-for-01) can we support? Verify unprivileged access and each command's output contract per [ADR 0003](docs/decisions/0003-zfs-cli-over-libzfs.md).
 - How should Zino handle the pool states below? A trial of the preview on Ubuntu 26.04 (OpenZFS 2.4.1) and Proxmox VE 9.3 (2.4.4) needed no code change, but found these gaps. They likely affect 2.3.9 too, which was not tested for them.

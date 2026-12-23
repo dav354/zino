@@ -1,6 +1,6 @@
 # 0035. Keep native writes running and locked across a helper restart
 
-**Status:** Accepted, guest verification pending; amends [ADR 0030](0030-native-writes-run-to-completion.md)
+**Status:** Accepted; amends [ADR 0030](0030-native-writes-run-to-completion.md)
 
 ## Context
 

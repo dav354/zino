@@ -33,7 +33,7 @@ Use `nix develop` or the reviewed `.envrc`. Mark new paths with `git add -N <pat
 
 The maintainer may edit files while you work. Stage only your own hunks. If a file mixes both, stage a copy without the foreign change via `git hash-object -w` and `git update-index --cacheinfo`, and mention it.
 
-Once application code exists, add focused unit and fixture tests. Every storage write needs Debian VM integration tests, including failure paths. Exercise browser changes with Playwright, and prove native services survive removal before release. The lab shell provides tools, not a preconfigured guest.
+Add focused unit and fixture tests. Every storage write needs Debian VM integration tests, including failure paths. Exercise browser changes with Playwright, and prove native services survive removal before release. The lab shell provides tools, not a preconfigured guest.
 
 ## Lab and tooling pitfalls
 

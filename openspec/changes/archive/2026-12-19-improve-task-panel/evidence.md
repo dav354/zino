@@ -8,7 +8,7 @@
 
 ## Scenario map
 
-The [local tests](../../../../tests/e2e/demo.spec.js) use the synthetic demo. Intercepted API responses and injected events are browser fixtures, not observations from Debian. The [router tests](../../../../crates/zino/tests/live.rs) check server-rendered fallback markup; the [demo tests](../../../../crates/zino/tests/web.rs) allow only the three presentation buttons and no forms or inputs.
+The local tests (`tests/e2e/demo.spec.js`, removed in 8cacb84) use the synthetic demo. Intercepted API responses and injected events are browser fixtures, not observations from Debian. The [router tests](../../../../crates/zino/tests/live.rs) check server-rendered fallback markup; the [demo tests](../../../../crates/zino/tests/web.rs) allow only the three presentation buttons and no forms or inputs.
 
 | Scenario                                 | Evidence                                                                                                                                                                                                                      |
 | ---------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

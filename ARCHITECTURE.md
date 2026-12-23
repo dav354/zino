@@ -1,6 +1,6 @@
 # Architecture
 
-This document describes the intended system. The [working preview](README.md#try-the-preview) has the web server `serve`, local monitoring commands and a [foreground helper](docs/decisions/0022-foreground-helper.md) for scrub and TRIM. The [Debian test lab](tests/vm/README.md) supplies fixtures for the inventory readers. Accepted ADRs set design constraints; proposed ADRs still need review. Candidate libraries, command names and paths below illustrate the boundaries, not a shipping API.
+This document describes the intended system. The [working preview](README.md#try-the-preview) has the web server `serve`, local monitoring commands and a [foreground helper](docs/decisions/0022-foreground-helper.md) for scrub, TRIM and, within a grant, dataset changes. The [Debian test lab](tests/vm/README.md) supplies fixtures for the inventory readers. Accepted ADRs set design constraints; proposed ADRs still need review. Candidate libraries, command names and paths below illustrate the boundaries, not a shipping API.
 
 ## One executable, distinct trust boundaries
 
@@ -89,14 +89,14 @@ Per-pool compatibility settings constrain feature enablement; they do not prove 
 
 ## Write path
 
-The preview implements this path for [scrubs and TRIM](openspec/specs/maintenance-controls/spec.md) and, within an [explicit subtree](docs/decisions/0023-dataset-write-scope.md), for [snapshots and property changes](openspec/specs/dataset-changes/spec.md) and for [creation, cloning, recursive resets, destruction, rollback, single-file restore and encryption key changes](openspec/changes/add-dataset-lifecycle/specs/dataset-lifecycle/spec.md) through the [foreground helper](openspec/specs/write-helper/spec.md). Changes to owned files outside OpenZFS are future work.
+The preview implements this path for [scrubs and TRIM](openspec/specs/maintenance-controls/spec.md) and, within an [explicit subtree](docs/decisions/0023-dataset-write-scope.md), for [snapshots and property changes](openspec/specs/dataset-changes/spec.md) and for [creation, cloning, recursive resets, destruction, rollback, single-file restore and encryption key changes](openspec/changes/add-dataset-lifecycle/specs/dataset-lifecycle/spec.md), and for [work on existing files](docs/decisions/0043-work-on-existing-files.md), through the [foreground helper](openspec/specs/write-helper/spec.md). Changes to owned files outside OpenZFS are future work.
 
 1. Authorize the exact actor, operation and resource. Reject writes in read-only mode at the service and helper boundaries, including requests from extensions or the CLI.
 2. Build a plan from fresh state: stable IDs, expected values, affected dependents, actual changes, native operations, service reloads and irreversible steps. Treat missing dependency information as uncertainty. Never put secrets in previews.
 3. Require explicit review and target confirmation for destructive steps. Bind approval to the plan, actor and observed state. Serialize conflicting work, re-read under the appropriate lock and refuse stale plans. A lock inside Zino cannot exclude SSH edits.
 4. The helper validates the local peer, operation, target, arguments, allowed paths and preconditions independently. No arbitrary command, path, shell script or generic systemd method. Use fixed executables with argument vectors and reject option injection. The browser never supplies raw argv.
 5. For owned files, stage on the same filesystem with restricted permissions, validate the resulting configuration, check for conflicts, replace atomically and reload only the affected service. Verify effective state and mount identity. On failure report what changed and whether safe restoration succeeded. Multi-command ZFS changes are not a transaction.
-6. Re-read state and record sanitized results. A failed history push does not undo a successful storage change. Never blindly replay a destructive operation after a disconnect. Native writes run to completion and one at a time ([ADR 0030](docs/decisions/0030-native-writes-run-to-completion.md)), also across a helper restart once [ADR 0035](docs/decisions/0035-writes-survive-helper-restart.md) is implemented; an answer that does not arrive in time is an unknown outcome.
+6. Re-read state and record sanitized results. A failed history push does not undo a successful storage change. Never blindly replay a destructive operation after a disconnect. Native writes run to completion and one at a time ([ADR 0030](docs/decisions/0030-native-writes-run-to-completion.md)), also across a helper restart ([ADR 0035](docs/decisions/0035-writes-survive-helper-restart.md)); an answer that does not arrive in time is an unknown outcome.
 
 ## Identity, secrets and deployment
 

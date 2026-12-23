@@ -75,7 +75,7 @@ class Scenario:
 
 
 def browser(name):
-    """zino against tests/e2e/NAME.spec.js, with slow reads so that a scrub lasts."""
+    """Zino against tests/e2e/NAME.spec.js, with slow reads so that a scrub lasts."""
     check = e2e.checker(name)
     disk = SLOW.format(2 << 20)
     return Scenario(
