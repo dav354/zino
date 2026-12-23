@@ -582,10 +582,7 @@ async fn several_properties_take_one_review_and_stop_at_the_first_failure() {
         .await;
     assert_eq!(status, StatusCode::BAD_GATEWAY, "{result}");
     assert_eq!(reason(&result), "command_failed");
-    assert!(
-        result.contains("Changed: atime. Then quota failed:"),
-        "{result}"
-    );
+    assert!(result.contains("Changed: atime. quota failed:"), "{result}");
     assert!(result.contains("Not tried: reservation."));
     assert!(!result.contains("Nothing ran"));
     // The task list keeps both results with the account, also for scripts.
@@ -662,4 +659,63 @@ async fn the_pool_page_lists_every_device_with_its_role_and_kind() {
     let (_, backup) = site.get("/pools/demo-backup").await;
     assert!(backup.contains("214 checksum"));
     assert!(between(&backup, r#"class="groups""#, "</figure>").contains("FAULTED"));
+}
+
+#[tokio::test]
+async fn an_apply_finishes_without_its_browser() {
+    let site = Site::open().await;
+    let change = "dataset=demo-media/photos&property=atime&action=set&value=on&compression=zstd";
+    let (_, page) = site.post("/changes/property", change).await;
+    let plan = format!("plan={}", plan_id(&page));
+    tokio::select! {
+        biased;
+        _ = site.post("/changes/apply", &plan) => panic!("answered at once"),
+        () = tokio::task::yield_now() => {}
+    }
+    // Both commands ran, and the task list knows it.
+    let mut last = String::new();
+    for _ in 0..100 {
+        (_, last) = site.get("/api/v1/tasks").await;
+        if last.contains(r#""outcome":"completed""#) {
+            let (_, after) = site.get("/datasets/demo-media/photos").await;
+            let row = |name: &str| between(&after, &format!(r#"data-property="{name}""#), "</tr>");
+            assert!(row("atime").contains("Local") && row("compression").contains("zstd"));
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    panic!("{last}");
+}
+
+#[tokio::test]
+async fn the_property_form_changes_only_what_the_operator_chose() {
+    let site = Site::open().await;
+    let review = async |body: &str| {
+        let body = format!("dataset=demo-media/library&{body}");
+        site.post("/changes/property", &body).await
+    };
+    // The quota row was opened and left as it was.
+    let (_, page) = review("property=quota&action=set&value=none&compression=zstd").await;
+    assert!(
+        page.contains("Review: set compression=zstd on demo-media/library"),
+        "{page}"
+    );
+
+    // Without scripts a value can be picked while Inherit stays selected.
+    let (status, page) = review("property=atime&action=inherit&value=on&compression=zstd").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{page}");
+    assert!(page.contains("did not select Set"));
+    let words = page.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(words.contains(r#"<option value="on" selected"#), "{words}");
+
+    // The first of several commands fails: the result names it and the rest.
+    let (_, page) = review("property=quota&action=set&value=1M&reservation=1M").await;
+    let (_, result) = site
+        .post("/changes/apply", &format!("plan={}", plan_id(&page)))
+        .await;
+    assert!(
+        result.contains("quota failed:") && result.contains("Not tried: reservation."),
+        "{result}"
+    );
+    assert!(!result.contains("Changed:"));
 }

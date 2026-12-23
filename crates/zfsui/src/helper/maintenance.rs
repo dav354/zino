@@ -49,6 +49,10 @@ pub(super) async fn maintain(
         .ok()
         .flatten()
         .map_or(Payload::None, Payload::Observed);
-    let reason = (!success).then_some(Reason::CommandFailed);
+    let reason = match (success, &after) {
+        (false, _) => Some(Reason::CommandFailed),
+        (true, Payload::None) => Some(Reason::Unverified),
+        (true, _) => None,
+    };
     Response::answer(reason, after)
 }

@@ -130,6 +130,14 @@ pub(super) async fn apply<R: Runner, V: Verifier>(
     session: WriteSession,
     ValidForm(form): ValidForm<ApplyForm>,
 ) -> Response {
+    super::detached(run(app, session, form)).await
+}
+
+async fn run<R: Runner, V: Verifier>(
+    app: Arc<App<R, V>>,
+    session: WriteSession,
+    form: ApplyForm,
+) -> Response {
     // Another session can neither use nor discard a plan.
     let plan = match app.plans.take(&form.plan, &session.token, "") {
         Taken::Ready(plan) => plan,

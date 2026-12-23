@@ -122,6 +122,9 @@ pub(crate) fn reason(reason: Reason, kind: Kind) -> &'static str {
             "The running helper was not started with --datasets for this dataset, or with another one. Nothing ran."
         }
         (Reason::Exists, _) => "A dataset or snapshot with this name already exists. Nothing ran.",
+        (Reason::Unverified, Kind::Maintenance) => {
+            "The helper ran the command, but the pool's state could not be read afterwards. Check the pool and the task panel before trying again."
+        }
         (Reason::Unverified, _) => {
             "The helper ran the command, but the result could not be read back. Check the dataset before retrying."
         }
@@ -286,12 +289,21 @@ pub(crate) fn problem(problem: &Problem, kind: Kind, target: &str) -> String {
         Problem::NotRunning => "No helper is running for your account. Nothing ran.".into(),
         Problem::UnknownOutcome if kind == Kind::Maintenance => "The helper stopped or did not answer within two minutes; the outcome is unknown. Check the pool and the task panel before trying again.".into(),
         Problem::Partial { done, failed, skipped, cause } => {
+            let unknown = unanswered(cause);
             let cause = self::problem(cause, kind, target).replace(" Nothing ran.", "");
+            let before = match done.as_slice() {
+                [] => String::new(),
+                done => format!("Changed: {}. ", listed(done)),
+            };
+            let what = match unknown {
+                true => format!("The outcome of {failed} is unknown"),
+                false => format!("{failed} failed"),
+            };
             let rest = match skipped.as_slice() {
                 [] => String::new(),
                 skipped => format!(" Not tried: {}.", listed(skipped)),
             };
-            format!("Changed: {}. Then {failed} failed: {cause}{rest}", listed(done))
+            format!("{before}{what}: {cause}{rest}")
         }
         Problem::UnknownOutcome => "The helper stopped or did not answer within two minutes. The change may still be running; its outcome is unknown. Check the dataset before trying again.".into(),
     }
@@ -372,6 +384,20 @@ pub(crate) fn source(source: &Source) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_unknown_step_is_not_called_failed() {
+        let partial = Problem::Partial {
+            done: vec!["atime"],
+            failed: "quota",
+            skipped: vec!["sync"],
+            cause: Box::new(Problem::UnknownOutcome),
+        };
+        let (state, note) = outcome(Err(&partial), Kind::Property, "tank");
+        assert_eq!(state, Outcome::Unknown);
+        assert!(note.starts_with("Changed: atime. The outcome of quota is unknown: "));
+        assert!(note.ends_with("Not tried: sync.") && !note.contains("failed"));
+    }
 
     #[test]
     fn a_change_nobody_confirmed_is_unknown_and_not_failed() {

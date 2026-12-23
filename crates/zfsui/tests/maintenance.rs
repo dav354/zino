@@ -316,6 +316,7 @@ async fn a_disappearing_pool_blocks_apply() {
 #[tokio::test]
 async fn a_failed_root_reading_is_never_reported_as_done() {
     let lab = start("scrub-running", Some(false));
+    let running = lab.root.statuses.lock().unwrap().last().unwrap().clone();
     let cookie = session(&lab.router).await;
     let (_, page) = lab
         .post("/pools/tank/maintenance", Some(&cookie), "op=scrub.stop")
@@ -330,6 +331,19 @@ async fn a_failed_root_reading_is_never_reported_as_done() {
     assert_eq!(reason(&page), "status_failed");
     assert!(!page.contains("Done:"));
     assert!(lab.root.commands().is_empty());
+
+    // Only the reading after the command fails: it ran, but nobody saw the result.
+    *lab.root.statuses.lock().unwrap() = vec![Run::Error(ReadError::Denied), running];
+    let (_, page) = lab
+        .post("/pools/tank/maintenance", Some(&cookie), "op=scrub.stop")
+        .await;
+    let plan = plan_id(&page);
+    let (_, page) = lab
+        .post("/maintenance/apply", Some(&cookie), &format!("plan={plan}"))
+        .await;
+    assert_eq!(reason(&page), "unverified");
+    assert!(!page.contains("Done:"));
+    assert_eq!(lab.root.commands().len(), 1);
 }
 
 #[tokio::test]

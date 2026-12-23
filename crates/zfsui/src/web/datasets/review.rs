@@ -143,6 +143,14 @@ pub(in crate::web) async fn apply<R: Runner, V: Verifier>(
     session: WriteSession,
     ValidForm(form): ValidForm<ApplyForm>,
 ) -> Response {
+    crate::web::detached(run(app, session, form)).await
+}
+
+async fn run<R: Runner, V: Verifier>(
+    app: std::sync::Arc<App<R, V>>,
+    session: WriteSession,
+    form: ApplyForm,
+) -> Response {
     let (socket, shape) = (&session.socket, session.shape);
     let pending = match app.changes.take(&form.plan, &session.token, &form.confirm) {
         Taken::Ready(pending) => pending,
@@ -192,7 +200,7 @@ pub(in crate::web) async fn apply<R: Runner, V: Verifier>(
     let operation = app.hub.begin(&work.label(), &dataset, &app.account.name);
     let mut applied = workflow::apply(&pending, &app.runner, socket, passphrase).await;
     applied.result = applied.result.map_err(|problem| match work {
-        Work::Property(plans) if applied.completed > 0 => {
+        Work::Property(plans) if plans.len() > 1 && applied.sent => {
             let mut names = plans.iter().map(|plan| plan.setting.name());
             Problem::Partial {
                 done: names.by_ref().take(applied.completed).collect(),

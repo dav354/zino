@@ -561,6 +561,17 @@ async fn api_tasks<R: Runner, V: Verifier>(
     Json(app.hub.snapshot().data).into_response()
 }
 
+/// Run an Apply to its end and record its result, even if the browser goes away meanwhile.
+async fn detached(apply: impl Future<Output = Response> + Send + 'static) -> Response {
+    match tokio::spawn(apply).await {
+        Ok(response) => response,
+        Err(error) => match error.try_into_panic() {
+            Ok(panic) => std::panic::resume_unwind(panic),
+            Err(_) => StatusCode::SERVICE_UNAVAILABLE.into_response(),
+        },
+    }
+}
+
 impl<R: Runner, V: Verifier> App<R, V> {
     fn site(&self, shape: Shape) -> Site<'_> {
         Site {

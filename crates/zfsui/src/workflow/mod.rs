@@ -77,7 +77,7 @@ pub(crate) enum Problem {
     NotRunning,
     /// The helper did not answer in time; the change may have run.
     UnknownOutcome,
-    /// Earlier commands of the same plan succeeded, then one failed.
+    /// One of several commands failed; those before it succeeded.
     Partial {
         done: Vec<&'static str>,
         failed: &'static str,
@@ -117,6 +117,8 @@ pub(crate) trait Change: Sync {
 /// What Apply did, with the reading taken afterwards even if it failed.
 pub(crate) struct Applied<E> {
     pub(crate) result: Result<(), Problem>,
+    /// Whether the helper was asked to run anything.
+    pub(crate) sent: bool,
     /// How many requests succeeded before the result.
     pub(crate) completed: usize,
     /// One reading per answered request, or the one that stopped the recheck.
@@ -133,6 +135,7 @@ pub(crate) async fn apply<C: Change>(
 ) -> Applied<Evidence<C>> {
     let mut applied = Applied {
         result: Ok(()),
+        sent: false,
         completed: 0,
         evidence: Vec::new(),
     };
@@ -147,6 +150,7 @@ pub(crate) async fn apply<C: Change>(
         return applied;
     }
     for request in &requests {
+        applied.sent = true;
         applied.result = match helper::call(socket, request).await {
             Ok(reply) => {
                 applied.evidence.push(reply.evidence);
