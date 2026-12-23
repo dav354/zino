@@ -71,25 +71,17 @@ fn command(program: &Path) -> Command {
 
 /// A command that nothing stops by accident: dropping the caller does not kill it, its own
 /// process group keeps Ctrl-C in the helper's terminal away from it, and without output
-/// pipes losing the helper cannot end it either. It inherits `lock` until it exits.
-fn lasting(program: &Path, lock: BorrowedFd<'_>) -> Command {
+/// pipes losing the helper cannot end it either. It holds `lock` as its standard input until
+/// it exits.
+fn lasting(program: &Path, lock: BorrowedFd<'_>) -> io::Result<Command> {
     let mut command = command(program);
     command
         .kill_on_drop(false)
         .process_group(0)
-        .stdin(Stdio::null())
+        .stdin(lock.try_clone_to_owned()?)
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    let lock = lock.as_raw_fd();
-    // SAFETY: fcntl is async-signal-safe, and the forked child still has `lock`
-    // open. Clearing close-on-exec there keeps other children from inheriting it.
-    unsafe {
-        command.pre_exec(move || match libc::fcntl(lock, libc::F_SETFD, 0) {
-            -1 => Err(io::Error::last_os_error()),
-            _ => Ok(()),
-        });
-    }
-    command
+    Ok(command)
 }
 
 /// How a long command on files ended.
@@ -111,7 +103,7 @@ pub async fn on_files(
     listen: bool,
     stop: impl Future<Output = ()>,
 ) -> io::Result<Ended> {
-    let mut command = lasting(program, lock);
+    let mut command = lasting(program, lock)?;
     command
         .args(args)
         .current_dir(format!("/proc/self/fd/{}", dir.as_raw_fd()));
@@ -154,10 +146,13 @@ pub async fn write(
     secret: Option<&[u8]>,
     lock: BorrowedFd<'_>,
 ) -> bool {
-    let mut command = lasting(program, lock);
+    let (Ok(mut command), Ok(held)) = (lasting(program, lock), lock.try_clone_to_owned()) else {
+        return false;
+    };
     command.args(args);
     if secret.is_some() {
-        command.stdin(Stdio::piped());
+        // These commands print nothing there.
+        command.stdin(Stdio::piped()).stdout(held);
     }
     let Ok(mut child) = command.spawn() else {
         return false;

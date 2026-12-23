@@ -455,6 +455,15 @@ async fn writes_report_success_and_take_a_secret_on_standard_input() {
     assert!(run(check, Some(b"example words")).await);
     assert!(!run(check, Some(b"something else")).await);
     assert!(!run(check, None).await, "no terminal or inherited input");
+    // Either way the command holds the lock itself.
+    let held = |fd| {
+        format!(
+            "test /proc/$$/fd/{fd} -ef {}/write.lock",
+            scratch.0.display()
+        )
+    };
+    assert!(run(&held(0), None).await);
+    assert!(run(&held(1), Some(b"example words")).await);
     let missing = write(Path::new("/nonexistent/zfs"), &[], None, writing.as_fd()).await;
     assert!(!missing);
     drop(writing);
