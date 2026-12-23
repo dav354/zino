@@ -48,6 +48,7 @@ impl<R: Runner, V: Verifier> App<R, V> {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(super) struct PreviewForm {
     op: String,
 }
@@ -117,6 +118,7 @@ async fn planned<R: Runner, V: Verifier>(
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(super) struct ApplyForm {
     plan: String,
 }

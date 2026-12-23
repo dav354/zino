@@ -131,7 +131,7 @@ async fn inventory(h: &Harness) -> (StatusCode, Value) {
 #[tokio::test]
 async fn inventory_requires_a_session_before_any_query() {
     let h = Harness::with_recorder(guest(), IDLE);
-    for cookie in [None, Some("zfsui_session=00ff")] {
+    for cookie in [None, Some("zfsui_session_8080=00ff")] {
         let reply = h.get("/api/v1/inventory", cookie).await;
         assert_eq!(reply.status, StatusCode::UNAUTHORIZED);
         assert!(!reply.body.contains("tank"));
@@ -656,7 +656,9 @@ async fn anonymous_requests_see_no_inventory_and_run_nothing() {
         serde_json::from_str::<Value>(&api.body).unwrap(),
         json!({"error": "unauthenticated"})
     );
-    let forged = h.get("/api/v1/pools", Some("zfsui_session=00ff")).await;
+    let forged = h
+        .get("/api/v1/pools", Some("zfsui_session_8080=00ff"))
+        .await;
     assert_eq!(forged.status, StatusCode::UNAUTHORIZED);
     assert!(h.recorder.calls().is_empty());
 }
@@ -791,6 +793,27 @@ async fn write_attempts_are_refused_without_running_commands() {
         );
     }
     assert!(h.recorder.calls().is_empty());
+}
+
+#[tokio::test]
+async fn the_default_port_is_absent_from_the_host_header() {
+    let scratch = common::helper::Scratch::new();
+    let router = common::nas::open(common::router::Pam, &scratch.0.join("nas"), 80).await;
+    for (host, status) in [
+        ("127.0.0.1", StatusCode::OK),
+        ("localhost", StatusCode::OK),
+        ("evil.example", StatusCode::MISDIRECTED_REQUEST),
+    ] {
+        let mut request = request(Method::GET, "/login", None, None);
+        request
+            .headers_mut()
+            .insert(header::HOST, host.parse().unwrap());
+        assert_eq!(
+            router.clone().oneshot(request).await.unwrap().status(),
+            status,
+            "{host}"
+        );
+    }
 }
 
 #[tokio::test]

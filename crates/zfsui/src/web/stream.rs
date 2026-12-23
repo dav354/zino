@@ -39,7 +39,7 @@ pub(super) async fn api_events<R: Runner, V: Verifier>(
     State(app): State<Arc<App<R, V>>>,
     headers: HeaderMap,
 ) -> Response {
-    let Some(token) = token(&headers)
+    let Some(token) = token(&headers, app.port)
         .filter(|t| app.session_valid(t))
         .map(str::to_owned)
     else {
@@ -135,7 +135,7 @@ pub(super) async fn api_metrics<R: Runner, V: Verifier>(
     State(app): State<Arc<App<R, V>>>,
     headers: HeaderMap,
 ) -> Response {
-    let Some(token) = token(&headers)
+    let Some(token) = token(&headers, app.port)
         .filter(|t| app.session_valid(t))
         .map(str::to_owned)
     else {
@@ -151,7 +151,7 @@ pub(super) async fn api_metric_history<R: Runner, V: Verifier>(
     headers: HeaderMap,
     range: Result<Path<Range>, PathRejection>,
 ) -> Response {
-    if !token(&headers).is_some_and(|t| app.session_valid(t)) {
+    if !token(&headers, app.port).is_some_and(|t| app.session_valid(t)) {
         return unauthenticated();
     }
     let Ok(Path(range)) = range else {

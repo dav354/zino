@@ -122,8 +122,13 @@ pub async fn serve(
                 }
             }
             accepted = listener.accept(), if answering.len() < MAX_CONNECTIONS => {
-                if let Ok((stream, _)) = accepted {
-                    answering.push(respond(root, listen, &lock, stream));
+                match accepted {
+                    Ok((stream, _)) => answering.push(respond(root, listen, &lock, stream)),
+                    Err(error) => {
+                        log(format!("cannot accept a connection: {error}"));
+                        // A lasting error, such as too many open files, must not spin.
+                        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+                    }
                 }
             }
         }

@@ -100,11 +100,14 @@ fn read_bounded(source: Source) -> Result<String, ReadError> {
                 continue;
             }
             let mut flag = String::new();
-            std::fs::File::open(entry.path().join("removable"))
-                .map_err(io)?
-                .take(16)
-                .read_to_string(&mut flag)
-                .map_err(io)?;
+            let read = std::fs::File::open(entry.path().join("removable"))
+                .and_then(|file| file.take(16).read_to_string(&mut flag));
+            match read {
+                Ok(_) => {}
+                // Unplugged since the listing.
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(e) => return Err(io(e)),
+            }
             devices.insert(name, format!("{} {hardware}", flag.trim()));
         }
         let lines: Vec<_> = devices.iter().map(|(n, r)| format!("{n} {r}")).collect();

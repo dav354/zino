@@ -29,7 +29,8 @@ pub fn iec(bytes: u64) -> String {
         value /= 1024.0;
         unit += 1;
     }
-    format!("{value:.1} {}", UNITS[unit])
+    // Halves round up, as in the scripts; formatting alone would round them to even.
+    format!("{:.1} {}", (value * 10.0).round() / 10.0, UNITS[unit])
 }
 
 const PREFIXES: &str = "KMGTPE";

@@ -123,7 +123,10 @@ pub async fn follow(
     let mut states: BTreeMap<String, State> =
         tasks.iter().map(|t| (t.id.clone(), t.state)).collect();
     let mut journal = Journal::default();
-    journal.show(runner, out, err, true).await?;
+    tokio::select! {
+        () = &mut stop => return Ok(OK),
+        shown = journal.show(runner, out, err, true) => shown?,
+    }
     // Subscribe after the first reading so its events are not printed twice.
     let mut rx = hub.receiver();
     loop {
@@ -211,7 +214,10 @@ pub async fn follow(
             }
         }
         if lifecycle {
-            journal.show(runner, out, err, false).await?;
+            tokio::select! {
+                () = &mut stop => return Ok(OK),
+                shown = journal.show(runner, out, err, false) => shown?,
+            }
         }
     }
 }

@@ -283,6 +283,7 @@ pub(in crate::web) async fn preview_create<R: Runner, V: Verifier>(
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(in crate::web) struct SnapshotForm {
     pub(in crate::web) dataset: String,
     name: String,
@@ -331,6 +332,7 @@ pub(in crate::web) async fn preview_clone<R: Runner, V: Verifier>(
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(in crate::web) struct PropertyForm {
     pub(in crate::web) dataset: String,
     property: String,

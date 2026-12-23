@@ -63,7 +63,8 @@ async fn main() {
             .next()
             .unwrap();
         assert!(
-            cookie.starts_with("zfsui_session=") && cookie.len() == "zfsui_session=".len() + 64
+            cookie.starts_with("zfsui_session_8080=")
+                && cookie.len() == "zfsui_session_8080=".len() + 64
         );
         if case == "logout" {
             let logout = request()

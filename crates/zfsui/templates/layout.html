@@ -13,10 +13,7 @@
     <header>
       <strong class="brand">zfsui</strong>
       <span class="host">{{ frame.site.host }}</span>
-      <span class="mode"
-        >{% if frame.panel.writes %}scrub and TRIM{% else %}read-only{% endif
-        %}</span
-      >
+      {% if !frame.panel.writes %}<span class="mode">read-only</span>{% endif %}
       <details class="menu" id="user-menu">
         <summary>{{ frame.site.user }}</summary>
         <div>

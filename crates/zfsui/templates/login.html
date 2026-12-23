@@ -2,7 +2,7 @@
 block content %}
 <header>
   <strong class="brand">zfsui</strong>
-  <span class="mode">read-only</span>
+  {% if read_only %}<span class="mode">read-only</span>{% endif %}
 </header>
 <main>
   <h1>Sign in</h1>

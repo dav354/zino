@@ -7,7 +7,8 @@ use serde_json::{Value, json};
 
 /// Points per range. Together with a month this bounds the memory of one series.
 const SLOTS: usize = 120;
-/// Series beyond this number are not kept, so that devices cannot use unbounded memory.
+/// Device series beyond this number are not kept, so that they cannot use unbounded memory.
+/// The few series of the host always have a place.
 const MAX_SERIES: usize = 256;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -66,7 +67,8 @@ impl History {
     /// Add one value per series at `at`, in seconds since the epoch.
     pub fn record(&mut self, at: u64, values: impl IntoIterator<Item = (String, f64)>) {
         for (name, value) in values {
-            if !self.series.contains_key(&name) && self.series.len() >= MAX_SERIES {
+            let device = name.contains(':');
+            if device && !self.series.contains_key(&name) && self.series.len() >= MAX_SERIES {
                 self.forget_unused(at);
                 if self.series.len() >= MAX_SERIES {
                     continue;
@@ -210,6 +212,11 @@ mod tests {
         history.record(START + 40 * 86400, names("b"));
         assert_eq!(history.series.len(), MAX_SERIES);
         assert!(history.series.contains_key("b:0") && !history.series.contains_key("a:0"));
+        history.record(START + 40 * 86400, [("cpu".to_owned(), 1.0)]);
+        assert!(
+            history.series.contains_key("cpu"),
+            "devices never displace the host"
+        );
     }
 
     #[test]

@@ -35,7 +35,7 @@ test("plain forms control a scrub and reject a plan made stale over SSH", async 
   const page = await browser.newPage({ javaScriptEnabled: false });
   await signIn(page);
   await page.goto("/pools/tank");
-  await expect(page.locator("header .mode")).toHaveText("scrub and TRIM");
+  await expect(page.locator("header .mode")).toHaveCount(0);
   await review(page, page.locator("main"), "Start scrub", "scrub");
   const started = await apply(page, "Start scrub");
   const id = `scrub-${pool.pool_guid}-${started.scan_stats.start_time}`;

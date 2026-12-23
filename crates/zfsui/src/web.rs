@@ -39,7 +39,10 @@ mod datasets;
 mod maintenance;
 mod stream;
 
-const COOKIE: &str = "zfsui_session";
+/// Browsers share cookies between ports, so each server needs its own name.
+fn cookie_name(port: u16) -> String {
+    format!("zfsui_session_{port}")
+}
 const CSP: &str = "default-src 'none'; style-src 'self'; script-src 'self'; \
                    connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
 /// A comment on an idle stream keeps proxies open and rechecks the session.
@@ -188,7 +191,8 @@ impl<R: Runner, V: Verifier> App<R, V> {
     }
 
     fn signed_in(&self, headers: &HeaderMap) -> bool {
-        token(headers).is_some_and(|token| self.sessions().touch(token, Instant::now().into_std()))
+        token(headers, self.port)
+            .is_some_and(|token| self.sessions().touch(token, Instant::now().into_std()))
     }
 
     /// Like [`Self::signed_in`] but without counting as activity.
@@ -259,7 +263,13 @@ async fn guard(State(port): State<u16>, request: Request, next: Next) -> Respons
         .headers()
         .get(header::HOST)
         .and_then(|v| v.to_str().ok());
-    let allowed = [format!("127.0.0.1:{port}"), format!("localhost:{port}")];
+    // Browsers leave out the default port.
+    let suffix = if port == 80 {
+        String::new()
+    } else {
+        format!(":{port}")
+    };
+    let allowed = [format!("127.0.0.1{suffix}"), format!("localhost{suffix}")];
     let mut response = match host {
         Some(host) if allowed.iter().any(|a| a == host) => {
             let safe = matches!(*request.method(), Method::GET | Method::HEAD);
@@ -288,13 +298,14 @@ async fn guard(State(port): State<u16>, request: Request, next: Next) -> Respons
     response
 }
 
-fn token(headers: &HeaderMap) -> Option<&str> {
+fn token(headers: &HeaderMap, port: u16) -> Option<&str> {
+    let name = cookie_name(port);
     headers
         .get_all(header::COOKIE)
         .iter()
         .filter_map(|v| v.to_str().ok())
         .flat_map(|v| v.split(';'))
-        .find_map(|pair| pair.trim().strip_prefix(COOKIE)?.strip_prefix('='))
+        .find_map(|pair| pair.trim().strip_prefix(name.as_str())?.strip_prefix('='))
 }
 
 /// The part of the page HTMX asked for. A forged header changes only the markup around an answer.
@@ -648,13 +659,13 @@ mod tests {
         let mut headers = HeaderMap::new();
         headers.insert(
             header::COOKIE,
-            HeaderValue::from_static("a=1; zfsui_session=abc; b=2"),
+            HeaderValue::from_static("a=1; zfsui_session_8080=abc; b=2"),
         );
-        assert_eq!(token(&headers), Some("abc"));
+        assert_eq!(token(&headers, 8080), Some("abc"));
         headers.insert(
             header::COOKIE,
             HeaderValue::from_static("zfsui_sessionx=abc"),
         );
-        assert_eq!(token(&headers), None);
+        assert_eq!(token(&headers, 8080), None);
     }
 }

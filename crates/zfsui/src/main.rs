@@ -25,10 +25,11 @@ Usage: zfsui serve [--read-only] [--port PORT]
 
 serve listens on 127.0.0.1 (default port 8080).
 serve requires the Linux password of the account running zfsui.
-Use serve --read-only to disable scrub and TRIM controls.
+Use serve --read-only to refuse every change.
 status, tasks and plan read the host as the calling user, without a listener.
 plan previews a change like the browser and never applies it.
-helper runs scrub and TRIM requests from your own serve as root; start it with sudo.
+helper carries out changes from your own serve as root; start it with sudo.
+Without --datasets it allows only scrub and TRIM.
 --datasets also allows dataset and snapshot changes, including destruction and rollback, under DATASET.";
 
 /// Local commands never take listener options (ADR 0019).
@@ -153,7 +154,7 @@ fn main() -> ExitCode {
         let access = if options.read_only {
             "read-only"
         } else {
-            "scrub and TRIM through `sudo zfsui helper`"
+            "changes through `sudo zfsui helper`"
         };
         println!("Mode       foreground · {access}");
         println!("Listen     http://{address}");

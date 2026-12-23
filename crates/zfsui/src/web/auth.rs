@@ -9,7 +9,7 @@ use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Redirect, Response};
 use serde::Deserialize;
 
-use super::{App, COOKIE, Verifier, shape, token, unauthenticated};
+use super::{App, Verifier, cookie_name, shape, token, unauthenticated};
 use crate::host::Runner;
 use crate::pam::{LoginError, Password};
 use crate::view::{Shape, expired, page};
@@ -18,6 +18,7 @@ use crate::view::{Shape, expired, page};
 #[template(path = "login.html")]
 struct LoginPage<'a> {
     user: &'a str,
+    read_only: bool,
     error: Option<&'a str>,
 }
 
@@ -32,6 +33,7 @@ pub(super) async fn login_page<R: Runner, V: Verifier>(
         StatusCode::OK,
         &LoginPage {
             user: &app.account.name,
+            read_only: app.writes.get().is_none(),
             error: None,
         },
     )
@@ -48,9 +50,17 @@ pub(super) async fn login<R: Runner, V: Verifier>(
 ) -> Response {
     let password = Password::from(form.password);
     let user = &app.account.name;
+    let read_only = app.writes.get().is_none();
     let Ok(checking) = app.signing_in.clone().try_lock_owned() else {
         let error = Some("Another sign-in is being checked. Try again in a few seconds.");
-        return page(StatusCode::TOO_MANY_REQUESTS, &LoginPage { user, error });
+        return page(
+            StatusCode::TOO_MANY_REQUESTS,
+            &LoginPage {
+                user,
+                read_only,
+                error,
+            },
+        );
     };
     let worker = app.clone();
     let result = tokio::task::spawn_blocking(move || {
@@ -63,7 +73,10 @@ pub(super) async fn login<R: Runner, V: Verifier>(
     match result {
         Ok(()) => match app.sessions().create(Instant::now().into_std()) {
             Ok(token) => {
-                let cookie = format!("{COOKIE}={token}; Path=/; HttpOnly; SameSite=Strict");
+                let cookie = format!(
+                    "{}={token}; Path=/; HttpOnly; SameSite=Strict",
+                    cookie_name(app.port)
+                );
                 ([(header::SET_COOKIE, cookie)], Redirect::to("/")).into_response()
             }
             Err(_) => {
@@ -74,7 +87,14 @@ pub(super) async fn login<R: Runner, V: Verifier>(
         Err(LoginError::Unavailable(code)) => {
             eprintln!("login: PAM unavailable (code {code})");
             let error = Some("Sign-in is unavailable on this host. See the server log.");
-            page(StatusCode::SERVICE_UNAVAILABLE, &LoginPage { user, error })
+            page(
+                StatusCode::SERVICE_UNAVAILABLE,
+                &LoginPage {
+                    user,
+                    read_only,
+                    error,
+                },
+            )
         }
         Err(denied) => {
             eprintln!("login: denied ({denied:?})");
@@ -82,6 +102,7 @@ pub(super) async fn login<R: Runner, V: Verifier>(
                 StatusCode::UNAUTHORIZED,
                 &LoginPage {
                     user,
+                    read_only,
                     error: Some("Sign-in failed."),
                 },
             )
@@ -93,10 +114,13 @@ pub(super) async fn logout<R: Runner, V: Verifier>(
     State(app): State<Arc<App<R, V>>>,
     headers: HeaderMap,
 ) -> Response {
-    if let Some(token) = token(&headers) {
+    if let Some(token) = token(&headers, app.port) {
         app.sessions().remove(token);
     }
-    let cookie = format!("{COOKIE}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0");
+    let cookie = format!(
+        "{}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0",
+        cookie_name(app.port)
+    );
     ([(header::SET_COOKIE, cookie)], Redirect::to("/login")).into_response()
 }
 
@@ -127,7 +151,7 @@ impl<R: Runner, V: Verifier> axum::extract::FromRequestParts<Arc<App<R, V>>> for
         app: &Arc<App<R, V>>,
     ) -> Result<Self, Self::Rejection> {
         let shape = shape(&parts.headers);
-        let token = token(&parts.headers)
+        let token = token(&parts.headers, app.port)
             .filter(|_| app.signed_in(&parts.headers))
             .ok_or_else(|| expired(shape))?;
         let socket = app.writes.get().ok_or_else(|| {
