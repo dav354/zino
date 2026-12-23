@@ -252,6 +252,12 @@
     showCommand(form);
   });
 
+  // The server takes a value beside another choice for a mistake.
+  document.addEventListener("formdata", (event) => {
+    if (!event.target.matches('[data-form="property"]')) return;
+    if (event.formData.get("action") !== "set") event.formData.delete("value");
+  });
+
   // Set once Apply was sent: the page behind the dialog may be out of date.
   let applied = false;
   // The request whose answer belongs into the dialog.

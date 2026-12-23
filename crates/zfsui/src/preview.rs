@@ -405,17 +405,29 @@ pub(crate) async fn properties(
         },
         _ => refusal,
     };
-    let wanted = wanted
-        .into_iter()
-        .map(|(setting, action)| match supported(setting, action) {
-            Ok(action) => Ok((setting, action)),
-            Err(refusal) => Err(about(setting, refusal)),
-        })
-        .collect::<Result<Vec<_>, _>>()?;
+    let mut checked = Vec::new();
+    let mut unsupported = Vec::new();
+    for (setting, action) in wanted {
+        match (supported(setting, action.clone()), action) {
+            (Ok(action), _) => checked.push((setting, action)),
+            // The form sends back a value in effect that zfsui does not offer.
+            (Err(refusal), Action::Set(value)) => {
+                unsupported.push((setting, value, about(setting, refusal)));
+            }
+            (Err(refusal), _) => return Err(about(setting, refusal)),
+        }
+    }
     let settable = settable(runner, dataset).await?;
     let mut plans = Vec::new();
     let mut unchanged = None;
-    for (setting, action) in wanted {
+    for (setting, value, refusal) in unsupported {
+        let now = settable[dataset].values.get(&setting);
+        if !now.is_some_and(|now| now.source == dataset::Source::Local && now.value == value) {
+            return Err(refusal);
+        }
+        unchanged = Some(Action::Set(value));
+    }
+    for (setting, action) in checked {
         let plan = property(&settable, dataset, setting, action).map_err(|r| about(setting, r))?;
         if plan.changes() {
             plans.push(plan);

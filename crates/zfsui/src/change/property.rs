@@ -263,7 +263,9 @@ impl PropertyChange {
         };
         match &self.action {
             PropertyAction::Set(v) => {
-                target.source != Source::Local || target.value != self.setting.native(v)
+                // An unset limit and a cleared one are the same to the operator.
+                (self.setting.inheritable() && target.source != Source::Local)
+                    || target.value != self.setting.native(v)
             }
             PropertyAction::Reset => self.subtree().any(|r| r.source == Source::Local),
             PropertyAction::Inherit => target.source == Source::Local,

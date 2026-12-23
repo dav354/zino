@@ -445,10 +445,27 @@ impl PropertyForm {
         Ok(PropertyInput {
             dataset: self.dataset.clone(),
             focused,
+            unused: match action {
+                Some(Action::Set(_)) | None => None,
+                Some(_) => Some(self.value.clone()).filter(|value| !value.is_empty()),
+            },
             action,
             others,
         })
     }
+}
+
+/// Without scripts nothing selects Set when the operator picks a value. Ask instead of
+/// dropping the value; the scripts send none beside another choice.
+async fn contradiction(runner: &impl Runner, input: &PropertyInput) -> Option<Refusal> {
+    let (setting, value) = (input.focused?, input.unused.as_deref()?);
+    let settable = preview::settable(runner, &input.dataset).await.ok()?;
+    let now = settable.get(&input.dataset)?.values.get(&setting)?;
+    let same = value == now.value || setting.canonical(value).as_deref() == Some(&now.value);
+    (!same).then(|| {
+        let problem = "You picked a value but did not select Set. Select Set to use the value, or pick the current one again. Nothing was planned.";
+        preview::refuse(preview::Refused::Invalid, problem.into())
+    })
 }
 
 /// Every chosen change, the property of the form first.
@@ -523,6 +540,9 @@ pub(in crate::web) async fn preview_property<R: Runner, V: Verifier>(
         Ok(input) => input,
         Err(invalid) => return invalid,
     };
+    if let Some(refusal) = contradiction(&app.runner, &input).await {
+        return change(&app, &session, &input, Some(refusal)).await;
+    }
     let planned = preview::properties(&app.runner, &input.dataset, wanted(&input)).await;
     match prepare(&app.runner, planned.map(Work::Property)).await {
         Ok(planned) => present(&app, &session, &input.dataset, planned, None, None).await,

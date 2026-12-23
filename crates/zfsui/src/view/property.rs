@@ -32,6 +32,8 @@ pub(crate) struct Input {
     pub(crate) focused: Option<Setting>,
     /// `None` until the operator chose one.
     pub(crate) action: Option<PropertyAction>,
+    /// A value entered without choosing to set it.
+    pub(crate) unused: Option<String>,
     pub(crate) others: BTreeMap<Setting, String>,
 }
 
@@ -135,7 +137,7 @@ fn focused(
     };
     let value = match &input.action {
         Some(PropertyAction::Set(value)) => value.clone(),
-        _ => now.value.clone(),
+        _ => input.unused.clone().unwrap_or_else(|| now.value.clone()),
     };
     let options = field::options(setting);
     let (value, choices) = match options.is_empty() {

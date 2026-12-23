@@ -230,6 +230,21 @@ async fn every_way_to_disable_sync_carries_the_warning() {
         .await;
     assert_ne!(status, StatusCode::OK);
     assert!(page.contains("It takes standard, always or disabled."));
+    // A value set outside zfsui does not block a change of another property.
+    lab.edit(Query::Settable, |doc| {
+        set_source(doc, "tank/media", "compression", "gzip", "LOCAL", "-")
+    });
+    let (_, page) = lab
+        .post(
+            "/changes/property",
+            Some(&cookie),
+            &on("property=compression&action=set&value=gzip&atime=off"),
+        )
+        .await;
+    assert!(
+        page.contains("Review: set atime=off on tank/media"),
+        "{page}"
+    );
     let (status, page) = lab
         .post(
             "/changes/create",
