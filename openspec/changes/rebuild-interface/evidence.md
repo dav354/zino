@@ -3,7 +3,7 @@
 ## Checks
 
 - On x86_64 Linux: `nix flake check`, strict OpenSpec validation, Clippy, all Rust tests and the fixture checks passed. Nix omitted aarch64 Linux.
-- `workspace.spec.js` in Chromium against the invented NAS: 43 tests passed, among them axe-core with the WCAG 2.2 A and AA rules on twelve pages, the menu and a dialog, in light, dark and at 400 pixels, and image comparisons of four views in light and dark.
+- `tests/e2e/workspace/` in Chromium against the invented NAS: 43 tests passed, among them axe-core with the WCAG 2.2 A and AA rules on twelve pages, the menu and a dialog, in light, dark and at 400 pixels, and image comparisons of four views in light and dark.
 - `tests/vm/capture.py e2e`: all six browser scenarios (`explorer`, `datasets`, `lifecycle`, `keys`, `maintenance`, `interruption`) passed in Debian 13 guests.
 
 ## Scenario map

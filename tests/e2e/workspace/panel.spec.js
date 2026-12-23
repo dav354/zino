@@ -1,0 +1,323 @@
+// The task panel and its history, on the invented NAS.
+const { test, expect } = require("@playwright/test");
+
+const treeLink = (page, path) => page.locator(`#tree a[href="${path}"]`);
+const toggle = (page) => page.locator("#panel-toggle");
+const earlier = (page) =>
+  page.getByRole("button", { name: /(Show|Reload) earlier events/ });
+const photosPath = "/datasets/demo-media/photos";
+
+test("the task panel follows a running scrub on every page", async ({
+  page,
+}) => {
+  for (const path of ["/", "/pools/demo-media", "/datasets/demo-media/vm"]) {
+    await page.goto(path);
+    const panel = page.getByRole("region", { name: "Tasks" });
+    await expect(panel.locator("[data-stream]")).toHaveText("Live.");
+    const scrub = panel.locator('tr[data-state="running"]');
+    await expect(scrub).toHaveCount(1);
+    await expect(scrub.locator('[data-field="target"]')).toHaveText(
+      "demo-media",
+    );
+    await expect(scrub.locator('[data-field="origin"]')).toHaveText("External");
+    await expect(scrub.locator('[data-field="actor"]')).toHaveText("unknown");
+    await expect(scrub.locator('[data-field="progress"]')).toHaveText(
+      /^6\d\.\d % \(3\.\d TiB of 5\.0 TiB\)$/,
+    );
+    await expect(
+      panel.locator('tr[data-state="completed"] [data-field="origin"]'),
+    ).toHaveText("External");
+  }
+  await earlier(page).click();
+  const history = page.locator("#panel-history tbody tr");
+  await expect(history).toHaveCount(4);
+  await expect(history.first()).toContainText("eid=14");
+  await expect(page).toHaveURL(/\/datasets\/demo-media\/vm$/);
+  const cells = await history.locator("td").allTextContents();
+  await page.getByRole("link", { name: "Full history" }).click();
+  await expect(page).toHaveURL(/\/history$/);
+  await expect(page.locator("tr[data-source] td")).toHaveText(cells);
+});
+
+test("without scripts the panel shows the tasks as of page load", async ({
+  browser,
+}) => {
+  const context = await browser.newContext({ javaScriptEnabled: false });
+  const page = await context.newPage();
+  await page.goto("/");
+  const panel = page.getByRole("region", { name: "Tasks" });
+  await expect(panel.locator("[data-stream]")).toHaveText("as of page load");
+  await expect(panel.locator("tbody tr")).toHaveCount(2);
+  await expect(toggle(page)).toBeHidden();
+  await expect(earlier(page)).toBeHidden();
+  await expect(panel.getByRole("separator")).toHaveCount(0);
+  await expect(
+    panel.locator('tr[data-state="running"] [data-field="remaining"]'),
+  ).toHaveText(/^(\d+ h.*|unknown)$/);
+  await panel.getByRole("link", { name: "Full history" }).click();
+  await expect(page.locator("[data-history] tbody tr")).toHaveCount(4);
+  await context.close();
+});
+
+test("resize and collapse stay local to the tab across navigation", async ({
+  page,
+  context,
+}) => {
+  const other = await context.newPage();
+  await other.goto("/");
+  await page.goto("/pools/demo-media");
+  const panel = page.locator("[data-tasks]");
+  const handle = page.getByRole("separator", { name: "Task panel height" });
+  const original = (await panel.boundingBox()).height;
+  const { x, y } = await handle.boundingBox();
+  await page.mouse.move(x + 20, y + 5);
+  await page.mouse.down();
+  await page.mouse.move(x + 20, y - 35);
+  await page.mouse.up();
+  await expect(panel).toHaveCSS("height", `${original + 40}px`);
+  await handle.focus();
+  await handle.press("ArrowUp");
+  await expect(handle).toBeFocused();
+  const chosen = (await panel.boundingBox()).height;
+  expect(chosen).toBeGreaterThan(original + 40);
+  await expect(handle).toHaveAttribute("aria-valuenow", String(chosen));
+  await toggle(page).press("Enter");
+  await expect(handle).toBeHidden();
+  await expect(page.locator("[data-stream]")).toBeVisible();
+  await treeLink(page, photosPath).click();
+  await expect(page).toHaveURL(/\/datasets\/demo-media\/photos$/);
+  await page.reload();
+  await expect(page.locator("#panel-body")).toBeHidden();
+  const expand = toggle(page);
+  await expect(expand).toHaveAttribute("aria-expanded", "false");
+  await expand.click();
+  await expect(panel).toHaveCSS("height", `${chosen}px`);
+  expect(
+    await page.evaluate(() => JSON.parse(sessionStorage.getItem("zino.panel"))),
+  ).toEqual({ height: chosen, collapsed: false });
+  await other.reload();
+  await expect(other.locator("[data-tasks]")).toHaveCSS(
+    "height",
+    `${original}px`,
+  );
+  await other.close();
+  const viewport = page.viewportSize();
+  await page.setViewportSize({ width: 400, height: 360 });
+  await expect
+    .poll(async () => (await panel.boundingBox()).height)
+    .toBeLessThan(180);
+  await expect(handle).toBeInViewport();
+  await expect(toggle(page)).toBeInViewport();
+  await expect(page.getByText("Storage", { exact: true })).toBeInViewport();
+  await page.setViewportSize(viewport);
+  await expect(panel).toHaveCSS("height", `${chosen}px`);
+  await handle.press("ArrowDown");
+  expect((await panel.boundingBox()).height).toBeLessThan(chosen);
+});
+
+for (const mode of ["invalid", "blocked"]) {
+  test(`panel still works with ${mode} tab storage`, async ({ page }) => {
+    await page.addInitScript((mode) => {
+      if (mode === "invalid")
+        sessionStorage.setItem("zino.panel", '{"height":-1,"collapsed":true}');
+      else
+        Object.defineProperty(window, "sessionStorage", {
+          get() {
+            throw new DOMException("Blocked", "SecurityError");
+          },
+        });
+    }, mode);
+    await page.goto("/");
+    const handle = page.getByRole("separator", { name: "Task panel height" });
+    const initial = await handle.getAttribute("aria-valuenow");
+    await handle.press("ArrowDown");
+    await expect(handle).not.toHaveAttribute("aria-valuenow", initial);
+    await earlier(page).click();
+    await expect(page.locator("#panel-history tbody tr")).toHaveCount(4);
+    await expect(page.locator("[data-stream]")).toHaveText("Live.");
+  });
+}
+
+test("inline history is on demand and shares the existing task stream", async ({
+  page,
+}) => {
+  let reads = 0;
+  let streams = 0;
+  page.on("request", (r) => {
+    if (r.url().endsWith("/api/v1/history")) reads++;
+    if (r.url().endsWith("/api/v1/events")) streams++;
+  });
+  await page.goto("/datasets/demo-media/vm");
+  await expect(page.locator("[data-stream]")).toHaveText("Live.");
+  expect(reads).toBe(0);
+  const history = earlier(page);
+  await history.press("Enter");
+  await expect(page.locator("#panel-history table")).toBeVisible();
+  await toggle(page).click();
+  await toggle(page).click();
+  await expect(page.locator("#panel-history table")).toBeVisible();
+  expect(streams).toBe(1);
+  expect(reads).toBe(1);
+  await page.goto("/pools/demo-backup");
+  await page.reload();
+  await expect(page.locator("#panel-history table")).toBeHidden();
+  expect(reads).toBe(1);
+});
+
+test("a task update received while collapsed replaces the previous row", async ({
+  page,
+}) => {
+  // Stop real progress after the snapshot so it cannot overwrite the injected pause.
+  await page.addInitScript(() => {
+    window.EventSource = class extends EventSource {
+      constructor(url) {
+        super(url);
+        if (url !== "/api/v1/events") return;
+        this.addEventListener(
+          "snapshot",
+          (event) => {
+            this.close();
+            window.pauseTask = (id) => {
+              const task = JSON.parse(event.data).tasks.find(
+                (t) => t.id === id,
+              );
+              task.state = "paused";
+              this.dispatchEvent(
+                new MessageEvent("task", { data: JSON.stringify(task) }),
+              );
+            };
+          },
+          { once: true },
+        );
+      }
+    };
+  });
+  await page.goto("/");
+  const scrub = page.locator('[data-state="running"]');
+  await expect(scrub).toBeVisible();
+  const id = await scrub.getAttribute("data-task");
+  await toggle(page).click();
+  await page.waitForFunction(() => window.pauseTask !== undefined);
+  await page.evaluate((id) => window.pauseTask(id), id);
+  await toggle(page).click();
+  const updated = page.locator(`[data-task="${id}"]`);
+  await expect(updated).toHaveCount(1);
+  await expect(updated.locator('[data-field="state"]')).toHaveText("paused");
+});
+
+test("the task panel names a pool whose status is unreadable", async ({
+  page,
+}) => {
+  const snapshot = {
+    epoch: "x",
+    observed_at: null,
+    error: null,
+    pool_errors: { archive: "invalid_output" },
+    tasks: [],
+    operations: [],
+  };
+  await page.route("**/api/v1/events", (route) =>
+    route.fulfill({
+      contentType: "text/event-stream",
+      // Keep the message on screen instead of reconnecting at once.
+      body: `retry: 60000\nevent: snapshot\ndata: ${JSON.stringify(snapshot)}\n\n`,
+    }),
+  );
+  await page.addInitScript(() => {
+    window.said = [];
+    document.addEventListener("DOMContentLoaded", () => {
+      const stream = document.querySelector("[data-stream]");
+      new MutationObserver(() => window.said.push(stream.textContent)).observe(
+        stream,
+        { childList: true },
+      );
+    });
+  });
+  await page.goto("/");
+  await expect
+    .poll(() => page.evaluate(() => window.said))
+    .toContain("Unreadable: archive invalid_output.");
+  await expect(page.locator("[data-no-tasks]")).toBeHidden();
+});
+
+test("history distinguishes empty, denied, failed and signed-out responses", async ({
+  page,
+}) => {
+  const cases = [
+    [{ data: [] }, "No entries"],
+    [{ error: "denied" }, "cannot read the system journal"],
+    [{ error: "invalid_output" }, "Could not load history"],
+    [{ data: [{}] }, "Could not load history"],
+    [502, "Could not load history"],
+    [401, "sign in again"],
+  ];
+  await page.goto("/");
+  const history = earlier(page);
+  const rows = page.locator("#panel-history tbody tr");
+  await history.click();
+  await expect(rows).toHaveCount(4);
+  for (const [result, message] of cases) {
+    await page.route(
+      "**/api/v1/history",
+      (route) =>
+        route.fulfill(
+          typeof result === "number"
+            ? { status: result, body: "raw diagnostic" }
+            : { json: { history: result } },
+        ),
+      { times: 1 },
+    );
+    await history.click();
+    await expect(page.locator('[data-state="running"]')).toBeVisible();
+    await expect(page.locator("#panel-history")).toContainText(message);
+    await expect(page.locator("#panel-history")).not.toContainText(
+      "raw diagnostic",
+    );
+    await expect(rows).toHaveCount(0);
+  }
+  await history.click();
+  await expect(rows).toHaveCount(4);
+});
+
+test("late history cannot replace a newer snapshot or inject markup", async ({
+  page,
+}) => {
+  const payload = "<img src=x onerror=alert(1)>";
+  const first = Promise.withResolvers();
+  await page.route("**/api/v1/history", (route) => first.resolve(route), {
+    times: 1,
+  });
+  await page.goto("/");
+  const history = earlier(page);
+  await history.click();
+  const pending = await first.promise;
+  await page.route("**/api/v1/history", (route) =>
+    route.fulfill({
+      json: {
+        history: {
+          data: [
+            {
+              time: "2026-01-01T00:00:00Z",
+              source: "zed",
+              pool: payload,
+              message: payload,
+            },
+          ],
+        },
+      },
+    }),
+  );
+  await history.click();
+  const row = page.locator("#panel-history tbody tr");
+  await expect(row).toContainText(payload);
+  await expect(row.locator("img")).toHaveCount(0);
+  const finished = page.waitForEvent("requestfinished", (r) =>
+    r.url().endsWith("/api/v1/history"),
+  );
+  await pending.fulfill({ json: { history: { error: "denied" } } });
+  await finished;
+  await expect(row).toBeVisible();
+  await expect(page.locator("#panel-history [role=status]")).toContainText(
+    "Newest first",
+  );
+});
