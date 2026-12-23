@@ -11,6 +11,8 @@ use axum::http::StatusCode;
 use axum::response::Response;
 use serde::Deserialize;
 use std::collections::BTreeMap;
+use std::sync::Arc;
+use std::time::{Duration, UNIX_EPOCH};
 use zino_core::change::{Job, Passphrase, in_subtree};
 use zino_core::format::rfc3339;
 use zino_core::query::Runner;
@@ -143,7 +145,7 @@ pub(in crate::web) struct ApplyForm {
 }
 
 pub(in crate::web) async fn apply<R: Runner, V: Verifier>(
-    State(app): State<std::sync::Arc<App<R, V>>>,
+    State(app): State<Arc<App<R, V>>>,
     session: WriteSession,
     ValidForm(form): ValidForm<ApplyForm>,
 ) -> Response {
@@ -151,7 +153,7 @@ pub(in crate::web) async fn apply<R: Runner, V: Verifier>(
 }
 
 async fn run<R: Runner, V: Verifier>(
-    app: std::sync::Arc<App<R, V>>,
+    app: Arc<App<R, V>>,
     session: WriteSession,
     form: ApplyForm,
 ) -> Response {
@@ -296,7 +298,7 @@ fn created_lines(names: &[String], created: &BTreeMap<String, u64>) -> Vec<Strin
         .iter()
         .map(|name| match created.get(name) {
             Some(secs) => {
-                let at = std::time::UNIX_EPOCH + std::time::Duration::from_secs(*secs);
+                let at = UNIX_EPOCH + Duration::from_secs(*secs);
                 format!("{name}, created {}", rfc3339(at))
             }
             None => format!("{name}, not found"),

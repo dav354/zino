@@ -56,9 +56,10 @@ pub async fn resolve(root: &impl Root, name: &str) -> Result<Grant, GrantError> 
     if !valid_name(name) {
         return Err(GrantError::InvalidName);
     }
-    let listed = dataset::list(root.read(Query::DatasetList).await.capture())
-        .map_err(|_| GrantError::Unreadable)?;
-    let target = listed.get(name).ok_or(GrantError::Missing)?;
+    let target = dataset::find(|query| root.read(query), name)
+        .await
+        .map_err(|_| GrantError::Unreadable)?
+        .ok_or(GrantError::Missing)?;
     let pool = name.split('/').next().unwrap_or(name);
     let pools = parse_pools(root.read(Query::PoolList).await.capture(), None)
         .map_err(|_| GrantError::Unreadable)?;

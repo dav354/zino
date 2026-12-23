@@ -1,6 +1,7 @@
 //! Create the reviewed snapshots with one `zfs snapshot`.
 
 use std::collections::BTreeMap;
+use std::time::UNIX_EPOCH;
 
 use super::datasets::{Context, DatasetOperation, Needs, writable};
 use super::{Payload, Reason, Response, Root};
@@ -44,7 +45,7 @@ impl DatasetOperation for Snapshot {
             names
                 .iter()
                 .filter_map(|n| {
-                    let at = after.get(n)?.duration_since(std::time::UNIX_EPOCH).ok()?;
+                    let at = after.get(n)?.duration_since(UNIX_EPOCH).ok()?;
                     Some((n.clone(), at.as_secs()))
                 })
                 .collect::<BTreeMap<_, _>>()

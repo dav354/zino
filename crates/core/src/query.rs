@@ -3,6 +3,7 @@
 //! Callers choose a [`Query`], never an argument vector. Targeted queries use
 //! inventory names after `--`. Who runs them is up to the [`Runner`].
 
+use futures_util::future::join;
 use std::future::Future;
 
 use crate::PoolSummary;
@@ -29,6 +30,8 @@ pub enum Query {
     PoolStatus,
     PoolFeatures,
     DatasetList,
+    /// The columns of `DatasetList` for one filesystem or volume.
+    Dataset(String),
     DatasetProperties,
     /// Key roots, members and mount policy for one pool.
     Keys(String),
@@ -84,6 +87,7 @@ impl Query {
             Self::PoolList | Self::PoolStatus | Self::PoolFeatures | Self::TaskStatus => ZPOOL,
             Self::Version
             | Self::DatasetList
+            | Self::Dataset(_)
             | Self::DatasetProperties
             | Self::Keys(_)
             | Self::VolumeBlockSize(_)
@@ -119,6 +123,7 @@ impl Query {
                 "-o",
                 DATASET_COLUMNS,
             ],
+            Self::Dataset(name) => return vec!["list", "-jp", "-o", DATASET_COLUMNS, "--", name],
             Self::DatasetProperties => {
                 &["get", "-jp", "-t", "filesystem,volume", DATASET_PROPERTIES]
             }
@@ -276,8 +281,11 @@ impl<T: Runner> Runner for std::sync::Arc<T> {
 
 /// Read the same journal sources for the browser and the terminal.
 pub async fn read_history(runner: &impl Runner) -> Result<Vec<Entry>, ReadError> {
-    let zed = runner.run(Query::ZedHistory).await;
-    let units = runner.run(Query::UnitHistory).await;
+    let (zed, units) = join(
+        runner.run(Query::ZedHistory),
+        runner.run(Query::UnitHistory),
+    )
+    .await;
     task::history(zed.capture(), units.capture())
 }
 

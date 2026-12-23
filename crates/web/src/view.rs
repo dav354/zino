@@ -1,6 +1,9 @@
 //! Server-rendered pages. The URL holds the selection.
 
+use std::cmp::Reverse;
 use std::collections::BTreeMap;
+use std::fmt::Write;
+use std::time::{Duration, UNIX_EPOCH};
 
 use askama::Template;
 use axum::http::{HeaderValue, StatusCode};
@@ -118,7 +121,7 @@ const UNKNOWN: &str = "unknown";
 
 impl TaskRow {
     fn new(task: &Task, writes: bool) -> Self {
-        let at = |secs: u64| rfc3339(std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs));
+        let at = |secs: u64| rfc3339(UNIX_EPOCH + Duration::from_secs(secs));
         let progress = match task.total_bytes {
             0 => UNKNOWN.into(),
             total => format!(
@@ -179,7 +182,7 @@ impl From<&Operation> for TaskRow {
         let started = operation.started_at.unwrap_or_default();
         Self {
             id: operation.id.clone(),
-            started: rfc3339(std::time::UNIX_EPOCH + std::time::Duration::from_secs(started)),
+            started: rfc3339(UNIX_EPOCH + Duration::from_secs(started)),
             origin: "Zino".into(),
             actor: operation.account.clone(),
             target: operation.target.clone(),
@@ -262,7 +265,7 @@ impl Panel {
         writes: bool,
     ) -> Self {
         let mut native: Vec<_> = tasks.iter().collect();
-        native.sort_by_key(|t| std::cmp::Reverse(t.started_at));
+        native.sort_by_key(|t| Reverse(t.started_at));
         let work = native.iter().map(|t| {
             let row = TaskRow::new(t, writes && error.is_none());
             (t.state.is_active(), t.started_at, row)
@@ -273,7 +276,7 @@ impl Panel {
         });
         let mut rows: Vec<_> = changes.chain(work).collect();
         // Active work first, then the most recent.
-        rows.sort_by_key(|(active, started, _)| (!active, std::cmp::Reverse(*started)));
+        rows.sort_by_key(|(active, started, _)| (!active, Reverse(*started)));
         Self {
             writes,
             summary: summary(&native, operations),
@@ -354,7 +357,7 @@ pub(crate) fn href(prefix: &str, name: &str) -> String {
             b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b':' | b'/' => {
                 out.push(byte as char)
             }
-            _ => out.push_str(&format!("%{byte:02X}")),
+            _ => _ = write!(out, "%{byte:02X}"),
         }
     }
     out
@@ -568,7 +571,7 @@ struct Problem {
 /// Why an existing checkpoint matters.
 fn checkpoint_text(checkpoint: &task::Checkpoint) -> String {
     let since = checkpoint.since.map_or(String::new(), |secs| {
-        let at = rfc3339(std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs));
+        let at = rfc3339(UNIX_EPOCH + Duration::from_secs(secs));
         format!("Exists since {at}. ")
     });
     format!(
@@ -665,7 +668,7 @@ fn largest(datasets: Option<&BTreeMap<String, Dataset>>) -> Vec<Largest> {
                     .is_some_and(|(next, _)| next.starts_with(&below))
         })
         .collect();
-    leaves.sort_by_key(|(_, dataset)| std::cmp::Reverse(dataset.used_bytes));
+    leaves.sort_by_key(|(_, dataset)| Reverse(dataset.used_bytes));
     leaves.truncate(LARGEST);
     let most = leaves.first().map_or(0, |(_, d)| d.used_bytes);
     leaves
@@ -961,7 +964,7 @@ pub(crate) struct Outcome {
     /// Shown as an alert: why nothing ran or what went wrong.
     pub(crate) problem: Option<String>,
     /// The stable code of `problem`, rendered as `data-reason`.
-    pub(crate) reason: &'static str,
+    pub(crate) reason: String,
     pub(crate) message: Option<String>,
     pub(crate) warning: Option<&'static str>,
     pub(crate) pool: String,
@@ -1028,7 +1031,7 @@ impl Outcome {
         Self {
             heading: heading.into(),
             problem: None,
-            reason: "",
+            reason: String::new(),
             message: None,
             warning: None,
             pool: pool.into(),
@@ -1143,7 +1146,7 @@ pub(crate) fn history(
                 .iter()
                 .rev()
                 .map(|e| HistoryRow {
-                    time: rfc3339(std::time::UNIX_EPOCH + std::time::Duration::from_micros(e.time)),
+                    time: rfc3339(UNIX_EPOCH + Duration::from_micros(e.time)),
                     source: e.source,
                     subject: e
                         .unit

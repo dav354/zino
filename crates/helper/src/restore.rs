@@ -17,12 +17,13 @@ struct Identity {
 
 async fn reading(root: &impl Root, input: &RestoreInput) -> Result<(Identity, u64), Reason> {
     let names = input.names().ok_or(Reason::BadRequest)?;
-    let (datasets, snapshots) = tokio::join!(
-        root.read(Query::DatasetList),
+    let (found, snapshots) = tokio::join!(
+        dataset::find(|query| root.read(query), names.dataset),
         root.read(Query::Snapshots(names.dataset.into())),
     );
-    let mut datasets = dataset::list(datasets.capture()).map_err(|_| Reason::StatusFailed)?;
-    let current = datasets.remove(names.dataset).ok_or(Reason::Stale)?;
+    let current = found
+        .map_err(|_| Reason::StatusFailed)?
+        .ok_or(Reason::Stale)?;
     let DatasetKind::Filesystem {
         mounted: true,
         mountpoint,

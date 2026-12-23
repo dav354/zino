@@ -16,7 +16,6 @@ use tokio::sync::{mpsc, watch};
 
 use super::datasets::{Context, DatasetOperation, Needs, PoolNeeds};
 use super::grants::recheck;
-use super::socket::code;
 use super::{Grant, Grants, Payload, Reason, Response, Root, WriteLock, Writing, files};
 use zino_core::change::{
     FileAction, FileWork, FilesBlocked, Job, JobResult, JobStep, PlannedFiles, Setting, in_subtree,
@@ -293,7 +292,7 @@ pub(super) async fn work(root: &impl Root, lock: &WriteLock, mut running: Runnin
     let (result, code) = match done {
         Ok(()) => (JobResult::Done, "done".into()),
         Err(Halt::Stopped) => (JobResult::Stopped, "stopped".into()),
-        Err(Halt::Failed(reason)) => (JobResult::Failed(reason), code(reason)),
+        Err(Halt::Failed(reason)) => (JobResult::Failed(reason), reason.code()),
     };
     running.end(result);
     let name = &running.job.work.dataset.name;
@@ -558,9 +557,9 @@ async fn share(root: &impl Root, writing: &Writing, planned: &PlannedFiles) -> R
 }
 
 async fn guid(root: &impl Root, name: &str) -> Result<u64, Reason> {
-    dataset::list(root.read(Query::DatasetList).await.capture())
+    dataset::find(|query| root.read(query), name)
+        .await
         .map_err(|_| Reason::StatusFailed)?
-        .get(name)
         .map(|dataset| dataset.guid)
         .ok_or(Reason::Stale)
 }

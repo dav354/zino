@@ -154,6 +154,7 @@ impl Runner for Recorder {
             later.or_else(|| self.replies.get(query).cloned())
         };
         let found = scripted(&query).or_else(|| match &query {
+            Query::Dataset(name) => Some(nas::only(scripted(&Query::DatasetList)?, name)),
             Query::SettableOf(name) => Some(nas::only(scripted(&Query::Settable)?, name)),
             _ => None,
         });

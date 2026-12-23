@@ -4,6 +4,7 @@
 //! work as before. This module never executes commands.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::time::{Duration, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize, Serializer};
 
@@ -129,9 +130,7 @@ impl Outcome {
 
 fn time<S: Serializer>(value: &Option<u64>, serializer: S) -> Result<S::Ok, S::Error> {
     match value {
-        Some(secs) => serializer.collect_str(&rfc3339(
-            std::time::UNIX_EPOCH + std::time::Duration::from_secs(*secs),
-        )),
+        Some(secs) => serializer.collect_str(&rfc3339(UNIX_EPOCH + Duration::from_secs(*secs))),
         None => serializer.serialize_none(),
     }
 }
@@ -568,9 +567,7 @@ pub struct Entry {
 }
 
 fn micros<S: Serializer>(value: &u64, serializer: S) -> Result<S::Ok, S::Error> {
-    serializer.collect_str(&rfc3339(
-        std::time::UNIX_EPOCH + std::time::Duration::from_micros(*value),
-    ))
+    serializer.collect_str(&rfc3339(UNIX_EPOCH + Duration::from_micros(*value)))
 }
 
 #[derive(Deserialize)]

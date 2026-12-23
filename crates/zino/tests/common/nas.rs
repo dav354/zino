@@ -593,6 +593,7 @@ impl State {
     fn answer(&self, query: &Query) -> Run {
         match query {
             Query::DatasetList => self.list(),
+            Query::Dataset(name) => only(self.list(), name),
             Query::DatasetProperties => self.properties(),
             Query::Settable => self.settable(),
             Query::SettableOf(name) => only(self.settable(), name),

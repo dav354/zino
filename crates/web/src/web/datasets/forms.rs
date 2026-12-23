@@ -1,5 +1,8 @@
 //! Render the available actions and turn submitted forms into preview requests.
 
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
 use super::review::{prepare, present, review, review_granted};
 use crate::messages::{self, Kind};
 use crate::preview::create::{PRESETS, Preset, create};
@@ -304,7 +307,7 @@ pub(in crate::web) async fn show_create(
 
 /// The creation form, as a page or in the dialog. It needs the same access as the change.
 pub(in crate::web) async fn create_form<R: Runner, V: Verifier>(
-    State(app): State<std::sync::Arc<App<R, V>>>,
+    State(app): State<Arc<App<R, V>>>,
     session: WriteSession,
     ValidForm(form): ValidForm<CreateInput>,
 ) -> Response {
@@ -329,7 +332,7 @@ async fn creation<R: Runner, V: Verifier>(
 }
 
 pub(in crate::web) async fn preview_create<R: Runner, V: Verifier>(
-    State(app): State<std::sync::Arc<App<R, V>>>,
+    State(app): State<Arc<App<R, V>>>,
     session: WriteSession,
     ValidForm(form): ValidForm<CreateInput>,
 ) -> Response {
@@ -352,7 +355,7 @@ pub(in crate::web) struct SnapshotForm {
 }
 
 pub(in crate::web) async fn snapshot_form<R: Runner, V: Verifier>(
-    State(app): State<std::sync::Arc<App<R, V>>>,
+    State(app): State<Arc<App<R, V>>>,
     session: WriteSession,
     ValidForm(form): ValidForm<SnapshotForm>,
 ) -> Response {
@@ -382,7 +385,7 @@ async fn take<R: Runner, V: Verifier>(
 }
 
 pub(in crate::web) async fn preview_snapshot<R: Runner, V: Verifier>(
-    State(app): State<std::sync::Arc<App<R, V>>>,
+    State(app): State<Arc<App<R, V>>>,
     session: WriteSession,
     ValidForm(form): ValidForm<SnapshotForm>,
 ) -> Response {
@@ -401,7 +404,7 @@ pub(in crate::web) struct CloneForm {
 }
 
 pub(in crate::web) async fn preview_clone<R: Runner, V: Verifier>(
-    State(app): State<std::sync::Arc<App<R, V>>>,
+    State(app): State<Arc<App<R, V>>>,
     session: WriteSession,
     ValidForm(form): ValidForm<CloneForm>,
 ) -> Response {
@@ -456,7 +459,7 @@ impl PropertyForm {
             Some("reset") => Some(Action::Reset),
             Some(_) => return Err(invalid("Invalid form.\n")),
         };
-        let others: std::collections::BTreeMap<_, _> = [
+        let others: BTreeMap<_, _> = [
             (Setting::Compression, &self.compression),
             (Setting::Atime, &self.atime),
             (Setting::Recordsize, &self.recordsize),
@@ -550,7 +553,7 @@ pub(in crate::web) struct RewriteForm {
 }
 
 pub(in crate::web) async fn preview_rewrite<R: Runner, V: Verifier>(
-    State(app): State<std::sync::Arc<App<R, V>>>,
+    State(app): State<Arc<App<R, V>>>,
     session: WriteSession,
     ValidForm(form): ValidForm<RewriteForm>,
 ) -> Response {
@@ -566,7 +569,7 @@ pub(in crate::web) async fn preview_rewrite<R: Runner, V: Verifier>(
 }
 
 pub(in crate::web) async fn property_form<R: Runner, V: Verifier>(
-    State(app): State<std::sync::Arc<App<R, V>>>,
+    State(app): State<Arc<App<R, V>>>,
     session: WriteSession,
     ValidForm(form): ValidForm<PropertyForm>,
 ) -> Response {
@@ -616,7 +619,7 @@ async fn change<R: Runner, V: Verifier>(
 }
 
 pub(in crate::web) async fn preview_property<R: Runner, V: Verifier>(
-    State(app): State<std::sync::Arc<App<R, V>>>,
+    State(app): State<Arc<App<R, V>>>,
     session: WriteSession,
     ValidForm(form): ValidForm<PropertyForm>,
 ) -> Response {

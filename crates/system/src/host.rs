@@ -2,7 +2,9 @@
 //!
 //! Failures stay distinct from empty results (ADR 0012).
 
+use std::fs::File;
 use std::future::Future;
+use std::io;
 use std::os::fd::{AsRawFd, BorrowedFd};
 use std::path::Path;
 use std::process::Stdio;
@@ -19,6 +21,18 @@ pub const MAX_OUTPUT: usize = 4 << 20;
 const SMARTCTL: &str = "/usr/sbin/smartctl";
 /// Read by the helper before a large record size; not a [`Query`].
 pub const MAX_RECORDSIZE: &str = "/sys/module/zfs/parameters/zfs_max_recordsize";
+
+/// The real user and group ID of this process.
+pub fn ids() -> (u32, u32) {
+    // SAFETY: both calls take nothing and cannot fail.
+    unsafe { (libc::getuid(), libc::getgid()) }
+}
+
+/// The user ID whose rights this process has, which `setuid` programs change.
+pub fn effective_uid() -> u32 {
+    // SAFETY: this call takes nothing and cannot fail.
+    unsafe { libc::geteuid() }
+}
 
 /// A crash must not write a password or passphrase to disk.
 pub fn keep_out_of_core_dumps() {
@@ -71,7 +85,7 @@ fn lasting(program: &Path, lock: BorrowedFd<'_>) -> Command {
     // open. Clearing close-on-exec there keeps other children from inheriting it.
     unsafe {
         command.pre_exec(move || match libc::fcntl(lock, libc::F_SETFD, 0) {
-            -1 => Err(std::io::Error::last_os_error()),
+            -1 => Err(io::Error::last_os_error()),
             _ => Ok(()),
         });
     }
@@ -92,11 +106,11 @@ pub struct Ended {
 pub async fn on_files(
     program: &Path,
     args: &[&str],
-    dir: &std::fs::File,
+    dir: &File,
     lock: BorrowedFd<'_>,
     listen: bool,
     stop: impl Future<Output = ()>,
-) -> std::io::Result<Ended> {
+) -> io::Result<Ended> {
     let mut command = lasting(program, lock);
     command
         .args(args)
@@ -158,10 +172,10 @@ pub async fn write(
     child.wait().await.is_ok_and(|status| status.success()) && sent
 }
 
-fn spawn_error(error: &std::io::Error) -> ReadError {
+fn spawn_error(error: &io::Error) -> ReadError {
     match error.kind() {
-        std::io::ErrorKind::NotFound => ReadError::Unavailable,
-        std::io::ErrorKind::PermissionDenied => ReadError::Denied,
+        io::ErrorKind::NotFound => ReadError::Unavailable,
+        io::ErrorKind::PermissionDenied => ReadError::Denied,
         _ => ReadError::CommandFailed,
     }
 }

@@ -8,10 +8,11 @@ use std::sync::atomic::{Ordering, compiler_fence};
 
 /// Zero every byte of the allocation, including spare capacity.
 pub fn wipe(bytes: &mut Vec<u8>) {
-    let start = bytes.as_mut_ptr();
-    for i in 0..bytes.capacity() {
-        // SAFETY: `i` is within the Vec's allocation; volatile keeps the store.
-        unsafe { std::ptr::write_volatile(start.add(i), 0) };
+    // Up to the capacity, this never allocates.
+    bytes.resize(bytes.capacity(), 0);
+    for byte in bytes.iter_mut() {
+        // SAFETY: a reference is valid for writes; volatile keeps the store.
+        unsafe { std::ptr::write_volatile(byte, 0) };
     }
     compiler_fence(Ordering::SeqCst);
 }
@@ -55,11 +56,10 @@ mod tests {
     fn wiping_clears_the_contents_and_the_spare_capacity() {
         let mut bytes = Vec::with_capacity(16);
         bytes.extend_from_slice(b"secret");
+        let allocation = bytes.as_ptr();
         wipe(&mut bytes);
-        assert_eq!(bytes, [0; 6]);
-        // SAFETY: the allocation holds 16 initialized-by-wipe bytes.
-        let spare = unsafe { std::slice::from_raw_parts(bytes.as_ptr(), bytes.capacity()) };
-        assert!(spare.iter().all(|&b| b == 0));
+        assert_eq!(bytes, [0; 16]);
+        assert_eq!(bytes.as_ptr(), allocation);
     }
 
     #[test]

@@ -62,3 +62,13 @@ pub enum Reason {
     /// OpenZFS could not share the dataset again.
     NotShared,
 }
+
+impl Reason {
+    /// Its name in the protocol, the log and the page.
+    pub fn code(self) -> String {
+        serde_json::to_value(self)
+            .ok()
+            .and_then(|v| v.as_str().map(str::to_owned))
+            .unwrap_or_default()
+    }
+}

@@ -55,13 +55,10 @@ pub(super) fn peer_groups(socket: RawFd) -> io::Result<Vec<u32>> {
 
 /// The supplementary groups of this process.
 pub(super) fn own_groups() -> io::Result<Vec<u32>> {
-    // SAFETY: a zero count only asks for the number of groups.
-    let count = unsafe { libc::getgroups(0, std::ptr::null_mut()) };
-    let mut groups = vec![0_u32; usize::try_from(count).map_err(|_| io::Error::last_os_error())?];
-    // SAFETY: the buffer holds `count` group IDs.
-    let filled = unsafe { libc::getgroups(count, groups.as_mut_ptr()) };
-    groups.truncate(usize::try_from(filled).map_err(|_| io::Error::last_os_error())?);
-    Ok(groups)
+    let status = std::fs::read_to_string("/proc/self/status")?;
+    let line = status.lines().find_map(|line| line.strip_prefix("Groups:"));
+    line.and_then(|ids| ids.split_whitespace().map(|id| id.parse().ok()).collect())
+        .ok_or_else(|| io::ErrorKind::InvalidData.into())
 }
 
 /// Whether `peer` could reach `path`, which is `dir`, and create a file there itself (ADR 0025).

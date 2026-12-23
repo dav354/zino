@@ -4,9 +4,9 @@
 //! in `Host`, which blocks DNS rebinding; state-changing forms also need a
 //! same-origin `Origin` when the browser sends one (ADR 0013).
 
-use std::sync::{Arc, Mutex};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, SystemTime};
-use tokio::time::Instant;
 
 use axum::extract::{DefaultBodyLimit, Path, Request, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, Uri, header};
@@ -16,16 +16,21 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::Serialize;
 use serde_json::{Value, json};
+use tokio::time::Instant;
 
 use crate::live::{self, Hub};
 use crate::messages::Kind;
 use crate::pam::{self, Account, LoginError, Password};
+use crate::preview;
 use crate::session::{IDLE, LIFETIME, Sessions};
-use crate::view::{self, Frame, Outcome, Panel, Shape, Site, dataset::Tab};
+use crate::view::dataset::{Selection, Tab};
+use crate::view::{self, Frame, Outcome, Panel, Shape, Site};
 use crate::workflow::Problem;
 use crate::workflow::datasets::Pending;
 use crate::workflow::maintenance::Plan;
 use crate::workflow::plans::Plans;
+use zino_core::change::Job;
+use zino_core::dataset::{observe_dependencies, observe_snapshots};
 use zino_core::discovery::{Discovery, Kept, Memory, discover};
 pub use zino_core::format::{iec, rfc3339};
 use zino_core::query::{Query, Runner, observe_pools, read_history};
@@ -79,12 +84,12 @@ pub struct App<R, V> {
     metrics: Arc<Metrics>,
     reader: Arc<dyn Reader>,
     /// The helper socket; set only when `serve` runs without `--read-only`.
-    writes: std::sync::OnceLock<std::path::PathBuf>,
+    writes: OnceLock<PathBuf>,
     plans: Plans<Plan>,
     /// Reviewed dataset changes, kept apart so neither apply route can take the other's plan.
     changes: Plans<Pending>,
     /// The helper's last known work on files.
-    job: Mutex<Option<zino_core::change::Job>>,
+    job: Mutex<Option<Job>>,
     /// Held while the job is followed, so that one task does it.
     following: tokio::sync::Mutex<()>,
 }
@@ -139,7 +144,7 @@ impl<R: Runner, V: Verifier> App<R, V> {
             hub: Arc::new(Hub::default()),
             metrics: Arc::new(Metrics::default()),
             reader,
-            writes: std::sync::OnceLock::new(),
+            writes: OnceLock::new(),
             plans: Plans::new(),
             changes: Plans::new(),
             job: Mutex::default(),
@@ -157,7 +162,7 @@ impl<R: Runner, V: Verifier> App<R, V> {
     }
 
     /// Offer maintenance through the helper at `socket` (ADR 0022).
-    pub fn enable_writes(&self, socket: std::path::PathBuf) {
+    pub fn enable_writes(&self, socket: PathBuf) {
         let _ = self.writes.set(socket);
     }
 
@@ -196,7 +201,17 @@ impl<R: Runner, V: Verifier> App<R, V> {
         )
     }
 
-    fn sessions(&self) -> std::sync::MutexGuard<'_, Sessions> {
+    /// The snapshots of a dataset and what depends on them.
+    async fn selection(&self, found: &Discovery, dataset: &str) -> Selection {
+        Selection {
+            snapshots: observe_snapshots(&self.runner, &found.datasets, dataset).await,
+            dependencies: observe_dependencies(&self.runner, &found.datasets, dataset).await,
+            settable: None,
+            job: None,
+        }
+    }
+
+    fn sessions(&self) -> MutexGuard<'_, Sessions> {
         self.sessions
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -394,7 +409,7 @@ async fn live_page<R: Runner, V: Verifier>(
             let root = found.status.as_ref().ok().and_then(|t| t.pools.get(&name));
             let paths = root.map(view::pool::paths).unwrap_or_default();
             let disks = app.disks(paths).await;
-            let facts = app.hub.facts().remove(&name).unwrap_or_default();
+            let facts = app.hub.facts_of(&name);
             view::pool::pool(
                 &found,
                 frame(name.clone()),
@@ -430,54 +445,26 @@ async fn live_page<R: Runner, V: Verifier>(
             )
         }
         Target::Dataset(name) => {
-            let snapshots =
-                zino_core::dataset::observe_snapshots(&app.runner, &found.datasets, &name).await;
-            let dependencies =
-                zino_core::dataset::observe_dependencies(&app.runner, &found.datasets, &name).await;
+            let mut selection = app.selection(&found, &name).await;
             let access = app.access_note(&name).await;
-            let changes = datasets::changes(&found, &name, dependencies.as_ref().ok(), access);
+            let dependencies = selection.dependencies.as_ref().ok();
+            let changes = datasets::changes(&found, &name, dependencies, access);
             let tab = Tab::from_query(uri.query());
-            let settable = match tab {
-                // An unknown name costs no further reading.
-                Some(Tab::Overview)
-                    if found
-                        .datasets
-                        .as_ref()
-                        .is_ok_and(|all| all.contains_key(&name)) =>
-                {
-                    Some({
-                        let query = Query::SettableOf(name.clone());
-                        crate::preview::readable(&app.runner, query, &name).await
-                    })
-                }
-                _ => None,
-            };
-            let selection = view::dataset::Selection {
-                snapshots,
-                dependencies,
-                settable,
-                job: app.job(&name),
-            };
+            // An unknown name costs no further reading.
+            let known = found
+                .datasets
+                .as_ref()
+                .is_ok_and(|all| all.contains_key(&name));
+            if known && matches!(tab, Some(Tab::Overview)) {
+                let query = Query::SettableOf(name.clone());
+                selection.settable = Some(preview::readable(&app.runner, query, &name).await);
+            }
+            selection.job = app.job(&name);
             view::dataset::dataset(&found, frame(name.clone()), &name, tab, selection, changes)
         }
         Target::Snapshot(name) => {
             let dataset = name.split('@').next().unwrap_or_default();
-            let selection = view::dataset::Selection {
-                snapshots: zino_core::dataset::observe_snapshots(
-                    &app.runner,
-                    &found.datasets,
-                    dataset,
-                )
-                .await,
-                dependencies: zino_core::dataset::observe_dependencies(
-                    &app.runner,
-                    &found.datasets,
-                    dataset,
-                )
-                .await,
-                settable: None,
-                job: None,
-            };
+            let selection = app.selection(&found, dataset).await;
             let access = app.access_note(dataset).await;
             let dependencies = selection.dependencies.as_ref().ok();
             let changes = datasets::changes(&found, dataset, dependencies, access);

@@ -6,6 +6,7 @@ use std::num::NonZeroU16;
 use std::process::ExitCode;
 
 use tokio::net::TcpListener;
+use tokio::runtime::{Builder, Runtime};
 use tokio::signal::unix::{SignalKind, signal};
 use zino::cli;
 use zino_helper as helper;
@@ -135,15 +136,9 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let runtime = match tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-    {
+    let runtime = match runtime() {
         Ok(runtime) => runtime,
-        Err(error) => {
-            eprintln!("zino: cannot start the runtime: {error}");
-            return ExitCode::FAILURE;
-        }
+        Err(code) => return code,
     };
     let code = runtime.block_on(async {
         let address = SocketAddr::from((Ipv4Addr::LOCALHOST, options.port.get()));
@@ -179,21 +174,25 @@ fn main() -> ExitCode {
     code
 }
 
+fn runtime() -> Result<Runtime, ExitCode> {
+    Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|error| {
+            eprintln!("zino: cannot start the runtime: {error}");
+            ExitCode::FAILURE
+        })
+}
+
 /// Run a local command as the caller. Root is refused before any query.
 fn local(command: Command) -> ExitCode {
     if unprivileged_uid().is_err() {
         eprintln!("zino: refusing to run as root. Start it as an unprivileged account.");
         return ExitCode::FAILURE;
     }
-    let runtime = match tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-    {
+    let runtime = match runtime() {
         Ok(runtime) => runtime,
-        Err(error) => {
-            eprintln!("zino: cannot start the runtime: {error}");
-            return ExitCode::FAILURE;
-        }
+        Err(code) => return code,
     };
     let (mut out, mut err) = (std::io::stdout().lock(), std::io::stderr());
     let result = runtime.block_on(async {
@@ -241,15 +240,9 @@ fn helper(read_only: bool, datasets: Option<&str>) -> ExitCode {
         eprintln!("zino: cannot resolve the account for UID {uid}.");
         return ExitCode::FAILURE;
     };
-    let runtime = match tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-    {
+    let runtime = match runtime() {
         Ok(runtime) => runtime,
-        Err(error) => {
-            eprintln!("zino: cannot start the runtime: {error}");
-            return ExitCode::FAILURE;
-        }
+        Err(code) => return code,
     };
     runtime.block_on(async {
         // Resolve before binding, so a refused grant never serves anything.

@@ -1,8 +1,8 @@
 //! Sign-in, sign-out and session keepalive with the invoking account (ADR 0013).
 
+use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Duration;
-use tokio::time::Instant;
+use std::time::{Duration, Instant};
 
 use askama::Template;
 use axum::extract::{Form, State};
@@ -80,7 +80,7 @@ pub(super) async fn login<R: Runner, V: Verifier>(
     let check = tokio::task::spawn_blocking(move || {
         // Released when PAM is done, even if this client has gone away.
         let _checking = checking;
-        let started = std::time::Instant::now();
+        let started = Instant::now();
         let result = worker.verifier.verify(&worker.account, password);
         if result.is_err() {
             std::thread::sleep(DENIAL.saturating_sub(started.elapsed()));
@@ -95,7 +95,10 @@ pub(super) async fn login<R: Runner, V: Verifier>(
         }
     };
     match result {
-        Ok(()) => match app.sessions().create(Instant::now().into_std()) {
+        Ok(()) => match app
+            .sessions()
+            .create(tokio::time::Instant::now().into_std())
+        {
             Ok(token) => {
                 let cookie = format!(
                     "{}={token}; Path=/; HttpOnly; SameSite=Strict",
@@ -164,7 +167,7 @@ pub(super) async fn keepalive<R: Runner, V: Verifier>(
 /// A signed-in session in a `serve` that offers writes through the helper.
 pub(crate) struct WriteSession {
     pub(crate) token: String,
-    pub(crate) socket: std::path::PathBuf,
+    pub(crate) socket: PathBuf,
     /// Which part of the page to answer with; presentation only.
     pub(crate) shape: Shape,
 }

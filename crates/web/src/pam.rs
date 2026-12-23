@@ -8,6 +8,8 @@ use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::mem::{MaybeUninit, size_of};
 use std::sync::Mutex;
 use std::{fmt, ptr};
+use zino_core::secret::Wiped;
+use zino_system::host::{effective_uid, ids};
 
 /// ADR 0013: an existing service; foreground mode never installs PAM configuration.
 const SERVICE: &CStr = c"login";
@@ -96,12 +98,12 @@ pub enum LoginError {
     Unavailable(i32),
 }
 
-/// A password that is zeroed when dropped. It never appears in `Debug` output.
-pub struct Password(Vec<u8>);
+/// A password, wiped when dropped. It never appears in `Debug` output.
+pub struct Password(Wiped);
 
 impl From<String> for Password {
     fn from(value: String) -> Self {
-        Self(value.into_bytes())
+        Self(Wiped(value.into_bytes()))
     }
 }
 
@@ -113,21 +115,14 @@ impl fmt::Debug for Password {
 
 impl Password {
     pub fn as_bytes(&self) -> &[u8] {
-        &self.0
-    }
-}
-
-impl Drop for Password {
-    fn drop(&mut self) {
-        zino_core::secret::wipe(&mut self.0);
+        &self.0.0
     }
 }
 
 /// Check process privileges without consulting NSS or PAM.
 pub fn unprivileged_uid() -> Result<u32, AccountError> {
-    // SAFETY: both UID queries have no preconditions and cannot fail.
-    let (uid, effective) = unsafe { (libc::getuid(), libc::geteuid()) };
-    if uid == 0 || effective == 0 {
+    let (uid, _) = ids();
+    if uid == 0 || effective_uid() == 0 {
         return Err(AccountError::Root);
     }
     Ok(uid)
@@ -140,8 +135,7 @@ pub fn invoking_account() -> Result<Account, AccountError> {
 
 /// Whether the process runs with root's real and effective UID, as under `sudo`.
 pub fn running_as_root() -> bool {
-    // SAFETY: both UID queries have no preconditions and cannot fail.
-    unsafe { libc::getuid() == 0 && libc::geteuid() == 0 }
+    ids().0 == 0 && effective_uid() == 0
 }
 
 /// Look up a non-root account by UID through NSS.
@@ -183,13 +177,13 @@ static PAM: Mutex<()> = Mutex::new(());
 /// Grant access only if `pam_authenticate` and `pam_acct_mgmt` both succeed.
 /// Blocking; call it off the async runtime.
 pub fn verify(account: &Account, password: Password) -> Result<(), LoginError> {
-    if password.0.is_empty() || password.0.contains(&0) {
+    if password.as_bytes().is_empty() || password.as_bytes().contains(&0) {
         return Err(LoginError::Rejected);
     }
     let user = CString::new(account.name.as_str()).map_err(|_| LoginError::Rejected)?;
     let _serial = PAM.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let mut answer = Answer {
-        password: &password.0,
+        password: password.as_bytes(),
         used: false,
     };
     let conv = PamConv {
@@ -419,8 +413,8 @@ mod tests {
     #[test]
     fn wiping_clears_the_whole_allocation() {
         let mut password = Password::from(String::with_capacity(64) + "secret");
-        zino_core::secret::wipe(&mut password.0);
-        assert!(password.0.iter().all(|&b| b == 0));
+        zino_core::secret::wipe(&mut password.0.0);
+        assert!(password.0.0.iter().all(|&b| b == 0));
         assert_eq!(format!("{password:?}"), "Password(..)");
     }
 
@@ -436,8 +430,7 @@ mod tests {
 
     #[test]
     fn the_invoking_account_matches_the_real_uid() {
-        // SAFETY: getuid has no preconditions.
-        match (unsafe { libc::getuid() }, invoking_account()) {
+        match (ids().0, invoking_account()) {
             (0, result) => assert_eq!(result, Err(AccountError::Root)),
             (uid, result) => assert_eq!(result.unwrap().uid, uid),
         }

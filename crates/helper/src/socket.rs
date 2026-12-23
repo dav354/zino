@@ -1,9 +1,11 @@
 //! The restricted Unix socket: binding, peer checks, logging and the client.
 
+use std::fs::{self, DirBuilder, Permissions};
 use std::future::Future;
 use std::io;
 use std::os::fd::AsRawFd;
-use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt, chown};
+use std::os::unix::net;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -69,7 +71,7 @@ pub struct Listen {
 /// Create the socket for the operator only; refuse an unsafe directory.
 pub fn bind(listen: &Listen) -> Result<UnixListener, StartError> {
     let dir = listen.socket.parent().ok_or(StartError::UnsafeDirectory)?;
-    match std::fs::symlink_metadata(dir) {
+    match fs::symlink_metadata(dir) {
         Ok(meta) => {
             let writable_by_others = meta.mode() & 0o022 != 0;
             if !meta.is_dir() || meta.uid() != listen.directory_owner || writable_by_others {
@@ -77,21 +79,21 @@ pub fn bind(listen: &Listen) -> Result<UnixListener, StartError> {
             }
         }
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
-            std::fs::DirBuilder::new().mode(0o755).create(dir)?;
-            std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o755))?;
+            DirBuilder::new().mode(0o755).create(dir)?;
+            fs::set_permissions(dir, Permissions::from_mode(0o755))?;
         }
         Err(e) => return Err(e.into()),
     }
-    if std::fs::symlink_metadata(&listen.socket).is_ok() {
-        if std::os::unix::net::UnixStream::connect(&listen.socket).is_ok() {
+    if fs::symlink_metadata(&listen.socket).is_ok() {
+        if net::UnixStream::connect(&listen.socket).is_ok() {
             return Err(StartError::AlreadyRunning);
         }
-        std::fs::remove_file(&listen.socket)?;
+        fs::remove_file(&listen.socket)?;
     }
     let listener = UnixListener::bind(&listen.socket)?;
     // The peer check below also covers the moment before these take effect.
-    std::os::unix::fs::chown(&listen.socket, Some(listen.operator), None)?;
-    std::fs::set_permissions(&listen.socket, std::fs::Permissions::from_mode(0o600))?;
+    chown(&listen.socket, Some(listen.operator), None)?;
+    fs::set_permissions(&listen.socket, Permissions::from_mode(0o600))?;
     Ok(listener)
 }
 
@@ -133,13 +135,13 @@ pub async fn serve(
                     Err(error) => {
                         log(format!("cannot accept a connection: {error}"));
                         // A lasting error, such as too many open files, must not spin.
-                        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+                        tokio::time::sleep(Duration::from_millis(500)).await;
                     }
                 }
             }
         }
     }
-    let _ = std::fs::remove_file(&listen.socket);
+    let _ = fs::remove_file(&listen.socket);
 }
 
 fn connected(stream: &UnixStream) -> bool {
@@ -216,7 +218,7 @@ async fn respond(
     };
     let result = match response.reason {
         None => "done".to_owned(),
-        Some(reason) => code(reason),
+        Some(reason) => reason.code(),
     };
     let entry = format!("uid={} {op} result={result}", listen.operator);
     let entry = reply(write, &response, entry, reply_limit).await;
@@ -235,14 +237,6 @@ async fn read_line(read: &mut OwnedReadHalf, line: &mut Vec<u8>) -> io::Result<O
             return Ok(None);
         }
     }
-}
-
-/// The name of a reason in the log and in the protocol.
-pub(super) fn code(reason: Reason) -> String {
-    serde_json::to_value(reason)
-        .ok()
-        .and_then(|v| v.as_str().map(str::to_owned))
-        .unwrap_or_default()
 }
 
 /// Send one answer and return the log entry, noting an answer that did not arrive.
@@ -294,9 +288,7 @@ fn describe(request: &Incoming) -> String {
         Incoming::Dataset(r) => match &r.op {
             DatasetOp::Scope => "op=dataset.scope".into(),
             DatasetOp::Snapshot(plan) => {
-                let dataset = Some(plan.dataset.as_str())
-                    .filter(|name| valid_name(name))
-                    .unwrap_or("?");
+                let dataset = known(&plan.dataset);
                 format!(
                     "op=dataset.snapshot dataset={dataset} targets={}",
                     plan.targets.len()
@@ -304,9 +296,7 @@ fn describe(request: &Incoming) -> String {
             }
             DatasetOp::Create(request) => {
                 let plan = &request.plan;
-                let name = Some(plan.name.as_str())
-                    .filter(|name| valid_name(name))
-                    .unwrap_or("?");
+                let name = known(&plan.name);
                 let kind = if plan.volume.is_some() {
                     "volume"
                 } else {
@@ -316,11 +306,7 @@ fn describe(request: &Incoming) -> String {
             }
             DatasetOp::Key(request) => {
                 let plan = &request.plan;
-                let name = if valid_name(&plan.name) {
-                    &plan.name
-                } else {
-                    "?"
-                };
+                let name = known(&plan.name);
                 format!("op=dataset.{} dataset={name}", plan.action.command())
             }
             DatasetOp::Clone(plan) => {
@@ -363,9 +349,7 @@ fn describe(request: &Incoming) -> String {
             DatasetOp::RestorePreview(_) => "op=dataset.restore_preview".into(),
             DatasetOp::Restore(_) => "op=dataset.restore".into(),
             DatasetOp::Property(plan) => {
-                let dataset = Some(plan.dataset.as_str())
-                    .filter(|name| valid_name(name))
-                    .unwrap_or("?");
+                let dataset = known(&plan.dataset);
                 let action = match plan.action {
                     PropertyAction::Set(_) => "set",
                     PropertyAction::Inherit => "inherit",

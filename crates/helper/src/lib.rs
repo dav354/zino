@@ -338,8 +338,7 @@ pub struct Peer {
 impl Peer {
     /// This process, for requests that do not come through the socket.
     pub fn current() -> Self {
-        // SAFETY: these queries have no preconditions and cannot fail.
-        let (uid, gid) = unsafe { (libc::getuid(), libc::getgid()) };
+        let (uid, gid) = host::ids();
         Self {
             uid,
             gid,

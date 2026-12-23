@@ -1,5 +1,7 @@
 //! Check the wire response against the request before the browser reports success.
 
+use std::time::Duration;
+
 use super::{DatasetOp, DatasetRequest, DiskRequest, Payload, Reason, Request, Response};
 use serde::Serialize;
 use zino_core::dataset::compare::MAX_DIFF_REPLY;
@@ -19,7 +21,7 @@ pub trait Operation: Serialize {
     fn reply_limit(&self) -> u64 {
         super::socket::MAX_REPLY
     }
-    fn client_timeout(&self) -> std::time::Duration {
+    fn client_timeout(&self) -> Duration {
         super::socket::CLIENT_TIMEOUT
     }
     /// The payload if it is the kind this request can receive, else `None`.
@@ -39,7 +41,7 @@ impl Response {
 impl Operation for Request {
     type Evidence = Option<Observed>;
 
-    fn client_timeout(&self) -> std::time::Duration {
+    fn client_timeout(&self) -> Duration {
         if self.op == "hello" {
             super::socket::CLIENT_TIMEOUT
         } else {
@@ -74,7 +76,7 @@ impl Operation for DiskRequest {
 impl Operation for DatasetRequest {
     type Evidence = Payload;
 
-    fn client_timeout(&self) -> std::time::Duration {
+    fn client_timeout(&self) -> Duration {
         if self.op.writes() {
             super::socket::WRITE_TIMEOUT
         } else {

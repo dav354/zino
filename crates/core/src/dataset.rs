@@ -13,7 +13,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 
 use crate::maintenance::valid_pool_name;
-use crate::query::{Query, Runner};
+use crate::query::{Query, Run, Runner};
 use crate::zpool::{Capture, Object, ReadError, Version, decimal, unique_objects};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -293,6 +293,22 @@ pub fn snapshot_guids(
     })
 }
 
+/// One filesystem or volume, or `None` if it does not exist.
+pub async fn find<F: Future<Output = Run> + Send>(
+    read: impl Fn(Query) -> F,
+    name: &str,
+) -> Result<Option<Dataset>, ReadError> {
+    let one = read(Query::Dataset(name.into())).await;
+    if let Ok(mut one) = list(one.capture())
+        && let Some(dataset) = one.remove(name)
+    {
+        return Ok(Some(dataset));
+    }
+    // That fails alike for a missing dataset and for any other trouble.
+    let all = list(read(Query::DatasetList).await.capture())?;
+    Ok(all.into_iter().find_map(|(n, d)| (n == name).then_some(d)))
+}
+
 pub async fn observe_snapshots(
     runner: &impl Runner,
     listed: &Result<BTreeMap<String, Dataset>, ReadError>,
@@ -307,8 +323,8 @@ pub async fn observe_snapshots(
     let result = runner.run(Query::Snapshots(name.clone())).await;
     let rows = snapshots(result.capture(), name, false)?;
     // A snapshot GUID does not identify its parent, which may have been replaced.
-    let current = list(runner.run(Query::DatasetList).await.capture())?;
-    if current.get(name).map(|d| d.guid) != Some(dataset.guid) {
+    let current = find(|query| runner.run(query), name).await?;
+    if current.map(|d| d.guid) != Some(dataset.guid) {
         return Err(ReadError::InconsistentIdentity);
     }
     Ok(rows)

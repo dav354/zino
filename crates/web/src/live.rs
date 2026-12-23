@@ -4,13 +4,14 @@
 //! snapshot built from a fresh reading (ADR 0016).
 
 use std::collections::{BTreeMap, VecDeque};
-use std::fs::File;
-use std::io::Read;
+use std::hash::{BuildHasher, Hasher, RandomState};
+use std::mem;
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime};
 
 use serde_json::{Value, json};
 use tokio::sync::broadcast;
+use tokio::time::Instant;
 
 use zino_core::change::Job;
 use zino_core::format::rfc3339;
@@ -35,6 +36,7 @@ pub struct Event {
     pub data: Value,
 }
 
+#[derive(Default)]
 struct Inner {
     seq: u64,
     tasks: BTreeMap<String, Task>,
@@ -70,7 +72,7 @@ pub struct Hub {
     inner: Mutex<Inner>,
     events: broadcast::Sender<Arc<Event>>,
     /// Serializes readings so an older one never overwrites a newer one.
-    gate: tokio::sync::Mutex<Option<tokio::time::Instant>>,
+    gate: tokio::sync::Mutex<Option<Instant>>,
 }
 
 /// Where a reconnecting client resumes.
@@ -88,19 +90,9 @@ impl Default for Hub {
     }
 }
 
+/// The epoch only tells one start of the server from another and is no secret.
 fn random_epoch() -> String {
-    let mut bytes = [0u8; 8];
-    // Without randomness, fall back to the clock; the epoch is not a secret.
-    if File::open("/dev/urandom")
-        .and_then(|mut f| f.read_exact(&mut bytes))
-        .is_err()
-    {
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |d| d.as_nanos());
-        bytes = (nanos as u64).to_be_bytes();
-    }
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
+    format!("{:016x}", RandomState::new().build_hasher().finish())
 }
 
 impl Hub {
@@ -108,20 +100,9 @@ impl Hub {
         let (events, _) = broadcast::channel(RETAINED);
         Self {
             epoch,
-            inner: Mutex::new(Inner {
-                seq: 0,
-                tasks: BTreeMap::new(),
-                observed_at: None,
-                error: None,
-                pool_errors: BTreeMap::new(),
-                facts: BTreeMap::new(),
-                operations: VecDeque::new(),
-                started: 0,
-                log: VecDeque::new(),
-                sampling: false,
-            }),
+            inner: Mutex::default(),
             events,
-            gate: tokio::sync::Mutex::new(None),
+            gate: tokio::sync::Mutex::default(),
         }
     }
 
@@ -164,6 +145,10 @@ impl Hub {
     /// What the last good reading says about each pool besides its tasks.
     pub fn facts(&self) -> BTreeMap<String, Facts> {
         self.lock().facts.clone()
+    }
+
+    pub fn facts_of(&self, pool: &str) -> Facts {
+        self.lock().facts.get(pool).cloned().unwrap_or_default()
     }
 
     pub fn operations(&self) -> Vec<Operation> {
@@ -240,7 +225,7 @@ impl Hub {
 
     /// Only the first receiver starts a loop.
     pub(crate) fn start_sampling(&self) -> bool {
-        !std::mem::replace(&mut self.lock().sampling, true)
+        !mem::replace(&mut self.lock().sampling, true)
     }
 
     /// Called by the sampling loop; stops it when nobody listens.
@@ -261,7 +246,7 @@ impl Hub {
 
     /// Check freshness inside the gate so concurrent callers share even a slow read.
     pub(crate) async fn refresh(&self, runner: &impl Runner, max_age: Duration) {
-        let asked = tokio::time::Instant::now();
+        let asked = Instant::now();
         let mut last = self.gate.lock().await;
         if last.is_some_and(|at| at > asked || at.elapsed() < max_age) {
             return;
@@ -287,7 +272,7 @@ impl Hub {
             }
         }
         self.apply(fresh, now);
-        *last = Some(tokio::time::Instant::now());
+        *last = Some(Instant::now());
     }
 
     /// Merge a reading and publish what changed.
@@ -301,7 +286,7 @@ impl Hub {
                 facts,
             }) => {
                 inner.facts = facts;
-                let old = std::mem::take(&mut inner.tasks);
+                let old = mem::take(&mut inner.tasks);
                 let mut next = BTreeMap::new();
                 for mut task in fresh {
                     if let Some(earlier) = old.get(&task.id) {
@@ -406,7 +391,7 @@ impl Drop for Underway {
         let Some(operation) = inner.operations.iter_mut().find(|o| o.id == self.id) else {
             return;
         };
-        (operation.outcome, operation.note) = std::mem::take(&mut self.result);
+        (operation.outcome, operation.note) = mem::take(&mut self.result);
         operation.ended_at = Some(unix_now());
         let data = json!(operation);
         self.hub.publish(&mut inner, "operation", data);

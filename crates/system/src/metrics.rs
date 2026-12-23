@@ -6,6 +6,7 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime};
+use std::{fs, io};
 
 use futures_util::future::BoxFuture;
 use serde::Serialize;
@@ -107,7 +108,7 @@ fn read_bounded(source: Source) -> Result<String, ReadError> {
     use std::io::Read;
     if matches!(source, Source::Block | Source::Interfaces) {
         let mut devices = BTreeMap::new();
-        for entry in std::fs::read_dir(source.path()).map_err(io)? {
+        for entry in fs::read_dir(source.path()).map_err(io)? {
             if devices.len() == MAX_DEVICES {
                 return Err(ReadError::Truncated);
             }
@@ -121,12 +122,12 @@ fn read_bounded(source: Source) -> Result<String, ReadError> {
                 continue;
             }
             let mut flag = String::new();
-            let read = std::fs::File::open(entry.path().join("removable"))
+            let read = fs::File::open(entry.path().join("removable"))
                 .and_then(|file| file.take(16).read_to_string(&mut flag));
             match read {
                 Ok(_) => {}
                 // Unplugged since the listing.
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
                 Err(e) => return Err(io(e)),
             }
             devices.insert(name, format!("{} {hardware}", flag.trim()));
@@ -134,7 +135,7 @@ fn read_bounded(source: Source) -> Result<String, ReadError> {
         let lines: Vec<_> = devices.iter().map(|(n, r)| format!("{n} {r}")).collect();
         return Ok(lines.join("\n"));
     }
-    let file = std::fs::File::open(source.path()).map_err(io)?;
+    let file = fs::File::open(source.path()).map_err(io)?;
     let mut buf = Vec::new();
     file.take(LIMIT as u64 + 1)
         .read_to_end(&mut buf)
@@ -145,10 +146,10 @@ fn read_bounded(source: Source) -> Result<String, ReadError> {
     String::from_utf8(buf).map_err(|_| ReadError::InvalidOutput)
 }
 
-fn io(error: std::io::Error) -> ReadError {
+fn io(error: io::Error) -> ReadError {
     match error.kind() {
-        std::io::ErrorKind::NotFound => ReadError::Unavailable,
-        std::io::ErrorKind::PermissionDenied => ReadError::Denied,
+        io::ErrorKind::NotFound => ReadError::Unavailable,
+        io::ErrorKind::PermissionDenied => ReadError::Denied,
         _ => ReadError::CommandFailed,
     }
 }

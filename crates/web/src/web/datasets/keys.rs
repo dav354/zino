@@ -1,5 +1,7 @@
 //! The encryption key form on an encryption root's page.
 
+use std::sync::Arc;
+
 use super::review::review_granted;
 use crate::preview;
 use crate::web::auth::WriteSession;
@@ -19,7 +21,7 @@ pub(in crate::web) struct KeyForm {
 }
 
 pub(in crate::web) async fn preview_key<R: Runner, V: Verifier>(
-    State(app): State<std::sync::Arc<App<R, V>>>,
+    State(app): State<Arc<App<R, V>>>,
     session: WriteSession,
     ValidForm(form): ValidForm<KeyForm>,
 ) -> Response {

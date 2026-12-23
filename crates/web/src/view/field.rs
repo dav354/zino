@@ -6,7 +6,7 @@ use zino_core::format::{self, size_bytes};
 /// Why the submitted values could not be planned.
 pub(crate) struct Problem {
     pub(crate) text: String,
-    pub(crate) code: &'static str,
+    pub(crate) code: String,
 }
 
 pub(super) struct Choice {

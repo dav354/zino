@@ -30,51 +30,6 @@ pub enum Kind {
     Files,
 }
 
-/// The stable code of a helper reason, as it appears on the wire.
-pub(crate) fn reason_code(reason: Reason) -> &'static str {
-    match reason {
-        Reason::WrongPeer => "wrong_peer",
-        Reason::BadRequest => "bad_request",
-        Reason::UnsupportedVersion => "unsupported_version",
-        Reason::UnknownOperation => "unknown_operation",
-        Reason::ReadOnly => "read_only",
-        Reason::InvalidPool => "invalid_pool",
-        Reason::UnknownPool => "unknown_pool",
-        Reason::IdentityChanged => "identity_changed",
-        Reason::Stale => "stale",
-        Reason::NotAllowed => "not_allowed",
-        Reason::StatusFailed => "status_failed",
-        Reason::OutputLimit => "output_limit",
-        Reason::UnsafeFile => "unsafe_file",
-        Reason::FileTooLarge => "file_too_large",
-        Reason::NoSpace => "no_space",
-        Reason::DestinationExists => "destination_exists",
-        Reason::RestoreTimeout => "restore_timeout",
-        Reason::RestoreFailed => "restore_failed",
-        Reason::CommandFailed => "command_failed",
-        Reason::UnsafeKeyFile => "unsafe_key_file",
-        Reason::KeyUnchanged => "key_unchanged",
-        Reason::KeyPartlyApplied => "key_partly_applied",
-        Reason::ScopeChanged => "scope_changed",
-        Reason::NotGranted => "not_granted",
-        Reason::Exists => "exists",
-        Reason::Unverified => "unverified",
-        Reason::Unsupported => "unsupported",
-        Reason::Busy => "busy",
-        Reason::LockFailed => "lock_failed",
-        Reason::TimedOut => "timed_out",
-        Reason::TargetNotWritable => "target_not_writable",
-        Reason::JobRunning => "job_running",
-        Reason::EarlierHelper => "earlier_helper",
-        Reason::InUse => "in_use",
-        Reason::CopyFailed => "copy_failed",
-        Reason::CopyDiffers => "copy_differs",
-        Reason::PartlySwapped => "partly_swapped",
-        Reason::NotRestored => "not_restored",
-        Reason::NotShared => "not_shared",
-    }
-}
-
 /// What a helper refusal or failure means for the operator.
 pub(crate) fn reason(reason: Reason, kind: Kind) -> &'static str {
     use Kind::*;
@@ -245,18 +200,19 @@ pub(crate) fn access(access: &Access, kind: Kind, target: &str) -> String {
     }
 }
 
-fn access_code(access: &Access) -> &'static str {
+fn access_code(access: &Access) -> String {
     match access {
         Access::ServeReadOnly => "serve_read_only",
         Access::NotRunning => "helper_missing",
         Access::NoAnswer => "helper_silent",
         Access::Outdated => "helper_outdated",
         Access::HelperReadOnly => "read_only",
-        Access::Refused(reason) => reason_code(*reason),
+        Access::Refused(reason) => return reason.code(),
         Access::MaintenanceOnly => "maintenance_only",
         Access::Outside(_) => "outside_grant",
         Access::NoScope => "no_scope",
     }
+    .into()
 }
 
 fn planning_code(kind: Refused) -> &'static str {
@@ -350,12 +306,14 @@ pub(crate) fn problem(problem: &Problem, kind: Kind, target: &str) -> String {
 }
 
 /// The stable code of a problem, rendered as `data-reason`.
-pub(crate) fn problem_code(problem: &Problem) -> &'static str {
+pub(crate) fn problem_code(problem: &Problem) -> String {
     match problem {
-        Problem::Access(denied) => access_code(denied),
-        Problem::Planning(refusal) => refusal
-            .reason
-            .map_or(planning_code(refusal.kind), reason_code),
+        Problem::Access(denied) => return access_code(denied),
+        Problem::Planning(refusal) => {
+            return refusal
+                .reason
+                .map_or_else(|| planning_code(refusal.kind).into(), Reason::code);
+        }
         Problem::OutsideGrant(_) => "outside_grant",
         Problem::TooLarge | Problem::RequestTooLarge => "too_large",
         Problem::NoPlan => "no_plan",
@@ -370,11 +328,12 @@ pub(crate) fn problem_code(problem: &Problem) -> &'static str {
             PassphraseProblem::Invalid => "passphrase_invalid",
         },
         Problem::Changed(_) => "changed",
-        Problem::Helper(refused) => reason_code(*refused),
+        Problem::Helper(refused) => return refused.code(),
         Problem::NotRunning => "helper_missing",
         Problem::UnknownOutcome => "unknown_outcome",
-        Problem::Partial { cause, .. } => problem_code(cause),
+        Problem::Partial { cause, .. } => return problem_code(cause),
     }
+    .into()
 }
 
 /// What a running job does, for a page that does not follow its steps.
@@ -532,57 +491,5 @@ mod tests {
             told(Problem::Helper(Reason::CommandFailed)),
             Outcome::Failed
         );
-    }
-
-    #[test]
-    fn reason_codes_match_the_wire_names() {
-        // Keep this list complete; `reason_code` itself is checked for exhaustiveness.
-        for reason in [
-            Reason::WrongPeer,
-            Reason::BadRequest,
-            Reason::UnsupportedVersion,
-            Reason::UnknownOperation,
-            Reason::ReadOnly,
-            Reason::InvalidPool,
-            Reason::UnknownPool,
-            Reason::IdentityChanged,
-            Reason::Stale,
-            Reason::NotAllowed,
-            Reason::StatusFailed,
-            Reason::OutputLimit,
-            Reason::UnsafeFile,
-            Reason::FileTooLarge,
-            Reason::NoSpace,
-            Reason::DestinationExists,
-            Reason::RestoreTimeout,
-            Reason::RestoreFailed,
-            Reason::CommandFailed,
-            Reason::UnsafeKeyFile,
-            Reason::KeyUnchanged,
-            Reason::KeyPartlyApplied,
-            Reason::ScopeChanged,
-            Reason::NotGranted,
-            Reason::Exists,
-            Reason::Unverified,
-            Reason::Unsupported,
-            Reason::Busy,
-            Reason::LockFailed,
-            Reason::TimedOut,
-            Reason::TargetNotWritable,
-            Reason::JobRunning,
-            Reason::EarlierHelper,
-            Reason::InUse,
-            Reason::CopyFailed,
-            Reason::CopyDiffers,
-            Reason::PartlySwapped,
-            Reason::NotRestored,
-            Reason::NotShared,
-        ] {
-            assert_eq!(
-                serde_json::to_value(reason).unwrap(),
-                reason_code(reason),
-                "{reason:?}"
-            );
-        }
     }
 }
