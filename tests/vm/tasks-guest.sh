@@ -47,7 +47,8 @@ stage() {
 }
 settle_unit() {
     for _ in {1..300}; do
-        systemctl is-active --quiet "$1" || return 0
+        # is-active already fails while the unit is still deactivating.
+        [[ $(systemctl show --property=ActiveState --value "$1") == @(inactive|failed) ]] && return 0
         sleep 1
     done
     return 1
