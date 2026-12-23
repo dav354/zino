@@ -1,8 +1,10 @@
 ## 1. Review
 
 - [ ] 1.1 Review the scope, layouts, operations and open questions with the maintainer, together with [ADR 0024](../../../docs/decisions/0024-pool-and-disk-grants.md).
-- [ ] 1.2 Probe the native contract on Debian as listed in the [design](design.md#probe-the-native-contract-first), including literal sudo matching for `--pool` and `--disk`. Record the results and reconcile the design. Production changes need approval after the probe.
-- [ ] 1.3 Add an Ubuntu LTS guest to the lab, repeat the inventory and pool probes and record differences.
+- [x] 1.2 Probe the native contract on Debian as listed in the [design](design.md#probe-the-native-contract-first), including literal sudo matching for `--pool` and `--disk`, and [record the results](design.md#probe-results). SMB shares were not probed.
+- [x] 1.3 Repeat the probes on Ubuntu LTS and record differences.
+- [ ] 1.4 Decide the [proposed changes](design.md#changes-proposed-after-the-probes) and reconcile the design, specs and ADR 0024. Production changes need approval after that.
+- [ ] 1.5 Add an Ubuntu LTS guest to the lab runner.
 
 ## 2. Implementation and acceptance
 
