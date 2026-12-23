@@ -1,0 +1,257 @@
+{
+  "output_version": {
+    "command": "zpool status",
+    "vers_major": 0,
+    "vers_minor": 1
+  },
+  "pools": {
+    "classes": {
+      "name": "classes",
+      "state": "ONLINE",
+      "pool_guid": "146514365722961081",
+      "txg": "4",
+      "spa_version": "5000",
+      "zpl_version": "5",
+      "vdevs": {
+        "classes": {
+          "name": "classes",
+          "vdev_type": "root",
+          "guid": "146514365722961081",
+          "class": "normal",
+          "state": "ONLINE",
+          "alloc_space": "192K",
+          "total_space": "448M",
+          "def_space": "448M",
+          "read_errors": "0",
+          "write_errors": "0",
+          "checksum_errors": "0",
+          "vdevs": {
+            "mirror-0": {
+              "name": "mirror-0",
+              "vdev_type": "mirror",
+              "guid": "15703692658115603493",
+              "class": "normal",
+              "state": "ONLINE",
+              "total_space": "112M",
+              "def_space": "112M",
+              "rep_dev_size": "112M",
+              "read_errors": "0",
+              "write_errors": "0",
+              "checksum_errors": "0",
+              "vdevs": {
+                "/var/tmp/classes/a": {
+                  "name": "/var/tmp/classes/a",
+                  "vdev_type": "file",
+                  "guid": "16878562456600088500",
+                  "path": "/var/tmp/classes/a",
+                  "class": "normal",
+                  "state": "ONLINE",
+                  "rep_dev_size": "128M",
+                  "phys_space": "128M",
+                  "read_errors": "0",
+                  "write_errors": "0",
+                  "checksum_errors": "0",
+                  "slow_ios": "0"
+                },
+                "/var/tmp/classes/b": {
+                  "name": "/var/tmp/classes/b",
+                  "vdev_type": "file",
+                  "guid": "1241012130130663904",
+                  "path": "/var/tmp/classes/b",
+                  "class": "normal",
+                  "state": "ONLINE",
+                  "rep_dev_size": "128M",
+                  "phys_space": "128M",
+                  "read_errors": "0",
+                  "write_errors": "0",
+                  "checksum_errors": "0",
+                  "slow_ios": "0"
+                }
+              }
+            },
+            "mirror-1": {
+              "name": "mirror-1",
+              "vdev_type": "mirror",
+              "guid": "6727663850769077111",
+              "class": "normal",
+              "state": "ONLINE",
+              "total_space": "112M",
+              "def_space": "112M",
+              "rep_dev_size": "112M",
+              "read_errors": "0",
+              "write_errors": "0",
+              "checksum_errors": "0",
+              "vdevs": {
+                "/var/tmp/classes/c": {
+                  "name": "/var/tmp/classes/c",
+                  "vdev_type": "file",
+                  "guid": "6025329880576158321",
+                  "path": "/var/tmp/classes/c",
+                  "class": "normal",
+                  "state": "ONLINE",
+                  "rep_dev_size": "128M",
+                  "phys_space": "128M",
+                  "read_errors": "0",
+                  "write_errors": "0",
+                  "checksum_errors": "0",
+                  "slow_ios": "0"
+                },
+                "/var/tmp/classes/d": {
+                  "name": "/var/tmp/classes/d",
+                  "vdev_type": "file",
+                  "guid": "7755382004398571775",
+                  "path": "/var/tmp/classes/d",
+                  "class": "normal",
+                  "state": "ONLINE",
+                  "rep_dev_size": "128M",
+                  "phys_space": "128M",
+                  "read_errors": "0",
+                  "write_errors": "0",
+                  "checksum_errors": "0",
+                  "slow_ios": "0"
+                }
+              }
+            }
+          }
+        }
+      },
+      "dedup": {
+        "/var/tmp/classes/dd": {
+          "name": "/var/tmp/classes/dd",
+          "vdev_type": "file",
+          "guid": "15099904360506000221",
+          "path": "/var/tmp/classes/dd",
+          "class": "dedup",
+          "state": "ONLINE",
+          "total_space": "112M",
+          "def_space": "112M",
+          "rep_dev_size": "116M",
+          "phys_space": "128M",
+          "read_errors": "0",
+          "write_errors": "0",
+          "checksum_errors": "0",
+          "slow_ios": "0"
+        }
+      },
+      "special": {
+        "mirror-2": {
+          "name": "mirror-2",
+          "vdev_type": "mirror",
+          "guid": "9933974930271882013",
+          "class": "special",
+          "state": "ONLINE",
+          "alloc_space": "192K",
+          "total_space": "112M",
+          "def_space": "112M",
+          "rep_dev_size": "112M",
+          "read_errors": "0",
+          "write_errors": "0",
+          "checksum_errors": "0",
+          "vdevs": {
+            "/var/tmp/classes/s1": {
+              "name": "/var/tmp/classes/s1",
+              "vdev_type": "file",
+              "guid": "678769143638260800",
+              "path": "/var/tmp/classes/s1",
+              "class": "special",
+              "state": "ONLINE",
+              "rep_dev_size": "128M",
+              "phys_space": "128M",
+              "read_errors": "0",
+              "write_errors": "0",
+              "checksum_errors": "0",
+              "slow_ios": "0"
+            },
+            "/var/tmp/classes/s2": {
+              "name": "/var/tmp/classes/s2",
+              "vdev_type": "file",
+              "guid": "9188134492849980300",
+              "path": "/var/tmp/classes/s2",
+              "class": "special",
+              "state": "ONLINE",
+              "rep_dev_size": "128M",
+              "phys_space": "128M",
+              "read_errors": "0",
+              "write_errors": "0",
+              "checksum_errors": "0",
+              "slow_ios": "0"
+            }
+          }
+        }
+      },
+      "logs": {
+        "mirror-3": {
+          "name": "mirror-3",
+          "vdev_type": "mirror",
+          "guid": "6667802186160506606",
+          "class": "log",
+          "state": "ONLINE",
+          "total_space": "112M",
+          "def_space": "112M",
+          "rep_dev_size": "112M",
+          "read_errors": "0",
+          "write_errors": "0",
+          "checksum_errors": "0",
+          "vdevs": {
+            "/var/tmp/classes/l1": {
+              "name": "/var/tmp/classes/l1",
+              "vdev_type": "file",
+              "guid": "4484105702500848890",
+              "path": "/var/tmp/classes/l1",
+              "class": "log",
+              "state": "ONLINE",
+              "rep_dev_size": "128M",
+              "phys_space": "128M",
+              "read_errors": "0",
+              "write_errors": "0",
+              "checksum_errors": "0",
+              "slow_ios": "0"
+            },
+            "/var/tmp/classes/l2": {
+              "name": "/var/tmp/classes/l2",
+              "vdev_type": "file",
+              "guid": "799688299836471847",
+              "path": "/var/tmp/classes/l2",
+              "class": "log",
+              "state": "ONLINE",
+              "rep_dev_size": "128M",
+              "phys_space": "128M",
+              "read_errors": "0",
+              "write_errors": "0",
+              "checksum_errors": "0",
+              "slow_ios": "0"
+            }
+          }
+        }
+      },
+      "l2cache": {
+        "/var/tmp/classes/cache": {
+          "name": "/var/tmp/classes/cache",
+          "vdev_type": "file",
+          "guid": "16203383168420465706",
+          "path": "/var/tmp/classes/cache",
+          "class": "l2cache",
+          "state": "ONLINE",
+          "total_space": "123M",
+          "rep_dev_size": "128M",
+          "phys_space": "128M",
+          "read_errors": "0",
+          "write_errors": "0",
+          "checksum_errors": "0",
+          "slow_ios": "0"
+        }
+      },
+      "spares": {
+        "/var/tmp/classes/spare": {
+          "name": "/var/tmp/classes/spare",
+          "vdev_type": "file",
+          "guid": "17217497305046561488",
+          "path": "/var/tmp/classes/spare",
+          "class": "spare",
+          "state": "AVAIL"
+        }
+      },
+      "error_count": "0"
+    }
+  }
+}

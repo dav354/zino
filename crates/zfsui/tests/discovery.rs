@@ -424,3 +424,57 @@ async fn an_online_pool_with_a_degraded_root_is_never_accepted() {
         [("archive".into(), ReadError::InvalidOutput)].into()
     );
 }
+
+fn with_device_classes() -> common::Recorder {
+    let mut runner = guest();
+    let status = include_bytes!(
+        "../../../tests/fixtures/proxmox-9.3/openzfs-2.4.4/device-classes-status.json"
+    );
+    runner.replies.insert(Query::PoolStatus, ok(status));
+    runner
+        .replies
+        .insert(Query::PoolList, Run::Error(ReadError::Unavailable));
+    runner
+}
+
+#[tokio::test]
+async fn devices_beside_the_data_keep_their_class() {
+    let topology = discover(&with_device_classes()).await.status.unwrap();
+    let root = &topology.pools["classes"];
+    for (name, class) in [
+        ("mirror-0", "normal"),
+        ("mirror-1", "normal"),
+        ("mirror-2", "special"),
+        ("mirror-3", "log"),
+        ("/var/tmp/classes/dd", "dedup"),
+        ("/var/tmp/classes/cache", "l2cache"),
+        ("/var/tmp/classes/spare", "spare"),
+    ] {
+        assert_eq!(root.vdevs[name].class, class, "{name}");
+    }
+    let log = &root.vdevs["mirror-3"].vdevs["/var/tmp/classes/l1"];
+    assert_eq!(log.path.as_deref(), Some("/var/tmp/classes/l1"));
+    assert_eq!(log.checksum_errors.as_deref(), Some("0"));
+    let spare = &root.vdevs["/var/tmp/classes/spare"];
+    assert_eq!((spare.state.as_str(), &spare.read_errors), ("AVAIL", &None));
+}
+
+#[tokio::test]
+async fn a_spare_may_repeat_a_device_but_a_cache_may_not() {
+    let repeat = |section: &'static str| {
+        let mut runner = with_device_classes();
+        change(&mut runner, Query::PoolStatus, |doc| {
+            let pool = &mut doc["pools"]["classes"];
+            let data = "/var/tmp/classes/a";
+            let used = pool["vdevs"]["classes"]["vdevs"]["mirror-0"]["vdevs"][data].clone();
+            pool[section] = json!({ data: used });
+        });
+        async move { discover(&runner).await.status.unwrap() }
+    };
+    // A spare in use is listed among the data as well.
+    assert!(repeat("spares").await.errors.is_empty());
+    assert_eq!(
+        repeat("l2cache").await.errors["classes"],
+        ReadError::InconsistentIdentity
+    );
+}

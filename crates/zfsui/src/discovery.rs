@@ -197,6 +197,17 @@ struct Status {
     state: String,
     #[serde(deserialize_with = "unique_objects")]
     vdevs: BTreeMap<String, Vdev>,
+    // `zpool status` lists these beside the root instead of below it.
+    #[serde(default, deserialize_with = "unique_objects")]
+    special: BTreeMap<String, Vdev>,
+    #[serde(default, deserialize_with = "unique_objects")]
+    dedup: BTreeMap<String, Vdev>,
+    #[serde(default, deserialize_with = "unique_objects")]
+    logs: BTreeMap<String, Vdev>,
+    #[serde(default, deserialize_with = "unique_objects")]
+    l2cache: BTreeMap<String, Vdev>,
+    #[serde(default, deserialize_with = "unique_objects")]
+    spares: BTreeMap<String, Vdev>,
 }
 
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq, Serialize)]
@@ -209,6 +220,16 @@ pub struct Vdev {
     pub guid: u64,
     pub vdev_type: String,
     pub state: String,
+    /// `normal`, or what the device does for the others: `special`, `dedup`, `log`,
+    /// `l2cache` or `spare`.
+    #[serde(default)]
+    pub class: String,
+    /// The device node or file of a leaf.
+    pub path: Option<String>,
+    // Counts as `zpool status` abbreviates them, such as `1.2K`; spares have none.
+    pub read_errors: Option<String>,
+    pub write_errors: Option<String>,
+    pub checksum_errors: Option<String>,
     #[serde(default, deserialize_with = "unique_objects")]
     pub vdevs: BTreeMap<String, Vdev>,
 }
@@ -262,6 +283,26 @@ fn pool_root(name: &str, mut status: Status, guids: &mut BTreeSet<u64>) -> Resul
         return Err(ReadError::InvalidOutput);
     }
     root.validate(name, &root, guids)?;
+    for (class, group) in [
+        ("special", status.special),
+        ("dedup", status.dedup),
+        ("log", status.logs),
+        ("l2cache", status.l2cache),
+        ("spare", status.spares),
+    ] {
+        for (child, mut node) in group {
+            if class == "spare" {
+                // Pools can share a spare, and one in use also appears among the data.
+                node.validate(&child, &root, &mut BTreeSet::new())?;
+            } else {
+                node.validate(&child, &root, guids)?;
+            }
+            node.class = class.into();
+            if root.vdevs.insert(child, node).is_some() {
+                return Err(ReadError::InconsistentIdentity);
+            }
+        }
+    }
     // The root VDEV can stay ONLINE while the pool is SUSPENDED.
     root.state = status.state;
     if root.state.trim().is_empty() {
