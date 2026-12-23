@@ -597,7 +597,7 @@ impl State {
             Query::Settable => self.settable(),
             Query::SettableOf(name) => only(self.settable(), name),
             Query::DefaultQuotas(name) => only(self.default_quotas(), name),
-            Query::Version => success(b"zfs-2.3.9\nzfs-kmod-2.3.9\n".to_vec()),
+            Query::Version => versions("zfs-2.3.9", "zfs-kmod-2.3.9"),
             Query::PoolList => pool_list(),
             Query::PoolStatus | Query::TaskStatus => self.status(),
             Query::TaskUnits => success(b"[]".to_vec()),
@@ -633,6 +633,12 @@ impl State {
 
 fn pool(name: &str) -> &str {
     name.split('/').next().unwrap_or(name)
+}
+
+pub fn versions(userland: &str, kernel: &str) -> Run {
+    let installed = [("userland", userland), ("kernel", kernel)];
+    let installed = installed.map(|(part, version)| (part.to_owned(), json!(version)));
+    document("zfs version", "zfs_version", Map::from_iter(installed))
 }
 
 fn features() -> Run {

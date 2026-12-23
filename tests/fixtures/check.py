@@ -93,7 +93,7 @@ def check_rejections(documents):
         d[0]["empty"][4] = unsupported
 
     def without_module(d):
-        d[0]["baseline"][1]["stdout"] = "zfs-2.3.9\n"
+        d[0]["baseline"][1]["stdout"] = '{"zfs_version": {"userland": "zfs-2.3.9"}}'
 
     def cut_short(d):
         d[0]["empty"][3]["stdout"] = d[0]["empty"][3]["stdout"][:10]

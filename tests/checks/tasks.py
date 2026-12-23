@@ -2,7 +2,7 @@
 
 import re
 
-from . import by_name, decode, equal, expect
+from . import by_name, check_versions, decode, equal, expect
 
 STAGES = [
     "idle",
@@ -80,7 +80,7 @@ def check_report(report):
             r"uid=[0-9]+\(watcher\) gid=([0-9]+)\(watcher\) groups=\1\(watcher\)\n",
             out[0],
         )
-        assert re.fullmatch(r"zfs-[^\n]+\nzfs-kmod-[^\n]+\n", out[1])
+        check_versions(out[1])
         equal(out[2], "666 root root\n")
         equal(out[3], "1048576\n")
         equal(out[5], "active\nactive\n")

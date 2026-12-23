@@ -47,7 +47,7 @@ settle_unit() {
 
 {
     probe watcher /usr/bin/id
-    probe watcher /usr/sbin/zfs version
+    probe watcher /usr/sbin/zfs version -j
     probe watcher /usr/bin/stat -c '%a %U %G' /dev/zfs
     probe watcher /usr/bin/cat /sys/module/zfs/parameters/zfs_trim_extent_bytes_max
     probe watcher /usr/bin/dpkg-query -W zfsutils-linux zfs-zed systemd dbus

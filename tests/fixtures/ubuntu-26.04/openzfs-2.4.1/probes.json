@@ -8,9 +8,9 @@
       "stderr": ""
     },
     {
-      "argv": ["/usr/sbin/zfs", "version"],
+      "argv": ["/usr/sbin/zfs", "version", "-j"],
       "exit": 0,
-      "stdout": "zfs-2.4.1-1ubuntu5.1\nzfs-kmod-2.4.1-1ubuntu5.1\n",
+      "stdout": "{\"output_version\":{\"command\":\"zfs version\",\"vers_major\":0,\"vers_minor\":1},\"zfs_version\":{\"userland\":\"zfs-2.4.1-1ubuntu5.1\",\"kernel\":\"zfs-kmod-2.4.1-1ubuntu5.1\"}}\n",
       "stderr": ""
     },
     {

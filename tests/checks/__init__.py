@@ -2,6 +2,7 @@
 
 import json
 import linecache
+import re
 from contextlib import contextmanager
 
 
@@ -46,6 +47,15 @@ def decode(text, reason="invalid JSON"):
         return json.loads(text)
     except ValueError as error:
         raise CheckFailed(reason, str(error)) from error
+
+
+def check_versions(stdout):
+    """Both parts of OpenZFS as `zfs version -j` names them."""
+    document = decode(stdout)
+    equal(document["output_version"]["command"], "zfs version")
+    equal(document["zfs_version"].keys(), {"userland", "kernel"})
+    assert re.fullmatch(r"zfs-[0-9]\S+", document["zfs_version"]["userland"])
+    assert re.fullmatch(r"zfs-kmod-[0-9]\S+", document["zfs_version"]["kernel"])
 
 
 def by_name(probes, key="name"):

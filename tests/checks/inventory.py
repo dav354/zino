@@ -2,7 +2,7 @@
 
 import re
 
-from . import CheckFailed, decode, equal, expect
+from . import CheckFailed, check_versions, decode, equal, expect
 
 DENIED = "Permission denied"
 
@@ -17,7 +17,7 @@ def check_inventory(probes, listing, status, features, datasets, properties):
         identity, versions, device = probes["baseline"]
         assert all(p["exit"] == 0 and p["stderr"] == "" for p in probes["baseline"])
         assert identity["stdout"].startswith("uid=65534(nobody) ")
-        assert re.fullmatch(r"zfs-[^\n]+\nzfs-kmod-[^\n]+\n", versions["stdout"])
+        check_versions(versions["stdout"])
         equal(device["stdout"], "666 root root\n")
 
     with expect("unexpected empty host response"):

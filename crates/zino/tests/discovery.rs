@@ -1,6 +1,7 @@
 //! Discovery runs against captured output only, never the developer's storage.
 mod common;
 
+use common::nas::versions;
 use common::{change, guest, ok, probes};
 use serde_json::{Value, json};
 use zino_core::dataset::{DatasetKind, Property, Source};
@@ -241,33 +242,34 @@ async fn inheritance_requires_a_real_ancestor_not_just_a_prefix() {
 }
 
 #[tokio::test]
-async fn versions_are_independent_and_do_not_predict_cli_support() {
+async fn versions_can_differ_and_do_not_predict_cli_support() {
     let mut runner = guest();
-    for (output, module, mismatch) in [
+    for (module, read, mismatch) in [
+        ("zfs-kmod-2.3.9", Ok("zfs-kmod-2.3.9"), Some(false)),
+        ("zfs-kmod-2.3.8", Ok("zfs-kmod-2.3.8"), Some(true)),
         (
-            "zfs-2.3.9\nzfs-kmod-2.3.8\n",
-            Ok("zfs-kmod-2.3.8"),
-            Some(true),
-        ),
-        ("zfs-2.3.9\n", Err(&ReadError::Unavailable), None),
-        (
-            "zfs-2.3.9\nzfs-kmod-not a version\n",
+            "zfs-kmod-not a version",
             Err(&ReadError::InvalidOutput),
             None,
         ),
-        (
-            "zfs-2.3.9\nzfs-kmod-1\nzfs-kmod-2\n",
-            Err(&ReadError::InvalidOutput),
-            None,
-        ),
+        ("zfs-kmod-2.3.9\n", Err(&ReadError::InvalidOutput), None),
+        ("2.3.9", Err(&ReadError::InvalidOutput), None),
     ] {
-        runner.replies.insert(Query::Version, ok(output.as_bytes()));
+        runner
+            .replies
+            .insert(Query::Version, versions("zfs-2.3.9", module));
         let observed = discover(&runner).await;
         assert_eq!(observed.versions.userland.as_deref(), Ok("zfs-2.3.9"));
-        assert_eq!(observed.versions.module.as_deref(), module);
+        assert_eq!(observed.versions.module.as_deref(), read);
         assert_eq!(observed.versions.mismatch(), mismatch);
         assert!(observed.properties.is_ok());
     }
+    // Without the kernel module the command fails as a whole.
+    let failed = Run::Error(ReadError::CommandFailed);
+    runner.replies.insert(Query::Version, failed);
+    let observed = discover(&runner).await;
+    assert_eq!(observed.versions.userland, Err(ReadError::CommandFailed));
+    assert!(observed.properties.is_ok());
 }
 
 #[tokio::test]

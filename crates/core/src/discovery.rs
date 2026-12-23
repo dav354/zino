@@ -9,8 +9,8 @@ use serde::{Deserialize, Serialize};
 use crate::dataset::{self, Dataset, DatasetProperties};
 use crate::query::{Query, Runner};
 use crate::zpool::{
-    Beside, Capture, PoolSummary, Property, ReadError, decimal, decode, decode_status, parse_pools,
-    unique_objects,
+    Beside, Capture, Object, PoolSummary, Property, ReadError, Version, decimal, decode,
+    decode_status, parse_pools, unique_objects,
 };
 
 #[derive(Debug)]
@@ -168,29 +168,41 @@ pub async fn discover(runner: &impl Runner) -> Discovery {
     }
 }
 
+#[derive(Deserialize)]
+struct VersionDocument {
+    output_version: Object<Version>,
+    zfs_version: Object<Installed>,
+}
+
+#[derive(Deserialize)]
+struct Installed {
+    userland: String,
+    kernel: String,
+}
+
 pub fn versions(capture: Capture<'_>) -> Versions {
-    let output = capture
-        .complete()
-        .and_then(|(stdout, _)| std::str::from_utf8(stdout).map_err(|_| ReadError::InvalidOutput));
-    let read = |prefix: &str| {
-        let mut lines = output?.lines().filter(|line| {
-            line.starts_with(prefix) && (prefix != "zfs-" || !line.starts_with("zfs-kmod-"))
-        });
-        let line = lines.next().ok_or(ReadError::Unavailable)?;
-        let version = &line[prefix.len()..];
-        if lines.next().is_some()
-            || !version.starts_with(|c: char| c.is_ascii_digit())
-            || !version
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b".-_+~:".contains(&b))
-        {
-            return Err(ReadError::InvalidOutput);
-        }
-        Ok(line.to_owned())
+    let installed = capture.complete().and_then(|(stdout, _)| {
+        let Object(document) = serde_json::from_slice::<Object<VersionDocument>>(stdout)
+            .map_err(|_| ReadError::InvalidOutput)?;
+        document.output_version.0.check("zfs version")?;
+        Ok(document.zfs_version.0)
+    });
+    let checked = |part: fn(&Installed) -> &str, prefix: &str| {
+        let version = part(installed.as_ref().map_err(|e| *e)?);
+        version
+            .strip_prefix(prefix)
+            .filter(|number| number.starts_with(|c: char| c.is_ascii_digit()))
+            .filter(|number| {
+                number
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b".-_+~:".contains(&b))
+            })
+            .map(|_| version.to_owned())
+            .ok_or(ReadError::InvalidOutput)
     };
     Versions {
-        userland: read("zfs-"),
-        module: read("zfs-kmod-"),
+        userland: checked(|i| &i.userland, "zfs-"),
+        module: checked(|i| &i.kernel, "zfs-kmod-"),
     }
 }
 

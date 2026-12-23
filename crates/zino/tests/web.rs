@@ -12,6 +12,7 @@ use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
+use common::nas::versions;
 use common::{EMPTY, LIST, Recorder, change, guest, ok};
 use zino_core::query::Query;
 use zino_core::query::Run;
@@ -292,7 +293,7 @@ async fn differing_tool_and_module_versions_are_shown_side_by_side() {
     let mut runner = guest();
     runner.replies.insert(
         Query::Version,
-        ok(b"zfs-2.3.9-0+deb13u1\nzfs-kmod-2.3.8-1\n"),
+        versions("zfs-2.3.9-0+deb13u1", "zfs-kmod-2.3.8-1"),
     );
     let h = Harness::with_recorder(runner, IDLE);
     let cookie = h.session().await;

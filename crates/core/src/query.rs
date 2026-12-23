@@ -111,7 +111,7 @@ impl Query {
 
     pub fn args(&self) -> Vec<&str> {
         let fixed: &[&str] = match self {
-            Self::Version => &["version"],
+            Self::Version => &["version", "-j"],
             Self::PoolList => &["list", "-jp", "-o", "name,guid,health,size,allocated,free"],
             Self::PoolStatus => &["status", "-j"],
             Self::PoolFeatures => &["get", "-j", "all"],

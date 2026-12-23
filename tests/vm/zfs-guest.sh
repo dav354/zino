@@ -25,7 +25,7 @@ probe_inventory() {
 
 {
     probe /usr/bin/id
-    probe /usr/sbin/zfs version
+    probe /usr/sbin/zfs version -j
     probe /usr/bin/stat -c '%a %U %G' /dev/zfs
 } >baseline
 probe_inventory >empty

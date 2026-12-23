@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use serde_json::Value;
 
+use common::nas::versions;
 use common::{EMPTY, Recorder, guest, journal, ok, probes, report, stage};
 use zino::cli::{self, FAILED, OK};
 use zino_core::query::{Query, Run, Runner};
@@ -53,12 +54,11 @@ async fn status_reports_versions_and_a_degraded_pool_exactly() {
     let (code, out, err) = status(&runner).await;
     assert_eq!(code, OK, "{err}");
     assert!(err.is_empty(), "{err}");
-    let versions = probes()["baseline"][1]["stdout"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    for line in versions.lines() {
-        assert!(out.contains(line), "{line}");
+    let recorded = probes()["baseline"][1]["stdout"].clone();
+    let recorded: Value = serde_json::from_str(recorded.as_str().unwrap()).unwrap();
+    for part in ["userland", "kernel"] {
+        let version = recorded["zfs_version"][part].as_str().unwrap();
+        assert!(out.contains(version), "{version}");
     }
     let list: Value = serde_json::from_slice(match runner.replies.get(&Query::PoolList).unwrap() {
         Run::Success { stdout, .. } => stdout,
@@ -314,7 +314,7 @@ async fn malformed_readings_fail_instead_of_looking_empty() {
     let mut pools = Recorder::new(ok(b"not json"), ok(EMPTY));
     pools
         .replies
-        .insert(Query::Version, ok(b"zfs-2.3.9\nzfs-kmod-2.3.9\n"));
+        .insert(Query::Version, versions("zfs-2.3.9", "zfs-kmod-2.3.9"));
     let (code, out, err) = status(&pools).await;
     assert_eq!(code, FAILED);
     assert!(!out.contains("No imported pools"), "{out}");
