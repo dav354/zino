@@ -908,8 +908,71 @@ impl Root for Nas {
         self.state().answer(&query)
     }
 
+    async fn smart(&self, path: String) -> Run {
+        smart(&path)
+    }
+
     async fn max_recordsize(&self) -> Option<u64> {
         Some(16 << 20)
+    }
+}
+
+/// Shaped like smartctl 7.5: an aging hard disk, a sleeping one, an SSD and an NVMe drive.
+fn smart(path: &str) -> Run {
+    let test = |hours: u64, passed: bool| {
+        let string = if passed {
+            "Completed without error"
+        } else {
+            "Completed: read failure"
+        };
+        json!({
+            "type": {"value": 2, "string": "Extended offline"},
+            "status": {"value": if passed { 0 } else { 112 }, "string": string, "passed": passed},
+            "lifetime_hours": hours,
+        })
+    };
+    let attribute = |id: u8, name: &str, raw: &str| {
+        json!({
+            "id": id, "name": name, "value": 100, "worst": 98, "thresh": 10, "when_failed": "",
+            "raw": {"value": 0, "string": raw},
+        })
+    };
+    let mut doc = json!({
+        "smartctl": {"version": [7, 5], "exit_status": 0},
+        "serial_number": "EXAMPLE1001",
+        "smart_support": {"available": true, "enabled": true},
+        "smart_status": {"passed": true},
+        "logical_block_size": 512,
+        "temperature": {"current": 36},
+        "power_on_time": {"hours": 31_240},
+    });
+    let pending = if path == "/dev/sda1" { "8" } else { "0" };
+    let ata = json!({"table": [
+        attribute(5, "Reallocated_Sector_Ct", "0"),
+        attribute(9, "Power_On_Hours", "31240"),
+        attribute(194, "Temperature_Celsius", "36 (Min/Max 19/47)"),
+        attribute(197, "Current_Pending_Sector", pending),
+        attribute(199, "UDMA_CRC_Error_Count", "0"),
+    ]});
+    match path {
+        "/dev/sdb1" => {
+            doc = json!({"smartctl": {"version": [7, 5], "exit_status": 3}});
+        }
+        path if path.starts_with("/dev/nvme") => {
+            doc["nvme_smart_health_information_log"] = json!({
+                "critical_warning": 0, "percentage_used": 4, "media_errors": 0,
+                "data_units_written": 351_562_500,
+            });
+        }
+        _ => {
+            doc["ata_smart_attributes"] = ata;
+            doc["ata_smart_self_test_log"] =
+                json!({"extended": {"table": [test(31_096, true), test(30_424, true)]}});
+        }
+    }
+    Run::Success {
+        stdout: serde_json::to_vec(&doc).unwrap(),
+        stderr: Vec::new(),
     }
 }
 
@@ -993,6 +1056,7 @@ impl Reader for Nas {
                 inches,
                 bytes: Some(bytes),
                 model: Some("Invented disk".into()),
+                serial: None,
             };
             Some((path, device))
         });

@@ -6,13 +6,15 @@
 //! reading and runs a fixed `zpool` or `zfs` argument vector.
 //!
 //! Version 1 carries scrub and TRIM. Version 2 carries dataset operations,
-//! available only with an explicit `--datasets` subtree (ADR 0023).
+//! available only with an explicit `--datasets` subtree (ADR 0023). Version 3
+//! reads the SMART data of a pool member (ADR 0041).
 
 mod clone;
 mod compare;
 mod create;
 mod datasets;
 mod destructive;
+mod disk;
 mod files;
 mod grants;
 mod keys;
@@ -31,8 +33,8 @@ pub use grants::{GrantError, Grants, covering, resolve};
 pub use lock::{WriteLock, Writing};
 pub(crate) use protocol::fits_apply;
 pub use protocol::{
-    DATASET_VERSION, DatasetOp, DatasetRequest, Grant, Payload, Reason, Request, Response, VERSION,
-    WithPassphrase, fits,
+    DATASET_VERSION, DISK_VERSION, DatasetOp, DatasetRequest, DiskRequest, Grant, Payload, Reason,
+    Request, Response, VERSION, WithPassphrase, fits,
 };
 pub use socket::{
     Listen, SOCKET_DIR, StartError, Unreachable, answer, bind, call, serve, socket_path,
@@ -49,6 +51,8 @@ use serde::Deserialize;
 use crate::change::Passphrase;
 use crate::dataset::{FileFacts, RestoreInput};
 use crate::host::{self, OpenZfs, Query, Run, Runner};
+use crate::metrics::Device;
+use crate::zpool::ReadError;
 
 /// Native access as root. The live implementation is [`System`].
 pub trait Root: Send + Sync + 'static {
@@ -84,6 +88,8 @@ pub trait Root: Send + Sync + 'static {
     ) -> impl Future<Output = Result<Publication, Reason>> + Send {
         std::future::ready(Err(Reason::RestoreFailed))
     }
+    /// The output of `smartctl` for the disk behind a device node.
+    fn smart(&self, path: String) -> impl Future<Output = Run> + Send;
     /// The host's largest record size in bytes.
     fn max_recordsize(&self) -> impl Future<Output = Option<u64>> + Send;
 }
@@ -153,6 +159,14 @@ impl Root for System {
         Ok(Publication::new(move |connected| staged.publish(connected)))
     }
 
+    async fn smart(&self, path: String) -> Run {
+        let find = tokio::task::spawn_blocking(move || Device::find(&path)).await;
+        match find.ok().flatten() {
+            Some(disk) => host::smart(&disk.node()).await,
+            None => Run::Error(ReadError::CommandFailed),
+        }
+    }
+
     async fn max_recordsize(&self) -> Option<u64> {
         // A sysfs read does not block.
         let text = std::fs::read_to_string(host::MAX_RECORDSIZE).ok()?;
@@ -170,6 +184,7 @@ struct Envelope {
 enum Incoming {
     Maintenance(Request),
     Dataset(DatasetRequest),
+    Disk(DiskRequest),
 }
 
 impl Incoming {
@@ -178,6 +193,7 @@ impl Incoming {
         match version {
             VERSION => serde_json::from_slice(line).map(Self::Maintenance),
             DATASET_VERSION => serde_json::from_slice(line).map(Self::Dataset),
+            DISK_VERSION => serde_json::from_slice(line).map(Self::Disk),
             _ => return Err(Reason::UnsupportedVersion),
         }
         .map_err(|_| Reason::BadRequest)
@@ -191,6 +207,7 @@ impl Incoming {
         match self {
             Self::Maintenance(request) => request.reply_limit(),
             Self::Dataset(request) => request.reply_limit(),
+            Self::Disk(request) => request.reply_limit(),
         }
     }
 
@@ -199,6 +216,7 @@ impl Incoming {
         match self {
             Self::Maintenance(request) => request.op != "hello",
             Self::Dataset(request) => request.op.writes(),
+            Self::Disk(_) => false,
         }
     }
 
@@ -239,6 +257,7 @@ impl Incoming {
             Self::Maintenance(request) => {
                 return maintenance::maintain(root, read_only, writing, request).await;
             }
+            Self::Disk(request) => return disk::read(root, request).await,
             Self::Dataset(request) => request,
         };
         let apply = matches!(request.op, DatasetOp::Restore(_));

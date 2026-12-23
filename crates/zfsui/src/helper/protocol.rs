@@ -9,9 +9,11 @@ use crate::change::{
 };
 use crate::dataset::{Compare, Comparison, RestoreInput, RestorePlan, RestoreReview};
 use crate::maintenance::{Observed, Op};
+use crate::smart::Smart;
 
 pub const VERSION: u32 = 1;
 pub const DATASET_VERSION: u32 = 2;
+pub const DISK_VERSION: u32 = 3;
 pub(super) const MAX_REQUEST: u64 = 4096;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -45,6 +47,26 @@ impl Request {
             pool: Some(pool.into()),
             guid: Some(expect.guid.clone()),
             expect: Some(expect),
+        }
+    }
+}
+
+/// Ask for the SMART data of one member of a pool.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DiskRequest {
+    pub version: u32,
+    pub pool: String,
+    /// The GUID of the device in the pool, not a path.
+    pub guid: String,
+}
+
+impl DiskRequest {
+    pub fn new(pool: &str, guid: u64) -> Self {
+        Self {
+            version: DISK_VERSION,
+            pool: pool.into(),
+            guid: guid.to_string(),
         }
     }
 }
@@ -265,6 +287,7 @@ pub enum Payload {
     Rows(Vec<Row>),
     Comparison(Comparison),
     RestoreReview(RestoreReview),
+    Smart(Smart),
     /// The verified size of a published restore.
     Restored(u64),
 }

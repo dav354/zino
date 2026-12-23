@@ -1,0 +1,96 @@
+{% extends "layout.html" %} {% block main %}
+<div class="title">
+  {{ icon|safe }}
+  <h1>{{ name }}</h1>
+  <span class="state {{ class }}">{{ state }}</span>
+</div>
+<p class="hint">{{ about }}</p>
+{% for finding in findings %}
+<p class="problem" data-finding>{{ finding }}</p>
+{% endfor %} {% if let Some(text) = verdict %}
+<p data-verdict>{{ text }}</p>
+{% endif %} {% if let Some(path) = activity %}
+<h2>Activity, last hour</h2>
+<div class="activity wide">
+  <svg viewBox="0 0 120 100" preserveAspectRatio="none" aria-hidden="true">
+    <path d="{{ path }}" />
+  </svg>
+</div>
+{% endif %}
+<div class="split">
+  <section>
+    <h2>Health</h2>
+    {% if let Some(note) = smart_note %}
+    <p data-smart-note>{{ note }}</p>
+    {% endif %} {% if !facts.is_empty() %}
+    <table data-section="health">
+      <tbody>
+        {% for fact in facts %}
+        <tr>
+          <th scope="row">{{ fact.label }}</th>
+          <td class="{{ fact.class }}">{{ fact.value }}</td>
+          <td class="muted">{{ fact.hint }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% endif %}
+  </section>
+  <section>
+    {% if !errors.is_empty() %}
+    <h2>ZFS errors</h2>
+    <table data-section="errors">
+      <tbody>
+        {% for fact in errors %}
+        <tr>
+          <th scope="row">{{ fact.label }}</th>
+          <td class="{{ fact.class }}">{{ fact.value }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% endif %} {% if !tests.is_empty() %}
+    <h2>Self-tests</h2>
+    <table data-section="self-tests">
+      <tbody>
+        {% for test in tests %}
+        <tr>
+          <th scope="row">{{ test.kind }}</th>
+          <td class="{{ test.class }}">{{ test.result }}</td>
+          <td class="muted">{{ test.ago }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% endif %}
+  </section>
+</div>
+{% if !attributes.is_empty() %}
+<details>
+  <summary>All SMART attributes</summary>
+  <table data-sortable data-section="attributes">
+    <thead>
+      <tr>
+        <th class="num">ID</th>
+        <th>Attribute</th>
+        <th class="num">Value</th>
+        <th class="num">Worst</th>
+        <th class="num">Limit</th>
+        <th>Raw value</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for row in attributes %}
+      <tr>
+        <td class="num">{{ row.id }}</td>
+        <td>{{ row.name }}</td>
+        <td class="num {% if row.failing %}bad{% endif %}">{{ row.value }}</td>
+        <td class="num">{{ row.worst }}</td>
+        <td class="num">{{ row.threshold }}</td>
+        <td>{{ row.raw }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</details>
+{% endif %} {% endblock %}

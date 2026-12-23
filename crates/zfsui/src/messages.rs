@@ -344,6 +344,24 @@ pub(crate) fn describe(error: ReadError) -> String {
         .unwrap_or_else(|| "unknown error".into())
 }
 
+/// Why there are no SMART values, for the page of a disk.
+pub(crate) fn no_smart(access: &Access) -> String {
+    let start = "sudo zfsui helper";
+    match access {
+        Access::ServeReadOnly => {
+            "SMART values come from the helper, which zfsui does not use with --read-only.".into()
+        }
+        Access::NotRunning => {
+            format!("SMART values need root. Start `{start}` in a second terminal, then refresh.")
+        }
+        Access::Outdated => format!(
+            "The running helper cannot read SMART values. Restart it from the same zfsui build with `{start}`."
+        ),
+        Access::Refused(Reason::TimedOut) => "The disk did not answer within 10 seconds.".into(),
+        _ => "The helper could not read SMART values.".into(),
+    }
+}
+
 /// What an operator can do about each failure. Never includes raw command output.
 pub(crate) fn explain(error: ReadError) -> &'static str {
     match error {

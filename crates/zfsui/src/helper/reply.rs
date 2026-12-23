@@ -1,8 +1,9 @@
 //! Check the wire response against the request before the browser reports success.
 
-use super::{DatasetOp, DatasetRequest, Payload, Reason, Request, Response};
+use super::{DatasetOp, DatasetRequest, DiskRequest, Payload, Reason, Request, Response};
 use crate::dataset::compare::MAX_DIFF_REPLY;
 use crate::maintenance::Observed;
+use crate::smart::Smart;
 use serde::Serialize;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -55,6 +56,18 @@ impl Operation for Request {
         };
         // A task can finish before the helper reads its state back.
         applies.then_some(observed)
+    }
+}
+
+impl Operation for DiskRequest {
+    type Evidence = Option<Smart>;
+
+    fn evidence(&self, response: Response) -> Option<Self::Evidence> {
+        match (response.ok(), response.payload) {
+            (true, Payload::Smart(smart)) => Some(Some(smart)),
+            (false, Payload::None) => Some(None),
+            _ => None,
+        }
     }
 }
 

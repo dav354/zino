@@ -267,6 +267,10 @@ fn describe(request: &Incoming) -> String {
                 .unwrap_or("?");
             format!("op={op} pool={pool}")
         }
+        Incoming::Disk(r) => {
+            let pool = Some(r.pool.as_str()).filter(|name| valid_pool_name(name));
+            format!("op=disk.smart pool={}", pool.unwrap_or("?"))
+        }
         Incoming::Dataset(r) => match &r.op {
             DatasetOp::Scope => "op=dataset.scope".into(),
             DatasetOp::Snapshot(plan) => {

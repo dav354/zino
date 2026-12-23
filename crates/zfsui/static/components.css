@@ -94,6 +94,9 @@ pre {
 .off {
   color: var(--offline);
 }
+[data-section="health"] .warn {
+  font-weight: 600;
+}
 [role="alert"] {
   max-width: none;
   padding: 0.5rem 0.75rem;
@@ -133,6 +136,9 @@ th {
   font-weight: 400;
   border-bottom-color: var(--border);
   white-space: nowrap;
+}
+tbody th {
+  border-bottom-color: var(--line);
 }
 th button {
   gap: 0.25rem;
@@ -634,6 +640,12 @@ details > .fields {
   width: 100%;
   height: 1.125rem;
   background: var(--track);
+}
+.activity.wide {
+  width: auto;
+}
+.activity.wide svg {
+  height: 4rem;
 }
 .activity path {
   fill: var(--chart-read);

@@ -35,14 +35,7 @@ pub(crate) fn paths(root: &Vdev) -> Vec<String> {
 }
 
 fn collect(vdev: &Vdev, paths: &mut Vec<String>) {
-    // Another disk may have taken the name of one that is gone.
-    let open = matches!(
-        vdev.state.as_str(),
-        "ONLINE" | "DEGRADED" | "AVAIL" | "INUSE"
-    );
-    if let Some(path) = vdev.path.as_ref().filter(|_| open) {
-        paths.push(path.clone());
-    }
+    paths.extend(vdev.open_path().map(str::to_owned));
     for child in vdev.vdevs.values() {
         collect(child, paths);
     }
@@ -50,6 +43,8 @@ fn collect(vdev: &Vdev, paths: &mut Vec<String>) {
 
 struct VdevRow {
     name: String,
+    /// The page of a disk.
+    href: Option<String>,
     /// `None` for a group such as a mirror.
     icon: Option<DiskIcon>,
     kind: String,
@@ -91,7 +86,7 @@ const ROLES: [(&str, &str); 6] = [
     ("spare", "Spare"),
 ];
 
-fn groups(root: &Vdev, disks: &Disks) -> Vec<Group> {
+fn groups(pool: &str, root: &Vdev, disks: &Disks) -> Vec<Group> {
     let order = |vdev: &Vdev| ROLES.iter().position(|(class, _)| *class == vdev.class);
     let mut top: Vec<_> = root.vdevs.values().collect();
     // Older readings name no class; those devices hold data.
@@ -100,7 +95,7 @@ fn groups(root: &Vdev, disks: &Disks) -> Vec<Group> {
         .map(|vdev| {
             let role = order(vdev).map_or("Data", |i| ROLES[i].1);
             let mut rows = Vec::new();
-            flatten(vdev, role, 0, disks, &mut rows);
+            flatten(pool, vdev, role, 0, disks, &mut rows);
             Group {
                 role,
                 name: match vdev.vdevs.is_empty() {
@@ -113,7 +108,14 @@ fn groups(root: &Vdev, disks: &Disks) -> Vec<Group> {
         .collect()
 }
 
-fn flatten(vdev: &Vdev, role: &'static str, depth: usize, disks: &Disks, rows: &mut Vec<VdevRow>) {
+fn flatten(
+    pool: &str,
+    vdev: &Vdev,
+    role: &'static str,
+    depth: usize,
+    disks: &Disks,
+    rows: &mut Vec<VdevRow>,
+) {
     let disk = vdev.path.as_ref().and_then(|path| disks.get(path));
     let device = disk.map(|disk| &disk.device);
     let (icon, kind) = if vdev.vdevs.is_empty() {
@@ -140,6 +142,7 @@ fn flatten(vdev: &Vdev, role: &'static str, depth: usize, disks: &Disks, rows: &
     let now = busy.iter().rev().take(2).flatten().next();
     rows.push(VdevRow {
         name: vdev.name.clone(),
+        href: (vdev.vdev_type == "disk").then(|| super::disk::disk_href(pool, vdev.guid)),
         icon,
         kind,
         model: device.and_then(|d| d.model.clone()).unwrap_or_default(),
@@ -157,12 +160,12 @@ fn flatten(vdev: &Vdev, role: &'static str, depth: usize, disks: &Disks, rows: &
         }),
     });
     for child in vdev.vdevs.values() {
-        flatten(child, role, depth + 1, disks, rows);
+        flatten(pool, child, role, depth + 1, disks, rows);
     }
 }
 
 /// The symbol and the words for a device.
-fn look(vdev: &Vdev, device: Option<&Device>) -> (DiskIcon, String) {
+pub(super) fn look(vdev: &Vdev, device: Option<&Device>) -> (DiskIcon, String) {
     let Some(device) = device else {
         let kind = match vdev.vdev_type.as_str() {
             "disk" => "Disk",
@@ -184,7 +187,7 @@ fn look(vdev: &Vdev, device: Option<&Device>) -> (DiskIcon, String) {
 }
 
 /// The filled curve in a box of one unit per interval and 100 units height.
-fn curve(points: &[Option<f32>]) -> String {
+pub(super) fn curve(points: &[Option<f32>]) -> String {
     let mut path = String::new();
     let mut open = false;
     for (x, point) in points.iter().enumerate() {
@@ -288,7 +291,9 @@ pub(crate) fn pool(
             }
         };
     };
-    let groups = root.map(|root| groups(root, disks)).unwrap_or_default();
+    let groups = root
+        .map(|root| groups(name, root, disks))
+        .unwrap_or_default();
     let pool_features = features
         .data
         .and_then(|f| f.get(&guid))

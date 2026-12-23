@@ -807,3 +807,44 @@ async fn default_quotas_limit_users_and_groups_of_a_filesystem() {
     let (status, _) = site.post("/changes/property", inherit).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
 }
+
+#[tokio::test]
+async fn a_disk_page_shows_its_verdict_and_never_wakes_a_disk() {
+    let site = Site::open().await;
+    let (_, pool) = site.get("/pools/demo-media").await;
+    assert!(pool.contains(r#"href="/pools/demo-media/disks/3001""#));
+    let disk = async |guid: &str| {
+        let (status, page) = site.get(&format!("/pools/demo-media/disks/{guid}")).await;
+        assert_eq!(status, StatusCode::OK);
+        page.split_whitespace().collect::<Vec<_>>().join(" ")
+    };
+    let aging = disk("3001").await;
+    for part in [
+        "8 sectors could not be read. Plan a replacement.",
+        "serial number EXAMPLE1001",
+        "31240 hours",
+        "3.5 years",
+        "144 hours of use ago",
+        "36 (Min/Max 19/47)",
+    ] {
+        assert!(aging.contains(part), "{part}: {aging}");
+    }
+    let asleep = disk("3002").await;
+    assert!(asleep.contains("zfsui does not wake it"), "{asleep}");
+    assert!(asleep.contains("ZFS reports no problems with this disk."));
+    assert!(!asleep.contains(r#"data-section="health""#));
+    let healthy = disk("3003").await;
+    assert!(healthy.contains("No known problems."), "{healthy}");
+    let nvme = disk("3010").await;
+    assert!(
+        nvme.contains("Media errors") && nvme.contains("163.7 TiB"),
+        "{nvme}"
+    );
+    for gone in ["2001", "9999", "sda"] {
+        let (status, _) = site.get(&format!("/pools/demo-media/disks/{gone}")).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{gone}");
+    }
+    // A faulted disk may have lost its name to another one, so nothing is read.
+    let (_, faulted) = site.get("/pools/demo-backup/disks/3006").await;
+    assert!(faulted.contains("zfsui does not read it"), "{faulted}");
+}

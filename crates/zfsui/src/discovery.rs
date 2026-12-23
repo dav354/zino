@@ -226,6 +226,26 @@ pub struct Vdev {
     pub vdevs: BTreeMap<String, Vdev>,
 }
 
+impl Vdev {
+    /// The device node, if it surely still belongs to this device. Another disk may have
+    /// taken the name of one that is gone.
+    pub(crate) fn open_path(&self) -> Option<&str> {
+        let open = matches!(
+            self.state.as_str(),
+            "ONLINE" | "DEGRADED" | "AVAIL" | "INUSE"
+        );
+        self.path.as_deref().filter(|_| open)
+    }
+
+    /// The disk below this device with the decimal `guid`.
+    pub(crate) fn member(&self, guid: &str) -> Option<&Self> {
+        if self.vdev_type == "disk" && self.guid.to_string() == guid {
+            return Some(self);
+        }
+        self.vdevs.values().find_map(|child| child.member(guid))
+    }
+}
+
 fn vdev_guid<'de, D: serde::Deserializer<'de>>(input: D) -> Result<u64, D::Error> {
     decimal(&String::deserialize(input)?).map_err(|_| serde::de::Error::custom("invalid VDEV GUID"))
 }
@@ -298,7 +318,7 @@ fn pool_root(name: &str, mut status: Status, guids: &mut BTreeSet<u64>) -> Resul
     Ok(root)
 }
 
-fn pool_status(
+pub(crate) fn pool_status(
     capture: Capture<'_>,
     listed: Option<&[PoolSummary]>,
 ) -> Result<Topology, ReadError> {

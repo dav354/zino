@@ -179,3 +179,4 @@ Exercise concurrency, full filesystem, unavailable remote, missing mount, lost p
 | [0038](docs/decisions/0038-sync-in-the-dataset-grant.md)           | Accepted | `sync` in the dataset grant                             |
 | [0039](docs/decisions/0039-error-scrub-in-the-helper.md)           | Accepted | Error scrub in the helper                               |
 | [0040](docs/decisions/0040-default-quotas-in-the-dataset-grant.md) | Accepted | Default quotas in the dataset grant                     |
+| [0041](docs/decisions/0041-smart-through-the-helper.md)            | Accepted | SMART data through the helper                           |

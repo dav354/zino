@@ -1,0 +1,24 @@
+# 0041. Read SMART data through the helper
+
+**Status:** Accepted
+
+Extends the operations of [ADR 0022](0022-foreground-helper.md). Who may use the helper stays the same.
+
+## Context
+
+`smartctl` needs root to talk to a disk. The rest of the explorer reads as the signed-in account. The output contains serial numbers and texts chosen by the disk.
+
+## Decision
+
+- The helper accepts a request with a pool and the GUID of a member, never a path or option. It finds the device in its own `zpool status` and runs `smartctl -n standby,3 -j -x` on the whole disk. This works with `--read-only` and with every grant, since it changes nothing.
+- The helper parses the output as root and answers with known fields of limited length, never with raw text.
+- The page reads when it is opened. Nothing polls disks in the background.
+
+## Alternatives
+
+- Adding the account to the group `disk` would allow it to read and write every block.
+- The state files of `smartd` are readable without root, but exist only where it is configured.
+
+## Consequences
+
+Any process of the account can read the SMART data and serial numbers of pool members while a helper runs. A slow disk delays its page by up to ten seconds. With NVMe disks `smartctl` ignores the standby option; they wake by themselves in milliseconds.

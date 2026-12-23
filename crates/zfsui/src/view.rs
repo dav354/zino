@@ -20,6 +20,7 @@ use icon::Icon;
 
 pub(crate) mod create;
 pub(crate) mod dataset;
+pub(crate) mod disk;
 pub(crate) mod field;
 mod icon;
 pub(crate) mod pool;

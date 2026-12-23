@@ -171,7 +171,7 @@ async fn dataset_requests_never_fall_back_to_another_version_or_shape() {
             Reason::UnknownOperation,
         ),
         (
-            json!({"version": 3, "op": "scope"}),
+            json!({"version": 4, "op": "scope"}),
             Reason::UnsupportedVersion,
         ),
     ] {
@@ -206,7 +206,7 @@ async fn malformed_and_unknown_requests_run_nothing() {
     let mut hello_with_state = Request::hello();
     hello_with_state.expect = Some(running.clone());
     let mut future = Request::apply(Op::ScrubPause, "tank", running.clone());
-    future.version = 3;
+    future.version = 4;
     let mut unknown = Request::apply(Op::ScrubPause, "tank", running.clone());
     unknown.op = "zfs.destroy".into();
     let mut option = Request::apply(Op::ScrubPause, "-h", running.clone());
@@ -596,5 +596,36 @@ async fn every_refusal_says_whether_the_helper_is_read_only() {
             assert!(!response.ok());
             assert_eq!(response.read_only, read_only);
         }
+    }
+}
+
+#[tokio::test]
+async fn smart_data_is_read_for_open_members_only() {
+    let nas = common::nas::Nas::default();
+    let ask = async |body: serde_json::Value, read_only: bool| {
+        let body = serde_json::to_vec(&body).unwrap();
+        helper::handle(&nas, read_only, &granted(None), &body).await
+    };
+    let of = |pool: &str, guid: &str| json!({"version": 3, "pool": pool, "guid": guid});
+    for read_only in [false, true] {
+        let answer = ask(of("demo-media", "3001"), read_only).await;
+        assert!(answer.ok() && matches!(answer.payload, Payload::Smart(_)));
+    }
+    for (body, reason) in [
+        // A mirror, a disk of another pool, a faulted disk and something that is no GUID.
+        (of("demo-media", "2001"), Reason::IdentityChanged),
+        (of("demo-media", "3005"), Reason::IdentityChanged),
+        (of("demo-backup", "3006"), Reason::IdentityChanged),
+        (of("demo-media", "/dev/sda"), Reason::IdentityChanged),
+        (of("elsewhere", "3001"), Reason::UnknownPool),
+        (of("--help", "3001"), Reason::InvalidPool),
+        (
+            json!({"version": 3, "pool": "demo-media", "guid": "3001", "path": "/dev/sda"}),
+            Reason::BadRequest,
+        ),
+    ] {
+        let answer = ask(body.clone(), false).await;
+        assert_eq!(answer.reason, Some(reason), "{body}");
+        assert_eq!(answer.payload, Payload::None);
     }
 }

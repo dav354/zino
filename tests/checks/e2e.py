@@ -54,7 +54,7 @@ refused peer uid=0
 op=scrub.start pool=tank result=read_only
 op=scrub.errors pool=worn result=done
 """),
-        helper_stops=3,
+        helper_stops=4,
     ),
     "datasets": Expected(
         writes=lines("""

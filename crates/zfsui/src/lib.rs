@@ -19,6 +19,7 @@ mod preview;
 mod properties;
 mod secret;
 pub mod session;
+pub mod smart;
 pub mod task;
 mod view;
 pub mod web;

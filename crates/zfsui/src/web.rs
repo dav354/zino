@@ -213,6 +213,7 @@ pub fn router<R: Runner, V: Verifier>(app: Arc<App<R, V>>) -> Router {
         .route("/", get(dashboard::<R, V>))
         .route("/settings", get(settings_page::<R, V>))
         .route("/pools/{name}", get(pool_page::<R, V>))
+        .route("/pools/{name}/disks/{guid}", get(disk_page::<R, V>))
         .route("/datasets/{*name}", get(dataset_page::<R, V>))
         .route("/snapshots/{*name}", get(snapshot_page::<R, V>))
         .route(
@@ -351,6 +352,8 @@ enum Target {
     Dashboard,
     Settings,
     Pool(String),
+    /// A pool and the GUID of one of its disks.
+    Disk(String, String),
     Dataset(String),
     /// A full snapshot name.
     Snapshot(String),
@@ -379,19 +382,7 @@ async fn live_page<R: Runner, V: Verifier>(
                 .and_then(|_| app.maintenance(&found, &name));
             let root = found.status.as_ref().ok().and_then(|t| t.pools.get(&name));
             let paths = root.map(view::pool::paths).unwrap_or_default();
-            let devices = app.reader.devices(paths).await;
-            let history = app.metrics.history();
-            let disks = devices
-                .into_iter()
-                .map(|(path, device)| {
-                    let series = format!("busy:{}", device.name);
-                    let busy = history.read(&series, Range::Hour, unix_now());
-                    let busy = busy.into_iter().map(|p| p.map(|(average, _)| average));
-                    let busy = busy.collect();
-                    (path, view::pool::Disk { device, busy })
-                })
-                .collect();
-            drop(history);
+            let disks = app.disks(paths).await;
             let facts = app.hub.facts().remove(&name).unwrap_or_default();
             view::pool::pool(
                 &found,
@@ -400,6 +391,31 @@ async fn live_page<R: Runner, V: Verifier>(
                 maintenance,
                 &disks,
                 &facts,
+            )
+        }
+        Target::Disk(pool, guid) => {
+            let status = found.status.as_ref().ok();
+            let member = status.and_then(|t| t.pools.get(&pool)?.member(&guid));
+            let path = member.and_then(|disk| disk.open_path()).map(str::to_owned);
+            let mut disks = app.disks(path.clone().into_iter().collect()).await;
+            let disk = path.as_ref().and_then(|path| disks.remove(path));
+            let smart = match (member, &path) {
+                (Some(member), Some(_)) => crate::workflow::disk::smart(
+                    app.writes.get().map(|socket| socket.as_path()),
+                    &pool,
+                    member.guid,
+                )
+                .await
+                .map_err(|access| crate::messages::no_smart(&access)),
+                _ => Err("ZFS does not use this disk now, so zfsui does not read it.".into()),
+            };
+            view::disk::disk(
+                &found,
+                frame("Disk".into()),
+                &pool,
+                &guid,
+                disk.as_ref(),
+                smart,
             )
         }
         Target::Dataset(name) => {
@@ -473,6 +489,15 @@ async fn pool_page<R: Runner, V: Verifier>(
     Path(name): Path<String>,
 ) -> Response {
     live_page(&app, &headers, &uri, Target::Pool(name)).await
+}
+
+async fn disk_page<R: Runner, V: Verifier>(
+    State(app): State<Arc<App<R, V>>>,
+    headers: HeaderMap,
+    uri: Uri,
+    Path((pool, guid)): Path<(String, String)>,
+) -> Response {
+    live_page(&app, &headers, &uri, Target::Disk(pool, guid)).await
 }
 
 async fn dataset_page<R: Runner, V: Verifier>(
@@ -583,6 +608,19 @@ async fn detached(apply: impl Future<Output = Response> + Send + 'static) -> Res
 }
 
 impl<R: Runner, V: Verifier> App<R, V> {
+    /// The disks behind these device nodes, with their load during the last hour.
+    async fn disks(&self, paths: Vec<String>) -> view::pool::Disks {
+        let devices = self.reader.devices(paths).await;
+        let history = self.metrics.history();
+        let with_load = devices.into_iter().map(|(path, device)| {
+            let busy = history.read(&format!("busy:{}", device.name), Range::Hour, unix_now());
+            let busy = busy.into_iter().map(|p| p.map(|(average, _)| average));
+            let busy = busy.collect();
+            (path, view::pool::Disk { device, busy })
+        });
+        with_load.collect()
+    }
+
     fn site(&self, shape: Shape) -> Site<'_> {
         Site {
             host: &self.host,

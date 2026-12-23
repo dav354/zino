@@ -173,6 +173,10 @@ impl Root for Fake {
         matches!(self.command, Run::Success { .. })
     }
 
+    async fn smart(&self, _: String) -> Run {
+        Run::Error(zfsui::zpool::ReadError::Unavailable)
+    }
+
     async fn inspect_file(&self, _: RestoreInput, _: String, _: Peer) -> Result<FileFacts, Reason> {
         self.restore_facts.lock().unwrap().clone()
     }

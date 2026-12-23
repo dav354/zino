@@ -48,10 +48,11 @@
     <ul>
       {% for disk in group.disks() %}
       <li class="{{ disk.class }}" title="{{ disk.model }}">
-        {% if let Some(icon) = disk.icon %}{{ icon|safe }}{% endif %}
-        <span>{{ disk.name }}</span>
-        {% if disk.class != "ok" %}<small>{{ disk.state }}</small> {% else if
-        let Some((_, size)) = disk.size %}<small>{{ size }}</small>
+        {% if let Some(icon) = disk.icon %}{{ icon|safe }}{% endif %} {% if let
+        Some(href) = disk.href %}<a href="{{ href }}">{{ disk.name }}</a>{% else
+        %}<span>{{ disk.name }}</span>{% endif %} {% if disk.class != "ok"
+        %}<small>{{ disk.state }}</small> {% else if let Some((_, size)) =
+        disk.size %}<small>{{ size }}</small>
         {% endif %}
       </li>
       {% endfor %}
@@ -75,7 +76,11 @@
   <tbody>
     {% for vdev in rows %}
     <tr data-vdev="{{ vdev.name }}">
-      <td data-depth="{{ vdev.depth }}">{{ vdev.name }}</td>
+      <td data-depth="{{ vdev.depth }}">
+        {% if let Some(href) = vdev.href %}<a href="{{ href }}"
+          >{{ vdev.name }}</a
+        >{% else %}{{ vdev.name }}{% endif %}
+      </td>
       <td title="{{ vdev.model }}">{{ vdev.kind }}</td>
       <td>{{ vdev.role }}</td>
       {% if let Some((bytes, size)) = vdev.size %}

@@ -48,12 +48,22 @@ SHA512 = (
 )
 TIME_LIMIT = 30 * 60
 MIRRORS = ("mirror1", "mirror2")
+# QEMU gives only these two SMART values.
+SMART = {"ata": "ide-hd", "nvme": "nvme"}
 SLOW = ",discard=unmap,throttling.bps-read={}"
 
 
 class Scenario:
     def __init__(
-        self, guest, check, *, mirrors=True, built=False, browser=False, disk=""
+        self,
+        guest,
+        check,
+        *,
+        mirrors=True,
+        built=False,
+        browser=False,
+        disk="",
+        smart=False,
     ):
         self.guest = guest
         self.check = check
@@ -61,13 +71,21 @@ class Scenario:
         self.built = built
         self.browser = browser
         self.disk = disk
+        self.smart = smart
 
 
 def browser(name):
     """zfsui against tests/e2e/NAME.spec.js, with slow reads so that a scrub lasts."""
     check = e2e.checker(name)
     disk = SLOW.format(2 << 20)
-    return Scenario("guest/main.py", check, built=True, browser=True, disk=disk)
+    return Scenario(
+        "guest/main.py",
+        check,
+        built=True,
+        browser=True,
+        disk=disk,
+        smart=name == "maintenance",
+    )
 
 
 SCENARIOS = {
@@ -310,6 +328,10 @@ def qemu_command(work, base, scenario):
     run(*create, "-F", "qcow2", "-b", base, "system.qcow2", "12G", cwd=work)
     disks = ("pool", *(MIRRORS if scenario.mirrors else ()))
     devices = []
+    for disk, model in SMART.items() if scenario.smart else ():
+        run(*create, f"{disk}.qcow2", "1G", cwd=work)
+        device = f"{model},drive={disk},serial=zfsui-{disk}"
+        devices += [*drive(disk, f"{disk}.qcow2"), "-device", device]
     for disk in disks:
         run(*create, f"{disk}.qcow2", "1G", cwd=work)
         device = f"virtio-blk-pci,drive={disk},serial=zfsui-{disk}"

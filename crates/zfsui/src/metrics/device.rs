@@ -21,11 +21,12 @@ pub struct Device {
     pub inches: Option<u8>,
     pub bytes: Option<u64>,
     pub model: Option<String>,
+    pub serial: Option<String>,
 }
 
 impl Device {
     /// The disk behind a device node such as `/dev/disk/by-id/ata-X-part1`.
-    pub(super) fn find(path: &str) -> Option<Self> {
+    pub(crate) fn find(path: &str) -> Option<Self> {
         let node = std::fs::canonicalize(path).ok()?;
         // The kernel writes the slash of names such as `cciss/c0d0` as `!`.
         let name = node.strip_prefix("/dev").ok()?.to_str()?.replace('/', "!");
@@ -34,6 +35,10 @@ impl Device {
             dir.pop();
         }
         Self::read(&dir)
+    }
+
+    pub(crate) fn node(&self) -> String {
+        format!("/dev/{}", self.name.replace('!', "/"))
     }
 
     fn read(dir: &Path) -> Option<Self> {
@@ -68,11 +73,21 @@ impl Device {
                 .and_then(|n| n.parse::<u64>().ok())
                 .and_then(|n| n.checked_mul(512))
                 .filter(|n| *n > 0),
+            // NVMe, virtio, then the SCSI page "unit serial number".
+            serial: text("device/serial")
+                .or_else(|| text("serial"))
+                .or_else(|| serial(&bounded(&dir.join("device/vpd_pg80"))?)),
             name,
             media,
             model,
         })
     }
+}
+
+fn serial(page: &[u8]) -> Option<String> {
+    let text = std::str::from_utf8(page.get(4..)?).ok()?.trim();
+    let plain = !text.is_empty() && text.bytes().all(|b| b.is_ascii_graphic() || b == b' ');
+    (page.get(1) == Some(&0x80) && plain).then(|| text.to_owned())
 }
 
 /// The nominal form factor from the SCSI page "block device characteristics".
@@ -96,6 +111,21 @@ fn bounded(path: &Path) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_serial_number_comes_from_the_kernel() {
+        assert_eq!(serial(b"\0\x80\0\x08  AB-12 "), Some("AB-12".into()));
+        for page in [
+            &b"\0\x80\0\0"[..],
+            b"\0\x83\0\x04AB12",
+            b"\0\x80\0\x03A\nB",
+            b"",
+        ] {
+            assert_eq!(serial(page), None);
+        }
+        let virtio = disk("vdz", &[("serial", b"zfsui-pool\n"), ("size", b"8\n")]).unwrap();
+        assert_eq!(virtio.serial.as_deref(), Some("zfsui-pool"));
+    }
 
     fn disk(name: &str, files: &[(&str, &[u8])]) -> Option<Device> {
         let root = std::env::temp_dir().join(format!("zfsui-device-{}", std::process::id()));
@@ -132,6 +162,7 @@ mod tests {
                 inches: Some(35),
                 bytes: Some(4_000_787_030_016),
                 model: Some("WDC WD40EFRX-68N".into()),
+                serial: None,
             })
         );
     }

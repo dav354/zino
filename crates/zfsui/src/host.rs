@@ -19,6 +19,7 @@ pub const TIMEOUT: Duration = Duration::from_secs(10);
 pub const MAX_OUTPUT: usize = 4 << 20;
 pub const ZPOOL: &str = "/usr/sbin/zpool";
 pub const ZFS: &str = "/usr/sbin/zfs";
+pub(crate) const SMARTCTL: &str = "/usr/sbin/smartctl";
 const SYSTEMCTL: &str = "/usr/bin/systemctl";
 const JOURNALCTL: &str = "/usr/bin/journalctl";
 const JOURNAL_FIELDS: &str = "--output-fields=MESSAGE,UNIT,MESSAGE_ID,_UID,_PID";
@@ -370,8 +371,24 @@ fn spawn_error(error: &std::io::Error) -> ReadError {
     }
 }
 
+/// `smartctl` for one disk. Its exit status describes the disk, so every status is an answer.
+pub(crate) async fn smart(node: &str) -> Run {
+    let args = crate::smart::args(node);
+    run_if(Path::new(SMARTCTL), &args, MAX_OUTPUT, TIMEOUT, |_| true).await
+}
+
 /// Run a fixed program without a shell, inherited environment or stdin.
 pub async fn run(program: &Path, args: &[&str], limit: usize, timeout: Duration) -> Run {
+    run_if(program, args, limit, timeout, |code| code == 0).await
+}
+
+async fn run_if(
+    program: &Path,
+    args: &[&str],
+    limit: usize,
+    timeout: Duration,
+    accept: fn(i32) -> bool,
+) -> Run {
     let spawned = command(program)
         .args(args)
         .stdin(Stdio::null())
@@ -405,7 +422,9 @@ pub async fn run(program: &Path, args: &[&str], limit: usize, timeout: Duration)
         {
             Run::Error(ReadError::Denied)
         }
-        (Read::Done(stdout), Read::Done(stderr), Ok(status)) if status.success() => {
+        (Read::Done(stdout), Read::Done(stderr), Ok(status))
+            if status.code().is_some_and(accept) =>
+        {
             Run::Success { stdout, stderr }
         }
         (Read::Done(_), Read::Done(stderr), Ok(status)) if status.code().is_some() => {

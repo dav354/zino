@@ -146,6 +146,32 @@ test("the helper checks peers, refuses a pending write after restart and leaves 
   expect((await tasks(page)).tasks).not.toHaveLength(0);
 });
 
+test("the disk pages show what smartctl reads as root", async ({ page }) => {
+  const { cli } = step("smart");
+  const read = (disk) => JSON.parse(cli[`smart-${disk}`].out);
+  await signIn(page);
+  // A reading from before the new pool may still be shown for a moment.
+  await expect
+    .poll(async () => {
+      await page.goto("/pools/drives");
+      return page.locator("main").innerText();
+    })
+    .toContain("nvme0n1");
+  const devices = page.locator('[data-section="topology"]');
+  const health = page.locator('[data-section="health"]');
+  await devices.getByRole("link", { name: "sda", exact: true }).click();
+  await expect(page.locator("h1")).toHaveText("sda");
+  await expect(page.locator("main")).toContainText("serial number zfsui-ata");
+  await expect(health).toContainText(`${read("sda").temperature.current} °C`);
+  await page.goBack();
+  await devices.getByRole("link", { name: "nvme0n1", exact: true }).click();
+  await expect(page.locator("main")).toContainText("serial number zfsui-nvme");
+  const log = read("nvme0n1").nvme_smart_health_information_log;
+  await expect(health).toContainText(`${log.temperature} °C`);
+  await expect(page.locator("[data-verdict]")).toHaveText("No known problems.");
+  step("smart-done");
+});
+
 test("a pool with data errors offers a scrub of the damaged files", async ({
   page,
 }) => {

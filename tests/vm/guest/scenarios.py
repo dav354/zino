@@ -144,6 +144,21 @@ class Maintenance(Lab):
     def step_helper_stop(self):
         self.stop_helper()
 
+    def step_smart(self):
+        self.start_helper()
+        self.local_commands(self.smart_commands)
+
+    # A mirror of the two disks with SMART data, and what the helper reads there.
+    def smart_commands(self):
+        run("zpool create -m none drives mirror /dev/sda /dev/nvme0n1")
+        for disk in ("sda", "nvme0n1", "vdc"):
+            command = f"/usr/sbin/smartctl -n standby,3 -j -x -- /dev/{disk}"
+            self.local(f"smart-{disk}", "root", command)
+
+    def step_smart_done(self):
+        run("zpool destroy drives")
+        self.stop_helper()
+
     # Data errors: blocks overwritten while the pool was exported.
     def step_damage(self):
         run("zpool create -O compression=off -m /mnt/worn worn /dev/vdc")
