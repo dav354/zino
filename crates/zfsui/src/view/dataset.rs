@@ -649,7 +649,12 @@ pub(crate) fn snapshot(
     };
     let (mut this, others): (Vec<_>, Vec<_>) = rows.into_iter().partition(|row| row.name == name);
     match this.pop() {
-        Some(row) => super::snapshot::snapshot(found, frame, row, others, note, changes),
+        Some(row) => {
+            // `zfs diff` compares an earlier snapshot with a later one.
+            let later = others.into_iter().filter(|o| o.created >= row.created);
+            let later = later.collect();
+            super::snapshot::snapshot(found, frame, row, later, note, changes)
+        }
         None => missing(found, frame, "Snapshot", name),
     }
 }

@@ -74,7 +74,7 @@ struct SnapshotPage<'a> {
     changes: Changes,
 }
 
-/// Show the snapshot `row` of a dataset that also has `others`.
+/// Show the snapshot `row`, to be compared with any of `others`.
 pub(super) fn snapshot(
     found: &Discovery,
     mut frame: Frame<'_>,

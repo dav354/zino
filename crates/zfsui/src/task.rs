@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize, Serializer};
 
 use crate::format::rfc3339;
-use crate::zpool::{Capture, Object, ReadError, decimal, decode_status, unique_objects};
+use crate::zpool::{Beside, Capture, Object, ReadError, decimal, decode_status, unique_objects};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -138,6 +138,8 @@ struct PoolStatus {
     scan_stats: Option<Object<Scan>>,
     #[serde(deserialize_with = "unique_objects")]
     vdevs: BTreeMap<String, Node>,
+    #[serde(flatten)]
+    beside: Beside<Node>,
 }
 
 /// A scrub or resilver fills every field but `rebuild_stats`. A sequential
@@ -212,7 +214,7 @@ pub fn pools(
 
 fn pool_tasks(
     name: &str,
-    pool: PoolStatus,
+    mut pool: PoolStatus,
     guids: &mut BTreeSet<u64>,
 ) -> Result<PoolTasks, ReadError> {
     let guid = decimal(&pool.pool_guid)?;
@@ -235,6 +237,11 @@ fn pool_tasks(
     }
     let mut leaves = Vec::new();
     trim_leaves(name, root, root, guids, &mut leaves)?;
+    // Spares hold no data and are never trimmed.
+    let beside = pool.beside.classes();
+    for (device, node) in beside.iter().flat_map(|(_, group)| group) {
+        trim_leaves(device, node, root, guids, &mut leaves)?;
+    }
     tasks.extend(trim_task(name, guid, &leaves)?);
     Ok(PoolTasks { guid, tasks })
 }

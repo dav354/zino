@@ -183,6 +183,35 @@ pub(crate) fn unique_objects<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
     Ok(objects.into_iter().map(|(k, Object(v))| (k, v)).collect())
 }
 
+/// Devices that `zpool status` lists beside the root VDEV instead of below it.
+#[derive(Deserialize)]
+#[serde(bound = "T: Deserialize<'de>")]
+pub(crate) struct Beside<T> {
+    #[serde(default, deserialize_with = "unique_objects")]
+    special: BTreeMap<String, T>,
+    #[serde(default, deserialize_with = "unique_objects")]
+    dedup: BTreeMap<String, T>,
+    #[serde(default, deserialize_with = "unique_objects")]
+    logs: BTreeMap<String, T>,
+    #[serde(default, deserialize_with = "unique_objects")]
+    l2cache: BTreeMap<String, T>,
+    #[serde(default, deserialize_with = "unique_objects")]
+    pub(crate) spares: BTreeMap<String, T>,
+}
+
+impl<T> Beside<T> {
+    /// Take every class but the spares, which can repeat devices, with its name in a VDEV.
+    pub(crate) fn classes(&mut self) -> [(&'static str, BTreeMap<String, T>); 4] {
+        use std::mem::take;
+        [
+            ("special", take(&mut self.special)),
+            ("dedup", take(&mut self.dedup)),
+            ("log", take(&mut self.logs)),
+            ("l2cache", take(&mut self.l2cache)),
+        ]
+    }
+}
+
 // A plain map silently keeps only the last occurrence of a name.
 fn unique<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
     deserializer: D,

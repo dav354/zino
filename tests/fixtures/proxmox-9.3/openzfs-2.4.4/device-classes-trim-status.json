@@ -1,0 +1,184 @@
+{
+  "output_version": {
+    "command": "zpool status",
+    "vers_major": 0,
+    "vers_minor": 1
+  },
+  "pools": {
+    "classes": {
+      "name": "classes",
+      "state": "ONLINE",
+      "pool_guid": "10085984804431587533",
+      "txg": "4",
+      "spa_version": "5000",
+      "zpl_version": "5",
+      "vdevs": {
+        "classes": {
+          "name": "classes",
+          "vdev_type": "root",
+          "guid": "10085984804431587533",
+          "class": "normal",
+          "state": "ONLINE",
+          "alloc_space": "293376",
+          "total_space": "503316480",
+          "def_space": "503316480",
+          "read_errors": "0",
+          "write_errors": "0",
+          "checksum_errors": "0",
+          "vdevs": {
+            "mirror-0": {
+              "name": "mirror-0",
+              "vdev_type": "mirror",
+              "guid": "4881431618284957366",
+              "class": "normal",
+              "state": "ONLINE",
+              "total_space": "251658240",
+              "def_space": "251658240",
+              "rep_dev_size": "251658240",
+              "read_errors": "0",
+              "write_errors": "0",
+              "checksum_errors": "0",
+              "vdevs": {
+                "/var/tmp/classes/a": {
+                  "name": "/var/tmp/classes/a",
+                  "vdev_type": "file",
+                  "guid": "1559128440122932321",
+                  "path": "/var/tmp/classes/a",
+                  "class": "normal",
+                  "state": "ONLINE",
+                  "rep_dev_size": "268435456",
+                  "phys_space": "268435456",
+                  "read_errors": "0",
+                  "write_errors": "0",
+                  "checksum_errors": "0",
+                  "slow_ios": "0",
+                  "trim_state": "COMPLETE",
+                  "trimmed": "192937984",
+                  "to_trim": "251658240",
+                  "trim_time": "1798051776",
+                  "trim_errors": "0",
+                  "trim_notsup": "0"
+                },
+                "/var/tmp/classes/b": {
+                  "name": "/var/tmp/classes/b",
+                  "vdev_type": "file",
+                  "guid": "16868128235803519657",
+                  "path": "/var/tmp/classes/b",
+                  "class": "normal",
+                  "state": "ONLINE",
+                  "rep_dev_size": "268435456",
+                  "phys_space": "268435456",
+                  "read_errors": "0",
+                  "write_errors": "0",
+                  "checksum_errors": "0",
+                  "slow_ios": "0",
+                  "trim_state": "COMPLETE",
+                  "trimmed": "192937984",
+                  "to_trim": "251658240",
+                  "trim_time": "1798051776",
+                  "trim_errors": "0",
+                  "trim_notsup": "0"
+                }
+              }
+            }
+          }
+        }
+      },
+      "special": {
+        "mirror-1": {
+          "name": "mirror-1",
+          "vdev_type": "mirror",
+          "guid": "2272625360963450866",
+          "class": "special",
+          "state": "ONLINE",
+          "alloc_space": "293376",
+          "total_space": "251658240",
+          "def_space": "251658240",
+          "rep_dev_size": "251658240",
+          "read_errors": "0",
+          "write_errors": "0",
+          "checksum_errors": "0",
+          "vdevs": {
+            "/var/tmp/classes/c": {
+              "name": "/var/tmp/classes/c",
+              "vdev_type": "file",
+              "guid": "16877499368898232412",
+              "path": "/var/tmp/classes/c",
+              "class": "special",
+              "state": "ONLINE",
+              "rep_dev_size": "268435456",
+              "phys_space": "268435456",
+              "read_errors": "0",
+              "write_errors": "0",
+              "checksum_errors": "0",
+              "slow_ios": "0",
+              "trim_state": "COMPLETE",
+              "trimmed": "192844288",
+              "to_trim": "251478528",
+              "trim_time": "1798051776",
+              "trim_errors": "0",
+              "trim_notsup": "0"
+            },
+            "/var/tmp/classes/d": {
+              "name": "/var/tmp/classes/d",
+              "vdev_type": "file",
+              "guid": "2072147195710963937",
+              "path": "/var/tmp/classes/d",
+              "class": "special",
+              "state": "ONLINE",
+              "rep_dev_size": "268435456",
+              "phys_space": "268435456",
+              "read_errors": "0",
+              "write_errors": "0",
+              "checksum_errors": "0",
+              "slow_ios": "0",
+              "trim_state": "COMPLETE",
+              "trimmed": "192844288",
+              "to_trim": "251478528",
+              "trim_time": "1798051776",
+              "trim_errors": "0",
+              "trim_notsup": "0"
+            }
+          }
+        }
+      },
+      "logs": {
+        "/var/tmp/classes/e": {
+          "name": "/var/tmp/classes/e",
+          "vdev_type": "file",
+          "guid": "13299265047245297073",
+          "path": "/var/tmp/classes/e",
+          "class": "log",
+          "state": "ONLINE",
+          "total_space": "251658240",
+          "def_space": "251658240",
+          "rep_dev_size": "256376832",
+          "phys_space": "268435456",
+          "read_errors": "0",
+          "write_errors": "0",
+          "checksum_errors": "0",
+          "slow_ios": "0",
+          "trim_state": "COMPLETE",
+          "trimmed": "192937984",
+          "to_trim": "251658240",
+          "trim_time": "1798051776",
+          "trim_errors": "0",
+          "trim_notsup": "0"
+        }
+      },
+      "spares": {
+        "/var/tmp/classes/f": {
+          "name": "/var/tmp/classes/f",
+          "vdev_type": "file",
+          "guid": "13072516679557156300",
+          "path": "/var/tmp/classes/f",
+          "class": "spare",
+          "state": "AVAIL",
+          "trim_state": "UNTRIMMED",
+          "trim_notsup": "0"
+        }
+      },
+      "error_count": "0"
+    }
+  }
+}

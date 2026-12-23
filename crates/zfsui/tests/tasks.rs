@@ -363,3 +363,23 @@ fn task_json_keeps_guids_as_strings_and_times_as_utc() {
     assert!(json["started_at"].as_str().unwrap().ends_with('Z'));
     assert!(json["ended_at"].is_null());
 }
+
+#[test]
+fn a_trim_counts_special_and_log_devices() {
+    let status = include_str!(
+        "../../../tests/fixtures/proxmox-9.3/openzfs-2.4.4/device-classes-trim-status.json"
+    );
+    let trim = |text: &str| {
+        let found = task::parse(ok(text)).unwrap().tasks;
+        assert_eq!(found.len(), 1, "{found:?}");
+        found.into_iter().next().unwrap()
+    };
+    let done = trim(status);
+    assert_eq!((done.kind, done.state), (Kind::Trim, State::Completed));
+    // Two data disks, two special disks and the log.
+    assert_eq!(done.total_bytes, 3 * 251_658_240 + 2 * 251_478_528);
+    let mut doc: Value = serde_json::from_str(status).unwrap();
+    doc["pools"]["classes"]["special"]["mirror-1"]["vdevs"]["/var/tmp/classes/c"]["trim_state"] =
+        json!("ACTIVE");
+    assert_eq!(trim(&doc.to_string()).state, State::Running);
+}

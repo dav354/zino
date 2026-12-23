@@ -36,8 +36,11 @@ pub(crate) fn paths(root: &Vdev) -> Vec<String> {
 
 fn collect(vdev: &Vdev, paths: &mut Vec<String>) {
     // Another disk may have taken the name of one that is gone.
-    let gone = matches!(vdev.state.as_str(), "UNAVAIL" | "REMOVED");
-    if let Some(path) = vdev.path.as_ref().filter(|_| !gone) {
+    let open = matches!(
+        vdev.state.as_str(),
+        "ONLINE" | "DEGRADED" | "AVAIL" | "INUSE"
+    );
+    if let Some(path) = vdev.path.as_ref().filter(|_| open) {
         paths.push(path.clone());
     }
     for child in vdev.vdevs.values() {
@@ -141,10 +144,7 @@ fn flatten(vdev: &Vdev, role: &'static str, depth: usize, disks: &Disks, rows: &
         kind,
         model: device.and_then(|d| d.model.clone()).unwrap_or_default(),
         size: device.and_then(|d| d.bytes).map(|n| (n, iec(n))),
-        class: match vdev.state.as_str() {
-            "AVAIL" => "ok",
-            state => health(state),
-        },
+        class: health(&vdev.state),
         state: vdev.state.clone(),
         role,
         depth,
@@ -336,6 +336,38 @@ pub(crate) fn pool(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_open_devices_are_looked_up_and_a_spare_is_no_problem() {
+        let leaf = |name: &str, state: &str| {
+            serde_json::json!({
+                "name": name, "guid": "1", "vdev_type": "disk", "state": state,
+                "path": format!("/dev/{name}"),
+            })
+        };
+        let root: Vdev = serde_json::from_value(serde_json::json!({
+            "name": "tank", "guid": "1", "vdev_type": "root", "state": "DEGRADED",
+            "vdevs": {
+                "sda": leaf("sda", "ONLINE"), "sdb": leaf("sdb", "FAULTED"),
+                "sdc": leaf("sdc", "OFFLINE"), "sdd": leaf("sdd", "REMOVED"),
+                "sde": leaf("sde", "UNAVAIL"), "sdf": leaf("sdf", "INUSE"),
+                "sdg": leaf("sdg", "AVAIL"),
+            },
+        }))
+        .unwrap();
+        assert_eq!(paths(&root), ["/dev/sda", "/dev/sdf", "/dev/sdg"]);
+        let mut failed = Vec::new();
+        super::super::failed_members(&root, &mut failed);
+        assert_eq!(
+            failed,
+            [
+                "sdb is FAULTED",
+                "sdc is OFFLINE",
+                "sdd is REMOVED",
+                "sde is UNAVAIL"
+            ]
+        );
+    }
 
     #[test]
     fn a_gap_splits_the_curve() {

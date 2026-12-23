@@ -45,14 +45,17 @@ impl Device {
         };
         let model = text("device/model");
         let vendor = text("device/vendor");
-        let media = if name.starts_with("nvme") {
-            Media::Nvme
-        } else if name.starts_with("vd")
-            || name.starts_with("xvd")
-            || vendor.as_deref() == Some("QEMU")
-            || model.as_deref().is_some_and(|m| m.starts_with("QEMU"))
-        {
+        // QEMU, VMware, VirtualBox and Hyper-V name themselves as vendor or model.
+        let emulated = ["QEMU", "VMware", "VBOX", "VirtualBox", "Virtual", "Msft"];
+        let known = |text: &Option<String>| {
+            text.as_deref()
+                .is_some_and(|t| emulated.iter().any(|e| t.starts_with(e)))
+        };
+        let paravirtual = name.starts_with("vd") || name.starts_with("xvd");
+        let media = if paravirtual || known(&vendor) || known(&model) {
             Media::Virtual
+        } else if name.starts_with("nvme") {
+            Media::Nvme
         } else if text("queue/rotational")? == "1" {
             Media::Hdd
         } else {
@@ -142,6 +145,10 @@ mod tests {
         let guest = disk("sdb", &[rotating, ("device/vendor", b"QEMU\n")]).unwrap();
         assert_eq!(guest.media, Media::Virtual);
         assert_eq!(disk("vda", &[rotating]).unwrap().media, Media::Virtual);
+        for (name, model) in [("nvme0n1", "QEMU NVMe Ctrl"), ("sdd", "VBOX HARDDISK")] {
+            let found = disk(name, &[rotating, ("device/model", model.as_bytes())]);
+            assert_eq!(found.unwrap().media, Media::Virtual, "{model}");
+        }
         // Without the medium the disk is unknown.
         assert_eq!(disk("sdc", &[("size", b"8\n")]), None);
     }

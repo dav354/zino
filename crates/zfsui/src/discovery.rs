@@ -9,7 +9,8 @@ use crate::PoolSummary;
 use crate::dataset::{self, Dataset, DatasetProperties};
 use crate::host::{Query, Runner};
 use crate::zpool::{
-    Capture, Property, ReadError, decimal, decode, decode_status, parse_pools, unique_objects,
+    Beside, Capture, Property, ReadError, decimal, decode, decode_status, parse_pools,
+    unique_objects,
 };
 
 #[derive(Debug)]
@@ -197,17 +198,8 @@ struct Status {
     state: String,
     #[serde(deserialize_with = "unique_objects")]
     vdevs: BTreeMap<String, Vdev>,
-    // `zpool status` lists these beside the root instead of below it.
-    #[serde(default, deserialize_with = "unique_objects")]
-    special: BTreeMap<String, Vdev>,
-    #[serde(default, deserialize_with = "unique_objects")]
-    dedup: BTreeMap<String, Vdev>,
-    #[serde(default, deserialize_with = "unique_objects")]
-    logs: BTreeMap<String, Vdev>,
-    #[serde(default, deserialize_with = "unique_objects")]
-    l2cache: BTreeMap<String, Vdev>,
-    #[serde(default, deserialize_with = "unique_objects")]
-    spares: BTreeMap<String, Vdev>,
+    #[serde(flatten)]
+    beside: Beside<Vdev>,
 }
 
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq, Serialize)]
@@ -283,13 +275,8 @@ fn pool_root(name: &str, mut status: Status, guids: &mut BTreeSet<u64>) -> Resul
         return Err(ReadError::InvalidOutput);
     }
     root.validate(name, &root, guids)?;
-    for (class, group) in [
-        ("special", status.special),
-        ("dedup", status.dedup),
-        ("log", status.logs),
-        ("l2cache", status.l2cache),
-        ("spare", status.spares),
-    ] {
+    let classes = status.beside.classes().into_iter();
+    for (class, group) in classes.chain([("spare", status.beside.spares)]) {
         for (child, mut node) in group {
             if class == "spare" {
                 // Pools can share a spare, and one in use also appears among the data.

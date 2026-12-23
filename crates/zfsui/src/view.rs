@@ -384,7 +384,8 @@ struct State {
 /// The class that colors a pool or device state; the text always accompanies it.
 fn health(state: &str) -> &'static str {
     match state {
-        "ONLINE" => "ok",
+        // A spare is ready or replaces a failed device.
+        "ONLINE" | "AVAIL" | "INUSE" => "ok",
         "DEGRADED" => "warn",
         "OFFLINE" | "REMOVED" => "off",
         _ => "bad",
@@ -590,7 +591,7 @@ fn problems(found: &Discovery, rows: &[Row]) -> Vec<Problem> {
 
 /// Devices that explain an unhealthy pool, without the groups above them.
 fn failed_members(vdev: &Vdev, members: &mut Vec<String>) {
-    if vdev.vdevs.is_empty() && !matches!(vdev.state.as_str(), "ONLINE" | "AVAIL") {
+    if vdev.vdevs.is_empty() && health(&vdev.state) != "ok" {
         members.push(format!("{} is {}", vdev.name, vdev.state));
     }
     for child in vdev.vdevs.values() {
