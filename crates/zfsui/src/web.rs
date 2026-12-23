@@ -252,6 +252,10 @@ pub fn router<R: Runner, V: Verifier>(app: Arc<App<R, V>>) -> Router {
             "/changes/destructive",
             post(datasets::preview_destructive::<R, V>),
         )
+        .route(
+            "/changes/destroy-snapshots",
+            post(datasets::preview_selection::<R, V>),
+        )
         .route("/changes/apply", post(datasets::apply::<R, V>))
         .route("/api/v1/metrics", get(stream::api_metrics::<R, V>))
         .route(

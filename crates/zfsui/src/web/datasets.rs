@@ -21,7 +21,7 @@ pub(super) mod keys;
 mod restore;
 pub(super) mod review;
 pub(super) use compare::compare;
-pub(super) use destructive::preview_destructive;
+pub(super) use destructive::{preview_destructive, preview_selection};
 pub(super) use forms::{
     changes, create_form, preview_clone, preview_create, preview_property, preview_snapshot,
     property_form, snapshot_form,

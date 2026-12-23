@@ -44,7 +44,7 @@ pub(super) fn effect(plan: &Destructive) -> Vec<String> {
             vec![format!("Remove dataset and its live data: {name}")]
         }
         DestructiveAction::Rollback(name) => vec![format!("Revert live data to: {name}")],
-        DestructiveAction::Snapshots { .. } => Vec::new(),
+        DestructiveAction::Snapshots { .. } | DestructiveAction::Selection(_) => Vec::new(),
     };
     lines.extend(
         plan.snapshots

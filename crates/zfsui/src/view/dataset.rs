@@ -175,6 +175,8 @@ impl Space {
 
 pub(super) struct SnapshotRow {
     pub(super) name: String,
+    /// The part after `@`.
+    pub(super) component: String,
     pub(super) href: String,
     pub(super) created: String,
     /// Empty when dependencies could not be read.
@@ -479,6 +481,7 @@ fn snapshot_rows(
             SnapshotRow {
                 created: rfc3339(time),
                 href: super::snapshot::href(&name),
+                component: name.split_once('@').map_or("", |(_, c)| c).into(),
                 name,
                 holds,
                 clones,

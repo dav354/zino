@@ -102,6 +102,7 @@ op=dataset.scope result=scope_changed
         writes=lines("""
 zfs destroy -r -- tank/media/old
 zfs destroy -r -- tank/media@clean
+zfs destroy -- tank/media/many@a,c
 zfs rollback -- tank/media/docs@latest
 zfs rollback -r -- tank/media/docs@before
 """),
@@ -109,6 +110,7 @@ zfs rollback -r -- tank/media/docs@before
 op=dataset.restore_preview result=target_not_writable
 op=dataset.destroy target=tank/media/old result=done
 op=dataset.destroy target=tank/media@clean result=done
+op=dataset.destroy target=tank/media/many@a,c result=done
 op=dataset.rollback target=tank/media/docs@latest result=done
 op=dataset.rollback target=tank/media/docs@before result=done
 op=dataset.destroy target=tank/media/busy result=command_failed

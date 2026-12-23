@@ -65,3 +65,46 @@ pub(in crate::web) async fn preview_destructive<R: Runner, V: Verifier>(
     let planned = preview::destructive::preview(&app.runner, &action, &grant.name).await;
     review_granted(&app, &session, dataset, planned, None, Some(grant)).await
 }
+
+/// Review the destruction of the snapshots ticked in the table, with the space they
+/// free together.
+pub(in crate::web) async fn preview_selection<R: Runner, V: Verifier>(
+    State(app): State<Arc<App<R, V>>>,
+    session: WriteSession,
+    ValidForm(fields): ValidForm<Vec<(String, String)>>,
+) -> Response {
+    let mut dataset = None;
+    let mut chosen = Vec::new();
+    for (field, value) in fields {
+        match field.as_str() {
+            "dataset" if dataset.is_none() => dataset = Some(value),
+            "snapshot" => chosen.push(value),
+            _ => return (StatusCode::BAD_REQUEST, "Invalid form. Nothing ran.\n").into_response(),
+        }
+    }
+    let dataset = dataset.unwrap_or_default();
+    let name = format!("{dataset}@{}", chosen.join(","));
+    let action = match chosen.len() {
+        1 => DestructiveAction::Snapshots {
+            name,
+            recursive: false,
+        },
+        _ => DestructiveAction::Selection(name),
+    };
+    if !chosen.is_empty() && action.dataset().is_none() {
+        let text = "Invalid dataset or snapshot target.\n";
+        return (StatusCode::BAD_REQUEST, text).into_response();
+    }
+    let grant = match app.granted(session.shape, &dataset, action.label()).await {
+        Ok(grant) => grant,
+        Err(page) => return page,
+    };
+    let planned = match chosen.is_empty() {
+        true => Err(preview::refuse(
+            preview::Refused::Invalid,
+            "Tick at least one snapshot. Nothing was planned.".into(),
+        )),
+        false => preview::destructive::preview(&app.runner, &action, &grant.name).await,
+    };
+    review_granted(&app, &session, &dataset, planned, None, Some(grant)).await
+}

@@ -474,7 +474,7 @@ impl State {
                 continue;
             }
             for (snapshot, facts) in &entry.snapshots {
-                if component.is_none_or(|c| c == snapshot) {
+                if component.is_none_or(|c| c.split(',').any(|c| c == snapshot)) {
                     lines += &format!("destroy\t{name}@{snapshot}\n");
                     reclaim += facts.used;
                 }
@@ -788,7 +788,9 @@ impl State {
                 Some((dataset, component)) => {
                     for target in self.selected(dataset, recursive) {
                         if let Some(entry) = self.datasets.get_mut(&target) {
-                            entry.snapshots.remove(component);
+                            for name in component.split(',') {
+                                entry.snapshots.remove(name);
+                            }
                         }
                     }
                     true

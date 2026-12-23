@@ -223,6 +223,13 @@ class Lifecycle(Granted):
         run("zfs clone tank/media/deferred@send tank/media/last-clone")
         run("zfs destroy -d tank/media/deferred@send")
         run("zfs snapshot tank/media@clean")
+        # Two snapshots share a deleted file: only both together free it.
+        run("zfs create -o compression=off tank/media/many")
+        (MEDIA / "many/data").write_bytes(os.urandom(8 << 20))
+        run("zfs snapshot tank/media/many@a")
+        run("zfs snapshot tank/media/many@c")
+        (MEDIA / "many/data").unlink()
+        run("zfs snapshot tank/media/many@kept")
         run("zfs create tank/media/busy")
         self.busy = spawn_in(MEDIA / "busy")
 

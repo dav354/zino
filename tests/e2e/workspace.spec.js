@@ -927,6 +927,39 @@ test("the menu and a snapshot lead to reviewed actions", async ({
   );
 });
 
+test("selected snapshots are reviewed together in the dialog", async ({
+  page,
+}) => {
+  const problems = watch(page);
+  const dialog = page.getByRole("dialog");
+  await page.goto("/datasets/demo-media/homes/sam?tab=snapshots");
+  const rows = page.locator('[data-section="snapshots"] tbody tr');
+  await expect(rows).toHaveCount(7);
+  const destroy = page.getByRole("button", { name: "Destroy selected" });
+  await destroy.click();
+  await expect(dialog.getByRole("alert")).toContainText(
+    "Tick at least one snapshot",
+  );
+  await page.keyboard.press("Escape");
+  await page.getByLabel("Select daily-2026-12-12").check();
+  await page.getByLabel("Select daily-2026-12-13").check();
+  await destroy.click();
+  await expect(dialog.locator("[data-command]")).toHaveText(
+    "/usr/sbin/zfs destroy -- 'demo-media/homes/sam@daily-2026-12-12,daily-2026-12-13'",
+  );
+  await expect(dialog.locator("ul[data-state]")).toContainText(
+    "Estimated space reclaimed",
+  );
+  await dialog.locator('[name="confirm"]').fill("demo-media/homes/sam");
+  await dialog.getByRole("button", { name: "Apply" }).click();
+  await expect(dialog.locator("h1")).toHaveText(
+    "Done: destroy 2 snapshots of demo-media/homes/sam",
+  );
+  await page.keyboard.press("Escape");
+  await expect(rows).toHaveCount(5);
+  expect(problems).toEqual([]);
+});
+
 test("maintenance opens in the dialog and refreshes the pool page", async ({
   page,
 }) => {

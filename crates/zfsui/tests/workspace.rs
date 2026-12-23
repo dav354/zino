@@ -719,3 +719,43 @@ async fn the_property_form_changes_only_what_the_operator_chose() {
     );
     assert!(!result.contains("Changed:"));
 }
+
+#[tokio::test]
+async fn several_snapshots_are_destroyed_after_one_review() {
+    let site = Site::open().await;
+    let dataset = "demo-media/projects/website";
+    let tab = format!("/datasets/{dataset}?tab=snapshots");
+    let (_, page) = site.get(&tab).await;
+    let names: Vec<_> = page
+        .split(r#"name="snapshot""#)
+        .skip(1)
+        .map(|rest| between(rest, "value=\"", "\"").to_owned())
+        .collect();
+    assert!(names.len() > 2, "{page}");
+    let picked = format!(
+        "dataset={dataset}&snapshot={}&snapshot={}",
+        names[0], names[1]
+    );
+    let (_, page) = site.post("/changes/destroy-snapshots", &picked).await;
+    let heading = format!("destroy 2 snapshots of {dataset}");
+    assert!(page.contains(&format!("Review: {heading}")), "{page}");
+    assert!(page.contains("Estimated space reclaimed:"));
+    let apply = format!("plan={}&confirm=", plan_id(&page));
+    let (_, page) = site
+        .post("/changes/apply", &format!("{apply}{dataset}"))
+        .await;
+    assert!(page.contains(&format!("Done: {heading}")), "{page}");
+    let (_, page) = site.get(&tab).await;
+    let left = |name: &str| page.contains(&format!(r#"value="{name}""#));
+    assert!(!left(&names[0]) && !left(&names[1]) && left(&names[2]));
+
+    // A snapshot that went away meanwhile stops the review; zfs would skip it silently.
+    let (status, page) = site.post("/changes/destroy-snapshots", &picked).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{page}");
+    let none = format!("dataset={dataset}");
+    let (_, page) = site.post("/changes/destroy-snapshots", &none).await;
+    assert!(page.contains("Tick at least one snapshot."), "{page}");
+    let odd = format!("{none}&snapshot=a%25b&snapshot=c");
+    let (status, _) = site.post("/changes/destroy-snapshots", &odd).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}

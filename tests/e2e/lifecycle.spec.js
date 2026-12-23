@@ -169,6 +169,24 @@ test("comparison, restore, destruction and rollback match native state", async (
   expect(removed[clean]).toBeUndefined();
   expect(removed[child]).toBeUndefined();
 
+  const many = `${media}/many`;
+  const freed = async (names) => {
+    await page.goto(`/datasets/${many}?tab=snapshots`);
+    for (const name of names) await page.getByLabel(`Select ${name}`).check();
+    await page.getByRole("button", { name: "Destroy selected" }).click();
+    const text = await state.textContent();
+    return Number(/reclaimed: .*\((\d+) bytes\)/.exec(text)[1]);
+  };
+  expect(await freed(["a"])).toBeLessThan(1 << 20);
+  expect(await freed(["c"])).toBeLessThan(1 << 20);
+  expect(await freed(["a", "c"])).toBeGreaterThan(8 << 20);
+  await apply(page, many);
+  await expect(heading).toHaveText(`Done: destroy 2 snapshots of ${many}`);
+  const kept = Object.keys(step("observe").snapshots.datasets);
+  expect(kept.filter((name) => name.startsWith(`${many}@`))).toEqual([
+    `${many}@kept`,
+  ]);
+
   await preview(page, docs, "rollback", before);
   await blocked(page, `${latest}: 1 user hold(s)`);
   await preview(page, docs, "rollback", latest);

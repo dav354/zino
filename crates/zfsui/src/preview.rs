@@ -217,7 +217,7 @@ impl Work {
             | Self::Clone(_)
             | Self::Property(_)
             | Self::Restore(_) => None,
-            Self::Destructive(plan) => Some(plan.action.name().into()),
+            Self::Destructive(plan) => Some(plan.action.confirm().into()),
         }
     }
 

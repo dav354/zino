@@ -86,6 +86,9 @@ properties_note %}
 <table data-sortable data-section="snapshots">
   <thead>
     <tr>
+      {% if changes.allowed %}
+      <td></td>
+      {% endif %}
       <th>Name</th>
       <th>Created (UTC)</th>
       <th>Holds</th>
@@ -95,6 +98,17 @@ properties_note %}
   <tbody>
     {% for row in rows %}
     <tr data-holds="{{ row.holds }}">
+      {% if changes.allowed %}
+      <td>
+        <input
+          type="checkbox"
+          name="snapshot"
+          value="{{ row.component }}"
+          form="destroy-snapshots"
+          aria-label="Select {{ row.component }}"
+        />
+      </td>
+      {% endif %}
       <td>
         <a
           id="snapshot:{{ row.name }}"
@@ -113,4 +127,17 @@ properties_note %}
     {% endfor %}
   </tbody>
 </table>
-{% endif %} {% endmatch %} {% endmatch %} {% endblock %}
+{% if changes.allowed %}
+<form
+  id="destroy-snapshots"
+  method="post"
+  action="/changes/destroy-snapshots"
+  hx-boost="true"
+  hx-target="#dialog-body"
+  hx-push-url="false"
+>
+  <input type="hidden" name="dataset" value="{{ name }}" />
+  <button type="submit" aria-haspopup="dialog">Destroy selected…</button>
+  <span class="hint">The review shows how much space they free together.</span>
+</form>
+{% endif %} {% endif %} {% endmatch %} {% endmatch %} {% endblock %}

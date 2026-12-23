@@ -14,7 +14,12 @@ use crate::zpool::{Capture, ReadError, decimal};
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum DestructiveAction {
     Dataset(String),
-    Snapshots { name: String, recursive: bool },
+    Snapshots {
+        name: String,
+        recursive: bool,
+    },
+    /// Several snapshots of one dataset, written like ZFS does: `dataset@a,b`.
+    Selection(String),
     Rollback(String),
 }
 
@@ -39,13 +44,20 @@ pub(crate) enum Blocked {
 impl DestructiveAction {
     pub(crate) fn name(&self) -> &str {
         match self {
-            Self::Dataset(name) | Self::Snapshots { name, .. } | Self::Rollback(name) => name,
+            Self::Dataset(name)
+            | Self::Snapshots { name, .. }
+            | Self::Selection(name)
+            | Self::Rollback(name) => name,
         }
     }
 
     pub(crate) fn dataset(&self) -> Option<&str> {
         match self {
             Self::Dataset(name) => Some(DatasetName::parse(name)?.as_str()),
+            Self::Selection(list) => {
+                members(list)?;
+                Some(list.split_once('@')?.0)
+            }
             _ => Some(SnapshotName::parse(self.name())?.dataset().as_str()),
         }
     }
@@ -60,7 +72,19 @@ impl DestructiveAction {
         )
     }
 
+    /// The name the operator types: a selection has no name of its own but its dataset's.
+    pub(crate) fn confirm(&self) -> &str {
+        match self {
+            Self::Selection(_) => self.dataset().unwrap_or(self.name()),
+            _ => self.name(),
+        }
+    }
+
     pub(crate) fn label(&self) -> String {
+        if let Self::Selection(list) = self {
+            let count = members(list).map_or(0, |names| names.len());
+            return format!("destroy {count} snapshots of {}", self.confirm());
+        }
         let verb = if matches!(self, Self::Rollback(_)) {
             "roll back to"
         } else {
@@ -92,7 +116,7 @@ impl DestructiveAction {
                 "The target is outside the grant for {grant}."
             )));
         }
-        if grant == name && !matches!(self, Self::Snapshots { .. }) {
+        if grant == name && !matches!(self, Self::Snapshots { .. } | Self::Selection(_)) {
             return Err(blocked(format!(
                 "The grant root {grant} cannot be destroyed or rolled back."
             )));
@@ -145,6 +169,14 @@ impl DestructiveAction {
                                     .is_some_and(|s| s.component() == selected)
                     })
                     .collect()
+            }
+            Self::Selection(list) => {
+                // The native command silently skips names that do not exist.
+                let names = members(list).ok_or(Blocked::Invalid)?;
+                if !names.iter().all(|name| state.contains_key(name)) {
+                    return Err(Blocked::Missing);
+                }
+                state.iter().filter(|(n, _)| names.contains(*n)).collect()
             }
             Self::Rollback(full) => {
                 let selected = state.get(full).ok_or(Blocked::Missing)?;
@@ -250,6 +282,7 @@ impl Destructive {
     pub(crate) fn args(&self) -> Vec<String> {
         let (op, recursive) = match &self.action {
             DestructiveAction::Dataset(_) => ("destroy", true),
+            DestructiveAction::Selection(_) => ("destroy", false),
             DestructiveAction::Snapshots { recursive, .. } => ("destroy", *recursive),
             DestructiveAction::Rollback(_) => ("rollback", !self.snapshots.is_empty()),
         };
@@ -290,6 +323,20 @@ impl Destructive {
         }
         true
     }
+}
+
+/// The full names in `dataset@a,b`: at least two valid ones, each listed once.
+fn members(list: &str) -> Option<BTreeSet<String>> {
+    let (dataset, components) = list.split_once('@')?;
+    let mut names = BTreeSet::new();
+    for component in components.split(',') {
+        let name = format!("{dataset}@{component}");
+        SnapshotName::parse(&name)?;
+        if !names.insert(name) {
+            return None;
+        }
+    }
+    (names.len() > 1).then_some(names)
 }
 
 fn identity(name: &str, guid: u64) -> Target {
@@ -358,6 +405,30 @@ fn dry_run(capture: Capture<'_>) -> Result<(BTreeSet<&str>, Option<u64>), ReadEr
 mod tests {
     use super::*;
     use proptest::prelude::*;
+
+    #[test]
+    fn a_selection_names_several_snapshots_of_one_dataset() {
+        let dataset = |list: &str| {
+            let action = DestructiveAction::Selection(list.into());
+            action.dataset().map(str::to_owned)
+        };
+        assert_eq!(dataset("tank/a@x,y"), Some("tank/a".into()));
+        for bad in [
+            "tank/a",
+            "tank/a@x",
+            "tank/a@x,x",
+            "tank/a@x,",
+            "tank/a@x,b@y",
+            "tank/a@x%y",
+            "-r@x,y",
+            "@x,y",
+        ] {
+            assert_eq!(dataset(bad), None, "{bad}");
+        }
+        let action = DestructiveAction::Selection("tank/a@x,y".into());
+        assert_eq!(action.label(), "destroy 2 snapshots of tank/a");
+        assert_eq!(action.confirm(), "tank/a");
+    }
 
     fn success(stdout: &str) -> Capture<'_> {
         Capture::Success {

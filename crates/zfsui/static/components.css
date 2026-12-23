@@ -162,6 +162,18 @@ tbody tr:hover {
 table + table {
   margin-top: 1rem;
 }
+/* A column of checkboxes. */
+thead td,
+td:has(> [type="checkbox"]) {
+  width: 0;
+  border-bottom-color: var(--border);
+}
+tbody td:has(> [type="checkbox"]) {
+  border-bottom-color: var(--line);
+}
+table + form {
+  margin-top: 0.5rem;
+}
 ul[data-state] {
   margin: 0.375rem 0;
   padding-left: 1.25rem;
