@@ -4,7 +4,7 @@ set default-list
 fmt:
     treefmt
 
-[doc('Check formatting, Rust, fixtures, OpenSpec changes and dependency rules')]
+[doc('Check formatting, Rust, fixtures, OpenSpec changes, dependency rules and vendored files')]
 check:
     nix flake check
     openspec validate --all --strict --no-interactive
@@ -12,6 +12,7 @@ check:
     cargo test --locked --workspace
     python3 tests/fixtures/check.py
     cargo deny --locked check bans licenses sources
+    cd crates/web/static/vendor && sha256sum --check --quiet SHA256SUMS
 
 [doc('Check dependencies for known vulnerabilities; downloads the RustSec database')]
 audit:

@@ -2,7 +2,6 @@
 """Check the saved guest fixtures and that broken observations are rejected."""
 
 import copy
-import hashlib
 import json
 import re
 import sys
@@ -28,7 +27,6 @@ from checks import (
 GUEST = HERE / "debian-13" / "openzfs-2.3.9"
 UBUNTU = HERE / "ubuntu-26.04" / "openzfs-2.4.1"
 PROXMOX = HERE / "proxmox-9.3" / "openzfs-2.4.4"
-VENDOR = HERE.parents[1] / "crates/web/static/vendor"
 
 
 def load(name, guest=GUEST):
@@ -138,15 +136,7 @@ def check_rejections(documents):
             raise CheckFailed(f"{change.__name__} was accepted")
 
 
-def check_vendored_assets():
-    for line in (VENDOR / "SHA256SUMS").read_text().splitlines():
-        digest, name = line.split()
-        actual = hashlib.sha256((VENDOR / name).read_bytes()).hexdigest()
-        equal((name, actual), (name, digest))
-
-
 def main():
-    check_vendored_assets()
     e2e.check_names()
     check_first_capture()
     documents = load_inventory(GUEST)
