@@ -55,6 +55,8 @@ type Series = [[Slot; SLOTS]; Range::ALL.len()];
 
 #[derive(Default)]
 pub struct History {
+    /// The first reading, in seconds since the epoch.
+    since: Option<u64>,
     series: BTreeMap<String, Box<Series>>,
 }
 
@@ -66,6 +68,7 @@ fn index(at: u64, range: Range) -> u32 {
 impl History {
     /// Add one value per series at `at`, in seconds since the epoch.
     pub fn record(&mut self, at: u64, values: impl IntoIterator<Item = (String, f64)>) {
+        self.since.get_or_insert(at);
         for (name, value) in values {
             let device = name.contains(':');
             if device && !self.series.contains_key(&name) && self.series.len() >= MAX_SERIES {
@@ -137,6 +140,7 @@ impl History {
             "step_seconds": range.step(),
             // The start of the newest interval, in seconds since the epoch.
             "end": at / range.step() * range.step(),
+            "since": self.since,
             "series": series,
         })
     }

@@ -171,7 +171,13 @@
     let shown = range;
     let failure = null;
     const describe = () => {
-      status.textContent = failure ?? "Line: average. Shading: peak.";
+      let text = "Line: average. Shading: peak.";
+      // The empty part before the first reading is no outage.
+      if (history?.since > history?.end - 120 * history?.step_seconds) {
+        const first = new Date(history.since * 1000);
+        text += ` Measured since ${day(first)}, ${clock(first)}.`;
+      }
+      status.textContent = failure ?? text;
     };
     let hover = null;
 

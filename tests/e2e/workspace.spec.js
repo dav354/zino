@@ -345,7 +345,7 @@ test("the dashboard shows the host load from one stream", async ({ page }) => {
   await page.goto("/");
   const load = page.getByRole("region", { name: "Host load" });
   await expect(load.locator("[data-metrics-status]")).toHaveText(
-    "Line: average. Shading: peak.",
+    /^Line: average\. Shading: peak\. Measured since .+, \d\d:\d\d\.$/,
   );
   await expect(load).toHaveAttribute("data-stale", "false");
   const memory = load.locator('[data-chart="Memory"]');
@@ -421,7 +421,9 @@ test("a range that cannot be loaded leaves the old one named", async ({
     `Could not load the history. Still showing ${shown}.`,
   );
   await range("day").click();
-  await expect(status).toHaveText("Line: average. Shading: peak.");
+  await expect(status).toHaveText(
+    /^Line: average\. Shading: peak\. Measured since .+, \d\d:\d\d\.$/,
+  );
 });
 
 test("a gap in the history is neither zero nor a line", async ({ page }) => {
@@ -439,6 +441,10 @@ test("a gap in the history is neither zero nor a line", async ({ page }) => {
   await page.goto("/");
   const line = page.locator('[data-chart="CPU"] path.average');
   await expect(line).toHaveAttribute("d", /^M[^M]+M[^M]+$/);
+  // This reading does not say when it began, so the page does not either.
+  await expect(page.locator("[data-metrics-status]")).toHaveText(
+    "Line: average. Shading: peak.",
+  );
   const network = page.locator('tr[data-series="net_send"] td');
   await expect(network.nth(1)).toHaveText("no data");
 });
@@ -880,8 +886,13 @@ test("properties change together in one dialog with a live command", async ({
   expect(problems).toEqual([]);
 });
 
-test("the menu and a snapshot lead to reviewed actions", async ({ page }) => {
+test("the menu and a snapshot lead to reviewed actions", async ({
+  context,
+  page,
+}) => {
   const dialog = page.getByRole("dialog");
+  const other = await context.newPage();
+  await other.goto("/settings");
   await page.goto(photosPath);
   await page.locator("#more-actions summary").click();
   await expect(page.locator('[data-action="key"]')).toContainText(
@@ -897,6 +908,12 @@ test("the menu and a snapshot lead to reviewed actions", async ({ page }) => {
   await dialog.getByRole("button", { name: "Preview snapshot" }).click();
   await dialog.getByRole("button", { name: "Apply" }).click();
   await expect(dialog.locator("h1")).toContainText("Done:");
+  // The other open page hears of it without a reload.
+  await expect(
+    other
+      .locator('[data-task^="zfsui-"][data-state="completed"]')
+      .filter({ hasText: "demo-media/photos@menu" }),
+  ).toContainText("zfsui, account alice");
   await page.keyboard.press("Escape");
   await page.getByRole("link", { name: /^Snapshots/ }).click();
   await page

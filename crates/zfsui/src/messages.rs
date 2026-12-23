@@ -374,6 +374,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_change_nobody_confirmed_is_unknown_and_not_failed() {
+        let told = |problem| outcome(Err(&problem), Kind::Snapshot, "tank").0;
+        assert_eq!(told(Problem::UnknownOutcome), Outcome::Unknown);
+        assert_eq!(told(Problem::Helper(Reason::Unverified)), Outcome::Unknown);
+        assert_eq!(
+            told(Problem::Helper(Reason::CommandFailed)),
+            Outcome::Failed
+        );
+    }
+
+    #[test]
     fn reason_codes_match_the_wire_names() {
         // Keep this list complete; `reason_code` itself is checked for exhaustiveness.
         for reason in [

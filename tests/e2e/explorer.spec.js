@@ -402,7 +402,7 @@ async function checkHostLoad(page, other, reading) {
     const load = client.getByRole("region", { name: "Host load" });
     await expect(load).toHaveAttribute("data-stale", "false");
     await expect(load.locator("[data-metrics-status]")).toHaveText(
-      "Line: average. Shading: peak.",
+      /^Line: average\. Shading: peak\. Measured since .+, \d\d:\d\d\.$/,
     );
     await expect(load.locator("[data-charts]")).not.toContainText(
       "unavailable",

@@ -677,6 +677,8 @@ async fn metrics_need_a_session_but_are_measured_without_one() {
     assert_eq!(arc.len(), 120);
     assert!(arc[119].is_number() || arc[118].is_number());
     assert_eq!(arc[0], Value::Null, "nothing before the start");
+    let since = body["since"].as_u64().unwrap();
+    assert!(since.abs_diff(body["end"].as_u64().unwrap()) < 60);
     for range in ["year", "Hour"] {
         let path = format!("/api/v1/metrics/history/{range}");
         let (status, _) = text(&router, &path, Some(&cookie)).await;
