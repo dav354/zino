@@ -49,7 +49,7 @@ Use Rust and a small Cargo workspace. The following is the intended stack, not a
 
 ### Workspace and test layout
 
-Keep policy and typed resources independent of rendering and OS calls. The suggested split is `crates/zfsui` for entry points, `core` for policy and resources, `api` for clients, `system` for native adapters and `web` for rendering. Start with modules where separate crates add no value. All compile into one binary. Plan `ui/{templates,static,components}`, `tests/{fixtures,integration,e2e,vm,scenarios}`, and later `packaging/{debian,systemd}`. Extract shell, package and checks into `nix/` only as the flake grows. No empty workspace or stub services are needed during planning.
+Keep policy and typed resources independent of rendering and OS calls. [ADR 0036](docs/decisions/0036-functional-core-and-crates.md) splits the code into internal crates that compile into one binary. Plan `ui/{templates,static,components}`, `tests/{fixtures,integration,e2e,vm,scenarios}`, and later `packaging/{debian,systemd}`. Extract shell, package and checks into `nix/` only as the flake grows. No empty workspace or stub services are needed during planning.
 
 Keep `cargo build --release` possible without Nix. The pinned development shell supplies Clippy, rustfmt, rust-analyzer, cargo-nextest, cargo-deny, cargo-audit and cargo-llvm-cov. It uses the starter's Alejandra through treefmt for Nix, not a second Nix formatter. The lab pairs QEMU/KVM with Playwright. Follow the [operating modes](docs/CLI.md) and [integration examples](docs/INTEGRATIONS.md) when planning client-facing code.
 
@@ -175,3 +175,4 @@ Exercise concurrency, full filesystem, unavailable remote, missing mount, lost p
 | [0033](docs/decisions/0033-share-grants-and-smb-passwords.md)  | Accepted | Share grants and SMB passwords                          |
 | [0034](docs/decisions/0034-interface-foundation.md)            | Accepted | Server-rendered workspace with HTMX                     |
 | [0035](docs/decisions/0035-writes-survive-helper-restart.md)   | Accepted | Writes survive a helper restart                         |
+| [0036](docs/decisions/0036-functional-core-and-crates.md)      | Accepted | Functional core and internal crates                     |
