@@ -11,6 +11,8 @@ mod property;
 mod reply;
 #[path = "helper/snapshot.rs"]
 mod snapshot;
+#[path = "helper/socket.rs"]
+mod socket;
 
 use std::os::unix::fs::PermissionsExt;
 use std::sync::Mutex;
@@ -199,6 +201,10 @@ async fn malformed_and_unknown_requests_run_nothing() {
     let running = observed("scrub-running");
     let mut hello_with_pool = Request::hello();
     hello_with_pool.pool = Some("tank".into());
+    let mut hello_with_guid = Request::hello();
+    hello_with_guid.guid = Some(running.guid.clone());
+    let mut hello_with_state = Request::hello();
+    hello_with_state.expect = Some(running.clone());
     let mut future = Request::apply(Op::ScrubPause, "tank", running.clone());
     future.version = 3;
     let mut unknown = Request::apply(Op::ScrubPause, "tank", running.clone());
@@ -214,6 +220,8 @@ async fn malformed_and_unknown_requests_run_nothing() {
             Reason::BadRequest,
         ),
         (line(&hello_with_pool), Reason::BadRequest),
+        (line(&hello_with_guid), Reason::BadRequest),
+        (line(&hello_with_state), Reason::BadRequest),
         (line(&future), Reason::UnsupportedVersion),
         (line(&unknown), Reason::UnknownOperation),
         (line(&option), Reason::InvalidPool),

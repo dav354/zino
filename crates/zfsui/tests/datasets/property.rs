@@ -186,3 +186,13 @@ async fn unsupported_property_requests_get_no_plan() {
     }
     assert!(lab.root.commands().is_empty());
 }
+
+#[tokio::test]
+async fn a_descendant_on_the_default_follows_a_new_local_value() {
+    let lab = start(Helper::Granting(Some(media())));
+    let cookie = session(&lab.router).await;
+    let body = "dataset=tank/media&property=atime&action=set&value=off";
+    let (status, page) = lab.post("/changes/property", Some(&cookie), body).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(page.contains("<li>tank/media/photos: on (Default), follows the change</li>"));
+}

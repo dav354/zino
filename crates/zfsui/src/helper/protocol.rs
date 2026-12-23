@@ -260,3 +260,31 @@ impl Response {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_plan_that_fits_leaves_room_for_the_longest_passphrase() {
+        #[derive(Serialize)]
+        struct Plan {
+            name: String,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            passphrase: Option<String>,
+        }
+        // Every byte is escaped.
+        let longest = "\"".repeat(Passphrase::MAX_BYTES);
+        let mut outcomes = Vec::new();
+        for length in 0..MAX_REQUEST as usize {
+            let plan = |passphrase| Plan {
+                name: "x".repeat(length),
+                passphrase,
+            };
+            let reserved = fits_apply(&plan(None), true);
+            assert_eq!(reserved, fits(&plan(Some(longest.clone()))), "{length}");
+            outcomes.push(reserved);
+        }
+        assert!(outcomes.contains(&true) && outcomes.contains(&false));
+    }
+}

@@ -246,6 +246,13 @@ async fn property_plans_are_refused_before_any_command() {
             ..base
         },
         Refused {
+            case: "the LZ4 feature is disabled",
+            setup: |root| disable(root, "feature@lz4_compress"),
+            plan: |root| plan(root, "tank/media", Setting::Compression, Some("lz4")),
+            reason: Reason::Unsupported,
+            ..base
+        },
+        Refused {
             case: "the large block feature is disabled",
             setup: |root| disable(root, "feature@large_blocks"),
             plan: megabyte_records,
@@ -287,6 +294,26 @@ async fn property_plans_are_refused_before_any_command() {
             ..base
         },
         Refused {
+            case: "one dataset listed twice",
+            plan: |root| {
+                let mut forged = zstd(root);
+                forged.rows.push(forged.rows[2].clone());
+                forged
+            },
+            reason: Reason::BadRequest,
+            ..base
+        },
+        Refused {
+            case: "a dataset outside the changed branch",
+            plan: |root| {
+                let mut forged = zstd(root);
+                forged.rows[2].name = "tank/volume".into();
+                forged
+            },
+            reason: Reason::BadRequest,
+            ..base
+        },
+        Refused {
             case: "the properties cannot be read",
             later: |root| root.set(Query::Settable, Run::Error(ReadError::Denied)),
             reason: Reason::StatusFailed,
@@ -320,6 +347,10 @@ async fn a_record_size_above_the_hosts_limit_is_refused() {
         assert_eq!(response.reason, Some(Reason::Unsupported), "{limit:?}");
         assert!(root.commands().is_empty());
     }
+    let root = Fake::inventory(&["idle"]).max_recordsize(Some(1 << 20));
+    let largest = megabyte_records(&root);
+    change(&root, &media(), largest).await;
+    assert_eq!(root.commands().len(), 1, "the limit itself is allowed");
 }
 
 #[tokio::test]
