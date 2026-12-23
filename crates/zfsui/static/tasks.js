@@ -142,18 +142,7 @@
   const operations = new Map();
   const unknown = "unknown";
 
-  // Same rules as the server: binary units with one decimal.
-  const iec = (bytes) => {
-    if (bytes < 1024) return `${bytes} B`;
-    const units = ["KiB", "MiB", "GiB", "TiB", "PiB", "EiB"];
-    let value = bytes / 1024;
-    let unit = 0;
-    while (value >= 1024 && unit < units.length - 1) {
-      value /= 1024;
-      unit += 1;
-    }
-    return `${value.toFixed(1)} ${units[unit]}`;
-  };
+  const { iec } = window.zfsui;
   const duration = (secs) => {
     if (secs < 60) return `${secs} s`;
     if (secs < 3600) return `${Math.floor(secs / 60)} min`;
