@@ -9,6 +9,8 @@ use std::os::unix::net;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use rustix::io::Errno;
+use rustix::net::RecvFlags;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::net::{UnixListener, UnixStream};
@@ -146,11 +148,11 @@ pub async fn serve(
 }
 
 fn connected(stream: &UnixStream) -> bool {
-    let mut byte = 0_u8;
-    let flags = libc::MSG_PEEK | libc::MSG_DONTWAIT;
-    // SAFETY: The socket and one-byte buffer are live; MSG_PEEK | MSG_DONTWAIT consumes nothing.
-    let result = unsafe { libc::recv(stream.as_raw_fd(), (&raw mut byte).cast(), 1, flags) };
-    result < 0 && io::Error::last_os_error().kind() == io::ErrorKind::WouldBlock
+    let flags = RecvFlags::PEEK | RecvFlags::DONTWAIT;
+    matches!(
+        rustix::net::recv(stream, &mut [0; 1], flags),
+        Err(Errno::AGAIN)
+    )
 }
 
 /// Check the peer, answer one request and return the log entry.

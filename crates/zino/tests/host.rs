@@ -3,6 +3,8 @@ use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use rustix::process::{Pid, Signal};
+
 use zino_core::query::{Query, Run, observe_pools};
 use zino_core::reason::Reason;
 use zino_core::zpool::ReadError;
@@ -409,7 +411,7 @@ async fn a_write_outlives_its_helper_and_keeps_the_lock_until_it_ends() {
         slow_write(Path::new(&dir)).await;
         return;
     }
-    for signal in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP, libc::SIGKILL] {
+    for signal in [Signal::INT, Signal::TERM, Signal::HUP, Signal::KILL] {
         let scratch = common::helper::Scratch::new();
         let dir = &scratch.0;
         let mut helper = std::process::Command::new(std::env::current_exe().unwrap())
@@ -424,19 +426,16 @@ async fn a_write_outlives_its_helper_and_keeps_the_lock_until_it_ends() {
             .unwrap();
         appears(&dir.join("started")).await;
         // The whole foreground process group gets the signal, as with Ctrl-C in a terminal.
-        // SAFETY: the group was created above and its leader has not been waited for.
-        assert_eq!(
-            // SAFETY: this takes plain integers and signals the group the test started.
-            unsafe { libc::kill(-(helper.id() as i32), signal) },
-            0,
-            "{signal}"
-        );
-        assert!(!helper.wait().unwrap().success(), "{signal}");
-        assert!(!dir.join("done").exists(), "{signal}: still writing");
+        rustix::process::kill_process_group(Pid::from_child(&helper), signal).unwrap();
+        assert!(!helper.wait().unwrap().success(), "{signal:?}");
+        assert!(!dir.join("done").exists(), "{signal:?}: still writing");
         let restarted = WriteLock::beside(&dir.join("helper.sock"));
-        assert_eq!(restarted.acquire().err(), Some(Reason::Busy), "{signal}");
+        assert_eq!(restarted.acquire().err(), Some(Reason::Busy), "{signal:?}");
         appears(&dir.join("done")).await;
-        assert!(released(&restarted).await, "{signal}: released at the end");
+        assert!(
+            released(&restarted).await,
+            "{signal:?}: released at the end"
+        );
     }
 }
 

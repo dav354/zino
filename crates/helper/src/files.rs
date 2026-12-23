@@ -1,27 +1,25 @@
 //! Linux descriptor-relative file access for the privileged adapter.
 
-use std::ffi::{CString, c_int, c_long};
+use std::ffi::c_int;
 use std::fs::{File, FileTimes, Metadata, Permissions};
 use std::io::{self, Read, Seek, Write};
-use std::os::fd::{AsRawFd, FromRawFd, RawFd};
+use std::os::fd::{AsFd, AsRawFd, RawFd};
 use std::os::unix::fs::{MetadataExt, PermissionsExt, fchown};
 use std::time::Instant;
 
-use libc::{AT_FDCWD, RESOLVE_BENEATH, RESOLVE_NO_SYMLINKS, RESOLVE_NO_XDEV};
+use rustix::fs::{Access, AtFlags, CWD, Mode, OFlags, ResolveFlags};
+use rustix::io::Errno;
+use rustix::process::{Gid, Uid};
 
 use super::{Mounted, Peer, Reason};
 use zino_core::change::Passphrase;
 use zino_core::dataset::{FileFacts, RestoreInput, RestoreNames, restore::MAX_RESTORE_BYTES};
 
-const RDONLY: u64 = libc::O_RDONLY as u64;
-const RDWR: u64 = libc::O_RDWR as u64;
-const NONBLOCK: u64 = libc::O_NONBLOCK as u64;
-const PATH: u64 = libc::O_PATH as u64;
-const DIRECTORY: u64 = libc::O_DIRECTORY as u64;
-const TMPFILE: u64 = libc::O_TMPFILE as u64;
-const INSIDE: u64 = RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS | RESOLVE_NO_XDEV;
-// Missing from libc for Linux: <linux/fcntl.h> and <asm-generic/socket.h>, same on x86_64 and aarch64.
-const AT_EACCESS: c_int = 0x200;
+const DIRECTORY: OFlags = OFlags::PATH.union(OFlags::DIRECTORY);
+const INSIDE: ResolveFlags = ResolveFlags::BENEATH
+    .union(ResolveFlags::NO_SYMLINKS)
+    .union(ResolveFlags::NO_XDEV);
+// Missing from rustix and from libc for Linux: <asm-generic/socket.h>, same on x86_64 and aarch64.
 const SO_PEERGROUPS: c_int = 59;
 
 /// The supplementary groups of the process at the other end of `socket`.
@@ -54,18 +52,16 @@ pub(super) fn peer_groups(socket: RawFd) -> io::Result<Vec<u32>> {
 
 /// The supplementary groups of this process.
 pub(super) fn own_groups() -> io::Result<Vec<u32>> {
-    let status = std::fs::read_to_string("/proc/self/status")?;
-    let line = status.lines().find_map(|line| line.strip_prefix("Groups:"));
-    line.and_then(|ids| ids.split_whitespace().map(|id| id.parse().ok()).collect())
-        .ok_or_else(|| io::ErrorKind::InvalidData.into())
+    let groups = rustix::process::getgroups()?;
+    Ok(groups.into_iter().map(Gid::as_raw).collect())
 }
 
 /// Whether `peer` could reach `path`, which is `dir`, and create a file there itself (ADR 0025).
 ///
-/// A scoped thread takes the peer's groups and file-system IDs through raw system
-/// calls, which change only that thread, then walks the path and asks the kernel with
-/// `faccessat2`.
-/// Leaving UID 0 drops that thread's capability to override file permissions.
+/// A scoped thread takes the peer's groups and effective IDs, which the file-system IDs
+/// follow. rustix changes only the calling thread, unlike the C library. The thread then
+/// walks the path and asks the kernel. Leaving UID 0 drops its capabilities. The real ID
+/// stays root's, so the peer cannot signal it, and `accessat` cannot fall back to it.
 fn may_create(dir: &File, path: &str, peer: &Peer) -> Result<(), Reason> {
     let groups = peer.groups.as_deref().ok_or(Reason::TargetNotWritable)?;
     let mut wanted = groups.to_vec();
@@ -75,41 +71,30 @@ fn may_create(dir: &File, path: &str, peer: &Peer) -> Result<(), Reason> {
         own.sort_unstable();
         own == wanted
     });
-    let fd = dir.as_raw_fd();
-    let allowed = std::thread::scope(|scope| {
-        let check = scope.spawn(|| {
-            // SAFETY: each call takes plain integers or the live `groups` slice and changes only this thread.
-            unsafe {
-                if !keep_groups
-                    && libc::syscall(libc::SYS_setgroups, groups.len(), groups.as_ptr()) != 0
-                {
-                    return false;
-                }
-                libc::syscall(libc::SYS_setfsgid, peer.gid);
-                libc::syscall(libc::SYS_setfsuid, peer.uid);
-                // Each call returns the previous value, so repeating it reads back the current one.
-                if libc::syscall(libc::SYS_setfsgid, peer.gid) != c_long::from(peer.gid)
-                    || libc::syscall(libc::SYS_setfsuid, peer.uid) != c_long::from(peer.uid)
-                {
-                    return false;
-                }
-                // The descriptor came from root, so it says nothing about the directories above.
-                let reached = open(AT_FDCWD, path, PATH | DIRECTORY, RESOLVE_NO_SYMLINKS, 0)
-                    .and_then(|found| Ok(same_file(&found.metadata()?, &dir.metadata()?)));
-                if !reached.unwrap_or(false) {
-                    return false;
-                }
-                libc::syscall(
-                    libc::SYS_faccessat2,
-                    fd,
-                    c"".as_ptr(),
-                    libc::W_OK | libc::X_OK,
-                    AT_EACCESS | libc::AT_EMPTY_PATH,
-                ) == 0
-            }
-        });
-        check.join().unwrap_or(false)
-    });
+    let check = || -> io::Result<bool> {
+        if !keep_groups {
+            let groups: Vec<_> = groups.iter().copied().map(Gid::from_raw).collect();
+            rustix::thread::set_thread_groups(&groups)?;
+        }
+        rustix::thread::set_thread_res_gid(None, Gid::from_raw(peer.gid), None)?;
+        rustix::thread::set_thread_res_uid(None, Uid::from_raw(peer.uid), None)?;
+        // The kernel takes an ID of -1 as "no change", so read them back.
+        if rustix::process::getegid().as_raw() != peer.gid
+            || rustix::process::geteuid().as_raw() != peer.uid
+        {
+            return Ok(false);
+        }
+        // The descriptor came from root, so it says nothing about the directories above.
+        let found = open(CWD, path, DIRECTORY, ResolveFlags::NO_SYMLINKS, 0)?;
+        if !same_file(&found.metadata()?, &dir.metadata()?) {
+            return Ok(false);
+        }
+        let access = Access::WRITE_OK | Access::EXEC_OK;
+        rustix::fs::accessat(dir, ".", access, AtFlags::EACCESS)?;
+        Ok(true)
+    };
+    let allowed = std::thread::scope(|scope| scope.spawn(check).join());
+    let allowed = matches!(allowed, Ok(Ok(true)));
     allowed.then_some(()).ok_or(Reason::TargetNotWritable)
 }
 
@@ -117,34 +102,22 @@ fn same_file(a: &Metadata, b: &Metadata) -> bool {
     (a.dev(), a.ino()) == (b.dev(), b.ino())
 }
 
-fn open(dir: RawFd, name: &str, flags: u64, resolve: u64, mode: u64) -> io::Result<File> {
-    let name = CString::new(name)?;
-    // SAFETY: open_how is plain integers, so all zeroes is a valid value.
-    let mut how: libc::open_how = unsafe { std::mem::zeroed() };
-    how.flags = flags | libc::O_CLOEXEC as u64;
-    how.mode = mode;
-    how.resolve = resolve;
-    // SAFETY: openat2 takes a live C string and a live open_how of the given size.
-    let fd = unsafe {
-        libc::syscall(
-            libc::SYS_openat2,
-            dir,
-            name.as_ptr(),
-            &raw const how,
-            size_of::<libc::open_how>(),
-        )
-    };
-    if fd < 0 {
-        return Err(io::Error::last_os_error());
-    }
-    // SAFETY: A successful openat2 returns a new file descriptor owned by the caller.
-    Ok(unsafe { File::from_raw_fd(fd as RawFd) })
+fn open(
+    dir: impl AsFd,
+    name: &str,
+    flags: OFlags,
+    resolve: ResolveFlags,
+    mode: u32,
+) -> io::Result<File> {
+    let mode = Mode::from_raw_mode(mode);
+    let fd = rustix::fs::openat2(dir, name, flags | OFlags::CLOEXEC, mode, resolve)?;
+    Ok(fd.into())
 }
 
 /// Pin the configured key file without opening its data for reading.
 pub(super) fn key_file(path: &str) -> Result<File, Reason> {
-    let file =
-        open(AT_FDCWD, path, PATH, RESOLVE_NO_SYMLINKS, 0).map_err(|_| Reason::UnsafeKeyFile)?;
+    let file = open(CWD, path, OFlags::PATH, ResolveFlags::NO_SYMLINKS, 0)
+        .map_err(|_| Reason::UnsafeKeyFile)?;
     let meta = file.metadata().map_err(|_| Reason::UnsafeKeyFile)?;
     (meta.is_file()
         && meta.uid() == 0
@@ -224,14 +197,8 @@ fn mounts() -> Result<String, Reason> {
 
 /// The root directory of a dataset at its mountpoint, reached without symlinks.
 pub(super) fn mounted(mounted: &Mounted) -> Result<File, Reason> {
-    let dir = open(
-        AT_FDCWD,
-        &mounted.at,
-        PATH | DIRECTORY,
-        RESOLVE_NO_SYMLINKS,
-        0,
-    )
-    .map_err(|_| Reason::UnsafeFile)?;
+    let dir = open(CWD, &mounted.at, DIRECTORY, ResolveFlags::NO_SYMLINKS, 0)
+        .map_err(|_| Reason::UnsafeFile)?;
     zfs_mount(&dir, &mounted.at, &mounted.dataset)?;
     Ok(dir)
 }
@@ -246,16 +213,9 @@ fn live_directory(loc: &str, names: &RestoreNames<'_>) -> Result<(File, File), R
     if !loc.starts_with('/') {
         return Err(Reason::UnsafeFile);
     }
-    let live = open(AT_FDCWD, loc, PATH | DIRECTORY, RESOLVE_NO_SYMLINKS, 0)
-        .map_err(|_| Reason::UnsafeFile)?;
-    let dir = open(
-        live.as_raw_fd(),
-        names.directory,
-        PATH | DIRECTORY,
-        INSIDE,
-        0,
-    )
-    .map_err(|_| Reason::UnsafeFile)?;
+    let live =
+        open(CWD, loc, DIRECTORY, ResolveFlags::NO_SYMLINKS, 0).map_err(|_| Reason::UnsafeFile)?;
+    let dir = open(&live, names.directory, DIRECTORY, INSIDE, 0).map_err(|_| Reason::UnsafeFile)?;
     Ok((live, dir))
 }
 
@@ -274,10 +234,10 @@ fn inspect(
     let mounted = format!(".zfs/snapshot/{}", names.snapshot);
     // O_PATH may return the automount trigger instead of entering the snapshot mount.
     let snap_dir = open(
-        live.as_raw_fd(),
+        &live,
         &mounted,
-        RDONLY | DIRECTORY,
-        RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS,
+        OFlags::RDONLY | OFlags::DIRECTORY,
+        ResolveFlags::BENEATH | ResolveFlags::NO_SYMLINKS,
         0,
     )
     .map_err(|_| Reason::UnsafeFile)?;
@@ -287,16 +247,10 @@ fn inspect(
         return Err(Reason::UnsafeFile);
     }
 
-    let source_dir = open(
-        snap_dir.as_raw_fd(),
-        names.directory,
-        PATH | DIRECTORY,
-        INSIDE,
-        0,
-    )
-    .map_err(|_| Reason::UnsafeFile)?;
-    let source = open(source_dir.as_raw_fd(), names.source, PATH, INSIDE, 0)
-        .map_err(|_| Reason::UnsafeFile)?;
+    let source_dir =
+        open(&snap_dir, names.directory, DIRECTORY, INSIDE, 0).map_err(|_| Reason::UnsafeFile)?;
+    let source =
+        open(&source_dir, names.source, OFlags::PATH, INSIDE, 0).map_err(|_| Reason::UnsafeFile)?;
     let meta = source.metadata().map_err(|_| Reason::UnsafeFile)?;
     if !meta.is_file() || meta.mode() & 0o6000 != 0 {
         return Err(Reason::UnsafeFile);
@@ -304,7 +258,7 @@ fn inspect(
     if meta.size() > MAX_RESTORE_BYTES {
         return Err(Reason::FileTooLarge);
     }
-    match open(dir.as_raw_fd(), names.target, PATH, INSIDE, 0) {
+    match open(&dir, names.target, OFlags::PATH, INSIDE, 0) {
         Ok(_) => return Err(Reason::DestinationExists),
         Err(e) if e.kind() == io::ErrorKind::NotFound => (),
         Err(_) => return Err(Reason::UnsafeFile),
@@ -352,13 +306,9 @@ fn verify_metadata(meta: &Metadata, expected: &FileFacts) -> bool {
 
 fn prepare(file: &File, source: &Metadata, target: &FileFacts) -> io::Result<()> {
     fchown(file, Some(target.uid), Some(target.gid))?;
-    let fd = file.as_raw_fd();
-    // SAFETY: The descriptor is live and the attribute name is a static C string.
-    if unsafe { libc::fremovexattr(fd, c"system.posix_acl_access".as_ptr()) } != 0 {
-        let error = io::Error::last_os_error();
-        if !matches!(error.raw_os_error(), Some(libc::ENODATA | libc::EOPNOTSUPP)) {
-            return Err(error);
-        }
+    match rustix::fs::fremovexattr(file, c"system.posix_acl_access") {
+        Ok(()) | Err(Errno::NODATA | Errno::OPNOTSUPP) => {}
+        Err(error) => return Err(error.into()),
     }
     file.set_permissions(Permissions::from_mode(target.mode))?;
     file.set_times(FileTimes::new().set_modified(source.modified()?))?;
@@ -375,7 +325,6 @@ fn deadline_ok(deadline: Instant) -> Result<(), Reason> {
 
 pub(super) struct Staged {
     file: File,
-    target: CString,
     input: RestoreInput,
     location: String,
     parent: (u64, u64),
@@ -398,22 +347,10 @@ impl Staged {
         if !connected() {
             return Err(Reason::RestoreTimeout);
         }
-        // SAFETY: Both descriptors remain live and both path arguments are C strings.
-        if unsafe {
-            libc::linkat(
-                self.file.as_raw_fd(),
-                c"".as_ptr(),
-                dir.as_raw_fd(),
-                self.target.as_ptr(),
-                libc::AT_EMPTY_PATH,
-            )
-        } == 0
-        {
-            Ok(())
-        } else if io::Error::last_os_error().kind() == io::ErrorKind::AlreadyExists {
-            Err(Reason::DestinationExists)
-        } else {
-            Err(Reason::RestoreFailed)
+        match rustix::fs::linkat(&self.file, "", &dir, names.target, AtFlags::EMPTY_PATH) {
+            Ok(()) => Ok(()),
+            Err(Errno::EXIST) => Err(Reason::DestinationExists),
+            Err(_) => Err(Reason::RestoreFailed),
         }
     }
 }
@@ -445,9 +382,9 @@ fn stage_on(
     let failed = |_| Reason::RestoreFailed;
     // The pinned snapshot is immutable; its entry was checked with O_PATH before opening for data.
     let mut source = open(
-        opened.source_dir.as_raw_fd(),
+        &opened.source_dir,
         names.source,
-        RDONLY | NONBLOCK,
+        OFlags::RDONLY | OFlags::NONBLOCK,
         INSIDE,
         0,
     )
@@ -456,8 +393,14 @@ fn stage_on(
     if !meta.is_file() || meta.ino() != expected.inode || !verify_metadata(&meta, expected) {
         return Err(Reason::Stale);
     }
-    let mut copy =
-        open(opened.dir.as_raw_fd(), ".", TMPFILE | RDWR, INSIDE, 0o600).map_err(failed)?;
+    let mut copy = open(
+        &opened.dir,
+        ".",
+        OFlags::TMPFILE | OFlags::RDWR,
+        INSIDE,
+        0o600,
+    )
+    .map_err(failed)?;
     let mut buffer = vec![0_u8; 128 << 10];
     let mut read_back = vec![0_u8; buffer.len()];
     for size in chunks(expected.bytes, buffer.len()) {
@@ -482,7 +425,6 @@ fn stage_on(
     deadline_ok(deadline)?;
     Ok(Staged {
         file: copy,
-        target: CString::new(names.target).map_err(|_| Reason::BadRequest)?,
         input: input.clone(),
         location: location.into(),
         parent: (expected.directory_dev, expected.directory_inode),

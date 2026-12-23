@@ -1267,8 +1267,7 @@ pub async fn open_with(
     port: u16,
 ) -> axum::Router {
     std::fs::create_dir(dir).unwrap();
-    // SAFETY: getuid has no preconditions and cannot fail.
-    let uid = unsafe { libc::getuid() };
+    let (uid, _) = zino_system::host::ids();
     let grant = helper::resolve(&*nas, GRANT).await.unwrap();
     let listen = Listen {
         socket: dir.join("run").join("helper.sock"),

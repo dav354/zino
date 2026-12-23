@@ -10,6 +10,7 @@ use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
 
+use rustix::process::{Pid, Resource, Rlimit, Signal};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command;
 
@@ -24,24 +25,23 @@ pub const MAX_RECORDSIZE: &str = "/sys/module/zfs/parameters/zfs_max_recordsize"
 
 /// The real user and group ID of this process.
 pub fn ids() -> (u32, u32) {
-    // SAFETY: both calls take nothing and cannot fail.
-    unsafe { (libc::getuid(), libc::getgid()) }
+    let (uid, gid) = (rustix::process::getuid(), rustix::process::getgid());
+    (uid.as_raw(), gid.as_raw())
 }
 
 /// The user ID whose rights this process has, which `setuid` programs change.
 pub fn effective_uid() -> u32 {
-    // SAFETY: this call takes nothing and cannot fail.
-    unsafe { libc::geteuid() }
+    rustix::process::geteuid().as_raw()
 }
 
 /// A crash must not write a password or passphrase to disk.
 pub fn keep_out_of_core_dumps() {
-    let none = libc::rlimit {
-        rlim_cur: 0,
-        rlim_max: 0,
+    let none = Rlimit {
+        current: Some(0),
+        maximum: Some(0),
     };
-    // SAFETY: setrlimit reads one live rlimit. Lowering a limit is always allowed.
-    unsafe { libc::setrlimit(libc::RLIMIT_CORE, &raw const none) };
+    // Lowering a limit is always allowed.
+    let _ = rustix::process::setrlimit(Resource::Core, none);
 }
 
 /// Runs the verified CLI queries as the current, unprivileged user (ADR 0004).
@@ -126,9 +126,9 @@ pub async fn on_files(
         () = stop => {}
     }
     // SIGTERM lets rsync end its own processes too, unlike the SIGKILL of `Child::kill`.
-    if let Some(pid) = child.id() {
-        // SAFETY: nothing has waited for the child yet, so the ID is still its own.
-        unsafe { libc::kill(pid as libc::pid_t, libc::SIGTERM) };
+    // Nothing has waited for the child yet, so the ID is still its own.
+    if let Some(pid) = child.id().and_then(|pid| Pid::from_raw(pid as i32)) {
+        let _ = rustix::process::kill_process(pid, Signal::TERM);
     }
     let code = child.wait().await?.code();
     Ok(Ended {

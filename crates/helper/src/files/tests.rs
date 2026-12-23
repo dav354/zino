@@ -8,7 +8,14 @@ fn directory(mode: u32) -> (std::path::PathBuf, File) {
     let _ = std::fs::remove_dir_all(&path);
     std::fs::create_dir(&path).unwrap();
     std::fs::set_permissions(&path, Permissions::from_mode(mode)).unwrap();
-    let file = open(AT_FDCWD, path.to_str().unwrap(), PATH | DIRECTORY, 0, 0).unwrap();
+    let file = open(
+        CWD,
+        path.to_str().unwrap(),
+        DIRECTORY,
+        ResolveFlags::empty(),
+        0,
+    )
+    .unwrap();
     (path, file)
 }
 
@@ -48,7 +55,23 @@ fn a_restore_target_needs_the_peers_own_write_permission() {
         gid: me.gid + 1,
         ..me.clone()
     };
-    for peer in [unknown, more_groups, other_user, other_group] {
+    // The kernel would read these IDs as "keep the current one".
+    let no_user = Peer {
+        uid: u32::MAX,
+        ..me.clone()
+    };
+    let no_group = Peer {
+        gid: u32::MAX,
+        ..me.clone()
+    };
+    for peer in [
+        unknown,
+        more_groups,
+        other_user,
+        other_group,
+        no_user,
+        no_group,
+    ] {
         let found = may_create(&open_dir, open_path.to_str().unwrap(), &peer);
         assert_eq!(found, Err(Reason::TargetNotWritable), "{peer:?}");
     }

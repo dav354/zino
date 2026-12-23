@@ -30,9 +30,11 @@ futures-util = { version = "0.3", default-features = false, features = ["std"] }
 # The HTTP code below Axum, for connection limits (ADR 0042).
 hyper = { version = "1", default-features = false, features = ["http1", "server"] }
 hyper-util = { version = "0.1", default-features = false, features = ["http1", "server-graceful", "service", "tokio"] }
-# C library declarations for system calls (ADR 0027); already pulled in by Tokio.
+# What neither std nor rustix covers (ADR 0045); already pulled in by Tokio.
 libc = "0.2"
 proptest = { version = "1", default-features = false, features = ["std"] }
+# Safe Linux system calls (ADR 0045).
+rustix = { version = "1", default-features = false, features = ["fs", "net", "process", "std", "thread"] }
 serde = { version = "1", features = ["derive"] }
 # Raw values isolate a broken pool from the rest of the document.
 serde_json = { version = "1", features = ["raw_value"] }
