@@ -62,7 +62,7 @@ pub struct Observed {
 /// The state of `pool`, or `None` if it is not imported.
 pub fn observe(capture: Capture<'_>, pool: &str) -> Result<Option<Observed>, ReadError> {
     let found = task::pools(capture)?.remove(pool).transpose()?;
-    Ok(found.map(|p| summarize(p.guid, &p.tasks, p.damaged)))
+    Ok(found.map(|p| summarize(p.guid, &p.tasks, p.facts.damaged)))
 }
 
 /// The state from one pool's tasks, e.g. those the shared sampler holds.

@@ -159,7 +159,12 @@
     if (secs < 3600) return `${Math.floor(secs / 60)} min`;
     return `${Math.floor(secs / 3600)} h ${Math.floor(secs / 60) % 60} min`;
   };
-  const kinds = { scrub: "Scrub", resilver: "Resilver", trim: "TRIM" };
+  const kinds = {
+    scrub: "Scrub",
+    resilver: "Resilver",
+    trim: "TRIM",
+    expansion: "RAIDZ expansion",
+  };
   const origin = (o) =>
     o.type === "unit" ? o.unit : o.type === "external" ? "External" : unknown;
   const progress = (t) =>

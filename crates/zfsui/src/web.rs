@@ -370,7 +370,7 @@ async fn live_page<R: Runner, V: Verifier>(
     let site = app.site(shape(headers));
     let frame = |title| Frame::new(&found, site, uri.path().into(), title, panel);
     match target {
-        Target::Dashboard => view::dashboard(&found, frame("Pools".into())),
+        Target::Dashboard => view::dashboard(&found, frame("Pools".into()), &app.hub.facts()),
         Target::Settings => view::settings::settings(&found, frame("Settings".into())),
         Target::Pool(name) => {
             let maintenance = app
@@ -392,7 +392,15 @@ async fn live_page<R: Runner, V: Verifier>(
                 })
                 .collect();
             drop(history);
-            view::pool::pool(&found, frame(name.clone()), &name, maintenance, &disks)
+            let facts = app.hub.facts().remove(&name).unwrap_or_default();
+            view::pool::pool(
+                &found,
+                frame(name.clone()),
+                &name,
+                maintenance,
+                &disks,
+                &facts,
+            )
         }
         Target::Dataset(name) => {
             let snapshots =

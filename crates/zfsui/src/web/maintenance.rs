@@ -40,9 +40,10 @@ impl<R: Runner, V: Verifier> App<R, V> {
         if tasks.iter().any(|t| t.pool_guid != guid) {
             return None;
         }
+        let damaged = self.hub.facts().get(pool).is_some_and(|f| f.damaged);
         Some(Maintenance::new(
             pool,
-            &maintenance::summarize(guid, &tasks, self.hub.damaged(pool)),
+            &maintenance::summarize(guid, &tasks, damaged),
         ))
     }
 }

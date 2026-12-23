@@ -232,6 +232,7 @@ struct PoolPage<'a> {
     more: Vec<Action>,
     summary: Option<Row>,
     summary_note: Option<String>,
+    checkpoint: Option<String>,
     groups: &'a [Group],
     rows: Vec<&'a VdevRow>,
     topology_note: Option<String>,
@@ -249,6 +250,7 @@ pub(crate) fn pool(
     name: &str,
     maintenance: Option<Maintenance>,
     disks: &Disks,
+    facts: &crate::task::Facts,
 ) -> Response {
     let stale = &found.stale;
     let pools = reading(&found.pools, &stale.pools);
@@ -313,6 +315,7 @@ pub(crate) fn pool(
         name,
         summary: summary.map(|p| row(p, topology.data)),
         summary_note: pools.note("pools"),
+        checkpoint: facts.checkpoint.as_ref().map(super::checkpoint_text),
         icon: icon::POOL,
         rows: groups.iter().flat_map(|g| &g.rows).collect(),
         groups: &groups,

@@ -433,6 +433,31 @@ async fn data_errors_offer_a_scrub_of_the_damaged_files() {
         page.contains(button) && page.contains("Data errors: found"),
         "{page}"
     );
+    // A second server reads at once; the first one keeps its sample for ten seconds.
+    lab.recorder.edit(
+        Query::TaskStatus,
+        |doc| {
+            doc["pools"]["tank"]["checkpoint_stats"] =
+                serde_json::json!({"state": "EXISTS", "start_time": "1798052753", "space": "89088"})
+        },
+    );
+    let account = Account {
+        uid: 1000,
+        name: "alice".into(),
+    };
+    let app = App::with_timeouts(lab.recorder.clone(), Pam, account, 8080, IDLE, LIFETIME);
+    let other = router(app);
+    let signed_in = session(&other).await;
+    let (_, dashboard) = text(&other, "/", Some(&signed_in)).await;
+    assert!(dashboard.contains("tank has data errors"), "{dashboard}");
+    assert!(dashboard.contains("tank has a checkpoint"));
+    let (_, pool) = text(&other, "/pools/tank", Some(&signed_in)).await;
+    let pool = pool.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(pool.contains("Holds 87.0 KiB and blocks changes"), "{pool}");
+    lab.recorder.edit(Query::TaskStatus, |doc| {
+        doc["pools"]["tank"]["checkpoint_stats"] = serde_json::Value::Null
+    });
+
     let (_, page) = lab
         .post("/pools/tank/maintenance", Some(&cookie), "op=scrub.errors")
         .await;

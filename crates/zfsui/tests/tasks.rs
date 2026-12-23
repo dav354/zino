@@ -383,3 +383,71 @@ fn a_trim_counts_special_and_log_devices() {
         json!("ACTIVE");
     assert_eq!(trim(&doc.to_string()).state, State::Running);
 }
+
+fn pool_status(name: &str) -> &'static str {
+    match name {
+        "expanding" => include_str!(
+            "../../../tests/fixtures/proxmox-9.3/openzfs-2.4.4/pool-expanding-status.json"
+        ),
+        "expanded" => include_str!(
+            "../../../tests/fixtures/proxmox-9.3/openzfs-2.4.4/pool-expanded-status.json"
+        ),
+        _ => include_str!(
+            "../../../tests/fixtures/proxmox-9.3/openzfs-2.4.4/pool-checkpoint-status.json"
+        ),
+    }
+}
+
+#[test]
+fn a_raidz_expansion_is_a_task_beside_the_scrub() {
+    let running = task::parse(ok(pool_status("expanding"))).unwrap().tasks;
+    let [expansion] = running.as_slice() else {
+        panic!("{running:?}")
+    };
+    assert_eq!(
+        (expansion.kind, expansion.state),
+        (Kind::Expansion, State::Running)
+    );
+    assert_eq!(expansion.id, "expansion-8299654741743763421-1798052753");
+    assert_eq!(
+        (expansion.done_bytes, expansion.total_bytes),
+        (67_535_872, 315_102_208)
+    );
+    assert_eq!(expansion.ended_at, None);
+
+    let waiting = pool_status("expanding").replace(
+        r#""waiting_for_resilver": "0""#,
+        r#""waiting_for_resilver": "1""#,
+    );
+    let waiting = task::parse(ok(&waiting)).unwrap().tasks;
+    assert_eq!(waiting[0].state, State::Paused);
+
+    // The scrub that follows an expansion is separate, and nothing is left to move.
+    let done = task::parse(ok(pool_status("expanded"))).unwrap().tasks;
+    let kinds: Vec<_> = done.iter().map(|t| (t.kind, t.state)).collect();
+    assert_eq!(
+        kinds,
+        [
+            (Kind::Scrub, State::Completed),
+            (Kind::Expansion, State::Completed)
+        ]
+    );
+    assert_eq!(
+        (done[1].done_bytes, done[1].total_bytes),
+        (300_832_256, 300_832_256)
+    );
+    assert_eq!(done[1].ended_at, Some(1_798_052_763));
+}
+
+#[test]
+fn a_checkpoint_is_a_fact_of_the_pool() {
+    let reading = task::parse(ok(pool_status("checkpoint"))).unwrap();
+    assert_eq!(reading.tasks, []);
+    let checkpoint = reading.facts["classes"].checkpoint.as_ref().unwrap();
+    assert_eq!(
+        (checkpoint.since, checkpoint.bytes),
+        (Some(1_798_052_753), 89_088)
+    );
+    let without = task::parse(ok(pool_status("expanding"))).unwrap();
+    assert_eq!(without.facts["classes"], task::Facts::default());
+}

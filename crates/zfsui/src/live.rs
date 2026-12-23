@@ -3,7 +3,7 @@
 //! Nothing is stored durably. After a gap or a restart a client gets a
 //! snapshot built from a fresh reading (ADR 0016).
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, VecDeque};
 use std::fs::File;
 use std::io::Read;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -15,7 +15,7 @@ use tokio::sync::broadcast;
 use crate::format::rfc3339;
 use crate::host::{Query, Runner};
 use crate::metrics::unix_now;
-use crate::task::{self, Operation, Outcome, Reading, State, Task};
+use crate::task::{self, Facts, Operation, Outcome, Reading, State, Task};
 use crate::zpool::ReadError;
 
 /// Sampling interval while work is running or paused, and otherwise.
@@ -41,8 +41,7 @@ struct Inner {
     error: Option<ReadError>,
     /// Pools the last good reading could not describe.
     pool_errors: BTreeMap<String, ReadError>,
-    /// Pools that list data errors.
-    damaged: BTreeSet<String>,
+    facts: BTreeMap<String, Facts>,
     /// Changes applied through zfsui, oldest first.
     operations: VecDeque<Operation>,
     started: u64,
@@ -99,7 +98,7 @@ impl Hub {
                 observed_at: None,
                 error: None,
                 pool_errors: BTreeMap::new(),
-                damaged: BTreeSet::new(),
+                facts: BTreeMap::new(),
                 operations: VecDeque::new(),
                 started: 0,
                 log: VecDeque::new(),
@@ -146,8 +145,9 @@ impl Hub {
         self.lock().pool_errors.clone()
     }
 
-    pub fn damaged(&self, pool: &str) -> bool {
-        self.lock().damaged.contains(pool)
+    /// What the last good reading says about each pool besides its tasks.
+    pub fn facts(&self) -> BTreeMap<String, Facts> {
+        self.lock().facts.clone()
     }
 
     pub fn operations(&self) -> Vec<Operation> {
@@ -265,9 +265,9 @@ impl Hub {
             Ok(Reading {
                 tasks: fresh,
                 errors,
-                damaged,
+                facts,
             }) => {
-                inner.damaged = damaged;
+                inner.facts = facts;
                 let old = std::mem::take(&mut inner.tasks);
                 let mut next = BTreeMap::new();
                 for mut task in fresh {
@@ -317,7 +317,7 @@ impl Hub {
                     }
                 }
                 inner.pool_errors.clear();
-                inner.damaged.clear();
+                inner.facts.clear();
                 if inner.error != Some(error) {
                     inner.error = Some(error);
                     changes.push((

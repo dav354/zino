@@ -160,7 +160,7 @@ impl TaskRow {
                 let ops = match task.kind {
                     Kind::Scrub => &[Op::ScrubStart, Op::ScrubPause, Op::ScrubStop][..],
                     Kind::Trim => &[Op::TrimStart, Op::TrimSuspend, Op::TrimCancel],
-                    Kind::Resilver => &[],
+                    Kind::Resilver | Kind::Expansion => &[],
                 };
                 ops.iter()
                     .filter(|op| op.allowed(&observed))
@@ -248,6 +248,7 @@ fn kind_name(kind: Kind) -> &'static str {
         Kind::Scrub => "Scrub",
         Kind::Resilver => "Resilver",
         Kind::Trim => "TRIM",
+        Kind::Expansion => "RAIDZ expansion",
     }
 }
 
@@ -561,8 +562,24 @@ struct Problem {
     href: String,
 }
 
-/// Unhealthy and nearly full pools, in the order of the list.
-fn problems(found: &Discovery, rows: &[Row]) -> Vec<Problem> {
+/// Why an existing checkpoint matters.
+fn checkpoint_text(checkpoint: &task::Checkpoint) -> String {
+    let since = checkpoint.since.map_or(String::new(), |secs| {
+        let at = rfc3339(std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs));
+        format!("Exists since {at}. ")
+    });
+    format!(
+        "{since}Holds {} and blocks changes to the devices until it is discarded.",
+        iec(checkpoint.bytes)
+    )
+}
+
+/// What needs attention in each pool, in the order of the list.
+fn problems(
+    found: &Discovery,
+    rows: &[Row],
+    facts: &BTreeMap<String, task::Facts>,
+) -> Vec<Problem> {
     let status = reading(&found.status, &found.stale.status).data;
     let mut problems = Vec::new();
     for row in rows {
@@ -578,6 +595,22 @@ fn problems(found: &Discovery, rows: &[Row]) -> Vec<Problem> {
                 } else {
                     format!("{}.", members.join(", "))
                 },
+                href: row.href.clone(),
+            });
+        }
+        let facts = facts.get(&row.name);
+        if facts.is_some_and(|f| f.damaged) {
+            problems.push(Problem {
+                title: format!("{} has data errors", row.name),
+                text: "Some files or metadata could not be read. zpool status -v lists them."
+                    .into(),
+                href: row.href.clone(),
+            });
+        }
+        if let Some(checkpoint) = facts.and_then(|f| f.checkpoint.as_ref()) {
+            problems.push(Problem {
+                title: format!("{} has a checkpoint", row.name),
+                text: checkpoint_text(checkpoint),
                 href: row.href.clone(),
             });
         }
@@ -752,7 +785,11 @@ fn checks(found: &Discovery) -> Vec<Check> {
     checks
 }
 
-pub(crate) fn dashboard(found: &Discovery, frame: Frame<'_>) -> Response {
+pub(crate) fn dashboard(
+    found: &Discovery,
+    frame: Frame<'_>,
+    facts: &BTreeMap<String, task::Facts>,
+) -> Response {
     let pools = reading(&found.pools, &found.stale.pools);
     let topology = reading(&found.status, &found.stale.status).data;
     let mut rows: Vec<_> = pools
@@ -766,7 +803,7 @@ pub(crate) fn dashboard(found: &Discovery, frame: Frame<'_>) -> Response {
             .panel
             .rows
             .iter()
-            .find(|t| t.target == row.name && t.kind != "TRIM");
+            .find(|t| t.target == row.name && matches!(t.kind.as_str(), "Scrub" | "Resilver"));
         row.scan = scan.map_or_else(
             || "none on record".into(),
             |t| {
@@ -790,7 +827,7 @@ pub(crate) fn dashboard(found: &Discovery, frame: Frame<'_>) -> Response {
     }
     let page_data = Dashboard {
         nav: nav(found, None, false),
-        problems: problems(found, &rows),
+        problems: problems(found, &rows, facts),
         largest: largest(reading(&found.datasets, &found.stale.datasets).data),
         rows,
         note: pools.note("pools"),

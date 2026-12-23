@@ -342,6 +342,7 @@ fn write_task(out: &mut impl Write, task: &Task) -> io::Result<()> {
         Kind::Scrub => "scrub",
         Kind::Resilver => "resilver",
         Kind::Trim => "TRIM",
+        Kind::Expansion => "expansion",
     };
     let origin = match &task.origin {
         Origin::Unit(unit) => clean(unit),

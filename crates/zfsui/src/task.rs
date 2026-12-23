@@ -16,6 +16,8 @@ pub enum Kind {
     Scrub,
     Resilver,
     Trim,
+    /// A RAIDZ VDEV that takes in another disk.
+    Expansion,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -137,6 +139,8 @@ struct PoolStatus {
     pool_guid: String,
     scan_stats: Option<Object<Scan>>,
     error_count: Option<String>,
+    raidz_expand_stats: Option<Object<Expand>>,
+    checkpoint_stats: Option<Object<CheckpointStats>>,
     #[serde(deserialize_with = "unique_objects")]
     vdevs: BTreeMap<String, Node>,
     #[serde(flatten)]
@@ -157,6 +161,23 @@ struct Scan {
     scrub_pause: Option<String>,
     #[serde(default, deserialize_with = "unique_objects")]
     rebuild_stats: BTreeMap<String, Rebuild>,
+}
+
+#[derive(Deserialize)]
+struct Expand {
+    state: String,
+    start_time: String,
+    end_time: String,
+    to_reflow: String,
+    reflowed: String,
+    waiting_for_resilver: String,
+}
+
+#[derive(Deserialize)]
+struct CheckpointStats {
+    state: String,
+    start_time: String,
+    space: String,
 }
 
 #[derive(Deserialize)]
@@ -183,8 +204,8 @@ struct Node {
 pub struct Reading {
     pub tasks: Vec<Task>,
     pub errors: BTreeMap<String, ReadError>,
-    /// Pools that list data errors.
-    pub damaged: BTreeSet<String>,
+    /// What else native status says about each readable pool.
+    pub facts: BTreeMap<String, Facts>,
 }
 
 /// Decode `zpool status -jpt`. Origins start as unknown; see [`attribute`].
@@ -193,9 +214,7 @@ pub fn parse(capture: Capture<'_>) -> Result<Reading, ReadError> {
     for (name, pool) in pools(capture)? {
         match pool {
             Ok(pool) => {
-                if pool.damaged {
-                    reading.damaged.insert(name);
-                }
+                reading.facts.insert(name, pool.facts);
                 reading.tasks.extend(pool.tasks);
             }
             Err(error) => {
@@ -206,12 +225,26 @@ pub fn parse(capture: Capture<'_>) -> Result<Reading, ReadError> {
     Ok(reading)
 }
 
+/// Conditions of a pool that need attention without being work.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Facts {
+    /// Whether the pool lists data errors.
+    pub damaged: bool,
+    pub checkpoint: Option<Checkpoint>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Checkpoint {
+    pub since: Option<u64>,
+    /// Space that stays occupied until the checkpoint is discarded.
+    pub bytes: u64,
+}
+
 /// One imported pool and the work native status reports for it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PoolTasks {
     pub guid: u64,
-    /// Whether the pool lists data errors.
-    pub damaged: bool,
+    pub facts: Facts,
     pub tasks: Vec<Task>,
 }
 
@@ -245,6 +278,9 @@ fn pool_tasks(
         tasks.extend(rebuild_task(name, guid, &scan.rebuild_stats));
         tasks.extend(scan_task(name, guid, &scan)?);
     }
+    if let Some(Object(expand)) = &pool.raidz_expand_stats {
+        tasks.extend(expansion_task(name, guid, expand)?);
+    }
     let mut leaves = Vec::new();
     trim_leaves(name, root, root, guids, &mut leaves)?;
     // Spares hold no data and are never trimmed.
@@ -259,7 +295,10 @@ fn pool_tasks(
     };
     Ok(PoolTasks {
         guid,
-        damaged,
+        facts: Facts {
+            damaged,
+            checkpoint: checkpoint(pool.checkpoint_stats)?,
+        },
         tasks,
     })
 }
@@ -314,6 +353,44 @@ fn rebuild_task(pool: &str, guid: u64, rebuilds: &BTreeMap<String, Rebuild>) -> 
         guid,
         state,
     ))
+}
+
+fn expansion_task(pool: &str, guid: u64, expand: &Expand) -> Result<Option<Task>, ReadError> {
+    if expand.state == "NONE" {
+        return Ok(None);
+    }
+    let started = moment(&expand.start_time)?.ok_or(ReadError::InvalidOutput)?;
+    let state = match (
+        expand.state.as_str(),
+        decimal(&expand.waiting_for_resilver)?,
+    ) {
+        ("SCANNING", 0) => State::Running,
+        ("SCANNING", _) => State::Paused,
+        ("FINISHED", _) => State::Completed,
+        ("CANCELED", _) => State::Cancelled,
+        _ => State::Unknown,
+    };
+    let id = format!("expansion-{guid}-{started}");
+    let mut task = base(id, Kind::Expansion, pool, guid, state);
+    task.started_at = Some(started);
+    task.ended_at = moment(&expand.end_time)?.filter(|_| !state.is_active());
+    task.done_bytes = decimal(&expand.reflowed)?;
+    task.total_bytes = match state {
+        // The first estimate includes space that was freed meanwhile.
+        State::Completed => task.done_bytes,
+        _ => decimal(&expand.to_reflow)?,
+    };
+    Ok(Some(task))
+}
+
+fn checkpoint(stats: Option<Object<CheckpointStats>>) -> Result<Option<Checkpoint>, ReadError> {
+    let Some(Object(stats)) = stats.filter(|s| s.0.state != "NONE") else {
+        return Ok(None);
+    };
+    Ok(Some(Checkpoint {
+        since: moment(&stats.start_time)?,
+        bytes: decimal(&stats.space)?,
+    }))
 }
 
 fn scan_task(pool: &str, guid: u64, scan: &Scan) -> Result<Option<Task>, ReadError> {
@@ -449,7 +526,7 @@ pub fn unit_name(task: &Task) -> Option<String> {
     let template = match task.kind {
         Kind::Scrub => "zfs-scrub",
         Kind::Trim => "zfs-trim",
-        Kind::Resilver => return None,
+        Kind::Resilver | Kind::Expansion => return None,
     };
     Some(format!("{template}@{}.service", task.pool))
 }

@@ -1,0 +1,142 @@
+{
+  "output_version": {
+    "command": "zpool status",
+    "vers_major": 0,
+    "vers_minor": 1
+  },
+  "pools": {
+    "classes": {
+      "name": "classes",
+      "state": "ONLINE",
+      "pool_guid": "8299654741743763421",
+      "txg": "65",
+      "spa_version": "5000",
+      "zpl_version": "5",
+      "scan_stats": {
+        "function": "SCRUB",
+        "state": "FINISHED",
+        "start_time": "1798052763",
+        "end_time": "1798052764",
+        "to_examine": "315096064",
+        "examined": "315096064",
+        "skipped": "122880",
+        "processed": "0",
+        "errors": "0",
+        "bytes_per_scan": "0",
+        "pass_start": "1798052763",
+        "scrub_pause": "0",
+        "scrub_spent_paused": "0",
+        "issued_bytes_per_scan": "314973184",
+        "issued": "314973184"
+      },
+      "raidz_expand_stats": {
+        "name": "raidz1",
+        "state": "FINISHED",
+        "expanding_vdev": "0",
+        "start_time": "1798052753",
+        "end_time": "1798052763",
+        "to_reflow": "315185152",
+        "reflowed": "300832256",
+        "waiting_for_resilver": "0"
+      },
+      "vdevs": {
+        "classes": {
+          "name": "classes",
+          "vdev_type": "root",
+          "guid": "8299654741743763421",
+          "class": "normal",
+          "state": "ONLINE",
+          "alloc_space": "315185152",
+          "total_space": "2013265920",
+          "def_space": "1340866560",
+          "read_errors": "0",
+          "write_errors": "0",
+          "checksum_errors": "0",
+          "vdevs": {
+            "raidz1-0": {
+              "name": "raidz1-0",
+              "vdev_type": "raidz",
+              "guid": "15356071747571141103",
+              "class": "normal",
+              "state": "ONLINE",
+              "alloc_space": "315185152",
+              "total_space": "2013265920",
+              "def_space": "1340866560",
+              "rep_dev_size": "2013265920",
+              "read_errors": "0",
+              "write_errors": "0",
+              "checksum_errors": "0",
+              "vdevs": {
+                "/var/tmp/classes/a": {
+                  "name": "/var/tmp/classes/a",
+                  "vdev_type": "file",
+                  "guid": "10286596441710329308",
+                  "path": "/var/tmp/classes/a",
+                  "class": "normal",
+                  "state": "ONLINE",
+                  "rep_dev_size": "508035072",
+                  "phys_space": "536870912",
+                  "read_errors": "0",
+                  "write_errors": "0",
+                  "checksum_errors": "0",
+                  "slow_ios": "0",
+                  "trim_state": "UNTRIMMED",
+                  "trim_notsup": "0"
+                },
+                "/var/tmp/classes/b": {
+                  "name": "/var/tmp/classes/b",
+                  "vdev_type": "file",
+                  "guid": "10099129075861948483",
+                  "path": "/var/tmp/classes/b",
+                  "class": "normal",
+                  "state": "ONLINE",
+                  "rep_dev_size": "508035072",
+                  "phys_space": "536870912",
+                  "read_errors": "0",
+                  "write_errors": "0",
+                  "checksum_errors": "0",
+                  "slow_ios": "0",
+                  "trim_state": "UNTRIMMED",
+                  "trim_notsup": "0"
+                },
+                "/var/tmp/classes/c": {
+                  "name": "/var/tmp/classes/c",
+                  "vdev_type": "file",
+                  "guid": "5633249833911261063",
+                  "path": "/var/tmp/classes/c",
+                  "class": "normal",
+                  "state": "ONLINE",
+                  "rep_dev_size": "508035072",
+                  "phys_space": "536870912",
+                  "read_errors": "0",
+                  "write_errors": "0",
+                  "checksum_errors": "0",
+                  "slow_ios": "0",
+                  "trim_state": "UNTRIMMED",
+                  "trim_notsup": "0"
+                },
+                "/var/tmp/classes/d": {
+                  "name": "/var/tmp/classes/d",
+                  "vdev_type": "file",
+                  "guid": "7507782724251596571",
+                  "path": "/var/tmp/classes/d",
+                  "class": "normal",
+                  "state": "ONLINE",
+                  "rep_dev_size": "508035072",
+                  "phys_space": "536870912",
+                  "read_errors": "0",
+                  "write_errors": "0",
+                  "checksum_errors": "0",
+                  "slow_ios": "0",
+                  "trim_state": "UNTRIMMED",
+                  "trim_notsup": "0"
+                }
+              }
+            }
+          }
+        }
+      },
+      "error_count": "0"
+    }
+  }
+}
