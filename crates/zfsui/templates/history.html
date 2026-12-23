@@ -7,7 +7,7 @@
 {% if let Some(note) = note %}
 <p role="alert">{{ note }}</p>
 {% endif %} {% if !rows.is_empty() %}
-<table data-history>
+<table data-sortable data-section="history" data-history>
   <thead>
     <tr>
       <th>Time</th>

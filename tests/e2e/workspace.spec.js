@@ -1,3 +1,4 @@
+const { readFileSync } = require("node:fs");
 const { test, expect } = require("@playwright/test");
 const { background, contrast, expectReadable, roles } = require("./display");
 
@@ -1072,3 +1073,55 @@ test("the tree resizes by keyboard and never widens a narrow page", async ({
   await page.getByText("Storage", { exact: true }).click();
   await expect(page.getByRole("link", { name: "Dashboard" })).toBeVisible();
 });
+
+// Every page and one dialog, in both appearances and on a narrow screen.
+for (const [appearance, width] of [
+  ["light", 1280],
+  ["dark", 1280],
+  ["light", 400],
+]) {
+  test(`axe finds no barriers in ${appearance} at ${width} pixels`, async ({
+    browser,
+  }) => {
+    const rules = readFileSync(process.env.ZFSUI_AXE, "utf8");
+    const page = await browser.newPage({
+      colorScheme: appearance,
+      // Tall enough that nothing is half covered by a scrolling edge.
+      viewport: { width, height: 1600 },
+    });
+    const barriers = async (name) => {
+      await page.evaluate(rules);
+      const found = await page.evaluate(async () => {
+        const { violations } = await window.axe.run(document, {
+          runOnly: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"],
+        });
+        return violations.map((v) => [v.id, v.nodes.map((n) => n.html)]);
+      });
+      expect.soft(found, name).toEqual([]);
+    };
+    for (const path of [
+      "/",
+      "/settings",
+      "/history",
+      "/pools/demo-media",
+      "/pools/demo-backup",
+      photosPath,
+      `${photosPath}?tab=snapshots`,
+      "/datasets/demo-media/private",
+      "/snapshots/demo-media/photos@daily",
+      "/changes/create?dataset=demo-media",
+      "/changes/property?dataset=demo-media/photos&property=quota",
+      "/changes/snapshot?dataset=demo-media",
+    ]) {
+      await page.goto(path);
+      await barriers(path);
+    }
+    await page.goto(photosPath);
+    await page.locator("#more-actions summary").click();
+    await barriers("menu");
+    await page.getByRole("button", { name: "Destroy" }).click();
+    await expect(page.getByRole("dialog").locator("h1")).toBeVisible();
+    await barriers("dialog");
+    await page.close();
+  });
+}

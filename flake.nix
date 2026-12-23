@@ -106,6 +106,11 @@
             pkgs.qemu_kvm
             pkgs.xorriso
           ];
+          # Accessibility rules that the browser tests run inside each page (MPL-2.0).
+          ZFSUI_AXE = "${pkgs.fetchzip {
+            url = "https://registry.npmjs.org/axe-core/-/axe-core-4.11.0.tgz";
+            hash = "sha256-T9XZsrwRmLdMYp2TNhjlxH52uxmU4azrbv6jJDhHPO8=";
+          }}/axe.min.js";
         };
       };
     };
