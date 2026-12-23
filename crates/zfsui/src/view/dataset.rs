@@ -1,0 +1,628 @@
+//! The dataset page: header, toolbar and one tab per URL.
+
+use std::collections::BTreeMap;
+
+use askama::Template;
+use axum::http::StatusCode;
+use axum::response::Response;
+
+use super::icon::{self, Icon};
+use super::{Branch, Crumb, Frame, State, aria, href, missing, nav, notice, page, reading};
+use crate::change::Setting;
+use crate::dataset::{
+    Dataset, DatasetKind, DatasetProperties, Dependencies, Property, Settable, Snapshots,
+};
+use crate::discovery::Discovery;
+use crate::format::{iec, rfc3339};
+use crate::messages::{describe, explain, source};
+use crate::zpool::ReadError;
+
+/// A section of the dataset page, selected by `?tab=`. A path suffix could be a child dataset.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Tab {
+    Summary,
+    Properties,
+    Snapshots,
+    Encryption,
+}
+
+const TABS: [(Tab, &str, &str); 4] = [
+    (Tab::Summary, "summary", "Summary"),
+    (Tab::Properties, "properties", "Properties"),
+    (Tab::Snapshots, "snapshots", "Snapshots"),
+    (Tab::Encryption, "encryption", "Encryption"),
+];
+
+impl Tab {
+    /// The selected tab, Summary without a choice, or `None` for an unknown one.
+    pub(crate) fn from_query(query: Option<&str>) -> Option<Self> {
+        let chosen = query
+            .into_iter()
+            .flat_map(|q| q.split('&'))
+            .find_map(|pair| pair.strip_prefix("tab="));
+        match chosen {
+            None => Some(Self::Summary),
+            Some(id) => TABS.iter().find(|(_, i, _)| *i == id).map(|(tab, ..)| *tab),
+        }
+    }
+
+    fn href(self, dataset: &str) -> String {
+        let base = href("/datasets/", dataset);
+        match TABS.iter().find(|(tab, ..)| *tab == self) {
+            Some((_, id, _)) if self != Self::Summary => format!("{base}?tab={id}"),
+            _ => base,
+        }
+    }
+}
+
+struct TabLink {
+    label: &'static str,
+    href: String,
+    current: &'static str,
+    count: Option<usize>,
+}
+
+/// One toolbar entry. An unavailable one stays visible and says why.
+struct Action {
+    id: &'static str,
+    label: &'static str,
+    icon: Icon,
+    href: String,
+    /// Opens in the dialog; the others lead to their form on a tab.
+    dialog: bool,
+    reason: Option<String>,
+}
+
+struct Fact {
+    name: &'static str,
+    value: String,
+    bytes: Option<u64>,
+    source: Option<String>,
+}
+
+fn text(name: &'static str, value: impl Into<String>) -> Fact {
+    Fact {
+        name,
+        value: value.into(),
+        bytes: None,
+        source: None,
+    }
+}
+
+fn bytes(name: &'static str, value: u64) -> Fact {
+    Fact {
+        bytes: Some(value),
+        ..text(name, iec(value))
+    }
+}
+
+fn with_source(name: &'static str, property: &Property<String>) -> Fact {
+    Fact {
+        source: Some(source(&property.source)),
+        ..text(name, &property.value)
+    }
+}
+
+/// A byte property where zero means that no limit is set.
+fn limit(name: &'static str, value: u64, origin: &crate::dataset::Source) -> Fact {
+    Fact {
+        value: if value == 0 {
+            "none".into()
+        } else {
+            iec(value)
+        },
+        source: Some(source(origin)),
+        ..bytes(name, value)
+    }
+}
+
+/// How the space charged to a dataset splits up, as widths of a bar 1000 units wide.
+struct Space {
+    parts: Vec<Part>,
+    used: String,
+    available: String,
+}
+
+struct Part {
+    label: &'static str,
+    class: &'static str,
+    value: String,
+    x: u64,
+    width: u64,
+}
+
+impl Space {
+    fn new(dataset: &Dataset, snapshots: Option<u64>, children: u64) -> Self {
+        let used = dataset.used_bytes;
+        // Without the snapshot reading their share cannot be told apart.
+        let own = snapshots.map_or("Dataset and snapshots", |_| "This dataset");
+        let total = u128::from(used) + u128::from(dataset.available_bytes);
+        let snapshots = snapshots.unwrap_or(0).min(used);
+        let children = children.min(used - snapshots);
+        let mut x = 0;
+        let parts = [
+            (own, "data", used - snapshots - children),
+            ("Snapshots", "snapshots", snapshots),
+            ("Children", "children", children),
+            ("Available", "available", dataset.available_bytes),
+        ]
+        .into_iter()
+        .filter(|(.., bytes)| *bytes > 0)
+        .map(|(label, class, bytes)| {
+            // Never invisible: a small share still gets a sliver.
+            let share = u128::from(bytes) * 1000 / total.max(1);
+            let width = u64::try_from(share).unwrap_or(1000).max(4);
+            let part = Part {
+                label,
+                class,
+                value: iec(bytes),
+                x,
+                width,
+            };
+            x += width;
+            part
+        })
+        .collect();
+        Self {
+            parts,
+            used: iec(used),
+            available: iec(dataset.available_bytes),
+        }
+    }
+}
+
+struct SnapshotRow {
+    name: String,
+    created: String,
+    /// Empty when dependencies could not be read.
+    holds: String,
+    clones: String,
+}
+
+struct ChildRow {
+    label: String,
+    href: String,
+    kind: &'static str,
+    used: String,
+    available: String,
+    referenced: String,
+    state: State,
+}
+
+/// What the dataset page may offer, and why it offers nothing.
+pub(crate) struct Changes {
+    /// Why no form is offered, or where changes are allowed.
+    pub(crate) note: String,
+    pub(crate) allowed: bool,
+    pub(crate) dataset: String,
+    /// Properties that apply to this dataset's type.
+    pub(crate) settings: Vec<&'static str>,
+    /// A grant root can lose snapshots but not its live dataset.
+    pub(crate) allow_live_removal: bool,
+    /// Comparison and file restore need a mounted filesystem and the helper.
+    pub(crate) allow_compare: bool,
+    pub(crate) key_loaded: bool,
+    pub(crate) key_locked: bool,
+}
+
+/// Readings of the selected dataset that are taken with each page.
+pub(crate) struct Selection {
+    pub(crate) snapshots: Result<Snapshots, ReadError>,
+    pub(crate) dependencies: Result<Dependencies, ReadError>,
+    /// Read only for the Properties tab.
+    pub(crate) settable: Option<Result<BTreeMap<String, Settable>, ReadError>>,
+}
+
+#[derive(Template)]
+#[template(path = "dataset.html")]
+struct DatasetPage<'a> {
+    frame: Frame<'a>,
+    nav: Vec<Branch>,
+    name: &'a str,
+    kind: &'static str,
+    icon: Icon,
+    guid: String,
+    tab: Tab,
+    tabs: Vec<TabLink>,
+    actions: Vec<Action>,
+    /// The mount or key state, in words.
+    state: State,
+    space: Space,
+    facts: Vec<Fact>,
+    children: Vec<ChildRow>,
+    properties: Vec<Fact>,
+    encryption: Vec<Fact>,
+    encrypted: bool,
+    /// Another dataset that holds this one's key.
+    key_root: Option<(String, String)>,
+    note: Option<String>,
+    properties_note: Option<String>,
+    settable_note: Option<String>,
+    snapshots: Result<Vec<SnapshotRow>, String>,
+    dependencies_note: Option<String>,
+    changes: Changes,
+}
+
+fn kind(dataset: &Dataset) -> (&'static str, Icon) {
+    match dataset.kind {
+        DatasetKind::Filesystem { .. } => ("Filesystem", icon::FILESYSTEM),
+        DatasetKind::Volume { .. } => ("Volume", icon::VOLUME),
+    }
+}
+
+fn state(dataset: &Dataset, properties: Option<&DatasetProperties>) -> State {
+    let locked = properties
+        .filter(|p| p.guid == dataset.guid)
+        .and_then(|p| p.key_status.as_ref())
+        .is_some_and(|status| status.value == "unavailable");
+    let (text, class) = match dataset.kind {
+        _ if locked => ("Locked", "warn"),
+        DatasetKind::Filesystem { mounted: true, .. } => ("Mounted", "ok"),
+        DatasetKind::Filesystem { .. } => ("Not mounted", "off"),
+        DatasetKind::Volume { .. } => ("Block device", "off"),
+    };
+    State {
+        text: text.into(),
+        class,
+    }
+}
+
+fn actions(changes: &Changes, volume: bool, locked: bool, key_root: Option<&str>) -> Vec<Action> {
+    let name = changes.dataset.as_str();
+    let action = |id, label, icon, href: String, reason: Option<&str>| Action {
+        id,
+        label,
+        icon,
+        href,
+        dialog: false,
+        reason: if changes.allowed {
+            reason.map(str::to_owned)
+        } else {
+            Some(changes.note.clone())
+        },
+    };
+    let key = match key_root {
+        _ if changes.key_loaded || changes.key_locked => None,
+        None => Some("This dataset is not encrypted.".into()),
+        Some(root) if root == name => Some("The key status could not be read.".into()),
+        Some(root) => Some(format!(
+            "The key belongs to {root}. Load or unload it there."
+        )),
+    };
+    let parent = match (volume, locked) {
+        (true, _) => Some("A volume cannot have children."),
+        (_, true) => Some("Load the encryption key first."),
+        _ => None,
+    };
+    let root = (!changes.allow_live_removal)
+        .then_some("This is the root of the subtree open for changes. It cannot be destroyed.");
+    let on = |tab: Tab, form: &str| format!("{}#{form}", tab.href(name));
+    vec![
+        Action {
+            dialog: true,
+            ..action(
+                "create",
+                "Create dataset",
+                icon::PLUS,
+                super::create::href(name),
+                parent,
+            )
+        },
+        action(
+            "snapshot",
+            "Take snapshot",
+            icon::CAMERA,
+            on(Tab::Snapshots, "snapshot"),
+            None,
+        ),
+        action(
+            "property",
+            "Edit property",
+            icon::SLIDERS,
+            on(Tab::Properties, "property"),
+            None,
+        ),
+        action(
+            "key",
+            if changes.key_locked {
+                "Load key"
+            } else {
+                "Manage key"
+            },
+            icon::LOCK,
+            on(Tab::Encryption, "key"),
+            key.as_deref(),
+        ),
+        action(
+            "destroy",
+            "Destroy",
+            icon::TRASH,
+            on(Tab::Summary, "destroy"),
+            root,
+        ),
+    ]
+}
+
+/// Direct children in name order.
+fn children(
+    datasets: &BTreeMap<String, Dataset>,
+    properties: Option<&BTreeMap<String, DatasetProperties>>,
+    parent: &str,
+) -> Vec<ChildRow> {
+    datasets
+        .iter()
+        .filter_map(|(name, dataset)| {
+            let label = name.strip_prefix(parent)?.strip_prefix('/')?;
+            (!label.contains('/')).then(|| ChildRow {
+                label: label.into(),
+                href: href("/datasets/", name),
+                kind: kind(dataset).0,
+                used: iec(dataset.used_bytes),
+                available: iec(dataset.available_bytes),
+                referenced: iec(dataset.referenced_bytes),
+                state: state(dataset, properties.and_then(|p| p.get(name))),
+            })
+        })
+        .collect()
+}
+
+/// Facts of the Summary tab.
+fn facts(dataset: &Dataset, dependencies: Option<&Dependencies>) -> Vec<Fact> {
+    let mut facts = match &dataset.kind {
+        DatasetKind::Filesystem {
+            mounted,
+            mountpoint,
+        } => vec![
+            text("mounted", if *mounted { "yes" } else { "no" }),
+            with_source("mountpoint", mountpoint),
+        ],
+        DatasetKind::Volume { size_bytes } => vec![Fact {
+            source: Some(source(&size_bytes.source)),
+            ..bytes("volsize", size_bytes.value)
+        }],
+    };
+    facts.extend([
+        bytes("used", dataset.used_bytes),
+        bytes("available", dataset.available_bytes),
+        bytes("referenced", dataset.referenced_bytes),
+    ]);
+    if let Some(deps) = dependencies {
+        facts.push(bytes("usedbysnapshots", deps.used_by_snapshots));
+        facts.extend(deps.origin.as_ref().map(|origin| text("origin", origin)));
+        facts.extend(
+            deps.encryption_root
+                .as_ref()
+                .map(|root| text("encryptionroot", root)),
+        );
+    }
+    facts
+}
+
+/// Rows of the Properties tab: the shared reading, then what a change may set.
+fn settings(props: &DatasetProperties, settable: Option<&Settable>) -> Vec<Fact> {
+    let mut rows = vec![with_source("compression", &props.compression)];
+    rows.extend(
+        props
+            .quota_bytes
+            .as_ref()
+            .map(|quota| limit("quota", quota.value, &quota.source)),
+    );
+    for setting in [Setting::Reservation, Setting::Recordsize, Setting::Atime] {
+        let Some(property) = settable.and_then(|s| s.values.get(&setting)) else {
+            continue;
+        };
+        rows.push(match (setting, property.value.parse()) {
+            (Setting::Atime, _) | (_, Err(_)) => with_source(setting.name(), property),
+            (_, Ok(value)) => limit(setting.name(), value, &property.source),
+        });
+    }
+    rows
+}
+
+fn snapshot_rows(
+    snapshots: Result<Snapshots, ReadError>,
+    dependencies: Option<&Dependencies>,
+) -> Result<Vec<SnapshotRow>, String> {
+    let rows = snapshots.map_err(|error| {
+        format!(
+            "Could not read snapshots: {}. {}",
+            describe(error),
+            explain(error)
+        )
+    })?;
+    Ok(rows
+        .into_iter()
+        .map(|(name, time)| {
+            let (holds, clones) = match dependencies.map(|d| d.snapshots.get(&name)) {
+                None => ("unknown".into(), "unknown".into()),
+                Some(None) => ("0".into(), String::new()),
+                Some(Some(s)) => (s.holds.to_string(), s.clones.join(", ")),
+            };
+            SnapshotRow {
+                created: rfc3339(time),
+                name,
+                holds,
+                clones,
+            }
+        })
+        .collect())
+}
+
+fn crumbs(name: &str) -> Vec<Crumb> {
+    let (pool, _) = name.split_once('/').unwrap_or((name, ""));
+    let mut crumbs = vec![Crumb {
+        label: format!("Pool {pool}"),
+        href: href("/pools/", pool),
+    }];
+    crumbs.extend(name.match_indices('/').map(|(end, _)| Crumb {
+        label: name[..end].rsplit('/').next().unwrap_or(name).into(),
+        href: href("/datasets/", &name[..end]),
+    }));
+    crumbs
+}
+
+pub(crate) fn dataset(
+    found: &Discovery,
+    mut frame: Frame<'_>,
+    name: &str,
+    tab: Option<Tab>,
+    selection: Selection,
+    changes: Changes,
+) -> Response {
+    let stale = &found.stale;
+    let datasets = reading(&found.datasets, &stale.datasets);
+    let properties = reading(&found.properties, &stale.properties);
+    let Some(dataset) = datasets.data.and_then(|d| d.get(name)) else {
+        return match datasets.data {
+            Some(_) => missing(found, frame, "Dataset", name),
+            None => {
+                let message = datasets.note("datasets").unwrap_or_default();
+                notice(
+                    found,
+                    frame,
+                    StatusCode::BAD_GATEWAY,
+                    format!("Dataset {name}"),
+                    message,
+                )
+            }
+        };
+    };
+    let Some(tab) = tab else {
+        return notice(
+            found,
+            frame,
+            StatusCode::NOT_FOUND,
+            "Tab not found".into(),
+            format!("Dataset {name} has no such tab."),
+        );
+    };
+    let dependencies = selection.dependencies.as_ref().ok();
+    let mut properties_note = properties.note("dataset properties");
+    // Same name, different GUID: never attach another dataset's values.
+    let other =
+        "The property reading describes a different dataset with this name. Refresh to try again.";
+    let props = properties.data.and_then(|p| p.get(name));
+    if props.is_some_and(|p| p.guid != dataset.guid) {
+        properties_note = Some(other.into());
+    }
+    let props = props.filter(|p| p.guid == dataset.guid);
+    let (settable, settable_note) = match &selection.settable {
+        None => (None, None),
+        Some(Ok(all)) => match all.get(name).filter(|s| s.guid == dataset.guid) {
+            Some(settable) => (Some(settable), None),
+            None => (None, Some(other.into())),
+        },
+        Some(Err(error)) => (
+            None,
+            Some(format!(
+                "Could not read further properties: {}. {}",
+                describe(*error),
+                explain(*error)
+            )),
+        ),
+    };
+    let volume = matches!(dataset.kind, DatasetKind::Volume { .. });
+    let key_root = dependencies.and_then(|d| d.encryption_root.as_deref());
+    let mut encryption = Vec::new();
+    if let Some(props) = props {
+        encryption.push(with_source("encryption", &props.encryption));
+        encryption.extend(
+            props
+                .key_status
+                .as_ref()
+                .map(|s| with_source("keystatus", s)),
+        );
+    }
+    encryption.extend(key_root.map(|root| text("encryptionroot", root)));
+    let state = state(dataset, props);
+    let locked = state.text == "Locked";
+    let snapshots = snapshot_rows(selection.snapshots, dependencies);
+    let (kind, icon) = kind(dataset);
+    let child_bytes = datasets
+        .data
+        .into_iter()
+        .flatten()
+        .filter(|(child, _)| {
+            let rest = child.strip_prefix(name).and_then(|c| c.strip_prefix('/'));
+            rest.is_some_and(|rest| !rest.contains('/'))
+        })
+        .map(|(_, child)| child.used_bytes)
+        .sum();
+    let actions = actions(&changes, volume, locked, key_root);
+    frame.path = tab.href(name);
+    frame.crumbs = crumbs(name);
+    let page_data = DatasetPage {
+        nav: nav(found, Some(name), true),
+        name,
+        kind,
+        icon,
+        guid: dataset.guid.to_string(),
+        tab,
+        tabs: TABS
+            .into_iter()
+            .map(|(other, _, label)| TabLink {
+                label,
+                href: other.href(name),
+                current: aria(other == tab),
+                count: (other == Tab::Snapshots)
+                    .then(|| snapshots.as_ref().ok().map(Vec::len))
+                    .flatten(),
+            })
+            .collect(),
+        actions,
+        state,
+        space: Space::new(
+            dataset,
+            dependencies.map(|d| d.used_by_snapshots),
+            child_bytes,
+        ),
+        facts: facts(dataset, dependencies),
+        children: datasets
+            .data
+            .map(|all| children(all, properties.data, name))
+            .unwrap_or_default(),
+        properties: props.map(|p| settings(p, settable)).unwrap_or_default(),
+        encryption,
+        encrypted: props.is_some_and(|p| p.encryption.value != "off"),
+        key_root: key_root
+            .filter(|root| *root != name)
+            .map(|root| (root.to_owned(), Tab::Encryption.href(root))),
+        note: datasets.note("datasets"),
+        properties_note,
+        settable_note,
+        snapshots,
+        dependencies_note: selection.dependencies.as_ref().err().map(|error| {
+            format!(
+                "Could not read clones, holds and encryption: {}. {}",
+                describe(*error),
+                explain(*error)
+            )
+        }),
+        changes,
+        frame,
+    };
+    page(StatusCode::OK, &page_data)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_tab_never_shares_a_url_with_a_child_dataset() {
+        assert_eq!(Tab::from_query(None), Some(Tab::Summary));
+        assert_eq!(
+            Tab::from_query(Some("a=b&tab=snapshots")),
+            Some(Tab::Snapshots)
+        );
+        assert_eq!(Tab::from_query(Some("tab=other")), None);
+        for (tab, ..) in TABS {
+            let url = tab.href("tank/my data");
+            let (path, query) = url
+                .split_once('?')
+                .map_or((&*url, None), |(p, q)| (p, Some(q)));
+            assert_eq!(path, "/datasets/tank/my%20data");
+            assert_eq!(Tab::from_query(query), Some(tab));
+        }
+    }
+}

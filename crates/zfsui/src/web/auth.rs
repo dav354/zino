@@ -9,9 +9,10 @@ use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Redirect, Response};
 use serde::Deserialize;
 
-use super::{App, COOKIE, Verifier, page, token, unauthenticated};
+use super::{App, COOKIE, Verifier, shape, token, unauthenticated};
 use crate::host::Runner;
 use crate::pam::{LoginError, Password};
+use crate::view::{Shape, expired, page};
 
 #[derive(Template)]
 #[template(path = "login.html")]
@@ -114,6 +115,8 @@ pub(super) async fn keepalive<R: Runner, V: Verifier>(
 pub(crate) struct WriteSession {
     pub(crate) token: String,
     pub(crate) socket: std::path::PathBuf,
+    /// Which part of the page to answer with; presentation only.
+    pub(crate) shape: Shape,
 }
 
 impl<R: Runner, V: Verifier> axum::extract::FromRequestParts<Arc<App<R, V>>> for WriteSession {
@@ -123,15 +126,17 @@ impl<R: Runner, V: Verifier> axum::extract::FromRequestParts<Arc<App<R, V>>> for
         parts: &mut axum::http::request::Parts,
         app: &Arc<App<R, V>>,
     ) -> Result<Self, Self::Rejection> {
+        let shape = shape(&parts.headers);
         let token = token(&parts.headers)
             .filter(|_| app.signed_in(&parts.headers))
-            .ok_or_else(unauthenticated)?;
+            .ok_or_else(|| expired(shape))?;
         let socket = app.writes.get().ok_or_else(|| {
             (StatusCode::FORBIDDEN, "serve runs with --read-only.\n").into_response()
         })?;
         Ok(Self {
             token: token.to_owned(),
             socket: socket.clone(),
+            shape,
         })
     }
 }

@@ -1,26 +1,83 @@
 //! Server-rendered pages shared by `serve` and `demo`. The URL holds the selection.
 
 use askama::Template;
-use axum::http::StatusCode;
-use axum::response::Response;
+use axum::http::{HeaderValue, StatusCode};
+use axum::response::{Html, IntoResponse, Response};
 
 use crate::PoolSummary;
-use crate::dataset::{DatasetKind, Property};
+use crate::change::in_subtree;
+use crate::dataset::DatasetKind;
 use crate::discovery::{Discovery, Kept, Observation, Vdev};
 use crate::format::{duration, iec, rfc3339};
 use crate::maintenance::{OPS, Observed, Op, describe as describe_observed};
-use crate::messages::{describe, explain, source};
+use crate::messages::{describe, explain};
 use crate::task::{Entry, Kind, Origin, Task};
-use crate::web::page;
 use crate::zpool::ReadError;
+use icon::Icon;
 
-/// Header and refresh line. `user` is `None` only in the demo.
+pub(crate) mod create;
+pub(crate) mod dataset;
+mod icon;
+
+/// Which part of a page a request asked for. Never what it is allowed to do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Shape {
+    /// The full document; the only shape without scripts.
+    Page,
+    /// Tree and main part, below the header and above the task panel.
+    Workspace,
+    /// The main part alone, inside the open dialog.
+    Dialog,
+}
+
+/// Who is looking at which host, and which part of the page they need.
+#[derive(Clone, Copy)]
+pub(crate) struct Site<'a> {
+    pub(crate) host: &'a str,
+    /// `None` only in the demo.
+    pub(crate) user: Option<&'a str>,
+    pub(crate) shape: Shape,
+}
+
+pub(crate) fn page(status: StatusCode, template: &impl Template) -> Response {
+    match template.render() {
+        Ok(html) => (status, Html(html)).into_response(),
+        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
+}
+
+/// Shown instead of a result when the session ended: a page, or the content of the dialog.
+#[derive(Template)]
+#[template(path = "expired.html")]
+struct Expired {
+    full: bool,
+}
+
+/// The request had no valid session, so nothing was planned or applied.
+pub(crate) fn expired(shape: Shape) -> Response {
+    let full = shape != Shape::Dialog;
+    let mut response = page(StatusCode::UNAUTHORIZED, &Expired { full });
+    if shape == Shape::Workspace {
+        // HTMX then leaves the page instead of swapping this answer in.
+        let login = HeaderValue::from_static("/login");
+        response.headers_mut().insert("hx-redirect", login);
+    }
+    response
+}
+
+/// Header, breadcrumb and refresh line.
 pub(crate) struct Frame<'a> {
-    user: Option<&'a str>,
+    site: Site<'a>,
+    crumbs: Vec<Crumb>,
     observed: Option<String>,
     path: String,
     title: String,
     panel: Panel,
+}
+
+struct Crumb {
+    label: String,
+    href: String,
 }
 
 /// The task panel below every page, rendered from the shared snapshot.
@@ -199,18 +256,44 @@ fn aria(current: bool) -> &'static str {
     if current { "page" } else { "false" }
 }
 
-struct NavItem {
+/// A tree entry that renders its descendants inside itself.
+#[derive(Template)]
+#[template(path = "branch.html")]
+struct Branch {
+    name: String,
     label: String,
     href: String,
-    depth: usize,
+    icon: Icon,
     /// `aria-current` value: "page" or "false".
     current: &'static str,
+    /// Whether scripts may swap the target in place instead of loading a page.
+    swap: bool,
+    /// Health of a pool or a missing key, in words.
+    state: Option<State>,
+    children: Vec<Branch>,
+}
+
+struct State {
+    text: String,
+    class: &'static str,
+}
+
+/// The class that colors a pool or device state; the text always accompanies it.
+fn health(state: &str) -> &'static str {
+    match state {
+        "ONLINE" => "ok",
+        "DEGRADED" => "warn",
+        "OFFLINE" | "REMOVED" => "off",
+        _ => "bad",
+    }
 }
 
 /// Pools, then their child datasets in component order (not byte order).
-fn nav(found: &Discovery, selected: Option<&str>) -> Vec<NavItem> {
+/// `swap` allows in-place navigation, which only dataset pages support so far.
+fn nav(found: &Discovery, selected: Option<&str>, swap: bool) -> Vec<Branch> {
     let pools = reading(&found.pools, &found.stale.pools);
     let datasets = reading(&found.datasets, &found.stale.datasets);
+    let properties = reading(&found.properties, &found.stale.properties);
     let mut names: Vec<&str> = match pools.data {
         Some(pools) => pools.iter().map(|p| p.name.as_str()).collect(),
         None => datasets
@@ -222,41 +305,83 @@ fn nav(found: &Discovery, selected: Option<&str>) -> Vec<NavItem> {
             .collect(),
     };
     names.dedup();
-    let mut children: Vec<&str> = datasets
+    let mut children: Vec<_> = datasets
         .data
         .into_iter()
-        .flat_map(|d| d.keys())
-        .filter(|n| n.contains('/'))
-        .map(String::as_str)
+        .flatten()
+        .filter(|(name, _)| name.contains('/'))
         .collect();
-    children.sort_by(|a, b| a.split('/').cmp(b.split('/')));
-    let mut items = Vec::new();
-    for pool in names {
-        items.push(NavItem {
-            label: pool.into(),
-            href: href("/pools/", pool),
-            depth: 0,
-            current: aria(selected == Some(pool)),
-        });
-        for name in children
-            .iter()
-            .filter(|n| n.split('/').next() == Some(pool))
-        {
-            items.push(NavItem {
-                label: name.rsplit('/').next().unwrap_or(name).into(),
-                href: href("/datasets/", name),
-                depth: name.matches('/').count(),
-                current: aria(selected == Some(*name)),
-            });
-        }
+    children.sort_by(|a, b| a.0.split('/').cmp(b.0.split('/')));
+    names
+        .into_iter()
+        .map(|pool| {
+            let health = pools
+                .data
+                .and_then(|p| p.iter().find(|p| p.name == pool))
+                .filter(|p| p.health != "ONLINE")
+                .map(|p| State {
+                    text: p.health.to_lowercase(),
+                    class: health(&p.health),
+                });
+            // Ancestors of the next entry, outermost first.
+            let mut open = vec![Branch {
+                name: pool.into(),
+                label: pool.into(),
+                href: href("/pools/", pool),
+                icon: icon::POOL,
+                current: aria(selected == Some(pool)),
+                swap: false,
+                state: health,
+                children: Vec::new(),
+            }];
+            for (name, dataset) in children.iter().filter(|(n, _)| in_subtree(n, pool)) {
+                while open.len() > 1 && open.last().is_some_and(|b| !in_subtree(name, &b.name)) {
+                    close(&mut open);
+                }
+                let locked = properties
+                    .data
+                    .and_then(|p| p.get(*name))
+                    .filter(|p| p.guid == dataset.guid)
+                    .and_then(|p| p.key_status.as_ref())
+                    .is_some_and(|status| status.value == "unavailable");
+                open.push(Branch {
+                    name: (*name).clone(),
+                    label: name.rsplit('/').next().unwrap_or(name).into(),
+                    href: href("/datasets/", name),
+                    icon: match dataset.kind {
+                        DatasetKind::Filesystem { .. } => icon::FILESYSTEM,
+                        DatasetKind::Volume { .. } => icon::VOLUME,
+                    },
+                    current: aria(selected == Some(name.as_str())),
+                    swap,
+                    state: locked.then(|| State {
+                        text: "locked".into(),
+                        class: "off",
+                    }),
+                    children: Vec::new(),
+                });
+            }
+            while open.len() > 1 {
+                close(&mut open);
+            }
+            open.remove(0)
+        })
+        .collect()
+}
+
+/// Move the innermost open branch into its parent.
+fn close(open: &mut Vec<Branch>) {
+    if let Some(done) = open.pop()
+        && let Some(parent) = open.last_mut()
+    {
+        parent.children.push(done);
     }
-    items
 }
 
 impl<'a> Frame<'a> {
     pub(crate) fn new(
         found: &Discovery,
-        user: Option<&'a str>,
+        site: Site<'a>,
         path: String,
         title: String,
         panel: Panel,
@@ -266,7 +391,8 @@ impl<'a> Frame<'a> {
             Observation::Demo => None,
         };
         Self {
-            user,
+            site,
+            crumbs: Vec::new(),
             observed,
             path,
             title,
@@ -276,6 +402,18 @@ impl<'a> Frame<'a> {
 
     fn current(&self) -> &'static str {
         aria(self.path == "/")
+    }
+
+    fn page(&self) -> bool {
+        self.site.shape == Shape::Page
+    }
+
+    fn dialog(&self) -> bool {
+        self.site.shape == Shape::Dialog
+    }
+
+    fn demo(&self) -> bool {
+        self.site.user.is_none()
     }
 }
 
@@ -290,7 +428,7 @@ pub(crate) struct Row {
     href: String,
     guid: String,
     health: String,
-    healthy: bool,
+    class: &'static str,
     size_bytes: u64,
     allocated_bytes: u64,
     free_bytes: u64,
@@ -306,7 +444,7 @@ impl From<&PoolSummary> for Row {
             href: href("/pools/", &pool.name),
             guid: pool.guid.to_string(),
             health: pool.health.clone(),
-            healthy: pool.health == "ONLINE",
+            class: health(&pool.health),
             size: iec(pool.size_bytes),
             allocated: iec(pool.allocated_bytes),
             free: iec(pool.free_bytes),
@@ -321,7 +459,7 @@ impl From<&PoolSummary> for Row {
 #[template(path = "dashboard.html")]
 struct Dashboard<'a> {
     frame: Frame<'a>,
-    nav: Vec<NavItem>,
+    nav: Vec<Branch>,
     rows: Vec<Row>,
     note: Option<String>,
     stale: bool,
@@ -353,7 +491,7 @@ pub(crate) fn dashboard(found: &Discovery, frame: Frame<'_>) -> Response {
         reading(&found.properties, &stale.properties).check("Dataset properties", available()),
     ]);
     let page_data = Dashboard {
-        nav: nav(found, None),
+        nav: nav(found, None, false),
         rows: pools.data.into_iter().flatten().map(Row::from).collect(),
         note: pools.note("pools"),
         stale: pools.since.is_some(),
@@ -367,7 +505,7 @@ struct VdevRow {
     name: String,
     kind: String,
     state: String,
-    healthy: bool,
+    class: &'static str,
     depth: usize,
 }
 
@@ -376,7 +514,7 @@ fn flatten(vdev: &Vdev, depth: usize, rows: &mut Vec<VdevRow>) {
         name: vdev.name.clone(),
         kind: vdev.vdev_type.clone(),
         state: vdev.state.clone(),
-        healthy: vdev.state == "ONLINE",
+        class: health(&vdev.state),
         depth,
     });
     for child in vdev.vdevs.values() {
@@ -389,7 +527,7 @@ fn flatten(vdev: &Vdev, depth: usize, rows: &mut Vec<VdevRow>) {
 struct PoolPage<'a> {
     frame: Frame<'a>,
     maintenance: Option<Maintenance>,
-    nav: Vec<NavItem>,
+    nav: Vec<Branch>,
     name: &'a str,
     summary: Option<Row>,
     summary_note: Option<String>,
@@ -406,7 +544,7 @@ struct PoolPage<'a> {
 #[template(path = "notice.html")]
 struct Notice<'a> {
     frame: Frame<'a>,
-    nav: Vec<NavItem>,
+    nav: Vec<Branch>,
     heading: String,
     message: String,
 }
@@ -418,7 +556,7 @@ fn notice(
     heading: String,
     message: String,
 ) -> Response {
-    let nav = nav(found, None);
+    let nav = nav(found, None, false);
     page(
         status,
         &Notice {
@@ -505,6 +643,46 @@ pub(crate) struct Outcome {
     pub(crate) repeat_passphrase: bool,
     /// Offer a fresh preview of this operation.
     pub(crate) retry: Option<Control>,
+    /// Return to the form with the reviewed values.
+    pub(crate) edit: Option<Edit>,
+    /// A dataset this change created, linked from its result.
+    pub(crate) created: Option<String>,
+    /// How far a dataset change got; `None` for a plain reading.
+    pub(crate) step: Option<Step>,
+}
+
+/// The steps of every reviewed change.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Step {
+    Configure,
+    Review,
+    Result,
+}
+
+impl Step {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Configure => "configure",
+            Self::Review => "review",
+            Self::Result => "result",
+        }
+    }
+
+    /// Every step with its `aria-current` value.
+    fn list(self) -> [(&'static str, &'static str); 3] {
+        [
+            ("Configure", Self::Configure),
+            ("Review", Self::Review),
+            ("Result", Self::Result),
+        ]
+        .map(|(label, step)| (label, if step == self { "step" } else { "false" }))
+    }
+}
+
+/// The values a review was planned from, to open its form again.
+pub(crate) struct Edit {
+    pub(crate) action: &'static str,
+    pub(crate) fields: Vec<(&'static str, String)>,
 }
 
 impl Outcome {
@@ -526,6 +704,9 @@ impl Outcome {
             passphrase: false,
             repeat_passphrase: false,
             retry: None,
+            edit: None,
+            created: None,
+            step: None,
         }
     }
 
@@ -546,6 +727,7 @@ impl Outcome {
             dataset: Some(dataset.into()),
             apply: "/changes/apply",
             state_title: "Effect",
+            step: Some(Step::Review),
             ..Self::pool(dataset.split('/').next().unwrap_or(dataset), heading)
         }
     }
@@ -555,9 +737,11 @@ impl Outcome {
 #[template(path = "maintenance.html")]
 struct OutcomePage<'a> {
     frame: Frame<'a>,
-    nav: Vec<NavItem>,
+    nav: Vec<Branch>,
     pool_href: String,
     back_href: String,
+    created_href: Option<String>,
+    step: Option<Step>,
     outcome: Outcome,
 }
 
@@ -577,9 +761,11 @@ pub(crate) fn outcome(
         back_href.clone()
     };
     let page_data = OutcomePage {
-        nav: nav(found, Some(selected)),
+        nav: nav(found, Some(selected), false),
         pool_href: href("/pools/", &outcome.pool),
         back_href,
+        created_href: outcome.created.as_deref().map(|n| href("/datasets/", n)),
+        step: outcome.step,
         outcome,
         frame,
     };
@@ -640,7 +826,7 @@ pub(crate) fn pool(
         .filter(|d| d.contains_key(name))
         .map(|_| href("/datasets/", name));
     let page_data = PoolPage {
-        nav: nav(found, Some(name)),
+        nav: nav(found, Some(name), false),
         name,
         summary: summary.map(Row::from),
         summary_note: pools.note("pools"),
@@ -659,236 +845,6 @@ pub(crate) fn pool(
     page(StatusCode::OK, &page_data)
 }
 
-struct Fact {
-    name: &'static str,
-    value: String,
-    bytes: Option<u64>,
-    source: Option<String>,
-}
-
-fn bytes(name: &'static str, value: u64) -> Fact {
-    Fact {
-        name,
-        value: iec(value),
-        bytes: Some(value),
-        source: None,
-    }
-}
-
-fn with_source(name: &'static str, property: &Property<String>) -> Fact {
-    Fact {
-        name,
-        value: property.value.clone(),
-        bytes: None,
-        source: Some(source(&property.source)),
-    }
-}
-
-#[derive(Template)]
-#[template(path = "dataset.html")]
-struct DatasetPage<'a> {
-    frame: Frame<'a>,
-    nav: Vec<NavItem>,
-    name: &'a str,
-    pool: &'a str,
-    pool_href: String,
-    kind: &'static str,
-    guid: String,
-    facts: Vec<Fact>,
-    properties: Vec<Fact>,
-    note: Option<String>,
-    properties_note: Option<String>,
-    snapshots: Result<Vec<SnapshotRow>, String>,
-    dependencies_note: Option<String>,
-    changes: Option<Changes>,
-}
-
-struct SnapshotRow {
-    name: String,
-    created: String,
-    /// Empty when dependencies could not be read.
-    holds: String,
-    clones: String,
-}
-
-/// The dataset page's change forms; absent in read-only mode and the demo.
-pub(crate) struct Changes {
-    /// Why no form is offered, or which grant allows them.
-    pub(crate) note: String,
-    pub(crate) allowed: bool,
-    pub(crate) dataset: String,
-    /// Properties that apply to this dataset's type.
-    pub(crate) settings: Vec<&'static str>,
-    pub(crate) presets: Vec<CreateForm>,
-    /// A grant root can lose snapshots but not its live dataset.
-    pub(crate) allow_live_removal: bool,
-    pub(crate) allow_compare: bool,
-    pub(crate) key_loaded: bool,
-    pub(crate) key_locked: bool,
-}
-
-pub(crate) struct CreateForm {
-    pub(crate) preset: crate::preview::create::Preset,
-    pub(crate) fields: Vec<CreateField>,
-}
-
-pub(crate) struct CreateField {
-    pub(crate) name: &'static str,
-    pub(crate) value: &'static str,
-    pub(crate) fallback: String,
-}
-
-pub(crate) fn dataset(
-    found: &Discovery,
-    frame: Frame<'_>,
-    name: &str,
-    snapshots: Result<crate::dataset::Snapshots, ReadError>,
-    dependencies: Result<crate::dataset::Dependencies, ReadError>,
-    changes: Option<Changes>,
-) -> Response {
-    let stale = &found.stale;
-    let datasets = reading(&found.datasets, &stale.datasets);
-    let properties = reading(&found.properties, &stale.properties);
-    let Some(dataset) = datasets.data.and_then(|d| d.get(name)) else {
-        return match datasets.data {
-            Some(_) => missing(found, frame, "Dataset", name),
-            None => {
-                let message = datasets.note("datasets").unwrap_or_default();
-                notice(
-                    found,
-                    frame,
-                    StatusCode::BAD_GATEWAY,
-                    format!("Dataset {name}"),
-                    message,
-                )
-            }
-        };
-    };
-    let (kind, mut facts) = match &dataset.kind {
-        DatasetKind::Filesystem {
-            mounted,
-            mountpoint,
-        } => (
-            "Filesystem",
-            vec![
-                Fact {
-                    name: "mounted",
-                    value: if *mounted { "yes" } else { "no" }.into(),
-                    bytes: None,
-                    source: None,
-                },
-                with_source("mountpoint", mountpoint),
-            ],
-        ),
-        DatasetKind::Volume { size_bytes } => (
-            "Volume",
-            vec![Fact {
-                source: Some(source(&size_bytes.source)),
-                ..bytes("volsize", size_bytes.value)
-            }],
-        ),
-    };
-    facts.extend([
-        bytes("used", dataset.used_bytes),
-        bytes("available", dataset.available_bytes),
-        bytes("referenced", dataset.referenced_bytes),
-    ]);
-    if let Ok(deps) = &dependencies {
-        facts.push(bytes("usedbysnapshots", deps.used_by_snapshots));
-        for (fact, value) in [
-            ("origin", &deps.origin),
-            ("encryptionroot", &deps.encryption_root),
-        ] {
-            if let Some(value) = value {
-                facts.push(Fact {
-                    name: fact,
-                    value: value.clone(),
-                    bytes: None,
-                    source: None,
-                });
-            }
-        }
-    }
-    let mut properties_note = properties.note("dataset properties");
-    let mut rows = Vec::new();
-    match properties.data.and_then(|p| p.get(name)) {
-        // Same name, different GUID: never attach another dataset's values.
-        Some(props) if props.guid != dataset.guid => {
-            properties_note = Some("The property reading describes a different dataset with this name. Refresh to try again.".into());
-        }
-        Some(props) => {
-            rows.push(with_source("compression", &props.compression));
-            if let Some(quota) = &props.quota_bytes {
-                let value = if quota.value == 0 {
-                    "none".into()
-                } else {
-                    iec(quota.value)
-                };
-                rows.push(Fact {
-                    name: "quota",
-                    value,
-                    bytes: Some(quota.value),
-                    source: Some(source(&quota.source)),
-                });
-            }
-            rows.push(with_source("encryption", &props.encryption));
-            if let Some(status) = &props.key_status {
-                rows.push(with_source("keystatus", status));
-            }
-        }
-        None => {}
-    }
-    let pool = name.split('/').next().unwrap_or(name);
-    let page_data = DatasetPage {
-        nav: nav(found, Some(name)),
-        name,
-        pool,
-        pool_href: href("/pools/", pool),
-        kind,
-        guid: dataset.guid.to_string(),
-        facts,
-        properties: rows,
-        note: datasets.note("datasets"),
-        properties_note,
-        snapshots: snapshots
-            .map(|rows| {
-                rows.into_iter()
-                    .map(|(name, time)| {
-                        let deps = dependencies.as_ref().ok().map(|d| d.snapshots.get(&name));
-                        let (holds, clones) = match deps {
-                            None => ("unknown".into(), "unknown".into()),
-                            Some(None) => ("0".into(), String::new()),
-                            Some(Some(s)) => (s.holds.to_string(), s.clones.join(", ")),
-                        };
-                        SnapshotRow {
-                            created: rfc3339(time),
-                            name,
-                            holds,
-                            clones,
-                        }
-                    })
-                    .collect()
-            })
-            .map_err(|error| {
-                format!(
-                    "Could not read snapshots: {}. {}",
-                    describe(error),
-                    explain(error)
-                )
-            }),
-        dependencies_note: dependencies.as_ref().err().map(|error| {
-            format!(
-                "Could not read clones, holds and encryption: {}. {}",
-                describe(*error),
-                explain(*error)
-            )
-        }),
-        changes,
-        frame,
-    };
-    page(StatusCode::OK, &page_data)
-}
-
 struct HistoryRow {
     time: String,
     source: &'static str,
@@ -900,7 +856,7 @@ struct HistoryRow {
 #[template(path = "history.html")]
 struct HistoryPage<'a> {
     frame: Frame<'a>,
-    nav: Vec<NavItem>,
+    nav: Vec<Branch>,
     rows: Vec<HistoryRow>,
     note: Option<String>,
 }
@@ -935,7 +891,7 @@ pub(crate) fn history(
         })
         .unwrap_or_default();
     let page_data = HistoryPage {
-        nav: nav(found, None),
+        nav: nav(found, None, false),
         rows,
         note,
         frame,

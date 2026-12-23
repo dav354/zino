@@ -1,0 +1,459 @@
+//! The workspace: page parts, dialogs without scripts, ended sessions and the simulated demo.
+
+mod common;
+
+use axum::Router;
+use axum::body::Body;
+use axum::http::{HeaderMap, Method, Request, StatusCode, header};
+use http_body_util::BodyExt;
+use serde_json::json;
+use tower::ServiceExt;
+
+use common::guest;
+use common::helper::{Fake, granted, media};
+use common::lab::Lab;
+use common::router::{HOST, plan_id, post, reason, session, text};
+use zfsui::helper::Listen;
+use zfsui::host::Query;
+use zfsui::web::demo_router;
+
+struct Reply {
+    status: StatusCode,
+    headers: HeaderMap,
+    body: String,
+}
+
+/// A request as HTMX sends it, with `headers` naming the target or the reason.
+async fn htmx(
+    router: &Router,
+    method: Method,
+    uri: &str,
+    cookie: Option<&str>,
+    headers: &[(&str, &str)],
+    body: &str,
+) -> Reply {
+    let mut builder = Request::builder()
+        .method(method)
+        .uri(uri)
+        .header(header::HOST, HOST)
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded");
+    for (name, value) in headers {
+        builder = builder.header(*name, *value);
+    }
+    if let Some(cookie) = cookie {
+        builder = builder.header(header::COOKIE, cookie);
+    }
+    let request = builder.body(Body::from(body.to_owned())).unwrap();
+    let reply = router.clone().oneshot(request).await.unwrap();
+    let (status, headers) = (reply.status(), reply.headers().clone());
+    let bytes = reply.into_body().collect().await.unwrap().to_bytes();
+    let body = String::from_utf8(bytes.to_vec()).unwrap();
+    Reply {
+        status,
+        headers,
+        body,
+    }
+}
+
+const WORKSPACE: &[(&str, &str)] = &[("hx-request", "true"), ("hx-target", "workspace")];
+const DIALOG: &[(&str, &str)] = &[("hx-request", "true"), ("hx-target", "dialog-body")];
+const RESTORE: &[(&str, &str)] = &[("hx-history-restore-request", "true")];
+
+/// `serve` whose helper allows changes in `tank/media`.
+fn lab() -> Lab {
+    let mut recorder = guest();
+    let root = Fake::inventory(&["idle"]);
+    for query in [Query::Settable, Query::PoolFeatures] {
+        let reading = root.reading(&query);
+        recorder.replies.insert(query, reading);
+    }
+    Lab::start(recorder, root, |listen| {
+        Some(Listen {
+            grants: granted(Some(&media())),
+            ..listen
+        })
+    })
+}
+
+#[tokio::test]
+async fn pages_need_no_inline_styles_or_scripts() {
+    let demo = demo_router(8080);
+    for uri in [
+        "/",
+        "/history",
+        "/pools/demo-backup",
+        "/datasets/demo-media/photos",
+        "/datasets/demo-media/photos?tab=properties",
+        "/datasets/demo-media/photos?tab=snapshots",
+        "/datasets/demo-media/private?tab=encryption",
+        "/changes/create?dataset=demo-media",
+    ] {
+        let reply = htmx(&demo, Method::GET, uri, None, &[], "").await;
+        assert_eq!(reply.status, StatusCode::OK, "{uri}");
+        let csp = reply.headers[header::CONTENT_SECURITY_POLICY]
+            .to_str()
+            .unwrap();
+        assert!(csp.contains("style-src 'self';") && !csp.contains("unsafe-"));
+        for inline in [" style=", "<style", " onclick=", "<script>"] {
+            assert!(!reply.body.contains(inline), "{uri}: {inline}");
+        }
+        // Everything a page loads is embedded and served with its own type.
+        for part in reply.body.split("/static/").skip(1) {
+            let file = part.split('"').next().unwrap();
+            let asset = format!("/static/{file}");
+            let asset = htmx(&demo, Method::GET, &asset, None, &[], "").await;
+            assert_eq!(asset.status, StatusCode::OK, "{file}");
+            let kind = asset.headers[header::CONTENT_TYPE].to_str().unwrap();
+            let expected = if file.ends_with(".css") {
+                "text/css"
+            } else {
+                "text/javascript"
+            };
+            assert!(kind.starts_with(expected), "{file}: {kind}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn htmx_neither_evaluates_code_nor_stores_pages() {
+    let (_, page) = text(&demo_router(8080), "/", None).await;
+    let config = page.split(r#"content='{"#).nth(1).unwrap();
+    let config = format!("{{{}", config.split('\'').next().unwrap());
+    let config: serde_json::Value = serde_json::from_str(&config).unwrap();
+    for (key, value) in [
+        ("allowEval", json!(false)),
+        ("allowScriptTags", json!(false)),
+        ("includeIndicatorStyles", json!(false)),
+        ("selfRequestsOnly", json!(true)),
+        ("historyCacheSize", json!(0)),
+    ] {
+        assert_eq!(config[key], value, "{key}");
+    }
+}
+
+#[tokio::test]
+async fn htmx_gets_only_the_part_it_asked_for() {
+    let lab = lab();
+    let cookie = session(&lab.router).await;
+    let uri = "/datasets/tank/media?tab=snapshots";
+    let get = async |headers| {
+        let reply = htmx(&lab.router, Method::GET, uri, Some(&cookie), headers, "").await;
+        assert_eq!(reply.status, StatusCode::OK);
+        assert!(reply.body.contains(">tank/media</h1>"));
+        let has = |part: &str| reply.body.contains(part);
+        (
+            has("<!doctype html>"),
+            has(r#"id="tasks""#),
+            has(r#"id="tree""#),
+        )
+    };
+    assert_eq!(get(&[]).await, (true, true, true));
+    assert_eq!(get(WORKSPACE).await, (false, false, true));
+    assert_eq!(get(DIALOG).await, (false, false, false));
+    // Back rebuilds the workspace from a full page; unknown targets get one too.
+    let restore = &[WORKSPACE, RESTORE].concat();
+    assert_eq!(get(restore).await, (true, true, true));
+    let unknown = &[("hx-request", "true"), ("hx-target", "elsewhere")];
+    assert_eq!(get(unknown).await, (true, true, true));
+}
+
+#[tokio::test]
+async fn an_ended_session_never_puts_the_sign_in_page_into_a_fragment() {
+    let lab = lab();
+    let uri = "/datasets/tank/media";
+    let get = async |headers| htmx(&lab.router, Method::GET, uri, None, headers, "").await;
+    let page = get(&[]).await;
+    assert_eq!(page.status, StatusCode::SEE_OTHER);
+    assert_eq!(page.headers[header::LOCATION], "/login");
+    // HTMX leaves the page for the sign-in form instead of swapping it in.
+    let workspace = get(WORKSPACE).await;
+    assert_eq!(workspace.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(workspace.headers["hx-redirect"], "/login");
+    let restored = get(RESTORE).await;
+    assert_eq!(restored.status, StatusCode::UNAUTHORIZED);
+    assert!(!restored.headers.contains_key(header::LOCATION));
+
+    let form = "dataset=tank/media&name=films&preset=general";
+    for (uri, body) in [("/changes/create", form), ("/changes/apply", "plan=x")] {
+        for (headers, full) in [(&[][..], true), (DIALOG, false)] {
+            let reply = htmx(&lab.router, Method::POST, uri, None, headers, body).await;
+            assert_eq!(reply.status, StatusCode::UNAUTHORIZED);
+            assert_eq!(reason(&reply.body), "signed_out");
+            assert!(reply.body.contains(r#"href="/login""#));
+            assert!(!reply.body.contains(r#"type="password""#));
+            assert_eq!(reply.body.contains("<!doctype html>"), full, "{uri}");
+        }
+    }
+    assert!(lab.recorder.calls().is_empty() && lab.root.commands().is_empty());
+}
+
+#[tokio::test]
+async fn a_dialog_request_passes_the_same_checks_as_a_page() {
+    let lab = lab();
+    let cookie = session(&lab.router).await;
+    let foreign = &[DIALOG, &[("origin", "http://evil.example")]].concat();
+    let form = "dataset=tank/media&name=films&preset=general";
+    let post = async |uri, headers, body| {
+        htmx(&lab.router, Method::POST, uri, Some(&cookie), headers, body).await
+    };
+    let refused = post("/changes/create", foreign, form).await;
+    assert_eq!(refused.status, StatusCode::FORBIDDEN);
+    let outside = post(
+        "/changes/create",
+        DIALOG,
+        "dataset=tank&name=films&preset=general",
+    )
+    .await;
+    assert!(outside.body.contains("only in tank/media"));
+    assert!(!outside.body.contains(r#"name="plan""#));
+
+    let review = post("/changes/create", DIALOG, form).await;
+    assert_eq!(review.status, StatusCode::OK, "{}", review.body);
+    assert!(!review.body.contains("<html"));
+    assert!(review.body.contains(r#"data-step="review""#));
+    let plan = format!("plan={}", plan_id(&review.body));
+    let foreign = post("/changes/apply", foreign, &plan).await;
+    assert_eq!(foreign.status, StatusCode::FORBIDDEN);
+    assert!(lab.root.commands().is_empty());
+}
+
+#[tokio::test]
+async fn the_creation_form_keeps_entered_values_without_scripts() {
+    let lab = lab();
+    let cookie = session(&lab.router).await;
+    let get = async |query: &str| {
+        let uri = format!("/changes/create?dataset=tank/media{query}");
+        text(&lab.router, &uri, Some(&cookie)).await
+    };
+    let (status, form) = get("").await;
+    assert_eq!(status, StatusCode::OK, "{form}");
+    for id in ["general", "media", "documents", "backups", "vm"] {
+        assert!(form.contains(&format!(r#"data-preset="{id}""#)));
+    }
+    assert!(form.contains(r#"<option value="" selected>Inherit lz4</option>"#));
+
+    // A preset replaces its predecessor's proposals, never the operator's own values.
+    let chosen = "&name=films&preset=backups&compression=zstd&atime=on&recordsize=&choose=media";
+    let (_, media) = get(chosen).await;
+    for kept in [
+        r#"value="films""#,
+        r#"<option value="" selected>Inherit lz4</option>"#,
+        r#"<option value="on" selected>on</option>"#,
+        r#"<option value="1048576" selected>1.0 MiB</option>"#,
+        r#"name="preset" value="media""#,
+    ] {
+        assert!(media.contains(kept), "{kept}: {media}");
+    }
+    let (_, volume) = get("&choose=vm").await;
+    assert!(volume.contains(r#"name="size""#) && !volume.contains(r#"name="encrypted""#));
+    assert_eq!(get("&choose=other").await.0, StatusCode::BAD_REQUEST);
+    let outside = text(&lab.router, "/changes/create?dataset=tank", Some(&cookie)).await;
+    assert_eq!(outside.0, StatusCode::SERVICE_UNAVAILABLE);
+
+    // A refusal returns the form with the values and the reason, but no plan.
+    let taken = "dataset=tank/media&name=photos&preset=general&quota=1073741824&encrypted=on";
+    let (status, page) = lab.post("/changes/create", Some(&cookie), taken).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(page.contains("Already exists: tank/media/photos"));
+    assert!(page.contains(r#"value="photos""#) && page.contains(r#"value="1073741824""#));
+    assert!(page.contains("checked") && !page.contains(r#"name="plan""#));
+
+    // The review leads back to the same values.
+    let good = taken.replace("name=photos", "name=films");
+    let (status, review) = lab.post("/changes/create", Some(&cookie), &good).await;
+    assert_eq!(status, StatusCode::OK, "{review}");
+    for (name, value) in [
+        ("name", "films"),
+        ("quota", "1073741824"),
+        ("encrypted", "on"),
+    ] {
+        assert!(review.contains(&format!(r#"name="{name}" value="{value}""#)));
+    }
+    assert!(lab.root.commands().is_empty());
+}
+
+const CREATE: &str = "dataset=demo-media/projects&name=notes&preset=documents&compression=zstd";
+
+#[tokio::test]
+async fn the_demo_simulates_a_reviewed_creation_in_its_own_memory() {
+    let demo = demo_router(8080);
+    let created = "/datasets/demo-media/projects/notes";
+    let send = async |uri, body: &str| post(&demo, uri, None, body, None).await;
+    assert_eq!(text(&demo, created, None).await.0, StatusCode::NOT_FOUND);
+    let (status, review) = send("/changes/create", CREATE).await;
+    assert_eq!(status, StatusCode::OK, "{review}");
+    assert!(review.contains("zfs create -o compression=zstd -- demo-media/projects/notes"));
+    assert!(review.contains("Simulated."));
+    // A review alone changes nothing, and Apply works once.
+    assert_eq!(text(&demo, created, None).await.0, StatusCode::NOT_FOUND);
+    let plan = format!("plan={}", plan_id(&review));
+    let (status, result) = send("/changes/apply", &plan).await;
+    assert_eq!(status, StatusCode::OK, "{result}");
+    assert!(result.contains("No host command ran."));
+    assert_eq!(send("/changes/apply", &plan).await.0, StatusCode::GONE);
+    let (status, page) = text(&demo, &format!("{created}?tab=properties"), None).await;
+    assert_eq!(status, StatusCode::OK);
+    let row = page.split(r#"data-property="compression""#).nth(1).unwrap();
+    assert!(row.split("</tr>").next().unwrap().contains("Local"));
+    // Another demo process starts from the same example data.
+    let other = demo_router(8080);
+    assert_eq!(text(&other, created, None).await.0, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn every_simulated_action_changes_the_example_data() {
+    let demo = demo_router(8080);
+    let photos = "/datasets/demo-media/photos";
+    let vault = "/datasets/demo-media/vault";
+    for (form, body, apply, page, shown) in [
+        (
+            "snapshot",
+            "dataset=demo-media/photos&name=now&recursive=on",
+            "",
+            "/datasets/demo-media/photos/raw?tab=snapshots",
+            "demo-media/photos/raw@now",
+        ),
+        (
+            "property",
+            "dataset=demo-media/photos&property=atime&action=set&value=on",
+            "",
+            &format!("{photos}?tab=properties"),
+            "Local",
+        ),
+        (
+            "clone",
+            "snapshot=demo-media/photos@daily&target=demo-media/check",
+            "",
+            "/datasets/demo-media/check",
+            "demo-media/photos@daily",
+        ),
+        (
+            "key",
+            "dataset=demo-media/vault&action=unload",
+            "",
+            vault,
+            "Locked",
+        ),
+        (
+            "key",
+            "dataset=demo-media/vault&action=load",
+            "&passphrase=example-words",
+            vault,
+            "Mounted",
+        ),
+        (
+            "destructive",
+            "action=rollback&name=demo-media/homes/sam@daily-2026-12-17",
+            "&confirm=demo-media/homes/sam@daily-2026-12-17",
+            "/datasets/demo-media/homes/sam?tab=snapshots",
+            "daily-2026-12-17",
+        ),
+        (
+            "destructive",
+            "action=destroy_dataset&name=demo-media/downloads",
+            "&confirm=demo-media/downloads",
+            "/datasets/demo-media/downloads",
+            "is not in the current reading",
+        ),
+    ] {
+        let uri = format!("/changes/{form}");
+        let (status, review) = post(&demo, &uri, None, body, None).await;
+        assert_eq!(status, StatusCode::OK, "{body}: {review}");
+        let apply = format!("plan={}{apply}", plan_id(&review));
+        let (status, result) = post(&demo, "/changes/apply", None, &apply, None).await;
+        assert_eq!(status, StatusCode::OK, "{body}: {result}");
+        assert!(!result.contains("example-words"));
+        let (_, after) = text(&demo, page, None).await;
+        assert!(after.contains(shown), "{body}: {after}");
+    }
+    let (_, sam) = text(&demo, "/datasets/demo-media/homes/sam?tab=snapshots", None).await;
+    assert!(!sam.contains("daily-2026-12-18"));
+}
+
+#[tokio::test]
+async fn the_demo_keeps_the_typed_name_and_the_limits_of_a_grant() {
+    let demo = demo_router(8080);
+    let send = async |uri, body: &str| post(&demo, uri, None, body, None).await;
+    let destroy = "action=destroy_dataset&name=demo-media/downloads";
+    let (_, review) = send("/changes/destructive", destroy).await;
+    let wrong = format!("plan={}&confirm=demo-media", plan_id(&review));
+    let (_, again) = send("/changes/apply", &wrong).await;
+    assert_eq!(reason(&again), "name_mismatch");
+    let downloads = "/datasets/demo-media/downloads";
+    assert_eq!(text(&demo, downloads, None).await.0, StatusCode::OK);
+
+    let foreign = Some("http://evil.example");
+    let (status, _) = post(&demo, "/changes/create", None, CREATE, foreign).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    for (uri, body) in [
+        ("/changes/snapshot", "dataset=demo-backup&name=now"),
+        (
+            "/changes/property",
+            "dataset=demo-backup/replica&property=atime&action=set&value=off",
+        ),
+        (
+            "/changes/destructive",
+            "action=destroy_dataset&name=demo-media",
+        ),
+        (
+            "/changes/create",
+            "dataset=demo-backup&name=a&preset=general",
+        ),
+        (
+            "/changes/create",
+            "dataset=demo-media/private&name=a&preset=general",
+        ),
+    ] {
+        let (status, page) = send(uri, body).await;
+        assert!(status.is_client_error(), "{body}: {status}");
+        assert!(!page.contains(r#"name="plan""#), "{body}");
+    }
+    // Reading files, scrubs and sign-in have no simulation.
+    for uri in ["/changes/compare", "/changes/restore", "/maintenance/apply"] {
+        assert_eq!(send(uri, "plan=x").await.0, StatusCode::NOT_FOUND);
+    }
+}
+
+#[tokio::test]
+async fn unavailable_actions_stay_visible_with_their_reason() {
+    let demo = demo_router(8080);
+    for (dataset, count, why) in [
+        (
+            "demo-backup/replica",
+            5,
+            "simulates changes only in demo-media",
+        ),
+        ("demo-media/vm", 2, "A volume cannot have children."),
+        ("demo-media/private", 1, "Load the encryption key first."),
+        ("demo-media/photos", 1, "This dataset is not encrypted."),
+        ("demo-media", 2, "It cannot be destroyed."),
+    ] {
+        let (_, page) = text(&demo, &format!("/datasets/{dataset}"), None).await;
+        let unavailable = page.matches(r#"data-available="false""#).count();
+        assert_eq!(unavailable, count, "{dataset}");
+        assert_eq!(page.matches("data-action=").count(), 5, "{dataset}");
+        assert!(page.contains(why), "{dataset}: {why}");
+    }
+}
+
+#[tokio::test]
+async fn every_tab_has_its_own_address() {
+    let demo = demo_router(8080);
+    let base = "/datasets/demo-media/photos";
+    for (query, current) in [
+        ("", "Summary"),
+        ("?tab=properties", "Properties"),
+        ("?tab=snapshots", "Snapshots"),
+        ("?tab=encryption", "Encryption"),
+    ] {
+        let (status, page) = text(&demo, &format!("{base}{query}"), None).await;
+        assert_eq!(status, StatusCode::OK);
+        let page = page.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(page.contains(&format!(
+            r#"href="{base}{query}" aria-current="page" id="tab:{current}""#
+        )));
+        assert!(page.contains(r#"aria-current="page" id="tree:/datasets/demo-media/photos""#));
+    }
+    let (status, _) = text(&demo, &format!("{base}?tab=other"), None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}

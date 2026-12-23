@@ -1,0 +1,92 @@
+{% extends "layout.html" %} {% block main %} {% include "steps.html" %}
+<h1>Create dataset in {{ input.dataset }}</h1>
+{% if let Some(problem) = problem %}
+<p role="alert" data-reason="{{ problem.code }}">{{ problem.text }}</p>
+{% endif %}
+<form method="post" action="/changes/create" data-form="create" class="fields">
+  <!-- Enter submits with the first button, which must not switch the preset. -->
+  <button
+    type="submit"
+    class="visually-hidden"
+    tabindex="-1"
+    aria-hidden="true"
+  ></button>
+  <input type="hidden" name="dataset" value="{{ input.dataset }}" />
+  <input type="hidden" name="preset" value="{{ input.preset.id }}" />
+  <fieldset>
+    <legend>Purpose</legend>
+    <div class="choices">
+      {% for preset in presets %}
+      <button
+        type="submit"
+        id="preset-{{ preset.id }}"
+        name="choose"
+        value="{{ preset.id }}"
+        formmethod="get"
+        formaction="/changes/create"
+        formnovalidate
+        data-preset="{{ preset.id }}"
+        aria-pressed="{{ preset.pressed }}"
+      >
+        {{ preset.label }}
+      </button>
+      {% endfor %}
+    </div>
+    <p class="hint">{{ proposal }}</p>
+  </fieldset>
+  <label
+    ><span>Name</span>
+    <span class="prefixed"
+      ><span>{{ input.dataset }}/</span
+      ><input
+        id="create-name"
+        name="name"
+        value="{{ input.name }}"
+        required
+        maxlength="255"
+        autocomplete="off"
+        autocapitalize="off"
+        spellcheck="false"
+        autofocus /></span
+  ></label>
+  {% if input.preset.block_size.is_some() %}
+  <label
+    ><span>Volume size</span>
+    <input
+      name="size"
+      value="{{ input.size }}"
+      required
+      inputmode="numeric"
+      autocomplete="off"
+    />
+    <small>In bytes, a multiple of the block size.</small></label
+  >
+  {% endif %} {% for field in common %} {% include "field.html" %} {% endfor %}
+  {% if input.preset.block_size.is_none() %}
+  <label class="check"
+    >{% if input.encrypted %}<input
+      type="checkbox"
+      name="encrypted"
+      value="on"
+      checked
+    />{% else %}<input type="checkbox" name="encrypted" value="on" />{% endif %}
+    <span>Encrypt with a new passphrase</span>
+    <small>Apply asks for it. Without it the data is lost.</small></label
+  >
+  {% endif %} {% if open %}
+  <details open>
+    <summary>Advanced</summary>
+    {% include "advanced.html" %}
+  </details>
+  {% else %}
+  <details>
+    <summary>Advanced</summary>
+    {% include "advanced.html" %}
+  </details>
+  {% endif %}
+  <div class="buttons">
+    <a class="button" data-close href="{{ back_href }}">Cancel</a>
+    <button type="submit" class="primary">Preview creation</button>
+  </div>
+</form>
+{% endblock %}

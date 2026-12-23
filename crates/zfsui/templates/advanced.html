@@ -1,0 +1,15 @@
+<div class="fields">
+  {% for field in advanced %} {% include "field.html" %} {% endfor %} {% if
+  input.preset.block_size.is_some() %}
+  <label
+    ><span>volblocksize</span>
+    <input
+      name="volblocksize"
+      value="{{ input.block_size }}"
+      inputmode="numeric"
+      autocomplete="off"
+    />
+    <small>In bytes, fixed at creation. Empty: native default.</small></label
+  >
+  {% endif %}
+</div>

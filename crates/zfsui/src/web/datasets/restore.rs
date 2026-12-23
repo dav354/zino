@@ -19,10 +19,13 @@ pub(in crate::web) async fn preview_restore<R: Runner, V: Verifier>(
     let Some(dataset) = input.names().map(|names| names.dataset.to_owned()) else {
         return (StatusCode::BAD_REQUEST, "Use a path relative to the snapshot and one target filename. Do not use absolute paths or dot components. Nothing was planned.\n").into_response();
     };
-    let grant = match app.granted(&dataset, "Review file restore").await {
+    let grant = match app
+        .granted(session.shape, &dataset, "Review file restore")
+        .await
+    {
         Ok(grant) => grant,
         Err(page) => return page,
     };
     let planned = inspect_restore(&session.socket, &grant, input).await;
-    review_granted(&app, &session.token, &dataset, planned, None, Some(grant)).await
+    review_granted(&app, &session, &dataset, planned, None, Some(grant)).await
 }

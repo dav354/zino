@@ -34,7 +34,12 @@ fn setup() -> Lab {
 async fn comparison_returns_a_bounded_list_of_relative_changes_without_an_apply_plan() {
     let lab = setup();
     let cookie = session(&lab.router).await;
-    let (_, dataset) = text(&lab.router, "/datasets/tank/media/photos", Some(&cookie)).await;
+    let (_, dataset) = text(
+        &lab.router,
+        "/datasets/tank/media/photos?tab=snapshots",
+        Some(&cookie),
+    )
+    .await;
     assert!(dataset.contains(r#"data-form="compare""#));
     let (status, page) = lab.post("/changes/compare", Some(&cookie), BOTH).await;
     assert_eq!(status, StatusCode::OK, "{page}");

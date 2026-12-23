@@ -10,21 +10,16 @@
     <tr>
       <th>Pool</th>
       <th>Health</th>
-      <th>Size</th>
-      <th>Allocated</th>
-      <th>Free</th>
+      <th class="num">Size</th>
+      <th class="num">Allocated</th>
+      <th class="num">Free</th>
     </tr>
   </thead>
   <tbody>
     {% for row in rows %}
     <tr data-pool="{{ row.name }}" data-guid="{{ row.guid }}">
       <td data-field="name"><a href="{{ row.href }}">{{ row.name }}</a></td>
-      <td
-        data-field="health"
-        class="{% if row.healthy %}ok{% else %}bad{% endif %}"
-      >
-        {{ row.health }}
-      </td>
+      <td data-field="health" class="{{ row.class }}">{{ row.health }}</td>
       <td class="num" data-field="size_bytes" data-bytes="{{ row.size_bytes }}">
         {{ row.size }}
       </td>

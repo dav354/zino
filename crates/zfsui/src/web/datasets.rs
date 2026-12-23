@@ -9,21 +9,21 @@ use crate::helper::Grant;
 use crate::host::Runner;
 use crate::messages::Kind;
 use crate::preview::Refused;
-use crate::view::Outcome;
+use crate::view::{Outcome, Shape};
 use crate::workflow::{Problem, datasets::access};
 use axum::http::StatusCode;
 use axum::response::Response;
 
 mod compare;
-mod destructive;
-mod forms;
-mod keys;
+pub(super) mod destructive;
+pub(super) mod forms;
+pub(super) mod keys;
 mod restore;
-mod review;
+pub(super) mod review;
 pub(super) use compare::compare;
 pub(super) use destructive::preview_destructive;
 pub(super) use forms::{
-    changes, preview_clone, preview_create, preview_property, preview_snapshot,
+    changes, create_form, preview_clone, preview_create, preview_property, preview_snapshot,
 };
 pub(super) use keys::preview_key;
 pub(super) use restore::preview_restore;
@@ -31,19 +31,26 @@ pub(super) use review::apply;
 
 impl<R: Runner, V: Verifier> App<R, V> {
     /// The helper's grant for `dataset`, or the page that explains why there is none.
-    async fn granted(&self, dataset: &str, heading: impl Into<String>) -> Result<Grant, Response> {
+    async fn granted(
+        &self,
+        shape: Shape,
+        dataset: &str,
+        heading: impl Into<String>,
+    ) -> Result<Grant, Response> {
         match access(self.writes.get().map(|socket| socket.as_path()), dataset).await {
             Ok(grant) => Ok(grant),
             Err(denied) => {
                 let outcome = Outcome::dataset(dataset, heading);
                 let problem = Problem::Access(denied);
-                Err(self.refuse(outcome, &problem, Kind::Dataset, dataset).await)
+                Err(self
+                    .refuse(shape, outcome, &problem, Kind::Dataset, dataset)
+                    .await)
             }
         }
     }
 
     /// The helper's grant for `dataset`, or a note for its page.
-    async fn access_note(&self, dataset: &str) -> Result<Grant, String> {
+    pub(super) async fn access_note(&self, dataset: &str) -> Result<Grant, String> {
         access(self.writes.get().map(|socket| socket.as_path()), dataset)
             .await
             .map_err(|denied| crate::messages::access(&denied, Kind::Dataset, dataset))

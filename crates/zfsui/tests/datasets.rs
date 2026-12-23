@@ -112,17 +112,25 @@ async fn dataset_pages_explain_access_and_offer_forms_only_under_a_grant() {
 
     let lab = start(Helper::Granting(Some(media())));
     let cookie = session(&lab.router).await;
-    let (_, page) = text(&lab.router, "/datasets/tank/media/photos", Some(&cookie)).await;
+    let photos = "/datasets/tank/media/photos";
+    let (_, page) = text(&lab.router, photos, Some(&cookie)).await;
     assert!(page.contains(r#"data-access="true""#));
+    assert!(page.contains(r#"href="/changes/create?dataset=tank/media/photos""#));
+    let (_, page) = text(
+        &lab.router,
+        &format!("{photos}?tab=snapshots"),
+        Some(&cookie),
+    )
+    .await;
     assert!(page.contains(r#"data-form="snapshot""#));
+    let (_, page) = text(
+        &lab.router,
+        &format!("{photos}?tab=properties"),
+        Some(&cookie),
+    )
+    .await;
     assert!(page.contains(r#"data-form="property""#));
     assert!(page.contains("Preview reset including descendants"));
-    for id in ["general", "media", "documents", "backups", "vm"] {
-        assert!(page.contains(&format!(r#"data-preset="{id}""#)));
-    }
-    assert!(page.contains("empty: inherit lz4"));
-    assert!(page.contains(r#"value="1048576""#));
-    assert!(page.contains(r#"value="zstd""#));
     assert!(page.contains("<option>recordsize</option>"));
     let (_, parent) = text(&lab.router, "/datasets/tank", Some(&cookie)).await;
     assert!(parent.contains("allows changes only in tank/media and its descendants"));
@@ -130,17 +138,23 @@ async fn dataset_pages_explain_access_and_offer_forms_only_under_a_grant() {
 
     let tank = start(Helper::Granting(Some(whole_tank())));
     let cookie = session(&tank.router).await;
-    let (_, volume) = text(&tank.router, "/datasets/tank/volume", Some(&cookie)).await;
+    let (_, volume) = text(
+        &tank.router,
+        "/datasets/tank/volume?tab=properties",
+        Some(&cookie),
+    )
+    .await;
     assert!(volume.contains("<option>compression</option>"));
     assert!(volume.contains("<option>reservation</option>"));
-    assert!(!volume.contains("data-preset="));
+    assert!(volume.contains("A volume cannot have children."));
+    assert!(!volume.contains("/changes/create"));
     for missing in ["atime", "recordsize", "quota"] {
         assert!(!volume.contains(&format!("<option>{missing}</option>")));
     }
 }
 
 #[tokio::test]
-async fn read_only_serve_and_the_demo_offer_no_changes() {
+async fn read_only_serve_offers_no_changes_and_says_why() {
     let recorder = Arc::new(recorder());
     let account = Account {
         uid: 1000,
@@ -150,7 +164,12 @@ async fn read_only_serve_and_the_demo_offer_no_changes() {
     let router = router(app);
     let cookie = session(&router).await;
     let (_, page) = text(&router, "/datasets/tank/media", Some(&cookie)).await;
-    assert!(!page.contains("<h2>Changes</h2>") && !page.contains("data-form="));
+    assert!(!page.contains("data-form=") && !page.contains("/changes/"));
+    // Every action stays visible with its reason.
+    assert_eq!(page.matches(r#"data-available="false""#).count(), 5);
+    assert!(page.contains("serve runs with --read-only."), "{page}");
+    let (status, _) = text(&router, "/changes/create?dataset=tank", Some(&cookie)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
     for (uri, body) in [
         ("/changes/snapshot", SNAPSHOT_TREE),
         ("/changes/create", "dataset=tank&name=films&preset=general"),
@@ -164,19 +183,6 @@ async fn read_only_serve_and_the_demo_offer_no_changes() {
         let (status, _) = post(&router, uri, Some(&cookie), body, None).await;
         assert_eq!(status, StatusCode::FORBIDDEN, "{uri}");
     }
-    let demo = zfsui::web::demo_router(8080);
-    for uri in [
-        "/changes/snapshot",
-        "/changes/property",
-        "/changes/create",
-        "/changes/key",
-        "/changes/apply",
-    ] {
-        let (status, _) = post(&demo, uri, None, "plan=x", None).await;
-        assert_eq!(status, StatusCode::NOT_FOUND, "{uri}");
-    }
-    let (_, demo_page) = text(&demo, "/datasets/demo-media/photos", None).await;
-    assert!(!demo_page.contains("<h2>Changes</h2>"));
     assert!(
         !recorder
             .calls()

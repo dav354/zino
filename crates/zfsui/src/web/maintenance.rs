@@ -59,13 +59,12 @@ pub(super) async fn preview<R: Runner, V: Verifier>(
     let (Some(op), true) = (Op::parse(&form.op), maintenance::valid_pool_name(&pool)) else {
         return (StatusCode::BAD_REQUEST, "Unknown operation or pool name.\n").into_response();
     };
-    planned(&app, &session.token, &session.socket, op, &pool).await
+    planned(&app, &session, op, &pool).await
 }
 
 async fn planned<R: Runner, V: Verifier>(
     app: &App<R, V>,
-    session: &str,
-    socket: &std::path::Path,
+    session: &WriteSession,
     op: Op,
     pool: &str,
 ) -> Response {
@@ -74,17 +73,21 @@ async fn planned<R: Runner, V: Verifier>(
         Err(refusal) => {
             let outcome = Outcome::pool(pool, refusal.heading.clone());
             let problem = Problem::Planning(refusal);
-            return app.refuse(outcome, &problem, Kind::Maintenance, pool).await;
+            return app
+                .refuse(session.shape, outcome, &problem, Kind::Maintenance, pool)
+                .await;
         }
     };
     let mut outcome = Outcome::pool(pool, preview.heading);
     outcome.state = preview.state;
-    if let Err(denied) = access(socket).await {
+    if let Err(denied) = access(&session.socket).await {
         if denied == Access::NotRunning {
             outcome.retry = Some(Control::new(pool, op, &observed));
         }
         let problem = Problem::Access(denied);
-        return app.refuse(outcome, &problem, Kind::Maintenance, pool).await;
+        return app
+            .refuse(session.shape, outcome, &problem, Kind::Maintenance, pool)
+            .await;
     }
     outcome.message = Some(preview.message);
     outcome.command = preview.command;
@@ -93,15 +96,21 @@ async fn planned<R: Runner, V: Verifier>(
         pool: pool.into(),
         expect: observed,
     };
-    match app.plans.insert(session, plan, None) {
+    match app.plans.insert(&session.token, plan, None) {
         Some(id) => outcome.plan = Some(id),
         None => {
             return app
-                .refuse(outcome, &Problem::NoPlan, Kind::Maintenance, pool)
+                .refuse(
+                    session.shape,
+                    outcome,
+                    &Problem::NoPlan,
+                    Kind::Maintenance,
+                    pool,
+                )
                 .await;
         }
     }
-    app.outcome(StatusCode::OK, outcome).await
+    app.outcome(session.shape, StatusCode::OK, outcome).await
 }
 
 #[derive(Deserialize)]
@@ -122,14 +131,26 @@ pub(super) async fn apply<R: Runner, V: Verifier>(
             let mut outcome = Outcome::pool(&plan.pool, plan.op.label(&plan.expect));
             outcome.retry = Some(Control::new(&plan.pool, plan.op, &plan.expect));
             return app
-                .refuse(outcome, &Problem::Expired, Kind::Maintenance, &plan.pool)
+                .refuse(
+                    session.shape,
+                    outcome,
+                    &Problem::Expired,
+                    Kind::Maintenance,
+                    &plan.pool,
+                )
                 .await;
         }
         // Maintenance plans never ask for a typed name.
         Taken::Missing | Taken::Unconfirmed(_) => {
             let outcome = Outcome::pool("", "Plan not available");
             return app
-                .refuse(outcome, &Problem::Missing, Kind::Maintenance, "")
+                .refuse(
+                    session.shape,
+                    outcome,
+                    &Problem::Missing,
+                    Kind::Maintenance,
+                    "",
+                )
                 .await;
         }
     };
@@ -152,10 +173,16 @@ pub(super) async fn apply<R: Runner, V: Verifier>(
             outcome.retry = observed.map(|now| Control::new(&plan.pool, plan.op, &now));
         }
         return app
-            .refuse(outcome, &problem, Kind::Maintenance, &plan.pool)
+            .refuse(
+                session.shape,
+                outcome,
+                &problem,
+                Kind::Maintenance,
+                &plan.pool,
+            )
             .await;
     }
     outcome.heading = format!("Done: {label}");
     outcome.message = Some("The helper ran the command. The task panel follows the work.".into());
-    app.outcome(StatusCode::OK, outcome).await
+    app.outcome(session.shape, StatusCode::OK, outcome).await
 }

@@ -5,9 +5,7 @@
 {% endif %} {% if let Some(row) = summary %}
 <dl data-pool="{{ row.name }}" data-guid="{{ row.guid }}">
   <dt>Health</dt>
-  <dd class="{% if row.healthy %}ok{% else %}bad{% endif %}">
-    {{ row.health }}
-  </dd>
+  <dd class="{{ row.class }}">{{ row.health }}</dd>
   <dt>GUID</dt>
   <dd>{{ row.guid }}</dd>
   <dt>Size</dt>
@@ -57,11 +55,9 @@
   <tbody>
     {% for vdev in vdevs %}
     <tr data-vdev="{{ vdev.name }}">
-      <td style="padding-left: {{ vdev.depth + 1 }}rem">{{ vdev.name }}</td>
+      <td data-depth="{{ vdev.depth }}">{{ vdev.name }}</td>
       <td>{{ vdev.kind }}</td>
-      <td class="{% if vdev.healthy %}ok{% else %}bad{% endif %}">
-        {{ vdev.state }}
-      </td>
+      <td class="{{ vdev.class }}">{{ vdev.state }}</td>
     </tr>
     {% endfor %}
   </tbody>

@@ -31,7 +31,7 @@ pub(in crate::web) async fn compare<R: Runner, V: Verifier>(
         input.from,
         input.to.as_deref().unwrap_or("the live dataset")
     );
-    let grant = match app.granted(&dataset, heading.clone()).await {
+    let grant = match app.granted(session.shape, &dataset, heading.clone()).await {
         Ok(grant) => grant,
         Err(page) => return page,
     };
@@ -50,12 +50,13 @@ pub(in crate::web) async fn compare<R: Runner, V: Verifier>(
                     total => format!("Changed paths: {total}."),
                 });
                 outcome.state = changes.entries.iter().map(|entry| entry.label()).collect();
-                return app.outcome(StatusCode::OK, outcome).await;
+                return app.outcome(session.shape, StatusCode::OK, outcome).await;
             }
             (Err(reason), _) => Problem::Helper(reason),
             _ => Problem::Helper(Reason::BadRequest),
         },
         Err(_) => Problem::Access(Access::NoAnswer),
     };
-    app.refuse(outcome, &problem, Kind::Compare, &dataset).await
+    app.refuse(session.shape, outcome, &problem, Kind::Compare, &dataset)
+        .await
 }

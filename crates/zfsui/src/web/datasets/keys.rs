@@ -14,8 +14,8 @@ use serde::Deserialize;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(in crate::web) struct KeyForm {
-    dataset: String,
-    action: KeyAction,
+    pub(in crate::web) dataset: String,
+    pub(in crate::web) action: KeyAction,
 }
 
 pub(in crate::web) async fn preview_key<R: Runner, V: Verifier>(
@@ -26,19 +26,14 @@ pub(in crate::web) async fn preview_key<R: Runner, V: Verifier>(
     if crate::dataset::DatasetName::parse(&form.dataset).is_none() {
         return (StatusCode::BAD_REQUEST, "Use an exact dataset name.\n").into_response();
     }
-    let grant = match app.granted(&form.dataset, "Review encryption key").await {
+    let grant = match app
+        .granted(session.shape, &form.dataset, "Review encryption key")
+        .await
+    {
         Ok(grant) => grant,
         Err(page) => return page,
     };
     let planned =
         preview::keys::preview(&app.runner, &form.dataset, form.action, &grant.name).await;
-    review_granted(
-        &app,
-        &session.token,
-        &form.dataset,
-        planned,
-        None,
-        Some(grant),
-    )
-    .await
+    review_granted(&app, &session, &form.dataset, planned, None, Some(grant)).await
 }

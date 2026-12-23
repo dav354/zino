@@ -1,188 +1,230 @@
-{% extends "base.html" %} {% block title %}{{ frame.title }} · zfsui{% endblock
-%} {% block content %}
-<header>
-  <span
-    ><strong>zfsui</strong>
-    <span class="mode"
-      >{% if frame.panel.writes %}scrub and TRIM{% else %}read-only{% endif
-      %}</span
-    ></span
-  >
-  <div id="display-controls" hidden>
-    <label
-      >Theme
-      <select data-display="theme">
-        <option value="system">System</option>
-        <option value="light">Light</option>
-        <option value="dark">Dark</option>
-        <optgroup label="Palettes">
-          <option value="nord">Nord</option>
-          <option value="dracula">Dracula</option>
-          <option value="gruvbox-dark">Gruvbox Dark</option>
-          <option value="gruvbox-light">Gruvbox Light</option>
-          <option value="rose-pine">Rosé Pine</option>
-          <option value="rose-pine-dawn">Rosé Pine Dawn</option>
-          <option value="github-dark">GitHub Dark</option>
-          <option value="github-light">GitHub Light</option>
-          <option value="catppuccin-mocha">Catppuccin Mocha</option>
-          <option value="catppuccin-latte">Catppuccin Latte</option>
-          <option value="solarized-dark">Solarized Dark</option>
-          <option value="solarized-light">Solarized Light</option>
-          <option value="tokyo-night">Tokyo Night</option>
-          <option value="one-dark">One Dark</option>
-        </optgroup>
-      </select></label
-    >
-    <label
-      >Density
-      <select data-display="density">
-        <option value="compact">Compact</option>
-        <option value="comfortable">Comfortable</option>
-      </select></label
-    >
-  </div>
-  {% if let Some(user) = frame.user %}
-  <form method="post" action="/logout">
-    Signed in as <strong>{{ user }}</strong>
-    <button type="submit">Sign out</button>
-  </form>
-  {% else %}
-  <strong class="mode">Demo · synthetic data</strong>
-  {% endif %}
-</header>
-<div class="columns">
-  <nav aria-label="Storage">
-    <a href="/" aria-current="{{ frame.current() }}">Dashboard</a>
-    <ul>
-      {% for item in nav %}
-      <li style="padding-left: {{ item.depth }}rem">
-        <a href="{{ item.href }}" aria-current="{{ item.current }}"
-          >{{ item.label }}</a
-        >
-      </li>
-      {% endfor %}
-    </ul>
-  </nav>
-  <main>
-    {% if let Some(observed) = frame.observed %}
-    <p>
-      Observed
-      <time datetime="{{ observed }}">{{ observed }}</time> ·
-      <a href="{{ frame.path }}">Refresh</a>
-    </p>
-    {% else %}
-    <p>These example pools are built in. No host storage is queried.</p>
-    {% endif %} {% block main %}{% endblock %}
-  </main>
-</div>
-<section
-  class="tasks"
-  aria-label="Tasks"
-  id="tasks"
-  data-tasks
-  data-writes="{{ frame.panel.writes }}"
-  data-keepalive="{{ frame.panel.keepalive }}"
->
-  <div
-    id="panel-resize"
-    role="separator"
-    aria-label="Task panel height"
-    aria-orientation="horizontal"
-    aria-controls="panel-body"
-    tabindex="0"
-    hidden
-  ></div>
-  <div class="panel-bar">
-    <h2>Tasks</h2>
-    <div id="panel-controls" hidden>
-      <button type="button" aria-controls="task-list" aria-pressed="true">
-        Tasks
-      </button>
-      <button type="button" aria-controls="panel-history" aria-pressed="false">
-        History
-      </button>
-      <button type="button" aria-controls="panel-body" aria-expanded="true">
-        Collapse
-      </button>
-    </div>
-    <span>Task updates: <span data-stream>As of page load.</span></span>
-    <a href="/history">Full history</a>
-  </div>
-  <div id="panel-body">
-    <div id="task-list">
-      {% if let Some(note) = frame.panel.note %}
-      <p data-task-note>{{ note }}</p>
-      {% endif %}
-      <table>
-        <thead>
-          <tr>
-            <th>Started</th>
-            <th>Origin</th>
-            <th>Actor</th>
-            <th>Target</th>
-            <th>Work</th>
-            <th>Progress</th>
-            <th>Rate</th>
-            <th>Remaining</th>
-            <th>State</th>
-            {% if frame.panel.writes %}
-            <th>Maintenance</th>
-            {% endif %}
-          </tr>
-        </thead>
-        <tbody>
-          {% for task in frame.panel.rows %}
-          <tr
-            data-task="{{ task.id }}"
-            data-state="{{ task.state }}"
-            data-stale="{{ task.stale }}"
-          >
-            <td data-field="started">{{ task.started }}</td>
-            <td data-field="origin">{{ task.origin }}</td>
-            <td data-field="actor">{{ task.actor }}</td>
-            <td data-field="target">{{ task.target }}</td>
-            <td data-field="kind">{{ task.kind }}</td>
-            <td data-field="progress">{{ task.progress }}</td>
-            <td data-field="rate">{{ task.rate }}</td>
-            <td data-field="remaining">{{ task.remaining }}</td>
-            <td data-field="state">
-              {{ task.state }}{% if task.stale %} (stale){% endif %}
-            </td>
-            {% if frame.panel.writes %}
-            <td>
-              {% for control in task.controls %}
-              <form method="post" action="{{ control.action }}">
-                <input type="hidden" name="op" value="{{ control.op }}" />
-                <button type="submit">{{ control.label }}</button>
-              </form>
-              {% endfor %}
-            </td>
-            {% endif %}
-          </tr>
-          {% endfor %}
-        </tbody>
-      </table>
-      <p
-        data-no-tasks="{{ frame.panel.rows.is_empty() && frame.panel.note.is_none() }}"
+{% if frame.page() %}<!doctype html>
+<html lang="en">
+  <head>
+    <title>{{ frame.title }} · {{ frame.site.host }} · zfsui</title>
+    {% include "head.html" %}
+    <!-- No evaluated code, inline styles, other origins or stored pages; new forms work at once. -->
+    <meta
+      name="htmx-config"
+      content='{"allowEval":false,"allowScriptTags":false,"includeIndicatorStyles":false,"selfRequestsOnly":true,"historyCacheSize":0,"defaultSettleDelay":0,"refreshOnHistoryMiss":false,"historyRestoreAsHxRequest":false,"scrollIntoViewOnBoost":false,"responseHandling":[{"code":"204","swap":false},{"code":"[2345]..","swap":true}]}'
+    />
+  </head>
+  <body>
+    <header>
+      <strong class="brand">zfsui</strong>
+      <span class="host">{{ frame.site.host }}</span>
+      <span class="mode"
+        >{% if frame.demo() %}Demo · synthetic data{% else if frame.panel.writes
+        %}scrub and TRIM{% else %}read-only{% endif %}</span
       >
-        No scrub, resilver or TRIM observed.
-      </p>
+      <div id="display-controls" hidden>
+        <label
+          >Theme
+          <select data-display="theme">
+            <option value="system">System</option>
+            <option value="light">Light</option>
+            <option value="dark">Dark</option>
+            <optgroup label="Palettes">
+              <option value="nord">Nord</option>
+              <option value="dracula">Dracula</option>
+              <option value="gruvbox-dark">Gruvbox Dark</option>
+              <option value="gruvbox-light">Gruvbox Light</option>
+              <option value="rose-pine">Rosé Pine</option>
+              <option value="rose-pine-dawn">Rosé Pine Dawn</option>
+              <option value="github-dark">GitHub Dark</option>
+              <option value="github-light">GitHub Light</option>
+              <option value="catppuccin-mocha">Catppuccin Mocha</option>
+              <option value="catppuccin-latte">Catppuccin Latte</option>
+              <option value="solarized-dark">Solarized Dark</option>
+              <option value="solarized-light">Solarized Light</option>
+              <option value="tokyo-night">Tokyo Night</option>
+              <option value="one-dark">One Dark</option>
+            </optgroup>
+          </select></label
+        >
+        <label
+          >Density
+          <select data-display="density">
+            <option value="compact">Compact</option>
+            <option value="comfortable">Comfortable</option>
+          </select></label
+        >
+      </div>
+      {% if let Some(user) = frame.site.user %}
+      <form method="post" action="/logout">
+        <span>Signed in as <strong>{{ user }}</strong></span>
+        <button type="submit">Sign out</button>
+      </form>
+      {% endif %}
+    </header>
+    <div id="workspace" hx-history-elt hx-target="#workspace">
+      {% endif %} {% if !frame.dialog() %} {% if !frame.page() %}
+      <title>{{ frame.title }} · {{ frame.site.host }} · zfsui</title>
+      {% endif %}
+      <nav id="tree" aria-label="Storage">
+        <details id="tree-fold">
+          <summary>Storage</summary>
+        </details>
+        <a href="/" aria-current="{{ frame.current() }}">Dashboard</a>
+        <ul>
+          {% for item in nav %} {{ item|safe }} {% endfor %}
+        </ul>
+      </nav>
+      <div
+        id="tree-resize"
+        role="separator"
+        aria-label="Tree width"
+        aria-orientation="vertical"
+        aria-controls="tree"
+        tabindex="0"
+        hidden
+      ></div>
+      <main>
+        <div class="context">
+          {% if !frame.crumbs.is_empty() %}
+          <ol aria-label="Path">
+            {% for crumb in frame.crumbs %}
+            <li><a href="{{ crumb.href }}">{{ crumb.label }}</a></li>
+            {% endfor %}
+          </ol>
+          {% endif %} {% if let Some(observed) = frame.observed %}
+          <p>
+            Observed
+            <time datetime="{{ observed }}">{{ observed }}</time>
+            <a href="{{ frame.path }}">Refresh</a>
+          </p>
+          {% else %}
+          <p>These example pools are built in. No host storage is queried.</p>
+          {% endif %}
+        </div>
+        {% endif %} {% block main %}{% endblock %} {% if !frame.dialog() %}
+      </main>
+      {% endif %} {% if frame.page() %}
     </div>
-    <div id="panel-history" hidden>
-      <p role="status"></p>
-      <table hidden>
-        <thead>
-          <tr>
-            <th>Time</th>
-            <th>Source</th>
-            <th>Unit or pool</th>
-            <th>Message</th>
-          </tr>
-        </thead>
-        <tbody></tbody>
-      </table>
-    </div>
-  </div>
-</section>
-<script src="/static/tasks.js" defer></script>
-{% endblock %}
+    <section
+      class="tasks"
+      aria-label="Tasks"
+      id="tasks"
+      data-tasks
+      data-writes="{{ frame.panel.writes }}"
+      data-keepalive="{{ frame.panel.keepalive }}"
+    >
+      <div
+        id="panel-resize"
+        role="separator"
+        aria-label="Task panel height"
+        aria-orientation="horizontal"
+        aria-controls="panel-body"
+        tabindex="0"
+        hidden
+      ></div>
+      <div class="panel-bar">
+        <h2>Tasks</h2>
+        <div id="panel-controls" hidden>
+          <button type="button" aria-controls="task-list" aria-pressed="true">
+            Tasks
+          </button>
+          <button
+            type="button"
+            aria-controls="panel-history"
+            aria-pressed="false"
+          >
+            History
+          </button>
+          <button type="button" aria-controls="panel-body" aria-expanded="true">
+            Collapse
+          </button>
+        </div>
+        <span>Task updates: <span data-stream>As of page load.</span></span>
+        <a href="/history">Full history</a>
+      </div>
+      <div id="panel-body">
+        <div id="task-list">
+          {% if let Some(note) = frame.panel.note %}
+          <p data-task-note>{{ note }}</p>
+          {% endif %}
+          <table>
+            <thead>
+              <tr>
+                <th>Started</th>
+                <th>Origin</th>
+                <th>Actor</th>
+                <th>Target</th>
+                <th>Work</th>
+                <th>Progress</th>
+                <th>Rate</th>
+                <th>Remaining</th>
+                <th>State</th>
+                {% if frame.panel.writes %}
+                <th>Maintenance</th>
+                {% endif %}
+              </tr>
+            </thead>
+            <tbody>
+              {% for task in frame.panel.rows %}
+              <tr
+                data-task="{{ task.id }}"
+                data-state="{{ task.state }}"
+                data-stale="{{ task.stale }}"
+              >
+                <td data-field="started">{{ task.started }}</td>
+                <td data-field="origin">{{ task.origin }}</td>
+                <td data-field="actor">{{ task.actor }}</td>
+                <td data-field="target">{{ task.target }}</td>
+                <td data-field="kind">{{ task.kind }}</td>
+                <td data-field="progress">{{ task.progress }}</td>
+                <td data-field="rate">{{ task.rate }}</td>
+                <td data-field="remaining">{{ task.remaining }}</td>
+                <td data-field="state">
+                  {{ task.state }}{% if task.stale %} (stale){% endif %}
+                </td>
+                {% if frame.panel.writes %}
+                <td>
+                  {% for control in task.controls %}
+                  <form method="post" action="{{ control.action }}">
+                    <input type="hidden" name="op" value="{{ control.op }}" />
+                    <button type="submit">{{ control.label }}</button>
+                  </form>
+                  {% endfor %}
+                </td>
+                {% endif %}
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+          <p
+            data-no-tasks="{{ frame.panel.rows.is_empty() && frame.panel.note.is_none() }}"
+          >
+            No scrub, resilver or TRIM observed.
+          </p>
+        </div>
+        <div id="panel-history" hidden>
+          <p role="status"></p>
+          <table hidden>
+            <thead>
+              <tr>
+                <th>Time</th>
+                <th>Source</th>
+                <th>Unit or pool</th>
+                <th>Message</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+    <dialog id="dialog" aria-label="Storage change">
+      <div
+        id="dialog-body"
+        hx-boost="true"
+        hx-target="#dialog-body"
+        hx-push-url="false"
+      ></div>
+    </dialog>
+    <script src="/static/tasks.js" defer></script>
+    <script src="/static/htmx.min.js" defer></script>
+    <script src="/static/workspace.js" defer></script>
+  </body>
+</html>
+{% endif %}

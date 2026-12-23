@@ -1,0 +1,20 @@
+<li class="branch">
+  <div class="node" hx-boost="{{ swap }}">
+    {% if !children.is_empty() %}
+    <details open data-branch="{{ name }}">
+      <summary aria-label="Children of {{ name }}"></summary>
+    </details>
+    {% endif %} {{ icon|safe }}
+    <a href="{{ href }}" aria-current="{{ current }}" id="tree:{{ href }}"
+      >{{ label }}</a
+    >
+    {% if let Some(state) = state %}
+    <small class="{{ state.class }}">{{ state.text }}</small>
+    {% endif %}
+  </div>
+  {% if !children.is_empty() %}
+  <ul>
+    {% for child in children %} {{ child|safe }} {% endfor %}
+  </ul>
+  {% endif %}
+</li>

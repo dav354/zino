@@ -29,34 +29,39 @@ pub(in crate::web) struct DestructiveForm {
     recursive: bool,
 }
 
+impl DestructiveForm {
+    /// The chosen action, or the answer to a form that names no valid target.
+    pub(in crate::web) fn action(self) -> Result<DestructiveAction, Response> {
+        let action = match (self.action, self.recursive) {
+            (Action::DestroyDataset, false) => Some(DestructiveAction::Dataset(self.name)),
+            (Action::DestroySnapshot, recursive) => Some(DestructiveAction::Snapshots {
+                name: self.name,
+                recursive,
+            }),
+            (Action::Rollback, false) => Some(DestructiveAction::Rollback(self.name)),
+            _ => None,
+        };
+        action.filter(|a| a.dataset().is_some()).ok_or_else(|| {
+            let text = "Invalid dataset or snapshot target.\n";
+            (StatusCode::BAD_REQUEST, text).into_response()
+        })
+    }
+}
+
 pub(in crate::web) async fn preview_destructive<R: Runner, V: Verifier>(
     State(app): State<Arc<App<R, V>>>,
     session: WriteSession,
     ValidForm(form): ValidForm<DestructiveForm>,
 ) -> Response {
-    let invalid = || {
-        (
-            StatusCode::BAD_REQUEST,
-            "Invalid dataset or snapshot target.\n",
-        )
-            .into_response()
+    let action = match form.action() {
+        Ok(action) => action,
+        Err(invalid) => return invalid,
     };
-    let action = match (form.action, form.recursive) {
-        (Action::DestroyDataset, false) => DestructiveAction::Dataset(form.name),
-        (Action::DestroySnapshot, recursive) => DestructiveAction::Snapshots {
-            name: form.name,
-            recursive,
-        },
-        (Action::Rollback, false) => DestructiveAction::Rollback(form.name),
-        _ => return invalid(),
-    };
-    let Some(dataset) = action.dataset() else {
-        return invalid();
-    };
-    let grant = match app.granted(dataset, action.label()).await {
+    let dataset = action.dataset().unwrap_or_default();
+    let grant = match app.granted(session.shape, dataset, action.label()).await {
         Ok(grant) => grant,
         Err(page) => return page,
     };
     let planned = preview::destructive::preview(&app.runner, &action, &grant.name).await;
-    review_granted(&app, &session.token, dataset, planned, None, Some(grant)).await
+    review_granted(&app, &session, dataset, planned, None, Some(grant)).await
 }

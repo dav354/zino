@@ -8,11 +8,10 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 use tokio::time::Instant;
 
-use askama::Template;
 use axum::extract::{DefaultBodyLimit, Path, Request, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, Uri, header};
 use axum::middleware::{self, Next};
-use axum::response::{Html, IntoResponse, Redirect, Response};
+use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::Serialize;
@@ -21,19 +20,20 @@ use serde_json::{Value, json};
 use crate::discovery::{Discovery, Kept, Memory, Observation, discover};
 pub use crate::format::{iec, rfc3339};
 use crate::helper::Reason;
-use crate::host::{Runner, observe_pools, read_history};
+use crate::host::{Query, Runner, observe_pools, read_history};
 use crate::live::{self, Hub};
 use crate::messages::Kind;
 use crate::metrics::{Metrics, Proc, Reader};
 use crate::pam::{self, Account, LoginError, Password};
 use crate::session::{IDLE, LIFETIME, Sessions};
-use crate::view::{self, Frame, Outcome, Panel};
+use crate::view::{self, Frame, Outcome, Panel, Shape, Site, dataset::Tab};
 use crate::workflow::Problem;
 use crate::workflow::datasets::Pending;
 use crate::workflow::maintenance::Plan;
 use crate::workflow::plans::Plans;
 use crate::zpool::ReadError;
 
+mod assets;
 pub(crate) mod auth;
 mod datasets;
 mod demo;
@@ -43,11 +43,8 @@ mod stream;
 pub use demo::demo_router;
 
 const COOKIE: &str = "zfsui_session";
-const CSP: &str = "default-src 'none'; style-src 'unsafe-inline'; script-src 'self'; \
+const CSP: &str = "default-src 'none'; style-src 'self'; script-src 'self'; \
                    connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
-const SCRIPT: &str = include_str!("../static/tasks.js");
-const METRICS_SCRIPT: &str = include_str!("../static/metrics.js");
-const DISPLAY_SCRIPT: &str = include_str!("../static/display.js");
 /// A comment on an idle stream keeps proxies open and rechecks the session.
 pub const HEARTBEAT: Duration = Duration::from_secs(15);
 
@@ -69,6 +66,8 @@ pub struct App<R, V> {
     runner: R,
     verifier: V,
     account: Account,
+    /// Shown in the header, so that two open hosts are never confused.
+    host: String,
     port: u16,
     sessions: Mutex<Sessions>,
     /// Held while PAM checks a password; a second sign-in is refused, not queued.
@@ -126,6 +125,8 @@ impl<R: Runner, V: Verifier> App<R, V> {
             runner,
             verifier,
             account,
+            host: std::fs::read_to_string("/proc/sys/kernel/hostname")
+                .map_or_else(|_| "this host".into(), |name| name.trim().into()),
             port,
             sessions: Mutex::new(Sessions::new(idle, lifetime)),
             signing_in: Arc::default(),
@@ -224,7 +225,10 @@ pub fn router<R: Runner, V: Verifier>(app: Arc<App<R, V>>) -> Router {
             "/changes/property",
             post(datasets::preview_property::<R, V>),
         )
-        .route("/changes/create", post(datasets::preview_create::<R, V>))
+        .route(
+            "/changes/create",
+            get(datasets::create_form::<R, V>).post(datasets::preview_create::<R, V>),
+        )
         .route("/changes/key", post(datasets::preview_key::<R, V>))
         .route("/changes/clone", post(datasets::preview_clone::<R, V>))
         .route("/changes/compare", post(datasets::compare::<R, V>))
@@ -235,17 +239,9 @@ pub fn router<R: Runner, V: Verifier>(app: Arc<App<R, V>>) -> Router {
         )
         .route("/changes/apply", post(datasets::apply::<R, V>))
         .route("/api/v1/metrics", get(stream::api_metrics::<R, V>))
-        .route("/static/tasks.js", get(|| async { js(SCRIPT) }))
-        .route("/static/metrics.js", get(|| async { js(METRICS_SCRIPT) }))
-        .route("/static/display.js", get(|| async { js(DISPLAY_SCRIPT) }))
+        .merge(assets::routes())
         .with_state(app);
     guarded(routes, port)
-}
-
-/// An embedded script; the CSP allows nothing else.
-fn js(body: &'static str) -> Response {
-    let kind = "text/javascript; charset=utf-8";
-    ([(header::CONTENT_TYPE, kind)], body).into_response()
 }
 
 fn guarded(routes: Router, port: u16) -> Router {
@@ -297,10 +293,30 @@ fn token(headers: &HeaderMap) -> Option<&str> {
         .find_map(|pair| pair.trim().strip_prefix(COOKIE)?.strip_prefix('='))
 }
 
-pub(crate) fn page(status: StatusCode, template: &impl Template) -> Response {
-    match template.render() {
-        Ok(html) => (status, Html(html)).into_response(),
-        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+/// The part of the page HTMX asked for. A forged header changes only the markup around an answer.
+fn shape(headers: &HeaderMap) -> Shape {
+    if !headers.contains_key("hx-request") || restores_history(headers) {
+        return Shape::Page;
+    }
+    match headers.get("hx-target").map(HeaderValue::as_bytes) {
+        Some(b"workspace") => Shape::Workspace,
+        Some(b"dialog-body") => Shape::Dialog,
+        _ => Shape::Page,
+    }
+}
+
+/// HTMX reloads a page of its history and takes the workspace out of the full document.
+fn restores_history(headers: &HeaderMap) -> bool {
+    headers.contains_key("hx-history-restore-request")
+}
+
+/// The answer to a page request without a valid session.
+///
+/// HTMX follows a plain redirect itself and would put the sign-in page into the fragment.
+fn sign_in(headers: &HeaderMap) -> Response {
+    match shape(headers) {
+        Shape::Page if !restores_history(headers) => Redirect::to("/login").into_response(),
+        shape => view::expired(shape),
     }
 }
 
@@ -318,19 +334,12 @@ async fn live_page<R: Runner, V: Verifier>(
     target: Target,
 ) -> Response {
     if !app.signed_in(headers) {
-        return Redirect::to("/login").into_response();
+        return sign_in(headers);
     }
     let found = app.read().await;
     let panel = app.panel().await;
-    let frame = |title| {
-        Frame::new(
-            &found,
-            Some(&app.account.name),
-            uri.path().into(),
-            title,
-            panel,
-        )
-    };
+    let site = app.site(shape(headers));
+    let frame = |title| Frame::new(&found, site, uri.path().into(), title, panel);
     match target {
         Target::Dashboard => view::dashboard(&found, frame("Pools".into())),
         Target::Pool(name) => {
@@ -345,18 +354,21 @@ async fn live_page<R: Runner, V: Verifier>(
                 crate::dataset::observe_snapshots(&app.runner, &found.datasets, &name).await;
             let dependencies =
                 crate::dataset::observe_dependencies(&app.runner, &found.datasets, &name).await;
-            let changes = match app.writes.get() {
-                Some(_) => datasets::changes(app, &found, &name, dependencies.as_ref().ok()).await,
-                None => None,
+            let access = app.access_note(&name).await;
+            let changes = datasets::changes(&found, &name, dependencies.as_ref().ok(), access);
+            let tab = Tab::from_query(uri.query());
+            let settable = match tab {
+                Some(Tab::Properties) => Some(crate::dataset::settable(
+                    app.runner.run(Query::Settable).await.capture(),
+                )),
+                _ => None,
             };
-            view::dataset(
-                &found,
-                frame(name.clone()),
-                &name,
+            let selection = view::dataset::Selection {
                 snapshots,
                 dependencies,
-                changes,
-            )
+                settable,
+            };
+            view::dataset::dataset(&found, frame(name.clone()), &name, tab, selection, changes)
         }
     }
 }
@@ -432,13 +444,13 @@ async fn history_page<R: Runner, V: Verifier>(
     uri: Uri,
 ) -> Response {
     if !app.signed_in(&headers) {
-        return Redirect::to("/login").into_response();
+        return sign_in(&headers);
     }
     let found = app.read().await;
     let panel = app.panel().await;
     let entries = read_history(&app.runner).await;
-    let user = Some(app.account.name.as_str());
-    let frame = Frame::new(&found, user, uri.path().into(), "History".into(), panel);
+    let site = app.site(shape(&headers));
+    let frame = Frame::new(&found, site, uri.path().into(), "History".into(), panel);
     view::history(&found, frame, &entries)
 }
 
@@ -466,13 +478,21 @@ async fn api_tasks<R: Runner, V: Verifier>(
 }
 
 impl<R: Runner, V: Verifier> App<R, V> {
-    /// Render a maintenance page inside the usual frame.
-    async fn outcome(&self, status: StatusCode, outcome: Outcome) -> Response {
+    fn site(&self, shape: Shape) -> Site<'_> {
+        Site {
+            host: &self.host,
+            user: Some(&self.account.name),
+            shape,
+        }
+    }
+
+    /// Render a preview, refusal or result inside the usual frame.
+    async fn outcome(&self, shape: Shape, status: StatusCode, outcome: Outcome) -> Response {
         let found = self.read().await;
         let panel = self.panel().await;
         let frame = Frame::new(
             &found,
-            Some(&self.account.name),
+            self.site(shape),
             "/maintenance".into(),
             outcome.heading.clone(),
             panel,
@@ -537,17 +557,24 @@ impl<R: Runner, V: Verifier> App<R, V> {
     /// Show `problem` with an operation of `kind` on `target` and answer with its status.
     async fn refuse(
         &self,
-        mut outcome: Outcome,
+        shape: Shape,
+        outcome: Outcome,
         problem: &Problem,
         kind: Kind,
         target: &str,
     ) -> Response {
-        outcome.notice(problem, kind, target);
-        if outcome.state.is_empty() {
-            outcome.state = problem.state().to_vec();
-        }
-        self.outcome(problem_status(problem), outcome).await
+        let outcome = refused(outcome, problem, kind, target);
+        self.outcome(shape, problem_status(problem), outcome).await
     }
+}
+
+/// `outcome` with `problem` and the state that explains it.
+fn refused(mut outcome: Outcome, problem: &Problem, kind: Kind, target: &str) -> Outcome {
+    outcome.notice(problem, kind, target);
+    if outcome.state.is_empty() {
+        outcome.state = problem.state().to_vec();
+    }
+    outcome
 }
 
 fn unauthenticated() -> Response {

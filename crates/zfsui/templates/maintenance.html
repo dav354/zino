@@ -1,15 +1,9 @@
-{% extends "layout.html" %} {% block main %}
+{% extends "layout.html" %} {% block main %} {% include "steps.html" %}
 <h1>{{ outcome.heading }}</h1>
-{% if let Some(dataset) = outcome.dataset %}
-<p>
-  Dataset <a href="{{ back_href }}">{{ dataset }}</a> ·
-  <a href="#tasks">Tasks</a>
-</p>
+{% if frame.dialog() %} {% else if let Some(dataset) = outcome.dataset %}
+<p>Dataset <a href="{{ back_href }}">{{ dataset }}</a></p>
 {% else if !outcome.pool.is_empty() %}
-<p>
-  Pool <a href="{{ pool_href }}">{{ outcome.pool }}</a> ·
-  <a href="#tasks">Tasks</a>
-</p>
+<p>Pool <a href="{{ pool_href }}">{{ outcome.pool }}</a></p>
 {% endif %} {% if let Some(problem) = outcome.problem %}
 <p role="alert" data-reason="{{ outcome.reason }}">{{ problem }}</p>
 {% endif %} {% if let Some(message) = outcome.message %}
@@ -25,12 +19,12 @@
   {% endfor %}
 </ul>
 {% endif %} {% if let Some(plan) = outcome.plan %}
-<form method="post" action="{{ outcome.apply }}">
+<form method="post" action="{{ outcome.apply }}" class="fields" id="apply">
   <input type="hidden" name="plan" value="{{ plan }}" />
   {% if let Some(target) = outcome.confirm %}
   <p>This cannot be undone.</p>
   <label
-    >Type <code>{{ target }}</code> to confirm
+    ><span>Type <code>{{ target }}</code> to confirm</span>
     <input
       name="confirm"
       required
@@ -40,7 +34,7 @@
   /></label>
   {% endif %} {% if outcome.repeat_passphrase %}
   <label
-    >Passphrase
+    ><span>Passphrase</span>
     <input
       type="password"
       name="passphrase"
@@ -49,7 +43,7 @@
       autocomplete="new-password"
   /></label>
   <label
-    >Repeat passphrase
+    ><span>Repeat passphrase</span>
     <input
       type="password"
       name="repeat_passphrase"
@@ -59,7 +53,7 @@
   /></label>
   {% else if outcome.passphrase %}
   <label
-    >Passphrase
+    ><span>Passphrase</span>
     <input
       type="password"
       name="passphrase"
@@ -67,15 +61,36 @@
       autocomplete="current-password"
   /></label>
   {% endif %}
-  <button type="submit">Apply</button>
-  <a href="{{ back_href }}">Cancel</a>
+  <p class="hint">
+    This preview is valid for two minutes and can be applied once. If the state
+    changes first, nothing runs.
+  </p>
 </form>
-<p>
-  <small
-    >This preview is valid for two minutes and can be applied once. If the state
-    changes first, nothing runs.</small
+{% endif %} {% if outcome.plan.is_some() || outcome.edit.is_some() ||
+created_href.is_some() || frame.dialog() %}
+<div class="buttons">
+  {% if let Some(edit) = outcome.edit %}
+  <form method="get" action="{{ edit.action }}">
+    {% for (name, value) in edit.fields %}
+    <input type="hidden" name="{{ name }}" value="{{ value }}" />
+    {% endfor %}
+    <button type="submit">Back to the form</button>
+  </form>
+  {% endif %} {% if let Some(href) = created_href %}
+  <a class="button" href="{{ href }}" hx-boost="false">Open dataset</a>
+  {% endif %} {% if outcome.plan.is_some() %}
+  <a class="button" data-close href="{{ back_href }}">Cancel</a>
+  <button
+    type="submit"
+    form="apply"
+    class="{% if outcome.confirm.is_some() %}danger{% else %}primary{% endif %}"
   >
-</p>
+    Apply
+  </button>
+  {% else if frame.dialog() %}
+  <a class="button primary" data-close href="{{ back_href }}">Close</a>
+  {% endif %}
+</div>
 {% endif %} {% if let Some(retry) = outcome.retry %}
 <form method="post" action="{{ retry.action }}">
   <input type="hidden" name="op" value="{{ retry.op }}" />

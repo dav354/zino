@@ -192,7 +192,8 @@ fn main() -> ExitCode {
         };
         let access = match options.mode {
             Mode::Serve if !options.read_only => "scrub and TRIM through `sudo zfsui helper`",
-            _ => "read-only",
+            Mode::Serve => "read-only",
+            Mode::Demo => "simulated changes",
         };
         println!("Mode       {mode} · {access}");
         println!("Listen     http://{address}");

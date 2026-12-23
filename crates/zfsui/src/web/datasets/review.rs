@@ -5,20 +5,66 @@ use crate::format::rfc3339;
 use crate::helper::{Grant, Payload};
 use crate::host::Runner;
 use crate::messages::Kind;
-use crate::preview::{self, Refusal, Work};
-use crate::view::Outcome;
+use crate::preview::{self, Preview, Refusal, Work};
+use crate::view::{Outcome, Step};
 use crate::web::auth::WriteSession;
 use crate::web::{App, ValidForm, Verifier};
 use crate::workflow::{self, Problem, datasets as flow, plans::Taken};
 use axum::extract::State;
+use axum::http::StatusCode;
 use axum::response::Response;
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
+/// Add the pool checks and the text of the review to a plan.
+pub(in crate::web) async fn prepare(
+    runner: &impl Runner,
+    planned: Result<Work, Refusal>,
+) -> Result<(Work, Preview), Refusal> {
+    let work = planned?;
+    let preview = preview::change(runner, &work).await?;
+    Ok((work, preview))
+}
+
+/// The review page of a prepared plan, before it has an ID.
+pub(in crate::web) fn reviewed(work: &Work, preview: Preview) -> Outcome {
+    let mut outcome = Outcome::dataset(work.dataset(), preview.heading);
+    outcome.state_title = preview.state_title;
+    outcome.state = preview.state;
+    outcome.message = Some(preview.message);
+    outcome.command = preview.command;
+    outcome.confirm = work.confirm();
+    outcome.passphrase = work.passphrase();
+    outcome.repeat_passphrase = work.repeat_passphrase();
+    outcome.edit = super::forms::edit(work);
+    outcome
+}
+
+/// The page of a plan at Apply. A refusal can lead back to the form it came from.
+pub(in crate::web) fn applying(work: &Work) -> Outcome {
+    let mut outcome = Outcome::dataset(work.dataset(), work.label());
+    outcome.edit = super::forms::edit(work);
+    outcome
+}
+
+/// The result page of an applied plan.
+pub(in crate::web) fn done(mut outcome: Outcome, work: &Work, message: String) -> Outcome {
+    outcome.heading = format!("Done: {}", work.label());
+    outcome.message = Some(message);
+    outcome.step = Some(Step::Result);
+    outcome.edit = None;
+    outcome.created = match work {
+        Work::Create { plan, .. } => Some(plan.name.clone()),
+        Work::Clone(plan) => Some(plan.name.clone()),
+        _ => None,
+    };
+    outcome
+}
+
 /// Check access and size, store the plan and show it, with `notice` as the problem if given.
 pub(super) async fn review<R: Runner, V: Verifier>(
     app: &App<R, V>,
-    session: &str,
+    session: &WriteSession,
     dataset: &str,
     planned: Result<Work, Refusal>,
     notice: Option<Problem>,
@@ -28,62 +74,67 @@ pub(super) async fn review<R: Runner, V: Verifier>(
 
 pub(super) async fn review_granted<R: Runner, V: Verifier>(
     app: &App<R, V>,
-    session: &str,
+    session: &WriteSession,
     dataset: &str,
     planned: Result<Work, Refusal>,
     notice: Option<Problem>,
     grant: Option<Grant>,
 ) -> Response {
-    let previewed = match planned {
-        Ok(work) => preview::change(&app.runner, &work)
-            .await
-            .map(|preview| (work, preview)),
-        Err(refusal) => Err(refusal),
-    };
-    let (work, preview) = match previewed {
-        Ok(previewed) => previewed,
+    match prepare(&app.runner, planned).await {
+        Ok(prepared) => present(app, session, dataset, prepared, notice, grant).await,
         Err(refusal) => {
             let outcome = Outcome::dataset(dataset, refusal.heading.clone());
             let problem = Problem::Planning(refusal);
-            return app.refuse(outcome, &problem, Kind::Dataset, dataset).await;
+            app.refuse(session.shape, outcome, &problem, Kind::Dataset, dataset)
+                .await
         }
-    };
-    let mut outcome = Outcome::dataset(dataset, preview.heading);
+    }
+}
+
+pub(super) async fn present<R: Runner, V: Verifier>(
+    app: &App<R, V>,
+    session: &WriteSession,
+    dataset: &str,
+    (work, preview): (Work, Preview),
+    notice: Option<Problem>,
+    grant: Option<Grant>,
+) -> Response {
+    let mut outcome = reviewed(&work, preview);
     let kind = work.kind();
     let grant = match grant {
         Some(grant) => grant,
-        None => match app.granted(dataset, outcome.heading.clone()).await {
+        None => match app
+            .granted(session.shape, dataset, outcome.heading.clone())
+            .await
+        {
             Ok(grant) => grant,
             Err(page) => return page,
         },
     };
-    outcome.state_title = preview.state_title;
-    outcome.state = preview.state;
-    outcome.message = Some(preview.message);
-    outcome.command = preview.command;
-    outcome.confirm = work.confirm();
-    outcome.passphrase = work.passphrase();
-    outcome.repeat_passphrase = work.repeat_passphrase();
-    match flow::store(&app.changes, session, work, grant) {
+    match flow::store(&app.changes, &session.token, work, grant) {
         Ok(plan) => outcome.plan = Some(plan),
-        Err(problem) => return app.refuse(outcome, &problem, kind, dataset).await,
+        Err(problem) => {
+            return app
+                .refuse(session.shape, outcome, &problem, kind, dataset)
+                .await;
+        }
     }
     if let Some(notice) = notice {
         outcome.notice(&notice, kind, dataset);
     }
-    app.outcome(axum::http::StatusCode::OK, outcome).await
+    app.outcome(session.shape, StatusCode::OK, outcome).await
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(in crate::web) struct ApplyForm {
-    plan: String,
+    pub(in crate::web) plan: String,
     /// The typed target name, only for irreversible plans.
     #[serde(default)]
-    confirm: String,
+    pub(in crate::web) confirm: String,
     /// Wiped when the form is dropped.
-    passphrase: Option<Passphrase>,
-    repeat_passphrase: Option<Passphrase>,
+    pub(in crate::web) passphrase: Option<Passphrase>,
+    pub(in crate::web) repeat_passphrase: Option<Passphrase>,
 }
 
 pub(in crate::web) async fn apply<R: Runner, V: Verifier>(
@@ -91,20 +142,26 @@ pub(in crate::web) async fn apply<R: Runner, V: Verifier>(
     session: WriteSession,
     ValidForm(form): ValidForm<ApplyForm>,
 ) -> Response {
-    let (socket, session) = (&session.socket, session.token);
-    let pending = match app.changes.take(&form.plan, &session, &form.confirm) {
+    let (socket, shape) = (&session.socket, session.shape);
+    let pending = match app.changes.take(&form.plan, &session.token, &form.confirm) {
         Taken::Ready(pending) => pending,
         Taken::Expired(pending) => {
             let work = &pending.work;
-            let outcome = Outcome::dataset(work.dataset(), work.label());
+            let outcome = applying(work);
             return app
-                .refuse(outcome, &Problem::Expired, work.kind(), work.dataset())
+                .refuse(
+                    shape,
+                    outcome,
+                    &Problem::Expired,
+                    work.kind(),
+                    work.dataset(),
+                )
                 .await;
         }
         // The typed text is not shown again; a fresh review asks for it anew.
         Taken::Unconfirmed(pending) => {
             let dataset = pending.work.dataset().to_owned();
-            let grant = match app.granted(&dataset, pending.work.label()).await {
+            let grant = match app.granted(shape, &dataset, pending.work.label()).await {
                 Ok(grant) => grant,
                 Err(page) => return page,
             };
@@ -115,18 +172,20 @@ pub(in crate::web) async fn apply<R: Runner, V: Verifier>(
         Taken::Missing => {
             let outcome = Outcome::pool("", "Plan not available");
             return app
-                .refuse(outcome, &Problem::Missing, Kind::Dataset, "")
+                .refuse(shape, outcome, &Problem::Missing, Kind::Dataset, "")
                 .await;
         }
     };
     let work = &pending.work;
     let dataset = work.dataset().to_owned();
-    let mut outcome = Outcome::dataset(&dataset, work.label());
+    let mut outcome = applying(work);
     let passphrase = match flow::passphrase(work, form.passphrase, form.repeat_passphrase) {
         Ok(passphrase) => passphrase,
         Err(wrong) => {
             let problem = Problem::Passphrase(wrong);
-            return app.refuse(outcome, &problem, work.kind(), &dataset).await;
+            return app
+                .refuse(shape, outcome, &problem, work.kind(), &dataset)
+                .await;
         }
     };
     let applied = workflow::apply(&pending, &app.runner, socket, passphrase).await;
@@ -148,16 +207,18 @@ pub(in crate::web) async fn apply<R: Runner, V: Verifier>(
         _ => {}
     }
     if let Err(problem) = applied.result {
-        return app.refuse(outcome, &problem, work.kind(), &dataset).await;
+        return app
+            .refuse(shape, outcome, &problem, work.kind(), &dataset)
+            .await;
     }
-    outcome.heading = format!("Done: {}", work.label());
-    outcome.message = Some(match applied.evidence {
+    let message = match applied.evidence {
         Some(Payload::Restored(bytes)) => {
             format!("The helper verified {bytes} bytes before publishing the new file.")
         }
         _ => "The helper ran the command and read the result back.".into(),
-    });
-    app.outcome(axum::http::StatusCode::OK, outcome).await
+    };
+    let outcome = done(outcome, work, message);
+    app.outcome(shape, StatusCode::OK, outcome).await
 }
 
 /// One line per planned snapshot, in plan order, with its native creation time.

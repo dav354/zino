@@ -1,26 +1,18 @@
 //! Built-in synthetic inventory. Nothing here reads the host.
 
+pub(crate) mod storage;
+
 use std::collections::BTreeMap;
 
 use crate::PoolSummary;
-use crate::dataset::{Dataset, DatasetKind, DatasetProperties, Property, Source};
+use crate::dataset;
 use crate::discovery::{Discovery, Observation, PoolFeatures, Sections, Vdev, Versions};
+use crate::host::Query;
 use crate::task::{Entry, Kind, Origin, State, Task};
+use storage::Storage;
 
 const TIB: u64 = 1 << 40;
 const GIB: u64 = 1 << 30;
-
-pub(crate) fn snapshots(name: &str) -> crate::dataset::Snapshots {
-    use std::time::{Duration, UNIX_EPOCH};
-    if name == "demo-media/photos" {
-        BTreeMap::from([(
-            "demo-media/photos@daily".into(),
-            UNIX_EPOCH + Duration::from_secs(1_797_552_000),
-        )])
-    } else {
-        BTreeMap::new()
-    }
-}
 
 pub(crate) fn pools() -> Vec<PoolSummary> {
     vec![
@@ -58,43 +50,8 @@ fn mirror(name: &str, guid: u64, state: &str, disks: [(&str, u64, &str); 2]) -> 
     vdev(name, guid, "mirror", state, disks.into())
 }
 
-fn prop<T>(value: T, source: Source) -> Property<T> {
-    Property { value, source }
-}
-
-fn filesystem(guid: u64, used: u64, mounted: bool, mountpoint: Property<String>) -> Dataset {
-    Dataset {
-        guid,
-        used_bytes: used,
-        available_bytes: 7 * TIB,
-        referenced_bytes: used,
-        kind: DatasetKind::Filesystem {
-            mounted,
-            mountpoint,
-        },
-    }
-}
-
-fn properties(guid: u64, compression: Property<String>, quota: Option<u64>) -> DatasetProperties {
-    DatasetProperties {
-        guid,
-        compression,
-        quota_bytes: quota.map(|q| {
-            prop(
-                q,
-                if q == 0 {
-                    Source::Default
-                } else {
-                    Source::Local
-                },
-            )
-        }),
-        encryption: prop("off".into(), Source::Default),
-        key_status: None,
-    }
-}
-
-pub(crate) fn discovery() -> Discovery {
+/// The fixed pools with the current synthetic datasets.
+pub(crate) fn discovery(storage: &Storage) -> Discovery {
     let topology = BTreeMap::from([
         (
             "demo-media".into(),
@@ -135,86 +92,11 @@ pub(crate) fn discovery() -> Discovery {
             ),
         ),
     ]);
-    let flags = |state: &str| BTreeMap::from([("feature@lz4_compress".into(), state.into())]);
-    let features = BTreeMap::from([
-        (
-            1001,
-            PoolFeatures {
-                name: "demo-media".into(),
-                compatibility: Some("off".into()),
-                readonly: Some("off".into()),
-                flags: flags("active"),
-            },
-        ),
-        (
-            1002,
-            PoolFeatures {
-                name: "demo-backup".into(),
-                compatibility: Some("legacy".into()),
-                readonly: Some("off".into()),
-                flags: flags("disabled"),
-            },
-        ),
-    ]);
-    let inherited = |from: &str| Source::Inherited(from.into());
-    let datasets = BTreeMap::from([
-        (
-            "demo-media".into(),
-            filesystem(
-                4001,
-                5 * TIB,
-                true,
-                prop("/srv/media".into(), Source::Local),
-            ),
-        ),
-        (
-            "demo-media/photos".into(),
-            filesystem(
-                4002,
-                2 * TIB,
-                true,
-                prop("/srv/media/photos".into(), inherited("demo-media")),
-            ),
-        ),
-        (
-            "demo-media/vm".into(),
-            Dataset {
-                guid: 4003,
-                used_bytes: 64 * GIB,
-                available_bytes: 7 * TIB,
-                referenced_bytes: 20 * GIB,
-                kind: DatasetKind::Volume {
-                    size_bytes: prop(64 * GIB, Source::Local),
-                },
-            },
-        ),
-        (
-            "demo-backup".into(),
-            filesystem(4004, 6 * TIB, false, prop("none".into(), Source::Local)),
-        ),
-    ]);
-    let property_set = BTreeMap::from([
-        (
-            "demo-media".into(),
-            properties(4001, prop("lz4".into(), Source::Local), Some(0)),
-        ),
-        (
-            "demo-media/photos".into(),
-            properties(
-                4002,
-                prop("lz4".into(), inherited("demo-media")),
-                Some(3 * TIB),
-            ),
-        ),
-        (
-            "demo-media/vm".into(),
-            properties(4003, prop("lz4".into(), inherited("demo-media")), None),
-        ),
-        (
-            "demo-backup".into(),
-            properties(4004, prop("on".into(), Source::Default), Some(0)),
-        ),
-    ]);
+    let datasets = dataset::list(storage.read(&Query::DatasetList).capture());
+    let properties = dataset::properties(
+        storage.read(&Query::DatasetProperties).capture(),
+        datasets.as_ref().ok(),
+    );
     Discovery {
         observation: Observation::Demo,
         versions: Versions {
@@ -223,11 +105,36 @@ pub(crate) fn discovery() -> Discovery {
         },
         pools: Ok(pools()),
         status: Ok(topology),
-        features: Ok(features),
-        datasets: Ok(datasets),
-        properties: Ok(property_set),
+        features: Ok(features()),
+        datasets,
+        properties,
         stale: Sections::default(),
     }
+}
+
+/// Feature flags by pool GUID; the backup pool keeps an old compatibility set.
+fn features() -> BTreeMap<u64, PoolFeatures> {
+    let flags = |state: &str| {
+        [
+            "feature@encryption",
+            "feature@large_blocks",
+            "feature@lz4_compress",
+            "feature@zstd_compress",
+        ]
+        .into_iter()
+        .map(|flag| (flag.to_owned(), state.to_owned()))
+        .collect()
+    };
+    let pool = |name: &str, compatibility: &str, state: &str| PoolFeatures {
+        name: name.into(),
+        compatibility: Some(compatibility.into()),
+        readonly: Some("off".into()),
+        flags: flags(state),
+    };
+    BTreeMap::from([
+        (1001, pool("demo-media", "off", "active")),
+        (1002, pool("demo-backup", "legacy", "disabled")),
+    ])
 }
 
 /// A running external scrub and a finished timer scrub, at fixed synthetic times.

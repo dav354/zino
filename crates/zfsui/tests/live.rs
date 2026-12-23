@@ -644,7 +644,8 @@ async fn the_csp_allows_only_own_scripts_and_connections() {
     assert!(csp.contains("default-src 'none'"));
     assert!(csp.contains("script-src 'self'"));
     assert!(csp.contains("connect-src 'self'"));
-    assert!(!csp.contains("unsafe-eval"));
+    assert!(csp.contains("style-src 'self'"));
+    assert!(!csp.contains("unsafe-"));
 }
 
 #[tokio::test(start_paused = true)]
@@ -820,9 +821,10 @@ async fn theme_choices_match_the_script_and_the_stylesheet() {
         .collect();
     assert_eq!(options, allowed);
     assert_eq!(options.len(), 17);
+    let (_, stylesheet) = text(&demo, "/static/tokens.css", None).await;
     for theme in &options[3..] {
         assert!(
-            page.contains(&format!(r#":root[data-theme="{theme}"] {{"#)),
+            stylesheet.contains(&format!(r#":root[data-theme="{theme}"] {{"#)),
             "{theme}"
         );
     }

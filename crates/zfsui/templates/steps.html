@@ -1,0 +1,11 @@
+{% if let Some(step) = step %}
+<ol class="steps" aria-label="Steps" data-step="{{ step.name() }}">
+  {% for (label, current) in step.list() %}
+  <li aria-current="{{ current }}">{{ label }}</li>
+  {% endfor %}
+</ol>
+{% endif %} {% if frame.demo() %}
+<p class="simulated">
+  Simulated. This changes only example data and never reaches a host.
+</p>
+{% endif %}

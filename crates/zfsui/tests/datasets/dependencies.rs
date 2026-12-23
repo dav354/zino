@@ -20,11 +20,13 @@ async fn clones_holds_and_snapshot_space_appear_without_a_helper() {
             ],
         ),
     );
-    let (status, page) = text(&lab.router, "/datasets/tank/media", Some(&cookie)).await;
+    let uri = "/datasets/tank/media?tab=snapshots";
+    let (status, page) = text(&lab.router, uri, Some(&cookie)).await;
     assert_eq!(status, StatusCode::OK);
     assert!(page.contains(r#"<tr data-holds="1">"#), "{page}");
     assert!(page.contains("<td>tank/media/photos</td>"));
-    assert!(page.contains(r#"data-property="usedbysnapshots""#));
+    let (_, summary) = text(&lab.router, "/datasets/tank/media", Some(&cookie)).await;
+    assert!(summary.contains(r#"data-property="usedbysnapshots""#));
     assert!(!page.contains("Could not read clones"));
     // The clone itself names its origin.
     lab.recorder.replace(
@@ -58,13 +60,19 @@ async fn unreadable_or_foreign_dependencies_are_unknown_not_absent() {
     ] {
         lab.recorder
             .replace(Query::Dependencies("tank/media".into()), reply);
-        let (status, page) = text(&lab.router, "/datasets/tank/media", Some(&cookie)).await;
-        assert_eq!(status, StatusCode::OK);
-        assert!(
-            page.contains("Could not read clones, holds and encryption"),
-            "{page}"
-        );
-        assert!(page.contains(r#"<tr data-holds="unknown">"#));
-        assert!(!page.contains(r#"data-property="usedbysnapshots""#));
+        for tab in ["summary", "snapshots", "encryption"] {
+            let uri = format!("/datasets/tank/media?tab={tab}");
+            let (status, page) = text(&lab.router, &uri, Some(&cookie)).await;
+            assert_eq!(status, StatusCode::OK);
+            assert!(
+                page.contains("Could not read clones, holds and encryption"),
+                "{page}"
+            );
+            assert_eq!(
+                page.contains(r#"<tr data-holds="unknown">"#),
+                tab == "snapshots"
+            );
+            assert!(!page.contains(r#"data-property="usedbysnapshots""#));
+        }
     }
 }
