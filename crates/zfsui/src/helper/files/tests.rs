@@ -27,10 +27,25 @@ fn a_restore_target_needs_the_peers_own_write_permission() {
         groups: None,
         ..me.clone()
     };
-    assert_eq!(
-        may_create(&open_dir, &unknown),
-        Err(Reason::TargetNotWritable)
-    );
+    // Without root the check cannot become anyone else, so it must not answer for them.
+    let mut groups = me.groups.clone().unwrap();
+    groups.push(me.gid + 1);
+    let more_groups = Peer {
+        groups: Some(groups),
+        ..me.clone()
+    };
+    let other_user = Peer {
+        uid: me.uid + 1,
+        ..me.clone()
+    };
+    let other_group = Peer {
+        gid: me.gid + 1,
+        ..me.clone()
+    };
+    for peer in [unknown, more_groups, other_user, other_group] {
+        let found = may_create(&open_dir, &peer);
+        assert_eq!(found, Err(Reason::TargetNotWritable), "{peer:?}");
+    }
     // The check ran in its own thread; this one may still write here.
     std::fs::write(open_path.join("still-mine"), b"").unwrap();
     for path in [open_path, closed_path] {
@@ -179,7 +194,7 @@ fn a_copy_longer_than_one_buffer_is_complete() {
 fn unsafe_sources_and_targets_are_refused_before_staging() {
     use std::os::unix::fs::symlink;
     type Change = fn(&Tree);
-    let cases: [(&str, &str, Change, Reason); 12] = [
+    let cases: [(&str, &str, Change, Reason); 13] = [
         ("parent component", "../x", |_| (), Reason::BadRequest),
         ("absolute path", "/etc/passwd", |_| (), Reason::BadRequest),
         ("missing source", "dir/none", |_| (), Reason::UnsafeFile),
@@ -196,6 +211,15 @@ fn unsafe_sources_and_targets_are_refused_before_staging() {
             |t| {
                 std::fs::create_dir(t.live("link")).unwrap();
                 symlink("dir", t.snapshot("link")).unwrap();
+            },
+            Reason::UnsafeFile,
+        ),
+        (
+            "symlinked snapshot",
+            REPORT,
+            |t| {
+                std::fs::rename(t.snapshot(""), t.live(".zfs/snapshot/other")).unwrap();
+                symlink("other", t.live(".zfs/snapshot/daily")).unwrap();
             },
             Reason::UnsafeFile,
         ),
@@ -257,6 +281,54 @@ fn unsafe_sources_and_targets_are_refused_before_staging() {
 }
 
 #[test]
+fn a_file_of_exactly_the_largest_size_is_accepted() {
+    let tree = Tree::new();
+    let source = File::options()
+        .write(true)
+        .open(tree.snapshot(REPORT))
+        .unwrap();
+    source.set_len(MAX_RESTORE_BYTES).unwrap();
+    assert_eq!(tree.check(REPORT).unwrap().bytes, MAX_RESTORE_BYTES);
+}
+
+#[test]
+fn directories_need_no_permission_to_list_them() {
+    let tree = Tree::new();
+    let directories = [tree.snapshot("dir"), tree.live("dir"), tree.live("")];
+    let set = |mode| {
+        for directory in &directories {
+            std::fs::set_permissions(directory, Permissions::from_mode(mode)).unwrap();
+        }
+    };
+    set(0o300);
+    let found = tree.check(REPORT);
+    set(0o700);
+    assert!(found.is_ok(), "{found:?}");
+}
+
+#[test]
+fn a_copy_with_any_other_metadata_is_not_the_reviewed_file() {
+    let tree = Tree::new();
+    let meta = tree.snapshot(REPORT).metadata().unwrap();
+    let facts = tree.check(REPORT).unwrap();
+    assert!(verify_metadata(&meta, &facts));
+    type Edit = fn(&mut FileFacts);
+    let edits: [(&str, Edit); 6] = [
+        ("size", |f| f.bytes += 1),
+        ("owner", |f| f.uid += 1),
+        ("group", |f| f.gid += 1),
+        ("mode", |f| f.mode ^= 0o002),
+        ("time", |f| f.mtime += 1),
+        ("nanoseconds", |f| f.mtime_ns += 1),
+    ];
+    for (field, edit) in edits {
+        let mut other = facts.clone();
+        edit(&mut other);
+        assert!(!verify_metadata(&meta, &other), "{field}");
+    }
+}
+
+#[test]
 fn a_dangling_symlink_occupies_the_target_name() {
     let tree = Tree::new();
     std::os::unix::fs::symlink("nowhere", tree.live("dir/restored.txt")).unwrap();
@@ -273,6 +345,11 @@ fn a_snapshot_must_be_its_own_mount() {
         let found = inspect(&input(REPORT), tree.location(), &me, mount);
         assert_eq!(found.err(), Some(Reason::UnsafeFile));
     }
+    let live = File::open(tree.location()).unwrap();
+    let real = zfs_mount(&live, tree.location(), "tank/media");
+    assert_eq!(real, Err(Reason::UnsafeFile), "not a mount of its own");
+    let table = std::fs::read_to_string("/proc/self/mountinfo").unwrap();
+    assert_eq!(mounts(), Ok(table), "every mount is considered");
 }
 
 #[test]

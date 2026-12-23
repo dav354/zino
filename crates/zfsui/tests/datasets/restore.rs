@@ -1,6 +1,6 @@
 use super::*;
 use std::sync::atomic::Ordering;
-use zfsui::dataset::{FileFacts, RestoreInput};
+use zfsui::dataset::{FileFacts, RestoreInput, RestorePlan};
 use zfsui::helper::{self, DatasetOp, DatasetRequest, Reason};
 
 const SNAPSHOT: &str = "tank/media/photos@daily";
@@ -28,6 +28,28 @@ fn fixture() -> Lab {
         directory_inode: 12,
     });
     lab
+}
+
+fn input() -> RestoreInput {
+    RestoreInput {
+        snapshot: SNAPSHOT.into(),
+        path: "dir/file".into(),
+        name: "restored".into(),
+    }
+}
+
+/// Send one operation straight to the helper.
+async fn direct(lab: &Lab, op: DatasetOp) -> helper::Response {
+    let body = serde_json::to_vec(&DatasetRequest::new(media(), op)).unwrap();
+    helper::handle(lab.root.as_ref(), false, &granted(Some(&media())), &body).await
+}
+
+async fn reviewed(lab: &Lab) -> RestorePlan {
+    let read = direct(lab, DatasetOp::RestorePreview(input())).await;
+    match read.payload {
+        helper::Payload::RestoreReview(review) => review.plan,
+        _ => panic!("{read:?}"),
+    }
 }
 
 #[tokio::test]
@@ -99,12 +121,7 @@ async fn disconnected(during_stage: bool) {
     use common::helper::{Scratch, own_uid};
     let lab = fixture();
     let grant = media();
-    let input = RestoreInput {
-        snapshot: SNAPSHOT.into(),
-        path: "dir/file".into(),
-        name: "restored".into(),
-    };
-    let preview = DatasetRequest::new(grant.clone(), DatasetOp::RestorePreview(input));
+    let preview = DatasetRequest::new(grant.clone(), DatasetOp::RestorePreview(input()));
     let read = helper::handle(
         lab.root.as_ref(),
         false,
@@ -153,12 +170,7 @@ async fn disconnected(during_stage: bool) {
 async fn a_running_write_refuses_another_but_still_answers_reads() {
     let lab = fixture();
     let grant = media();
-    let input = RestoreInput {
-        snapshot: SNAPSHOT.into(),
-        path: "dir/file".into(),
-        name: "restored".into(),
-    };
-    let preview = DatasetRequest::new(grant.clone(), DatasetOp::RestorePreview(input));
+    let preview = DatasetRequest::new(grant.clone(), DatasetOp::RestorePreview(input()));
     let socket = lab.socket();
     let review = match helper::call(&socket, &preview).await.unwrap().evidence {
         helper::Payload::RestoreReview(review) => review,
@@ -172,7 +184,10 @@ async fn a_running_write_refuses_another_but_still_answers_reads() {
         let socket = socket.clone();
         async move { helper::call(&socket, &restore).await }
     });
-    staged.await.unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(5), staged)
+        .await
+        .expect("the restore reached staging")
+        .unwrap();
 
     let scope = helper::call(&socket, &DatasetRequest::scope())
         .await
@@ -218,5 +233,40 @@ async fn a_target_directory_the_operator_cannot_write_gets_no_plan() {
     assert_eq!(status, StatusCode::CONFLICT, "{page}");
     assert_eq!(reason(&page), "target_not_writable");
     assert!(!page.contains(r#"name="plan""#));
+    assert_eq!(lab.root.published.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn a_restore_needs_room_for_the_whole_file() {
+    let lab = fixture();
+    let plan = reviewed(&lab).await;
+    for (available, reason) in [("13", None), ("12", Some(Reason::NoSpace))] {
+        lab.root.edit(Query::DatasetList, |doc| {
+            let props = &mut doc["datasets"]["tank/media/photos"]["properties"];
+            props["available"]["value"] = json!(available);
+        });
+        for op in [
+            DatasetOp::RestorePreview(input()),
+            DatasetOp::Restore(plan.clone()),
+        ] {
+            let label = format!("{available} bytes for {op:?}");
+            assert_eq!(direct(&lab, op).await.reason, reason, "{label}");
+        }
+    }
+    assert_eq!(lab.root.published.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn a_restore_is_stale_once_its_dataset_or_snapshot_was_replaced() {
+    let lab = fixture();
+    let plan = reviewed(&lab).await;
+    let mut dataset = plan.clone();
+    dataset.dataset_guid += 1;
+    let mut snapshot = plan;
+    snapshot.snapshot_guid += 1;
+    for replaced in [dataset, snapshot] {
+        let response = direct(&lab, DatasetOp::Restore(replaced)).await;
+        assert_eq!(response.reason, Some(Reason::Stale));
+    }
     assert_eq!(lab.root.published.load(Ordering::SeqCst), 0);
 }
