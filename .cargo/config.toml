@@ -1,0 +1,3 @@
+[registry]
+# New versions wait a week before they can enter Cargo.lock. Cargo before 1.100 ignores this.
+global-min-publish-age = "7 days"
