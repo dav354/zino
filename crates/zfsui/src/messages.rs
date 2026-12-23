@@ -4,9 +4,10 @@
 //! Each problem has a stable code that the web pages render as `data-reason`,
 //! so tests and scripts need not match prose. Never include raw command output.
 
+use crate::change::{FileAction, Job, JobResult, JobStep};
 use crate::dataset::Source;
 use crate::helper::Reason;
-use crate::preview::{Refused, listed};
+use crate::preview::{Refused, listed, quote};
 use crate::task::Outcome;
 use crate::workflow::{Access, PassphraseProblem, Problem};
 use crate::zpool::ReadError;
@@ -25,6 +26,7 @@ pub(crate) enum Kind {
     Property,
     Restore,
     Compare,
+    Files,
 }
 
 /// The stable code of a helper reason, as it appears on the wire.
@@ -61,6 +63,12 @@ pub(crate) fn reason_code(reason: Reason) -> &'static str {
         Reason::LockFailed => "lock_failed",
         Reason::TimedOut => "timed_out",
         Reason::TargetNotWritable => "target_not_writable",
+        Reason::JobRunning => "job_running",
+        Reason::InUse => "in_use",
+        Reason::CopyFailed => "copy_failed",
+        Reason::CopyDiffers => "copy_differs",
+        Reason::PartlySwapped => "partly_swapped",
+        Reason::NotRestored => "not_restored",
     }
 }
 
@@ -91,6 +99,15 @@ pub(crate) fn reason(reason: Reason, kind: Kind) -> &'static str {
         }
         (Reason::CommandFailed, Destructive) => {
             "zfs reported a failure. Some data may already have changed. Check the dataset before trying again."
+        }
+        (Reason::CommandFailed, Files) => {
+            "zfs reported a failure. The files are intact. Check the dataset before trying again."
+        }
+        (Reason::NoSpace, Files) => {
+            "The space ran out. The files are intact, but not all of them were rewritten."
+        }
+        (Reason::UnsafeFile, Files) => {
+            "The filesystem could not be opened at its mountpoint. Its path must not use symlinks."
         }
         (Reason::CommandFailed, _) => "zfs reported a failure. Check the state read afterwards.",
         (Reason::ReadOnly, _) => "The helper was started with --read-only and changes nothing.",
@@ -150,6 +167,24 @@ pub(crate) fn reason(reason: Reason, kind: Kind) -> &'static str {
         (Reason::TimedOut, _) => "The native reading took too long. Nothing ran.",
         (Reason::TargetNotWritable, _) => {
             "Your account cannot create files in the target directory. The helper restores only where you could write yourself. Nothing was written."
+        }
+        (Reason::JobRunning, _) => {
+            "Work on files is still running. Wait for it or stop it first. Nothing ran."
+        }
+        (Reason::InUse, _) => {
+            "A program has a file open for writing. Stop it and try again. Nothing changed."
+        }
+        (Reason::CopyFailed, _) => {
+            "rsync reported a failure. The original is unchanged. Destroy the unfinished copy before trying again."
+        }
+        (Reason::CopyDiffers, _) => {
+            "The copy is not the same as the original, which is unchanged. Destroy the copy before trying again."
+        }
+        (Reason::PartlySwapped, _) => {
+            "The swap stopped halfway. The original still exists. Check the names ending in -old and -new and what is mounted."
+        }
+        (Reason::NotRestored, _) => {
+            "The original is unchanged but may still be read-only or not mounted."
         }
         (Reason::WrongPeer, _) => "The helper serves a different account.",
         (
@@ -267,6 +302,7 @@ pub(crate) fn problem(problem: &Problem, kind: Kind, target: &str) -> String {
         Problem::NoPlan => "Could not create a plan. Nothing was planned.".into(),
         Problem::Expired => "The preview is older than two minutes. Nothing ran.".into(),
         Problem::Missing => "This plan was already applied, belongs to another session or no longer exists. Nothing ran.".into(),
+        Problem::JobEnded => "This work is not running any more.".into(),
         Problem::Unconfirmed => "The typed name did not match. Nothing ran. Review the plan and type the name again.".into(),
         Problem::Passphrase(wrong) => match wrong {
             PassphraseProblem::Unexpected => "This plan does not accept a passphrase. Nothing ran.",
@@ -320,6 +356,7 @@ pub(crate) fn problem_code(problem: &Problem) -> &'static str {
         Problem::Expired => "expired",
         Problem::Missing => "plan_missing",
         Problem::Unconfirmed => "name_mismatch",
+        Problem::JobEnded => "job_ended",
         Problem::Passphrase(wrong) => match wrong {
             PassphraseProblem::Unexpected => "passphrase_unexpected",
             PassphraseProblem::Repeated => "passphrase_repeated",
@@ -331,6 +368,59 @@ pub(crate) fn problem_code(problem: &Problem) -> &'static str {
         Problem::NotRunning => "helper_missing",
         Problem::UnknownOutcome => "unknown_outcome",
         Problem::Partial { cause, .. } => problem_code(cause),
+    }
+}
+
+/// What a running job does, for a page that does not follow its steps.
+pub(crate) fn at_work(action: &FileAction) -> &'static str {
+    match action {
+        FileAction::Rewrite => "Existing files are being rewritten.",
+        FileAction::Recordsize(_) => "Existing files are being copied to a new record size.",
+    }
+}
+
+/// How far a job is or how it ended.
+pub(crate) fn job(job: &Job) -> (Outcome, String) {
+    let name = &job.work.dataset.name;
+    let copying = matches!(job.work.action, FileAction::Recordsize(_));
+    let (copy, original) = (job.work.copy(), job.work.original());
+    let Some(result) = job.result else {
+        let step = match job.step {
+            JobStep::Preparing => "Preparing".into(),
+            JobStep::Rewriting => "Rewriting files".into(),
+            JobStep::Copying => format!("Copying files to {copy}"),
+            JobStep::Comparing => format!("Comparing {copy} with the original"),
+            JobStep::Waiting => format!("Waiting until no program uses {name}"),
+            JobStep::Swapping => "Swapping the names".into(),
+        };
+        return (Outcome::Running, step);
+    };
+    match result {
+        JobResult::Done if copying => (
+            Outcome::Completed,
+            format!("The original is kept as {original}. Destroy it once everything works."),
+        ),
+        JobResult::Done => (Outcome::Completed, String::new()),
+        JobResult::Stopped if copying => (
+            Outcome::Cancelled,
+            format!("{name} is unchanged. Destroy {copy} before trying again."),
+        ),
+        JobResult::Stopped => (
+            Outcome::Cancelled,
+            "Files that were already rewritten stay that way.".into(),
+        ),
+        JobResult::Failed(why) => (Outcome::Failed, reason(why, Kind::Files).into()),
+        JobResult::Unknown if copying => (
+            Outcome::Unknown,
+            format!(
+                "The helper stopped before the end. No data was removed, but {name} can still be read-only. `sudo zfs mount -o remount,rw {}` changes that.",
+                quote(name)
+            ),
+        ),
+        JobResult::Unknown => (
+            Outcome::Unknown,
+            "The helper stopped before the end. The files are intact.".into(),
+        ),
     }
 }
 
@@ -461,6 +551,12 @@ mod tests {
             Reason::LockFailed,
             Reason::TimedOut,
             Reason::TargetNotWritable,
+            Reason::JobRunning,
+            Reason::InUse,
+            Reason::CopyFailed,
+            Reason::CopyDiffers,
+            Reason::PartlySwapped,
+            Reason::NotRestored,
         ] {
             assert_eq!(
                 serde_json::to_value(reason).unwrap(),

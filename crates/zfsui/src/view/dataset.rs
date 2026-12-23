@@ -8,13 +8,13 @@ use axum::response::Response;
 
 use super::icon::{self, Icon};
 use super::{Branch, Crumb, Frame, State, aria, href, missing, nav, notice, page, reading};
-use crate::change::{Setting, all_settings};
+use crate::change::{Job, Setting, all_settings};
 use crate::dataset::{
     Dataset, DatasetKind, DatasetProperties, Dependencies, Property, Settable, Snapshots,
 };
 use crate::discovery::Discovery;
 use crate::format::{iec, rfc3339};
-use crate::messages::{describe, explain, source};
+use crate::messages::{at_work, describe, explain, source};
 use crate::zpool::ReadError;
 
 /// A section of the dataset page, selected by `?tab=`. A path suffix could be a child dataset.
@@ -208,6 +208,8 @@ pub(crate) struct Changes {
     pub(crate) allow_live_removal: bool,
     /// Comparison and file restore need a mounted filesystem and the helper.
     pub(crate) allow_compare: bool,
+    /// Whether this OpenZFS can rewrite files.
+    pub(crate) rewrite: bool,
     pub(crate) key_loaded: bool,
     pub(crate) key_locked: bool,
 }
@@ -218,6 +220,8 @@ pub(crate) struct Selection {
     pub(crate) dependencies: Result<Dependencies, ReadError>,
     /// Read only for the Overview tab.
     pub(crate) settable: Option<Result<BTreeMap<String, Settable>, ReadError>>,
+    /// Work on its files that runs now.
+    pub(crate) job: Option<Job>,
 }
 
 #[derive(Template)]
@@ -239,6 +243,8 @@ struct DatasetPage<'a> {
     space: Space,
     facts: Vec<Fact>,
     children: Vec<ChildRow>,
+    /// The work that runs on its files, by ID, and how far it is.
+    job: Option<(u64, &'static str)>,
     note: Option<String>,
     properties_note: Option<String>,
     settable_note: Option<String>,
@@ -358,6 +364,19 @@ fn actions(
         vec![key("key", "Unload key", "unload", Some(reason))]
     };
     let mut more = vec![property];
+    if changes.rewrite && !volume {
+        let mounted = (!changes.allow_compare).then(|| "Mount the filesystem first.".into());
+        let fields = vec![("dataset", name.into())];
+        let path = "/changes/rewrite";
+        more.push(review(
+            "rewrite",
+            "Rewrite files",
+            icon::REWRITE,
+            path,
+            fields,
+            mounted,
+        ));
+    }
     more.extend(keys);
     more.push(destroy);
     if volume {
@@ -613,6 +632,7 @@ pub(crate) fn dataset(
             .data
             .map(|all| children(all, properties.data, name))
             .unwrap_or_default(),
+        job: selection.job.map(|job| (job.id, at_work(&job.work.action))),
         note: datasets.note("datasets"),
         properties_note,
         settable_note,

@@ -148,7 +148,7 @@ async fn read_only_serve_offers_no_changes_and_says_why() {
     let (_, page) = text(&router, "/datasets/tank/media", Some(&cookie)).await;
     assert!(!page.contains("/changes/"));
     // Every action stays visible with its reason.
-    assert_eq!(page.matches(r#"data-available="false""#).count(), 5);
+    assert_eq!(page.matches(r#"data-available="false""#).count(), 6);
     assert!(page.contains("serve runs with --read-only."), "{page}");
     let (status, _) = text(&router, "/changes/create?dataset=tank", Some(&cookie)).await;
     assert_eq!(status, StatusCode::FORBIDDEN);

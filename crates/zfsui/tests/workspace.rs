@@ -448,21 +448,22 @@ async fn the_typed_name_and_the_grant_limit_every_change() {
 #[tokio::test]
 async fn unavailable_actions_stay_visible_with_their_reason() {
     let site = Site::open().await;
-    for (dataset, count, why) in [
+    for (dataset, all, count, why) in [
         (
             "demo-backup/replica",
-            5,
+            6,
+            6,
             "allows changes only in demo-media",
         ),
-        ("demo-media/vm", 2, "A volume cannot have children."),
-        ("demo-media/private", 1, "Load the encryption key first."),
-        ("demo-media/photos", 1, "This dataset is not encrypted."),
-        ("demo-media", 2, "It cannot be destroyed."),
+        ("demo-media/vm", 5, 2, "A volume cannot have children."),
+        ("demo-media/private", 5, 1, "Load the encryption key first."),
+        ("demo-media/photos", 6, 1, "This dataset is not encrypted."),
+        ("demo-media", 6, 2, "It cannot be destroyed."),
     ] {
         let (_, page) = site.get(&format!("/datasets/{dataset}")).await;
         let unavailable = page.matches(r#"data-available="false""#).count();
         assert_eq!(unavailable, count, "{dataset}");
-        assert_eq!(page.matches("data-action=").count(), 5, "{dataset}");
+        assert_eq!(page.matches("data-action=").count(), all, "{dataset}");
         assert!(page.contains(why), "{dataset}: {why}");
     }
 }

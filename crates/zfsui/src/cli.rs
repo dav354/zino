@@ -530,7 +530,7 @@ pub async fn plan(
             };
             (
                 match preview::properties(runner, dataset, vec![(*setting, action)]).await {
-                    Ok(change) => preview::change(runner, &Work::Property(change)).await,
+                    Ok(change) => preview::change(runner, &Work::Property(change, None)).await,
                     Err(refusal) => Err(refusal),
                 },
                 helper_command(Change::Dataset, dataset),

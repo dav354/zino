@@ -971,6 +971,59 @@ test("properties change together in one dialog with a live command", async ({
   expect(problems).toEqual([]);
 });
 
+test("existing files are rewritten, stopped and copied to a new record size", async ({
+  page,
+}) => {
+  const problems = watch(page);
+  const path = "/datasets/demo-media/downloads";
+  await page.goto(path);
+  await page.locator("#more-actions summary").click();
+  await page.getByRole("button", { name: "Rewrite files" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.locator("[data-command]")).toHaveText(
+    "/usr/sbin/zfs rewrite -r -x /srv/media/downloads",
+  );
+  await dialog.getByRole("button", { name: "Apply" }).click();
+  await expect(dialog.locator("h1")).toHaveText(
+    "Started: rewrite the files of demo-media/downloads",
+  );
+  await dialog.getByRole("link", { name: "Close" }).click();
+  // The page behind the dialog shows the work and offers to stop it.
+  await expect(page.locator(".job")).toContainText("being rewritten");
+  await page.locator(".job").getByRole("button", { name: "Stop" }).click();
+  await expect(dialog.locator("h1")).toHaveText("Stopping");
+  await dialog.getByRole("link", { name: "Close" }).click();
+  const rows = page.locator("[data-task]");
+  const row = rows.filter({ hasText: "Rewrite the files of" });
+  await expect(row.locator('[data-field="state"]')).toHaveText("cancelled");
+
+  await page.locator("#edit-recordsize").click();
+  await dialog.locator('[name="value"]').selectOption("1048576");
+  const command = dialog.locator("[data-live-command]");
+  await expect(command).toContainText("recordsize=1048576");
+  await dialog.getByLabel("Also change existing files").check();
+  // Another way to the same goal, which only the review can spell out.
+  await expect(command).toBeHidden();
+  await dialog.getByRole("button", { name: "Preview change" }).click();
+  await expect(dialog.locator("h1")).toContainText("Review:");
+  await expect(dialog.locator("[data-command]")).toContainText("rsync");
+  await dialog.getByRole("button", { name: "Apply" }).click();
+  await expect(dialog.locator("h1")).toContainText("Started:");
+  await dialog.getByRole("link", { name: "Close" }).click();
+  await toggle(page).click();
+  const copy = rows.filter({ hasText: "Change the record size of" });
+  await expect(copy.locator('[data-field="state"]')).toHaveText("completed", {
+    timeout: 20_000,
+  });
+  await expect(copy).toContainText("demo-media/downloads-old");
+  await page.goto(path);
+  await expect(page.locator('[data-property="recordsize"]')).toContainText(
+    "1.0 MiB",
+  );
+  await expect(treeLink(page, `${path}-old`)).toBeVisible();
+  expect(problems).toEqual([]);
+});
+
 test("the menu and a snapshot lead to reviewed actions", async ({
   context,
   page,

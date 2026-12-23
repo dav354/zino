@@ -13,6 +13,7 @@ use crate::dataset::{Dataset, valid_name};
 mod clone;
 mod create;
 mod destructive;
+mod files;
 mod keys;
 mod property;
 #[cfg(test)]
@@ -23,6 +24,8 @@ pub use clone::CloneSnapshot;
 pub use create::{Create, DEFAULT_VOLBLOCKSIZE, Volume};
 pub(crate) use destructive::Blocked as DestructiveBlocked;
 pub use destructive::{Destructive, DestructiveAction};
+pub use files::{FileAction, FileWork, Job, JobResult, JobStep};
+pub(crate) use files::{FilesBlocked, PlannedFiles, can_rewrite};
 pub(crate) use keys::{ENCRYPTION_FEATURE, KeyMount};
 pub use keys::{KeyAction, KeyPlan, KeyState, Passphrase};
 pub use property::{

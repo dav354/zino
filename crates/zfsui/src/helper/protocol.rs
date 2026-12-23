@@ -4,8 +4,10 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use super::StopJob;
 use crate::change::{
-    CloneSnapshot, Create, Destructive, KeyPlan, Passphrase, PropertyChange, Row, Snapshot,
+    CloneSnapshot, Create, Destructive, FileWork, Job, KeyPlan, Passphrase, PropertyChange, Row,
+    Snapshot,
 };
 use crate::dataset::{Compare, Comparison, RestoreInput, RestorePlan, RestoreReview};
 use crate::maintenance::{Observed, Op};
@@ -101,6 +103,11 @@ pub enum DatasetOp {
     Compare(Compare),
     RestorePreview(RestoreInput),
     Restore(RestorePlan),
+    /// Start work on existing files that goes on after the answer (ADR 0043).
+    Files(FileWork),
+    /// The running or last job, if its dataset is granted.
+    Job,
+    StopJob(StopJob),
 }
 
 /// A plan and the passphrase that only Apply supplies (ADR 0026).
@@ -156,11 +163,11 @@ mod passphrase_hex {
 }
 
 impl DatasetOp {
-    /// Scope, comparisons and restore previews only read; everything else takes the write lock.
+    /// Readings and the request to stop a job go without the write lock.
     pub(super) fn writes(&self) -> bool {
         !matches!(
             self,
-            Self::Scope | Self::Compare(_) | Self::RestorePreview(_)
+            Self::Scope | Self::Compare(_) | Self::RestorePreview(_) | Self::Job | Self::StopJob(_)
         )
     }
 }
@@ -184,6 +191,14 @@ impl DatasetRequest {
         }
     }
 
+    /// Ask for the running or last job.
+    pub fn job() -> Self {
+        Self {
+            op: DatasetOp::Job,
+            ..Self::scope()
+        }
+    }
+
     /// An operation planned under `grant`.
     pub fn new(grant: Grant, op: DatasetOp) -> Self {
         Self {
@@ -193,9 +208,9 @@ impl DatasetRequest {
         }
     }
 
-    /// Only `scope` goes without a grant.
+    /// Only `scope` and `job` go without a grant.
     pub(super) fn well_formed(&self) -> bool {
-        matches!(self.op, DatasetOp::Scope) == self.grant.is_none()
+        matches!(self.op, DatasetOp::Scope | DatasetOp::Job) == self.grant.is_none()
     }
 }
 
@@ -269,6 +284,17 @@ pub enum Reason {
     TimedOut,
     /// The requesting account could not create a file in the restore's target directory.
     TargetNotWritable,
+    /// Work on files is still running; only one such job runs at a time.
+    JobRunning,
+    /// A program has a file of the dataset open for writing.
+    InUse,
+    CopyFailed,
+    /// The finished copy is not the same as the original.
+    CopyDiffers,
+    /// The swap of the names stopped halfway.
+    PartlySwapped,
+    /// The original is still read-only or not mounted.
+    NotRestored,
 }
 
 /// What a response carries besides its result; one kind per operation.
@@ -290,6 +316,7 @@ pub enum Payload {
     Smart(Smart),
     /// The verified size of a published restore.
     Restored(u64),
+    Job(Option<Job>),
 }
 
 /// One answer: a refusal reason or success, and exactly one payload (ADR 0028).

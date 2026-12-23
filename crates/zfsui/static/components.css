@@ -1085,3 +1085,10 @@ details.action-form > p {
 details.action-form > summary {
   font-weight: 600;
 }
+/* Work that runs on the files of a dataset. */
+.job {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  margin: 0.5rem 0;
+}

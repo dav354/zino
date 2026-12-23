@@ -166,6 +166,7 @@ fn main() -> ExitCode {
         // Writes go only through the helper; --read-only never contacts it.
         if !options.read_only {
             app.enable_writes(socket);
+            tokio::spawn(app.clone().follow());
         }
         tokio::spawn(app.clone().measure());
         server::serve(listener, router(app), stop()).await;

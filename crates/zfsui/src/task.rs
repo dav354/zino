@@ -108,6 +108,8 @@ pub enum Outcome {
     Running,
     Completed,
     Failed,
+    /// The operator stopped it.
+    Cancelled,
     /// Nobody knows whether the command ran.
     #[default]
     Unknown,
@@ -119,6 +121,7 @@ impl Outcome {
             Self::Running => "running",
             Self::Completed => "completed",
             Self::Failed => "failed",
+            Self::Cancelled => "cancelled",
             Self::Unknown => "unknown",
         }
     }

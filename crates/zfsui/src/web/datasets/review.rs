@@ -1,6 +1,6 @@
 //! Render reviews and Apply results of dataset changes from the plan service.
 
-use crate::change::{Passphrase, in_subtree};
+use crate::change::{Job, Passphrase, in_subtree};
 use crate::format::rfc3339;
 use crate::helper::{Grant, Payload};
 use crate::host::Runner;
@@ -50,7 +50,10 @@ pub(in crate::web) fn applying(work: &Work) -> Outcome {
 
 /// The result page of an applied plan.
 pub(in crate::web) fn done(mut outcome: Outcome, work: &Work, message: String) -> Outcome {
-    outcome.heading = format!("Done: {}", work.label());
+    outcome.heading = match work {
+        Work::Files(_) | Work::Property(_, Some(_)) => format!("Started: {}", work.label()),
+        _ => format!("Done: {}", work.label()),
+    };
     outcome.message = Some(message);
     outcome.step = Some(Step::Result);
     outcome.edit = None;
@@ -197,11 +200,21 @@ async fn run<R: Runner, V: Verifier>(
                 .await;
         }
     };
-    let operation = app.hub.begin(&work.label(), &dataset, &app.account.name);
+    // A job reports itself; only a change that ends with this request is an operation.
+    let begin = |label: &str| app.hub.begin(label, &dataset, &app.account.name);
+    let operation = match work {
+        Work::Files(_) => None,
+        Work::Property(plans, Some(_)) => Some(begin(&Work::Property(plans.clone(), None).label())),
+        _ => Some(begin(&work.label())),
+    };
     let mut applied = workflow::apply(&pending, &app.runner, socket, passphrase).await;
     applied.result = applied.result.map_err(|problem| match work {
-        Work::Property(plans) if plans.len() > 1 && applied.sent => {
-            let mut names = plans.iter().map(|plan| plan.setting.name());
+        Work::Property(plans, rewrite)
+            if plans.len() + rewrite.iter().len() > 1 && applied.sent =>
+        {
+            let properties = plans.iter().map(|plan| plan.setting.name());
+            let files = rewrite.iter().map(|_| "the rewrite of the files");
+            let mut names = properties.chain(files);
             Problem::Partial {
                 done: names.by_ref().take(applied.completed).collect(),
                 failed: names.next().unwrap_or_default(),
@@ -212,7 +225,15 @@ async fn run<R: Runner, V: Verifier>(
         _ => problem,
     });
     let (state, note) = messages::outcome(applied.result.as_ref(), work.kind(), &dataset);
-    operation.finish(state, note);
+    if let Some(job) = applied.evidence.iter().find_map(started) {
+        app.show(job);
+        tokio::spawn(app.clone().follow());
+    }
+    if applied.result.is_err() || operation.is_some() {
+        operation
+            .unwrap_or_else(|| begin(&work.label()))
+            .finish(state, note);
+    }
     // The next page must not show the reading from before the change.
     *app.reading.lock().await = None;
     match (applied.evidence.as_slice(), work) {
@@ -220,7 +241,7 @@ async fn run<R: Runner, V: Verifier>(
             outcome.state_title = "Snapshots found afterwards";
             outcome.state = created_lines(&plan.names(), created);
         }
-        (evidence, Work::Property(plans)) => {
+        (evidence, Work::Property(plans, _)) => {
             outcome.state_title = "Read afterwards";
             for (plan, read) in plans.iter().zip(evidence) {
                 let Payload::Rows(rows) = read else { continue };
@@ -247,11 +268,21 @@ async fn run<R: Runner, V: Verifier>(
         [Payload::Restored(bytes)] => {
             format!("The helper verified {bytes} bytes before publishing the new file.")
         }
+        [.., Payload::Job(_)] => {
+            "The work goes on in the background. The task panel follows it.".into()
+        }
         [_, _, ..] => "The helper ran each command and read the result back.".into(),
         _ => "The helper ran the command and read the result back.".into(),
     };
     let outcome = done(outcome, work, message);
     app.outcome(shape, StatusCode::OK, outcome).await
+}
+
+fn started(evidence: &Payload) -> Option<&Job> {
+    match evidence {
+        Payload::Job(job) => job.as_ref(),
+        _ => None,
+    }
 }
 
 /// One line per planned snapshot, in plan order, with its native creation time.

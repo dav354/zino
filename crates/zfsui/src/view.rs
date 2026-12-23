@@ -190,7 +190,7 @@ impl From<&Operation> for TaskRow {
             state: operation.outcome.name(),
             class: match operation.outcome {
                 task::Outcome::Failed => "bad",
-                task::Outcome::Unknown => "warn",
+                task::Outcome::Unknown | task::Outcome::Cancelled => "warn",
                 task::Outcome::Running | task::Outcome::Completed => "",
             },
             // Commands report no progress to follow.

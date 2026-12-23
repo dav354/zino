@@ -32,7 +32,22 @@
   <label class="way"
     >{% include "way.html" %} <span>{{ way.label }}</span></label
   >
-  {% endif %} {% endif %} {% if !others.is_empty() %} {% if open %}
+  {% endif %} {% endif %} {% if let Some(existing) = existing %}
+  <label class="way"
+    >{% if apply_existing %}<input
+      type="checkbox"
+      name="existing"
+      value="on"
+      data-command="{{ existing.command }}"
+      checked
+    />{% else %}<input
+      type="checkbox"
+      name="existing"
+      value="on"
+      data-command="{{ existing.command }}"
+    />{% endif %} <span>{{ existing.label }}</span></label
+  >
+  {% endif %} {% if !others.is_empty() %} {% if open %}
   <details open>
     <summary>Change more properties</summary>
     {% include "others.html" %}

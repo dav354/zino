@@ -92,6 +92,9 @@ impl Operation for DatasetRequest {
 
     fn evidence(&self, response: Response) -> Option<Self::Evidence> {
         let ok = response.ok();
+        if let DatasetOp::Job = self.op {
+            return (ok && matches!(response.payload, Payload::Job(_))).then_some(response.payload);
+        }
         if let DatasetOp::Scope = self.op {
             // A helper without dataset support refuses before it can answer a scope.
             let valid = match response.payload {
@@ -101,7 +104,7 @@ impl Operation for DatasetRequest {
             };
             return valid.then_some(response.payload);
         }
-        // Only scope succeeds in a read-only helper.
+        // Only the readings above succeed in a read-only helper.
         if ok && response.read_only {
             return None;
         }
@@ -121,6 +124,7 @@ impl Operation for DatasetRequest {
                     && review.plan.file.supported()
                     && review.available_bytes >= review.plan.file.bytes
             }
+            (DatasetOp::Files(work), Payload::Job(Some(job))) => ok && &job.work == work,
             (DatasetOp::Restore(plan), Payload::Restored(bytes)) => ok && plan.file.bytes == *bytes,
             _ => false,
         };
@@ -133,7 +137,11 @@ impl DatasetOp {
     fn succeeds_without_payload(&self) -> bool {
         matches!(
             self,
-            Self::Create { .. } | Self::Key { .. } | Self::Clone(_) | Self::Destructive(_)
+            Self::Create { .. }
+                | Self::Key { .. }
+                | Self::Clone(_)
+                | Self::Destructive(_)
+                | Self::StopJob(_)
         )
     }
 }

@@ -8,8 +8,8 @@ use axum::response::Response;
 
 use super::field::{self, Field, Problem, listed, size};
 use super::{Branch, Frame, Step, nav, page};
-use crate::change::{PropertyAction, PropertyChange, Setting, all_settings};
-use crate::dataset::{Settable, Source};
+use crate::change::{PropertyAction, PropertyChange, Setting, all_settings, can_rewrite};
+use crate::dataset::{DatasetKind, Settable, Source};
 use crate::discovery::Discovery;
 use crate::messages::source;
 use crate::preview::shell;
@@ -35,6 +35,8 @@ pub(crate) struct Input {
     /// A value entered without choosing to set it.
     pub(crate) unused: Option<String>,
     pub(crate) others: BTreeMap<Setting, String>,
+    /// Also change the files that exist.
+    pub(crate) existing: bool,
 }
 
 /// One of the exclusive choices for the focused property.
@@ -63,6 +65,9 @@ struct PropertyPage<'a> {
     back_href: String,
     dataset: &'a str,
     focused: Option<Focused>,
+    /// The offer to change existing files too.
+    existing: Option<Existing>,
+    apply_existing: bool,
     others: Vec<Field>,
     /// Whether the further properties are the point of the form.
     open: bool,
@@ -217,6 +222,34 @@ fn other(
     })
 }
 
+/// The offer to change the files of a mounted filesystem that exist, too.
+struct Existing {
+    label: &'static str,
+    /// What runs after the change; empty if something else runs instead.
+    command: String,
+}
+
+fn existing(found: &Discovery, dataset: &str, setting: Setting) -> Option<Existing> {
+    let DatasetKind::Filesystem {
+        mounted: true,
+        mountpoint,
+    } = &found.datasets.as_ref().ok()?.get(dataset)?.kind
+    else {
+        return None;
+    };
+    match setting {
+        Setting::Compression if can_rewrite(&found.versions) => Some(Existing {
+            label: "Also rewrite existing files",
+            command: shell(&["rewrite", "-r", "-x", &mountpoint.value].map(str::to_owned)),
+        }),
+        Setting::Recordsize => Some(Existing {
+            label: "Also change existing files, by copying them",
+            command: String::new(),
+        }),
+        _ => None,
+    }
+}
+
 /// Render the form for a dataset that `settable` lists.
 pub(crate) fn property(
     found: &Discovery,
@@ -240,6 +273,10 @@ pub(crate) fn property(
         step: Some(Step::Configure),
         back_href: super::href("/datasets/", &input.dataset),
         dataset: &input.dataset,
+        existing: input
+            .focused
+            .and_then(|setting| existing(found, &input.dataset, setting)),
+        apply_existing: input.existing,
         open: focused.is_none() || !input.others.is_empty(),
         focused,
         others,

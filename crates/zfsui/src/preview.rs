@@ -6,13 +6,15 @@
 pub(crate) mod clone;
 pub(crate) mod create;
 pub(crate) mod destructive;
+pub(crate) mod files;
 pub(crate) mod keys;
 
+use files::FilesReview;
 use std::collections::BTreeMap;
 
 use crate::change::{
-    CloneSnapshot, Create, Destructive, KeyAction, KeyPlan, Passphrase, PropertyChange, Row,
-    Setting, Snapshot, in_subtree,
+    CloneSnapshot, Create, Destructive, FileAction, KeyAction, KeyPlan, Passphrase, PropertyChange,
+    Row, Setting, Snapshot, in_subtree,
 };
 use crate::dataset::{self, RestoreReview};
 use crate::discovery::pool_features;
@@ -135,8 +137,10 @@ pub(crate) enum Work {
     Clone(CloneSnapshot),
     Destructive(Destructive),
     Restore(RestoreReview),
-    /// Changes of one dataset; each is a native command of its own.
-    Property(Vec<PropertyChange>),
+    /// Changes of one dataset; each is a native command of its own. Existing files can be
+    /// rewritten afterwards.
+    Property(Vec<PropertyChange>, Option<FilesReview>),
+    Files(FilesReview),
 }
 
 impl Work {
@@ -148,7 +152,8 @@ impl Work {
             Self::Clone(plan) => &plan.source.name,
             Self::Destructive(plan) => &plan.dataset.name,
             Self::Restore(review) => review.plan.input.names().map_or("", |names| names.dataset),
-            Self::Property(plans) => plans.first().map_or("", |plan| &plan.dataset),
+            Self::Property(plans, _) => plans.first().map_or("", |plan| &plan.dataset),
+            Self::Files(review) => &review.work.dataset.name,
         }
     }
 
@@ -161,7 +166,8 @@ impl Work {
             Self::Clone(_) => Kind::Clone,
             Self::Destructive(_) => Kind::Destructive,
             Self::Restore(_) => Kind::Restore,
-            Self::Property(_) => Kind::Property,
+            Self::Property(..) => Kind::Property,
+            Self::Files(_) => Kind::Files,
         }
     }
 
@@ -189,7 +195,12 @@ impl Work {
                 format!("snapshot {}@{} and descendants", plan.dataset, plan.name)
             }
             Self::Snapshot(plan) => format!("snapshot {}@{}", plan.dataset, plan.name),
-            Self::Property(plans) => match plans.as_slice() {
+            Self::Property(plans, Some(_)) => format!(
+                "{} and rewrite its files",
+                Self::Property(plans.clone(), None).label()
+            ),
+            Self::Files(review) => files::label(&review.work),
+            Self::Property(plans, None) => match plans.as_slice() {
                 [plan] => match &plan.action {
                     Action::Set(v) => {
                         format!("set {}={v} on {}", plan.setting.name(), plan.dataset)
@@ -215,7 +226,8 @@ impl Work {
             | Self::Key(_)
             | Self::Snapshot(_)
             | Self::Clone(_)
-            | Self::Property(_)
+            | Self::Property(..)
+            | Self::Files(_)
             | Self::Restore(_) => None,
             Self::Destructive(plan) => Some(plan.action.confirm().into()),
         }
@@ -252,11 +264,16 @@ impl Work {
             Self::Clone(plan) => DatasetOp::Clone(plan.clone()),
             Self::Destructive(plan) => DatasetOp::Destructive(plan.clone()),
             Self::Restore(review) => DatasetOp::Restore(review.plan.clone()),
-            Self::Property(plans) => {
-                let request = |plan: &PropertyChange| {
-                    DatasetRequest::new(grant.clone(), DatasetOp::Property(plan.clone()))
-                };
-                return plans.iter().map(request).collect();
+            Self::Files(review) => DatasetOp::Files(review.work.clone()),
+            Self::Property(plans, rewrite) => {
+                let changes = plans.iter().map(|plan| DatasetOp::Property(plan.clone()));
+                let files = rewrite
+                    .iter()
+                    .map(|review| DatasetOp::Files(review.work.clone()));
+                return changes
+                    .chain(files)
+                    .map(|op| DatasetRequest::new(grant.clone(), op))
+                    .collect();
             }
         };
         vec![DatasetRequest::new(grant.clone(), op)]
@@ -265,6 +282,11 @@ impl Work {
     pub(crate) fn same_plan(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::Restore(a), Self::Restore(b)) => a.plan == b.plan,
+            // Sizes keep changing; the work does not depend on them.
+            (Self::Files(a), Self::Files(b)) => a.work == b.work,
+            (Self::Property(a, then), Self::Property(b, now)) => {
+                a == b && then.as_ref().map(|r| &r.work) == now.as_ref().map(|r| &r.work)
+            }
             _ => self == other,
         }
     }
@@ -277,8 +299,10 @@ impl Work {
             Self::Clone(plan) => shell(&plan.args()),
             Self::Destructive(plan) => shell(&plan.args()),
             Self::Key(plan) => keys::commands(plan),
-            Self::Property(plans) => {
-                let lines: Vec<_> = plans.iter().map(|plan| shell(&plan.args())).collect();
+            Self::Files(review) => review.commands().into(),
+            Self::Property(plans, rewrite) => {
+                let mut lines: Vec<_> = plans.iter().map(|plan| shell(&plan.args())).collect();
+                lines.extend(rewrite.iter().map(|review| review.commands().into()));
                 lines.join("\n")
             }
             Self::Restore(_) => return None,
@@ -513,7 +537,11 @@ async fn pool_notes(runner: &impl Runner, work: &Work) -> Result<Vec<String>, Re
         Work::Snapshot(_) | Work::Restore(_) => return Ok(Vec::new()),
         Work::Create { plan, .. } => plan.features(),
         Work::Clone(_) | Work::Destructive(_) | Work::Key(_) => Vec::new(),
-        Work::Property(plans) => plans
+        Work::Files(review) => match &review.work.action {
+            FileAction::Recordsize(size) => Setting::Recordsize.feature(size).into_iter().collect(),
+            FileAction::Rewrite => Vec::new(),
+        },
+        Work::Property(plans, _) => plans
             .iter()
             .filter_map(|plan| plan.setting.feature(plan.action.value()?))
             .collect(),
@@ -610,7 +638,13 @@ fn effect(work: &Work) -> Vec<String> {
             format!("New dataset: {}", plan.name),
             format!("Origin: {}", plan.snapshot.name),
         ],
-        Work::Property(plans) => match plans.as_slice() {
+        Work::Files(review) => review.effect(),
+        Work::Property(plans, Some(review)) => {
+            let mut lines = effect(&Work::Property(plans.clone(), None));
+            lines.extend(review.effect());
+            lines
+        }
+        Work::Property(plans, None) => match plans.as_slice() {
             [plan] => property_effect(plan),
             _ => plans
                 .iter()
@@ -675,7 +709,9 @@ fn explain(work: &Work) -> String {
         Work::Restore(_) => "The helper verifies the copy and only then creates the new name. An existing file is never replaced. Owner, group, mode and modification time are kept; extended attributes, ACLs and sparse regions are not preserved.".into(),
         Work::Clone(_) => "The clone is writable and shares blocks with its origin snapshot. The origin cannot be destroyed while the clone depends on it. If the pool already has feature@livelist enabled, cloning activates it; older OpenZFS may then refuse a read-write import.".into(),
         Work::Snapshot(_) => "Snapshots keep the blocks that later writes replace or delete, so their space grows as the data changes. One native command creates all of them or none.".into(),
-        Work::Property(plans) => match plans.as_slice() {
+        Work::Files(review) => review.explain().into(),
+        Work::Property(_, Some(review)) => review.explain().into(),
+        Work::Property(plans, None) => match plans.as_slice() {
             [plan] => property_meaning(plan),
             _ => {
                 let mut parts: Vec<_> = plans
@@ -698,7 +734,8 @@ fn warning(work: &Work) -> Option<&'static str> {
         *setting == Setting::Sync && value == Some("disabled")
     };
     let risky = match work {
-        Work::Property(plans) => plans
+        Work::Files(review) => return Some(review.warning()),
+        Work::Property(plans, _) => plans
             .iter()
             .any(|plan| disabled(&plan.setting, plan.expected().0.as_deref())),
         Work::Create { plan, .. } => plan
@@ -707,9 +744,15 @@ fn warning(work: &Work) -> Option<&'static str> {
             .any(|(setting, value)| disabled(setting, Some(value))),
         _ => false,
     };
-    risky.then_some(
-        "With sync=disabled, a crash or power failure can lose the last seconds of writes that programs were told are safe. Databases, virtual machines and NFS clients can end up damaged. The pool itself stays consistent.",
-    )
+    if risky {
+        return Some(
+            "With sync=disabled, a crash or power failure can lose the last seconds of writes that programs were told are safe. Databases, virtual machines and NFS clients can end up damaged. The pool itself stays consistent.",
+        );
+    }
+    match work {
+        Work::Property(_, Some(review)) => Some(review.warning()),
+        _ => None,
+    }
 }
 
 fn property_meaning(plan: &PropertyChange) -> String {

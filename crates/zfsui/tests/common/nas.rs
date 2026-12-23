@@ -7,7 +7,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use futures_util::future::BoxFuture;
 use serde_json::{Map, Value, json};
@@ -16,7 +16,7 @@ use zfsui::change::{
     DEFAULT_QUOTAS, DEFAULT_VOLBLOCKSIZE, Passphrase, SETTINGS, Setting, in_subtree,
 };
 use zfsui::dataset::Source;
-use zfsui::helper::{self, Grants, Listen, Root, Writing};
+use zfsui::helper::{self, FileCommand, Grants, Listen, Mounted, Reason, Root, Running, Writing};
 use zfsui::host::{Query, Run, Runner};
 use zfsui::metrics::{Device, Media, Reader, Source as File};
 use zfsui::pam::Account;
@@ -45,6 +45,22 @@ struct State {
     /// The next GUID and transaction group.
     next: u64,
     scrubs: BTreeMap<&'static str, Scrub>,
+    trouble: Trouble,
+    /// Every `zfs` command and every work on files, in order.
+    ran: Vec<String>,
+}
+
+/// What goes wrong on request.
+#[derive(Default)]
+pub struct Trouble {
+    /// Commands that fail, by their beginning.
+    pub commands: Vec<String>,
+    /// How often a filesystem is still in use when it should be unmounted.
+    pub busy: u32,
+    /// How work on files ends.
+    pub files: Option<Reason>,
+    /// How long each of them takes.
+    pub time: Duration,
 }
 
 /// The last scrub of a pool. A running one advances with real time.
@@ -117,8 +133,12 @@ struct Entry {
     /// The size of a volume; `None` for a filesystem.
     volume: Option<u64>,
     block_size: Option<u64>,
-    mountpoint: Option<&'static str>,
+    mountpoint: Option<String>,
     unmounted: bool,
+    /// Until it is mounted again.
+    read_only: bool,
+    /// Set at creation or with `zfs set`, beyond what zfsui offers to change.
+    other: BTreeMap<String, String>,
     local: BTreeMap<Setting, String>,
     /// Set on an encryption root: whether its key is loaded.
     key: Option<bool>,
@@ -148,6 +168,8 @@ impl State {
             block_size: None,
             mountpoint: None,
             unmounted: false,
+            read_only: false,
+            other: BTreeMap::new(),
             local: BTreeMap::new(),
             key: None,
             origin: None,
@@ -207,7 +229,7 @@ impl State {
     fn mountpoint(&self, name: &str) -> (String, Source) {
         self.lineage(name)
             .find_map(|(from, entry)| {
-                let point = entry.mountpoint?;
+                let point = entry.mountpoint.as_deref()?;
                 let path = if point.starts_with('/') {
                     format!("{point}{}", &name[from.len()..])
                 } else {
@@ -436,6 +458,57 @@ impl State {
         document("zfs get", "datasets", records)
     }
 
+    fn all(&self, wanted: &str) -> Run {
+        let filesystem = self
+            .datasets
+            .get(wanted)
+            .is_some_and(|d| d.volume.is_none());
+        let all = |name: &str, entry: &Entry| {
+            let on = |yes: bool| if yes { "yes" } else { "no" };
+            let (point, source) = self.mountpoint(name);
+            let snapshots = entry.snapshots.values().map(|s| s.used).sum::<u64>();
+            let mut all: Map<_, _> = SETTINGS
+                .into_iter()
+                .map(|s| (s.name().to_owned(), self.setting(name, s)))
+                .collect();
+            let mut add = |name: &str, value| all.insert(name.into(), value);
+            add("mountpoint", field(point, &source));
+            add(
+                "mounted",
+                plain(if filesystem {
+                    on(self.mounted(name))
+                } else {
+                    "-"
+                }),
+            );
+            add(
+                "readonly",
+                match entry.read_only {
+                    true => json!({"value": "on", "source": {"type": "TEMPORARY", "data": "-"}}),
+                    false => field("off", &Source::Default),
+                },
+            );
+            add(
+                "encryptionroot",
+                plain(self.key(name).map_or("-", |(root, _)| root)),
+            );
+            add("referenced", plain(entry.referenced));
+            add("available", plain(self.available(name)));
+            add("usedbysnapshots", plain(snapshots));
+            add("canmount", field("on", &Source::Default));
+            add("casesensitivity", plain("sensitive"));
+            add(
+                "defaultuserquota",
+                plain(self.value(name, Setting::DefaultUserQuota).0),
+            );
+            for (name, value) in &entry.other {
+                add(name, field(value, &Source::Local));
+            }
+            all.into()
+        };
+        document("zfs get", "datasets", self.records(|n| n == wanted, all))
+    }
+
     fn keys(&self, wanted: &str) -> Run {
         let records = self.records(
             |name| pool(name) == wanted,
@@ -529,6 +602,8 @@ impl State {
                 let size = |_: &str, entry: &Entry| json!({"volblocksize": plain(entry.block_size.unwrap_or(DEFAULT_VOLBLOCKSIZE))});
                 document("zfs get", "datasets", self.records(|n| n == name, size))
             }
+            Query::AllProperties(name) => self.all(name),
+            Query::Rsync => success(b"rsync  version 3.4.1\n".to_vec()),
             // Nothing in this NAS has files.
             Query::Diff { .. } => success(Vec::new()),
             Query::PoolFeatures => features(),
@@ -750,7 +825,34 @@ impl State {
         };
         let (options, operands) = (&args[1..split], &args[split + 1..]);
         let recursive = options.contains(&"-r");
+        self.ran.push(args.join(" "));
+        let line = args.join(" ");
+        if self.trouble.commands.iter().any(|c| line.starts_with(c)) {
+            return false;
+        }
         match (args[0], operands) {
+            ("rename", [name, to]) => match self.datasets.remove(*name) {
+                Some(entry) if !self.datasets.contains_key(*to) => {
+                    self.datasets.insert((*to).into(), entry);
+                    true
+                }
+                _ => false,
+            },
+            ("mount", [name]) if !options.is_empty() => {
+                let Some(entry) = self.datasets.get_mut(*name).filter(|d| !d.unmounted) else {
+                    return false;
+                };
+                entry.read_only = options.contains(&"remount,ro");
+                true
+            }
+            ("unmount", [_]) if self.trouble.busy > 0 => {
+                self.trouble.busy -= 1;
+                false
+            }
+            ("inherit", ["mountpoint", name]) => {
+                let entry = self.datasets.get_mut(*name);
+                entry.is_some_and(|entry| entry.mountpoint.take().is_some())
+            }
             ("create", [name]) => self.create(options, name),
             ("snapshot", names) => {
                 for full in names {
@@ -777,7 +879,8 @@ impl State {
             }
             ("set", [assignment, name]) => {
                 let Some((setting, value)) = parse(assignment) else {
-                    return false;
+                    let entry = self.datasets.get_mut(*name);
+                    return entry.is_some_and(|entry| entry.keep(assignment));
                 };
                 // OpenZFS refuses a quota below the space in use.
                 if setting == Setting::Quota
@@ -842,7 +945,7 @@ impl State {
                     "unload-key" => entry.key = Some(false),
                     "change-key" => {}
                     "mount" => entry.unmounted = false,
-                    "unmount" => entry.unmounted = true,
+                    "unmount" => (entry.unmounted, entry.read_only) = (true, false),
                     _ => return false,
                 }
                 true
@@ -854,6 +957,7 @@ impl State {
     fn create(&mut self, options: &[&str], name: &str) -> bool {
         let (mut volume, mut block_size, mut key) = (None, None, None);
         let mut local = BTreeMap::new();
+        let mut others = Vec::new();
         for pair in options.chunks(2) {
             match pair {
                 ["-V", size] => volume = size.parse().ok(),
@@ -864,14 +968,16 @@ impl State {
                         local.insert(setting, setting.native(value));
                     }
                     None if option.starts_with("key") => {}
-                    None => return false,
+                    None => others.push(*option),
                 },
                 _ => return false,
             }
         }
         let entry = self.add(name, 96 << 10);
         (entry.volume, entry.block_size, entry.key, entry.local) = (volume, block_size, key, local);
-        true
+        // OpenZFS leaves it unmounted.
+        entry.unmounted = others.contains(&"canmount=noauto");
+        others.into_iter().all(|other| entry.keep(other))
     }
 
     fn selected(&self, name: &str, recursive: bool) -> Vec<String> {
@@ -880,6 +986,19 @@ impl State {
             .filter(|n| *n == name || recursive && in_subtree(n, name))
             .cloned()
             .collect()
+    }
+}
+
+impl Entry {
+    fn keep(&mut self, assignment: &str) -> bool {
+        match assignment.split_once('=') {
+            Some(("mountpoint", at)) => self.mountpoint = Some(at.into()),
+            Some((name, value)) => {
+                self.other.insert(name.into(), value.into());
+            }
+            None => return false,
+        }
+        true
     }
 }
 
@@ -911,6 +1030,36 @@ impl Root for Nas {
 
     async fn read(&self, query: Query) -> Run {
         self.state().answer(&query)
+    }
+
+    fn private_directory(&self, job: u64) -> Result<String, Reason> {
+        Ok(format!("/run/zfsui/copy/{job}"))
+    }
+
+    async fn on_files(
+        &self,
+        command: FileCommand,
+        source: &Mounted,
+        job: &Running,
+    ) -> Result<(), Reason> {
+        let (time, result) = {
+            let mut state = self.state();
+            state.ran.push(match &command {
+                FileCommand::Rewrite => format!("rewrite {}", source.at),
+                FileCommand::Copy(to) => format!("copy {} {}", source.at, to.dataset),
+                FileCommand::Compare(to) => format!("compare {} {}", source.at, to.dataset),
+            });
+            if let FileCommand::Copy(to) = &command {
+                let bytes = state.datasets[&source.dataset].referenced;
+                state.datasets.get_mut(&to.dataset).unwrap().referenced = bytes;
+            }
+            (state.trouble.time, state.trouble.files.map_or(Ok(()), Err))
+        };
+        let end = Instant::now() + time;
+        while Instant::now() < end && !job.stopped() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        result
     }
 
     async fn smart(&self, path: String) -> Run {
@@ -1088,7 +1237,16 @@ impl Reader for Nas {
 
 /// `serve` on `port` with a helper for [`GRANT`], whose socket lies in the new directory `dir`.
 pub async fn open(verifier: impl Verifier, dir: &Path, port: u16) -> axum::Router {
-    let nas = Arc::new(Nas::default());
+    open_with(Arc::new(Nas::default()), verifier, dir, port).await
+}
+
+/// Like [`open`] with a NAS the test keeps.
+pub async fn open_with(
+    nas: Arc<Nas>,
+    verifier: impl Verifier,
+    dir: &Path,
+    port: u16,
+) -> axum::Router {
     std::fs::create_dir(dir).unwrap();
     // SAFETY: getuid has no preconditions and cannot fail.
     let uid = unsafe { libc::getuid() };
@@ -1116,6 +1274,20 @@ pub async fn open(verifier: impl Verifier, dir: &Path, port: u16) -> axum::Route
 }
 
 impl Nas {
+    pub fn trouble(&self, trouble: Trouble) {
+        self.state().trouble = trouble;
+    }
+
+    pub fn ran(&self) -> Vec<String> {
+        self.state().ran.clone()
+    }
+
+    /// Change the NAS as another terminal would.
+    pub fn by_hand(&self, command: &str) -> bool {
+        let args: Vec<_> = command.split(' ').collect();
+        self.state().zfs(&args)
+    }
+
     fn state(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(|p| p.into_inner())
     }
@@ -1126,6 +1298,12 @@ impl Default for Nas {
         let mut state = State {
             datasets: BTreeMap::new(),
             next: 4000,
+            // Long enough to see it at work in a browser.
+            trouble: Trouble {
+                time: Duration::from_secs(4),
+                ..Trouble::default()
+            },
+            ran: Vec::new(),
             scrubs: BTreeMap::from([
                 (
                     "demo-media",
@@ -1214,11 +1392,11 @@ fn seed(state: &mut State) {
             entry.local.insert(setting, value);
         }
     };
-    state.add("demo-media", GIB).mountpoint = Some("/srv/media");
+    state.add("demo-media", GIB).mountpoint = Some("/srv/media".into());
     for (name, gib) in MEDIA {
         state.add(format!("demo-media/{name}"), gib * GIB);
     }
-    state.add("demo-backup", GIB).mountpoint = Some("none");
+    state.add("demo-backup", GIB).mountpoint = Some("none".into());
     for (name, gib) in BACKUP {
         state.add(format!("demo-backup/{name}"), gib * GIB);
     }

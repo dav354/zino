@@ -8,7 +8,7 @@ use std::time::Instant;
 
 use super::grants::recheck;
 use super::{
-    DatasetOp, DatasetRequest, Grant, Grants, Payload, Peer, Reason, Response, Root, Writing,
+    DatasetOp, DatasetRequest, Grant, Grants, Jobs, Payload, Peer, Reason, Response, Root, Writing,
 };
 use crate::change::{Passphrase, Setting};
 use crate::dataset::DatasetName;
@@ -34,10 +34,29 @@ pub(super) struct PoolNeeds<'a> {
 pub(super) struct Caller<'a> {
     /// Held by every request that may change native state.
     pub(super) writing: Option<&'a Writing>,
+    /// `None` outside a serving helper, which has nobody to do the work.
+    pub(super) jobs: Option<&'a Jobs>,
     pub(super) deadline: Instant,
     /// Who asked; a restore publishes only where this account could write.
     pub(super) peer: &'a Peer,
     pub(super) connected: &'a (dyn Fn() -> bool + Send + Sync),
+}
+
+impl<'a> Caller<'a> {
+    /// A caller whose time starts now and who holds no lock yet.
+    pub(super) fn new(
+        jobs: Option<&'a Jobs>,
+        peer: &'a Peer,
+        connected: &'a (dyn Fn() -> bool + Send + Sync),
+    ) -> Self {
+        Self {
+            writing: None,
+            jobs,
+            deadline: Instant::now(),
+            peer,
+            connected,
+        }
+    }
 }
 
 /// What an operation may use once the dispatcher has checked it.
@@ -77,7 +96,12 @@ pub(super) async fn datasets(
     caller: Caller<'_>,
 ) -> Response {
     let Some(grant) = request.grant.as_ref() else {
-        return scope(root, grants).await;
+        return match request.op {
+            DatasetOp::Job => Response::done(Payload::Job(
+                caller.jobs.and_then(|jobs| jobs.status(grants)),
+            )),
+            _ => scope(root, grants).await,
+        };
     };
     let cx = Context {
         root,
@@ -86,8 +110,8 @@ pub(super) async fn datasets(
     };
     let checks = Checks { read_only, grants };
     match &request.op {
-        // The socket refuses a scope that names a grant.
-        DatasetOp::Scope => Response::refused(Reason::BadRequest),
+        // The socket refuses these with a grant.
+        DatasetOp::Scope | DatasetOp::Job => Response::refused(Reason::BadRequest),
         DatasetOp::Snapshot(op) => checks.run(op, &cx).await,
         DatasetOp::Property(op) => checks.run(op, &cx).await,
         DatasetOp::Create(op) => checks.run(op, &cx).await,
@@ -97,6 +121,8 @@ pub(super) async fn datasets(
         DatasetOp::Compare(op) => checks.run(op, &cx).await,
         DatasetOp::RestorePreview(op) => checks.run(op, &cx).await,
         DatasetOp::Restore(op) => checks.run(op, &cx).await,
+        DatasetOp::Files(op) => checks.run(op, &cx).await,
+        DatasetOp::StopJob(op) => checks.run(op, &cx).await,
     }
 }
 

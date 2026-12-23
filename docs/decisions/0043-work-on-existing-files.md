@@ -1,0 +1,27 @@
+# 0043. Run long work on files in the helper
+
+**Status:** Accepted
+
+## Context
+
+New compression or a new record size applies only to blocks written later. `zfs rewrite` (OpenZFS 2.3.4) stores existing files again, but keeps their record size. That needs a copy into a new dataset. Both can take days, while every other write ends within the helper's deadline and holds the write lock ([ADR 0030](0030-native-writes-run-to-completion.md)).
+
+## Decision
+
+- The helper runs one such job at a time, next to normal requests. A file beside its socket holds the plan, the current step and the result, and the job locks it. The write lock is taken only for single native commands.
+- `serve` asks for the job, shows it in the task panel and can stop it. Reading and stopping need the same dataset grant as starting.
+- Rewriting runs `zfs rewrite -r -x` in the mounted filesystem.
+- For a record size, mount the original read-only, create `NAME-new` with the same local properties, copy with `rsync`, compare every file by checksum, then swap the names. The original stays as `NAME-old`. If a step fails, undo it and make the original writable again.
+- `rsync` is optional. Without it, zfsui offers no change of the record size for existing files.
+- Refuse what a copy would lose or break: pool roots, volumes, children, reservations, keys of its own and mountpoints outside ZFS.
+
+## Alternatives
+
+- A transient systemd unit per job survives a restart of the helper, but moves authorization and the swap out of the process that checks them. [ADR 0006](0006-systemd-task-management.md) still covers scheduled work.
+- Copying while programs write needs repeated passes and still cannot prove that both sides match.
+- `zfs send` keeps the record size.
+- Replacing each file in place loses hard links and is open to writes during the copy.
+
+## Consequences
+
+Programs cannot write to the dataset during the copy, and it is unmounted for a moment. The copy needs the space of the live data, a rewrite with snapshots up to the same. Snapshots stay with the original. If the helper dies during a job, the next one reports an unknown outcome and the original may stay read-only until it is mounted again.

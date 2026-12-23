@@ -16,11 +16,12 @@ use crate::secret::Wiped;
 use futures_util::StreamExt;
 use futures_util::stream::FuturesUnordered;
 
+use super::datasets::Caller;
 use super::{
-    DatasetOp, Grants, Incoming, Operation, Peer, Reason, Reply, Response, Root, WriteLock, files,
-    protocol::MAX_REQUEST, refusal,
+    DatasetOp, Grants, Incoming, Jobs, Operation, Peer, Reason, Reply, Response, Root, WriteLock,
+    files, jobs, protocol::MAX_REQUEST, refusal,
 };
-use crate::change::PropertyAction;
+use crate::change::{FileAction, PropertyAction};
 use crate::dataset::valid_name;
 use crate::maintenance::{Op, valid_pool_name};
 
@@ -111,6 +112,9 @@ pub async fn serve(
     mut log: impl FnMut(String),
 ) {
     let lock = WriteLock::beside(&listen.socket);
+    // A dropped job leaves its native command running, like a dropped answer.
+    let (jobs, mut started) = Jobs::beside(&listen.socket);
+    let mut working = FuturesUnordered::new();
     let mut answering = FuturesUnordered::new();
     let mut stop = std::pin::pin!(stop);
     loop {
@@ -121,9 +125,11 @@ pub async fn serve(
                     log(line);
                 }
             }
+            Some(job) = started.recv() => working.push(jobs::work(root, &lock, job)),
+            Some(line) = working.next(), if !working.is_empty() => log(line),
             accepted = listener.accept(), if answering.len() < MAX_CONNECTIONS => {
                 match accepted {
-                    Ok((stream, _)) => answering.push(respond(root, listen, &lock, stream)),
+                    Ok((stream, _)) => answering.push(respond(root, listen, &lock, Some(&jobs), stream)),
                     Err(error) => {
                         log(format!("cannot accept a connection: {error}"));
                         // A lasting error, such as too many open files, must not spin.
@@ -146,13 +152,14 @@ fn connected(stream: &UnixStream) -> bool {
 
 /// Check the peer, answer one request and return the log entry.
 pub async fn answer(root: &impl Root, listen: &Listen, stream: UnixStream) -> Option<String> {
-    respond(root, listen, &WriteLock::alone(), stream).await
+    respond(root, listen, &WriteLock::alone(), None, stream).await
 }
 
 async fn respond(
     root: &impl Root,
     listen: &Listen,
     lock: &WriteLock,
+    jobs: Option<&Jobs>,
     stream: UnixStream,
 ) -> Option<String> {
     let credentials = stream.peer_cred().ok();
@@ -200,8 +207,7 @@ async fn respond(
                     listen.read_only,
                     &listen.grants,
                     lock,
-                    &peer,
-                    &still_there,
+                    Caller::new(jobs, &peer, &still_there),
                 )
                 .await;
             (response, op, reply_limit)
@@ -210,13 +216,12 @@ async fn respond(
     };
     let result = match response.reason {
         None => "done".to_owned(),
-        Some(reason) => serde_json::to_value(reason)
-            .ok()
-            .and_then(|v| v.as_str().map(str::to_owned))
-            .unwrap_or_default(),
+        Some(reason) => code(reason),
     };
     let entry = format!("uid={} {op} result={result}", listen.operator);
-    reply(write, &response, entry, reply_limit).await
+    let entry = reply(write, &response, entry, reply_limit).await;
+    // `serve` asks every few seconds while a job runs.
+    entry.filter(|_| op != ASKS_FOR_JOB)
 }
 
 /// Read up to the first newline into `line` without growing it, so no copy is left behind.
@@ -230,6 +235,14 @@ async fn read_line(read: &mut OwnedReadHalf, line: &mut Vec<u8>) -> io::Result<O
             return Ok(None);
         }
     }
+}
+
+/// The name of a reason in the log and in the protocol.
+pub(super) fn code(reason: Reason) -> String {
+    serde_json::to_value(reason)
+        .ok()
+        .and_then(|v| v.as_str().map(str::to_owned))
+        .unwrap_or_default()
 }
 
 /// Send one answer and return the log entry, noting an answer that did not arrive.
@@ -251,6 +264,13 @@ async fn reply(
     }
     Some(entry)
 }
+
+/// A name for the log, if it is one.
+fn known(name: &str) -> &str {
+    if valid_name(name) { name } else { "?" }
+}
+
+const ASKS_FOR_JOB: &str = "op=dataset.job";
 
 /// A log label built only from validated names, never from raw input.
 fn describe(request: &Incoming) -> String {
@@ -328,6 +348,17 @@ fn describe(request: &Incoming) -> String {
             DatasetOp::Compare(input) => {
                 let dataset = input.dataset().unwrap_or("?");
                 format!("op=dataset.compare dataset={dataset}")
+            }
+            DatasetOp::Files(work) => {
+                let action = match work.action {
+                    FileAction::Rewrite => "rewrite",
+                    FileAction::Recordsize(_) => "copy",
+                };
+                format!("op=dataset.{action} dataset={}", known(&work.dataset.name))
+            }
+            DatasetOp::Job => ASKS_FOR_JOB.into(),
+            DatasetOp::StopJob(stop) => {
+                format!("op=dataset.stop_job dataset={}", known(&stop.dataset.name))
             }
             DatasetOp::RestorePreview(_) => "op=dataset.restore_preview".into(),
             DatasetOp::Restore(_) => "op=dataset.restore".into(),

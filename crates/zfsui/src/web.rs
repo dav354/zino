@@ -83,6 +83,10 @@ pub struct App<R, V> {
     plans: Plans<Plan>,
     /// Reviewed dataset changes, kept apart so neither apply route can take the other's plan.
     changes: Plans<Pending>,
+    /// The helper's last known work on files.
+    job: Mutex<Option<crate::change::Job>>,
+    /// Held while the job is followed, so that one task does it.
+    following: tokio::sync::Mutex<()>,
 }
 
 pub use crate::workflow::PLAN_LIFETIME;
@@ -138,6 +142,8 @@ impl<R: Runner, V: Verifier> App<R, V> {
             writes: std::sync::OnceLock::new(),
             plans: Plans::new(),
             changes: Plans::new(),
+            job: Mutex::default(),
+            following: tokio::sync::Mutex::default(),
         })
     }
 
@@ -245,6 +251,8 @@ pub fn router<R: Runner, V: Verifier>(app: Arc<App<R, V>>) -> Router {
             "/changes/create",
             get(datasets::create_form::<R, V>).post(datasets::preview_create::<R, V>),
         )
+        .route("/changes/rewrite", post(datasets::preview_rewrite::<R, V>))
+        .route("/jobs/stop", post(datasets::stop::<R, V>))
         .route("/changes/key", post(datasets::preview_key::<R, V>))
         .route("/changes/clone", post(datasets::preview_clone::<R, V>))
         .route("/changes/compare", post(datasets::compare::<R, V>))
@@ -448,6 +456,7 @@ async fn live_page<R: Runner, V: Verifier>(
                 snapshots,
                 dependencies,
                 settable,
+                job: app.job(&name),
             };
             view::dataset::dataset(&found, frame(name.clone()), &name, tab, selection, changes)
         }
@@ -463,6 +472,7 @@ async fn live_page<R: Runner, V: Verifier>(
                 )
                 .await,
                 settable: None,
+                job: None,
             };
             let access = app.access_note(dataset).await;
             let dependencies = selection.dependencies.as_ref().ok();
@@ -695,9 +705,11 @@ fn problem_status(problem: &Problem) -> StatusCode {
         Problem::Missing => StatusCode::GONE,
         Problem::Passphrase(_) => StatusCode::BAD_REQUEST,
         Problem::Helper(Reason::CommandFailed) => StatusCode::BAD_GATEWAY,
-        Problem::Expired | Problem::Unconfirmed | Problem::Changed(_) | Problem::Helper(_) => {
-            StatusCode::CONFLICT
-        }
+        Problem::JobEnded
+        | Problem::Expired
+        | Problem::Unconfirmed
+        | Problem::Changed(_)
+        | Problem::Helper(_) => StatusCode::CONFLICT,
         Problem::UnknownOutcome => StatusCode::GATEWAY_TIMEOUT,
         Problem::Partial { cause, .. } => problem_status(cause),
     }

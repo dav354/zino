@@ -17,6 +17,7 @@ mod destructive;
 mod disk;
 mod files;
 mod grants;
+mod jobs;
 mod keys;
 mod lock;
 mod maintenance;
@@ -30,6 +31,7 @@ mod socket;
 pub use reply::{Operation, Reply};
 
 pub use grants::{GrantError, Grants, covering, resolve};
+pub use jobs::{FileCommand, Jobs, Mounted, Running, StopJob};
 pub use lock::{WriteLock, Writing};
 pub(crate) use protocol::fits_apply;
 pub use protocol::{
@@ -87,6 +89,19 @@ pub trait Root: Send + Sync + 'static {
         _peer: Peer,
     ) -> impl Future<Output = Result<Publication, Reason>> + Send {
         std::future::ready(Err(Reason::RestoreFailed))
+    }
+    /// A directory for the mount of the copy that a job with this ID makes.
+    fn private_directory(&self, _job: u64) -> Result<String, Reason> {
+        Err(Reason::CommandFailed)
+    }
+    /// Work on the files of `source` until the command ends or `job` stops it.
+    fn on_files(
+        &self,
+        _command: FileCommand,
+        _source: &Mounted,
+        _job: &Running,
+    ) -> impl Future<Output = Result<(), Reason>> + Send {
+        std::future::ready(Err(Reason::CommandFailed))
     }
     /// The output of `smartctl` for the disk behind a device node.
     fn smart(&self, path: String) -> impl Future<Output = Run> + Send;
@@ -159,6 +174,19 @@ impl Root for System {
         Ok(Publication::new(move |connected| staged.publish(connected)))
     }
 
+    fn private_directory(&self, job: u64) -> Result<String, Reason> {
+        jobs::private_directory(&Path::new(SOCKET_DIR).join("copy"), job)
+    }
+
+    async fn on_files(
+        &self,
+        command: FileCommand,
+        source: &Mounted,
+        job: &Running,
+    ) -> Result<(), Reason> {
+        jobs::run(command, source, job).await
+    }
+
     async fn smart(&self, path: String) -> Run {
         let find = tokio::task::spawn_blocking(move || Device::find(&path)).await;
         match find.ok().flatten() {
@@ -226,8 +254,7 @@ impl Incoming {
         read_only: bool,
         grants: &Grants,
         lock: &WriteLock,
-        peer: &Peer,
-        connected: &(dyn Fn() -> bool + Send + Sync),
+        caller: Caller<'_>,
     ) -> Response {
         let writing = match self.writes() && !read_only {
             true => match lock.acquire() {
@@ -236,11 +263,13 @@ impl Incoming {
             },
             false => None,
         };
+        let caller = Caller {
+            writing: writing.as_ref(),
+            ..caller
+        };
         Response {
             read_only,
-            ..self
-                .answer(root, read_only, grants, writing.as_ref(), peer, connected)
-                .await
+            ..self.answer(root, read_only, grants, caller).await
         }
     }
 
@@ -249,13 +278,11 @@ impl Incoming {
         root: &impl Root,
         read_only: bool,
         grants: &Grants,
-        writing: Option<&Writing>,
-        peer: &Peer,
-        connected: &(dyn Fn() -> bool + Send + Sync),
+        mut caller: Caller<'_>,
     ) -> Response {
         let request = match self {
             Self::Maintenance(request) => {
-                return maintenance::maintain(root, read_only, writing, request).await;
+                return maintenance::maintain(root, read_only, caller.writing, request).await;
             }
             Self::Disk(request) => return disk::read(root, request).await,
             Self::Dataset(request) => request,
@@ -266,14 +293,9 @@ impl Incoming {
             DatasetOp::Restore(_) => Some(Duration::from_secs(110)),
             _ => None,
         };
-        let deadline = Instant::now() + budget.unwrap_or_default();
-        let cx = Caller {
-            writing,
-            deadline,
-            peer,
-            connected,
-        };
-        let work = datasets::datasets(root, read_only, grants, request, cx);
+        caller.deadline += budget.unwrap_or_default();
+        let deadline = caller.deadline;
+        let work = datasets::datasets(root, read_only, grants, request, caller);
         if budget.is_some() {
             tokio::time::timeout_at(deadline.into(), work)
                 .await
@@ -295,9 +317,8 @@ pub async fn handle(root: &impl Root, read_only: bool, grants: &Grants, line: &[
     match Incoming::decode(line) {
         Ok(request) => {
             let (writing, peer) = (WriteLock::alone(), Peer::current());
-            request
-                .run(root, read_only, grants, &writing, &peer, &|| true)
-                .await
+            let caller = Caller::new(None, &peer, &|| true);
+            request.run(root, read_only, grants, &writing, caller).await
         }
         Err(reason) => refusal(read_only, reason),
     }

@@ -1,7 +1,7 @@
 //! Render the available actions and turn submitted forms into preview requests.
 
-use super::review::{prepare, present, review};
-use crate::change::{Create, PropertyChange, SETTINGS, Setting, Volume};
+use super::review::{prepare, present, review, review_granted};
+use crate::change::{Create, FileAction, PropertyChange, SETTINGS, Setting, Volume};
 use crate::dataset::{self, DatasetKind};
 use crate::discovery::Discovery;
 use crate::format::size_bytes;
@@ -17,7 +17,7 @@ use crate::view::property::{INHERIT, Input as PropertyInput};
 use crate::view::{self, Edit, Frame, Outcome};
 use crate::web::auth::WriteSession;
 use crate::web::{App, ValidForm, Verifier, checkbox};
-use crate::workflow::Problem;
+use crate::workflow::{Problem, datasets as flow};
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -55,6 +55,7 @@ pub(in crate::web) fn changes(
         allowed,
         dataset: name.into(),
         allow_live_removal,
+        rewrite: crate::change::can_rewrite(&found.versions),
         allow_compare: dataset
             .is_some_and(|d| matches!(d.kind, DatasetKind::Filesystem { mounted: true, .. })),
     }
@@ -189,7 +190,24 @@ pub(super) fn edit(work: &Work) -> Option<Edit> {
             fields.extend(plan.recursive.then(|| ("recursive", "on".into())));
             ("/changes/snapshot", fields)
         }
-        Work::Property(plans) => ("/changes/property", property_fields(plans)),
+        Work::Property(plans, rewrite) => {
+            let mut fields = property_fields(plans);
+            fields.extend(rewrite.iter().map(|_| ("existing", "on".into())));
+            ("/changes/property", fields)
+        }
+        Work::Files(review) => match &review.work.action {
+            FileAction::Rewrite => return None,
+            FileAction::Recordsize(size) => {
+                let fields = vec![
+                    ("dataset", review.work.dataset.name.clone()),
+                    ("property", Setting::Recordsize.name().into()),
+                    ("action", "set".into()),
+                    ("value", size.clone()),
+                    ("existing", "on".into()),
+                ];
+                ("/changes/property", fields)
+            }
+        },
         _ => return None,
     };
     Some(Edit { action, fields })
@@ -418,6 +436,9 @@ pub(in crate::web) struct PropertyForm {
     reservation: Option<String>,
     defaultuserquota: Option<String>,
     defaultgroupquota: Option<String>,
+    /// Also change the files that exist.
+    #[serde(default, deserialize_with = "checkbox")]
+    existing: bool,
 }
 
 impl PropertyForm {
@@ -462,6 +483,7 @@ impl PropertyForm {
             },
             action,
             others,
+            existing: self.existing,
         })
     }
 }
@@ -490,6 +512,57 @@ fn wanted(input: &PropertyInput) -> Vec<(Setting, Action)> {
         (*setting, action)
     });
     first.into_iter().chain(others).collect()
+}
+
+async fn plan(runner: &impl Runner, input: &PropertyInput, grant: &Grant) -> Result<Work, Refusal> {
+    let (dataset, grant) = (input.dataset.as_str(), grant.name.as_str());
+    let conflict = |text: &str| preview::refuse(Refused::Invalid, text.into());
+    match (input.existing, input.focused) {
+        (true, Some(Setting::Recordsize)) => {
+            // OpenZFS cannot change it in place, so this is no property change.
+            let Some(Action::Set(size)) = input.action.as_ref().filter(|_| input.others.is_empty())
+            else {
+                return Err(conflict(
+                    "To change existing files, select Set with a record size and leave the other properties as they are. Nothing was planned.",
+                ));
+            };
+            let size = Setting::Recordsize
+                .canonical(size)
+                .ok_or_else(|| conflict(&preview::unsupported(Setting::Recordsize, size)))?;
+            let action = FileAction::Recordsize(size);
+            let review = preview::files::preview(runner, dataset, &action, grant).await?;
+            Ok(Work::Files(review))
+        }
+        (existing, Some(Setting::Compression)) => {
+            flow::property(runner, dataset, wanted(input), existing, grant).await
+        }
+        (true, _) => Err(conflict(
+            "Only compression and record size can be applied to existing files. Nothing was planned.",
+        )),
+        (false, _) => flow::property(runner, dataset, wanted(input), false, grant).await,
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(in crate::web) struct RewriteForm {
+    dataset: String,
+}
+
+pub(in crate::web) async fn preview_rewrite<R: Runner, V: Verifier>(
+    State(app): State<std::sync::Arc<App<R, V>>>,
+    session: WriteSession,
+    ValidForm(form): ValidForm<RewriteForm>,
+) -> Response {
+    let access = app.granted(session.shape, &form.dataset, "Rewrite files");
+    let grant = match access.await {
+        Ok(grant) => grant,
+        Err(page) => return page,
+    };
+    let action = FileAction::Rewrite;
+    let planned = preview::files::preview(&app.runner, &form.dataset, &action, &grant.name).await;
+    let planned = planned.map(Work::Files);
+    review_granted(&app, &session, &form.dataset, planned, None, Some(grant)).await
 }
 
 pub(in crate::web) async fn property_form<R: Runner, V: Verifier>(
@@ -554,9 +627,14 @@ pub(in crate::web) async fn preview_property<R: Runner, V: Verifier>(
     if let Some(refusal) = contradiction(&app.runner, &input).await {
         return change(&app, &session, &input, Some(refusal)).await;
     }
-    let planned = preview::properties(&app.runner, &input.dataset, wanted(&input)).await;
-    match prepare(&app.runner, planned.map(Work::Property)).await {
-        Ok(planned) => present(&app, &session, &input.dataset, planned, None, None).await,
+    let access = app.granted(session.shape, &input.dataset, "Change properties");
+    let grant = match access.await {
+        Ok(grant) => grant,
+        Err(page) => return page,
+    };
+    let planned = plan(&app.runner, &input, &grant).await;
+    match prepare(&app.runner, planned).await {
+        Ok(planned) => present(&app, &session, &input.dataset, planned, None, Some(grant)).await,
         // Entered values stay in the form next to the reason.
         Err(refusal) => change(&app, &session, &input, Some(refusal)).await,
     }

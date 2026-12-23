@@ -17,7 +17,21 @@
   >
   {% endfor %}
 </nav>
-{% if let Some(note) = note %}
+{% if let Some((id, work)) = job %}
+<form
+  method="post"
+  action="/jobs/stop"
+  class="job"
+  hx-boost="true"
+  hx-target="#dialog-body"
+  hx-push-url="false"
+>
+  <input type="hidden" name="dataset" value="{{ name }}" />
+  <input type="hidden" name="id" value="{{ id }}" />
+  <span>{{ work }}</span>
+  <button type="submit" aria-haspopup="dialog">Stop</button>
+</form>
+{% endif %} {% if let Some(note) = note %}
 <p role="alert">{{ note }}</p>
 {% endif %} {% match tab %} {% when Tab::Overview %} {% if let Some(note) =
 properties_note %}

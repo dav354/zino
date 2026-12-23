@@ -27,6 +27,8 @@ pub(super) const SLIDERS: Icon =
     icon("M1.5 4.5h7M12.5 4.5h2M1.5 11.5h2M7.5 11.5h7M8.5 2.5v4h4v-4zM3.5 9.5v4h4v-4z");
 pub(super) const LOCK: Icon = icon("M3 7.5h10v6.5H3zM5 7.5V5a3 3 0 0 1 6 0v2.5");
 pub(super) const TRASH: Icon = icon("M2 4h12M6 4V2h4v2M3.5 4l.8 10h7.4l.8-10M6.5 7v4.5M9.5 7v4.5");
+pub(super) const REWRITE: Icon =
+    icon("M13 6A5.4 5.4 0 0 0 3 6M3 10a5.4 5.4 0 0 0 10 0M13 2.5V6H9.5M3 13.5V10h3.5");
 pub(super) const START: Icon = icon("M4.5 2.5l8.5 5.5-8.5 5.5z");
 pub(super) const PAUSE: Icon = icon("M5 3v10M11 3v10");
 pub(super) const STOP: Icon = icon("M3.5 3.5h9v9h-9z");

@@ -8,7 +8,7 @@ use std::path::Path;
 
 use super::plans::Plans;
 use super::{Access, Change, PassphraseProblem, Problem};
-use crate::change::{Passphrase, in_subtree};
+use crate::change::{FileAction, Passphrase, PropertyAction, Setting, in_subtree};
 use crate::dataset::RestoreInput;
 use crate::helper::{self, DatasetOp, DatasetRequest, Grant, Payload, Reason, Unreachable};
 use crate::host::Runner;
@@ -88,6 +88,22 @@ pub(crate) async fn inspect_restore(
     }
 }
 
+/// Plan property changes, and rewriting the existing files afterwards if `rewrite` is set.
+pub(crate) async fn property(
+    runner: &impl Runner,
+    dataset: &str,
+    wanted: Vec<(Setting, PropertyAction)>,
+    rewrite: bool,
+    grant: &str,
+) -> Result<Work, Refusal> {
+    let plans = preview::properties(runner, dataset, wanted).await?;
+    let rewrite = match rewrite {
+        true => Some(preview::files::preview(runner, dataset, &FileAction::Rewrite, grant).await?),
+        false => None,
+    };
+    Ok(Work::Property(plans, rewrite))
+}
+
 /// Plan the same operation again from fresh readings.
 pub(crate) async fn replan(
     runner: &impl Runner,
@@ -120,11 +136,16 @@ pub(crate) async fn replan(
         Work::Snapshot(plan) => preview::snapshot(runner, dataset, plan.recursive, &plan.name)
             .await
             .map(Work::Snapshot),
-        Work::Property(plans) => {
-            let wanted = plans.iter().map(|p| (p.setting, p.action.clone()));
-            preview::properties(runner, dataset, wanted.collect())
+        Work::Files(review) => {
+            let action = &review.work.action;
+            preview::files::preview(runner, dataset, action, &grant.name)
                 .await
-                .map(Work::Property)
+                .map(Work::Files)
+        }
+        Work::Property(plans, rewrite) => {
+            let wanted = plans.iter().map(|p| (p.setting, p.action.clone()));
+            let wanted = wanted.collect();
+            property(runner, dataset, wanted, rewrite.is_some(), &grant.name).await
         }
     }
 }

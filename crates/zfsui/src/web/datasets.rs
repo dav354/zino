@@ -17,15 +17,17 @@ use axum::response::Response;
 mod compare;
 pub(super) mod destructive;
 pub(super) mod forms;
+mod job;
 pub(super) mod keys;
 mod restore;
 pub(super) mod review;
 pub(super) use compare::compare;
 pub(super) use destructive::{preview_destructive, preview_selection};
 pub(super) use forms::{
-    changes, create_form, preview_clone, preview_create, preview_property, preview_snapshot,
-    property_form, snapshot_form,
+    changes, create_form, preview_clone, preview_create, preview_property, preview_rewrite,
+    preview_snapshot, property_form, snapshot_form,
 };
+pub(super) use job::stop;
 pub(super) use keys::preview_key;
 pub(super) use restore::preview_restore;
 pub(super) use review::apply;

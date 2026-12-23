@@ -70,6 +70,8 @@ pub(crate) enum Problem {
     Missing,
     /// The typed name differed from the target; a fresh review follows.
     Unconfirmed,
+    /// The job to stop is not running any more.
+    JobEnded,
     Passphrase(PassphraseProblem),
     /// `serve`'s own fresh plan differs; `Some` if planning itself refused.
     Changed(Option<Refusal>),

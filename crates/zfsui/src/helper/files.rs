@@ -10,7 +10,7 @@ use std::time::Instant;
 
 use libc::{AT_FDCWD, RESOLVE_BENEATH, RESOLVE_NO_SYMLINKS, RESOLVE_NO_XDEV};
 
-use super::{Peer, Reason};
+use super::{Mounted, Peer, Reason};
 use crate::change::Passphrase;
 use crate::dataset::{FileFacts, RestoreInput, RestoreNames, restore::MAX_RESTORE_BYTES};
 
@@ -224,6 +224,20 @@ fn mounts() -> Result<String, Reason> {
         return Err(Reason::UnsafeFile);
     }
     Ok(text)
+}
+
+/// The root directory of a dataset at its mountpoint, reached without symlinks.
+pub(super) fn mounted(mounted: &Mounted) -> Result<File, Reason> {
+    let dir = open(
+        AT_FDCWD,
+        &mounted.at,
+        PATH | DIRECTORY,
+        RESOLVE_NO_SYMLINKS,
+        0,
+    )
+    .map_err(|_| Reason::UnsafeFile)?;
+    zfs_mount(&dir, &mounted.at, &mounted.dataset)?;
+    Ok(dir)
 }
 
 struct Opened {

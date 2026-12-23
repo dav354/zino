@@ -20,6 +20,7 @@ pub const MAX_OUTPUT: usize = 4 << 20;
 pub const ZPOOL: &str = "/usr/sbin/zpool";
 pub const ZFS: &str = "/usr/sbin/zfs";
 pub(crate) const SMARTCTL: &str = "/usr/sbin/smartctl";
+pub(crate) const RSYNC: &str = "/usr/bin/rsync";
 const SYSTEMCTL: &str = "/usr/bin/systemctl";
 const JOURNALCTL: &str = "/usr/bin/journalctl";
 const JOURNAL_FIELDS: &str = "--output-fields=MESSAGE,UNIT,MESSAGE_ID,_UID,_PID";
@@ -52,6 +53,10 @@ pub enum Query {
     SettableOf(String),
     /// Of one dataset. Fails before OpenZFS 2.4.
     DefaultQuotas(String),
+    /// Every property of one dataset.
+    AllProperties(String),
+    /// Whether `rsync` is installed.
+    Rsync,
     /// Origin, encryption root and snapshot space of a dataset; clones and holds of its snapshots.
     Dependencies(String),
     /// Snapshots of exactly this dataset.
@@ -97,6 +102,7 @@ impl Query {
             | Self::Settable
             | Self::SettableOf(_)
             | Self::DefaultQuotas(_)
+            | Self::AllProperties(_)
             | Self::Dependencies(_)
             | Self::Snapshots(_)
             | Self::SnapshotTree(_)
@@ -104,6 +110,7 @@ impl Query {
             | Self::Bookmarks(_)
             | Self::Diff { .. }
             | Self::DestroyPreview { .. } => ZFS,
+            Self::Rsync => RSYNC,
             Self::TaskUnits => SYSTEMCTL,
             Self::ZedHistory | Self::UnitHistory => JOURNALCTL,
         }
@@ -145,6 +152,8 @@ impl Query {
             Self::Settable => &["get", "-jp", "-t", "filesystem,volume", SETTABLE],
             Self::SettableOf(name) => return vec!["get", "-jp", SETTABLE, "--", name],
             Self::DefaultQuotas(name) => return vec!["get", "-jp", DEFAULT_QUOTAS, "--", name],
+            Self::AllProperties(name) => return vec!["get", "-jp", "all", "--", name],
+            Self::Rsync => &["--version"],
             Self::Dependencies(name) => {
                 return vec![
                     "get",
@@ -322,28 +331,15 @@ fn command(program: &Path) -> Command {
     command
 }
 
-/// Run a native write to completion and report only whether it succeeded.
-///
-/// Nothing stops it: there is no timeout, dropping the caller does not kill it,
-/// and its own process group keeps Ctrl-C in the helper's terminal away from it.
-/// Without output pipes, losing the helper cannot end it either. It inherits
-/// `lock` and so holds the write lock until it exits (ADR 0030, ADR 0035).
-pub async fn write(
-    program: &Path,
-    args: &[String],
-    secret: Option<&[u8]>,
-    lock: BorrowedFd<'_>,
-) -> bool {
+/// A command that nothing stops by accident: dropping the caller does not kill it, its own
+/// process group keeps Ctrl-C in the helper's terminal away from it, and without output
+/// pipes losing the helper cannot end it either. It inherits `lock` until it exits.
+fn lasting(program: &Path, lock: BorrowedFd<'_>) -> Command {
     let mut command = command(program);
     command
         .kill_on_drop(false)
         .process_group(0)
-        .args(args)
-        .stdin(if secret.is_some() {
-            Stdio::piped()
-        } else {
-            Stdio::null()
-        })
+        .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
     let lock = lock.as_raw_fd();
@@ -354,6 +350,62 @@ pub async fn write(
             -1 => Err(std::io::Error::last_os_error()),
             _ => Ok(()),
         });
+    }
+    command
+}
+
+/// How a long command on files ended.
+pub(crate) struct Ended {
+    /// `None` after a signal.
+    pub(crate) code: Option<i32>,
+    /// Whether it printed anything, if that was asked for.
+    pub(crate) output: bool,
+}
+
+/// Run a command on the files below `dir`, its working directory, for as long as it takes.
+/// `started` learns its process ID. Only a comparison has its output read, so losing the
+/// helper can end nothing that matters.
+pub(crate) async fn on_files(
+    program: &Path,
+    args: &[&str],
+    dir: &std::fs::File,
+    lock: BorrowedFd<'_>,
+    listen: bool,
+    started: impl FnOnce(u32),
+) -> std::io::Result<Ended> {
+    let mut command = lasting(program, lock);
+    command
+        .args(args)
+        .current_dir(format!("/proc/self/fd/{}", dir.as_raw_fd()));
+    if listen {
+        command.stdout(Stdio::piped());
+    }
+    let mut child = command.spawn()?;
+    if let Some(pid) = child.id() {
+        started(pid);
+    }
+    let output = match child.stdout.take() {
+        // The rest does not matter; closing the pipe ends the command.
+        Some(mut stdout) => stdout.read(&mut [0]).await? > 0,
+        None => false,
+    };
+    let code = child.wait().await?.code();
+    Ok(Ended { code, output })
+}
+
+/// Run a native write to completion and report only whether it succeeded.
+///
+/// There is no timeout, and `lock` is the write lock (ADR 0030, ADR 0035).
+pub async fn write(
+    program: &Path,
+    args: &[String],
+    secret: Option<&[u8]>,
+    lock: BorrowedFd<'_>,
+) -> bool {
+    let mut command = lasting(program, lock);
+    command.args(args);
+    if secret.is_some() {
+        command.stdin(Stdio::piped());
     }
     let Ok(mut child) = command.spawn() else {
         return false;

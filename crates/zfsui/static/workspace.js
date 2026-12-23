@@ -236,6 +236,12 @@
           : fill(field.dataset.set, chosen),
       );
     }
+    const existing = form.elements.existing;
+    if (existing?.checked) {
+      // Without a command of its own, only the review can show what runs instead.
+      if (existing.dataset.command) commands.push(existing.dataset.command);
+      else commands.length = 0;
+    }
     line.textContent = commands.join("\n");
     line.hidden = !commands.length;
   };

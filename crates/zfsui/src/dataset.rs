@@ -113,8 +113,12 @@ impl Record {
     }
 
     fn property<T>(&self, key: &str, value: T) -> Result<Property<T>, ReadError> {
-        let origin = &self.field(key)?.source.0;
-        let source = match origin.kind.as_str() {
+        let source = self.source(&self.field(key)?.source.0)?;
+        Ok(Property { value, source })
+    }
+
+    fn source(&self, origin: &Origin) -> Result<Source, ReadError> {
+        Ok(match origin.kind.as_str() {
             "LOCAL" => Source::Local,
             "DEFAULT" => Source::Default,
             "RECEIVED" => Source::Received,
@@ -133,8 +137,7 @@ impl Record {
             }
             "" => return Err(ReadError::InvalidOutput),
             other => Source::Other(other.to_owned()),
-        };
-        Ok(Property { value, source })
+        })
     }
 
     fn text(&self, key: &str) -> Result<Property<String>, ReadError> {
@@ -422,6 +425,34 @@ pub fn settable(capture: Capture<'_>) -> Result<BTreeMap<String, Settable>, Read
         }
         Ok(Settable { guid, values })
     })
+}
+
+/// Every native and user property of one dataset.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct AllProperties {
+    pub(crate) guid: u64,
+    pub(crate) volume: bool,
+    pub(crate) values: BTreeMap<String, Property<String>>,
+}
+
+pub(crate) fn all_properties(capture: Capture<'_>, name: &str) -> Result<AllProperties, ReadError> {
+    let mut datasets = decode(capture, "zfs get", |record, guid| {
+        let values = record.properties.iter().map(|(key, native)| {
+            // A user property may be empty.
+            let value = native.value.clone();
+            let source = record.source(&native.source.0)?;
+            Ok((key.clone(), Property { value, source }))
+        });
+        Ok(AllProperties {
+            guid,
+            volume: record.kind == "VOLUME",
+            values: values.collect::<Result<_, ReadError>>()?,
+        })
+    })?;
+    match (datasets.remove(name), datasets.is_empty()) {
+        (Some(properties), true) => Ok(properties),
+        _ => Err(ReadError::InconsistentIdentity),
+    }
 }
 
 /// Add the default quotas to `settable` from a reading of [`Query::DefaultQuotas`].

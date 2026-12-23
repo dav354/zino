@@ -12,6 +12,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde_json::{Value, json};
 use tokio::sync::broadcast;
 
+use crate::change::Job;
 use crate::format::rfc3339;
 use crate::host::{Query, Runner};
 use crate::metrics::unix_now;
@@ -47,6 +48,21 @@ struct Inner {
     started: u64,
     log: VecDeque<Arc<Event>>,
     sampling: bool,
+}
+
+impl Inner {
+    fn push(&mut self, operation: Operation) {
+        if self.operations.len() == OPERATIONS {
+            self.operations.pop_front();
+        }
+        self.operations.push_back(operation);
+    }
+}
+
+fn capitalized(label: &str) -> String {
+    let mut letters = label.chars();
+    let first = letters.next().map(|c| c.to_ascii_uppercase());
+    first.into_iter().chain(letters).collect()
 }
 
 pub struct Hub {
@@ -158,11 +174,9 @@ impl Hub {
     pub(crate) fn begin(self: &Arc<Self>, label: &str, target: &str, account: &str) -> Underway {
         let mut inner = self.lock();
         inner.started += 1;
-        let mut letters = label.chars();
-        let first = letters.next().map(|c| c.to_ascii_uppercase());
         let operation = Operation {
             id: format!("zfsui-{}-{}", self.epoch, inner.started),
-            label: first.into_iter().chain(letters).collect(),
+            label: capitalized(label),
             target: target.into(),
             account: account.into(),
             outcome: Outcome::Running,
@@ -170,16 +184,35 @@ impl Hub {
             started_at: Some(unix_now()),
             ended_at: None,
         };
-        if inner.operations.len() == OPERATIONS {
-            inner.operations.pop_front();
-        }
-        inner.operations.push_back(operation.clone());
+        inner.push(operation.clone());
         self.publish(&mut inner, "operation", json!(operation));
         Underway {
             hub: self.clone(),
             id: operation.id,
             result: (Outcome::Unknown, String::new()),
         }
+    }
+
+    /// Show work on files that the helper reports, once per job.
+    pub(crate) fn job(&self, job: &Job, label: &str, account: String) {
+        let (outcome, note) = crate::messages::job(job);
+        let operation = Operation {
+            id: format!("job-{}", job.id),
+            label: capitalized(label),
+            target: job.work.dataset.name.clone(),
+            account,
+            outcome,
+            note,
+            started_at: Some(job.id / 1000),
+            ended_at: job.ended_at,
+        };
+        let mut inner = self.lock();
+        match inner.operations.iter_mut().find(|o| o.id == operation.id) {
+            Some(known) if *known == operation => return,
+            Some(known) => *known = operation.clone(),
+            None => inner.push(operation.clone()),
+        }
+        self.publish(&mut inner, "operation", json!(operation));
     }
 
     pub fn receiver(&self) -> broadcast::Receiver<Arc<Event>> {
