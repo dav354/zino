@@ -38,4 +38,14 @@ module.exports = defineConfig({
     browserName: "chromium",
     headless: true,
   },
+  projects: [
+    {},
+    // Only on request. The reference images are Chromium's.
+    {
+      name: "firefox",
+      default: false,
+      ignoreSnapshots: true,
+      use: { browserName: "firefox" },
+    },
+  ],
 });

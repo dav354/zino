@@ -25,3 +25,8 @@ cov:
 [doc('Mutation testing of plan and helper checks; pass extra cargo-mutants options')]
 mutants *args:
     RUSTFLAGS='-Clink-arg=-fuse-ld=mold' CARGO_PROFILE_DEV_DEBUG=0 cargo mutants --test-tool nextest --package zino-core --package zino-helper --test-workspace true --file 'crates/core/src/change/**' --file 'crates/helper/src/**' {{ args }}
+
+[doc('Browser tests in Firefox, without comparing images; needs the lab shell')]
+firefox:
+    cargo build --locked --example nas
+    playwright test --config tests/e2e/playwright.config.js --project=firefox

@@ -244,7 +244,7 @@ The recovery command under `auth` would require an authorized local administrato
 
 ## Future developer commands
 
-These are proposed recipe names, not product commands. Today `just` lists `fmt`, `check`, `audit`, `cov` and `mutants`. Add recipes only alongside their implementation:
+These are proposed recipe names, not product commands. Today `just` lists `fmt`, `check`, `audit`, `cov`, `mutants` and `firefox`. Add recipes only alongside their implementation:
 
 - `just dev`, `just test`, `just lint` for the workspace.
 - `just vm-up`, `just vm-ssh`, `just vm-reset`, `just vm-down` for disposable guests.

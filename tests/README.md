@@ -15,4 +15,4 @@ nix develop .#lab -c cargo build --locked --example nas
 nix develop .#lab -c playwright test --config tests/e2e/playwright.config.js
 ```
 
-Playwright starts the [invented NAS](../crates/zino/examples/nas.rs), signs in once and runs the [workspace tests](e2e/workspace/). To look around yourself, run `target/debug/examples/nas 8080` and sign in with `correct`.
+Playwright starts the [invented NAS](../crates/zino/examples/nas.rs), signs in once and runs the [workspace tests](e2e/workspace/). `just firefox` runs the same tests in Firefox from the lab shell, without comparing images. To look around yourself, run `target/debug/examples/nas 8080` and sign in with `correct`.
