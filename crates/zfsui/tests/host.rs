@@ -386,6 +386,18 @@ async fn appears(path: &Path) {
     panic!("{} never appeared", path.display());
 }
 
+/// Whether the lock becomes free. A process that another test is just starting shares
+/// every open descriptor until it runs its program, and so the lock for a moment.
+async fn released(lock: &WriteLock) -> bool {
+    for _ in 0..500 {
+        if lock.acquire().is_ok() {
+            return true;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    false
+}
+
 const DOOMED: &str = "ZFSUI_TEST_DOOMED_HELPER";
 
 #[tokio::test]
@@ -421,9 +433,7 @@ async fn a_write_outlives_its_helper_and_keeps_the_lock_until_it_ends() {
         let restarted = WriteLock::beside(&dir.join("helper.sock"));
         assert_eq!(restarted.acquire().err(), Some(Reason::Busy), "{signal}");
         appears(&dir.join("done")).await;
-        // The shell exits right after its last command.
-        tokio::time::sleep(Duration::from_millis(200)).await;
-        assert!(restarted.acquire().is_ok(), "{signal}: released at the end");
+        assert!(released(&restarted).await, "{signal}: released at the end");
     }
 }
 
@@ -445,7 +455,7 @@ async fn writes_report_success_and_take_a_secret_on_standard_input() {
     let missing = write(Path::new("/nonexistent/zfs"), &[], None, writing.as_fd()).await;
     assert!(!missing);
     drop(writing);
-    assert!(lock.acquire().is_ok());
+    assert!(released(&lock).await);
     let nowhere = WriteLock::beside(&scratch.0.join("missing/helper.sock"));
     assert_eq!(nowhere.acquire().err(), Some(Reason::LockFailed));
 }
