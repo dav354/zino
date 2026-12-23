@@ -1334,6 +1334,11 @@ for (const appearance of ["light", "dark"]) {
     await matches(dialog, "property");
     await context.clearCookies();
     await page.goto("/login");
+    // The name of the machine that runs the test is not part of the look.
+    await page.evaluate(() => {
+      document.querySelector(".host").textContent = "nas";
+      document.querySelector("h1").textContent = "Sign in to nas";
+    });
     await matches(page, "sign-in");
     await context.close();
   });
