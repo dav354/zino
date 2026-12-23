@@ -82,7 +82,6 @@
             config.treefmt.build.wrapper
             # keep-sorted start
             cargo
-            pkgs.cargo-audit
             pkgs.cargo-deny
             pkgs.cargo-llvm-cov
             pkgs.cargo-mutants

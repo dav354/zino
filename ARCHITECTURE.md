@@ -50,7 +50,7 @@ Use Rust and a small Cargo workspace. The following is the intended stack, not a
 
 Keep policy and typed resources independent of rendering and OS calls. [ADR 0036](docs/decisions/0036-functional-core-and-crates.md) splits the code into internal crates that compile into one binary: rules in `core`, native commands in `system`, root checks in `helper`, the browser side in `web`. Plan `ui/{templates,static,components}`, `tests/{fixtures,integration,e2e,vm,scenarios}`, and later `packaging/{debian,systemd}`. Extract shell, package and checks into `nix/` only as the flake grows. No empty workspace or stub services are needed during planning.
 
-Keep `cargo build --release` possible without Nix. The pinned development shell supplies Clippy, rustfmt, rust-analyzer, cargo-nextest, cargo-deny, cargo-audit and cargo-llvm-cov. It uses the starter's Alejandra through treefmt for Nix, not a second Nix formatter. The lab pairs QEMU/KVM with Playwright. Follow the [operating modes](docs/CLI.md) and [integration examples](docs/INTEGRATIONS.md) when planning client-facing code.
+Keep `cargo build --release` possible without Nix. The pinned development shell supplies Clippy, rustfmt, rust-analyzer, cargo-nextest, cargo-deny and cargo-llvm-cov. It uses the starter's Alejandra through treefmt for Nix, not a second Nix formatter. The lab pairs QEMU/KVM with Playwright. Follow the [operating modes](docs/CLI.md) and [integration examples](docs/INTEGRATIONS.md) when planning client-facing code.
 
 ## Read path: what is true now?
 

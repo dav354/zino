@@ -1,0 +1,23 @@
+# `just check` reads everything but advisories, which need the RustSec database: `just audit`.
+[graph]
+targets = ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"]
+
+[advisories]
+yanked = "deny"
+
+[licenses]
+# Only what occurs. Each may be combined with AGPL-3.0-or-later.
+allow = ["Apache-2.0", "BSD-3-Clause", "MIT", "Unicode-3.0"]
+unused-allowed-license = "deny"
+include-dev = true
+# Our own crates are unpublished and carry the licence of the project.
+private.ignore = true
+
+[bans]
+multiple-versions = "deny"
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

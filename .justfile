@@ -4,17 +4,18 @@ set default-list
 fmt:
     treefmt
 
-[doc('Check formatting, Rust, fixtures and OpenSpec changes')]
+[doc('Check formatting, Rust, fixtures, OpenSpec changes and dependency rules')]
 check:
     nix flake check
     openspec validate --all --strict --no-interactive
     cargo clippy --locked --workspace --all-targets -- -D warnings
     cargo test --locked --workspace
     python3 tests/fixtures/check.py
+    cargo deny --locked check bans licenses sources
 
 [doc('Check dependencies for known vulnerabilities; downloads the RustSec database')]
 audit:
-    cargo audit
+    cargo deny --locked check advisories
 
 [doc('Line coverage of the workspace tests')]
 cov:
