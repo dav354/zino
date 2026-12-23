@@ -4,9 +4,25 @@ use super::*;
 async fn media_choices_are_removable_and_follow_the_reviewed_parent() {
     let lab = start(Helper::Granting(Some(media())));
     let cookie = session(&lab.router).await;
+    let (status, _) = text(
+        &lab.router,
+        "/changes/create?dataset=tank/media",
+        Some(&cookie),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
     let body = "dataset=tank/media&name=films&preset=media&atime=off&recordsize=1048576";
     let (status, page) = lab.post("/changes/create", Some(&cookie), body).await;
     assert_eq!(status, StatusCode::OK, "{page}");
+    let calls = lab.recorder.calls();
+    assert!(!calls.contains(&Query::Settable));
+    assert_eq!(
+        calls
+            .iter()
+            .filter(|q| **q == Query::SettableOf("tank/media".into()))
+            .count(),
+        2
+    );
     for effect in [
         "Preset: Media v1",
         "recordsize=1M (1048576 bytes) (Local)",

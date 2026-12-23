@@ -106,8 +106,13 @@ pub(crate) async fn create(
             "The parent is locked or its key status is unknown.".into(),
         ));
     }
-    let values = dataset::settable(runner.run(Query::Settable).await.capture())
-        .map_err(|e| read_failed("dataset properties", e))?;
+    let values = dataset::settable(
+        runner
+            .run(Query::SettableOf(plan.parent.name.clone()))
+            .await
+            .capture(),
+    )
+    .map_err(|e| read_failed("dataset properties", e))?;
     plan.inherited = values
         .get(parent)
         .and_then(|p| plan.inheritance(p))

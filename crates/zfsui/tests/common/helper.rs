@@ -217,6 +217,9 @@ impl Root for Fake {
     async fn read(&self, query: Query) -> Run {
         tokio::time::sleep(self.read_time).await;
         let readings = self.readings.lock().unwrap();
+        if let Query::SettableOf(name) = &query {
+            return super::nas::only(readings[&Query::Settable].clone(), name);
+        }
         readings
             .get(&query)
             .cloned()

@@ -52,7 +52,8 @@ impl DatasetOperation for WithPassphrase<Create> {
         if !properties[&plan.parent.name].unlocked() {
             return refuse(Reason::Unsupported);
         }
-        let Ok(before) = dataset::settable(root.read(Query::Settable).await.capture()) else {
+        let parent = root.read(Query::SettableOf(plan.parent.name.clone())).await;
+        let Ok(before) = dataset::settable(parent.capture()) else {
             return refuse(Reason::StatusFailed);
         };
         if before
@@ -74,7 +75,11 @@ impl DatasetOperation for WithPassphrase<Create> {
 /// The new dataset, its local values, and its key or block size match the plan.
 async fn verified(root: &impl Root, plan: &Create) -> bool {
     let listed = dataset::list(root.read(Query::DatasetList).await.capture());
-    let settable = dataset::settable(root.read(Query::Settable).await.capture());
+    let settable = dataset::settable(
+        root.read(Query::SettableOf(plan.name.clone()))
+            .await
+            .capture(),
+    );
     let (Ok(listed), Ok(settable)) = (listed, settable) else {
         return false;
     };

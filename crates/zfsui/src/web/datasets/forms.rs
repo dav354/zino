@@ -262,21 +262,26 @@ pub(in crate::web) async fn show_create(
         Ok(shown) => shown,
         Err(invalid) => return invalid,
     };
-    let parent = found
+    let parent = match found
         .datasets
         .as_ref()
         .ok()
-        .and_then(|d| d.get(&input.dataset));
-    let settable = dataset::settable(runner.run(Query::Settable).await.capture()).ok();
-    let parent = settable
-        .as_ref()
-        .and_then(|all| all.get(&input.dataset))
-        .filter(|values| parent.is_some_and(|p| p.guid == values.guid));
+        .and_then(|d| d.get_key_value(&input.dataset))
+    {
+        Some((name, dataset)) if dataset::valid_name(name) => {
+            let reading = runner.run(Query::SettableOf(name.clone())).await;
+            dataset::settable(reading.capture())
+                .ok()
+                .and_then(|mut values| values.remove(name))
+                .filter(|p| p.guid == dataset.guid)
+        }
+        _ => None,
+    };
     let status = refusal
         .as_ref()
         .map_or(StatusCode::OK, |r| super::status(r.kind));
     let problem = refusal.map(|refusal| form_problem(refusal, Kind::Create, &input.dataset));
-    view::create::create(found, frame, status, &shown, parent, problem)
+    view::create::create(found, frame, status, &shown, parent.as_ref(), problem)
 }
 
 /// The creation form, as a page or in the dialog. It needs the same access as the change.
