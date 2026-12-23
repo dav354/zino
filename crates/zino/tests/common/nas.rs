@@ -13,7 +13,8 @@ use futures_util::future::BoxFuture;
 use serde_json::{Map, Value, json};
 
 use zino_core::change::{
-    DEFAULT_QUOTAS, DEFAULT_VOLBLOCKSIZE, Passphrase, SETTINGS, Setting, in_subtree,
+    DEFAULT_QUOTAS, DEFAULT_VOLBLOCKSIZE, PHYSICAL_REWRITE, Passphrase, SETTINGS, Setting,
+    in_subtree,
 };
 use zino_core::dataset::Source;
 use zino_core::query::{Query, Run, Runner};
@@ -62,6 +63,8 @@ pub struct Trouble {
     pub files: Option<Reason>,
     /// How long each of them takes.
     pub time: Duration,
+    /// The pools know the feature for it and have not used it yet.
+    pub physical_rewrite: bool,
 }
 
 /// The last scrub of a pool. A running one advances with real time.
@@ -611,7 +614,7 @@ impl State {
             Query::Rsync => success(b"rsync  version 3.4.1\n".to_vec()),
             // Nothing in this NAS has files.
             Query::Diff { .. } => success(Vec::new()),
-            Query::PoolFeatures => features(),
+            Query::PoolFeatures => features(self.trouble.physical_rewrite),
             Query::Snapshots(name) => document("zfs list", "datasets", self.snapshots(name, false)),
             Query::SnapshotTree(name) => {
                 document("zfs list", "datasets", self.snapshots(name, true))
@@ -641,7 +644,7 @@ pub fn versions(userland: &str, kernel: &str) -> Run {
     document("zfs version", "zfs_version", Map::from_iter(installed))
 }
 
-fn features() -> Run {
+fn features(physical_rewrite: bool) -> Run {
     let pools = POOLS
         .into_iter()
         .map(|(name, guid, ..)| {
@@ -659,6 +662,9 @@ fn features() -> Run {
             .into_iter()
             .map(|flag| (flag.to_owned(), plain(state)))
             .collect();
+            if physical_rewrite {
+                properties.insert(PHYSICAL_REWRITE.into(), plain("enabled"));
+            }
             properties.insert("guid".into(), plain(guid));
             properties.insert("compatibility".into(), plain(compatibility));
             properties.insert("readonly".into(), plain("off"));
@@ -1057,7 +1063,8 @@ impl Root for Nas {
         let (time, result) = {
             let mut state = self.state();
             state.ran.push(match &command {
-                FileCommand::Rewrite => format!("rewrite {}", source.at),
+                FileCommand::Rewrite { physical: true } => format!("rewrite -P {}", source.at),
+                FileCommand::Rewrite { physical: false } => format!("rewrite {}", source.at),
                 FileCommand::Copy(to) => format!("copy {} {}", source.at, to.dataset),
                 FileCommand::Compare(to) => format!("compare {} {}", source.at, to.dataset),
             });

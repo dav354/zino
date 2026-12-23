@@ -9,6 +9,11 @@ The explorer SHALL offer to rewrite the files of a mounted filesystem, on its ow
 - **WHEN** the operator changes the compression and includes existing files
 - **THEN** the review shows both commands and the space snapshots can take, and the rewrite starts after the property is set
 
+#### Scenario: Incremental backups
+
+- **WHEN** the pool has the feature `physical_rewrite` enabled
+- **THEN** the rewrite keeps the birth times of the blocks, so that the next incremental send leaves them out, and the review says that its first use activates the feature
+
 #### Scenario: Older OpenZFS
 
 - **WHEN** the installed OpenZFS has no `zfs rewrite`

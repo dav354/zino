@@ -11,7 +11,10 @@ use super::nav::{Branch, nav};
 use super::{Frame, Step, page};
 use crate::messages::source;
 use crate::preview::shell;
-use zino_core::change::{PropertyAction, PropertyChange, Setting, all_settings, can_rewrite};
+use zino_core::change::{
+    PropertyAction, PropertyChange, Setting, all_settings, can_rewrite, keeps_birth_times,
+    rewrite_args,
+};
 use zino_core::dataset::{DatasetKind, Settable, Source};
 use zino_core::discovery::Discovery;
 
@@ -241,7 +244,14 @@ fn existing(found: &Discovery, dataset: &str, setting: Setting) -> Option<Existi
     match setting {
         Setting::Compression if can_rewrite(&found.versions) => Some(Existing {
             label: "Also rewrite existing files",
-            command: shell(&["rewrite", "-r", "-x", &mountpoint.value].map(str::to_owned)),
+            command: {
+                let physical = found
+                    .features
+                    .as_ref()
+                    .is_ok_and(|features| keeps_birth_times(features, dataset));
+                let args = rewrite_args(physical, &mountpoint.value);
+                shell(&args.into_iter().map(str::to_owned).collect::<Vec<_>>())
+            },
         }),
         Setting::Recordsize => Some(Existing {
             label: "Also change existing files, by copying them",

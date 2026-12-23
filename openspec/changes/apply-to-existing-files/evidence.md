@@ -5,6 +5,7 @@ Probed on OpenZFS 2.4.4 in a disposable VM first: `zfs rewrite` ends cleanly on 
 `tests/vm/capture.py e2e-files` ([steps](../../../tests/e2e/files.spec.js), [expected commands](../../../tests/checks/e2e.py)) runs in a Debian 13 guest with OpenZFS 2.3.9. After each step root compares contents, hard links, symbolic links, owners, modes, times, ACLs and attributes with the state before. The other names are fixture tests in [`files.rs`](../../../crates/zino/tests/files.rs) through the real helper socket.
 
 - **Compression for existing files:** guest, which also checks that the files take less space; `new_compression_can_be_applied_to_existing_files`.
+- **Incremental backups:** `a_rewrite_keeps_birth_times_where_the_pool_allows_it` (fixture only). Probed by hand on OpenZFS 2.4.4 in a disposable VM with a file-backed pool: after rewriting 126 MB, the next incremental send had 126 MB without `-P` and 8 KB with it, and the feature became `active`.
 - **Older OpenZFS:** unit test of `can_rewrite` (fixture only).
 - **Verified copy:** guest; `a_new_record_size_copies_compares_and_swaps` checks every command.
 - **Shared dataset:** `a_shared_dataset_is_shared_again` and the command list above (fixture only).

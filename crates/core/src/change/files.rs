@@ -1,17 +1,20 @@
 //! Apply new properties to files that already exist (ADR 0043).
 
+use std::collections::BTreeMap;
 use std::future::Future;
 
 use serde::{Deserialize, Serialize};
 
 use super::{Setting, Target, in_subtree};
 use crate::dataset::{self, AllProperties, Source, valid_name};
-use crate::discovery::Versions;
+use crate::discovery::{PoolFeatures, Versions, pool_features, versions};
 use crate::query::{Query, Run};
 use crate::zpool::ReadError;
 
 /// The first OpenZFS with `zfs rewrite`.
 const REWRITE: [u64; 3] = [2, 3, 4];
+/// Lets a rewrite keep the birth times of blocks, so that incremental sends skip them.
+pub const PHYSICAL_REWRITE: &str = "feature@physical_rewrite";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
@@ -28,6 +31,8 @@ pub enum FileAction {
 pub struct FileWork {
     pub dataset: Target,
     pub action: FileAction,
+    /// Whether a rewrite keeps the birth times of blocks.
+    pub physical: bool,
 }
 
 /// Work that the current state allows, with the readings it was planned from.
@@ -72,6 +77,26 @@ pub fn can_rewrite(versions: &Versions) -> bool {
             .is_some_and(|v| v >= REWRITE)
     };
     new_enough(&versions.userland, "zfs-") && new_enough(&versions.module, "zfs-kmod-")
+}
+
+/// Whether the pool of `dataset` can keep the birth times of rewritten blocks.
+pub fn keeps_birth_times(features: &BTreeMap<u64, PoolFeatures>, dataset: &str) -> bool {
+    let pool = dataset.split('/').next();
+    features
+        .values()
+        .find(|features| Some(features.name.as_str()) == pool)
+        .and_then(|features| features.flags.get(PHYSICAL_REWRITE))
+        .is_some_and(|state| state == "enabled" || state == "active")
+}
+
+/// The arguments that rewrite every file below `at`, without other filesystems mounted there.
+pub fn rewrite_args(physical: bool, at: &str) -> Vec<&str> {
+    let mut args = vec!["rewrite", "-r", "-x"];
+    if physical {
+        args.push("-P");
+    }
+    args.push(at);
+    args
 }
 
 /// The three leading numbers of a version such as `2.4.4-pve1`.
@@ -139,20 +164,23 @@ impl FileWork {
         if source.value("readonly") != Some("off") {
             return Err(State("The filesystem is read-only."));
         }
-        let work = Self {
+        let mut work = Self {
             dataset: Target {
                 name: name.into(),
                 guid: source.guid.to_string(),
             },
             action: action.clone(),
+            physical: false,
         };
         let size = match action {
             FileAction::Rewrite => {
-                let versions = crate::discovery::versions(read(Query::Version).await.capture());
-                return match can_rewrite(&versions) {
-                    true => Ok(PlannedFiles { work, source }),
-                    false => Err(State("zfs rewrite needs OpenZFS 2.3.4 or newer.")),
-                };
+                if !can_rewrite(&versions(read(Query::Version).await.capture())) {
+                    return Err(State("zfs rewrite needs OpenZFS 2.3.4 or newer."));
+                }
+                let features = pool_features(read(Query::PoolFeatures).await.capture(), None)
+                    .map_err(|e| Read("pool features", e))?;
+                work.physical = keeps_birth_times(&features, name);
+                return Ok(PlannedFiles { work, source });
             }
             FileAction::Recordsize(size) => size,
         };

@@ -19,6 +19,7 @@ use super::grants::recheck;
 use super::{Grant, Grants, Payload, Reason, Response, Root, WriteLock, Writing, files};
 use zino_core::change::{
     FileAction, FileWork, FilesBlocked, Job, JobResult, JobStep, PlannedFiles, Setting, in_subtree,
+    rewrite_args,
 };
 use zino_core::dataset;
 use zino_core::query::{self, Query};
@@ -302,7 +303,10 @@ pub(super) async fn work(root: &impl Root, lock: &WriteLock, mut running: Runnin
 /// What a long command does to the files of a mounted dataset.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FileCommand {
-    Rewrite,
+    Rewrite {
+        /// See [`FileWork::physical`].
+        physical: bool,
+    },
     /// Copy them to the dataset mounted at the second place.
     Copy(Mounted),
     /// Fail with [`Reason::CopyDiffers`] unless both hold the same.
@@ -341,7 +345,9 @@ fn mounted(planned: &PlannedFiles) -> Mounted {
 async fn rewrite(root: &impl Root, running: &mut Running) -> Result<(), Halt> {
     let planned = inspect(root, &running.job.work, &running.grant).await?;
     running.step(JobStep::Rewriting);
-    on_files(root, running, &mounted(&planned), FileCommand::Rewrite).await
+    let physical = planned.work.physical;
+    let command = FileCommand::Rewrite { physical };
+    on_files(root, running, &mounted(&planned), command).await
 }
 
 /// The write lock, once no other change holds it.
@@ -621,7 +627,7 @@ pub(super) async fn run(
     let dir = files::mounted(source)?;
     let target;
     let (program, args) = match &command {
-        FileCommand::Rewrite => (query::ZFS, vec!["rewrite", "-r", "-x", "."]),
+        FileCommand::Rewrite { physical } => (query::ZFS, rewrite_args(*physical, ".")),
         FileCommand::Copy(copy) | FileCommand::Compare(copy) => {
             files::mounted(copy)?;
             target = format!("{}/", copy.at);
@@ -649,8 +655,8 @@ pub(super) async fn run(
     match (command, ended.code) {
         _ if ended.output => Err(Reason::CopyDiffers),
         (_, Some(0)) => Ok(()),
-        (FileCommand::Rewrite, Some(libc::ENOSPC)) => Err(Reason::NoSpace),
-        (FileCommand::Rewrite, _) => Err(Reason::CommandFailed),
+        (FileCommand::Rewrite { .. }, Some(libc::ENOSPC)) => Err(Reason::NoSpace),
+        (FileCommand::Rewrite { .. }, _) => Err(Reason::CommandFailed),
         _ => Err(Reason::CopyFailed),
     }
 }

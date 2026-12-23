@@ -10,7 +10,7 @@ New compression or a new record size applies only to blocks written later. `zfs 
 
 - The helper runs one such job at a time, next to normal requests. A file beside its socket holds the plan, the current step and the result, and the job locks it. The write lock is taken only for single native commands.
 - `serve` asks for the job, shows it in the task panel and can stop it. Reading and stopping need the same dataset grant as starting.
-- Rewriting runs `zfs rewrite -r -x` in the mounted filesystem.
+- Rewriting runs `zfs rewrite -r -x` in the mounted filesystem, with `-P` if the pool has `physical_rewrite` enabled (OpenZFS 2.4). Blocks then keep their birth time and stay out of incremental sends. Zino does not enable the feature.
 - For a record size, mount the original read-only, create `NAME-new` with the same local properties, copy with `rsync`, compare every file by checksum, then swap the names. The original stays as `NAME-old`. If a step fails, undo it and make the original writable again.
 - `rsync` is optional. Without it, Zino offers no change of the record size for existing files.
 - Refuse what a copy would lose or break: pool roots, volumes, children, reservations, keys of its own and mountpoints outside ZFS.

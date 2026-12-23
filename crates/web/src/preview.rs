@@ -18,8 +18,8 @@ use files::FilesReview;
 use property::{property_effect, property_meaning};
 
 use zino_core::change::{
-    CloneSnapshot, Create, Destructive, FileAction, KeyAction, KeyPlan, Passphrase, PropertyChange,
-    Setting, Snapshot,
+    CloneSnapshot, Create, Destructive, FileAction, KeyAction, KeyPlan, PHYSICAL_REWRITE,
+    Passphrase, PropertyChange, Setting, Snapshot,
 };
 
 use zino_core::dataset::{self, RestoreReview};
@@ -377,6 +377,11 @@ pub async fn snapshot(
 
 pub use zino_core::change::PropertyAction as Action;
 
+/// The pool feature that rewriting files uses, if any.
+fn physical(review: &files::FilesReview) -> impl Iterator<Item = &'static str> {
+    review.work.physical.then_some(PHYSICAL_REWRITE).into_iter()
+}
+
 /// Pool checks for a property change: read-only import, features, first use.
 async fn pool_notes(runner: &impl Runner, work: &Work) -> Result<Vec<String>, Refusal> {
     let required = match work {
@@ -385,11 +390,12 @@ async fn pool_notes(runner: &impl Runner, work: &Work) -> Result<Vec<String>, Re
         Work::Clone(_) | Work::Destructive(_) | Work::Key(_) => Vec::new(),
         Work::Files(review) => match &review.work.action {
             FileAction::Recordsize(size) => Setting::Recordsize.feature(size).into_iter().collect(),
-            FileAction::Rewrite => Vec::new(),
+            FileAction::Rewrite => physical(review).collect(),
         },
-        Work::Property(plans, _) => plans
+        Work::Property(plans, rewrite) => plans
             .iter()
             .filter_map(|plan| plan.setting.feature(plan.action.value()?))
+            .chain(rewrite.iter().flat_map(physical))
             .collect(),
     };
     let features = pool_features(runner.run(Query::PoolFeatures).await.capture(), None)

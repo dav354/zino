@@ -25,7 +25,9 @@ pub use create::{Create, DEFAULT_VOLBLOCKSIZE, Volume};
 pub use destructive::Blocked as DestructiveBlocked;
 pub use destructive::{Destructive, DestructiveAction};
 pub use files::{FileAction, FileWork, Job, JobResult, JobStep};
-pub use files::{FilesBlocked, PlannedFiles, can_rewrite};
+pub use files::{
+    FilesBlocked, PHYSICAL_REWRITE, PlannedFiles, can_rewrite, keeps_birth_times, rewrite_args,
+};
 pub use keys::{ENCRYPTION_FEATURE, KeyMount};
 pub use keys::{KeyAction, KeyPlan, KeyState, Passphrase};
 pub use property::{

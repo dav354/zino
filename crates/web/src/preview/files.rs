@@ -1,7 +1,7 @@
 //! Unprivileged review of work on existing files (ADR 0043).
 
 use super::{Refusal, Refused, missing, read_failed, refuse, shell};
-use zino_core::change::{FileAction, FileWork, FilesBlocked, PlannedFiles};
+use zino_core::change::{FileAction, FileWork, FilesBlocked, PlannedFiles, rewrite_args};
 use zino_core::format::{iec, quote, size};
 use zino_core::query::Runner;
 
@@ -48,11 +48,11 @@ pub(crate) async fn preview(
 fn commands(planned: &PlannedFiles) -> String {
     let at = planned.mountpoint();
     let name = &planned.work.dataset.name;
+    let zfs = |args: &[&str]| shell(&args.iter().map(|a| (*a).to_owned()).collect::<Vec<_>>());
     if planned.work.action == FileAction::Rewrite {
-        return shell(&["rewrite", "-r", "-x", at].map(str::to_owned));
+        return zfs(&rewrite_args(planned.work.physical, at));
     }
     let (copy, original) = (planned.work.copy(), planned.work.original());
-    let zfs = |args: &[&str]| shell(&args.iter().map(|a| (*a).to_owned()).collect::<Vec<_>>());
     [
         zfs(&["mount", "-o", "remount,ro", "--", name]),
         shell(&planned.create("<private directory>")),
@@ -128,6 +128,9 @@ impl FilesReview {
 
     pub(super) fn warning(&self) -> &'static str {
         match self.work.action {
+            FileAction::Rewrite if self.work.physical => {
+                "Incremental backups skip the rewritten files, so files already in a backup keep their old compression there. Snapshots keep the old data until they are destroyed."
+            }
             FileAction::Rewrite => {
                 "The next incremental backup sends every rewritten file again. Snapshots keep the old data until they are destroyed."
             }

@@ -119,6 +119,25 @@ async fn files_are_rewritten_in_the_background_and_shown_as_a_task() {
 }
 
 #[tokio::test]
+async fn a_rewrite_keeps_birth_times_where_the_pool_allows_it() {
+    let site = Site::open(Trouble {
+        physical_rewrite: true,
+        ..Trouble::default()
+    })
+    .await;
+    let form = format!("/changes/property?dataset={PHOTOS}&property=compression");
+    assert!(site.get(&form).await.contains("rewrite -r -x -P"));
+    let body = format!("dataset={PHOTOS}");
+    let (_, review) = site.post("/changes/rewrite", &body).await;
+    assert!(review.contains("activates the enabled pool feature feature@physical_rewrite"));
+    assert!(review.contains("Incremental backups skip the rewritten files"));
+    let (status, result) = site.apply("/changes/rewrite", &body).await;
+    assert_eq!(status, StatusCode::OK, "{result}");
+    assert_eq!(site.ended().await, JobResult::Done);
+    assert_eq!(site.nas.ran(), ["rewrite -P /srv/media/photos/raw"]);
+}
+
+#[tokio::test]
 async fn new_compression_can_be_applied_to_existing_files() {
     let site = Site::open(Trouble::default()).await;
     let form = site
@@ -401,6 +420,7 @@ async fn a_job_is_told_and_stopped_only_inside_the_grant() {
             guid: raw.guid.clone(),
         },
         action: FileAction::Rewrite,
+        physical: false,
     };
     let (socket, _) = limited(&nas, &scratch, PHOTOS).await;
     let start = DatasetRequest::new(raw, DatasetOp::Files(work.clone()));
@@ -435,6 +455,7 @@ async fn a_job_whose_helper_is_gone_has_an_unknown_outcome() {
             guid: raw.guid.clone(),
         },
         action: FileAction::Rewrite,
+        physical: false,
     };
     let (socket, served) = limited(&nas, &scratch, PHOTOS).await;
     let start = DatasetRequest::new(raw, DatasetOp::Files(work));
