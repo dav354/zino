@@ -11,8 +11,7 @@ for (const way of ["ctrl-c", "close", "kill"]) {
     await signIn(page);
     const problem = page.locator("[data-reason]");
     const apply = page.getByRole("button", { name: "Apply" });
-    await page.goto(`/datasets/${photos}`);
-    await previewSnapshot(page, `slow-${way}`, false);
+    await previewSnapshot(page, photos, `slow-${way}`, false);
     await expect(apply).toBeVisible();
     const answered = page.waitForResponse("**/changes/apply");
     await apply.click({ noWaitAfter: true });
@@ -21,8 +20,7 @@ for (const way of ["ctrl-c", "close", "kill"]) {
     await expect(problem).toHaveAttribute("data-reason", "unknown_outcome");
 
     // Planning only reads, so it works while the write is still running.
-    await page.goto(`/datasets/${photos}`);
-    await previewSnapshot(page, "second", false);
+    await previewSnapshot(page, photos, "second", false);
     await apply.click();
     await expect(problem).toHaveAttribute("data-reason", "busy");
 

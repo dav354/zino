@@ -4,7 +4,7 @@ const { test, expect } = require("@playwright/test");
 const { signIn, step } = require("./guest");
 
 async function previewKey(page, name, action) {
-  await page.goto(`/datasets/${name}`);
+  await page.goto(`/datasets/${name}?tab=encryption`);
   await page
     .locator('[data-form="key"]')
     .getByRole("button", { name: `Preview ${action} key` })
@@ -55,8 +55,8 @@ test("passphrases and key files unlock, change and stay out of the page", async 
   };
   const locked = { ...loaded, key: "unavailable", mounted: "no" };
   await page.goto("/datasets/tank/media");
-  const general = page.locator('[data-preset="general"]');
-  await general.locator(":scope > summary").click();
+  await page.getByRole("link", { name: "Create dataset" }).click();
+  const general = page.locator('[data-form="create"]');
   await general.locator('[name="name"]').fill("private");
   await general.getByLabel("Encrypt with a new passphrase").check();
   await expect(page.locator('input[type="password"]')).toHaveCount(0);

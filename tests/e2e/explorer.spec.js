@@ -172,6 +172,7 @@ test("the tree leads to pool and dataset details that match the API", async ({
   await expect(page.locator('tr[data-property="mounted"]')).toContainText(
     dataset.mounted ? "yes" : "no",
   );
+  await page.getByRole("link", { name: "Properties", exact: true }).click();
   await expect(
     page.locator('tr[data-property="compression"] [data-field="source"]'),
   ).toHaveText("Default");
@@ -265,7 +266,7 @@ test("degraded and nested inventory match the guest", async ({ page }) => {
     expect(body.properties.data[name].compression.value, name).toBe(
       compression.value,
     );
-    await page.goto(`/datasets/${name}`);
+    await page.goto(`/datasets/${name}?tab=properties`);
     await expect(
       page.locator('tr[data-property="compression"] [data-field="source"]'),
       name,
@@ -284,12 +285,13 @@ test("external property and snapshot changes appear on refresh", async ({
   page,
 }) => {
   await signIn(page);
-  await page.goto("/datasets/tank/media");
+  await page.goto("/datasets/tank/media?tab=snapshots");
+  await expect(page.getByText("No snapshots on this dataset.")).toBeVisible();
+  await page.goto("/datasets/tank/media?tab=properties");
   const cell = page.locator('tr[data-property="compression"]');
   await expect(cell.locator('[data-field="source"]')).toHaveText(
     "Inherited from tank",
   );
-  await expect(page.getByText("No snapshots on this dataset.")).toBeVisible();
   const root = step("change");
   expect(
     root.properties.datasets["tank/media"].properties.compression.value,
@@ -302,8 +304,7 @@ test("external property and snapshot changes appear on refresh", async ({
     "tank/volume@external",
     "tank@root",
   ]) {
-    if (name !== "tank/media@external")
-      await page.goto(`/datasets/${name.split("@")[0]}`);
+    await page.goto(`/datasets/${name.split("@")[0]}?tab=snapshots`);
     const row = page.locator('table[data-section="snapshots"] tbody tr');
     await expect(row).toHaveCount(1);
     await expect(row.locator("td").first()).toHaveText(name);

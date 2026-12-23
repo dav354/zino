@@ -2,7 +2,8 @@
 const { test, expect } = require("@playwright/test");
 const { previewSnapshot, signIn, step, utc } = require("./guest");
 
-async function previewProperty(page, property, value) {
+async function previewProperty(page, dataset, property, value) {
+  await page.goto(`/datasets/${dataset}?tab=properties`);
   const form = page.locator('[data-form="property"]');
   await form.locator("select").selectOption(property);
   if (value === undefined) {
@@ -66,7 +67,7 @@ test("dataset changes stay inside the helper's subtree and match root", async ({
   const effect = page.locator("ul[data-state] li");
   await page.goto("/datasets/tank/media/photos");
   await expect(access).toHaveAttribute("data-access", "true");
-  await previewSnapshot(page, "single", false);
+  await previewSnapshot(page, "tank/media/photos", "single", false);
   await expect(effect).toHaveText(["tank/media/photos@single"]);
   await expect(page.locator("[data-command]")).toHaveText(
     "/usr/sbin/zfs snapshot -- tank/media/photos@single",
@@ -75,14 +76,12 @@ test("dataset changes stay inside the helper's subtree and match root", async ({
     "tank/media/photos@single",
   ]);
 
-  await page.goto("/datasets/tank/media");
-  await previewSnapshot(page, "taken", true);
+  await previewSnapshot(page, "tank/media", "taken", true);
   await expect(page.getByRole("alert")).toContainText(
     "Already exists: tank/media/photos@taken",
   );
   await expect(page.getByRole("button", { name: "Apply" })).toHaveCount(0);
-  await page.goto("/datasets/tank/media");
-  await previewSnapshot(page, "browser", true);
+  await previewSnapshot(page, "tank/media", "browser", true);
   const tree = ["tank/media@browser", "tank/media/photos@browser"];
   await expect(effect).toHaveText(tree);
   await applySnapshots(
@@ -90,7 +89,7 @@ test("dataset changes stay inside the helper's subtree and match root", async ({
     "snapshot tank/media@browser and descendants",
     tree,
   );
-  await page.goto("/datasets/tank/media/photos");
+  await page.goto("/datasets/tank/media/photos?tab=snapshots");
   await expect(
     page.locator('table[data-section="snapshots"] tbody tr td:first-child'),
   ).toHaveText([
@@ -99,8 +98,7 @@ test("dataset changes stay inside the helper's subtree and match root", async ({
     "tank/media/photos@taken",
   ]);
 
-  await page.goto("/datasets/tank/media");
-  await previewProperty(page, "compression");
+  await previewProperty(page, "tank/media", "compression");
   await expect(effect.first()).toHaveText(
     "tank/media: zstd (Local) → lz4 (Inherited from tank)",
   );
@@ -119,8 +117,7 @@ test("dataset changes stay inside the helper's subtree and match root", async ({
     ),
   ).toEqual({ value: "lz4", source: { type: "INHERITED", data: "tank" } });
 
-  await page.goto("/datasets/tank/media");
-  await previewProperty(page, "quota", "none");
+  await previewProperty(page, "tank/media", "quota", "none");
   await expect(effect.first()).toContainText("→ none (Local)");
   await expect(page.locator("main")).toContainText(
     "reports a local value of 0",
@@ -135,16 +132,14 @@ test("dataset changes stay inside the helper's subtree and match root", async ({
   ).toEqual({ value: "0", source: { type: "LOCAL", data: "-" } });
 
   // A source-only change over SSH stops the plan; a fresh review then works.
-  await page.goto("/datasets/tank/media/photos");
-  await previewProperty(page, "atime", "off");
+  await previewProperty(page, "tank/media/photos", "atime", "off");
   step("ssh-atime");
   await page.getByRole("button", { name: "Apply" }).click();
   await expect(page.getByRole("alert")).toContainText(
     "changed after the preview",
   );
   await expect(page.locator("h1")).not.toContainText("Done");
-  await page.goto("/datasets/tank/media/photos");
-  await previewProperty(page, "atime", "off");
+  await previewProperty(page, "tank/media/photos", "atime", "off");
   await expect(effect.first()).toHaveText(
     "tank/media/photos: on (Inherited from tank) → off (Local)",
   );
@@ -158,7 +153,7 @@ test("dataset changes stay inside the helper's subtree and match root", async ({
   ).toEqual({ value: "off", source: { type: "LOCAL", data: "-" } });
 
   await createAndReset(page, browser);
-  await page.goto("/datasets/tank/media");
+  await page.goto("/datasets/tank/media?tab=snapshots");
   const clone = page.locator('[data-form="clone"]');
   await clone.getByLabel("Source snapshot").selectOption("tank/media@browser");
   await clone.getByLabel("Full clone target").fill("tank/media/check");
@@ -188,13 +183,25 @@ test("dataset changes stay inside the helper's subtree and match root", async ({
   await page.close();
 });
 
-async function previewChild(page, preset, name, size) {
-  await page.goto("/datasets/tank/media");
-  const form = page.locator(`[data-preset="${preset}"]`);
-  await form.locator(":scope > summary").click();
-  await form.locator('[name="name"]').fill(name);
-  if (size) await form.locator('[name="size"]').fill(size);
-  await form.getByRole("button", { name: "Preview creation" }).click();
+async function previewChild(page, preset, name) {
+  await page.goto(`/changes/create?dataset=tank/media&preset=${preset}`);
+  await page.locator('[name="name"]').fill(name);
+  await page.getByRole("button", { name: "Preview creation" }).click();
+}
+
+// The same workflow in the dialog, started from the toolbar.
+async function previewVolume(page, name, size) {
+  await page.getByRole("link", { name: "Create dataset" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.locator('[name="name"]').fill(name);
+  await dialog.getByRole("button", { name: "VM volume" }).click();
+  await dialog.locator('[name="size"]').fill(size);
+  await expect(dialog.locator('[name="name"]')).toHaveValue(name);
+  await dialog.getByRole("button", { name: "Preview creation" }).click();
+  await expect(dialog.locator("[data-command]")).toHaveText(
+    `/usr/sbin/zfs create -V ${size} -b 16384 -- tank/media/${name}`,
+  );
+  return dialog;
 }
 
 async function createAndReset(page, browser) {
@@ -223,7 +230,7 @@ async function createAndReset(page, browser) {
   await expect(page.getByRole("alert")).toContainText("Already exists");
   await expect(page.getByRole("button", { name: "Apply" })).toHaveCount(0);
 
-  await page.goto("/datasets/tank/media");
+  await page.goto("/datasets/tank/media?tab=properties");
   const property = page.locator('[data-form="property"]');
   await property.locator("select").selectOption("atime");
   await property
@@ -248,23 +255,44 @@ async function createAndReset(page, browser) {
 
   const live = await browser.newPage();
   await signIn(live);
-  await previewChild(live, "vm", "vm-disk", "16777216");
-  await expect(live.locator("[data-command]")).toHaveText(
-    "/usr/sbin/zfs create -V 16777216 -b 16384 -- tank/media/vm-disk",
-  );
-  await live.getByRole("button", { name: "Apply" }).click();
-  await expect(live.locator("h1")).toHaveText(
+  await live.goto("/datasets/tank/media");
+  let dialog = await previewVolume(live, "vm-disk", "16777216");
+  await dialog.getByRole("button", { name: "Apply" }).click();
+  await expect(dialog.locator("h1")).toHaveText(
     "Done: create volume tank/media/vm-disk",
   );
   const volume =
     step("observe").settable.datasets["tank/media/vm-disk"].properties;
   expect(volume.volsize.value).toBe("16777216");
   expect(volume.volblocksize.value).toBe("16384");
-  await previewChild(live, "vm", "too-large", "8589934592");
-  await live.getByRole("button", { name: "Apply" }).click();
-  await expect(live.getByRole("alert")).toContainText("zfs reported a failure");
-  expect(step("observe").datasets.datasets).not.toHaveProperty(
-    "tank/media/too-large",
+  await dialog.getByRole("link", { name: "Close" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(
+    live.locator("main").getByRole("link", { name: "vm-disk" }),
+  ).toBeVisible();
+  await expect(
+    live.getByRole("link", { name: "Create dataset" }),
+  ).toBeFocused();
+
+  dialog = await previewVolume(live, "too-large", "8589934592");
+  await dialog.getByRole("button", { name: "Apply" }).click();
+  await expect(dialog.getByRole("alert")).toContainText(
+    "zfs reported a failure",
   );
+  await live.keyboard.press("Escape");
+
+  // The session ends between review and Apply.
+  dialog = await previewVolume(live, "signed-out", "16777216");
+  await live.context().clearCookies();
+  await dialog.getByRole("button", { name: "Apply" }).click();
+  await expect(dialog.getByRole("alert")).toContainText(
+    "Your session has ended. Nothing was planned and nothing ran.",
+  );
+  await expect(live.locator('input[type="password"]')).toHaveCount(0);
+  const { datasets } = step("observe").datasets;
+  expect(datasets).not.toHaveProperty("tank/media/too-large");
+  expect(datasets).not.toHaveProperty("tank/media/signed-out");
+  await dialog.getByRole("link", { name: "Sign in" }).click();
+  await expect(live).toHaveURL(/\/login$/);
   await live.close();
 }

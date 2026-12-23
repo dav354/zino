@@ -1,6 +1,10 @@
 const { test, expect } = require("@playwright/test");
 const { background, contrast, expectReadable, roles } = require("./display");
 
+const treeLink = (page, path) => page.locator(`#tree a[href="${path}"]`);
+const photosPath = "/datasets/demo-media/photos";
+
+// Only dataset pages simulate changes; the others offer no storage form.
 async function expectDemoControls(page) {
   await expect(
     page.locator("form, input, button:not([data-tasks] button)"),
@@ -52,15 +56,20 @@ test("every demo view stays marked while navigating", async ({ page }) => {
   await page.getByRole("link", { name: "demo-backup" }).first().click();
   await expect(page).toHaveURL(/\/pools\/demo-backup$/);
   await expect(page.locator('tr[data-vdev="sdf"]')).toContainText("FAULTED");
-  await page.getByRole("link", { name: "photos" }).click();
+  await treeLink(page, photosPath).click();
   await expect(page).toHaveURL(/\/datasets\/demo-media\/photos$/);
+  await page.getByRole("link", { name: "Properties", exact: true }).click();
   await expect(
     page.locator('tr[data-property="compression"] [data-field="source"]'),
   ).toHaveText("Inherited from demo-media");
+  await page.getByRole("link", { name: "Snapshots" }).click();
   const snapshots = page.locator('table[data-section="snapshots"]');
   await expect(snapshots).toContainText("demo-media/photos@daily");
-  await expect(snapshots.locator("time")).toHaveText("2026-12-18T00:00:00Z");
-  for (const path of ["/", "/pools/demo-backup", "/datasets/demo-media/vm"]) {
+  await expect(snapshots.locator("time").first()).toHaveText(
+    "2026-12-18T00:00:00Z",
+  );
+  await expect(page.getByText("Demo · synthetic data")).toBeVisible();
+  for (const path of ["/", "/pools/demo-backup", "/history"]) {
     await page.goto(path);
     await expect(page.getByText("Demo · synthetic data")).toBeVisible();
     await expectDemoControls(page);
@@ -92,7 +101,6 @@ test("the task panel follows the synthetic scrub on every page", async ({
     await expect(
       panel.locator('tr[data-state="completed"] [data-field="origin"]'),
     ).toHaveText("zfs-scrub@demo-backup.service");
-    await expectDemoControls(page);
   }
   await page.getByRole("button", { name: "History" }).click();
   const history = page.locator("#panel-history tbody tr");
@@ -153,7 +161,7 @@ test("resize and collapse stay local to the tab across navigation", async ({
   await page.getByRole("button", { name: "Collapse" }).press("Enter");
   await expect(handle).toBeHidden();
   await expect(page.locator("[data-stream]")).toBeVisible();
-  await page.getByRole("link", { name: "photos" }).click();
+  await treeLink(page, photosPath).click();
   await expect(page).toHaveURL(/\/datasets\/demo-media\/photos$/);
   await page.reload();
   await expect(page.locator("#panel-body")).toBeHidden();
@@ -179,7 +187,7 @@ test("resize and collapse stay local to the tab across navigation", async ({
     .toBeLessThan(180);
   await expect(handle).toBeInViewport();
   await expect(page.getByRole("button", { name: "Collapse" })).toBeInViewport();
-  await expect(page.getByRole("link", { name: "Dashboard" })).toBeInViewport();
+  await expect(page.getByText("Storage", { exact: true })).toBeInViewport();
   await page.setViewportSize(viewport);
   await expect(panel).toHaveCSS("height", `${chosen}px`);
   await handle.press("ArrowDown");
@@ -202,7 +210,7 @@ for (const mode of ["invalid", "blocked"]) {
         });
     }, mode);
     await page.goto("/");
-    const handle = page.getByRole("separator");
+    const handle = page.getByRole("separator", { name: "Task panel height" });
     const initial = await handle.getAttribute("aria-valuenow");
     await handle.press("ArrowDown");
     await expect(handle).not.toHaveAttribute("aria-valuenow", initial);
@@ -516,7 +524,7 @@ test("own appearances meet the contrast targets and palettes keep their colors",
   expect((await roles(page)).warning).toBe("#ea9d34");
   await theme.selectOption("one-dark");
   expect((await roles(page)).muted).toBe("#5c6370");
-  await page.getByRole("link", { name: "photos" }).click();
+  await treeLink(page, photosPath).click();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "one-dark");
 });
 
@@ -622,4 +630,194 @@ test("without scripts the system appearance applies and no choice is offered", a
   expect(await background(page)).toBe("rgb(22, 22, 26)");
   await expect(page.locator("main tr[data-pool]")).toHaveCount(2);
   await context.close();
+});
+
+// Any refused style or script and any uncaught error fails the test that saw it.
+function watch(page) {
+  const problems = [];
+  page.on("pageerror", (error) => problems.push(String(error)));
+  page.on("console", (message) => {
+    if (/Content Security Policy/.test(message.text()))
+      problems.push(message.text());
+  });
+  return problems;
+}
+
+test("tabs and tree change the URL while tree and tasks keep their state", async ({
+  page,
+}) => {
+  const problems = watch(page);
+  let streams = 0;
+  page.on("request", (r) => {
+    if (r.url().endsWith("/api/v1/events")) streams++;
+  });
+  await page.goto(photosPath);
+  await expect(page.locator("[data-stream]")).toHaveText("Live.");
+  await page.getByRole("button", { name: "Collapse" }).click();
+  const homes = page.locator('[data-branch="demo-media/homes"] summary');
+  await homes.click();
+  const alex = treeLink(page, "/datasets/demo-media/homes/alex");
+  await expect(alex).toBeHidden();
+  await page.getByRole("link", { name: "Snapshots" }).click();
+  await expect(page).toHaveURL(`${photosPath}?tab=snapshots`);
+  await treeLink(page, "/datasets/demo-media/library").click();
+  await expect(page).toHaveURL("/datasets/demo-media/library");
+  await expect(page.locator("main h1")).toHaveText("demo-media/library");
+  await expect(page).toHaveTitle(/^demo-media\/library /);
+  await expect(treeLink(page, "/datasets/demo-media/library")).toBeFocused();
+  await expect(alex).toBeHidden();
+  await page.goBack();
+  await expect(page).toHaveURL(`${photosPath}?tab=snapshots`);
+  await expect(page.locator("main h1")).toHaveText("demo-media/photos");
+  await expect(page.locator('.tabs [aria-current="page"]')).toContainText(
+    "Snapshots",
+  );
+  await expect(page.locator('#tree [aria-current="page"]')).toHaveAttribute(
+    "href",
+    photosPath,
+  );
+  await expect(alex).toBeHidden();
+  await expect(page.locator("#panel-body")).toBeHidden();
+  expect(streams).toBe(1);
+  // A child reached from its parent's page opens the closed branch.
+  await page.goto("/datasets/demo-media/homes");
+  await page.locator("main").getByRole("link", { name: "alex" }).click();
+  await expect(alex).toBeVisible();
+  await expect(alex).toHaveAttribute("aria-current", "page");
+  expect(problems).toEqual([]);
+});
+
+test("a dataset is created in one dialog that returns to its button", async ({
+  page,
+}, { repeatEachIndex }) => {
+  const child = `inbox-${repeatEachIndex}`;
+  const problems = watch(page);
+  await page.goto("/datasets/demo-media/exchange");
+  const opener = page.getByRole("link", { name: "Create dataset" });
+  await opener.press("Enter");
+  const dialog = page.getByRole("dialog");
+  const name = dialog.locator('[name="name"]');
+  await expect(name).toBeFocused();
+  await name.fill(child);
+  await dialog.getByRole("button", { name: "Media" }).click();
+  await expect(dialog.locator('[name="recordsize"]')).toHaveValue("1048576");
+  await expect(name).toHaveValue(child);
+  await name.press("Enter");
+  await expect(dialog.locator("[data-command]")).toHaveText(
+    `/usr/sbin/zfs create -o atime=off -o recordsize=1048576 -- demo-media/exchange/${child}`,
+  );
+  await expect(dialog.locator("h1")).toBeFocused();
+  await dialog.getByRole("button", { name: "Back to the form" }).click();
+  await expect(name).toHaveValue(child);
+  await name.fill("bad/name");
+  await dialog.getByRole("button", { name: "Preview creation" }).click();
+  await expect(dialog.getByRole("alert")).toContainText("valid child name");
+  await expect(name).toHaveValue("bad/name");
+  await name.fill(child);
+  await dialog.getByRole("button", { name: "Preview creation" }).click();
+  await dialog.getByRole("button", { name: "Apply" }).click();
+  await expect(dialog.locator("h1")).toHaveText(
+    `Done: create filesystem demo-media/exchange/${child}`,
+  );
+  await expect(dialog).toContainText("No host command ran.");
+  await dialog.getByRole("link", { name: "Close" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(
+    treeLink(page, `/datasets/demo-media/exchange/${child}`),
+  ).toBeVisible();
+  await expect(opener).toBeFocused();
+  await expect(page).toHaveURL("/datasets/demo-media/exchange");
+  // Escape leaves without a change and removes the entered values.
+  await opener.click();
+  await dialog.locator('[name="name"]').fill("dropped");
+  await page.keyboard.press("Escape");
+  await expect(opener).toBeFocused();
+  await expect(page.locator("#dialog-body")).toBeEmpty();
+  expect(problems).toEqual([]);
+});
+
+test("a dialog explains an ended session and a lost connection", async ({
+  page,
+}) => {
+  await page.goto("/datasets/demo-media/exchange");
+  const dialog = page.getByRole("dialog");
+  const review = async () => {
+    await page.getByRole("link", { name: "Create dataset" }).click();
+    await dialog.locator('[name="name"]').fill("never");
+    await dialog.getByRole("button", { name: "Preview creation" }).click();
+    await dialog.getByRole("button", { name: "Apply" }).click();
+  };
+  // The demo has no sessions, so inject the answer `serve` gives.
+  await page.route(
+    "**/changes/apply",
+    (route) =>
+      route.fulfill({
+        status: 401,
+        contentType: "text/html",
+        body: '<h1>Sign in again</h1><p role="alert">Your session has ended.</p>',
+      }),
+    { times: 1 },
+  );
+  await review();
+  await expect(dialog.getByRole("alert")).toHaveText("Your session has ended.");
+  await page.keyboard.press("Escape");
+  await page.route("**/changes/apply", (route) => route.abort());
+  await review();
+  await expect(dialog.getByRole("alert")).toContainText(
+    "The outcome is unknown.",
+  );
+});
+
+test("without scripts the same creation completes on full pages", async ({
+  browser,
+}, { repeatEachIndex }) => {
+  const child = `plain-${repeatEachIndex}`;
+  const context = await browser.newContext({ javaScriptEnabled: false });
+  const page = await context.newPage();
+  await page.goto("/datasets/demo-media/exchange");
+  await page.getByRole("link", { name: "Create dataset" }).click();
+  await page.locator('[name="name"]').fill(child);
+  await page.getByRole("button", { name: "Backups" }).click();
+  await expect(page.locator('[name="name"]')).toHaveValue(child);
+  await expect(page.locator('[name="compression"]')).toHaveValue("zstd");
+  await page.getByRole("button", { name: "Preview creation" }).click();
+  await expect(page.locator("[data-command]")).toHaveText(
+    `/usr/sbin/zfs create -o compression=zstd -- demo-media/exchange/${child}`,
+  );
+  await page.getByRole("button", { name: "Apply" }).click();
+  await page.getByRole("link", { name: "Open dataset" }).click();
+  await expect(page).toHaveURL(`/datasets/demo-media/exchange/${child}`);
+  // Branches fold and unavailable actions explain themselves natively.
+  await page.locator('[data-branch="demo-media/homes"] summary').click();
+  await expect(treeLink(page, "/datasets/demo-media/homes/alex")).toBeHidden();
+  await page.locator('[data-action="key"] summary').click();
+  await expect(page.getByText("This dataset is not encrypted.")).toBeVisible();
+  await context.close();
+});
+
+test("the tree resizes by keyboard and never widens a narrow page", async ({
+  page,
+}) => {
+  await page.goto(photosPath);
+  const tree = page.locator("#tree");
+  const handle = page.getByRole("separator", { name: "Tree width" });
+  const before = (await tree.boundingBox()).width;
+  await handle.press("ArrowRight");
+  await expect
+    .poll(async () => (await tree.boundingBox()).width)
+    .toBe(before + 16);
+  await page.getByRole("link", { name: "Snapshots" }).click();
+  await expect(page).toHaveURL(`${photosPath}?tab=snapshots`);
+  await page.reload();
+  expect((await tree.boundingBox()).width).toBe(before + 16);
+  await page.setViewportSize({ width: 400, height: 800 });
+  for (const path of ["/", photosPath, `${photosPath}?tab=snapshots`]) {
+    await page.goto(path);
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth),
+      path,
+    ).toBe(400);
+  }
+  await page.getByText("Storage", { exact: true }).click();
+  await expect(page.getByRole("link", { name: "Dashboard" })).toBeVisible();
 });

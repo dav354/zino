@@ -9,11 +9,14 @@ async function contrast(page, foreground, background) {
         const probe = document.createElement("i");
         probe.style.color = value;
         document.body.append(probe);
-        const parts = getComputedStyle(probe)
-          .color.match(/[\d.]+/g)
-          .map(Number);
+        const computed = getComputedStyle(probe).color;
         probe.remove();
-        return parts.slice(0, 3);
+        // color-mix() computes to color(srgb …) with fractions instead of rgb().
+        const scale = computed.startsWith("color(srgb") ? 255 : 1;
+        return computed
+          .match(/[\d.]+/g)
+          .slice(0, 3)
+          .map((part) => Number(part) * scale);
       };
       const lum = (c) =>
         c
@@ -40,6 +43,10 @@ async function roles(page) {
         "success",
         "warning",
         "error",
+        "raised",
+        "sunken",
+        "hover",
+        "selected",
       ].map((r) => [r, style.getPropertyValue(`--${r}`).trim()]),
     );
   });
@@ -58,6 +65,25 @@ async function expectReadable(page, label) {
     expect(
       await contrast(page, r[role], r.surface),
       `${label} ${role}`,
+    ).toBeGreaterThanOrEqual(4.5);
+  }
+  for (const [role, surface] of [
+    ["text", "raised"],
+    ["muted", "raised"],
+    ["accent", "raised"],
+    ["muted", "sunken"],
+    ["warning", "sunken"],
+    ["error", "sunken"],
+    ["text", "hover"],
+    ["muted", "hover"],
+    ["text", "selected"],
+    // Button text on the primary and the irreversible action.
+    ["surface", "accent"],
+    ["surface", "error"],
+  ]) {
+    expect(
+      await contrast(page, r[role], r[surface]),
+      `${label} ${role} on ${surface}`,
     ).toBeGreaterThanOrEqual(4.5);
   }
   expect(
