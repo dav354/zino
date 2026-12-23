@@ -87,7 +87,7 @@ properties_note %}
       <dt>GUID</dt>
       <dd>{{ guid }}</dd>
     </dl>
-    <table data-section="facts">
+    <table data-sortable data-section="facts">
       <thead>
         <tr>
           <th>Property</th>
@@ -105,7 +105,7 @@ properties_note %}
     {% if children.is_empty() %}
     <p>This dataset has no children.</p>
     {% else %}
-    <table data-section="children" hx-boost="true">
+    <table data-sortable data-section="children" hx-boost="true">
       <thead>
         <tr>
           <th>Name</th>
@@ -147,7 +147,7 @@ properties_note %}
 {% endif %} {% if let Some(note) = settable_note %}
 <p role="alert">{{ note }}</p>
 {% endif %} {% if !properties.is_empty() %}
-<table data-section="properties">
+<table data-sortable data-section="properties">
   <thead>
     <tr>
       <th>Property</th>
@@ -199,7 +199,7 @@ properties_note %}
 {% when Ok with (rows) %} {% if rows.is_empty() %}
 <p>No snapshots on this dataset.</p>
 {% else %}
-<table data-section="snapshots">
+<table data-sortable data-section="snapshots">
   <thead>
     <tr>
       <th>Name</th>
@@ -365,7 +365,7 @@ properties_note %}
   created.
 </p>
 {% endif %} {% if !encryption.is_empty() %}
-<table data-section="encryption">
+<table data-sortable data-section="encryption">
   <thead>
     <tr>
       <th>Property</th>

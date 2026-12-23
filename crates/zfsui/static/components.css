@@ -7,7 +7,7 @@ h1 {
   overflow-wrap: anywhere;
 }
 h2 {
-  margin: 1.25rem 0 0.375rem;
+  margin: 1.5rem 0 0.25rem;
   font-size: 1em;
   font-weight: 600;
 }
@@ -20,13 +20,26 @@ p {
   margin: 0.375rem 0;
   max-width: 75ch;
 }
+/* Elements with their own display still hide. */
+[hidden] {
+  display: none !important;
+}
+/* Color is for state and measurements, so a link is known by its line. */
 a {
-  color: var(--accent);
+  color: inherit;
+  text-decoration-color: var(--border);
+  text-underline-offset: 0.1875rem;
+}
+a:hover {
+  text-decoration-color: currentcolor;
 }
 /* Muted text instead of opacity keeps contrast measurable. */
 small,
+.muted,
 .hint {
   color: var(--muted);
+}
+small {
   font-size: 0.9375em;
 }
 code,
@@ -82,13 +95,13 @@ pre {
   color: var(--offline);
 }
 [role="alert"] {
+  max-width: none;
   padding: 0.5rem 0.75rem;
-  border: 1px solid var(--error);
-  border-left-width: 4px;
+  background: color-mix(in srgb, var(--error) 12%, var(--surface));
 }
 .simulated {
   padding: 0.25rem 0.75rem;
-  border-left: 4px solid var(--warning);
+  background: color-mix(in srgb, var(--warning) 12%, var(--surface));
 }
 
 /* Tables */
@@ -105,9 +118,35 @@ td {
 }
 th {
   color: var(--muted);
-  font-weight: 500;
+  font-weight: 400;
   border-bottom-color: var(--border);
   white-space: nowrap;
+}
+th button {
+  gap: 0.25rem;
+  height: auto;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+/* The marker stays on the inner side, so numbers and headings align. */
+.num button {
+  flex-direction: row-reverse;
+}
+th button:hover,
+th[aria-sort] button {
+  background: none;
+  color: var(--text);
+}
+th button::after {
+  content: "▾";
+  visibility: hidden;
+}
+th[aria-sort] button::after {
+  visibility: visible;
+}
+th[aria-sort="ascending"] button::after {
+  content: "▴";
 }
 tbody tr:hover {
   background: var(--hover);
@@ -191,7 +230,7 @@ input:not([type="checkbox"]) {
   height: var(--control);
   padding: 0 0.625rem;
   border: 1px solid var(--border);
-  border-radius: 3px;
+  border-radius: 2px;
   background: var(--surface);
   color: var(--text);
   font: inherit;
@@ -220,14 +259,13 @@ button:hover,
 }
 .primary,
 .primary:hover {
-  background: var(--accent);
-  border-color: var(--accent);
+  background: var(--text);
+  border-color: var(--text);
   color: var(--surface);
   font-weight: 600;
 }
 button[aria-pressed="true"] {
   background: var(--selected);
-  border-color: var(--accent);
 }
 select {
   padding-right: 0.25rem;
@@ -376,7 +414,7 @@ details > .fields {
 .steps [aria-current="step"] {
   color: var(--text);
   font-weight: 600;
-  border-bottom-color: var(--accent);
+  border-bottom-color: var(--text);
 }
 
 /* Tree */
@@ -389,15 +427,18 @@ details > .fields {
   padding-left: 0;
 }
 #tree > a {
-  display: block;
-  padding: 0.125rem 0.75rem 0.125rem 1.375rem;
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  min-height: 1.5rem;
+  padding: 0 0.75rem;
 }
 .node {
   display: flex;
   align-items: center;
   gap: 0.375rem;
-  min-height: var(--row);
-  padding: 0 0.5rem 0 1.375rem;
+  min-height: 1.4375rem;
+  padding: 0 0.75rem 0 1.375rem;
   position: relative;
 }
 .node > details {
@@ -444,9 +485,6 @@ details > .fields {
 #tree a:hover {
   text-decoration: underline;
 }
-#tree [aria-current="page"] {
-  font-weight: 600;
-}
 #tree > a[aria-current="page"] {
   background: var(--selected);
 }
@@ -471,9 +509,9 @@ details > .fields {
   margin: 0;
 }
 .title .icon {
-  width: 1.375rem;
-  height: 1.375rem;
-  color: var(--accent);
+  width: 1.25rem;
+  height: 1.25rem;
+  color: var(--muted);
 }
 .title .state {
   margin-left: 0.25rem;
@@ -493,7 +531,7 @@ details > .fields {
   height: var(--control);
   padding: 0 0.625rem;
   border: 1px dashed var(--border);
-  border-radius: 3px;
+  border-radius: 2px;
   color: var(--muted);
   list-style: none;
 }
@@ -509,7 +547,7 @@ details > .fields {
   padding: 0.5rem 0.75rem;
   background: var(--raised);
   border: 1px solid var(--border);
-  border-radius: 3px;
+  border-radius: 2px;
 }
 .tabs {
   display: flex;
@@ -528,8 +566,7 @@ details > .fields {
   background: var(--hover);
 }
 .tabs [aria-current="page"] {
-  font-weight: 600;
-  border-bottom-color: var(--accent);
+  border-bottom-color: var(--text);
 }
 .split {
   display: grid;
@@ -570,16 +607,78 @@ details > .fields {
   fill: var(--part);
 }
 .space .data {
-  --part: var(--accent);
+  --part: var(--chart-read);
 }
 .space .snapshots {
-  --part: var(--warning);
+  --part: var(--chart-write);
 }
 .space .children {
-  --part: color-mix(in srgb, var(--accent) 45%, var(--surface));
+  --part: color-mix(in srgb, var(--chart-read) 45%, var(--surface));
 }
 .space .available {
-  --part: color-mix(in srgb, var(--surface) 82%, var(--text));
+  --part: var(--track);
+}
+
+/* Menus: the user menu, More, and the context menu */
+.menu {
+  position: relative;
+}
+.menu > summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  height: var(--control);
+  padding: 0 0.625rem;
+  border: 1px solid var(--border);
+  border-radius: 2px;
+  list-style: none;
+}
+.menu > summary::-webkit-details-marker {
+  display: none;
+}
+.menu > summary::after {
+  content: "▾";
+}
+.menu > summary:hover {
+  background: var(--hover);
+}
+.menu > div,
+.popup {
+  z-index: 3;
+  min-width: 11rem;
+  padding: 0.1875rem 0;
+  background: var(--raised);
+  border: 1px solid var(--border);
+  border-radius: 2px;
+  box-shadow: 0 0.25rem 0.75rem rgb(0 0 0 / 25%);
+}
+.menu > div {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 2px);
+}
+.popup {
+  position: fixed;
+}
+.menu > div :is(a, button),
+.popup :is(a, button) {
+  display: flex;
+  width: 100%;
+  height: auto;
+  padding: 0.3125rem 0.75rem;
+  border: 0;
+  background: none;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.menu > div :is(a, button):hover,
+.popup :is(a, button):hover {
+  background: var(--selected);
+}
+.popup hr {
+  margin: 0.1875rem 0;
+  border: 0;
+  border-top: 1px solid var(--line);
 }
 
 /* Dialog */
@@ -588,7 +687,7 @@ dialog {
   max-height: calc(100dvh - 3rem);
   padding: 0;
   border: 1px solid var(--border);
-  border-radius: 5px;
+  border-radius: 3px;
   background: var(--surface);
   color: var(--text);
   box-shadow: 0 1rem 3rem rgb(0 0 0 / 35%);

@@ -18,6 +18,7 @@ use icon::Icon;
 pub(crate) mod create;
 pub(crate) mod dataset;
 mod icon;
+pub(crate) mod settings;
 
 /// Which part of a page a request asked for. Never what it is allowed to do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -87,6 +88,8 @@ pub(crate) struct Panel {
     /// Whether the script may send keepalives (ADR 0018); never in the demo.
     keepalive: bool,
     writes: bool,
+    /// What the folded panel still says.
+    summary: String,
 }
 
 struct TaskRow {
@@ -100,6 +103,8 @@ struct TaskRow {
     rate: String,
     remaining: String,
     state: &'static str,
+    class: &'static str,
+    active: bool,
     stale: bool,
     controls: Vec<Control>,
 }
@@ -128,17 +133,15 @@ impl TaskRow {
             },
             actor: UNKNOWN,
             target: task.pool.clone(),
-            kind: match task.kind {
-                Kind::Scrub => "Scrub",
-                Kind::Resilver => "Resilver",
-                Kind::Trim => "TRIM",
-            },
+            kind: kind_name(task.kind),
             progress,
             rate: task
                 .rate_bytes_per_second
                 .map_or(UNKNOWN.into(), |r| format!("{}/s", iec(r))),
             remaining: task.eta_seconds.map_or(UNKNOWN.into(), duration),
             state: task.state.name(),
+            class: task_class(task),
+            active: task.state.is_active(),
             stale: task.stale,
             controls: if writes
                 && !task.stale
@@ -163,6 +166,55 @@ impl TaskRow {
     }
 }
 
+/// Cancelled work stands out; the others need no color.
+fn task_class(task: &Task) -> &'static str {
+    match task.state {
+        crate::task::State::Cancelled => "warn",
+        _ => "",
+    }
+}
+
+/// How many tasks run and what the newest two are. `tasks.js` repeats this for updates.
+fn summary(tasks: &[&Task]) -> String {
+    let active: Vec<_> = tasks.iter().filter(|t| t.state.is_active()).collect();
+    if active.is_empty() {
+        return "Nothing running".into();
+    }
+    let named: Vec<_> = active
+        .iter()
+        .take(2)
+        .map(|t| {
+            let done = match t.total_bytes {
+                0 => String::new(),
+                total => format!(
+                    " {:.0} %",
+                    t.done_bytes.min(total) as f64 * 100.0 / total as f64
+                ),
+            };
+            format!("{} {}{done}", kind_name(t.kind), t.pool)
+        })
+        .collect();
+    let count = if active.len() > 1 {
+        format!("{} running: ", active.len())
+    } else {
+        String::new()
+    };
+    let more = if active.len() > 2 {
+        format!(" and {} more", active.len() - 2)
+    } else {
+        String::new()
+    };
+    format!("{count}{}{more}", named.join(", "))
+}
+
+fn kind_name(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Scrub => "Scrub",
+        Kind::Resilver => "Resilver",
+        Kind::Trim => "TRIM",
+    }
+}
+
 impl Panel {
     pub(crate) fn new(
         tasks: &[Task],
@@ -175,6 +227,7 @@ impl Panel {
         rows.sort_by_key(|t| (!t.state.is_active(), std::cmp::Reverse(t.started_at)));
         Self {
             writes,
+            summary: summary(&rows),
             rows: rows
                 .into_iter()
                 .map(|t| TaskRow::new(t, writes && error.is_none()))
@@ -270,6 +323,8 @@ struct Branch {
     swap: bool,
     /// Health of a pool or a missing key, in words.
     state: Option<State>,
+    /// Space charged to the dataset, shown while there is nothing to report.
+    size: Option<String>,
     children: Vec<Branch>,
 }
 
@@ -332,6 +387,10 @@ fn nav(found: &Discovery, selected: Option<&str>, swap: bool) -> Vec<Branch> {
                 current: aria(selected == Some(pool)),
                 swap: false,
                 state: health,
+                size: datasets
+                    .data
+                    .and_then(|d| d.get(pool))
+                    .map(|d| iec(d.used_bytes)),
                 children: Vec::new(),
             }];
             for (name, dataset) in children.iter().filter(|(n, _)| in_subtree(n, pool)) {
@@ -358,6 +417,7 @@ fn nav(found: &Discovery, selected: Option<&str>, swap: bool) -> Vec<Branch> {
                         text: "locked".into(),
                         class: "off",
                     }),
+                    size: Some(iec(dataset.used_bytes)),
                     children: Vec::new(),
                 });
             }
@@ -400,8 +460,20 @@ impl<'a> Frame<'a> {
         }
     }
 
-    fn current(&self) -> &'static str {
+    fn at_dashboard(&self) -> &'static str {
         aria(self.path == "/")
+    }
+
+    fn at_settings(&self) -> &'static str {
+        aria(self.path == "/settings")
+    }
+
+    fn dashboard_icon(&self) -> Icon {
+        icon::DASHBOARD
+    }
+
+    fn settings_icon(&self) -> Icon {
+        icon::SLIDERS
     }
 
     fn page(&self) -> bool {
@@ -466,9 +538,9 @@ struct Dashboard<'a> {
     checks: Vec<Check>,
 }
 
-pub(crate) fn dashboard(found: &Discovery, frame: Frame<'_>) -> Response {
+/// Every probe of the host with its result, in a fixed order.
+fn checks(found: &Discovery) -> Vec<Check> {
     let stale = &found.stale;
-    let pools = reading(&found.pools, &stale.pools);
     let userland = reading(&found.versions.userland, &stale.userland);
     let module = reading(&found.versions.module, &stale.module);
     let mut checks = vec![
@@ -479,23 +551,36 @@ pub(crate) fn dashboard(found: &Discovery, frame: Frame<'_>) -> Response {
         checks.push(Check {
             label: "Version match",
             state: "warning",
-            text: "The tools and the loaded kernel module report different releases.".into(),
+            text: format!(
+                "The tools ({}) and the loaded kernel module ({}) are different releases.",
+                userland.data.map_or("unknown", |v| v),
+                module.data.map_or("unknown", |v| v),
+            ),
         });
     }
     let available = || "Available".to_string();
     checks.extend([
-        pools.check("Pool list", available()),
+        reading(&found.pools, &stale.pools).check("Pool list", available()),
         reading(&found.status, &stale.status).check("Pool topology", available()),
         reading(&found.features, &stale.features).check("Pool features", available()),
         reading(&found.datasets, &stale.datasets).check("Datasets", available()),
         reading(&found.properties, &stale.properties).check("Dataset properties", available()),
     ]);
+    checks
+}
+
+pub(crate) fn dashboard(found: &Discovery, frame: Frame<'_>) -> Response {
+    let pools = reading(&found.pools, &found.stale.pools);
     let page_data = Dashboard {
         nav: nav(found, None, false),
         rows: pools.data.into_iter().flatten().map(Row::from).collect(),
         note: pools.note("pools"),
         stale: pools.since.is_some(),
-        checks,
+        // The pool list has its own note above the table.
+        checks: checks(found)
+            .into_iter()
+            .filter(|c| c.state != "ok" && c.label != "Pool list")
+            .collect(),
         frame,
     };
     page(StatusCode::OK, &page_data)

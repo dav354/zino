@@ -44,7 +44,7 @@
 {% if let Some(note) = topology_note %}
 <p role="alert">{{ note }}</p>
 {% endif %} {% if !vdevs.is_empty() %}
-<table data-section="topology">
+<table data-sortable data-section="topology">
   <thead>
     <tr>
       <th>Device</th>
@@ -78,7 +78,7 @@
   {% endif %}
 </dl>
 {% if !flags.is_empty() %}
-<table data-section="features">
+<table data-sortable data-section="features">
   <thead>
     <tr>
       <th>Feature</th>

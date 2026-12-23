@@ -1,4 +1,4 @@
-<li class="branch">
+<li class="branch" data-name="{{ name }}">
   <div class="node" hx-boost="{{ swap }}">
     {% if !children.is_empty() %}
     <details open data-branch="{{ name }}">
@@ -10,6 +10,8 @@
     >
     {% if let Some(state) = state %}
     <small class="{{ state.class }}">{{ state.text }}</small>
+    {% else if let Some(size) = size %}
+    <small>{{ size }}</small>
     {% endif %}
   </div>
   {% if !children.is_empty() %}

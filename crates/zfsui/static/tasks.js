@@ -6,17 +6,11 @@
   if (!panel) return;
   const content = panel.querySelector("#panel-body");
   const list = panel.querySelector("#task-list");
-  const historyView = panel.querySelector("#panel-history");
-  const controls = panel.querySelector("#panel-controls");
-  const tasksButton = controls.querySelector('[aria-controls="task-list"]');
-  const historyButton = controls.querySelector(
-    '[aria-controls="panel-history"]',
-  );
-  const toggle = controls.querySelector('[aria-controls="panel-body"]');
+  const toggle = panel.querySelector("#panel-toggle");
   const handle = panel.querySelector("#panel-resize");
   const live = panel.dataset.keepalive === "true";
   const key = `zfsui.panel.${live ? "serve" : "demo"}`;
-  let height = 220;
+  let height = 160;
 
   try {
     const saved = JSON.parse(sessionStorage.getItem(key));
@@ -44,7 +38,7 @@
   };
   const layout = (requested = height) => {
     const max = Math.floor(parseFloat(getComputedStyle(panel).maxHeight));
-    const min = Math.min(140, max);
+    const min = Math.min(100, max);
     const current = Math.max(min, Math.min(Math.round(requested), max));
     panel.style.height = content.hidden ? "auto" : `${current}px`;
     handle.hidden = content.hidden;
@@ -53,7 +47,6 @@
     handle.setAttribute("aria-valuenow", current);
     handle.setAttribute("aria-valuetext", `${current} pixels`);
     toggle.setAttribute("aria-expanded", !content.hidden);
-    toggle.textContent = content.hidden ? "Expand" : "Collapse";
     return current;
   };
   let start;
@@ -81,8 +74,12 @@
     layout();
     save();
   };
-  toggle.addEventListener("click", togglePanel);
+  // The whole bar folds the panel; its heading is the button for the keyboard.
+  panel.querySelector(".panel-bar").addEventListener("click", togglePanel);
 
+  // Journal entries load below the tasks, and only when asked for.
+  const historyView = panel.querySelector("#panel-history");
+  const more = historyView.querySelector("button");
   const note = historyView.querySelector('[role="status"]');
   const table = historyView.querySelector("table");
   const entries = table.querySelector("tbody");
@@ -121,30 +118,21 @@
         }
       }
       table.hidden = !history.data.length;
-      const time = observed_at ? ` at ${observed_at}` : "";
-      note.textContent = `History snapshot${time}. ${table.hidden ? "No entries." : "Newest first."}`;
+      const time = observed_at ? ` as of ${observed_at}` : "";
+      note.textContent = `Journal${time}. ${table.hidden ? "No entries." : "Newest first."}`;
     } catch {
       if (id !== request) return;
       entries.replaceChildren();
-      note.textContent = "Could not load history. Reopen History to retry.";
+      note.textContent = "Could not load history. Try again.";
     }
   };
-  const select = (showHistory) => {
-    if (content.hidden) togglePanel();
-    if (list.hidden === showHistory) return;
-    list.hidden = showHistory;
-    historyView.hidden = !showHistory;
-    tasksButton.setAttribute("aria-pressed", !showHistory);
-    historyButton.setAttribute("aria-pressed", showHistory);
-    content.scrollTo(0, 0);
-    // A previous response may still be in flight when History is reopened.
-    request++;
-    if (showHistory) loadHistory(request);
-  };
-  tasksButton.addEventListener("click", () => select(false));
-  historyButton.addEventListener("click", () => select(true));
-  panel.querySelector("h2").hidden = true;
-  controls.hidden = false;
+  more.addEventListener("click", () => {
+    more.textContent = "Reload earlier events";
+    loadHistory(++request);
+  });
+  more.hidden = false;
+  toggle.hidden = false;
+  toggle.nextElementSibling.hidden = true;
   layout();
 
   if (!window.EventSource) return;
@@ -179,22 +167,64 @@
       ? unknown
       : `${((Math.min(t.done_bytes, t.total_bytes) * 100) / t.total_bytes).toFixed(1)} % (${iec(t.done_bytes)} of ${iec(t.total_bytes)})`;
 
-  const cells = (t) => ({
-    started: t.started_at ?? unknown,
-    origin: origin(t.origin),
-    actor: t.actor ?? unknown,
-    target: t.pool,
-    kind: kinds[t.kind] ?? t.kind,
-    progress: progress(t),
-    rate:
-      t.rate_bytes_per_second == null
-        ? unknown
-        : `${iec(t.rate_bytes_per_second)}/s`,
-    remaining: t.eta_seconds == null ? unknown : duration(t.eta_seconds),
-    state: t.stale ? `${t.state} (stale)` : t.state,
-  });
-
   const active = (t) => t.state === "running" || t.state === "paused";
+  const colors = { cancelled: "warn" };
+  const span = (field, text, className) => {
+    const element = document.createElement("span");
+    if (field) element.dataset.field = field;
+    if (className) element.className = className;
+    element.append(...[text].flat());
+    return element;
+  };
+  const cells = (t) => {
+    const status = [
+      span("state", t.stale ? `${t.state} (stale)` : t.state, colors[t.state]),
+      " ",
+      span("progress", progress(t)),
+    ];
+    if (active(t)) {
+      const rate = t.rate_bytes_per_second;
+      status.push(
+        " ",
+        span(
+          null,
+          [
+            "rate ",
+            span("rate", rate == null ? unknown : `${iec(rate)}/s`),
+            ", time left ",
+            span(
+              "remaining",
+              t.eta_seconds == null ? unknown : duration(t.eta_seconds),
+            ),
+          ],
+          "muted",
+        ),
+      );
+    }
+    const account = [", account ", span("actor", t.actor ?? unknown)];
+    return [
+      ["started", [t.started_at ?? unknown]],
+      ["kind", [kinds[t.kind] ?? t.kind]],
+      ["target", [t.pool]],
+      [null, [span("origin", origin(t.origin)), span(null, account, "muted")]],
+      [null, status],
+    ];
+  };
+
+  // The same sentence as the server's for the first paint.
+  const summary = (rows) => {
+    const running = rows.filter(active);
+    if (!running.length) return "Nothing running";
+    const named = running.slice(0, 2).map((t) => {
+      const share =
+        (Math.min(t.done_bytes, t.total_bytes) * 100) / t.total_bytes;
+      const done = t.total_bytes ? ` ${share.toFixed(0)} %` : "";
+      return `${kinds[t.kind] ?? t.kind} ${t.pool}${done}`;
+    });
+    const count = running.length > 1 ? `${running.length} running: ` : "";
+    const rest = running.length > 2 ? ` and ${running.length - 2} more` : "";
+    return `${count}${named.join(", ")}${rest}`;
+  };
   // Live replacements keep the same preview forms as the server-rendered rows.
   const maintenance = (t) => {
     const cell = document.createElement("td");
@@ -240,10 +270,10 @@
         tr.dataset.task = t.id;
         tr.dataset.state = t.state;
         tr.dataset.stale = String(t.stale);
-        for (const [field, text] of Object.entries(cells(t))) {
+        for (const [field, content] of cells(t)) {
           const td = document.createElement("td");
-          td.dataset.field = field;
-          td.textContent = text;
+          if (field) td.dataset.field = field;
+          td.append(...content);
           tr.append(td);
         }
         if (panel.dataset.writes === "true") tr.append(maintenance(t));
@@ -251,6 +281,8 @@
       }),
     );
     empty.dataset.noTasks = String(rows.length === 0);
+    panel.querySelector("#panel-summary").textContent = summary(rows);
+    window.zfsuiSort?.(list);
   };
   const say = (text) => {
     stream.textContent = text;

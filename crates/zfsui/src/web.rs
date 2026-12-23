@@ -198,6 +198,7 @@ pub fn router<R: Runner, V: Verifier>(app: Arc<App<R, V>>) -> Router {
     let port = app.port;
     let routes = Router::new()
         .route("/", get(dashboard::<R, V>))
+        .route("/settings", get(settings_page::<R, V>))
         .route("/pools/{name}", get(pool_page::<R, V>))
         .route("/datasets/{*name}", get(dataset_page::<R, V>))
         .route(
@@ -323,6 +324,7 @@ fn sign_in(headers: &HeaderMap) -> Response {
 /// Which page a request selected. The name is only a lookup key, never an argument.
 enum Target {
     Dashboard,
+    Settings,
     Pool(String),
     Dataset(String),
 }
@@ -342,6 +344,7 @@ async fn live_page<R: Runner, V: Verifier>(
     let frame = |title| Frame::new(&found, site, uri.path().into(), title, panel);
     match target {
         Target::Dashboard => view::dashboard(&found, frame("Pools".into())),
+        Target::Settings => view::settings::settings(&found, frame("Settings".into())),
         Target::Pool(name) => {
             let maintenance = app
                 .writes
@@ -379,6 +382,14 @@ async fn dashboard<R: Runner, V: Verifier>(
     uri: Uri,
 ) -> Response {
     live_page(&app, &headers, &uri, Target::Dashboard).await
+}
+
+async fn settings_page<R: Runner, V: Verifier>(
+    State(app): State<Arc<App<R, V>>>,
+    headers: HeaderMap,
+    uri: Uri,
+) -> Response {
+    live_page(&app, &headers, &uri, Target::Settings).await
 }
 
 async fn pool_page<R: Runner, V: Verifier>(

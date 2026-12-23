@@ -90,6 +90,96 @@
   );
   window.addEventListener("pagehide", save);
 
+  // The context menu repeats what the pages offer, plus folding whole subtrees.
+  const menu = document.getElementById("context-menu");
+  const fold = (root, open) => {
+    for (const node of root.querySelectorAll("[data-branch]")) node.open = open;
+  };
+  const entries = (target) => {
+    const nav = tree();
+    const row = target.closest("li.branch");
+    if (!row) {
+      return [
+        ["Expand all", () => fold(nav, true)],
+        ["Collapse all", () => fold(nav, false)],
+      ];
+    }
+    const link = row.querySelector("a");
+    const items = [
+      ["Open", () => link.click()],
+      [
+        "Copy name",
+        () => navigator.clipboard?.writeText(row.dataset.name).catch(() => {}),
+      ],
+    ];
+    if (row.querySelector("[data-branch]")) {
+      items.push(
+        null,
+        ["Expand all below", () => fold(row, true)],
+        ["Collapse all below", () => fold(row, false)],
+      );
+    }
+    return items;
+  };
+  const closeMenu = () => {
+    menu.hidden = true;
+  };
+  workspace.addEventListener("contextmenu", (event) => {
+    if (!event.target.closest("#tree")) return;
+    event.preventDefault();
+    const opener = document.activeElement;
+    menu.replaceChildren(
+      ...entries(event.target).map((entry) => {
+        if (!entry) return document.createElement("hr");
+        const button = document.createElement("button");
+        button.type = "button";
+        button.role = "menuitem";
+        button.textContent = entry[0];
+        button.addEventListener("click", () => {
+          closeMenu();
+          opener?.focus({ preventScroll: true });
+          entry[1]();
+        });
+        return button;
+      }),
+    );
+    menu.hidden = false;
+    // The menu key reports no pointer position in some browsers.
+    const box = event.target.getBoundingClientRect();
+    const x = event.clientX || box.left + 16;
+    const y = event.clientY || box.bottom;
+    menu.style.left = `${Math.min(x, innerWidth - menu.offsetWidth - 4)}px`;
+    menu.style.top = `${Math.min(y, innerHeight - menu.offsetHeight - 4)}px`;
+    menu.querySelector("button").focus({ preventScroll: true });
+    menu.onkeydown = (key) => {
+      const items = [...menu.querySelectorAll("button")];
+      const step = { ArrowDown: 1, ArrowUp: -1 }[key.key];
+      if (step) {
+        key.preventDefault();
+        const at = items.indexOf(document.activeElement);
+        items[(at + step + items.length) % items.length].focus();
+      } else if (key.key === "Escape" || key.key === "Tab") {
+        key.preventDefault();
+        closeMenu();
+        opener?.focus({ preventScroll: true });
+      }
+    };
+  });
+  document.addEventListener("pointerdown", (event) => {
+    if (!menu.contains(event.target)) closeMenu();
+    for (const open of document.querySelectorAll("details.menu[open]")) {
+      if (!open.contains(event.target)) open.open = false;
+    }
+  });
+  // Left folds the selected entry, Right unfolds it.
+  workspace.addEventListener("keydown", (event) => {
+    const node = event.target.closest?.(".node a")?.closest(".node");
+    const branch = node?.querySelector("[data-branch]");
+    if (!branch || !["ArrowLeft", "ArrowRight"].includes(event.key)) return;
+    event.preventDefault();
+    branch.open = event.key === "ArrowRight";
+  });
+
   workspace.addEventListener("pointerdown", (event) => {
     if (event.target.id !== "tree-resize" || event.button !== 0) return;
     event.target.setPointerCapture(event.pointerId);

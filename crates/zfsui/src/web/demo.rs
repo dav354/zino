@@ -56,6 +56,7 @@ pub fn demo_router(port: u16) -> Router {
     });
     let routes = Router::new()
         .route("/", get(demo_dashboard))
+        .route("/settings", get(demo_settings))
         .route("/pools/{name}", get(demo_pool))
         .route("/datasets/{*name}", get(demo_dataset))
         .route("/changes/create", get(create_form).post(create))
@@ -103,6 +104,11 @@ fn grant() -> Grant {
 async fn demo_dashboard(State(demo): State<Arc<Demo>>, headers: HeaderMap, uri: Uri) -> Response {
     let found = demo::discovery(&demo.storage);
     view::dashboard(&found, demo_frame(&found, &headers, &uri, "Pools"))
+}
+
+async fn demo_settings(State(demo): State<Arc<Demo>>, headers: HeaderMap, uri: Uri) -> Response {
+    let found = demo::discovery(&demo.storage);
+    view::settings::settings(&found, demo_frame(&found, &headers, &uri, "Settings"))
 }
 
 async fn demo_pool(

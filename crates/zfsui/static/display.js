@@ -1,5 +1,4 @@
-// Appearance and density for this browser tab. Without scripts or storage the
-// system appearance and compact spacing apply.
+// Appearance for this browser tab. Without scripts or storage it follows the system.
 "use strict";
 
 (() => {
@@ -24,10 +23,9 @@
       "tokyo-night",
       "one-dark",
     ],
-    density: ["compact", "comfortable"],
   };
   const root = document.documentElement;
-  const choice = { theme: "system", density: "compact" };
+  const choice = { theme: "system" };
   try {
     const saved = JSON.parse(sessionStorage.getItem(key));
     for (const name of Object.keys(allowed)) {
@@ -40,27 +38,30 @@
     // System leaves color-scheme to the operating system.
     if (choice.theme === "system") delete root.dataset.theme;
     else root.dataset.theme = choice.theme;
-    root.dataset.density = choice.density;
   };
   apply();
 
-  document.addEventListener("DOMContentLoaded", () => {
+  // The settings page may arrive with a swap.
+  const show = () => {
     const controls = document.getElementById("display-controls");
     if (!controls) return;
     for (const select of controls.querySelectorAll("select[data-display]")) {
-      const name = select.dataset.display;
-      select.value = choice[name];
-      select.addEventListener("change", () => {
-        if (!allowed[name].includes(select.value)) return;
-        choice[name] = select.value;
-        apply();
-        try {
-          sessionStorage.setItem(key, JSON.stringify(choice));
-        } catch {
-          console.warn("Cannot save display preferences in this tab.");
-        }
-      });
+      select.value = choice[select.dataset.display];
     }
     controls.hidden = false;
+    document.getElementById("display-off").hidden = true;
+  };
+  document.addEventListener("DOMContentLoaded", show);
+  document.addEventListener("htmx:afterSwap", show);
+  document.addEventListener("change", ({ target }) => {
+    const name = target.dataset?.display;
+    if (!allowed[name]?.includes(target.value)) return;
+    choice[name] = target.value;
+    apply();
+    try {
+      sessionStorage.setItem(key, JSON.stringify(choice));
+    } catch {
+      console.warn("Cannot save display preferences in this tab.");
+    }
   });
 })();

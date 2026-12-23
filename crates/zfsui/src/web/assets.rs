@@ -7,7 +7,7 @@ use axum::routing::get;
 const CSS: &str = "text/css; charset=utf-8";
 const JS: &str = "text/javascript; charset=utf-8";
 
-const FILES: [(&str, &str, &str); 8] = [
+const FILES: [(&str, &str, &str); 9] = [
     (
         "/static/tokens.css",
         CSS,
@@ -32,6 +32,11 @@ const FILES: [(&str, &str, &str); 8] = [
         "/static/workspace.js",
         JS,
         include_str!("../../static/workspace.js"),
+    ),
+    (
+        "/static/tables.js",
+        JS,
+        include_str!("../../static/tables.js"),
     ),
     (
         "/static/tasks.js",

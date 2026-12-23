@@ -17,44 +17,15 @@
         >{% if frame.demo() %}Demo · synthetic data{% else if frame.panel.writes
         %}scrub and TRIM{% else %}read-only{% endif %}</span
       >
-      <div id="display-controls" hidden>
-        <label
-          >Theme
-          <select data-display="theme">
-            <option value="system">System</option>
-            <option value="light">Light</option>
-            <option value="dark">Dark</option>
-            <optgroup label="Palettes">
-              <option value="nord">Nord</option>
-              <option value="dracula">Dracula</option>
-              <option value="gruvbox-dark">Gruvbox Dark</option>
-              <option value="gruvbox-light">Gruvbox Light</option>
-              <option value="rose-pine">Rosé Pine</option>
-              <option value="rose-pine-dawn">Rosé Pine Dawn</option>
-              <option value="github-dark">GitHub Dark</option>
-              <option value="github-light">GitHub Light</option>
-              <option value="catppuccin-mocha">Catppuccin Mocha</option>
-              <option value="catppuccin-latte">Catppuccin Latte</option>
-              <option value="solarized-dark">Solarized Dark</option>
-              <option value="solarized-light">Solarized Light</option>
-              <option value="tokyo-night">Tokyo Night</option>
-              <option value="one-dark">One Dark</option>
-            </optgroup>
-          </select></label
-        >
-        <label
-          >Density
-          <select data-display="density">
-            <option value="compact">Compact</option>
-            <option value="comfortable">Comfortable</option>
-          </select></label
-        >
-      </div>
       {% if let Some(user) = frame.site.user %}
-      <form method="post" action="/logout">
-        <span>Signed in as <strong>{{ user }}</strong></span>
-        <button type="submit">Sign out</button>
-      </form>
+      <details class="menu" id="user-menu">
+        <summary>{{ user }}</summary>
+        <div>
+          <form method="post" action="/logout">
+            <button type="submit">Sign out</button>
+          </form>
+        </div>
+      </details>
       {% endif %}
     </header>
     <div id="workspace" hx-history-elt hx-target="#workspace">
@@ -65,10 +36,15 @@
         <details id="tree-fold">
           <summary>Storage</summary>
         </details>
-        <a href="/" aria-current="{{ frame.current() }}">Dashboard</a>
+        <a href="/" aria-current="{{ frame.at_dashboard() }}"
+          >{{ frame.dashboard_icon()|safe }} Dashboard</a
+        >
         <ul>
           {% for item in nav %} {{ item|safe }} {% endfor %}
         </ul>
+        <a href="/settings" aria-current="{{ frame.at_settings() }}"
+          >{{ frame.settings_icon()|safe }} Settings</a
+        >
       </nav>
       <div
         id="tree-resize"
@@ -119,42 +95,36 @@
         hidden
       ></div>
       <div class="panel-bar">
-        <h2>Tasks</h2>
-        <div id="panel-controls" hidden>
-          <button type="button" aria-controls="task-list" aria-pressed="true">
-            Tasks
-          </button>
+        <h2>
           <button
             type="button"
-            aria-controls="panel-history"
-            aria-pressed="false"
+            id="panel-toggle"
+            aria-controls="panel-body"
+            aria-expanded="true"
+            hidden
           >
-            History
+            Tasks
           </button>
-          <button type="button" aria-controls="panel-body" aria-expanded="true">
-            Collapse
-          </button>
-        </div>
-        <span>Task updates: <span data-stream>As of page load.</span></span>
-        <a href="/history">Full history</a>
+          <span>Tasks</span>
+        </h2>
+        <span id="panel-summary">{{ frame.panel.summary }}</span>
+        <span class="stream"
+          >Updates: <span data-stream>as of page load</span></span
+        >
       </div>
       <div id="panel-body">
         <div id="task-list">
           {% if let Some(note) = frame.panel.note %}
           <p data-task-note>{{ note }}</p>
           {% endif %}
-          <table>
+          <table data-sortable data-section="tasks">
             <thead>
               <tr>
                 <th>Started</th>
-                <th>Origin</th>
-                <th>Actor</th>
+                <th>Task</th>
                 <th>Target</th>
-                <th>Work</th>
-                <th>Progress</th>
-                <th>Rate</th>
-                <th>Remaining</th>
-                <th>State</th>
+                <th>Started by</th>
+                <th>Status</th>
                 {% if frame.panel.writes %}
                 <th>Maintenance</th>
                 {% endif %}
@@ -168,15 +138,28 @@
                 data-stale="{{ task.stale }}"
               >
                 <td data-field="started">{{ task.started }}</td>
-                <td data-field="origin">{{ task.origin }}</td>
-                <td data-field="actor">{{ task.actor }}</td>
-                <td data-field="target">{{ task.target }}</td>
                 <td data-field="kind">{{ task.kind }}</td>
-                <td data-field="progress">{{ task.progress }}</td>
-                <td data-field="rate">{{ task.rate }}</td>
-                <td data-field="remaining">{{ task.remaining }}</td>
-                <td data-field="state">
-                  {{ task.state }}{% if task.stale %} (stale){% endif %}
+                <td data-field="target">{{ task.target }}</td>
+                <td>
+                  <span data-field="origin">{{ task.origin }}</span
+                  ><span class="muted"
+                    >, account
+                    <span data-field="actor">{{ task.actor }}</span></span
+                  >
+                </td>
+                <td>
+                  <span data-field="state" class="{{ task.class }}"
+                    >{{ task.state }}{% if task.stale %} (stale){% endif
+                    %}</span
+                  >
+                  <span data-field="progress">{{ task.progress }}</span>
+                  {% if task.active %}<span class="muted"
+                    >rate <span data-field="rate">{{ task.rate }}</span>, time
+                    left
+                    <span data-field="remaining"
+                      >{{ task.remaining }}</span
+                    ></span
+                  >{% endif %}
                 </td>
                 {% if frame.panel.writes %}
                 <td>
@@ -198,8 +181,12 @@
             No scrub, resilver or TRIM observed.
           </p>
         </div>
-        <div id="panel-history" hidden>
-          <p role="status"></p>
+        <div id="panel-history">
+          <p>
+            <button type="button" hidden>Show earlier events</button>
+            <span role="status"></span>
+            <a href="/history">Full history</a>
+          </p>
           <table hidden>
             <thead>
               <tr>
@@ -214,6 +201,7 @@
         </div>
       </div>
     </section>
+    <div id="context-menu" class="popup" role="menu" hidden></div>
     <dialog id="dialog" aria-label="Storage change">
       <div
         id="dialog-body"
@@ -222,6 +210,7 @@
         hx-push-url="false"
       ></div>
     </dialog>
+    <script src="/static/tables.js" defer></script>
     <script src="/static/tasks.js" defer></script>
     <script src="/static/htmx.min.js" defer></script>
     <script src="/static/workspace.js" defer></script>

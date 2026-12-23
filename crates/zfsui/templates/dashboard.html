@@ -1,11 +1,17 @@
 {% extends "layout.html" %} {% block main %}
-<h1>Pools</h1>
+<h1>{{ frame.site.host }}</h1>
+{% for check in checks %}
+<p role="alert" data-check="{{ check.state }}">
+  <strong>{{ check.label }}:</strong> {{ check.text }}
+</p>
+{% endfor %}
+<h2>Pools</h2>
 {% if let Some(note) = note %}
 <p role="alert">{{ note }}</p>
 {% endif %} {% if rows.is_empty() %} {% if note.is_none() %}
 <p data-empty>No imported pools.</p>
 {% endif %} {% else %}
-<table data-stale="{{ stale }}">
+<table data-sortable data-section="pools" data-stale="{{ stale }}">
   <thead>
     <tr>
       <th>Pool</th>
@@ -65,11 +71,4 @@
   </table>
 </section>
 <script src="/static/metrics.js" defer></script>
-<h2>Host capabilities</h2>
-<dl class="checks">
-  {% for check in checks %}
-  <dt>{{ check.label }}</dt>
-  <dd data-state="{{ check.state }}">{{ check.text }}</dd>
-  {% endfor %}
-</dl>
 {% endblock %}

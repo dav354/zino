@@ -357,8 +357,11 @@ async fn the_tree_lists_pools_and_nested_datasets_in_component_order() {
             "/datasets/tank/volume",
         ]
     );
+    // Healthy probes stay off the dashboard; the settings page lists them all.
+    assert!(!page.body.contains("Pool features"));
+    let settings = h.get("/settings", Some(&cookie)).await.body;
     for label in ["OpenZFS tools", "zfs-2.3.9-0+deb13u1", "Pool features"] {
-        assert!(page.body.contains(label), "{label}");
+        assert!(settings.contains(label), "{label}");
     }
 }
 
@@ -375,7 +378,7 @@ async fn differing_tool_and_module_versions_are_shown_side_by_side() {
     for fragment in [
         "zfs-2.3.9-0+deb13u1",
         "zfs-kmod-2.3.8-1",
-        r#"<dd data-state="warning">"#,
+        r#"data-check="warning""#,
     ] {
         assert!(page.contains(fragment), "missing {fragment}");
     }
@@ -617,7 +620,7 @@ async fn a_failed_refresh_keeps_the_last_reading_marked_stale() {
         h.get("/", Some(&cookie))
             .await
             .body
-            .contains(r#"<table data-stale="false">"#)
+            .contains(r#"data-section="pools" data-stale="false">"#)
     );
     for query in [
         Query::PoolList,
@@ -633,9 +636,12 @@ async fn a_failed_refresh_keeps_the_last_reading_marked_stale() {
         page.body
             .contains("Showing the last successful reading from 20")
     );
-    assert!(page.body.contains(r#"<table data-stale="true">"#));
+    assert!(
+        page.body
+            .contains(r#"data-section="pools" data-stale="true">"#)
+    );
     assert!(page.body.contains(r#"data-pool="archive""#));
-    assert!(page.body.contains(r#"<dd data-state="stale">"#));
+    assert!(page.body.contains(r#"data-check="stale""#));
     let detail = h.get("/datasets/tank/media", Some(&cookie)).await;
     assert_eq!(detail.status, StatusCode::OK);
     assert!(detail.body.contains("Could not read datasets: denied."));
@@ -719,6 +725,7 @@ async fn demo_pages_stay_synthetic_and_marked_on_every_view() {
     let demo = demo_router(8080);
     for (path, fragment) in [
         ("/", "demo-backup"),
+        ("/settings", "Simulated in memory"),
         ("/pools/demo-backup", r#"data-vdev="sdf""#),
         (
             "/datasets/demo-media/photos?tab=properties",
@@ -737,12 +744,7 @@ async fn demo_pages_stay_synthetic_and_marked_on_every_view() {
         let body = body.split_whitespace().collect::<Vec<_>>().join(" ");
         assert!(body.contains("Demo · synthetic data"), "{path}");
         assert!(body.contains(fragment), "{path}: {fragment}");
-        for target in ["task-list", "panel-history", "panel-body"] {
-            assert!(
-                body.contains(&format!(r#"type="button" aria-controls="{target}""#)),
-                "{path}"
-            );
-        }
+        assert!(body.contains(r#"aria-controls="panel-body""#), "{path}");
     }
     let missing = demo
         .oneshot(request(Method::GET, "/datasets/tank", None, None))

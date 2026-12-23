@@ -2,18 +2,19 @@ const { test, expect } = require("@playwright/test");
 const { background, contrast, expectReadable, roles } = require("./display");
 
 const treeLink = (page, path) => page.locator(`#tree a[href="${path}"]`);
+const toggle = (page) => page.locator("#panel-toggle");
+const earlier = (page) =>
+  page.getByRole("button", { name: /(Show|Reload) earlier events/ });
 const photosPath = "/datasets/demo-media/photos";
 
 // Only dataset pages simulate changes; the others offer no storage form.
 async function expectDemoControls(page) {
   await expect(
-    page.locator("form, input, button:not([data-tasks] button)"),
+    page.locator("form, input, button:not([data-tasks] button, th button)"),
   ).toHaveCount(0);
-  await expect(page.getByRole("button")).toHaveText([
-    "Tasks",
-    "History",
-    "Collapse",
-  ]);
+  await expect(
+    page.locator("[data-tasks]").getByRole("button", { name: "Tasks" }),
+  ).toBeVisible();
 }
 
 test("demo stays synthetic without a login or a session", async ({ page }) => {
@@ -96,13 +97,13 @@ test("the task panel follows the synthetic scrub on every page", async ({
     await expect(scrub.locator('[data-field="origin"]')).toHaveText("External");
     await expect(scrub.locator('[data-field="actor"]')).toHaveText("unknown");
     await expect(scrub.locator('[data-field="progress"]')).toHaveText(
-      /^63\.9 % \(3\.2 TiB of 5\.0 TiB\)$/,
+      "63.9 % (3.2 TiB of 5.0 TiB)",
     );
     await expect(
       panel.locator('tr[data-state="completed"] [data-field="origin"]'),
     ).toHaveText("zfs-scrub@demo-backup.service");
   }
-  await page.getByRole("button", { name: "History" }).click();
+  await earlier(page).click();
   const history = page.locator("#panel-history tbody tr");
   await expect(history).toHaveCount(4);
   await expect(history.first()).toContainText("eid=14");
@@ -124,7 +125,7 @@ test("without scripts the panel shows the tasks as of page load", async ({
   const page = await context.newPage();
   await page.goto("/");
   const panel = page.getByRole("region", { name: "Tasks" });
-  await expect(panel.locator("[data-stream]")).toHaveText("As of page load.");
+  await expect(panel.locator("[data-stream]")).toHaveText("as of page load");
   await expect(panel.locator("tbody tr")).toHaveCount(2);
   await expect(panel.getByRole("button")).toHaveCount(0);
   await expect(panel.getByRole("separator")).toHaveCount(0);
@@ -158,14 +159,14 @@ test("resize and collapse stay local to the tab across navigation", async ({
   const chosen = (await panel.boundingBox()).height;
   expect(chosen).toBeGreaterThan(original + 40);
   await expect(handle).toHaveAttribute("aria-valuenow", String(chosen));
-  await page.getByRole("button", { name: "Collapse" }).press("Enter");
+  await toggle(page).press("Enter");
   await expect(handle).toBeHidden();
   await expect(page.locator("[data-stream]")).toBeVisible();
   await treeLink(page, photosPath).click();
   await expect(page).toHaveURL(/\/datasets\/demo-media\/photos$/);
   await page.reload();
   await expect(page.locator("#panel-body")).toBeHidden();
-  const expand = page.getByRole("button", { name: "Expand" });
+  const expand = toggle(page);
   await expect(expand).toHaveAttribute("aria-expanded", "false");
   await expand.click();
   await expect(panel).toHaveCSS("height", `${chosen}px`);
@@ -186,7 +187,7 @@ test("resize and collapse stay local to the tab across navigation", async ({
     .poll(async () => (await panel.boundingBox()).height)
     .toBeLessThan(180);
   await expect(handle).toBeInViewport();
-  await expect(page.getByRole("button", { name: "Collapse" })).toBeInViewport();
+  await expect(toggle(page)).toBeInViewport();
   await expect(page.getByText("Storage", { exact: true })).toBeInViewport();
   await page.setViewportSize(viewport);
   await expect(panel).toHaveCSS("height", `${chosen}px`);
@@ -214,7 +215,7 @@ for (const mode of ["invalid", "blocked"]) {
     const initial = await handle.getAttribute("aria-valuenow");
     await handle.press("ArrowDown");
     await expect(handle).not.toHaveAttribute("aria-valuenow", initial);
-    await page.getByRole("button", { name: "History" }).click();
+    await earlier(page).click();
     await expect(page.locator("#panel-history tbody tr")).toHaveCount(4);
     await expect(page.locator("[data-stream]")).toHaveText("Live.");
   });
@@ -232,21 +233,17 @@ test("inline history is on demand and shares the existing task stream", async ({
   await page.goto("/datasets/demo-media/vm");
   await expect(page.locator("[data-stream]")).toHaveText("Live.");
   expect(reads).toBe(0);
-  const history = page.getByRole("button", { name: "History" });
+  const history = earlier(page);
   await history.press("Enter");
-  await expect(history).toHaveAttribute("aria-pressed", "true");
   await expect(page.locator("#panel-history table")).toBeVisible();
-  await page.getByRole("button", { name: "Collapse" }).click();
-  await page.getByRole("button", { name: "Expand" }).click();
+  await toggle(page).click();
+  await toggle(page).click();
   await expect(page.locator("#panel-history table")).toBeVisible();
   expect(streams).toBe(1);
   expect(reads).toBe(1);
   await page.goto("/pools/demo-backup");
   await page.reload();
-  await expect(page.getByRole("button", { name: "Tasks" })).toHaveAttribute(
-    "aria-pressed",
-    "true",
-  );
+  await expect(page.locator("#panel-history table")).toBeHidden();
   expect(reads).toBe(1);
 });
 
@@ -266,7 +263,7 @@ test("a task update received while collapsed replaces the previous row", async (
   const scrub = page.locator('[data-state="running"]');
   await expect(scrub).toBeVisible();
   const id = await scrub.getAttribute("data-task");
-  await page.getByRole("button", { name: "Collapse" }).click();
+  await toggle(page).click();
   await page.evaluate(async (id) => {
     const { tasks } = await (await fetch("/api/v1/tasks")).json();
     const task = tasks.find((t) => t.id === id);
@@ -275,7 +272,7 @@ test("a task update received while collapsed replaces the previous row", async (
       new MessageEvent("task", { data: JSON.stringify(task) }),
     );
   }, id);
-  await page.getByRole("button", { name: "Expand" }).click();
+  await toggle(page).click();
   const updated = page.locator(`[data-task="${id}"]`);
   await expect(updated).toHaveCount(1);
   await expect(updated.locator('[data-field="state"]')).toHaveText("paused");
@@ -293,8 +290,7 @@ test("history distinguishes empty, denied, failed and signed-out responses", asy
     [401, "sign in again"],
   ];
   await page.goto("/");
-  const history = page.getByRole("button", { name: "History" });
-  const tasks = page.getByRole("button", { name: "Tasks" });
+  const history = earlier(page);
   const rows = page.locator("#panel-history tbody tr");
   await history.click();
   await expect(rows).toHaveCount(4);
@@ -309,16 +305,14 @@ test("history distinguishes empty, denied, failed and signed-out responses", asy
         ),
       { times: 1 },
     );
-    await tasks.click();
-    await expect(page.locator('[data-state="running"]')).toBeVisible();
     await history.click();
+    await expect(page.locator('[data-state="running"]')).toBeVisible();
     await expect(page.locator("#panel-history")).toContainText(message);
     await expect(page.locator("#panel-history")).not.toContainText(
       "raw diagnostic",
     );
     await expect(rows).toHaveCount(0);
   }
-  await tasks.click();
   await history.click();
   await expect(rows).toHaveCount(4);
 });
@@ -332,10 +326,9 @@ test("late history cannot replace a newer snapshot or inject markup", async ({
     times: 1,
   });
   await page.goto("/");
-  const history = page.getByRole("button", { name: "History" });
+  const history = earlier(page);
   await history.click();
   const pending = await first.promise;
-  await page.getByRole("button", { name: "Tasks" }).click();
   await page.route("**/api/v1/history", (route) =>
     route.fulfill({
       json: {
@@ -361,10 +354,9 @@ test("late history cannot replace a newer snapshot or inject markup", async ({
   );
   await pending.fulfill({ json: { history: { error: "denied" } } });
   await finished;
-  await expect(history).toHaveAttribute("aria-pressed", "true");
   await expect(row).toBeVisible();
   await expect(page.locator("#panel-history [role=status]")).toContainText(
-    "History snapshot",
+    "Newest first",
   );
 });
 
@@ -475,20 +467,20 @@ test("system appearance follows the OS until a fixed choice is made", async ({
   page,
 }) => {
   await page.emulateMedia({ colorScheme: "dark" });
-  await page.goto("/");
+  await page.goto("/settings");
   const theme = page.getByRole("combobox", { name: "Theme" });
   await expect(theme).toHaveValue("system");
-  expect(await background(page)).toBe("rgb(22, 22, 26)");
+  expect(await background(page)).toBe("rgb(27, 28, 30)");
   await page.emulateMedia({ colorScheme: "light" });
   expect(await background(page)).toBe("rgb(255, 255, 255)");
   await theme.selectOption("dark");
   await page.emulateMedia({ colorScheme: "light" });
-  expect(await background(page)).toBe("rgb(22, 22, 26)");
+  expect(await background(page)).toBe("rgb(27, 28, 30)");
   await page.getByRole("link", { name: "demo-backup" }).first().click();
-  await expect(page.getByRole("combobox", { name: "Theme" })).toHaveValue(
-    "dark",
-  );
-  expect(await background(page)).toBe("rgb(22, 22, 26)");
+  await expect(page).toHaveURL(/demo-backup$/);
+  expect(await background(page)).toBe("rgb(27, 28, 30)");
+  await page.getByRole("link", { name: "Settings" }).click();
+  await expect(theme).toHaveValue("dark");
   await page.getByRole("combobox", { name: "Theme" }).selectOption("system");
   expect(await background(page)).toBe("rgb(255, 255, 255)");
 });
@@ -496,7 +488,7 @@ test("system appearance follows the OS until a fixed choice is made", async ({
 test("own appearances meet the contrast targets and palettes keep their colors", async ({
   page,
 }) => {
-  await page.goto("/");
+  await page.goto("/settings");
   const theme = page.getByRole("combobox", { name: "Theme" });
   const values = await theme
     .locator("option")
@@ -528,27 +520,57 @@ test("own appearances meet the contrast targets and palettes keep their colors",
   await expect(page.locator("html")).toHaveAttribute("data-theme", "one-dark");
 });
 
-test("density changes spacing without disturbing the panel or the scrub", async ({
+test("tables sort by value and return to the original order", async ({
   page,
 }) => {
-  await page.goto("/datasets/demo-media/vm");
-  const scrub = page.locator('[data-tasks] tr[data-state="running"]');
-  await expect(page.locator("[data-stream]")).toHaveText("Live.");
-  const id = await scrub.getAttribute("data-task");
-  const panel = await page.locator("[data-tasks]").boundingBox();
-  const cell = page.locator("main td").first();
-  const before = await cell.evaluate((c) => getComputedStyle(c).paddingTop);
-  await page
-    .getByRole("combobox", { name: "Density" })
-    .selectOption("comfortable");
-  const after = await cell.evaluate((c) => getComputedStyle(c).paddingTop);
-  expect(parseFloat(after)).toBeGreaterThan(parseFloat(before));
-  await expect(page).toHaveURL(/\/datasets\/demo-media\/vm$/);
-  expect((await page.locator("[data-tasks]").boundingBox()).height).toBe(
-    panel.height,
-  );
-  await expect(scrub).toHaveAttribute("data-task", id);
-  await expect(page.locator("[data-stream]")).toHaveText("Live.");
+  await page.goto("/pools/demo-backup");
+  const rows = page.locator('table[data-section="topology"] tbody tr');
+  const names = () => rows.evaluateAll((r) => r.map((x) => x.dataset.vdev));
+  const original = await names();
+  const heading = page.getByRole("button", { name: "Device" });
+  await heading.focus();
+  await heading.press("Enter");
+  expect(await names()).toEqual([...original].sort());
+  await expect(
+    page.getByRole("columnheader", { name: "Device" }),
+  ).toHaveAttribute("aria-sort", "ascending");
+  await heading.click();
+  expect(await names()).toEqual([...original].sort().reverse());
+  await heading.click();
+  expect(await names()).toEqual(original);
+  // 12.0 TiB is more than 8.0 TiB, although "8" sorts after "1".
+  await page.goto("/");
+  await page.getByRole("button", { name: "Size" }).click();
+  const pools = page.locator("main tr[data-pool]");
+  await expect(pools.first()).toHaveAttribute("data-pool", "demo-media");
+  await page.getByRole("button", { name: "Size" }).click();
+  await expect(pools.first()).toHaveAttribute("data-pool", "demo-backup");
+});
+
+test("the context menu folds the tree by pointer and keyboard", async ({
+  page,
+}) => {
+  await page.goto(photosPath);
+  const homes = treeLink(page, "/datasets/demo-media/homes");
+  const child = treeLink(page, "/datasets/demo-media/homes/alex");
+  const menu = page.getByRole("menu");
+  await homes.click({ button: "right" });
+  await expect(menu).toBeInViewport({ ratio: 1 });
+  await menu.getByRole("menuitem", { name: "Collapse all below" }).click();
+  await expect(child).toBeHidden();
+  await expect(menu).toBeHidden();
+  await page.reload();
+  await expect(child).toBeHidden();
+  await homes.focus();
+  await homes.press("ArrowRight");
+  await expect(child).toBeVisible();
+  await homes.click({ button: "right" });
+  await page.keyboard.press("Escape");
+  await expect(menu).toBeHidden();
+  await page.getByRole("link", { name: "Settings" }).click({ button: "right" });
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter");
+  await expect(homes).toBeHidden();
 });
 
 test("keyboard focus and health labels stay readable at 200 percent zoom", async ({
@@ -557,16 +579,13 @@ test("keyboard focus and health labels stay readable at 200 percent zoom", async
   // Half the CSS viewport of 1280 × 720 matches 200 percent zoom.
   await page.setViewportSize({ width: 640, height: 360 });
   for (const theme of ["light", "dark"]) {
-    for (const density of ["compact", "comfortable"]) {
-      await page.goto("/");
+    {
+      await page.goto("/settings");
       await page.getByRole("combobox", { name: "Theme" }).selectOption(theme);
-      await page
-        .getByRole("combobox", { name: "Density" })
-        .selectOption(density);
       await page.goto("/pools/demo-backup");
       await page.keyboard.press("Tab");
       const focused = page.locator(":focus");
-      await expect(focused).toHaveAccessibleName("Theme");
+      await expect(focused).toHaveAccessibleName("Storage");
       await expect(focused).toBeInViewport();
       const outline = await focused.evaluate((e) => {
         const s = getComputedStyle(e);
@@ -578,7 +597,7 @@ test("keyboard focus and health labels stay readable at 200 percent zoom", async
       const faulted = page.locator('tr[data-vdev="sdf"]');
       await faulted.scrollIntoViewIfNeeded();
       await expect(faulted).toContainText("FAULTED");
-      await expectReadable(page, `${theme} ${density}`);
+      await expectReadable(page, theme);
     }
   }
 });
@@ -592,10 +611,7 @@ for (const mode of ["invalid", "blocked"]) {
     });
     await page.addInitScript((mode) => {
       if (mode === "invalid")
-        sessionStorage.setItem(
-          "zfsui.display",
-          '{"theme":"url(x)","density":"huge"}',
-        );
+        sessionStorage.setItem("zfsui.display", '{"theme":"url(x)"}');
       else
         Object.defineProperty(window, "sessionStorage", {
           get() {
@@ -603,12 +619,8 @@ for (const mode of ["invalid", "blocked"]) {
           },
         });
     }, mode);
-    await page.goto("/");
+    await page.goto("/settings");
     await expect(page.locator("html")).not.toHaveAttribute("data-theme");
-    await expect(page.locator("html")).toHaveAttribute(
-      "data-density",
-      "compact",
-    );
     await page.getByRole("combobox", { name: "Theme" }).selectOption("nord");
     await expect(page.locator("html")).toHaveAttribute("data-theme", "nord");
     await expect(page.getByText("Demo · synthetic data")).toBeVisible();
@@ -627,7 +639,7 @@ test("without scripts the system appearance applies and no choice is offered", a
   const page = await context.newPage();
   await page.goto("/");
   await expect(page.getByRole("combobox")).toHaveCount(0);
-  expect(await background(page)).toBe("rgb(22, 22, 26)");
+  expect(await background(page)).toBe("rgb(27, 28, 30)");
   await expect(page.locator("main tr[data-pool]")).toHaveCount(2);
   await context.close();
 });
@@ -653,7 +665,7 @@ test("tabs and tree change the URL while tree and tasks keep their state", async
   });
   await page.goto(photosPath);
   await expect(page.locator("[data-stream]")).toHaveText("Live.");
-  await page.getByRole("button", { name: "Collapse" }).click();
+  await toggle(page).click();
   const homes = page.locator('[data-branch="demo-media/homes"] summary');
   await homes.click();
   const alex = treeLink(page, "/datasets/demo-media/homes/alex");

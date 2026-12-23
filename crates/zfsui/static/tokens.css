@@ -2,11 +2,11 @@
    operator can pin with data-theme on the root. */
 :root {
   color-scheme: light dark;
-  --surface: light-dark(#ffffff, #16161a);
-  --text: light-dark(#1b1b1f, #e6e6ea);
-  --muted: light-dark(#5b5b66, #a8a8b3);
-  --border: light-dark(#c4c4cc, #4a4a55);
-  --accent: light-dark(#0b57d0, #8ab4f8);
+  --surface: light-dark(#ffffff, #1b1c1e);
+  --text: light-dark(#1c1d1f, #dcdddf);
+  --muted: light-dark(#575b61, #a3a6ac);
+  --border: light-dark(#a9adb3, #5a5d63);
+  --accent: light-dark(#2a6cc4, #5b9df0);
   --focus: light-dark(#0b57d0, #8ab4f8);
   --success: light-dark(#1e6b26, #7dd08a);
   --warning: light-dark(#8a5300, #f2b95c);
@@ -16,23 +16,24 @@
   --raised: color-mix(in srgb, var(--surface) 95%, var(--text));
   --sunken: color-mix(in srgb, var(--surface) 97.5%, var(--text));
   --hover: color-mix(in srgb, var(--surface) 90%, var(--text));
-  --selected: color-mix(in srgb, var(--surface) 84%, var(--accent));
+  --selected: color-mix(in srgb, var(--surface) 84%, var(--text));
   --line: color-mix(in srgb, var(--surface) 55%, var(--border));
+  --track: color-mix(in srgb, var(--surface) 88%, var(--text));
 
   /* Storage health and charts name their meaning, so a palette can split them. */
   --healthy: var(--success);
   --degraded: var(--warning);
   --faulted: var(--error);
   --offline: var(--muted);
-  --chart-read: var(--accent);
-  --chart-write: var(--warning);
+  --chart-read: light-dark(#2a78d6, #3987e5);
+  --chart-write: light-dark(#eb6834, #d95926);
 
-  /* Compact spacing. */
+  /* Spacing */
   --size: 0.8125rem;
-  --row: 1.5rem;
+  --row: 1.75rem;
   --control: 1.625rem;
   --cell-y: 0.1875rem;
-  --cell-x: 0.5rem;
+  --cell-x: 0.625rem;
   --space: 0.75rem;
 }
 :root[data-theme="light"] {
@@ -209,12 +210,4 @@
   --success: #98c379;
   --warning: #e5c07b;
   --error: #e06c75;
-}
-:root[data-density="comfortable"] {
-  --size: 0.875rem;
-  --row: 2rem;
-  --control: 2.125rem;
-  --cell-y: 0.4375rem;
-  --cell-x: 0.75rem;
-  --space: 1.125rem;
 }

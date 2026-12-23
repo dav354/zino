@@ -19,6 +19,7 @@ pub(super) const POOL: Icon =
     icon("M2.5 4c0-2.6 11-2.6 11 0s-11 2.6-11 0v8c0 2.6 11 2.6 11 0V4M2.5 8c0 2.6 11 2.6 11 0");
 pub(super) const FILESYSTEM: Icon = icon("M1.5 13V3h4.8l1.5 2h6.7v8z");
 pub(super) const VOLUME: Icon = icon("M2 5l6-3 6 3v6l-6 3-6-3zM2 5l6 3 6-3M8 8v6");
+pub(super) const DASHBOARD: Icon = icon("M2.5 14V8M6.5 14V3M10.5 14V9M14.5 14V5");
 pub(super) const PLUS: Icon = icon("M8 2.5v11M2.5 8h11");
 pub(super) const CAMERA: Icon =
     icon("M1.5 5h3l1.3-2h4.4l1.3 2h3v8.5h-13zM10.5 9a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0z");
