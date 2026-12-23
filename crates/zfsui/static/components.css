@@ -152,6 +152,7 @@ th[aria-sort] button {
 }
 th button::after {
   content: "▾";
+  content: "▾" / "";
   visibility: hidden;
 }
 th[aria-sort] button::after {
@@ -711,6 +712,7 @@ ul.hint[data-maintenance-state] {
 }
 .menu > summary::after {
   content: "▾";
+  content: "▾" / "";
 }
 .menu > summary:hover {
   background: var(--hover);
@@ -880,6 +882,23 @@ table[data-section="pools"] td {
 .strip small {
   display: block;
 }
+.disclose {
+  height: auto;
+  margin-top: 0.25rem;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+.disclose::before {
+  content: "▸";
+  content: "▸" / "";
+  display: inline-block;
+  width: 0.875rem;
+}
+.disclose[aria-expanded="true"]::before {
+  content: "▾";
+  content: "▾" / "";
+}
 .strip table {
   margin: 0;
 }
@@ -935,6 +954,49 @@ table[data-section="pools"] td {
   stroke: var(--series);
   stroke-width: 1.3;
   stroke-linejoin: round;
+}
+.device-1 {
+  --series: var(--device-1);
+}
+.device-2 {
+  --series: var(--device-2);
+}
+.device-3 {
+  --series: var(--device-3);
+}
+.device-4 {
+  --series: var(--device-4);
+}
+.device-5 {
+  --series: var(--device-5);
+}
+.device-6 {
+  --series: var(--device-6);
+}
+.device-7 {
+  --series: var(--device-7);
+}
+.device-8 {
+  --series: var(--device-8);
+}
+.device-more {
+  --series: var(--muted);
+}
+.chart .dim {
+  opacity: 0.2;
+}
+.strip th button {
+  height: auto;
+  padding: 0;
+  border: 0;
+  background: none;
+  font-weight: normal;
+}
+.strip th [aria-pressed="false"] {
+  color: var(--muted);
+}
+.strip th [aria-pressed="false"]::before {
+  opacity: 0.25;
 }
 .key::before {
   content: "";

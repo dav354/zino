@@ -799,3 +799,17 @@ async fn theme_choices_match_the_script_and_the_stylesheet() {
     assert!(login.contains(r#"<script src="/static/display.js"></script>"#));
     assert!(!login.contains(r#"id="display-controls""#));
 }
+
+#[tokio::test(start_paused = true)]
+async fn signing_out_ends_a_stream_that_waits_for_the_next_sample() {
+    let files = Arc::new(Files::new(guest_metrics("idle", "before")));
+    let router = router(metered(files, IDLE));
+    let cookie = session(&router).await;
+    let mut stream = Stream::at(&router, "/api/v1/metrics", Some(&cookie), None).await;
+    stream.next().await.unwrap();
+    let waiting = tokio::spawn(async move { stream.next().await.is_none() });
+    tokio::task::yield_now().await;
+    let logout = request(Method::POST, "/logout", Some(&cookie));
+    router.oneshot(logout).await.unwrap();
+    assert!(waiting.await.unwrap(), "no sample after signing out");
+}

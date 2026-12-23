@@ -65,7 +65,9 @@ test("browser, API and guest agree on the pool", async ({ page }) => {
   // The only form is sign-out; there are no storage controls.
   await expect(page.locator("form")).toHaveCount(1);
   await expect(
-    page.locator("main button:not(th button, .segments *), header button"),
+    page.locator(
+      "main button:not(th button, .segments *, .disclose), header button",
+    ),
   ).toHaveText(["Sign out"]);
 
   const api = await page.request.get("/api/v1/pools");
@@ -95,7 +97,9 @@ test("signed-in pages offer the same appearance choices", async ({ page }) => {
   expect(await background(page)).toBe("rgb(40, 40, 40)");
   await expect(page.locator("form")).toHaveCount(1);
   await expect(
-    page.locator("main button:not(th button, .segments *), header button"),
+    page.locator(
+      "main button:not(th button, .segments *, .disclose), header button",
+    ),
   ).toHaveText(["Sign out"]);
   await page.locator("#user-menu summary").click();
   await page.getByRole("button", { name: "Sign out" }).click();
@@ -413,21 +417,20 @@ async function checkHostLoad(page, other, reading) {
         load.locator(`tr[data-series="${series}"] td`).first(),
       ).not.toHaveText("no data", { timeout: 10000 });
     }
-    await load.getByText("Load by interface and disk").click();
-    await expect(load.locator('tr[data-name="lo"]')).toHaveCount(0);
-    await expect(
-      load.locator("[data-metrics-network] tbody tr"),
-    ).not.toHaveCount(0);
-    const shown = await load
-      .locator("[data-metrics-disks] tbody tr")
-      .evaluateAll((rows) => rows.map((r) => r.dataset.name));
+    await load.getByRole("button", { name: /interfaces?$/ }).click();
+    const devices = load.locator("tr[data-device]");
+    await expect(devices).not.toHaveCount(0);
+    await expect(load.locator('[data-device="lo"]')).toHaveCount(0);
+    await load.getByRole("button", { name: /interfaces?$/ }).click();
+    await load.getByRole("button", { name: /disks?$/ }).click();
+    const shown = await devices.evaluateAll((all) =>
+      all.map((row) => row.dataset.device),
+    );
     expect(shown.sort()).toEqual(busy.sort());
   }
   // The scrub reads the pool disks; a measured rate appears after two samples.
-  const vdb = page
-    .locator('[data-metrics-disks] tr[data-name="vdb"] td')
-    .nth(1);
-  await expect(vdb).not.toHaveText("unknown", { timeout: 10000 });
+  const vdb = page.locator('tr[data-device="vdb"] td').first();
+  await expect(vdb).not.toHaveText("no data", { timeout: 10000 });
   await expect(vdb).not.toHaveText("0 B/s", { timeout: 10000 });
 }
 

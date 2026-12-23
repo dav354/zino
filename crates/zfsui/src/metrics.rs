@@ -321,6 +321,11 @@ fn now_values(sample: &Value) -> BTreeMap<String, f64> {
         for (name, field) in rates {
             let known: Vec<_> = counted.iter().filter_map(|r| r[field].as_f64()).collect();
             put(name, (!known.is_empty()).then(|| known.iter().sum()));
+            for row in rows {
+                if let Some(device) = row["name"].as_str() {
+                    put(&format!("{name}:{device}"), row[field].as_f64());
+                }
+            }
         }
     }
     for row in sample["disks"]["data"].as_array().into_iter().flatten() {

@@ -14,6 +14,11 @@
 - **WHEN** the operator chooses another range and its history cannot be loaded
 - **THEN** the charts keep the old range and the status names it
 
+#### Scenario: Load of single devices
+
+- **WHEN** the operator opens the disks or interfaces below their chart
+- **THEN** the same chart shows one line per device in its own color, each of which can be hidden, and only then their history is requested
+
 #### Scenario: Interrupted measurement
 
 - **WHEN** a reading failed or the host was suspended

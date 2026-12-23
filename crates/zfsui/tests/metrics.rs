@@ -91,7 +91,8 @@ async fn known_counter_deltas() {
     assert_eq!(
         second["now"],
         json!({"cpu": 25.0, "arc": 1073741824.0, "other": 1073741824.0,
-               "net_receive": 2048.0, "net_send": 0.0})
+               "net_receive": 2048.0, "net_send": 0.0,
+               "net_receive:eth0": 2048.0, "net_send:eth0": 0.0})
     );
     assert_eq!(second["cpu"]["data"]["busy_percent"], 25.0);
     assert_eq!(

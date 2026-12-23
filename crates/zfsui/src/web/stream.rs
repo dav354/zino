@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use axum::Json;
 use axum::extract::rejection::PathRejection;
-use axum::extract::{Path, State};
+use axum::extract::{Path, RawQuery, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::sse::{Event as SseEvent, Sse};
 use axum::response::{IntoResponse, Response};
@@ -150,6 +150,7 @@ pub(super) async fn api_metric_history<R: Runner, V: Verifier>(
     State(app): State<Arc<App<R, V>>>,
     headers: HeaderMap,
     range: Result<Path<Range>, PathRejection>,
+    RawQuery(query): RawQuery,
 ) -> Response {
     if !token(&headers, app.port).is_some_and(|t| app.session_valid(t)) {
         return unauthenticated();
@@ -157,7 +158,9 @@ pub(super) async fn api_metric_history<R: Runner, V: Verifier>(
     let Ok(Path(range)) = range else {
         return unknown_range();
     };
-    Json(app.metrics.history().host(range, unix_now())).into_response()
+    let devices = query.as_deref() == Some("devices");
+    let report = app.metrics.history().report(range, unix_now(), devices);
+    Json(report).into_response()
 }
 
 fn unknown_range() -> Response {

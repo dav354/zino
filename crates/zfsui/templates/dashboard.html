@@ -84,32 +84,6 @@
     </div>
   </div>
   <div data-charts></div>
-  <details data-metrics-devices hidden>
-    <summary>Load by interface and disk</summary>
-    <div class="split">
-      <table data-metrics-network>
-        <thead>
-          <tr>
-            <th>Interface</th>
-            <th class="num">Receive</th>
-            <th class="num">Send</th>
-          </tr>
-        </thead>
-        <tbody></tbody>
-      </table>
-      <table data-metrics-disks>
-        <thead>
-          <tr>
-            <th>Disk</th>
-            <th class="num">Read</th>
-            <th class="num">Write</th>
-            <th class="num">Busy</th>
-          </tr>
-        </thead>
-        <tbody></tbody>
-      </table>
-    </div>
-  </details>
 </section>
 {% if !largest.is_empty() %}
 <h2>Largest datasets</h2>

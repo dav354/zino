@@ -57,6 +57,9 @@
       ],
       mirror: true,
       format: rate,
+      devices: "disks",
+      noun: "disk",
+      extra: ["busy", "Busy", percent],
       notes: (s) => [
         ...(s.disks.error ? [failed(s.disks.error)] : []),
         pressure(s.pressure.io),
@@ -70,6 +73,8 @@
       ],
       mirror: true,
       format: rate,
+      devices: "network",
+      noun: "interface",
       notes: (s) => (s.network.error ? [failed(s.network.error)] : []),
     },
   ];
@@ -145,7 +150,6 @@
     const status = box.querySelector("[data-metrics-status]");
     const place = box.querySelector("[data-charts]");
     const ranges = box.querySelector(".segments");
-    const devices = box.querySelector("[data-metrics-devices]");
     const classes = ["first", "second"];
     let range = "hour";
     try {
@@ -170,20 +174,139 @@
     };
     let hover = null;
 
+    let open = [];
+    try {
+      open = (sessionStorage.getItem("zfsui.devices") ?? "").split(",");
+    } catch {
+      // See above.
+    }
     const strips = charts.map((chart, i) => {
       const strip = document.createElement("div");
       strip.className = "strip";
       strip.dataset.chart = chart.name;
+      const side = document.createElement("div");
       const label = document.createElement("div");
       const plot = document.createElement("div");
       plot.className = "chart";
       const table = document.createElement("table");
-      strip.append(label, plot, table);
+      side.append(label);
+      strip.append(side, plot, table);
       place.append(strip);
-      return { chart, label, plot, table, last: i === charts.length - 1 };
+      const last = i === charts.length - 1;
+      const made = { chart, label, plot, table, last, chosen: new Map() };
+      if (chart.devices) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "disclose";
+        button.hidden = true;
+        button.ariaExpanded = String(open.includes(chart.name));
+        button.addEventListener("click", () => {
+          button.ariaExpanded = String(button.ariaExpanded !== "true");
+          const names = strips.filter(isOpen).map((s) => s.chart.name);
+          try {
+            sessionStorage.setItem("zfsui.devices", names.join());
+          } catch {
+            // See above.
+          }
+          draw(made);
+          if (isOpen(made)) load();
+        });
+        side.append(button);
+        made.button = button;
+      }
+      return made;
     });
+    const isOpen = ({ button }) => button?.ariaExpanded === "true";
 
-    const draw = ({ chart, label, plot, table, last }) => {
+    // The devices of a chart, each with the color it keeps. Hardware comes first.
+    const list = (strip) => {
+      const { chart, chosen, button } = strip;
+      if (!button) return [];
+      const rows = sample[chart.devices].data ?? [];
+      const real = rows.filter((d) => d.hardware);
+      const all = [...real, ...rows.filter((d) => !d.hardware)];
+      button.hidden = all.length === 0;
+      button.textContent = `${all.length} ${chart.noun}${all.length === 1 ? "" : "s"}`;
+      if (!isOpen(strip)) return [];
+      return all.map((d, i) => ({
+        name: d.name,
+        note: d.zvol ? " (zvol)" : "",
+        color: i < 8 ? `device-${i + 1}` : "device-more",
+        // Other devices repeat the traffic of the hardware below them.
+        shown: chosen.get(d.name) ?? (d.hardware || real.length === 0),
+      }));
+    };
+
+    // Rows stay while their values change, so that a focused name keeps the focus.
+    const legend = (strip, devices, at, stamp, average) => {
+      const { chart, chosen, table } = strip;
+      const names = devices.map((d) => d.name).join("\n");
+      if (table.dataset.names !== names) {
+        table.dataset.names = names;
+        const head = document.createElement("tr");
+        for (const text of [
+          "",
+          ...chart.series.map(([, title]) => title),
+          ...(chart.extra ? [chart.extra[1]] : []),
+        ]) {
+          const th = document.createElement("th");
+          if (text) th.className = "num";
+          th.textContent = text;
+          head.append(th);
+        }
+        const rows = ["", ...devices.map((d) => d.name)].map((name) => {
+          const row = document.createElement("tr");
+          const key = document.createElement("th");
+          if (name) {
+            row.dataset.device = name;
+            const button = document.createElement("button");
+            button.type = "button";
+            button.addEventListener("click", () => {
+              chosen.set(name, button.ariaPressed !== "true");
+              draw(strip);
+            });
+            const point = (to) => () => {
+              strip.focus = to;
+              draw(strip);
+            };
+            row.addEventListener("pointerenter", point(name));
+            row.addEventListener("pointerleave", point(null));
+            key.append(button);
+          } else key.textContent = "Total";
+          row.append(key);
+          for (let i = 1; i < head.children.length; i += 1) {
+            row.insertCell().className = "num";
+          }
+          return row;
+        });
+        table.replaceChildren(head, ...rows);
+      }
+      const [head, total, ...rows] = table.rows;
+      head.cells[0].textContent = stamp;
+      const value = (name) =>
+        at == null ? sample.now[name] : average(name)[at];
+      const put = (row, suffix) => {
+        const series = [
+          ...chart.series.map(([name]) => [name, chart.format]),
+          ...(chart.extra && suffix ? [[chart.extra[0], chart.extra[2]]] : []),
+        ];
+        series.forEach(([name, format], i) => {
+          const v = value(name + suffix);
+          row.cells[i + 1].textContent = v == null ? "no data" : format(v);
+        });
+      };
+      put(total, "");
+      devices.forEach((device, i) => {
+        const button = rows[i].cells[0].firstChild;
+        button.className = `key ${device.color}`;
+        button.textContent = device.name + device.note;
+        button.ariaPressed = String(device.shown);
+        put(rows[i], `:${device.name}`);
+      });
+    };
+
+    const draw = (strip) => {
+      const { chart, label, plot, table, last } = strip;
       if (!sample || !history) return;
       const title = document.createElement("strong");
       title.textContent = chart.name;
@@ -197,18 +320,41 @@
       );
 
       const { end, step_seconds: step } = history;
-      const data = chart.series.map(([name]) => history.series[name]);
       const count = 120;
       const empty = Array(count).fill(null);
-      const average = data.map((d) => d?.average ?? empty);
-      const peak = data.map((d) => d?.peak ?? empty);
+      const devices = list(strip);
+      const split = devices.length > 0;
+      const averageOf = (name) => history.series[name]?.average ?? empty;
+      const average = chart.series.map(([name]) => averageOf(name));
+      const peak = chart.series.map(
+        ([name]) => history.series[name]?.peak ?? empty,
+      );
+      const parts = devices
+        .filter((d) => d.shown)
+        .flatMap((d) =>
+          chart.series.map(([name], k) => ({
+            class: `${d.color} average`,
+            dim: strip.focus != null && strip.focus !== d.name,
+            values: averageOf(`${name}:${d.name}`).map((v) =>
+              v == null || k === 0 ? v : -v,
+            ),
+          })),
+        );
       const width = plot.clientWidth;
       const axis = last ? 18 : 2;
-      const height = (chart.mirror ? 88 : 66) + axis;
+      const height = (split ? 208 : chart.mirror ? 136 : 104) + axis;
       const left = 68;
       const above = 6;
       const top =
-        chart.top?.(sample) ?? scale(Math.max(0, ...known(peak.flat())));
+        chart.top?.(sample) ??
+        scale(
+          Math.max(
+            0,
+            ...known((split ? parts.map((p) => p.values) : peak).flat()).map(
+              Math.abs,
+            ),
+          ),
+        );
       const bottom = chart.mirror ? -top : 0;
       const x = (i) =>
         (left + (i / (count - 1)) * (width - left - 1)).toFixed(1);
@@ -264,8 +410,14 @@
           ),
         );
       }
+      for (const part of parts) {
+        const d = lines(part.values, x, y);
+        picture.append(
+          svg("path", { class: `${part.class}${part.dim ? " dim" : ""}`, d }),
+        );
+      }
       let base = empty.map(() => 0);
-      average.forEach((values, k) => {
+      (split ? [] : average).forEach((values, k) => {
         const sign = chart.mirror && k === 1 ? -1 : 1;
         const line = values.map((v, i) =>
           v == null || base[i] == null ? null : base[i] + sign * v,
@@ -314,13 +466,14 @@
         shown === "hour" || shown === "six_hours"
           ? clock(d)
           : `${day(d)} ${clock(d)}`;
+      const when = at == null ? "Now" : stamp(time(at));
+      if (split) {
+        legend(strip, devices, at, when, averageOf);
+        return;
+      }
+      delete table.dataset.names;
       const head = document.createElement("tr");
-      for (const text of [
-        "",
-        at == null ? "Now" : stamp(time(at)),
-        "Average",
-        "Peak",
-      ]) {
+      for (const text of ["", when, "Average", "Peak"]) {
         const th = document.createElement(text ? "th" : "td");
         if (text) th.className = "num";
         th.textContent = text;
@@ -352,49 +505,18 @@
     };
     const drawAll = () => strips.forEach(draw);
 
-    const fill = (table, section, cells) => {
-      const body = table.tBodies[0];
-      body.replaceChildren();
-      const rows = section.error ? null : section.data;
-      if (!rows || rows.length === 0) {
-        const td = body.insertRow().insertCell();
-        td.colSpan = 4;
-        td.textContent = section.error ? failed(section.error) : "None";
-        return;
-      }
-      for (const row of rows) {
-        const tr = body.insertRow();
-        tr.dataset.name = row.name;
-        cells(row).forEach((text, i) => {
-          const td = tr.insertCell();
-          if (i) td.className = "num";
-          td.textContent = text;
-        });
-      }
-    };
-    const list = () => {
-      fill(box.querySelector("[data-metrics-network]"), sample.network, (r) => [
-        r.name,
-        rate(r.rx_bytes_per_second),
-        rate(r.tx_bytes_per_second),
-      ]);
-      fill(box.querySelector("[data-metrics-disks]"), sample.disks, (r) => [
-        r.zvol ? `${r.name} (zvol)` : r.name,
-        rate(r.read_bytes_per_second),
-        rate(r.write_bytes_per_second),
-        percent(r.busy_percent),
-      ]);
-      devices.hidden = false;
-    };
-
     let request = 0;
     const load = async () => {
       const current = ++request;
       const wanted = range;
+      const devices = strips.some(isOpen) ? "?devices" : "";
       try {
-        const response = await fetch(`/api/v1/metrics/history/${wanted}`, {
-          headers: { Accept: "application/json" },
-        });
+        const response = await fetch(
+          `/api/v1/metrics/history/${wanted}${devices}`,
+          {
+            headers: { Accept: "application/json" },
+          },
+        );
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
         const body = await response.json();
         if (current !== request) return;
@@ -466,7 +588,6 @@
         box.dataset.stale = "false";
         describe();
         status.title = `Sampled ${observed}`;
-        list();
         drawAll();
       });
       source.addEventListener("error", () => {

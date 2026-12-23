@@ -362,19 +362,39 @@ test("the dashboard shows the host load from one stream", async ({ page }) => {
     "Pressure 6.2 %",
   );
   await expect(load.locator(".chart svg")).toHaveCount(4);
-  await load.getByText("Load by interface and disk").click();
-  await expect(load.locator('tr[data-name="eth0"] td')).toHaveText([
-    "eth0",
+  // Devices unfold inside the same chart, with one color each.
+  const disks = load.locator('[data-chart="Disks"]');
+  const lines = disks.locator("path.average");
+  await expect(lines).toHaveCount(2);
+  await load.getByRole("button", { name: /^\d+ interfaces?$/ }).press("Enter");
+  await expect(load.locator('[data-device="eth0"] td')).toHaveText([
     /^4\d\.\d MiB\/s$/,
     /^[23]\.\d MiB\/s$/,
   ]);
-  await expect(load.locator('tr[data-name="zd0"] td')).toHaveText([
-    "zd0 (zvol)",
-    "0 B/s",
-    /B\/s$/,
-    "0.0 %",
-  ]);
-  expect(streams).toEqual([new URL("/", page.url()).href]);
+  const unfold = load.getByRole("button", { name: /^\d+ disks$/ });
+  await unfold.click();
+  await expect(load.locator(".chart svg")).toHaveCount(4);
+  const count = await disks.locator('[aria-pressed="true"]').count();
+  await expect(lines).toHaveCount(2 * count);
+  await expect(
+    disks.locator('[data-device="sda"]').getByRole("button"),
+  ).toHaveClass("key device-1");
+  // A zvol repeats the traffic of the disks, so it starts hidden.
+  const zvol = disks.locator('[data-device="zd0"]');
+  await expect(zvol.locator("td")).toHaveText(["0 B/s", /B\/s$/, "0.0 %"]);
+  const name = zvol.getByRole("button", { name: "zd0 (zvol)" });
+  await expect(name).toHaveAttribute("aria-pressed", "false");
+  await name.press("Enter");
+  await expect(name).toHaveAttribute("aria-pressed", "true");
+  await expect(lines).toHaveCount(2 * count + 2);
+  await expect(name).toBeFocused();
+  // The choice of the charts stays for this tab.
+  await page.reload();
+  await expect(zvol).toBeVisible();
+  await unfold.click();
+  await expect(zvol).toHaveCount(0);
+  await expect(lines).toHaveCount(2);
+  expect(streams).toEqual(Array(2).fill(new URL("/", page.url()).href));
 });
 
 test("one range and one crosshair serve every chart", async ({ page }) => {
@@ -517,11 +537,9 @@ test("failed sources and a lost metrics stream leave tasks alone", async ({
     "no data",
   );
   await expect(chart("Disks")).toContainText("unavailable (timed out)");
-  await load.getByText("Load by interface and disk").click();
-  await expect(load.locator("[data-metrics-network] td")).toHaveText("None");
-  await expect(load.locator("[data-metrics-disks] td")).toHaveText(
-    "unavailable (timed out)",
-  );
+  await expect(
+    load.getByRole("button", { name: /disk|interface/ }),
+  ).toHaveCount(0);
   await expect(load).toHaveAttribute("data-stale", "true");
   await expect(load.locator("[data-metrics-status]")).toContainText(
     "Values from 2026-12-19T12:00:00Z are stale.",

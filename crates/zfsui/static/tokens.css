@@ -26,6 +26,15 @@
   --offline: var(--muted);
   --chart-read: light-dark(#2a78d6, #3987e5);
   --chart-write: light-dark(#eb6834, #d95926);
+  /* Disks and interfaces keep their color in this order, chosen for color blindness. */
+  --device-1: light-dark(#257de0, #338ced);
+  --device-2: light-dark(#f47230, #e76624);
+  --device-3: light-dark(#00b894, #00a888);
+  --device-4: light-dark(#f2a600, #d28e05);
+  --device-5: light-dark(#ee7fac, #e24d8b);
+  --device-6: light-dark(#008a17, #0aac23);
+  --device-7: light-dark(#6a4ce2, #9887ef);
+  --device-8: light-dark(#ec4647, #eb6263);
 
   /* Spacing */
   --size: 0.8125rem;

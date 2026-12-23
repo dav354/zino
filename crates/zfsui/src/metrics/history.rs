@@ -122,12 +122,12 @@ impl History {
             .collect()
     }
 
-    /// The series of the whole host, without those of single devices.
-    pub fn host(&self, range: Range, at: u64) -> Value {
+    /// The series of the whole host and, if asked for, of its devices.
+    pub fn report(&self, range: Range, at: u64, devices: bool) -> Value {
         let series: serde_json::Map<_, _> = self
             .series
             .keys()
-            .filter(|name| !name.contains(':'))
+            .filter(|name| devices || !name.contains(':'))
             .map(|name| {
                 let points = self.read(name, range, at);
                 let round = |v: f32| (f64::from(v) * 10.0).round() / 10.0;
@@ -224,14 +224,16 @@ mod tests {
     }
 
     #[test]
-    fn device_series_stay_out_of_the_host_reading() {
+    fn device_series_are_reported_only_on_request() {
         let mut history = History::default();
         history.record(START, [("cpu".into(), 1.0), ("busy:sda".into(), 2.0)]);
-        let host = history.host(Range::Hour, START + 5);
+        let host = history.report(Range::Hour, START + 5, false);
         assert_eq!(host["end"], START);
         assert_eq!(host["step_seconds"], 30);
         let series = host["series"].as_object().unwrap();
         assert_eq!(series.keys().collect::<Vec<_>>(), ["cpu"]);
         assert_eq!(series["cpu"]["peak"][SLOTS - 1], 1.0);
+        let all = history.report(Range::Hour, START + 5, true);
+        assert_eq!(all["series"]["busy:sda"]["peak"][SLOTS - 1], 2.0);
     }
 }
