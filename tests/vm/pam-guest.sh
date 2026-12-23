@@ -2,14 +2,12 @@
 set -euo pipefail
 
 # Never create accounts outside the disposable guest.
-[[ $(< /sys/class/dmi/id/product_serial) == zfsui-lab ]]
+[[ $(</sys/class/dmi/id/product_serial) == zfsui-lab ]]
 [[ -c /dev/virtio-ports/org.zfsui.progress && -c /dev/virtio-ports/org.zfsui.report ]]
 trap 'systemctl --no-block poweroff' EXIT
 exec >/dev/virtio-ports/org.zfsui.progress 2>&1
 trap 'echo "Guest setup failed at line $LINENO"' ERR
-export DEBIAN_FRONTEND=noninteractive LC_ALL=C
-apt-get update -o APT::Update::Error-Mode=any
-apt-get install -y --no-install-recommends pamtester jq cargo-web rustc-web libpam0g-dev
+export LC_ALL=C
 systemctl is-active --quiet systemd-user-sessions.service
 
 # Generated in the guest, never written to the report.
@@ -45,21 +43,13 @@ for service in login other; do
     probe "$service" stale stale correct authenticate acct_mgmt
 done >probes
 
-# Build the binding offline with rustc-web from Debian main (ADR 0015).
-mkdir -p /mnt/seed /opt/zfsui
-mount -o ro /dev/disk/by-label/cidata /mnt/seed
-tar -C /opt/zfsui -xf /mnt/seed/src.tar
-(cd /opt/zfsui && cargo build --offline --locked --release --example pam-check --example access-check)
-install -m 0755 /opt/zfsui/target/release/examples/pam-check /usr/local/bin/zfsui-pam-check
-install -m 0755 /opt/zfsui/target/release/examples/access-check /usr/local/bin/zfsui-access-check
-
 # caller password expected-prefix
 probe_binding() {
     local caller=$1 password=$2 expected=$3 input output
     case $password in
-        correct) input=${secret[$caller]} ;;
-        wrong) input=wrong-${secret[$caller]} ;;
-        empty) input= ;;
+    correct) input=${secret[$caller]} ;;
+    wrong) input=wrong-${secret[$caller]} ;;
+    empty) input= ;;
     esac
     output=$(printf '%s\n' "$input" | runuser -u "$caller" -- /usr/local/bin/zfsui-pam-check 2>&1 || true)
     jq -n --arg caller "$caller" --arg password "$password" --arg expected "$expected" --arg output "$output" \

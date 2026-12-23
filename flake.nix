@@ -31,21 +31,35 @@
         treefmt = {
           projectRootFile = "flake.nix";
           programs = {
-            # keep-sorted start
+            # keep-sorted start block=yes
             alejandra.enable = true;
             deadnix.enable = true;
             just.enable = true;
             keep-sorted.enable = true;
             prettier.enable = true;
+            ruff-check.enable = true;
+            ruff-format.enable = true;
             rustfmt.enable = true;
+            shellcheck.enable = true;
+            shfmt = {
+              enable = true;
+              indent_size = 4;
+            };
             statix.enable = true;
             # keep-sorted end
           };
-          settings.global.excludes = [
-            "*.lock"
-            ".envrc"
-            "target/**"
-          ];
+          settings = {
+            # Fixes first, then their formatting.
+            formatter = {
+              ruff-check.priority = 1;
+              ruff-format.priority = 2;
+            };
+            global.excludes = [
+              "*.lock"
+              ".envrc"
+              "target/**"
+            ];
+          };
         };
 
         devShells.default = pkgs.mkShell {
@@ -71,6 +85,8 @@
             pkgs.just
             pkgs.mold
             pkgs.openspec
+            pkgs.python3
+            pkgs.ruff
             pkgs.rust-analyzer
             pkgs.rustc
             pkgs.rustfmt

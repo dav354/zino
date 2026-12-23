@@ -2,22 +2,19 @@
 set -euo pipefail
 
 # Never touch storage or accounts outside the disposable guest.
-[[ $(< /sys/class/dmi/id/product_serial) == zfsui-lab ]]
+[[ $(</sys/class/dmi/id/product_serial) == zfsui-lab ]]
 [[ -c /dev/virtio-ports/org.zfsui.progress && -c /dev/virtio-ports/org.zfsui.report ]]
 trap 'systemctl --no-block poweroff' EXIT
 exec >/dev/virtio-ports/org.zfsui.progress 2>&1
 trap 'echo "Guest setup failed at line $LINENO"' ERR
-[[ $(< /sys/block/vdb/serial) == zfsui-pool ]]
-[[ $(< /sys/block/vdc/serial) == zfsui-mirror1 ]]
-[[ $(< /sys/block/vdd/serial) == zfsui-mirror2 ]]
-export DEBIAN_FRONTEND=noninteractive LC_ALL=C
-printf 'deb https://deb.debian.org/debian trixie contrib\n' >/etc/apt/sources.list.d/zfs.list
-apt-get update -o APT::Update::Error-Mode=any
-apt-get install -y --no-install-recommends "linux-headers-$(uname -r)" zfs-dkms zfsutils-linux zfs-zed jq
+[[ $(</sys/block/vdb/serial) == zfsui-pool ]]
+[[ $(</sys/block/vdc/serial) == zfsui-mirror1 ]]
+[[ $(</sys/block/vdd/serial) == zfsui-mirror2 ]]
+export LC_ALL=C
 modprobe zfs
 # Small TRIM extents let the rate limit apply; 128 MiB extents finished within a second.
 echo 1048576 >/sys/module/zfs/parameters/zfs_trim_extent_bytes_max
-# ZED skips its start condition while the module is missing during installation.
+# ZED skips its start condition while the module is not loaded at boot.
 systemctl restart zfs-zed.service
 udevadm settle
 # The reader: no login, no home, no groups unless a probe adds systemd-journal.
@@ -29,10 +26,10 @@ probe() {
     local as=$1 rc=0 prefix=()
     shift
     case $as in
-        watcher) prefix=(setpriv --reuid=watcher --regid=watcher --clear-groups) ;;
-        journal) prefix=(setpriv --reuid=watcher --regid=watcher --groups=systemd-journal) ;;
-        root) ;;
-        *) return 1 ;;
+    watcher) prefix=(setpriv --reuid=watcher --regid=watcher --clear-groups) ;;
+    journal) prefix=(setpriv --reuid=watcher --regid=watcher --groups=systemd-journal) ;;
+    root) ;;
+    *) return 1 ;;
     esac
     "${prefix[@]}" env -i LC_ALL=C PATH=/usr/sbin:/usr/bin:/sbin:/bin "$@" </dev/null >out 2>err || rc=$?
     jq -n --arg as "$as" --args --rawfile stdout out --rawfile stderr err --argjson rc "$rc" \

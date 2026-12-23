@@ -2,17 +2,14 @@
 set -euo pipefail
 
 # Never touch storage or accounts outside the disposable guest.
-[[ $(< /sys/class/dmi/id/product_serial) == zfsui-lab ]]
+[[ $(</sys/class/dmi/id/product_serial) == zfsui-lab ]]
 [[ -c /dev/virtio-ports/org.zfsui.progress && -c /dev/virtio-ports/org.zfsui.report ]]
 trap 'systemctl --no-block poweroff' EXIT
 exec >/dev/virtio-ports/org.zfsui.progress 2>&1
 trap 'echo "Guest setup failed at line $LINENO"' ERR
-[[ $(< /sys/block/vdb/serial) == zfsui-pool ]]
-[[ $(< /sys/block/vdc/serial) == zfsui-mirror1 ]]
-export DEBIAN_FRONTEND=noninteractive LC_ALL=C
-printf 'deb https://deb.debian.org/debian trixie contrib\n' >/etc/apt/sources.list.d/zfs.list
-apt-get update -o APT::Update::Error-Mode=any
-apt-get install -y --no-install-recommends "linux-headers-$(uname -r)" zfs-dkms zfsutils-linux jq sudo python3
+[[ $(</sys/block/vdb/serial) == zfsui-pool ]]
+[[ $(</sys/block/vdc/serial) == zfsui-mirror1 ]]
+export LC_ALL=C
 modprobe zfs
 udevadm settle
 # alice is the operator with sudo rights; bob is another local account.
@@ -105,7 +102,10 @@ alice=$(id -u alice)
 sock=/run/zfsui/$alice.sock
 python3 server.py "$alice" 2 >server.out &
 server=$!
-for _ in {1..50}; do [[ -S $sock ]] && break; sleep 0.1; done
+for _ in {1..50}; do
+    [[ -S $sock ]] && break
+    sleep 0.1
+done
 {
     probe socket-stat root /usr/bin/stat -c '%a %U %G' /run/zfsui "$sock"
     probe connect-alice alice /usr/bin/python3 client.py "$sock"

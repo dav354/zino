@@ -36,8 +36,8 @@ Once application code exists, add focused unit and fixture tests. Every storage 
 
 ## Lab and tooling pitfalls
 
-- A guest run takes about six minutes. Start `tests/vm/capture.sh` in the background with stdout, stderr and the exit code written to files in a `mktemp -d` directory, then poll the exit file. Review the report before trusting fixtures.
-- `capture.sh` seeds the guest from `git ls-files`. An untracked new file is missing in the guest build.
+- The first guest run builds a cached image, later runs start from it. Start `tests/vm/capture.py` in the background with stdout, stderr and the exit code written to files in a `mktemp -d` directory, then poll the exit file. Review the report before trusting fixtures.
+- `capture.py` seeds the guest from `git ls-files`. An untracked new file is missing in the guest build.
 - Never use `pkill -f` with a pattern that also matches your own command line; it kills the calling shell. Find guests with `ps -eo pid,args | grep '[q]emu-system'`.
 - Prettier (`just fmt`) breaks Askama tags placed inside an HTML attribute list. Put tags only in attribute values or around whole elements, and render states as values, e.g. `aria-current="{{ item.current }}"`.
 - The stylesheet in `base.html` contains attribute selectors. Assert on attributes in context (`" aria-current="page"`), not on the bare string.

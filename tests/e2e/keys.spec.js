@@ -1,5 +1,7 @@
+// Encryption with passphrases and a key file, with and without scripts.
 const { readFileSync } = require("node:fs");
-const { expect } = require("@playwright/test");
+const { test, expect } = require("@playwright/test");
+const { signIn, step } = require("./guest");
 
 async function previewKey(page, name, action) {
   await page.goto(`/datasets/${name}`);
@@ -32,7 +34,14 @@ function state(reading, name) {
   };
 }
 
-async function encryption(page, scripted, step) {
+test("passphrases and key files unlock, change and stay out of the page", async ({
+  browser,
+}) => {
+  test.setTimeout(240000);
+  const page = await browser.newPage({ javaScriptEnabled: false });
+  await signIn(page);
+  const scripted = await browser.newPage();
+  await signIn(scripted);
   const [original, changed] = readFileSync(process.env.ZFSUI_KEY_INPUT, "utf8")
     .trim()
     .split("\n");
@@ -59,14 +68,14 @@ async function encryption(page, scripted, step) {
   await expect(page.locator("h1")).toHaveText(
     `Done: create encrypted filesystem ${name}`,
   );
-  expect(state(step("key-busy"), name)).toEqual(loaded);
+  expect(state(step("busy"), name)).toEqual(loaded);
 
   await previewKey(page, name, "unload");
   await apply(page);
   await expect(page.getByRole("alert")).toContainText(
     "key and mount state did not change",
   );
-  expect(state(step("key-unbusy"), name)).toEqual(loaded);
+  expect(state(step("unbusy"), name)).toEqual(loaded);
 
   await previewKey(page, name, "unload");
   await expect(page.locator("[data-command]")).toContainText(
@@ -117,7 +126,7 @@ async function encryption(page, scripted, step) {
     root: file,
     location: "file:///run/zfsui-keys/passphrase",
   };
-  expect(state(step("key-file-setup"), file)).toEqual({
+  expect(state(step("file-setup"), file)).toEqual({
     ...fileState,
     key: "unavailable",
     mounted: "no",
@@ -128,7 +137,7 @@ async function encryption(page, scripted, step) {
   await expect(scripted.getByRole("alert")).toContainText(
     "root-owned regular file",
   );
-  expect(state(step("key-file-mode"), file)).toEqual({
+  expect(state(step("file-mode"), file)).toEqual({
     ...fileState,
     key: "unavailable",
     mounted: "no",
@@ -147,6 +156,6 @@ async function encryption(page, scripted, step) {
   const root = step("observe");
   expect(state(root, file)).toEqual(fileState);
   expect(state(root, name)).toEqual(loaded);
-}
-
-module.exports = { encryption };
+  await scripted.close();
+  await page.close();
+});

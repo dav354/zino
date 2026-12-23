@@ -2,16 +2,13 @@
 set -euo pipefail
 
 # Never touch storage or accounts outside the disposable guest.
-[[ $(< /sys/class/dmi/id/product_serial) == zfsui-lab ]]
+[[ $(</sys/class/dmi/id/product_serial) == zfsui-lab ]]
 [[ -c /dev/virtio-ports/org.zfsui.progress && -c /dev/virtio-ports/org.zfsui.report ]]
 trap 'systemctl --no-block poweroff' EXIT
 exec >/dev/virtio-ports/org.zfsui.progress 2>&1
 trap 'echo "Guest setup failed at line $LINENO"' ERR
-[[ $(< /sys/block/vdb/serial) == zfsui-pool ]]
-export DEBIAN_FRONTEND=noninteractive LC_ALL=C
-printf 'deb https://deb.debian.org/debian trixie contrib\n' >/etc/apt/sources.list.d/zfs.list
-apt-get update -o APT::Update::Error-Mode=any
-apt-get install -y --no-install-recommends "linux-headers-$(uname -r)" zfs-dkms zfsutils-linux jq python3
+[[ $(</sys/block/vdb/serial) == zfsui-pool ]]
+export LC_ALL=C
 modprobe zfs
 udevadm settle
 useradd --create-home --shell /bin/bash alice
@@ -174,7 +171,7 @@ wait "$busy" || true
 probe rollback-done root /bin/sh -c "cat /mnt/media/docs/report.txt; $zfs list -H -t snapshot -o name -r tank/media/docs"
 
 # Bookmarks can outlive their snapshots, but not a rollback past them.
-marks=(list -jp -t bookmark -o name,createtxg -d 1 -- tank/media/docs)
+marks=(list -jp -t bookmark -o 'name,createtxg' -d 1 -- tank/media/docs)
 probe bookmarks-empty alice "$zfs" "${marks[@]}"
 zfs bookmark tank/media/docs@a tank/media/docs#base
 zfs snapshot tank/media/docs@later
@@ -195,7 +192,7 @@ zfs create tank/media/deferred
 zfs snapshot tank/media/deferred@send
 zfs clone tank/media/deferred@send tank/media/last-clone
 zfs destroy -d tank/media/deferred@send
-snap_state=(list -jp -t snapshot -o guid,clones,userrefs,defer_destroy)
+snap_state=(list -jp -t snapshot -o 'guid,clones,userrefs,defer_destroy')
 for user in alice root; do
     probe "deferred-$user" "$user" "$zfs" "${snap_state[@]}" -- tank/media/deferred@send
     probe "snap-state-$user" "$user" "$zfs" "${snap_state[@]}" -r -- tank/media

@@ -5,12 +5,15 @@
 # arguments go to Playwright, e.g. `--grep outage`.
 set -euo pipefail
 
-(( EUID != 0 )) || { echo 'Run as a regular user.' >&2; exit 1; }
+((EUID != 0)) || {
+    echo 'Run as a regular user.' >&2; exit 1
+}
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(git -C "$here" rev-parse --show-toplevel)
 work=$(mktemp -d /tmp/zfsui-oidc.XXXXXXXX)
 client=
 # Clean up even when a step fails; `set -e` must not stop the trap halfway.
+# shellcheck disable=SC2329 # called by the trap
 cleanup() {
     set +e
     if [[ -n $client ]]; then
@@ -31,7 +34,9 @@ free_port() {
     local port
     while :; do
         port=$((20000 + RANDOM % 20000))
-        (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null || { echo "$port"; return; }
+        (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null || {
+            echo "$port"; return
+        }
     done
 }
 secret() { od -An -N24 -tx1 /dev/urandom | tr -d ' \n'; }

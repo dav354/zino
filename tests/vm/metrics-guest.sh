@@ -2,20 +2,24 @@
 set -euo pipefail
 
 # Never touch storage or accounts outside the disposable guest.
-[[ $(< /sys/class/dmi/id/product_serial) == zfsui-lab ]]
+[[ $(</sys/class/dmi/id/product_serial) == zfsui-lab ]]
 [[ -c /dev/virtio-ports/org.zfsui.progress && -c /dev/virtio-ports/org.zfsui.report ]]
 trap 'systemctl --no-block poweroff' EXIT
 exec >/dev/virtio-ports/org.zfsui.progress 2>&1
 trap 'echo "Guest setup failed at line $LINENO"' ERR
-[[ $(< /sys/block/vdb/serial) == zfsui-pool ]]
-[[ $(< /sys/block/vdc/serial) == zfsui-mirror1 ]]
-[[ $(< /sys/block/vdd/serial) == zfsui-mirror2 ]]
-export DEBIAN_FRONTEND=noninteractive LC_ALL=C
-printf 'deb https://deb.debian.org/debian trixie contrib\n' >/etc/apt/sources.list.d/zfs.list
-apt-get update -o APT::Update::Error-Mode=any
-apt-get install -y --no-install-recommends "linux-headers-$(uname -r)" zfs-dkms zfsutils-linux jq socat
+[[ $(</sys/block/vdb/serial) == zfsui-pool ]]
+[[ $(</sys/block/vdc/serial) == zfsui-mirror1 ]]
+[[ $(</sys/block/vdd/serial) == zfsui-mirror2 ]]
+export LC_ALL=C
 modprobe zfs
 udevadm settle
+# The empty floppy drive answers late after boot. It is the removable device in this probe.
+modprobe floppy
+for _ in {1..60}; do
+    [[ -e /sys/block/fd0 ]] && break
+    sleep 1
+done
+[[ -e /sys/block/fd0 ]]
 # The reader: no login, no home, no supplementary groups.
 useradd --system --no-create-home --shell /usr/sbin/nologin watcher
 

@@ -92,7 +92,7 @@ just check    # verify formatting, Rust, fixtures and proposals
 
 Alternatively, review `.envrc` and run `direnv allow`. Use `nix develop -c just check` for a single run. Nix reads Git-visible files: mark new paths with `git add -N <path>` before checking them.
 
-The default shell includes Cargo, rustc, rust-analyzer, rustfmt, Clippy, nextest, coverage and dependency tools, Git, OpenSpec, just and treefmt. The fixture checks use jq. `nix develop .#lab` adds QEMU, xorriso and Playwright with its browsers; the end-to-end test uses Chromium. Entering either shell does not start a VM or inspect your disks.
+The default shell includes Cargo, rustc, rust-analyzer, rustfmt, Clippy, nextest, coverage and dependency tools, Git, OpenSpec, just and treefmt. The fixture checks and the guest lab use Python. `nix develop .#lab` adds QEMU, xorriso and Playwright with its browsers; the end-to-end test uses Chromium. Entering either shell does not start a VM or inspect your disks.
 
 ### Try the preview
 
@@ -139,7 +139,7 @@ target/release/zfsui plan set tank/media compression=zstd   # preview only, as i
 
 They run as your account, refuse root and print journal limitations on stderr. `status` and `tasks` exit 1 if the pool or task reading fails and 0 for any successful reading, including a degraded pool or none at all. `follow` keeps reporting through failures and marks progress stale until the next reading. Journal entries are recent context, not a complete log. `plan` previews a scrub, TRIM, snapshot or property change without applying it and exits 3 if the change is not possible. See the [CLI guide](docs/CLI.md#3-check-a-host-from-a-terminal).
 
-`cargo test --locked --workspace` runs without PAM or ZFS. [`tests/vm/capture.sh e2e`](tests/vm/README.md) checks the preview end to end in a Debian guest.
+`cargo test --locked --workspace` runs without PAM or ZFS. [`tests/vm/capture.py e2e`](tests/vm/README.md) checks the preview end to end in a Debian guest.
 
 #### Tested environment and limits
 

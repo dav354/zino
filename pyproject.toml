@@ -1,0 +1,35 @@
+# Tool settings only, nothing is packaged. Rules follow david/starter-python.
+
+[tool.ruff]
+# The guest scripts run on Debian 13's Python.
+target-version = "py313"
+
+[tool.ruff.lint]
+# E/F = Standard Linting
+# I   = Sort Imports
+# UP  = Modernize
+# B   = Find Bugs
+# SIM = Simplify Code
+# ARG = Unused Args
+# RET = Clean Returns
+# RUF = Ruff Specific
+# PERF = Performance
+# PTH = Pathlib
+#
+# Added for this lab, which mostly runs other programs:
+# BLE = No Blind Except
+# C4  = Clean Comprehensions
+# PIE = Needless Code
+# PLE = Pylint Errors
+# PLW = Pylint Warnings, e.g. subprocess.run without check
+# S602, S604, S605 = No Shell
+select = [
+    "E", "F", "I", "UP", "B", "SIM", "ARG", "RET", "RUF", "PERF", "PTH",
+    "BLE", "C4", "PIE", "PLE", "PLW", "S602", "S604", "S605"
+]
+ignore = ["E501"]
+
+[tool.ruff.lint.per-file-ignores]
+# These two find tests/checks without an installed package.
+"tests/vm/capture.py" = ["E402"]
+"tests/fixtures/check.py" = ["E402"]

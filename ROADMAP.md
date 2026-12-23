@@ -117,6 +117,7 @@ An [internal checkpoint inside 0.1](openspec/changes/archive/2026-12-18-add-read
 ### Engineering baseline by milestone
 
 - **0.3:** choose a license before publishing the repository. Add a `deny.toml` for licenses, sources and advisories, and workspace lints that require a safety comment on every `unsafe` block.
+- **0.3:** [rebuild the guest lab in Python](openspec/changes/rebuild-test-lab/proposal.md) with a prepared image and independent scenarios, before the interface changes the browser tests.
 - **0.4:** automated accessibility checks and screenshot comparisons in Playwright. Fuzz the helper protocol and the native output parsers with `cargo-fuzz`; property tests cover known shapes, not arbitrary bytes from a peer.
 - **0.5:** a written threat model and `SECURITY.md` before external testers. Harden both systemd units and check them with `systemd-analyze security`. Run CI once a remote exists, with automated dependency updates.
 - **0.9:** signed releases with checksums, an SBOM and dependency data embedded by `cargo-auditable`.

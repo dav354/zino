@@ -10,7 +10,7 @@ check:
     openspec validate --all --strict --no-interactive
     cargo clippy --locked --workspace --all-targets -- -D warnings
     cargo test --locked --workspace
-    bash tests/fixtures/check.sh
+    python3 tests/fixtures/check.py
 
 [doc('Line coverage of the workspace tests')]
 cov:

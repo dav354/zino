@@ -17,4 +17,4 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - run: cargo test --locked --workspace
-      - run: bash tests/fixtures/check.sh
+      - run: python3 tests/fixtures/check.py

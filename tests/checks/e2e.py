@@ -1,0 +1,195 @@
+"""What a browser scenario may leave behind: exact commands, properties and log entries."""
+
+import re
+from dataclasses import dataclass, field
+
+from . import equal, expect
+
+
+def lines(text):
+    return [line for line in text.splitlines() if line]
+
+
+@dataclass
+class Expected:
+    """Storage writes in order, and entries the helper must have logged."""
+
+    writes: list = field(default_factory=list)
+    properties: list = field(default_factory=list)
+    features: list = field(default_factory=list)
+    logged: list = field(default_factory=list)
+    # Entries whose number matters.
+    counted: dict = field(default_factory=dict)
+    server_restarts: int = 0
+    helper_stops: int = 1
+
+
+def activated(feature):
+    return [f"< tank\t{feature}\tenabled\tlocal", f"> tank\t{feature}\tactive\tlocal"]
+
+
+EXPECTED = {
+    "explorer": Expected(server_restarts=2, helper_stops=0),
+    "maintenance": Expected(
+        writes=lines("""
+zpool scrub -- tank
+zpool scrub -p -- tank
+zpool scrub -p -- tank
+zpool scrub -- tank
+zpool scrub -s -- tank
+zpool trim -- tank
+zpool trim -s -- tank
+zpool trim -- tank
+zpool trim -c -- tank
+"""),
+        logged=lines("""
+op=scrub.start pool=tank result=done
+op=scrub.pause pool=tank result=done
+op=scrub.stop pool=tank result=done
+op=trim.start pool=tank result=done
+op=trim.suspend pool=tank result=done
+op=trim.cancel pool=tank result=done
+refused peer uid=0
+op=scrub.start pool=tank result=read_only
+"""),
+        helper_stops=2,
+    ),
+    "datasets": Expected(
+        writes=lines("""
+zfs snapshot -- tank/media/photos@single
+zfs snapshot -- tank/media@browser tank/media/photos@browser
+zfs inherit -- compression tank/media
+zfs set -- quota=none tank/media
+zfs set -- atime=off tank/media/photos
+zfs create -o atime=off -o recordsize=1048576 -- tank/media/films
+zfs inherit -r -- atime tank/media
+zfs create -V 16777216 -b 16384 -- tank/media/vm-disk
+zfs clone -- tank/media@browser tank/media/check
+"""),
+        properties=lines("""
+< tank/media\tcompression\tzstd\tlocal
+< tank/media\tquota\t128M\tlocal
+> tank/media\tquota\tnone\tlocal
+> tank/media/photos\tatime\toff\tlocal
+> tank/media/films\trecordsize\t1M\tlocal
+> tank/media/films\tatime\toff\tlocal
+< tank/media/films\tatime\toff\tlocal
+< tank/media/photos\tatime\toff\tlocal
+> tank/media/vm-disk\tvolsize\t16M\tlocal
+> tank/media/vm-disk\trefreservation\t18M\tlocal
+"""),
+        features=activated("feature@livelist"),
+        logged=lines("""
+op=dataset.snapshot dataset=tank/media targets=2 result=done
+op=dataset.snapshot dataset=tank/media/photos targets=1 result=done
+op=dataset.inherit dataset=tank/media property=compression result=done
+op=dataset.set dataset=tank/media property=quota result=done
+op=dataset.set dataset=tank/media/photos property=atime result=done
+op=dataset.create dataset=tank/media/films type=filesystem result=done
+op=dataset.reset dataset=tank/media property=atime result=done
+op=dataset.create dataset=tank/media/vm-disk type=volume result=done
+op=dataset.create dataset=tank/media/too-large type=volume result=command_failed
+op=dataset.clone snapshot=tank/media@browser target=tank/media/check result=done
+op=dataset.scope result=scope_changed
+"""),
+    ),
+    "lifecycle": Expected(
+        writes=lines("""
+zfs destroy -r -- tank/media/old
+zfs destroy -r -- tank/media@clean
+zfs rollback -- tank/media/docs@latest
+zfs rollback -r -- tank/media/docs@before
+"""),
+        logged=lines("""
+op=dataset.restore_preview result=target_not_writable
+op=dataset.destroy target=tank/media/old result=done
+op=dataset.destroy target=tank/media@clean result=done
+op=dataset.rollback target=tank/media/docs@latest result=done
+op=dataset.rollback target=tank/media/docs@before result=done
+op=dataset.destroy target=tank/media/busy result=command_failed
+"""),
+        counted={
+            "op=dataset.compare dataset=tank/media/docs result=done": 2,
+            "op=dataset.restore result=done": 1,
+        },
+    ),
+    "keys": Expected(
+        writes=lines("""
+zfs create -o encryption=on -o keyformat=passphrase -o keylocation=prompt -- tank/media/private
+zfs unload-key -- tank/media/private
+zfs load-key -- tank/media/private
+zfs change-key -o keyformat=passphrase -o keylocation=prompt -- tank/media/private
+zfs unload-key -- tank/media/private
+zfs load-key -- tank/media/private
+zfs load-key -L file://validated -- tank/media/key-file
+"""),
+        properties=["> tank/media/private\tkeylocation\tprompt\tlocal"],
+        features=activated("feature@encryption"),
+        logged=lines("""
+op=dataset.create dataset=tank/media/private type=filesystem result=done
+op=dataset.unload-key dataset=tank/media/private result=key_unchanged
+op=dataset.change-key dataset=tank/media/private result=done
+op=dataset.load-key dataset=tank/media/key-file result=unsafe_key_file
+op=dataset.load-key dataset=tank/media/key-file result=done
+"""),
+        counted={
+            "op=dataset.load-key dataset=tank/media/private result=key_unchanged": 2
+        },
+    ),
+    # The three interrupted snapshots end inside a harness step; the browser checks them.
+    "interruption": Expected(
+        counted={
+            "op=dataset.snapshot dataset=tank/media/photos targets=1 result=busy": 3
+        },
+        helper_stops=0,
+    ),
+}
+
+
+def command(line):
+    """A pool history line without its time and with the validated key descriptor hidden."""
+    line = re.sub(r"^> [0-9.:-]+ ", "", line)
+    return re.sub(r"file:///proc/[0-9]+/fd/[0-9]+", "file://validated", line)
+
+
+def checker(scenario):
+    expected = EXPECTED[scenario]
+
+    def check(report):
+        check_report(report, expected)
+
+    return check
+
+
+def check_report(report, expected):
+    with expect("zfsui ran until it was stopped, and stopped cleanly"):
+        assert report["running_until_stop"] is True
+        equal(report["exit_after_sigterm"], 0)
+        equal(report["restart_exits"], [0] * expected.server_restarts)
+        equal(report["helper_exits"], [0] * expected.helper_stops)
+
+    with expect("every harness step ran"):
+        equal(report["unused_steps"], [])
+
+    with expect("only zfsui's reviewed commands changed storage"):
+        equal(report["drift"], [])
+        assert report["storage_unchanged"] is True
+        equal([command(line) for line in report["allowed_writes"]], expected.writes)
+        equal(report["allowed_properties"], expected.properties)
+        equal(report["allowed_features"], expected.features)
+
+    with expect("no watched file changed"):
+        equal(report["changed_files"], [])
+
+    with expect("no secret was logged"):
+        assert report["password_logged"] is False and report["key_logged"] is False
+
+    with expect("zfsui made no outgoing connection"):
+        assert report["traced_calls"] > 0
+        equal(report["outgoing"], 0)
+
+    with expect("the helper logged each operation"):
+        log = report["helper_log"]
+        equal([entry for entry in expected.logged if entry not in log], [])
+        for entry, count in expected.counted.items():
+            equal((entry, log.count(entry)), (entry, count))

@@ -3,3 +3,4 @@
 /target/
 /tests/oidc-lab/target/
 /mutants.out*/
+__pycache__/

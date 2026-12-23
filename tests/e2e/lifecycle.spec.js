@@ -1,5 +1,6 @@
-const { expect } = require("@playwright/test");
-const { restore } = require("./restore");
+// Comparison, file restore, destruction and rollback, without scripts.
+const { test, expect } = require("@playwright/test");
+const { signIn, step } = require("./guest");
 
 async function preview(page, dataset, action, snapshot, recursive = false) {
   await page.goto(`/datasets/${dataset}`);
@@ -20,7 +21,68 @@ async function blocked(page, message) {
   await expect(page.getByRole("button", { name: "Apply" })).toHaveCount(0);
 }
 
-async function destructive(page, step) {
+async function previewRestore(page, path, name) {
+  await page.goto("/datasets/tank/media/docs");
+  const form = page.locator('[data-form="restore"]');
+  await form
+    .getByLabel("Restore from snapshot")
+    .selectOption("tank/media/docs@recovery");
+  await form.getByLabel("File path relative to the snapshot").fill(path);
+  await form.getByLabel("New filename in the same directory").fill(name);
+  await form.getByRole("button", { name: "Preview file restore" }).click();
+}
+
+async function refused(page, reason) {
+  await expect(page.getByRole("alert")).toContainText(reason);
+  await expect(page.getByRole("button", { name: "Apply" })).toHaveCount(0);
+}
+
+async function restore(page) {
+  for (const [source, target, reason] of [
+    ["remove-me", "sample.txt", "destination already exists"],
+    ["link", "restore-link", "Could not safely open"],
+    ["project", "restore-directory", "Could not safely open"],
+    ["privileged", "restore-privileged", "setuid or setgid"],
+    ["huge", "restore-huge", "exceeds the 1 GiB restore limit"],
+    ["project/file", "restore-crossing", "mount crossings"],
+    ["closed/file", "restore-closed", "cannot create files in the target"],
+  ]) {
+    await previewRestore(page, source, target);
+    await refused(page, reason);
+  }
+  await previewRestore(page, "../sample.txt", "restore-outside");
+  await expect(page.locator("body")).toContainText("Do not use absolute paths");
+  await expect(page.getByRole("button", { name: "Apply" })).toHaveCount(0);
+
+  await previewRestore(page, "remove-me", "race");
+  await expect(page.locator("ul[data-state]")).toContainText(
+    "Target in the live filesystem: race",
+  );
+  step("restore-race");
+  await page.getByRole("button", { name: "Apply" }).click();
+  await refused(page, "destination already exists");
+
+  await previewRestore(page, "remove-me", "remove-me.restored");
+  await expect(page.locator("ul[data-state]")).toContainText(
+    "Size: 13 B (13 bytes)",
+  );
+  await page.getByRole("button", { name: "Apply" }).click();
+  await expect(page.locator("h1")).toHaveText(
+    "Done: restore remove-me as remove-me.restored",
+  );
+  await expect(page.locator("main")).toContainText("verified 13 bytes");
+  const root = step("observe").restored;
+  expect(root.copy).toBe("saved report\n");
+  expect(root.race).toBe("not replaced\n");
+  expect(root.copy_stat).toBe(root.snapshot_stat);
+}
+
+test("comparison, restore, destruction and rollback match native state", async ({
+  browser,
+}) => {
+  test.setTimeout(240000);
+  const page = await browser.newPage({ javaScriptEnabled: false });
+  await signIn(page);
   const media = "tank/media";
   const old = `${media}/old`;
   const docs = `${media}/docs`;
@@ -31,7 +93,6 @@ async function destructive(page, step) {
   const state = page.locator("ul[data-state]");
   const alert = page.getByRole("alert");
   const heading = page.locator("h1");
-  step("lifecycle-setup");
 
   await page.goto(`/datasets/${docs}`);
   const comparison = page.locator('[data-form="compare"]');
@@ -56,7 +117,7 @@ async function destructive(page, step) {
   await expect(state).toContainText("Modified: sample.txt");
   await expect(page.getByRole("button", { name: "Apply" })).toHaveCount(0);
 
-  await restore(page, step);
+  await restore(page);
 
   await preview(page, media, "destroy-snapshot", `${media}@browser`);
   await blocked(page, `dependent clones: ${media}/check`);
@@ -91,7 +152,7 @@ async function destructive(page, step) {
 
   await preview(page, media, "destroy-snapshot", clean, true);
   await expect(state).not.toContainText(child);
-  step("lifecycle-add-snapshot");
+  step("add-snapshot");
   await apply(page, clean);
   await expect(alert).toContainText("changed after the preview");
   const stillThere = step("observe").snapshots.datasets;
@@ -113,16 +174,16 @@ async function destructive(page, step) {
   );
   await apply(page, latest);
   await expect(heading).toHaveText(`Done: roll back to ${latest}`);
-  const latestResult = step("lifecycle-release");
+  const latestResult = step("release");
   expect(latestResult.rollback).toBe("latest\n");
   expect(latestResult.snapshots.datasets[latest]).toBeDefined();
 
   await preview(page, docs, "rollback", before);
   await expect(state).toContainText(`Remove snapshot: ${latest}`);
-  step("lifecycle-add-bookmark");
+  step("add-bookmark");
   await apply(page, before);
   await blocked(page, `Would remove replication bookmarks: ${docs}#send`);
-  const intact = step("lifecycle-remove-bookmark");
+  const intact = step("remove-bookmark");
   expect(intact.rollback).toBe("latest\n");
   expect(intact.snapshots.datasets[latest]).toBeDefined();
   await preview(page, docs, "rollback", before);
@@ -135,9 +196,6 @@ async function destructive(page, step) {
   await preview(page, `${media}/busy`, "destroy-dataset");
   await apply(page, `${media}/busy`);
   await expect(alert).toContainText("zfs reported a failure");
-  expect(
-    step("lifecycle-unbusy").datasets.datasets[`${media}/busy`],
-  ).toBeDefined();
-}
-
-module.exports = { destructive };
+  expect(step("observe").datasets.datasets[`${media}/busy`]).toBeDefined();
+  await page.close();
+});

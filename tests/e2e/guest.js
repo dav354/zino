@@ -1,0 +1,98 @@
+// Shared by every scenario that runs against the Debian guest.
+const fs = require("node:fs");
+const { execFileSync } = require("node:child_process");
+const { expect } = require("@playwright/test");
+
+const user = process.env.ZFSUI_USER;
+const password = process.env.ZFSUI_PASSWORD;
+
+// `zpool list -jp` run as root in the guest; byte counts stay decimal strings.
+const reference = JSON.parse(
+  fs.readFileSync(process.env.ZFSUI_REFERENCE, "utf8"),
+);
+const pools = Object.values(reference.pools).map((pool) => ({
+  guid: pool.pool_guid,
+  name: pool.name,
+  health: pool.properties.health.value,
+  size_bytes: pool.properties.size.value,
+  allocated_bytes: pool.properties.allocated.value,
+  free_bytes: pool.properties.free.value,
+}));
+const byteFields = ["size_bytes", "allocated_bytes", "free_bytes"];
+
+// Same rule as the server: binary units with one decimal.
+function iec(text) {
+  const bytes = Number(text);
+  if (bytes < 1024) return `${bytes} B`;
+  const units = ["KiB", "MiB", "GiB", "TiB", "PiB", "EiB"];
+  let value = bytes / 1024;
+  let unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit += 1;
+  }
+  return `${value.toFixed(1)} ${units[unit]}`;
+}
+
+async function signIn(page) {
+  await page.goto("/login");
+  await page.getByLabel(/Password for/).fill(password);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page).toHaveURL(/\/$/);
+}
+
+// Ask the guest harness for one fixed step; it answers with root readings.
+function step(name) {
+  const script =
+    'printf "%s\\n" "$1" >"$2.in" && IFS= read -r line <"$2.out" && printf "%s" "$line"';
+  const out = execFileSync(
+    "bash",
+    ["-c", script, "step", name, process.env.ZFSUI_CONTROL],
+    {
+      encoding: "utf8",
+      timeout: 120_000,
+    },
+  );
+  const reading = JSON.parse(out);
+  expect(reading.step).toBe(name);
+  return reading;
+}
+
+async function inventory(page) {
+  const response = await page.request.get("/api/v1/inventory");
+  return { status: response.status(), body: await response.json() };
+}
+
+async function tasks(page) {
+  const response = await page.request.get("/api/v1/tasks");
+  expect(response.status()).toBe(200);
+  const body = await response.json();
+  expect(body.error).toBeNull();
+  return body;
+}
+
+// Same rule as the server: UTC with second precision.
+const utc = (seconds) =>
+  new Date(Number(seconds) * 1000).toISOString().replace(".000Z", "Z");
+
+async function previewSnapshot(page, name, recursive) {
+  const form = page.locator('[data-form="snapshot"]');
+  await form.locator('input[name="name"]').fill(name);
+  if (recursive) await form.locator('input[name="recursive"]').check();
+  await form.getByRole("button", { name: "Preview snapshot" }).click();
+}
+
+module.exports = {
+  byteFields,
+  iec,
+  inventory,
+  password,
+  pools,
+  previewSnapshot,
+  reference,
+  signIn,
+  step,
+  tasks,
+  user,
+  utc,
+};

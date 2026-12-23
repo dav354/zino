@@ -1,0 +1,401 @@
+"""Browser scenarios. Each starts from a fresh guest and prepares its own storage.
+
+The Playwright file with the same name drives the steps.
+"""
+
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+from harness import (
+    GRANT,
+    MEDIA,
+    POOLS,
+    SEED,
+    TOOLS,
+    ZFSUI,
+    Lab,
+    as_user,
+    document,
+    exit_code,
+    output,
+    prepare_media,
+    run,
+    spawn_in,
+    start_scrub,
+    terminate,
+    wait_until,
+    words,
+)
+
+
+def fill_pool():
+    """Enough data that the throttled disk keeps a scrub running for minutes."""
+    run("zfs create -o mountpoint=/mnt/fill tank/fill")
+    with Path("/mnt/fill/data").open("wb") as file:
+        file.writelines(os.urandom(1 << 20) for _ in range(512))
+    run("zpool sync tank")
+
+
+class Explorer(Lab):
+    """Reading, sign-in, stale data and native work, with zfsui in read-only mode."""
+
+    SERVE = "--read-only"
+    WRITES = False
+
+    def step_inventory(self):
+        run("zfs set compression=lz4 tank")
+        run(f"zfs create -o mountpoint={MEDIA} -o quota=128M tank/media")
+        run("zfs create -u tank/media/photos")
+        run("zfs create -V 32M tank/volume")
+        mirror = "mirror /dev/vdc /dev/vdd"
+        run(f"zpool create -o compatibility=legacy -m none archive {mirror}")
+        run("zpool offline -f archive /dev/vdd")
+
+    def step_change(self):
+        run("zfs set compression=zstd tank/media")
+        run("zfs snapshot -- tank@root tank/media@external tank/volume@external")
+
+    def step_remove(self):
+        run("zfs destroy tank/media/photos")
+
+    def step_deny(self):
+        Path("/dev/zfs").chmod(0o600)
+
+    def step_allow(self):
+        Path("/dev/zfs").chmod(0o666)
+
+    def step_scrub(self):
+        fill_pool()
+        start_scrub()
+
+    def step_restart(self):
+        self.stop_server()
+        self.local_commands(self.status_commands)
+        self.start_server()
+
+    def status_commands(self):
+        self.local("status", "alice", f"{ZFSUI} status")
+        # Scrub progress changes allocation each sync, so read root right after.
+        self.cli["root_list"] = document(POOLS)
+        self.local("tasks", "alice", f"{ZFSUI} tasks")
+        self.local("root", "root", f"{ZFSUI} status")
+
+    def step_pause(self):
+        run("zpool scrub -p tank")
+        self.local_commands(self.follow_commands)
+
+    def follow_commands(self):
+        self.local("tasks", "alice", f"{ZFSUI} tasks")
+        follow = f"timeout --preserve-status -s INT 6 {ZFSUI} tasks follow"
+        self.local("follow", "alice", follow)
+
+    def step_resume(self):
+        run("zpool scrub tank")
+
+    def step_journal(self):
+        run("usermod -aG systemd-journal alice")
+        self.stop_server()
+        self.start_server()
+
+    def step_unit(self):
+        run("zpool scrub -s tank")
+        run("systemctl start --no-block zfs-scrub@tank.service")
+        time.sleep(2)
+
+    def step_empty(self):
+        run("systemctl stop zfs-scrub@tank.service")
+        run("zpool export -a")
+
+
+class Maintenance(Lab):
+    """Scrub and TRIM through the helper, and who may talk to it."""
+
+    def prepare(self):
+        # The browser starts from an idle pool with one cancelled scrub.
+        fill_pool()
+        run("zpool scrub tank")
+        run("zpool scrub -s tank")
+
+    def step_helper(self):
+        self.start_helper()
+
+    def step_ssh_resume(self):
+        start_scrub()
+
+    def step_peer(self):
+        self.local_commands(self.peer_commands)
+
+    # Other accounts and root on alice's helper socket (ADR 0022).
+    def peer_commands(self):
+        for user in ("bob", "root", "alice"):
+            self.local(
+                f"peer-{user}", user, f"/usr/bin/python3 {TOOLS}/peer.py {self.socket}"
+            )
+
+    def step_helper_ro(self):
+        self.stop_helper()
+        self.start_helper("--read-only")
+
+    def step_helper_stop(self):
+        self.stop_helper()
+
+
+class Granted(Lab):
+    """A running helper that may change tank/media and its descendants."""
+
+    def prepare(self):
+        prepare_media()
+
+    def start(self):
+        super().start()
+        self.start_helper(GRANT)
+
+
+class Datasets(Granted):
+    """Snapshots, properties, creation and clones inside the grant."""
+
+    def prepare(self):
+        super().prepare()
+        # A sibling shares the name prefix of the grant.
+        run("zfs create tank/media-old")
+        run("zfs snapshot -- tank/media/photos@taken")
+
+    def step_plan(self):
+        self.local_commands(self.plan_commands)
+
+    # Previews as an SSH user would run them, next to the browser; root is refused.
+    def plan_commands(self):
+        plan = f"{ZFSUI} plan"
+        self.local("plan-scrub", "alice", f"{plan} scrub start tank")
+        self.local("plan-inherit", "alice", f"{plan} inherit tank/media compression")
+        self.local(
+            "plan-taken", "alice", f"{plan} snapshot tank/media@taken --recursive"
+        )
+        self.local("plan-root", "root", f"{plan} scrub start tank")
+
+    def step_ssh_atime(self):
+        run("zfs set atime=on tank")
+
+    def step_replace_root(self):
+        run("zfs rename tank/media tank/moved")
+        run("zfs create tank/media")
+
+
+class Lifecycle(Granted):
+    """Comparison, file restore, destruction and rollback."""
+
+    def prepare(self):
+        super().prepare()
+        run("zfs snapshot -- tank/media@browser")
+        run("zfs clone -- tank/media@browser tank/media/check")
+        run("zfs create tank/media/old")
+        run("zfs snapshot tank/media/old@one")
+        run("zfs snapshot tank/media/old@two")
+        self.prepare_docs()
+        run("zfs create tank/media/marked")
+        run("zfs snapshot tank/media/marked@replicate")
+        run("zfs bookmark tank/media/marked@replicate tank/media/marked#send")
+        run("zfs create tank/media/deferred")
+        run("zfs snapshot tank/media/deferred@send")
+        run("zfs clone tank/media/deferred@send tank/media/last-clone")
+        run("zfs destroy -d tank/media/deferred@send")
+        run("zfs snapshot tank/media@clean")
+        run("zfs create tank/media/busy")
+        self.busy = spawn_in(MEDIA / "busy")
+
+    def prepare_docs(self):
+        docs = MEDIA / "docs"
+        run("zfs create tank/media/docs")
+        # Restores need a directory that alice could write herself (ADR 0025).
+        shutil.chown(docs, "alice", "alice")
+        (docs / "closed").mkdir()
+        (docs / "closed/file").touch()
+        (docs / "sample.txt").write_text("before\n")
+        saved = docs / "remove-me"
+        saved.write_text("saved report\n")
+        shutil.chown(saved, "alice", "alice")
+        saved.chmod(0o640)
+        os.utime(saved, ns=(saved.stat().st_atime_ns, 1600000000_123456789))
+        for name in ("from-name", "privileged"):
+            (docs / name).touch()
+        (docs / "privileged").chmod(0o4755)
+        (docs / "link").symlink_to("/etc/passwd")
+        with (docs / "huge").open("wb") as file:
+            file.truncate(1073741825)
+        (docs / "project").mkdir()
+        (docs / "project/file").touch()
+        run("zfs snapshot tank/media/docs@before")
+        run("zfs snapshot tank/media/docs@recovery")
+        run(f"mount -t tmpfs -o size=1m tmpfs {docs}/project")
+        (docs / "sample.txt").write_text("latest\n")
+        (docs / "added name").touch()
+        saved.unlink()
+        (docs / "from-name").rename(docs / "to-name")
+        run("zfs snapshot tank/media/docs@latest")
+        (docs / "sample.txt").write_text("live\n")
+        run("zfs hold keep tank/media/docs@latest")
+
+    def step_restore_race(self):
+        run(f"umount {MEDIA}/docs/project")
+        (MEDIA / "docs/race").write_text("not replaced\n")
+
+    def step_add_snapshot(self):
+        run("zfs snapshot tank/media/photos@clean")
+
+    def step_release(self):
+        run("zfs release keep tank/media/docs@latest")
+
+    def step_add_bookmark(self):
+        run("zfs bookmark tank/media/docs@latest tank/media/docs#send")
+
+    def step_remove_bookmark(self):
+        run("zfs destroy tank/media/docs#send")
+
+    def finish(self):
+        terminate(self.busy)
+        super().finish()
+
+
+class Keys(Granted):
+    """Encryption with passphrases and a key file, looking for leaked key material."""
+
+    KEY = Path("/run/zfsui-keys/passphrase")
+
+    def start(self):
+        super().start()
+        self.trace_helper()
+
+    def step_busy(self):
+        self.busy = spawn_in(MEDIA / "private")
+
+    def step_unbusy(self):
+        terminate(self.busy)
+
+    def step_file_setup(self):
+        self.KEY.parent.mkdir(mode=0o700)
+        self.KEY.touch(mode=0o600)
+        self.KEY.write_text((SEED / "key-input").read_text().splitlines()[0] + "\n")
+        run(
+            "zfs create -o encryption=on -o keyformat=passphrase "
+            f"-o keylocation=file://{self.KEY} tank/media/key-file"
+        )
+        run("zfs unmount tank/media/key-file")
+        run("zfs unload-key tank/media/key-file")
+        self.KEY.chmod(0o644)
+
+    def step_file_mode(self):
+        self.KEY.chmod(0o400)
+
+    def finish(self):
+        super().finish()
+        self.finish_trace(self.key_tracer)
+
+
+SLOW = Path("/opt/slow")  # /run is noexec.
+WRAPPER = f"""\
+#!/bin/bash
+if [[ ${{1-}} == snapshot ]]; then
+    echo $$ >{SLOW}/started
+    until [[ -e {SLOW}/release ]]; do sleep 0.1; done
+fi
+exec {SLOW}/zfs "$@"
+"""
+
+
+class Interruption(Lab):
+    """A native write outlives its helper and keeps the next one from writing (ADR 0035)."""
+
+    def prepare(self):
+        prepare_media()
+
+    def start(self):
+        super().start()
+        # From here on `zfs snapshot` waits until the harness releases it.
+        SLOW.mkdir()
+        shutil.copy2("/usr/sbin/zfs", SLOW / "zfs")
+        (SLOW / "wrapper").write_text(WRAPPER)
+        (SLOW / "wrapper").chmod(0o755)
+        run(f"mount --bind {SLOW}/wrapper /usr/sbin/zfs")
+        self.start_terminal()
+
+    # The helper on a real terminal, so that Ctrl-C and a closed window can be tested.
+    def start_terminal(self):
+        helper = as_user("alice", f"sudo -n {ZFSUI} helper {GRANT}")
+        with self.HELPER_LOG.open("ab") as log:
+            self.terminal = subprocess.Popen(
+                [sys.executable, str(SEED / "terminal.py"), *helper],
+                stdout=log,
+                stderr=subprocess.STDOUT,
+            )
+        # A killed helper leaves its socket file behind, so ask for an answer instead.
+        hello = words(f"{sys.executable} {TOOLS}/peer.py {self.socket}")
+        wait_until(
+            "a helper that answers",
+            lambda: (
+                subprocess.run(hello, stdout=subprocess.DEVNULL, check=False).returncode
+                == 0
+            ),
+            delay=0.2,
+        )
+
+    @staticmethod
+    def helper_pids():
+        found = output(f"pgrep -f '^{ZFSUI} helper {GRANT}$'", check=False)
+        return [int(pid) for pid in found.split()]
+
+    @staticmethod
+    def native_write():
+        return int((SLOW / "started").read_text())
+
+    def interrupt(self, stop):
+        """Stop the helper while its native write waits, then start another one."""
+        started = SLOW / "started"
+        wait_until(
+            "the native write", lambda: started.exists() and started.read_text(), 100
+        )
+        write = self.native_write()
+        stop()
+        exit_code(self.terminal)
+        wait_until("the helper to stop", lambda: not self.helper_pids())
+        os.kill(write, 0)
+        self.start_terminal()
+
+    def step_ctrl_c(self):
+        self.interrupt(lambda: self.terminal.send_signal(signal.SIGUSR1))
+
+    def step_close(self):
+        self.interrupt(self.terminal.kill)
+
+    def step_kill(self):
+        def kill_helper():
+            for pid in self.helper_pids():
+                os.kill(pid, signal.SIGKILL)
+
+        self.interrupt(kill_helper)
+
+    def step_release(self):
+        process = Path(f"/proc/{self.native_write()}")
+        (SLOW / "release").touch()
+        wait_until("the native write to end", lambda: not process.exists(), 100)
+        (SLOW / "release").unlink()
+        (SLOW / "started").unlink()
+
+    def finish(self):
+        self.terminal.send_signal(signal.SIGUSR1)
+        exit_code(self.terminal)
+        run("umount /usr/sbin/zfs")
+
+
+SCENARIOS = {
+    "explorer": Explorer,
+    "maintenance": Maintenance,
+    "datasets": Datasets,
+    "lifecycle": Lifecycle,
+    "keys": Keys,
+    "interruption": Interruption,
+}

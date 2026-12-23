@@ -6,7 +6,7 @@ const demoURL = "http://127.0.0.1:18082";
 
 module.exports = defineConfig({
   testDir: __dirname,
-  testMatch: guest ? "explorer.spec.js" : "demo.spec.js",
+  testMatch: guest ? `${process.env.ZFSUI_SCENARIO}.spec.js` : "demo.spec.js",
   outputDir: process.env.ZFSUI_OUTPUT || "../../target/playwright",
   webServer: guest
     ? undefined

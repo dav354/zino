@@ -2,7 +2,7 @@
 
 ## Checks
 
-- `nix develop -c just fmt`, `nix develop -c just check` and `git diff --check` on x86_64 Linux: 145 Rust tests, fixture checks including [the metrics check](../../../../tests/fixtures/metrics.jq), Clippy, formatting and 14 strict OpenSpec validations passed. Nix omitted aarch64 Linux.
+- `nix develop -c just fmt`, `nix develop -c just check` and `git diff --check` on x86_64 Linux: 145 Rust tests, fixture checks including [the metrics check](../../../../tests/checks/metrics.py), Clippy, formatting and 14 strict OpenSpec validations passed. Nix omitted aarch64 Linux.
 - `nix develop .#lab -c playwright test --config tests/e2e/playwright.config.js` after `cargo build --locked`: 14 local Chromium tests passed. The first run failed because `main tbody tr` now also matched the metric tables; pool rows are selected with `tr[data-pool]`.
 - `nix develop .#lab -c bash tests/vm/capture.sh metrics` ran three times. The second run showed that udev reads every device at boot, so I/O since boot did not hide `fd0` and `sr0` as described during review. The maintainer chose to omit removable devices; the third run recorded the `removable` flags and became the [fixture](../../../../tests/fixtures/debian-13/openzfs-2.3.9/metrics.json).
 - `nix develop .#lab -c bash tests/vm/capture.sh e2e`: all 16 Chromium tests and all 12 harness steps passed in the Debian 13 guest. Both restarts and the final SIGTERM exited 0, with no storage drift, no changed watched files and no outgoing IP connections among 614 traced calls after the listener started. The previous run failed in the test itself: its expected disk list ignored the removable flag and still contained `fd0` and `sr0`, which the dashboard had correctly left out.
