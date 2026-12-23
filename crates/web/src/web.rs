@@ -37,6 +37,7 @@ use zino_core::dataset::{observe_dependencies, observe_snapshots};
 use zino_core::discovery::{Discovery, Memory, discover};
 use zino_core::query::Runner;
 use zino_core::reason::Reason;
+use zino_helper::MAX_REQUEST;
 use zino_system::metrics::{Metrics, Proc, Range, Reader, unix_now};
 
 pub use zino_core::format::{iec, rfc3339};
@@ -296,7 +297,8 @@ pub fn router<R: Runner, V: Verifier>(app: Arc<App<R, V>>) -> Router {
         .merge(assets::routes())
         .with_state(app);
     routes
-        .layer(DefaultBodyLimit::max(4096))
+        // A selection of snapshots may fill a helper request.
+        .layer(DefaultBodyLimit::max(MAX_REQUEST))
         .layer(middleware::from_fn_with_state(port, guard))
 }
 

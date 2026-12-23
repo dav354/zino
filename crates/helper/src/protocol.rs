@@ -17,7 +17,8 @@ use zino_core::smart::Smart;
 pub const VERSION: u32 = 1;
 pub const DATASET_VERSION: u32 = 2;
 pub const DISK_VERSION: u32 = 3;
-pub(super) const MAX_REQUEST: u64 = 4096;
+/// Room for a plan that names several hundred datasets.
+pub const MAX_REQUEST: usize = 64 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -229,7 +230,7 @@ pub fn fits_apply(request: &impl Serialize, needs_passphrase: bool) -> bool {
     };
     // Count instead of serializing into a buffer that could keep a passphrase.
     let mut size = zino_core::secret::Count::default();
-    serde_json::to_writer(&mut size, request).is_ok() && size.0 + extra < MAX_REQUEST as usize
+    serde_json::to_writer(&mut size, request).is_ok() && size.0 + extra < MAX_REQUEST
 }
 
 /// The subtree `--datasets` grants, bound to the identities read at startup.
@@ -307,7 +308,8 @@ mod tests {
         let longest: Passphrase =
             serde_json::from_value("x".repeat(Passphrase::MAX_BYTES).into()).unwrap();
         let mut outcomes = Vec::new();
-        for length in 0..MAX_REQUEST as usize {
+        // Only near the limit does the reserve decide.
+        for length in MAX_REQUEST - 4 * Passphrase::MAX_BYTES..MAX_REQUEST {
             let plan = |passphrase| WithPassphrase {
                 plan: "x".repeat(length),
                 passphrase,

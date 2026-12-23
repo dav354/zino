@@ -3,6 +3,7 @@
 use super::*;
 use common::helper::{ENCRYPTED, key_query, key_reading, key_request, set_passphrase};
 use zino_core::change::{Destructive, DestructiveAction};
+use zino_helper::MAX_REQUEST;
 
 /// Send `body` and keep the connection open; return the log entry.
 async fn send(root: &Fake, grants: Grants, body: &[u8]) -> String {
@@ -68,7 +69,7 @@ async fn the_log_tells_a_rollback_from_a_destroy() {
 #[tokio::test]
 async fn a_request_fits_exactly_when_the_helper_can_read_it() {
     // The limit includes the newline.
-    for (bytes, fits) in [(4096, true), (4097, false)] {
+    for (bytes, fits) in [(MAX_REQUEST, true), (MAX_REQUEST + 1, false)] {
         let mut request = Request::apply(Op::ScrubStart, "", observed("idle"));
         let empty = serde_json::to_vec(&request).unwrap().len() + 1;
         request.pool = Some("x".repeat(bytes - empty));
@@ -83,7 +84,7 @@ async fn a_request_fits_exactly_when_the_helper_can_read_it() {
 
 #[tokio::test]
 async fn an_answer_above_the_limit_is_not_sent() {
-    const LIMIT: usize = 16 * 1024;
+    const LIMIT: usize = MAX_REQUEST;
     for (bytes, delivered) in [(LIMIT, true), (LIMIT + 1, false)] {
         // No pool can have this name, but the answer still repeats the grant.
         let answer = |name: String| {

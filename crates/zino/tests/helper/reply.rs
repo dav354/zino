@@ -3,6 +3,7 @@
 use super::*;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixListener;
+use zino_helper::MAX_REQUEST;
 
 /// What `serve` makes of a peer that answers `request` with these bytes.
 async fn answer<T: helper::Operation>(
@@ -105,8 +106,8 @@ async fn an_answer_ends_with_a_newline_within_the_limit() {
     let padded = |bytes: usize| format!("{}{}\n", both(), " ".repeat(bytes));
     let unfinished = both().to_string();
     for (case, body, read) in [
-        ("a long answer", padded(15 * 1024), true),
-        ("one above the limit", padded(16 * 1024), false),
+        ("a long answer", padded(MAX_REQUEST - 1024), true),
+        ("one above the limit", padded(MAX_REQUEST), false),
         ("one cut off", unfinished, false),
     ] {
         assert_eq!(

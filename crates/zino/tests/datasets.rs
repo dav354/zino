@@ -320,10 +320,10 @@ async fn invalid_or_taken_snapshots_get_no_plan() {
 async fn a_snapshot_plan_must_fit_one_helper_request() {
     let lab = start(Helper::Granting(Some(media())));
     let cookie = session(&lab.router).await;
-    // Sixty long-named children do not.
+    // Nine hundred long-named children do not.
     lab.recorder.edit(Query::DatasetList, |doc| {
         let template = doc["datasets"]["tank/media/photos"].clone();
-        for i in 0..60 {
+        for i in 0..900 {
             let name = format!("tank/media/{i:0>40}");
             let mut child = template.clone();
             child["name"] = json!(name);

@@ -28,7 +28,8 @@ pub use lock::{WriteLock, Writing};
 pub use protocol::fits_apply;
 use protocol::{DATASET_VERSION, DISK_VERSION, VERSION};
 pub use protocol::{
-    DatasetOp, DatasetRequest, DiskRequest, Grant, Payload, Request, Response, WithPassphrase, fits,
+    DatasetOp, DatasetRequest, DiskRequest, Grant, MAX_REQUEST, Payload, Request, Response,
+    WithPassphrase, fits,
 };
 pub use socket::{
     Listen, SOCKET_DIR, StartError, Unreachable, answer, bind, call, serve, socket_path,

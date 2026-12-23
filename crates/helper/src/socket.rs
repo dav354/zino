@@ -29,7 +29,8 @@ use zino_core::maintenance::{Op, valid_pool_name};
 
 pub const SOCKET_DIR: &str = "/run/zino";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
-pub(super) const MAX_REPLY: u64 = 16 * 1024;
+/// An answer lists the datasets of its request again.
+pub(super) const MAX_REPLY: u64 = MAX_REQUEST as u64;
 /// Longer than a few bounded native readings.
 pub(super) const CLIENT_TIMEOUT: Duration = Duration::from_secs(40);
 /// How long `serve` waits for a write before calling its outcome unknown (ADR 0030).
@@ -183,7 +184,7 @@ async fn respond(
         .await;
     };
     // The request may carry a passphrase, so it lives in one buffer that is wiped on drop.
-    let mut line = Wiped::with_capacity(MAX_REQUEST as usize);
+    let mut line = Wiped::with_capacity(MAX_REQUEST);
     let got = tokio::time::timeout(REQUEST_TIMEOUT, read_line(&mut read, &mut line.0)).await;
     let Ok(Ok(Some(end))) = got else {
         let response = refusal(listen.read_only, Reason::BadRequest);
@@ -383,7 +384,7 @@ pub async fn call<T: Operation>(
             .await
             .map_err(|_| Unreachable::NotRunning)?;
         // The request may carry a passphrase; reserve once so serializing never reallocates.
-        let mut body = Wiped::with_capacity(MAX_REQUEST as usize + 1);
+        let mut body = Wiped::with_capacity(MAX_REQUEST + 1);
         serde_json::to_writer(&mut body.0, request).map_err(|_| Unreachable::NoAnswer)?;
         body.0.push(b'\n');
         stream

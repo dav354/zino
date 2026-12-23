@@ -277,7 +277,7 @@ async fn oversized_plans_are_detected_before_sending_and_refused_on_the_socket()
     let small = DatasetRequest::new(media(), DatasetOp::Snapshot(media_tree("daily")));
     assert!(helper::fits(&small));
     let mut big = media_tree("daily");
-    big.targets = (0..60)
+    big.targets = (0..900)
         .map(|i| target(&format!("tank/media/{i:0>40}"), "1"))
         .collect();
     let big = DatasetRequest::new(media(), DatasetOp::Snapshot(big));
