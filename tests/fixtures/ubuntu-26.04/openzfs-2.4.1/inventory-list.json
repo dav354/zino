@@ -1,0 +1,101 @@
+{
+  "output_version": {
+    "command": "zpool list",
+    "vers_major": 0,
+    "vers_minor": 1
+  },
+  "pools": {
+    "archive": {
+      "name": "archive",
+      "type": "POOL",
+      "state": "DEGRADED",
+      "pool_guid": "15244124834473859183",
+      "txg": "6",
+      "spa_version": "5000",
+      "zpl_version": "5",
+      "properties": {
+        "guid": {
+          "value": "15244124834473859183",
+          "source": {
+            "type": "NONE",
+            "data": "-"
+          }
+        },
+        "health": {
+          "value": "DEGRADED",
+          "source": {
+            "type": "NONE",
+            "data": "-"
+          }
+        },
+        "size": {
+          "value": "1006632960",
+          "source": {
+            "type": "NONE",
+            "data": "-"
+          }
+        },
+        "allocated": {
+          "value": "268288",
+          "source": {
+            "type": "NONE",
+            "data": "-"
+          }
+        },
+        "free": {
+          "value": "1006364672",
+          "source": {
+            "type": "NONE",
+            "data": "-"
+          }
+        }
+      }
+    },
+    "tank": {
+      "name": "tank",
+      "type": "POOL",
+      "state": "ONLINE",
+      "pool_guid": "7449983537518488698",
+      "txg": "4",
+      "spa_version": "5000",
+      "zpl_version": "5",
+      "properties": {
+        "guid": {
+          "value": "7449983537518488698",
+          "source": {
+            "type": "NONE",
+            "data": "-"
+          }
+        },
+        "health": {
+          "value": "ONLINE",
+          "source": {
+            "type": "NONE",
+            "data": "-"
+          }
+        },
+        "size": {
+          "value": "1006632960",
+          "source": {
+            "type": "NONE",
+            "data": "-"
+          }
+        },
+        "allocated": {
+          "value": "356864",
+          "source": {
+            "type": "NONE",
+            "data": "-"
+          }
+        },
+        "free": {
+          "value": "1006276096",
+          "source": {
+            "type": "NONE",
+            "data": "-"
+          }
+        }
+      }
+    }
+  }
+}

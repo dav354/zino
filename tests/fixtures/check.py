@@ -24,10 +24,26 @@ from checks import (
 )
 
 GUEST = HERE / "debian-13" / "openzfs-2.3.9"
+UBUNTU = HERE / "ubuntu-26.04" / "openzfs-2.4.1"
+PROXMOX = HERE / "proxmox-9.3" / "openzfs-2.4.4"
 
 
-def load(name):
-    return json.loads((GUEST / name).read_text())
+def load(name, guest=GUEST):
+    return json.loads((guest / name).read_text())
+
+
+def load_inventory(guest):
+    return [
+        load(name, guest)
+        for name in (
+            "probes.json",
+            "inventory-list.json",
+            "inventory-status.json",
+            "inventory-features.json",
+            "inventory-datasets.json",
+            "inventory-properties.json",
+        )
+    ]
 
 
 def check_first_capture():
@@ -121,24 +137,17 @@ def check_rejections(documents):
 
 def main():
     check_first_capture()
-    documents = [
-        load(name)
-        for name in (
-            "probes.json",
-            "inventory-list.json",
-            "inventory-status.json",
-            "inventory-features.json",
-            "inventory-datasets.json",
-            "inventory-properties.json",
-        )
-    ]
+    documents = load_inventory(GUEST)
     inventory.check_inventory(*documents)
     check_rejections(documents)
     tasks.check_report(load("tasks.json"))
     metrics.check_report(load("metrics.json"))
-    helper.check_report(load("helper.json"))
-    datasets.check_report(load("datasets.json"))
-    lifecycle.check_report(load("lifecycle.json"))
+    # Proxmox VE always imports its own pool, so it has no empty inventory to check.
+    inventory.check_inventory(*load_inventory(UBUNTU))
+    for guest in (GUEST, UBUNTU, PROXMOX):
+        helper.check_report(load("helper.json", guest))
+        datasets.check_report(load("datasets.json", guest))
+        lifecycle.check_report(load("lifecycle.json", guest))
 
 
 if __name__ == "__main__":

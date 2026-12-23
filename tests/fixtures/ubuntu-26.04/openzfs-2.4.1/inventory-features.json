@@ -1,0 +1,115 @@
+{
+  "output_version": {
+    "command": "zpool get",
+    "vers_major": 0,
+    "vers_minor": 1
+  },
+  "pools": {
+    "archive": {
+      "name": "archive",
+      "type": "POOL",
+      "state": "DEGRADED",
+      "pool_guid": "15244124834473859183",
+      "txg": "6",
+      "spa_version": "5000",
+      "zpl_version": "5",
+      "properties": {
+        "guid": {
+          "value": "15244124834473859183",
+          "source": {
+            "type": "NONE",
+            "data": "-"
+          }
+        },
+        "readonly": {
+          "value": "off",
+          "source": {
+            "type": "NONE",
+            "data": "-"
+          }
+        },
+        "compatibility": {
+          "value": "legacy",
+          "source": {
+            "type": "LOCAL",
+            "data": "-"
+          }
+        },
+        "feature@lz4_compress": {
+          "value": "disabled",
+          "source": {
+            "type": "LOCAL",
+            "data": "-"
+          }
+        },
+        "feature@large_blocks": {
+          "value": "disabled",
+          "source": {
+            "type": "LOCAL",
+            "data": "-"
+          }
+        },
+        "feature@encryption": {
+          "value": "disabled",
+          "source": {
+            "type": "LOCAL",
+            "data": "-"
+          }
+        }
+      }
+    },
+    "tank": {
+      "name": "tank",
+      "type": "POOL",
+      "state": "ONLINE",
+      "pool_guid": "7449983537518488698",
+      "txg": "4",
+      "spa_version": "5000",
+      "zpl_version": "5",
+      "properties": {
+        "guid": {
+          "value": "7449983537518488698",
+          "source": {
+            "type": "NONE",
+            "data": "-"
+          }
+        },
+        "readonly": {
+          "value": "off",
+          "source": {
+            "type": "NONE",
+            "data": "-"
+          }
+        },
+        "compatibility": {
+          "value": "off",
+          "source": {
+            "type": "DEFAULT",
+            "data": "-"
+          }
+        },
+        "feature@lz4_compress": {
+          "value": "active",
+          "source": {
+            "type": "LOCAL",
+            "data": "-"
+          }
+        },
+        "feature@large_blocks": {
+          "value": "enabled",
+          "source": {
+            "type": "LOCAL",
+            "data": "-"
+          }
+        },
+        "feature@encryption": {
+          "value": "active",
+          "source": {
+            "type": "LOCAL",
+            "data": "-"
+          }
+        }
+      }
+    }
+  }
+}

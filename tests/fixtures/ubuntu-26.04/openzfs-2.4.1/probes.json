@@ -1,0 +1,129 @@
+{
+  "kernel": "7.0.0-48-generic",
+  "baseline": [
+    {
+      "argv": ["/usr/bin/id"],
+      "exit": 0,
+      "stdout": "uid=65534(nobody) gid=65534(nogroup) groups=65534(nogroup)\n",
+      "stderr": ""
+    },
+    {
+      "argv": ["/usr/sbin/zfs", "version"],
+      "exit": 0,
+      "stdout": "zfs-2.4.1-1ubuntu5.1\nzfs-kmod-2.4.1-1ubuntu5.1\n",
+      "stderr": ""
+    },
+    {
+      "argv": ["/usr/bin/stat", "-c", "%a %U %G", "/dev/zfs"],
+      "exit": 0,
+      "stdout": "666 root root\n",
+      "stderr": ""
+    }
+  ],
+  "empty": [
+    {
+      "argv": [
+        "/usr/sbin/zpool",
+        "list",
+        "-jp",
+        "-o",
+        "name,guid,health,size,allocated,free"
+      ],
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    {
+      "argv": ["/usr/sbin/zpool", "status", "-j"],
+      "exit": 0,
+      "stdout": "{\"output_version\":{\"command\":\"zpool status\",\"vers_major\":0,\"vers_minor\":1},\"pools\":{}}\n",
+      "stderr": ""
+    },
+    {
+      "argv": ["/usr/sbin/zpool", "get", "-j", "all"],
+      "exit": 0,
+      "stdout": "{\"output_version\":{\"command\":\"zpool get\",\"vers_major\":0,\"vers_minor\":1},\"pools\":{}}\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "/usr/sbin/zfs",
+        "list",
+        "-jp",
+        "-t",
+        "filesystem,volume",
+        "-o",
+        "name,guid,type,used,available,referenced,mounted,mountpoint,volsize"
+      ],
+      "exit": 0,
+      "stdout": "{\"output_version\":{\"command\":\"zfs list\",\"vers_major\":0,\"vers_minor\":1},\"datasets\":{}}\n",
+      "stderr": "no datasets available\n"
+    },
+    {
+      "argv": [
+        "/usr/sbin/zfs",
+        "get",
+        "-jp",
+        "-t",
+        "filesystem,volume",
+        "guid,compression,quota,encryption,keystatus"
+      ],
+      "exit": 0,
+      "stdout": "{\"output_version\":{\"command\":\"zfs get\",\"vers_major\":0,\"vers_minor\":1},\"datasets\":{}}\n",
+      "stderr": ""
+    }
+  ],
+  "denied": [
+    {
+      "argv": [
+        "/usr/sbin/zpool",
+        "list",
+        "-jp",
+        "-o",
+        "name,guid,health,size,allocated,free"
+      ],
+      "exit": 1,
+      "stdout": "",
+      "stderr": "Permission denied the ZFS utilities must be run as root.\n"
+    },
+    {
+      "argv": ["/usr/sbin/zpool", "status", "-j"],
+      "exit": 1,
+      "stdout": "",
+      "stderr": "Permission denied the ZFS utilities must be run as root.\n"
+    },
+    {
+      "argv": ["/usr/sbin/zpool", "get", "-j", "all"],
+      "exit": 1,
+      "stdout": "",
+      "stderr": "Permission denied the ZFS utilities must be run as root.\n"
+    },
+    {
+      "argv": [
+        "/usr/sbin/zfs",
+        "list",
+        "-jp",
+        "-t",
+        "filesystem,volume",
+        "-o",
+        "name,guid,type,used,available,referenced,mounted,mountpoint,volsize"
+      ],
+      "exit": 1,
+      "stdout": "",
+      "stderr": "Permission denied the ZFS utilities must be run as root.\n"
+    },
+    {
+      "argv": [
+        "/usr/sbin/zfs",
+        "get",
+        "-jp",
+        "-t",
+        "filesystem,volume",
+        "guid,compression,quota,encryption,keystatus"
+      ],
+      "exit": 1,
+      "stdout": "",
+      "stderr": "Permission denied the ZFS utilities must be run as root.\n"
+    }
+  ]
+}

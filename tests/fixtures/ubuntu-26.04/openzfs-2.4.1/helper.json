@@ -1,0 +1,635 @@
+{
+  "kernel": "7.0.0-48-generic",
+  "zfs": "zfs-2.4.1-1ubuntu5.1 zfs-kmod-2.4.1-1ubuntu5.1 ",
+  "sudo_version": "sudo-rs 0.2.13-0ubuntu1.3",
+  "alice": 1001,
+  "server": "0o600 1001\npeer uid=1001\npeer uid=0\n",
+  "sudo": [
+    {
+      "name": "sudo-env",
+      "user": "alice",
+      "argv": ["sudo", "/usr/bin/env"],
+      "exit": 0,
+      "stdout": "HOME=/root\nLANG=C.UTF-8\nLC_ALL=C\nLOGNAME=root\nPATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/snap/bin\nSHELL=/bin/bash\nSUDO_COMMAND=/usr/bin/env\nSUDO_GID=1001\nSUDO_HOME=/home/alice\nSUDO_UID=1001\nSUDO_USER=alice\nTERM=unknown\nUSER=root\n",
+      "stderr": ""
+    },
+    {
+      "name": "sudo-inject",
+      "user": "alice",
+      "argv": ["sudo", "ZFSUI_EVIL=1", "/usr/bin/env"],
+      "exit": 0,
+      "stdout": "HOME=/root\nLANG=C.UTF-8\nLC_ALL=C\nLOGNAME=root\nPATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/snap/bin\nSHELL=/bin/bash\nSUDO_COMMAND=/usr/bin/env\nSUDO_GID=1001\nSUDO_HOME=/home/alice\nSUDO_UID=1001\nSUDO_USER=alice\nTERM=unknown\nUSER=root\nZFSUI_EVIL=1\n",
+      "stderr": ""
+    },
+    {
+      "name": "sudo-preserve",
+      "user": "alice",
+      "argv": ["sudo", "--preserve-env=PATH", "/usr/bin/env"],
+      "exit": 0,
+      "stdout": "HOME=/root\nLANG=C.UTF-8\nLC_ALL=C\nLOGNAME=root\nPATH=/usr/sbin:/usr/bin:/sbin:/bin\nSHELL=/bin/bash\nSUDO_COMMAND=/usr/bin/env\nSUDO_GID=1001\nSUDO_HOME=/home/alice\nSUDO_UID=1001\nSUDO_USER=alice\nTERM=unknown\nUSER=root\n",
+      "stderr": ""
+    },
+    {
+      "name": "sudo-forge",
+      "user": "alice",
+      "argv": ["sudo", "SUDO_UID=1002", "SUDO_USER=bob", "/usr/bin/env"],
+      "exit": 0,
+      "stdout": "HOME=/root\nLANG=C.UTF-8\nLC_ALL=C\nLOGNAME=root\nPATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/snap/bin\nSHELL=/bin/bash\nSUDO_COMMAND=/usr/bin/env\nSUDO_GID=1001\nSUDO_HOME=/home/alice\nSUDO_UID=1002\nSUDO_USER=bob\nTERM=unknown\nUSER=root\n",
+      "stderr": ""
+    },
+    {
+      "name": "sudo-narrow",
+      "user": "bob",
+      "argv": ["sudo", "-n", "/usr/bin/env"],
+      "exit": 0,
+      "stdout": "HOME=/root\nLANG=C.UTF-8\nLC_ALL=C\nLOGNAME=root\nPATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/snap/bin\nSHELL=/bin/bash\nSUDO_COMMAND=/usr/bin/env\nSUDO_GID=1002\nSUDO_HOME=/home/bob\nSUDO_UID=1002\nSUDO_USER=bob\nTERM=unknown\nUSER=root\n",
+      "stderr": ""
+    },
+    {
+      "name": "sudo-narrow-inject",
+      "user": "bob",
+      "argv": ["sudo", "-n", "ZFSUI_EVIL=1", "/usr/bin/env"],
+      "exit": 1,
+      "stdout": "",
+      "stderr": "sudo: you are not allowed to set the following environment variables: ZFSUI_EVIL\n"
+    },
+    {
+      "name": "sudo-narrow-forge",
+      "user": "bob",
+      "argv": ["sudo", "-n", "SUDO_UID=1001", "/usr/bin/env"],
+      "exit": 1,
+      "stdout": "",
+      "stderr": "sudo: you are not allowed to set the following environment variables: SUDO_UID\n"
+    },
+    {
+      "name": "sudo-narrow-other",
+      "user": "bob",
+      "argv": ["sudo", "-n", "/usr/bin/id"],
+      "exit": 1,
+      "stdout": "",
+      "stderr": "sudo: I'm sorry bob. I'm afraid I can't do that\n"
+    },
+    {
+      "name": "sudo-uid",
+      "user": "alice",
+      "argv": ["sudo", "/usr/bin/id", "-u"],
+      "exit": 0,
+      "stdout": "0\n",
+      "stderr": ""
+    }
+  ],
+  "socket": [
+    {
+      "name": "socket-stat",
+      "user": "root",
+      "argv": [
+        "/usr/bin/stat",
+        "-c",
+        "%a %U %G",
+        "/run/zfsui",
+        "/run/zfsui/1001.sock"
+      ],
+      "exit": 0,
+      "stdout": "755 root root\n600 alice root\n",
+      "stderr": ""
+    },
+    {
+      "name": "connect-alice",
+      "user": "alice",
+      "argv": ["/usr/bin/python3", "client.py", "/run/zfsui/1001.sock"],
+      "exit": 0,
+      "stdout": "accepted\n",
+      "stderr": ""
+    },
+    {
+      "name": "connect-bob",
+      "user": "bob",
+      "argv": ["/usr/bin/python3", "client.py", "/run/zfsui/1001.sock"],
+      "exit": 1,
+      "stdout": "connect failed: Permission denied\n",
+      "stderr": ""
+    },
+    {
+      "name": "replace-alice",
+      "user": "alice",
+      "argv": ["/usr/bin/rm", "/run/zfsui/1001.sock"],
+      "exit": 1,
+      "stdout": "",
+      "stderr": "rm: cannot remove '/run/zfsui/1001.sock': Permission denied\n"
+    },
+    {
+      "name": "connect-root",
+      "user": "root",
+      "argv": ["/usr/bin/python3", "client.py", "/run/zfsui/1001.sock"],
+      "exit": 0,
+      "stdout": "refused\n",
+      "stderr": ""
+    },
+    {
+      "name": "socket-gone",
+      "user": "root",
+      "argv": ["/usr/bin/test", "!", "-e", "/run/zfsui/1001.sock"],
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    }
+  ],
+  "zpool": [
+    {
+      "name": "scrub-alice",
+      "user": "alice",
+      "argv": ["/usr/sbin/zpool", "scrub", "tank"],
+      "exit": 1,
+      "stdout": "",
+      "stderr": "cannot scrub tank: permission denied\n",
+      "after": {
+        "scan": null,
+        "trim": [
+          {
+            "name": "vdb",
+            "trim_state": "UNTRIMMED"
+          }
+        ]
+      }
+    },
+    {
+      "name": "scrub-stop-idle",
+      "user": "root",
+      "argv": ["/usr/sbin/zpool", "scrub", "-s", "tank"],
+      "exit": 1,
+      "stdout": "",
+      "stderr": "cannot cancel scrubbing tank: there is no active scrub\n",
+      "after": {
+        "scan": null,
+        "trim": [
+          {
+            "name": "vdb",
+            "trim_state": "UNTRIMMED"
+          }
+        ]
+      }
+    },
+    {
+      "name": "scrub-start",
+      "user": "root",
+      "argv": ["/usr/sbin/zpool", "scrub", "--", "tank"],
+      "exit": 0,
+      "stdout": "",
+      "stderr": "",
+      "after": {
+        "scan": {
+          "function": "SCRUB",
+          "state": "SCANNING",
+          "start_time": "1798024956",
+          "end_time": "0",
+          "to_examine": "403134464",
+          "examined": "403134464",
+          "skipped": "70656",
+          "processed": "0",
+          "errors": "0",
+          "bytes_per_scan": "0",
+          "pass_start": "1798024956",
+          "scrub_pause": "0",
+          "scrub_spent_paused": "0",
+          "issued_bytes_per_scan": "1083392",
+          "issued": "1083392"
+        },
+        "trim": [
+          {
+            "name": "vdb",
+            "trim_state": "UNTRIMMED"
+          }
+        ]
+      }
+    },
+    {
+      "name": "scrub-again",
+      "user": "root",
+      "argv": ["/usr/sbin/zpool", "scrub", "tank"],
+      "exit": 1,
+      "stdout": "",
+      "stderr": "cannot scrub tank: currently scrubbing; use 'zpool scrub -s' to cancel scrub\n",
+      "after": {
+        "scan": {
+          "function": "SCRUB",
+          "state": "SCANNING",
+          "start_time": "1798024956",
+          "end_time": "0",
+          "to_examine": "403134464",
+          "examined": "403134464",
+          "skipped": "70656",
+          "processed": "0",
+          "errors": "0",
+          "bytes_per_scan": "0",
+          "pass_start": "1798024956",
+          "scrub_pause": "0",
+          "scrub_spent_paused": "0",
+          "issued_bytes_per_scan": "2131968",
+          "issued": "2131968"
+        },
+        "trim": [
+          {
+            "name": "vdb",
+            "trim_state": "UNTRIMMED"
+          }
+        ]
+      }
+    },
+    {
+      "name": "scrub-pause",
+      "user": "root",
+      "argv": ["/usr/sbin/zpool", "scrub", "-p", "tank"],
+      "exit": 0,
+      "stdout": "",
+      "stderr": "",
+      "after": {
+        "scan": {
+          "function": "SCRUB",
+          "state": "SCANNING",
+          "start_time": "1798024956",
+          "end_time": "0",
+          "to_examine": "403134464",
+          "examined": "403134464",
+          "skipped": "82944",
+          "processed": "0",
+          "errors": "0",
+          "bytes_per_scan": "0",
+          "pass_start": "1798024956",
+          "scrub_pause": "1798024958",
+          "scrub_spent_paused": "0",
+          "issued_bytes_per_scan": "2263040",
+          "issued": "2263040"
+        },
+        "trim": [
+          {
+            "name": "vdb",
+            "trim_state": "UNTRIMMED"
+          }
+        ]
+      }
+    },
+    {
+      "name": "scrub-pause-again",
+      "user": "root",
+      "argv": ["/usr/sbin/zpool", "scrub", "-p", "tank"],
+      "exit": 1,
+      "stdout": "",
+      "stderr": "cannot pause scrubbing tank: scrub is paused; use 'zpool scrub' to resume scrub\n",
+      "after": {
+        "scan": {
+          "function": "SCRUB",
+          "state": "SCANNING",
+          "start_time": "1798024956",
+          "end_time": "0",
+          "to_examine": "403134464",
+          "examined": "403134464",
+          "skipped": "82944",
+          "processed": "0",
+          "errors": "0",
+          "bytes_per_scan": "0",
+          "pass_start": "1798024956",
+          "scrub_pause": "1798024958",
+          "scrub_spent_paused": "0",
+          "issued_bytes_per_scan": "2263040",
+          "issued": "2263040"
+        },
+        "trim": [
+          {
+            "name": "vdb",
+            "trim_state": "UNTRIMMED"
+          }
+        ]
+      }
+    },
+    {
+      "name": "scrub-resume",
+      "user": "root",
+      "argv": ["/usr/sbin/zpool", "scrub", "tank"],
+      "exit": 0,
+      "stdout": "",
+      "stderr": "",
+      "after": {
+        "scan": {
+          "function": "SCRUB",
+          "state": "SCANNING",
+          "start_time": "1798024956",
+          "end_time": "0",
+          "to_examine": "403134464",
+          "examined": "403134464",
+          "skipped": "86016",
+          "processed": "0",
+          "errors": "0",
+          "bytes_per_scan": "0",
+          "pass_start": "1798024956",
+          "scrub_pause": "0",
+          "scrub_spent_paused": "0",
+          "issued_bytes_per_scan": "5408768",
+          "issued": "5408768"
+        },
+        "trim": [
+          {
+            "name": "vdb",
+            "trim_state": "UNTRIMMED"
+          }
+        ]
+      }
+    },
+    {
+      "name": "scrub-stop",
+      "user": "root",
+      "argv": ["/usr/sbin/zpool", "scrub", "-s", "tank"],
+      "exit": 0,
+      "stdout": "",
+      "stderr": "",
+      "after": {
+        "scan": {
+          "function": "SCRUB",
+          "state": "CANCELED",
+          "start_time": "1798024956",
+          "end_time": "1798024961",
+          "to_examine": "403134464",
+          "examined": "403134464",
+          "skipped": "92160",
+          "processed": "0",
+          "errors": "0",
+          "bytes_per_scan": "0",
+          "pass_start": "1798024956",
+          "scrub_pause": "0",
+          "scrub_spent_paused": "0",
+          "issued_bytes_per_scan": "6457344",
+          "issued": "6457344"
+        },
+        "trim": [
+          {
+            "name": "vdb",
+            "trim_state": "UNTRIMMED"
+          }
+        ]
+      }
+    },
+    {
+      "name": "option-pool",
+      "user": "root",
+      "argv": ["/usr/sbin/zpool", "scrub", "--", "-h"],
+      "exit": 1,
+      "stdout": "",
+      "stderr": "cannot open '-h': name must begin with a letter\n",
+      "after": {
+        "scan": {
+          "function": "SCRUB",
+          "state": "CANCELED",
+          "start_time": "1798024956",
+          "end_time": "1798024961",
+          "to_examine": "403134464",
+          "examined": "403134464",
+          "skipped": "92160",
+          "processed": "0",
+          "errors": "0",
+          "bytes_per_scan": "0",
+          "pass_start": "1798024956",
+          "scrub_pause": "0",
+          "scrub_spent_paused": "0",
+          "issued_bytes_per_scan": "6457344",
+          "issued": "6457344"
+        },
+        "trim": [
+          {
+            "name": "vdb",
+            "trim_state": "UNTRIMMED"
+          }
+        ]
+      }
+    },
+    {
+      "name": "trim-alice",
+      "user": "alice",
+      "argv": ["/usr/sbin/zpool", "trim", "tank"],
+      "exit": 255,
+      "stdout": "",
+      "stderr": "operation failed: permission denied\n",
+      "after": {
+        "scan": {
+          "function": "SCRUB",
+          "state": "CANCELED",
+          "start_time": "1798024956",
+          "end_time": "1798024961",
+          "to_examine": "403134464",
+          "examined": "403134464",
+          "skipped": "92160",
+          "processed": "0",
+          "errors": "0",
+          "bytes_per_scan": "0",
+          "pass_start": "1798024956",
+          "scrub_pause": "0",
+          "scrub_spent_paused": "0",
+          "issued_bytes_per_scan": "6457344",
+          "issued": "6457344"
+        },
+        "trim": [
+          {
+            "name": "vdb",
+            "trim_state": "UNTRIMMED"
+          }
+        ]
+      }
+    },
+    {
+      "name": "trim-start",
+      "user": "root",
+      "argv": ["/usr/sbin/zpool", "trim", "-r", "16M", "--", "tank"],
+      "exit": 0,
+      "stdout": "",
+      "stderr": "",
+      "after": {
+        "scan": {
+          "function": "SCRUB",
+          "state": "CANCELED",
+          "start_time": "1798024956",
+          "end_time": "1798024961",
+          "to_examine": "403134464",
+          "examined": "403134464",
+          "skipped": "92160",
+          "processed": "0",
+          "errors": "0",
+          "bytes_per_scan": "0",
+          "pass_start": "1798024956",
+          "scrub_pause": "0",
+          "scrub_spent_paused": "0",
+          "issued_bytes_per_scan": "6457344",
+          "issued": "6457344"
+        },
+        "trim": [
+          {
+            "name": "vdb",
+            "trim_state": "ACTIVE"
+          }
+        ]
+      }
+    },
+    {
+      "name": "trim-suspend",
+      "user": "root",
+      "argv": ["/usr/sbin/zpool", "trim", "-s", "tank"],
+      "exit": 0,
+      "stdout": "",
+      "stderr": "",
+      "after": {
+        "scan": {
+          "function": "SCRUB",
+          "state": "CANCELED",
+          "start_time": "1798024956",
+          "end_time": "1798024961",
+          "to_examine": "403134464",
+          "examined": "403134464",
+          "skipped": "92160",
+          "processed": "0",
+          "errors": "0",
+          "bytes_per_scan": "0",
+          "pass_start": "1798024956",
+          "scrub_pause": "0",
+          "scrub_spent_paused": "0",
+          "issued_bytes_per_scan": "6457344",
+          "issued": "6457344"
+        },
+        "trim": [
+          {
+            "name": "vdb",
+            "trim_state": "SUSPENDED"
+          }
+        ]
+      }
+    },
+    {
+      "name": "trim-resume",
+      "user": "root",
+      "argv": ["/usr/sbin/zpool", "trim", "-r", "16M", "tank"],
+      "exit": 0,
+      "stdout": "",
+      "stderr": "",
+      "after": {
+        "scan": {
+          "function": "SCRUB",
+          "state": "CANCELED",
+          "start_time": "1798024956",
+          "end_time": "1798024961",
+          "to_examine": "403134464",
+          "examined": "403134464",
+          "skipped": "92160",
+          "processed": "0",
+          "errors": "0",
+          "bytes_per_scan": "0",
+          "pass_start": "1798024956",
+          "scrub_pause": "0",
+          "scrub_spent_paused": "0",
+          "issued_bytes_per_scan": "6457344",
+          "issued": "6457344"
+        },
+        "trim": [
+          {
+            "name": "vdb",
+            "trim_state": "ACTIVE"
+          }
+        ]
+      }
+    },
+    {
+      "name": "trim-cancel",
+      "user": "root",
+      "argv": ["/usr/sbin/zpool", "trim", "-c", "tank"],
+      "exit": 0,
+      "stdout": "",
+      "stderr": "",
+      "after": {
+        "scan": {
+          "function": "SCRUB",
+          "state": "CANCELED",
+          "start_time": "1798024956",
+          "end_time": "1798024961",
+          "to_examine": "403134464",
+          "examined": "403134464",
+          "skipped": "92160",
+          "processed": "0",
+          "errors": "0",
+          "bytes_per_scan": "0",
+          "pass_start": "1798024956",
+          "scrub_pause": "0",
+          "scrub_spent_paused": "0",
+          "issued_bytes_per_scan": "6457344",
+          "issued": "6457344"
+        },
+        "trim": [
+          {
+            "name": "vdb",
+            "trim_state": "CANCELED"
+          }
+        ]
+      }
+    },
+    {
+      "name": "trim-cancel-idle",
+      "user": "root",
+      "argv": ["/usr/sbin/zpool", "trim", "-c", "tank"],
+      "exit": 255,
+      "stdout": "",
+      "stderr": "cannot trim '/dev/mapper/vdb': there is no active trim\n",
+      "after": {
+        "scan": {
+          "function": "SCRUB",
+          "state": "CANCELED",
+          "start_time": "1798024956",
+          "end_time": "1798024961",
+          "to_examine": "403134464",
+          "examined": "403134464",
+          "skipped": "92160",
+          "processed": "0",
+          "errors": "0",
+          "bytes_per_scan": "0",
+          "pass_start": "1798024956",
+          "scrub_pause": "0",
+          "scrub_spent_paused": "0",
+          "issued_bytes_per_scan": "6457344",
+          "issued": "6457344"
+        },
+        "trim": [
+          {
+            "name": "vdb",
+            "trim_state": "CANCELED"
+          }
+        ]
+      }
+    },
+    {
+      "name": "status-alice",
+      "user": "alice",
+      "argv": ["/usr/sbin/zpool", "status", "-jpt", "tank"],
+      "exit": 0,
+      "stdout": "{\"output_version\":{\"command\":\"zpool status\",\"vers_major\":0,\"vers_minor\":1},\"pools\":{\"tank\":{\"name\":\"tank\",\"state\":\"ONLINE\",\"pool_guid\":\"9159733999318045796\",\"txg\":\"30\",\"spa_version\":\"5000\",\"zpl_version\":\"5\",\"scan_stats\":{\"function\":\"SCRUB\",\"state\":\"CANCELED\",\"start_time\":\"1798024956\",\"end_time\":\"1798024961\",\"to_examine\":\"403134464\",\"examined\":\"403134464\",\"skipped\":\"92160\",\"processed\":\"0\",\"errors\":\"0\",\"bytes_per_scan\":\"0\",\"pass_start\":\"1798024956\",\"scrub_pause\":\"0\",\"scrub_spent_paused\":\"0\",\"issued_bytes_per_scan\":\"6457344\",\"issued\":\"6457344\"},\"vdevs\":{\"tank\":{\"name\":\"tank\",\"vdev_type\":\"root\",\"guid\":\"9159733999318045796\",\"class\":\"normal\",\"state\":\"ONLINE\",\"alloc_space\":\"403165184\",\"total_space\":\"1006632960\",\"def_space\":\"1006632960\",\"read_errors\":\"0\",\"write_errors\":\"0\",\"checksum_errors\":\"0\",\"vdevs\":{\"vdb\":{\"name\":\"vdb\",\"vdev_type\":\"disk\",\"guid\":\"677476784671159929\",\"path\":\"/dev/mapper/vdb\",\"class\":\"normal\",\"state\":\"ONLINE\",\"alloc_space\":\"403165184\",\"total_space\":\"1006632960\",\"def_space\":\"1006632960\",\"rep_dev_size\":\"1011351552\",\"phys_space\":\"1073741824\",\"read_errors\":\"0\",\"write_errors\":\"0\",\"checksum_errors\":\"0\",\"slow_ios\":\"0\",\"trim_state\":\"CANCELED\",\"trimmed\":\"201690624\",\"to_trim\":\"603464704\",\"trim_time\":\"1798024962\",\"trim_errors\":\"0\",\"trim_notsup\":\"0\"}}}},\"error_count\":\"0\"}}}\n",
+      "stderr": "",
+      "after": {
+        "scan": {
+          "function": "SCRUB",
+          "state": "CANCELED",
+          "start_time": "1798024956",
+          "end_time": "1798024961",
+          "to_examine": "403134464",
+          "examined": "403134464",
+          "skipped": "92160",
+          "processed": "0",
+          "errors": "0",
+          "bytes_per_scan": "0",
+          "pass_start": "1798024956",
+          "scrub_pause": "0",
+          "scrub_spent_paused": "0",
+          "issued_bytes_per_scan": "6457344",
+          "issued": "6457344"
+        },
+        "trim": [
+          {
+            "name": "vdb",
+            "trim_state": "CANCELED"
+          }
+        ]
+      }
+    }
+  ]
+}

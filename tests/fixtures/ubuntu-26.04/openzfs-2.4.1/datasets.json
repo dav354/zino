@@ -1,0 +1,733 @@
+{
+  "kernel": "7.0.0-48-generic",
+  "zfs": "zfs-2.4.1-1ubuntu5.1 zfs-kmod-2.4.1-1ubuntu5.1 ",
+  "sudo": "sudo-rs 0.2.13-0ubuntu1.3",
+  "probes": [
+    {
+      "name": "sudo-exact",
+      "user": "alice",
+      "argv": [
+        "sudo",
+        "-n",
+        "/usr/bin/echo",
+        "helper",
+        "--datasets",
+        "tank/media"
+      ],
+      "exit": 0,
+      "stdout": "helper --datasets tank/media\n",
+      "stderr": ""
+    },
+    {
+      "name": "sudo-parent",
+      "user": "alice",
+      "argv": ["sudo", "-n", "/usr/bin/echo", "helper", "--datasets", "tank"],
+      "exit": 1,
+      "stdout": "",
+      "stderr": "sudo: I'm sorry alice. I'm afraid I can't do that\n"
+    },
+    {
+      "name": "sudo-sibling",
+      "user": "alice",
+      "argv": [
+        "sudo",
+        "-n",
+        "/usr/bin/echo",
+        "helper",
+        "--datasets",
+        "tank/media-old"
+      ],
+      "exit": 1,
+      "stdout": "",
+      "stderr": "sudo: I'm sorry alice. I'm afraid I can't do that\n"
+    },
+    {
+      "name": "sudo-child",
+      "user": "alice",
+      "argv": [
+        "sudo",
+        "-n",
+        "/usr/bin/echo",
+        "helper",
+        "--datasets",
+        "tank/media/photos"
+      ],
+      "exit": 1,
+      "stdout": "",
+      "stderr": "sudo: I'm sorry alice. I'm afraid I can't do that\n"
+    },
+    {
+      "name": "sudo-extra",
+      "user": "alice",
+      "argv": [
+        "sudo",
+        "-n",
+        "/usr/bin/echo",
+        "helper",
+        "--datasets",
+        "tank/media",
+        "--datasets",
+        "other"
+      ],
+      "exit": 1,
+      "stdout": "",
+      "stderr": "sudo: I'm sorry alice. I'm afraid I can't do that\n"
+    },
+    {
+      "name": "sudo-plain",
+      "user": "alice",
+      "argv": ["sudo", "-n", "/usr/bin/echo", "helper"],
+      "exit": 1,
+      "stdout": "",
+      "stderr": "sudo: I'm sorry alice. I'm afraid I can't do that\n"
+    },
+    {
+      "name": "properties-alice",
+      "user": "alice",
+      "argv": [
+        "/usr/sbin/zfs",
+        "get",
+        "-jp",
+        "-t",
+        "filesystem,volume",
+        "guid,compression,atime,recordsize,quota,reservation"
+      ],
+      "exit": 0,
+      "stdout": "{\"output_version\":{\"command\":\"zfs get\",\"vers_major\":0,\"vers_minor\":1},\"datasets\":{\"other\":{\"name\":\"other\",\"type\":\"FILESYSTEM\",\"pool\":\"other\",\"createtxg\":\"1\",\"properties\":{\"guid\":{\"value\":\"8897330208950697820\",\"source\":{\"type\":\"NONE\",\"data\":\"-\"}},\"compression\":{\"value\":\"on\",\"source\":{\"type\":\"DEFAULT\",\"data\":\"-\"}},\"atime\":{\"value\":\"on\",\"source\":{\"type\":\"DEFAULT\",\"data\":\"-\"}},\"recordsize\":{\"value\":\"131072\",\"source\":{\"type\":\"DEFAULT\",\"data\":\"-\"}},\"quota\":{\"value\":\"0\",\"source\":{\"type\":\"DEFAULT\",\"data\":\"-\"}},\"reservation\":{\"value\":\"0\",\"source\":{\"type\":\"DEFAULT\",\"data\":\"-\"}}}},\"tank\":{\"name\":\"tank\",\"type\":\"FILESYSTEM\",\"pool\":\"tank\",\"createtxg\":\"1\",\"properties\":{\"guid\":{\"value\":\"11901156915759902400\",\"source\":{\"type\":\"NONE\",\"data\":\"-\"}},\"compression\":{\"value\":\"lz4\",\"source\":{\"type\":\"LOCAL\",\"data\":\"-\"}},\"atime\":{\"value\":\"on\",\"source\":{\"type\":\"DEFAULT\",\"data\":\"-\"}},\"recordsize\":{\"value\":\"131072\",\"source\":{\"type\":\"DEFAULT\",\"data\":\"-\"}},\"quota\":{\"value\":\"0\",\"source\":{\"type\":\"DEFAULT\",\"data\":\"-\"}},\"reservation\":{\"value\":\"0\",\"source\":{\"type\":\"DEFAULT\",\"data\":\"-\"}}}},\"tank/locked\":{\"name\":\"tank/locked\",\"type\":\"FILESYSTEM\",\"pool\":\"tank\",\"createtxg\":\"15\",\"properties\":{\"guid\":{\"value\":\"8028789096087888259\",\"source\":{\"type\":\"NONE\",\"data\":\"-\"}},\"compression\":{\"value\":\"lz4\",\"source\":{\"type\":\"INHERITED\",\"data\":\"tank\"}},\"atime\":{\"value\":\"on\",\"source\":{\"type\":\"DEFAULT\",\"data\":\"-\"}},\"recordsize\":{\"value\":\"131072\",\"source\":{\"type\":\"DEFAULT\",\"data\":\"-\"}},\"quota\":{\"value\":\"0\",\"source\":{\"type\":\"DEFAULT\",\"data\":\"-\"}},\"reservation\":{\"value\":\"0\",\"source\":{\"type\":\"DEFAULT\",\"data\":\"-\"}}}},\"tank/media\":{\"name\":\"tank/media\",\"type\":\"FILESYSTEM\",\"pool\":\"tank\",\"createtxg\":\"7\",\"properties\":{\"guid\":{\"value\":\"796305121263965825\",\"source\":{\"type\":\"NONE\",\"data\":\"-\"}},\"compression\":{\"value\":\"lz4\",\"source\":{\"type\":\"INHERITED\",\"data\":\"tank\"}},\"atime\":{\"value\":\"on\",\"source\":{\"type\":\"DEFAULT\",\"data\":\"-\"}},\"recordsize\":{\"value\":\"131072\",\"source\":{\"type\":\"DEFAULT\",\"data\":\"-\"}},\"quota\":{\"value\":\"0\",\"source\":{\"type\":\"DEFAULT\",\"data\":\"-\"}},\"reservation\":{\"value\":\"0\",\"source\":{\"type\":\"DEFAULT\",\"data\":\"-\"}}}},\"tank/media-old\":{\"name\":\"tank/media-old\",\"type\":\"FILESYSTEM\",\"pool\":\"tank\",\"createtxg\":\"14\",\"properties\":{\"guid\":{\"value\":\"6268654444169340181\",\"source\":{\"type\":\"NONE\",\"data\":\"-\"}},\"compression\":{\"value\":\"lz4\",\"source\":{\"type\":\"INHERITED\",\"data\":\"tank\"}},\"atime\":{\"value\":\"on\",\"source\":{\"type\":\"DEFAULT\",\"data\":\"-\"}},\"recordsize\":{\"value\":\"131072\",\"source\":{\"type\":\"DEFAULT\",\"data\":\"-\"}},\"quota\":{\"value\":\"0\",\"source\":{\"type\":\"DEFAULT\",\"data\":\"-\"}},\"reservation\":{\"value\":\"0\",\"source\":{\"type\":\"DEFAULT\",\"data\":\"-\"}}}},\"tank/media/local\":{\"name\":\"tank/media/local\",\"type\":\"FILESYSTEM\",\"pool\":\"tank\",\"createtxg\":\"10\",\"properties\":{\"guid\":{\"value\":\"14855104422992981014\",\"source\":{\"type\":\"NONE\",\"data\":\"-\"}},\"compression\":{\"value\":\"off\",\"source\":{\"type\":\"LOCAL\",\"data\":\"-\"}},\"atime\":{\"value\":\"on\",\"source\":{\"type\":\"DEFAULT\",\"data\":\"-\"}},\"recordsize\":{\"value\":\"131072\",\"source\":{\"type\":\"DEFAULT\",\"data\":\"-\"}},\"quota\":{\"value\":\"0\",\"source\":{\"type\":\"DEFAULT\",\"data\":\"-\"}},\"reservation\":{\"value\":\"0\",\"source\":{\"type\":\"DEFAULT\",\"data\":\"-\"}}}},\"tank/media/local/child\":{\"name\":\"tank/media/local/child\",\"type\":\"FILESYSTEM\",\"pool\":\"tank\",\"createtxg\":\"12\",\"properties\":{\"guid\":{\"value\":\"11639186362629717137\",\"source\":{\"type\":\"NONE\",\"data\":\"-\"}},\"compression\":{\"value\":\"off\",\"source\":{\"type\":\"INHERITED\",\"data\":\"tank/media/local\"}},\"atime\":{\"value\":\"on\",\"source\":{\"type\":\"DEFAULT\",\"data\":\"-\"}},\"recordsize\":{\"value\":\"131072\",\"source\":{\"type\":\"DEFAULT\",\"data\":\"-\"}},\"quota\":{\"value\":\"0\",\"source\":{\"type\":\"DEFAULT\",\"data\":\"-\"}},\"reservation\":{\"value\":\"0\",\"source\":{\"type\":\"DEFAULT\",\"data\":\"-\"}}}},\"tank/media/photos\":{\"name\":\"tank/media/photos\",\"type\":\"FILESYSTEM\",\"pool\":\"tank\",\"createtxg\":\"9\",\"properties\":{\"guid\":{\"value\":\"14605805319268102583\",\"source\":{\"type\":\"NONE\",\"data\":\"-\"}},\"compression\":{\"value\":\"lz4\",\"source\":{\"type\":\"INHERITED\",\"data\":\"tank\"}},\"atime\":{\"value\":\"on\",\"source\":{\"type\":\"DEFAULT\",\"data\":\"-\"}},\"recordsize\":{\"value\":\"131072\",\"source\":{\"type\":\"DEFAULT\",\"data\":\"-\"}},\"quota\":{\"value\":\"0\",\"source\":{\"type\":\"DEFAULT\",\"data\":\"-\"}},\"reservation\":{\"value\":\"0\",\"source\":{\"type\":\"DEFAULT\",\"data\":\"-\"}}}},\"tank/media/volume\":{\"name\":\"tank/media/volume\",\"type\":\"VOLUME\",\"pool\":\"tank\",\"createtxg\":\"13\",\"properties\":{\"guid\":{\"value\":\"664039629019912466\",\"source\":{\"type\":\"NONE\",\"data\":\"-\"}},\"compression\":{\"value\":\"lz4\",\"source\":{\"type\":\"INHERITED\",\"data\":\"tank\"}},\"atime\":{\"value\":\"-\",\"source\":{\"type\":\"NONE\",\"data\":\"-\"}},\"recordsize\":{\"value\":\"-\",\"source\":{\"type\":\"NONE\",\"data\":\"-\"}},\"quota\":{\"value\":\"-\",\"source\":{\"type\":\"NONE\",\"data\":\"-\"}},\"reservation\":{\"value\":\"0\",\"source\":{\"type\":\"DEFAULT\",\"data\":\"-\"}}}}}}\n",
+      "stderr": ""
+    },
+    {
+      "name": "empty-alice",
+      "user": "alice",
+      "argv": [
+        "/usr/sbin/zfs",
+        "list",
+        "-jp",
+        "-t",
+        "snapshot",
+        "-o",
+        "name,guid,creation",
+        "-r",
+        "--",
+        "tank/media"
+      ],
+      "exit": 0,
+      "stdout": "{\"output_version\":{\"command\":\"zfs list\",\"vers_major\":0,\"vers_minor\":1},\"datasets\":{}}\n",
+      "stderr": "no datasets available\n"
+    },
+    {
+      "name": "max-record-alice",
+      "user": "alice",
+      "argv": ["/usr/bin/cat", "/sys/module/zfs/parameters/zfs_max_recordsize"],
+      "exit": 0,
+      "stdout": "16777216\n",
+      "stderr": ""
+    },
+    {
+      "name": "properties-root",
+      "user": "root",
+      "argv": [
+        "/usr/sbin/zfs",
+        "get",
+        "-jp",
+        "-t",
+        "filesystem,volume",
+        "guid,compression,atime,recordsize,quota,reservation"
+      ],
+      "exit": 0,
+      "stdout": "{\"output_version\":{\"command\":\"zfs get\",\"vers_major\":0,\"vers_minor\":1},\"datasets\":{\"other\":{\"name\":\"other\",\"type\":\"FILESYSTEM\",\"pool\":\"other\",\"createtxg\":\"1\",\"properties\":{\"guid\":{\"value\":\"8897330208950697820\",\"source\":{\"type\":\"NONE\",\"data\":\"-\"}},\"compression\":{\"value\":\"on\",\"source\":{\"type\":\"DEFAULT\",\"data\":\"-\"}},\"atime\":{\"value\":\"on\",\"source\":{\"type\":\"DEFAULT\",\"data\":\"-\"}},\"recordsize\":{\"value\":\"131072\",\"source\":{\"type\":\"DEFAULT\",\"data\":\"-\"}},\"quota\":{\"value\":\"0\",\"source\":{\"type\":\"DEFAULT\",\"data\":\"-\"}},\"reservation\":{\"value\":\"0\",\"source\":{\"type\":\"DEFAULT\",\"data\":\"-\"}}}},\"tank\":{\"name\":\"tank\",\"type\":\"FILESYSTEM\",\"pool\":\"tank\",\"createtxg\":\"1\",\"properties\":{\"guid\":{\"value\":\"11901156915759902400\",\"source\":{\"type\":\"NONE\",\"data\":\"-\"}},\"compression\":{\"value\":\"lz4\",\"source\":{\"type\":\"LOCAL\",\"data\":\"-\"}},\"atime\":{\"value\":\"on\",\"source\":{\"type\":\"DEFAULT\",\"data\":\"-\"}},\"recordsize\":{\"value\":\"131072\",\"source\":{\"type\":\"DEFAULT\",\"data\":\"-\"}},\"quota\":{\"value\":\"0\",\"source\":{\"type\":\"DEFAULT\",\"data\":\"-\"}},\"reservation\":{\"value\":\"0\",\"source\":{\"type\":\"DEFAULT\",\"data\":\"-\"}}}},\"tank/locked\":{\"name\":\"tank/locked\",\"type\":\"FILESYSTEM\",\"pool\":\"tank\",\"createtxg\":\"15\",\"properties\":{\"guid\":{\"value\":\"8028789096087888259\",\"source\":{\"type\":\"NONE\",\"data\":\"-\"}},\"compression\":{\"value\":\"lz4\",\"source\":{\"type\":\"INHERITED\",\"data\":\"tank\"}},\"atime\":{\"value\":\"on\",\"source\":{\"type\":\"DEFAULT\",\"data\":\"-\"}},\"recordsize\":{\"value\":\"131072\",\"source\":{\"type\":\"DEFAULT\",\"data\":\"-\"}},\"quota\":{\"value\":\"0\",\"source\":{\"type\":\"DEFAULT\",\"data\":\"-\"}},\"reservation\":{\"value\":\"0\",\"source\":{\"type\":\"DEFAULT\",\"data\":\"-\"}}}},\"tank/media\":{\"name\":\"tank/media\",\"type\":\"FILESYSTEM\",\"pool\":\"tank\",\"createtxg\":\"7\",\"properties\":{\"guid\":{\"value\":\"796305121263965825\",\"source\":{\"type\":\"NONE\",\"data\":\"-\"}},\"compression\":{\"value\":\"lz4\",\"source\":{\"type\":\"INHERITED\",\"data\":\"tank\"}},\"atime\":{\"value\":\"on\",\"source\":{\"type\":\"DEFAULT\",\"data\":\"-\"}},\"recordsize\":{\"value\":\"131072\",\"source\":{\"type\":\"DEFAULT\",\"data\":\"-\"}},\"quota\":{\"value\":\"0\",\"source\":{\"type\":\"DEFAULT\",\"data\":\"-\"}},\"reservation\":{\"value\":\"0\",\"source\":{\"type\":\"DEFAULT\",\"data\":\"-\"}}}},\"tank/media-old\":{\"name\":\"tank/media-old\",\"type\":\"FILESYSTEM\",\"pool\":\"tank\",\"createtxg\":\"14\",\"properties\":{\"guid\":{\"value\":\"6268654444169340181\",\"source\":{\"type\":\"NONE\",\"data\":\"-\"}},\"compression\":{\"value\":\"lz4\",\"source\":{\"type\":\"INHERITED\",\"data\":\"tank\"}},\"atime\":{\"value\":\"on\",\"source\":{\"type\":\"DEFAULT\",\"data\":\"-\"}},\"recordsize\":{\"value\":\"131072\",\"source\":{\"type\":\"DEFAULT\",\"data\":\"-\"}},\"quota\":{\"value\":\"0\",\"source\":{\"type\":\"DEFAULT\",\"data\":\"-\"}},\"reservation\":{\"value\":\"0\",\"source\":{\"type\":\"DEFAULT\",\"data\":\"-\"}}}},\"tank/media/local\":{\"name\":\"tank/media/local\",\"type\":\"FILESYSTEM\",\"pool\":\"tank\",\"createtxg\":\"10\",\"properties\":{\"guid\":{\"value\":\"14855104422992981014\",\"source\":{\"type\":\"NONE\",\"data\":\"-\"}},\"compression\":{\"value\":\"off\",\"source\":{\"type\":\"LOCAL\",\"data\":\"-\"}},\"atime\":{\"value\":\"on\",\"source\":{\"type\":\"DEFAULT\",\"data\":\"-\"}},\"recordsize\":{\"value\":\"131072\",\"source\":{\"type\":\"DEFAULT\",\"data\":\"-\"}},\"quota\":{\"value\":\"0\",\"source\":{\"type\":\"DEFAULT\",\"data\":\"-\"}},\"reservation\":{\"value\":\"0\",\"source\":{\"type\":\"DEFAULT\",\"data\":\"-\"}}}},\"tank/media/local/child\":{\"name\":\"tank/media/local/child\",\"type\":\"FILESYSTEM\",\"pool\":\"tank\",\"createtxg\":\"12\",\"properties\":{\"guid\":{\"value\":\"11639186362629717137\",\"source\":{\"type\":\"NONE\",\"data\":\"-\"}},\"compression\":{\"value\":\"off\",\"source\":{\"type\":\"INHERITED\",\"data\":\"tank/media/local\"}},\"atime\":{\"value\":\"on\",\"source\":{\"type\":\"DEFAULT\",\"data\":\"-\"}},\"recordsize\":{\"value\":\"131072\",\"source\":{\"type\":\"DEFAULT\",\"data\":\"-\"}},\"quota\":{\"value\":\"0\",\"source\":{\"type\":\"DEFAULT\",\"data\":\"-\"}},\"reservation\":{\"value\":\"0\",\"source\":{\"type\":\"DEFAULT\",\"data\":\"-\"}}}},\"tank/media/photos\":{\"name\":\"tank/media/photos\",\"type\":\"FILESYSTEM\",\"pool\":\"tank\",\"createtxg\":\"9\",\"properties\":{\"guid\":{\"value\":\"14605805319268102583\",\"source\":{\"type\":\"NONE\",\"data\":\"-\"}},\"compression\":{\"value\":\"lz4\",\"source\":{\"type\":\"INHERITED\",\"data\":\"tank\"}},\"atime\":{\"value\":\"on\",\"source\":{\"type\":\"DEFAULT\",\"data\":\"-\"}},\"recordsize\":{\"value\":\"131072\",\"source\":{\"type\":\"DEFAULT\",\"data\":\"-\"}},\"quota\":{\"value\":\"0\",\"source\":{\"type\":\"DEFAULT\",\"data\":\"-\"}},\"reservation\":{\"value\":\"0\",\"source\":{\"type\":\"DEFAULT\",\"data\":\"-\"}}}},\"tank/media/volume\":{\"name\":\"tank/media/volume\",\"type\":\"VOLUME\",\"pool\":\"tank\",\"createtxg\":\"13\",\"properties\":{\"guid\":{\"value\":\"664039629019912466\",\"source\":{\"type\":\"NONE\",\"data\":\"-\"}},\"compression\":{\"value\":\"lz4\",\"source\":{\"type\":\"INHERITED\",\"data\":\"tank\"}},\"atime\":{\"value\":\"-\",\"source\":{\"type\":\"NONE\",\"data\":\"-\"}},\"recordsize\":{\"value\":\"-\",\"source\":{\"type\":\"NONE\",\"data\":\"-\"}},\"quota\":{\"value\":\"-\",\"source\":{\"type\":\"NONE\",\"data\":\"-\"}},\"reservation\":{\"value\":\"0\",\"source\":{\"type\":\"DEFAULT\",\"data\":\"-\"}}}}}}\n",
+      "stderr": ""
+    },
+    {
+      "name": "empty-root",
+      "user": "root",
+      "argv": [
+        "/usr/sbin/zfs",
+        "list",
+        "-jp",
+        "-t",
+        "snapshot",
+        "-o",
+        "name,guid,creation",
+        "-r",
+        "--",
+        "tank/media"
+      ],
+      "exit": 0,
+      "stdout": "{\"output_version\":{\"command\":\"zfs list\",\"vers_major\":0,\"vers_minor\":1},\"datasets\":{}}\n",
+      "stderr": "no datasets available\n"
+    },
+    {
+      "name": "max-record-root",
+      "user": "root",
+      "argv": ["/usr/bin/cat", "/sys/module/zfs/parameters/zfs_max_recordsize"],
+      "exit": 0,
+      "stdout": "16777216\n",
+      "stderr": ""
+    },
+    {
+      "name": "features",
+      "user": "alice",
+      "argv": [
+        "/usr/sbin/zpool",
+        "get",
+        "-jp",
+        "guid,readonly,feature@lz4_compress,feature@zstd_compress,feature@large_blocks",
+        "tank",
+        "other"
+      ],
+      "exit": 0,
+      "stdout": "{\"output_version\":{\"command\":\"zpool get\",\"vers_major\":0,\"vers_minor\":1},\"pools\":{\"other\":{\"name\":\"other\",\"type\":\"POOL\",\"state\":\"ONLINE\",\"pool_guid\":\"15893252614366409420\",\"txg\":\"4\",\"spa_version\":\"5000\",\"zpl_version\":\"5\",\"properties\":{\"guid\":{\"value\":\"15893252614366409420\",\"source\":{\"type\":\"NONE\",\"data\":\"-\"}},\"readonly\":{\"value\":\"off\",\"source\":{\"type\":\"NONE\",\"data\":\"-\"}},\"feature@lz4_compress\":{\"value\":\"disabled\",\"source\":{\"type\":\"LOCAL\",\"data\":\"-\"}},\"feature@zstd_compress\":{\"value\":\"disabled\",\"source\":{\"type\":\"LOCAL\",\"data\":\"-\"}},\"feature@large_blocks\":{\"value\":\"disabled\",\"source\":{\"type\":\"LOCAL\",\"data\":\"-\"}}}},\"tank\":{\"name\":\"tank\",\"type\":\"POOL\",\"state\":\"ONLINE\",\"pool_guid\":\"6501090882013564420\",\"txg\":\"4\",\"spa_version\":\"5000\",\"zpl_version\":\"5\",\"properties\":{\"guid\":{\"value\":\"6501090882013564420\",\"source\":{\"type\":\"NONE\",\"data\":\"-\"}},\"readonly\":{\"value\":\"off\",\"source\":{\"type\":\"NONE\",\"data\":\"-\"}},\"feature@lz4_compress\":{\"value\":\"active\",\"source\":{\"type\":\"LOCAL\",\"data\":\"-\"}},\"feature@zstd_compress\":{\"value\":\"enabled\",\"source\":{\"type\":\"LOCAL\",\"data\":\"-\"}},\"feature@large_blocks\":{\"value\":\"enabled\",\"source\":{\"type\":\"LOCAL\",\"data\":\"-\"}}}}}}\n",
+      "stderr": ""
+    },
+    {
+      "name": "locked-status",
+      "user": "alice",
+      "argv": ["/usr/sbin/zfs", "get", "-jp", "guid,keystatus", "tank/locked"],
+      "exit": 0,
+      "stdout": "{\"output_version\":{\"command\":\"zfs get\",\"vers_major\":0,\"vers_minor\":1},\"datasets\":{\"tank/locked\":{\"name\":\"tank/locked\",\"type\":\"FILESYSTEM\",\"pool\":\"tank\",\"createtxg\":\"15\",\"properties\":{\"guid\":{\"value\":\"8028789096087888259\",\"source\":{\"type\":\"NONE\",\"data\":\"-\"}},\"keystatus\":{\"value\":\"unavailable\",\"source\":{\"type\":\"NONE\",\"data\":\"-\"}}}}}}\n",
+      "stderr": ""
+    },
+    {
+      "name": "snapshot-alice",
+      "user": "alice",
+      "argv": ["/usr/sbin/zfs", "snapshot", "--", "tank/media@denied"],
+      "exit": 1,
+      "stdout": "",
+      "stderr": "cannot create snapshots : permission denied\n"
+    },
+    {
+      "name": "set-alice",
+      "user": "alice",
+      "argv": ["/usr/sbin/zfs", "set", "--", "compression=off", "tank/media"],
+      "exit": 255,
+      "stdout": "",
+      "stderr": "cannot set property for 'tank/media': permission denied\n"
+    },
+    {
+      "name": "inherit-alice",
+      "user": "alice",
+      "argv": [
+        "/usr/sbin/zfs",
+        "inherit",
+        "--",
+        "compression",
+        "tank/media/local"
+      ],
+      "exit": 1,
+      "stdout": "",
+      "stderr": "cannot inherit compression for 'tank/media/local': permission denied\n"
+    },
+    {
+      "name": "single",
+      "user": "root",
+      "argv": ["/usr/sbin/zfs", "snapshot", "--", "tank/media/photos@taken"],
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    {
+      "name": "collision",
+      "user": "root",
+      "argv": [
+        "/usr/sbin/zfs",
+        "snapshot",
+        "--",
+        "tank/media@taken",
+        "tank/media/volume@taken",
+        "tank/media/photos@taken"
+      ],
+      "exit": 1,
+      "stdout": "",
+      "stderr": "cannot create snapshot 'tank/media/photos@taken': dataset already exists\nno snapshots were created\n"
+    },
+    {
+      "name": "after-collision",
+      "user": "alice",
+      "argv": [
+        "/usr/sbin/zfs",
+        "list",
+        "-jp",
+        "-t",
+        "snapshot",
+        "-o",
+        "name,guid,creation",
+        "-r",
+        "--",
+        "tank/media"
+      ],
+      "exit": 0,
+      "stdout": "{\"output_version\":{\"command\":\"zfs list\",\"vers_major\":0,\"vers_minor\":1},\"datasets\":{\"tank/media/photos@taken\":{\"name\":\"tank/media/photos@taken\",\"type\":\"SNAPSHOT\",\"pool\":\"tank\",\"createtxg\":\"23\",\"dataset\":\"tank/media/photos\",\"snapshot_name\":\"taken\",\"properties\":{\"guid\":{\"value\":\"3196091303420789474\",\"source\":{\"type\":\"NONE\",\"data\":\"-\"}},\"creation\":{\"value\":\"1798024819\",\"source\":{\"type\":\"NONE\",\"data\":\"-\"}}}}}}\n",
+      "stderr": ""
+    },
+    {
+      "name": "tree",
+      "user": "root",
+      "argv": [
+        "/usr/sbin/zfs",
+        "snapshot",
+        "--",
+        "tank/media@daily",
+        "tank/media/local@daily",
+        "tank/media/local/child@daily",
+        "tank/media/photos@daily",
+        "tank/media/volume@daily"
+      ],
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    {
+      "name": "volume",
+      "user": "root",
+      "argv": ["/usr/sbin/zfs", "snapshot", "--", "tank/media/volume@alone"],
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    {
+      "name": "locked",
+      "user": "root",
+      "argv": ["/usr/sbin/zfs", "snapshot", "--", "tank/locked@daily"],
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    {
+      "name": "locked-after",
+      "user": "alice",
+      "argv": ["/usr/sbin/zfs", "get", "-jp", "guid,keystatus", "tank/locked"],
+      "exit": 0,
+      "stdout": "{\"output_version\":{\"command\":\"zfs get\",\"vers_major\":0,\"vers_minor\":1},\"datasets\":{\"tank/locked\":{\"name\":\"tank/locked\",\"type\":\"FILESYSTEM\",\"pool\":\"tank\",\"createtxg\":\"15\",\"properties\":{\"guid\":{\"value\":\"8028789096087888259\",\"source\":{\"type\":\"NONE\",\"data\":\"-\"}},\"keystatus\":{\"value\":\"unavailable\",\"source\":{\"type\":\"NONE\",\"data\":\"-\"}}}}}}\n",
+      "stderr": ""
+    },
+    {
+      "name": "tree-alice",
+      "user": "alice",
+      "argv": [
+        "/usr/sbin/zfs",
+        "list",
+        "-jp",
+        "-t",
+        "snapshot",
+        "-o",
+        "name,guid,creation",
+        "-r",
+        "--",
+        "tank/media"
+      ],
+      "exit": 0,
+      "stdout": "{\"output_version\":{\"command\":\"zfs list\",\"vers_major\":0,\"vers_minor\":1},\"datasets\":{\"tank/media@daily\":{\"name\":\"tank/media@daily\",\"type\":\"SNAPSHOT\",\"pool\":\"tank\",\"createtxg\":\"25\",\"dataset\":\"tank/media\",\"snapshot_name\":\"daily\",\"properties\":{\"guid\":{\"value\":\"12041726257765781080\",\"source\":{\"type\":\"NONE\",\"data\":\"-\"}},\"creation\":{\"value\":\"1798024819\",\"source\":{\"type\":\"NONE\",\"data\":\"-\"}}}},\"tank/media/local@daily\":{\"name\":\"tank/media/local@daily\",\"type\":\"SNAPSHOT\",\"pool\":\"tank\",\"createtxg\":\"25\",\"dataset\":\"tank/media/local\",\"snapshot_name\":\"daily\",\"properties\":{\"guid\":{\"value\":\"14544210015708174950\",\"source\":{\"type\":\"NONE\",\"data\":\"-\"}},\"creation\":{\"value\":\"1798024819\",\"source\":{\"type\":\"NONE\",\"data\":\"-\"}}}},\"tank/media/local/child@daily\":{\"name\":\"tank/media/local/child@daily\",\"type\":\"SNAPSHOT\",\"pool\":\"tank\",\"createtxg\":\"25\",\"dataset\":\"tank/media/local/child\",\"snapshot_name\":\"daily\",\"properties\":{\"guid\":{\"value\":\"15924157017849267420\",\"source\":{\"type\":\"NONE\",\"data\":\"-\"}},\"creation\":{\"value\":\"1798024819\",\"source\":{\"type\":\"NONE\",\"data\":\"-\"}}}},\"tank/media/photos@taken\":{\"name\":\"tank/media/photos@taken\",\"type\":\"SNAPSHOT\",\"pool\":\"tank\",\"createtxg\":\"23\",\"dataset\":\"tank/media/photos\",\"snapshot_name\":\"taken\",\"properties\":{\"guid\":{\"value\":\"3196091303420789474\",\"source\":{\"type\":\"NONE\",\"data\":\"-\"}},\"creation\":{\"value\":\"1798024819\",\"source\":{\"type\":\"NONE\",\"data\":\"-\"}}}},\"tank/media/photos@daily\":{\"name\":\"tank/media/photos@daily\",\"type\":\"SNAPSHOT\",\"pool\":\"tank\",\"createtxg\":\"25\",\"dataset\":\"tank/media/photos\",\"snapshot_name\":\"daily\",\"properties\":{\"guid\":{\"value\":\"3523027985140622296\",\"source\":{\"type\":\"NONE\",\"data\":\"-\"}},\"creation\":{\"value\":\"1798024819\",\"source\":{\"type\":\"NONE\",\"data\":\"-\"}}}},\"tank/media/volume@daily\":{\"name\":\"tank/media/volume@daily\",\"type\":\"SNAPSHOT\",\"pool\":\"tank\",\"createtxg\":\"25\",\"dataset\":\"tank/media/volume\",\"snapshot_name\":\"daily\",\"properties\":{\"guid\":{\"value\":\"14875934275309134369\",\"source\":{\"type\":\"NONE\",\"data\":\"-\"}},\"creation\":{\"value\":\"1798024819\",\"source\":{\"type\":\"NONE\",\"data\":\"-\"}}}},\"tank/media/volume@alone\":{\"name\":\"tank/media/volume@alone\",\"type\":\"SNAPSHOT\",\"pool\":\"tank\",\"createtxg\":\"26\",\"dataset\":\"tank/media/volume\",\"snapshot_name\":\"alone\",\"properties\":{\"guid\":{\"value\":\"5942106954908683306\",\"source\":{\"type\":\"NONE\",\"data\":\"-\"}},\"creation\":{\"value\":\"1798024819\",\"source\":{\"type\":\"NONE\",\"data\":\"-\"}}}}}}\n",
+      "stderr": ""
+    },
+    {
+      "name": "tree-root",
+      "user": "root",
+      "argv": [
+        "/usr/sbin/zfs",
+        "list",
+        "-jp",
+        "-t",
+        "snapshot",
+        "-o",
+        "name,guid,creation",
+        "-r",
+        "--",
+        "tank/media"
+      ],
+      "exit": 0,
+      "stdout": "{\"output_version\":{\"command\":\"zfs list\",\"vers_major\":0,\"vers_minor\":1},\"datasets\":{\"tank/media@daily\":{\"name\":\"tank/media@daily\",\"type\":\"SNAPSHOT\",\"pool\":\"tank\",\"createtxg\":\"25\",\"dataset\":\"tank/media\",\"snapshot_name\":\"daily\",\"properties\":{\"guid\":{\"value\":\"12041726257765781080\",\"source\":{\"type\":\"NONE\",\"data\":\"-\"}},\"creation\":{\"value\":\"1798024819\",\"source\":{\"type\":\"NONE\",\"data\":\"-\"}}}},\"tank/media/local@daily\":{\"name\":\"tank/media/local@daily\",\"type\":\"SNAPSHOT\",\"pool\":\"tank\",\"createtxg\":\"25\",\"dataset\":\"tank/media/local\",\"snapshot_name\":\"daily\",\"properties\":{\"guid\":{\"value\":\"14544210015708174950\",\"source\":{\"type\":\"NONE\",\"data\":\"-\"}},\"creation\":{\"value\":\"1798024819\",\"source\":{\"type\":\"NONE\",\"data\":\"-\"}}}},\"tank/media/local/child@daily\":{\"name\":\"tank/media/local/child@daily\",\"type\":\"SNAPSHOT\",\"pool\":\"tank\",\"createtxg\":\"25\",\"dataset\":\"tank/media/local/child\",\"snapshot_name\":\"daily\",\"properties\":{\"guid\":{\"value\":\"15924157017849267420\",\"source\":{\"type\":\"NONE\",\"data\":\"-\"}},\"creation\":{\"value\":\"1798024819\",\"source\":{\"type\":\"NONE\",\"data\":\"-\"}}}},\"tank/media/photos@taken\":{\"name\":\"tank/media/photos@taken\",\"type\":\"SNAPSHOT\",\"pool\":\"tank\",\"createtxg\":\"23\",\"dataset\":\"tank/media/photos\",\"snapshot_name\":\"taken\",\"properties\":{\"guid\":{\"value\":\"3196091303420789474\",\"source\":{\"type\":\"NONE\",\"data\":\"-\"}},\"creation\":{\"value\":\"1798024819\",\"source\":{\"type\":\"NONE\",\"data\":\"-\"}}}},\"tank/media/photos@daily\":{\"name\":\"tank/media/photos@daily\",\"type\":\"SNAPSHOT\",\"pool\":\"tank\",\"createtxg\":\"25\",\"dataset\":\"tank/media/photos\",\"snapshot_name\":\"daily\",\"properties\":{\"guid\":{\"value\":\"3523027985140622296\",\"source\":{\"type\":\"NONE\",\"data\":\"-\"}},\"creation\":{\"value\":\"1798024819\",\"source\":{\"type\":\"NONE\",\"data\":\"-\"}}}},\"tank/media/volume@daily\":{\"name\":\"tank/media/volume@daily\",\"type\":\"SNAPSHOT\",\"pool\":\"tank\",\"createtxg\":\"25\",\"dataset\":\"tank/media/volume\",\"snapshot_name\":\"daily\",\"properties\":{\"guid\":{\"value\":\"14875934275309134369\",\"source\":{\"type\":\"NONE\",\"data\":\"-\"}},\"creation\":{\"value\":\"1798024819\",\"source\":{\"type\":\"NONE\",\"data\":\"-\"}}}},\"tank/media/volume@alone\":{\"name\":\"tank/media/volume@alone\",\"type\":\"SNAPSHOT\",\"pool\":\"tank\",\"createtxg\":\"26\",\"dataset\":\"tank/media/volume\",\"snapshot_name\":\"alone\",\"properties\":{\"guid\":{\"value\":\"5942106954908683306\",\"source\":{\"type\":\"NONE\",\"data\":\"-\"}},\"creation\":{\"value\":\"1798024819\",\"source\":{\"type\":\"NONE\",\"data\":\"-\"}}}}}}\n",
+      "stderr": ""
+    },
+    {
+      "name": "depth-one",
+      "user": "alice",
+      "argv": [
+        "/usr/sbin/zfs",
+        "list",
+        "-jp",
+        "-t",
+        "snapshot",
+        "-o",
+        "name,guid,creation",
+        "-d",
+        "1",
+        "--",
+        "tank/media"
+      ],
+      "exit": 0,
+      "stdout": "{\"output_version\":{\"command\":\"zfs list\",\"vers_major\":0,\"vers_minor\":1},\"datasets\":{\"tank/media@daily\":{\"name\":\"tank/media@daily\",\"type\":\"SNAPSHOT\",\"pool\":\"tank\",\"createtxg\":\"25\",\"dataset\":\"tank/media\",\"snapshot_name\":\"daily\",\"properties\":{\"guid\":{\"value\":\"12041726257765781080\",\"source\":{\"type\":\"NONE\",\"data\":\"-\"}},\"creation\":{\"value\":\"1798024819\",\"source\":{\"type\":\"NONE\",\"data\":\"-\"}}}}}}\n",
+      "stderr": ""
+    },
+    {
+      "name": "volume-list",
+      "user": "alice",
+      "argv": [
+        "/usr/sbin/zfs",
+        "list",
+        "-jp",
+        "-t",
+        "snapshot",
+        "-o",
+        "name,guid,creation",
+        "-d",
+        "1",
+        "--",
+        "tank/media/volume"
+      ],
+      "exit": 0,
+      "stdout": "{\"output_version\":{\"command\":\"zfs list\",\"vers_major\":0,\"vers_minor\":1},\"datasets\":{\"tank/media/volume@daily\":{\"name\":\"tank/media/volume@daily\",\"type\":\"SNAPSHOT\",\"pool\":\"tank\",\"createtxg\":\"25\",\"dataset\":\"tank/media/volume\",\"snapshot_name\":\"daily\",\"properties\":{\"guid\":{\"value\":\"14875934275309134369\",\"source\":{\"type\":\"NONE\",\"data\":\"-\"}},\"creation\":{\"value\":\"1798024819\",\"source\":{\"type\":\"NONE\",\"data\":\"-\"}}}},\"tank/media/volume@alone\":{\"name\":\"tank/media/volume@alone\",\"type\":\"SNAPSHOT\",\"pool\":\"tank\",\"createtxg\":\"26\",\"dataset\":\"tank/media/volume\",\"snapshot_name\":\"alone\",\"properties\":{\"guid\":{\"value\":\"5942106954908683306\",\"source\":{\"type\":\"NONE\",\"data\":\"-\"}},\"creation\":{\"value\":\"1798024819\",\"source\":{\"type\":\"NONE\",\"data\":\"-\"}}}}}}\n",
+      "stderr": ""
+    },
+    {
+      "name": "missing",
+      "user": "alice",
+      "argv": [
+        "/usr/sbin/zfs",
+        "list",
+        "-jp",
+        "-t",
+        "snapshot",
+        "-o",
+        "name,guid,creation",
+        "-r",
+        "--",
+        "tank/missing"
+      ],
+      "exit": 1,
+      "stdout": "",
+      "stderr": "cannot open 'tank/missing': dataset does not exist\n"
+    },
+    {
+      "name": "set-compression",
+      "user": "root",
+      "argv": ["/usr/sbin/zfs", "set", "--", "compression=zstd", "tank/media"],
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    {
+      "name": "set-atime",
+      "user": "root",
+      "argv": ["/usr/sbin/zfs", "set", "--", "atime=off", "tank/media"],
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    {
+      "name": "set-recordsize",
+      "user": "root",
+      "argv": [
+        "/usr/sbin/zfs",
+        "set",
+        "--",
+        "recordsize=1048576",
+        "tank/media"
+      ],
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    {
+      "name": "set-quota",
+      "user": "root",
+      "argv": ["/usr/sbin/zfs", "set", "--", "quota=134217728", "tank/media"],
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    {
+      "name": "set-reservation",
+      "user": "root",
+      "argv": [
+        "/usr/sbin/zfs",
+        "set",
+        "--",
+        "reservation=16777216",
+        "tank/media"
+      ],
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    {
+      "name": "volume-compression",
+      "user": "root",
+      "argv": [
+        "/usr/sbin/zfs",
+        "set",
+        "--",
+        "compression=lz4",
+        "tank/media/volume"
+      ],
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    {
+      "name": "volume-reservation",
+      "user": "root",
+      "argv": [
+        "/usr/sbin/zfs",
+        "set",
+        "--",
+        "reservation=8388608",
+        "tank/media/volume"
+      ],
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    {
+      "name": "overrides",
+      "user": "alice",
+      "argv": [
+        "/usr/sbin/zfs",
+        "get",
+        "-jp",
+        "-t",
+        "filesystem,volume",
+        "guid,compression,atime,recordsize,quota,reservation"
+      ],
+      "exit": 0,
+      "stdout": "{\"output_version\":{\"command\":\"zfs get\",\"vers_major\":0,\"vers_minor\":1},\"datasets\":{\"other\":{\"name\":\"other\",\"type\":\"FILESYSTEM\",\"pool\":\"other\",\"createtxg\":\"1\",\"properties\":{\"guid\":{\"value\":\"8897330208950697820\",\"source\":{\"type\":\"NONE\",\"data\":\"-\"}},\"compression\":{\"value\":\"on\",\"source\":{\"type\":\"DEFAULT\",\"data\":\"-\"}},\"atime\":{\"value\":\"on\",\"source\":{\"type\":\"DEFAULT\",\"data\":\"-\"}},\"recordsize\":{\"value\":\"131072\",\"source\":{\"type\":\"DEFAULT\",\"data\":\"-\"}},\"quota\":{\"value\":\"0\",\"source\":{\"type\":\"DEFAULT\",\"data\":\"-\"}},\"reservation\":{\"value\":\"0\",\"source\":{\"type\":\"DEFAULT\",\"data\":\"-\"}}}},\"tank\":{\"name\":\"tank\",\"type\":\"FILESYSTEM\",\"pool\":\"tank\",\"createtxg\":\"1\",\"properties\":{\"guid\":{\"value\":\"11901156915759902400\",\"source\":{\"type\":\"NONE\",\"data\":\"-\"}},\"compression\":{\"value\":\"lz4\",\"source\":{\"type\":\"LOCAL\",\"data\":\"-\"}},\"atime\":{\"value\":\"on\",\"source\":{\"type\":\"DEFAULT\",\"data\":\"-\"}},\"recordsize\":{\"value\":\"131072\",\"source\":{\"type\":\"DEFAULT\",\"data\":\"-\"}},\"quota\":{\"value\":\"0\",\"source\":{\"type\":\"DEFAULT\",\"data\":\"-\"}},\"reservation\":{\"value\":\"0\",\"source\":{\"type\":\"DEFAULT\",\"data\":\"-\"}}}},\"tank/locked\":{\"name\":\"tank/locked\",\"type\":\"FILESYSTEM\",\"pool\":\"tank\",\"createtxg\":\"15\",\"properties\":{\"guid\":{\"value\":\"8028789096087888259\",\"source\":{\"type\":\"NONE\",\"data\":\"-\"}},\"compression\":{\"value\":\"lz4\",\"source\":{\"type\":\"INHERITED\",\"data\":\"tank\"}},\"atime\":{\"value\":\"on\",\"source\":{\"type\":\"DEFAULT\",\"data\":\"-\"}},\"recordsize\":{\"value\":\"131072\",\"source\":{\"type\":\"DEFAULT\",\"data\":\"-\"}},\"quota\":{\"value\":\"0\",\"source\":{\"type\":\"DEFAULT\",\"data\":\"-\"}},\"reservation\":{\"value\":\"0\",\"source\":{\"type\":\"DEFAULT\",\"data\":\"-\"}}}},\"tank/media\":{\"name\":\"tank/media\",\"type\":\"FILESYSTEM\",\"pool\":\"tank\",\"createtxg\":\"7\",\"properties\":{\"guid\":{\"value\":\"796305121263965825\",\"source\":{\"type\":\"NONE\",\"data\":\"-\"}},\"compression\":{\"value\":\"zstd\",\"source\":{\"type\":\"LOCAL\",\"data\":\"-\"}},\"atime\":{\"value\":\"off\",\"source\":{\"type\":\"LOCAL\",\"data\":\"-\"}},\"recordsize\":{\"value\":\"1048576\",\"source\":{\"type\":\"LOCAL\",\"data\":\"-\"}},\"quota\":{\"value\":\"134217728\",\"source\":{\"type\":\"LOCAL\",\"data\":\"-\"}},\"reservation\":{\"value\":\"16777216\",\"source\":{\"type\":\"LOCAL\",\"data\":\"-\"}}}},\"tank/media-old\":{\"name\":\"tank/media-old\",\"type\":\"FILESYSTEM\",\"pool\":\"tank\",\"createtxg\":\"14\",\"properties\":{\"guid\":{\"value\":\"6268654444169340181\",\"source\":{\"type\":\"NONE\",\"data\":\"-\"}},\"compression\":{\"value\":\"lz4\",\"source\":{\"type\":\"INHERITED\",\"data\":\"tank\"}},\"atime\":{\"value\":\"on\",\"source\":{\"type\":\"DEFAULT\",\"data\":\"-\"}},\"recordsize\":{\"value\":\"131072\",\"source\":{\"type\":\"DEFAULT\",\"data\":\"-\"}},\"quota\":{\"value\":\"0\",\"source\":{\"type\":\"DEFAULT\",\"data\":\"-\"}},\"reservation\":{\"value\":\"0\",\"source\":{\"type\":\"DEFAULT\",\"data\":\"-\"}}}},\"tank/media/local\":{\"name\":\"tank/media/local\",\"type\":\"FILESYSTEM\",\"pool\":\"tank\",\"createtxg\":\"10\",\"properties\":{\"guid\":{\"value\":\"14855104422992981014\",\"source\":{\"type\":\"NONE\",\"data\":\"-\"}},\"compression\":{\"value\":\"off\",\"source\":{\"type\":\"LOCAL\",\"data\":\"-\"}},\"atime\":{\"value\":\"off\",\"source\":{\"type\":\"INHERITED\",\"data\":\"tank/media\"}},\"recordsize\":{\"value\":\"1048576\",\"source\":{\"type\":\"INHERITED\",\"data\":\"tank/media\"}},\"quota\":{\"value\":\"0\",\"source\":{\"type\":\"DEFAULT\",\"data\":\"-\"}},\"reservation\":{\"value\":\"0\",\"source\":{\"type\":\"DEFAULT\",\"data\":\"-\"}}}},\"tank/media/local/child\":{\"name\":\"tank/media/local/child\",\"type\":\"FILESYSTEM\",\"pool\":\"tank\",\"createtxg\":\"12\",\"properties\":{\"guid\":{\"value\":\"11639186362629717137\",\"source\":{\"type\":\"NONE\",\"data\":\"-\"}},\"compression\":{\"value\":\"off\",\"source\":{\"type\":\"INHERITED\",\"data\":\"tank/media/local\"}},\"atime\":{\"value\":\"off\",\"source\":{\"type\":\"INHERITED\",\"data\":\"tank/media\"}},\"recordsize\":{\"value\":\"1048576\",\"source\":{\"type\":\"INHERITED\",\"data\":\"tank/media\"}},\"quota\":{\"value\":\"0\",\"source\":{\"type\":\"DEFAULT\",\"data\":\"-\"}},\"reservation\":{\"value\":\"0\",\"source\":{\"type\":\"DEFAULT\",\"data\":\"-\"}}}},\"tank/media/photos\":{\"name\":\"tank/media/photos\",\"type\":\"FILESYSTEM\",\"pool\":\"tank\",\"createtxg\":\"9\",\"properties\":{\"guid\":{\"value\":\"14605805319268102583\",\"source\":{\"type\":\"NONE\",\"data\":\"-\"}},\"compression\":{\"value\":\"zstd\",\"source\":{\"type\":\"INHERITED\",\"data\":\"tank/media\"}},\"atime\":{\"value\":\"off\",\"source\":{\"type\":\"INHERITED\",\"data\":\"tank/media\"}},\"recordsize\":{\"value\":\"1048576\",\"source\":{\"type\":\"INHERITED\",\"data\":\"tank/media\"}},\"quota\":{\"value\":\"0\",\"source\":{\"type\":\"DEFAULT\",\"data\":\"-\"}},\"reservation\":{\"value\":\"0\",\"source\":{\"type\":\"DEFAULT\",\"data\":\"-\"}}}},\"tank/media/volume\":{\"name\":\"tank/media/volume\",\"type\":\"VOLUME\",\"pool\":\"tank\",\"createtxg\":\"13\",\"properties\":{\"guid\":{\"value\":\"664039629019912466\",\"source\":{\"type\":\"NONE\",\"data\":\"-\"}},\"compression\":{\"value\":\"lz4\",\"source\":{\"type\":\"LOCAL\",\"data\":\"-\"}},\"atime\":{\"value\":\"-\",\"source\":{\"type\":\"NONE\",\"data\":\"-\"}},\"recordsize\":{\"value\":\"-\",\"source\":{\"type\":\"NONE\",\"data\":\"-\"}},\"quota\":{\"value\":\"-\",\"source\":{\"type\":\"NONE\",\"data\":\"-\"}},\"reservation\":{\"value\":\"8388608\",\"source\":{\"type\":\"LOCAL\",\"data\":\"-\"}}}}}}\n",
+      "stderr": ""
+    },
+    {
+      "name": "mount-options",
+      "user": "alice",
+      "argv": ["/usr/bin/findmnt", "-no", "OPTIONS", "/mnt/media"],
+      "exit": 0,
+      "stdout": "rw,noatime,xattr,noacl,casesensitive\n",
+      "stderr": ""
+    },
+    {
+      "name": "volume-atime",
+      "user": "root",
+      "argv": ["/usr/sbin/zfs", "set", "--", "atime=off", "tank/media/volume"],
+      "exit": 255,
+      "stdout": "",
+      "stderr": "cannot set property for 'tank/media/volume': 'atime' does not apply to datasets of this type\n"
+    },
+    {
+      "name": "volume-recordsize",
+      "user": "root",
+      "argv": [
+        "/usr/sbin/zfs",
+        "set",
+        "--",
+        "recordsize=4096",
+        "tank/media/volume"
+      ],
+      "exit": 255,
+      "stdout": "",
+      "stderr": "cannot set property for 'tank/media/volume': 'recordsize' does not apply to datasets of this type\n"
+    },
+    {
+      "name": "volume-quota",
+      "user": "root",
+      "argv": [
+        "/usr/sbin/zfs",
+        "set",
+        "--",
+        "quota=16777216",
+        "tank/media/volume"
+      ],
+      "exit": 255,
+      "stdout": "",
+      "stderr": "cannot set property for 'tank/media/volume': 'quota' does not apply to datasets of this type\n"
+    },
+    {
+      "name": "invalid-recordsize",
+      "user": "root",
+      "argv": ["/usr/sbin/zfs", "set", "--", "recordsize=12345", "tank/media"],
+      "exit": 255,
+      "stdout": "",
+      "stderr": "cannot set property for 'tank/media': 'recordsize' must be power of 2 from 512B to 16M\n"
+    },
+    {
+      "name": "impossible-reservation",
+      "user": "root",
+      "argv": [
+        "/usr/sbin/zfs",
+        "set",
+        "--",
+        "reservation=2147483648",
+        "tank/media"
+      ],
+      "exit": 255,
+      "stdout": "",
+      "stderr": "cannot set property for 'tank/media': size is greater than available space\n"
+    },
+    {
+      "name": "legacy-compression",
+      "user": "root",
+      "argv": ["/usr/sbin/zfs", "set", "--", "compression=zstd", "other"],
+      "exit": 255,
+      "stdout": "",
+      "stderr": "cannot set property for 'other': pool and or dataset must be upgraded to set this property or value\n"
+    },
+    {
+      "name": "legacy-recordsize",
+      "user": "root",
+      "argv": ["/usr/sbin/zfs", "set", "--", "recordsize=1048576", "other"],
+      "exit": 255,
+      "stdout": "",
+      "stderr": "cannot set property for 'other': 'recordsize' must be power of 2 from 512B to 128K\n"
+    },
+    {
+      "name": "inherit-compression",
+      "user": "root",
+      "argv": ["/usr/sbin/zfs", "inherit", "--", "compression", "tank/media"],
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    {
+      "name": "inherit-atime",
+      "user": "root",
+      "argv": ["/usr/sbin/zfs", "inherit", "--", "atime", "tank/media"],
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    {
+      "name": "inherit-recordsize",
+      "user": "root",
+      "argv": ["/usr/sbin/zfs", "inherit", "--", "recordsize", "tank/media"],
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    {
+      "name": "inherit-quota",
+      "user": "root",
+      "argv": ["/usr/sbin/zfs", "inherit", "--", "quota", "tank/media"],
+      "exit": 1,
+      "stdout": "",
+      "stderr": "'quota' property cannot be inherited\nuse 'zfs set quota=none' to clear\nuse 'zfs inherit -S quota' to revert to received value\n"
+    },
+    {
+      "name": "inherit-reservation",
+      "user": "root",
+      "argv": ["/usr/sbin/zfs", "inherit", "--", "reservation", "tank/media"],
+      "exit": 1,
+      "stdout": "",
+      "stderr": "'reservation' property cannot be inherited\nuse 'zfs set reservation=none' to clear\nuse 'zfs inherit -S reservation' to revert to received value\n"
+    },
+    {
+      "name": "clear-quota",
+      "user": "root",
+      "argv": ["/usr/sbin/zfs", "set", "--", "quota=none", "tank/media"],
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    {
+      "name": "clear-reservation",
+      "user": "root",
+      "argv": ["/usr/sbin/zfs", "set", "--", "reservation=none", "tank/media"],
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    {
+      "name": "volume-clear",
+      "user": "root",
+      "argv": [
+        "/usr/sbin/zfs",
+        "set",
+        "--",
+        "reservation=none",
+        "tank/media/volume"
+      ],
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    {
+      "name": "volume-inherit",
+      "user": "root",
+      "argv": [
+        "/usr/sbin/zfs",
+        "inherit",
+        "--",
+        "compression",
+        "tank/media/volume"
+      ],
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    {
+      "name": "restored",
+      "user": "alice",
+      "argv": [
+        "/usr/sbin/zfs",
+        "get",
+        "-jp",
+        "-t",
+        "filesystem,volume",
+        "guid,compression,atime,recordsize,quota,reservation"
+      ],
+      "exit": 0,
+      "stdout": "{\"output_version\":{\"command\":\"zfs get\",\"vers_major\":0,\"vers_minor\":1},\"datasets\":{\"other\":{\"name\":\"other\",\"type\":\"FILESYSTEM\",\"pool\":\"other\",\"createtxg\":\"1\",\"properties\":{\"guid\":{\"value\":\"8897330208950697820\",\"source\":{\"type\":\"NONE\",\"data\":\"-\"}},\"compression\":{\"value\":\"on\",\"source\":{\"type\":\"DEFAULT\",\"data\":\"-\"}},\"atime\":{\"value\":\"on\",\"source\":{\"type\":\"DEFAULT\",\"data\":\"-\"}},\"recordsize\":{\"value\":\"131072\",\"source\":{\"type\":\"DEFAULT\",\"data\":\"-\"}},\"quota\":{\"value\":\"0\",\"source\":{\"type\":\"DEFAULT\",\"data\":\"-\"}},\"reservation\":{\"value\":\"0\",\"source\":{\"type\":\"DEFAULT\",\"data\":\"-\"}}}},\"tank\":{\"name\":\"tank\",\"type\":\"FILESYSTEM\",\"pool\":\"tank\",\"createtxg\":\"1\",\"properties\":{\"guid\":{\"value\":\"11901156915759902400\",\"source\":{\"type\":\"NONE\",\"data\":\"-\"}},\"compression\":{\"value\":\"lz4\",\"source\":{\"type\":\"LOCAL\",\"data\":\"-\"}},\"atime\":{\"value\":\"on\",\"source\":{\"type\":\"DEFAULT\",\"data\":\"-\"}},\"recordsize\":{\"value\":\"131072\",\"source\":{\"type\":\"DEFAULT\",\"data\":\"-\"}},\"quota\":{\"value\":\"0\",\"source\":{\"type\":\"DEFAULT\",\"data\":\"-\"}},\"reservation\":{\"value\":\"0\",\"source\":{\"type\":\"DEFAULT\",\"data\":\"-\"}}}},\"tank/locked\":{\"name\":\"tank/locked\",\"type\":\"FILESYSTEM\",\"pool\":\"tank\",\"createtxg\":\"15\",\"properties\":{\"guid\":{\"value\":\"8028789096087888259\",\"source\":{\"type\":\"NONE\",\"data\":\"-\"}},\"compression\":{\"value\":\"lz4\",\"source\":{\"type\":\"INHERITED\",\"data\":\"tank\"}},\"atime\":{\"value\":\"on\",\"source\":{\"type\":\"DEFAULT\",\"data\":\"-\"}},\"recordsize\":{\"value\":\"131072\",\"source\":{\"type\":\"DEFAULT\",\"data\":\"-\"}},\"quota\":{\"value\":\"0\",\"source\":{\"type\":\"DEFAULT\",\"data\":\"-\"}},\"reservation\":{\"value\":\"0\",\"source\":{\"type\":\"DEFAULT\",\"data\":\"-\"}}}},\"tank/media\":{\"name\":\"tank/media\",\"type\":\"FILESYSTEM\",\"pool\":\"tank\",\"createtxg\":\"7\",\"properties\":{\"guid\":{\"value\":\"796305121263965825\",\"source\":{\"type\":\"NONE\",\"data\":\"-\"}},\"compression\":{\"value\":\"lz4\",\"source\":{\"type\":\"INHERITED\",\"data\":\"tank\"}},\"atime\":{\"value\":\"on\",\"source\":{\"type\":\"DEFAULT\",\"data\":\"-\"}},\"recordsize\":{\"value\":\"131072\",\"source\":{\"type\":\"DEFAULT\",\"data\":\"-\"}},\"quota\":{\"value\":\"0\",\"source\":{\"type\":\"LOCAL\",\"data\":\"-\"}},\"reservation\":{\"value\":\"0\",\"source\":{\"type\":\"LOCAL\",\"data\":\"-\"}}}},\"tank/media-old\":{\"name\":\"tank/media-old\",\"type\":\"FILESYSTEM\",\"pool\":\"tank\",\"createtxg\":\"14\",\"properties\":{\"guid\":{\"value\":\"6268654444169340181\",\"source\":{\"type\":\"NONE\",\"data\":\"-\"}},\"compression\":{\"value\":\"lz4\",\"source\":{\"type\":\"INHERITED\",\"data\":\"tank\"}},\"atime\":{\"value\":\"on\",\"source\":{\"type\":\"DEFAULT\",\"data\":\"-\"}},\"recordsize\":{\"value\":\"131072\",\"source\":{\"type\":\"DEFAULT\",\"data\":\"-\"}},\"quota\":{\"value\":\"0\",\"source\":{\"type\":\"DEFAULT\",\"data\":\"-\"}},\"reservation\":{\"value\":\"0\",\"source\":{\"type\":\"DEFAULT\",\"data\":\"-\"}}}},\"tank/media/local\":{\"name\":\"tank/media/local\",\"type\":\"FILESYSTEM\",\"pool\":\"tank\",\"createtxg\":\"10\",\"properties\":{\"guid\":{\"value\":\"14855104422992981014\",\"source\":{\"type\":\"NONE\",\"data\":\"-\"}},\"compression\":{\"value\":\"off\",\"source\":{\"type\":\"LOCAL\",\"data\":\"-\"}},\"atime\":{\"value\":\"on\",\"source\":{\"type\":\"DEFAULT\",\"data\":\"-\"}},\"recordsize\":{\"value\":\"131072\",\"source\":{\"type\":\"DEFAULT\",\"data\":\"-\"}},\"quota\":{\"value\":\"0\",\"source\":{\"type\":\"DEFAULT\",\"data\":\"-\"}},\"reservation\":{\"value\":\"0\",\"source\":{\"type\":\"DEFAULT\",\"data\":\"-\"}}}},\"tank/media/local/child\":{\"name\":\"tank/media/local/child\",\"type\":\"FILESYSTEM\",\"pool\":\"tank\",\"createtxg\":\"12\",\"properties\":{\"guid\":{\"value\":\"11639186362629717137\",\"source\":{\"type\":\"NONE\",\"data\":\"-\"}},\"compression\":{\"value\":\"off\",\"source\":{\"type\":\"INHERITED\",\"data\":\"tank/media/local\"}},\"atime\":{\"value\":\"on\",\"source\":{\"type\":\"DEFAULT\",\"data\":\"-\"}},\"recordsize\":{\"value\":\"131072\",\"source\":{\"type\":\"DEFAULT\",\"data\":\"-\"}},\"quota\":{\"value\":\"0\",\"source\":{\"type\":\"DEFAULT\",\"data\":\"-\"}},\"reservation\":{\"value\":\"0\",\"source\":{\"type\":\"DEFAULT\",\"data\":\"-\"}}}},\"tank/media/photos\":{\"name\":\"tank/media/photos\",\"type\":\"FILESYSTEM\",\"pool\":\"tank\",\"createtxg\":\"9\",\"properties\":{\"guid\":{\"value\":\"14605805319268102583\",\"source\":{\"type\":\"NONE\",\"data\":\"-\"}},\"compression\":{\"value\":\"lz4\",\"source\":{\"type\":\"INHERITED\",\"data\":\"tank\"}},\"atime\":{\"value\":\"on\",\"source\":{\"type\":\"DEFAULT\",\"data\":\"-\"}},\"recordsize\":{\"value\":\"131072\",\"source\":{\"type\":\"DEFAULT\",\"data\":\"-\"}},\"quota\":{\"value\":\"0\",\"source\":{\"type\":\"DEFAULT\",\"data\":\"-\"}},\"reservation\":{\"value\":\"0\",\"source\":{\"type\":\"DEFAULT\",\"data\":\"-\"}}}},\"tank/media/volume\":{\"name\":\"tank/media/volume\",\"type\":\"VOLUME\",\"pool\":\"tank\",\"createtxg\":\"13\",\"properties\":{\"guid\":{\"value\":\"664039629019912466\",\"source\":{\"type\":\"NONE\",\"data\":\"-\"}},\"compression\":{\"value\":\"lz4\",\"source\":{\"type\":\"INHERITED\",\"data\":\"tank\"}},\"atime\":{\"value\":\"-\",\"source\":{\"type\":\"NONE\",\"data\":\"-\"}},\"recordsize\":{\"value\":\"-\",\"source\":{\"type\":\"NONE\",\"data\":\"-\"}},\"quota\":{\"value\":\"-\",\"source\":{\"type\":\"NONE\",\"data\":\"-\"}},\"reservation\":{\"value\":\"0\",\"source\":{\"type\":\"LOCAL\",\"data\":\"-\"}}}}}}\n",
+      "stderr": ""
+    },
+    {
+      "name": "rename",
+      "user": "root",
+      "argv": [
+        "/usr/sbin/zfs",
+        "rename",
+        "tank/media/photos",
+        "tank/media/renamed"
+      ],
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    {
+      "name": "replace",
+      "user": "root",
+      "argv": ["/usr/sbin/zfs", "create", "tank/media/photos"],
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    {
+      "name": "identities",
+      "user": "alice",
+      "argv": [
+        "/usr/sbin/zfs",
+        "get",
+        "-jp",
+        "guid",
+        "tank/media/photos",
+        "tank/media/renamed"
+      ],
+      "exit": 0,
+      "stdout": "{\"output_version\":{\"command\":\"zfs get\",\"vers_major\":0,\"vers_minor\":1},\"datasets\":{\"tank/media/photos\":{\"name\":\"tank/media/photos\",\"type\":\"FILESYSTEM\",\"pool\":\"tank\",\"createtxg\":\"47\",\"properties\":{\"guid\":{\"value\":\"2552084762208780427\",\"source\":{\"type\":\"NONE\",\"data\":\"-\"}}}},\"tank/media/renamed\":{\"name\":\"tank/media/renamed\",\"type\":\"FILESYSTEM\",\"pool\":\"tank\",\"createtxg\":\"9\",\"properties\":{\"guid\":{\"value\":\"14605805319268102583\",\"source\":{\"type\":\"NONE\",\"data\":\"-\"}}}}}}\n",
+      "stderr": ""
+    },
+    {
+      "name": "denied",
+      "user": "alice",
+      "argv": [
+        "/usr/sbin/zfs",
+        "list",
+        "-jp",
+        "-t",
+        "snapshot",
+        "-o",
+        "name,guid,creation",
+        "-r",
+        "--",
+        "tank/media"
+      ],
+      "exit": 1,
+      "stdout": "",
+      "stderr": "Permission denied the ZFS utilities must be run as root.\n"
+    }
+  ]
+}

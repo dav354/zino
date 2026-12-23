@@ -1,0 +1,393 @@
+{
+  "output_version": {
+    "command": "zfs list",
+    "vers_major": 0,
+    "vers_minor": 1
+  },
+  "datasets": {
+    "archive": {
+      "name": "archive",
+      "type": "FILESYSTEM",
+      "pool": "archive",
+      "createtxg": "1",
+      "properties": {
+        "guid": {
+          "value": "16308110289200264509",
+          "source": {
+            "type": "NONE",
+            "data": "-"
+          }
+        },
+        "type": {
+          "value": "filesystem",
+          "source": {
+            "type": "NONE",
+            "data": "-"
+          }
+        },
+        "used": {
+          "value": "200704",
+          "source": {
+            "type": "NONE",
+            "data": "-"
+          }
+        },
+        "available": {
+          "value": "872146944",
+          "source": {
+            "type": "NONE",
+            "data": "-"
+          }
+        },
+        "referenced": {
+          "value": "65536",
+          "source": {
+            "type": "NONE",
+            "data": "-"
+          }
+        },
+        "mounted": {
+          "value": "no",
+          "source": {
+            "type": "NONE",
+            "data": "-"
+          }
+        },
+        "mountpoint": {
+          "value": "none",
+          "source": {
+            "type": "LOCAL",
+            "data": "-"
+          }
+        },
+        "volsize": {
+          "value": "-",
+          "source": {
+            "type": "LOCAL",
+            "data": "-"
+          }
+        }
+      }
+    },
+    "tank": {
+      "name": "tank",
+      "type": "FILESYSTEM",
+      "pool": "tank",
+      "createtxg": "1",
+      "properties": {
+        "guid": {
+          "value": "18001803771678499915",
+          "source": {
+            "type": "NONE",
+            "data": "-"
+          }
+        },
+        "type": {
+          "value": "filesystem",
+          "source": {
+            "type": "NONE",
+            "data": "-"
+          }
+        },
+        "used": {
+          "value": "36520448",
+          "source": {
+            "type": "NONE",
+            "data": "-"
+          }
+        },
+        "available": {
+          "value": "835894784",
+          "source": {
+            "type": "NONE",
+            "data": "-"
+          }
+        },
+        "referenced": {
+          "value": "24576",
+          "source": {
+            "type": "NONE",
+            "data": "-"
+          }
+        },
+        "mounted": {
+          "value": "no",
+          "source": {
+            "type": "NONE",
+            "data": "-"
+          }
+        },
+        "mountpoint": {
+          "value": "none",
+          "source": {
+            "type": "LOCAL",
+            "data": "-"
+          }
+        },
+        "volsize": {
+          "value": "-",
+          "source": {
+            "type": "LOCAL",
+            "data": "-"
+          }
+        }
+      }
+    },
+    "tank/locked": {
+      "name": "tank/locked",
+      "type": "FILESYSTEM",
+      "pool": "tank",
+      "createtxg": "16",
+      "properties": {
+        "guid": {
+          "value": "15385946725185190974",
+          "source": {
+            "type": "NONE",
+            "data": "-"
+          }
+        },
+        "type": {
+          "value": "filesystem",
+          "source": {
+            "type": "NONE",
+            "data": "-"
+          }
+        },
+        "used": {
+          "value": "100352",
+          "source": {
+            "type": "NONE",
+            "data": "-"
+          }
+        },
+        "available": {
+          "value": "835894784",
+          "source": {
+            "type": "NONE",
+            "data": "-"
+          }
+        },
+        "referenced": {
+          "value": "100352",
+          "source": {
+            "type": "NONE",
+            "data": "-"
+          }
+        },
+        "mounted": {
+          "value": "no",
+          "source": {
+            "type": "NONE",
+            "data": "-"
+          }
+        },
+        "mountpoint": {
+          "value": "none",
+          "source": {
+            "type": "INHERITED",
+            "data": "tank"
+          }
+        },
+        "volsize": {
+          "value": "-",
+          "source": {
+            "type": "INHERITED",
+            "data": "tank"
+          }
+        }
+      }
+    },
+    "tank/media": {
+      "name": "tank/media",
+      "type": "FILESYSTEM",
+      "pool": "tank",
+      "createtxg": "10",
+      "properties": {
+        "guid": {
+          "value": "13411138105379086219",
+          "source": {
+            "type": "NONE",
+            "data": "-"
+          }
+        },
+        "type": {
+          "value": "filesystem",
+          "source": {
+            "type": "NONE",
+            "data": "-"
+          }
+        },
+        "used": {
+          "value": "49152",
+          "source": {
+            "type": "NONE",
+            "data": "-"
+          }
+        },
+        "available": {
+          "value": "134168576",
+          "source": {
+            "type": "NONE",
+            "data": "-"
+          }
+        },
+        "referenced": {
+          "value": "24576",
+          "source": {
+            "type": "NONE",
+            "data": "-"
+          }
+        },
+        "mounted": {
+          "value": "yes",
+          "source": {
+            "type": "NONE",
+            "data": "-"
+          }
+        },
+        "mountpoint": {
+          "value": "/mnt/media",
+          "source": {
+            "type": "LOCAL",
+            "data": "-"
+          }
+        },
+        "volsize": {
+          "value": "-",
+          "source": {
+            "type": "LOCAL",
+            "data": "-"
+          }
+        }
+      }
+    },
+    "tank/media/photos": {
+      "name": "tank/media/photos",
+      "type": "FILESYSTEM",
+      "pool": "tank",
+      "createtxg": "13",
+      "properties": {
+        "guid": {
+          "value": "15017314033196730530",
+          "source": {
+            "type": "NONE",
+            "data": "-"
+          }
+        },
+        "type": {
+          "value": "filesystem",
+          "source": {
+            "type": "NONE",
+            "data": "-"
+          }
+        },
+        "used": {
+          "value": "24576",
+          "source": {
+            "type": "NONE",
+            "data": "-"
+          }
+        },
+        "available": {
+          "value": "134168576",
+          "source": {
+            "type": "NONE",
+            "data": "-"
+          }
+        },
+        "referenced": {
+          "value": "24576",
+          "source": {
+            "type": "NONE",
+            "data": "-"
+          }
+        },
+        "mounted": {
+          "value": "no",
+          "source": {
+            "type": "NONE",
+            "data": "-"
+          }
+        },
+        "mountpoint": {
+          "value": "/mnt/media/photos",
+          "source": {
+            "type": "INHERITED",
+            "data": "tank/media"
+          }
+        },
+        "volsize": {
+          "value": "-",
+          "source": {
+            "type": "INHERITED",
+            "data": "tank/media"
+          }
+        }
+      }
+    },
+    "tank/volume": {
+      "name": "tank/volume",
+      "type": "VOLUME",
+      "pool": "tank",
+      "createtxg": "14",
+      "properties": {
+        "guid": {
+          "value": "358760873211810957",
+          "source": {
+            "type": "NONE",
+            "data": "-"
+          }
+        },
+        "type": {
+          "value": "volume",
+          "source": {
+            "type": "NONE",
+            "data": "-"
+          }
+        },
+        "used": {
+          "value": "36175872",
+          "source": {
+            "type": "NONE",
+            "data": "-"
+          }
+        },
+        "available": {
+          "value": "872058368",
+          "source": {
+            "type": "NONE",
+            "data": "-"
+          }
+        },
+        "referenced": {
+          "value": "12288",
+          "source": {
+            "type": "NONE",
+            "data": "-"
+          }
+        },
+        "mounted": {
+          "value": "-",
+          "source": {
+            "type": "NONE",
+            "data": "-"
+          }
+        },
+        "mountpoint": {
+          "value": "-",
+          "source": {
+            "type": "NONE",
+            "data": "-"
+          }
+        },
+        "volsize": {
+          "value": "33554432",
+          "source": {
+            "type": "LOCAL",
+            "data": "-"
+          }
+        }
+      }
+    }
+  }
+}

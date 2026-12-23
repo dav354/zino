@@ -1,0 +1,267 @@
+{
+  "output_version": {
+    "command": "zfs get",
+    "vers_major": 0,
+    "vers_minor": 1
+  },
+  "datasets": {
+    "archive": {
+      "name": "archive",
+      "type": "FILESYSTEM",
+      "pool": "archive",
+      "createtxg": "1",
+      "properties": {
+        "guid": {
+          "value": "16308110289200264509",
+          "source": {
+            "type": "NONE",
+            "data": "-"
+          }
+        },
+        "compression": {
+          "value": "on",
+          "source": {
+            "type": "DEFAULT",
+            "data": "-"
+          }
+        },
+        "quota": {
+          "value": "0",
+          "source": {
+            "type": "DEFAULT",
+            "data": "-"
+          }
+        },
+        "encryption": {
+          "value": "off",
+          "source": {
+            "type": "DEFAULT",
+            "data": "-"
+          }
+        },
+        "keystatus": {
+          "value": "-",
+          "source": {
+            "type": "NONE",
+            "data": "-"
+          }
+        }
+      }
+    },
+    "tank": {
+      "name": "tank",
+      "type": "FILESYSTEM",
+      "pool": "tank",
+      "createtxg": "1",
+      "properties": {
+        "guid": {
+          "value": "18001803771678499915",
+          "source": {
+            "type": "NONE",
+            "data": "-"
+          }
+        },
+        "compression": {
+          "value": "lz4",
+          "source": {
+            "type": "LOCAL",
+            "data": "-"
+          }
+        },
+        "quota": {
+          "value": "0",
+          "source": {
+            "type": "DEFAULT",
+            "data": "-"
+          }
+        },
+        "encryption": {
+          "value": "off",
+          "source": {
+            "type": "DEFAULT",
+            "data": "-"
+          }
+        },
+        "keystatus": {
+          "value": "-",
+          "source": {
+            "type": "NONE",
+            "data": "-"
+          }
+        }
+      }
+    },
+    "tank/locked": {
+      "name": "tank/locked",
+      "type": "FILESYSTEM",
+      "pool": "tank",
+      "createtxg": "16",
+      "properties": {
+        "guid": {
+          "value": "15385946725185190974",
+          "source": {
+            "type": "NONE",
+            "data": "-"
+          }
+        },
+        "compression": {
+          "value": "lz4",
+          "source": {
+            "type": "INHERITED",
+            "data": "tank"
+          }
+        },
+        "quota": {
+          "value": "0",
+          "source": {
+            "type": "DEFAULT",
+            "data": "-"
+          }
+        },
+        "encryption": {
+          "value": "aes-256-gcm",
+          "source": {
+            "type": "NONE",
+            "data": "-"
+          }
+        },
+        "keystatus": {
+          "value": "unavailable",
+          "source": {
+            "type": "NONE",
+            "data": "-"
+          }
+        }
+      }
+    },
+    "tank/media": {
+      "name": "tank/media",
+      "type": "FILESYSTEM",
+      "pool": "tank",
+      "createtxg": "10",
+      "properties": {
+        "guid": {
+          "value": "13411138105379086219",
+          "source": {
+            "type": "NONE",
+            "data": "-"
+          }
+        },
+        "compression": {
+          "value": "lz4",
+          "source": {
+            "type": "INHERITED",
+            "data": "tank"
+          }
+        },
+        "quota": {
+          "value": "134217728",
+          "source": {
+            "type": "LOCAL",
+            "data": "-"
+          }
+        },
+        "encryption": {
+          "value": "off",
+          "source": {
+            "type": "DEFAULT",
+            "data": "-"
+          }
+        },
+        "keystatus": {
+          "value": "-",
+          "source": {
+            "type": "NONE",
+            "data": "-"
+          }
+        }
+      }
+    },
+    "tank/media/photos": {
+      "name": "tank/media/photos",
+      "type": "FILESYSTEM",
+      "pool": "tank",
+      "createtxg": "13",
+      "properties": {
+        "guid": {
+          "value": "15017314033196730530",
+          "source": {
+            "type": "NONE",
+            "data": "-"
+          }
+        },
+        "compression": {
+          "value": "lz4",
+          "source": {
+            "type": "INHERITED",
+            "data": "tank"
+          }
+        },
+        "quota": {
+          "value": "0",
+          "source": {
+            "type": "DEFAULT",
+            "data": "-"
+          }
+        },
+        "encryption": {
+          "value": "off",
+          "source": {
+            "type": "DEFAULT",
+            "data": "-"
+          }
+        },
+        "keystatus": {
+          "value": "-",
+          "source": {
+            "type": "NONE",
+            "data": "-"
+          }
+        }
+      }
+    },
+    "tank/volume": {
+      "name": "tank/volume",
+      "type": "VOLUME",
+      "pool": "tank",
+      "createtxg": "14",
+      "properties": {
+        "guid": {
+          "value": "358760873211810957",
+          "source": {
+            "type": "NONE",
+            "data": "-"
+          }
+        },
+        "compression": {
+          "value": "lz4",
+          "source": {
+            "type": "INHERITED",
+            "data": "tank"
+          }
+        },
+        "quota": {
+          "value": "-",
+          "source": {
+            "type": "NONE",
+            "data": "-"
+          }
+        },
+        "encryption": {
+          "value": "off",
+          "source": {
+            "type": "DEFAULT",
+            "data": "-"
+          }
+        },
+        "keystatus": {
+          "value": "-",
+          "source": {
+            "type": "NONE",
+            "data": "-"
+          }
+        }
+      }
+    }
+  }
+}
