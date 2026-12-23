@@ -469,7 +469,9 @@ async fn writes_report_success_and_take_a_secret_on_standard_input() {
         )
     };
     assert!(run(&held(0), None).await);
-    assert!(run(&held(1), Some(b"example words")).await);
+    // Leaving the secret unread would fail the write or not, depending on who is faster.
+    let read_first = format!("read -r line; {}", held(1));
+    assert!(run(&read_first, Some(b"example words")).await);
     let missing = write(Path::new("/nonexistent/zfs"), &[], None, writing.as_fd()).await;
     assert!(!missing);
     drop(writing);
