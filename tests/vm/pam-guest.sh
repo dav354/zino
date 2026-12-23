@@ -1,13 +1,8 @@
 #!/bin/bash
 set -euo pipefail
 
-# Never create accounts outside the disposable guest.
-[[ $(</sys/class/dmi/id/product_serial) == zino-lab ]]
-[[ -c /dev/virtio-ports/org.zino.progress && -c /dev/virtio-ports/org.zino.report ]]
-trap 'systemctl --no-block poweroff' EXIT
-exec >/dev/virtio-ports/org.zino.progress 2>&1
-trap 'echo "Guest setup failed at line $LINENO"' ERR
-export LC_ALL=C
+# shellcheck source=/dev/null # Missing outside the lab guest, so the script ends here.
+. /run/zino-lab.sh
 systemctl is-active --quiet systemd-user-sessions.service
 
 # Generated in the guest, never written to the report.
@@ -33,7 +28,6 @@ probe() {
         '{service: $service, caller: $caller, target: $target, password: $password, operations: $ARGS.positional, exit: $rc, stderr: $stderr}' -- "$@"
 }
 
-cd "$(mktemp -d)"
 for service in login other; do
     probe "$service" alice alice correct authenticate acct_mgmt
     probe "$service" alice alice wrong authenticate

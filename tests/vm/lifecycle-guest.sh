@@ -1,30 +1,10 @@
 #!/bin/bash
 set -euo pipefail
 
-# Never touch storage or accounts outside the disposable guest.
-[[ $(</sys/class/dmi/id/product_serial) == zino-lab ]]
-[[ -c /dev/virtio-ports/org.zino.progress && -c /dev/virtio-ports/org.zino.report ]]
-trap 'systemctl --no-block poweroff' EXIT
-exec >/dev/virtio-ports/org.zino.progress 2>&1
-trap 'echo "Guest setup failed at line $LINENO"' ERR
-[[ $(</sys/block/vdb/serial) == zino-pool ]]
-export LC_ALL=C
-modprobe zfs
-udevadm settle
+# shellcheck source=/dev/null # Missing outside the lab guest, so the script ends here.
+. /run/zino-lab.sh vdb=pool
 useradd --create-home --shell /bin/bash alice
-cd "$(mktemp -d)"
-probe() {
-    local name=$1 user=$2 rc=0
-    shift 2
-    local run=(env -i LC_ALL=C PATH=/usr/sbin:/usr/bin:/sbin:/bin)
-    if [[ $user == alice ]]; then
-        run=(setpriv --reuid=alice --regid=alice --init-groups "${run[@]}")
-    fi
-    echo "Probe: $name as $user"
-    timeout 60 "${run[@]}" "$@" <"${stdin:-/dev/null}" >out 2>err || rc=$?
-    jq -nc --arg name "$name" --arg user "$user" --argjson rc "$rc" --rawfile out out --rawfile err err \
-        --args '{name: $name, user: $user, argv: $ARGS.positional, exit: $rc, stdout: $out, stderr: $err}' -- "$@" >>probes
-}
+export limit=60
 # Feeds a probe's standard input from a file in guest RAM.
 with_input() {
     local file

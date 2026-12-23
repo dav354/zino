@@ -1,35 +1,13 @@
 #!/bin/bash
 set -euo pipefail
 
-# Never touch storage or accounts outside the disposable guest.
-[[ $(</sys/class/dmi/id/product_serial) == zino-lab ]]
-[[ -c /dev/virtio-ports/org.zino.progress && -c /dev/virtio-ports/org.zino.report ]]
-trap 'systemctl --no-block poweroff' EXIT
-exec >/dev/virtio-ports/org.zino.progress 2>&1
-trap 'echo "Guest setup failed at line $LINENO"' ERR
-[[ $(</sys/block/vdb/serial) == zino-pool ]]
-[[ $(</sys/block/vdc/serial) == zino-mirror1 ]]
-export LC_ALL=C
-modprobe zfs
-udevadm settle
+# shellcheck source=/dev/null # Missing outside the lab guest, so the script ends here.
+. /run/zino-lab.sh vdb=pool vdc=mirror1
 useradd --create-home --shell /bin/bash alice
 # Test sudo's argument matching without granting any privileged storage command.
 printf 'alice ALL=(root) NOPASSWD: /usr/bin/echo helper --datasets tank/media\n' >/etc/sudoers.d/zino-lab
 chmod 0440 /etc/sudoers.d/zino-lab
 visudo -cq
-cd "$(mktemp -d)"
-probe() {
-    local name=$1 user=$2 rc=0
-    shift 2
-    local run=(env -i LC_ALL=C PATH=/usr/sbin:/usr/bin:/sbin:/bin)
-    if [[ $user == alice ]]; then
-        run=(setpriv --reuid=alice --regid=alice --init-groups "${run[@]}")
-    fi
-    echo "Probe: $name as $user"
-    timeout 30 "${run[@]}" "$@" </dev/null >out 2>err || rc=$?
-    jq -nc --arg name "$name" --arg user "$user" --argjson rc "$rc" --rawfile out out --rawfile err err \
-        --args '{name: $name, user: $user, argv: $ARGS.positional, exit: $rc, stdout: $out, stderr: $err}' -- "$@" >>probes
-}
 probe sudo-exact alice sudo -n /usr/bin/echo helper --datasets tank/media
 probe sudo-parent alice sudo -n /usr/bin/echo helper --datasets tank
 probe sudo-sibling alice sudo -n /usr/bin/echo helper --datasets tank/media-old

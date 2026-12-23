@@ -1,18 +1,8 @@
 #!/bin/bash
 set -euo pipefail
 
-# Never run storage setup outside the disposable guest.
-[[ $(</sys/class/dmi/id/product_serial) == zino-lab ]]
-[[ -c /dev/virtio-ports/org.zino.progress && -c /dev/virtio-ports/org.zino.report ]]
-trap 'systemctl --no-block poweroff' EXIT
-exec >/dev/virtio-ports/org.zino.progress 2>&1
-trap 'echo "Guest setup failed at line $LINENO"' ERR
-[[ $(</sys/block/vdb/serial) == zino-pool ]]
-[[ $(</sys/block/vdc/serial) == zino-mirror1 ]]
-[[ $(</sys/block/vdd/serial) == zino-mirror2 ]]
-export LC_ALL=C
-modprobe zfs
-udevadm settle
+# shellcheck source=/dev/null # Missing outside the lab guest, so the script ends here.
+. /run/zino-lab.sh vdb=pool vdc=mirror1 vdd=mirror2
 
 probe() {
     local rc=0
@@ -33,7 +23,6 @@ probe_inventory() {
     probe /usr/sbin/zfs get -jp -t filesystem,volume guid,compression,quota,encryption,keystatus
 }
 
-cd "$(mktemp -d)"
 {
     probe /usr/bin/id
     probe /usr/sbin/zfs version

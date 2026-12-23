@@ -277,6 +277,10 @@ def make_seed(work, scenario, files, source=False):
     """The disk cloud-init reads: the guest script and the files it needs."""
     shutil.copy(HERE / scenario.guest, work / "user-data")
     (work / "meta-data").write_text("instance-id: zino-lab\nlocal-hostname: zino-lab\n")
+    # Vendor data, because user data is the script itself. JSON is valid YAML.
+    library = {"path": "/run/zino-lab.sh", "content": (HERE / "lab.sh").read_text()}
+    config = json.dumps({"write_files": [library]})
+    (work / "vendor-data").write_text(f"#cloud-config\n{config}\n")
     if source:
         pack_source(work)
     options = ("-quiet", "-V", "cidata", "-J", "-r", "-o", "seed.iso")
@@ -287,6 +291,7 @@ def make_seed(work, scenario, files, source=False):
         *options,
         "user-data",
         "meta-data",
+        "vendor-data",
         *files,
         cwd=work,
     )

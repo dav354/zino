@@ -1,18 +1,8 @@
 #!/bin/bash
 set -euo pipefail
 
-# Never touch storage or accounts outside the disposable guest.
-[[ $(</sys/class/dmi/id/product_serial) == zino-lab ]]
-[[ -c /dev/virtio-ports/org.zino.progress && -c /dev/virtio-ports/org.zino.report ]]
-trap 'systemctl --no-block poweroff' EXIT
-exec >/dev/virtio-ports/org.zino.progress 2>&1
-trap 'echo "Guest setup failed at line $LINENO"' ERR
-[[ $(</sys/block/vdb/serial) == zino-pool ]]
-[[ $(</sys/block/vdc/serial) == zino-mirror1 ]]
-[[ $(</sys/block/vdd/serial) == zino-mirror2 ]]
-export LC_ALL=C
-modprobe zfs
-udevadm settle
+# shellcheck source=/dev/null # Missing outside the lab guest, so the script ends here.
+. /run/zino-lab.sh vdb=pool vdc=mirror1 vdd=mirror2
 # The empty floppy drive answers late after boot. It is the removable device in this probe.
 modprobe floppy
 for _ in {1..60}; do
@@ -86,7 +76,6 @@ pool_io() {
     cat /mnt/data/fill >/dev/null
 }
 
-cd "$(mktemp -d)"
 zpool create -m none tank mirror /dev/vdb /dev/vdc
 zfs create -o mountpoint=/mnt/data tank/data
 # A zvol and the system disk's partitions show stacked and partition rows.

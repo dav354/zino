@@ -1,17 +1,8 @@
 #!/bin/bash
 set -euo pipefail
 
-# Never touch storage or accounts outside the disposable guest.
-[[ $(</sys/class/dmi/id/product_serial) == zino-lab ]]
-[[ -c /dev/virtio-ports/org.zino.progress && -c /dev/virtio-ports/org.zino.report ]]
-trap 'systemctl --no-block poweroff' EXIT
-exec >/dev/virtio-ports/org.zino.progress 2>&1
-trap 'echo "Guest setup failed at line $LINENO"' ERR
-[[ $(</sys/block/vdb/serial) == zino-pool ]]
-[[ $(</sys/block/vdc/serial) == zino-mirror1 ]]
-export LC_ALL=C
-modprobe zfs
-udevadm settle
+# shellcheck source=/dev/null # Missing outside the lab guest, so the script ends here.
+. /run/zino-lab.sh vdb=pool vdc=mirror1
 # alice is the operator with sudo rights; bob is another local account.
 useradd --create-home --shell /bin/bash alice
 useradd --create-home --shell /bin/bash bob
@@ -20,7 +11,6 @@ printf 'alice ALL=(root) NOPASSWD: ALL\nbob ALL=(root) NOPASSWD: /usr/bin/env\n'
 chmod 0440 /etc/sudoers.d/zino-lab
 visudo -cq
 
-cd "$(mktemp -d)"
 # The probes run as alice and bob, who must read the helper scripts here.
 chmod 0755 .
 as() {

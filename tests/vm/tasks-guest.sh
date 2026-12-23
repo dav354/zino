@@ -1,17 +1,8 @@
 #!/bin/bash
 set -euo pipefail
 
-# Never touch storage or accounts outside the disposable guest.
-[[ $(</sys/class/dmi/id/product_serial) == zino-lab ]]
-[[ -c /dev/virtio-ports/org.zino.progress && -c /dev/virtio-ports/org.zino.report ]]
-trap 'systemctl --no-block poweroff' EXIT
-exec >/dev/virtio-ports/org.zino.progress 2>&1
-trap 'echo "Guest setup failed at line $LINENO"' ERR
-[[ $(</sys/block/vdb/serial) == zino-pool ]]
-[[ $(</sys/block/vdc/serial) == zino-mirror1 ]]
-[[ $(</sys/block/vdd/serial) == zino-mirror2 ]]
-export LC_ALL=C
-modprobe zfs
+# shellcheck source=/dev/null # Missing outside the lab guest, so the script ends here.
+. /run/zino-lab.sh vdb=pool vdc=mirror1 vdd=mirror2
 # Small TRIM extents let the rate limit apply; 128 MiB extents finished within a second.
 echo 1048576 >/sys/module/zfs/parameters/zfs_trim_extent_bytes_max
 # ZED skips its start condition while the module is not loaded at boot.
@@ -54,7 +45,6 @@ settle_unit() {
     return 1
 }
 
-cd "$(mktemp -d)"
 {
     probe watcher /usr/bin/id
     probe watcher /usr/sbin/zfs version
