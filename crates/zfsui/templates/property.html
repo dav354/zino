@@ -1,0 +1,52 @@
+{% extends "layout.html" %} {% block main %} {% include "steps.html" %}
+<h1>
+  {% if let Some(focused) = focused %}Change {{ focused.name }} on {{ dataset
+  }}{% else %}Change properties of {{ dataset }}{% endif %}
+</h1>
+{% if let Some(problem) = problem %}
+<p role="alert" data-reason="{{ problem.code }}">{{ problem.text }}</p>
+{% endif %}
+<form
+  method="post"
+  action="/changes/property"
+  data-form="property"
+  class="fields"
+>
+  <input type="hidden" name="dataset" value="{{ dataset }}" />
+  {% if let Some(focused) = focused %}
+  <input type="hidden" name="property" value="{{ focused.name }}" />
+  <p>Now: <strong>{{ focused.now }}</strong></p>
+  {% if let Some(way) = focused.inherit %}
+  <label class="way"
+    >{% include "way.html" %} <span>{{ way.label }}</span></label
+  >
+  {% endif %} {% let way = &focused.set %} {% let field = &focused.field %}
+  <div class="way">
+    <label>{% include "way.html" %} <span>{{ way.label }}</span></label>
+    <label
+      ><span class="visually-hidden">Value</span> {% include "control.html" %}
+      <small>{{ field.hint }}</small></label
+    >
+  </div>
+  {% if let Some(way) = focused.reset %}
+  <label class="way"
+    >{% include "way.html" %} <span>{{ way.label }}</span></label
+  >
+  {% endif %} {% endif %} {% if !others.is_empty() %} {% if open %}
+  <details open>
+    <summary>Change more properties</summary>
+    {% include "others.html" %}
+  </details>
+  {% else %}
+  <details>
+    <summary>Change more properties</summary>
+    {% include "others.html" %}
+  </details>
+  {% endif %} {% endif %}
+  <pre data-live-command aria-label="Native commands" hidden></pre>
+  <div class="buttons">
+    <a class="button" data-close href="{{ back_href }}">Cancel</a>
+    <button type="submit" class="primary">Preview change</button>
+  </div>
+</form>
+{% endblock %}

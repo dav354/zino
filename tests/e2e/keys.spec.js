@@ -4,11 +4,10 @@ const { test, expect } = require("@playwright/test");
 const { signIn, step } = require("./guest");
 
 async function previewKey(page, name, action) {
-  await page.goto(`/datasets/${name}?tab=encryption`);
-  await page
-    .locator('[data-form="key"]')
-    .getByRole("button", { name: `Preview ${action} key` })
-    .click();
+  await page.goto(`/datasets/${name}`);
+  if (action !== "load") await page.locator("#more-actions summary").click();
+  const label = `${action[0].toUpperCase()}${action.slice(1)} key`;
+  await page.getByRole("button", { name: label }).click();
 }
 
 async function apply(page, passphrase, repeat) {

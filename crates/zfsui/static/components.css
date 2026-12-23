@@ -360,38 +360,6 @@ legend {
 details > .fields {
   margin-top: 0.5rem;
 }
-.forms {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(21rem, 100%), 1fr));
-  gap: 0 2rem;
-  margin-top: 1rem;
-}
-.action-form {
-  margin-top: 1rem;
-  padding-top: 0.625rem;
-  border-top: 1px solid var(--line);
-}
-.forms .action-form {
-  margin-top: 0;
-  padding-bottom: 1rem;
-}
-.action-form p {
-  color: var(--muted);
-}
-.action-form form {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: end;
-  gap: 0.5rem;
-}
-.action-form label:not(:has([type="checkbox"])) {
-  display: grid;
-  gap: 0.125rem;
-}
-.action-form label:has([type="checkbox"]) {
-  align-self: center;
-}
-
 /* Steps of a change */
 .steps {
   display: flex;
@@ -565,8 +533,15 @@ details > .fields {
 }
 .split {
   display: grid;
-  grid-template-columns: minmax(20rem, 2fr) minmax(24rem, 3fr);
+  grid-template-columns: minmax(20rem, 1fr) minmax(24rem, 1fr);
   gap: 0 2rem;
+}
+.split [data-section="properties"] td:nth-child(2) {
+  overflow-wrap: anywhere;
+}
+.split [data-field="source"] {
+  overflow-wrap: anywhere;
+  color: var(--muted);
 }
 .split h2 {
   margin-top: 0.75rem;
@@ -874,4 +849,71 @@ table[data-section="pools"] td {
     display: inline;
     margin-left: 0.5rem;
   }
+}
+
+/* A property row opens its form anywhere, not only on the name. */
+tr:has(.edit) {
+  position: relative;
+  cursor: pointer;
+}
+.edit::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+
+/* The exclusive ways to change one property */
+.fields label.way,
+.way > label:first-child {
+  display: flex;
+  gap: 0.5rem;
+}
+div.way {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  align-items: baseline;
+  gap: 0.75rem;
+}
+.way > label + label {
+  grid-template-columns: minmax(0, 1fr);
+}
+.way > label + label > small {
+  grid-column: 1;
+}
+.way > label + label > :is(input, select) {
+  max-width: 16rem;
+}
+.fields .way [type="radio"] {
+  height: auto;
+  margin: 0;
+}
+
+/* Entries that cannot run now, in the menu of a page */
+.menu > div {
+  width: max-content;
+  max-width: min(22rem, 80vw);
+}
+.menu > div > p {
+  margin: 0;
+  padding: 0.3125rem 0.75rem;
+  color: var(--muted);
+}
+.menu > div > p small {
+  display: block;
+}
+.toolbar .menu > div {
+  left: 0;
+  right: auto;
+}
+
+/* What can be done with a snapshot */
+details.action-form {
+  padding: 0.375rem 0;
+  border-top: 1px solid var(--line);
+}
+details.action-form > p {
+  color: var(--muted);
+}
+details.action-form > summary {
+  font-weight: 600;
 }

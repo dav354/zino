@@ -2,11 +2,21 @@
 const { test, expect } = require("@playwright/test");
 const { signIn, step } = require("./guest");
 
+// Unfold one action on the page of a snapshot.
+async function open(page, snapshot, action) {
+  await page.goto(`/snapshots/${snapshot}`);
+  await page.locator(`#${action} summary`).click();
+  return page.locator(`[data-form="${action}"]`);
+}
+
 async function preview(page, dataset, action, snapshot, recursive = false) {
-  const tab = action === "destroy-dataset" ? "summary" : "snapshots";
-  await page.goto(`/datasets/${dataset}?tab=${tab}`);
-  const form = page.locator(`[data-form="${action}"]`);
-  if (snapshot) await form.locator("select").selectOption(snapshot);
+  if (action === "destroy-dataset") {
+    await page.goto(`/datasets/${dataset}`);
+    await page.locator("#more-actions summary").click();
+    await page.getByRole("button", { name: "Destroy" }).click();
+    return;
+  }
+  const form = await open(page, snapshot, action);
   if (recursive) await form.getByRole("checkbox").check();
   await form.getByRole("button").click();
 }
@@ -22,13 +32,9 @@ async function blocked(page, message) {
 }
 
 async function previewRestore(page, path, name) {
-  await page.goto("/datasets/tank/media/docs?tab=snapshots");
-  const form = page.locator('[data-form="restore"]');
-  await form
-    .getByLabel("Restore from snapshot")
-    .selectOption("tank/media/docs@recovery");
-  await form.getByLabel("File path relative to the snapshot").fill(path);
-  await form.getByLabel("New filename in the same directory").fill(name);
+  const form = await open(page, "tank/media/docs@recovery", "restore");
+  await form.getByLabel("File path").fill(path);
+  await form.getByLabel("New filename").fill(name);
   await form.getByRole("button", { name: "Preview file restore" }).click();
 }
 
@@ -94,9 +100,7 @@ test("comparison, restore, destruction and rollback match native state", async (
   const alert = page.getByRole("alert");
   const heading = page.locator("h1");
 
-  await page.goto(`/datasets/${docs}?tab=snapshots`);
-  const comparison = page.locator('[data-form="compare"]');
-  await comparison.getByLabel("From snapshot").selectOption(before);
+  let comparison = await open(page, before, "compare");
   await comparison.getByLabel("Compare with").selectOption(latest);
   await comparison.getByRole("button").click();
   await expect(heading).toHaveText(`Compare ${before} with ${latest}`);
@@ -110,8 +114,7 @@ test("comparison, restore, destruction and rollback match native state", async (
   }
   await expect(page.getByRole("button", { name: "Apply" })).toHaveCount(0);
 
-  await page.goto(`/datasets/${docs}?tab=snapshots`);
-  await comparison.getByLabel("From snapshot").selectOption(latest);
+  comparison = await open(page, latest, "compare");
   await comparison.getByRole("button").click();
   await expect(heading).toHaveText(`Compare ${latest} with the live dataset`);
   await expect(state).toContainText("Modified: sample.txt");

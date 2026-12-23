@@ -527,7 +527,7 @@ pub async fn plan(
                 _ => preview::Action::Inherit,
             };
             (
-                match preview::property(runner, dataset, *setting, action).await {
+                match preview::properties(runner, dataset, vec![(*setting, action)]).await {
                     Ok(change) => preview::change(runner, &Work::Property(change)).await,
                     Err(refusal) => Err(refusal),
                 },

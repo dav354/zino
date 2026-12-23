@@ -1,7 +1,23 @@
 <tr data-property="{{ fact.name }}">
-  <td>{{ fact.name }}</td>
+  <td>
+    {% if let Some(edit) = fact.edit %}
+    <a
+      class="edit"
+      id="edit-{{ fact.name }}"
+      href="{{ edit }}"
+      title="Change {{ fact.name }}"
+      aria-haspopup="dialog"
+      hx-boost="true"
+      hx-target="#dialog-body"
+      hx-push-url="false"
+      >{{ fact.name }}</a
+    >
+    {% else %}{{ fact.name }}{% endif %}
+  </td>
   {% if let Some(bytes) = fact.bytes %}
   <td class="num" data-bytes="{{ bytes }}">{{ fact.value }}</td>
+  {% else if let Some(link) = fact.link %}
+  <td><a href="{{ link }}" hx-boost="true">{{ fact.value }}</a></td>
   {% else %}
   <td>{{ fact.value }}</td>
   {% endif %}

@@ -8,7 +8,7 @@ use axum::response::Response;
 
 use super::icon::{self, Icon};
 use super::{Branch, Crumb, Frame, State, aria, href, missing, nav, notice, page, reading};
-use crate::change::Setting;
+use crate::change::{SETTINGS, Setting};
 use crate::dataset::{
     Dataset, DatasetKind, DatasetProperties, Dependencies, Property, Settable, Snapshots,
 };
@@ -20,36 +20,32 @@ use crate::zpool::ReadError;
 /// A section of the dataset page, selected by `?tab=`. A path suffix could be a child dataset.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Tab {
-    Summary,
-    Properties,
+    Overview,
     Snapshots,
-    Encryption,
 }
 
-const TABS: [(Tab, &str, &str); 4] = [
-    (Tab::Summary, "summary", "Summary"),
-    (Tab::Properties, "properties", "Properties"),
+const TABS: [(Tab, &str, &str); 2] = [
+    (Tab::Overview, "overview", "Overview"),
     (Tab::Snapshots, "snapshots", "Snapshots"),
-    (Tab::Encryption, "encryption", "Encryption"),
 ];
 
 impl Tab {
-    /// The selected tab, Summary without a choice, or `None` for an unknown one.
+    /// The selected tab, Overview without a choice, or `None` for an unknown one.
     pub(crate) fn from_query(query: Option<&str>) -> Option<Self> {
         let chosen = query
             .into_iter()
             .flat_map(|q| q.split('&'))
             .find_map(|pair| pair.strip_prefix("tab="));
         match chosen {
-            None => Some(Self::Summary),
+            None => Some(Self::Overview),
             Some(id) => TABS.iter().find(|(_, i, _)| *i == id).map(|(tab, ..)| *tab),
         }
     }
 
-    fn href(self, dataset: &str) -> String {
+    pub(super) fn href(self, dataset: &str) -> String {
         let base = href("/datasets/", dataset);
         match TABS.iter().find(|(tab, ..)| *tab == self) {
-            Some((_, id, _)) if self != Self::Summary => format!("{base}?tab={id}"),
+            Some((_, id, _)) if self != Self::Overview => format!("{base}?tab={id}"),
             _ => base,
         }
     }
@@ -67,9 +63,9 @@ struct Action {
     id: &'static str,
     label: &'static str,
     icon: Icon,
+    /// Where it leads: a form of its own, or straight to the review of `fields`.
     href: String,
-    /// Opens in the dialog; the others lead to their form on a tab.
-    dialog: bool,
+    fields: Vec<(&'static str, String)>,
     reason: Option<String>,
 }
 
@@ -78,6 +74,10 @@ struct Fact {
     value: String,
     bytes: Option<u64>,
     source: Option<String>,
+    /// The form that changes this property.
+    edit: Option<String>,
+    /// The dataset the value names.
+    link: Option<String>,
 }
 
 fn text(name: &'static str, value: impl Into<String>) -> Fact {
@@ -86,6 +86,8 @@ fn text(name: &'static str, value: impl Into<String>) -> Fact {
         value: value.into(),
         bytes: None,
         source: None,
+        edit: None,
+        link: None,
     }
 }
 
@@ -171,12 +173,13 @@ impl Space {
     }
 }
 
-struct SnapshotRow {
-    name: String,
-    created: String,
+pub(super) struct SnapshotRow {
+    pub(super) name: String,
+    pub(super) href: String,
+    pub(super) created: String,
     /// Empty when dependencies could not be read.
-    holds: String,
-    clones: String,
+    pub(super) holds: String,
+    pub(super) clones: String,
 }
 
 struct ChildRow {
@@ -195,8 +198,6 @@ pub(crate) struct Changes {
     pub(crate) note: String,
     pub(crate) allowed: bool,
     pub(crate) dataset: String,
-    /// Properties that apply to this dataset's type.
-    pub(crate) settings: Vec<&'static str>,
     /// A grant root can lose snapshots but not its live dataset.
     pub(crate) allow_live_removal: bool,
     /// Comparison and file restore need a mounted filesystem and the helper.
@@ -209,7 +210,7 @@ pub(crate) struct Changes {
 pub(crate) struct Selection {
     pub(crate) snapshots: Result<Snapshots, ReadError>,
     pub(crate) dependencies: Result<Dependencies, ReadError>,
-    /// Read only for the Properties tab.
+    /// Read only for the Overview tab.
     pub(crate) settable: Option<Result<BTreeMap<String, Settable>, ReadError>>,
 }
 
@@ -224,17 +225,14 @@ struct DatasetPage<'a> {
     guid: String,
     tab: Tab,
     tabs: Vec<TabLink>,
+    /// At most two buttons; the rest is in the menu.
     actions: Vec<Action>,
+    more: Vec<Action>,
     /// The mount or key state, in words.
     state: State,
     space: Space,
     facts: Vec<Fact>,
     children: Vec<ChildRow>,
-    properties: Vec<Fact>,
-    encryption: Vec<Fact>,
-    encrypted: bool,
-    /// Another dataset that holds this one's key.
-    key_root: Option<(String, String)>,
     note: Option<String>,
     properties_note: Option<String>,
     settable_note: Option<String>,
@@ -250,13 +248,16 @@ fn kind(dataset: &Dataset) -> (&'static str, Icon) {
     }
 }
 
-fn state(dataset: &Dataset, properties: Option<&DatasetProperties>) -> State {
-    let locked = properties
+fn is_locked(dataset: &Dataset, properties: Option<&DatasetProperties>) -> bool {
+    properties
         .filter(|p| p.guid == dataset.guid)
         .and_then(|p| p.key_status.as_ref())
-        .is_some_and(|status| status.value == "unavailable");
+        .is_some_and(|status| status.value == "unavailable")
+}
+
+fn state(dataset: &Dataset, properties: Option<&DatasetProperties>) -> State {
     let (text, class) = match dataset.kind {
-        _ if locked => ("Locked", "warn"),
+        _ if is_locked(dataset, properties) => ("Locked", "warn"),
         DatasetKind::Filesystem { mounted: true, .. } => ("Mounted", "ok"),
         DatasetKind::Filesystem { .. } => ("Not mounted", "off"),
         DatasetKind::Volume { .. } => ("Block device", "off"),
@@ -267,80 +268,97 @@ fn state(dataset: &Dataset, properties: Option<&DatasetProperties>) -> State {
     }
 }
 
-fn actions(changes: &Changes, volume: bool, locked: bool, key_root: Option<&str>) -> Vec<Action> {
+/// The visible actions and those in the menu.
+fn actions(
+    changes: &Changes,
+    volume: bool,
+    locked: bool,
+    key_root: Option<&str>,
+) -> (Vec<Action>, Vec<Action>) {
     let name = changes.dataset.as_str();
-    let action = |id, label, icon, href: String, reason: Option<&str>| Action {
+    let action = |id, label, icon, href: String, reason: Option<String>| Action {
         id,
         label,
         icon,
         href,
-        dialog: false,
+        fields: Vec::new(),
         reason: if changes.allowed {
-            reason.map(str::to_owned)
+            reason
         } else {
             Some(changes.note.clone())
         },
     };
-    let key = match key_root {
-        _ if changes.key_loaded || changes.key_locked => None,
-        None => Some("This dataset is not encrypted.".into()),
-        Some(root) if root == name => Some("The key status could not be read.".into()),
-        Some(root) => Some(format!(
-            "The key belongs to {root}. Load or unload it there."
-        )),
+    let review =
+        |id, label, icon, path: &str, fields: Vec<(&'static str, String)>, reason| Action {
+            fields,
+            ..action(id, label, icon, path.into(), reason)
+        };
+    let key = |id, label, operation: &str, reason| {
+        let fields = vec![("dataset", name.into()), ("action", operation.into())];
+        review(id, label, icon::LOCK, "/changes/key", fields, reason)
     };
     let parent = match (volume, locked) {
-        (true, _) => Some("A volume cannot have children."),
-        (_, true) => Some("Load the encryption key first."),
+        (true, _) => Some("A volume cannot have children.".into()),
+        (_, true) => Some("Load the encryption key first.".into()),
         _ => None,
     };
-    let root = (!changes.allow_live_removal)
-        .then_some("This is the root of the subtree open for changes. It cannot be destroyed.");
-    let on = |tab: Tab, form: &str| format!("{}#{form}", tab.href(name));
-    vec![
-        Action {
-            dialog: true,
-            ..action(
-                "create",
-                "Create dataset",
-                icon::PLUS,
-                super::create::href(name),
-                parent,
-            )
-        },
-        action(
-            "snapshot",
-            "Take snapshot",
-            icon::CAMERA,
-            on(Tab::Snapshots, "snapshot"),
-            None,
-        ),
-        action(
-            "property",
-            "Edit property",
-            icon::SLIDERS,
-            on(Tab::Properties, "property"),
-            None,
-        ),
-        action(
-            "key",
-            if changes.key_locked {
-                "Load key"
-            } else {
-                "Manage key"
-            },
-            icon::LOCK,
-            on(Tab::Encryption, "key"),
-            key.as_deref(),
-        ),
-        action(
-            "destroy",
-            "Destroy",
-            icon::TRASH,
-            on(Tab::Summary, "destroy"),
-            root,
-        ),
-    ]
+    let root = (!changes.allow_live_removal).then(|| {
+        "This is the root of the subtree open for changes. It cannot be destroyed.".into()
+    });
+    let create = action(
+        "create",
+        "Create dataset",
+        icon::PLUS,
+        super::create::href(name),
+        parent,
+    );
+    let snapshot = action(
+        "snapshot",
+        "Take snapshot",
+        icon::CAMERA,
+        super::snapshot::take_href(name),
+        None,
+    );
+    let property = action(
+        "property",
+        "Change properties",
+        icon::SLIDERS,
+        super::property::href(name, None),
+        None,
+    );
+    let destroy = review(
+        "destroy",
+        "Destroy",
+        icon::TRASH,
+        "/changes/destructive",
+        vec![("action", "destroy_dataset".into()), ("name", name.into())],
+        root,
+    );
+    if changes.key_locked {
+        let load = key("key", "Load key", "load", None);
+        return (vec![load, snapshot], vec![create, property, destroy]);
+    }
+    let keys = if changes.key_loaded {
+        vec![
+            key("key", "Unload key", "unload", None),
+            key("key-change", "Change key", "change", None),
+        ]
+    } else {
+        let reason = match key_root {
+            None => "This dataset is not encrypted.".into(),
+            Some(root) if root == name => "The key status could not be read.".into(),
+            Some(root) => format!("The key belongs to {root}. Load or unload it there."),
+        };
+        vec![key("key", "Unload key", "unload", Some(reason))]
+    };
+    let mut more = vec![property];
+    more.extend(keys);
+    more.push(destroy);
+    if volume {
+        more.insert(0, create);
+        return (vec![snapshot], more);
+    }
+    (vec![create, snapshot], more)
 }
 
 /// Direct children in name order.
@@ -366,7 +384,7 @@ fn children(
         .collect()
 }
 
-/// Facts of the Summary tab.
+/// What the shared reading says about space, mounting and origin.
 fn facts(dataset: &Dataset, dependencies: Option<&Dependencies>) -> Vec<Fact> {
     let mut facts = match &dataset.kind {
         DatasetKind::Filesystem {
@@ -389,33 +407,55 @@ fn facts(dataset: &Dataset, dependencies: Option<&Dependencies>) -> Vec<Fact> {
     if let Some(deps) = dependencies {
         facts.push(bytes("usedbysnapshots", deps.used_by_snapshots));
         facts.extend(deps.origin.as_ref().map(|origin| text("origin", origin)));
-        facts.extend(
-            deps.encryption_root
-                .as_ref()
-                .map(|root| text("encryptionroot", root)),
-        );
     }
     facts
 }
 
-/// Rows of the Properties tab: the shared reading, then what a change may set.
-fn settings(props: &DatasetProperties, settable: Option<&Settable>) -> Vec<Fact> {
-    let mut rows = vec![with_source("compression", &props.compression)];
-    rows.extend(
-        props
-            .quota_bytes
-            .as_ref()
-            .map(|quota| limit("quota", quota.value, &quota.source)),
-    );
-    for setting in [Setting::Reservation, Setting::Recordsize, Setting::Atime] {
-        let Some(property) = settable.and_then(|s| s.values.get(&setting)) else {
+/// What a change may set, and the compression and quota of the shared reading without it.
+fn settings(props: Option<&DatasetProperties>, settable: Option<&Settable>) -> Vec<Fact> {
+    let mut rows = Vec::new();
+    for setting in SETTINGS {
+        let name = setting.name();
+        if let Some(property) = settable.and_then(|s| s.values.get(&setting)) {
+            rows.push(match (setting, property.value.parse()) {
+                (Setting::Recordsize, Ok(value)) => Fact {
+                    source: Some(source(&property.source)),
+                    ..bytes(name, value)
+                },
+                (Setting::Quota | Setting::Reservation, Ok(value)) => {
+                    limit(name, value, &property.source)
+                }
+                _ => with_source(name, property),
+            });
             continue;
-        };
-        rows.push(match (setting, property.value.parse()) {
-            (Setting::Atime, _) | (_, Err(_)) => with_source(setting.name(), property),
-            (_, Ok(value)) => limit(setting.name(), value, &property.source),
-        });
+        }
+        let Some(props) = props else { continue };
+        match setting {
+            Setting::Compression => rows.push(with_source(name, &props.compression)),
+            Setting::Quota => rows.extend(
+                props
+                    .quota_bytes
+                    .as_ref()
+                    .map(|quota| limit(name, quota.value, &quota.source)),
+            ),
+            _ => {}
+        }
     }
+    rows
+}
+
+fn encryption(props: Option<&DatasetProperties>, key_root: Option<&str>, name: &str) -> Vec<Fact> {
+    let mut rows = Vec::new();
+    if let Some(props) = props {
+        rows.push(with_source("encryption", &props.encryption));
+        let status = props.key_status.as_ref();
+        rows.extend(status.map(|status| with_source("keystatus", status)));
+    }
+    rows.extend(key_root.map(|root| Fact {
+        // The key is loaded and unloaded there.
+        link: (root != name).then(|| href("/datasets/", root)),
+        ..text("encryptionroot", root)
+    }));
     rows
 }
 
@@ -440,6 +480,7 @@ fn snapshot_rows(
             };
             SnapshotRow {
                 created: rfc3339(time),
+                href: super::snapshot::href(&name),
                 name,
                 holds,
                 clones,
@@ -523,19 +564,8 @@ pub(crate) fn dataset(
     };
     let volume = matches!(dataset.kind, DatasetKind::Volume { .. });
     let key_root = dependencies.and_then(|d| d.encryption_root.as_deref());
-    let mut encryption = Vec::new();
-    if let Some(props) = props {
-        encryption.push(with_source("encryption", &props.encryption));
-        encryption.extend(
-            props
-                .key_status
-                .as_ref()
-                .map(|s| with_source("keystatus", s)),
-        );
-    }
-    encryption.extend(key_root.map(|root| text("encryptionroot", root)));
     let state = state(dataset, props);
-    let locked = state.text == "Locked";
+    let locked = is_locked(dataset, props);
     let snapshots = snapshot_rows(selection.snapshots, dependencies);
     let (kind, icon) = kind(dataset);
     let child_bytes = datasets
@@ -548,7 +578,16 @@ pub(crate) fn dataset(
         })
         .map(|(_, child)| child.used_bytes)
         .sum();
-    let actions = actions(&changes, volume, locked, key_root);
+    let (actions, more) = actions(&changes, volume, locked, key_root);
+    let mut facts = facts(dataset, dependencies);
+    facts.extend(settings(props, settable).into_iter().map(|fact| {
+        Fact {
+            edit: (changes.allowed && settable.is_some())
+                .then(|| super::property::href(name, Setting::parse(fact.name))),
+            ..fact
+        }
+    }));
+    facts.extend(encryption(props, key_root, name));
     frame.path = tab.href(name);
     frame.crumbs = crumbs(name);
     let page_data = DatasetPage {
@@ -570,38 +609,61 @@ pub(crate) fn dataset(
             })
             .collect(),
         actions,
+        more,
         state,
         space: Space::new(
             dataset,
             dependencies.map(|d| d.used_by_snapshots),
             child_bytes,
         ),
-        facts: facts(dataset, dependencies),
+        facts,
         children: datasets
             .data
             .map(|all| children(all, properties.data, name))
             .unwrap_or_default(),
-        properties: props.map(|p| settings(p, settable)).unwrap_or_default(),
-        encryption,
-        encrypted: props.is_some_and(|p| p.encryption.value != "off"),
-        key_root: key_root
-            .filter(|root| *root != name)
-            .map(|root| (root.to_owned(), Tab::Encryption.href(root))),
         note: datasets.note("datasets"),
         properties_note,
         settable_note,
         snapshots,
-        dependencies_note: selection.dependencies.as_ref().err().map(|error| {
-            format!(
-                "Could not read clones, holds and encryption: {}. {}",
-                describe(*error),
-                explain(*error)
-            )
-        }),
+        dependencies_note: dependencies_note(&selection.dependencies),
         changes,
         frame,
     };
     page(StatusCode::OK, &page_data)
+}
+
+/// The page of the snapshot `name` of the dataset `changes` is about.
+pub(crate) fn snapshot(
+    found: &Discovery,
+    frame: Frame<'_>,
+    name: &str,
+    selection: Selection,
+    changes: Changes,
+) -> Response {
+    let note = dependencies_note(&selection.dependencies);
+    let rows = snapshot_rows(selection.snapshots, selection.dependencies.as_ref().ok());
+    let rows = match rows {
+        Ok(rows) => rows,
+        Err(message) => {
+            let heading = format!("Snapshot {name}");
+            return notice(found, frame, StatusCode::BAD_GATEWAY, heading, message);
+        }
+    };
+    let (mut this, others): (Vec<_>, Vec<_>) = rows.into_iter().partition(|row| row.name == name);
+    match this.pop() {
+        Some(row) => super::snapshot::snapshot(found, frame, row, others, note, changes),
+        None => missing(found, frame, "Snapshot", name),
+    }
+}
+
+fn dependencies_note(dependencies: &Result<Dependencies, ReadError>) -> Option<String> {
+    dependencies.as_ref().err().map(|error| {
+        format!(
+            "Could not read clones, holds and encryption: {}. {}",
+            describe(*error),
+            explain(*error)
+        )
+    })
 }
 
 #[cfg(test)]
@@ -610,7 +672,7 @@ mod tests {
 
     #[test]
     fn a_tab_never_shares_a_url_with_a_child_dataset() {
-        assert_eq!(Tab::from_query(None), Some(Tab::Summary));
+        assert_eq!(Tab::from_query(None), Some(Tab::Overview));
         assert_eq!(
             Tab::from_query(Some("a=b&tab=snapshots")),
             Some(Tab::Snapshots)

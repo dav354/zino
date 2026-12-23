@@ -76,7 +76,7 @@ const utc = (seconds) =>
   new Date(Number(seconds) * 1000).toISOString().replace(".000Z", "Z");
 
 async function previewSnapshot(page, dataset, name, recursive) {
-  await page.goto(`/datasets/${dataset}?tab=snapshots`);
+  await page.goto(`/changes/snapshot?dataset=${dataset}`);
   const form = page.locator('[data-form="snapshot"]');
   await form.locator('input[name="name"]').fill(name);
   if (recursive) await form.locator('input[name="recursive"]').check();

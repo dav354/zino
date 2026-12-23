@@ -208,6 +208,7 @@ pub fn router<R: Runner, V: Verifier>(app: Arc<App<R, V>>) -> Router {
         .route("/settings", get(settings_page::<R, V>))
         .route("/pools/{name}", get(pool_page::<R, V>))
         .route("/datasets/{*name}", get(dataset_page::<R, V>))
+        .route("/snapshots/{*name}", get(snapshot_page::<R, V>))
         .route(
             "/login",
             get(auth::login_page::<R, V>).post(auth::login::<R, V>),
@@ -227,11 +228,11 @@ pub fn router<R: Runner, V: Verifier>(app: Arc<App<R, V>>) -> Router {
         .route("/maintenance/apply", post(maintenance::apply::<R, V>))
         .route(
             "/changes/snapshot",
-            post(datasets::preview_snapshot::<R, V>),
+            get(datasets::snapshot_form::<R, V>).post(datasets::preview_snapshot::<R, V>),
         )
         .route(
             "/changes/property",
-            post(datasets::preview_property::<R, V>),
+            get(datasets::property_form::<R, V>).post(datasets::preview_property::<R, V>),
         )
         .route(
             "/changes/create",
@@ -341,6 +342,8 @@ enum Target {
     Settings,
     Pool(String),
     Dataset(String),
+    /// A full snapshot name.
+    Snapshot(String),
 }
 
 async fn live_page<R: Runner, V: Verifier>(
@@ -375,9 +378,17 @@ async fn live_page<R: Runner, V: Verifier>(
             let changes = datasets::changes(&found, &name, dependencies.as_ref().ok(), access);
             let tab = Tab::from_query(uri.query());
             let settable = match tab {
-                Some(Tab::Properties) => Some(crate::dataset::settable(
-                    app.runner.run(Query::Settable).await.capture(),
-                )),
+                // An unknown name costs no further reading.
+                Some(Tab::Overview)
+                    if found
+                        .datasets
+                        .as_ref()
+                        .is_ok_and(|all| all.contains_key(&name)) =>
+                {
+                    Some(crate::dataset::settable(
+                        app.runner.run(Query::Settable).await.capture(),
+                    ))
+                }
                 _ => None,
             };
             let selection = view::dataset::Selection {
@@ -386,6 +397,24 @@ async fn live_page<R: Runner, V: Verifier>(
                 settable,
             };
             view::dataset::dataset(&found, frame(name.clone()), &name, tab, selection, changes)
+        }
+        Target::Snapshot(name) => {
+            let dataset = name.split('@').next().unwrap_or_default();
+            let selection = view::dataset::Selection {
+                snapshots: crate::dataset::observe_snapshots(&app.runner, &found.datasets, dataset)
+                    .await,
+                dependencies: crate::dataset::observe_dependencies(
+                    &app.runner,
+                    &found.datasets,
+                    dataset,
+                )
+                .await,
+                settable: None,
+            };
+            let access = app.access_note(dataset).await;
+            let dependencies = selection.dependencies.as_ref().ok();
+            let changes = datasets::changes(&found, dataset, dependencies, access);
+            view::dataset::snapshot(&found, frame(name.clone()), &name, selection, changes)
         }
     }
 }
@@ -422,6 +451,15 @@ async fn dataset_page<R: Runner, V: Verifier>(
     Path(name): Path<String>,
 ) -> Response {
     live_page(&app, &headers, &uri, Target::Dataset(name)).await
+}
+
+async fn snapshot_page<R: Runner, V: Verifier>(
+    State(app): State<Arc<App<R, V>>>,
+    headers: HeaderMap,
+    uri: Uri,
+    Path(name): Path<String>,
+) -> Response {
+    live_page(&app, &headers, &uri, Target::Snapshot(name)).await
 }
 
 async fn api_pools<R: Runner, V: Verifier>(
@@ -575,6 +613,7 @@ fn problem_status(problem: &Problem) -> StatusCode {
             StatusCode::CONFLICT
         }
         Problem::UnknownOutcome => StatusCode::GATEWAY_TIMEOUT,
+        Problem::Partial { cause, .. } => problem_status(cause),
     }
 }
 

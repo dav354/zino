@@ -1,0 +1,46 @@
+{% extends "layout.html" %} {% block main %} {% include "steps.html" %}
+<h1>Take a snapshot of {{ dataset }}</h1>
+{% if let Some(problem) = problem %}
+<p role="alert" data-reason="{{ problem.code }}">{{ problem.text }}</p>
+{% endif %}
+<form
+  method="post"
+  action="/changes/snapshot"
+  data-form="snapshot"
+  class="fields"
+>
+  <input type="hidden" name="dataset" value="{{ dataset }}" />
+  <label
+    ><span>Name</span>
+    <span class="prefixed"
+      ><span>{{ dataset }}@</span
+      ><input
+        name="name"
+        value="{{ name }}"
+        required
+        maxlength="200"
+        autocomplete="off"
+        autocapitalize="off"
+        spellcheck="false"
+        autofocus /></span
+    ><small
+      >Keeps the current data readable and uses space as data changes.</small
+    ></label
+  >
+  {% if children %}
+  <label class="check"
+    >{% if recursive %}<input
+      type="checkbox"
+      name="recursive"
+      value="on"
+      checked
+    />{% else %}<input type="checkbox" name="recursive" value="on" />{% endif %}
+    <span>Include descendants</span></label
+  >
+  {% endif %}
+  <div class="buttons">
+    <a class="button" data-close href="{{ back_href }}">Cancel</a>
+    <button type="submit" class="primary">Preview snapshot</button>
+  </div>
+</form>
+{% endblock %}

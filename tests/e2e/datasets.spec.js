@@ -3,15 +3,14 @@ const { test, expect } = require("@playwright/test");
 const { previewSnapshot, signIn, step, utc } = require("./guest");
 
 async function previewProperty(page, dataset, property, value) {
-  await page.goto(`/datasets/${dataset}?tab=properties`);
-  const form = page.locator('[data-form="property"]');
-  await form.locator("select").selectOption(property);
-  if (value === undefined) {
-    await form.getByRole("button", { name: "Preview inherit" }).click();
-  } else {
-    await form.locator('input[name="value"]').fill(value);
-    await form.getByRole("button", { name: "Preview set" }).click();
-  }
+  await page.goto(`/datasets/${dataset}`);
+  await page.locator(`#edit-${property}`).click();
+  const way = value === undefined ? "inherit" : "set";
+  await page.locator(`[name="action"][value="${way}"]`).check();
+  const field = page.locator('[name="value"]');
+  if (property === "quota") await field.fill(value);
+  else if (value !== undefined) await field.selectOption(value);
+  await page.getByRole("button", { name: "Preview change" }).click();
 }
 
 // Apply, then check every created snapshot against root's reading.
@@ -57,7 +56,7 @@ test("dataset changes stay inside the helper's subtree and match root", async ({
   await expect(access).toContainText(
     "allows changes only in tank/media and its descendants",
   );
-  await expect(page.locator("[data-form]")).toHaveCount(0);
+  await expect(page.locator('main [href^="/changes/"]')).toHaveCount(0);
   const sibling = await page.request.post("/changes/snapshot", {
     form: { dataset: "tank/media-old", name: "forged" },
   });
@@ -153,10 +152,10 @@ test("dataset changes stay inside the helper's subtree and match root", async ({
   ).toEqual({ value: "off", source: { type: "LOCAL", data: "-" } });
 
   await createAndReset(page, browser);
-  await page.goto("/datasets/tank/media?tab=snapshots");
+  await page.goto("/snapshots/tank/media@browser");
+  await page.locator("#clone summary").click();
   const clone = page.locator('[data-form="clone"]');
-  await clone.getByLabel("Source snapshot").selectOption("tank/media@browser");
-  await clone.getByLabel("Full clone target").fill("tank/media/check");
+  await clone.getByLabel("Full clone name").fill("tank/media/check");
   await clone.getByRole("button", { name: "Preview clone" }).click();
   await expect(page.locator("[data-command]")).toHaveText(
     "/usr/sbin/zfs clone -- tank/media@browser tank/media/check",
@@ -179,7 +178,7 @@ test("dataset changes stay inside the helper's subtree and match root", async ({
   step("replace-root");
   await page.goto("/datasets/tank/media");
   await expect(access).toContainText("renamed, replaced or removed");
-  await expect(page.locator("[data-form]")).toHaveCount(0);
+  await expect(page.locator('main [href^="/changes/"]')).toHaveCount(0);
   await page.close();
 });
 
@@ -230,12 +229,9 @@ async function createAndReset(page, browser) {
   await expect(page.getByRole("alert")).toContainText("Already exists");
   await expect(page.getByRole("button", { name: "Apply" })).toHaveCount(0);
 
-  await page.goto("/datasets/tank/media?tab=properties");
-  const property = page.locator('[data-form="property"]');
-  await property.locator("select").selectOption("atime");
-  await property
-    .getByRole("button", { name: "Preview reset including descendants" })
-    .click();
+  await page.goto("/changes/property?dataset=tank/media&property=atime");
+  await page.locator('[name="action"][value="reset"]').check();
+  await page.getByRole("button", { name: "Preview change" }).click();
   for (const child of ["photos", "films"]) {
     await expect(preview).toContainText(
       `tank/media/${child}: off (Local) → on (Inherited from tank)`,

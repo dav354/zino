@@ -1,0 +1,35 @@
+{% if action.fields.is_empty() %}
+<a
+  class="button"
+  id="action-{{ action.id }}"
+  href="{{ action.href }}"
+  data-action="{{ action.id }}"
+  data-available="true"
+  aria-haspopup="dialog"
+  hx-boost="true"
+  hx-target="#dialog-body"
+  hx-push-url="false"
+  >{{ action.icon|safe }} {{ action.label }}</a
+>
+{% else %}
+<form
+  method="post"
+  action="{{ action.href }}"
+  hx-boost="true"
+  hx-target="#dialog-body"
+  hx-push-url="false"
+>
+  {% for (name, value) in action.fields %}
+  <input type="hidden" name="{{ name }}" value="{{ value }}" />
+  {% endfor %}
+  <button
+    type="submit"
+    id="action-{{ action.id }}"
+    data-action="{{ action.id }}"
+    data-available="true"
+    aria-haspopup="dialog"
+  >
+    {{ action.icon|safe }} {{ action.label }}
+  </button>
+</form>
+{% endif %}

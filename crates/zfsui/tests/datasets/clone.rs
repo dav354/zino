@@ -51,12 +51,7 @@ async fn clone_runs_one_command_and_verifies_the_origin() {
     ] {
         let lab = with_snapshot();
         let cookie = session(&lab.router).await;
-        let (_, dataset) = text(
-            &lab.router,
-            "/datasets/tank/media?tab=snapshots",
-            Some(&cookie),
-        )
-        .await;
+        let (_, dataset) = text(&lab.router, "/snapshots/tank/media@daily", Some(&cookie)).await;
         assert!(dataset.contains(r#"data-form="clone""#));
         let (status, page) = lab.post("/changes/clone", Some(&cookie), BODY).await;
         assert_eq!(status, StatusCode::OK, "{page}");

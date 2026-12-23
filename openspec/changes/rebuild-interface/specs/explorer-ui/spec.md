@@ -12,7 +12,17 @@ The explorer SHALL use the available window for a resource tree, resource tabs, 
 #### Scenario: Unavailable action
 
 - **WHEN** an action is not possible because of the grant, read-only mode or the resource's state
-- **THEN** the toolbar still shows it as unavailable with the reason
+- **THEN** the toolbar or its menu still shows it as unavailable with the reason
+
+#### Scenario: Edit a property from its row
+
+- **WHEN** the operator clicks the row of a property that may change
+- **THEN** a form for that property opens with its current value, its source and what inheriting would lead to, and shows the native command while the operator chooses
+
+#### Scenario: Act on a snapshot
+
+- **WHEN** the operator selects a snapshot in the list
+- **THEN** its own page or dialog offers comparison, file restore, clone, rollback and destruction as far as the dataset allows them
 
 ### Requirement: Actions in dialogs
 

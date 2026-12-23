@@ -1,0 +1,16 @@
+{% if way.checked %}
+<input
+  type="radio"
+  name="action"
+  value="{{ way.value }}"
+  data-command="{{ way.command }}"
+  checked
+/>
+{% else %}
+<input
+  type="radio"
+  name="action"
+  value="{{ way.value }}"
+  data-command="{{ way.command }}"
+/>
+{% endif %}

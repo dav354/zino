@@ -112,10 +112,11 @@ async fn pages_need_no_inline_styles_or_scripts() {
         "/history",
         "/pools/demo-backup",
         "/datasets/demo-media/photos",
-        "/datasets/demo-media/photos?tab=properties",
         "/datasets/demo-media/photos?tab=snapshots",
-        "/datasets/demo-media/private?tab=encryption",
+        "/snapshots/demo-media/photos@daily",
         "/changes/create?dataset=demo-media",
+        "/changes/snapshot?dataset=demo-media",
+        "/changes/property?dataset=demo-media&property=quota",
     ] {
         let reply = htmx(&site.router, Method::GET, uri, Some(&site.cookie), &[], "").await;
         assert_eq!(reply.status, StatusCode::OK, "{uri}");
@@ -319,7 +320,7 @@ async fn a_reviewed_creation_reaches_the_nas_once() {
     assert_eq!(status, StatusCode::OK, "{result}");
     assert!(result.contains("read the result back"));
     assert_eq!(send("/changes/apply", &plan).await.0, StatusCode::GONE);
-    let (status, page) = site.get(&format!("{created}?tab=properties")).await;
+    let (status, page) = site.get(created).await;
     assert_eq!(status, StatusCode::OK);
     let row = page.split(r#"data-property="compression""#).nth(1).unwrap();
     assert!(row.split("</tr>").next().unwrap().contains("Local"));
@@ -342,7 +343,7 @@ async fn every_action_reaches_the_nas_through_the_helper() {
             "property",
             "dataset=demo-media/photos&property=atime&action=set&value=on",
             "",
-            &format!("{photos}?tab=properties"),
+            photos,
             "Local",
         ),
         (
@@ -470,12 +471,7 @@ async fn unavailable_actions_stay_visible_with_their_reason() {
 async fn every_tab_has_its_own_address() {
     let site = Site::open().await;
     let base = "/datasets/demo-media/photos";
-    for (query, current) in [
-        ("", "Summary"),
-        ("?tab=properties", "Properties"),
-        ("?tab=snapshots", "Snapshots"),
-        ("?tab=encryption", "Encryption"),
-    ] {
+    for (query, current) in [("", "Overview"), ("?tab=snapshots", "Snapshots")] {
         let (status, page) = site.get(&format!("{base}{query}")).await;
         assert_eq!(status, StatusCode::OK);
         let page = page.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -486,4 +482,139 @@ async fn every_tab_has_its_own_address() {
     }
     let (status, _) = site.get(&format!("{base}?tab=other")).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+/// The part of `page` between the first `from` and the next `to`.
+fn between<'a>(page: &'a str, from: &str, to: &str) -> &'a str {
+    let rest = page.split(from).nth(1).unwrap_or_default();
+    rest.split(to).next().unwrap_or_default()
+}
+
+#[tokio::test]
+async fn the_property_form_starts_from_the_current_value_and_keeps_entries() {
+    let site = Site::open().await;
+    let form = "/changes/property?dataset=demo-media/photos";
+    let (status, page) = site.get(&format!("{form}&property=compression")).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(page.contains("lz4 (Inherited from demo-media)"), "{page}");
+    assert!(page.contains("Inherit lz4 from demo-media"));
+    let ways = page.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(between(&ways, r#"value="inherit" data-command"#, "/>").contains("checked"));
+    assert!(!between(&ways, r#"value="set" data-command"#, "/>").contains("checked"));
+    assert!(page.contains("/usr/sbin/zfs set -- compression={} demo-media/photos"));
+    // Without a property the form offers all of them.
+    let (_, all) = site.get(form).await;
+    assert_eq!(all.matches("No change, ").count(), 5, "{all}");
+    assert!(!all.contains(r#"name="action""#));
+
+    // A refusal keeps every entry, names the property and offers no plan.
+    let wrong =
+        "dataset=demo-media/photos&property=atime&action=set&value=on&quota=12X&compression=zstd";
+    let (status, page) = site.post("/changes/property", wrong).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(reason(&page), "invalid");
+    assert!(page.contains("not a supported value for quota"));
+    assert!(page.contains(r#"value="12X""#));
+    assert!(page.contains(r#"<option value="zstd" selected>"#));
+    assert!(!page.contains(r#"name="plan""#));
+    for twice in [
+        "dataset=demo-media/photos&property=atime&action=set&value=on&atime=off",
+        "dataset=demo-media/photos&action=set&value=on",
+    ] {
+        let (status, _) = site.post("/changes/property", twice).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{twice}");
+    }
+    let outside = "/changes/property?dataset=demo-backup/replica";
+    assert_eq!(site.get(outside).await.0, StatusCode::SERVICE_UNAVAILABLE);
+}
+
+#[tokio::test]
+async fn several_properties_take_one_review_and_stop_at_the_first_failure() {
+    let site = Site::open().await;
+    let review = async |body: &str| site.post("/changes/property", body).await;
+    let good = "dataset=demo-media/photos&property=atime&action=set&value=on&compression=zstd&recordsize=1M&quota=";
+    let (status, page) = review(good).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(page.contains("Review: change atime, compression and recordsize on demo-media/photos"));
+    let commands = between(&page, "<pre data-command>", "</pre>");
+    assert_eq!(
+        commands.lines().collect::<Vec<_>>(),
+        [
+            "/usr/sbin/zfs set -- atime=on demo-media/photos",
+            "/usr/sbin/zfs set -- compression=zstd demo-media/photos",
+            "/usr/sbin/zfs set -- recordsize=1048576 demo-media/photos",
+        ]
+    );
+    // The review leads back to every choice.
+    for (name, value) in [
+        ("property", "atime"),
+        ("value", "on"),
+        ("compression", "zstd"),
+    ] {
+        assert!(
+            page.contains(&format!(r#"name="{name}" value="{value}""#)),
+            "{name}"
+        );
+    }
+    let (status, result) = site
+        .post("/changes/apply", &format!("plan={}", plan_id(&page)))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{result}");
+    assert!(result.contains("ran each command"));
+    assert!(result.contains("compression of demo-media/photos: zstd (Local)"));
+
+    // What is already in effect is left out; nothing left is a refusal.
+    let (_, page) = review(good.replace("value=on", "value=off").as_str()).await;
+    assert!(
+        page.contains("Review: set atime=off on demo-media/photos"),
+        "{page}"
+    );
+    let (status, page) = review(good).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(page.contains("already has this value"));
+
+    // A quota below the space in use fails; what follows is not tried.
+    let partial =
+        "dataset=demo-media/photos&property=atime&action=set&value=off&quota=1M&reservation=1M";
+    let (_, page) = review(partial).await;
+    let (status, result) = site
+        .post("/changes/apply", &format!("plan={}", plan_id(&page)))
+        .await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY, "{result}");
+    assert_eq!(reason(&result), "command_failed");
+    assert!(
+        result.contains("Changed: atime. Then quota failed:"),
+        "{result}"
+    );
+    assert!(result.contains("Not tried: reservation."));
+    assert!(!result.contains("Nothing ran"));
+    let (_, after) = site.get("/datasets/demo-media/photos").await;
+    let row = |name: &str| between(&after, &format!(r#"data-property="{name}""#), "</tr>");
+    assert!(row("atime").contains("off") && row("atime").contains("Local"));
+    assert!(row("reservation").contains("none"));
+}
+
+#[tokio::test]
+async fn a_snapshot_has_its_own_page_with_what_it_allows() {
+    let site = Site::open().await;
+    let (status, page) = site.get("/snapshots/demo-media/photos@daily").await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    for form in [
+        "compare",
+        "restore",
+        "clone",
+        "rollback",
+        "destroy-snapshot",
+    ] {
+        assert!(page.contains(&format!(r#"data-form="{form}""#)), "{form}");
+    }
+    let (_, locked) = site.get("/datasets/demo-media/photos?tab=snapshots").await;
+    assert!(locked.contains(r#"href="/snapshots/demo-media/photos%40daily""#));
+    let (status, _) = site.get("/snapshots/demo-media/photos@missing").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    // A taken name returns to the form with the reason.
+    let taken = "dataset=demo-media/photos&name=daily";
+    let (status, page) = site.post("/changes/snapshot", taken).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(page.contains("Already exists") && page.contains(r#"value="daily""#));
 }

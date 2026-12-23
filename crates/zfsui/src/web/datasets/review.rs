@@ -191,30 +191,51 @@ pub(in crate::web) async fn apply<R: Runner, V: Verifier>(
     let applied = workflow::apply(&pending, &app.runner, socket, passphrase).await;
     // The next page must not show the reading from before the change.
     *app.reading.lock().await = None;
-    match (&applied.evidence, work) {
-        (Some(Payload::Created(created)), Work::Snapshot(plan)) => {
+    match (applied.evidence.as_slice(), work) {
+        ([Payload::Created(created)], Work::Snapshot(plan)) => {
             outcome.state_title = "Snapshots found afterwards";
             outcome.state = created_lines(&plan.names(), created);
         }
-        (Some(Payload::Rows(rows)), Work::Property(plan)) => {
+        (evidence, Work::Property(plans)) => {
             outcome.state_title = "Read afterwards";
-            outcome.state = rows
-                .iter()
-                .filter(|r| in_subtree(&r.name, &plan.dataset))
-                .map(|r| format!("{}: {}", r.name, preview::shown(plan.setting, r)))
-                .collect();
+            for (plan, read) in plans.iter().zip(evidence) {
+                let Payload::Rows(rows) = read else { continue };
+                let label = match plans.as_slice() {
+                    [_] => String::new(),
+                    _ => format!("{} of ", plan.setting.name()),
+                };
+                let below = rows.iter().filter(|r| in_subtree(&r.name, &plan.dataset));
+                outcome
+                    .state
+                    .extend(below.map(|r| {
+                        format!("{label}{}: {}", r.name, preview::shown(plan.setting, r))
+                    }));
+            }
         }
         _ => {}
     }
     if let Err(problem) = applied.result {
+        let problem = match work {
+            Work::Property(plans) if applied.completed > 0 => {
+                let mut names = plans.iter().map(|plan| plan.setting.name());
+                Problem::Partial {
+                    done: names.by_ref().take(applied.completed).collect(),
+                    failed: names.next().unwrap_or_default(),
+                    skipped: names.collect(),
+                    cause: Box::new(problem),
+                }
+            }
+            _ => problem,
+        };
         return app
             .refuse(shape, outcome, &problem, work.kind(), &dataset)
             .await;
     }
-    let message = match applied.evidence {
-        Some(Payload::Restored(bytes)) => {
+    let message = match applied.evidence.as_slice() {
+        [Payload::Restored(bytes)] => {
             format!("The helper verified {bytes} bytes before publishing the new file.")
         }
+        [_, _, ..] => "The helper ran each command and read the result back.".into(),
         _ => "The helper ran the command and read the result back.".into(),
     };
     let outcome = done(outcome, work, message);

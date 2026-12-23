@@ -12,6 +12,7 @@ The preview proves the behavior but looks like a plain document: narrow tables, 
 - Open actions, reviews and results in dialogs. The same forms work as pages without scripts.
 - Move styles into embedded files with a small set of components and add tokens for raised surfaces, storage health and charts.
 - Add sortable tables, a tree filter, a context menu, a settings page and charts with metric history in memory.
+- Review and apply several property changes of one dataset together.
 - Show zfsui's own operations, such as a created snapshot, in the task panel with their result.
 - Remove the demo command. Browser tests run the real server over an invented NAS.
 - Not in this change: new storage operations, theme files, metrics on disk, onboarding and a JSON write API.
@@ -22,6 +23,7 @@ The preview proves the behavior but looks like a plain document: narrow tables, 
 
 - `explorer-ui`: [Workspace, dialogs, tables and charts](specs/explorer-ui/spec.md).
 - `explorer-access`, `maintenance-controls`: [No demo command](specs/explorer-access/spec.md).
+- `dataset-changes`: [Several property changes in one review](specs/dataset-changes/spec.md).
 - `live-metrics`: [History in memory](specs/live-metrics/spec.md).
 - `task-observation`: [Results of zfsui operations](specs/task-observation/spec.md).
 

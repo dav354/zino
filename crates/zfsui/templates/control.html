@@ -1,0 +1,22 @@
+{% if field.choices.is_empty() %}
+<input
+  name="{{ field.name }}"
+  value="{{ field.value }}"
+  placeholder="{{ field.placeholder }}"
+  data-set="{{ field.set }}"
+  data-inherit="{{ field.inherit }}"
+  autocomplete="off"
+/>
+{% else %}
+<select
+  name="{{ field.name }}"
+  data-set="{{ field.set }}"
+  data-inherit="{{ field.inherit }}"
+>
+  {% for choice in field.choices %} {% if choice.selected %}
+  <option value="{{ choice.value }}" selected>{{ choice.label }}</option>
+  {% else %}
+  <option value="{{ choice.value }}">{{ choice.label }}</option>
+  {% endif %} {% endfor %}
+</select>
+{% endif %}

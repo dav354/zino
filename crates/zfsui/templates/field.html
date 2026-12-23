@@ -1,15 +1,5 @@
 <label
   ><span>{{ field.name }}</span>
-  {% if field.choices.is_empty() %}
-  <input name="{{ field.name }}" value="{{ field.value }}" autocomplete="off" />
-  {% else %}
-  <select name="{{ field.name }}">
-    {% for choice in field.choices %} {% if choice.selected %}
-    <option value="{{ choice.value }}" selected>{{ choice.label }}</option>
-    {% else %}
-    <option value="{{ choice.value }}">{{ choice.label }}</option>
-    {% endif %} {% endfor %}
-  </select>
-  {% endif %}
+  {% include "control.html" %}
   <small>{{ field.hint }}</small></label
 >

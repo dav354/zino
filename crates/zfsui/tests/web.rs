@@ -357,10 +357,7 @@ async fn dataset_pages_label_property_origins_without_naming_an_actor() {
             .unwrap();
         rest[..rest.find("</tr>").unwrap()].to_owned()
     };
-    let media = h
-        .get("/datasets/tank/media?tab=properties", Some(&cookie))
-        .await
-        .body;
+    let media = h.get("/datasets/tank/media", Some(&cookie)).await.body;
     assert!(row(&media, "compression").contains("Inherited from tank"));
     assert!(row(&media, "quota").contains(r#"data-bytes="134217728""#));
     assert!(row(&media, "quota").contains("Local"));
@@ -377,10 +374,7 @@ async fn dataset_pages_label_property_origins_without_naming_an_actor() {
     assert!(volume.contains("<dd>Volume</dd>"));
     assert!(row(&volume, "volsize").contains("32.0 MiB"));
     assert!(!volume.contains("data-property=\"mounted\""));
-    let locked = h
-        .get("/datasets/tank/locked?tab=encryption", Some(&cookie))
-        .await
-        .body;
+    let locked = h.get("/datasets/tank/locked", Some(&cookie)).await.body;
     assert!(row(&locked, "keystatus").contains("unavailable"));
     let locked = h.get("/datasets/tank/locked", Some(&cookie)).await.body;
     assert!(row(&locked, "mounted").contains("no"));
@@ -527,11 +521,12 @@ async fn a_vanished_selection_is_explained_and_never_replaced() {
     }
     // All subsequent misses reuse the same fixed probes; no target reaches a command.
     let calls = h.recorder.calls();
-    assert_eq!(calls.len(), 7 * 2 + 2);
+    assert_eq!(calls.len(), 7 * 2 + 3);
     assert_eq!(calls[6], Query::TaskStatus);
     assert_eq!(calls[7], Query::Snapshots("tank/media/photos".into()));
     assert_eq!(calls[8], Query::Dependencies("tank/media/photos".into()));
-    assert_eq!(calls[..7], calls[9..]);
+    assert_eq!(calls[9], Query::Settable);
+    assert_eq!(calls[..7], calls[10..]);
 }
 
 #[tokio::test(start_paused = true)]

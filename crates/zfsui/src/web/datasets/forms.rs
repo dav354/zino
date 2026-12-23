@@ -1,7 +1,7 @@
 //! Render the available actions and turn submitted forms into preview requests.
 
 use super::review::{prepare, present, review};
-use crate::change::{SETTINGS, Setting, Volume};
+use crate::change::{Create, PropertyChange, SETTINGS, Setting, Volume};
 use crate::dataset::{self, DatasetKind};
 use crate::discovery::Discovery;
 use crate::format::size_bytes;
@@ -9,10 +9,12 @@ use crate::helper::Grant;
 use crate::host::{Query, Runner};
 use crate::messages::{self, Kind};
 use crate::preview::create::{PRESETS, Preset, create};
-use crate::preview::{self, Refusal, Refused, Work};
-use crate::view::create::{Input, Problem as FormProblem};
+use crate::preview::{self, Action, Refusal, Refused, Work};
+use crate::view::create::Input;
 use crate::view::dataset::Changes;
-use crate::view::{self, Edit, Frame};
+use crate::view::field::Problem as FormProblem;
+use crate::view::property::{INHERIT, Input as PropertyInput};
+use crate::view::{self, Edit, Frame, Outcome};
 use crate::web::auth::WriteSession;
 use crate::web::{App, ValidForm, Verifier, checkbox};
 use crate::workflow::Problem;
@@ -29,7 +31,6 @@ pub(in crate::web) fn changes(
     access: Result<Grant, String>,
 ) -> Changes {
     let dataset = found.datasets.as_ref().ok().and_then(|d| d.get(name));
-    let volume = dataset.is_some_and(|d| matches!(d.kind, DatasetKind::Volume { .. }));
     let (allowed, allow_live_removal, note) = match access {
         Ok(grant) => (
             true,
@@ -53,11 +54,6 @@ pub(in crate::web) fn changes(
         key_locked: key_status == Some("unavailable"),
         allowed,
         dataset: name.into(),
-        settings: SETTINGS
-            .into_iter()
-            .filter(|s| s.applies(volume))
-            .map(Setting::name)
-            .collect(),
         allow_live_removal,
         allow_compare: dataset
             .is_some_and(|d| matches!(d.kind, DatasetKind::Filesystem { mounted: true, .. })),
@@ -177,11 +173,48 @@ impl CreateInput {
     }
 }
 
-/// The values of a planned creation, to return from its review to the form.
+/// The values of a planned change, to return from its review to the form.
 pub(super) fn edit(work: &Work) -> Option<Edit> {
-    let Work::Create { plan, preset } = work else {
-        return None;
+    let (action, fields) = match work {
+        Work::Create { plan, preset } => ("/changes/create", creation_fields(plan, preset)),
+        Work::Snapshot(plan) => {
+            let mut fields = vec![
+                ("dataset", plan.dataset.clone()),
+                ("name", plan.name.clone()),
+            ];
+            fields.extend(plan.recursive.then(|| ("recursive", "on".into())));
+            ("/changes/snapshot", fields)
+        }
+        Work::Property(plans) => ("/changes/property", property_fields(plans)),
+        _ => return None,
     };
+    Some(Edit { action, fields })
+}
+
+/// The first change is the one the form is about; only it can be a reset.
+fn property_fields(plans: &[PropertyChange]) -> Vec<(&'static str, String)> {
+    let Some((first, others)) = plans.split_first() else {
+        return Vec::new();
+    };
+    let (action, value) = match &first.action {
+        Action::Set(value) => ("set", value.clone()),
+        Action::Inherit => ("inherit", String::new()),
+        Action::Reset => ("reset", String::new()),
+    };
+    let mut fields = vec![
+        ("dataset", first.dataset.clone()),
+        ("property", first.setting.name().into()),
+        ("action", action.into()),
+        ("value", value),
+    ];
+    fields.extend(others.iter().map(|plan| {
+        let value = plan.action.value().unwrap_or(INHERIT);
+        (plan.setting.name(), value.to_owned())
+    }));
+    fields
+}
+
+fn creation_fields(plan: &Create, preset: &Preset) -> Vec<(&'static str, String)> {
     let name = plan.name.rsplit('/').next().unwrap_or_default();
     let mut fields = vec![
         ("dataset", plan.parent.name.clone()),
@@ -202,10 +235,15 @@ pub(super) fn edit(work: &Work) -> Option<Edit> {
             value.map_or(String::new(), |(_, v)| v.clone()),
         )
     }));
-    Some(Edit {
-        action: "/changes/create",
-        fields,
-    })
+    fields
+}
+
+fn form_problem(refusal: Refusal, kind: Kind, dataset: &str) -> FormProblem {
+    let problem = Problem::Planning(refusal);
+    FormProblem {
+        text: messages::problem(&problem, kind, dataset),
+        code: messages::problem_code(&problem),
+    }
 }
 
 /// Show the creation form with `refusal` as its problem, if given.
@@ -233,13 +271,7 @@ pub(in crate::web) async fn show_create(
     let status = refusal
         .as_ref()
         .map_or(StatusCode::OK, |r| super::status(r.kind));
-    let problem = refusal.map(|refusal| {
-        let problem = Problem::Planning(refusal);
-        FormProblem {
-            text: messages::problem(&problem, Kind::Create, &input.dataset),
-            code: messages::problem_code(&problem),
-        }
-    });
+    let problem = refusal.map(|refusal| form_problem(refusal, Kind::Create, &input.dataset));
     view::create::create(found, frame, status, &shown, parent, problem)
 }
 
@@ -285,18 +317,41 @@ pub(in crate::web) async fn preview_create<R: Runner, V: Verifier>(
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(in crate::web) struct SnapshotForm {
-    pub(in crate::web) dataset: String,
+    dataset: String,
+    #[serde(default)]
     name: String,
     #[serde(default, deserialize_with = "checkbox")]
     recursive: bool,
 }
 
-impl SnapshotForm {
-    pub(in crate::web) async fn plan(&self, runner: &impl Runner) -> Result<Work, Refusal> {
-        preview::snapshot(runner, &self.dataset, self.recursive, &self.name)
-            .await
-            .map(Work::Snapshot)
+pub(in crate::web) async fn snapshot_form<R: Runner, V: Verifier>(
+    State(app): State<std::sync::Arc<App<R, V>>>,
+    session: WriteSession,
+    ValidForm(form): ValidForm<SnapshotForm>,
+) -> Response {
+    let access = app.granted(session.shape, &form.dataset, "Take snapshot");
+    if let Err(page) = access.await {
+        return page;
     }
+    take(&app, &session, &form, None).await
+}
+
+async fn take<R: Runner, V: Verifier>(
+    app: &App<R, V>,
+    session: &WriteSession,
+    form: &SnapshotForm,
+    refusal: Option<Refusal>,
+) -> Response {
+    let found = app.read().await;
+    let panel = app.panel().await;
+    let site = app.site(session.shape);
+    let frame = Frame::new(&found, site, String::new(), "Take snapshot".into(), panel);
+    let status = refusal
+        .as_ref()
+        .map_or(StatusCode::OK, |r| super::status(r.kind));
+    let problem = refusal.map(|r| form_problem(r, Kind::Snapshot, &form.dataset));
+    let values = (form.dataset.as_str(), form.name.as_str(), form.recursive);
+    view::snapshot::take(&found, frame, status, values, problem)
 }
 
 pub(in crate::web) async fn preview_snapshot<R: Runner, V: Verifier>(
@@ -304,8 +359,11 @@ pub(in crate::web) async fn preview_snapshot<R: Runner, V: Verifier>(
     session: WriteSession,
     ValidForm(form): ValidForm<SnapshotForm>,
 ) -> Response {
-    let planned = form.plan(&app.runner).await;
-    review(&app, &session, &form.dataset, planned, None).await
+    let planned = preview::snapshot(&app.runner, &form.dataset, form.recursive, &form.name).await;
+    match prepare(&app.runner, planned.map(Work::Snapshot)).await {
+        Ok(planned) => present(&app, &session, &form.dataset, planned, None, None).await,
+        Err(refusal) => take(&app, &session, &form, Some(refusal)).await,
+    }
 }
 
 #[derive(Deserialize)]
@@ -331,30 +389,125 @@ pub(in crate::web) async fn preview_clone<R: Runner, V: Verifier>(
     review(&app, &session, snapshot.dataset().as_str(), planned, None).await
 }
 
+/// The property form as submitted, or its address with the values to start from.
+///
+/// `property`, `action` and `value` describe the property the form is about. The other
+/// fields carry further properties: empty for no change, `inherit` or a value.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(in crate::web) struct PropertyForm {
-    pub(in crate::web) dataset: String,
-    property: String,
-    action: String,
+    dataset: String,
+    property: Option<String>,
+    action: Option<String>,
     #[serde(default)]
     value: String,
+    compression: Option<String>,
+    atime: Option<String>,
+    recordsize: Option<String>,
+    quota: Option<String>,
+    reservation: Option<String>,
 }
 
 impl PropertyForm {
-    /// The property and what to do with it, or the answer to an unknown choice.
-    pub(in crate::web) fn action(&self) -> Result<(Setting, preview::Action), Response> {
+    /// The chosen values, or the answer to a form that contradicts itself.
+    fn input(&self) -> Result<PropertyInput, Response> {
         let invalid = |text: &'static str| (StatusCode::BAD_REQUEST, text).into_response();
-        let setting =
-            Setting::parse(&self.property).ok_or_else(|| invalid("Unknown property.\n"))?;
-        let action = match self.action.as_str() {
-            "set" => preview::Action::Set(self.value.clone()),
-            "inherit" => preview::Action::Inherit,
-            "reset" => preview::Action::Reset,
-            _ => return Err(invalid("Invalid form.\n")),
+        let focused = match self.property.as_deref().map(Setting::parse) {
+            Some(None) => return Err(invalid("Unknown property.\n")),
+            chosen => chosen.flatten(),
         };
-        Ok((setting, action))
+        let action = match self.action.as_deref() {
+            None => None,
+            Some("set") => Some(Action::Set(self.value.clone())),
+            Some("inherit") => Some(Action::Inherit),
+            Some("reset") => Some(Action::Reset),
+            Some(_) => return Err(invalid("Invalid form.\n")),
+        };
+        let others: std::collections::BTreeMap<_, _> = [
+            (Setting::Compression, &self.compression),
+            (Setting::Atime, &self.atime),
+            (Setting::Recordsize, &self.recordsize),
+            (Setting::Quota, &self.quota),
+            (Setting::Reservation, &self.reservation),
+        ]
+        .into_iter()
+        .filter_map(|(setting, value)| Some((setting, value.clone()?)))
+        .filter(|(_, value)| !value.is_empty())
+        .collect();
+        let repeated = focused.is_some_and(|setting| others.contains_key(&setting));
+        if repeated || (focused.is_none() && action.is_some()) {
+            return Err(invalid("Invalid form.\n"));
+        }
+        Ok(PropertyInput {
+            dataset: self.dataset.clone(),
+            focused,
+            action,
+            others,
+        })
     }
+}
+
+/// Every chosen change, the property of the form first.
+fn wanted(input: &PropertyInput) -> Vec<(Setting, Action)> {
+    let first = input.focused.zip(input.action.clone());
+    let others = input.others.iter().map(|(setting, value)| {
+        let action = match value.as_str() {
+            INHERIT => Action::Inherit,
+            value => Action::Set(value.to_owned()),
+        };
+        (*setting, action)
+    });
+    first.into_iter().chain(others).collect()
+}
+
+pub(in crate::web) async fn property_form<R: Runner, V: Verifier>(
+    State(app): State<std::sync::Arc<App<R, V>>>,
+    session: WriteSession,
+    ValidForm(form): ValidForm<PropertyForm>,
+) -> Response {
+    let input = match form.input() {
+        Ok(input) => input,
+        Err(invalid) => return invalid,
+    };
+    let access = app.granted(session.shape, &input.dataset, "Change properties");
+    if let Err(page) = access.await {
+        return page;
+    }
+    change(&app, &session, &input, None).await
+}
+
+/// Show the property form with `refusal` as its problem, if given.
+async fn change<R: Runner, V: Verifier>(
+    app: &App<R, V>,
+    session: &WriteSession,
+    input: &PropertyInput,
+    refusal: Option<Refusal>,
+) -> Response {
+    let dataset = input.dataset.as_str();
+    let settable = match preview::settable(&app.runner, dataset).await {
+        Ok(settable) => settable,
+        // Without current values there is no form to show.
+        Err(unreadable) => {
+            let problem = Problem::Planning(refusal.unwrap_or(unreadable));
+            let outcome = Outcome::dataset(dataset, "Change properties");
+            return app
+                .refuse(session.shape, outcome, &problem, Kind::Property, dataset)
+                .await;
+        }
+    };
+    let found = app.read().await;
+    let panel = app.panel().await;
+    let site = app.site(session.shape);
+    let title = "Change properties".into();
+    let frame = Frame::new(&found, site, String::new(), title, panel);
+    let status = refusal
+        .as_ref()
+        .map_or(StatusCode::OK, |r| super::status(r.kind));
+    let problem = refusal.map(|r| form_problem(r, Kind::Property, dataset));
+    let Some(values) = settable.get(dataset) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    view::property::property(&found, frame, status, input, &settable, values, problem)
 }
 
 pub(in crate::web) async fn preview_property<R: Runner, V: Verifier>(
@@ -362,12 +515,14 @@ pub(in crate::web) async fn preview_property<R: Runner, V: Verifier>(
     session: WriteSession,
     ValidForm(form): ValidForm<PropertyForm>,
 ) -> Response {
-    let (setting, action) = match form.action() {
-        Ok(action) => action,
+    let input = match form.input() {
+        Ok(input) => input,
         Err(invalid) => return invalid,
     };
-    let planned = preview::property(&app.runner, &form.dataset, setting, action)
-        .await
-        .map(Work::Property);
-    review(&app, &session, &form.dataset, planned, None).await
+    let planned = preview::properties(&app.runner, &input.dataset, wanted(&input)).await;
+    match prepare(&app.runner, planned.map(Work::Property)).await {
+        Ok(planned) => present(&app, &session, &input.dataset, planned, None, None).await,
+        // Entered values stay in the form next to the reason.
+        Err(refusal) => change(&app, &session, &input, Some(refusal)).await,
+    }
 }

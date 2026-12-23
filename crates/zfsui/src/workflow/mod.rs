@@ -77,6 +77,13 @@ pub(crate) enum Problem {
     NotRunning,
     /// The helper did not answer in time; the change may have run.
     UnknownOutcome,
+    /// Earlier commands of the same plan succeeded, then one failed.
+    Partial {
+        done: Vec<&'static str>,
+        failed: &'static str,
+        skipped: Vec<&'static str>,
+        cause: Box<Problem>,
+    },
 }
 
 impl Problem {
@@ -103,40 +110,56 @@ pub(crate) trait Change: Sync {
         socket: &Path,
     ) -> impl Future<Output = Result<(), (Problem, Option<Evidence<Self>>)>> + Send;
 
-    fn request(&self, passphrase: Option<Passphrase>) -> Self::Request;
+    /// The native commands to run, in order.
+    fn requests(&self, passphrase: Option<Passphrase>) -> Vec<Self::Request>;
 }
 
 /// What Apply did, with the reading taken afterwards even if it failed.
 pub(crate) struct Applied<E> {
     pub(crate) result: Result<(), Problem>,
-    pub(crate) evidence: Option<E>,
+    /// How many requests succeeded before the result.
+    pub(crate) completed: usize,
+    /// One reading per answered request, or the one that stopped the recheck.
+    pub(crate) evidence: Vec<E>,
 }
 
-/// Recheck a reviewed change, send it to the helper once and report what it said.
+/// Recheck a reviewed change and send each request to the helper once. The first failure
+/// ends it, so that later commands never build on an unknown state.
 pub(crate) async fn apply<C: Change>(
     change: &C,
     runner: &impl Runner,
     socket: &Path,
     passphrase: Option<Passphrase>,
 ) -> Applied<Evidence<C>> {
-    let failed = |problem, evidence| Applied {
-        result: Err(problem),
-        evidence,
+    let mut applied = Applied {
+        result: Ok(()),
+        completed: 0,
+        evidence: Vec::new(),
     };
     if let Err((problem, evidence)) = change.recheck(runner, socket).await {
-        return failed(problem, evidence);
+        applied.result = Err(problem);
+        applied.evidence.extend(evidence);
+        return applied;
     }
-    let request = change.request(passphrase);
-    if !helper::fits(&request) {
-        return failed(Problem::RequestTooLarge, None);
+    let requests = change.requests(passphrase);
+    if !requests.iter().all(helper::fits) {
+        applied.result = Err(Problem::RequestTooLarge);
+        return applied;
     }
-    match helper::call(socket, &request).await {
-        Ok(reply) => Applied {
-            result: reply.result.map_err(Problem::Helper),
-            evidence: Some(reply.evidence),
-        },
-        Err(Unreachable::NotRunning) => failed(Problem::NotRunning, None),
-        // The command may have run; never claim either way.
-        Err(Unreachable::NoAnswer) => failed(Problem::UnknownOutcome, None),
+    for request in &requests {
+        applied.result = match helper::call(socket, request).await {
+            Ok(reply) => {
+                applied.evidence.push(reply.evidence);
+                reply.result.map_err(Problem::Helper)
+            }
+            Err(Unreachable::NotRunning) => Err(Problem::NotRunning),
+            // The command may have run; never claim either way.
+            Err(Unreachable::NoAnswer) => Err(Problem::UnknownOutcome),
+        };
+        if applied.result.is_err() {
+            break;
+        }
+        applied.completed += 1;
     }
+    applied
 }

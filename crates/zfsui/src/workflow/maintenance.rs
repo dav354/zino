@@ -54,7 +54,7 @@ impl Change for Plan {
         }
     }
 
-    fn request(&self, _passphrase: Option<Passphrase>) -> Request {
-        Request::apply(self.op, &self.pool, self.expect.clone())
+    fn requests(&self, _passphrase: Option<Passphrase>) -> Vec<Request> {
+        vec![Request::apply(self.op, &self.pool, self.expect.clone())]
     }
 }

@@ -60,7 +60,7 @@ async fn unreadable_or_foreign_dependencies_are_unknown_not_absent() {
     ] {
         lab.recorder
             .replace(Query::Dependencies("tank/media".into()), reply);
-        for tab in ["summary", "snapshots", "encryption"] {
+        for tab in ["overview", "snapshots"] {
             let uri = format!("/datasets/tank/media?tab={tab}");
             let (status, page) = text(&lab.router, &uri, Some(&cookie)).await;
             assert_eq!(status, StatusCode::OK);

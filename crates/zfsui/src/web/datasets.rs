@@ -24,6 +24,7 @@ pub(super) use compare::compare;
 pub(super) use destructive::preview_destructive;
 pub(super) use forms::{
     changes, create_form, preview_clone, preview_create, preview_property, preview_snapshot,
+    property_form, snapshot_form,
 };
 pub(super) use keys::preview_key;
 pub(super) use restore::preview_restore;

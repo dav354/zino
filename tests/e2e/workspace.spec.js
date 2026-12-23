@@ -16,7 +16,6 @@ test("tree and tabs lead to devices, properties and snapshots", async ({
   await expect(page.locator('tr[data-vdev="sdf"]')).toContainText("FAULTED");
   await treeLink(page, photosPath).click();
   await expect(page).toHaveURL(/\/datasets\/demo-media\/photos$/);
-  await page.getByRole("link", { name: "Properties", exact: true }).click();
   await expect(
     page.locator('tr[data-property="compression"] [data-field="source"]'),
   ).toHaveText("Inherited from demo-media");
@@ -835,6 +834,74 @@ test("a dialog explains an ended session and a lost connection", async ({
   await expect(dialog).toHaveCount(1);
 });
 
+test("properties change together in one dialog with a live command", async ({
+  page,
+}) => {
+  const problems = watch(page);
+  const dialog = page.getByRole("dialog");
+  const media = "demo-media/exchange";
+  await page.goto(`/datasets/${media}`);
+  // The whole row opens the form.
+  await page
+    .locator('tr[data-property="atime"] td')
+    .nth(2)
+    .click({ force: true });
+  const live = dialog.locator("[data-live-command]");
+  await dialog.locator('[name="value"]').selectOption("off");
+  await expect(dialog.locator('[name="action"][value="set"]')).toBeChecked();
+  await expect(live).toHaveText(`/usr/sbin/zfs set -- atime=off ${media}`);
+  await dialog.getByText("Change more properties").click();
+  await dialog.locator('[name="quota"]').fill("500G");
+  await expect(live).toHaveText(
+    `/usr/sbin/zfs set -- atime=off ${media}\n/usr/sbin/zfs set -- quota=500G ${media}`,
+  );
+  await dialog.getByRole("button", { name: "Preview change" }).click();
+  await expect(dialog.locator("h1")).toHaveText(
+    `Review: change atime and quota on ${media}`,
+  );
+  await dialog.getByRole("button", { name: "Back to the form" }).click();
+  await expect(dialog.locator('[name="quota"]')).toHaveValue("500G");
+  await dialog.getByRole("button", { name: "Preview change" }).click();
+  await dialog.getByRole("button", { name: "Apply" }).click();
+  await expect(dialog).toContainText("ran each command");
+  await page.keyboard.press("Escape");
+  await expect(page.locator('tr[data-property="quota"]')).toContainText(
+    "500.0 GiB",
+  );
+  await expect(page.locator("#edit-atime")).toBeFocused();
+  expect(problems).toEqual([]);
+});
+
+test("the menu and a snapshot lead to reviewed actions", async ({ page }) => {
+  const dialog = page.getByRole("dialog");
+  await page.goto(photosPath);
+  await page.locator("#more-actions summary").click();
+  await expect(page.locator('[data-action="key"]')).toContainText(
+    "This dataset is not encrypted.",
+  );
+  await page.getByRole("button", { name: "Destroy" }).click();
+  await expect(dialog.locator("h1")).toHaveText(
+    "Review: destroy demo-media/photos",
+  );
+  await page.keyboard.press("Escape");
+  await page.getByRole("link", { name: "Take snapshot" }).click();
+  await dialog.locator('[name="name"]').fill("menu");
+  await dialog.getByRole("button", { name: "Preview snapshot" }).click();
+  await dialog.getByRole("button", { name: "Apply" }).click();
+  await expect(dialog.locator("h1")).toContainText("Done:");
+  await page.keyboard.press("Escape");
+  await page.getByRole("link", { name: /^Snapshots/ }).click();
+  await page
+    .getByRole("link", { name: "demo-media/photos@menu", exact: true })
+    .click();
+  await dialog.getByText("Clone", { exact: true }).click();
+  await dialog.locator('[name="target"]').fill("demo-media/from-menu");
+  await dialog.getByRole("button", { name: "Preview clone" }).click();
+  await expect(dialog.locator("[data-command]")).toHaveText(
+    "/usr/sbin/zfs clone -- demo-media/photos@menu demo-media/from-menu",
+  );
+});
+
 test("closing the dialog cancels a review but not Apply", async ({ page }) => {
   const dialog = page.getByRole("dialog");
   const slow = async (path, action) => {
@@ -932,7 +999,7 @@ test("without scripts the same creation completes on full pages", async ({
   // Branches fold and unavailable actions explain themselves natively.
   await page.locator('[data-branch="demo-media/homes"] summary').click();
   await expect(treeLink(page, "/datasets/demo-media/homes/alex")).toBeHidden();
-  await page.locator('[data-action="key"] summary').click();
+  await page.locator("#more-actions summary").click();
   await expect(page.getByText("This dataset is not encrypted.")).toBeVisible();
   await context.close();
 });

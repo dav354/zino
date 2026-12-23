@@ -162,7 +162,7 @@ pub(super) async fn apply<R: Runner, V: Verifier>(
     let applied = workflow::apply(&plan, &app.runner, &session.socket, None).await;
     // Let the task panel show the result without waiting for the next sample.
     app.hub.sample(&app.runner).await;
-    let observed = applied.evidence.flatten();
+    let observed = applied.evidence.into_iter().next().flatten();
     let label = plan.op.label(&plan.expect);
     let mut outcome = Outcome::pool(&plan.pool, label);
     outcome.state = observed

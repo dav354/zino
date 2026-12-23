@@ -29,6 +29,8 @@ module.exports = defineConfig({
   workers: 1,
   timeout: 60_000,
   use: {
+    // Name the step that hangs instead of waiting for the whole test.
+    actionTimeout: guest ? 0 : 10_000,
     baseURL: guest ? process.env.ZFSUI_URL : nasURL,
     // Beside the output directory, which each run empties.
     storageState: guest ? undefined : `${outputDir}-session.json`,

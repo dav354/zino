@@ -20,8 +20,11 @@ use icon::Icon;
 
 pub(crate) mod create;
 pub(crate) mod dataset;
+pub(crate) mod field;
 mod icon;
+pub(crate) mod property;
 pub(crate) mod settings;
+pub(crate) mod snapshot;
 
 /// Which part of a page a request asked for. Never what it is allowed to do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

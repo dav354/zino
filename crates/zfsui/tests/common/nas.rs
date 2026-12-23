@@ -740,6 +740,14 @@ impl State {
                 let Some((setting, value)) = parse(assignment) else {
                     return false;
                 };
+                // OpenZFS refuses a quota below the space in use.
+                if setting == Setting::Quota
+                    && value
+                        .parse()
+                        .is_ok_and(|quota: u64| quota < self.used(name))
+                {
+                    return false;
+                }
                 let entry = self.datasets.get_mut(*name);
                 entry.is_some_and(|e| {
                     e.local.insert(setting, setting.native(value));

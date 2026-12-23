@@ -97,13 +97,13 @@ async fn dataset_pages_explain_access_and_offer_forms_only_under_a_grant() {
     assert_eq!(status, StatusCode::OK);
     assert!(page.contains("sudo zfsui helper --datasets tank/media"));
     assert!(page.contains(r#"data-access="false""#));
-    assert!(!page.contains("data-form="));
+    assert!(!page.contains("/changes/"));
 
     for helper in [Helper::Granting(None), Helper::ReadOnly] {
         let lab = start(helper);
         let cookie = session(&lab.router).await;
         let (_, page) = text(&lab.router, "/datasets/tank/media", Some(&cookie)).await;
-        assert!(!page.contains("data-form="), "{page}");
+        assert!(!page.contains("/changes/"), "{page}");
         assert!(
             page.contains("allows only scrub and TRIM") || page.contains("--read-only"),
             "{page}"
@@ -116,40 +116,22 @@ async fn dataset_pages_explain_access_and_offer_forms_only_under_a_grant() {
     let (_, page) = text(&lab.router, photos, Some(&cookie)).await;
     assert!(page.contains(r#"data-access="true""#));
     assert!(page.contains(r#"href="/changes/create?dataset=tank/media/photos""#));
-    let (_, page) = text(
-        &lab.router,
-        &format!("{photos}?tab=snapshots"),
-        Some(&cookie),
-    )
-    .await;
-    assert!(page.contains(r#"data-form="snapshot""#));
-    let (_, page) = text(
-        &lab.router,
-        &format!("{photos}?tab=properties"),
-        Some(&cookie),
-    )
-    .await;
-    assert!(page.contains(r#"data-form="property""#));
-    assert!(page.contains("Preview reset including descendants"));
-    assert!(page.contains("<option>recordsize</option>"));
+    assert!(page.contains(r#"href="/changes/snapshot?dataset=tank/media/photos""#));
+    for setting in ["compression", "atime", "recordsize", "quota", "reservation"] {
+        assert!(page.contains(&format!("property={setting}\"")), "{setting}");
+    }
     let (_, parent) = text(&lab.router, "/datasets/tank", Some(&cookie)).await;
     assert!(parent.contains("allows changes only in tank/media and its descendants"));
-    assert!(!parent.contains("data-form="));
+    assert!(!parent.contains("/changes/"));
 
     let tank = start(Helper::Granting(Some(whole_tank())));
     let cookie = session(&tank.router).await;
-    let (_, volume) = text(
-        &tank.router,
-        "/datasets/tank/volume?tab=properties",
-        Some(&cookie),
-    )
-    .await;
-    assert!(volume.contains("<option>compression</option>"));
-    assert!(volume.contains("<option>reservation</option>"));
+    let (_, volume) = text(&tank.router, "/datasets/tank/volume", Some(&cookie)).await;
+    assert!(volume.contains("property=compression") && volume.contains("property=reservation"));
     assert!(volume.contains("A volume cannot have children."));
     assert!(!volume.contains("/changes/create"));
     for missing in ["atime", "recordsize", "quota"] {
-        assert!(!volume.contains(&format!("<option>{missing}</option>")));
+        assert!(!volume.contains(&format!("property={missing}")));
     }
 }
 
@@ -164,7 +146,7 @@ async fn read_only_serve_offers_no_changes_and_says_why() {
     let router = router(app);
     let cookie = session(&router).await;
     let (_, page) = text(&router, "/datasets/tank/media", Some(&cookie)).await;
-    assert!(!page.contains("data-form=") && !page.contains("/changes/"));
+    assert!(!page.contains("/changes/"));
     // Every action stays visible with its reason.
     assert_eq!(page.matches(r#"data-available="false""#).count(), 5);
     assert!(page.contains("serve runs with --read-only."), "{page}");
@@ -183,12 +165,11 @@ async fn read_only_serve_offers_no_changes_and_says_why() {
         let (status, _) = post(&router, uri, Some(&cookie), body, None).await;
         assert_eq!(status, StatusCode::FORBIDDEN, "{uri}");
     }
-    assert!(
-        !recorder
-            .calls()
-            .iter()
-            .any(|q| matches!(q, Query::Settable)),
-        "read-only serve never plans"
+    let settable = |query: &&Query| matches!(query, Query::Settable);
+    assert_eq!(
+        recorder.calls().iter().filter(settable).count(),
+        1,
+        "only the page reads properties; read-only serve never plans"
     );
 }
 

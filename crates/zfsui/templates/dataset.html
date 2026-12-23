@@ -13,30 +13,17 @@
     </summary>
     <p>{{ reason }}</p>
   </details>
-  {% else if action.dialog %}
-  <a
-    class="button"
-    id="action-{{ action.id }}"
-    href="{{ action.href }}"
-    data-action="{{ action.id }}"
-    data-available="true"
-    aria-haspopup="dialog"
-    hx-boost="true"
-    hx-target="#dialog-body"
-    hx-push-url="false"
-    >{{ action.icon|safe }} {{ action.label }}</a
-  >
-  {% else %}
-  <a
-    class="button"
-    id="action-{{ action.id }}"
-    href="{{ action.href }}"
-    data-action="{{ action.id }}"
-    data-available="true"
-    hx-boost="true"
-    >{{ action.icon|safe }} {{ action.label }}</a
-  >
-  {% endif %} {% endfor %}
+  {% else %} {% include "action.html" %} {% endif %} {% endfor %}
+  <details class="menu" id="more-actions">
+    <summary>More</summary>
+    <div>
+      {% for action in more %} {% if let Some(reason) = action.reason %}
+      <p data-action="{{ action.id }}" data-available="false">
+        {{ action.label }}<small>{{ reason }}</small>
+      </p>
+      {% else %} {% include "action.html" %} {% endif %} {% endfor %}
+    </div>
+  </details>
 </div>
 <p class="hint" data-access="{{ changes.allowed }}">{{ changes.note }}</p>
 <nav class="tabs" aria-label="Dataset" hx-boost="true">
@@ -52,8 +39,10 @@
 </nav>
 {% if let Some(note) = note %}
 <p role="alert">{{ note }}</p>
-{% endif %} {% match tab %} {% when Tab::Summary %} {% if let Some(note) =
+{% endif %} {% match tab %} {% when Tab::Overview %} {% if let Some(note) =
 properties_note %}
+<p role="alert">{{ note }}</p>
+{% endif %} {% if let Some(note) = settable_note %}
 <p role="alert">{{ note }}</p>
 {% endif %} {% if let Some(note) = dependencies_note %}
 <p role="alert">{{ note }}</p>
@@ -80,14 +69,14 @@ properties_note %}
 </figure>
 <div class="split">
   <section>
-    <h2>Details</h2>
+    <h2>Properties</h2>
     <dl data-dataset="{{ name }}" data-guid="{{ guid }}">
       <dt>Type</dt>
       <dd>{{ kind }}</dd>
       <dt>GUID</dt>
       <dd>{{ guid }}</dd>
     </dl>
-    <table data-sortable data-section="facts">
+    <table data-sortable data-section="properties">
       <thead>
         <tr>
           <th>Property</th>
@@ -132,67 +121,7 @@ properties_note %}
     {% endif %}
   </section>
 </div>
-{% if changes.allowed && changes.allow_live_removal %}
-<section class="action-form" id="destroy">
-  <h3>Destroy this dataset</h3>
-  <p>This discards its data. The review asks you to type the full name.</p>
-  <form method="post" action="/changes/destructive" data-form="destroy-dataset">
-    <input type="hidden" name="action" value="destroy_dataset" />
-    <input type="hidden" name="name" value="{{ changes.dataset }}" />
-    <button type="submit">Preview dataset destruction</button>
-  </form>
-</section>
-{% endif %} {% when Tab::Properties %} {% if let Some(note) = properties_note %}
-<p role="alert">{{ note }}</p>
-{% endif %} {% if let Some(note) = settable_note %}
-<p role="alert">{{ note }}</p>
-{% endif %} {% if !properties.is_empty() %}
-<table data-sortable data-section="properties">
-  <thead>
-    <tr>
-      <th>Property</th>
-      <th>Value</th>
-      <th>Source</th>
-    </tr>
-  </thead>
-  <tbody>
-    {% for fact in properties %} {% include "fact.html" %} {% endfor %}
-  </tbody>
-</table>
-<p class="hint">
-  The source is the origin OpenZFS reports. It does not say who set a value.
-</p>
-{% endif %} {% if changes.allowed %}
-<section class="action-form" id="property">
-  <h3>Edit a property</h3>
-  <p>
-    Each preview shows the effect and the native command before anything runs.
-  </p>
-  <form method="post" action="/changes/property" data-form="property">
-    <input type="hidden" name="dataset" value="{{ changes.dataset }}" />
-    <label
-      >Property
-      <select name="property">
-        {% for name in changes.settings %}
-        <option>{{ name }}</option>
-        {% endfor %}
-      </select></label
-    >
-    <label>Value <input name="value" autocomplete="off" /></label>
-    <button type="submit" name="action" value="set">Preview set</button>
-    <button type="submit" name="action" value="inherit">Preview inherit</button>
-    <button type="submit" name="action" value="reset">
-      Preview reset including descendants
-    </button>
-  </form>
-  <p class="hint">
-    compression takes off, on, lz4 or zstd and atime takes on or off. recordsize
-    is a power of two from 512 to 1048576 bytes. quota and reservation take
-    bytes or none and cannot be inherited.
-  </p>
-</section>
-{% endif %} {% when Tab::Snapshots %} {% if let Some(note) = dependencies_note
-%}
+{% when Tab::Snapshots %} {% if let Some(note) = dependencies_note %}
 <p role="alert">{{ note }}</p>
 {% endif %} {% match snapshots %} {% when Err with (note) %}
 <p role="alert">{{ note }}</p>
@@ -211,7 +140,17 @@ properties_note %}
   <tbody>
     {% for row in rows %}
     <tr data-holds="{{ row.holds }}">
-      <td>{{ row.name }}</td>
+      <td>
+        <a
+          id="snapshot:{{ row.name }}"
+          href="{{ row.href }}"
+          aria-haspopup="dialog"
+          hx-boost="true"
+          hx-target="#dialog-body"
+          hx-push-url="false"
+          >{{ row.name }}</a
+        >
+      </td>
       <td><time datetime="{{ row.created }}">{{ row.created }}</time></td>
       <td>{{ row.holds }}</td>
       <td>{{ row.clones }}</td>
@@ -219,186 +158,4 @@ properties_note %}
     {% endfor %}
   </tbody>
 </table>
-{% endif %} {% endmatch %} {% if changes.allowed %}
-<div class="forms">
-  <section class="action-form" id="snapshot">
-    <h3>Take a snapshot</h3>
-    <p>
-      A snapshot keeps the current data readable and uses space as data changes.
-    </p>
-    <form method="post" action="/changes/snapshot" data-form="snapshot">
-      <input type="hidden" name="dataset" value="{{ changes.dataset }}" />
-      <label
-        >Snapshot name
-        <input name="name" required maxlength="200" autocomplete="off"
-      /></label>
-      <label
-        ><input type="checkbox" name="recursive" value="on" /> Include
-        descendants</label
-      >
-      <button type="submit">Preview snapshot</button>
-    </form>
-  </section>
-  {% if let Ok(rows) = snapshots %} {% if !rows.is_empty() %}
-  <section class="action-form" id="clone">
-    <h3>Clone a snapshot</h3>
-    <p>
-      A clone is a writable dataset. Its snapshot stays until the clone is gone.
-    </p>
-    <form method="post" action="/changes/clone" data-form="clone">
-      <label
-        >Source snapshot
-        <select name="snapshot">
-          {% for row in rows %}
-          <option value="{{ row.name }}">{{ row.name }}</option>
-          {% endfor %}
-        </select>
-      </label>
-      <label
-        >Full clone target
-        <input name="target" required maxlength="255" autocomplete="off"
-      /></label>
-      <button type="submit">Preview clone</button>
-    </form>
-  </section>
-  {% if changes.allow_compare %}
-  <section class="action-form" id="compare">
-    <h3>Compare</h3>
-    <p>Lists changed paths and changes nothing.</p>
-    <form method="post" action="/changes/compare" data-form="compare">
-      <label
-        >From snapshot
-        <select name="from">
-          {% for row in rows %}
-          <option value="{{ row.name }}">{{ row.name }}</option>
-          {% endfor %}
-        </select>
-      </label>
-      <label
-        >Compare with
-        <select name="to">
-          <option value="">Live dataset</option>
-          {% for row in rows %}
-          <option value="{{ row.name }}">{{ row.name }}</option>
-          {% endfor %}
-        </select>
-      </label>
-      <button type="submit">Compare snapshots</button>
-    </form>
-  </section>
-  <section class="action-form" id="restore">
-    <h3>Restore a file</h3>
-    <p>Copies one file next to the original under a new name.</p>
-    <form method="post" action="/changes/restore" data-form="restore">
-      <label
-        >Restore from snapshot
-        <select name="snapshot">
-          {% for row in rows %}
-          <option value="{{ row.name }}">{{ row.name }}</option>
-          {% endfor %}
-        </select>
-      </label>
-      <label
-        >File path relative to the snapshot
-        <input name="path" required maxlength="4095" autocomplete="off" />
-      </label>
-      <label
-        >New filename in the same directory
-        <input name="name" required maxlength="255" autocomplete="off" />
-      </label>
-      <button type="submit">Preview file restore</button>
-    </form>
-  </section>
-  {% endif %}
-  <section class="action-form" id="destroy-snapshot">
-    <h3>Destroy snapshots</h3>
-    <p>This discards data. The review asks you to type the full name.</p>
-    <form
-      method="post"
-      action="/changes/destructive"
-      data-form="destroy-snapshot"
-    >
-      <input type="hidden" name="action" value="destroy_snapshot" />
-      <label
-        >Snapshot to destroy
-        <select name="name">
-          {% for row in rows %}
-          <option value="{{ row.name }}">{{ row.name }}</option>
-          {% endfor %}
-        </select>
-      </label>
-      <label
-        ><input type="checkbox" name="recursive" value="on" /> Include matching
-        snapshots on descendants</label
-      >
-      <button type="submit">Preview snapshot destruction</button>
-    </form>
-  </section>
-  {% if changes.allow_live_removal %}
-  <section class="action-form" id="rollback">
-    <h3>Roll back</h3>
-    <p>
-      This discards everything written after the snapshot. The review asks you
-      to type its full name.
-    </p>
-    <form method="post" action="/changes/destructive" data-form="rollback">
-      <input type="hidden" name="action" value="rollback" />
-      <label
-        >Roll back to
-        <select name="name">
-          {% for row in rows %}
-          <option value="{{ row.name }}">{{ row.name }}</option>
-          {% endfor %}
-        </select>
-      </label>
-      <button type="submit">Preview rollback</button>
-    </form>
-  </section>
-  {% endif %} {% endif %} {% endif %}
-</div>
-{% endif %} {% when Tab::Encryption %} {% if let Some(note) = dependencies_note
-%}
-<p role="alert">{{ note }}</p>
-{% endif %} {% if !encrypted %}
-<p>
-  This dataset is not encrypted. Encryption can only be chosen when a dataset is
-  created.
-</p>
-{% endif %} {% if !encryption.is_empty() %}
-<table data-sortable data-section="encryption">
-  <thead>
-    <tr>
-      <th>Property</th>
-      <th>Value</th>
-      <th>Source</th>
-    </tr>
-  </thead>
-  <tbody>
-    {% for fact in encryption %} {% include "fact.html" %} {% endfor %}
-  </tbody>
-</table>
-{% endif %} {% if let Some((root, href)) = key_root %}
-<p>
-  The key belongs to <a href="{{ href }}" hx-boost="true">{{ root }}</a>. Load
-  or unload it there.
-</p>
-{% endif %} {% if changes.allowed && (changes.key_loaded || changes.key_locked)
-%}
-<section class="action-form" id="key">
-  <h3>Encryption key</h3>
-  <p>Loading a key unlocks this dataset and the ones that share its key.</p>
-  <form method="post" action="/changes/key" data-form="key">
-    <input type="hidden" name="dataset" value="{{ changes.dataset }}" />
-    {% if changes.key_locked %}
-    <button type="submit" name="action" value="load">Preview load key</button>
-    {% else %}
-    <button type="submit" name="action" value="unload">
-      Preview unload key
-    </button>
-    <button type="submit" name="action" value="change">
-      Preview change key
-    </button>
-    {% endif %}
-  </form>
-</section>
-{% endif %} {% endmatch %} {% endblock %}
+{% endif %} {% endmatch %} {% endmatch %} {% endblock %}

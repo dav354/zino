@@ -213,16 +213,44 @@
     if (state.width) setWidth(state.width);
   });
 
-  // An action's link names its form, which may only arrive with the swap.
-  const focusForm = () => {
-    const id = decodeURIComponent(location.hash.slice(1));
-    const form = id ? document.getElementById(id) : null;
-    if (!form?.classList.contains("action-form")) return;
-    form.scrollIntoView({ block: "center" });
-    form
-      .querySelector("input:not([type=hidden]), select, button")
-      ?.focus({ preventScroll: true });
+  // Show what the property form would run, before the review checks it.
+  const quote = (value) =>
+    /^[\w.%+-]+$/.test(value) ? value : `'${value.replaceAll("'", "'\\''")}'`;
+  const showCommand = (form) => {
+    const line = form.querySelector("[data-live-command]");
+    if (!line) return;
+    const fill = (template, value) =>
+      template.replace("{}", () => quote(value));
+    const commands = [];
+    const way = form.querySelector("[name=action]:checked");
+    const value = form.elements.value?.value.trim() ?? "";
+    if (way && (way.value !== "set" || value)) {
+      commands.push(fill(way.dataset.command, value));
+    }
+    for (const field of form.querySelectorAll("[data-set]")) {
+      const chosen = field.value.trim();
+      if (!field.dataset.set || !chosen) continue;
+      commands.push(
+        chosen === "inherit"
+          ? field.dataset.inherit
+          : fill(field.dataset.set, chosen),
+      );
+    }
+    line.textContent = commands.join("\n");
+    line.hidden = !commands.length;
   };
+  const showCommands = () => {
+    for (const form of document.querySelectorAll('[data-form="property"]')) {
+      showCommand(form);
+    }
+  };
+  document.addEventListener("input", (event) => {
+    const form = event.target.closest?.('[data-form="property"]');
+    if (!form) return;
+    // Choosing a value means setting it.
+    if (event.target.name === "value") form.elements.action.value = "set";
+    showCommand(form);
+  });
 
   // Set once Apply was sent: the page behind the dialog may be out of date.
   let applied = false;
@@ -247,10 +275,10 @@
   document.body.addEventListener("htmx:afterSwap", (event) => {
     if (event.detail.target === workspace) {
       restore();
-      focusForm();
     } else if (event.detail.target === body) {
       if (!dialog.open) dialog.showModal();
       dialog.scrollTo(0, 0);
+      showCommands();
       const heading = body.querySelector("h1");
       if (heading) dialog.setAttribute("aria-label", heading.textContent);
       // A review starts at its text, so Enter never applies it by accident.
@@ -310,5 +338,5 @@
   });
 
   restore();
-  focusForm();
+  showCommands();
 })();

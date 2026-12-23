@@ -8,6 +8,8 @@ pub(crate) mod create;
 pub(crate) mod destructive;
 pub(crate) mod keys;
 
+use std::collections::BTreeMap;
+
 use crate::change::{
     CloneSnapshot, Create, Destructive, KeyAction, KeyPlan, Passphrase, PropertyChange, Row,
     Setting, Snapshot, in_subtree,
@@ -130,7 +132,8 @@ pub(crate) enum Work {
     Clone(CloneSnapshot),
     Destructive(Destructive),
     Restore(RestoreReview),
-    Property(PropertyChange),
+    /// Changes of one dataset; each is a native command of its own.
+    Property(Vec<PropertyChange>),
 }
 
 impl Work {
@@ -142,7 +145,7 @@ impl Work {
             Self::Clone(plan) => &plan.source.name,
             Self::Destructive(plan) => &plan.dataset.name,
             Self::Restore(review) => review.plan.input.names().map_or("", |names| names.dataset),
-            Self::Property(plan) => &plan.dataset,
+            Self::Property(plans) => plans.first().map_or("", |plan| &plan.dataset),
         }
     }
 
@@ -183,14 +186,21 @@ impl Work {
                 format!("snapshot {}@{} and descendants", plan.dataset, plan.name)
             }
             Self::Snapshot(plan) => format!("snapshot {}@{}", plan.dataset, plan.name),
-            Self::Property(plan) => match &plan.action {
-                Action::Set(v) => format!("set {}={v} on {}", plan.setting.name(), plan.dataset),
-                Action::Reset => format!(
-                    "reset {} on {} and descendants",
-                    plan.setting.name(),
-                    plan.dataset
-                ),
-                Action::Inherit => format!("inherit {} on {}", plan.setting.name(), plan.dataset),
+            Self::Property(plans) => match plans.as_slice() {
+                [plan] => match &plan.action {
+                    Action::Set(v) => {
+                        format!("set {}={v} on {}", plan.setting.name(), plan.dataset)
+                    }
+                    Action::Reset => format!(
+                        "reset {} on {} and descendants",
+                        plan.setting.name(),
+                        plan.dataset
+                    ),
+                    Action::Inherit => {
+                        format!("inherit {} on {}", plan.setting.name(), plan.dataset)
+                    }
+                },
+                _ => format!("change {} on {}", names(plans), self.dataset()),
             },
         }
     }
@@ -220,7 +230,12 @@ impl Work {
         self.passphrase() && !matches!(self, Self::Key(plan) if plan.action == KeyAction::Load)
     }
 
-    pub(crate) fn request(&self, grant: &Grant, passphrase: Option<Passphrase>) -> DatasetRequest {
+    /// What the helper runs, in order. Only property changes take several requests.
+    pub(crate) fn requests(
+        &self,
+        grant: &Grant,
+        passphrase: Option<Passphrase>,
+    ) -> Vec<DatasetRequest> {
         let op = match self {
             Self::Create { plan, .. } => DatasetOp::Create(WithPassphrase {
                 plan: plan.clone(),
@@ -234,9 +249,14 @@ impl Work {
             Self::Clone(plan) => DatasetOp::Clone(plan.clone()),
             Self::Destructive(plan) => DatasetOp::Destructive(plan.clone()),
             Self::Restore(review) => DatasetOp::Restore(review.plan.clone()),
-            Self::Property(plan) => DatasetOp::Property(plan.clone()),
+            Self::Property(plans) => {
+                let request = |plan: &PropertyChange| {
+                    DatasetRequest::new(grant.clone(), DatasetOp::Property(plan.clone()))
+                };
+                return plans.iter().map(request).collect();
+            }
         };
-        DatasetRequest::new(grant.clone(), op)
+        vec![DatasetRequest::new(grant.clone(), op)]
     }
 
     pub(crate) fn same_plan(&self, other: &Self) -> bool {
@@ -246,16 +266,35 @@ impl Work {
         }
     }
 
-    fn args(&self) -> Option<Vec<String>> {
+    /// The native commands as shell lines, if zfsui runs any that can be shown.
+    fn commands(&self) -> Option<String> {
         Some(match self {
-            Self::Create { plan, .. } => plan.args(),
-            Self::Snapshot(plan) => plan.args(),
-            Self::Clone(plan) => plan.args(),
-            Self::Destructive(plan) => plan.args(),
-            Self::Property(plan) => plan.args(),
-            Self::Key(_) | Self::Restore(_) => return None,
+            Self::Create { plan, .. } => shell(&plan.args()),
+            Self::Snapshot(plan) => shell(&plan.args()),
+            Self::Clone(plan) => shell(&plan.args()),
+            Self::Destructive(plan) => shell(&plan.args()),
+            Self::Key(plan) => keys::commands(plan),
+            Self::Property(plans) => {
+                let lines: Vec<_> = plans.iter().map(|plan| shell(&plan.args())).collect();
+                lines.join("\n")
+            }
+            Self::Restore(_) => return None,
         })
     }
+}
+
+/// `a`, `a and b` or `a, b and c`.
+pub(crate) fn listed(items: &[&str]) -> String {
+    match items {
+        [rest @ .., last] if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
+        _ => items.concat(),
+    }
+}
+
+/// The properties `plans` change, in order.
+fn names(plans: &[PropertyChange]) -> String {
+    let names: Vec<_> = plans.iter().map(|plan| plan.setting.name()).collect();
+    listed(&names)
 }
 
 /// Display argv as a shell line that can be pasted.
@@ -333,14 +372,68 @@ pub(crate) fn unsupported(setting: Setting, value: &str) -> String {
     )
 }
 
-pub(crate) async fn property(
+/// The settable properties of every dataset, once `dataset` is among them.
+pub(crate) async fn settable(
     runner: &impl Runner,
     dataset: &str,
-    setting: Setting,
-    action: Action,
-) -> Result<PropertyChange, Refusal> {
+) -> Result<BTreeMap<String, dataset::Settable>, Refusal> {
+    let settable = dataset::settable(runner.run(Query::Settable).await.capture())
+        .map_err(|e| read_failed("dataset properties", e))?;
+    if !settable.contains_key(dataset) {
+        return Err(missing(dataset));
+    }
+    Ok(settable)
+}
+
+/// Plan every change of `dataset` from one reading. Among several, those that
+/// change nothing are left out.
+pub(crate) async fn properties(
+    runner: &impl Runner,
+    dataset: &str,
+    wanted: Vec<(Setting, Action)>,
+) -> Result<Vec<PropertyChange>, Refusal> {
+    let several = wanted.len() > 1;
+    // Among several changes a refusal must say which one it is about.
+    let about = |setting: Setting, refusal: Refusal| match several {
+        true if !refusal.problem.contains(setting.name()) => Refusal {
+            problem: format!("{}: {}", setting.name(), refusal.problem),
+            ..refusal
+        },
+        _ => refusal,
+    };
+    let wanted = wanted
+        .into_iter()
+        .map(|(setting, action)| match supported(setting, action) {
+            Ok(action) => Ok((setting, action)),
+            Err(refusal) => Err(about(setting, refusal)),
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let settable = settable(runner, dataset).await?;
+    let mut plans = Vec::new();
+    let mut unchanged = None;
+    for (setting, action) in wanted {
+        let plan = property(&settable, dataset, setting, action).map_err(|r| about(setting, r))?;
+        if plan.changes() {
+            plans.push(plan);
+        } else {
+            unchanged = Some(plan.action);
+        }
+    }
+    if plans.is_empty() {
+        let text = match unchanged {
+            Some(Action::Reset) => "There are no local overrides to reset. Nothing was planned.",
+            Some(_) => "The dataset already has this value and source. Nothing was planned.",
+            None => "No change was chosen. Nothing was planned.",
+        };
+        return Err(refuse(Refused::Conflict, text.into()));
+    }
+    Ok(plans)
+}
+
+/// The action with a canonical value, if `setting` allows it.
+fn supported(setting: Setting, action: Action) -> Result<Action, Refusal> {
     let bad = |text: String| refuse(Refused::Invalid, text);
-    let action = match action {
+    Ok(match action {
         Action::Set(v) => Action::Set(
             setting
                 .canonical(&v)
@@ -353,30 +446,26 @@ pub(crate) async fn property(
             )));
         }
         inherited => inherited,
-    };
-    let settable = dataset::settable(runner.run(Query::Settable).await.capture())
-        .map_err(|e| read_failed("dataset properties", e))?;
-    if !settable.contains_key(dataset) {
-        return Err(missing(dataset));
-    }
-    let plan = PropertyChange::plan(&settable, dataset, setting, action).ok_or_else(|| {
-        bad(format!(
-            "{} does not apply to this dataset type.",
-            setting.name()
-        ))
+    })
+}
+
+fn property(
+    settable: &BTreeMap<String, dataset::Settable>,
+    dataset: &str,
+    setting: Setting,
+    action: Action,
+) -> Result<PropertyChange, Refusal> {
+    let plan = PropertyChange::plan(settable, dataset, setting, action).ok_or_else(|| {
+        refuse(
+            Refused::Invalid,
+            format!("{} does not apply to this dataset type.", setting.name()),
+        )
     })?;
-    let conflict = |text: &str| refuse(Refused::Conflict, text.to_owned());
     if plan.ambiguous() {
-        return Err(conflict(
-            "A received or temporary value affects this property. zfsui does not guess the outcome. Nothing was planned.",
+        return Err(refuse(
+            Refused::Conflict,
+            "A received or temporary value affects this property. zfsui does not guess the outcome. Nothing was planned.".into(),
         ));
-    }
-    if !plan.changes() {
-        return Err(conflict(if plan.action == Action::Reset {
-            "There are no local overrides to reset. Nothing was planned."
-        } else {
-            "The dataset already has this value and source. Nothing was planned."
-        }));
     }
     Ok(plan)
 }
@@ -387,11 +476,9 @@ async fn pool_notes(runner: &impl Runner, work: &Work) -> Result<Vec<String>, Re
         Work::Snapshot(_) | Work::Restore(_) => return Ok(Vec::new()),
         Work::Create { plan, .. } => plan.features(),
         Work::Clone(_) | Work::Destructive(_) | Work::Key(_) => Vec::new(),
-        Work::Property(plan) => plan
-            .action
-            .value()
-            .and_then(|v| plan.setting.feature(v))
-            .into_iter()
+        Work::Property(plans) => plans
+            .iter()
+            .filter_map(|plan| plan.setting.feature(plan.action.value()?))
             .collect(),
     };
     let features = pool_features(runner.run(Query::PoolFeatures).await.capture(), None)
@@ -439,10 +526,7 @@ pub(crate) async fn change(runner: &impl Runner, work: &Work) -> Result<Preview,
             .chain(notes)
             .collect::<Vec<_>>()
             .join(" "),
-        command: match work {
-            Work::Key(plan) => Some(keys::commands(plan)),
-            _ => work.args().map(|args| shell(&args)),
-        },
+        command: work.commands(),
     })
 }
 
@@ -488,47 +572,59 @@ fn effect(work: &Work) -> Vec<String> {
             format!("New dataset: {}", plan.name),
             format!("Origin: {}", plan.snapshot.name),
         ],
-        Work::Property(plan) => {
-            let setting = plan.setting;
-            let mut lines = Vec::new();
-            if let Some(target) = plan.target() {
-                let (value, source) = plan.expected();
-                let after = Row {
-                    value: value.unwrap_or_else(|| "the default value".into()),
-                    source,
-                    ..target.clone()
-                };
-                let expected = shown(setting, &after);
-                if plan.action == Action::Reset {
-                    return plan
-                        .subtree()
-                        .map(|row| format!("{}: {} → {expected}", row.name, shown(setting, row)))
-                        .collect();
-                }
-                lines.push(format!(
-                    "{}: {} → {expected}",
-                    plan.dataset,
-                    shown(setting, target)
-                ));
-            }
-            let affected = plan.affected();
-            for row in plan
-                .rows
+        Work::Property(plans) => match plans.as_slice() {
+            [plan] => property_effect(plan),
+            _ => plans
                 .iter()
-                .filter(|r| r.name != plan.dataset && in_subtree(&r.name, &plan.dataset))
-            {
-                let note = if affected.contains(&row) {
-                    "follows the change"
-                } else if setting.inheritable() {
-                    "unchanged, keeps its own value"
-                } else {
-                    "unchanged"
-                };
-                lines.push(format!("{}: {}, {note}", row.name, shown(setting, row)));
-            }
-            lines
-        }
+                .flat_map(|plan| {
+                    let name = plan.setting.name();
+                    let lines = property_effect(plan).into_iter();
+                    lines.map(move |line| format!("{name} of {line}"))
+                })
+                .collect(),
+        },
     }
+}
+
+fn property_effect(plan: &PropertyChange) -> Vec<String> {
+    let setting = plan.setting;
+    let mut lines = Vec::new();
+    if let Some(target) = plan.target() {
+        let (value, source) = plan.expected();
+        let after = Row {
+            value: value.unwrap_or_else(|| "the default value".into()),
+            source,
+            ..target.clone()
+        };
+        let expected = shown(setting, &after);
+        if plan.action == Action::Reset {
+            return plan
+                .subtree()
+                .map(|row| format!("{}: {} → {expected}", row.name, shown(setting, row)))
+                .collect();
+        }
+        lines.push(format!(
+            "{}: {} → {expected}",
+            plan.dataset,
+            shown(setting, target)
+        ));
+    }
+    let affected = plan.affected();
+    for row in plan
+        .rows
+        .iter()
+        .filter(|r| r.name != plan.dataset && in_subtree(&r.name, &plan.dataset))
+    {
+        let note = if affected.contains(&row) {
+            "follows the change"
+        } else if setting.inheritable() {
+            "unchanged, keeps its own value"
+        } else {
+            "unchanged"
+        };
+        lines.push(format!("{}: {}, {note}", row.name, shown(setting, row)));
+    }
+    lines
 }
 
 fn explain(work: &Work) -> String {
@@ -541,29 +637,44 @@ fn explain(work: &Work) -> String {
         Work::Restore(_) => "The helper verifies the copy and only then creates the new name. An existing file is never replaced. Owner, group, mode and modification time are kept; extended attributes, ACLs and sparse regions are not preserved.".into(),
         Work::Clone(_) => "The clone is writable and shares blocks with its origin snapshot. The origin cannot be destroyed while the clone depends on it. If the pool already has feature@livelist enabled, cloning activates it; older OpenZFS may then refuse a read-write import.".into(),
         Work::Snapshot(_) => "Snapshots keep the blocks that later writes replace or delete, so their space grows as the data changes. One native command creates all of them or none.".into(),
-        Work::Property(plan) => {
-            let effect = match plan.setting {
-                Setting::Compression => {
-                    "Only data written afterwards uses the new compression; existing blocks are not recompressed."
-                }
-                Setting::Atime => "Controls whether reads update file access times.",
-                Setting::Recordsize => {
-                    "Applies to files created afterwards; existing files keep their record size."
-                }
-                Setting::Quota => {
-                    "A hard limit on the space this dataset, its descendants and their snapshots can use. Writes fail once it is reached."
-                }
-                Setting::Reservation => {
-                    "Guarantees space to this dataset and its descendants. It counts against the pool and ancestor quotas, and differs from refreservation."
-                }
-            };
-            match plan.action.value() {
-                Some("none") => format!(
-                    "{effect} none removes it; OpenZFS then reports a local value of 0."
-                ),
-                _ => effect.into(),
+        Work::Property(plans) => match plans.as_slice() {
+            [plan] => property_meaning(plan),
+            _ => {
+                let mut parts: Vec<_> = plans
+                    .iter()
+                    .map(|plan| format!("{}: {}", plan.setting.name(), property_meaning(plan)))
+                    .collect();
+                parts.push(
+                    "The commands run one after another; after a failure the rest do not run."
+                        .into(),
+                );
+                parts.join(" ")
             }
+        },
+    }
+}
+
+fn property_meaning(plan: &PropertyChange) -> String {
+    let effect = match plan.setting {
+        Setting::Compression => {
+            "Only data written afterwards uses the new compression; existing blocks are not recompressed."
         }
+        Setting::Atime => "Controls whether reads update file access times.",
+        Setting::Recordsize => {
+            "Applies to files created afterwards; existing files keep their record size."
+        }
+        Setting::Quota => {
+            "A hard limit on the space this dataset, its descendants and their snapshots can use. Writes fail once it is reached."
+        }
+        Setting::Reservation => {
+            "Guarantees space to this dataset and its descendants. It counts against the pool and ancestor quotas, and differs from refreservation."
+        }
+    };
+    match plan.action.value() {
+        Some("none") => {
+            format!("{effect} none removes it; OpenZFS then reports a local value of 0.")
+        }
+        _ => effect.into(),
     }
 }
 

@@ -120,8 +120,9 @@ pub(crate) async fn replan(
         Work::Snapshot(plan) => preview::snapshot(runner, dataset, plan.recursive, &plan.name)
             .await
             .map(Work::Snapshot),
-        Work::Property(plan) => {
-            preview::property(runner, dataset, plan.setting, plan.action.clone())
+        Work::Property(plans) => {
+            let wanted = plans.iter().map(|p| (p.setting, p.action.clone()));
+            preview::properties(runner, dataset, wanted.collect())
                 .await
                 .map(Work::Property)
         }
@@ -140,7 +141,8 @@ pub(crate) fn store(
     {
         return Err(Problem::OutsideGrant(grant.name));
     }
-    if !helper::fits_apply(&work.request(&grant, None), work.passphrase()) {
+    let fits = |request| helper::fits_apply(request, work.passphrase());
+    if !work.requests(&grant, None).iter().all(fits) {
         return Err(Problem::TooLarge);
     }
     let confirm = work.confirm();
@@ -189,7 +191,7 @@ impl Change for Pending {
         }
     }
 
-    fn request(&self, passphrase: Option<Passphrase>) -> DatasetRequest {
-        self.work.request(&self.grant, passphrase)
+    fn requests(&self, passphrase: Option<Passphrase>) -> Vec<DatasetRequest> {
+        self.work.requests(&self.grant, passphrase)
     }
 }
