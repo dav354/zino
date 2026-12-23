@@ -2,6 +2,8 @@
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use serde::Serializer;
+
 /// Control characters, line separators and direction marks that can hide or
 /// reorder text. Names with them are escaped for display and refused as input.
 pub fn misleading(c: char) -> bool {
@@ -113,6 +115,11 @@ pub fn quote(arg: &str) -> String {
     } else {
         format!("'{}'", arg.replace('\'', r"'\''"))
     }
+}
+
+/// For JSON: JavaScript numbers lose precision above 2^53.
+pub(crate) fn decimal_string<S: Serializer>(value: &u64, serializer: S) -> Result<S::Ok, S::Error> {
+    serializer.collect_str(value)
 }
 
 #[cfg(test)]

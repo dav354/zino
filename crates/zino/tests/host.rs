@@ -4,8 +4,9 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use zino_core::query::{Query, Run, observe_pools};
+use zino_core::reason::Reason;
 use zino_core::zpool::ReadError;
-use zino_helper::{Reason, WriteLock};
+use zino_helper::WriteLock;
 use zino_system::host::{run, write};
 
 mod common;
@@ -425,6 +426,7 @@ async fn a_write_outlives_its_helper_and_keeps_the_lock_until_it_ends() {
         // The whole foreground process group gets the signal, as with Ctrl-C in a terminal.
         // SAFETY: the group was created above and its leader has not been waited for.
         assert_eq!(
+            // SAFETY: this takes plain integers and signals the group the test started.
             unsafe { libc::kill(-(helper.id() as i32), signal) },
             0,
             "{signal}"

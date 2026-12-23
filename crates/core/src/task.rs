@@ -65,7 +65,7 @@ pub struct Task {
     pub id: String,
     pub kind: Kind,
     pub pool: String,
-    #[serde(serialize_with = "crate::decimal_string")]
+    #[serde(serialize_with = "crate::format::decimal_string")]
     pub pool_guid: u64,
     pub state: State,
     pub origin: Origin,

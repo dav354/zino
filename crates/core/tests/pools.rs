@@ -1,6 +1,6 @@
 use serde_json::{Value, json};
-use zino_core::PoolSummary;
-use zino_core::zpool::{Capture, ReadError, parse_pools};
+
+use zino_core::zpool::{Capture, PoolSummary, ReadError, parse_pools};
 
 const LIST: &[u8] =
     include_bytes!("../../../tests/fixtures/debian-13/openzfs-2.3.9/healthy-list.json");

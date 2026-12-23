@@ -3,12 +3,12 @@
 //! Callers choose a [`Query`], never an argument vector. Targeted queries use
 //! inventory names after `--`. Who runs them is up to the [`Runner`].
 
-use futures_util::future::join;
 use std::future::Future;
 
-use crate::PoolSummary;
+use futures_util::future::join;
+
 use crate::task::{self, Entry};
-use crate::zpool::{Capture, ReadError, parse_pools};
+use crate::zpool::{Capture, PoolSummary, ReadError, parse_pools};
 
 pub const ZPOOL: &str = "/usr/sbin/zpool";
 pub const ZFS: &str = "/usr/sbin/zfs";

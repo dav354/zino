@@ -2,12 +2,12 @@
 //!
 //! See ADR 0013 for the policy and ADR 0014 for the binding. All PAM and NSS
 //! FFI lives in this module; C library declarations come from `libc` (ADR 0027).
-#![deny(clippy::undocumented_unsafe_blocks)]
 
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::mem::{MaybeUninit, size_of};
 use std::sync::Mutex;
 use std::{fmt, ptr};
+
 use zino_core::secret::Wiped;
 use zino_system::host::{effective_uid, ids};
 

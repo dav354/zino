@@ -3,7 +3,6 @@
 
 (() => {
   const chosen = new Map();
-  const units = ["B", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB"];
 
   // A cell compares by its exact value where it has one, else by its text.
   const value = (cell) => {
@@ -14,7 +13,9 @@
     const text = cell?.textContent.trim() ?? "";
     const size = /^(\d+(?:\.\d+)?) ?([KMGTPE]?i?B)?(?:\/s)?$/.exec(text);
     if (!size) return text;
-    return Number(size[1]) * 1024 ** Math.max(0, units.indexOf(size[2] ?? "B"));
+    return (
+      Number(size[1]) * 1024 ** Math.max(0, zino.units.indexOf(size[2] ?? "B"))
+    );
   };
   const compare = (a, b) =>
     typeof a === "number" && typeof b === "number"

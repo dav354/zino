@@ -7,12 +7,11 @@ use askama::Template;
 use axum::http::StatusCode;
 use axum::response::Response;
 
+use super::dashboard::{Row, row};
 use super::dataset::{Action, ChildRow, children};
 use super::icon::{self, DiskIcon, Icon};
-use super::{
-    Branch, Control, Frame, Maintenance, Row, health, href, missing, nav, notice, page, reading,
-    row, unreadable,
-};
+use super::nav::{Branch, health, nav};
+use super::{Control, Frame, Maintenance, href, missing, notice, page, reading, unreadable};
 use zino_core::discovery::{Discovery, Vdev};
 use zino_core::format::iec;
 use zino_core::maintenance::Op;
@@ -320,7 +319,10 @@ pub(crate) fn pool(
         name,
         summary: summary.map(|p| row(p, topology.data)),
         summary_note: pools.note("pools"),
-        checkpoint: facts.checkpoint.as_ref().map(super::checkpoint_text),
+        checkpoint: facts
+            .checkpoint
+            .as_ref()
+            .map(super::dashboard::checkpoint_text),
         icon: icon::POOL,
         rows: groups.iter().flat_map(|g| &g.rows).collect(),
         groups: &groups,
@@ -365,7 +367,7 @@ mod tests {
         .unwrap();
         assert_eq!(paths(&root), ["/dev/sda", "/dev/sdf", "/dev/sdg"]);
         let mut failed = Vec::new();
-        super::super::failed_members(&root, &mut failed);
+        super::super::dashboard::failed_members(&root, &mut failed);
         assert_eq!(
             failed,
             [

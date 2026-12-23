@@ -3,9 +3,14 @@ members = ["crates/*"]
 resolver = "3"
 
 [workspace.package]
+version = "0.0.1"
 edition = "2024"
 # See ADR 0015.
 rust-version = "1.89"
+publish = false
+
+[workspace.lints.clippy]
+undocumented_unsafe_blocks = "warn"
 
 [workspace.dependencies]
 zino-core = { path = "crates/core" }

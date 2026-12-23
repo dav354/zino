@@ -20,7 +20,7 @@ Build a modular monolith with a functional core and an imperative shell. Every w
 
 `web` uses only the client half of `helper`. Inside a crate, group files by subject such as `dataset` and `maintenance`, later `share` and `schedule`, not by technical layer.
 
-The directory `crates/NAME` holds the package `zino-NAME`; `crates/zino` builds the command. Tests that run several crates together stay in `crates/zino/tests`.
+The directory `crates/NAME` holds the package `zino-NAME`; `crates/zino` builds the command. Tests that need only one crate live there; tests that run several together, or share the invented NAS with them, stay in `crates/zino/tests`.
 
 ## Alternatives
 
@@ -30,4 +30,4 @@ The directory `crates/NAME` holds the package `zino-NAME`; `crates/zino` builds 
 
 ## Consequences
 
-A wrong dependency fails to compile. `core` depends on no async runtime, so it cannot start a process or wait for one. Inside `core` and `web` some modules still refer to each other, such as `change` and `dataset`; separate them when a change touches them. Internal crates stay unpublished and share one version.
+A wrong dependency fails to compile. `core` depends on no async runtime, so it cannot start a process or wait for one. Inside `core` and `web` some modules still refer to each other, such as `change` and `dataset`; separate them when a change touches them. `web` is ordered by step instead of subject: `web` receives a request, `preview` and `workflow` plan and apply, `view` renders. Internal crates stay unpublished and share one version.

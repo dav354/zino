@@ -13,7 +13,8 @@ use crate::preview::{self, Refusal, Refused, Work, create::create};
 use zino_core::change::{FileAction, Passphrase, PropertyAction, Setting, in_subtree};
 use zino_core::dataset::RestoreInput;
 use zino_core::query::Runner;
-use zino_helper::{self as helper, DatasetOp, DatasetRequest, Grant, Payload, Reason, Unreachable};
+use zino_core::reason::Reason;
+use zino_helper::{self as helper, DatasetOp, DatasetRequest, Grant, Payload, Unreachable};
 
 /// A reviewed change waiting for Apply, with the grant it was planned under.
 pub(crate) struct Pending {

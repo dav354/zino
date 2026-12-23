@@ -138,7 +138,8 @@ async fn a_clone_below_another_parent_checks_that_parent_too() {
 #[tokio::test]
 async fn a_forged_clone_plan_cannot_name_another_source_or_parent() {
     use zino_core::change::{CloneSnapshot, Target};
-    use zino_helper::{self as helper, DatasetOp, DatasetRequest, Reason};
+    use zino_core::reason::Reason;
+    use zino_helper::{self as helper, DatasetOp, DatasetRequest};
     let lab = with_snapshot();
     let own = |name: &str| Target {
         name: name.into(),
@@ -206,7 +207,8 @@ async fn invalid_targets_and_changed_snapshot_guids_are_refused() {
 #[tokio::test]
 async fn helper_requires_the_destination_to_be_inside_the_same_grant() {
     use zino_core::change::{CloneSnapshot, Target};
-    use zino_helper::{self as helper, DatasetOp, DatasetRequest, Reason};
+    use zino_core::reason::Reason;
+    use zino_helper::{self as helper, DatasetOp, DatasetRequest};
 
     let lab = with_snapshot();
     let grant = media();

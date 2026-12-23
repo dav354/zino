@@ -1,17 +1,20 @@
 //! Plain-form, read-only snapshot comparison through the dataset helper.
 
+use std::sync::Arc;
+
+use axum::extract::State;
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+
 use crate::messages::Kind;
 use crate::view::Outcome;
 use crate::web::auth::WriteSession;
 use crate::web::{App, ValidForm, Verifier};
 use crate::workflow::{Access, Problem};
-use axum::extract::State;
-use axum::http::StatusCode;
-use axum::response::{IntoResponse, Response};
-use std::sync::Arc;
 use zino_core::dataset::Compare;
 use zino_core::query::Runner;
-use zino_helper::{self as helper, DatasetOp, DatasetRequest, Payload, Reason};
+use zino_core::reason::Reason;
+use zino_helper::{self as helper, DatasetOp, DatasetRequest, Payload};
 
 pub(in crate::web) async fn compare<R: Runner, V: Verifier>(
     State(app): State<Arc<App<R, V>>>,

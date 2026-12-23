@@ -26,6 +26,7 @@ struct Watching;
 unsafe impl GlobalAlloc for Watching {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         // Zeroed, so that all of a block may be read when it is released.
+        // SAFETY: the caller keeps the contract of `GlobalAlloc`.
         unsafe { System.alloc_zeroed(layout) }
     }
 
@@ -36,6 +37,7 @@ unsafe impl GlobalAlloc for Watching {
         if holds(PASSPHRASE) || holds(HEX) {
             LEFT.fetch_add(1, Ordering::SeqCst);
         }
+        // SAFETY: the block comes from `System` with this layout.
         unsafe { System.dealloc(block, layout) }
     }
 }

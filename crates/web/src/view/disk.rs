@@ -5,8 +5,9 @@ use axum::http::StatusCode;
 use axum::response::Response;
 
 use super::icon::DiskIcon;
+use super::nav::{Branch, health, nav};
 use super::pool::{Disk, curve, look};
-use super::{Branch, Crumb, Frame, health, href, missing, nav, notice, page, reading};
+use super::{Crumb, Frame, href, missing, notice, page, reading};
 use zino_core::discovery::{Discovery, Vdev};
 use zino_core::format::{iec, plural};
 use zino_core::smart::{Attribute, Report, Smart};

@@ -6,7 +6,8 @@ use axum::response::Response;
 
 use super::dataset::{Changes, SnapshotRow, Tab};
 use super::field::Problem;
-use super::{Branch, Frame, Step, nav, page};
+use super::nav::{Branch, nav};
+use super::{Frame, Step, page};
 use zino_core::discovery::Discovery;
 
 /// The page of one snapshot by its full name.

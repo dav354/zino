@@ -17,8 +17,9 @@ use common::{Recorder, change, guest, ok, tank_stage};
 use zino::cli::{self, FAILED};
 use zino_core::maintenance::{OPS, Op, observe};
 use zino_core::query::{Query, Run};
+use zino_core::reason::Reason;
 use zino_core::zpool::ReadError;
-use zino_helper::{self as helper, Reason, Request};
+use zino_helper::{self as helper, Request};
 
 /// `tank` is scrubbing; `edit` changes how both status readings describe `archive`.
 fn host(edit: impl Fn(&mut Value)) -> Recorder {

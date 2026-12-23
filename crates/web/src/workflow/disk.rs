@@ -3,8 +3,9 @@
 use std::path::Path;
 
 use super::Access;
+use zino_core::reason::Reason;
 use zino_core::smart::Smart;
-use zino_helper::{self as helper, DiskRequest, Reason, Unreachable};
+use zino_helper::{self as helper, DiskRequest, Unreachable};
 
 /// `socket` is `None` when `serve` is read-only.
 pub(crate) async fn smart(socket: Option<&Path>, pool: &str, guid: u64) -> Result<Smart, Access> {

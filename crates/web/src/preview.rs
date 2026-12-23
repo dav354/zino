@@ -3,27 +3,33 @@
 //! Native changes use fresh unprivileged readings. File restore uses a scoped
 //! helper reading because `serve` cannot see the snapshot's files.
 
+pub use property::properties;
+pub(crate) use property::{readable, settable, shown, unsupported};
+
 pub(crate) mod clone;
+mod property;
+
 pub(crate) mod create;
 pub(crate) mod destructive;
 pub(crate) mod files;
 pub(crate) mod keys;
-
-use files::FilesReview;
-use std::collections::BTreeMap;
-
 use crate::messages::{describe, source};
+use files::FilesReview;
+use property::{property_effect, property_meaning};
+
 use zino_core::change::{
     CloneSnapshot, Create, Destructive, FileAction, KeyAction, KeyPlan, Passphrase, PropertyChange,
-    Row, Setting, Snapshot, in_subtree,
+    Setting, Snapshot,
 };
+
 use zino_core::dataset::{self, RestoreReview};
 use zino_core::discovery::pool_features;
 use zino_core::format::{iec, quote};
 use zino_core::maintenance::{self, Observed, Op};
 use zino_core::query::{Query, Runner, ZFS, ZPOOL};
+use zino_core::reason::Reason;
 use zino_core::zpool::ReadError;
-use zino_helper::{DatasetOp, DatasetRequest, Grant, Reason, WithPassphrase};
+use zino_helper::{DatasetOp, DatasetRequest, Grant, WithPassphrase};
 
 /// What a preview shows before anything runs.
 pub struct Preview {
@@ -371,154 +377,6 @@ pub async fn snapshot(
 
 pub use zino_core::change::PropertyAction as Action;
 
-/// Why `value` cannot be planned, with what the property takes.
-pub(crate) fn unsupported(setting: Setting, value: &str) -> String {
-    let takes = match setting {
-        Setting::Compression => "off, on, lz4 or zstd",
-        Setting::Atime => "on or off",
-        Setting::Sync => "standard, always or disabled",
-        Setting::Recordsize => "a power of two from 512 to 1M",
-        _ => "a whole number of bytes, a size such as 500G or 1.5T, or none",
-    };
-    format!(
-        "{value:?} is not a supported value for {}. It takes {takes}.",
-        setting.name()
-    )
-}
-
-/// The settable properties `query` reads, with the default quotas of `dataset` as far as
-/// this OpenZFS has them.
-pub(crate) async fn readable(
-    runner: &impl Runner,
-    query: Query,
-    dataset: &str,
-) -> Result<BTreeMap<String, dataset::Settable>, ReadError> {
-    let mut settable = dataset::settable(runner.run(query).await.capture())?;
-    if !settable.contains_key(dataset) {
-        return Ok(settable);
-    }
-    let quotas = runner.run(Query::DefaultQuotas(dataset.into())).await;
-    match dataset::add_default_quotas(&mut settable, quotas.capture()) {
-        // OpenZFS before 2.4 does not know them, so they are not offered.
-        Ok(()) | Err(ReadError::UnsupportedOption) => Ok(settable),
-        Err(error) => Err(error),
-    }
-}
-
-/// The settable properties of every dataset, once `dataset` is among them.
-pub(crate) async fn settable(
-    runner: &impl Runner,
-    dataset: &str,
-) -> Result<BTreeMap<String, dataset::Settable>, Refusal> {
-    let settable = readable(runner, Query::Settable, dataset)
-        .await
-        .map_err(|e| read_failed("dataset properties", e))?;
-    if !settable.contains_key(dataset) {
-        return Err(missing(dataset));
-    }
-    Ok(settable)
-}
-
-/// Plan every change of `dataset` from one reading. Among several, those that
-/// change nothing are left out.
-pub async fn properties(
-    runner: &impl Runner,
-    dataset: &str,
-    wanted: Vec<(Setting, Action)>,
-) -> Result<Vec<PropertyChange>, Refusal> {
-    let several = wanted.len() > 1;
-    // Among several changes a refusal must say which one it is about.
-    let about = |setting: Setting, refusal: Refusal| match several {
-        true if !refusal.problem.contains(setting.name()) => Refusal {
-            problem: format!("{}: {}", setting.name(), refusal.problem),
-            ..refusal
-        },
-        _ => refusal,
-    };
-    let mut checked = Vec::new();
-    let mut unsupported = Vec::new();
-    for (setting, action) in wanted {
-        match (supported(setting, action.clone()), action) {
-            (Ok(action), _) => checked.push((setting, action)),
-            // The form sends back a value in effect that Zino does not offer.
-            (Err(refusal), Action::Set(value)) => {
-                unsupported.push((setting, value, about(setting, refusal)));
-            }
-            (Err(refusal), _) => return Err(about(setting, refusal)),
-        }
-    }
-    let settable = settable(runner, dataset).await?;
-    let mut plans = Vec::new();
-    let mut unchanged = None;
-    for (setting, value, refusal) in unsupported {
-        let now = settable[dataset].values.get(&setting);
-        if !now.is_some_and(|now| now.source == dataset::Source::Local && now.value == value) {
-            return Err(refusal);
-        }
-        unchanged = Some(Action::Set(value));
-    }
-    for (setting, action) in checked {
-        let plan = property(&settable, dataset, setting, action).map_err(|r| about(setting, r))?;
-        if plan.changes() {
-            plans.push(plan);
-        } else {
-            unchanged = Some(plan.action);
-        }
-    }
-    if plans.is_empty() {
-        let text = match unchanged {
-            Some(Action::Reset) => "There are no local overrides to reset. Nothing was planned.",
-            Some(_) => "The dataset already has this value and source. Nothing was planned.",
-            None => "No change was chosen. Nothing was planned.",
-        };
-        return Err(refuse(Refused::Conflict, text.into()));
-    }
-    Ok(plans)
-}
-
-/// The action with a canonical value, if `setting` allows it.
-fn supported(setting: Setting, action: Action) -> Result<Action, Refusal> {
-    let bad = |text: String| refuse(Refused::Invalid, text);
-    Ok(match action {
-        Action::Set(v) => Action::Set(
-            setting
-                .canonical(&v)
-                .ok_or_else(|| bad(unsupported(setting, &v)))?,
-        ),
-        Action::Inherit | Action::Reset if !setting.inheritable() => {
-            return Err(bad(format!(
-                "{} is cleared with none, never inherited.",
-                setting.name()
-            )));
-        }
-        inherited => inherited,
-    })
-}
-
-fn property(
-    settable: &BTreeMap<String, dataset::Settable>,
-    dataset: &str,
-    setting: Setting,
-    action: Action,
-) -> Result<PropertyChange, Refusal> {
-    let plan = PropertyChange::plan(settable, dataset, setting, action).ok_or_else(|| {
-        refuse(
-            Refused::Invalid,
-            match setting.sourceless() {
-                true => format!("{} needs a filesystem and OpenZFS 2.4.", setting.name()),
-                false => format!("{} does not apply to this dataset type.", setting.name()),
-            },
-        )
-    })?;
-    if plan.ambiguous() {
-        return Err(refuse(
-            Refused::Conflict,
-            "A received or temporary value affects this property. Zino does not guess the outcome. Nothing was planned.".into(),
-        ));
-    }
-    Ok(plan)
-}
-
 /// Pool checks for a property change: read-only import, features, first use.
 async fn pool_notes(runner: &impl Runner, work: &Work) -> Result<Vec<String>, Refusal> {
     let required = match work {
@@ -584,18 +442,6 @@ pub async fn change(runner: &impl Runner, work: &Work) -> Result<Preview, Refusa
     })
 }
 
-pub(crate) fn shown(setting: Setting, row: &Row) -> String {
-    let value = match setting {
-        limit if !limit.inheritable() && row.value == "0" => "none".into(),
-        Setting::Compression | Setting::Atime | Setting::Sync => row.value.clone(),
-        _ => row
-            .value
-            .parse()
-            .map_or(row.value.clone(), |n| format!("{} ({n} bytes)", iec(n))),
-    };
-    format!("{value} ({})", source(&row.source))
-}
-
 /// One line per dataset the change touches or depends on.
 fn effect(work: &Work) -> Vec<String> {
     match work {
@@ -644,47 +490,6 @@ fn effect(work: &Work) -> Vec<String> {
                 .collect(),
         },
     }
-}
-
-fn property_effect(plan: &PropertyChange) -> Vec<String> {
-    let setting = plan.setting;
-    let mut lines = Vec::new();
-    if let Some(target) = plan.target() {
-        let (value, source) = plan.expected();
-        let after = Row {
-            value: value.unwrap_or_else(|| "the default value".into()),
-            source,
-            ..target.clone()
-        };
-        let expected = shown(setting, &after);
-        if plan.action == Action::Reset {
-            return plan
-                .subtree()
-                .map(|row| format!("{}: {} → {expected}", row.name, shown(setting, row)))
-                .collect();
-        }
-        lines.push(format!(
-            "{}: {} → {expected}",
-            plan.dataset,
-            shown(setting, target)
-        ));
-    }
-    let affected = plan.affected();
-    for row in plan
-        .rows
-        .iter()
-        .filter(|r| r.name != plan.dataset && in_subtree(&r.name, &plan.dataset))
-    {
-        let note = if affected.contains(&row) {
-            "follows the change"
-        } else if setting.inheritable() {
-            "unchanged, keeps its own value"
-        } else {
-            "unchanged"
-        };
-        lines.push(format!("{}: {}, {note}", row.name, shown(setting, row)));
-    }
-    lines
 }
 
 fn explain(work: &Work) -> String {
@@ -740,40 +545,6 @@ fn warning(work: &Work) -> Option<&'static str> {
     match work {
         Work::Property(_, Some(review)) => Some(review.warning()),
         _ => None,
-    }
-}
-
-fn property_meaning(plan: &PropertyChange) -> String {
-    let effect = match plan.setting {
-        Setting::Compression => {
-            "Only data written afterwards uses the new compression; existing blocks are not recompressed."
-        }
-        Setting::Atime => "Controls whether reads update file access times.",
-        Setting::Sync => {
-            "Decides when a write that a program wants on stable storage counts as done. It takes effect at once, also for open files."
-        }
-        Setting::Recordsize => {
-            "Applies to files created afterwards; existing files keep their record size."
-        }
-        Setting::Quota => {
-            "A hard limit on the space this dataset, its descendants and their snapshots can use. Writes fail once it is reached."
-        }
-        Setting::Reservation => {
-            "Guarantees space to this dataset and its descendants. It counts against the pool and ancestor quotas, and differs from refreservation."
-        }
-        Setting::DefaultUserQuota => {
-            "Limits the space each user can own in this filesystem, except users with a quota of their own. Child datasets have their own limits."
-        }
-        Setting::DefaultGroupQuota => {
-            "Limits the space each group can own in this filesystem, except groups with a quota of their own. Child datasets have their own limits."
-        }
-    };
-    match plan.action.value() {
-        Some("none") if plan.setting.sourceless() => format!("{effect} none removes it."),
-        Some("none") => {
-            format!("{effect} none removes it; OpenZFS then reports a local value of 0.")
-        }
-        _ => effect.into(),
     }
 }
 

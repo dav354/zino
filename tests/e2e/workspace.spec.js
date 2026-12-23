@@ -1,6 +1,6 @@
 const { readFileSync } = require("node:fs");
 const { test, expect } = require("@playwright/test");
-const { background, contrast, expectReadable, roles } = require("./display");
+const { background, contrast, expectReadable, roles } = require("./contrast");
 
 const treeLink = (page, path) => page.locator(`#tree a[href="${path}"]`);
 const toggle = (page) => page.locator("#panel-toggle");

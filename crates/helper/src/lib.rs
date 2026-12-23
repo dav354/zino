@@ -34,9 +34,9 @@ pub use grants::{GrantError, Grants, covering, resolve};
 pub use jobs::{FileCommand, Jobs, Mounted, Running, StopJob};
 pub use lock::{WriteLock, Writing};
 pub use protocol::fits_apply;
+use protocol::{DATASET_VERSION, DISK_VERSION, VERSION};
 pub use protocol::{
-    DATASET_VERSION, DISK_VERSION, DatasetOp, DatasetRequest, DiskRequest, Grant, Payload, Request,
-    Response, VERSION, WithPassphrase, fits,
+    DatasetOp, DatasetRequest, DiskRequest, Grant, Payload, Request, Response, WithPassphrase, fits,
 };
 pub use socket::{
     Listen, SOCKET_DIR, StartError, Unreachable, answer, bind, call, serve, socket_path,
@@ -53,7 +53,7 @@ use serde::Deserialize;
 use zino_core::change::Passphrase;
 use zino_core::dataset::{FileFacts, RestoreInput};
 use zino_core::query::{self, Query, Run, Runner};
-pub use zino_core::reason::Reason;
+use zino_core::reason::Reason;
 use zino_core::zpool::ReadError;
 use zino_system::host::{self, OpenZfs};
 use zino_system::metrics::Device;

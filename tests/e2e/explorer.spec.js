@@ -1,6 +1,6 @@
 // Healthy pool summary and access contract, checked against an independent guest reading.
 const { test, expect } = require("@playwright/test");
-const { background } = require("./display");
+const { background } = require("./contrast");
 const {
   byteFields,
   iec,

@@ -1,0 +1,164 @@
+//! The dialog that shows a plan and its result.
+
+use askama::Template;
+use axum::http::StatusCode;
+use axum::response::Response;
+
+use super::nav::{Branch, nav};
+use super::{Control, Frame, href, page};
+use zino_core::discovery::Discovery;
+
+/// A preview, refusal or result of a maintenance operation or dataset change.
+pub(crate) struct Outcome {
+    pub(crate) heading: String,
+    /// Shown as an alert: why nothing ran or what went wrong.
+    pub(crate) problem: Option<String>,
+    /// The stable code of `problem`, rendered as `data-reason`.
+    pub(crate) reason: String,
+    pub(crate) message: Option<String>,
+    pub(crate) warning: Option<&'static str>,
+    pub(crate) pool: String,
+    /// Set for a dataset change; links back to the dataset instead of the pool.
+    pub(crate) dataset: Option<String>,
+    /// Where Apply posts the plan.
+    pub(crate) apply: &'static str,
+    pub(crate) state_title: &'static str,
+    pub(crate) state: Vec<String>,
+    pub(crate) command: Option<String>,
+    /// The plan to apply; only a preview has one.
+    pub(crate) plan: Option<String>,
+    /// The name the operator must type before an irreversible plan runs.
+    pub(crate) confirm: Option<String>,
+    pub(crate) passphrase: bool,
+    pub(crate) repeat_passphrase: bool,
+    /// Offer a fresh preview of this operation.
+    pub(crate) retry: Option<Control>,
+    /// Return to the form with the reviewed values.
+    pub(crate) edit: Option<Edit>,
+    /// A dataset this change created, linked from its result.
+    pub(crate) created: Option<String>,
+    /// How far a dataset change got; `None` for a plain reading.
+    pub(crate) step: Option<Step>,
+}
+
+/// The steps of every reviewed change.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Step {
+    Configure,
+    Review,
+    Result,
+}
+
+impl Step {
+    pub(super) fn name(self) -> &'static str {
+        match self {
+            Self::Configure => "configure",
+            Self::Review => "review",
+            Self::Result => "result",
+        }
+    }
+
+    /// Every step with its `aria-current` value.
+    pub(super) fn list(self) -> [(&'static str, &'static str); 3] {
+        [
+            ("Configure", Self::Configure),
+            ("Review", Self::Review),
+            ("Result", Self::Result),
+        ]
+        .map(|(label, step)| (label, if step == self { "step" } else { "false" }))
+    }
+}
+
+/// The values a review was planned from, to open its form again.
+pub(crate) struct Edit {
+    pub(crate) action: &'static str,
+    pub(crate) fields: Vec<(&'static str, String)>,
+}
+
+impl Outcome {
+    /// A scrub or TRIM page for `pool`; an empty pool name links nowhere.
+    pub(crate) fn pool(pool: &str, heading: impl Into<String>) -> Self {
+        Self {
+            heading: heading.into(),
+            problem: None,
+            reason: String::new(),
+            message: None,
+            warning: None,
+            pool: pool.into(),
+            dataset: None,
+            apply: "/maintenance/apply",
+            state_title: "Observed state",
+            state: Vec::new(),
+            command: None,
+            plan: None,
+            confirm: None,
+            passphrase: false,
+            repeat_passphrase: false,
+            retry: None,
+            edit: None,
+            created: None,
+            step: None,
+        }
+    }
+
+    /// Show `problem` about an operation of `kind` on `target`.
+    pub(crate) fn notice(
+        &mut self,
+        problem: &crate::workflow::Problem,
+        kind: crate::messages::Kind,
+        target: &str,
+    ) {
+        self.problem = Some(crate::messages::problem(problem, kind, target));
+        self.reason = crate::messages::problem_code(problem);
+    }
+
+    /// A dataset change page that links back to `dataset`.
+    pub(crate) fn dataset(dataset: &str, heading: impl Into<String>) -> Self {
+        Self {
+            dataset: Some(dataset.into()),
+            apply: "/changes/apply",
+            state_title: "Effect",
+            step: Some(Step::Review),
+            ..Self::pool(dataset.split('/').next().unwrap_or(dataset), heading)
+        }
+    }
+}
+
+#[derive(Template)]
+#[template(path = "maintenance.html")]
+struct OutcomePage<'a> {
+    frame: Frame<'a>,
+    nav: Vec<Branch>,
+    pool_href: String,
+    back_href: String,
+    created_href: Option<String>,
+    step: Option<Step>,
+    outcome: Outcome,
+}
+
+pub(crate) fn outcome(
+    found: &Discovery,
+    mut frame: Frame<'_>,
+    status: StatusCode,
+    outcome: Outcome,
+) -> Response {
+    let (selected, back_href) = match &outcome.dataset {
+        Some(dataset) => (dataset.as_str(), href("/datasets/", dataset)),
+        None => (outcome.pool.as_str(), href("/pools/", &outcome.pool)),
+    };
+    frame.path = if selected.is_empty() {
+        "/".into()
+    } else {
+        back_href.clone()
+    };
+    let page_data = OutcomePage {
+        nav: nav(found, Some(selected), false),
+        pool_href: href("/pools/", &outcome.pool),
+        back_href,
+        created_href: outcome.created.as_deref().map(|n| href("/datasets/", n)),
+        step: outcome.step,
+        outcome,
+        frame,
+    };
+    page(status, &page_data)
+}

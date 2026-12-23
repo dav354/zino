@@ -8,7 +8,8 @@ use crate::preview::{Refused, refuse};
 use zino_core::change::Passphrase;
 use zino_core::maintenance::{self, Observed, Op};
 use zino_core::query::{Query, Runner};
-use zino_helper::{self as helper, Reason, Request, Unreachable};
+use zino_core::reason::Reason;
+use zino_helper::{self as helper, Request, Unreachable};
 
 /// A reviewed operation waiting for Apply, with the state it was planned from.
 pub(crate) struct Plan {

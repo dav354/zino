@@ -4,7 +4,9 @@ use askama::Template;
 use axum::http::StatusCode;
 use axum::response::Response;
 
-use super::{Branch, Check, Frame, checks, nav, page};
+use super::dashboard::{Check, checks};
+use super::nav::{Branch, nav};
+use super::{Frame, page};
 use zino_core::discovery::Discovery;
 
 #[derive(Template)]

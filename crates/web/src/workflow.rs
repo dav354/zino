@@ -17,7 +17,8 @@ use std::time::Duration;
 use crate::preview::Refusal;
 use zino_core::change::Passphrase;
 use zino_core::query::Runner;
-use zino_helper::{self as helper, Operation, Reason, Unreachable};
+use zino_core::reason::Reason;
+use zino_helper::{self as helper, Operation, Unreachable};
 
 /// How long a preview may be applied.
 pub const PLAN_LIFETIME: Duration = Duration::from_secs(120);

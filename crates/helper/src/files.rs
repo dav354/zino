@@ -1,5 +1,4 @@
 //! Linux descriptor-relative file access for the privileged adapter.
-#![deny(clippy::undocumented_unsafe_blocks)]
 
 use std::ffi::{CString, c_int, c_long};
 use std::fs::{File, FileTimes, Metadata, Permissions};

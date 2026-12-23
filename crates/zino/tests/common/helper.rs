@@ -4,18 +4,18 @@
 use std::collections::{HashMap, VecDeque};
 use std::os::unix::fs::MetadataExt;
 use std::path::PathBuf;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, Ordering};
-
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+
 use tokio::sync::oneshot;
+
+use super::{ok, stage};
 use zino_core::change::Passphrase;
 use zino_core::dataset::{FileFacts, RestoreInput};
 use zino_core::query::{Query, Run};
-use zino_helper::{Grant, Grants, Listen, Peer, Publication, Reason, Root, Writing};
-
-use super::{ok, stage};
+use zino_core::reason::Reason;
+use zino_helper::{Grant, Grants, Listen, Peer, Publication, Root, Writing};
 
 type RestoreGate = (oneshot::Sender<()>, oneshot::Receiver<()>);
 

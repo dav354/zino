@@ -6,11 +6,10 @@ use std::time::SystemTime;
 use futures_util::future::join;
 use serde::{Deserialize, Serialize};
 
-use crate::PoolSummary;
 use crate::dataset::{self, Dataset, DatasetProperties};
 use crate::query::{Query, Runner};
 use crate::zpool::{
-    Beside, Capture, Property, ReadError, decimal, decode, decode_status, parse_pools,
+    Beside, Capture, PoolSummary, Property, ReadError, decimal, decode, decode_status, parse_pools,
     unique_objects,
 };
 
@@ -211,7 +210,7 @@ pub struct Vdev {
     pub name: String,
     #[serde(
         deserialize_with = "vdev_guid",
-        serialize_with = "crate::decimal_string"
+        serialize_with = "crate::format::decimal_string"
     )]
     pub guid: u64,
     pub vdev_type: String,

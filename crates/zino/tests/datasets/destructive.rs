@@ -390,7 +390,8 @@ async fn a_rollback_is_done_only_when_the_selected_snapshot_is_the_latest() {
 #[tokio::test]
 async fn a_forged_plan_cannot_destroy_another_dataset_than_it_names() {
     use zino_core::change::{Destructive, DestructiveAction, Target};
-    use zino_helper::{self as helper, DatasetOp, DatasetRequest, Reason};
+    use zino_core::reason::Reason;
+    use zino_helper::{self as helper, DatasetOp, DatasetRequest};
     let lab = leaf();
     for action in [
         DestructiveAction::Dataset("tank/volume".into()),

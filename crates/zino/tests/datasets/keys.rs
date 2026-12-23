@@ -1,6 +1,6 @@
-use super::*;
-
 use common::helper::{ENCRYPTED as ROOT, key_query, key_reading, key_request, set_passphrase};
+
+use super::*;
 
 const FIXTURE_PASSPHRASE: &str = "fixture-not-a-real-key";
 
@@ -163,7 +163,7 @@ async fn key_changes_refuse_members_outside_the_grant_and_path_overrides() {
         &serde_json::to_vec(&request).unwrap(),
     )
     .await;
-    assert_eq!(answer.reason, Some(zino_helper::Reason::Stale));
+    assert_eq!(answer.reason, Some(zino_core::reason::Reason::Stale));
     set_passphrase(&mut request, FIXTURE_PASSPHRASE);
     let answer = zino_helper::handle(
         &*lab.root,
@@ -172,7 +172,7 @@ async fn key_changes_refuse_members_outside_the_grant_and_path_overrides() {
         &serde_json::to_vec(&request).unwrap(),
     )
     .await;
-    assert_eq!(answer.reason, Some(zino_helper::Reason::BadRequest));
+    assert_eq!(answer.reason, Some(zino_core::reason::Reason::BadRequest));
     assert!(lab.root.commands().is_empty());
 }
 
@@ -204,6 +204,6 @@ async fn a_key_stored_in_a_file_is_never_changed_to_a_prompt() {
         &serde_json::to_vec(&request).unwrap(),
     )
     .await;
-    assert_eq!(answer.reason, Some(zino_helper::Reason::BadRequest));
+    assert_eq!(answer.reason, Some(zino_core::reason::Reason::BadRequest));
     assert!(lab.root.commands().is_empty());
 }

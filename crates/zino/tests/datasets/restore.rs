@@ -1,7 +1,9 @@
-use super::*;
 use std::sync::atomic::Ordering;
+
+use super::*;
 use zino_core::dataset::{FileFacts, RestoreInput, RestorePlan};
-use zino_helper::{self as helper, DatasetOp, DatasetRequest, Reason};
+use zino_core::reason::Reason;
+use zino_helper::{self as helper, DatasetOp, DatasetRequest};
 
 const SNAPSHOT: &str = "tank/media/photos@daily";
 const FORM: &str = "snapshot=tank/media/photos@daily&path=dir/report.txt&name=recovered.txt";

@@ -18,7 +18,7 @@ use crate::zpool::{Capture, Object, ReadError, Version, decimal, unique_objects}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Dataset {
-    #[serde(serialize_with = "crate::decimal_string")]
+    #[serde(serialize_with = "crate::format::decimal_string")]
     pub guid: u64,
     pub used_bytes: u64,
     pub available_bytes: u64,
@@ -41,7 +41,7 @@ pub enum DatasetKind {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct DatasetProperties {
-    #[serde(serialize_with = "crate::decimal_string")]
+    #[serde(serialize_with = "crate::format::decimal_string")]
     pub guid: u64,
     pub compression: Property<String>,
     pub quota_bytes: Option<Property<u64>>,

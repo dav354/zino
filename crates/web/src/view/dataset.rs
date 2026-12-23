@@ -7,7 +7,8 @@ use axum::http::StatusCode;
 use axum::response::Response;
 
 use super::icon::{self, Icon};
-use super::{Branch, Crumb, Frame, State, aria, href, missing, nav, notice, page, reading};
+use super::nav::{Branch, State, nav};
+use super::{Crumb, Frame, aria, href, missing, notice, page, reading};
 use crate::messages::{at_work, describe, explain, source};
 use zino_core::change::{Job, Setting, all_settings};
 use zino_core::dataset::{

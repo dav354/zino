@@ -115,7 +115,8 @@ async fn large_names_stop_at_the_encoded_byte_limit_and_still_count_all_changes(
 #[tokio::test]
 async fn a_direct_comparison_cannot_expand_or_omit_the_grant() {
     use zino_core::dataset::Compare;
-    use zino_helper::{self as helper, DatasetOp, DatasetRequest, Payload, Reason};
+    use zino_core::reason::Reason;
+    use zino_helper::{self as helper, DatasetOp, DatasetRequest, Payload};
 
     let lab = setup();
     let grant = media();

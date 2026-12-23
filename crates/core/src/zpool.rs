@@ -1,16 +1,26 @@
 //! Decode captured OpenZFS pool observations. This module never executes commands.
 
 use std::collections::{BTreeMap, BTreeSet};
-
 use std::{fmt, marker::PhantomData};
 
 use serde::de::{
     self, DeserializeOwned, IgnoredAny, MapAccess, Visitor, value::MapAccessDeserializer,
 };
-use serde::{Deserialize, Deserializer};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::value::RawValue;
 
-use crate::PoolSummary;
+/// One imported pool. Space values are independent native observations.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PoolSummary {
+    /// A string in JSON: JavaScript numbers lose precision above 2^53.
+    #[serde(serialize_with = "crate::format::decimal_string")]
+    pub guid: u64,
+    pub name: String,
+    pub health: String,
+    pub size_bytes: u64,
+    pub allocated_bytes: u64,
+    pub free_bytes: u64,
+}
 
 /// Only a complete, successful command may supply bytes to the decoder.
 pub enum Capture<'a> {
