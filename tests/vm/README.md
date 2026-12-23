@@ -234,3 +234,21 @@ On kernel `6.12.122+deb13-amd64` and OpenZFS 2.3.9:
 | Encryption                  | `create`, `load-key` and `change-key` read the passphrase from a non-terminal standard input without confirmation. A passphrase under 8 characters exits 1; a wrong one and unloading a mounted key exit 255. A `file://` key loads without input. Neither `zpool history -il` nor the journal contained the passphrase.                                                                                                         |
 | Restore publication         | The live and snapshot descriptors resolve to different ZFS mounts with sources `tank/media/docs` and `tank/media/docs@b`. OpenZFS 2.3.9 accepts `O_TMPFILE` and `linkat` publication: the existing name returns `EEXIST`, and the new name contains the staged data. A 64 MiB copy took 581 ms to sync and 124 ms to read back on this idle guest; this is not a throughput guarantee.                                           |
 | `openat2`                   | With `RESOLVE_NO_XDEV`, a path through `.zfs/snapshot/b` fails with `EXDEV` because the snapshot is its own mount. Opening the snapshot directory with `RESOLVE_BENEATH` and `RESOLVE_NO_SYMLINKS` works and has a different device; below it, all three flags work, a symlink fails with `ELOOP`, `..` and another mount with `EXDEV`, and `O_EXCL` on an existing name with `EEXIST`. A 64 MiB sparse file occupies one block. |
+
+## Pools and disks for 0.6
+
+[`pools-probe.sh`](pools-probe.sh) records how OpenZFS, util-linux, sudo and smartctl behave for [pool management](../../openspec/changes/add-pool-management/design.md#probe-results). It runs outside `capture.py`, in a disposable QEMU guest with 16 SCSI data disks in slots 1 to 16 and the serials `zfsui-01` to `zfsui-16`. Disks 13 and 14 are larger, 15 is 512e and 16 is 4Kn. The script refuses any other machine and **erases these disks**. It also creates the user `alice` and temporary sudo rules, so take a snapshot first. The guest needs `jq`, `smartmontools`, `lvm2`, `mdadm`, `nfs-kernel-server`, `psmisc` and `parted`.
+
+```sh
+sudo bash pools-probe.sh RESULTS inventory create import export devices sudo smart
+```
+
+Each section writes `RESULTS/SECTION.json`. These steps need the hypervisor:
+
+| Step                              | Before                                                             | On the hypervisor                                                               | After                                                                                               |
+| --------------------------------- | ------------------------------------------------------------------ | ------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| Export with a zvol in use         | `hang-opened`, `hang-mounted` or `hang-swap`, one at a time        | Reset the guest                                                                 | Any section cleans up                                                                               |
+| Interrupted resilver or expansion | `hold-resilver` or `hold-expand`                                   | Reset the guest                                                                 | `state`, then set the module parameter in `/etc/modprobe.d/zfsui-probe.conf` to 0 and `state` again |
+| Pulled, returned and swapped disk | Add disks in slots 17 and 18, create a mirror `probe-pull` on them | Unplug slot 18, plug it in again, then plug in a new volume with another serial | `state` after each step; repeat with an idle pool                                                   |
+
+`state` only reads and accepts a missing or swapped disk.
