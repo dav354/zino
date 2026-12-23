@@ -32,7 +32,7 @@
 - [x] 5.1 Test restore path handling locally with an injectable mount check.
 - [x] 5.2 Add property tests for validators and native output parsers.
 - [x] 5.3 Assert on reason markers, split long scenario tests and build the fake root with a builder.
-- [ ] 5.4 Run mutation testing on `change/` and `helper/`, cover surviving mutants that hide a missing check and record the rest.
+- [x] 5.4 Run mutation testing on `change/` and `helper/`, cover surviving mutants that hide a missing check and record the rest.
 - [x] 5.5 Test write completion, busy refusal, concurrent reads and timed-out comparisons.
 
 ## 6. Acceptance
