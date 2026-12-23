@@ -27,6 +27,8 @@ Send the last SSE ID as `Last-Event-ID` when reconnecting. The server retains 64
 
 `GET /api/v1/metrics` uses the same session and sends an SSE event `metrics` on connect and every 2 seconds. Each event is a complete sample with no ID; missed samples are not replayed. The sample has `observed_at` and the sections `arc`, `cpu`, `pressure.cpu`, `pressure.memory`, `pressure.io`, `network` and `disks`. Each section holds `data` or a sanitized `error`, such as `denied`. Byte rates per second and `busy_percent` are `null` until two comparable readings exist, for example after a counter reset or a replaced device. `network` omits `lo`. `disks` lists whole, non-removable devices with I/O since boot and marks zvols with `zvol: true`. Pressure values are the kernel's 10-second averages in percent. One collector per `serve` process runs only while a stream is open. It does not extend the session. ([ADR 0020](decisions/0020-dashboard-metrics-stream.md))
 
+Sampling runs for as long as `serve` does. `now` holds one number per charted series: `cpu` in percent, `arc` and `other` in bytes of memory, `disk_read`, `disk_write`, `net_receive` and `net_send` in bytes per second, and `busy:<disk>` in percent. A series without a reading is missing. `GET /api/v1/metrics/history/{range}` with `hour`, `six_hours`, `day`, `week` or `month` returns 120 averages and peaks per series, without those of single disks. They end at `end`, in seconds since the epoch, and are `step_seconds` apart; `null` marks a gap.
+
 ### Future automation events
 
 A successful scrub could notify a backup service without coupling the two services. Example event payload:

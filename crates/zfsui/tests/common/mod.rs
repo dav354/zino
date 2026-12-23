@@ -198,7 +198,7 @@ impl Reader for Files {
     }
 }
 
-pub const SOURCES: [Source; 8] = [
+pub const SOURCES: [Source; 10] = [
     Source::Arc,
     Source::Stat,
     Source::PressureCpu,
@@ -206,7 +206,9 @@ pub const SOURCES: [Source; 8] = [
     Source::PressureIo,
     Source::NetDev,
     Source::DiskStats,
+    Source::Memory,
     Source::Block,
+    Source::Interfaces,
 ];
 
 pub fn guest_metrics(phase: &str, when: &str) -> HashMap<Source, Result<String, ReadError>> {

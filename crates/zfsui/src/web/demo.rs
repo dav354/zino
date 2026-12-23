@@ -7,9 +7,10 @@ use std::collections::VecDeque;
 use std::path::Path as FilePath;
 use std::sync::Arc;
 
+use axum::extract::rejection::PathRejection;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode, Uri};
-use axum::response::Response;
+use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde_json::{Value, json};
@@ -19,7 +20,7 @@ use super::datasets::destructive::DestructiveForm;
 use super::datasets::forms::{CloneForm, CreateInput, PropertyForm, SnapshotForm, show_create};
 use super::datasets::keys::KeyForm;
 use super::datasets::review::{ApplyForm, applying, done, prepare, reviewed};
-use super::stream::{Follow, follow, latest, sse};
+use super::stream::{Follow, follow, latest, sse, unknown_range};
 use super::{ValidForm, assets, guarded, inventory, problem_status, refused, shape};
 use crate::change::in_subtree;
 use crate::dataset;
@@ -32,6 +33,7 @@ use crate::helper::Grant;
 use crate::host::{Query, Runner};
 use crate::live;
 use crate::messages::Kind;
+use crate::metrics::{Range, unix_now};
 use crate::preview::{self, Refusal, Work};
 use crate::view::dataset::{Selection, Tab};
 use crate::view::{self, Frame, Outcome, Panel, Shape, Site};
@@ -73,6 +75,7 @@ pub fn demo_router(port: u16) -> Router {
         .route("/api/v1/events", get(demo_events))
         .route("/api/v1/history", get(demo_api_history))
         .route("/api/v1/metrics", get(demo_metrics))
+        .route("/api/v1/metrics/history/{range}", get(demo_metric_history))
         .merge(assets::routes())
         .with_state(state);
     guarded(routes, port)
@@ -383,6 +386,14 @@ async fn demo_api_pools() -> Json<serde_json::Value> {
 
 async fn demo_api_inventory(State(demo): State<Arc<Demo>>) -> Response {
     inventory(&demo::discovery(&demo.storage))
+}
+
+async fn demo_metric_history(range: Result<Path<Range>, PathRejection>) -> Response {
+    let Ok(Path(range)) = range else {
+        return unknown_range();
+    };
+    let now = unix_now();
+    Json(demo::metric_history(now).host(range, now)).into_response()
 }
 
 /// One synthetic sample, then heartbeats. No collector or session.

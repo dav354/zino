@@ -4,8 +4,10 @@ use std::collections::VecDeque;
 use std::convert::Infallible;
 use std::sync::Arc;
 
-use axum::extract::State;
-use axum::http::HeaderMap;
+use axum::Json;
+use axum::extract::rejection::PathRejection;
+use axum::extract::{Path, State};
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::sse::{Event as SseEvent, Sse};
 use axum::response::{IntoResponse, Response};
 use serde_json::Value;
@@ -14,6 +16,7 @@ use tokio::sync::broadcast;
 use super::{App, HEARTBEAT, Verifier, token, unauthenticated};
 use crate::host::Runner;
 use crate::live::{self, Hub, Resume};
+use crate::metrics::{Range, unix_now};
 
 /// Sample on a short interval while work runs, otherwise rarely, while anyone listens.
 async fn keep_sampling<R: Runner, V: Verifier>(app: Arc<App<R, V>>) {
@@ -145,8 +148,28 @@ pub(super) async fn api_metrics<R: Runner, V: Verifier>(
     else {
         return unauthenticated();
     };
-    let rx = app.metrics.subscribe(app.reader.clone());
+    let rx = app.metrics.subscribe();
     latest(rx, Box::new(move || app.session_valid(&token)))
+}
+
+/// Averages and peaks for the charts. Like the stream, reading them is not session activity.
+pub(super) async fn api_metric_history<R: Runner, V: Verifier>(
+    State(app): State<Arc<App<R, V>>>,
+    headers: HeaderMap,
+    range: Result<Path<Range>, PathRejection>,
+) -> Response {
+    if !token(&headers).is_some_and(|t| app.session_valid(t)) {
+        return unauthenticated();
+    }
+    let Ok(Path(range)) = range else {
+        return unknown_range();
+    };
+    Json(app.metrics.history().host(range, unix_now())).into_response()
+}
+
+pub(super) fn unknown_range() -> Response {
+    let body = Json(serde_json::json!({ "error": "unknown_range" }));
+    (StatusCode::BAD_REQUEST, body).into_response()
 }
 
 /// Send the newest sample whenever it changes; intermediate values are skipped.

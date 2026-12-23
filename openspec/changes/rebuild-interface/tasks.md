@@ -13,7 +13,7 @@
 ## 3. Workspace after the review
 
 - [x] 3.1 Apply the new look: one density, neutral controls, settings page, folding task bar, sortable tables and context menu.
-- [ ] 3.2 Keep metric history and rebuild the dashboard with problems, pools, load charts and the largest datasets.
+- [x] 3.2 Keep metric history and rebuild the dashboard with problems, pools, load charts and the largest datasets.
 - [ ] 3.3 Rebuild the forms: units, value lists, one dialog per property, several changes in one review. Merge the dataset tabs.
 - [ ] 3.4 Rebuild the pool page with device symbols and activity.
 - [ ] 3.5 Show zfsui operations and journal entries in the task list.

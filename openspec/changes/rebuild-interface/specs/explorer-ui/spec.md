@@ -65,6 +65,25 @@ The explorer SHALL offer a context menu in the tree by pointer and keyboard, and
 - **WHEN** the operator chooses Collapse all below on a dataset
 - **THEN** its descendants fold and stay folded after navigation in that tab
 
+### Requirement: Readable appearance
+
+The explorer SHALL support light, dark and system appearance on a settings page through keyboard-accessible controls without changing inventory, access or task behavior. It SHALL use one compact spacing. In these appearances, text and status colors SHALL reach a contrast of 4.5:1 and focus indicators 3:1 against the page background.
+
+#### Scenario: System and explicit appearance
+
+- **WHEN** the operating system switches appearance and the operator then chooses a fixed theme
+- **THEN** System follows the operating system and the explicit choice survives another system change and navigation in that tab
+
+#### Scenario: Health and focus remain readable
+
+- **WHEN** an operator uses the keyboard at 200 percent zoom in the light and dark appearance
+- **THEN** focus remains visible, controls are reachable, and degraded, denied and stale states are readable without relying on color alone
+
+#### Scenario: Defaults and isolation
+
+- **WHEN** scripts are disabled, storage is blocked or saved choices are invalid
+- **THEN** the default presentation remains usable, no external assets load and the demo stays marked and isolated from the host
+
 ## MODIFIED Requirements
 
 ### Requirement: Visible source and freshness
@@ -91,25 +110,6 @@ The explorer SHALL identify demo data persistently and distinguish a successful 
 - **WHEN** a live host successfully reports zero imported pools
 - **THEN** the dashboard shows a valid empty state without offering to create a pool or substituting demo data
 
-### Requirement: Readable appearance and density
-
-The explorer SHALL support light, dark and system appearance on a settings page through keyboard-accessible controls without changing inventory, access or task behavior. It SHALL use one compact spacing. In these appearances, text and status colors SHALL reach a contrast of 4.5:1 and focus indicators 3:1 against the page background.
-
-#### Scenario: System and explicit appearance
-
-- **WHEN** the operating system switches appearance and the operator then chooses a fixed theme
-- **THEN** System follows the operating system and the explicit choice survives another system change and navigation in that tab
-
-#### Scenario: Health and focus remain readable
-
-- **WHEN** an operator uses the keyboard at 200 percent zoom in the light and dark appearance
-- **THEN** focus remains visible, controls are reachable, and degraded, denied and stale states are readable without relying on color alone
-
-#### Scenario: Defaults and isolation
-
-- **WHEN** scripts are disabled, storage is blocked or saved choices are invalid
-- **THEN** the default presentation remains usable, no external assets load and the demo stays marked and isolated from the host
-
 ### Requirement: Inline maintenance history
 
 The task list SHALL load journal entries below the tasks only when the operator asks for them, without leaving the selected resource. It SHALL keep live task updates independent of that reading and retain the full-page fallback.
@@ -124,10 +124,25 @@ The task list SHALL load journal entries below the tasks only when the operator 
 - **WHEN** the operator folds and unfolds the panel, navigates or reloads the page
 - **THEN** no journal request runs until the operator asks again
 
-#### Scenario: Updates next to history
+#### Scenario: Updates while tasks are out of view
 
-- **WHEN** a scrub changes state while earlier events are shown
-- **THEN** its row changes once and the events stay, without a second event stream or keepalive timer
+- **WHEN** a scrub changes state while the panel is folded or scrolled to earlier events
+- **THEN** its row shows the latest state once and the events stay, without a second event stream or keepalive timer
+
+#### Scenario: Session expires before opening History
+
+- **WHEN** the request for earlier events returns HTTP 401
+- **THEN** the panel prompts the operator to sign in again and shows no entries
+
+#### Scenario: Late history response
+
+- **WHEN** the operator asks again before an earlier request finishes
+- **THEN** only the latest request can fill the list
+
+#### Scenario: Demo history
+
+- **WHEN** the operator shows earlier events in the demo
+- **THEN** the demo remains labeled, shows only synthetic entries and sends no keepalives
 
 #### Scenario: History is empty or unavailable
 
@@ -138,3 +153,11 @@ The task list SHALL load journal entries below the tasks only when the operator 
 
 - **WHEN** JavaScript is disabled
 - **THEN** the panel shows the server-rendered tasks and a working link to the full History page without unusable script controls
+
+## REMOVED Requirements
+
+### Requirement: Readable appearance and density
+
+**Reason**: One compact spacing replaces the choice between two densities.
+
+**Migration**: The new requirement "Readable appearance" keeps the themes and contrast targets. A saved density is ignored.

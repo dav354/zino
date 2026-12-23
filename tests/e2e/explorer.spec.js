@@ -404,14 +404,18 @@ async function checkHostLoad(page, other, reading) {
     await client.goto("/");
     const load = client.getByRole("region", { name: "Host load" });
     await expect(load).toHaveAttribute("data-stale", "false");
-    await expect(load.locator("[data-metrics-status]")).toContainText(
-      "Sampled ",
+    await expect(load.locator("[data-metrics-status]")).toHaveText(
+      "Line: average. Shading: peak.",
     );
-    for (const label of ["ARC", "CPU busy", "CPU pressure", "I/O pressure"]) {
+    await expect(load.locator("[data-charts]")).not.toContainText(
+      "unavailable",
+    );
+    for (const series of ["cpu", "arc", "other", "disk_read"]) {
       await expect(
-        load.locator(`dd[data-metric="${label}"]`),
-      ).not.toContainText("unavailable");
+        load.locator(`tr[data-series="${series}"] td`).first(),
+      ).not.toHaveText("no data", { timeout: 10000 });
     }
+    await load.getByText("Load by interface and disk").click();
     await expect(load.locator('tr[data-name="lo"]')).toHaveCount(0);
     await expect(
       load.locator("[data-metrics-network] tbody tr"),

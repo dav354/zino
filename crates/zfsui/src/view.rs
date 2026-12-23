@@ -1,11 +1,14 @@
 //! Server-rendered pages shared by `serve` and `demo`. The URL holds the selection.
 
+use std::collections::BTreeMap;
+
 use askama::Template;
 use axum::http::{HeaderValue, StatusCode};
 use axum::response::{Html, IntoResponse, Response};
 
 use crate::PoolSummary;
 use crate::change::in_subtree;
+use crate::dataset::Dataset;
 use crate::dataset::DatasetKind;
 use crate::discovery::{Discovery, Kept, Observation, Vdev};
 use crate::format::{duration, iec, rfc3339};
@@ -495,6 +498,105 @@ struct Check {
     text: String,
 }
 
+/// `part` of `total` in units of `scale`, never more than the whole.
+fn share(part: u64, total: u64, scale: u64) -> u64 {
+    let units = u128::from(part) * u128::from(scale) / u128::from(total.max(1));
+    u64::try_from(units).unwrap_or(scale).min(scale)
+}
+
+/// From here on ZFS has less room to place data well.
+const NEARLY_FULL: u64 = 80;
+
+/// Something the operator should look at, with the page that shows it.
+struct Problem {
+    title: String,
+    text: String,
+    href: String,
+}
+
+/// Unhealthy and nearly full pools, in the order of the list.
+fn problems(found: &Discovery, rows: &[Row]) -> Vec<Problem> {
+    let status = reading(&found.status, &found.stale.status).data;
+    let mut problems = Vec::new();
+    for row in rows {
+        if row.health != "ONLINE" {
+            let mut members = Vec::new();
+            if let Some(root) = status.and_then(|s| s.get(&row.name)) {
+                failed_members(root, &mut members);
+            }
+            problems.push(Problem {
+                title: format!("{} is {}", row.name, row.health),
+                text: if members.is_empty() {
+                    "Open the pool for details.".into()
+                } else {
+                    format!("{}.", members.join(", "))
+                },
+                href: row.href.clone(),
+            });
+        }
+        if row.percent >= NEARLY_FULL {
+            problems.push(Problem {
+                title: format!("{} is {} % full", row.name, row.percent),
+                text: format!("{} free. Writes get slower as the pool fills up.", row.free),
+                href: row.href.clone(),
+            });
+        }
+    }
+    problems
+}
+
+/// Devices that explain an unhealthy pool, without the groups above them.
+fn failed_members(vdev: &Vdev, members: &mut Vec<String>) {
+    if vdev.vdevs.is_empty() && !matches!(vdev.state.as_str(), "ONLINE" | "AVAIL") {
+        members.push(format!("{} is {}", vdev.name, vdev.state));
+    }
+    for child in vdev.vdevs.values() {
+        failed_members(child, members);
+    }
+}
+
+/// A dataset without children, so that no space is listed twice.
+struct Largest {
+    name: String,
+    href: String,
+    used: String,
+    bytes: u64,
+    /// Width of the bar out of 1000, relative to the largest one.
+    share: u64,
+}
+
+const LARGEST: usize = 7;
+
+fn largest(datasets: Option<&BTreeMap<String, Dataset>>) -> Vec<Largest> {
+    let Some(datasets) = datasets else {
+        return Vec::new();
+    };
+    let mut leaves: Vec<_> = datasets
+        .iter()
+        .filter(|(name, _)| {
+            let below = format!("{name}/");
+            name.contains('/')
+                && !datasets
+                    .range(below.clone()..)
+                    .next()
+                    .is_some_and(|(next, _)| next.starts_with(&below))
+        })
+        .collect();
+    leaves.sort_by_key(|(_, dataset)| std::cmp::Reverse(dataset.used_bytes));
+    leaves.truncate(LARGEST);
+    let most = leaves.first().map_or(0, |(_, d)| d.used_bytes);
+    leaves
+        .into_iter()
+        .map(|(name, dataset)| Largest {
+            name: name.clone(),
+            href: href("/datasets/", name),
+            used: iec(dataset.used_bytes),
+            bytes: dataset.used_bytes,
+            share: share(dataset.used_bytes, most, 1000),
+        })
+        .collect()
+}
+
 pub(crate) struct Row {
     name: String,
     href: String,
@@ -507,6 +609,11 @@ pub(crate) struct Row {
     size: String,
     allocated: String,
     free: String,
+    percent: u64,
+    /// Width of the bar out of 1000.
+    share: u64,
+    /// The latest scrub or resilver the pool remembers.
+    scan: String,
 }
 
 impl From<&PoolSummary> for Row {
@@ -523,6 +630,9 @@ impl From<&PoolSummary> for Row {
             size_bytes: pool.size_bytes,
             allocated_bytes: pool.allocated_bytes,
             free_bytes: pool.free_bytes,
+            percent: share(pool.allocated_bytes, pool.size_bytes, 100),
+            share: share(pool.allocated_bytes, pool.size_bytes, 1000),
+            scan: String::new(),
         }
     }
 }
@@ -536,6 +646,8 @@ struct Dashboard<'a> {
     note: Option<String>,
     stale: bool,
     checks: Vec<Check>,
+    problems: Vec<Problem>,
+    largest: Vec<Largest>,
 }
 
 /// Every probe of the host with its result, in a fixed order.
@@ -571,9 +683,39 @@ fn checks(found: &Discovery) -> Vec<Check> {
 
 pub(crate) fn dashboard(found: &Discovery, frame: Frame<'_>) -> Response {
     let pools = reading(&found.pools, &found.stale.pools);
+    let mut rows: Vec<_> = pools.data.into_iter().flatten().map(Row::from).collect();
+    for row in &mut rows {
+        let scan = frame
+            .panel
+            .rows
+            .iter()
+            .find(|t| t.target == row.name && t.kind != "TRIM");
+        row.scan = scan.map_or_else(
+            || "none on record".into(),
+            |t| {
+                if t.active {
+                    format!(
+                        "{} {}, {}",
+                        t.kind,
+                        t.state,
+                        t.progress.split(" (").next().unwrap_or(UNKNOWN)
+                    )
+                } else {
+                    format!(
+                        "{} {}, started {}",
+                        t.kind,
+                        t.state,
+                        t.started.split('T').next().unwrap_or(UNKNOWN)
+                    )
+                }
+            },
+        );
+    }
     let page_data = Dashboard {
         nav: nav(found, None, false),
-        rows: pools.data.into_iter().flatten().map(Row::from).collect(),
+        problems: problems(found, &rows),
+        largest: largest(reading(&found.datasets, &found.stale.datasets).data),
+        rows,
         note: pools.note("pools"),
         stale: pools.since.is_some(),
         // The pool list has its own note above the table.

@@ -8,6 +8,7 @@ use crate::PoolSummary;
 use crate::dataset;
 use crate::discovery::{Discovery, Observation, PoolFeatures, Sections, Vdev, Versions};
 use crate::host::Query;
+use crate::metrics::{History, Range};
 use crate::task::{Entry, Kind, Origin, State, Task};
 use storage::Storage;
 
@@ -201,11 +202,39 @@ pub(crate) fn history() -> Vec<Entry> {
     ]
 }
 
+/// Smooth synthetic curves for every range, oldest first.
+pub(crate) fn metric_history(now: u64) -> History {
+    let mut history = History::default();
+    let gib = (TIB / 1024) as f64;
+    let mib = f64::from(1 << 20);
+    for range in Range::ALL.into_iter().rev() {
+        for back in (0..120).rev() {
+            let at = now.saturating_sub(back * range.step());
+            let wave = |period: f64| ((at as f64 / period).sin() + 1.0) / 2.0;
+            history.record(
+                at,
+                [
+                    ("cpu".into(), 8.0 + 16.0 * wave(500.0) * wave(170.0)),
+                    ("arc".into(), (11.0 + wave(9000.0)) * gib),
+                    ("other".into(), (5.0 + wave(4000.0)) * gib),
+                    ("disk_read".into(), (180.0 + 240.0 * wave(900.0)) * mib),
+                    ("disk_write".into(), 60.0 * wave(400.0) * mib),
+                    ("net_receive".into(), 48.0 * wave(700.0) * mib),
+                    ("net_send".into(), 12.0 * wave(300.0) * mib),
+                ],
+            );
+        }
+    }
+    history
+}
+
 /// Synthetic host load in the shape of a live sample.
 pub(crate) fn metrics() -> serde_json::Value {
     serde_json::json!({
         "observed_at": null,
-        "arc": {"data": {"size_bytes": 12 * TIB / 1024, "target_bytes": 14 * TIB / 1024, "max_bytes": 16 * TIB / 1024}},
+        "arc": {"data": {"size_bytes": 12 * TIB / 1024, "target_bytes": 14 * TIB / 1024, "max_bytes": 16 * TIB / 1024, "hit_percent": 97.4}},
+        "memory": {"data": {"total_bytes": 32 * TIB / 1024, "available_bytes": 14 * TIB / 1024}},
+        "now": {"cpu": 23.5, "arc": 12 * TIB / 1024, "other": 6 * TIB / 1024, "disk_read": 418 << 20, "disk_write": 0, "net_receive": 48 << 20, "net_send": 3 << 20},
         "cpu": {"data": {"busy_percent": 23.5}},
         "pressure": {
             "cpu": {"data": {"some_avg10_percent": 0.4}},

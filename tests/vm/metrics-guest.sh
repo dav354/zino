@@ -24,7 +24,7 @@ done
 useradd --system --no-create-home --shell /usr/sbin/nologin watcher
 
 sources=(/proc/spl/kstat/zfs/arcstats /proc/stat /proc/pressure/cpu /proc/pressure/memory
-    /proc/pressure/io /proc/net/dev /proc/diskstats)
+    /proc/pressure/io /proc/net/dev /proc/diskstats /proc/meminfo)
 # One reading of every candidate source as watcher, with the monotonic clock beside it.
 reading() {
     local file rc
@@ -36,14 +36,23 @@ reading() {
             jq -n --arg file "$file" --argjson rc "$rc" --rawfile stdout out --rawfile stderr err \
                 '{($file): {exit: $rc, stdout: $stdout, stderr: $stderr}}'
         done
-        # Whole block devices and their removable flag; partitions live below their disk.
+        # Whole block devices with their removable flag and whether hardware backs them;
+        # partitions live below their disk.
         rc=0
         # shellcheck disable=SC2016 # expanded by the reader's shell
         setpriv --reuid=watcher --regid=watcher --clear-groups env -i LC_ALL=C \
-            /bin/sh -c 'for d in /sys/block/*; do echo "${d##*/} $(cat "$d/removable")"; done' \
+            /bin/sh -c 'for d in /sys/block/*; do echo "${d##*/} $(cat "$d/removable") $([ -e "$d/device" ] && echo 1 || echo 0)"; done' \
             </dev/null >out 2>err || rc=$?
         jq -n --argjson rc "$rc" --rawfile stdout out --rawfile stderr err \
             '{"/sys/block": {exit: $rc, stdout: $stdout, stderr: $stderr}}'
+        # Interfaces and whether hardware backs them.
+        rc=0
+        # shellcheck disable=SC2016 # expanded by the reader's shell
+        setpriv --reuid=watcher --regid=watcher --clear-groups env -i LC_ALL=C \
+            /bin/sh -c 'for d in /sys/class/net/*; do echo "${d##*/} $([ -e "$d/device" ] && echo 1 || echo 0)"; done' \
+            </dev/null >out 2>err || rc=$?
+        jq -n --argjson rc "$rc" --rawfile stdout out --rawfile stderr err \
+            '{"/sys/class/net": {exit: $rc, stdout: $stdout, stderr: $stderr}}'
     } | jq -s add
 }
 # phase NAME EXPECTATION COMMAND...: read, run a known workload, read again.
@@ -83,6 +92,8 @@ zfs create -o mountpoint=/mnt/data tank/data
 # A zvol and the system disk's partitions show stacked and partition rows.
 zfs create -V 32M tank/volume
 udevadm settle
+# A bridge is an interface without hardware.
+ip link add br0 type bridge
 {
     for file in "${sources[@]}"; do
         stat -c '%n %a %U %G' "$file"

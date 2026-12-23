@@ -4,6 +4,11 @@
 <p role="alert" data-check="{{ check.state }}">
   <strong>{{ check.label }}:</strong> {{ check.text }}
 </p>
+{% endfor %} {% for problem in problems %}
+<p class="problem" data-problem>
+  <strong>{{ problem.title }}</strong> <span>{{ problem.text }}</span>
+  <a href="{{ problem.href }}">Open pool</a>
+</p>
 {% endfor %}
 <h2>Pools</h2>
 {% if let Some(note) = note %}
@@ -15,10 +20,11 @@
   <thead>
     <tr>
       <th>Pool</th>
-      <th>Health</th>
-      <th class="num">Size</th>
-      <th class="num">Allocated</th>
+      <th>State</th>
+      <th>Allocated</th>
       <th class="num">Free</th>
+      <th class="num">Size</th>
+      <th>Last scan</th>
     </tr>
   </thead>
   <tbody>
@@ -26,49 +32,109 @@
     <tr data-pool="{{ row.name }}" data-guid="{{ row.guid }}">
       <td data-field="name"><a href="{{ row.href }}">{{ row.name }}</a></td>
       <td data-field="health" class="{{ row.class }}">{{ row.health }}</td>
-      <td class="num" data-field="size_bytes" data-bytes="{{ row.size_bytes }}">
-        {{ row.size }}
-      </td>
-      <td
-        class="num"
-        data-field="allocated_bytes"
-        data-bytes="{{ row.allocated_bytes }}"
-      >
-        {{ row.allocated }}
+      <td class="usage">
+        <svg
+          class="bar"
+          data-full="{{ row.percent >= NEARLY_FULL }}"
+          viewBox="0 0 1000 1"
+          preserveAspectRatio="none"
+          aria-hidden="true"
+        >
+          <rect width="{{ row.share }}" height="1" />
+        </svg>
+        <span
+          data-field="allocated_bytes"
+          data-bytes="{{ row.allocated_bytes }}"
+          >{{ row.allocated }}</span
+        >
+        <span class="muted">{{ row.percent }} %</span>
       </td>
       <td class="num" data-field="free_bytes" data-bytes="{{ row.free_bytes }}">
         {{ row.free }}
+      </td>
+      <td class="num" data-field="size_bytes" data-bytes="{{ row.size_bytes }}">
+        {{ row.size }}
+      </td>
+      <td>{{ row.scan }}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endif %}
+<section aria-label="Host load" data-metrics data-stale="true">
+  <div class="heading">
+    <h2>Load</h2>
+    <span class="muted" data-metrics-status
+      >The load charts need JavaScript.</span
+    >
+    <div class="segments" role="group" aria-label="Time range" hidden>
+      <button type="button" data-range="hour">Hour</button>
+      <button type="button" data-range="six_hours">6 h</button>
+      <button type="button" data-range="day">Day</button>
+      <button type="button" data-range="week">Week</button>
+      <button type="button" data-range="month">Month</button>
+    </div>
+  </div>
+  <div data-charts></div>
+  <details data-metrics-devices hidden>
+    <summary>Load by interface and disk</summary>
+    <div class="split">
+      <table data-metrics-network>
+        <thead>
+          <tr>
+            <th>Interface</th>
+            <th class="num">Receive</th>
+            <th class="num">Send</th>
+          </tr>
+        </thead>
+        <tbody></tbody>
+      </table>
+      <table data-metrics-disks>
+        <thead>
+          <tr>
+            <th>Disk</th>
+            <th class="num">Read</th>
+            <th class="num">Write</th>
+            <th class="num">Busy</th>
+          </tr>
+        </thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </details>
+</section>
+{% if !largest.is_empty() %}
+<h2>Largest datasets</h2>
+<table data-sortable data-section="largest">
+  <thead>
+    <tr>
+      <th>Dataset</th>
+      <th>Used</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for row in largest %}
+    <tr>
+      <td><a href="{{ row.href }}">{{ row.name }}</a></td>
+      <td class="usage">
+        <svg
+          class="bar"
+          viewBox="0 0 1000 1"
+          preserveAspectRatio="none"
+          aria-hidden="true"
+        >
+          <rect width="{{ row.share }}" height="1" />
+        </svg>
+        <span data-bytes="{{ row.bytes }}">{{ row.used }}</span>
       </td>
     </tr>
     {% endfor %}
   </tbody>
 </table>
-<p><small>Sizes use binary units (1 MiB = 1,048,576 bytes).</small></p>
-{% endif %}
-<h2>Host load</h2>
-<section aria-label="Host load" data-metrics data-stale="true">
-  <p data-metrics-status>Live host load needs JavaScript.</p>
-  <dl class="checks" data-metrics-summary hidden></dl>
-  <table data-metrics-network hidden>
-    <thead>
-      <tr>
-        <th>Interface</th>
-        <th>Receive</th>
-        <th>Transmit</th>
-      </tr>
-    </thead>
-    <tbody></tbody>
-  </table>
-  <table data-metrics-disks hidden>
-    <thead>
-      <tr>
-        <th>Device</th>
-        <th>Read</th>
-        <th>Write</th>
-      </tr>
-    </thead>
-    <tbody></tbody>
-  </table>
-</section>
-<script src="/static/metrics.js" defer></script>
-{% endblock %}
+<p>
+  <small
+    >Datasets without children. Sizes use binary units (1 MiB = 1,048,576
+    bytes).</small
+  >
+</p>
+{% endif %} {% endblock %}

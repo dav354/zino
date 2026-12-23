@@ -145,6 +145,11 @@ impl<R: Runner, V: Verifier> App<R, V> {
         &self.hub
     }
 
+    /// Measure the host load until the process ends (ADR 0037).
+    pub async fn measure(self: Arc<Self>) {
+        self.metrics.collect(self.reader.clone()).await;
+    }
+
     /// Offer maintenance through the helper at `socket` (ADR 0022).
     pub fn enable_writes(&self, socket: std::path::PathBuf) {
         let _ = self.writes.set(socket);
@@ -240,6 +245,10 @@ pub fn router<R: Runner, V: Verifier>(app: Arc<App<R, V>>) -> Router {
         )
         .route("/changes/apply", post(datasets::apply::<R, V>))
         .route("/api/v1/metrics", get(stream::api_metrics::<R, V>))
+        .route(
+            "/api/v1/metrics/history/{range}",
+            get(stream::api_metric_history::<R, V>),
+        )
         .merge(assets::routes())
         .with_state(app);
     guarded(routes, port)

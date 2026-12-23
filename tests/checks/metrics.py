@@ -43,8 +43,13 @@ class Reading:
         )
         return {row[0]: int(row[2]) for row in rows}
 
-    def removable(self):
-        return dict(line.split() for line in self.lines("/sys/block") if line)
+    def flags(self, name):
+        rows = (line.split() for line in self.lines(name) if line)
+        return {row[0]: row[1:] for row in rows}
+
+    def memory(self):
+        rows = (line.split() for line in self.lines("/proc/meminfo") if line)
+        return {row[0].rstrip(":"): int(row[1]) * 1024 for row in rows}
 
     def avg10(self, kind):
         line = self.lines(f"/proc/pressure/{kind}")[0]
@@ -103,13 +108,26 @@ def check_report(report):
     with expect("a zvol is a separate stacked row"):
         assert "zd0" in idle.written()
 
-    with expect("/sys/block lists whole devices with their removable flag"):
-        blocks = idle.removable()
+    with expect("/sys/block lists whole devices, removable and with hardware"):
+        blocks = idle.flags("/sys/block")
         equal(
             [blocks[name] for name in ("vdb", "zd0", "fd0", "sr0")],
-            ["0", "0", "1", "1"],
+            [["0", "1"], ["0", "0"], ["1", "1"], ["1", "1"]],
         )
         assert "vdb1" not in blocks
+
+    with expect("only the network card has hardware"):
+        links = idle.flags("/sys/class/net")
+        equal([links["lo"], links["br0"]], [["0"], ["0"]])
+        assert ["1"] in links.values()
+
+    with expect("the ARC counts as memory that is not available"):
+        before, after = phases["pool"]
+        memory = [reading.memory() for reading in (before, after)]
+        assert all(0 < m["MemAvailable"] < m["MemTotal"] for m in memory)
+        grown = after.arc()["size"] - before.arc()["size"]
+        lost = memory[0]["MemAvailable"] - memory[1]["MemAvailable"]
+        assert grown / 2 < lost, (grown, lost)
 
     with expect("loopback counts payload plus headers"):
         before, after = phases["loopback"]

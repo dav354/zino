@@ -82,6 +82,13 @@ impl Command {
     }
 }
 
+/// What one mode serves, and the work that runs next to it.
+struct Site {
+    router: Router,
+    login: String,
+    background: Option<futures_util::future::BoxFuture<'static, ()>>,
+}
+
 #[derive(Debug, PartialEq, Eq)]
 struct Options {
     mode: Mode,
@@ -119,7 +126,7 @@ impl Options {
         })
     }
 
-    fn app(&self) -> Result<(Router, String), AccountError> {
+    fn app(&self) -> Result<Site, AccountError> {
         let port = self.port.get();
         match self.mode {
             Mode::Serve => {
@@ -131,11 +138,19 @@ impl Options {
                 if !self.read_only {
                     app.enable_writes(socket);
                 }
-                Ok((router(app), login))
+                Ok(Site {
+                    background: Some(Box::pin(app.clone().measure())),
+                    router: router(app),
+                    login,
+                })
             }
             Mode::Demo => {
                 unprivileged_uid()?;
-                Ok((demo_router(port), "none".into()))
+                Ok(Site {
+                    router: demo_router(port),
+                    login: "none".into(),
+                    background: None,
+                })
             }
         }
     }
@@ -156,8 +171,8 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    let (app, login) = match options.app() {
-        Ok(app) => app,
+    let site = match options.app() {
+        Ok(site) => site,
         Err(AccountError::Root) => {
             eprintln!("zfsui: refusing to run as root. Start it as an unprivileged account.");
             return ExitCode::FAILURE;
@@ -197,11 +212,14 @@ fn main() -> ExitCode {
         };
         println!("Mode       {mode} · {access}");
         println!("Listen     http://{address}");
-        println!("Login      {login}");
+        println!("Login      {}", site.login);
         println!("Install    none");
         // An SSE response can outlive every finite HTTP request.
         let (shutdown, signal) = tokio::sync::oneshot::channel();
-        let server = axum::serve(listener, app).with_graceful_shutdown(async {
+        if let Some(work) = site.background {
+            tokio::spawn(work);
+        }
+        let server = axum::serve(listener, site.router).with_graceful_shutdown(async {
             let _ = signal.await;
         });
         let mut serving = std::pin::pin!(std::future::IntoFuture::into_future(server));

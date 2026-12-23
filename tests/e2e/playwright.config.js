@@ -2,7 +2,9 @@ const { defineConfig } = require("@playwright/test");
 
 // Only the Debian harness supplies an independent pool reading.
 const guest = Boolean(process.env.ZFSUI_REFERENCE);
-const demoURL = "http://127.0.0.1:18082";
+// Shards run side by side, each with its own demo.
+const demoPort = process.env.ZFSUI_DEMO_PORT || "18082";
+const demoURL = `http://127.0.0.1:${demoPort}`;
 
 module.exports = defineConfig({
   testDir: __dirname,
@@ -11,7 +13,7 @@ module.exports = defineConfig({
   webServer: guest
     ? undefined
     : {
-        command: "../../target/debug/zfsui demo --port 18082",
+        command: `../../target/debug/zfsui demo --port ${demoPort}`,
         url: demoURL,
         reuseExistingServer: false,
       },
