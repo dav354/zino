@@ -12,8 +12,10 @@ mod common;
 use common::helper::Scratch;
 use common::nas::{Nas, Trouble};
 use common::router::{Pam, plan_id, post, session, text};
-use zino::change::{FileAction, FileWork, Job, JobResult, JobStep, Target};
-use zino::helper::{self, DatasetOp, DatasetRequest, Grants, Listen, Payload, Reason, StopJob};
+use zino_core::change::{FileAction, FileWork, Job, JobResult, JobStep, Target};
+use zino_helper::{
+    self as helper, DatasetOp, DatasetRequest, Grants, Listen, Payload, Reason, StopJob,
+};
 
 const PHOTOS: &str = "demo-media/photos/raw";
 

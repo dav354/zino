@@ -1,0 +1,300 @@
+//! Render reviews and Apply results of dataset changes from the plan service.
+
+use crate::messages::{self, Kind};
+use crate::preview::{self, Preview, Refusal, Work};
+use crate::view::{Outcome, Step};
+use crate::web::auth::WriteSession;
+use crate::web::{App, ValidForm, Verifier};
+use crate::workflow::{self, Problem, datasets as flow, plans::Taken};
+use axum::extract::State;
+use axum::http::StatusCode;
+use axum::response::Response;
+use serde::Deserialize;
+use std::collections::BTreeMap;
+use zino_core::change::{Job, Passphrase, in_subtree};
+use zino_core::format::rfc3339;
+use zino_core::query::Runner;
+use zino_helper::{Grant, Payload};
+
+/// Add the pool checks and the text of the review to a plan.
+pub(in crate::web) async fn prepare(
+    runner: &impl Runner,
+    planned: Result<Work, Refusal>,
+) -> Result<(Work, Preview), Refusal> {
+    let work = planned?;
+    let preview = preview::change(runner, &work).await?;
+    Ok((work, preview))
+}
+
+/// The review page of a prepared plan, before it has an ID.
+pub(in crate::web) fn reviewed(work: &Work, preview: Preview) -> Outcome {
+    let mut outcome = Outcome::dataset(work.dataset(), preview.heading);
+    outcome.state_title = preview.state_title;
+    outcome.state = preview.state;
+    outcome.message = Some(preview.message);
+    outcome.warning = preview.warning;
+    outcome.command = preview.command;
+    outcome.confirm = work.confirm();
+    outcome.passphrase = work.passphrase();
+    outcome.repeat_passphrase = work.repeat_passphrase();
+    outcome.edit = super::forms::edit(work);
+    outcome
+}
+
+/// The page of a plan at Apply. A refusal can lead back to the form it came from.
+pub(in crate::web) fn applying(work: &Work) -> Outcome {
+    let mut outcome = Outcome::dataset(work.dataset(), work.label());
+    outcome.edit = super::forms::edit(work);
+    outcome
+}
+
+/// The result page of an applied plan.
+pub(in crate::web) fn done(mut outcome: Outcome, work: &Work, message: String) -> Outcome {
+    outcome.heading = match work {
+        Work::Files(_) | Work::Property(_, Some(_)) => format!("Started: {}", work.label()),
+        _ => format!("Done: {}", work.label()),
+    };
+    outcome.message = Some(message);
+    outcome.step = Some(Step::Result);
+    outcome.edit = None;
+    outcome.created = match work {
+        Work::Create { plan, .. } => Some(plan.name.clone()),
+        Work::Clone(plan) => Some(plan.name.clone()),
+        _ => None,
+    };
+    outcome
+}
+
+/// Check access and size, store the plan and show it, with `notice` as the problem if given.
+pub(super) async fn review<R: Runner, V: Verifier>(
+    app: &App<R, V>,
+    session: &WriteSession,
+    dataset: &str,
+    planned: Result<Work, Refusal>,
+    notice: Option<Problem>,
+) -> Response {
+    review_granted(app, session, dataset, planned, notice, None).await
+}
+
+pub(super) async fn review_granted<R: Runner, V: Verifier>(
+    app: &App<R, V>,
+    session: &WriteSession,
+    dataset: &str,
+    planned: Result<Work, Refusal>,
+    notice: Option<Problem>,
+    grant: Option<Grant>,
+) -> Response {
+    match prepare(&app.runner, planned).await {
+        Ok(prepared) => present(app, session, dataset, prepared, notice, grant).await,
+        Err(refusal) => {
+            let outcome = Outcome::dataset(dataset, refusal.heading.clone());
+            let problem = Problem::Planning(refusal);
+            app.refuse(session.shape, outcome, &problem, Kind::Dataset, dataset)
+                .await
+        }
+    }
+}
+
+pub(super) async fn present<R: Runner, V: Verifier>(
+    app: &App<R, V>,
+    session: &WriteSession,
+    dataset: &str,
+    (work, preview): (Work, Preview),
+    notice: Option<Problem>,
+    grant: Option<Grant>,
+) -> Response {
+    let mut outcome = reviewed(&work, preview);
+    let kind = work.kind();
+    let grant = match grant {
+        Some(grant) => grant,
+        None => match app
+            .granted(session.shape, dataset, outcome.heading.clone())
+            .await
+        {
+            Ok(grant) => grant,
+            Err(page) => return page,
+        },
+    };
+    match flow::store(&app.changes, &session.token, work, grant) {
+        Ok(plan) => outcome.plan = Some(plan),
+        Err(problem) => {
+            return app
+                .refuse(session.shape, outcome, &problem, kind, dataset)
+                .await;
+        }
+    }
+    if let Some(notice) = notice {
+        outcome.notice(&notice, kind, dataset);
+    }
+    app.outcome(session.shape, StatusCode::OK, outcome).await
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(in crate::web) struct ApplyForm {
+    pub(in crate::web) plan: String,
+    /// The typed target name, only for irreversible plans.
+    #[serde(default)]
+    pub(in crate::web) confirm: String,
+    /// Wiped when the form is dropped.
+    pub(in crate::web) passphrase: Option<Passphrase>,
+    pub(in crate::web) repeat_passphrase: Option<Passphrase>,
+}
+
+pub(in crate::web) async fn apply<R: Runner, V: Verifier>(
+    State(app): State<std::sync::Arc<App<R, V>>>,
+    session: WriteSession,
+    ValidForm(form): ValidForm<ApplyForm>,
+) -> Response {
+    crate::web::detached(run(app, session, form)).await
+}
+
+async fn run<R: Runner, V: Verifier>(
+    app: std::sync::Arc<App<R, V>>,
+    session: WriteSession,
+    form: ApplyForm,
+) -> Response {
+    let (socket, shape) = (&session.socket, session.shape);
+    let pending = match app.changes.take(&form.plan, &session.token, &form.confirm) {
+        Taken::Ready(pending) => pending,
+        Taken::Expired(pending) => {
+            let work = &pending.work;
+            let outcome = applying(work);
+            return app
+                .refuse(
+                    shape,
+                    outcome,
+                    &Problem::Expired,
+                    work.kind(),
+                    work.dataset(),
+                )
+                .await;
+        }
+        // The typed text is not shown again; a fresh review asks for it anew.
+        Taken::Unconfirmed(pending) => {
+            let dataset = pending.work.dataset().to_owned();
+            let grant = match app.granted(shape, &dataset, pending.work.label()).await {
+                Ok(grant) => grant,
+                Err(page) => return page,
+            };
+            let planned = flow::replan(&app.runner, socket, &pending.work, &grant).await;
+            let notice = Some(Problem::Unconfirmed);
+            return review_granted(&app, &session, &dataset, planned, notice, Some(grant)).await;
+        }
+        Taken::Missing => {
+            let outcome = Outcome::pool("", "Plan not available");
+            return app
+                .refuse(shape, outcome, &Problem::Missing, Kind::Dataset, "")
+                .await;
+        }
+    };
+    let work = &pending.work;
+    let dataset = work.dataset().to_owned();
+    let mut outcome = applying(work);
+    let passphrase = match flow::passphrase(work, form.passphrase, form.repeat_passphrase) {
+        Ok(passphrase) => passphrase,
+        Err(wrong) => {
+            let problem = Problem::Passphrase(wrong);
+            return app
+                .refuse(shape, outcome, &problem, work.kind(), &dataset)
+                .await;
+        }
+    };
+    // A job reports itself; only a change that ends with this request is an operation.
+    let begin = |label: &str| app.hub.begin(label, &dataset, &app.account.name);
+    let operation = match work {
+        Work::Files(_) => None,
+        Work::Property(plans, Some(_)) => Some(begin(&Work::Property(plans.clone(), None).label())),
+        _ => Some(begin(&work.label())),
+    };
+    let mut applied = workflow::apply(&pending, &app.runner, socket, passphrase).await;
+    applied.result = applied.result.map_err(|problem| match work {
+        Work::Property(plans, rewrite)
+            if plans.len() + rewrite.iter().len() > 1 && applied.sent =>
+        {
+            let properties = plans.iter().map(|plan| plan.setting.name());
+            let files = rewrite.iter().map(|_| "the rewrite of the files");
+            let mut names = properties.chain(files);
+            Problem::Partial {
+                done: names.by_ref().take(applied.completed).collect(),
+                failed: names.next().unwrap_or_default(),
+                skipped: names.collect(),
+                cause: Box::new(problem),
+            }
+        }
+        _ => problem,
+    });
+    let (state, note) = messages::outcome(applied.result.as_ref(), work.kind(), &dataset);
+    if let Some(job) = applied.evidence.iter().find_map(started) {
+        app.show(job);
+        tokio::spawn(app.clone().follow());
+    }
+    if applied.result.is_err() || operation.is_some() {
+        operation
+            .unwrap_or_else(|| begin(&work.label()))
+            .finish(state, note);
+    }
+    // The next page must not show the reading from before the change.
+    *app.reading.lock().await = None;
+    match (applied.evidence.as_slice(), work) {
+        ([Payload::Created(created)], Work::Snapshot(plan)) => {
+            outcome.state_title = "Snapshots found afterwards";
+            outcome.state = created_lines(&plan.names(), created);
+        }
+        (evidence, Work::Property(plans, _)) => {
+            outcome.state_title = "Read afterwards";
+            for (plan, read) in plans.iter().zip(evidence) {
+                let Payload::Rows(rows) = read else { continue };
+                let label = match plans.as_slice() {
+                    [_] => String::new(),
+                    _ => format!("{} of ", plan.setting.name()),
+                };
+                let below = rows.iter().filter(|r| in_subtree(&r.name, &plan.dataset));
+                outcome
+                    .state
+                    .extend(below.map(|r| {
+                        format!("{label}{}: {}", r.name, preview::shown(plan.setting, r))
+                    }));
+            }
+        }
+        _ => {}
+    }
+    if let Err(problem) = applied.result {
+        return app
+            .refuse(shape, outcome, &problem, work.kind(), &dataset)
+            .await;
+    }
+    let message = match applied.evidence.as_slice() {
+        [Payload::Restored(bytes)] => {
+            format!("The helper verified {bytes} bytes before publishing the new file.")
+        }
+        [.., Payload::Job(_)] => {
+            "The work goes on in the background. The task panel follows it.".into()
+        }
+        [_, _, ..] => "The helper ran each command and read the result back.".into(),
+        _ => "The helper ran the command and read the result back.".into(),
+    };
+    let outcome = done(outcome, work, message);
+    app.outcome(shape, StatusCode::OK, outcome).await
+}
+
+fn started(evidence: &Payload) -> Option<&Job> {
+    match evidence {
+        Payload::Job(job) => job.as_ref(),
+        _ => None,
+    }
+}
+
+/// One line per planned snapshot, in plan order, with its native creation time.
+fn created_lines(names: &[String], created: &BTreeMap<String, u64>) -> Vec<String> {
+    names
+        .iter()
+        .map(|name| match created.get(name) {
+            Some(secs) => {
+                let at = std::time::UNIX_EPOCH + std::time::Duration::from_secs(*secs);
+                format!("{name}, created {}", rfc3339(at))
+            }
+            None => format!("{name}, not found"),
+        })
+        .collect()
+}

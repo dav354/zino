@@ -123,8 +123,10 @@ async fn the_terminal_refuses_with_the_browser_reasons_and_exit_codes() {
         assert_eq!(code, zino::cli::REFUSED, "{args:?}");
         assert!(err.contains(reason), "{err}");
     }
-    lab.recorder
-        .replace(Query::Settable, Run::Error(zino::zpool::ReadError::Denied));
+    lab.recorder.replace(
+        Query::Settable,
+        Run::Error(zino_core::zpool::ReadError::Denied),
+    );
     let (code, _, err) = cli(&lab.recorder, &["set", "tank", "atime=off"]).await;
     assert_eq!(code, zino::cli::FAILED);
     assert!(err.contains("Could not read dataset properties: denied."));

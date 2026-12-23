@@ -83,7 +83,7 @@ async fn comparison_refuses_foreign_snapshots_and_sanitizes_unsafe_native_output
         assert!(!page.contains("Added: hidden") && !page.contains("Added: ok"));
     }
     lab.root
-        .set(query, Run::Error(zino::zpool::ReadError::Truncated));
+        .set(query, Run::Error(zino_core::zpool::ReadError::Truncated));
     let (_, page) = lab.post("/changes/compare", Some(&cookie), BOTH).await;
     assert_eq!(reason(&page), "output_limit");
     assert!(lab.root.commands().is_empty());
@@ -114,8 +114,8 @@ async fn large_names_stop_at_the_encoded_byte_limit_and_still_count_all_changes(
 
 #[tokio::test]
 async fn a_direct_comparison_cannot_expand_or_omit_the_grant() {
-    use zino::dataset::Compare;
-    use zino::helper::{self, DatasetOp, DatasetRequest, Payload, Reason};
+    use zino_core::dataset::Compare;
+    use zino_helper::{self as helper, DatasetOp, DatasetRequest, Payload, Reason};
 
     let lab = setup();
     let grant = media();
@@ -154,7 +154,7 @@ async fn a_slow_native_comparison_is_reported_as_timed_out() {
             from: FROM.into(),
             to: Some(TO.into()),
         },
-        Run::Error(zino::zpool::ReadError::TimedOut),
+        Run::Error(zino_core::zpool::ReadError::TimedOut),
     );
     let cookie = session(&lab.router).await;
     let (status, page) = lab.post("/changes/compare", Some(&cookie), BOTH).await;

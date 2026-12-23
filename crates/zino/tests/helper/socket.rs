@@ -2,7 +2,7 @@
 
 use super::*;
 use common::helper::{ENCRYPTED, key_query, key_reading, key_request, set_passphrase};
-use zino::change::{Destructive, DestructiveAction};
+use zino_core::change::{Destructive, DestructiveAction};
 
 /// Send `body` and keep the connection open; return the log entry.
 async fn send(root: &Fake, grants: Grants, body: &[u8]) -> String {

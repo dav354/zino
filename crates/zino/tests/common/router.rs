@@ -7,8 +7,8 @@ use axum::http::{Method, Request, StatusCode, header};
 use http_body_util::BodyExt;
 use tower::ServiceExt;
 
-use zino::pam::{Account, LoginError, Password};
-use zino::web::Verifier;
+use zino_web::pam::{Account, LoginError, Password};
+use zino_web::web::Verifier;
 
 pub const HOST: &str = "127.0.0.1:8080";
 

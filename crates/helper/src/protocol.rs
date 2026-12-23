@@ -1,0 +1,321 @@
+//! The request and response types on the helper socket.
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+
+use super::StopJob;
+use zino_core::change::{
+    CloneSnapshot, Create, Destructive, FileWork, Job, KeyPlan, Passphrase, PropertyChange, Row,
+    Snapshot,
+};
+use zino_core::dataset::{Compare, Comparison, RestoreInput, RestorePlan, RestoreReview};
+use zino_core::maintenance::{Observed, Op};
+use zino_core::reason::Reason;
+use zino_core::smart::Smart;
+
+pub const VERSION: u32 = 1;
+pub const DATASET_VERSION: u32 = 2;
+pub const DISK_VERSION: u32 = 3;
+pub(super) const MAX_REQUEST: u64 = 4096;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Request {
+    pub version: u32,
+    pub op: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pool: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guid: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expect: Option<Observed>,
+}
+
+impl Request {
+    pub fn hello() -> Self {
+        Self {
+            version: VERSION,
+            op: "hello".into(),
+            pool: None,
+            guid: None,
+            expect: None,
+        }
+    }
+
+    pub fn apply(op: Op, pool: &str, expect: Observed) -> Self {
+        Self {
+            version: VERSION,
+            op: op.name().into(),
+            pool: Some(pool.into()),
+            guid: Some(expect.guid.clone()),
+            expect: Some(expect),
+        }
+    }
+}
+
+/// Ask for the SMART data of one member of a pool.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DiskRequest {
+    pub version: u32,
+    pub pool: String,
+    /// The GUID of the device in the pool, not a path.
+    pub guid: String,
+}
+
+impl DiskRequest {
+    pub fn new(pool: &str, guid: u64) -> Self {
+        Self {
+            version: DISK_VERSION,
+            pool: pool.into(),
+            guid: guid.to_string(),
+        }
+    }
+}
+
+/// A dataset request. Every operation except `scope` names the grant it was planned under.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DatasetRequest {
+    pub version: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grant: Option<Grant>,
+    pub op: DatasetOp,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum DatasetOp {
+    /// Which subtree this helper may change, checked against a fresh reading.
+    Scope,
+    /// Create the listed snapshots.
+    Snapshot(Snapshot),
+    /// Set or inherit one property.
+    Property(PropertyChange),
+    /// Create a filesystem or volume below a granted filesystem.
+    Create(WithPassphrase<Create>),
+    Key(WithPassphrase<KeyPlan>),
+    /// Clone a snapshot to a new dataset inside the same grant.
+    Clone(CloneSnapshot),
+    /// A destroy or rollback with independently reviewed targets.
+    Destructive(Destructive),
+    /// A read-only native comparison inside the same dataset.
+    Compare(Compare),
+    RestorePreview(RestoreInput),
+    Restore(RestorePlan),
+    /// Start work on existing files that goes on after the answer (ADR 0043).
+    Files(FileWork),
+    /// The running or last job, if its dataset is granted.
+    Job,
+    StopJob(StopJob),
+}
+
+/// A plan and the passphrase that only Apply supplies (ADR 0026).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WithPassphrase<T> {
+    pub plan: T,
+    #[serde(
+        default,
+        rename = "passphrase_hex",
+        with = "passphrase_hex",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub passphrase: Option<Passphrase>,
+}
+
+/// Hex never needs JSON escapes, which `serde_json` would resolve in a buffer it does not wipe.
+mod passphrase_hex {
+    use serde::de::{Deserializer, Error, Visitor};
+    use serde::ser::Serializer;
+
+    use super::Passphrase;
+
+    pub fn serialize<S: Serializer>(
+        secret: &Option<Passphrase>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        match secret {
+            Some(secret) => serializer.collect_str(&secret.hex()),
+            None => serializer.serialize_none(),
+        }
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Option<Passphrase>, D::Error> {
+        struct Hex;
+
+        impl Visitor<'_> for Hex {
+            type Value = Passphrase;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("a passphrase in hex")
+            }
+
+            fn visit_str<E: Error>(self, text: &str) -> Result<Passphrase, E> {
+                Passphrase::from_hex(text).ok_or_else(|| E::custom("not a passphrase in hex"))
+            }
+        }
+
+        deserializer.deserialize_str(Hex).map(Some)
+    }
+}
+
+impl DatasetOp {
+    /// Readings and the request to stop a job go without the write lock.
+    pub(super) fn writes(&self) -> bool {
+        !matches!(
+            self,
+            Self::Scope | Self::Compare(_) | Self::RestorePreview(_) | Self::Job | Self::StopJob(_)
+        )
+    }
+}
+
+impl<T> WithPassphrase<T> {
+    /// A passphrase is present exactly when the plan needs one, and is acceptable.
+    pub(super) fn passphrase_fits(&self, required: bool) -> bool {
+        match &self.passphrase {
+            None => !required,
+            Some(secret) => required && secret.valid(),
+        }
+    }
+}
+
+impl DatasetRequest {
+    pub fn scope() -> Self {
+        Self {
+            version: DATASET_VERSION,
+            grant: None,
+            op: DatasetOp::Scope,
+        }
+    }
+
+    /// Ask for the running or last job.
+    pub fn job() -> Self {
+        Self {
+            op: DatasetOp::Job,
+            ..Self::scope()
+        }
+    }
+
+    /// An operation planned under `grant`.
+    pub fn new(grant: Grant, op: DatasetOp) -> Self {
+        Self {
+            version: DATASET_VERSION,
+            grant: Some(grant),
+            op,
+        }
+    }
+
+    /// Only `scope` and `job` go without a grant.
+    pub(super) fn well_formed(&self) -> bool {
+        matches!(self.op, DatasetOp::Scope | DatasetOp::Job) == self.grant.is_none()
+    }
+}
+
+/// Whether `request` fits the helper's request limit, including the newline.
+pub fn fits(request: &impl Serialize) -> bool {
+    fits_apply(request, false)
+}
+
+pub fn fits_apply(request: &impl Serialize, needs_passphrase: bool) -> bool {
+    // Hex takes two characters for each byte.
+    let extra = if needs_passphrase {
+        2 * Passphrase::MAX_BYTES + b",\"passphrase_hex\":\"\"".len()
+    } else {
+        0
+    };
+    // Count instead of serializing into a buffer that could keep a passphrase.
+    let mut size = zino_core::secret::Count::default();
+    serde_json::to_writer(&mut size, request).is_ok() && size.0 + extra < MAX_REQUEST as usize
+}
+
+/// The subtree `--datasets` grants, bound to the identities read at startup.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Grant {
+    pub name: String,
+    pub pool_guid: String,
+    pub guid: String,
+}
+
+/// What a response carries besides its result; one kind per operation.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum Payload {
+    #[default]
+    None,
+    /// The pool state after a maintenance command, or the one that refused it.
+    Observed(Observed),
+    /// Every dataset grant, answered to `scope` only.
+    Scope(Vec<Grant>),
+    /// Planned snapshots found afterwards, with native creation time in Unix seconds.
+    Created(BTreeMap<String, u64>),
+    /// The property's rows after a change, as the helper read them.
+    Rows(Vec<Row>),
+    Comparison(Comparison),
+    RestoreReview(RestoreReview),
+    Smart(Smart),
+    /// The verified size of a published restore.
+    Restored(u64),
+    Job(Option<Job>),
+}
+
+/// One answer: a refusal reason or success, and exactly one payload (ADR 0028).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Response {
+    pub read_only: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<Reason>,
+    #[serde(default)]
+    pub payload: Payload,
+}
+
+impl Response {
+    pub fn ok(&self) -> bool {
+        self.reason.is_none()
+    }
+
+    /// Success with `payload`. The socket sets `read_only` from its own mode.
+    pub(super) fn done(payload: Payload) -> Self {
+        Self::answer(None, payload)
+    }
+
+    pub(super) fn refused(reason: Reason) -> Self {
+        Self::answer(Some(reason), Payload::None)
+    }
+
+    /// `None` for success; a failed operation may still carry what it read.
+    pub(super) fn answer(reason: Option<Reason>, payload: Payload) -> Self {
+        Self {
+            read_only: false,
+            reason,
+            payload,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_plan_that_fits_leaves_room_for_the_longest_passphrase() {
+        let longest: Passphrase =
+            serde_json::from_value("x".repeat(Passphrase::MAX_BYTES).into()).unwrap();
+        let mut outcomes = Vec::new();
+        for length in 0..MAX_REQUEST as usize {
+            let plan = |passphrase| WithPassphrase {
+                plan: "x".repeat(length),
+                passphrase,
+            };
+            let reserved = fits_apply(&plan(None), true);
+            assert_eq!(reserved, fits(&plan(Some(longest.clone()))), "{length}");
+            outcomes.push(reserved);
+        }
+        assert!(outcomes.contains(&true) && outcomes.contains(&false));
+    }
+}

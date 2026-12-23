@@ -159,7 +159,10 @@ async fn bookmarks_block_both_planning_and_apply_with_independent_readings() {
     // The helper must refuse a new bookmark or an unreadable query even if serve still sees the old state.
     for (reading, code) in [
         (common::ok(&serde_json::to_vec(&new).unwrap()), "stale"),
-        (Run::Error(zino::zpool::ReadError::Denied), "status_failed"),
+        (
+            Run::Error(zino_core::zpool::ReadError::Denied),
+            "status_failed",
+        ),
     ] {
         let (_, page) = review(&lab, &cookie, ROLLBACK).await;
         lab.root.set(Query::Bookmarks(PHOTOS.into()), reading);
@@ -386,8 +389,8 @@ async fn a_rollback_is_done_only_when_the_selected_snapshot_is_the_latest() {
 
 #[tokio::test]
 async fn a_forged_plan_cannot_destroy_another_dataset_than_it_names() {
-    use zino::change::{Destructive, DestructiveAction, Target};
-    use zino::helper::{self, DatasetOp, DatasetRequest, Reason};
+    use zino_core::change::{Destructive, DestructiveAction, Target};
+    use zino_helper::{self as helper, DatasetOp, DatasetRequest, Reason};
     let lab = leaf();
     for action in [
         DestructiveAction::Dataset("tank/volume".into()),

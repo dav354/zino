@@ -2,8 +2,8 @@
 //!
 //! Usage: `nas PORT`. The password is `correct`. Nothing here is installed.
 
-use zino::pam::{Account, LoginError, Password};
-use zino::web::Verifier;
+use zino_web::pam::{Account, LoginError, Password};
+use zino_web::web::Verifier;
 
 #[path = "../tests/common/nas.rs"]
 mod nas;
@@ -27,7 +27,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await?;
     println!("Listen     http://127.0.0.1:{port}");
     tokio::select! {
-        () = zino::server::serve(listener, router, std::future::pending()) => {}
+        () = zino_web::server::serve(listener, router, std::future::pending()) => {}
         _ = tokio::signal::ctrl_c() => {}
     }
     std::fs::remove_dir_all(dir)?;

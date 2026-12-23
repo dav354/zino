@@ -12,17 +12,19 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use futures_util::future::BoxFuture;
 use serde_json::{Map, Value, json};
 
-use zino::change::{
+use zino_core::change::{
     DEFAULT_QUOTAS, DEFAULT_VOLBLOCKSIZE, Passphrase, SETTINGS, Setting, in_subtree,
 };
-use zino::dataset::Source;
-use zino::helper::{self, FileCommand, Grants, Listen, Mounted, Reason, Root, Running, Writing};
-use zino::metrics::{Device, Media, Reader, Source as File};
-use zino::pam::Account;
-use zino::query::{Query, Run, Runner};
-use zino::session::{IDLE, LIFETIME};
-use zino::web::{App, Verifier, router};
-use zino::zpool::ReadError;
+use zino_core::dataset::Source;
+use zino_core::query::{Query, Run, Runner};
+use zino_core::zpool::ReadError;
+use zino_helper::{
+    self as helper, FileCommand, Grants, Listen, Mounted, Reason, Root, Running, Writing,
+};
+use zino_system::metrics::{Device, Media, Reader, Source as File};
+use zino_web::pam::Account;
+use zino_web::session::{IDLE, LIFETIME};
+use zino_web::web::{App, Verifier, router};
 
 /// The subtree the tests let the helper change.
 pub const GRANT: &str = "demo-media";

@@ -2,7 +2,7 @@
 
 ## Context
 
-The existing [task hub](../../../../crates/zino/src/live.rs) samples OpenZFS work. Metrics have a different audience and do not belong in its replay buffer.
+The existing [task hub](../../../../crates/web/src/live.rs) samples OpenZFS work. Metrics have a different audience and do not belong in its replay buffer.
 
 ## Goals / Non-Goals
 

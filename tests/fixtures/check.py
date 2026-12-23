@@ -27,7 +27,7 @@ from checks import (
 GUEST = HERE / "debian-13" / "openzfs-2.3.9"
 UBUNTU = HERE / "ubuntu-26.04" / "openzfs-2.4.1"
 PROXMOX = HERE / "proxmox-9.3" / "openzfs-2.4.4"
-VENDOR = HERE.parents[1] / "crates/zino/static/vendor"
+VENDOR = HERE.parents[1] / "crates/web/static/vendor"
 
 
 def load(name, guest=GUEST):

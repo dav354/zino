@@ -10,8 +10,8 @@ use serde_json::Value;
 
 use common::{EMPTY, Recorder, guest, journal, ok, probes, report, stage};
 use zino::cli::{self, FAILED, OK};
-use zino::query::{Query, Run, Runner};
-use zino::zpool::ReadError;
+use zino_core::query::{Query, Run, Runner};
+use zino_core::zpool::ReadError;
 
 fn text(bytes: Vec<u8>) -> String {
     String::from_utf8(bytes).unwrap()

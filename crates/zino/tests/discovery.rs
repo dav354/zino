@@ -3,10 +3,10 @@ mod common;
 
 use common::{change, guest, ok, probes};
 use serde_json::{Value, json};
-use zino::dataset::{DatasetKind, Property, Source};
-use zino::discovery::discover;
-use zino::query::{Query, Run};
-use zino::zpool::ReadError;
+use zino_core::dataset::{DatasetKind, Property, Source};
+use zino_core::discovery::discover;
+use zino_core::query::{Query, Run};
+use zino_core::zpool::ReadError;
 
 const QUERIES: [Query; 5] = [
     Query::PoolList,

@@ -6,10 +6,10 @@ use std::time::Duration;
 use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
 use tower::ServiceExt;
-use zino::pam::invoking_account;
-use zino::query::{Query, Run, Runner};
-use zino::session::{IDLE, LIFETIME};
-use zino::web::{App, Pam, router};
+use zino_core::query::{Query, Run, Runner};
+use zino_web::pam::invoking_account;
+use zino_web::session::{IDLE, LIFETIME};
+use zino_web::web::{App, Pam, router};
 
 struct NoStorage;
 

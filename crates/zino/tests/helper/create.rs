@@ -1,8 +1,8 @@
 use super::{property::settable_now, snapshot::target, *};
-use zino::helper::WithPassphrase;
+use zino_helper::WithPassphrase;
 
-fn films(properties: &[(Setting, &str)]) -> zino::change::Create {
-    let mut plan = zino::change::Create {
+fn films(properties: &[(Setting, &str)]) -> zino_core::change::Create {
+    let mut plan = zino_core::change::Create {
         inherited: Vec::new(),
         parent: target("tank/media", "11342623268545973122"),
         name: "tank/media/films".into(),
@@ -18,7 +18,7 @@ fn films(properties: &[(Setting, &str)]) -> zino::change::Create {
     plan
 }
 
-fn body(grant: &Grant, plan: zino::change::Create) -> Vec<u8> {
+fn body(grant: &Grant, plan: zino_core::change::Create) -> Vec<u8> {
     let passphrase = plan.encrypted.then(passphrase);
     let request = WithPassphrase { plan, passphrase };
     serde_json::to_vec(&DatasetRequest::new(
@@ -28,11 +28,11 @@ fn body(grant: &Grant, plan: zino::change::Create) -> Vec<u8> {
     .unwrap()
 }
 
-fn passphrase() -> zino::change::Passphrase {
+fn passphrase() -> zino_core::change::Passphrase {
     serde_json::from_value(json!("fixture-not-a-real-key")).unwrap()
 }
 
-async fn make(root: &Fake, grant: &Grant, plan: zino::change::Create) -> Response {
+async fn make(root: &Fake, grant: &Grant, plan: zino_core::change::Create) -> Response {
     let body = body(grant, plan);
     helper::handle(root, false, &granted(Some(grant)), &body).await
 }
@@ -108,12 +108,12 @@ async fn create_plans_outside_the_grant_occupied_or_malformed_run_nothing() {
     let mut replaced = films(&[]);
     replaced.parent.guid = "1".into();
     let mut volume_quota = films(&[(Setting::Quota, "1048576")]);
-    volume_quota.volume = Some(zino::change::Volume {
+    volume_quota.volume = Some(zino_core::change::Volume {
         size: 16 << 20,
         block_size: Some(16 << 10),
     });
     let mut odd_size = films(&[]);
-    odd_size.volume = Some(zino::change::Volume {
+    odd_size.volume = Some(zino_core::change::Volume {
         size: (16 << 20) + 1,
         block_size: Some(16 << 10),
     });
@@ -188,10 +188,10 @@ async fn create_checks_the_grant_and_key_status_even_without_serve() {
 #[tokio::test]
 async fn a_volume_cannot_be_the_parent() {
     let root = Fake::inventory(&["idle"]);
-    let mut plan = zino::change::Create {
+    let mut plan = zino_core::change::Create {
         parent: target("tank/volume", ""),
         name: "tank/volume/disk".into(),
-        volume: Some(zino::change::Volume {
+        volume: Some(zino_core::change::Volume {
             size: 16 << 20,
             block_size: None,
         }),
@@ -209,7 +209,7 @@ async fn a_volume_cannot_be_the_parent() {
 async fn an_encrypted_filesystem_must_be_its_own_root_with_a_loaded_passphrase() {
     use common::helper::{ENCRYPTED, key_query, key_reading};
     const FILMS: &str = "tank/media/films";
-    let plan = zino::change::Create {
+    let plan = zino_core::change::Create {
         encrypted: true,
         ..films(&[])
     };

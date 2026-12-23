@@ -1,5 +1,5 @@
 use super::*;
-use zino::change::PropertyAction;
+use zino_core::change::PropertyAction;
 
 fn action(value: Option<&str>) -> PropertyAction {
     value.map_or(PropertyAction::Inherit, |v| PropertyAction::Set(v.into()))
@@ -10,9 +10,9 @@ mod reset;
 
 pub(super) fn settable_now(
     root: &Fake,
-) -> std::collections::BTreeMap<String, zino::dataset::Settable> {
+) -> std::collections::BTreeMap<String, zino_core::dataset::Settable> {
     let reading = root.reading(&Query::Settable);
-    zino::dataset::settable(reading.capture()).unwrap()
+    zino_core::dataset::settable(reading.capture()).unwrap()
 }
 
 fn plan(root: &Fake, dataset: &str, setting: Setting, value: Option<&str>) -> PropertyChange {

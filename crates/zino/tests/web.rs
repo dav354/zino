@@ -13,12 +13,12 @@ use serde_json::{Value, json};
 use tower::ServiceExt;
 
 use common::{EMPTY, LIST, Recorder, change, guest, ok};
-use zino::pam::{Account, LoginError, Password};
-use zino::query::Query;
-use zino::query::Run;
-use zino::session::{IDLE, LIFETIME};
-use zino::web::{App, Verifier, router};
-use zino::zpool::ReadError;
+use zino_core::query::Query;
+use zino_core::query::Run;
+use zino_core::zpool::ReadError;
+use zino_web::pam::{Account, LoginError, Password};
+use zino_web::session::{IDLE, LIFETIME};
+use zino_web::web::{App, Verifier, router};
 
 const HOST: &str = "127.0.0.1:8080";
 
@@ -496,7 +496,7 @@ async fn a_vanished_selection_is_explained_and_never_replaced() {
                 .remove("tank/media/photos");
         });
     }
-    tokio::time::advance(zino::live::BUSY).await;
+    tokio::time::advance(zino_web::live::BUSY).await;
     let gone = h.get("/datasets/tank/media/photos", Some(&cookie)).await;
     assert_eq!(gone.status, StatusCode::NOT_FOUND);
     assert!(
@@ -546,7 +546,7 @@ async fn a_failed_refresh_keeps_the_last_reading_marked_stale() {
     ] {
         h.recorder.replace(query, Run::Error(ReadError::Denied));
     }
-    tokio::time::advance(zino::live::BUSY).await;
+    tokio::time::advance(zino_web::live::BUSY).await;
     let page = h.get("/", Some(&cookie)).await;
     assert!(page.body.contains("Could not read pools: denied."));
     assert!(
@@ -615,7 +615,7 @@ async fn stale_datasets_never_borrow_properties_of_a_replacement() {
     let h = Harness::with_recorder(guest(), IDLE);
     let cookie = h.session().await;
     h.get("/", Some(&cookie)).await;
-    tokio::time::advance(zino::live::BUSY).await;
+    tokio::time::advance(zino_web::live::BUSY).await;
     // tank/media was destroyed and recreated while the listing is failing.
     h.recorder
         .replace(Query::DatasetList, Run::Error(ReadError::TimedOut));

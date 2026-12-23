@@ -95,7 +95,7 @@ The same `capture.py pam` run uses [`access-check`](../../crates/zino/examples/a
 - A private mount namespace gave one process a `login` stack with `pam_debug.so auth=authinfo_unavail`. It received HTTP 503 and no session cookie. The next login used the original stack.
 - Three successful logins as `alice` tested idle expiry, absolute expiry and logout. Each replay of the original cookie received HTTP 401 from `GET /api/v1/pools`.
 
-The expiry cases set one timeout to zero in the test app. They exercise rejection immediately after login, not a wall-clock wait. The [session tests](../../crates/zino/src/session.rs) cover activity and time boundaries. The production server exposes no timeout override.
+The expiry cases set one timeout to zero in the test app. They exercise rejection immediately after login, not a wall-clock wait. The [session tests](../../crates/web/src/session.rs) cover activity and time boundaries. The production server exposes no timeout override.
 
 ## Browser tests without a guest
 

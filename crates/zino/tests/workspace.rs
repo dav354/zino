@@ -15,8 +15,8 @@ use common::helper::{Fake, granted, media};
 use common::lab::Lab;
 use common::nas;
 use common::router::{HOST, Pam, plan_id, post, reason, session, text};
-use zino::helper::Listen;
-use zino::query::Query;
+use zino_core::query::Query;
+use zino_helper::Listen;
 
 struct Reply {
     status: StatusCode,

@@ -137,8 +137,8 @@ async fn a_clone_below_another_parent_checks_that_parent_too() {
 
 #[tokio::test]
 async fn a_forged_clone_plan_cannot_name_another_source_or_parent() {
-    use zino::change::{CloneSnapshot, Target};
-    use zino::helper::{self, DatasetOp, DatasetRequest, Reason};
+    use zino_core::change::{CloneSnapshot, Target};
+    use zino_helper::{self as helper, DatasetOp, DatasetRequest, Reason};
     let lab = with_snapshot();
     let own = |name: &str| Target {
         name: name.into(),
@@ -205,8 +205,8 @@ async fn invalid_targets_and_changed_snapshot_guids_are_refused() {
 
 #[tokio::test]
 async fn helper_requires_the_destination_to_be_inside_the_same_grant() {
-    use zino::change::{CloneSnapshot, Target};
-    use zino::helper::{self, DatasetOp, DatasetRequest, Reason};
+    use zino_core::change::{CloneSnapshot, Target};
+    use zino_helper::{self as helper, DatasetOp, DatasetRequest, Reason};
 
     let lab = with_snapshot();
     let grant = media();
@@ -252,7 +252,7 @@ async fn the_helper_says_why_a_reviewed_clone_no_longer_fits() {
             });
         }),
         ("status_failed", |lab| {
-            let denied = Run::Error(zino::zpool::ReadError::Denied);
+            let denied = Run::Error(zino_core::zpool::ReadError::Denied);
             lab.root.set(Query::Snapshots("tank/media".into()), denied);
         }),
     ];

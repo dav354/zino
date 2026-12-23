@@ -32,11 +32,11 @@ use common::helper::{Fake, granted, listing, media, set_source, settable, whole_
 use common::lab::Lab;
 use common::router::{Pam, plan_id, post, reason, session, text};
 use common::{Recorder, guest};
-use zino::helper::{Grant, Grants, Listen};
-use zino::pam::Account;
-use zino::query::{Query, Run};
-use zino::session::{IDLE, LIFETIME};
-use zino::web::{App, router};
+use zino_core::query::{Query, Run};
+use zino_helper::{Grant, Grants, Listen};
+use zino_web::pam::Account;
+use zino_web::session::{IDLE, LIFETIME};
+use zino_web::web::{App, router};
 
 /// How the helper runs, if at all.
 enum Helper {

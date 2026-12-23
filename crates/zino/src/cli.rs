@@ -10,17 +10,17 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use tokio::sync::broadcast::error::TryRecvError;
 
-use crate::change::Setting;
-use crate::dataset::valid_name;
-use crate::discovery::Versions;
-use crate::format::{duration, iec, misleading, rfc3339};
-use crate::live::{self, Hub};
-use crate::maintenance::{Op, valid_pool_name};
-use crate::messages::{Kind as Change, describe, explain, helper_command};
-use crate::preview::{self, Preview, Refused, Work};
-use crate::query::{Query, Runner, observe_pools, read_history};
-use crate::task::{Entry, Kind, Origin, State, Task};
-use crate::zpool::ReadError;
+use zino_core::change::Setting;
+use zino_core::dataset::valid_name;
+use zino_core::discovery::Versions;
+use zino_core::format::{duration, iec, misleading, rfc3339};
+use zino_core::maintenance::{Op, valid_pool_name};
+use zino_core::query::{Query, Runner, observe_pools, read_history};
+use zino_core::task::{Entry, Kind, Origin, State, Task};
+use zino_core::zpool::ReadError;
+use zino_web::live::{self, Hub};
+use zino_web::messages::{Kind as Change, describe, explain, helper_command};
+use zino_web::preview::{self, Preview, Refused, Work};
 
 /// Exit codes. Usage errors (2) are reported before any of these run.
 pub const OK: u8 = 0;
@@ -36,7 +36,7 @@ pub async fn status(
     out: &mut impl Write,
     err: &mut impl Write,
 ) -> io::Result<u8> {
-    let versions = crate::discovery::versions(runner.run(Query::Version).await.capture());
+    let versions = zino_core::discovery::versions(runner.run(Query::Version).await.capture());
     let pools = observe_pools(runner).await;
     write_versions(out, &versions)?;
     writeln!(out, "Observed        {}", rfc3339(SystemTime::now()))?;

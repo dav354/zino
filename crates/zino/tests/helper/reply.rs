@@ -169,7 +169,7 @@ async fn a_maintenance_answer_matches_what_was_asked() {
 
 #[tokio::test]
 async fn a_comparison_or_restore_is_believed_only_if_it_answers_the_request() {
-    use zino::dataset::{Compare, FileFacts, RestoreInput, RestorePlan, RestoreReview};
+    use zino_core::dataset::{Compare, FileFacts, RestoreInput, RestorePlan, RestoreReview};
     let done = |payload: serde_json::Value| json!({"read_only": false, "payload": payload});
     let refused = |payload: serde_json::Value| json!({"read_only": false, "reason": "stale", "payload": payload});
 

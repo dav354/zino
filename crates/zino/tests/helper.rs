@@ -20,15 +20,15 @@ use std::sync::Mutex;
 use common::helper::{Fake, Scratch, granted, listing, media, own_uid, set_source, whole_tank};
 use common::stage;
 use serde_json::json;
-use zino::change::{PropertyChange, Setting, Snapshot, Target};
-use zino::dataset::Source;
-use zino::helper::{
-    self, DatasetOp, DatasetRequest, Grant, GrantError, Grants, Listen, Payload, Reason, Request,
-    Response, StartError, Unreachable,
+use zino_core::change::{PropertyChange, Setting, Snapshot, Target};
+use zino_core::dataset::Source;
+use zino_core::maintenance::{Observed, Op, observe};
+use zino_core::query::{Query, Run};
+use zino_core::zpool::ReadError;
+use zino_helper::{
+    self as helper, DatasetOp, DatasetRequest, Grant, GrantError, Grants, Listen, Payload, Reason,
+    Request, Response, StartError, Unreachable,
 };
-use zino::maintenance::{Observed, Op, observe};
-use zino::query::{Query, Run};
-use zino::zpool::ReadError;
 
 fn observed(name: &str) -> Observed {
     observe(stage(name).capture(), "tank").unwrap().unwrap()
@@ -521,7 +521,7 @@ async fn unsafe_directories_and_stale_sockets() {
 
 #[test]
 fn slow_readings_end_comparisons_and_restores_but_never_other_changes() {
-    use zino::dataset::{Compare, FileFacts, RestoreInput, RestorePlan};
+    use zino_core::dataset::{Compare, FileFacts, RestoreInput, RestorePlan};
     let input = RestoreInput {
         snapshot: "tank/media@daily".into(),
         path: "report.txt".into(),

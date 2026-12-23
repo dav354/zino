@@ -11,12 +11,12 @@ use common::helper::Fake;
 use common::lab::Lab;
 use common::router::{Pam, plan_id, post, reason, session, text};
 use common::{guest, tank_stage};
-use zino::helper::Listen;
-use zino::pam::Account;
-use zino::query::{Query, Run};
-use zino::session::{IDLE, LIFETIME};
-use zino::web::{App, router};
-use zino::zpool::ReadError;
+use zino_core::query::{Query, Run};
+use zino_core::zpool::ReadError;
+use zino_helper::Listen;
+use zino_web::pam::Account;
+use zino_web::session::{IDLE, LIFETIME};
+use zino_web::web::{App, router};
 
 /// `serve` reading `status`, and a helper over a fake root when `helper` is `Some(read_only)`.
 fn start(status: &str, helper: Option<bool>) -> Lab {
@@ -203,7 +203,7 @@ async fn plans_expire_and_belong_to_their_session() {
     assert_eq!(status, StatusCode::GONE, "another session cannot use it");
     // Nor discard it: the owner can still decide, but only for two minutes.
     tokio::time::pause();
-    tokio::time::advance(zino::web::PLAN_LIFETIME + Duration::from_secs(1)).await;
+    tokio::time::advance(zino_web::web::PLAN_LIFETIME + Duration::from_secs(1)).await;
     let (status, page) = lab
         .post("/maintenance/apply", Some(&alice), &format!("plan={plan}"))
         .await;

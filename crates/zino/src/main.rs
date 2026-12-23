@@ -7,10 +7,12 @@ use std::process::ExitCode;
 
 use tokio::net::TcpListener;
 use tokio::signal::unix::{SignalKind, signal};
-use zino::host::OpenZfs;
-use zino::pam::{AccountError, invoking_account, unprivileged_uid};
-use zino::web::{App, Pam, router};
-use zino::{cli, helper, server};
+use zino::cli;
+use zino_helper as helper;
+use zino_system::host::OpenZfs;
+use zino_web::pam::{AccountError, invoking_account, unprivileged_uid};
+use zino_web::server;
+use zino_web::web::{App, Pam, router};
 
 const USAGE: &str = "\
 Usage: zino serve [--read-only] [--port PORT]
@@ -121,7 +123,7 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    zino::host::keep_out_of_core_dumps();
+    zino_system::host::keep_out_of_core_dumps();
     let account = match invoking_account() {
         Ok(account) => account,
         Err(AccountError::Root) => {
@@ -223,11 +225,11 @@ fn operator_uid(value: Option<&str>) -> Option<u32> {
 /// Serve scrub and TRIM requests for the account that ran sudo (ADR 0022),
 /// plus dataset requests within an explicit subtree (ADR 0023).
 fn helper(read_only: bool, datasets: Option<&str>) -> ExitCode {
-    if !zino::pam::running_as_root() {
+    if !zino_web::pam::running_as_root() {
         eprintln!("zino: start the helper with sudo: sudo zino helper");
         return ExitCode::FAILURE;
     }
-    zino::host::keep_out_of_core_dumps();
+    zino_system::host::keep_out_of_core_dumps();
     // A full sudo rule lets the caller choose this; such a caller is root anyway.
     let Some(uid) = operator_uid(std::env::var("SUDO_UID").ok().as_deref()) else {
         eprintln!(
@@ -235,7 +237,7 @@ fn helper(read_only: bool, datasets: Option<&str>) -> ExitCode {
         );
         return ExitCode::FAILURE;
     };
-    let Ok(account) = zino::pam::account(uid) else {
+    let Ok(account) = zino_web::pam::account(uid) else {
         eprintln!("zino: cannot resolve the account for UID {uid}.");
         return ExitCode::FAILURE;
     };
@@ -316,7 +318,7 @@ fn helper(read_only: bool, datasets: Option<&str>) -> ExitCode {
         helper::serve(&helper::System, &listen, listener, stop(), |line| {
             eprintln!(
                 "{} {line}",
-                zino::format::rfc3339(std::time::SystemTime::now())
+                zino_core::format::rfc3339(std::time::SystemTime::now())
             );
         })
         .await;
@@ -426,7 +428,7 @@ mod tests {
         assert_eq!(
             Command::parse(&["plan", "scrub", "pause", "tank"]),
             Ok(Command::Plan(cli::Plan::Maintenance(
-                zino::maintenance::Op::ScrubPause,
+                zino_core::maintenance::Op::ScrubPause,
                 "tank".into()
             )))
         );

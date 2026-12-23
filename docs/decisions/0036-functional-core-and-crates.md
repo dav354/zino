@@ -1,6 +1,6 @@
 # 0036. Keep a functional core and let crates enforce the boundaries
 
-**Status:** Accepted, implementation pending
+**Status:** Accepted
 
 ## Context
 
@@ -20,7 +20,7 @@ Build a modular monolith with a functional core and an imperative shell. Every w
 
 `web` uses only the client half of `helper`. Inside a crate, group files by subject such as `dataset` and `maintenance`, later `share` and `schedule`, not by technical layer.
 
-Remove the circular dependencies first, as separate behavior-preserving commits. Split the crates after the dataset lifecycle acceptance and before the 0.4 interface.
+The directory `crates/NAME` holds the package `zino-NAME`; `crates/zino` builds the command. Tests that run several crates together stay in `crates/zino/tests`.
 
 ## Alternatives
 
@@ -30,4 +30,4 @@ Remove the circular dependencies first, as separate behavior-preserving commits.
 
 ## Consequences
 
-A wrong dependency fails to compile. The split moves many files, so finish or merge open branches first. Internal crates stay unpublished and share one version.
+A wrong dependency fails to compile. `core` depends on no async runtime, so it cannot start a process or wait for one. Inside `core` and `web` some modules still refer to each other, such as `change` and `dataset`; separate them when a change touches them. Internal crates stay unpublished and share one version.

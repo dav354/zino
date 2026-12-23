@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use common::helper::{
     ENCRYPTED, Fake, Scratch, Step, key_query, key_reading, key_request, media, own_uid, set_source,
 };
-use zino::helper::{self, DatasetOp, DatasetRequest, Grants, Listen};
+use zino_helper::{self as helper, DatasetOp, DatasetRequest, Grants, Listen};
 
 const PASSPHRASE: &[u8] = b"fixture-not-a-real-key";
 /// The same bytes as they cross the socket.

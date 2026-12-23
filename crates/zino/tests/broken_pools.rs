@@ -15,10 +15,10 @@ use common::lab::Lab;
 use common::router::{plan_id, reason, session, text};
 use common::{Recorder, change, guest, ok, tank_stage};
 use zino::cli::{self, FAILED};
-use zino::helper::{self, Reason, Request};
-use zino::maintenance::{OPS, Op, observe};
-use zino::query::{Query, Run};
-use zino::zpool::ReadError;
+use zino_core::maintenance::{OPS, Op, observe};
+use zino_core::query::{Query, Run};
+use zino_core::zpool::ReadError;
+use zino_helper::{self as helper, Reason, Request};
 
 /// `tank` is scrubbing; `edit` changes how both status readings describe `archive`.
 fn host(edit: impl Fn(&mut Value)) -> Recorder {
@@ -288,7 +288,7 @@ async fn a_pool_that_becomes_unreadable_keeps_its_tasks_as_stale() {
         doc["pools"]["archive"]["pool_guid"] = json!("42")
     });
     // Readings are shared for this long.
-    tokio::time::sleep(zino::live::BUSY).await;
+    tokio::time::sleep(zino_web::live::BUSY).await;
     let after = json(&lab, &cookie, "/api/v1/tasks").await;
     for task in after["tasks"].as_array().unwrap() {
         assert_eq!(task["state"], "running");
@@ -313,7 +313,7 @@ async fn pools_that_share_a_guid_are_both_unreadable() {
     recorder.edit(Query::TaskStatus, |doc| {
         doc["pools"]["archive"]["vdevs"]["archive"]["vdevs"]["mirror-0"]["guid"] = guid
     });
-    let reading = zino::query::Runner::run(&recorder, Query::TaskStatus).await;
+    let reading = zino_core::query::Runner::run(&recorder, Query::TaskStatus).await;
     for pool in ["tank", "archive"] {
         assert_eq!(
             observe(reading.capture(), pool),

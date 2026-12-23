@@ -95,7 +95,7 @@ async fn plans_expire_belong_to_their_session_and_run_at_most_once() {
     assert_eq!(lab.root.commands().len(), 1);
 
     tokio::time::pause();
-    tokio::time::advance(zino::web::PLAN_LIFETIME + Duration::from_secs(1)).await;
+    tokio::time::advance(zino_web::web::PLAN_LIFETIME + Duration::from_secs(1)).await;
     let (status, page) = lab.post("/changes/apply", Some(&alice), &body).await;
     assert_eq!(status, StatusCode::CONFLICT);
     assert_eq!(reason(&page), "expired");
@@ -151,11 +151,11 @@ fn the_shared_settable_fixture_is_consistent() {
     let Run::Success { stdout, .. } = settable(&guest.replies[&Query::DatasetProperties]) else {
         panic!()
     };
-    let capture = zino::zpool::Capture::Success {
+    let capture = zino_core::zpool::Capture::Success {
         stdout: &stdout,
         stderr: b"",
     };
-    assert_eq!(zino::dataset::settable(capture).unwrap().len(), 6);
+    assert_eq!(zino_core::dataset::settable(capture).unwrap().len(), 6);
 }
 
 #[tokio::test]

@@ -8,8 +8,8 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use common::{Files, guest_elapsed, guest_metrics};
-use zino::metrics::{Collector, Source};
-use zino::zpool::ReadError;
+use zino_core::zpool::ReadError;
+use zino_system::metrics::{Collector, Source};
 
 /// Two readings `elapsed` apart, as the collector would take them.
 async fn pair(

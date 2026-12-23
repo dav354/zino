@@ -58,7 +58,7 @@
               "*.lock"
               ".envrc"
               # Kept byte for byte; see the README there.
-              "crates/zino/static/vendor/**"
+              "crates/web/static/vendor/**"
               "target/**"
             ];
           };

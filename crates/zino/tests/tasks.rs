@@ -3,8 +3,8 @@
 use std::collections::BTreeSet;
 
 use serde_json::{Value, json};
-use zino::task::{self, Kind, Origin, State, Task};
-use zino::zpool::{Capture, ReadError};
+use zino_core::task::{self, Kind, Origin, State, Task};
+use zino_core::zpool::{Capture, ReadError};
 
 fn report() -> Value {
     serde_json::from_str(include_str!(

@@ -21,10 +21,10 @@ Guest steps refer to [Playwright](../../../tests/e2e/) against the [Debian harne
 
 ## dataset-lifecycle, added by this review
 
-| Scenario                                      | Evidence                                                                                                                                                                                                                  |
-| --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Target directory not writable by the operator | Guest: `alice` gets no plan for a file in a root-owned directory and restores into her own. Fixture: refusal at preview and again before publication in [files/tests.rs](../../../crates/zino/src/helper/files/tests.rs). |
-| Change a key stored in a file                 | Guest: the browser offers no Apply for the key-file root. Fixture: `a_key_stored_in_a_file_is_never_changed_to_a_prompt` also refuses a forged request.                                                                   |
+| Scenario                                      | Evidence                                                                                                                                                                                                             |
+| --------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Target directory not writable by the operator | Guest: `alice` gets no plan for a file in a root-owned directory and restores into her own. Fixture: refusal at preview and again before publication in [files/tests.rs](../../../crates/helper/src/files/tests.rs). |
+| Change a key stored in a file                 | Guest: the browser offers no Apply for the key-file root. Fixture: `a_key_stored_in_a_file_is_never_changed_to_a_prompt` also refuses a forged request.                                                              |
 
 ## Mutation testing
 

@@ -3,10 +3,10 @@ use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use zino::helper::{Reason, WriteLock};
-use zino::host::{run, write};
-use zino::query::{Query, Run, observe_pools};
-use zino::zpool::ReadError;
+use zino_core::query::{Query, Run, observe_pools};
+use zino_core::zpool::ReadError;
+use zino_helper::{Reason, WriteLock};
+use zino_system::host::{run, write};
 
 mod common;
 use common::{EMPTY, LIST, Recorder, ok};
@@ -309,20 +309,20 @@ fn the_snapshot_command_matches_the_atomic_guest_probe() {
         .iter()
         .map(|n| n.as_str().unwrap().strip_suffix("@daily").unwrap())
         .collect();
-    let plan = zino::change::Snapshot {
+    let plan = zino_core::change::Snapshot {
         dataset: "tank/media".into(),
         recursive: true,
         name: "daily".into(),
         targets: names
             .iter()
-            .map(|name| zino::change::Target {
+            .map(|name| zino_core::change::Target {
                 name: (*name).into(),
                 guid: "1".into(),
             })
             .collect(),
     };
     assert!(plan.well_formed());
-    let ours: Vec<_> = std::iter::once(zino::query::ZFS.to_owned())
+    let ours: Vec<_> = std::iter::once(zino_core::query::ZFS.to_owned())
         .chain(plan.args())
         .collect();
     assert_eq!(serde_json::json!(ours), argv);
@@ -336,12 +336,12 @@ fn the_settable_query_and_decoder_match_the_dataset_probe() {
         .collect();
     assert_eq!(serde_json::json!(argv), probe["argv"]);
     let stdout = probe["stdout"].as_str().unwrap().as_bytes();
-    let capture = zino::zpool::Capture::Success {
+    let capture = zino_core::zpool::Capture::Success {
         stdout,
         stderr: b"",
     };
-    let read = zino::dataset::settable(capture).unwrap();
-    use zino::change::Setting::*;
+    let read = zino_core::dataset::settable(capture).unwrap();
+    use zino_core::change::Setting::*;
     let keys = |name: &str| read[name].values.keys().copied().collect::<Vec<_>>();
     assert_eq!(
         keys("tank/media"),
@@ -352,7 +352,7 @@ fn the_settable_query_and_decoder_match_the_dataset_probe() {
     // After clearing, the dataset probe saw a local zero.
     let cleared = common::dataset_probe("restored");
     let stdout = cleared["stdout"].as_str().unwrap().as_bytes();
-    let read = zino::dataset::settable(zino::zpool::Capture::Success {
+    let read = zino_core::dataset::settable(zino_core::zpool::Capture::Success {
         stdout,
         stderr: b"",
     })
@@ -360,7 +360,7 @@ fn the_settable_query_and_decoder_match_the_dataset_probe() {
     let quota = &read["tank/media"].values[&Quota];
     assert_eq!(
         (quota.value.as_str(), &quota.source),
-        ("0", &zino::dataset::Source::Local)
+        ("0", &zino_core::dataset::Source::Local)
     );
 }
 

@@ -156,23 +156,23 @@ async fn key_changes_refuse_members_outside_the_grant_and_path_overrides() {
     assert!(page.contains("outside the helper&#39;s grant"), "{page}");
     assert!(!page.contains(r#"name="plan""#));
     let mut request = key_request(&reading, "load");
-    let answer = zino::helper::handle(
+    let answer = zino_helper::handle(
         &*lab.root,
         false,
         &granted(Some(&media())),
         &serde_json::to_vec(&request).unwrap(),
     )
     .await;
-    assert_eq!(answer.reason, Some(zino::helper::Reason::Stale));
+    assert_eq!(answer.reason, Some(zino_helper::Reason::Stale));
     set_passphrase(&mut request, FIXTURE_PASSPHRASE);
-    let answer = zino::helper::handle(
+    let answer = zino_helper::handle(
         &*lab.root,
         false,
         &granted(Some(&media())),
         &serde_json::to_vec(&request).unwrap(),
     )
     .await;
-    assert_eq!(answer.reason, Some(zino::helper::Reason::BadRequest));
+    assert_eq!(answer.reason, Some(zino_helper::Reason::BadRequest));
     assert!(lab.root.commands().is_empty());
 }
 
@@ -197,13 +197,13 @@ async fn a_key_stored_in_a_file_is_never_changed_to_a_prompt() {
     // A request that bypasses the preview with a forged prompt plan is refused too.
     let mut request = key_request(&reading, "change");
     set_passphrase(&mut request, FIXTURE_PASSPHRASE);
-    let answer = zino::helper::handle(
+    let answer = zino_helper::handle(
         &*lab.root,
         false,
         &granted(Some(&media())),
         &serde_json::to_vec(&request).unwrap(),
     )
     .await;
-    assert_eq!(answer.reason, Some(zino::helper::Reason::BadRequest));
+    assert_eq!(answer.reason, Some(zino_helper::Reason::BadRequest));
     assert!(lab.root.commands().is_empty());
 }

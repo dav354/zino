@@ -10,11 +10,11 @@ use axum::http::StatusCode;
 use super::Recorder;
 use super::helper::{Fake, Scratch, own_uid};
 use super::router::{Pam, post};
-use zino::helper::{self, Listen};
-use zino::pam::Account;
-use zino::query::Query;
-use zino::session::{IDLE, LIFETIME};
-use zino::web::{App, router};
+use zino_core::query::Query;
+use zino_helper::{self as helper, Listen};
+use zino_web::pam::Account;
+use zino_web::session::{IDLE, LIFETIME};
+use zino_web::web::{App, router};
 
 pub struct Lab {
     pub router: Router,

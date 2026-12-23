@@ -4,7 +4,7 @@
 use std::io::stdin;
 use std::process::ExitCode;
 
-use zino::pam::{Password, invoking_account, verify};
+use zino_web::pam::{Password, invoking_account, verify};
 
 fn main() -> ExitCode {
     let account = match invoking_account() {

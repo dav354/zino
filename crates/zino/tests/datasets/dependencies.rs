@@ -64,7 +64,7 @@ async fn unreadable_or_foreign_dependencies_are_unknown_not_absent() {
         listing(&["tank/media@daily"]),
     );
     for reply in [
-        Run::Error(zino::zpool::ReadError::Denied),
+        Run::Error(zino_core::zpool::ReadError::Denied),
         // The dataset was replaced after the inventory was read.
         common::helper::dependencies("tank/media", "42", "-", &[("tank/media@daily", "-", 1)]),
         // A record that does not belong to the selection is no proof of anything.

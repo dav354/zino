@@ -10,10 +10,10 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::oneshot;
-use zino::change::Passphrase;
-use zino::dataset::{FileFacts, RestoreInput};
-use zino::helper::{Grant, Grants, Listen, Peer, Publication, Reason, Root, Writing};
-use zino::query::{Query, Run};
+use zino_core::change::Passphrase;
+use zino_core::dataset::{FileFacts, RestoreInput};
+use zino_core::query::{Query, Run};
+use zino_helper::{Grant, Grants, Listen, Peer, Publication, Reason, Root, Writing};
 
 use super::{ok, stage};
 
@@ -116,7 +116,7 @@ impl Fake {
 
     /// Every native write reports failure.
     pub fn failing(mut self) -> Self {
-        self.command = Run::Error(zino::zpool::ReadError::CommandFailed);
+        self.command = Run::Error(zino_core::zpool::ReadError::CommandFailed);
         self
     }
 
@@ -174,7 +174,7 @@ impl Root for Fake {
     }
 
     async fn smart(&self, _: String) -> Run {
-        Run::Error(zino::zpool::ReadError::Unavailable)
+        Run::Error(zino_core::zpool::ReadError::Unavailable)
     }
 
     async fn inspect_file(&self, _: RestoreInput, _: String, _: Peer) -> Result<FileFacts, Reason> {
@@ -223,7 +223,7 @@ impl Root for Fake {
         readings
             .get(&query)
             .cloned()
-            .unwrap_or(Run::Error(zino::zpool::ReadError::Unavailable))
+            .unwrap_or(Run::Error(zino_core::zpool::ReadError::Unavailable))
     }
 }
 

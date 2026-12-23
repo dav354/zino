@@ -1,0 +1,147 @@
+//! Check the wire response against the request before the browser reports success.
+
+use super::{DatasetOp, DatasetRequest, DiskRequest, Payload, Reason, Request, Response};
+use serde::Serialize;
+use zino_core::dataset::compare::MAX_DIFF_REPLY;
+use zino_core::maintenance::Observed;
+use zino_core::smart::Smart;
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct Reply<T> {
+    pub read_only: bool,
+    pub result: Result<(), Reason>,
+    /// A failed command may still have a useful reading.
+    pub evidence: T,
+}
+
+pub trait Operation: Serialize {
+    type Evidence;
+    fn reply_limit(&self) -> u64 {
+        super::socket::MAX_REPLY
+    }
+    fn client_timeout(&self) -> std::time::Duration {
+        super::socket::CLIENT_TIMEOUT
+    }
+    /// The payload if it is the kind this request can receive, else `None`.
+    fn evidence(&self, response: Response) -> Option<Self::Evidence>;
+}
+
+impl Response {
+    pub(super) fn check<T: Operation>(self, request: &T) -> Option<Reply<T::Evidence>> {
+        Some(Reply {
+            read_only: self.read_only,
+            result: self.reason.map_or(Ok(()), Err),
+            evidence: request.evidence(self)?,
+        })
+    }
+}
+
+impl Operation for Request {
+    type Evidence = Option<Observed>;
+
+    fn client_timeout(&self) -> std::time::Duration {
+        if self.op == "hello" {
+            super::socket::CLIENT_TIMEOUT
+        } else {
+            super::socket::WRITE_TIMEOUT
+        }
+    }
+
+    fn evidence(&self, response: Response) -> Option<Self::Evidence> {
+        let applies = self.op == "hello" || !response.ok() || !response.read_only;
+        let observed = match response.payload {
+            Payload::None => None,
+            Payload::Observed(observed) if self.op != "hello" => Some(observed),
+            _ => return None,
+        };
+        // A task can finish before the helper reads its state back.
+        applies.then_some(observed)
+    }
+}
+
+impl Operation for DiskRequest {
+    type Evidence = Option<Smart>;
+
+    fn evidence(&self, response: Response) -> Option<Self::Evidence> {
+        match (response.ok(), response.payload) {
+            (true, Payload::Smart(smart)) => Some(Some(smart)),
+            (false, Payload::None) => Some(None),
+            _ => None,
+        }
+    }
+}
+
+impl Operation for DatasetRequest {
+    type Evidence = Payload;
+
+    fn client_timeout(&self) -> std::time::Duration {
+        if self.op.writes() {
+            super::socket::WRITE_TIMEOUT
+        } else {
+            super::socket::CLIENT_TIMEOUT
+        }
+    }
+
+    fn reply_limit(&self) -> u64 {
+        if matches!(self.op, DatasetOp::Compare(_)) {
+            MAX_DIFF_REPLY
+        } else {
+            super::socket::MAX_REPLY
+        }
+    }
+
+    fn evidence(&self, response: Response) -> Option<Self::Evidence> {
+        let ok = response.ok();
+        if let DatasetOp::Job = self.op {
+            return (ok && matches!(response.payload, Payload::Job(_))).then_some(response.payload);
+        }
+        if let DatasetOp::Scope = self.op {
+            // A helper without dataset support refuses before it can answer a scope.
+            let valid = match response.payload {
+                Payload::Scope(_) => true,
+                Payload::None => !ok,
+                _ => false,
+            };
+            return valid.then_some(response.payload);
+        }
+        // Only the readings above succeed in a read-only helper.
+        if ok && response.read_only {
+            return None;
+        }
+        let valid = match (&self.op, &response.payload) {
+            (_, Payload::None) => !ok || self.op.succeeds_without_payload(),
+            (DatasetOp::Snapshot(plan), Payload::Created(created)) => {
+                let names = plan.names();
+                (!ok || names.len() == created.len())
+                    && created
+                        .iter()
+                        .all(|(name, at)| names.contains(name) && *at <= 253_402_300_799)
+            }
+            (DatasetOp::Property(plan), Payload::Rows(rows)) => !ok || plan.verified(rows),
+            (DatasetOp::Compare(_), Payload::Comparison(comparison)) => ok && comparison.valid(),
+            (DatasetOp::RestorePreview(input), Payload::RestoreReview(review)) => {
+                ok && &review.plan.input == input
+                    && review.plan.file.supported()
+                    && review.available_bytes >= review.plan.file.bytes
+            }
+            (DatasetOp::Files(work), Payload::Job(Some(job))) => ok && &job.work == work,
+            (DatasetOp::Restore(plan), Payload::Restored(bytes)) => ok && plan.file.bytes == *bytes,
+            _ => false,
+        };
+        valid.then_some(response.payload)
+    }
+}
+
+impl DatasetOp {
+    /// Operations whose success is confirmed by the helper's readback alone.
+    fn succeeds_without_payload(&self) -> bool {
+        matches!(
+            self,
+            Self::Create { .. }
+                | Self::Key { .. }
+                | Self::Clone(_)
+                | Self::Destructive(_)
+                | Self::StopJob(_)
+        )
+    }
+}

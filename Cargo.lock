@@ -649,18 +649,72 @@ dependencies = [
 name = "zino"
 version = "0.0.1"
 dependencies = [
- "askama",
  "axum",
  "futures-util",
  "http-body-util",
- "hyper",
- "hyper-util",
+ "libc",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tower",
+ "zino-core",
+ "zino-helper",
+ "zino-system",
+ "zino-web",
+]
+
+[[package]]
+name = "zino-core"
+version = "0.0.1"
+dependencies = [
+ "futures-util",
+ "proptest",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "zino-helper"
+version = "0.0.1"
+dependencies = [
+ "futures-util",
  "libc",
  "proptest",
  "serde",
  "serde_json",
  "tokio",
- "tower",
+ "zino-core",
+ "zino-system",
+]
+
+[[package]]
+name = "zino-system"
+version = "0.0.1"
+dependencies = [
+ "futures-util",
+ "libc",
+ "serde",
+ "serde_json",
+ "tokio",
+ "zino-core",
+]
+
+[[package]]
+name = "zino-web"
+version = "0.0.1"
+dependencies = [
+ "askama",
+ "axum",
+ "futures-util",
+ "hyper",
+ "hyper-util",
+ "libc",
+ "serde",
+ "serde_json",
+ "tokio",
+ "zino-core",
+ "zino-helper",
+ "zino-system",
 ]
 
 [[package]]

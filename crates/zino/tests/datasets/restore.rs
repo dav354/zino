@@ -1,7 +1,7 @@
 use super::*;
 use std::sync::atomic::Ordering;
-use zino::dataset::{FileFacts, RestoreInput, RestorePlan};
-use zino::helper::{self, DatasetOp, DatasetRequest, Reason};
+use zino_core::dataset::{FileFacts, RestoreInput, RestorePlan};
+use zino_helper::{self as helper, DatasetOp, DatasetRequest, Reason};
 
 const SNAPSHOT: &str = "tank/media/photos@daily";
 const FORM: &str = "snapshot=tank/media/photos@daily&path=dir/report.txt&name=recovered.txt";
@@ -195,7 +195,7 @@ async fn a_running_write_refuses_another_but_still_answers_reads() {
     assert_eq!(scope.result, Ok(()), "reads are answered during a write");
     let compare = DatasetRequest::new(
         grant.clone(),
-        DatasetOp::Compare(zino::dataset::Compare {
+        DatasetOp::Compare(zino_core::dataset::Compare {
             from: SNAPSHOT.into(),
             to: None,
         }),
@@ -204,11 +204,11 @@ async fn a_running_write_refuses_another_but_still_answers_reads() {
         helper::call(&socket, &compare).await.unwrap().result,
         Err(Reason::Busy)
     );
-    let snapshot = zino::change::Snapshot {
+    let snapshot = zino_core::change::Snapshot {
         dataset: "tank/media".into(),
         recursive: false,
         name: "second".into(),
-        targets: vec![zino::change::Target {
+        targets: vec![zino_core::change::Target {
             name: "tank/media".into(),
             guid: grant.guid.clone(),
         }],

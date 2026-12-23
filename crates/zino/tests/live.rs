@@ -14,14 +14,14 @@ use tower::ServiceExt;
 
 use common::router::{Pam, request, session, text};
 use common::{Files, Recorder, guest, guest_metrics, journal, ok, report, stage};
-use zino::live::{self, Hub, Resume};
-use zino::metrics::{INTERVAL, Source};
-use zino::pam::Account;
-use zino::query::{Query, Run, Runner};
-use zino::session::{IDLE, LIFETIME};
-use zino::task::{self, State};
-use zino::web::{App, HEARTBEAT, router};
-use zino::zpool::ReadError;
+use zino_core::query::{Query, Run, Runner};
+use zino_core::task::{self, State};
+use zino_core::zpool::ReadError;
+use zino_system::metrics::{INTERVAL, Source};
+use zino_web::live::{self, Hub, Resume};
+use zino_web::pam::Account;
+use zino_web::session::{IDLE, LIFETIME};
+use zino_web::web::{App, HEARTBEAT, router};
 
 /// Delays every query so concurrent requests overlap.
 struct Slow(Arc<Recorder>);
@@ -404,7 +404,7 @@ async fn a_slow_subscriber_gets_a_fresh_snapshot() {
     let mut fast = Stream::open(&router, Some(&cookie), None).await;
     assert!(fast.next().await.is_some());
     // Flood the bounded queue while the subscriber reads nothing.
-    let mut fresh = task::parse(zino::zpool::Capture::Success {
+    let mut fresh = task::parse(zino_core::zpool::Capture::Success {
         stdout: report()["stages"][1]["probes"][0]["stdout"]
             .as_str()
             .unwrap()
@@ -439,7 +439,7 @@ fn vanished_work_becomes_unknown_and_replaced_work_is_removed() {
         let Run::Success { stdout, .. } = stage(name) else {
             unreachable!()
         };
-        task::parse(zino::zpool::Capture::Success {
+        task::parse(zino_core::zpool::Capture::Success {
             stdout: &stdout,
             stderr: b"",
         })

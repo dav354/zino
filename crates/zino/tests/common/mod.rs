@@ -9,9 +9,9 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::Mutex;
 
 use futures_util::future::BoxFuture;
-use zino::metrics::{Device, Reader, Source};
-use zino::query::{Query, Run, Runner};
-use zino::zpool::ReadError;
+use zino_core::query::{Query, Run, Runner};
+use zino_core::zpool::ReadError;
+use zino_system::metrics::{Device, Reader, Source};
 
 pub const LIST: &[u8] =
     include_bytes!("../../../../tests/fixtures/debian-13/openzfs-2.3.9/healthy-list.json");
@@ -146,8 +146,8 @@ impl Runner for Recorder {
         // Unscripted queries behave like a host without that tool.
         let missing = Run::Error(match query {
             // The captures come from OpenZFS 2.3.9, which has none.
-            Query::DefaultQuotas(_) => zino::zpool::ReadError::UnsupportedOption,
-            _ => zino::zpool::ReadError::Unavailable,
+            Query::DefaultQuotas(_) => zino_core::zpool::ReadError::UnsupportedOption,
+            _ => zino_core::zpool::ReadError::Unavailable,
         });
         let scripted = |query: &Query| {
             let later = self.later.lock().unwrap().get(query).cloned();
