@@ -16,7 +16,7 @@ async function apply(page, passphrase, repeat) {
   if (repeat)
     await page.getByLabel("Repeat passphrase", { exact: true }).fill(repeat);
   await page.getByRole("button", { name: "Apply" }).click();
-  const body = await page.locator("main").innerHTML();
+  const body = await page.content();
   expect(
     [passphrase, repeat].some((secret) => secret && body.includes(secret)),
   ).toBe(false);
@@ -142,11 +142,13 @@ test("passphrases and key files unlock, change and stay out of the page", async 
     mounted: "no",
   });
   await previewKey(scripted, file, "load");
-  await expect(scripted.locator("main")).toContainText(
+  await expect(scripted.getByRole("dialog")).toContainText(
     "Only the configured local key file",
   );
   await apply(scripted);
-  await expect(scripted.locator("h1")).toHaveText(`Done: load key on ${file}`);
+  await expect(scripted.locator("dialog h1")).toHaveText(
+    `Done: load key on ${file}`,
+  );
   await previewKey(scripted, file, "change");
   await expect(scripted.getByRole("alert")).toContainText(
     "loads its key from a file",

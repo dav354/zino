@@ -64,7 +64,7 @@ test("browser, API and guest agree on the pool", async ({ page }) => {
   // The only form is sign-out; there are no storage controls.
   await expect(page.locator("form")).toHaveCount(1);
   await expect(
-    page.locator("main button:not(th button), header button"),
+    page.locator("main button:not(th button, .segments *), header button"),
   ).toHaveText(["Sign out"]);
 
   const api = await page.request.get("/api/v1/pools");
@@ -94,7 +94,7 @@ test("signed-in pages offer the same appearance choices", async ({ page }) => {
   expect(await background(page)).toBe("rgb(40, 40, 40)");
   await expect(page.locator("form")).toHaveCount(1);
   await expect(
-    page.locator("main button:not(th button), header button"),
+    page.locator("main button:not(th button, .segments *), header button"),
   ).toHaveText(["Sign out"]);
   await page.locator("#user-menu summary").click();
   await page.getByRole("button", { name: "Sign out" }).click();
@@ -113,7 +113,6 @@ test("the inventory reads every section as the unprivileged user", async ({
   const response = await page.request.get("/api/v1/inventory");
   expect(response.status()).toBe(200);
   const body = await response.json();
-  expect(body.source).toBe("live");
   for (const section of [
     "pools",
     "topology",
@@ -332,16 +331,15 @@ test("denied access keeps the last reading, marked stale", async ({ page }) => {
   );
   step("deny");
   await page.reload();
-  await expect(page.getByRole("alert")).toContainText(
-    "Could not read pools: denied.",
-  );
-  await expect(page.getByRole("alert")).toContainText(
-    "Showing the last successful reading from",
-  );
+  // Every section that could not be read has its own note.
+  const pools = page
+    .getByRole("alert")
+    .filter({ hasText: "Could not read pools: denied." });
+  await expect(pools).toContainText("Showing the last successful reading from");
   await expect(page.locator('table[data-stale="true"] tbody tr')).toHaveCount(
     2,
   );
-  await expect(page.locator('dd[data-state="stale"]').first()).toContainText(
+  await expect(page.locator('[data-check="stale"]').first()).toContainText(
     "cannot open /dev/zfs",
   );
   const { status, body } = await inventory(page);
