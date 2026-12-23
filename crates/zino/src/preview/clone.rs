@@ -2,7 +2,7 @@
 
 use super::{Refusal, Refused, Work, read_failed, refuse};
 use crate::change::{CloneBlocked, CloneSnapshot};
-use crate::host::Runner;
+use crate::query::Runner;
 
 pub(crate) async fn clone_snapshot(
     runner: &impl Runner,

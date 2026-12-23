@@ -5,7 +5,7 @@ use common::{change, guest, ok, probes};
 use serde_json::{Value, json};
 use zino::dataset::{DatasetKind, Property, Source};
 use zino::discovery::discover;
-use zino::host::{Query, Run};
+use zino::query::{Query, Run};
 use zino::zpool::ReadError;
 
 const QUERIES: [Query; 5] = [

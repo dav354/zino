@@ -2,7 +2,7 @@
 
 use super::review::review_granted;
 use crate::dataset::RestoreInput;
-use crate::host::Runner;
+use crate::query::Runner;
 use crate::web::auth::WriteSession;
 use crate::web::{App, ValidForm, Verifier};
 use crate::workflow::datasets::inspect_restore;

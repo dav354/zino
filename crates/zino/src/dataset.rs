@@ -12,8 +12,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
-use crate::host::{Query, Runner};
 use crate::maintenance::valid_pool_name;
+use crate::query::{Query, Runner};
 use crate::zpool::{Capture, Object, ReadError, Version, decimal, unique_objects};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

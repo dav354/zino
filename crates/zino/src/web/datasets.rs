@@ -6,9 +6,9 @@
 
 use super::{App, Verifier};
 use crate::helper::Grant;
-use crate::host::Runner;
 use crate::messages::Kind;
 use crate::preview::Refused;
+use crate::query::Runner;
 use crate::view::{Outcome, Shape};
 use crate::workflow::{Problem, datasets::access};
 use axum::http::StatusCode;

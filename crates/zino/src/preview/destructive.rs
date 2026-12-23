@@ -3,7 +3,7 @@
 use super::{Refusal, Refused, Work, read_failed, refuse};
 use crate::change::{Destructive, DestructiveAction, DestructiveBlocked};
 use crate::format::iec;
-use crate::host::Runner;
+use crate::query::Runner;
 
 pub(crate) async fn preview(
     runner: &impl Runner,

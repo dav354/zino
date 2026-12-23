@@ -16,8 +16,8 @@ use std::time::Duration;
 
 use crate::change::Passphrase;
 use crate::helper::{self, Operation, Reason, Unreachable};
-use crate::host::Runner;
 use crate::preview::Refusal;
+use crate::query::Runner;
 
 /// How long a preview may be applied.
 pub const PLAN_LIFETIME: Duration = Duration::from_secs(120);

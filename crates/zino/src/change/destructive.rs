@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{Target, in_subtree};
 use crate::dataset::{self, Dataset, DatasetName, SnapshotName};
-use crate::host::{Query, Run};
+use crate::query::{Query, Run};
 use crate::zpool::{Capture, ReadError, decimal};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

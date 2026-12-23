@@ -12,7 +12,7 @@ use super::{
 };
 use crate::change::{Passphrase, Setting};
 use crate::dataset::DatasetName;
-use crate::host::Query;
+use crate::query::Query;
 
 /// What the dispatcher checks before an operation runs.
 pub(super) struct Needs<'a> {

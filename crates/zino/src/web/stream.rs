@@ -14,9 +14,9 @@ use serde_json::Value;
 use tokio::sync::broadcast;
 
 use super::{App, HEARTBEAT, Verifier, token, unauthenticated};
-use crate::host::Runner;
 use crate::live::{self, Hub, Resume};
 use crate::metrics::{Range, unix_now};
+use crate::query::Runner;
 
 /// Sample on a short interval while work runs, otherwise rarely, while anyone listens.
 async fn keep_sampling<R: Runner, V: Verifier>(app: Arc<App<R, V>>) {

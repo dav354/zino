@@ -3,7 +3,7 @@
 use super::{Refusal, Refused, missing, quote, read_failed, refuse, shell};
 use crate::change::{FileAction, FileWork, FilesBlocked, PlannedFiles};
 use crate::format::{iec, size};
-use crate::host::Runner;
+use crate::query::Runner;
 
 /// Planned work and the state the operator should know about.
 #[derive(Clone, PartialEq, Eq)]

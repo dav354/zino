@@ -4,7 +4,7 @@ use super::datasets::{Context, DatasetOperation, Needs, PoolNeeds, written};
 use super::{Reason, Response, Root, WithPassphrase};
 use crate::change::{Create, DEFAULT_VOLBLOCKSIZE, ENCRYPTION_FEATURE};
 use crate::dataset::{self, DatasetKind};
-use crate::host::Query;
+use crate::query::Query;
 
 impl DatasetOperation for WithPassphrase<Create> {
     fn needs(&self) -> Option<Needs<'_>> {

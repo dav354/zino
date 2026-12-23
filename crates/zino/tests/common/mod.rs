@@ -9,8 +9,8 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::Mutex;
 
 use futures_util::future::BoxFuture;
-use zino::host::{Query, Run, Runner};
 use zino::metrics::{Device, Reader, Source};
+use zino::query::{Query, Run, Runner};
 use zino::zpool::ReadError;
 
 pub const LIST: &[u8] =

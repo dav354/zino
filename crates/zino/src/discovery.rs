@@ -3,11 +3,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::SystemTime;
 
+use futures_util::future::join;
 use serde::{Deserialize, Serialize};
 
 use crate::PoolSummary;
 use crate::dataset::{self, Dataset, DatasetProperties};
-use crate::host::{Query, Runner};
+use crate::query::{Query, Runner};
 use crate::zpool::{
     Beside, Capture, Property, ReadError, decimal, decode, decode_status, parse_pools,
     unique_objects,
@@ -149,10 +150,11 @@ pub async fn discover(runner: &impl Runner) -> Discovery {
     let status = pool_status(status.capture(), listed);
     let features = pool_features(runner.run(Query::PoolFeatures).await.capture(), listed);
     // Each of these visits every dataset, which takes seconds on a host with a thousand.
-    let (list, properties) = tokio::join!(
+    let (list, properties) = join(
         runner.run(Query::DatasetList),
         runner.run(Query::DatasetProperties),
-    );
+    )
+    .await;
     let datasets = dataset::list(list.capture());
     let properties = dataset::properties(properties.capture(), datasets.as_ref().ok());
     Discovery {

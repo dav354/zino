@@ -6,8 +6,8 @@
 
 use crate::change::{FileAction, Job, JobResult, JobStep};
 use crate::dataset::Source;
-use crate::helper::Reason;
 use crate::preview::{Refused, listed, quote};
+use crate::reason::Reason;
 use crate::task::Outcome;
 use crate::workflow::{Access, PassphraseProblem, Problem};
 use crate::zpool::ReadError;

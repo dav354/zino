@@ -1,8 +1,8 @@
 //! The SMART reading of one pool member, version 3 of the protocol (ADR 0041).
 
 use super::{DiskRequest, Payload, Reason, Response, Root};
-use crate::host::{Query, Run};
 use crate::maintenance::valid_pool_name;
+use crate::query::{Query, Run};
 use crate::smart::{self, Smart};
 use crate::zpool::ReadError;
 

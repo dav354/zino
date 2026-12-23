@@ -19,12 +19,12 @@ use serde_json::{Value, json};
 
 use crate::discovery::{Discovery, Kept, Memory, discover};
 pub use crate::format::{iec, rfc3339};
-use crate::helper::Reason;
-use crate::host::{Query, Runner, observe_pools, read_history};
 use crate::live::{self, Hub};
 use crate::messages::Kind;
 use crate::metrics::{Metrics, Proc, Range, Reader, unix_now};
 use crate::pam::{self, Account, LoginError, Password};
+use crate::query::{Query, Runner, observe_pools, read_history};
+use crate::reason::Reason;
 use crate::session::{IDLE, LIFETIME, Sessions};
 use crate::view::{self, Frame, Outcome, Panel, Shape, Site, dataset::Tab};
 use crate::workflow::Problem;

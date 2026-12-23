@@ -3,7 +3,7 @@
 use super::datasets::{Context, DatasetOperation, Needs};
 use super::{Payload, Reason, Response, Root};
 use crate::dataset::{self, Compare, DatasetKind};
-use crate::host::Query;
+use crate::query::Query;
 use crate::zpool::ReadError;
 
 #[derive(PartialEq, Eq)]

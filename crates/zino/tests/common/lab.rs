@@ -11,8 +11,8 @@ use super::Recorder;
 use super::helper::{Fake, Scratch, own_uid};
 use super::router::{Pam, post};
 use zino::helper::{self, Listen};
-use zino::host::Query;
 use zino::pam::Account;
+use zino::query::Query;
 use zino::session::{IDLE, LIFETIME};
 use zino::web::{App, router};
 

@@ -4,7 +4,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use zino::helper::{Reason, WriteLock};
-use zino::host::{Query, Run, observe_pools, run, write};
+use zino::host::{run, write};
+use zino::query::{Query, Run, observe_pools};
 use zino::zpool::ReadError;
 
 mod common;
@@ -321,7 +322,7 @@ fn the_snapshot_command_matches_the_atomic_guest_probe() {
             .collect(),
     };
     assert!(plan.well_formed());
-    let ours: Vec<_> = std::iter::once(zino::host::ZFS.to_owned())
+    let ours: Vec<_> = std::iter::once(zino::query::ZFS.to_owned())
         .chain(plan.args())
         .collect();
     assert_eq!(serde_json::json!(ours), argv);

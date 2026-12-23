@@ -121,7 +121,7 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    zino::secret::keep_out_of_core_dumps();
+    zino::host::keep_out_of_core_dumps();
     let account = match invoking_account() {
         Ok(account) => account,
         Err(AccountError::Root) => {
@@ -227,7 +227,7 @@ fn helper(read_only: bool, datasets: Option<&str>) -> ExitCode {
         eprintln!("zino: start the helper with sudo: sudo zino helper");
         return ExitCode::FAILURE;
     }
-    zino::secret::keep_out_of_core_dumps();
+    zino::host::keep_out_of_core_dumps();
     // A full sudo rule lets the caller choose this; such a caller is root anyway.
     let Some(uid) = operator_uid(std::env::var("SUDO_UID").ok().as_deref()) else {
         eprintln!(

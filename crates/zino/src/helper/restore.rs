@@ -6,7 +6,7 @@ use super::datasets::{Context, DatasetOperation, Needs, writable};
 use super::grants::recheck;
 use super::{Payload, Reason, Response, Root};
 use crate::dataset::{self, DatasetKind, RestoreInput, RestorePlan, RestoreReview};
-use crate::host::Query;
+use crate::query::Query;
 
 #[derive(PartialEq, Eq)]
 struct Identity {

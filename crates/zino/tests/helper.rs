@@ -26,8 +26,8 @@ use zino::helper::{
     self, DatasetOp, DatasetRequest, Grant, GrantError, Grants, Listen, Payload, Reason, Request,
     Response, StartError, Unreachable,
 };
-use zino::host::{Query, Run};
 use zino::maintenance::{Observed, Op, observe};
+use zino::query::{Query, Run};
 use zino::zpool::ReadError;
 
 fn observed(name: &str) -> Observed {

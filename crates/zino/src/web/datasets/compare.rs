@@ -2,8 +2,8 @@
 
 use crate::dataset::Compare;
 use crate::helper::{self, DatasetOp, DatasetRequest, Payload, Reason};
-use crate::host::Runner;
 use crate::messages::Kind;
+use crate::query::Runner;
 use crate::view::Outcome;
 use crate::web::auth::WriteSession;
 use crate::web::{App, ValidForm, Verifier};

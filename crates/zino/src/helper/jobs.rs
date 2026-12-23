@@ -22,8 +22,9 @@ use crate::change::{
     FileAction, FileWork, FilesBlocked, Job, JobResult, JobStep, PlannedFiles, Setting, in_subtree,
 };
 use crate::dataset;
-use crate::host::{self, Query};
+use crate::host;
 use crate::metrics::unix_now;
+use crate::query::{self, Query};
 
 /// A record always has this size, so that a shorter one leaves nothing of a longer one behind.
 const RECORD: usize = 2048;
@@ -609,7 +610,7 @@ pub(super) async fn run(
     let dir = files::mounted(source)?;
     let target;
     let (program, args) = match &command {
-        FileCommand::Rewrite => (host::ZFS, vec!["rewrite", "-r", "-x", "."]),
+        FileCommand::Rewrite => (query::ZFS, vec!["rewrite", "-r", "-x", "."]),
         FileCommand::Copy(copy) | FileCommand::Compare(copy) => {
             files::mounted(copy)?;
             target = format!("{}/", copy.at);
@@ -620,7 +621,7 @@ pub(super) async fn run(
                 args.extend(["--dry-run", "--checksum", "--itemize-changes"]);
             }
             args.extend(["./", &target]);
-            (host::RSYNC, args)
+            (query::RSYNC, args)
         }
     };
     let listen = matches!(command, FileCommand::Compare(_));

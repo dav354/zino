@@ -13,9 +13,9 @@ use serde_json::{Value, json};
 use tower::ServiceExt;
 
 use common::{EMPTY, LIST, Recorder, change, guest, ok};
-use zino::host::Query;
-use zino::host::Run;
 use zino::pam::{Account, LoginError, Password};
+use zino::query::Query;
+use zino::query::Run;
 use zino::session::{IDLE, LIFETIME};
 use zino::web::{App, Verifier, router};
 use zino::zpool::ReadError;

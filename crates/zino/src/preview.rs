@@ -20,9 +20,9 @@ use crate::dataset::{self, RestoreReview};
 use crate::discovery::pool_features;
 use crate::format::iec;
 use crate::helper::{DatasetOp, DatasetRequest, Grant, Reason, WithPassphrase};
-use crate::host::{Query, Runner, ZFS, ZPOOL};
 use crate::maintenance::{self, Observed, Op};
 use crate::messages::{describe, source};
+use crate::query::{Query, Runner, ZFS, ZPOOL};
 use crate::zpool::ReadError;
 
 /// What a preview shows before anything runs.

@@ -3,7 +3,7 @@
 use super::{Refusal, Refused, Work, missing, read_failed, refuse, source, unsupported};
 use crate::change::{Create, DEFAULT_VOLBLOCKSIZE, Setting, Target, Volume};
 use crate::dataset::{self, DatasetKind};
-use crate::host::{Query, Runner};
+use crate::query::{Query, Runner};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Preset {

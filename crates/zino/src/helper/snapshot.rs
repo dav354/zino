@@ -6,7 +6,7 @@ use super::datasets::{Context, DatasetOperation, Needs, writable};
 use super::{Payload, Reason, Response, Root};
 use crate::change::Snapshot;
 use crate::dataset;
-use crate::host::{Query, Run};
+use crate::query::{Query, Run};
 
 impl DatasetOperation for Snapshot {
     fn needs(&self) -> Option<Needs<'_>> {

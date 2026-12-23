@@ -14,11 +14,11 @@ use crate::change::Setting;
 use crate::dataset::valid_name;
 use crate::discovery::Versions;
 use crate::format::{duration, iec, misleading, rfc3339};
-use crate::host::{Query, Runner, observe_pools, read_history};
 use crate::live::{self, Hub};
 use crate::maintenance::{Op, valid_pool_name};
 use crate::messages::{Kind as Change, describe, explain, helper_command};
 use crate::preview::{self, Preview, Refused, Work};
+use crate::query::{Query, Runner, observe_pools, read_history};
 use crate::task::{Entry, Kind, Origin, State, Task};
 use crate::zpool::ReadError;
 

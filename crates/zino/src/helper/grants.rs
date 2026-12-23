@@ -3,7 +3,7 @@
 use super::{Grant, Reason, Root};
 use crate::change::in_subtree;
 use crate::dataset::{self, valid_name};
-use crate::host::Query;
+use crate::query::Query;
 use crate::zpool::parse_pools;
 
 /// Every grant this helper serves. Scrub and TRIM need none.

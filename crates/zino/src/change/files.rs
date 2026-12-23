@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use super::{Setting, Target, in_subtree};
 use crate::dataset::{self, AllProperties, Source, valid_name};
 use crate::discovery::Versions;
-use crate::host::{Query, Run};
+use crate::query::{Query, Run};
 use crate::zpool::ReadError;
 
 /// The first OpenZFS with `zfs rewrite`.
@@ -334,7 +334,7 @@ pub enum JobStep {
 pub enum JobResult {
     Done,
     Stopped,
-    Failed(crate::helper::Reason),
+    Failed(crate::reason::Reason),
     /// The helper was gone when the work ended.
     Unknown,
 }

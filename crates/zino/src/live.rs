@@ -14,8 +14,8 @@ use tokio::sync::broadcast;
 
 use crate::change::Job;
 use crate::format::rfc3339;
-use crate::host::{Query, Runner};
 use crate::metrics::unix_now;
+use crate::query::{Query, Runner};
 use crate::task::{self, Facts, Operation, Outcome, Reading, State, Task};
 use crate::zpool::ReadError;
 

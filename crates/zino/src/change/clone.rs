@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use super::Target;
 use crate::dataset::{self, Dataset, DatasetKind, SnapshotName};
-use crate::host::{Query, Run};
+use crate::query::{Query, Run};
 use crate::zpool::ReadError;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

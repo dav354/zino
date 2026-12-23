@@ -11,6 +11,7 @@ use crate::change::{
 };
 use crate::dataset::{Compare, Comparison, RestoreInput, RestorePlan, RestoreReview};
 use crate::maintenance::{Observed, Op};
+use crate::reason::Reason;
 use crate::smart::Smart;
 
 pub const VERSION: u32 = 1;
@@ -238,65 +239,6 @@ pub struct Grant {
     pub name: String,
     pub pool_guid: String,
     pub guid: String,
-}
-
-/// Fixed refusal reasons; never raw command output.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Reason {
-    WrongPeer,
-    BadRequest,
-    UnsupportedVersion,
-    UnknownOperation,
-    ReadOnly,
-    InvalidPool,
-    UnknownPool,
-    IdentityChanged,
-    Stale,
-    NotAllowed,
-    StatusFailed,
-    OutputLimit,
-    UnsafeFile,
-    FileTooLarge,
-    NoSpace,
-    DestinationExists,
-    RestoreTimeout,
-    RestoreFailed,
-    CommandFailed,
-    UnsafeKeyFile,
-    KeyUnchanged,
-    KeyPartlyApplied,
-    /// The granted root was renamed, replaced or removed.
-    ScopeChanged,
-    /// This helper has no grant, another grant, or the target is outside it.
-    NotGranted,
-    /// A dataset or snapshot with this name already exists.
-    Exists,
-    /// The command succeeded but the result could not be read back.
-    Unverified,
-    /// The pool, dataset type, a feature or a source does not support this value.
-    Unsupported,
-    /// Another write is still running; this one did not start (ADR 0030).
-    Busy,
-    /// The write lock could not be opened.
-    LockFailed,
-    /// A native reading did not finish within its limit.
-    TimedOut,
-    /// The requesting account could not create a file in the restore's target directory.
-    TargetNotWritable,
-    /// Work on files is still running; only one such job runs at a time.
-    JobRunning,
-    /// The job belongs to a helper that is gone.
-    EarlierHelper,
-    /// A program has a file of the dataset open for writing.
-    InUse,
-    CopyFailed,
-    /// The finished copy is not the same as the original.
-    CopyDiffers,
-    /// The swap of the names stopped halfway.
-    PartlySwapped,
-    /// The original is still read-only or not mounted.
-    NotRestored,
 }
 
 /// What a response carries besides its result; one kind per operation.

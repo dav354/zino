@@ -17,6 +17,8 @@ pub mod pam;
 mod preview;
 #[cfg(test)]
 mod properties;
+pub mod query;
+pub mod reason;
 pub mod secret;
 pub mod server;
 pub mod session;

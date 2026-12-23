@@ -7,7 +7,7 @@ use super::datasets::{Context, DatasetOperation, Needs, writable};
 use super::{Payload, Reason, Response, Root, WithPassphrase, files};
 use crate::change::{KeyAction, KeyPlan, KeyState, Passphrase};
 use crate::dataset;
-use crate::host::Query;
+use crate::query::Query;
 
 async fn read(root: &impl Root, pool: &str) -> Result<BTreeMap<String, KeyState>, Reason> {
     dataset::keys(root.read(Query::Keys(pool.into())).await.capture(), pool)

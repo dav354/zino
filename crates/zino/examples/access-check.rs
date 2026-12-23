@@ -6,8 +6,8 @@ use std::time::Duration;
 use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
 use tower::ServiceExt;
-use zino::host::{Query, Run, Runner};
 use zino::pam::invoking_account;
+use zino::query::{Query, Run, Runner};
 use zino::session::{IDLE, LIFETIME};
 use zino::web::{App, Pam, router};
 

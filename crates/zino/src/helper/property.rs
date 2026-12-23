@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 
 use crate::change::{PropertyChange, Setting, property_rows};
 use crate::dataset::{self, Settable};
-use crate::host::Query;
+use crate::query::Query;
 use crate::zpool::ReadError;
 
 impl DatasetOperation for PropertyChange {

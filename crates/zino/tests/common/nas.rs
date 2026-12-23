@@ -17,9 +17,9 @@ use zino::change::{
 };
 use zino::dataset::Source;
 use zino::helper::{self, FileCommand, Grants, Listen, Mounted, Reason, Root, Running, Writing};
-use zino::host::{Query, Run, Runner};
 use zino::metrics::{Device, Media, Reader, Source as File};
 use zino::pam::Account;
+use zino::query::{Query, Run, Runner};
 use zino::session::{IDLE, LIFETIME};
 use zino::web::{App, Verifier, router};
 use zino::zpool::ReadError;

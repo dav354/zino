@@ -3,7 +3,7 @@
 use super::{Refusal, Refused, Work, read_failed, refuse, shell};
 use crate::change::{KeyAction, KeyPlan};
 use crate::dataset::{self, DatasetName};
-use crate::host::{Query, Runner};
+use crate::query::{Query, Runner};
 
 pub(crate) async fn preview(
     runner: &impl Runner,

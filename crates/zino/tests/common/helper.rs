@@ -13,7 +13,7 @@ use tokio::sync::oneshot;
 use zino::change::Passphrase;
 use zino::dataset::{FileFacts, RestoreInput};
 use zino::helper::{Grant, Grants, Listen, Peer, Publication, Reason, Root, Writing};
-use zino::host::{Query, Run};
+use zino::query::{Query, Run};
 
 use super::{ok, stage};
 

@@ -16,8 +16,8 @@ use common::router::{plan_id, reason, session, text};
 use common::{Recorder, change, guest, ok, tank_stage};
 use zino::cli::{self, FAILED};
 use zino::helper::{self, Reason, Request};
-use zino::host::{Query, Run};
 use zino::maintenance::{OPS, Op, observe};
+use zino::query::{Query, Run};
 use zino::zpool::ReadError;
 
 /// `tank` is scrubbing; `edit` changes how both status readings describe `archive`.
@@ -313,7 +313,7 @@ async fn pools_that_share_a_guid_are_both_unreadable() {
     recorder.edit(Query::TaskStatus, |doc| {
         doc["pools"]["archive"]["vdevs"]["archive"]["vdevs"]["mirror-0"]["guid"] = guid
     });
-    let reading = zino::host::Runner::run(&recorder, Query::TaskStatus).await;
+    let reading = zino::query::Runner::run(&recorder, Query::TaskStatus).await;
     for pool in ["tank", "archive"] {
         assert_eq!(
             observe(reading.capture(), pool),

@@ -11,9 +11,9 @@ use super::{Access, Change, PassphraseProblem, Problem};
 use crate::change::{FileAction, Passphrase, PropertyAction, Setting, in_subtree};
 use crate::dataset::RestoreInput;
 use crate::helper::{self, DatasetOp, DatasetRequest, Grant, Payload, Reason, Unreachable};
-use crate::host::Runner;
 use crate::messages::{self, Kind};
 use crate::preview::{self, Refusal, Refused, Work, create::create};
+use crate::query::Runner;
 
 /// A reviewed change waiting for Apply, with the grant it was planned under.
 pub(crate) struct Pending {

@@ -5,10 +5,10 @@ use std::path::Path;
 use super::{Access, Change, Problem};
 use crate::change::Passphrase;
 use crate::helper::{self, Reason, Request, Unreachable};
-use crate::host::{Query, Runner};
 use crate::maintenance::{self, Observed, Op};
 use crate::messages;
 use crate::preview::{Refused, refuse};
+use crate::query::{Query, Runner};
 
 /// A reviewed operation waiting for Apply, with the state it was planned from.
 pub(crate) struct Plan {

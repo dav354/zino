@@ -16,7 +16,7 @@ use common::lab::Lab;
 use common::nas;
 use common::router::{HOST, Pam, plan_id, post, reason, session, text};
 use zino::helper::Listen;
-use zino::host::Query;
+use zino::query::Query;
 
 struct Reply {
     status: StatusCode,

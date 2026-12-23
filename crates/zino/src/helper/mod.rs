@@ -35,8 +35,8 @@ pub use jobs::{FileCommand, Jobs, Mounted, Running, StopJob};
 pub use lock::{WriteLock, Writing};
 pub(crate) use protocol::fits_apply;
 pub use protocol::{
-    DATASET_VERSION, DISK_VERSION, DatasetOp, DatasetRequest, DiskRequest, Grant, Payload, Reason,
-    Request, Response, VERSION, WithPassphrase, fits,
+    DATASET_VERSION, DISK_VERSION, DatasetOp, DatasetRequest, DiskRequest, Grant, Payload, Request,
+    Response, VERSION, WithPassphrase, fits,
 };
 pub use socket::{
     Listen, SOCKET_DIR, StartError, Unreachable, answer, bind, call, serve, socket_path,
@@ -52,8 +52,10 @@ use serde::Deserialize;
 
 use crate::change::Passphrase;
 use crate::dataset::{FileFacts, RestoreInput};
-use crate::host::{self, OpenZfs, Query, Run, Runner};
+use crate::host::{self, OpenZfs};
 use crate::metrics::Device;
+use crate::query::{self, Query, Run, Runner};
+pub use crate::reason::Reason;
 use crate::zpool::ReadError;
 
 /// Native access as root. The live implementation is [`System`].
@@ -135,12 +137,12 @@ impl Root for System {
     }
 
     async fn zpool(&self, args: Vec<String>, lock: &Writing) -> bool {
-        host::write(Path::new(host::ZPOOL), &args, None, lock.as_fd()).await
+        host::write(Path::new(query::ZPOOL), &args, None, lock.as_fd()).await
     }
 
     async fn zfs(&self, args: Vec<String>, secret: Option<&Passphrase>, lock: &Writing) -> bool {
         let secret = secret.map(Passphrase::bytes);
-        host::write(Path::new(host::ZFS), &args, secret, lock.as_fd()).await
+        host::write(Path::new(query::ZFS), &args, secret, lock.as_fd()).await
     }
 
     async fn read(&self, query: Query) -> Run {
