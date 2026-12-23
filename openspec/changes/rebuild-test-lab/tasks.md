@@ -12,11 +12,12 @@
 
 ## 3. Independent scenarios
 
-- [ ] 3.1 Split the end-to-end run into scenarios that each start from a fresh guest.
+- [x] 3.1 Split the end-to-end run into scenarios that each start from a fresh guest.
 - [x] 3.2 Allow several scenarios at once with separate host ports.
 
 ## 4. Tooling and acceptance
 
 - [x] 4.1 Format and lint Python with `ruff`.
-- [ ] 4.2 Format and lint the remaining shell scripts with `shfmt` and `shellcheck` in `treefmt`.
-- [ ] 4.3 Carry over harness changes made for the lifecycle acceptance, repeat the full run and request review.
+- [x] 4.2 Format and lint the remaining shell scripts with `shfmt` and `shellcheck` in `treefmt`.
+- [x] 4.3 Carry over harness changes made for the lifecycle acceptance, repeat the full run and request review.
+- [ ] 4.4 After merge, archive the change and add its baseline spec.

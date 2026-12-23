@@ -28,6 +28,23 @@ Recorded on 2026-12-22 on an 8-core x86_64 host that also ran other builds and g
 - One earlier run reported a change below `/etc/systemd/system/timers.target.wants`. It did not recur after the image masked Debian's automatic package updates; the cause was not traced further.
 - `metrics` first missed the virtual floppy drive because it now runs seconds after boot. It waits for the drive.
 
+## Independent scenarios
+
+Recorded on 2026-12-23 in a container with KVM on a 12-core Proxmox VE host, two guests at a time. All 13 scenarios passed in one run, with 26 browser tests.
+
+| Scenario    | Time  | Browser scenario   | Time  |
+| ----------- | ----- | ------------------ | ----- |
+| `datasets`  | 13 s  | `e2e-interruption` | 28 s  |
+| `zfs`       | 13 s  | `e2e-keys`         | 35 s  |
+| `lifecycle` | 18 s  | `e2e-datasets`     | 39 s  |
+| `metrics`   | 20 s  | `e2e-lifecycle`    | 49 s  |
+| `helper`    | 25 s  | `e2e-maintenance`  | 106 s |
+| `pam`       | 40 s  | `e2e-explorer`     | 172 s |
+| `tasks`     | 156 s |                    |       |
+
+- `e2e-interruption` carries over the shell harness steps that stop the helper during a write with Ctrl-C, a closed terminal and SIGKILL.
+- The first run on this host failed in two places. Chromium crashed because the container had no font configuration; installing `fontconfig` and a font fixed it. `tasks` read a unit while it was still deactivating, because the probe only waited until it was no longer active. It now waits until the unit has stopped.
+
 ## Not covered
 
-An interrupted image build, a guest script started on another machine and withheld secrets were not provoked. The steps for a helper that stops during a write, added to the shell harness for the lifecycle acceptance, still need porting.
+An interrupted image build, a guest script started on another machine and withheld secrets were not provoked.
