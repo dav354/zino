@@ -196,3 +196,48 @@ async fn a_descendant_on_the_default_follows_a_new_local_value() {
     assert_eq!(status, StatusCode::OK, "{page}");
     assert!(page.contains("<li>tank/media/photos: on (Default), follows the change</li>"));
 }
+
+#[tokio::test]
+async fn every_way_to_disable_sync_carries_the_warning() {
+    let lab = start(Helper::Granting(Some(whole_tank())));
+    lab.edit(Query::Settable, |doc| {
+        set_source(doc, "tank", "sync", "disabled", "LOCAL", "-");
+        set_source(doc, "tank/media", "sync", "always", "LOCAL", "-");
+    });
+    let cookie = session(&lab.router).await;
+    let on = |change: &str| format!("dataset=tank%2Fmedia&{change}");
+    for (form, warned) in [
+        ("property=sync&action=set&value=disabled", true),
+        ("property=sync&action=inherit", true),
+        ("property=atime&action=set&value=off&sync=disabled", true),
+        ("property=sync&action=set&value=standard", false),
+        ("property=atime&action=set&value=off", false),
+    ] {
+        let (status, page) = lab
+            .post("/changes/property", Some(&cookie), &on(form))
+            .await;
+        assert_eq!(status, StatusCode::OK, "{form}: {page}");
+        assert!(page.contains("Review: "), "{form}");
+        let shown = page.contains("can lose the last seconds of writes");
+        assert_eq!(shown, warned, "{form}");
+    }
+    let (status, page) = lab
+        .post(
+            "/changes/property",
+            Some(&cookie),
+            &on("property=sync&action=set&value=off"),
+        )
+        .await;
+    assert_ne!(status, StatusCode::OK);
+    assert!(page.contains("It takes standard, always or disabled."));
+    let (status, page) = lab
+        .post(
+            "/changes/create",
+            Some(&cookie),
+            "dataset=tank%2Fmedia&name=scratch&preset=general&sync=disabled",
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(page.contains("can lose the last seconds of writes"));
+    assert!(page.contains("zfs create -o sync=disabled -- tank/media/scratch"));
+}

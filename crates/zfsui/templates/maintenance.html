@@ -8,6 +8,8 @@
 <p role="alert" data-reason="{{ outcome.reason }}">{{ problem }}</p>
 {% endif %} {% if let Some(message) = outcome.message %}
 <p>{{ message }}</p>
+{% endif %} {% if let Some(warning) = outcome.warning %}
+<p class="warning" role="note"><strong>Warning:</strong> {{ warning }}</p>
 {% endif %} {% if let Some(command) = outcome.command %}
 <p>Native command:</p>
 <pre data-command>{{ command }}</pre>

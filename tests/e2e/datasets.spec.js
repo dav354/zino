@@ -151,6 +151,19 @@ test("dataset changes stay inside the helper's subtree and match root", async ({
     ),
   ).toEqual({ value: "off", source: { type: "LOCAL", data: "-" } });
 
+  await previewProperty(page, "tank/media/photos", "sync", "disabled");
+  await expect(page.getByRole("note")).toContainText(
+    "can lose the last seconds of writes",
+  );
+  expect(
+    await applyProperty(
+      page,
+      "set sync=disabled on tank/media/photos",
+      "tank/media/photos",
+      "sync",
+    ),
+  ).toEqual({ value: "disabled", source: { type: "LOCAL", data: "-" } });
+
   await createAndReset(page, browser);
   await page.goto("/snapshots/tank/media@browser");
   await page.locator("#clone summary").click();

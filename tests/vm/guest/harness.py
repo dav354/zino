@@ -194,7 +194,7 @@ def reading(step, cli):
     columns = "name,guid,type,used,available,referenced,mounted,mountpoint,volsize"
     properties = "guid,compression,quota,encryption,keystatus,origin,encryptionroot,keyformat,keylocation"
     settable = (
-        "guid,compression,atime,recordsize,quota,reservation,volsize,volblocksize"
+        "guid,compression,atime,recordsize,sync,quota,reservation,volsize,volblocksize"
     )
     snapshots = "zfs list -jp -t snapshot -o name,guid,creation"
     sample = MEDIA / "docs/sample.txt"
@@ -234,7 +234,7 @@ class Drift:
     )
     PROPERTY = re.compile(
         r"[<>] tank/media(/[^\t]+)?\t"
-        r"(compression|atime|recordsize|quota|reservation|volsize|refreservation)\t.*"
+        r"(compression|atime|recordsize|sync|quota|reservation|volsize|refreservation)\t.*"
         r"|> tank/media/private\tkeylocation\t.*"
     )
     FEATURE = re.compile(

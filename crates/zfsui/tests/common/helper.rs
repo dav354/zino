@@ -240,6 +240,7 @@ pub fn settable(properties: &Run) -> Run {
         };
         props.insert("atime".into(), atime);
         props.insert("recordsize".into(), recordsize);
+        props.insert("sync".into(), property("standard", "DEFAULT"));
         props.insert("reservation".into(), property("0", "DEFAULT"));
     }
     ok(&serde_json::to_vec(&doc).unwrap())

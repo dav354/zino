@@ -25,7 +25,7 @@ const JOURNAL_FIELDS: &str = "--output-fields=MESSAGE,UNIT,MESSAGE_ID,_UID,_PID"
 const DATASET_COLUMNS: &str = "name,guid,type,used,available,referenced,mounted,mountpoint,volsize";
 const DATASET_PROPERTIES: &str = "guid,compression,quota,encryption,keystatus";
 const DEPENDENCIES: &str = "guid,origin,clones,userrefs,usedbysnapshots,encryptionroot";
-const SETTABLE: &str = "guid,compression,atime,recordsize,quota,reservation";
+const SETTABLE: &str = "guid,compression,atime,recordsize,sync,quota,reservation";
 /// Read by the helper before a large record size; not a [`Query`].
 pub const MAX_RECORDSIZE: &str = "/sys/module/zfs/parameters/zfs_max_recordsize";
 

@@ -176,3 +176,4 @@ Exercise concurrency, full filesystem, unavailable remote, missing mount, lost p
 | [0035](docs/decisions/0035-writes-survive-helper-restart.md)   | Accepted | Writes survive a helper restart                         |
 | [0036](docs/decisions/0036-functional-core-and-crates.md)      | Accepted | Functional core and internal crates                     |
 | [0037](docs/decisions/0037-metric-history.md)                  | Accepted | Metric history in fixed ring buffers                    |
+| [0038](docs/decisions/0038-sync-in-the-dataset-grant.md)       | Accepted | `sync` in the dataset grant                             |

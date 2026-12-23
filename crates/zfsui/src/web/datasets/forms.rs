@@ -77,6 +77,7 @@ pub(in crate::web) struct CreateInput {
     compression: Option<String>,
     atime: Option<String>,
     recordsize: Option<String>,
+    sync: Option<String>,
     quota: Option<String>,
     reservation: Option<String>,
     #[serde(default, deserialize_with = "checkbox")]
@@ -103,6 +104,7 @@ impl CreateInput {
             Setting::Compression => &self.compression,
             Setting::Atime => &self.atime,
             Setting::Recordsize => &self.recordsize,
+            Setting::Sync => &self.sync,
             Setting::Quota => &self.quota,
             Setting::Reservation => &self.reservation,
         }
@@ -404,6 +406,7 @@ pub(in crate::web) struct PropertyForm {
     compression: Option<String>,
     atime: Option<String>,
     recordsize: Option<String>,
+    sync: Option<String>,
     quota: Option<String>,
     reservation: Option<String>,
 }
@@ -427,6 +430,7 @@ impl PropertyForm {
             (Setting::Compression, &self.compression),
             (Setting::Atime, &self.atime),
             (Setting::Recordsize, &self.recordsize),
+            (Setting::Sync, &self.sync),
             (Setting::Quota, &self.quota),
             (Setting::Reservation, &self.reservation),
         ]

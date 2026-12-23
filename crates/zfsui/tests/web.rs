@@ -404,7 +404,7 @@ async fn snapshots_refresh_independently_of_the_cached_inventory() {
         .replace(query.clone(), snapshot_reply("depth-one"));
     let page = h.get(path, Some(&cookie)).await.body;
     assert!(page.contains("tank/media@daily"));
-    assert!(page.contains(r#"datetime="2026-12-20T17:45:06Z""#));
+    assert!(page.contains(r#"datetime="2026-12-23T18:42:46Z""#));
     assert!(!page.contains("No snapshots on this dataset."));
     h.recorder.edit(Query::DatasetList, |doc| {
         doc["datasets"]["tank/media"]["properties"]["guid"]["value"] = json!("42");

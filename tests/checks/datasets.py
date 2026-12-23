@@ -96,25 +96,37 @@ def check_report(report):
         equal(p.datasets("locked-status"), p.datasets("locked-after"))
 
     with expect("set and inherit only where applicable"):
-        p.succeed("set-compression", "set-atime", "set-recordsize", "set-quota")
         p.succeed(
-            "set-reservation", "volume-compression", "volume-reservation", "overrides"
+            "set-compression", "set-atime", "set-recordsize", "set-sync", "set-quota"
+        )
+        p.succeed(
+            "set-reservation",
+            "volume-compression",
+            "volume-sync",
+            "volume-reservation",
+            "overrides",
         )
         p.succeed(
             "mount-options",
             "inherit-compression",
             "inherit-atime",
             "inherit-recordsize",
+            "inherit-sync",
         )
         p.succeed(
             "clear-quota",
             "clear-reservation",
             "volume-clear",
             "volume-inherit",
+            "volume-inherit-sync",
             "restored",
         )
         refuses(
-            "volume-atime", "volume-recordsize", "volume-quota", "invalid-recordsize"
+            "volume-atime",
+            "volume-recordsize",
+            "volume-quota",
+            "invalid-recordsize",
+            "invalid-sync",
         )
         refuses("impossible-reservation", "inherit-quota", "inherit-reservation")
 
@@ -131,6 +143,7 @@ def check_report(report):
                 "compression": "zstd",
                 "atime": "off",
                 "recordsize": "1048576",
+                "sync": "disabled",
                 "quota": "134217728",
                 "reservation": "16777216",
             },
@@ -141,6 +154,8 @@ def check_report(report):
         equal(inherited, {"type": "INHERITED", "data": "tank/media"})
         equal(overrides["tank/media/local/child"]["compression"]["value"], "off")
         equal(overrides["tank/media-old"]["compression"]["value"], "lz4")
+        equal(overrides["tank/media/photos"]["sync"]["value"], "disabled")
+        equal(overrides["tank/media/volume"]["sync"]["value"], "always")
         equal(overrides["tank/media/volume"]["reservation"]["value"], "8388608")
 
     with expect("inherit restores the source; clearing a limit leaves a local zero"):

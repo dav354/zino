@@ -504,7 +504,7 @@ async fn the_property_form_starts_from_the_current_value_and_keeps_entries() {
     assert!(page.contains("/usr/sbin/zfs set -- compression={} demo-media/photos"));
     // Without a property the form offers all of them.
     let (_, all) = site.get(form).await;
-    assert_eq!(all.matches("No change, ").count(), 5, "{all}");
+    assert_eq!(all.matches("No change, ").count(), 6, "{all}");
     assert!(!all.contains(r#"name="action""#));
 
     // A refusal keeps every entry, names the property and offers no plan.

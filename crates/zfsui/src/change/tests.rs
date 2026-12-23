@@ -26,6 +26,7 @@ fn only_canonical_values_are_accepted() {
     for (setting, ok) in [
         (Compression, &["off", "on", "lz4", "zstd"][..]),
         (Atime, &["on", "off"]),
+        (Sync, &["standard", "always", "disabled"]),
         (Recordsize, &["512", "131072", "1048576"]),
         (Quota, &["none", "1", "134217728"]),
         (Reservation, &["none", "16777216"]),
@@ -37,6 +38,7 @@ fn only_canonical_values_are_accepted() {
     for (setting, bad) in [
         (Compression, &["gzip", "zstd-19", "LZ4", "", "lz4 "][..]),
         (Atime, &["yes", "relatime"]),
+        (Sync, &["on", "off", "Disabled"]),
         (Recordsize, &["256", "12345", "2097152", "2M", "100K", "-1"]),
         (
             Quota,

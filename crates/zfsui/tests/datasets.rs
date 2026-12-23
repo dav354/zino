@@ -210,7 +210,7 @@ async fn a_recursive_snapshot_is_previewed_and_applied_once_without_scripts() {
     let (status, page) = lab.post("/changes/apply", Some(&cookie), &body).await;
     assert_eq!(status, StatusCode::OK, "{page}");
     assert!(page.contains("Done: snapshot tank/media@daily and descendants"));
-    assert!(page.contains("<li>tank/media@daily, created 2026-12-20T17:45:06Z</li>"));
+    assert!(page.contains("<li>tank/media@daily, created 2026-12-23T18:42:46Z</li>"));
     assert_eq!(
         lab.root.commands(),
         [[

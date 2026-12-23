@@ -181,6 +181,7 @@ impl State {
         let default = match setting {
             Setting::Compression | Setting::Atime => "on",
             Setting::Recordsize => "131072",
+            Setting::Sync => "standard",
             Setting::Quota | Setting::Reservation => "0",
         };
         self.lineage(name)

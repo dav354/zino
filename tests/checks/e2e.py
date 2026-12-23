@@ -61,6 +61,7 @@ zfs snapshot -- tank/media@browser tank/media/photos@browser
 zfs inherit -- compression tank/media
 zfs set -- quota=none tank/media
 zfs set -- atime=off tank/media/photos
+zfs set -- sync=disabled tank/media/photos
 zfs create -o atime=off -o recordsize=1048576 -- tank/media/films
 zfs inherit -r -- atime tank/media
 zfs create -V 16777216 -b 16384 -- tank/media/vm-disk
@@ -71,6 +72,7 @@ zfs clone -- tank/media@browser tank/media/check
 < tank/media\tquota\t128M\tlocal
 > tank/media\tquota\tnone\tlocal
 > tank/media/photos\tatime\toff\tlocal
+> tank/media/photos\tsync\tdisabled\tlocal
 > tank/media/films\trecordsize\t1M\tlocal
 > tank/media/films\tatime\toff\tlocal
 < tank/media/films\tatime\toff\tlocal
@@ -85,6 +87,7 @@ op=dataset.snapshot dataset=tank/media/photos targets=1 result=done
 op=dataset.inherit dataset=tank/media property=compression result=done
 op=dataset.set dataset=tank/media property=quota result=done
 op=dataset.set dataset=tank/media/photos property=atime result=done
+op=dataset.set dataset=tank/media/photos property=sync result=done
 op=dataset.create dataset=tank/media/films type=filesystem result=done
 op=dataset.reset dataset=tank/media property=atime result=done
 op=dataset.create dataset=tank/media/vm-disk type=volume result=done

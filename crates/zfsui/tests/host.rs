@@ -344,10 +344,10 @@ fn the_settable_query_and_decoder_match_the_dataset_probe() {
     let keys = |name: &str| read[name].values.keys().copied().collect::<Vec<_>>();
     assert_eq!(
         keys("tank/media"),
-        [Compression, Atime, Recordsize, Quota, Reservation]
+        [Compression, Atime, Recordsize, Sync, Quota, Reservation]
     );
     // A volume reports `-` for the filesystem-only properties.
-    assert_eq!(keys("tank/media/volume"), [Compression, Reservation]);
+    assert_eq!(keys("tank/media/volume"), [Compression, Sync, Reservation]);
     // After clearing, the dataset probe saw a local zero.
     let cleared = common::dataset_probe("restored");
     let stdout = cleared["stdout"].as_str().unwrap().as_bytes();

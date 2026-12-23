@@ -888,6 +888,7 @@ pub(crate) struct Outcome {
     /// The stable code of `problem`, rendered as `data-reason`.
     pub(crate) reason: &'static str,
     pub(crate) message: Option<String>,
+    pub(crate) warning: Option<&'static str>,
     pub(crate) pool: String,
     /// Set for a dataset change; links back to the dataset instead of the pool.
     pub(crate) dataset: Option<String>,
@@ -954,6 +955,7 @@ impl Outcome {
             problem: None,
             reason: "",
             message: None,
+            warning: None,
             pool: pool.into(),
             dataset: None,
             apply: "/maintenance/apply",

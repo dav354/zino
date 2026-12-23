@@ -13,14 +13,16 @@ pub enum Setting {
     Compression,
     Atime,
     Recordsize,
+    Sync,
     Quota,
     Reservation,
 }
 
-pub const SETTINGS: [Setting; 5] = [
+pub const SETTINGS: [Setting; 6] = [
     Setting::Compression,
     Setting::Atime,
     Setting::Recordsize,
+    Setting::Sync,
     Setting::Quota,
     Setting::Reservation,
 ];
@@ -31,6 +33,7 @@ impl Setting {
             Self::Compression => "compression",
             Self::Atime => "atime",
             Self::Recordsize => "recordsize",
+            Self::Sync => "sync",
             Self::Quota => "quota",
             Self::Reservation => "reservation",
         }
@@ -42,12 +45,12 @@ impl Setting {
 
     /// Whether a filesystem (`false`) or volume (`true`) has this property.
     pub fn applies(self, volume: bool) -> bool {
-        !volume || matches!(self, Self::Compression | Self::Reservation)
+        !volume || matches!(self, Self::Compression | Self::Sync | Self::Reservation)
     }
 
     /// Quota and reservation are cleared with `none`, never inherited.
     pub fn inheritable(self) -> bool {
-        matches!(self, Self::Compression | Self::Atime | Self::Recordsize)
+        !matches!(self, Self::Quota | Self::Reservation)
     }
 
     /// The canonical form of an accepted value, or `None`. Sizes become decimal bytes.
@@ -58,6 +61,9 @@ impl Setting {
                 matches!(input, "off" | "on" | "lz4" | "zstd").then(|| input.to_owned())
             }
             Self::Atime => matches!(input, "on" | "off").then(|| input.to_owned()),
+            Self::Sync => {
+                matches!(input, "standard" | "always" | "disabled").then(|| input.to_owned())
+            }
             Self::Recordsize => size
                 .filter(|n| n.is_power_of_two() && (512..=MAX_RECORDSIZE).contains(n))
                 .map(|n| n.to_string()),

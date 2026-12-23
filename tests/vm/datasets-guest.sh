@@ -55,7 +55,7 @@ zfs unload-key tank/locked
 zpool sync
 
 zfs=/usr/sbin/zfs
-props=(get -jp -t 'filesystem,volume' 'guid,compression,atime,recordsize,quota,reservation')
+props=(get -jp -t 'filesystem,volume' 'guid,compression,atime,recordsize,sync,quota,reservation')
 snaps=(list -jp -t snapshot -o 'name,guid,creation')
 for user in alice root; do
     probe "properties-$user" "$user" "$zfs" "${props[@]}"
@@ -87,9 +87,11 @@ probe missing alice "$zfs" "${snaps[@]}" -r -- tank/missing
 probe set-compression root "$zfs" set -- compression=zstd tank/media
 probe set-atime root "$zfs" set -- atime=off tank/media
 probe set-recordsize root "$zfs" set -- recordsize=1048576 tank/media
+probe set-sync root "$zfs" set -- sync=disabled tank/media
 probe set-quota root "$zfs" set -- quota=134217728 tank/media
 probe set-reservation root "$zfs" set -- reservation=16777216 tank/media
 probe volume-compression root "$zfs" set -- compression=lz4 tank/media/volume
+probe volume-sync root "$zfs" set -- sync=always tank/media/volume
 probe volume-reservation root "$zfs" set -- reservation=8388608 tank/media/volume
 probe overrides alice "$zfs" "${props[@]}"
 probe mount-options alice /usr/bin/findmnt -no OPTIONS /mnt/media
@@ -97,16 +99,18 @@ probe volume-atime root "$zfs" set -- atime=off tank/media/volume
 probe volume-recordsize root "$zfs" set -- recordsize=4096 tank/media/volume
 probe volume-quota root "$zfs" set -- quota=16777216 tank/media/volume
 probe invalid-recordsize root "$zfs" set -- recordsize=12345 tank/media
+probe invalid-sync root "$zfs" set -- sync=off tank/media
 probe impossible-reservation root "$zfs" set -- reservation=2147483648 tank/media
 probe legacy-compression root "$zfs" set -- compression=zstd other
 probe legacy-recordsize root "$zfs" set -- recordsize=1048576 other
-for prop in compression atime recordsize quota reservation; do
+for prop in compression atime recordsize sync quota reservation; do
     probe "inherit-$prop" root "$zfs" inherit -- "$prop" tank/media
 done
 probe clear-quota root "$zfs" set -- quota=none tank/media
 probe clear-reservation root "$zfs" set -- reservation=none tank/media
 probe volume-clear root "$zfs" set -- reservation=none tank/media/volume
 probe volume-inherit root "$zfs" inherit -- compression tank/media/volume
+probe volume-inherit-sync root "$zfs" inherit -- sync tank/media/volume
 probe restored alice "$zfs" "${props[@]}"
 probe rename root "$zfs" rename tank/media/photos tank/media/renamed
 probe replace root "$zfs" create tank/media/photos

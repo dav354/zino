@@ -72,7 +72,7 @@ fn display(setting: Setting, value: &str) -> String {
     match setting {
         Setting::Quota | Setting::Reservation if value == "0" => "none".into(),
         Setting::Quota | Setting::Reservation | Setting::Recordsize => size(value),
-        Setting::Compression | Setting::Atime => value.into(),
+        Setting::Compression | Setting::Atime | Setting::Sync => value.into(),
     }
 }
 

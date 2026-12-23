@@ -29,6 +29,8 @@ pub(crate) struct Preview {
     pub(crate) state_title: &'static str,
     pub(crate) state: Vec<String>,
     pub(crate) message: String,
+    /// A risk the operator accepts with Apply.
+    pub(crate) warning: Option<&'static str>,
     pub(crate) command: Option<String>,
 }
 
@@ -115,6 +117,7 @@ pub(crate) async fn maintenance(
         state_title: "Observed state",
         state,
         message: op.effect().into(),
+        warning: None,
         command: Some(format!("{ZPOOL} {}", op.args(pool).join(" "))),
     };
     Ok((preview, observed))
@@ -361,6 +364,7 @@ pub(crate) fn unsupported(setting: Setting, value: &str) -> String {
     let takes = match setting {
         Setting::Compression => "off, on, lz4 or zstd",
         Setting::Atime => "on or off",
+        Setting::Sync => "standard, always or disabled",
         Setting::Recordsize => "a power of two from 512 to 1M",
         Setting::Quota | Setting::Reservation => {
             "a whole number of bytes, a size such as 500G or 1.5T, or none"
@@ -526,6 +530,7 @@ pub(crate) async fn change(runner: &impl Runner, work: &Work) -> Result<Preview,
             .chain(notes)
             .collect::<Vec<_>>()
             .join(" "),
+        warning: warning(work),
         command: work.commands(),
     })
 }
@@ -654,12 +659,35 @@ fn explain(work: &Work) -> String {
     }
 }
 
+/// `sync=disabled`, chosen or inherited, breaks a promise to programs.
+fn warning(work: &Work) -> Option<&'static str> {
+    let disabled = |setting: &Setting, value: Option<&str>| {
+        *setting == Setting::Sync && value == Some("disabled")
+    };
+    let risky = match work {
+        Work::Property(plans) => plans
+            .iter()
+            .any(|plan| disabled(&plan.setting, plan.expected().0.as_deref())),
+        Work::Create { plan, .. } => plan
+            .properties
+            .iter()
+            .any(|(setting, value)| disabled(setting, Some(value))),
+        _ => false,
+    };
+    risky.then_some(
+        "With sync=disabled, a crash or power failure can lose the last seconds of writes that programs were told are safe. Databases, virtual machines and NFS clients can end up damaged. The pool itself stays consistent.",
+    )
+}
+
 fn property_meaning(plan: &PropertyChange) -> String {
     let effect = match plan.setting {
         Setting::Compression => {
             "Only data written afterwards uses the new compression; existing blocks are not recompressed."
         }
         Setting::Atime => "Controls whether reads update file access times.",
+        Setting::Sync => {
+            "Decides when a write that a program wants on stable storage counts as done. It takes effect at once, also for open files."
+        }
         Setting::Recordsize => {
             "Applies to files created afterwards; existing files keep their record size."
         }

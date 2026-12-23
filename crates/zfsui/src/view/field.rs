@@ -69,6 +69,13 @@ pub(super) fn options(setting: Setting) -> Vec<(String, String)> {
     match setting {
         Setting::Compression => same(&["off", "on", "lz4", "zstd"]),
         Setting::Atime => same(&["on", "off"]),
+        Setting::Sync => [
+            ("standard", "standard, as programs ask"),
+            ("always", "always, slow without a log device"),
+            ("disabled", "disabled, can lose confirmed writes"),
+        ]
+        .map(|(value, label)| (value.to_owned(), label.to_owned()))
+        .into(),
         Setting::Recordsize => block_sizes(
             1 << 20,
             &[
@@ -87,6 +94,7 @@ pub(super) fn hint(setting: Setting) -> &'static str {
         Setting::Compression => "Applies to data written later.",
         Setting::Atime => "Records each read as an access time.",
         Setting::Recordsize => "Largest block of a file. Applies to new files.",
+        Setting::Sync => "When a write counts as safely stored.",
         Setting::Quota => "Limit including snapshots, for example 500G or 1.5T. none removes it.",
         Setting::Reservation => "Guaranteed space, for example 100G. none removes it.",
     }
