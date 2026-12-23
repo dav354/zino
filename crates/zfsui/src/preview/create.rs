@@ -1,6 +1,6 @@
 //! Creation presets propose form values; only the operator's final choices reach the helper.
 
-use super::{Refusal, Refused, Work, missing, read_failed, refuse, source};
+use super::{Refusal, Refused, Work, missing, read_failed, refuse, source, unsupported};
 use crate::change::{Create, DEFAULT_VOLBLOCKSIZE, Setting, Target, Volume};
 use crate::dataset::{self, DatasetKind};
 use crate::host::{Query, Runner};
@@ -59,6 +59,13 @@ pub(crate) async fn create(
     let listed = dataset::list(runner.run(Query::DatasetList).await.capture())
         .map_err(|e| read_failed("datasets", e))?;
     let dataset = listed.get(parent).ok_or_else(|| missing(parent))?;
+    let properties = properties
+        .into_iter()
+        .map(|(setting, value)| match setting.canonical(&value) {
+            Some(value) => Ok((setting, value)),
+            None => Err(refuse(Refused::Invalid, unsupported(setting, &value))),
+        })
+        .collect::<Result<_, _>>()?;
     let mut plan = Create {
         parent: Target {
             name: parent.into(),
@@ -77,7 +84,7 @@ pub(crate) async fn create(
         ));
     }
     if preset.block_size.is_some() != volume.is_some() || !plan.well_formed() {
-        return Err(refuse(Refused::Invalid, "Use one valid child name and supported property values. Volume size must be a positive multiple of the block size (a power of two from 512 to 131072 bytes).".into()));
+        return Err(refuse(Refused::Invalid, "Use one valid child name and supported property values. Volume size must be a positive multiple of the block size (a power of two from 512 to 128K).".into()));
     }
     let conflict = |problem| refuse(Refused::Conflict, problem);
     if !matches!(dataset.kind, DatasetKind::Filesystem { .. }) {

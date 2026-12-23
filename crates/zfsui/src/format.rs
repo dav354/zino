@@ -32,6 +32,51 @@ pub fn iec(bytes: u64) -> String {
     format!("{value:.1} {}", UNITS[unit])
 }
 
+const PREFIXES: &str = "KMGTPE";
+
+/// An exact size in the shortest binary unit, e.g. `3T`; [`size_bytes`] reads it back.
+pub(crate) fn size(bytes: u64) -> String {
+    let power = (bytes.trailing_zeros() / 10).min(6) as usize;
+    match power.checked_sub(1).and_then(|i| PREFIXES.chars().nth(i)) {
+        Some(prefix) if bytes > 0 => format!("{}{prefix}", bytes >> (10 * power)),
+        _ => bytes.to_string(),
+    }
+}
+
+/// Bytes from `1024`, `500G`, `1.5 TiB` or `16k`. Units are binary, as in OpenZFS.
+/// A fraction that is not a whole number of bytes is refused, never rounded.
+pub(crate) fn size_bytes(text: &str) -> Option<u64> {
+    let text = text.trim();
+    let end = text
+        .find(|c: char| !c.is_ascii_digit() && c != '.')
+        .unwrap_or(text.len());
+    let (number, unit) = text.split_at(end);
+    let unit = unit.trim_start().to_ascii_uppercase();
+    let power = match unit.chars().next() {
+        None => 0,
+        Some(_) if unit == "B" => 0,
+        Some(prefix) if matches!(&unit[prefix.len_utf8()..], "" | "B" | "IB") => {
+            PREFIXES.find(prefix)? + 1
+        }
+        Some(_) => return None,
+    };
+    let (whole, fraction) = match number.split_once('.') {
+        Some((whole, fraction)) if (1..=12).contains(&fraction.len()) => (whole, fraction),
+        Some(_) => return None,
+        None => (number, ""),
+    };
+    let digits = |s: &str| s.bytes().all(|b| b.is_ascii_digit());
+    if whole.is_empty() || !digits(whole) || !digits(fraction) {
+        return None;
+    }
+    let scale = 10u128.pow(u32::try_from(fraction.len()).ok()?);
+    let value: u128 = format!("{whole}{fraction}").parse().ok()?;
+    let bytes = value.checked_mul(1 << (10 * power))?;
+    (bytes % scale == 0)
+        .then(|| u64::try_from(bytes / scale).ok())
+        .flatten()
+}
+
 /// UTC timestamp with second precision.
 pub fn rfc3339(time: SystemTime) -> String {
     let secs = time.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
@@ -63,6 +108,59 @@ mod tests {
         assert_eq!(iec(125_952), "123.0 KiB");
         assert_eq!(iec(1_006_632_960), "960.0 MiB");
         assert_eq!(iec(u64::MAX), "16.0 EiB");
+    }
+
+    #[test]
+    fn sizes_are_exact_in_both_directions() {
+        for (text, bytes) in [
+            ("0", 0),
+            ("512", 512),
+            ("512B", 512),
+            ("16k", 16 << 10),
+            ("500G", 500 << 30),
+            ("500GB", 500 << 30),
+            (" 1.5 TiB ", 1_649_267_441_664),
+            ("0.5K", 512),
+            ("18446744073709551615", u64::MAX),
+        ] {
+            assert_eq!(size_bytes(text), Some(bytes), "{text}");
+        }
+        for text in [
+            "",
+            "K",
+            ".5K",
+            "1.",
+            "1..5K",
+            "1.5",
+            "0.1K",
+            "-1",
+            "+1",
+            "1e3",
+            "1X",
+            "1KK",
+            "1Ki",
+            "16E",
+            "1,5T",
+            "1 000",
+            "18446744073709551616",
+            "1.0000000000000K",
+            "１K",
+            "1µ",
+            "999999999999999999999999999999999999999E",
+        ] {
+            assert_eq!(size_bytes(text), None, "{text}");
+        }
+        for (bytes, text) in [
+            (0, "0"),
+            (1000, "1000"),
+            (1536, "1536"),
+            (3 << 40, "3T"),
+            (1 << 20, "1M"),
+            (1 << 63, "8E"),
+        ] {
+            assert_eq!(size(bytes), text);
+            assert_eq!(size_bytes(text), Some(bytes));
+        }
     }
 
     #[test]

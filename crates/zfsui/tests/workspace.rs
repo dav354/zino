@@ -239,7 +239,7 @@ async fn the_creation_form_keeps_entered_values_without_scripts() {
         r#"value="films""#,
         r#"<option value="" selected>Inherit lz4</option>"#,
         r#"<option value="on" selected>on</option>"#,
-        r#"<option value="1048576" selected>1.0 MiB</option>"#,
+        r#"<option value="1048576" selected>1M, large files</option>"#,
         r#"name="preset" value="media""#,
     ] {
         assert!(media.contains(kept), "{kept}: {media}");
@@ -255,7 +255,7 @@ async fn the_creation_form_keeps_entered_values_without_scripts() {
     let (status, page) = lab.post("/changes/create", Some(&cookie), taken).await;
     assert_eq!(status, StatusCode::CONFLICT);
     assert!(page.contains("Already exists: tank/media/photos"));
-    assert!(page.contains(r#"value="photos""#) && page.contains(r#"value="1073741824""#));
+    assert!(page.contains(r#"value="photos""#) && page.contains(r#"value="1G""#));
     assert!(page.contains("checked") && !page.contains(r#"name="plan""#));
 
     // The review leads back to the same values.

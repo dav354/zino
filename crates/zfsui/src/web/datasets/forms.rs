@@ -4,6 +4,7 @@ use super::review::{prepare, present, review};
 use crate::change::{SETTINGS, Setting, Volume};
 use crate::dataset::{self, DatasetKind};
 use crate::discovery::Discovery;
+use crate::format::size_bytes;
 use crate::helper::Grant;
 use crate::host::{Query, Runner};
 use crate::messages::{self, Kind};
@@ -141,9 +142,9 @@ impl CreateInput {
         }
         let block_size = match self.volblocksize.as_deref() {
             None | Some("") => None,
-            Some(value) => Some(value.parse().ok()?),
+            Some(value) => Some(size_bytes(value)?),
         };
-        let size = self.size.as_deref()?.parse().ok()?;
+        let size = size_bytes(self.size.as_deref()?)?;
         Some(Some(Volume { size, block_size }))
     }
 
@@ -155,7 +156,7 @@ impl CreateInput {
         let Some((preset, volume)) = preset.and_then(|p| Some((p, self.volume(&p)?))) else {
             return Err(preview::refuse(
                 Refused::Invalid,
-                "Invalid preset or volume size. Use decimal bytes. Nothing was planned.".into(),
+                "Invalid preset or volume size. Use whole bytes or a size such as 40G. Nothing was planned.".into(),
             ));
         };
         let properties = SETTINGS

@@ -317,6 +317,22 @@ pub(crate) async fn snapshot(
 
 pub(crate) use crate::change::PropertyAction as Action;
 
+/// Why `value` cannot be planned, with what the property takes.
+pub(crate) fn unsupported(setting: Setting, value: &str) -> String {
+    let takes = match setting {
+        Setting::Compression => "off, on, lz4 or zstd",
+        Setting::Atime => "on or off",
+        Setting::Recordsize => "a power of two from 512 to 1M",
+        Setting::Quota | Setting::Reservation => {
+            "a whole number of bytes, a size such as 500G or 1.5T, or none"
+        }
+    };
+    format!(
+        "{value:?} is not a supported value for {}. It takes {takes}.",
+        setting.name()
+    )
+}
+
 pub(crate) async fn property(
     runner: &impl Runner,
     dataset: &str,
@@ -324,21 +340,20 @@ pub(crate) async fn property(
     action: Action,
 ) -> Result<PropertyChange, Refusal> {
     let bad = |text: String| refuse(Refused::Invalid, text);
-    match &action {
-        Action::Set(v) if setting.canonical(v).is_none() => {
-            return Err(bad(format!(
-                "{v:?} is not a supported value for {}.",
-                setting.name()
-            )));
-        }
+    let action = match action {
+        Action::Set(v) => Action::Set(
+            setting
+                .canonical(&v)
+                .ok_or_else(|| bad(unsupported(setting, &v)))?,
+        ),
         Action::Inherit | Action::Reset if !setting.inheritable() => {
             return Err(bad(format!(
                 "{} is cleared with none, never inherited.",
                 setting.name()
             )));
         }
-        _ => {}
-    }
+        inherited => inherited,
+    };
     let settable = dataset::settable(runner.run(Query::Settable).await.capture())
         .map_err(|e| read_failed("dataset properties", e))?;
     if !settable.contains_key(dataset) {

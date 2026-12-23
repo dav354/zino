@@ -1,12 +1,7 @@
 <label
   ><span>{{ field.name }}</span>
   {% if field.choices.is_empty() %}
-  <input
-    name="{{ field.name }}"
-    value="{{ field.value }}"
-    inputmode="numeric"
-    autocomplete="off"
-  />
+  <input name="{{ field.name }}" value="{{ field.value }}" autocomplete="off" />
   {% else %}
   <select name="{{ field.name }}">
     {% for choice in field.choices %} {% if choice.selected %}

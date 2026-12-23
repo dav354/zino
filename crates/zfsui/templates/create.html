@@ -52,14 +52,8 @@
   {% if input.preset.block_size.is_some() %}
   <label
     ><span>Volume size</span>
-    <input
-      name="size"
-      value="{{ input.size }}"
-      required
-      inputmode="numeric"
-      autocomplete="off"
-    />
-    <small>In bytes, a multiple of the block size.</small></label
+    <input name="size" value="{{ input.size }}" required autocomplete="off" />
+    <small>For example 40G. A multiple of the block size.</small></label
   >
   {% endif %} {% for field in common %} {% include "field.html" %} {% endfor %}
   {% if input.preset.block_size.is_none() %}

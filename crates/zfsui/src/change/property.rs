@@ -2,6 +2,7 @@
 
 use super::{LARGE_BLOCK, MAX_RECORDSIZE, in_subtree};
 use crate::dataset::{Settable, Source, valid_name};
+use crate::format::size_bytes;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -49,25 +50,20 @@ impl Setting {
         matches!(self, Self::Compression | Self::Atime | Self::Recordsize)
     }
 
-    /// The canonical form of an accepted value, or `None`.
+    /// The canonical form of an accepted value, or `None`. Sizes become decimal bytes.
     pub fn canonical(self, input: &str) -> Option<String> {
-        let bytes = || {
-            input
-                .bytes()
-                .all(|b| b.is_ascii_digit())
-                .then(|| input.parse::<u64>().ok())
-                .flatten()
-                .filter(|n| *n > 0 && n.to_string() == input)
-        };
-        let ok = match self {
-            Self::Compression => matches!(input, "off" | "on" | "lz4" | "zstd"),
-            Self::Atime => matches!(input, "on" | "off"),
-            Self::Recordsize => {
-                bytes().is_some_and(|n| n.is_power_of_two() && (512..=MAX_RECORDSIZE).contains(&n))
+        let size = size_bytes(input).filter(|n| *n > 0);
+        match self {
+            Self::Compression => {
+                matches!(input, "off" | "on" | "lz4" | "zstd").then(|| input.to_owned())
             }
-            Self::Quota | Self::Reservation => input == "none" || bytes().is_some(),
-        };
-        ok.then(|| input.to_owned())
+            Self::Atime => matches!(input, "on" | "off").then(|| input.to_owned()),
+            Self::Recordsize => size
+                .filter(|n| n.is_power_of_two() && (512..=MAX_RECORDSIZE).contains(n))
+                .map(|n| n.to_string()),
+            Self::Quota | Self::Reservation if input == "none" => Some(input.to_owned()),
+            Self::Quota | Self::Reservation => size.map(|n| n.to_string()),
+        }
     }
 
     /// How OpenZFS reports an accepted value with `-p`.

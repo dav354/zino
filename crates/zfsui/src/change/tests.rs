@@ -37,13 +37,10 @@ fn only_canonical_values_are_accepted() {
     for (setting, bad) in [
         (Compression, &["gzip", "zstd-19", "LZ4", "", "lz4 "][..]),
         (Atime, &["yes", "relatime"]),
-        (
-            Recordsize,
-            &["256", "12345", "2097152", "128K", "0131072", "-1"],
-        ),
+        (Recordsize, &["256", "12345", "2097152", "2M", "100K", "-1"]),
         (
             Quota,
-            &["0", "-5", "01", "1G", "18446744073709551616", "inherit"],
+            &["0", "-5", "1.1G", "0x10", "18446744073709551616", "inherit"],
         ),
         (Reservation, &["", "none ", "1e6"]),
     ] {
@@ -54,6 +51,29 @@ fn only_canonical_values_are_accepted() {
     assert!(!Quota.inheritable() && !Reservation.inheritable());
     assert_eq!(Quota.native("none"), "0");
     assert_eq!(Recordsize.feature("1048576"), Some("feature@large_blocks"));
+    // People may use units; a plan for the helper holds decimal bytes only.
+    for (value, bytes) in [
+        ("128K", "131072"),
+        ("0131072", "131072"),
+        ("1 MiB", "1048576"),
+    ] {
+        assert_eq!(Recordsize.canonical(value).as_deref(), Some(bytes));
+    }
+    assert_eq!(Quota.canonical("1.5T").as_deref(), Some("1649267441664"));
+    let target = Row {
+        name: "tank".into(),
+        guid: "1".into(),
+        value: "0".into(),
+        source: Source::Default,
+    };
+    let quota = |value: &str| PropertyChange {
+        dataset: "tank".into(),
+        setting: Quota,
+        action: PropertyAction::Set(value.into()),
+        rows: vec![target.clone()],
+    };
+    assert!(quota("1024").well_formed());
+    assert!(!quota("1K").well_formed() && !quota("01024").well_formed());
     assert_eq!(Recordsize.feature("131072"), None);
     assert_eq!(Compression.feature("on"), None);
 }
