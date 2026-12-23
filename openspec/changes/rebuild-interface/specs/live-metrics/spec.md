@@ -2,7 +2,7 @@
 
 ### Requirement: Metric history in memory
 
-`serve` SHALL keep averages and peaks of CPU, ARC, disk and network load for an hour, 6 hours, a day, a week and a month in a fixed amount of memory and SHALL offer them to signed-in sessions.
+`serve` SHALL keep averages and peaks of CPU, memory, disk and network load for an hour, 6 hours, a day, a week and a month in a fixed amount of memory and SHALL offer them to signed-in sessions.
 
 #### Scenario: Open the dashboard later
 
@@ -23,6 +23,11 @@
 
 - **WHEN** `serve` restarts
 - **THEN** the history starts empty and says since when it measures
+
+#### Scenario: Memory with a large ARC
+
+- **WHEN** the ARC holds most of the memory
+- **THEN** the memory chart shows the ARC apart from other used memory and names the free rest and the ARC limits
 
 ## MODIFIED Requirements
 
