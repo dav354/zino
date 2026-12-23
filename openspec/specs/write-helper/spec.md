@@ -8,7 +8,7 @@ Which local account the foreground helper serves and how it checks each requeste
 
 ### Requirement: Helper for the invoking account only
 
-`zino helper` SHALL run in the foreground under `sudo`, serve only the account that invoked it over a local socket, persist nothing and refuse to serve root.
+`zino helper` SHALL run in the foreground under `sudo`, serve only the account that invoked it over a local socket, keep no state outside `/run` and refuse to serve root.
 
 #### Scenario: Started through sudo
 
@@ -42,7 +42,7 @@ The helper SHALL accept only versioned, allowlisted operations, validate the tar
 #### Scenario: Read-only helper
 
 - **WHEN** the helper was started with `--read-only`
-- **THEN** it answers `hello` and refuses every operation
+- **THEN** it answers `hello` and disk readings, and refuses every operation that changes something
 
 ### Requirement: Explicit dataset write scope
 

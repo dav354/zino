@@ -1,6 +1,6 @@
 # Apply properties to existing files
 
-**Status: approved for 0.4.** Follows the [rebuilt interface](../rebuild-interface/proposal.md).
+**Status: implemented for [0.4](../../../../ROADMAP.md#04--interface-and-native-file-sharing), merged and archived.** See the [evidence](evidence.md). Follows the [rebuilt interface](../../rebuild-interface/proposal.md).
 
 ## Why
 
@@ -9,7 +9,7 @@ New compression or a new record size applies only to new blocks. Existing files 
 ## What Changes
 
 - Offer to include existing files when changing `compression` or `recordsize`, and to rewrite files at any time.
-- Run the work in the helper, show its step in the task panel and let the operator stop it ([ADR 0043](../../../docs/decisions/0043-work-on-existing-files.md)).
+- Run the work in the helper, show its step in the task panel and let the operator stop it ([ADR 0043](../../../../docs/decisions/0043-work-on-existing-files.md)).
 - Not in this change: rebalancing across vdevs as its own assistant, a percentage for `zfs rewrite`, and datasets with children.
 
 ## Capabilities

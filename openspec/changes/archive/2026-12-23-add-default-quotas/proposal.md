@@ -1,6 +1,6 @@
 # Set default quotas for users and groups
 
-**Status: approved for 0.4.** Follows the [rebuilt interface](../rebuild-interface/proposal.md).
+**Status: implemented for [0.4](../../../../ROADMAP.md#04--interface-and-native-file-sharing), merged and archived.** See the [evidence](evidence.md). Follows the [rebuilt interface](../../rebuild-interface/proposal.md).
 
 ## Why
 
@@ -9,7 +9,7 @@ On a shared filesystem one user can fill the pool. Until OpenZFS 2.4 a limit had
 ## What Changes
 
 - Show and change `defaultuserquota` and `defaultgroupquota` on filesystems, where OpenZFS has them.
-- Let the helper set both within the dataset grant ([ADR 0040](../../../docs/decisions/0040-default-quotas-in-the-dataset-grant.md)).
+- Let the helper set both within the dataset grant ([ADR 0040](../../../../docs/decisions/0040-default-quotas-in-the-dataset-grant.md)).
 - Not in this change: quotas for single users, limits on the number of files, project quotas and the use per user.
 
 ## Capabilities

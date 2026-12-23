@@ -1,6 +1,6 @@
 # Rebuild the guest lab in Python
 
-**Status: scope approved. Developed on its own branch; merge after the [dataset lifecycle acceptance](../add-dataset-lifecycle/tasks.md), which still uses the shell harness.**
+**Status: implemented for [0.3](../../../../ROADMAP.md#engineering-baseline-by-milestone), merged and archived.** See the [evidence](evidence.md).
 
 ## Why
 

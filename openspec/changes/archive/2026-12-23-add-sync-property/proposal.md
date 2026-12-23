@@ -1,6 +1,6 @@
 # Change `sync` in the browser
 
-**Status: approved for 0.4.** Follows the [rebuilt interface](../rebuild-interface/proposal.md).
+**Status: implemented for [0.4](../../../../ROADMAP.md#04--interface-and-native-file-sharing), merged and archived.** See the [evidence](evidence.md). Follows the [rebuilt interface](../../rebuild-interface/proposal.md).
 
 ## Why
 
@@ -10,7 +10,7 @@ Operators set `sync` for databases, virtual machines and NFS, and need to see wh
 
 - Show `sync` with its source and offer it in the property dialog and under **Advanced** when creating a dataset.
 - Warn in the review, in the browser and in `zino plan`, when the result is `disabled`.
-- Let the helper set and inherit `sync` within the dataset grant ([ADR 0038](../../../docs/decisions/0038-sync-in-the-dataset-grant.md)).
+- Let the helper set and inherit `sync` within the dataset grant ([ADR 0038](../../../../docs/decisions/0038-sync-in-the-dataset-grant.md)).
 - Not in this change: log devices, `logbias` and facts about power-loss protection.
 
 ## Capabilities

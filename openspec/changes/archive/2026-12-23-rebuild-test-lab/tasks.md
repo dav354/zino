@@ -20,4 +20,4 @@
 - [x] 4.1 Format and lint Python with `ruff`.
 - [x] 4.2 Format and lint the remaining shell scripts with `shfmt` and `shellcheck` in `treefmt`.
 - [x] 4.3 Carry over harness changes made for the lifecycle acceptance, repeat the full run and request review.
-- [ ] 4.4 After merge, archive the change and add its baseline spec.
+- [x] 4.4 After merge, archive the change and add its baseline spec.
