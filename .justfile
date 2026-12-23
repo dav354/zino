@@ -12,6 +12,10 @@ check:
     cargo test --locked --workspace
     python3 tests/fixtures/check.py
 
+[doc('Check dependencies for known vulnerabilities; downloads the RustSec database')]
+audit:
+    cargo audit
+
 [doc('Line coverage of the workspace tests')]
 cov:
     cargo llvm-cov --locked --workspace --summary-only
