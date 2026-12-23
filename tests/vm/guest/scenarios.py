@@ -255,6 +255,11 @@ class Lifecycle(Granted):
         shutil.chown(docs, "alice", "alice")
         (docs / "closed").mkdir()
         (docs / "closed/file").touch()
+        # Open to everyone, but below a directory that only root can enter.
+        (docs / "private").mkdir(mode=0o700)
+        (docs / "private/open").mkdir()
+        (docs / "private/open").chmod(0o777)
+        (docs / "private/open/file").touch()
         (docs / "sample.txt").write_text("before\n")
         saved = docs / "remove-me"
         saved.write_text("saved report\n")

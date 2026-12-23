@@ -64,12 +64,13 @@ pub(super) fn own_groups() -> io::Result<Vec<u32>> {
     Ok(groups)
 }
 
-/// Whether `peer` could create a file in `dir` itself (ADR 0025).
+/// Whether `peer` could reach `path`, which is `dir`, and create a file there itself (ADR 0025).
 ///
 /// A scoped thread takes the peer's groups and file-system IDs through raw system
-/// calls, which change only that thread, then asks the kernel with `faccessat2`.
+/// calls, which change only that thread, then walks the path and asks the kernel with
+/// `faccessat2`.
 /// Leaving UID 0 drops that thread's capability to override file permissions.
-fn may_create(dir: &File, peer: &Peer) -> Result<(), Reason> {
+fn may_create(dir: &File, path: &str, peer: &Peer) -> Result<(), Reason> {
     let groups = peer.groups.as_deref().ok_or(Reason::TargetNotWritable)?;
     let mut wanted = groups.to_vec();
     wanted.sort_unstable();
@@ -96,6 +97,12 @@ fn may_create(dir: &File, peer: &Peer) -> Result<(), Reason> {
                 {
                     return false;
                 }
+                // The descriptor came from root, so it says nothing about the directories above.
+                let reached = open(AT_FDCWD, path, PATH | DIRECTORY, RESOLVE_NO_SYMLINKS, 0)
+                    .and_then(|found| Ok(same_file(&found.metadata()?, &dir.metadata()?)));
+                if !reached.unwrap_or(false) {
+                    return false;
+                }
                 libc::syscall(
                     libc::SYS_faccessat2,
                     fd,
@@ -108,6 +115,10 @@ fn may_create(dir: &File, peer: &Peer) -> Result<(), Reason> {
         check.join().unwrap_or(false)
     });
     allowed.then_some(()).ok_or(Reason::TargetNotWritable)
+}
+
+fn same_file(a: &Metadata, b: &Metadata) -> bool {
+    (a.dev(), a.ino()) == (b.dev(), b.ino())
 }
 
 fn open(dir: RawFd, name: &str, flags: u64, resolve: u64, mode: u64) -> io::Result<File> {
@@ -238,6 +249,10 @@ fn live_directory(loc: &str, names: &RestoreNames<'_>) -> Result<(File, File), R
     Ok((live, dir))
 }
 
+fn target_path(loc: &str, names: &RestoreNames<'_>) -> String {
+    format!("{}/{}", loc.trim_end_matches('/'), names.directory)
+}
+
 fn inspect(
     input: &RestoreInput,
     loc: &str,
@@ -284,7 +299,7 @@ fn inspect(
         Err(e) if e.kind() == io::ErrorKind::NotFound => (),
         Err(_) => return Err(Reason::UnsafeFile),
     }
-    may_create(&dir, peer)?;
+    may_create(&dir, &target_path(loc, &names), peer)?;
     let parent = dir.metadata().map_err(|_| Reason::UnsafeFile)?;
     let facts = facts(&meta, &parent);
     Ok(Opened {
@@ -371,7 +386,7 @@ impl Staged {
         if (current.dev(), current.ino()) != self.parent {
             return Err(Reason::Stale);
         }
-        may_create(&dir, &self.peer)?;
+        may_create(&dir, &target_path(&self.location, &names), &self.peer)?;
         deadline_ok(self.deadline)?;
         if !connected() {
             return Err(Reason::RestoreTimeout);

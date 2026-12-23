@@ -52,6 +52,11 @@ async function restore(page) {
     ["huge", "restore-huge", "exceeds the 1 GiB restore limit"],
     ["project/file", "restore-crossing", "mount crossings"],
     ["closed/file", "restore-closed", "cannot create files in the target"],
+    [
+      "private/open/file",
+      "restore-hidden",
+      "cannot create files in the target",
+    ],
   ]) {
     await previewRestore(page, source, target);
     await refused(page, reason);

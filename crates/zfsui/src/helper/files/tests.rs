@@ -20,9 +20,15 @@ fn a_restore_target_needs_the_peers_own_write_permission() {
         return;
     }
     let (open_path, open_dir) = directory(0o700);
-    assert_eq!(may_create(&open_dir, &me), Ok(()));
+    assert_eq!(
+        may_create(&open_dir, open_path.to_str().unwrap(), &me),
+        Ok(())
+    );
     let (closed_path, closed_dir) = directory(0o500);
-    assert_eq!(may_create(&closed_dir, &me), Err(Reason::TargetNotWritable));
+    assert_eq!(
+        may_create(&closed_dir, closed_path.to_str().unwrap(), &me),
+        Err(Reason::TargetNotWritable)
+    );
     let unknown = Peer {
         groups: None,
         ..me.clone()
@@ -43,12 +49,24 @@ fn a_restore_target_needs_the_peers_own_write_permission() {
         ..me.clone()
     };
     for peer in [unknown, more_groups, other_user, other_group] {
-        let found = may_create(&open_dir, &peer);
+        let found = may_create(&open_dir, open_path.to_str().unwrap(), &peer);
         assert_eq!(found, Err(Reason::TargetNotWritable), "{peer:?}");
     }
+    // An open directory below one that the peer cannot enter, and another directory.
+    let (parent, _) = directory(0o700);
+    let inner = parent.join("inner");
+    std::fs::create_dir(&inner).unwrap();
+    let inner_dir = File::open(&inner).unwrap();
+    let inner = inner.to_str().unwrap();
+    assert_eq!(may_create(&inner_dir, inner, &me), Ok(()));
+    let elsewhere = may_create(&open_dir, inner, &me);
+    assert_eq!(elsewhere, Err(Reason::TargetNotWritable));
+    std::fs::set_permissions(&parent, Permissions::from_mode(0o600)).unwrap();
+    let hidden = may_create(&inner_dir, inner, &me);
+    assert_eq!(hidden, Err(Reason::TargetNotWritable));
     // The check ran in its own thread; this one may still write here.
     std::fs::write(open_path.join("still-mine"), b"").unwrap();
-    for path in [open_path, closed_path] {
+    for path in [open_path, closed_path, parent] {
         std::fs::set_permissions(&path, Permissions::from_mode(0o700)).unwrap();
         std::fs::remove_dir_all(path).unwrap();
     }
