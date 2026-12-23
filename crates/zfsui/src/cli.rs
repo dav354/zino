@@ -80,6 +80,8 @@ pub async fn tasks(
         observed.map_or("unknown".into(), rfc3339)
     )?;
     write_tasks(out, &tasks)?;
+    let pool_errors = hub.pool_errors();
+    fail_pools(err, &pool_errors)?;
     match read_history(runner).await {
         Ok(entries) => {
             writeln!(
@@ -90,7 +92,7 @@ pub async fn tasks(
         }
         Err(error) => history_unavailable(err, error)?,
     }
-    Ok(OK)
+    Ok(if pool_errors.is_empty() { OK } else { FAILED })
 }
 
 /// Report changes until `stop` resolves. Never controls native work.
@@ -117,6 +119,7 @@ pub async fn follow(
         Some(error) => fail(err, "cannot read task status", error)?,
         None => write_tasks(out, &tasks)?,
     }
+    fail_pools(err, &hub.pool_errors())?;
     let mut states: BTreeMap<String, State> =
         tasks.iter().map(|t| (t.id.clone(), t.state)).collect();
     let mut journal = Journal::default();
@@ -189,7 +192,20 @@ pub async fn follow(
                         describe(error),
                         explain(error)
                     )?,
-                    None => writeln!(out, "{now}  task status readable again")?,
+                    None if hub.pool_errors().is_empty() => {
+                        writeln!(out, "{now}  task status readable again")?
+                    }
+                    None => {
+                        for (pool, error) in hub.pool_errors() {
+                            writeln!(
+                                out,
+                                "{now}  task status of {} failed: {}. {}",
+                                clean(&pool),
+                                describe(error),
+                                explain(error)
+                            )?;
+                        }
+                    }
                 },
                 _ => {}
             }
@@ -372,6 +388,14 @@ fn progress(task: &Task) -> (String, String, String) {
 
 fn bytes(value: u64) -> String {
     format!("{} ({value} bytes)", iec(value))
+}
+
+fn fail_pools(err: &mut impl Write, errors: &BTreeMap<String, ReadError>) -> io::Result<()> {
+    for (pool, error) in errors {
+        let what = format!("cannot read task status of {}", clean(pool));
+        fail(err, &what, *error)?;
+    }
+    Ok(())
 }
 
 fn fail(err: &mut impl Write, what: &str, error: ReadError) -> io::Result<()> {

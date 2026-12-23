@@ -14,7 +14,7 @@ use tokio::sync::broadcast;
 
 use crate::format::rfc3339;
 use crate::host::{Query, Runner};
-use crate::task::{self, State, Task};
+use crate::task::{self, Reading, State, Task};
 use crate::zpool::ReadError;
 
 /// Sampling interval while work is running or paused, and otherwise.
@@ -36,6 +36,8 @@ struct Inner {
     tasks: BTreeMap<String, Task>,
     observed_at: Option<SystemTime>,
     error: Option<ReadError>,
+    /// Pools the last good reading could not describe.
+    pool_errors: BTreeMap<String, ReadError>,
     log: VecDeque<Arc<Event>>,
     sampling: bool,
 }
@@ -88,6 +90,7 @@ impl Hub {
                 tasks: BTreeMap::new(),
                 observed_at: None,
                 error: None,
+                pool_errors: BTreeMap::new(),
                 log: VecDeque::new(),
                 sampling: false,
             }),
@@ -114,6 +117,7 @@ impl Hub {
                 "epoch": self.epoch,
                 "observed_at": inner.observed_at.map(rfc3339),
                 "error": inner.error,
+                "pool_errors": inner.pool_errors,
                 "tasks": inner.tasks.values().collect::<Vec<_>>(),
             }),
         }
@@ -123,6 +127,11 @@ impl Hub {
         let inner = self.lock();
         let tasks = inner.tasks.values().cloned().collect();
         (tasks, inner.observed_at, inner.error)
+    }
+
+    /// Pools whose tasks are unknown although the reading succeeded.
+    pub fn pool_errors(&self) -> BTreeMap<String, ReadError> {
+        self.lock().pool_errors.clone()
     }
 
     pub fn receiver(&self) -> broadcast::Receiver<Arc<Event>> {
@@ -179,7 +188,7 @@ impl Hub {
         let now = SystemTime::now();
         let status = runner.run(Query::TaskStatus).await;
         let mut fresh = task::parse(status.capture());
-        if let Ok(tasks) = &mut fresh {
+        if let Ok(Reading { tasks, .. }) = &mut fresh {
             let owned = |t: &Task| t.state.is_active() && task::unit_name(t).is_some();
             let units = if tasks.iter().any(owned) {
                 task::units(runner.run(Query::TaskUnits).await.capture())
@@ -201,11 +210,14 @@ impl Hub {
     }
 
     /// Merge a reading and publish what changed.
-    pub fn apply(&self, reading: Result<Vec<Task>, ReadError>, now: SystemTime) {
+    pub fn apply(&self, reading: Result<Reading, ReadError>, now: SystemTime) {
         let mut inner = self.lock();
         let mut changes: Vec<(&'static str, Value)> = Vec::new();
         match reading {
-            Ok(fresh) => {
+            Ok(Reading {
+                tasks: fresh,
+                errors,
+            }) => {
                 let old = std::mem::take(&mut inner.tasks);
                 let mut next = BTreeMap::new();
                 for mut task in fresh {
@@ -218,7 +230,9 @@ impl Hub {
                     if next.contains_key(id) {
                         continue;
                     }
-                    if earlier.state.is_active() {
+                    if errors.contains_key(&earlier.pool) {
+                        next.insert(id.clone(), stale(earlier));
+                    } else if earlier.state.is_active() {
                         // Vanished without a terminal state: never report success.
                         let mut gone = earlier.clone();
                         gone.state = State::Unknown;
@@ -236,28 +250,28 @@ impl Hub {
                     }
                 }
                 inner.tasks = next;
-                if inner.error.take().is_some() {
+                if inner.error.take().is_some() || inner.pool_errors != errors {
                     changes.push((
                         "status",
-                        json!({ "error": null, "observed_at": rfc3339(now) }),
+                        json!({ "error": null, "pool_errors": errors, "observed_at": rfc3339(now) }),
                     ));
                 }
+                inner.pool_errors = errors;
                 inner.observed_at = Some(now);
             }
             Err(error) => {
                 for task in inner.tasks.values_mut() {
                     if !task.stale {
-                        task.stale = true;
-                        task.rate_bytes_per_second = None;
-                        task.eta_seconds = None;
+                        *task = stale(task);
                         changes.push(("task", json!(task)));
                     }
                 }
+                inner.pool_errors.clear();
                 if inner.error != Some(error) {
                     inner.error = Some(error);
                     changes.push((
                         "status",
-                        json!({ "error": error, "observed_at": inner.observed_at.map(rfc3339) }),
+                        json!({ "error": error, "pool_errors": {}, "observed_at": inner.observed_at.map(rfc3339) }),
                     ));
                 }
             }
@@ -281,6 +295,16 @@ impl Hub {
     /// `<epoch>-<seq>`, the SSE event ID.
     pub fn id(&self, seq: u64) -> String {
         format!("{}-{seq}", self.epoch)
+    }
+}
+
+/// The last known state of a task that could not be read again.
+fn stale(task: &Task) -> Task {
+    Task {
+        stale: true,
+        rate_bytes_per_second: None,
+        eta_seconds: None,
+        ..task.clone()
     }
 }
 

@@ -177,7 +177,8 @@ impl<R: Runner, V: Verifier> App<R, V> {
     async fn panel(&self) -> Panel {
         self.fresh_tasks().await;
         let (tasks, _, error) = self.hub.tasks();
-        Panel::new(&tasks, error, self.writes.get().is_some())
+        let writes = self.writes.get().is_some();
+        Panel::new(&tasks, error, &self.hub.pool_errors(), writes)
     }
 
     fn sessions(&self) -> std::sync::MutexGuard<'_, Sessions> {
@@ -604,6 +605,12 @@ fn inventory(found: &Discovery) -> Response {
         StatusCode::OK
     };
     let (versions, stale) = (&found.versions, &found.stale);
+    let mut topology = section(&found.status, &stale.status);
+    if let Ok(current) = &found.status {
+        topology["errors"] = json!(current.errors);
+    } else if let Some(kept) = &stale.status {
+        topology["stale"]["errors"] = json!(kept.data.errors);
+    }
     let body = json!({
         "observed_at": rfc3339(found.observed_at),
         "versions": {
@@ -612,7 +619,7 @@ fn inventory(found: &Discovery) -> Response {
             "mismatch": versions.mismatch(),
         },
         "pools": section(&found.pools, &stale.pools),
-        "topology": section(&found.status, &stale.status),
+        "topology": topology,
         "features": section(&found.features, &stale.features),
         "datasets": section(&found.datasets, &stale.datasets),
         "properties": section(&found.properties, &stale.properties),

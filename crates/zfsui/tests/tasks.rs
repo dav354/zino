@@ -33,7 +33,15 @@ fn ok(stdout: &str) -> Capture<'_> {
 }
 
 fn tasks(name: &str) -> Vec<Task> {
-    task::parse(ok(&stage(name))).unwrap()
+    task::parse(ok(&stage(name))).unwrap().tasks
+}
+
+/// The only pool is unreadable and contributes no task.
+fn tank_error(text: &str) -> ReadError {
+    let reading = task::parse(ok(text)).unwrap();
+    assert_eq!(reading.tasks, []);
+    assert_eq!(reading.errors.len(), 1);
+    reading.errors["tank"]
 }
 
 fn only(name: &str, kind: Kind) -> Task {
@@ -142,10 +150,6 @@ fn malformed_or_inconsistent_status_is_an_error() {
             ReadError::InconsistentIdentity,
         ),
         (
-            Box::new(|d| d["output_version"]["vers_major"] = json!(1)),
-            ReadError::UnsupportedVersion,
-        ),
-        (
             Box::new(|d| {
                 d["pools"]["tank"]["scan_stats"]
                     .as_object_mut()
@@ -159,9 +163,14 @@ fn malformed_or_inconsistent_status_is_an_error() {
         let original = doc.clone();
         edit(&mut doc);
         let text = doc.to_string();
-        assert_eq!(task::parse(ok(&text)), Err(expected));
+        assert_eq!(tank_error(&text), expected);
         doc = original;
     }
+    doc["output_version"]["vers_major"] = json!(1);
+    assert_eq!(
+        task::parse(ok(&doc.to_string())),
+        Err(ReadError::UnsupportedVersion)
+    );
     let denied = Capture::Error(ReadError::Denied);
     assert_eq!(task::parse(denied), Err(ReadError::Denied));
     let noisy = Capture::Success {
@@ -175,16 +184,13 @@ fn malformed_or_inconsistent_status_is_an_error() {
 fn invalid_timestamps_and_conflicting_vdev_identities_are_rejected() {
     let mut doc: Value = serde_json::from_str(&stage("scrub-running")).unwrap();
     doc["pools"]["tank"]["scan_stats"]["start_time"] = json!(u64::MAX.to_string());
-    assert_eq!(
-        task::parse(ok(&doc.to_string())),
-        Err(ReadError::InvalidOutput)
-    );
+    assert_eq!(tank_error(&doc.to_string()), ReadError::InvalidOutput);
     let mut doc: Value = serde_json::from_str(&stage("trim-running")).unwrap();
     let leaves = &mut doc["pools"]["tank"]["vdevs"]["tank"]["vdevs"]["mirror-0"]["vdevs"];
     leaves["vdb"]["guid"] = leaves["vdc"]["guid"].clone();
     assert_eq!(
-        task::parse(ok(&doc.to_string())),
-        Err(ReadError::InconsistentIdentity)
+        tank_error(&doc.to_string()),
+        ReadError::InconsistentIdentity
     );
 }
 
@@ -210,10 +216,7 @@ fn trim_uses_exact_leaf_totals_and_never_guesses_missing_bytes() {
     for value in [Value::Null, json!(u64::MAX.to_string())] {
         doc["pools"]["tank"]["vdevs"]["tank"]["vdevs"]["mirror-0"]["vdevs"]["vdb"]["trimmed"] =
             value;
-        assert_eq!(
-            task::parse(ok(&doc.to_string())),
-            Err(ReadError::InvalidOutput)
-        );
+        assert_eq!(tank_error(&doc.to_string()), ReadError::InvalidOutput);
     }
 }
 
@@ -222,10 +225,13 @@ fn unfamiliar_states_and_functions_are_not_guessed() {
     let mut doc: Value = serde_json::from_str(&stage("scrub-running")).unwrap();
     doc["pools"]["tank"]["scan_stats"]["state"] = json!("SOMETHING_NEW");
     let text = doc.to_string();
-    assert_eq!(task::parse(ok(&text)).unwrap()[0].state, State::Unknown);
+    assert_eq!(
+        task::parse(ok(&text)).unwrap().tasks[0].state,
+        State::Unknown
+    );
     doc["pools"]["tank"]["scan_stats"]["function"] = json!("ERRORSCRUB");
     let text = doc.to_string();
-    assert_eq!(task::parse(ok(&text)).unwrap(), []);
+    assert_eq!(task::parse(ok(&text)).unwrap().tasks, []);
 }
 
 #[test]

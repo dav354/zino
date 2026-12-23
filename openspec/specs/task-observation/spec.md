@@ -35,6 +35,11 @@ The explorer SHALL derive scrub, resilver and TRIM tasks from unprivileged nativ
 - **WHEN** a mirror member is replaced
 - **THEN** a resilver task appears with progress and completes when native status reports it finished
 
+#### Scenario: Sequential rebuild
+
+- **WHEN** a sequential rebuild runs, with or without an earlier scan
+- **THEN** a resilver task shows it as running with unknown progress and start time
+
 ### Requirement: Stable identity across restarts
 
 Task IDs SHALL depend only on native state, so a restarted `serve` recovers running and last completed work without duplicates.

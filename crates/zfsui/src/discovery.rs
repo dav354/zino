@@ -8,14 +8,16 @@ use serde::{Deserialize, Serialize};
 use crate::PoolSummary;
 use crate::dataset::{self, Dataset, DatasetProperties};
 use crate::host::{Query, Runner};
-use crate::zpool::{Capture, Property, ReadError, decimal, decode, parse_pools, unique_objects};
+use crate::zpool::{
+    Capture, Property, ReadError, decimal, decode, decode_status, parse_pools, unique_objects,
+};
 
 #[derive(Debug)]
 pub struct Discovery {
     pub observed_at: SystemTime,
     pub versions: Versions,
     pub pools: Result<Vec<PoolSummary>, ReadError>,
-    pub status: Result<BTreeMap<String, Vdev>, ReadError>,
+    pub status: Result<Topology, ReadError>,
     pub features: Result<BTreeMap<u64, PoolFeatures>, ReadError>,
     pub datasets: Result<BTreeMap<String, Dataset>, ReadError>,
     pub properties: Result<BTreeMap<String, DatasetProperties>, ReadError>,
@@ -29,7 +31,7 @@ pub struct Sections {
     pub userland: Option<Kept<String>>,
     pub module: Option<Kept<String>>,
     pub pools: Option<Kept<Vec<PoolSummary>>>,
-    pub status: Option<Kept<BTreeMap<String, Vdev>>>,
+    pub status: Option<Kept<Topology>>,
     pub features: Option<Kept<BTreeMap<u64, PoolFeatures>>>,
     pub datasets: Option<Kept<BTreeMap<String, Dataset>>>,
     pub properties: Option<Kept<BTreeMap<String, DatasetProperties>>>,
@@ -101,6 +103,16 @@ fn keep<T: Clone>(
         }
         Err(_) => *stale = kept.clone(),
     }
+}
+
+/// The root VDEV of every readable pool. Serializes as that map alone.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(transparent)]
+pub struct Topology {
+    pub pools: BTreeMap<String, Vdev>,
+    /// Pools whose own status could not be read or did not match the listing.
+    #[serde(skip)]
+    pub errors: BTreeMap<String, ReadError>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -206,7 +218,12 @@ fn vdev_guid<'de, D: serde::Deserializer<'de>>(input: D) -> Result<u64, D::Error
 }
 
 impl Vdev {
-    fn validate(&self, name: &str, guids: &mut BTreeSet<u64>) -> Result<(), ReadError> {
+    fn validate(
+        &self,
+        name: &str,
+        root: &Vdev,
+        guids: &mut BTreeSet<u64>,
+    ) -> Result<(), ReadError> {
         if self.name != name || name.trim().is_empty() || !guids.insert(self.guid) {
             return Err(ReadError::InconsistentIdentity);
         }
@@ -217,45 +234,76 @@ impl Vdev {
             return Err(ReadError::InvalidOutput);
         }
         for (child, node) in &self.vdevs {
-            node.validate(child, guids)?;
+            // `zpool` describes a device named like its pool with the root's identity.
+            let repeats_root = node.vdevs.is_empty()
+                && child == &root.name
+                && (&node.name, node.guid, &node.vdev_type)
+                    == (&root.name, root.guid, &root.vdev_type);
+            if !repeats_root {
+                node.validate(child, root, guids)?;
+            }
         }
         Ok(())
     }
 }
 
+fn pool_root(name: &str, mut status: Status, guids: &mut BTreeSet<u64>) -> Result<Vdev, ReadError> {
+    let mut root = status
+        .vdevs
+        .remove(name)
+        .ok_or(ReadError::InconsistentIdentity)?;
+    if name != status.name || root.guid != decimal(&status.pool_guid)? {
+        return Err(ReadError::InconsistentIdentity);
+    }
+    if !status.vdevs.is_empty()
+        || root.vdev_type != "root"
+        || (status.state == "ONLINE" && root.state != "ONLINE")
+    {
+        return Err(ReadError::InvalidOutput);
+    }
+    root.validate(name, &root, guids)?;
+    // The root VDEV can stay ONLINE while the pool is SUSPENDED.
+    root.state = status.state;
+    if root.state.trim().is_empty() {
+        return Err(ReadError::InvalidOutput);
+    }
+    Ok(root)
+}
+
 fn pool_status(
     capture: Capture<'_>,
     listed: Option<&[PoolSummary]>,
-) -> Result<BTreeMap<String, Vdev>, ReadError> {
-    let (stdout, stderr) = capture.complete()?;
-    if !stderr.is_empty() {
-        return Err(ReadError::InvalidOutput);
-    }
-    let mut roots = BTreeMap::new();
-    let mut guids = BTreeSet::new();
-    for (name, mut status) in decode::<Status>(stdout, "zpool status")? {
-        let root = status
-            .vdevs
-            .remove(&name)
-            .ok_or(ReadError::InconsistentIdentity)?;
-        if name != status.name || root.guid != decimal(&status.pool_guid)? {
-            return Err(ReadError::InconsistentIdentity);
+) -> Result<Topology, ReadError> {
+    let mut found = Topology::default();
+    for (name, root) in decode_status(capture, pool_root)? {
+        match root {
+            Ok(root) => {
+                found.pools.insert(name, root);
+            }
+            Err(error) => {
+                found.errors.insert(name, error);
+            }
         }
-        if !status.vdevs.is_empty() || root.vdev_type != "root" || root.state != status.state {
-            return Err(ReadError::InvalidOutput);
+    }
+    if let Some(list) = listed {
+        let guids: BTreeMap<_, _> = list.iter().map(|p| (&p.name, p.guid)).collect();
+        let (matching, other): (BTreeMap<_, _>, BTreeMap<_, _>) = std::mem::take(&mut found.pools)
+            .into_iter()
+            .partition(|(name, root)| guids.get(name) == Some(&root.guid));
+        found.pools = matching;
+        let unmatched = other.into_keys().chain(
+            list.iter()
+                .filter(|p| !found.pools.contains_key(&p.name))
+                .map(|p| p.name.clone()),
+        );
+        for name in unmatched {
+            found
+                .errors
+                .entry(name)
+                .or_insert(ReadError::InconsistentIdentity);
         }
-        root.validate(&name, &mut guids)?;
-        roots.insert(name, root);
     }
-    if let Some(list) = listed
-        && (list.len() != roots.len()
-            || list
-                .iter()
-                .any(|p| roots.get(&p.name).is_none_or(|root| root.guid != p.guid)))
-    {
-        return Err(ReadError::InconsistentIdentity);
-    }
-    Ok(roots)
+    Ok(found)
 }
 
 #[derive(Deserialize)]

@@ -218,6 +218,40 @@ test("a task update received while collapsed replaces the previous row", async (
   await expect(updated.locator('[data-field="state"]')).toHaveText("paused");
 });
 
+test("the task panel names a pool whose status is unreadable", async ({
+  page,
+}) => {
+  const snapshot = {
+    epoch: "x",
+    observed_at: null,
+    error: null,
+    pool_errors: { archive: "invalid_output" },
+    tasks: [],
+  };
+  await page.route("**/api/v1/events", (route) =>
+    route.fulfill({
+      contentType: "text/event-stream",
+      // Keep the message on screen instead of reconnecting at once.
+      body: `retry: 60000\nevent: snapshot\ndata: ${JSON.stringify(snapshot)}\n\n`,
+    }),
+  );
+  await page.addInitScript(() => {
+    window.said = [];
+    document.addEventListener("DOMContentLoaded", () => {
+      const stream = document.querySelector("[data-stream]");
+      new MutationObserver(() => window.said.push(stream.textContent)).observe(
+        stream,
+        { childList: true },
+      );
+    });
+  });
+  await page.goto("/");
+  await expect
+    .poll(() => page.evaluate(() => window.said))
+    .toContain("Unreadable: archive invalid_output.");
+  await expect(page.locator("[data-no-tasks]")).toBeHidden();
+});
+
 test("history distinguishes empty, denied, failed and signed-out responses", async ({
   page,
 }) => {

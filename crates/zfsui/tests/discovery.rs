@@ -34,7 +34,7 @@ async fn every_probe_runs_once_and_features_belong_to_pool_guids() {
     );
     assert_eq!(observed.versions.mismatch(), Some(false));
     let pools = observed.pools.unwrap();
-    let status = observed.status.unwrap();
+    let status = observed.status.unwrap().pools;
     let features = observed.features.unwrap();
     assert_eq!(features.len(), 2);
     for pool in pools {
@@ -67,7 +67,7 @@ async fn degraded_mirror_keeps_member_state_and_exact_pool_space() {
         (pool.size_bytes, pool.allocated_bytes, pool.free_bytes),
         (1006632960, 246784, 1006386176)
     );
-    let status = observed.status.unwrap();
+    let status = observed.status.unwrap().pools;
     let root = &status["archive"];
     assert_eq!(root.guid, pool.guid);
     assert_eq!(root.state, pool.health);
@@ -88,7 +88,12 @@ async fn invalid_members_do_not_erase_a_valid_listing() {
         members["vdd"]["guid"] = members["vdc"]["guid"].clone();
     });
     let observed = discover(&runner).await;
-    assert_eq!(observed.status, Err(ReadError::InconsistentIdentity));
+    let topology = observed.status.unwrap();
+    assert_eq!(
+        topology.errors,
+        [("archive".into(), ReadError::InconsistentIdentity)].into()
+    );
+    assert_eq!(Vec::from_iter(topology.pools.keys()), ["tank"]);
     assert_eq!(observed.pools.unwrap().len(), 2);
     assert!(observed.datasets.is_ok());
 }
@@ -306,7 +311,7 @@ async fn empty_host_keeps_versions_and_only_accepts_the_known_dataset_diagnostic
     let observed = discover(&runner).await;
     assert!(observed.versions.userland.is_ok());
     assert!(observed.pools.unwrap().is_empty());
-    assert!(observed.status.unwrap().is_empty());
+    assert!(observed.status.unwrap().pools.is_empty());
     assert!(observed.features.unwrap().is_empty());
     assert!(observed.datasets.unwrap().is_empty());
     assert!(observed.properties.unwrap().is_empty());
@@ -334,7 +339,7 @@ async fn unfamiliar_feature_evidence_is_preserved_but_user_properties_are_not() 
     });
     let observed = discover(&runner).await;
     let features = observed.features.unwrap();
-    let tank = &features[&observed.status.unwrap()["tank"].guid];
+    let tank = &features[&observed.status.unwrap().pools["tank"].guid];
     assert_eq!(tank.readonly, None);
     assert!(!tank.flags.contains_key("feature@encryption"));
     assert_eq!(tank.flags["feature@future"], "new-state");
@@ -381,7 +386,41 @@ async fn reused_names_cannot_join_different_resources() {
     let observed = discover(&runner).await;
     assert!(observed.pools.is_ok());
     assert!(observed.datasets.is_ok());
-    assert_eq!(observed.status, Err(ReadError::InconsistentIdentity));
+    let topology = observed.status.unwrap();
+    assert_eq!(
+        topology.errors,
+        [("tank".into(), ReadError::InconsistentIdentity)].into()
+    );
+    assert_eq!(Vec::from_iter(topology.pools.keys()), ["archive"]);
     assert_eq!(observed.features, Err(ReadError::InconsistentIdentity));
     assert_eq!(observed.properties, Err(ReadError::InconsistentIdentity));
+}
+
+#[tokio::test]
+async fn a_pool_in_only_one_reading_is_an_error_for_that_pool() {
+    for query in [Query::PoolList, Query::PoolStatus] {
+        let mut runner = guest();
+        change(&mut runner, query, |doc| {
+            doc["pools"].as_object_mut().unwrap().remove("archive");
+        });
+        let topology = discover(&runner).await.status.unwrap();
+        assert_eq!(
+            topology.errors,
+            [("archive".into(), ReadError::InconsistentIdentity)].into()
+        );
+        assert_eq!(Vec::from_iter(topology.pools.keys()), ["tank"]);
+    }
+}
+
+#[tokio::test]
+async fn an_online_pool_with_a_degraded_root_is_never_accepted() {
+    let mut runner = guest();
+    change(&mut runner, Query::PoolStatus, |doc| {
+        doc["pools"]["archive"]["state"] = json!("ONLINE")
+    });
+    let topology = discover(&runner).await.status.unwrap();
+    assert_eq!(
+        topology.errors,
+        [("archive".into(), ReadError::InvalidOutput)].into()
+    );
 }

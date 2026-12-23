@@ -29,7 +29,10 @@ impl<R: Runner, V: Verifier> App<R, V> {
             .find(|p| p.name == pool)?
             .guid;
         let (tasks, _, error) = self.hub.tasks();
-        if error.is_some() || !maintenance::valid_pool_name(pool) {
+        if error.is_some()
+            || self.hub.pool_errors().contains_key(pool)
+            || !maintenance::valid_pool_name(pool)
+        {
             return None;
         }
         let tasks: Vec<_> = tasks.into_iter().filter(|t| t.pool == pool).collect();

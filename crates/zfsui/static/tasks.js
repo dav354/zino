@@ -288,20 +288,24 @@
   };
 
   const source = new EventSource("/api/v1/events");
-  let lastError = null;
-  const status = (error) => {
-    lastError = error;
+  let last = { error: null, pool_errors: {} };
+  const status = (reading) => {
+    last = reading;
     panel.querySelector("[data-task-note]")?.remove();
-    empty.hidden = Boolean(error);
-    say(error ? `Last reading failed: ${error}.` : "Live.");
+    const pools = Object.entries(reading.pool_errors);
+    empty.hidden = Boolean(reading.error) || pools.length > 0;
+    if (reading.error) say(`Last reading failed: ${reading.error}.`);
+    else if (pools.length)
+      say(`Unreadable: ${pools.map((p) => p.join(" ")).join(", ")}.`);
+    else say("Live.");
   };
-  source.addEventListener("open", () => status(lastError));
+  source.addEventListener("open", () => status(last));
   source.addEventListener("snapshot", (event) => {
     const data = JSON.parse(event.data);
     tasks.clear();
     for (const t of data.tasks) tasks.set(t.id, t);
     render();
-    status(data.error);
+    status(data);
   });
   source.addEventListener("task", (event) => {
     const t = JSON.parse(event.data);
@@ -313,7 +317,7 @@
     render();
   });
   source.addEventListener("status", (event) => {
-    status(JSON.parse(event.data).error);
+    status(JSON.parse(event.data));
   });
   source.addEventListener("error", () => {
     say(

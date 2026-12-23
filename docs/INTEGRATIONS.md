@@ -17,9 +17,9 @@ The web UI, CLI, Proxmox adapter, external services and optional MCP client shou
 
 ### Preview task stream
 
-In `serve`, use the same session as the inventory. `GET /api/v1/tasks` returns `tasks`, `observed_at`, `epoch` and `error`. `GET /api/v1/history` returns `history.data` or a sanitized `history.error` such as `denied`. History reads up to 200 recent journal records per source and returns recognized events in time order. The demo supplies synthetic responses only.
+In `serve`, use the same session as the inventory. `GET /api/v1/tasks` returns `tasks`, `observed_at`, `epoch`, `error` and `pool_errors`. `pool_errors` maps each pool whose status alone was unreadable to its error; its last known tasks stay marked `stale`. `GET /api/v1/history` returns `history.data` or a sanitized `history.error` such as `denied`. History reads up to 200 recent journal records per source and returns recognized events in time order. The demo supplies synthetic responses only.
 
-Open `GET /api/v1/events` for server-sent events. Replace the entire list on `snapshot`, upsert by `id` on `task`, delete by `id` on `removed` and update the read error on `status`. A task ID identifies native work, not an SSE message. TRIM has one row per pool; separate runs during downtime cannot be distinguished.
+Open `GET /api/v1/events` for server-sent events. Replace the entire list on `snapshot`, upsert by `id` on `task`, delete by `id` on `removed` and update `error` and `pool_errors` on `status`. A task ID identifies native work, not an SSE message. TRIM has one row per pool; separate runs during downtime cannot be distinguished.
 
 Send the last SSE ID as `Last-Event-ID` when reconnecting. The server retains 64 changes in memory. An invalid or expired position, a different process epoch or subscriber lag triggers a snapshot. These updates are for display, not a durable automation queue. A stream does not extend the session. The visible browser panel sends `POST /api/v1/keepalive` in `serve` only. Sign in again after logout, expiry or restart.
 

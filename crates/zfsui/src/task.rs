@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize, Serializer};
 
 use crate::format::rfc3339;
-use crate::zpool::{Capture, Object, ReadError, decimal, decode, unique_objects};
+use crate::zpool::{Capture, Object, ReadError, decimal, decode_status, unique_objects};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -101,17 +101,25 @@ struct PoolStatus {
     vdevs: BTreeMap<String, Node>,
 }
 
+/// A scrub or resilver fills every field but `rebuild_stats`. A sequential
+/// rebuild (`zpool replace -s`) fills only that one unless a scan ran before.
 #[derive(Deserialize)]
 struct Scan {
-    function: String,
-    state: String,
-    start_time: String,
-    end_time: String,
-    to_examine: String,
-    issued: String,
-    errors: String,
-    #[serde(default)]
+    function: Option<String>,
+    state: Option<String>,
+    start_time: Option<String>,
+    end_time: Option<String>,
+    to_examine: Option<String>,
+    issued: Option<String>,
+    errors: Option<String>,
     scrub_pause: Option<String>,
+    #[serde(default, deserialize_with = "unique_objects")]
+    rebuild_stats: BTreeMap<String, Rebuild>,
+}
+
+#[derive(Deserialize)]
+struct Rebuild {
+    state: String,
 }
 
 #[derive(Deserialize)]
@@ -128,55 +136,68 @@ struct Node {
     vdevs: BTreeMap<String, Node>,
 }
 
+/// The tasks of every readable pool, and the pools that could not be read.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Reading {
+    pub tasks: Vec<Task>,
+    pub errors: BTreeMap<String, ReadError>,
+}
+
 /// Decode `zpool status -jpt`. Origins start as unknown; see [`attribute`].
-pub fn parse(capture: Capture<'_>) -> Result<Vec<Task>, ReadError> {
-    Ok(pools(capture)?.into_iter().flat_map(|p| p.tasks).collect())
+pub fn parse(capture: Capture<'_>) -> Result<Reading, ReadError> {
+    let mut reading = Reading::default();
+    for (name, pool) in pools(capture)? {
+        match pool {
+            Ok(pool) => reading.tasks.extend(pool.tasks),
+            Err(error) => {
+                reading.errors.insert(name, error);
+            }
+        }
+    }
+    Ok(reading)
 }
 
 /// One imported pool and the work native status reports for it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PoolTasks {
-    pub name: String,
     pub guid: u64,
     pub tasks: Vec<Task>,
 }
 
-/// Every imported pool, also those without work, from `zpool status -jpt`.
-pub fn pools(capture: Capture<'_>) -> Result<Vec<PoolTasks>, ReadError> {
-    let (stdout, stderr) = capture.complete()?;
-    if !stderr.is_empty() {
-        return Err(ReadError::InvalidOutput);
+/// Every imported pool by name, also those without work, from `zpool status -jpt`.
+pub fn pools(
+    capture: Capture<'_>,
+) -> Result<BTreeMap<String, Result<PoolTasks, ReadError>>, ReadError> {
+    decode_status(capture, pool_tasks)
+}
+
+fn pool_tasks(
+    name: &str,
+    pool: PoolStatus,
+    guids: &mut BTreeSet<u64>,
+) -> Result<PoolTasks, ReadError> {
+    let guid = decimal(&pool.pool_guid)?;
+    let root = pool
+        .vdevs
+        .get(name)
+        .ok_or(ReadError::InconsistentIdentity)?;
+    if name.trim().is_empty()
+        || name != pool.name
+        || pool.vdevs.len() != 1
+        || root.vdev_type != "root"
+        || decimal(&root.guid)? != guid
+    {
+        return Err(ReadError::InconsistentIdentity);
     }
-    let mut pools = Vec::new();
-    let mut guids = BTreeSet::new();
-    for (name, pool) in decode::<PoolStatus>(stdout, "zpool status")? {
-        let guid = decimal(&pool.pool_guid)?;
-        let root = pool
-            .vdevs
-            .get(&name)
-            .ok_or(ReadError::InconsistentIdentity)?;
-        if name.trim().is_empty()
-            || name != pool.name
-            || pool.vdevs.len() != 1
-            || root.vdev_type != "root"
-            || decimal(&root.guid)? != guid
-        {
-            return Err(ReadError::InconsistentIdentity);
-        }
-        let mut tasks = Vec::new();
-        if let Some(Object(scan)) = pool.scan_stats
-            && let Some(task) = scan_task(&name, guid, &scan)?
-        {
-            tasks.push(task);
-        }
-        let mut leaves = Vec::new();
-        trim_leaves(&name, root, &mut guids, &mut leaves)?;
-        if let Some(task) = trim_task(&name, guid, &leaves)? {
-            tasks.push(task);
-        }
-        pools.push(PoolTasks { name, guid, tasks });
+    let mut tasks = Vec::new();
+    if let Some(Object(scan)) = pool.scan_stats {
+        tasks.extend(rebuild_task(name, guid, &scan.rebuild_stats));
+        tasks.extend(scan_task(name, guid, &scan)?);
     }
-    Ok(pools)
+    let mut leaves = Vec::new();
+    trim_leaves(name, root, root, guids, &mut leaves)?;
+    tasks.extend(trim_task(name, guid, &leaves)?);
+    Ok(PoolTasks { guid, tasks })
 }
 
 fn base(id: String, kind: Kind, pool: &str, guid: u64, state: State) -> Task {
@@ -209,49 +230,81 @@ fn moment(value: &str) -> Result<Option<u64>, ReadError> {
     }
 }
 
+/// A sequential rebuild that may still run. Its progress is not decoded yet.
+fn rebuild_task(pool: &str, guid: u64, rebuilds: &BTreeMap<String, Rebuild>) -> Option<Task> {
+    let mut open = rebuilds
+        .values()
+        .map(|r| r.state.as_str())
+        .filter(|s| !matches!(*s, "NONE" | "CANCELED" | "COMPLETE"))
+        .peekable();
+    open.peek()?;
+    let state = if open.all(|s| s == "ACTIVE") {
+        State::Running
+    } else {
+        State::Unknown
+    };
+    Some(base(
+        format!("rebuild-{guid}"),
+        Kind::Resilver,
+        pool,
+        guid,
+        state,
+    ))
+}
+
 fn scan_task(pool: &str, guid: u64, scan: &Scan) -> Result<Option<Task>, ReadError> {
-    let kind = match scan.function.as_str() {
+    let field = |value: &Option<String>| value.clone().ok_or(ReadError::InvalidOutput);
+    if scan.function.is_none() && !scan.rebuild_stats.is_empty() {
+        return Ok(None);
+    }
+    let function = field(&scan.function)?;
+    let kind = match function.as_str() {
         "SCRUB" => Kind::Scrub,
         "RESILVER" => Kind::Resilver,
         // No task kind for other scan functions yet; never guess one.
         _ => return Ok(None),
     };
-    let started = moment(&scan.start_time)?.ok_or(ReadError::InvalidOutput)?;
+    let started = moment(&field(&scan.start_time)?)?.ok_or(ReadError::InvalidOutput)?;
     let paused = match &scan.scrub_pause {
         Some(value) => moment(value)?,
         None if kind == Kind::Scrub => return Err(ReadError::InvalidOutput),
         None => None,
     };
     // Pausing leaves `state` at SCANNING; only `scrub_pause` shows it.
-    let state = match (scan.state.as_str(), paused) {
+    let state = match (field(&scan.state)?.as_str(), paused) {
         ("SCANNING", None) => State::Running,
         ("SCANNING", Some(_)) => State::Paused,
         ("FINISHED", _) => State::Completed,
         ("CANCELED", _) => State::Cancelled,
         _ => State::Unknown,
     };
-    let name = scan.function.to_ascii_lowercase();
+    let name = function.to_ascii_lowercase();
     let mut task = base(format!("{name}-{guid}-{started}"), kind, pool, guid, state);
     task.started_at = Some(started);
     task.paused_at = paused.filter(|_| state == State::Paused);
-    task.ended_at = moment(&scan.end_time)?.filter(|_| !state.is_active());
-    task.done_bytes = decimal(&scan.issued)?;
-    task.total_bytes = decimal(&scan.to_examine)?;
-    task.errors = Some(decimal(&scan.errors)?);
+    task.ended_at = moment(&field(&scan.end_time)?)?.filter(|_| !state.is_active());
+    task.done_bytes = decimal(&field(&scan.issued)?)?;
+    task.total_bytes = decimal(&field(&scan.to_examine)?)?;
+    task.errors = Some(decimal(&field(&scan.errors)?)?);
     Ok(Some(task))
 }
 
 fn trim_leaves<'a>(
     name: &str,
     node: &'a Node,
+    root: &Node,
     guids: &mut BTreeSet<u64>,
     leaves: &mut Vec<(&'a str, &'a Node)>,
 ) -> Result<(), ReadError> {
-    if name != node.name || !guids.insert(decimal(&node.guid)?) {
+    // `zpool` describes a device named like its pool with the root's identity.
+    let repeats_root = !std::ptr::eq(node, root)
+        && node.vdevs.is_empty()
+        && (&node.name, &node.guid, &node.vdev_type) == (&root.name, &root.guid, &root.vdev_type);
+    if name != node.name || (!repeats_root && !guids.insert(decimal(&node.guid)?)) {
         return Err(ReadError::InconsistentIdentity);
     }
     if node.vdevs.is_empty() {
-        if matches!(node.vdev_type.as_str(), "root" | "mirror" | "replacing") {
+        if !repeats_root && matches!(node.vdev_type.as_str(), "root" | "mirror" | "replacing") {
             return Err(ReadError::InvalidOutput);
         }
         if let Some(state) = node.trim_state.as_deref()
@@ -262,7 +315,7 @@ fn trim_leaves<'a>(
         }
     }
     for (child_name, child) in &node.vdevs {
-        trim_leaves(child_name, child, guids, leaves)?;
+        trim_leaves(child_name, child, root, guids, leaves)?;
     }
     Ok(())
 }

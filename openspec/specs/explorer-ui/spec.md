@@ -20,6 +20,11 @@ The explorer SHALL provide a versioned read API, dashboard, navigable storage tr
 - **WHEN** an authorized client requests the inventory and one query is denied, unsupported or malformed
 - **THEN** that section reports a sanitized error code, every other section keeps its data, and the response fails only if both the pool and dataset listings are unavailable
 
+#### Scenario: One unreadable pool
+
+- **WHEN** native status is valid but one pool in it is malformed or inconsistent
+- **THEN** that pool shows its own sanitized error, is not presented as healthy and gets no maintenance plan, while every other pool keeps its topology and tasks
+
 #### Scenario: Inspect a dataset
 
 - **WHEN** the user selects a nested filesystem beneath a pool

@@ -8,6 +8,7 @@ use serde::de::{
     self, DeserializeOwned, IgnoredAny, MapAccess, Visitor, value::MapAccessDeserializer,
 };
 use serde::{Deserialize, Deserializer};
+use serde_json::value::RawValue;
 
 use crate::PoolSummary;
 
@@ -105,6 +106,47 @@ pub(crate) fn decode<T: DeserializeOwned>(
     Ok(doc.pools)
 }
 
+/// Decode `zpool status` so that one unreadable pool does not hide the others.
+///
+/// `read` checks one pool and collects the GUIDs it uses. Only an unreadable
+/// document fails as a whole.
+pub(crate) fn decode_status<T: DeserializeOwned, R>(
+    capture: Capture<'_>,
+    read: impl Fn(&str, T, &mut BTreeSet<u64>) -> Result<R, ReadError>,
+) -> Result<BTreeMap<String, Result<R, ReadError>>, ReadError> {
+    let (stdout, stderr) = capture.complete()?;
+    if !stderr.is_empty() {
+        return Err(ReadError::InvalidOutput);
+    }
+    let Object(doc) = serde_json::from_slice::<Object<StatusDocument>>(stdout)
+        .map_err(|_| ReadError::InvalidOutput)?;
+    doc.output_version.0.check("zpool status")?;
+    let mut pools = BTreeMap::new();
+    let mut owners = BTreeMap::new();
+    for (name, raw) in doc.pools {
+        let mut guids = BTreeSet::new();
+        let mut pool = serde_json::from_str::<Object<T>>(raw.get())
+            .map_err(|_| ReadError::InvalidOutput)
+            .and_then(|Object(pool)| read(&name, pool, &mut guids));
+        for guid in guids {
+            // Nothing tells which of the two pools is wrong.
+            if let Some(other) = owners.insert(guid, name.clone()) {
+                pools.insert(other, Err(ReadError::InconsistentIdentity));
+                pool = Err(ReadError::InconsistentIdentity);
+            }
+        }
+        pools.insert(name, pool);
+    }
+    Ok(pools)
+}
+
+#[derive(Deserialize)]
+struct StatusDocument {
+    output_version: Object<Version>,
+    #[serde(deserialize_with = "unique")]
+    pools: BTreeMap<String, Box<RawValue>>,
+}
+
 #[derive(Deserialize)]
 #[serde(bound(deserialize = "T: Deserialize<'de>"))]
 struct Document<T> {
@@ -134,8 +176,15 @@ impl<'de, T: Deserialize<'de>> Visitor<'de> for Object<PhantomData<T>> {
     }
 }
 
-// A plain map silently keeps only the last occurrence of a name.
 pub(crate) fn unique_objects<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
+    deserializer: D,
+) -> Result<BTreeMap<String, T>, D::Error> {
+    let objects: BTreeMap<_, Object<T>> = unique(deserializer)?;
+    Ok(objects.into_iter().map(|(k, Object(v))| (k, v)).collect())
+}
+
+// A plain map silently keeps only the last occurrence of a name.
+fn unique<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
     deserializer: D,
 ) -> Result<BTreeMap<String, T>, D::Error> {
     struct Objects<T>(PhantomData<T>);
@@ -149,7 +198,7 @@ pub(crate) fn unique_objects<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
 
         fn visit_map<M: MapAccess<'de>>(self, mut map: M) -> Result<Self::Value, M::Error> {
             let mut objects = BTreeMap::new();
-            while let Some((name, Object(value))) = map.next_entry::<String, Object<T>>()? {
+            while let Some((name, value)) = map.next_entry::<String, T>()? {
                 if objects.insert(name, value).is_some() {
                     return Err(de::Error::custom("duplicate name"));
                 }

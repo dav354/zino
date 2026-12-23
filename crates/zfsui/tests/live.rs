@@ -413,7 +413,7 @@ async fn a_slow_subscriber_gets_a_fresh_snapshot() {
     })
     .unwrap();
     for i in 0..(live::RETAINED as u64 * 2) {
-        fresh[0].done_bytes = i;
+        fresh.tasks[0].done_bytes = i;
         app.hub().apply(Ok(fresh.clone()), SystemTime::now());
         let event = fast.next().await.unwrap();
         assert_eq!(event.event.as_deref(), Some("task"));
@@ -454,7 +454,7 @@ fn vanished_work_becomes_unknown_and_replaced_work_is_removed() {
     assert_eq!(names, ["task", "removed", "task"]);
 
     // The pool is exported mid-scrub: unknown, never completed.
-    hub.apply(Ok(Vec::new()), now);
+    hub.apply(Ok(Default::default()), now);
     let (tasks, _, _) = hub.tasks();
     assert_eq!(tasks.len(), 1);
     assert_eq!(tasks[0].state, State::Unknown);

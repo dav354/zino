@@ -55,15 +55,19 @@ pub struct Observed {
 
 /// The state of `pool`, or `None` if it is not imported.
 pub fn observe(capture: Capture<'_>, pool: &str) -> Result<Option<Observed>, ReadError> {
-    let found = task::pools(capture)?.into_iter().find(|p| p.name == pool);
+    let found = task::pools(capture)?.remove(pool).transpose()?;
     Ok(found.map(|p| summarize(p.guid, &p.tasks)))
 }
 
 /// The state from one pool's tasks, e.g. those the shared sampler holds.
+/// A sequential rebuild counts before the scan that ran earlier.
 pub fn summarize(guid: u64, tasks: &[Task]) -> Observed {
     let scan = tasks
         .iter()
-        .find(|t| matches!(t.kind, Kind::Scrub | Kind::Resilver))
+        .filter(|t| matches!(t.kind, Kind::Scrub | Kind::Resilver))
+        .max_by_key(|t| {
+            t.kind == Kind::Resilver && (t.state.is_active() || t.state == State::Unknown)
+        })
         .map(|t| Scan {
             kind: t.kind,
             id: t.id.clone(),

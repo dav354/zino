@@ -10,7 +10,7 @@ use crate::PoolSummary;
 use crate::change::in_subtree;
 use crate::dataset::Dataset;
 use crate::dataset::DatasetKind;
-use crate::discovery::{Discovery, Kept, Vdev};
+use crate::discovery::{Discovery, Kept, Topology, Vdev};
 use crate::format::{duration, iec, rfc3339};
 use crate::maintenance::{OPS, Observed, Op, describe as describe_observed};
 use crate::messages::{describe, explain};
@@ -216,7 +216,12 @@ fn kind_name(kind: Kind) -> &'static str {
 }
 
 impl Panel {
-    pub(crate) fn new(tasks: &[Task], error: Option<ReadError>, writes: bool) -> Self {
+    pub(crate) fn new(
+        tasks: &[Task],
+        error: Option<ReadError>,
+        pool_errors: &BTreeMap<String, ReadError>,
+        writes: bool,
+    ) -> Self {
         let mut rows: Vec<_> = tasks.iter().collect();
         // Active work first, then the most recent.
         rows.sort_by_key(|t| (!t.state.is_active(), std::cmp::Reverse(t.started_at)));
@@ -227,15 +232,27 @@ impl Panel {
                 .into_iter()
                 .map(|t| TaskRow::new(t, writes && error.is_none()))
                 .collect(),
-            note: error.map(|e| {
-                format!(
-                    "Could not read task status: {}. {}",
-                    describe(e),
-                    explain(e)
-                )
-            }),
+            note: match error {
+                Some(e) => Some(unreadable("task status", e)),
+                None if pool_errors.is_empty() => None,
+                None => Some(
+                    pool_errors
+                        .iter()
+                        .map(|(pool, e)| unreadable(&format!("task status of {pool}"), *e))
+                        .collect::<Vec<_>>()
+                        .join(" "),
+                ),
+            },
         }
     }
+}
+
+fn unreadable(what: &str, error: ReadError) -> String {
+    format!(
+        "Could not read {what}: {}. {}",
+        describe(error),
+        explain(error)
+    )
 }
 
 /// Current data, or the retained copy alongside the error that replaced it.
@@ -268,11 +285,7 @@ impl<T> Reading<'_, T> {
             Some(since) => format!("Showing the last successful reading from {since}."),
             None => "No inventory is shown.".into(),
         };
-        Some(format!(
-            "Could not read {what}: {}. {} {tail}",
-            describe(error),
-            explain(error)
-        ))
+        Some(format!("{} {tail}", unreadable(what, error)))
     }
 
     fn check(&self, label: &'static str, ok: String) -> Check {
@@ -343,6 +356,7 @@ fn nav(found: &Discovery, selected: Option<&str>, swap: bool) -> Vec<Branch> {
     let pools = reading(&found.pools, &found.stale.pools);
     let datasets = reading(&found.datasets, &found.stale.datasets);
     let properties = reading(&found.properties, &found.stale.properties);
+    let topology = reading(&found.status, &found.stale.status).data;
     let mut names: Vec<&str> = match pools.data {
         Some(pools) => pools.iter().map(|p| p.name.as_str()).collect(),
         None => datasets
@@ -364,6 +378,7 @@ fn nav(found: &Discovery, selected: Option<&str>, swap: bool) -> Vec<Branch> {
     names
         .into_iter()
         .map(|pool| {
+            let unreadable = topology.is_some_and(|t| t.errors.contains_key(pool));
             let health = pools
                 .data
                 .and_then(|p| p.iter().find(|p| p.name == pool))
@@ -371,7 +386,11 @@ fn nav(found: &Discovery, selected: Option<&str>, swap: bool) -> Vec<Branch> {
                 .map(|p| State {
                     text: p.health.to_lowercase(),
                     class: health(&p.health),
-                });
+                })
+                .or(unreadable.then(|| State {
+                    text: "unreadable".into(),
+                    class: "warn",
+                }));
             // Ancestors of the next entry, outermost first.
             let mut open = vec![Branch {
                 name: pool.into(),
@@ -504,7 +523,7 @@ fn problems(found: &Discovery, rows: &[Row]) -> Vec<Problem> {
     for row in rows {
         if row.health != "ONLINE" {
             let mut members = Vec::new();
-            if let Some(root) = status.and_then(|s| s.get(&row.name)) {
+            if let Some(root) = status.and_then(|s| s.pools.get(&row.name)) {
                 failed_members(root, &mut members);
             }
             problems.push(Problem {
@@ -620,6 +639,18 @@ impl From<&PoolSummary> for Row {
     }
 }
 
+/// The listing alone never presents a pool with unreadable status as healthy.
+fn row(pool: &PoolSummary, topology: Option<&Topology>) -> Row {
+    let mut row = Row::from(pool);
+    if topology.is_some_and(|t| t.errors.contains_key(&pool.name)) {
+        if row.class == "ok" {
+            row.class = "warn";
+        }
+        row.health.push_str(" (status unreadable)");
+    }
+    row
+}
+
 #[derive(Template)]
 #[template(path = "dashboard.html")]
 struct Dashboard<'a> {
@@ -638,6 +669,18 @@ fn checks(found: &Discovery) -> Vec<Check> {
     let stale = &found.stale;
     let userland = reading(&found.versions.userland, &stale.userland);
     let module = reading(&found.versions.module, &stale.module);
+    let topology = reading(&found.status, &stale.status);
+    let mut topology_check = topology.check("Pool topology", "Available".into());
+    if let Ok(Topology { errors, .. }) = &found.status
+        && !errors.is_empty()
+    {
+        topology_check.state = "error";
+        topology_check.text = errors
+            .iter()
+            .map(|(pool, error)| format!("{pool}: {}", explain(*error)))
+            .collect::<Vec<_>>()
+            .join(" ");
+    }
     let mut checks = vec![
         userland.check("OpenZFS tools", userland.data.cloned().unwrap_or_default()),
         module.check("Kernel module", module.data.cloned().unwrap_or_default()),
@@ -656,7 +699,7 @@ fn checks(found: &Discovery) -> Vec<Check> {
     let available = || "Available".to_string();
     checks.extend([
         reading(&found.pools, &stale.pools).check("Pool list", available()),
-        reading(&found.status, &stale.status).check("Pool topology", available()),
+        topology_check,
         reading(&found.features, &stale.features).check("Pool features", available()),
         reading(&found.datasets, &stale.datasets).check("Datasets", available()),
         reading(&found.properties, &stale.properties).check("Dataset properties", available()),
@@ -666,7 +709,13 @@ fn checks(found: &Discovery) -> Vec<Check> {
 
 pub(crate) fn dashboard(found: &Discovery, frame: Frame<'_>) -> Response {
     let pools = reading(&found.pools, &found.stale.pools);
-    let mut rows: Vec<_> = pools.data.into_iter().flatten().map(Row::from).collect();
+    let topology = reading(&found.status, &found.stale.status).data;
+    let mut rows: Vec<_> = pools
+        .data
+        .into_iter()
+        .flatten()
+        .map(|p| row(p, topology))
+        .collect();
     for row in &mut rows {
         let scan = frame
             .panel
@@ -994,8 +1043,11 @@ pub(crate) fn pool(
     let features = reading(&found.features, &stale.features);
     let datasets = reading(&found.datasets, &stale.datasets);
     let summary = pools.data.and_then(|p| p.iter().find(|p| p.name == name));
-    let mut root = topology.data.and_then(|t| t.get(name));
+    let mut root = topology.data.and_then(|t| t.pools.get(name));
     let mut topology_note = topology.note("the pool topology");
+    if let Some(error) = topology.data.and_then(|t| t.errors.get(name)) {
+        topology_note = Some(unreadable("the topology of this pool", *error));
+    }
     if let (Some(pool), Some(vdev)) = (summary, root)
         && pool.guid != vdev.guid
     {
@@ -1038,7 +1090,7 @@ pub(crate) fn pool(
     let page_data = PoolPage {
         nav: nav(found, Some(name), false),
         name,
-        summary: summary.map(Row::from),
+        summary: summary.map(|p| row(p, topology.data)),
         summary_note: pools.note("pools"),
         vdevs,
         topology_note,
