@@ -57,6 +57,8 @@
             global.excludes = [
               "*.lock"
               ".envrc"
+              # Kept byte for byte; see the README there.
+              "crates/zfsui/static/vendor/**"
               "target/**"
             ];
           };
