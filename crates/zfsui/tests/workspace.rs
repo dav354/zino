@@ -504,7 +504,7 @@ async fn the_property_form_starts_from_the_current_value_and_keeps_entries() {
     assert!(page.contains("/usr/sbin/zfs set -- compression={} demo-media/photos"));
     // Without a property the form offers all of them.
     let (_, all) = site.get(form).await;
-    assert_eq!(all.matches("No change, ").count(), 6, "{all}");
+    assert_eq!(all.matches("No change, ").count(), 8, "{all}");
     assert!(!all.contains(r#"name="action""#));
 
     // A refusal keeps every entry, names the property and offers no plan.
@@ -757,5 +757,53 @@ async fn several_snapshots_are_destroyed_after_one_review() {
     assert!(page.contains("Tick at least one snapshot."), "{page}");
     let odd = format!("{none}&snapshot=a%25b&snapshot=c");
     let (status, _) = site.post("/changes/destroy-snapshots", &odd).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn default_quotas_limit_users_and_groups_of_a_filesystem() {
+    let site = Site::open().await;
+    let page = async |name: &str| {
+        let (_, page) = site.get(&format!("/datasets/{name}")).await;
+        page.split_whitespace().collect::<Vec<_>>().join(" ")
+    };
+    assert!(
+        page("demo-media/homes")
+            .await
+            .contains(r#"data-property="defaultuserquota""#)
+    );
+    assert!(
+        !page("demo-media/machines/build")
+            .await
+            .contains("defaultuserquota")
+    );
+
+    let change = "dataset=demo-media/homes&property=defaultuserquota&action=set&value=50G&defaultgroupquota=1T";
+    let (_, review) = site.post("/changes/property", change).await;
+    assert!(
+        review.contains("except users with a quota of their own"),
+        "{review}"
+    );
+    let plan = format!("plan={}", plan_id(&review));
+    let (_, done) = site.post("/changes/apply", &plan).await;
+    assert!(
+        done.contains("Done: change defaultuserquota and defaultgroupquota"),
+        "{done}"
+    );
+    let after = page("demo-media/homes").await;
+    let row = between(&after, r#"data-property="defaultuserquota""#, "</tr>");
+    assert!(row.contains("50.0 GiB"), "{row}");
+    // Child datasets do not follow.
+    let child = page("demo-media/homes/alex").await;
+    let row = between(&child, r#"data-property="defaultuserquota""#, "</tr>");
+    assert!(!row.contains("50.0 GiB"), "{row}");
+
+    let clear = "dataset=demo-media/homes&property=defaultuserquota&action=set&value=none";
+    let (_, review) = site.post("/changes/property", clear).await;
+    let plan = format!("plan={}", plan_id(&review));
+    let (_, done) = site.post("/changes/apply", &plan).await;
+    assert!(done.contains("Done:"), "{done}");
+    let inherit = "dataset=demo-media/homes&property=defaultgroupquota&action=inherit";
+    let (status, _) = site.post("/changes/property", inherit).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
 }

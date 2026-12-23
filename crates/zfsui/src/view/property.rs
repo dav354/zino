@@ -8,7 +8,7 @@ use axum::response::Response;
 
 use super::field::{self, Field, Problem, listed, size};
 use super::{Branch, Frame, Step, nav, page};
-use crate::change::{PropertyAction, PropertyChange, SETTINGS, Setting};
+use crate::change::{PropertyAction, PropertyChange, Setting, all_settings};
 use crate::dataset::{Settable, Source};
 use crate::discovery::Discovery;
 use crate::messages::source;
@@ -72,9 +72,9 @@ struct PropertyPage<'a> {
 /// `value` as the form shows it: sizes with units and an unset limit as `none`.
 fn display(setting: Setting, value: &str) -> String {
     match setting {
-        Setting::Quota | Setting::Reservation if value == "0" => "none".into(),
-        Setting::Quota | Setting::Reservation | Setting::Recordsize => size(value),
         Setting::Compression | Setting::Atime | Setting::Sync => value.into(),
+        limit if !limit.inheritable() && value == "0" => "none".into(),
+        _ => size(value),
     }
 }
 
@@ -227,8 +227,7 @@ pub(crate) fn property(
     values: &Settable,
     problem: Option<Problem>,
 ) -> Response {
-    let others: Vec<_> = SETTINGS
-        .into_iter()
+    let others: Vec<_> = all_settings()
         .filter(|setting| Some(*setting) != input.focused)
         .filter_map(|setting| other(settable, values, input, setting))
         .collect();

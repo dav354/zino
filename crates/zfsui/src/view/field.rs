@@ -85,7 +85,10 @@ pub(super) fn options(setting: Setting) -> Vec<(String, String)> {
                 (1 << 20, "large files"),
             ],
         ),
-        Setting::Quota | Setting::Reservation => Vec::new(),
+        Setting::Quota
+        | Setting::Reservation
+        | Setting::DefaultUserQuota
+        | Setting::DefaultGroupQuota => Vec::new(),
     }
 }
 
@@ -97,6 +100,12 @@ pub(super) fn hint(setting: Setting) -> &'static str {
         Setting::Sync => "When a write counts as safely stored.",
         Setting::Quota => "Limit including snapshots, for example 500G or 1.5T. none removes it.",
         Setting::Reservation => "Guaranteed space, for example 100G. none removes it.",
+        Setting::DefaultUserQuota => {
+            "Limit for each user without a quota of their own, for example 50G. none removes it."
+        }
+        Setting::DefaultGroupQuota => {
+            "Limit for each group without a quota of its own, for example 500G. none removes it."
+        }
     }
 }
 

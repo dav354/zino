@@ -8,7 +8,7 @@ use axum::response::Response;
 
 use super::icon::{self, Icon};
 use super::{Branch, Crumb, Frame, State, aria, href, missing, nav, notice, page, reading};
-use crate::change::{SETTINGS, Setting};
+use crate::change::{Setting, all_settings};
 use crate::dataset::{
     Dataset, DatasetKind, DatasetProperties, Dependencies, Property, Settable, Snapshots,
 };
@@ -414,7 +414,7 @@ fn facts(dataset: &Dataset, dependencies: Option<&Dependencies>) -> Vec<Fact> {
 /// What a change may set, and the compression and quota of the shared reading without it.
 fn settings(props: Option<&DatasetProperties>, settable: Option<&Settable>) -> Vec<Fact> {
     let mut rows = Vec::new();
-    for setting in SETTINGS {
+    for setting in all_settings() {
         let name = setting.name();
         if let Some(property) = settable.and_then(|s| s.values.get(&setting)) {
             rows.push(match (setting, property.value.parse()) {
@@ -422,7 +422,7 @@ fn settings(props: Option<&DatasetProperties>, settable: Option<&Settable>) -> V
                     source: Some(source(&property.source)),
                     ..bytes(name, value)
                 },
-                (Setting::Quota | Setting::Reservation, Ok(value)) => {
+                (setting, Ok(value)) if !setting.inheritable() => {
                     limit(name, value, &property.source)
                 }
                 _ => with_source(name, property),

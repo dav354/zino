@@ -366,9 +366,7 @@ pub(crate) fn unsupported(setting: Setting, value: &str) -> String {
         Setting::Atime => "on or off",
         Setting::Sync => "standard, always or disabled",
         Setting::Recordsize => "a power of two from 512 to 1M",
-        Setting::Quota | Setting::Reservation => {
-            "a whole number of bytes, a size such as 500G or 1.5T, or none"
-        }
+        _ => "a whole number of bytes, a size such as 500G or 1.5T, or none",
     };
     format!(
         "{value:?} is not a supported value for {}. It takes {takes}.",
@@ -376,12 +374,26 @@ pub(crate) fn unsupported(setting: Setting, value: &str) -> String {
     )
 }
 
+/// The settable properties of every dataset, as far as this OpenZFS has them.
+pub(crate) async fn readable(
+    runner: &impl Runner,
+) -> Result<BTreeMap<String, dataset::Settable>, ReadError> {
+    let mut settable = dataset::settable(runner.run(Query::Settable).await.capture())?;
+    let quotas = runner.run(Query::DefaultQuotas).await;
+    match dataset::add_default_quotas(&mut settable, quotas.capture()) {
+        // OpenZFS before 2.4 does not know them, so they are not offered.
+        Ok(()) | Err(ReadError::UnsupportedOption) => Ok(settable),
+        Err(error) => Err(error),
+    }
+}
+
 /// The settable properties of every dataset, once `dataset` is among them.
 pub(crate) async fn settable(
     runner: &impl Runner,
     dataset: &str,
 ) -> Result<BTreeMap<String, dataset::Settable>, Refusal> {
-    let settable = dataset::settable(runner.run(Query::Settable).await.capture())
+    let settable = readable(runner)
+        .await
         .map_err(|e| read_failed("dataset properties", e))?;
     if !settable.contains_key(dataset) {
         return Err(missing(dataset));
@@ -474,7 +486,10 @@ fn property(
     let plan = PropertyChange::plan(settable, dataset, setting, action).ok_or_else(|| {
         refuse(
             Refused::Invalid,
-            format!("{} does not apply to this dataset type.", setting.name()),
+            match setting.sourceless() {
+                true => format!("{} needs a filesystem and OpenZFS 2.4.", setting.name()),
+                false => format!("{} does not apply to this dataset type.", setting.name()),
+            },
         )
     })?;
     if plan.ambiguous() {
@@ -549,12 +564,12 @@ pub(crate) async fn change(runner: &impl Runner, work: &Work) -> Result<Preview,
 
 pub(crate) fn shown(setting: Setting, row: &Row) -> String {
     let value = match setting {
-        Setting::Quota | Setting::Reservation if row.value == "0" => "none".into(),
-        Setting::Quota | Setting::Reservation | Setting::Recordsize => row
+        limit if !limit.inheritable() && row.value == "0" => "none".into(),
+        Setting::Compression | Setting::Atime | Setting::Sync => row.value.clone(),
+        _ => row
             .value
             .parse()
             .map_or(row.value.clone(), |n| format!("{} ({n} bytes)", iec(n))),
-        _ => row.value.clone(),
     };
     format!("{value} ({})", source(&row.source))
 }
@@ -709,8 +724,15 @@ fn property_meaning(plan: &PropertyChange) -> String {
         Setting::Reservation => {
             "Guarantees space to this dataset and its descendants. It counts against the pool and ancestor quotas, and differs from refreservation."
         }
+        Setting::DefaultUserQuota => {
+            "Limits the space each user can own in this filesystem, except users with a quota of their own. Child datasets have their own limits."
+        }
+        Setting::DefaultGroupQuota => {
+            "Limits the space each group can own in this filesystem, except groups with a quota of their own. Child datasets have their own limits."
+        }
     };
     match plan.action.value() {
+        Some("none") if plan.setting.sourceless() => format!("{effect} none removes it."),
         Some("none") => {
             format!("{effect} none removes it; OpenZFS then reports a local value of 0.")
         }

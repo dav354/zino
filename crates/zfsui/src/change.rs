@@ -25,7 +25,10 @@ pub(crate) use destructive::Blocked as DestructiveBlocked;
 pub use destructive::{Destructive, DestructiveAction};
 pub(crate) use keys::{ENCRYPTION_FEATURE, KeyMount};
 pub use keys::{KeyAction, KeyPlan, KeyState, Passphrase};
-pub use property::{PropertyAction, PropertyChange, Row, SETTINGS, Setting, property_rows};
+pub use property::{
+    DEFAULT_QUOTAS, PropertyAction, PropertyChange, Row, SETTINGS, Setting, all_settings,
+    property_rows,
+};
 
 /// OpenZFS rejects longer names, including the snapshot component.
 const MAX_NAME: usize = 255;

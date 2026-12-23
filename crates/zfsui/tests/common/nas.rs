@@ -12,7 +12,9 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use futures_util::future::BoxFuture;
 use serde_json::{Map, Value, json};
 
-use zfsui::change::{DEFAULT_VOLBLOCKSIZE, Passphrase, SETTINGS, Setting, in_subtree};
+use zfsui::change::{
+    DEFAULT_QUOTAS, DEFAULT_VOLBLOCKSIZE, Passphrase, SETTINGS, Setting, in_subtree,
+};
 use zfsui::dataset::Source;
 use zfsui::helper::{self, Grants, Listen, Root, Writing};
 use zfsui::host::{Query, Run, Runner};
@@ -182,7 +184,10 @@ impl State {
             Setting::Compression | Setting::Atime => "on",
             Setting::Recordsize => "131072",
             Setting::Sync => "standard",
-            Setting::Quota | Setting::Reservation => "0",
+            Setting::Quota
+            | Setting::Reservation
+            | Setting::DefaultUserQuota
+            | Setting::DefaultGroupQuota => "0",
         };
         self.lineage(name)
             .take(if setting.inheritable() { usize::MAX } else { 1 })
@@ -418,6 +423,19 @@ impl State {
         document("zfs get", "datasets", records)
     }
 
+    /// Like OpenZFS 2.4, which reports no source for them.
+    fn default_quotas(&self) -> Run {
+        let filesystem = |name: &str| self.datasets[name].volume.is_none();
+        let records = self.records(filesystem,
+            |name, _| {
+                let field = |s: Setting| json!({"value": self.value(name, s).0, "source": {"type": "NONE", "data": "-"}});
+                let fields = DEFAULT_QUOTAS.map(|s| (s.name().to_owned(), field(s)));
+                Map::from_iter(fields).into()
+            },
+        );
+        document("zfs get", "datasets", records)
+    }
+
     fn keys(&self, wanted: &str) -> Run {
         let records = self.records(
             |name| pool(name) == wanted,
@@ -495,6 +513,7 @@ impl State {
             Query::DatasetList => self.list(),
             Query::DatasetProperties => self.properties(),
             Query::Settable => self.settable(),
+            Query::DefaultQuotas => self.default_quotas(),
             Query::Version => success(b"zfs-2.3.9\nzfs-kmod-2.3.9\n".to_vec()),
             Query::PoolList => pool_list(),
             Query::PoolStatus | Query::TaskStatus => self.status(),

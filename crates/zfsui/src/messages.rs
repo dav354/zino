@@ -352,7 +352,7 @@ pub(crate) fn explain(error: ReadError) -> &'static str {
         }
         ReadError::Unavailable => "The OpenZFS tool or its output is not available on this host.",
         ReadError::UnsupportedOption => {
-            "This OpenZFS release does not offer JSON output for the query."
+            "This OpenZFS release does not offer the JSON output or a property of the query."
         }
         ReadError::UnsupportedVersion => {
             "The JSON output version is not one zfsui has been tested with."

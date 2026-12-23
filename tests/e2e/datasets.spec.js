@@ -116,6 +116,10 @@ test("dataset changes stay inside the helper's subtree and match root", async ({
     ),
   ).toEqual({ value: "lz4", source: { type: "INHERITED", data: "tank" } });
 
+  // The guest has OpenZFS 2.3.9, before default quotas.
+  await page.goto("/datasets/tank/media");
+  await expect(page.locator("#edit-quota")).toHaveCount(1);
+  await expect(page.locator("#edit-defaultuserquota")).toHaveCount(0);
   await previewProperty(page, "tank/media", "quota", "none");
   await expect(effect.first()).toContainText("→ none (Local)");
   await expect(page.locator("main")).toContainText(

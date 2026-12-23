@@ -26,6 +26,7 @@ const DATASET_COLUMNS: &str = "name,guid,type,used,available,referenced,mounted,
 const DATASET_PROPERTIES: &str = "guid,compression,quota,encryption,keystatus";
 const DEPENDENCIES: &str = "guid,origin,clones,userrefs,usedbysnapshots,encryptionroot";
 const SETTABLE: &str = "guid,compression,atime,recordsize,sync,quota,reservation";
+const DEFAULT_QUOTAS: &str = "guid,defaultuserquota,defaultgroupquota";
 /// Read by the helper before a large record size; not a [`Query`].
 pub const MAX_RECORDSIZE: &str = "/sys/module/zfs/parameters/zfs_max_recordsize";
 
@@ -45,6 +46,8 @@ pub enum Query {
     Origin(String),
     /// The properties a reviewed change may set, with their sources.
     Settable,
+    /// Fails before OpenZFS 2.4.
+    DefaultQuotas,
     /// Origin, encryption root and snapshot space of a dataset; clones and holds of its snapshots.
     Dependencies(String),
     /// Snapshots of exactly this dataset.
@@ -88,6 +91,7 @@ impl Query {
             | Self::VolumeBlockSize(_)
             | Self::Origin(_)
             | Self::Settable
+            | Self::DefaultQuotas
             | Self::Dependencies(_)
             | Self::Snapshots(_)
             | Self::SnapshotTree(_)
@@ -134,6 +138,7 @@ impl Query {
             }
             Self::Origin(name) => return vec!["get", "-jp", "guid,origin", "--", name],
             Self::Settable => &["get", "-jp", "-t", "filesystem,volume", SETTABLE],
+            Self::DefaultQuotas => &["get", "-jp", "-t", "filesystem", DEFAULT_QUOTAS],
             Self::Dependencies(name) => {
                 return vec![
                     "get",
@@ -420,6 +425,9 @@ fn failure(args: &[&str], stderr: &[u8]) -> ReadError {
         Some(b"invalid option -- 'j'")
             if args.iter().any(|arg| matches!(*arg, "-j" | "-jp" | "-jpt")) =>
         {
+            ReadError::UnsupportedOption
+        }
+        Some(line) if line.starts_with(b"bad property list: invalid property") => {
             ReadError::UnsupportedOption
         }
         _ => ReadError::CommandFailed,

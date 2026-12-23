@@ -107,6 +107,8 @@ impl CreateInput {
             Setting::Sync => &self.sync,
             Setting::Quota => &self.quota,
             Setting::Reservation => &self.reservation,
+            // Set on an existing filesystem.
+            Setting::DefaultUserQuota | Setting::DefaultGroupQuota => &None,
         }
         .as_deref()
     }
@@ -409,6 +411,8 @@ pub(in crate::web) struct PropertyForm {
     sync: Option<String>,
     quota: Option<String>,
     reservation: Option<String>,
+    defaultuserquota: Option<String>,
+    defaultgroupquota: Option<String>,
 }
 
 impl PropertyForm {
@@ -433,6 +437,8 @@ impl PropertyForm {
             (Setting::Sync, &self.sync),
             (Setting::Quota, &self.quota),
             (Setting::Reservation, &self.reservation),
+            (Setting::DefaultUserQuota, &self.defaultuserquota),
+            (Setting::DefaultGroupQuota, &self.defaultgroupquota),
         ]
         .into_iter()
         .filter_map(|(setting, value)| Some((setting, value.clone()?)))

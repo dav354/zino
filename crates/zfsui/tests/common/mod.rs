@@ -144,7 +144,11 @@ impl Runner for Recorder {
     async fn run(&self, query: Query) -> Run {
         self.calls.lock().unwrap().push(query.clone());
         // Unscripted queries behave like a host without that tool.
-        let missing = Run::Error(zfsui::zpool::ReadError::Unavailable);
+        let missing = Run::Error(match query {
+            // The captures come from OpenZFS 2.3.9, which has none.
+            Query::DefaultQuotas => zfsui::zpool::ReadError::UnsupportedOption,
+            _ => zfsui::zpool::ReadError::Unavailable,
+        });
         let later = self.later.lock().unwrap().get(&query).cloned();
         later
             .or_else(|| self.replies.get(&query).cloned())

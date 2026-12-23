@@ -230,6 +230,20 @@ async fn every_way_to_disable_sync_carries_the_warning() {
         .await;
     assert_ne!(status, StatusCode::OK);
     assert!(page.contains("It takes standard, always or disabled."));
+    // The capture is from OpenZFS 2.3.9.
+    let (status, page) = lab
+        .post(
+            "/changes/property",
+            Some(&cookie),
+            &on("property=defaultuserquota&action=set&value=1G"),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(
+        page.contains("needs a filesystem and OpenZFS 2.4."),
+        "{page}"
+    );
+
     // A value set outside zfsui does not block a change of another property.
     lab.edit(Query::Settable, |doc| {
         set_source(doc, "tank/media", "compression", "gzip", "LOCAL", "-")

@@ -424,6 +424,36 @@ pub fn settable(capture: Capture<'_>) -> Result<BTreeMap<String, Settable>, Read
     })
 }
 
+/// Add the default quotas to `settable` from a reading of [`Query::DefaultQuotas`].
+pub fn add_default_quotas(
+    settable: &mut BTreeMap<String, Settable>,
+    capture: Capture<'_>,
+) -> Result<(), ReadError> {
+    let quotas = decode(capture, "zfs get", |record, guid| {
+        if record.kind != "FILESYSTEM" {
+            return Err(ReadError::InvalidOutput);
+        }
+        let mut values = Vec::new();
+        for setting in crate::change::DEFAULT_QUOTAS {
+            let bytes = record.bytes(setting.name())?;
+            let source = match bytes.value {
+                0 => Source::Default,
+                _ => Source::Local,
+            };
+            let value = bytes.value.to_string();
+            values.push((setting, Property { value, source }));
+        }
+        Ok((guid, values))
+    })?;
+    for (name, (guid, values)) in quotas {
+        // A dataset created or replaced between the readings keeps none.
+        if let Some(entry) = settable.get_mut(&name).filter(|s| s.guid == guid) {
+            entry.values.extend(values);
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn keys(
     capture: Capture<'_>,
     pool: &str,

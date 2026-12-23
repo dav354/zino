@@ -20,7 +20,7 @@ use serde_json::{Value, json};
 use crate::discovery::{Discovery, Kept, Memory, discover};
 pub use crate::format::{iec, rfc3339};
 use crate::helper::Reason;
-use crate::host::{Query, Runner, observe_pools, read_history};
+use crate::host::{Runner, observe_pools, read_history};
 use crate::live::{self, Hub};
 use crate::messages::Kind;
 use crate::metrics::{Metrics, Proc, Range, Reader, unix_now};
@@ -418,9 +418,7 @@ async fn live_page<R: Runner, V: Verifier>(
                         .as_ref()
                         .is_ok_and(|all| all.contains_key(&name)) =>
                 {
-                    Some(crate::dataset::settable(
-                        app.runner.run(Query::Settable).await.capture(),
-                    ))
+                    Some(crate::preview::readable(&app.runner).await)
                 }
                 _ => None,
             };

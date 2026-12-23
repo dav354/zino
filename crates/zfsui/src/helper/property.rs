@@ -2,9 +2,12 @@
 
 use super::datasets::{Context, DatasetOperation, Needs, PoolNeeds};
 use super::{Payload, Reason, Response, Root};
-use crate::change::{PropertyChange, property_rows};
-use crate::dataset;
+use std::collections::BTreeMap;
+
+use crate::change::{PropertyChange, Setting, property_rows};
+use crate::dataset::{self, Settable};
 use crate::host::Query;
+use crate::zpool::ReadError;
 
 impl DatasetOperation for PropertyChange {
     fn needs(&self) -> Option<Needs<'_>> {
@@ -26,7 +29,7 @@ impl DatasetOperation for PropertyChange {
     async fn run<R: Root>(&self, cx: &Context<'_, R>) -> Response {
         let refuse = Response::refused;
         let root = cx.root;
-        let Ok(settable) = dataset::settable(root.read(Query::Settable).await.capture()) else {
+        let Ok(settable) = read(root, self.setting).await else {
             return refuse(Reason::StatusFailed);
         };
         // Any change to an ancestor, the dataset or a descendant, even of the source alone.
@@ -40,7 +43,8 @@ impl DatasetOperation for PropertyChange {
             return refuse(Reason::NotAllowed);
         }
         let success = cx.zfs(self.args(), None).await;
-        let after = dataset::settable(root.read(Query::Settable).await.capture())
+        let after = read(root, self.setting)
+            .await
             .ok()
             .and_then(|now| property_rows(&now, &self.dataset, self.setting));
         let reason = match &after {
@@ -50,4 +54,14 @@ impl DatasetOperation for PropertyChange {
         };
         Response::answer(reason, after.map_or(Payload::None, Payload::Rows))
     }
+}
+
+/// The settable properties, with the default quotas only if the plan is about one.
+async fn read(root: &impl Root, setting: Setting) -> Result<BTreeMap<String, Settable>, ReadError> {
+    let mut settable = dataset::settable(root.read(Query::Settable).await.capture())?;
+    if setting.sourceless() {
+        let quotas = root.read(Query::DefaultQuotas).await;
+        dataset::add_default_quotas(&mut settable, quotas.capture())?;
+    }
+    Ok(settable)
 }

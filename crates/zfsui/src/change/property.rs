@@ -16,8 +16,13 @@ pub enum Setting {
     Sync,
     Quota,
     Reservation,
+    #[serde(rename = "defaultuserquota")]
+    DefaultUserQuota,
+    #[serde(rename = "defaultgroupquota")]
+    DefaultGroupQuota,
 }
 
+/// What every supported OpenZFS has, also for a new dataset.
 pub const SETTINGS: [Setting; 6] = [
     Setting::Compression,
     Setting::Atime,
@@ -26,6 +31,13 @@ pub const SETTINGS: [Setting; 6] = [
     Setting::Quota,
     Setting::Reservation,
 ];
+
+/// What OpenZFS has since 2.4, for filesystems only.
+pub const DEFAULT_QUOTAS: [Setting; 2] = [Setting::DefaultUserQuota, Setting::DefaultGroupQuota];
+
+pub fn all_settings() -> impl Iterator<Item = Setting> {
+    SETTINGS.into_iter().chain(DEFAULT_QUOTAS)
+}
 
 impl Setting {
     pub fn name(self) -> &'static str {
@@ -36,11 +48,13 @@ impl Setting {
             Self::Sync => "sync",
             Self::Quota => "quota",
             Self::Reservation => "reservation",
+            Self::DefaultUserQuota => "defaultuserquota",
+            Self::DefaultGroupQuota => "defaultgroupquota",
         }
     }
 
     pub fn parse(name: &str) -> Option<Self> {
-        SETTINGS.into_iter().find(|s| s.name() == name)
+        all_settings().find(|s| s.name() == name)
     }
 
     /// Whether a filesystem (`false`) or volume (`true`) has this property.
@@ -48,9 +62,14 @@ impl Setting {
         !volume || matches!(self, Self::Compression | Self::Sync | Self::Reservation)
     }
 
-    /// Quota and reservation are cleared with `none`, never inherited.
+    /// Limits and guarantees are cleared with `none`, never inherited.
     pub fn inheritable(self) -> bool {
-        !matches!(self, Self::Quota | Self::Reservation)
+        !matches!(self, Self::Quota | Self::Reservation) && !self.sourceless()
+    }
+
+    /// OpenZFS reports no source for default quotas; only a value other than 0 was set.
+    pub fn sourceless(self) -> bool {
+        DEFAULT_QUOTAS.contains(&self)
     }
 
     /// The canonical form of an accepted value, or `None`. Sizes become decimal bytes.
@@ -67,15 +86,15 @@ impl Setting {
             Self::Recordsize => size
                 .filter(|n| n.is_power_of_two() && (512..=MAX_RECORDSIZE).contains(n))
                 .map(|n| n.to_string()),
-            Self::Quota | Self::Reservation if input == "none" => Some(input.to_owned()),
-            Self::Quota | Self::Reservation => size.map(|n| n.to_string()),
+            _ if input == "none" => Some(input.to_owned()),
+            _ => size.map(|n| n.to_string()),
         }
     }
 
     /// How OpenZFS reports an accepted value with `-p`.
     pub fn native(self, value: &str) -> String {
         match (self, value) {
-            (Self::Quota | Self::Reservation, "none") => "0".into(),
+            (limit, "none") if !limit.inheritable() => "0".into(),
             _ => value.into(),
         }
     }
@@ -275,6 +294,9 @@ impl PropertyChange {
     /// A pool root has no parent from which to read the default value.
     pub fn expected(&self) -> (Option<String>, Source) {
         match &self.action {
+            PropertyAction::Set(v) if self.setting.sourceless() && v == "none" => {
+                (Some("0".into()), Source::Default)
+            }
             PropertyAction::Set(v) => (Some(self.setting.native(v)), Source::Local),
             PropertyAction::Inherit | PropertyAction::Reset => self
                 .rows
