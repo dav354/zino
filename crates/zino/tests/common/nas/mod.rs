@@ -1,0 +1,266 @@
+//! A NAS in memory: it answers the fixed queries as OpenZFS would and obeys the native commands.
+//!
+//! Browser and workspace tests put it below the real `serve` and the real
+//! helper socket, so only OpenZFS itself is replaced. It never reads the host.
+
+mod datasets;
+pub mod documents;
+mod metrics;
+mod pools;
+mod seed;
+
+use std::collections::BTreeMap;
+use std::path::Path;
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
+
+use metrics::smart;
+use seed::seed;
+use zino_core::change::{Passphrase, Setting};
+use zino_core::query::{Query, Run, Runner};
+use zino_core::reason::Reason;
+use zino_helper::{self as helper, FileCommand, Grants, Listen, Mounted, Root, Running, Writing};
+use zino_web::pam::Account;
+use zino_web::session::{IDLE, LIFETIME};
+use zino_web::web::{App, Verifier, router};
+
+/// The subtree the tests let the helper change.
+pub const GRANT: &str = "demo-media";
+
+const GIB: u64 = 1 << 30;
+const TIB: u64 = 1 << 40;
+const MIB: u64 = 1 << 20;
+
+pub struct Nas {
+    state: Mutex<State>,
+    started: Instant,
+}
+
+struct State {
+    datasets: BTreeMap<String, Entry>,
+    /// The next GUID and transaction group.
+    next: u64,
+    scrubs: BTreeMap<&'static str, Scrub>,
+    trouble: Trouble,
+    /// Every `zfs` command and every work on files, in order.
+    ran: Vec<String>,
+}
+
+/// What goes wrong on request.
+#[derive(Default)]
+pub struct Trouble {
+    /// Commands that fail, by their beginning.
+    pub commands: Vec<String>,
+    /// How often a filesystem is still in use when it should be unmounted.
+    pub busy: u32,
+    /// How work on files ends.
+    pub files: Option<Reason>,
+    /// How long each of them takes.
+    pub time: Duration,
+    /// The pools know the feature for it and have not used it yet.
+    pub physical_rewrite: bool,
+}
+
+/// The last scrub of a pool. A running one advances with real time.
+struct Scrub {
+    state: &'static str,
+    started: u64,
+    ended: u64,
+    paused: u64,
+    done: u64,
+    since: Instant,
+}
+
+struct Entry {
+    guid: u64,
+    /// Space of the live data alone; children and snapshots are added on reading.
+    referenced: u64,
+    /// The size of a volume; `None` for a filesystem.
+    volume: Option<u64>,
+    block_size: Option<u64>,
+    mountpoint: Option<String>,
+    unmounted: bool,
+    /// Until it is mounted again.
+    read_only: bool,
+    /// Set at creation or with `zfs set`, beyond what Zino offers to change.
+    other: BTreeMap<String, String>,
+    local: BTreeMap<Setting, String>,
+    /// Set on an encryption root: whether its key is loaded.
+    key: Option<bool>,
+    origin: Option<String>,
+    snapshots: BTreeMap<String, Snapshot>,
+}
+
+struct Snapshot {
+    guid: u64,
+    txg: u64,
+    created: u64,
+    used: u64,
+    holds: u64,
+}
+
+impl Runner for Nas {
+    async fn run(&self, query: Query) -> Run {
+        self.state().answer(&query)
+    }
+}
+
+impl Root for Nas {
+    async fn status(&self) -> Run {
+        self.state().status()
+    }
+
+    async fn zpool(&self, args: Vec<String>, _: &Writing) -> bool {
+        let args: Vec<_> = args.iter().map(String::as_str).collect();
+        self.state().zpool(&args)
+    }
+
+    async fn zfs(&self, args: Vec<String>, _: Option<&Passphrase>, _: &Writing) -> bool {
+        let args: Vec<_> = args.iter().map(String::as_str).collect();
+        self.state().zfs(&args)
+    }
+
+    async fn read(&self, query: Query) -> Run {
+        self.state().answer(&query)
+    }
+
+    fn private_directory(&self, job: u64) -> Result<String, Reason> {
+        Ok(format!("/run/zino/copy/{job}"))
+    }
+
+    async fn on_files(
+        &self,
+        command: FileCommand,
+        source: &Mounted,
+        job: &Running,
+    ) -> Result<(), Reason> {
+        let (time, result) = {
+            let mut state = self.state();
+            state.ran.push(match &command {
+                FileCommand::Rewrite { physical: true } => format!("rewrite -P {}", source.at),
+                FileCommand::Rewrite { physical: false } => format!("rewrite {}", source.at),
+                FileCommand::Copy(to) => format!("copy {} {}", source.at, to.dataset),
+                FileCommand::Compare(to) => format!("compare {} {}", source.at, to.dataset),
+            });
+            if let FileCommand::Copy(to) = &command {
+                let bytes = state.datasets[&source.dataset].referenced;
+                state.datasets.get_mut(&to.dataset).unwrap().referenced = bytes;
+            }
+            (state.trouble.time, state.trouble.files.map_or(Ok(()), Err))
+        };
+        let end = Instant::now() + time;
+        while Instant::now() < end && !job.stopped() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        result
+    }
+
+    async fn smart(&self, path: String) -> Run {
+        smart(&path)
+    }
+
+    async fn max_recordsize(&self) -> Option<u64> {
+        Some(16 << 20)
+    }
+}
+
+/// `serve` on `port` with a helper for [`GRANT`], whose socket lies in the new directory `dir`.
+pub async fn open(verifier: impl Verifier, dir: &Path, port: u16) -> axum::Router {
+    open_with(Arc::new(Nas::default()), verifier, dir, port).await
+}
+
+/// Like [`open`] with a NAS the test keeps.
+pub async fn open_with(
+    nas: Arc<Nas>,
+    verifier: impl Verifier,
+    dir: &Path,
+    port: u16,
+) -> axum::Router {
+    std::fs::create_dir(dir).unwrap();
+    let (uid, _) = zino_system::host::ids();
+    let grant = helper::resolve(&*nas, GRANT).await.unwrap();
+    let listen = Listen {
+        socket: dir.join("run").join("helper.sock"),
+        operator: uid,
+        directory_owner: uid,
+        read_only: false,
+        grants: Grants::dataset(grant),
+    };
+    let account = Account {
+        uid,
+        name: "alice".into(),
+    };
+    let reader = nas.clone();
+    let app = App::with_reader(nas.clone(), verifier, account, port, IDLE, LIFETIME, reader);
+    app.enable_writes(listen.socket.clone());
+    tokio::spawn(app.clone().measure());
+    let socket = helper::bind(&listen).unwrap();
+    tokio::spawn(async move {
+        helper::serve(&*nas, &listen, socket, std::future::pending(), |_| {}).await;
+    });
+    router(app)
+}
+
+impl Nas {
+    pub fn trouble(&self, trouble: Trouble) {
+        self.state().trouble = trouble;
+    }
+
+    pub fn ran(&self) -> Vec<String> {
+        self.state().ran.clone()
+    }
+
+    /// Change the NAS as another terminal would.
+    pub fn by_hand(&self, command: &str) -> bool {
+        let args: Vec<_> = command.split(' ').collect();
+        self.state().zfs(&args)
+    }
+
+    fn state(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(|p| p.into_inner())
+    }
+}
+
+impl Default for Nas {
+    fn default() -> Self {
+        let mut state = State {
+            datasets: BTreeMap::new(),
+            next: 4000,
+            // Long enough to see it at work in a browser.
+            trouble: Trouble {
+                time: Duration::from_secs(4),
+                ..Trouble::default()
+            },
+            ran: Vec::new(),
+            scrubs: BTreeMap::from([
+                (
+                    "demo-media",
+                    Scrub {
+                        state: "SCANNING",
+                        started: 1_797_550_000,
+                        ended: 0,
+                        paused: 0,
+                        done: 3 * TIB + 200 * GIB,
+                        since: Instant::now(),
+                    },
+                ),
+                (
+                    "demo-backup",
+                    Scrub {
+                        state: "FINISHED",
+                        started: 1_797_460_000,
+                        ended: 1_797_480_000,
+                        paused: 0,
+                        done: 6 * TIB,
+                        since: Instant::now(),
+                    },
+                ),
+            ]),
+        };
+        seed(&mut state);
+        Self {
+            state: Mutex::new(state),
+            started: Instant::now(),
+        }
+    }
+}

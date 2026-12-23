@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::Mutex;
 
 use futures_util::future::BoxFuture;
+use nas::documents::only;
 use zino_core::query::{Query, Run, Runner};
 use zino_core::zpool::ReadError;
 use zino_system::metrics::{Device, Reader, Source};
@@ -154,8 +155,8 @@ impl Runner for Recorder {
             later.or_else(|| self.replies.get(query).cloned())
         };
         let found = scripted(&query).or_else(|| match &query {
-            Query::Dataset(name) => Some(nas::only(scripted(&Query::DatasetList)?, name)),
-            Query::SettableOf(name) => Some(nas::only(scripted(&Query::Settable)?, name)),
+            Query::Dataset(name) => Some(only(scripted(&Query::DatasetList)?, name)),
+            Query::SettableOf(name) => Some(only(scripted(&Query::Settable)?, name)),
             _ => None,
         });
         found.unwrap_or(missing)

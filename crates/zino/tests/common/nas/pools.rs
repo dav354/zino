@@ -1,0 +1,255 @@
+//! Pools, their disks and scrubs, and the journal about them.
+
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
+
+use serde_json::{Map, Value, json};
+
+use super::documents::{document, plain, success};
+use super::{MIB, Scrub, State, TIB};
+use zino_core::change::PHYSICAL_REWRITE;
+use zino_core::query::Run;
+
+const SCRUB_RATE: u64 = 256 * MIB;
+
+impl Scrub {
+    fn done(&self, total: u64) -> u64 {
+        let more = match (self.state, self.paused) {
+            ("SCANNING", 0) => self.since.elapsed().as_millis() as u64 * SCRUB_RATE / 1000,
+            _ => 0,
+        };
+        (self.done + more).min(total)
+    }
+}
+
+/// Name, GUID, health, size and allocated bytes.
+const POOLS: [(&str, u64, &str, u64, u64); 2] = [
+    ("demo-media", 1001, "ONLINE", 12 * TIB, 5 * TIB),
+    ("demo-backup", 1002, "DEGRADED", 8 * TIB, 6 * TIB),
+];
+
+/// Pool, mirror with its GUID, and disks with GUID and state.
+type Mirror = (
+    &'static str,
+    &'static str,
+    u64,
+    [(&'static str, u64, &'static str); 2],
+);
+
+const MIRRORS: [Mirror; 3] = [
+    (
+        "demo-media",
+        "mirror-0",
+        2001,
+        [("sda", 3001, "ONLINE"), ("sdb", 3002, "ONLINE")],
+    ),
+    (
+        "demo-media",
+        "mirror-1",
+        2002,
+        [("sdc", 3003, "ONLINE"), ("sdd", 3004, "ONLINE")],
+    ),
+    (
+        "demo-backup",
+        "mirror-0",
+        2003,
+        [("sde", 3005, "ONLINE"), ("sdf", 3006, "FAULTED")],
+    ),
+];
+
+pub(super) fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+impl State {
+    pub(super) fn status(&self) -> Run {
+        let vdev =
+            |name: &str, kind: &str, guid: u64, state: &str, children: Map<String, Value>| {
+                let mut node = json!({
+                    "name": name,
+                    "vdev_type": kind,
+                    "guid": guid.to_string(),
+                    "class": "normal",
+                    "state": state,
+                    "read_errors": "0",
+                    "write_errors": "0",
+                    "checksum_errors": if state == "FAULTED" { "214" } else { "0" },
+                });
+                if children.is_empty() {
+                    let part = if name.starts_with("nvme") { "p1" } else { "1" };
+                    node["path"] = json!(format!("/dev/{name}{part}"));
+                    node["trim_state"] = json!("UNTRIMMED");
+                    node["trim_notsup"] = json!("0");
+                } else {
+                    node["vdevs"] = children.into();
+                }
+                (name.to_owned(), node)
+            };
+        let pools = POOLS
+            .into_iter()
+            .map(|(name, guid, health, _, total)| {
+                let mirrors = MIRRORS.iter().filter(|(pool, ..)| *pool == name);
+                let mirrors = mirrors.map(|(_, mirror, guid, disks)| {
+                    let healthy = disks.iter().all(|(.., state)| *state == "ONLINE");
+                    let disks = disks.map(|(n, g, s)| vdev(n, "disk", g, s, Map::new()));
+                    let state = if healthy { "ONLINE" } else { "DEGRADED" };
+                    vdev(mirror, "mirror", *guid, state, disks.into_iter().collect())
+                });
+                let root = vdev(name, "root", guid, health, mirrors.collect());
+                let mut record = json!({
+                    "name": name,
+                    "state": health,
+                    "pool_guid": guid.to_string(),
+                    "vdevs": Map::from_iter([root]),
+                    "error_count": "0",
+                });
+                if name == "demo-media" {
+                    let single = |name: &str, guid| {
+                        let (key, node) = vdev(name, "disk", guid, "ONLINE", Map::new());
+                        Map::from_iter([(key, node)])
+                    };
+                    record["logs"] = single("nvme0n1", 3010).into();
+                    record["l2cache"] = single("nvme1n1", 3011).into();
+                    let spare = json!({
+                        "name": "sdg", "vdev_type": "disk", "guid": "3012",
+                        "path": "/dev/sdg1", "class": "spare", "state": "AVAIL",
+                    });
+                    record["spares"] = json!({ "sdg": spare });
+                }
+                if let Some(scrub) = self.scrubs.get(name) {
+                    record["scan_stats"] = json!({
+                        "function": "SCRUB",
+                        "state": scrub.state,
+                        "start_time": scrub.started.to_string(),
+                        "end_time": scrub.ended.to_string(),
+                        "to_examine": total.to_string(),
+                        "issued": scrub.done(total).to_string(),
+                        "errors": "0",
+                        "scrub_pause": scrub.paused.to_string(),
+                    });
+                }
+                (name.to_owned(), record)
+            })
+            .collect();
+        document("zpool status", "pools", pools)
+    }
+
+    /// `zpool scrub`; everything else fails like an unsupported command.
+    pub(super) fn zpool(&mut self, args: &[&str]) -> bool {
+        let (option, name) = match args {
+            ["scrub", "--", pool] => (None, *pool),
+            ["scrub", option @ ("-p" | "-s"), "--", pool] => (Some(*option), *pool),
+            _ => return false,
+        };
+        let Some((name, .., total)) = POOLS.into_iter().find(|(pool, ..)| *pool == name) else {
+            return false;
+        };
+        let current = self.scrubs.get(name).filter(|s| s.state == "SCANNING");
+        let done = current.map(|s| s.done(total));
+        let (state, ended, paused) = match (option, done) {
+            (None, _) => ("SCANNING", 0, 0),
+            (Some("-p"), Some(_)) => ("SCANNING", 0, now()),
+            (Some(_), Some(_)) => ("CANCELED", now(), 0),
+            (Some(_), None) => return false,
+        };
+        let next = Scrub {
+            state,
+            started: current.map_or_else(now, |s| s.started),
+            ended,
+            paused,
+            done: done.unwrap_or(0),
+            since: Instant::now(),
+        };
+        self.scrubs.insert(name, next);
+        true
+    }
+}
+
+pub(super) fn features(physical_rewrite: bool) -> Run {
+    let pools = POOLS
+        .into_iter()
+        .map(|(name, guid, ..)| {
+            // The backup pool keeps an old compatibility set.
+            let (compatibility, state) = match name {
+                "demo-media" => ("off", "active"),
+                _ => ("legacy", "disabled"),
+            };
+            let mut properties: Map<String, Value> = [
+                "feature@encryption",
+                "feature@large_blocks",
+                "feature@lz4_compress",
+                "feature@zstd_compress",
+            ]
+            .into_iter()
+            .map(|flag| (flag.to_owned(), plain(state)))
+            .collect();
+            if physical_rewrite {
+                properties.insert(PHYSICAL_REWRITE.into(), plain("enabled"));
+            }
+            properties.insert("guid".into(), plain(guid));
+            properties.insert("compatibility".into(), plain(compatibility));
+            properties.insert("readonly".into(), plain("off"));
+            let record =
+                json!({"name": name, "pool_guid": guid.to_string(), "properties": properties});
+            (name.to_owned(), record)
+        })
+        .collect();
+    document("zpool get", "pools", pools)
+}
+
+pub(super) fn pool_list() -> Run {
+    let pools = POOLS
+        .into_iter()
+        .map(|(name, guid, health, size, allocated)| {
+            let record = json!({
+                "name": name,
+                "type": "POOL",
+                "state": health,
+                "pool_guid": guid.to_string(),
+                "properties": {
+                    "guid": plain(guid),
+                    "health": plain(health),
+                    "size": plain(size),
+                    "allocated": plain(allocated),
+                    "free": plain(size - allocated),
+                },
+            });
+            (name.to_owned(), record)
+        })
+        .collect();
+    document("zpool list", "pools", pools)
+}
+
+fn journal(lines: impl IntoIterator<Item = Value>) -> Run {
+    let lines: Vec<_> = lines.into_iter().map(|line| line.to_string()).collect();
+    success(lines.join("\n").into_bytes())
+}
+
+pub(super) fn zed_history() -> Run {
+    journal(
+        [
+            (1_797_460_001_u64, "scrub_start", "demo-backup", 12),
+            (1_797_480_000, "scrub_finish", "demo-backup", 13),
+            (1_797_550_000, "scrub_start", "demo-media", 14),
+        ]
+        .map(|(time, class, pool, eid)| {
+            json!({
+                "__REALTIME_TIMESTAMP": (time * 1_000_000).to_string(),
+                "_UID": "0",
+                "MESSAGE": format!("eid={eid} class={class} pool='{pool}'"),
+            })
+        }),
+    )
+}
+
+pub(super) fn unit_history() -> Run {
+    journal([json!({
+        "__REALTIME_TIMESTAMP": "1797460000000000",
+        "_UID": "0",
+        "_PID": "1",
+        "MESSAGE_ID": "39f53479d3a045ac8e11786248231fbf",
+        "MESSAGE": "Started zfs-scrub@demo-backup.service - zpool scrub on demo-backup.",
+        "UNIT": "zfs-scrub@demo-backup.service",
+    })])
+}

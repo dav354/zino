@@ -224,7 +224,7 @@ impl Root for Fake {
         if let Some((all, name)) = one
             && let Some(all) = readings.get(&all)
         {
-            return super::nas::only(all.clone(), name);
+            return super::nas::documents::only(all.clone(), name);
         }
         readings
             .get(&query)

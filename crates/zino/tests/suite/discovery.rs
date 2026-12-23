@@ -1,6 +1,6 @@
 //! Discovery runs against captured output only, never the developer's storage.
 
-use crate::common::nas::versions;
+use crate::common::nas::documents::versions;
 use crate::common::{self, change, guest, ok, probes};
 use serde_json::{Value, json};
 use zino_core::dataset::{DatasetKind, Property, Source};

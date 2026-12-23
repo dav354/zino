@@ -7,7 +7,7 @@ use zino_web::web::Verifier;
 
 // Only the tests cause trouble on it.
 #[allow(dead_code)]
-#[path = "../tests/common/nas.rs"]
+#[path = "../tests/common/nas/mod.rs"]
 mod nas;
 
 struct Known;
