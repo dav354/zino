@@ -176,3 +176,4 @@ Exercise concurrency, full filesystem, unavailable remote, missing mount, lost p
 | [0034](docs/decisions/0034-interface-foundation.md)            | Accepted | Server-rendered workspace with HTMX                     |
 | [0035](docs/decisions/0035-writes-survive-helper-restart.md)   | Accepted | Writes survive a helper restart                         |
 | [0036](docs/decisions/0036-functional-core-and-crates.md)      | Accepted | Functional core and internal crates                     |
+| [0037](docs/decisions/0037-metric-history.md)                  | Accepted | Metric history in fixed ring buffers                    |

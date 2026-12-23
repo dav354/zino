@@ -11,16 +11,17 @@ The preview proves the behavior but looks like a plain document: narrow tables, 
 - Use the full window: resource tree, tabs per resource, contextual toolbar and the existing task panel.
 - Open actions, reviews and results in dialogs. The same forms work as pages without scripts.
 - Move styles into embedded files with a small set of components and add tokens for raised surfaces, storage health and charts.
-- Add sortable and filterable tables, a Standard and Advanced view and small charts for the current metrics.
+- Add sortable tables, a tree filter, a context menu, a settings page and charts with metric history in memory.
 - Show zfsui's own operations, such as a created snapshot, in the task panel with their result.
-- Not in this change: new storage operations, theme files, metric history, context menus, onboarding and a JSON write API.
+- Not in this change: new storage operations, theme files, metrics on disk, onboarding and a JSON write API.
 
 ## Capabilities
 
 ### Modified Capabilities
 
-- `explorer-ui`: [Workspace, dialogs and detail level](specs/explorer-ui/spec.md).
+- `explorer-ui`: [Workspace, dialogs, tables and charts](specs/explorer-ui/spec.md).
 - `explorer-access`: [Simulated changes in the demo](specs/explorer-access/spec.md).
+- `live-metrics`: [History in memory](specs/live-metrics/spec.md).
 - `task-observation`: [Results of zfsui operations](specs/task-observation/spec.md).
 
 ## Impact

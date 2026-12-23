@@ -8,13 +8,16 @@
 - [x] 2.1 Move styles into embedded files with tokens and components; remove `unsafe-inline` for styles.
 - [x] 2.2 Embed HTMX, restrict it through its configuration and the CSP, and handle expired sessions.
 - [x] 2.3 Rebuild the dataset page with tree, tabs, toolbar and one complete dialog.
-- [ ] 2.4 Review screenshots in light, dark, compact and comfortable with the maintainer before continuing.
+- [x] 2.4 Review screenshots with the maintainer. The result is the [mockup](mockup.html) and the direction in the [design](design.md).
 
-## 3. Complete the workspace
+## 3. Workspace after the review
 
-- [ ] 3.1 Convert all dataset actions, the pool page, dashboard, history and sign-in.
-- [ ] 3.2 Add sorting, filtering, Standard and Advanced, and small metric charts.
-- [ ] 3.3 Show zfsui operations in the task panel.
+- [ ] 3.1 Apply the new look: one density, neutral controls, settings page, folding task bar, sortable tables and context menu.
+- [ ] 3.2 Keep metric history and rebuild the dashboard with problems, pools, load charts and the largest datasets.
+- [ ] 3.3 Rebuild the forms: units, value lists, one dialog per property, several changes in one review. Merge the dataset tabs.
+- [ ] 3.4 Rebuild the pool page with device symbols and activity.
+- [ ] 3.5 Show zfsui operations and journal entries in the task list.
+- [ ] 3.6 Move the browser tests off the demo and remove the command.
 
 ## 4. Acceptance
 

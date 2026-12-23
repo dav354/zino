@@ -33,14 +33,37 @@ The explorer SHALL open forms, reviews and results in a dialog when scripts are 
 - **WHEN** scripts are unavailable
 - **THEN** the same action completes through full pages with the same checks and confirmation
 
-### Requirement: Standard and Advanced detail
+### Requirement: Values with units
 
-The explorer SHALL offer a Standard and an Advanced view that change only presentation, never authorization, warnings or confirmation.
+Forms SHALL accept sizes in bytes or with a binary unit, SHALL offer fixed value sets as lists and SHALL show the exact bytes in the review.
 
-#### Scenario: Switch to Advanced
+#### Scenario: Quota with a unit
 
-- **WHEN** the operator switches a creation form to Advanced
-- **THEN** further properties and the native command appear, and values already entered stay
+- **WHEN** the operator enters `1.5T` as quota
+- **THEN** the review shows 1649267441664 bytes and the native command that sets them
+
+#### Scenario: Invalid size
+
+- **WHEN** a value is no size, not whole bytes or outside the property's limits
+- **THEN** nothing is planned and the form keeps the value next to the reason
+
+### Requirement: Sortable tables
+
+The explorer SHALL let the operator sort inventory and task tables by column with pointer and keyboard and SHALL compare sizes and times by value.
+
+#### Scenario: Sort by size
+
+- **WHEN** the operator sorts datasets of 900 MiB, 2 GiB and 1 TiB by size
+- **THEN** they are ordered by bytes, and activating the heading again reverses and then restores the order
+
+### Requirement: Context menu
+
+The explorer SHALL offer a context menu in the tree by pointer and keyboard, and every entry SHALL also exist as a visible control or documented key.
+
+#### Scenario: Fold a subtree
+
+- **WHEN** the operator chooses Collapse all below on a dataset
+- **THEN** its descendants fold and stay folded after navigation in that tab
 
 ## MODIFIED Requirements
 
@@ -70,24 +93,48 @@ The explorer SHALL identify demo data persistently and distinguish a successful 
 
 ### Requirement: Readable appearance and density
 
-The explorer SHALL support light, dark and system appearance and compact and comfortable spacing through keyboard-accessible controls without changing inventory, access or task behavior. In these appearances, text and status colors SHALL reach a contrast of 4.5:1 and focus indicators 3:1 against the page background.
+The explorer SHALL support light, dark and system appearance on a settings page through keyboard-accessible controls without changing inventory, access or task behavior. It SHALL use one compact spacing. In these appearances, text and status colors SHALL reach a contrast of 4.5:1 and focus indicators 3:1 against the page background.
 
 #### Scenario: System and explicit appearance
 
 - **WHEN** the operating system switches appearance and the operator then chooses a fixed theme
 - **THEN** System follows the operating system and the explicit choice survives another system change and navigation in that tab
 
-#### Scenario: Change density during a scrub
-
-- **WHEN** the operator changes spacing on a dataset page
-- **THEN** table spacing changes without losing the selection, panel size, scrub identity or live updates
-
 #### Scenario: Health and focus remain readable
 
-- **WHEN** an operator uses the keyboard at 200 percent zoom in each light and dark density combination
+- **WHEN** an operator uses the keyboard at 200 percent zoom in the light and dark appearance
 - **THEN** focus remains visible, controls are reachable, and degraded, denied and stale states are readable without relying on color alone
 
 #### Scenario: Defaults and isolation
 
 - **WHEN** scripts are disabled, storage is blocked or saved choices are invalid
 - **THEN** the default presentation remains usable, no external assets load and the demo stays marked and isolated from the host
+
+### Requirement: Inline maintenance history
+
+The task list SHALL load journal entries below the tasks only when the operator asks for them, without leaving the selected resource. It SHALL keep live task updates independent of that reading and retain the full-page fallback.
+
+#### Scenario: Check history while inspecting a dataset
+
+- **WHEN** the operator chooses to show earlier events on a dataset page
+- **THEN** the dataset and URL stay selected and one request adds the same entries as the full page, newest first, with time, source, unit or pool, and message rendered as text
+
+#### Scenario: No automatic journal reads
+
+- **WHEN** the operator folds and unfolds the panel, navigates or reloads the page
+- **THEN** no journal request runs until the operator asks again
+
+#### Scenario: Updates next to history
+
+- **WHEN** a scrub changes state while earlier events are shown
+- **THEN** its row changes once and the events stay, without a second event stream or keepalive timer
+
+#### Scenario: History is empty or unavailable
+
+- **WHEN** history returns no entries, access is denied, the session ended or a read fails
+- **THEN** the list says which of these happened, shows no old entries as current and leaves task progress available
+
+#### Scenario: History without scripts
+
+- **WHEN** JavaScript is disabled
+- **THEN** the panel shows the server-rendered tasks and a working link to the full History page without unusable script controls

@@ -1,6 +1,6 @@
 # 0020. Keep live dashboard samples out of task replay
 
-**Status:** Accepted
+**Status:** Accepted, partly superseded by [ADR 0037](0037-metric-history.md)
 
 ## Context
 
