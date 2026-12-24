@@ -178,3 +178,4 @@ A missing number was merged into another record: 0020 into 0037, 0027 into 0045,
 | [0042](docs/decisions/0042-connection-limits.md)               | Accepted | Connection limits with `hyper`                          |
 | [0043](docs/decisions/0043-work-on-existing-files.md)          | Accepted | Long work on files in the helper                        |
 | [0045](docs/decisions/0045-rustix-for-system-calls.md)         | Accepted | `rustix` for Linux system calls                         |
+| [0046](docs/decisions/0046-release-process.md)                 | Accepted | Releases prepared by hand and built in CI               |

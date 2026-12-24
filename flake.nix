@@ -88,6 +88,7 @@
             pkgs.cargo-nextest
             pkgs.clippy
             pkgs.git
+            pkgs.git-cliff
             pkgs.jq
             pkgs.just
             pkgs.mold
@@ -111,8 +112,12 @@
             pkgs.qemu_kvm
             pkgs.xorriso
           ];
-          # One font, so that screenshots match on every machine.
-          FONTCONFIG_FILE = pkgs.makeFontsConf {fontDirectories = [pkgs.dejavu_fonts];};
+          # One font and none of the host, so that screenshots match on every machine.
+          FONTCONFIG_FILE = pkgs.makeFontsConf {
+            fontDirectories = [pkgs.dejavu_fonts];
+            impureFontDirectories = [];
+            includes = ["${pkgs.fontconfig.out}/etc/fonts/conf.d"];
+          };
           # Accessibility rules that the browser tests run inside each page (MPL-2.0).
           ZINO_AXE = "${pkgs.fetchzip {
             url = "https://registry.npmjs.org/axe-core/-/axe-core-4.11.0.tgz";
