@@ -354,6 +354,15 @@ impl State {
                 let filesystem = |name: &str| self.datasets[name].volume.is_none();
                 document("zfs get", "datasets", self.records(filesystem, sharing))
             }
+            Query::AclTypes(root) => {
+                let types = |name: &str, _: &Entry| {
+                    let (value, source) = self.acl_type(name);
+                    json!({"acltype": field(value, &source)})
+                };
+                let filesystem =
+                    |name: &str| in_subtree(name, root) && self.datasets[name].volume.is_none();
+                document("zfs get", "datasets", self.records(filesystem, types))
+            }
             Query::Rsync => success(b"rsync  version 3.4.1\n".to_vec()),
             // Nothing in this NAS has files.
             Query::Diff { .. } => success(Vec::new()),

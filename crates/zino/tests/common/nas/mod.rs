@@ -21,7 +21,7 @@ use super::samba::Samba;
 use metrics::smart;
 use seed::seed;
 use zino_core::acl::{Acl, Permissions};
-use zino_core::change::{Owner, Passphrase, Setting};
+use zino_core::change::{Passphrase, Setting};
 use zino_core::query::{Query, Run, Runner};
 use zino_core::reason::Reason;
 use zino_core::share::{Files, Servers};
@@ -101,8 +101,7 @@ struct Entry {
     /// Set on an encryption root: whether its key is loaded.
     key: Option<bool>,
     origin: Option<String>,
-    owner: Owner,
-    pub acl: Option<Acl>,
+    top: Permissions,
     snapshots: BTreeMap<String, Snapshot>,
 }
 
@@ -196,13 +195,23 @@ impl Root for Nas {
         self.state().samba.smbpasswd(&args, secret)
     }
 
-    async fn set_owner(&self, place: Mounted, before: Owner, after: Owner) -> Result<(), Reason> {
+    async fn permissions(&self, place: Mounted) -> Result<Permissions, Reason> {
+        let found = self.state().permissions(&place.at);
+        found.ok_or(Reason::UnsafeFile)
+    }
+
+    async fn set_permissions(
+        &self,
+        place: Mounted,
+        before: Permissions,
+        after: Permissions,
+    ) -> Result<(), Reason> {
         let mut state = self.state();
         let entry = state.datasets.get_mut(&place.dataset).unwrap();
-        if entry.owner != before {
+        if entry.top != before {
             return Err(Reason::Stale);
         }
-        entry.owner = after;
+        entry.top = after;
         Ok(())
     }
 
@@ -319,7 +328,7 @@ impl Nas {
 
     /// Give the top directory of `dataset` an ACL.
     pub fn set_acl(&self, dataset: &str, acl: Acl) {
-        self.state().datasets.get_mut(dataset).unwrap().acl = Some(acl);
+        self.state().datasets.get_mut(dataset).unwrap().top.acl = Some(acl);
     }
 
     /// The same for Samba.

@@ -179,6 +179,7 @@ impl DatasetOp {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use zino_core::acl::Permissions;
     use zino_core::change::{Directory, FileAction, FileWork, Job, JobStep, Owner, Target};
 
     #[test]
@@ -231,15 +232,17 @@ mod tests {
             gid: 0,
             mode: 0o755,
         };
-        let change = ShareRequest::new(ShareOp::Directory(Directory {
+        let owner = Permissions::plain(owner);
+        let change = ShareRequest::new(ShareOp::Directory(Box::new(Directory {
             dataset: Target {
                 name: "tank".into(),
                 guid: "1".into(),
             },
             mountpoint: "/tank".into(),
-            before: owner,
+            before: owner.clone(),
             after: owner,
-        }));
+            enable: Vec::new(),
+        })));
         let refused = || Response::refused(Reason::Stale);
         let read_only = |response| Response {
             read_only: true,

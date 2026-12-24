@@ -17,7 +17,7 @@ On 2026-12-24 in a disposable Debian 13 guest with OpenZFS 2.3.9, Samba 4.22.11 
 
 ## Access of a filesystem
 
-The **Permissions** tab of a filesystem replaces **Owner and permissions** of the Sharing tab. It has one row each for the owner, the group, everyone else and every named account and group, with **Read**, **Write** or **No access**. Special bits and entries that do not fit are shown as they are and stay unchanged.
+The **Sharing** tab shows one row each for the owner, the group, everyone else and every named account and group. **Owner and permissions** there changes them, with **read**, **read and write** or **no access**. Special bits and entries that do not fit are shown as they are and stay unchanged.
 
 Without named entries Zino changes only owner, group and mode, as today. Named entries need `acltype=posix`. Zino writes the same entries as the access ACL and the default ACL of the top directory. The mask always allows what the entries allow.
 

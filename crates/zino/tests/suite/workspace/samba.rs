@@ -89,7 +89,7 @@ async fn a_new_share_goes_through_form_draft_and_review() {
 }
 
 #[tokio::test]
-async fn an_acl_counts_for_a_share_and_is_not_overwritten() {
+async fn an_acl_counts_for_a_share() {
     let site = Site::open().await;
     let acl = |alex| Acl {
         group: 5,
@@ -104,9 +104,6 @@ async fn an_acl_counts_for_a_share_and_is_not_overwritten() {
         let review = site.review().await;
         assert_eq!(review.contains("do not allow it"), hindered, "{alex}");
     }
-    let (status, page) = site.get(&format!("/shares/directory?{DOWNLOADS}")).await;
-    assert_eq!(status, StatusCode::CONFLICT);
-    assert!(page.contains("/srv/media/downloads has an ACL"), "{page}");
 }
 
 #[tokio::test]

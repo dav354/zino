@@ -1,6 +1,7 @@
 //! Changes to Zino's exports and to top directories.
 
 use super::*;
+use zino_core::acl::Permissions;
 use zino_core::change::{Directory, Owner};
 use zino_core::dataset;
 use zino_core::share::{
@@ -44,6 +45,15 @@ pub(super) fn host(files: &[(&str, &str)]) -> Fake {
     );
     *root.exports.lock().unwrap() = common::exports::Exports::new(files);
     root
+}
+
+fn owned(mode: u32) -> Permissions {
+    let anna = Owner {
+        uid: 1000,
+        gid: 100,
+        mode,
+    };
+    Permissions::plain(anna)
 }
 
 pub(super) fn datasets(root: &Fake) -> std::collections::BTreeMap<String, dataset::Dataset> {
@@ -120,14 +130,11 @@ async fn shares_need_their_own_grant_and_a_dataset_inside_it() {
             guid: media().guid,
         },
         mountpoint: MEDIA.into(),
-        before: *root.owner.lock().unwrap(),
-        after: Owner {
-            uid: 1000,
-            gid: 1000,
-            mode: 0o2770,
-        },
+        before: root.top.lock().unwrap().clone(),
+        after: owned(0o2770),
+        enable: Vec::new(),
     };
-    for op in [ShareOp::Exports(wanted), ShareOp::Directory(owner)] {
+    for op in [ShareOp::Exports(wanted), ShareOp::Directory(owner.into())] {
         for (grants, read_only, reason) in [
             (&without, false, Reason::SharesNotGranted),
             (&Grants::default(), false, Reason::SharesNotGranted),
@@ -264,22 +271,19 @@ async fn a_failed_way_back_is_never_called_restored() {
 #[tokio::test]
 async fn the_owner_of_a_top_directory_changes_only_where_it_is_mounted() {
     let root = host(&[]);
-    let before = *root.owner.lock().unwrap();
-    let after = Owner {
-        uid: 1000,
-        gid: 100,
-        mode: 0o2770,
-    };
+    let before = root.top.lock().unwrap().clone();
+    let after = owned(0o2770);
     let reviewed = Directory {
         dataset: Target {
             name: "tank/media".into(),
             guid: media().guid,
         },
         mountpoint: MEDIA.into(),
-        before,
-        after,
+        before: before.clone(),
+        after: after.clone(),
+        enable: Vec::new(),
     };
-    let send = |plan: Directory| send(&root, &GRANTS, false, ShareOp::Directory(plan));
+    let send = |plan: Directory| send(&root, &GRANTS, false, ShareOp::Directory(plan.into()));
     static GRANTS: std::sync::LazyLock<Grants> = std::sync::LazyLock::new(grants);
     let photos = Target {
         name: "tank/media/photos".into(),
@@ -325,7 +329,100 @@ async fn the_owner_of_a_top_directory_changes_only_where_it_is_mounted() {
     }
     assert!(root.commands().is_empty());
     assert!(send(reviewed.clone()).await.ok());
-    assert_eq!(*root.owner.lock().unwrap(), after);
+    assert_eq!(*root.top.lock().unwrap(), after);
     assert_eq!(root.commands(), [["own", "tank/media", MEDIA]]);
     assert_eq!(send(reviewed).await.reason, Some(Reason::Stale));
+}
+
+/// `acltype` of these filesystems, with where it comes from.
+fn acl_types(types: &[(&str, &str, &str, &str)]) -> Run {
+    let record = |(number, (name, value, source, from)): (usize, &(&str, &str, &str, &str))| {
+        let property =
+            |value, kind, data| json!({"value": value, "source": {"type": kind, "data": data}});
+        let guid = number.to_string();
+        let record = json!({
+            "name": name, "type": "FILESYSTEM", "pool": "tank",
+            "properties": {
+                "guid": property(guid.as_str(), "NONE", "-"),
+                "acltype": property(*value, *source, *from),
+            },
+        });
+        ((*name).to_owned(), record)
+    };
+    let records: serde_json::Map<_, _> = types.iter().enumerate().map(record).collect();
+    let version = json!({"command": "zfs get", "vers_major": 0, "vers_minor": 1});
+    let doc = json!({"output_version": version, "datasets": records});
+    common::ok(&serde_json::to_vec(&doc).unwrap())
+}
+
+#[tokio::test]
+async fn acls_are_turned_on_where_the_review_said() {
+    let media = "tank/media";
+    let off = acl_types(&[
+        (media, "off", "INHERITED", "tank"),
+        ("tank/media/a", "off", "INHERITED", "tank"),
+        ("tank/media/a/own", "off", "LOCAL", "-"),
+        (
+            "tank/media/a/own/below",
+            "off",
+            "INHERITED",
+            "tank/media/a/own",
+        ),
+        ("tank/media/on", "posix", "LOCAL", "-"),
+        ("tank/media/z", "off", "DEFAULT", "-"),
+    ]);
+    let enable = ["tank/media", "tank/media/a", "tank/media/z"].map(str::to_owned);
+    assert_eq!(
+        dataset::without_acls(off.capture(), media),
+        Ok(enable.to_vec())
+    );
+    let on = acl_types(&[(media, "posix", "LOCAL", "-")]);
+    assert_eq!(dataset::without_acls(on.capture(), media), Ok(Vec::new()));
+    assert!(dataset::without_acls(on.capture(), "tank").is_err());
+
+    let query = || Query::AclTypes(media.into());
+    let after = Permissions::granting(owned(0o750).owner, [(1001, 7)].into(), [].into());
+    let plan = |root: &Fake, enable: &[String]| {
+        ShareOp::Directory(Box::new(Directory {
+            dataset: Target {
+                name: media.into(),
+                guid: common::helper::media().guid,
+            },
+            mountpoint: MEDIA.into(),
+            before: root.top.lock().unwrap().clone(),
+            after: after.clone(),
+            enable: enable.to_vec(),
+        }))
+    };
+    let set = ["set", "--", "acltype=posix", media];
+    // Another filesystem inherits it by now, or it is on already.
+    for (now, reviewed) in [(&off, &enable[..2]), (&on, &enable[..]), (&off, &[])] {
+        let root = host(&[]);
+        root.set(query(), now.clone());
+        let answer = send(&root, &grants(), false, plan(&root, reviewed)).await;
+        assert_eq!(answer.reason, Some(Reason::Stale));
+        assert!(root.commands().is_empty());
+    }
+    let root = host(&[]);
+    let answer = send(&root, &grants(), false, plan(&root, &enable)).await;
+    assert_eq!(answer.reason, Some(Reason::StatusFailed));
+
+    // The command says that it worked, but nothing changed.
+    root.set(query(), off.clone());
+    let answer = send(&root, &grants(), false, plan(&root, &enable)).await;
+    assert_eq!(answer.reason, Some(Reason::Unverified));
+    assert_eq!(root.commands(), [set]);
+
+    let root = host(&[]);
+    root.set(query(), off);
+    root.after_zfs.lock().unwrap().insert(query(), on.clone());
+    let answer = send(&root, &grants(), false, plan(&root, &enable)).await;
+    assert_eq!(answer.reason, None);
+    assert_eq!(root.commands(), [&set[..], &["own", media, MEDIA]]);
+    assert_eq!(*root.top.lock().unwrap(), after);
+
+    let root = host(&[]);
+    root.set(query(), on);
+    assert!(send(&root, &grants(), false, plan(&root, &[])).await.ok());
+    assert_eq!(root.commands(), [["own", media, MEDIA]]);
 }

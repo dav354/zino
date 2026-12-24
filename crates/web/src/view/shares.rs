@@ -9,8 +9,9 @@ use super::nav::{Branch, State, nav};
 use super::{Frame, href, notice, page, unreadable};
 use crate::messages::{Kind, problem};
 use crate::workflow::Access;
+use crate::workflow::shares::access_name;
 use zino_core::accounts::Names;
-use zino_core::acl::{Acl, ENTER, Permissions, READ, WRITE, bits};
+use zino_core::acl::{Acl, Permissions, bits};
 use zino_core::change::Owner;
 use zino_core::discovery::Discovery;
 use zino_core::reason::Reason;
@@ -197,19 +198,6 @@ pub(crate) struct PermissionRow {
     pub(super) limited: bool,
 }
 
-fn rights(bits: u8) -> String {
-    match bits {
-        0 => "no access".into(),
-        5 => "read".into(),
-        7 => "read and write".into(),
-        // Without the right to enter, the others are worth little.
-        _ => [(READ, 'r'), (WRITE, 'w'), (ENTER, 'x')]
-            .map(|(bit, letter)| if bits & bit == 0 { '-' } else { letter })
-            .iter()
-            .collect(),
-    }
-}
-
 /// In the order in which the kernel asks.
 pub(crate) fn permissions(
     found: &Permissions,
@@ -224,7 +212,7 @@ pub(crate) fn permissions(
     let acl = found.acl.as_ref().unwrap_or(&plain);
     let row = |who, bits| PermissionRow {
         who,
-        access: rights(bits),
+        access: access_name(bits),
         limited: false,
     };
     let masked = |who, bits| PermissionRow {

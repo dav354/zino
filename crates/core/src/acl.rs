@@ -1,8 +1,15 @@
-//! POSIX ACLs in the form that the kernel keeps in `system.posix_acl_access`.
+//! POSIX ACLs in the form that the kernel keeps in extended attributes.
 
 use std::collections::BTreeMap;
 
+use serde::{Deserialize, Serialize};
+
 use crate::change::Owner;
+
+/// The attribute with the ACL of a file or directory.
+pub const ACCESS: &str = "system.posix_acl_access";
+/// The attribute with the ACL that a directory passes on to what is created in it.
+pub const DEFAULT: &str = "system.posix_acl_default";
 
 pub const READ: u8 = 4;
 pub const WRITE: u8 = 2;
@@ -18,7 +25,8 @@ const MASK: u8 = 0x10;
 const OTHERS: u8 = 0x20;
 
 /// What the mode of a file does not say: with an ACL its group bits show the mask.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Acl {
     /// What the owning group may do.
     pub group: u8,
@@ -29,8 +37,9 @@ pub struct Acl {
 }
 
 impl Acl {
-    /// `None` for anything that the kernel does not write for a file with this mode.
-    pub fn parse(bytes: &[u8], mode: u32) -> Option<Self> {
+    /// The mode that the entries result in, and what it does not say. `None` for anything that
+    /// the kernel does not write.
+    pub fn decode(bytes: &[u8]) -> Option<(u32, Self)> {
         let (entries, rest) = bytes.strip_prefix(&VERSION)?.as_chunks::<8>();
         let mut acl = Self::default();
         let mut single = BTreeMap::new();
@@ -52,23 +61,47 @@ impl Acl {
         acl.group = *single.get(&OWNING_GROUP)?;
         acl.mask = single.get(&MASK).copied();
         let named = !acl.users.is_empty() || !acl.groups.is_empty();
-        let shown = [
-            (*single.get(&OWNER)?, 6),
-            (acl.mask.unwrap_or(acl.group), 3),
-            (*single.get(&OTHERS)?, 0),
-        ];
-        let sound = rest.is_empty()
-            && (acl.mask.is_some() || !named)
-            && shown
-                .iter()
-                .all(|(value, shift)| *value == bits(mode, *shift));
-        sound.then_some(acl)
+        let owner = u32::from(*single.get(&OWNER)?);
+        let shown = u32::from(acl.mask.unwrap_or(acl.group));
+        let others = u32::from(*single.get(&OTHERS)?);
+        let sound = rest.is_empty() && (acl.mask.is_some() || !named);
+        sound.then_some((owner << 6 | shown << 3 | others, acl))
+    }
+
+    /// The attribute for a file with this mode, in the order that the kernel requires.
+    pub fn encode(&self, mode: u32) -> Vec<u8> {
+        let mut bytes = VERSION.to_vec();
+        let mut entry = |tag, permissions, id: u32| {
+            bytes.extend([tag, 0, permissions, 0]);
+            bytes.extend(id.to_le_bytes());
+        };
+        entry(OWNER, bits(mode, 6), u32::MAX);
+        for (id, permissions) in &self.users {
+            entry(USER, *permissions, *id);
+        }
+        entry(OWNING_GROUP, self.group, u32::MAX);
+        for (id, permissions) in &self.groups {
+            entry(GROUP, *permissions, *id);
+        }
+        if let Some(mask) = self.mask {
+            entry(MASK, mask, u32::MAX);
+        }
+        entry(OTHERS, bits(mode, 0), u32::MAX);
+        bytes
     }
 
     /// What an entry is worth under the mask.
     pub fn effective(&self, permissions: u8) -> u8 {
         permissions & self.mask.unwrap_or(7)
     }
+}
+
+/// Permissions as `ls` and `setfacl` write them.
+pub fn letters(permissions: u8) -> String {
+    [(READ, 'r'), (WRITE, 'w'), (ENTER, 'x')]
+        .map(|(bit, letter)| if permissions & bit == 0 { '-' } else { letter })
+        .iter()
+        .collect()
 }
 
 /// Three bits of a mode.
@@ -84,13 +117,76 @@ pub struct Asker<'a> {
 }
 
 /// Everything that decides who may use a directory.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Permissions {
     pub owner: Owner,
     pub acl: Option<Acl>,
+    /// What new files and directories get, with the mode of that ACL.
+    pub inherited: Option<(u32, Acl)>,
 }
 
 impl Permissions {
+    /// Without an ACL.
+    pub fn plain(owner: Owner) -> Self {
+        Self {
+            owner,
+            acl: None,
+            inherited: None,
+        }
+    }
+
+    /// Give the accounts and groups what they name, also in everything created later.
+    /// The group bits of the mode are for the owning group.
+    pub fn granting(owner: Owner, users: BTreeMap<u32, u8>, groups: BTreeMap<u32, u8>) -> Self {
+        if users.is_empty() && groups.is_empty() {
+            return Self::plain(owner);
+        }
+        let group = bits(owner.mode, 3);
+        let named = users.values().chain(groups.values());
+        // A narrower mask would take away what an entry says.
+        let mask = named.fold(group, |all, one| all | one);
+        let mode = owner.mode & !0o070 | u32::from(mask) << 3;
+        let acl = Acl {
+            group,
+            mask: Some(mask),
+            users,
+            groups,
+        };
+        Self {
+            owner: Owner { mode, ..owner },
+            inherited: Some((mode & 0o777, acl.clone())),
+            acl: Some(acl),
+        }
+    }
+
+    /// The owning group's own part of the mode, which a mask hides.
+    pub fn group(&self) -> u8 {
+        let shown = bits(self.owner.mode, 3);
+        self.acl.as_ref().map_or(shown, |acl| acl.group)
+    }
+
+    /// Whether [`Self::granting`] makes exactly this out of valid numbers.
+    pub fn grantable(&self) -> bool {
+        let Owner { uid, gid, mode } = self.owner;
+        let (users, groups) = match &self.acl {
+            Some(acl) => (acl.users.clone(), acl.groups.clone()),
+            None => Default::default(),
+        };
+        let named = || users.iter().chain(&groups);
+        // The kernel reads the highest number as "nobody".
+        let valid = [uid, gid].iter().all(|id| *id != u32::MAX)
+            && named().all(|(id, permissions)| *id != u32::MAX && *permissions <= 7)
+            && self.group() <= 7;
+        let own = mode & !0o070 | u32::from(self.group()) << 3;
+        let owner = Owner {
+            uid,
+            gid,
+            mode: own,
+        };
+        valid && Self::granting(owner, users, groups) == *self
+    }
+
     /// Whether the kernel lets `asker` do everything in `want`. The first class that fits
     /// decides, and of several groups one has to allow it all.
     pub fn permit(&self, asker: Asker<'_>, want: u8) -> bool {
@@ -142,29 +238,28 @@ mod tests {
     ];
 
     #[test]
-    fn an_acl_is_read_only_if_it_fits_the_mode() {
-        let acl = Acl::parse(&raw(&ENTRIES), 0o2750).unwrap();
-        let expected = Acl {
+    fn an_acl_is_read_as_the_kernel_writes_it() {
+        let acl = Acl {
             group: 5,
             mask: Some(5),
             users: [(1001, 7)].into(),
             groups: [(1002, 5)].into(),
         };
-        assert_eq!(acl, expected);
+        assert_eq!(Acl::decode(&raw(&ENTRIES)), Some((0o750, acl.clone())));
+        assert_eq!(acl.encode(0o2750), raw(&ENTRIES));
         let simple = raw(&[
             (OWNER, 6, NOBODY),
             (OWNING_GROUP, 4, NOBODY),
-            (OTHERS, 0, 0),
+            (OTHERS, 0, NOBODY),
         ]);
-        assert_eq!(Acl::parse(&simple, 0o640).unwrap().mask, None);
+        let (mode, acl) = Acl::decode(&simple).unwrap();
+        assert_eq!((mode, acl.mask), (0o640, None));
+        assert_eq!(acl.encode(mode), simple);
 
-        for mode in [0o650, 0o770, 0o751] {
-            assert_eq!(Acl::parse(&raw(&ENTRIES), mode), None, "{mode:o}");
-        }
         let without = |tag| ENTRIES.into_iter().filter(move |entry| entry.0 != tag);
         for tag in [OWNER, OWNING_GROUP, MASK, OTHERS] {
             let missing: Vec<_> = without(tag).collect();
-            assert_eq!(Acl::parse(&raw(&missing), 0o750), None, "{tag}");
+            assert_eq!(Acl::decode(&raw(&missing)), None, "{tag}");
         }
         for more in [
             (USER, 7, 1001),
@@ -174,20 +269,46 @@ mod tests {
             (USER, 8, 1),
         ] {
             let entries: Vec<_> = ENTRIES.into_iter().chain([more]).collect();
-            assert_eq!(Acl::parse(&raw(&entries), 0o750), None, "{more:?}");
+            assert_eq!(Acl::decode(&raw(&entries)), None, "{more:?}");
         }
         let whole = raw(&ENTRIES);
-        assert_eq!(Acl::parse(&whole[..whole.len() - 1], 0o750), None);
-        assert_eq!(
-            Acl::parse(&[&[1, 0, 0, 0], &whole[4..]].concat(), 0o750),
-            None
-        );
-        assert_eq!(Acl::parse(b"", 0o750), None);
+        assert_eq!(Acl::decode(&whole[..whole.len() - 1]), None);
+        let other = [&[1, 0, 0, 0], &whole[4..]].concat();
+        assert_eq!(Acl::decode(&other), None);
+        assert_eq!(Acl::decode(b""), None);
+    }
+
+    #[test]
+    fn named_access_keeps_the_group_and_is_passed_on() {
+        let owner = Owner {
+            uid: 1000,
+            gid: 100,
+            mode: 0o2750,
+        };
+        let plain = Permissions::plain(owner);
+        assert_eq!((plain.owner, &plain.acl), (owner, &None));
+        assert_eq!((plain.inherited.clone(), plain.group()), (None, 5));
+        let named = Permissions::granting(owner, [(1001, 7)].into(), [(1002, 0)].into());
+        // The mode shows the mask, the group keeps its own part.
+        assert_eq!((named.owner.mode, named.group()), (0o2770, 5));
+        assert_eq!(named.inherited, Some((0o770, named.acl.clone().unwrap())));
+        let may = |uid, groups: &[u32]| {
+            let asker = Asker {
+                uid: Some(uid),
+                groups,
+            };
+            [READ, WRITE].map(|want| named.permit(asker, want))
+        };
+        assert_eq!(may(1001, &[]), [true; 2]);
+        assert_eq!(may(1003, &[100]), [true, false]);
+        assert_eq!(may(1003, &[1002]), [false; 2]);
+        assert!(plain.grantable() && named.grantable());
     }
 
     #[test]
     fn the_first_class_that_fits_decides() {
         let access = |mode, acl: Option<&Acl>| Permissions {
+            inherited: None,
             owner: Owner {
                 uid: 1000,
                 gid: 100,
@@ -195,7 +316,7 @@ mod tests {
             },
             acl: acl.cloned(),
         };
-        let acl = Acl::parse(&raw(&ENTRIES), 0o750).unwrap();
+        let (_, acl) = Acl::decode(&raw(&ENTRIES)).unwrap();
         let may = |acl, mode, uid, groups: &[u32]| {
             let asker = Asker { uid, groups };
             [READ, WRITE, ENTER].map(|want| access(mode, acl).permit(asker, want))

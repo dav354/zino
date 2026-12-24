@@ -88,7 +88,7 @@ A dataset page offers these actions, or says why one is unavailable. Select a sn
 
 ### NFS exports
 
-`--shares` also allows exports of the granted filesystems, and the owner, group and mode of their top directory:
+`--shares` also allows exports of the granted filesystems, and who may use the files of these filesystems:
 
 ```sh
 sudo /usr/local/bin/zino helper --datasets tank/media --shares
@@ -110,7 +110,11 @@ sudo /usr/local/bin/zino helper --datasets tank/media --shares --smb-users
 
 This applies to every account for people on the host, not only to those of one dataset, and never to root or system accounts. Zino asks for the password with Apply and keeps it nowhere. An open connection outlives a disabled account and a new password.
 
-**Owner and permissions** changes the top directory only, never the files in it. It refuses a directory with POSIX ACLs.
+### Access to files
+
+A share says who may connect, the files say who may read and write. **Owner and permissions** on the **Sharing** tab changes the top directory of a filesystem: its owner, its group and everyone else, and an entry of their own for further accounts and groups. New files and directories get the same entries, existing ones keep theirs.
+
+Such entries are POSIX ACLs. OpenZFS applies them only with `acltype=posix`, so the review includes that property and names the filesystems below that inherit it.
 
 Zino never enables a pool feature. `zino plan` covers scrub, TRIM, snapshots, `set` and `inherit`; everything else is browser-only.
 

@@ -97,7 +97,7 @@ pub enum ShareOp {
     /// Who uses Zino's Samba shares now.
     Connections,
     /// Change owner, group and mode of a top directory.
-    Directory(Directory),
+    Directory(Box<Directory>),
     /// Which accounts can sign in over SMB.
     Accounts,
     /// Change one of them.

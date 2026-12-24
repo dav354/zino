@@ -2,9 +2,9 @@
 
 ## 1. Permissions of a filesystem
 
-- [ ] 1.1 Read ACLs and show them with owner and group on the Permissions tab.
-- [ ] 1.2 Change entries, with `acltype` in the same review.
-- [ ] 1.3 Test two writers locally, over SMB and over NFS in a guest.
+- [x] 1.1 Read ACLs and show them with owner and group on the Sharing tab.
+- [x] 1.2 Change entries, with `acltype` in the same review.
+- [x] 1.3 Test two writers locally, over SMB and over NFS in a guest.
 
 ## 2. Existing files
 

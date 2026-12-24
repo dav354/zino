@@ -27,12 +27,11 @@ impl State {
             local: BTreeMap::new(),
             key: None,
             origin: None,
-            acl: None,
-            owner: Owner {
+            top: Permissions::plain(Owner {
                 uid: 0,
                 gid: 0,
                 mode: 0o755,
-            },
+            }),
             snapshots: BTreeMap::new(),
         };
         // The planner refuses occupied names, so nothing is replaced here.
@@ -92,10 +91,16 @@ impl State {
         let (_, entry) = entries.find(|(name, entry)| {
             entry.volume.is_none() && self.mounted(name) && self.mountpoint(name).0 == path
         })?;
-        Some(Permissions {
-            owner: entry.owner,
-            acl: entry.acl.clone(),
-        })
+        Some(entry.top.clone())
+    }
+
+    /// `acltype`, which nothing else of this NAS depends on.
+    pub(super) fn acl_type(&self, name: &str) -> (String, Source) {
+        self.lineage(name)
+            .find_map(|(from, entry)| {
+                Some((entry.other.get("acltype")?.clone(), inherited(name, from)))
+            })
+            .unwrap_or(("off".into(), Source::Default))
     }
 
     pub(super) fn mountpoint(&self, name: &str) -> (String, Source) {

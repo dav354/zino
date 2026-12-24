@@ -147,6 +147,7 @@ mod tests {
                 mode,
             },
             acl: None,
+            inherited: None,
         };
         let may = |mode, who| allowed(&users, &groups, &directory(mode), who);
         // Owner, primary group, further group, and nobody of these.

@@ -99,7 +99,7 @@ test("the owner of a top directory is chosen by name", async ({ page }) => {
     `chown 1000:1100 ${path}\nchmod 2770 ${path}`,
   );
   await dialog.getByRole("button", { name: "Apply" }).click();
-  await expect(dialog.locator("h1")).toHaveText("Done: change owner");
+  await expect(dialog.locator("h1")).toHaveText("Done: change permissions");
   await page.goto(vault);
   await page.locator("#more-sharing summary").click();
   await page.getByRole("link", { name: "Owner and permissions…" }).click();

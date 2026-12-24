@@ -1,23 +1,20 @@
-//! Zino's exports and the top directory of a shared filesystem, version 4 of the protocol
-//! (ADR 0033).
+//! Zino's exports and Samba shares, version 4 of the protocol (ADR 0033).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, DirBuilder, File, OpenOptions, Permissions};
 use std::io::{self, Write};
-use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::Path;
-
-use rustix::fs::{Gid, Mode, Uid};
-use rustix::io::Errno;
 
 use super::datasets::Caller;
 use super::grants::{covering, recheck};
 use super::{
-    Grants, Mounted, Payload, Reason, Response, Root, ShareOp, ShareRequest, WithPassphrase, files,
+    Grants, Payload, Reason, Response, Root, ShareOp, ShareRequest, WithPassphrase,
+    permissions::directory,
 };
 use zino_core::accounts::Names;
-use zino_core::change::{Directory, Owner, Target};
-use zino_core::dataset::{self, DatasetKind};
+use zino_core::change::Target;
+use zino_core::dataset;
 use zino_core::query::{self, Query};
 use zino_core::share::{
     self, AccountPlan, AccountRefused, Connection, ExportPlan, OWN_EXPORTS, Reading, Refused,
@@ -96,7 +93,11 @@ pub(super) async fn shares(
 }
 
 /// The grant that holds `dataset` is still the one from the start of this helper.
-async fn granted(root: &impl Root, grants: &Grants, dataset: &Target) -> Result<(), Reason> {
+pub(super) async fn granted(
+    root: &impl Root,
+    grants: &Grants,
+    dataset: &Target,
+) -> Result<(), Reason> {
     let grant = covering(grants.datasets(), &dataset.name).ok_or(Reason::NotGranted)?;
     recheck(root, grant).await
 }
@@ -285,37 +286,6 @@ async fn account(
     }
 }
 
-async fn directory(
-    root: &impl Root,
-    grants: &Grants,
-    plan: &Directory,
-    caller: Caller<'_>,
-) -> Result<(), Reason> {
-    if !plan.supported() {
-        return Err(Reason::BadRequest);
-    }
-    granted(root, grants, &plan.dataset).await?;
-    let datasets = dataset::list(root.read(Query::DatasetList).await.capture())
-        .map_err(|_| Reason::StatusFailed)?;
-    let found = datasets.get(&plan.dataset.name).ok_or(Reason::Stale)?;
-    let mounted = matches!(&found.kind, DatasetKind::Filesystem { mounted: true, mountpoint }
-        if mountpoint.value == plan.mountpoint);
-    if !mounted || found.guid.to_string() != plan.dataset.guid {
-        return Err(Reason::Stale);
-    }
-    if caller.writing.is_none() {
-        return Err(Reason::LockFailed);
-    }
-    if !(caller.connected)() {
-        return Err(Reason::NotAllowed);
-    }
-    let place = Mounted {
-        dataset: plan.dataset.name.clone(),
-        at: plan.mountpoint.clone(),
-    };
-    root.set_owner(place, plan.before, plan.after).await
-}
-
 /// Replace a file in one step, or remove it. Its directory may be missing.
 pub(super) fn replace(path: &Path, text: Option<&str>) -> io::Result<()> {
     let (Some(dir), Some(name)) = (path.parent(), path.file_name()) else {
@@ -387,44 +357,10 @@ pub(super) async fn try_shares(base: &Path, text: String) -> Result<String, Read
     Ok(tried?.replace(&*own.to_string_lossy(), share::OWN_SHARES))
 }
 
-/// Change the top directory of a mounted dataset if it still belongs to `before`.
-pub(super) fn set_owner(place: &Mounted, before: Owner, after: Owner) -> Result<(), Reason> {
-    change_owner(&files::mounted(place)?, before, after)
-}
-
-fn change_owner(dir: &File, before: Owner, after: Owner) -> Result<(), Reason> {
-    let dir = &files::readable(dir)?;
-    let read = || {
-        let meta = dir.metadata().map_err(|_| Reason::UnsafeFile)?;
-        Ok(Owner {
-            uid: meta.uid(),
-            gid: meta.gid(),
-            mode: meta.mode() & 0o7777,
-        })
-    };
-    if read()? != before {
-        return Err(Reason::Stale);
-    }
-    // With an ACL the group bits are its mask, so a mode would mean something else.
-    match rustix::fs::fgetxattr(dir, "system.posix_acl_access", &mut [0_u8; 0][..]) {
-        Err(Errno::NODATA | Errno::OPNOTSUPP) => {}
-        Ok(_) => return Err(Reason::Unsupported),
-        Err(_) => return Err(Reason::UnsafeFile),
-    }
-    let owner = (Uid::from_raw(after.uid), Gid::from_raw(after.gid));
-    // A new owner clears special bits, so the mode comes second.
-    rustix::fs::fchown(dir, Some(owner.0), Some(owner.1))
-        .and_then(|()| rustix::fs::fchmod(dir, Mode::from_raw_mode(after.mode)))
-        .map_err(|_| Reason::CommandFailed)?;
-    if read()? == after {
-        Ok(())
-    } else {
-        Err(Reason::Unverified)
-    }
-}
-
 #[cfg(test)]
 mod tests {
+    use std::os::unix::fs::MetadataExt;
+
     use super::*;
 
     #[test]
@@ -450,45 +386,6 @@ mod tests {
             replace(file.parent().unwrap(), None).is_err(),
             "a directory"
         );
-        // Not the root of a mounted dataset.
-        let place = Mounted {
-            dataset: "tank".into(),
-            at: base.to_string_lossy().into_owned(),
-        };
-        let owner = Owner {
-            uid: 0,
-            gid: 0,
-            mode: 0o755,
-        };
-        assert_eq!(set_owner(&place, owner, owner), Err(Reason::UnsafeFile));
         fs::remove_dir_all(&base).unwrap();
-    }
-
-    #[test]
-    fn a_directory_changes_only_from_the_reviewed_state() {
-        let path = std::env::temp_dir().join(format!("zino-owner-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&path);
-        fs::create_dir(&path).unwrap();
-        fs::set_permissions(&path, Permissions::from_mode(0o750)).unwrap();
-        // As the helper pins a mounted directory.
-        let dir = OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_PATH)
-            .open(&path)
-            .unwrap();
-        let meta = dir.metadata().unwrap();
-        let before = Owner {
-            uid: meta.uid(),
-            gid: meta.gid(),
-            mode: 0o750,
-        };
-        let after = Owner {
-            mode: 0o2770,
-            ..before
-        };
-        assert_eq!(change_owner(&dir, after, before), Err(Reason::Stale));
-        assert_eq!(change_owner(&dir, before, after), Ok(()));
-        assert_eq!(dir.metadata().unwrap().mode() & 0o7777, 0o2770);
-        fs::remove_dir(&path).unwrap();
     }
 }

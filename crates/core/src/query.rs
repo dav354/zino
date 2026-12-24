@@ -62,6 +62,8 @@ pub enum Query {
     Rsync,
     /// `sharenfs` and `sharesmb` of every filesystem.
     Sharing,
+    /// Whether this filesystem and those below it apply ACLs.
+    AclTypes(String),
     /// Samba's configuration as it reads it, with every included file.
     Samba,
     /// Who uses which Samba share. Only root can tell.
@@ -121,6 +123,7 @@ impl Query {
             | Self::DefaultQuotas(_)
             | Self::AllProperties(_)
             | Self::Sharing
+            | Self::AclTypes(_)
             | Self::Dependencies(_)
             | Self::Snapshots(_)
             | Self::SnapshotTree(_)
@@ -184,6 +187,18 @@ impl Query {
                 "filesystem",
                 "guid,canmount,sharenfs,sharesmb",
             ],
+            Self::AclTypes(name) => {
+                return vec![
+                    "get",
+                    "-jp",
+                    "-r",
+                    "-t",
+                    "filesystem",
+                    "guid,acltype",
+                    "--",
+                    name,
+                ];
+            }
             Self::Samba => &["-s"],
             Self::Connections => &["--json", "--shares"],
             Self::SmbAccounts => &["-L", "-v"],

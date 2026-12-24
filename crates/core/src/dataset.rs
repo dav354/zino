@@ -206,6 +206,29 @@ pub fn sharing(capture: Capture<'_>) -> Result<BTreeMap<String, Sharing>, ReadEr
     })
 }
 
+/// The filesystems in which ACLs would begin to count with `acltype=posix` on `dataset`.
+/// Empty if it is set already.
+pub fn without_acls(capture: Capture<'_>, dataset: &str) -> Result<Vec<String>, ReadError> {
+    let types = decode(capture, "zfs get", |record, _| {
+        record.property("acltype", record.value("acltype")? == "posix")
+    })?;
+    let own = types.get(dataset).ok_or(ReadError::InconsistentIdentity)?;
+    if own.value {
+        return Ok(Vec::new());
+    }
+    let inherits = |name: &str, source: &Source| match source {
+        _ if name == dataset => true,
+        Source::Default => true,
+        // From the dataset or from above it, not from a filesystem in between.
+        Source::Inherited(from) => crate::change::in_subtree(dataset, from),
+        _ => false,
+    };
+    let changed = types.into_iter().filter(|(name, acls)| {
+        !acls.value && crate::change::in_subtree(name, dataset) && inherits(name, &acls.source)
+    });
+    Ok(changed.map(|(name, _)| name).collect())
+}
+
 pub type Snapshots = BTreeMap<String, SystemTime>;
 
 pub fn valid_name(name: &str) -> bool {
