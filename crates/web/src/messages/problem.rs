@@ -10,7 +10,7 @@ use zino_core::task::Outcome;
 pub(crate) fn access(access: &Access, kind: Kind, target: &str) -> String {
     let start = helper_command(kind, target);
     match access {
-        Access::ServeReadOnly => "serve runs with --read-only.".into(),
+        Access::ServeReadOnly => "Zino was started read-only.".into(),
         Access::NotRunning if kind == Kind::Maintenance => format!(
             "No helper is running for your account. Start it in a second terminal with `{start}`, then preview again."
         ),
@@ -176,7 +176,7 @@ pub(crate) fn no_smart(access: &Access) -> String {
     let start = "sudo zino helper";
     match access {
         Access::ServeReadOnly => {
-            "SMART values come from the helper, which Zino does not use with --read-only.".into()
+            "SMART values come from the helper, which a read-only Zino does not use.".into()
         }
         Access::NotRunning => {
             format!("SMART values need root. Start `{start}` in a second terminal, then refresh.")

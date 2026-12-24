@@ -70,6 +70,13 @@ pub(super) struct Action {
     pub(super) reason: Option<String>,
 }
 
+/// The reason all of `actions` share, to say it once.
+pub(super) fn shared(actions: &[Action]) -> Option<&str> {
+    let first = actions.first()?.reason.as_deref()?;
+    let same = |action: &Action| action.reason.as_deref() == Some(first);
+    actions.iter().all(same).then_some(first)
+}
+
 struct Fact {
     name: &'static str,
     value: String,

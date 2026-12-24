@@ -184,7 +184,7 @@ impl<R: Runner, V: Verifier> axum::extract::FromRequestParts<Arc<App<R, V>>> for
             .filter(|_| app.signed_in(&parts.headers))
             .ok_or_else(|| expired(shape))?;
         let socket = app.writes.get().ok_or_else(|| {
-            (StatusCode::FORBIDDEN, "serve runs with --read-only.\n").into_response()
+            (StatusCode::FORBIDDEN, "Zino was started read-only.\n").into_response()
         })?;
         Ok(Self {
             token: token.to_owned(),

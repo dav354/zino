@@ -8,15 +8,19 @@
     <p>{{ reason }}</p>
   </details>
   {% else %} {% include "action.html" %} {% endif %} {% endfor %} {% if
-  !more.is_empty() %}
+  !more.is_empty() %} {% let shared = crate::view::dataset::shared(more) %}
   <details class="menu" id="more-actions">
     <summary>More</summary>
     <div>
       {% for action in more %} {% if let Some(reason) = action.reason %}
       <p data-action="{{ action.id }}" data-available="false">
-        {{ action.label }}<small>{{ reason }}</small>
+        {{ action.label }}{% if shared.is_none() %}<small>{{ reason }}</small>{%
+        endif %}
       </p>
-      {% else %} {% include "action.html" %} {% endif %} {% endfor %}
+      {% else %} {% include "action.html" %} {% endif %} {% endfor %} {% if let
+      Some(reason) = shared %}
+      <p><small>{{ reason }}</small></p>
+      {% endif %}
     </div>
   </details>
   {% endif %}
