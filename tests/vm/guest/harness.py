@@ -21,6 +21,7 @@ ZINO = "/usr/local/bin/zino"
 MEDIA = Path("/mnt/media")
 CLEAN = {"LC_ALL": "C", "PATH": "/usr/sbin:/usr/bin:/sbin:/bin"}
 GRANT = "--datasets tank/media"
+SHARES = f"{GRANT} --shares"
 POOLS = "zpool list -jp -o name,guid,health,size,allocated,free"
 
 
@@ -160,7 +161,7 @@ def prepare_accounts():
     helper = f"{ZINO} helper"
     rule = Path("/etc/sudoers.d/zino-helper")
     rule.write_text(
-        f"alice ALL=(root) NOPASSWD: {helper}, {helper} --read-only, {helper} {GRANT}\n"
+        f"alice ALL=(root) NOPASSWD: {helper}, {helper} --read-only, {helper} {GRANT}, {helper} {SHARES}\n"
     )
     rule.chmod(0o440)
     run("visudo -cq")
@@ -285,8 +286,10 @@ class Drift:
     WATCHED = "/etc /home/alice /usr/local"
     MARKER = Path("/run/marker")
 
-    def __init__(self, writes_allowed):
+    def __init__(self, writes_allowed, own_files=()):
         self.writes_allowed = writes_allowed
+        # What the helper may replace below the watched directories.
+        self.own_files = own_files
         self.writes, self.properties, self.features = [], [], []
         self.unexpected, self.changed_files = [], []
         self.snapshot()
@@ -327,7 +330,8 @@ class Drift:
                 self.features.append(line)
             else:
                 self.unexpected.append(line)
-        if changed := self.newer_files(self.MARKER):
+        newer = self.newer_files(self.MARKER)
+        if changed := [f for f in newer if f.split(" ", 1)[1] not in self.own_files]:
             self.changed_files += changed
             # Name the unit that ran at that time; the guest is gone afterwards.
             self.changed_files += output(
@@ -357,6 +361,7 @@ class Lab:
     SERVE = ""
     # Zino may change storage from the start. Exact changes are compared on the host.
     WRITES = True
+    OWN_FILES = ()
     SERVER_LOG = Path("/run/zino.log")
     HELPER_LOG = Path("/run/helper.log")
     KEY_TRACE = Path("/run/key-exec")
@@ -384,7 +389,7 @@ class Lab:
         prepare_storage()
         prepare_accounts()
         self.prepare()
-        self.drift = Drift(self.WRITES)
+        self.drift = Drift(self.WRITES, self.OWN_FILES)
         self.start()
         # Stand-in for an SSH tunnel: QEMU forwards host loopback to this port only.
         forwarder = subprocess.Popen(
@@ -495,7 +500,16 @@ class Lab:
 
     # A new inventory reading needs the previous shared one to expire.
     SYNC = ("inventory", "change", "remove")
-    EXPIRE = (*SYNC, "deny", "allow", "empty", "file-setup", "hold-load")
+    EXPIRE = (
+        *SYNC,
+        "deny",
+        "allow",
+        "empty",
+        "file-setup",
+        "hold-load",
+        "lock-native",
+        "edit",
+    )
 
     def answer_steps(self):
         known = self.step_names()

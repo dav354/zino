@@ -209,6 +209,19 @@ op=dataset.set dataset=tank/media/library property=compression result=done
         },
         helper_stops=0,
     ),
+    "nfs": Expected(
+        writes=lines("""
+zfs unload-key -- tank/media/locked
+zfs load-key -L file://validated -- tank/media/locked
+zfs load-key -L file://validated -- tank/media/native
+"""),
+        logged=lines("""
+op=share.directory dataset=tank/media/photos result=done
+op=share.exports changes=1 result=export_refused
+op=share.exports changes=1 result=done
+op=share.exports changes=2 result=done
+"""),
+    ),
 }
 
 
