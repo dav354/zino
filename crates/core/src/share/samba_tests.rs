@@ -195,6 +195,8 @@ fn only_a_mounted_filesystem_under_a_free_name_can_be_shared() {
         nfs: "off".into(),
         smb: "on".into(),
         mountable: true,
+        programs: false,
+        protected: true,
     };
     host.native.insert("tank/media".into(), on);
     assert!(

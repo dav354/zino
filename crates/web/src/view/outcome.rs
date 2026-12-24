@@ -19,7 +19,7 @@ pub(crate) struct Outcome {
     /// The stable code of `problem`, rendered as `data-reason`.
     pub(crate) reason: String,
     pub(crate) message: Option<String>,
-    pub(crate) warning: Option<&'static str>,
+    pub(crate) warning: Option<String>,
     pub(crate) pool: String,
     /// Set for a dataset change; links back to the dataset instead of the pool.
     pub(crate) dataset: Option<String>,

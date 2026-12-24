@@ -348,14 +348,24 @@ impl State {
                     } else {
                         "off"
                     };
-                    json!({"canmount": plain("on"), "sharenfs": plain(nfs), "sharesmb": plain("off")})
+                    let own = |property| {
+                        let (value, source) = self.other(name, property, "on");
+                        field(value, &source)
+                    };
+                    json!({
+                        "canmount": plain("on"),
+                        "sharenfs": plain(nfs),
+                        "sharesmb": plain("off"),
+                        "setuid": own("setuid"),
+                        "devices": own("devices"),
+                    })
                 };
                 let filesystem = |name: &str| self.datasets[name].volume.is_none();
                 document("zfs get", "datasets", self.records(filesystem, sharing))
             }
             Query::AclTypes(root) => {
                 let types = |name: &str, _: &Entry| {
-                    let (value, source) = self.acl_type(name);
+                    let (value, source) = self.other(name, "acltype", "off");
                     json!({"acltype": field(value, &source)})
                 };
                 let filesystem =

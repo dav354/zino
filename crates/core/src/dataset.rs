@@ -207,11 +207,21 @@ pub struct Sharing {
     pub smb: String,
     /// Whether it can be mounted at all, which `canmount=off` rules out.
     pub mountable: bool,
+    /// `setuid` or `devices` is on, so that files of clients can carry rights on this host.
+    pub programs: bool,
+    /// Both are off here and not only above. A mounted child follows its parent only after it
+    /// was mounted again.
+    pub protected: bool,
 }
 
 pub fn sharing(capture: Capture<'_>) -> Result<BTreeMap<String, Sharing>, ReadError> {
     decode(capture, "zfs get", |record, _| {
+        let on = |key| Ok(record.value(key)? != "off");
+        let local = |key| Ok(record.text(key)?.source == Source::Local);
+        let programs = on("setuid")? || on("devices")?;
         Ok(Sharing {
+            programs,
+            protected: !programs && local("setuid")? && local("devices")?,
             nfs: record.value("sharenfs")?.into(),
             smb: record.value("sharesmb")?.into(),
             mountable: record.value("canmount")? != "off",

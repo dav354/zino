@@ -35,7 +35,7 @@ pub(in crate::web) fn reviewed(work: &Work, preview: Preview) -> Outcome {
     outcome.state_title = preview.state_title;
     outcome.state = preview.state;
     outcome.message = Some(preview.message);
-    outcome.warning = preview.warning;
+    outcome.warning = preview.warning.map(str::to_owned);
     outcome.command = preview.command;
     outcome.confirm = work.confirm();
     outcome.passphrase = work.passphrase();

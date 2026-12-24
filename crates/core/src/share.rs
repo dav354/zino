@@ -13,7 +13,7 @@ pub use accounts::{
     password_fits,
 };
 pub use plan::{
-    Changes, Export, ExportPlan, Reading, Refused, exported, own_exports, write_exports,
+    Changes, Export, ExportPlan, Offer, Reading, Refused, exported, own_exports, write_exports,
 };
 pub use samba::{
     Connection, SmbChanges, SmbPlan, SmbShare, connections, effective, includes_own, own_shares,

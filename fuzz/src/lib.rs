@@ -247,6 +247,8 @@ static DATASETS: Records = LazyLock::new(|| {
             ("origin", "-"),
             ("sharenfs", "off"),
             ("sharesmb", "off"),
+            ("setuid", "on"),
+            ("devices", "on"),
             ("acltype", "off"),
             ("encryption", key("aes-256-gcm", "off")),
             ("encryptionroot", key(name, "-")),

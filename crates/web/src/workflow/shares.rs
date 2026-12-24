@@ -15,7 +15,7 @@ use zino_core::dataset::{self, Dataset, Sharing};
 use zino_core::query::{Query, Runner};
 use zino_core::share::{
     self, AccountPlan, Changes, Connection, Export, ExportPlan, Files, OWN_EXPORTS, OWN_SHARES,
-    Protocol, Reading, SAMBA, SmbChanges, SmbPlan, SmbShare, key, own_exports,
+    Offer, Protocol, Reading, SAMBA, SmbChanges, SmbPlan, SmbShare, key, own_exports,
 };
 use zino_core::zpool::ReadError;
 use zino_helper::{self as helper, Grant, Payload, ShareOp, ShareRequest, WithPassphrase};
@@ -149,6 +149,11 @@ impl Host {
         own_exports(files)?.into_iter().find(|e| e.path == path)
     }
 
+    /// Whether `setuid` programs and device files work in `dataset` now.
+    pub(crate) fn programs(&self, dataset: &str) -> bool {
+        self.native.get(dataset).is_some_and(|now| now.programs)
+    }
+
     /// Every Samba share of Zino, or none while its file cannot be used.
     pub(crate) fn saved_smb(&self) -> Vec<SmbShare> {
         let own = self.files.own_shares.as_deref().ok();
@@ -205,7 +210,7 @@ pub(crate) fn save(
     draft: &Draft,
     host: &Host,
     path: &str,
-    wanted: Option<Export>,
+    wanted: Option<Offer>,
 ) -> Result<(), Refusal> {
     let plan = host.exports(&Changes::from([(path.to_owned(), wanted.clone())]))?;
     let mut draft = locked(&draft.0);
@@ -468,11 +473,16 @@ mod tests {
         let draft = Draft::default();
         let reviewed = Wanted {
             samba: SmbChanges::from([("media".into(), Some(share(false))), ("old".into(), None)]),
-            exports: Changes::from([("/srv".into(), Some(export(false))), ("/opt".into(), None)]),
+            exports: Changes::from([
+                ("/srv".into(), Some(export(false).into())),
+                ("/opt".into(), None),
+            ]),
         };
         let mut wanted = reviewed.clone();
         wanted.samba.insert("media".into(), Some(share(true)));
-        wanted.exports.insert("/srv".into(), Some(export(true)));
+        wanted
+            .exports
+            .insert("/srv".into(), Some(export(true).into()));
         *locked(&draft.0) = wanted.clone();
         draft.applied(&reviewed);
         wanted.samba.remove("old");

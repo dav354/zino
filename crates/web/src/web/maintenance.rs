@@ -96,7 +96,7 @@ async fn planned<R: Runner, V: Verifier>(
             .await;
     }
     outcome.message = Some(preview.message);
-    outcome.warning = preview.warning;
+    outcome.warning = preview.warning.map(str::to_owned);
     outcome.command = preview.command;
     let plan = Plan {
         op,

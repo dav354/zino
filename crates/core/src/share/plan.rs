@@ -10,7 +10,7 @@ use super::nfs::{self, Client, parse};
 use super::smb::sections;
 use super::{Access, Files, OWN_EXPORTS, Origin, State, place};
 use crate::change::Target;
-use crate::dataset::{Dataset, Sharing};
+use crate::dataset::{Dataset, Sharing, mounted_below};
 use crate::zpool::ReadError;
 
 pub(super) const HEADER: &str =
@@ -49,6 +49,11 @@ impl Export {
         });
         let clients: String = clients.collect();
         format!("{}{clients}", self.path.replace(' ', "\\040"))
+    }
+
+    /// Whether any client may write.
+    pub fn writable(&self) -> bool {
+        self.clients.iter().any(|client| client.write)
     }
 
     fn check(&self) -> Result<(), String> {
@@ -184,8 +189,25 @@ pub struct Reading<'a> {
     pub native: &'a BTreeMap<String, Sharing>,
 }
 
+/// An export as someone wants it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Offer {
+    pub export: Export,
+    /// Let `setuid` programs and device files work here. It only counts if clients may write.
+    pub programs: bool,
+}
+
+impl From<Export> for Offer {
+    fn from(export: Export) -> Self {
+        Self {
+            export,
+            programs: false,
+        }
+    }
+}
+
 /// Wanted exports by path; `None` removes one.
-pub type Changes = BTreeMap<String, Option<Export>>;
+pub type Changes = BTreeMap<String, Option<Offer>>;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -195,6 +217,10 @@ pub struct ExportPlan {
     pub after: Vec<Export>,
     /// The filesystems at the changed paths. One that is gone can only lose its export.
     pub datasets: BTreeMap<String, Target>,
+    /// Whether programs and devices were asked for, by changed path that clients may write to.
+    pub programs: BTreeMap<String, bool>,
+    /// The filesystems whose `setuid` and `devices` change first, and to what.
+    pub settings: BTreeMap<String, bool>,
     /// Exports of other files that become active too, because the server loads every file.
     pub activated: Vec<String>,
     /// Exports in use that no file holds, and which end for the same reason.
@@ -231,14 +257,31 @@ impl ExportPlan {
         let mut after: BTreeMap<_, _> =
             before.iter().map(|e| (e.path.clone(), e.clone())).collect();
         let mut datasets = BTreeMap::new();
+        let mut programs = BTreeMap::new();
+        let mut settings = BTreeMap::new();
+        let mut wishes = BTreeMap::new();
         for (path, wanted) in changes {
+            let at = filesystem(reading, path);
+            let names = match (wanted, at) {
+                (Some(offer), Some((name, true))) => written(reading, &offer.export, name),
+                _ => Vec::new(),
+            };
+            let on = wanted.as_ref().is_some_and(|offer| offer.programs);
+            for name in &names {
+                if wishes.insert(*name, on) == Some(!on) {
+                    return Err(Refused::Wanted(format!(
+                        "Two exports offer {name}, and only one of them allows setuid programs and device files."
+                    )));
+                }
+            }
+            let unsettled = |name: &&str| !settled(reading.native, name, on);
+            let needed: Vec<_> = names.into_iter().filter(unsettled).collect();
             let old = after.get(path);
-            if old == wanted.as_ref() {
+            if old == wanted.as_ref().map(|offer| &offer.export) && needed.is_empty() {
                 continue;
             }
-            let at = filesystem(reading, path);
             match wanted {
-                Some(export) => {
+                Some(Offer { export, .. }) => {
                     if export.path != *path {
                         return Err(Refused::Wanted("The export names another path.".into()));
                     }
@@ -248,6 +291,10 @@ impl ExportPlan {
                         .ok_or_else(|| Refused::Wanted(unmounted(path)))?;
                     free(reading, saved, name, path)?;
                     after.insert(path.clone(), export.clone());
+                    if export.writable() {
+                        programs.insert(path.clone(), on);
+                    }
+                    settings.extend(needed.into_iter().map(|name| (name.to_owned(), on)));
                 }
                 None => {
                     after.remove(path);
@@ -262,7 +309,7 @@ impl ExportPlan {
             }
         }
         let after: Vec<_> = after.into_values().collect();
-        if after == before {
+        if after == before && settings.is_empty() {
             return Err(Refused::Unchanged);
         }
         let (activated, ended) = match reading.files.nfsd_runs {
@@ -274,6 +321,8 @@ impl ExportPlan {
             before,
             after,
             datasets,
+            programs,
+            settings,
             activated,
             ended,
         })
@@ -285,10 +334,39 @@ impl ExportPlan {
             exports.iter().find(|export| export.path == path).cloned()
         };
         let paths = self.before.iter().chain(&self.after).map(|e| &e.path);
+        let offer = |path: &String| {
+            let export = find(&self.after, path)?;
+            let programs = self.programs.get(path) == Some(&true);
+            Some(Offer { export, programs })
+        };
         paths
-            .filter(|path| find(&self.before, path) != find(&self.after, path))
-            .map(|path| (path.clone(), find(&self.after, path)))
+            .filter(|path| {
+                self.programs.contains_key(*path)
+                    || find(&self.before, path) != find(&self.after, path)
+            })
+            .map(|path| (path.clone(), offer(path)))
             .collect()
+    }
+
+    /// The arguments for `zfs` that bring `settings` about.
+    pub fn commands(&self) -> Vec<Vec<String>> {
+        let command = |on: bool| {
+            let names = self.settings.iter().filter(|(_, wanted)| **wanted == on);
+            let names: Vec<_> = names.map(|(name, _)| name.clone()).collect();
+            let value = if on { "on" } else { "off" };
+            let set = ["set".into(), "--".into()];
+            let set = set
+                .into_iter()
+                .chain(PROGRAMS.map(|p| format!("{p}={value}")));
+            (!names.is_empty()).then(|| set.chain(names).collect())
+        };
+        [false, true].into_iter().filter_map(command).collect()
+    }
+
+    /// Whether `native` shows every one of `settings`.
+    pub fn settled(&self, native: &BTreeMap<String, Sharing>) -> bool {
+        let mut settings = self.settings.iter();
+        settings.all(|(name, on)| settled(native, name, *on))
     }
 
     /// The clients that the server does not offer as planned, and those that should be gone.
@@ -362,12 +440,36 @@ impl ExportPlan {
         };
         let (before, after) = (lines(&self.before), lines(&self.after));
         let mut difference = Vec::new();
-        for path in self.changes().keys() {
+        let changed = |path: &&String| before.get(*path) != after.get(*path);
+        for path in self.changes().keys().filter(changed) {
             difference.extend(before.get(path).map(|line| format!("- {line}")));
             difference.extend(after.get(path).map(|line| format!("+ {line}")));
         }
         difference
     }
+}
+
+/// What decides whether files of clients can carry rights on this host.
+const PROGRAMS: [&str; 2] = ["setuid", "devices"];
+
+/// The filesystem at `name` and those offered below it, if clients may write to them.
+fn written<'a>(reading: &Reading<'a>, export: &Export, name: &'a str) -> Vec<&'a str> {
+    if !export.writable() {
+        return Vec::new();
+    }
+    let below = match export.descendants {
+        true => mounted_below(reading.datasets, &export.path),
+        false => Vec::new(),
+    };
+    std::iter::once(name).chain(below).collect()
+}
+
+/// Whether files of clients carry rights in `dataset` exactly if `programs`.
+fn settled(native: &BTreeMap<String, Sharing>, dataset: &str, programs: bool) -> bool {
+    native.get(dataset).is_some_and(|now| match programs {
+        true => now.programs,
+        false => now.protected,
+    })
 }
 
 /// Every client of these exports, read as the server reads their lines.

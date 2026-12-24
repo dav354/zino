@@ -125,12 +125,25 @@ async fn exports(
     }
     // An export with descendants offers them as well, wherever they come from.
     let changes = plan.changes();
-    let deep = changes.values().flatten().filter(|e| e.descendants);
+    let offers = changes.values().flatten().map(|offer| &offer.export);
+    let deep = offers.filter(|e| e.descendants);
     let mut below = deep.flat_map(|e| dataset::mounted_below(&datasets, &e.path));
     if below.any(|name| covering(grants.datasets(), name).is_none()) {
         return Err(Reason::NotGranted.into());
     }
     let lock = caller.ready()?;
+    for args in plan.commands() {
+        if !root.zfs(args, None, lock).await {
+            return Err(Reason::CommandFailed.into());
+        }
+    }
+    // Nobody may write before files of clients carry no rights here.
+    if !plan.settings.is_empty() {
+        let now = dataset::sharing(root.read(Query::Sharing).await.capture());
+        if !now.is_ok_and(|now| plan.settled(&now)) {
+            return Err(Reason::Unverified.into());
+        }
+    }
     let wanted = write_exports(&plan.after);
     let refused = if root.replace_exports(Some(wanted)).await {
         // Its status says little: it fails because of the entries of others and reports success

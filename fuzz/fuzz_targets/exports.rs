@@ -33,10 +33,10 @@ fuzz_target!(|input: &[u8]| -> Corpus {
             .collect();
         // One that is refused must not hide the others.
         let possible = wanted.into_iter().filter(|export| {
-            let alone = Changes::from([(export.path.clone(), Some(export.clone()))]);
+            let alone = Changes::from([(export.path.clone(), Some(export.clone().into()))]);
             plan(&Exports::new(&[]).files, &alone).is_some()
         });
-        changes.extend(possible.map(|export| (export.path.clone(), Some(export))));
+        changes.extend(possible.map(|export| (export.path.clone(), Some(export.into()))));
         let Some(planned) = plan(&former, &changes) else {
             continue;
         };

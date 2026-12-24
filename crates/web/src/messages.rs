@@ -74,7 +74,7 @@ pub(crate) fn reason(reason: Reason, kind: Kind) -> &'static str {
             "The helper was started with --datasets for another dataset. Nothing ran."
         }
         (Reason::CommandFailed, Shares) => {
-            "The owner or the permissions could not be changed. Check them before trying again."
+            "The filesystem did not take the change, and no share changed. Check its properties and permissions before trying again."
         }
         (Reason::UnsafeFile, Shares) => {
             "The filesystem could not be opened at its mountpoint. Its path must not use symlinks. Nothing ran."

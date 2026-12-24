@@ -163,7 +163,10 @@ async fn review_draft<R: Runner, V: Verifier>(
     }
     if let Some(plan) = &plan.exports {
         let difference = plan.difference().join("\n");
-        outcome.differences.push((OWN_EXPORTS, difference));
+        if !difference.is_empty() {
+            outcome.differences.push((OWN_EXPORTS, difference));
+        }
+        commands.extend(exports::commands(plan));
         commands.push(format!("{EXPORTFS} -ra"));
         outcome.state.extend(exports::effects(plan, &host));
         outcome.warning = exports::warning(plan);

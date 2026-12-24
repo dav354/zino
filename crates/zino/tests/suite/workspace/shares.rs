@@ -3,6 +3,7 @@
 use axum::http::StatusCode;
 
 use super::{Site, lab};
+use crate::common::nas::Trouble;
 use crate::common::router::{plan_id, reason, session, text};
 use zino_core::query::Query;
 use zino_core::share::{EXPORTS, OWN_EXPORTS};
@@ -231,6 +232,78 @@ async fn a_changed_and_a_removed_export_show_the_former_line() {
 }
 
 #[tokio::test]
+async fn programs_of_clients_work_here_only_on_request() {
+    const BOX: &str = r#"name="programs"
+      value="on"
+      checked"#;
+    let site = Site::open().await;
+    let form = async || {
+        site.get(&format!("/shares/export?{PHOTOS}"))
+            .await
+            .1
+            .contains(BOX)
+    };
+    let command = |value| {
+        let set = format!("zfs set -- setuid={value} devices={value} demo-media/photos");
+        move |page: &str| page.contains(&set)
+    };
+    let (off, on) = (command("off"), command("on"));
+    let risk = "Clients can leave programs that run on this host";
+    let first = "setuid and devices change first.";
+
+    // Nothing is exported yet, so the host's defaults are no choice of anyone.
+    assert!(!form().await);
+    site.save(&format!("{PHOTOS}&write=10.20.0.15")).await;
+    let review = site.review().await;
+    assert!(off(&review) && review.contains(first), "{review}");
+    assert!(!review.contains(risk));
+    assert_eq!(site.apply(&review).await.0, StatusCode::OK);
+    let ran = site.nas.ran();
+    assert!(off(&format!("zfs {}", ran.last().unwrap())), "{ran:?}");
+    assert!(!form().await);
+
+    // The same export again, but with programs: only the filesystem changes.
+    let open = format!("{PHOTOS}&write=10.20.0.15&programs=on");
+    site.save(&open).await;
+    assert!(form().await);
+    let review = site.review().await;
+    assert!(on(&review) && review.contains(risk), "{review}");
+    assert!(!review.contains("data-difference"));
+    assert_eq!(site.apply(&review).await.0, StatusCode::OK);
+    assert!(form().await);
+    assert!(site.save(&open).await.contains("so the draft is empty"));
+
+    // A change of the export itself warns again and leaves the filesystem alone.
+    site.save(&format!("{open}&read=*")).await;
+    let review = site.review().await;
+    assert!(!on(&review) && !off(&review) && review.contains(risk));
+    assert!(!review.contains(first));
+
+    // Who may only read leaves nothing behind.
+    site.save(&format!("{PHOTOS}&read=*&programs=on")).await;
+    let review = site.review().await;
+    assert!(!on(&review) && !off(&review) && !review.contains(risk));
+}
+
+#[tokio::test]
+async fn a_filesystem_that_keeps_its_programs_is_not_exported() {
+    let site = Site::open().await;
+    let before = site.exported();
+    site.nas.trouble(Trouble {
+        commands: vec!["set -- setuid=off".into()],
+        ..Trouble::default()
+    });
+    site.save(&format!("{PHOTOS}&write=*")).await;
+    let review = site.review().await;
+    let (status, page) = site.apply(&review).await;
+    assert_ne!(status, StatusCode::OK);
+    assert_eq!(reason(&page), "command_failed");
+    assert!(page.contains("no share changed"), "{page}");
+    assert_eq!(site.exported(), before);
+    assert!(site.drafts().await);
+}
+
+#[tokio::test]
 async fn a_discarded_draft_never_reaches_the_host() {
     let site = Site::open().await;
     let before = site.exported();
@@ -342,7 +415,7 @@ async fn risky_options_are_repeated_in_the_review() {
         ),
         (
             "&trust_root=on&asynchronous=on",
-            Some("change every file, and a crash"),
+            Some("change every file. A crash of this host can lose"),
         ),
     ] {
         let site = Site::open().await;

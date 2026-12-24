@@ -303,9 +303,8 @@ fn a_path_belongs_to_the_closest_filesystem() {
     assert_eq!(holder("/home"), Some(("rpool".into(), true)));
     assert_eq!(super::holder(&BTreeMap::new(), &native, "/srv"), None);
     let parent = Sharing {
-        nfs: "off".into(),
-        smb: "off".into(),
         mountable: false,
+        ..protected()
     };
     let native = BTreeMap::from([("tank".into(), parent)]);
     let found = super::holder(&datasets, &native, "/srv/other");
@@ -328,7 +327,20 @@ fn export(path: &str, clients: &[(&str, bool)]) -> Export {
 
 fn wanted(exports: &[Export]) -> Changes {
     let exports = exports.iter();
-    exports.map(|e| (e.path.clone(), Some(e.clone()))).collect()
+    exports
+        .map(|e| (e.path.clone(), Some(e.clone().into())))
+        .collect()
+}
+
+/// Not shared by OpenZFS, and without rights for files of clients.
+fn protected() -> Sharing {
+    Sharing {
+        nfs: "off".into(),
+        smb: "off".into(),
+        mountable: true,
+        programs: false,
+        protected: true,
+    }
 }
 
 /// A host whose server offers what `files` say, plus `extra`.
@@ -347,7 +359,9 @@ impl Host {
             ("tank/media", "/srv/media", true),
         ];
         let datasets = datasets.map(|(n, at, mounted)| (n.to_owned(), filesystem(at, mounted)));
+        let native = datasets.iter().map(|(name, _)| (name.clone(), protected()));
         Self {
+            native: native.collect(),
             files: Files {
                 exports: Ok(saved(files)),
                 active: Ok(active.into()),
@@ -356,7 +370,6 @@ impl Host {
                 nfsd_runs: true,
             },
             datasets: datasets.into(),
-            native: BTreeMap::new(),
         }
     }
 
@@ -488,14 +501,13 @@ fn only_a_mounted_filesystem_without_another_export_can_be_shared() {
     );
     let on = Sharing {
         nfs: "on".into(),
-        smb: "off".into(),
-        mountable: true,
+        ..protected()
     };
     host.native.insert("tank/media".into(), on);
     assert!(refusal(&host, "/srv/media").contains("zfs set sharenfs=off tank/media"));
     host.native.get_mut("tank/media").unwrap().nfs = "off".into();
     assert!(host.plan(&wanted(&[export("/srv/media", any)])).is_ok());
-    let other = Changes::from([("/srv".into(), Some(export("/srv/media", any)))]);
+    let other = Changes::from([("/srv".into(), Some(export("/srv/media", any).into()))]);
     assert_eq!(host.refusal(&other), "The export names another path.");
 }
 
@@ -715,4 +727,135 @@ fn a_filesystem_in_the_own_file_counts_as_exported() {
     }
     host.files.exports = Err(ReadError::Denied);
     assert!(is(&host, "tank/docs"));
+}
+
+#[test]
+fn a_writable_export_takes_the_rights_from_files_of_clients() {
+    let open = Sharing {
+        programs: true,
+        protected: false,
+        ..protected()
+    };
+    // A mounted child only follows its parent after it was mounted again.
+    let inherited = Sharing {
+        protected: false,
+        ..protected()
+    };
+    let mut host = Host::new(&[], "");
+    host.native = BTreeMap::from([
+        ("tank".into(), open.clone()),
+        ("tank/docs".into(), inherited),
+        ("tank/locked".into(), open.clone()),
+        ("tank/media".into(), protected()),
+    ]);
+    let any = &[("*", true)][..];
+    let offer = |path, clients: &[(&str, bool)], descendants, programs| {
+        let export = Export {
+            descendants,
+            ..export(path, clients)
+        };
+        Changes::from([(path.to_owned(), Some(Offer { export, programs }))])
+    };
+    let settings = |plan: &ExportPlan| {
+        let all = plan.settings.iter();
+        all.map(|(name, on)| (name.clone(), *on))
+            .collect::<Vec<_>>()
+    };
+    let off =
+        |names: &[&str]| -> Vec<_> { names.iter().map(|n| ((*n).to_owned(), false)).collect() };
+
+    let plan = host.plan(&offer("/srv", any, true, false)).unwrap();
+    // Nothing offers the locked one, and the last is as it should be.
+    assert_eq!(settings(&plan), off(&["tank", "tank/docs"]));
+    assert_eq!(
+        plan.commands(),
+        [[
+            "set",
+            "--",
+            "setuid=off",
+            "devices=off",
+            "tank",
+            "tank/docs"
+        ]]
+    );
+    assert_eq!(host.plan(&plan.changes()), Ok(plan.clone()));
+    assert!(!plan.settled(&host.native));
+    let now = BTreeMap::from(["tank", "tank/docs"].map(|name| (name.to_owned(), protected())));
+    assert!(plan.settled(&now));
+    assert!(!plan.settled(&BTreeMap::new()));
+
+    let plan = host.plan(&offer("/srv", any, false, false)).unwrap();
+    assert_eq!(settings(&plan), off(&["tank"]));
+    // Who only reads leaves nothing behind.
+    let plan = host.plan(&offer("/srv", &[("*", false)], true, true));
+    let plan = plan.unwrap();
+    assert!(plan.settings.is_empty() && plan.programs.is_empty());
+    assert!(plan.commands().is_empty() && plan.settled(&BTreeMap::new()));
+
+    // On request they stay, or come back.
+    let plan = host.plan(&offer("/srv", any, false, true)).unwrap();
+    assert!(plan.settings.is_empty());
+    assert_eq!(plan.programs, BTreeMap::from([("/srv".into(), true)]));
+    assert_eq!(host.plan(&plan.changes()), Ok(plan));
+    let plan = host.plan(&offer("/srv/media", any, false, true)).unwrap();
+    assert_eq!(
+        plan.commands(),
+        [["set", "--", "setuid=on", "devices=on", "tank/media"]]
+    );
+    assert!(!plan.settled(&host.native));
+    assert!(plan.settled(&BTreeMap::from([("tank/media".into(), open)])));
+}
+
+#[test]
+fn a_saved_export_can_gain_and_lose_its_protection() {
+    let saved = export("/srv/media", &[("*", true)]);
+    let own = write_exports(std::slice::from_ref(&saved));
+    let mut host = Host::new(&[(OWN_EXPORTS, &own)], "");
+    let offer = |programs| {
+        let export = saved.clone();
+        Changes::from([("/srv/media".into(), Some(Offer { export, programs }))])
+    };
+    assert_eq!(host.plan(&offer(false)), Err(Refused::Unchanged));
+    let plan = host.plan(&offer(true)).unwrap();
+    assert_eq!((&plan.before, plan.changes()), (&plan.after, offer(true)));
+    assert!(plan.difference().is_empty());
+    assert_eq!(plan.datasets["/srv/media"].name, "tank/media");
+
+    let media = host.native.get_mut("tank/media").unwrap();
+    (media.programs, media.protected) = (true, false);
+    assert_eq!(host.plan(&offer(true)), Err(Refused::Unchanged));
+    let plan = host.plan(&offer(false)).unwrap();
+    assert_eq!(
+        plan.settings,
+        BTreeMap::from([("tank/media".into(), false)])
+    );
+    assert_eq!(host.plan(&plan.changes()), Ok(plan));
+}
+
+#[test]
+fn two_exports_cannot_disagree_about_one_filesystem() {
+    let mut host = Host::new(&[], "");
+    let mut parent = export("/srv", &[("*", true)]);
+    parent.descendants = true;
+    let child = export("/srv/media", &[("*", true)]);
+    let wanted = |on| {
+        let child = Offer {
+            export: child.clone(),
+            programs: on,
+        };
+        Changes::from([
+            ("/srv".into(), Some(parent.clone().into())),
+            ("/srv/media".into(), Some(child)),
+        ])
+    };
+    // The default on every host: what one of them wants is so already.
+    for name in ["tank", "tank/docs", "tank/media"] {
+        let now = host.native.get_mut(name).unwrap();
+        (now.programs, now.protected) = (true, false);
+    }
+    assert_eq!(
+        host.refusal(&wanted(true)),
+        "Two exports offer tank/media, and only one of them allows setuid programs and device files."
+    );
+    assert!(host.plan(&wanted(false)).is_ok());
 }

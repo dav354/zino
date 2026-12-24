@@ -44,6 +44,8 @@ test("an export goes through the form, the draft and the review", async ({
   await dialog.getByRole("button", { name: "Save in the draft" }).click();
   await expect(dialog.getByRole("alert")).toContainText("10.20.0.300");
   await write.fill("10.20.0.15");
+  const programs = dialog.getByLabel("Allow setuid programs");
+  await expect(programs).not.toBeChecked();
   await dialog.getByRole("button", { name: "Save in the draft" }).click();
   await expect(dialog.locator("h1")).toHaveText("Saved in the draft");
   await close();
@@ -53,6 +55,9 @@ test("an export goes through the form, the draft and the review", async ({
   await expect(page).toHaveURL("/pools/demo-media");
   await draft.getByRole("button", { name: "Review" }).click();
   await expect(lines).toHaveText(`+ ${path} 10.20.0.15(rw,${options})`);
+  await expect(dialog.locator("[data-command]")).toHaveText(
+    "zfs set -- setuid=off devices=off demo-media/vault\n/usr/sbin/exportfs -ra",
+  );
   await dialog.getByRole("button", { name: "Apply" }).click();
   await expect(dialog.locator("h1")).toHaveText("Done: change NFS exports");
   await close();

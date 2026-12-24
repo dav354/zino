@@ -188,7 +188,7 @@ impl Query {
                 "-jp",
                 "-t",
                 "filesystem",
-                "guid,canmount,sharenfs,sharesmb",
+                "guid,canmount,sharenfs,sharesmb,setuid,devices",
             ],
             Self::AclTypes(name) => {
                 return vec![

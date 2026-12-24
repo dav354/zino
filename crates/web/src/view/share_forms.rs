@@ -14,7 +14,7 @@ use zino_core::accounts::Names;
 use zino_core::acl::{Acl, Permissions, bits};
 use zino_core::change::Owner;
 use zino_core::discovery::Discovery;
-use zino_core::share::{Access, Export, SmbShare};
+use zino_core::share::{Access, Offer, SmbShare};
 
 /// A box to tick with its consequence.
 struct Check {
@@ -36,10 +36,11 @@ pub(crate) struct ExportForm {
 impl ExportForm {
     pub(crate) fn new(
         dataset: &str,
-        export: &Export,
+        offer: &Offer,
         below: &[&str],
         problem: Option<Problem>,
     ) -> Self {
+        let export = &offer.export;
         let clients = |write| {
             let clients = export.clients.iter().filter(|c: &&Access| c.write == write);
             let names: Vec<_> = clients.map(|client| client.who.as_str()).collect();
@@ -72,6 +73,12 @@ impl ExportForm {
                     label: "Confirm writes early",
                     hint: "Faster, but a crash of this host can lose confirmed data.".into(),
                     on: export.asynchronous,
+                },
+                Check {
+                    name: "programs",
+                    label: "Allow setuid programs and device files",
+                    hint: "Clients can then leave programs that run on this host with the rights of another account. Otherwise Zino turns both off.".into(),
+                    on: offer.programs,
                 },
             ],
             problem,
