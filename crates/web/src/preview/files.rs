@@ -1,7 +1,7 @@
 //! Unprivileged review of work on existing files (ADR 0043).
 
 use super::{Refusal, Refused, missing, read_failed, refuse, shell};
-use zino_core::change::{FileAction, FileWork, FilesBlocked, PlannedFiles, rewrite_args};
+use zino_core::change::{FileAction, FileWork, FilesBlocked, PlannedFiles, Snapshot, rewrite_args};
 use zino_core::format::{iec, quote, size};
 use zino_core::query::Runner;
 
@@ -9,11 +9,15 @@ use zino_core::query::Runner;
 #[derive(Clone, PartialEq, Eq)]
 pub struct FilesReview {
     pub(crate) work: FileWork,
+    /// Taken before the work starts.
+    pub(crate) snapshot: Option<Snapshot>,
+    /// Who gets which access, for new permissions.
+    pub(crate) access: String,
     record_size: u64,
     referenced: u64,
     available: u64,
     snapshots: u64,
-    commands: String,
+    commands: Option<String>,
 }
 
 pub(crate) async fn preview(
@@ -33,6 +37,8 @@ pub(crate) async fn preview(
                 snapshots: bytes("usedbysnapshots"),
                 commands: commands(&planned),
                 work: planned.work,
+                snapshot: None,
+                access: String::new(),
             }
         })
         .map_err(|why| match why {
@@ -45,14 +51,17 @@ pub(crate) async fn preview(
 }
 
 /// The commands that matter, in order. The directory of the copy is only known later.
-fn commands(planned: &PlannedFiles) -> String {
+fn commands(planned: &PlannedFiles) -> Option<String> {
     let at = planned.mountpoint();
     let name = &planned.work.dataset.name;
-    if planned.work.action == FileAction::Rewrite {
-        return shell(&rewrite_args(planned.work.physical, at));
+    match planned.work.action {
+        FileAction::Rewrite => return Some(shell(&rewrite_args(planned.work.physical, at))),
+        // The helper does this itself, without a native command.
+        FileAction::Permissions(_) => return None,
+        FileAction::Recordsize(_) => {}
     }
     let (copy, original) = (planned.work.copy(), planned.work.original());
-    [
+    let lines = [
         shell(&["mount", "-o", "remount,ro", "--", name]),
         shell(&planned.create("<private directory>")),
         format!(
@@ -61,8 +70,8 @@ fn commands(planned: &PlannedFiles) -> String {
         ),
         shell(&["rename", "--", name, &original]),
         shell(&["rename", "--", &copy, name]),
-    ]
-    .join("\n")
+    ];
+    Some(lines.join("\n"))
 }
 
 pub(crate) fn label(work: &FileWork) -> String {
@@ -75,6 +84,7 @@ pub(crate) fn label(work: &FileWork) -> String {
                 shown(bytes)
             )
         }
+        FileAction::Permissions(_) => format!("change the permissions of all files in {name}"),
     }
 }
 
@@ -83,11 +93,20 @@ fn shown(bytes: &str) -> String {
 }
 
 impl FilesReview {
-    pub(super) fn commands(&self) -> &str {
-        &self.commands
+    pub(super) fn commands(&self) -> Option<String> {
+        let snapshot = self.snapshot.as_ref().map(|plan| shell(&plan.args()));
+        snapshot.or_else(|| self.commands.clone())
     }
 
     pub(super) fn effect(&self) -> Vec<String> {
+        if let FileAction::Permissions(_) = self.work.action {
+            let snapshot = self.snapshot.as_ref().map(Snapshot::names);
+            let lines = [format!("Access: {}", self.access)].into_iter();
+            let first = snapshot.into_iter().flatten();
+            return lines
+                .chain(first.map(|name| format!("Snapshot first: {name}")))
+                .collect();
+        }
         let mut lines = vec![
             format!("Files: {}", iec(self.referenced)),
             format!("Available: {}", iec(self.available)),
@@ -97,7 +116,7 @@ impl FilesReview {
                 "Snapshots exist, so this can take up to {} more space",
                 iec(self.referenced)
             )),
-            FileAction::Rewrite => {}
+            FileAction::Rewrite | FileAction::Permissions(_) => {}
             FileAction::Recordsize(bytes) => {
                 let name = &self.work.dataset.name;
                 lines.insert(
@@ -122,6 +141,9 @@ impl FilesReview {
             FileAction::Recordsize(_) => {
                 "Zino copies every file to a new dataset with the new record size, compares both and then swaps the names. This runs in the background and can take hours."
             }
+            FileAction::Permissions(_) => {
+                "Every file and directory gets the access of the top directory and keeps its owner. Only files that can be run now stay executable. Links and mounted children stay as they are. This runs in the background."
+            }
         }
     }
 
@@ -135,6 +157,12 @@ impl FilesReview {
             }
             FileAction::Recordsize(_) => {
                 "The dataset is read-only until the copy is done, and the swap waits until no program uses it. Snapshots, quotas of single users and rights given with zfs allow stay with the original. Incremental backups have to start anew."
+            }
+            FileAction::Permissions(_) if self.snapshot.is_some() => {
+                "This cannot be undone. Only the snapshot still has the former permissions."
+            }
+            FileAction::Permissions(_) => {
+                "This cannot be undone, and nothing keeps the former permissions."
             }
         }
     }

@@ -61,12 +61,18 @@ pub enum Reason {
     NotRestored,
     /// OpenZFS could not share the dataset again.
     NotShared,
+    /// Some files kept their former permissions.
+    PartlyChanged,
     /// The helper runs without `--shares`.
     SharesNotGranted,
     /// The helper runs without `--smb-users`.
     AccountsNotGranted,
+    /// The helper runs without `--accounts`.
+    PeopleNotGranted,
     /// Root, a part of the system or no account at all.
     NoPerson,
+    /// A group of the system, or a name that some software trusts like root.
+    SystemGroup,
     /// Too short for Samba's own policy, or too long for `smbpasswd`.
     PasswordRefused,
     /// The NFS server did not take every export; the former file is back.

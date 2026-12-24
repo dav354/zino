@@ -8,7 +8,8 @@ use std::io;
 use std::os::fd::{AsFd, BorrowedFd};
 use std::os::unix::fs::{FileExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
@@ -16,7 +17,10 @@ use tokio::sync::{mpsc, watch};
 
 use super::datasets::{Context, DatasetOperation, Needs, PoolNeeds};
 use super::grants::recheck;
-use super::{Grant, Grants, Payload, Reason, Response, Root, WriteLock, Writing, files};
+use super::{
+    Grant, Grants, Payload, Reason, Response, Root, WriteLock, Writing, files, permissions,
+};
+use zino_core::acl::Permissions;
 use zino_core::change::{
     FileAction, FileWork, FilesBlocked, Job, JobResult, JobStep, PlannedFiles, Setting, in_subtree,
     rewrite_args,
@@ -27,7 +31,7 @@ use zino_system::host::{self, Ended};
 use zino_system::metrics::unix_now;
 
 /// A record always has this size, so that a shorter one leaves nothing of a longer one behind.
-const RECORD: usize = 2048;
+const RECORD: usize = 1 << 16;
 /// How often a job looks again for something it waits for.
 const RETRY: Duration = Duration::from_secs(2);
 
@@ -47,6 +51,24 @@ pub struct Running {
     job: Job,
     grant: Grant,
     stop: watch::Receiver<u64>,
+    progress: Arc<Progress>,
+}
+
+/// What a thread of the helper itself has done to files, and whether it should end.
+#[derive(Default)]
+pub(super) struct Progress {
+    pub(super) changed: AtomicU64,
+    pub(super) failed: AtomicU64,
+    pub(super) stop: AtomicBool,
+}
+
+/// Ends the thread with the job, also when the helper stops.
+struct EndsWith(Arc<Progress>);
+
+impl Drop for EndsWith {
+    fn drop(&mut self) {
+        self.0.stop.store(true, Ordering::Relaxed);
+    }
 }
 
 /// Whether a job holds the lock. The test takes it for a moment itself.
@@ -128,6 +150,8 @@ impl Jobs {
             work,
             uid,
             step: JobStep::Preparing,
+            changed: 0,
+            failed: 0,
             result: None,
             ended_at: None,
         };
@@ -136,6 +160,7 @@ impl Jobs {
             job: job.clone(),
             grant,
             stop: self.stop.subscribe(),
+            progress: Arc::default(),
         };
         running.save().map_err(|_| Reason::LockFailed)?;
         self.own.store(job.id, Ordering::SeqCst);
@@ -159,7 +184,11 @@ impl Jobs {
 
 impl Running {
     fn save(&self) -> io::Result<()> {
-        let mut text = serde_json::to_vec(&self.job)?;
+        let mut text = serde_json::to_vec(&Job {
+            changed: self.progress.changed.load(Ordering::Relaxed),
+            failed: self.progress.failed.load(Ordering::Relaxed),
+            ..self.job.clone()
+        })?;
         if text.len() > RECORD {
             return Err(io::ErrorKind::InvalidData.into());
         }
@@ -232,7 +261,12 @@ impl DatasetOperation for StopJob {
 async fn inspect(root: &impl Root, work: &FileWork, grant: &Grant) -> Result<PlannedFiles, Reason> {
     let name = &work.dataset.name;
     match FileWork::inspect(|query| root.read(query), name, &work.action, &grant.name).await {
-        Ok(planned) if planned.work == *work => Ok(planned),
+        Ok(planned) if planned.work == *work => match &work.action {
+            FileAction::Permissions(top) if root.permissions(mounted(&planned)).await? != **top => {
+                Err(Reason::Stale)
+            }
+            _ => Ok(planned),
+        },
         Ok(_) | Err(FilesBlocked::Missing) => Err(Reason::Stale),
         Err(FilesBlocked::State(_)) => Err(Reason::NotAllowed),
         Err(FilesBlocked::Read(..)) => Err(Reason::StatusFailed),
@@ -243,7 +277,7 @@ async fn inspect(root: &impl Root, work: &FileWork, grant: &Grant) -> Result<Pla
 impl DatasetOperation for FileWork {
     fn needs(&self) -> Option<Needs<'_>> {
         let values = match &self.action {
-            FileAction::Rewrite => Vec::new(),
+            FileAction::Rewrite | FileAction::Permissions(_) => Vec::new(),
             FileAction::Recordsize(size) => vec![(Setting::Recordsize, size.as_str())],
         };
         // The names of the copy and the original extend the last component only.
@@ -289,6 +323,7 @@ pub(super) async fn work(root: &impl Root, lock: &WriteLock, mut running: Runnin
     let done = match running.job.work.action {
         FileAction::Rewrite => rewrite(root, &mut running).await,
         FileAction::Recordsize(_) => copy(root, lock, &mut running).await,
+        FileAction::Permissions(_) => set_permissions(root, &mut running).await,
     };
     let (result, code) = match done {
         Ok(()) => (JobResult::Done, "done".into()),
@@ -307,6 +342,8 @@ pub enum FileCommand {
         /// See [`FileWork::physical`].
         physical: bool,
     },
+    /// See [`FileAction::Permissions`].
+    Permissions(Box<Permissions>),
     /// Copy them to the dataset mounted at the second place.
     Copy(Mounted),
     /// Fail with [`Reason::CopyDiffers`] unless both hold the same.
@@ -347,6 +384,16 @@ async fn rewrite(root: &impl Root, running: &mut Running) -> Result<(), Halt> {
     running.step(JobStep::Rewriting);
     let physical = planned.work.physical;
     let command = FileCommand::Rewrite { physical };
+    on_files(root, running, &mounted(&planned), command).await
+}
+
+async fn set_permissions(root: &impl Root, running: &mut Running) -> Result<(), Halt> {
+    let planned = inspect(root, &running.job.work, &running.grant).await?;
+    let FileAction::Permissions(top) = &planned.work.action else {
+        return Err(Reason::BadRequest.into());
+    };
+    running.step(JobStep::ChangingPermissions);
+    let command = FileCommand::Permissions(top.clone());
     on_files(root, running, &mounted(&planned), command).await
 }
 
@@ -625,9 +672,13 @@ pub(super) async fn run(
     source: &Mounted,
     job: &Running,
 ) -> Result<(), Reason> {
+    if let FileCommand::Permissions(top) = command {
+        return change_permissions(*top, source, job).await;
+    }
     let dir = files::mounted(source)?;
     let target;
     let (program, args) = match &command {
+        FileCommand::Permissions(_) => return Err(Reason::BadRequest),
         FileCommand::Rewrite { physical } => (query::ZFS, rewrite_args(*physical, ".")),
         FileCommand::Copy(copy) | FileCommand::Compare(copy) => {
             files::mounted(copy)?;
@@ -654,6 +705,32 @@ pub(super) async fn run(
     .await
     .map_err(|_| Reason::CommandFailed)?;
     outcome(&command, &ended)
+}
+
+/// Walk through the files in a thread and record how far it is.
+async fn change_permissions(
+    top: Permissions,
+    source: &Mounted,
+    job: &Running,
+) -> Result<(), Reason> {
+    let progress = EndsWith(job.progress.clone());
+    let (place, counts) = (source.clone(), job.progress.clone());
+    let mut walk =
+        tokio::task::spawn_blocking(move || permissions::set_below(&place, &top, &counts));
+    let mut look = tokio::time::interval(Duration::from_secs(1));
+    loop {
+        tokio::select! {
+            done = &mut walk => break done.map_err(|_| Reason::Unverified)?,
+            () = job.stop(), if !job.stopped() => {}
+            _ = look.tick() => {
+                // Without it the panel shows an older count.
+                let _ = job.save();
+            }
+        }
+        if job.stopped() {
+            progress.0.stop.store(true, Ordering::Relaxed);
+        }
+    }
 }
 
 fn outcome(command: &FileCommand, ended: &Ended) -> Result<(), Reason> {

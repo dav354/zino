@@ -1,6 +1,6 @@
 // Samba shares from the form to a client, and what happens past Zino.
 const { test, expect } = require("@playwright/test");
-const { signIn, step } = require("./guest");
+const { applyToExisting, shareBetween, signIn, step } = require("./guest");
 
 const photos = "tank/media/photos";
 const form = `/shares/smb?dataset=${photos}`;
@@ -35,14 +35,23 @@ async function apply(page) {
 }
 
 async function account(page, name, action, fill = async () => {}) {
-  await page.goto("/shares");
+  await page.goto("/accounts");
   const row = page
-    .locator('[data-section="smb-accounts"] tbody tr')
+    .locator('[data-section="accounts"] tbody tr')
     .filter({ hasText: name });
   const change = row.getByRole("button", { name: action });
   if (!(await change.isVisible())) await row.locator("summary").click();
   await change.click();
   await fill();
+  await button(page, "Apply").click();
+  await expect(heading(page)).toContainText("Done:");
+}
+
+async function person(page, link, fill) {
+  await page.goto("/accounts");
+  await page.getByRole("link", { name: link }).click();
+  await fill(page.locator("main form.fields"));
+  await button(page, "Preview change").click();
   await button(page, "Apply").click();
   await expect(heading(page)).toContainText("Done:");
 }
@@ -102,7 +111,7 @@ test("each account gets exactly what the review said", async ({ browser }) => {
   await owner.selectOption(await alice.getAttribute("value"));
   await button(page, "Preview change").click();
   await button(page, "Apply").click();
-  await expect(heading(page)).toHaveText("Done: change owner");
+  await expect(heading(page)).toHaveText("Done: change permissions");
   expect(rights(step("client").cli)).toEqual([true, true, true, false]);
 
   // The empty directory below the mountpoint stays hidden.
@@ -120,6 +129,31 @@ test("each account gets exactly what the review said", async ({ browser }) => {
   // New files are open to everyone who may write to the directory.
   step("group");
   expect(Number(step("client").cli.alice.mode) & 0o060).toBe(0o060);
+
+  await page.goto(`${form}&share=photos`);
+  await save(page, { alice: "write", bob: "write" });
+  await review(page);
+  await apply(page);
+  await shareBetween(page, photos, ["alice", "bob"]);
+  await applyToExisting(page, photos);
+
+  await person(page, "Create account…", (form) =>
+    form.locator('[name="name"]').fill("carol"),
+  );
+  await person(page, "Create group…", (form) =>
+    form.locator('[name="name"]').fill("team"),
+  );
+  await person(page, "Add a member to team", (form) =>
+    form.locator('[name="name"]').selectOption("carol"),
+  );
+  const { uid, password, ...carol } = step("people").cli;
+  expect(uid).toBeGreaterThanOrEqual(1000);
+  expect(password).toMatch(/^[!*]/);
+  expect(carol).toEqual({
+    shell: "/usr/sbin/nologin",
+    home: false,
+    groups: ["carol", "team"],
+  });
 
   await page.goto(`${form}&share=photos`);
   await save(page, { alice: "read", bob: "none" });

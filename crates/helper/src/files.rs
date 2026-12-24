@@ -1,9 +1,9 @@
 //! Linux descriptor-relative file access for the privileged adapter.
 
-use std::ffi::c_int;
+use std::ffi::{CStr, c_int};
 use std::fs::{File, FileTimes, Metadata, Permissions};
 use std::io::{self, Read, Seek, Write};
-use std::os::fd::{AsFd, AsRawFd, RawFd};
+use std::os::fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd, RawFd};
 use std::os::unix::fs::{MetadataExt, PermissionsExt, fchown};
 use std::time::Instant;
 
@@ -207,6 +207,12 @@ pub(super) fn mounted(mounted: &Mounted) -> Result<File, Reason> {
 pub(super) fn readable(dir: &File) -> Result<File, Reason> {
     let flags = OFlags::RDONLY.union(OFlags::DIRECTORY);
     open(dir, ".", flags, INSIDE, 0).map_err(|_| Reason::UnsafeFile)
+}
+
+/// An entry of a directory itself, whatever it is. A mount there is an error.
+pub(super) fn pin(dir: BorrowedFd<'_>, name: &CStr) -> Result<OwnedFd, Errno> {
+    let flags = OFlags::PATH | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    rustix::fs::openat2(dir, name, flags, Mode::empty(), INSIDE)
 }
 
 struct Opened {

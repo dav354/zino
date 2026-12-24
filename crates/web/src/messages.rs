@@ -33,6 +33,8 @@ pub enum Kind {
     Shares,
     /// Who can sign in over SMB.
     Accounts,
+    /// Linux accounts and groups.
+    People,
 }
 
 /// What a helper refusal or failure means for the operator.
@@ -46,11 +48,21 @@ pub(crate) fn reason(reason: Reason, kind: Kind) -> &'static str {
         (Reason::Stale, Shares) => {
             "The shares or their filesystems changed after the preview. Nothing ran. Review it again."
         }
-        (Reason::Stale, Accounts) => {
+        (Reason::Stale, Accounts | People) => {
             "The account changed after the preview. Nothing ran. Review it again."
         }
         (Reason::CommandFailed, Accounts) => {
             "Samba did not take the change. Check the account before trying again."
+        }
+        (Reason::CommandFailed, People) => {
+            "The host did not take the change. Check its accounts and groups before trying again."
+        }
+        (Reason::Exists, People) => "This name is in use already. Nothing ran.",
+        (Reason::Unverified, People) => {
+            "The helper ran the command, but the result could not be read back. Check the accounts and groups before trying again."
+        }
+        (Reason::NoPerson, People) => {
+            "Only accounts of people can join or leave a group here. Nothing ran."
         }
         (Reason::Unsupported, Accounts) => {
             "Samba does not keep these passwords on this host, so Zino cannot change them."
@@ -182,11 +194,18 @@ pub(crate) fn reason(reason: Reason, kind: Kind) -> &'static str {
         (Reason::NotShared, _) => {
             "The dataset is in its place, but OpenZFS could not share it again. Run zfs share for it."
         }
+        (Reason::PartlyChanged, _) => "Some files keep their former permissions.",
         (Reason::SharesNotGranted, _) => {
             "The running helper was started without --shares. Nothing ran."
         }
         (Reason::AccountsNotGranted, _) => {
             "The running helper was started without --smb-users. Nothing ran."
+        }
+        (Reason::PeopleNotGranted, _) => {
+            "The running helper was started without --accounts. Nothing ran."
+        }
+        (Reason::SystemGroup, _) => {
+            "Zino leaves groups of the system alone, and names that can stand for root. Nothing ran."
         }
         (Reason::NoPerson, _) => {
             "Only accounts of people can sign in over SMB, not root or those of the system. Nothing ran."
@@ -225,6 +244,7 @@ pub fn helper_command(kind: Kind, target: &str) -> String {
         Kind::Shares => format!("sudo zino helper --datasets {} --shares", quote(target)),
         // They belong to the host, not to a dataset.
         Kind::Accounts => "sudo zino helper --datasets DATASET --shares --smb-users".into(),
+        Kind::People => "sudo zino helper --datasets DATASET --shares --accounts".into(),
         _ => format!("sudo zino helper --datasets {}", quote(target)),
     }
 }
@@ -234,6 +254,7 @@ pub(crate) fn at_work(action: &FileAction) -> &'static str {
     match action {
         FileAction::Rewrite => "Existing files are being rewritten.",
         FileAction::Recordsize(_) => "Existing files are being copied to a new record size.",
+        FileAction::Permissions(_) => "Existing files are getting new permissions.",
     }
 }
 
@@ -246,6 +267,9 @@ pub(crate) fn job(job: &Job) -> (Outcome, String) {
         let step = match job.step {
             JobStep::Preparing => "Preparing".into(),
             JobStep::Rewriting => "Rewriting files".into(),
+            JobStep::ChangingPermissions => {
+                format!("Changing permissions, {} changed", job.changed)
+            }
             JobStep::Copying => format!("Copying files to {copy}"),
             JobStep::Comparing => format!("Comparing {copy} with the original"),
             JobStep::Waiting => format!("Waiting until no program uses {name}"),
@@ -253,6 +277,9 @@ pub(crate) fn job(job: &Job) -> (Outcome, String) {
         };
         return (Outcome::Running, step);
     };
+    if let FileAction::Permissions(_) = job.work.action {
+        return changed_permissions(job, result);
+    }
     match result {
         JobResult::Done if copying => (
             Outcome::Completed,
@@ -290,6 +317,27 @@ pub(crate) fn job(job: &Job) -> (Outcome, String) {
         JobResult::Unknown => (
             Outcome::Unknown,
             "The helper stopped before the end. The files are intact.".into(),
+        ),
+    }
+}
+
+fn changed_permissions(job: &Job, result: JobResult) -> (Outcome, String) {
+    let changed = format!("Files and directories changed: {}.", job.changed);
+    match result {
+        JobResult::Done => (Outcome::Completed, changed),
+        JobResult::Stopped => (
+            Outcome::Cancelled,
+            format!("{changed} The others keep their permissions."),
+        ),
+        JobResult::Failed(Reason::PartlyChanged) => (
+            Outcome::Failed,
+            format!("{changed} Failed: {}.", job.failed),
+        ),
+        JobResult::Failed(why) => (Outcome::Failed, reason(why, Kind::Files).into()),
+        JobResult::Unknown => (
+            Outcome::Unknown,
+            "The helper stopped before the end. Some files may keep their former permissions."
+                .into(),
         ),
     }
 }

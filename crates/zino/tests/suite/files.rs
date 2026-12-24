@@ -7,10 +7,11 @@ use std::time::Duration;
 use axum::Router;
 use axum::http::StatusCode;
 
-use crate::common::nas::{Nas, Trouble};
-use crate::common::router::{Pam, plan_id, post, session, text};
+use crate::common::nas::{GRANT, Nas, Trouble};
+use crate::common::router::{Pam, plan_id, post, reason, session, text};
 use crate::common::{self, helper::Scratch};
-use zino_core::change::{FileAction, FileWork, Job, JobResult, JobStep, Target};
+use zino_core::acl::{Acl, Permissions};
+use zino_core::change::{FileAction, FileWork, Job, JobResult, JobStep, Owner, Target};
 use zino_core::dataset;
 use zino_core::query::{Query, Runner};
 use zino_core::reason::Reason;
@@ -116,6 +117,167 @@ async fn files_are_rewritten_in_the_background_and_shown_as_a_task() {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     panic!("the task never completed");
+}
+
+#[tokio::test]
+async fn all_files_get_the_permissions_of_the_top_directory() {
+    let site = Site::open(Trouble::default()).await;
+    let page = site.get(&format!("/datasets/{PHOTOS}?tab=sharing")).await;
+    let form = format!("/changes/permissions?dataset={PHOTOS}");
+    assert!(page.contains(&form), "{page}");
+    assert!(site.get(&form).await.contains(r#"name="snapshot""#));
+
+    let wanted = format!("dataset={PHOTOS}&snapshot=on");
+    let (_, review) = site.post("/changes/permissions", &wanted).await;
+    for text in [
+        "Access: owner root (0), group root (0), mode 0755",
+        "Snapshot first: demo-media/photos/raw@before-permissions-2",
+        "Only the snapshot still has the former permissions.",
+        "Links and mounted children stay as they are.",
+        "zfs snapshot -- demo-media/photos/raw@before-permissions-2",
+    ] {
+        assert!(review.contains(text), "{text}: {review}");
+    }
+    let (status, done) = site.apply("/changes/permissions", &wanted).await;
+    assert_eq!(status, StatusCode::OK, "{done}");
+    assert!(done.contains("Started: change the permissions of all files"));
+    assert_eq!(site.ended().await, JobResult::Done);
+    let ran = site.nas.ran();
+    let [snapshot, files] = ran.as_slice() else {
+        panic!("{ran:?}")
+    };
+    assert!(snapshot.starts_with("snapshot -- "), "{snapshot}");
+    assert_eq!(files, "permissions /srv/media/photos/raw");
+
+    let without = format!("dataset={PHOTOS}");
+    let (_, review) = site.post("/changes/permissions", &without).await;
+    assert!(review.contains("nothing keeps the former permissions"));
+    assert!(!review.contains("zfs snapshot"));
+    // Someone else was faster.
+    site.nas.set_acl(PHOTOS, Acl::default());
+    let plan = format!("plan={}", plan_id(&review));
+    let (_, page) = site.post("/changes/apply", &plan).await;
+    assert_eq!(reason(&page), "changed");
+    assert_eq!(site.nas.ran().len(), 2);
+    // Not even the snapshot is taken then.
+    let site = Site::open(Trouble::default()).await;
+    let (_, review) = site.post("/changes/permissions", &wanted).await;
+    let other = format!("dataset={PHOTOS}&owner=1000&group=0&group_right=read&others_right=none");
+    let (_, faster) = site.post("/shares/directory", &other).await;
+    let faster = format!("plan={}", plan_id(&faster));
+    assert_eq!(site.post("/shares/apply", &faster).await.0, StatusCode::OK);
+    let plan = format!("plan={}", plan_id(&review));
+    let (_, page) = site.post("/changes/apply", &plan).await;
+    assert_eq!(reason(&page), "changed");
+    assert!(site.nas.ran().is_empty());
+
+    // Zino would not set what the top directory has.
+    site.nas.set_acl(
+        PHOTOS,
+        Acl {
+            group: 8,
+            ..Acl::default()
+        },
+    );
+    let (status, page) = site.post("/changes/permissions", &wanted).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(
+        page.contains("permissions that Zino does not set"),
+        "{page}"
+    );
+}
+
+#[tokio::test]
+async fn the_snapshot_is_named_if_the_files_cannot_follow() {
+    let site = Site::open(Trouble {
+        time: Duration::from_secs(20),
+        ..Trouble::default()
+    })
+    .await;
+    let form = format!("dataset={PHOTOS}");
+    site.apply("/changes/rewrite", &form).await;
+    let wanted = format!("{form}&snapshot=on");
+    let (_, page) = site.apply("/changes/permissions", &wanted).await;
+    assert!(page.contains("Changed: the snapshot."), "{page}");
+    assert!(page.contains("the permissions of the files failed"));
+
+    // Without the snapshot nothing else begins.
+    let site = Site::open(Trouble {
+        commands: vec!["snapshot".into()],
+        ..Trouble::default()
+    })
+    .await;
+    let (_, page) = site.apply("/changes/permissions", &wanted).await;
+    assert_eq!(reason(&page), "command_failed");
+    assert!(!page.contains("Changed: the snapshot."), "{page}");
+    assert!(!site.nas.ran().iter().any(|ran| ran.starts_with("perm")));
+}
+
+#[tokio::test]
+async fn a_change_of_permissions_can_be_stopped() {
+    let site = Site::open(Trouble {
+        time: Duration::from_secs(30),
+        ..Trouble::default()
+    })
+    .await;
+    let body = format!("dataset={PHOTOS}");
+    site.apply("/changes/permissions", &body).await;
+    let changing = |job: &Job| job.step == JobStep::ChangingPermissions;
+    let job = site.job(changing).await;
+    let page = site.get(&format!("/datasets/{PHOTOS}")).await;
+    assert!(page.contains("Existing files are getting new permissions."));
+    let stop = format!("{body}&id={}", job.id);
+    assert_eq!(site.post("/jobs/stop", &stop).await.0, StatusCode::OK);
+    assert_eq!(site.ended().await, JobResult::Stopped);
+    for _ in 0..200 {
+        let tasks = site.get("/api/v1/tasks").await;
+        if tasks.contains("changed: 0. The others keep their permissions.") {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("the task never ended");
+}
+
+#[tokio::test]
+async fn permissions_of_files_need_shares_and_the_current_state() {
+    let nas = Arc::new(Nas::default());
+    let raw = helper::resolve(&*nas, PHOTOS).await.unwrap();
+    let start = |mode| {
+        let top = Permissions::plain(Owner {
+            uid: 0,
+            gid: 0,
+            mode,
+        });
+        let work = FileWork {
+            dataset: Target {
+                name: raw.name.clone(),
+                guid: raw.guid.clone(),
+            },
+            action: FileAction::Permissions(Box::new(top)),
+            physical: false,
+        };
+        DatasetRequest::new(raw.clone(), DatasetOp::Files(work))
+    };
+    let scratch = Scratch::new();
+    let (socket, _) = limited(&nas, &scratch, PHOTOS).await;
+    let reply = helper::call(&socket, &start(0o755)).await.unwrap();
+    assert_eq!(reply.result, Err(Reason::SharesNotGranted));
+
+    let site = Site::open(Trouble::default()).await;
+    let grant = helper::resolve(&*site.nas, GRANT).await.unwrap();
+    let ask = async |mode| {
+        let request = DatasetRequest {
+            grant: Some(grant.clone()),
+            ..start(mode)
+        };
+        helper::call(&site.socket(), &request).await.unwrap().result
+    };
+    assert_eq!(ask(0o750).await, Err(Reason::Stale));
+    // Zino never sets the set-user-ID bit.
+    assert_eq!(ask(0o4755).await, Err(Reason::BadRequest));
+    assert!(site.nas.ran().is_empty());
+    assert_eq!(ask(0o755).await, Ok(()));
 }
 
 #[tokio::test]

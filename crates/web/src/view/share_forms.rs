@@ -1,5 +1,7 @@
 //! The forms for shares and for the owner of a top directory.
 
+use std::collections::BTreeMap;
+
 use askama::Template;
 use axum::http::StatusCode;
 use axum::response::Response;
@@ -7,8 +9,9 @@ use axum::response::Response;
 use super::field::{Choice, Problem, listed};
 use super::nav::{Branch, nav};
 use super::{Frame, Step, page};
-use crate::workflow::shares::Accounts;
+use crate::workflow::shares::{Accounts, access_name};
 use zino_core::accounts::Names;
+use zino_core::acl::{Acl, Permissions, bits};
 use zino_core::change::Owner;
 use zino_core::discovery::Discovery;
 use zino_core::share::{Access, Export, SmbShare};
@@ -193,6 +196,8 @@ pub(crate) struct DirectoryForm {
     owner: Vec<Choice>,
     group: Vec<Choice>,
     rights: [(&'static str, &'static str, Vec<Choice>); 2],
+    /// Accounts and groups with an entry of their own, or without one yet.
+    entries: Vec<AccountRow>,
     keep_group: bool,
     problem: Option<Problem>,
 }
@@ -207,13 +212,69 @@ fn people(names: &Names, chosen: u32) -> Vec<Choice> {
     listed(&chosen.to_string(), options.collect())
 }
 
-fn right(bits: u32) -> Vec<Choice> {
-    let chosen = match bits & 7 {
-        bits if bits & 2 != 0 => "write",
-        bits if bits & 4 != 0 => "read",
-        _ => "none",
+/// What a form sends for these permissions. Uncommon ones stay a number.
+fn right(permissions: u8) -> String {
+    match permissions {
+        7 => "write".into(),
+        5 => "read".into(),
+        0 => "none".into(),
+        other => other.to_string(),
+    }
+}
+
+fn choices(permissions: u8) -> Vec<Choice> {
+    let chosen = right(permissions);
+    let mut options = rights();
+    if !options.iter().any(|(value, _)| *value == chosen) {
+        options.push((chosen.clone(), access_name(permissions)));
+    }
+    listed(&chosen, options)
+}
+
+/// People or groups for an entry of their own, and those that have one.
+fn entries(
+    kind: &str,
+    names: &Names,
+    private: &Names,
+    now: Option<&BTreeMap<u32, u8>>,
+    acl: Option<&Acl>,
+) -> Vec<AccountRow> {
+    let known = |id: &u32| now.is_some_and(|now| now.contains_key(id));
+    let mut ids = names.people();
+    // Root needs none, and a group that only holds its own account says nothing new.
+    ids.retain(|id| {
+        let own = names
+            .name(*id)
+            .is_some_and(|name| private.person(name).is_some());
+        known(id) || *id != 0 && !own
+    });
+    let further = now.into_iter().flat_map(BTreeMap::keys);
+    let further: Vec<_> = further.filter(|id| !ids.contains(id)).copied().collect();
+    ids.extend(further);
+    let row = |id: u32| {
+        let bits = now.and_then(|now| now.get(&id));
+        // What the mask leaves, because the new mask takes nothing away.
+        let bits = bits.map(|bits| acl.map_or(*bits, |acl| acl.effective(*bits)));
+        let mut rights = bits.map_or_else(|| listed("", rights()), choices);
+        rights.insert(
+            0,
+            Choice {
+                value: String::new(),
+                label: "no entry".into(),
+                selected: bits.is_none(),
+            },
+        );
+        let label = names.label(id);
+        AccountRow {
+            who: format!("{kind}:{id}"),
+            label: match kind {
+                "group" => format!("Group {label}"),
+                _ => label,
+            },
+            rights,
+        }
     };
-    listed(chosen, rights())
+    ids.into_iter().map(row).collect()
 }
 
 fn rights() -> Vec<(String, String)> {
@@ -230,22 +291,29 @@ impl DirectoryForm {
     pub(crate) fn new(
         dataset: &str,
         path: String,
-        now: Owner,
-        wanted: Owner,
+        now: &Permissions,
+        wanted: &Permissions,
         accounts: &Accounts,
         problem: Option<Problem>,
     ) -> Self {
+        let Owner { uid, gid, mode } = wanted.owner;
+        let acl = wanted.acl.as_ref();
+        let group = acl.map_or(wanted.group(), |acl| acl.effective(acl.group));
+        let (users, groups) = (&accounts.users, &accounts.groups);
+        let mut offered = entries("user", users, &Names::default(), acl.map(|a| &a.users), acl);
+        offered.extend(entries("group", groups, users, acl.map(|a| &a.groups), acl));
         Self {
             dataset: dataset.into(),
             path,
             now: accounts.describe(now),
-            owner: people(&accounts.users, wanted.uid),
-            group: people(&accounts.groups, wanted.gid),
+            owner: people(users, uid),
+            group: people(groups, gid),
             rights: [
-                ("group_right", "Group may", right(wanted.mode >> 3)),
-                ("others_right", "Others may", right(wanted.mode)),
+                ("group_right", "Group may", choices(group)),
+                ("others_right", "Others may", choices(bits(mode, 0))),
             ],
-            keep_group: wanted.mode & 0o2000 != 0,
+            entries: offered,
+            keep_group: mode & 0o2000 != 0,
             problem,
         }
     }
@@ -273,4 +341,27 @@ pub(crate) fn directory(
         frame,
     };
     page(status, &page_data)
+}
+
+/// Ask before all files get the permissions of their top directory.
+#[derive(Template)]
+#[template(path = "existing.html")]
+struct ExistingPage<'a> {
+    frame: Frame<'a>,
+    nav: Vec<Branch>,
+    step: Option<Step>,
+    back_href: String,
+    dataset: &'a str,
+}
+
+pub(crate) fn existing(found: &Discovery, mut frame: Frame<'_>, dataset: &str) -> Response {
+    frame.path = super::href("/changes/permissions?dataset=", dataset);
+    let page_data = ExistingPage {
+        nav: nav(found, Some(dataset), false),
+        step: Some(Step::Configure),
+        back_href: super::href("/datasets/", dataset),
+        dataset,
+        frame,
+    };
+    page(StatusCode::OK, &page_data)
 }

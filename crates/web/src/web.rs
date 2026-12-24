@@ -23,18 +23,21 @@ use crate::messages::Kind;
 use crate::pam::{self, Account, LoginError, Password};
 use crate::session::{IDLE, LIFETIME, Sessions};
 use crate::view::dataset::Selection;
+use crate::view::shares::PermissionRow;
 use crate::view::{self, Frame, Outcome, Panel, Shape, Site};
 use crate::workflow::datasets::Pending;
 use crate::workflow::maintenance::Plan;
 use crate::workflow::plans::Plans;
+use crate::workflow::shares::Accounts;
 use crate::workflow::shares::Draft;
 use crate::workflow::{self, Problem};
 use api::{api_history, api_inventory, api_pools, api_tasks};
 use pages::{
-    dashboard, dataset_page, disk_page, history_page, pool_page, settings_page, shares_page,
-    snapshot_page, tasks,
+    accounts_page, dashboard, dataset_page, disk_page, history_page, pool_page, settings_page,
+    shares_page, snapshot_page, tasks,
 };
 use zino_core::change::Job;
+use zino_core::dataset::DatasetKind;
 use zino_core::dataset::{observe_dependencies, observe_snapshots};
 use zino_core::discovery::{Discovery, Memory, discover};
 use zino_core::query::Runner;
@@ -45,6 +48,7 @@ use zino_system::metrics::{Metrics, Proc, Range, Reader, unix_now};
 
 pub use zino_core::format::{iec, rfc3339};
 
+mod accounts;
 mod api;
 mod assets;
 pub(crate) mod auth;
@@ -222,6 +226,7 @@ impl<R: Runner, V: Verifier> App<R, V> {
             settable: None,
             shares: None,
             share_access: None,
+            permissions: None,
             job: None,
         }
     }
@@ -230,6 +235,33 @@ impl<R: Runner, V: Verifier> App<R, V> {
         let kept = found.stale.datasets.as_ref().map(|kept| &kept.data);
         let datasets = found.datasets.as_ref().ok().or(kept);
         share::observe(&self.runner, found.servers, datasets).await
+    }
+
+    /// Who may use the files of a mounted filesystem.
+    async fn permissions(
+        &self,
+        found: &Discovery,
+        name: &str,
+    ) -> Option<Result<Vec<PermissionRow>, String>> {
+        let DatasetKind::Filesystem {
+            mounted: true,
+            mountpoint,
+        } = &found.datasets.as_ref().ok()?.get(name)?.kind
+        else {
+            return None;
+        };
+        // `legacy` hides where it is mounted.
+        let path = mountpoint.value.clone();
+        if !path.starts_with('/') {
+            return None;
+        }
+        Some(match self.runner.permissions(path.clone()).await {
+            Ok(permissions) => {
+                let Accounts { users, groups } = Accounts::read(&self.runner).await;
+                Ok(view::shares::permissions(&permissions, &users, &groups))
+            }
+            Err(error) => Err(view::unreadable(&path, error)),
+        })
     }
 
     fn sessions(&self) -> MutexGuard<'_, Sessions> {
@@ -292,6 +324,10 @@ pub fn router<R: Runner, V: Verifier>(app: Arc<App<R, V>>) -> Router {
             get(datasets::create_form::<R, V>).post(datasets::preview_create::<R, V>),
         )
         .route("/changes/rewrite", post(datasets::preview_rewrite::<R, V>))
+        .route(
+            "/changes/permissions",
+            get(datasets::permissions_form::<R, V>).post(datasets::preview_permissions::<R, V>),
+        )
         .route("/jobs/stop", post(datasets::stop::<R, V>))
         .route("/changes/key", post(datasets::preview_key::<R, V>))
         .route("/changes/clone", post(datasets::preview_clone::<R, V>))
@@ -322,6 +358,11 @@ pub fn router<R: Runner, V: Verifier>(app: Arc<App<R, V>>) -> Router {
         .route(
             "/shares/directory",
             get(shares::directory_form::<R, V>).post(shares::preview_directory::<R, V>),
+        )
+        .route("/accounts", get(accounts_page::<R, V>))
+        .route(
+            "/accounts/change",
+            get(accounts::form::<R, V>).post(accounts::preview::<R, V>),
         )
         .route("/shares/account", post(shares::preview_account::<R, V>))
         .route("/shares/apply", post(shares::apply::<R, V>))

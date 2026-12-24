@@ -1,11 +1,30 @@
 //! Accounts and groups by number, as `getent` lists them from every source of the host.
 
-use crate::change::Owner;
+use serde::{Deserialize, Serialize};
+
+use crate::acl::{Asker, ENTER, Permissions, READ, WRITE};
+use crate::format::quote;
+use crate::query::{GPASSWD, GROUPADD, USERADD};
 use crate::zpool::{Capture, ReadError};
 
 /// Numbers from here to [`NOBODY`] belong to people; those below to the system.
 const FIRST: u32 = 1000;
 const NOBODY: u32 = 65534;
+
+/// Groups whose members can become root wherever software finds them, whatever their number.
+/// The sudoers file of Ubuntu names `admin`, which does not exist there.
+const LIKE_ROOT: [&str; 10] = [
+    "admin",
+    "disk",
+    "docker",
+    "incus",
+    "incus-admin",
+    "libvirt",
+    "lxd",
+    "shadow",
+    "sudo",
+    "wheel",
+];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Entry {
@@ -61,6 +80,19 @@ impl Names {
         (FIRST..NOBODY).contains(&found.id).then_some(found.id)
     }
 
+    /// The accounts that a group lists. Those whose primary group it is are not among them.
+    pub fn members(&self, group: &str) -> Vec<&str> {
+        let listed = self.find(group).map_or("", |found| found.group.as_str());
+        listed.split(',').filter(|name| !name.is_empty()).collect()
+    }
+
+    /// Whether `account` is in `group` of this list, also as its primary group.
+    pub fn has(&self, group: &str, users: &Self, account: &str) -> bool {
+        let primary = users.find(account).map(|found| found.group.as_str());
+        let own = |found: &Entry| primary == Some(found.id.to_string().as_str());
+        self.members(group).contains(&account) || self.find(group).is_some_and(own)
+    }
+
     /// Root, then everyone who is not a part of the system.
     pub fn people(&self) -> Vec<u32> {
         let mut people: Vec<_> = self
@@ -75,32 +107,168 @@ impl Names {
     }
 }
 
-/// Whether owner, group and mode of a directory let an account, or a `@group`, read and write.
+/// Whether the permissions of a directory let an account, or a `@group`, read and write.
 /// `None` for a name that is not listed.
-pub fn allowed(users: &Names, groups: &Names, owner: Owner, who: &str) -> Option<(bool, bool)> {
-    let bits = match who.strip_prefix('@') {
-        Some(group) if groups.find(group)?.id == owner.gid => owner.mode >> 3,
-        Some(_) => owner.mode,
+pub fn allowed(
+    users: &Names,
+    groups: &Names,
+    directory: &Permissions,
+    who: &str,
+) -> Option<(bool, bool)> {
+    let (uid, belongs) = match who.strip_prefix('@') {
+        Some(group) => (None, vec![groups.find(group)?.id]),
         None => {
             let account = users.find(who)?;
-            let member = |group: &Entry| group.group.split(',').any(|member| member == who);
-            let shares = |group: &Entry| group.id == owner.gid && member(group);
-            if account.id == owner.uid {
-                owner.mode >> 6
-            } else if account.group == owner.gid.to_string() || groups.0.iter().any(shares) {
-                owner.mode >> 3
-            } else {
-                owner.mode
-            }
+            let member = |group: &&Entry| groups.members(&group.name).contains(&who);
+            let further = groups.0.iter().filter(member).map(|group| group.id);
+            let primary = account.group.parse().ok();
+            (
+                Some(account.id),
+                primary.into_iter().chain(further).collect(),
+            )
         }
     };
+    let asker = Asker {
+        uid,
+        groups: &belongs,
+    };
     // Entering a directory needs its search bit.
-    Some((bits & 0o5 == 0o5, bits & 0o3 == 0o3))
+    let may = |want| directory.permit(asker, want | ENTER);
+    Some((may(READ), may(WRITE)))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PeopleAction {
+    /// Without a password or a login shell, and with a group of its own.
+    CreateAccount,
+    CreateGroup,
+    Join,
+    Leave,
+}
+
+impl PeopleAction {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::CreateAccount => "create_account",
+            Self::CreateGroup => "create_group",
+            Self::Join => "join",
+            Self::Leave => "leave",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PeopleRefused {
+    Name,
+    Taken,
+    NoPerson,
+    /// See [`Reason::SystemGroup`](crate::reason::Reason::SystemGroup).
+    SystemGroup,
+    Unchanged,
+}
+
+/// One change to the accounts and groups of the host (ADR 0047).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PeoplePlan {
+    pub action: PeopleAction,
+    /// Of the new account or group, or of the member.
+    pub name: String,
+    /// The number of the member.
+    pub uid: Option<u32>,
+    /// The group it joins or leaves.
+    pub group: Option<(String, u32)>,
+}
+
+/// What `useradd` takes everywhere, without names that look like a number or an option.
+fn new_name(name: &str) -> bool {
+    let first = |byte: u8| byte.is_ascii_lowercase() || byte == b'_';
+    let other = |byte: u8| first(byte) || byte.is_ascii_digit() || byte == b'-';
+    name.len() <= 32 && name.bytes().next().is_some_and(first) && name.bytes().all(other)
+}
+
+impl PeoplePlan {
+    pub fn inspect(
+        users: &Names,
+        groups: &Names,
+        action: PeopleAction,
+        name: &str,
+        group: Option<&str>,
+    ) -> Result<Self, PeopleRefused> {
+        let plan = |uid, group| Self {
+            action,
+            name: name.into(),
+            uid,
+            group,
+        };
+        if let PeopleAction::CreateAccount | PeopleAction::CreateGroup = action {
+            if group.is_some() || !new_name(name) {
+                return Err(PeopleRefused::Name);
+            }
+            if LIKE_ROOT.contains(&name) {
+                return Err(PeopleRefused::SystemGroup);
+            }
+            // An account gets a group of the same name.
+            if users.find(name).is_some() || groups.find(name).is_some() {
+                return Err(PeopleRefused::Taken);
+            }
+            return Ok(plan(None, None));
+        }
+        let group = group.ok_or(PeopleRefused::Name)?;
+        let uid = users.person(name).ok_or(PeopleRefused::NoPerson)?;
+        let gid = groups
+            .person(group)
+            .filter(|_| !LIKE_ROOT.contains(&group))
+            .ok_or(PeopleRefused::SystemGroup)?;
+        let possible = match action {
+            // Only an entry in the group can end.
+            PeopleAction::Leave => groups.members(group).contains(&name),
+            _ => !groups.has(group, users, name),
+        };
+        possible
+            .then(|| plan(Some(uid), Some((group.into(), gid))))
+            .ok_or(PeopleRefused::Unchanged)
+    }
+
+    /// Whether the host is as this plan wants it.
+    pub fn done(&self, users: &Names, groups: &Names) -> bool {
+        let member = |(group, _): &(String, u32)| groups.members(group).contains(&&*self.name);
+        match self.action {
+            PeopleAction::CreateAccount => users.person(&self.name).is_some(),
+            PeopleAction::CreateGroup => groups.person(&self.name).is_some(),
+            PeopleAction::Join => self.group.as_ref().is_some_and(member),
+            PeopleAction::Leave => !self.group.as_ref().is_some_and(member),
+        }
+    }
+
+    /// The native program and its arguments.
+    pub fn command(&self) -> (&'static str, Vec<String>) {
+        let name = self.name.as_str();
+        let group = self.group.as_ref().map_or("", |(group, _)| group);
+        let (program, args) = match self.action {
+            PeopleAction::CreateAccount => {
+                (USERADD, vec!["-M", "-s", "/usr/sbin/nologin", "-U", name])
+            }
+            PeopleAction::CreateGroup => (GROUPADD, vec![name]),
+            PeopleAction::Join => (GPASSWD, vec!["-a", name, group]),
+            PeopleAction::Leave => (GPASSWD, vec!["-d", name, group]),
+        };
+        (program, args.into_iter().map(str::to_owned).collect())
+    }
+
+    /// The same as a line for a terminal.
+    pub fn shown(&self) -> String {
+        let (program, args) = self.command();
+        let args: String = args.iter().map(|arg| format!(" {}", quote(arg))).collect();
+        format!("{program}{args}")
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::change::Owner;
 
     fn parse(text: &str) -> Result<Names, ReadError> {
         Names::parse(Capture::Success {
@@ -132,12 +300,16 @@ mod tests {
     fn the_permissions_of_a_directory_are_read_for_accounts_and_groups() {
         let users = parse("anna:x:1000:100::/:/bin/sh\nben:x:1001:1100::/:/bin/sh\nkim:x:1002:100::/:/bin/sh\nlea:x:1003:100::/:/bin/sh\n").unwrap();
         let groups = parse("users:x:100:\nfamily:x:1100:kim,leander\n").unwrap();
-        let owner = |mode| Owner {
-            uid: 1000,
-            gid: 1100,
-            mode,
+        let directory = |mode| Permissions {
+            owner: Owner {
+                uid: 1000,
+                gid: 1100,
+                mode,
+            },
+            acl: None,
+            inherited: None,
         };
-        let may = |mode, who| allowed(&users, &groups, owner(mode), who);
+        let may = |mode, who| allowed(&users, &groups, &directory(mode), who);
         // Owner, primary group, further group, and nobody of these.
         for (who, wanted) in [
             ("anna", (true, true)),
@@ -153,5 +325,116 @@ mod tests {
         assert_eq!(may(0o706, "lea"), Some((false, false)));
         assert_eq!(may(0o707, "lea"), Some((true, true)));
         assert_eq!((may(0o777, "eve"), may(0o777, "@eve")), (None, None));
+    }
+
+    #[test]
+    fn only_new_names_and_groups_of_people_can_change() {
+        use PeopleAction::*;
+        let users = parse(
+            "root:x:0:0::/:/bin/sh\nmail:x:8:8::/:/bin/sh\nanna:x:1000:1000::/:/bin/sh\n\
+             ben:x:1001:1100::/:/bin/sh\nkim:x:1002:1002::/:/bin/sh\n",
+        )
+        .unwrap();
+        let groups = parse(
+            "root:x:0:\nsudo:x:27:anna\nanna:x:1000:\nfamily:x:1100:anna,kimmy\n\
+             docker:x:1200:anna\nnogroup:x:65534:\n",
+        )
+        .unwrap();
+        let long = "a".repeat(33);
+        let plan = |action, name, group| PeoplePlan::inspect(&users, &groups, action, name, group);
+        for action in [CreateAccount, CreateGroup] {
+            for name in ["", "-a", "7up", "Anna", "a b", "a:b", "ä", &long] {
+                assert_eq!(plan(action, name, None), Err(PeopleRefused::Name), "{name}");
+            }
+            for name in ["anna", "family", "mail"] {
+                assert_eq!(
+                    plan(action, name, None),
+                    Err(PeopleRefused::Taken),
+                    "{name}"
+                );
+            }
+            for name in LIKE_ROOT {
+                let refused = plan(action, name, None);
+                assert_eq!(refused, Err(PeopleRefused::SystemGroup), "{name}");
+            }
+            assert_eq!(
+                plan(action, "eve", Some("family")),
+                Err(PeopleRefused::Name)
+            );
+            for name in ["eve", "_e-7", &long[1..]] {
+                assert_eq!(plan(action, name, None).unwrap().name, name);
+            }
+        }
+        for action in [Join, Leave] {
+            for (name, group, refused) in [
+                ("anna", None, PeopleRefused::Name),
+                ("root", Some("family"), PeopleRefused::NoPerson),
+                ("mail", Some("family"), PeopleRefused::NoPerson),
+                ("eve", Some("family"), PeopleRefused::NoPerson),
+                ("anna", Some("sudo"), PeopleRefused::SystemGroup),
+                ("anna", Some("docker"), PeopleRefused::SystemGroup),
+                ("anna", Some("nogroup"), PeopleRefused::SystemGroup),
+                ("anna", Some("nothing"), PeopleRefused::SystemGroup),
+            ] {
+                assert_eq!(plan(action, name, group), Err(refused), "{name} {group:?}");
+            }
+        }
+        // Ben is there with his primary group, which only another account tool changes.
+        for (name, joins, leaves) in [
+            ("anna", false, true),
+            ("ben", false, false),
+            ("kim", true, false),
+        ] {
+            assert_eq!(plan(Join, name, Some("family")).is_ok(), joins, "{name}");
+            assert_eq!(plan(Leave, name, Some("family")).is_ok(), leaves, "{name}");
+        }
+        assert_eq!(groups.members("family"), ["anna", "kimmy"]);
+        assert!(groups.members("anna").is_empty());
+    }
+
+    #[test]
+    fn a_plan_names_its_command_and_knows_when_it_is_done() {
+        use PeopleAction::*;
+        let (users, groups) = ("anna:x:1000:1000::/:/bin/sh\n", "family:x:1100:\n");
+        let plan = |action, name, group| {
+            let users = parse(users).unwrap();
+            let groups = parse("family:x:1100:\nold:x:1101:anna\n").unwrap();
+            PeoplePlan::inspect(&users, &groups, action, name, group).unwrap()
+        };
+        for (plan, shown, users_after, groups_after) in [
+            (
+                plan(CreateAccount, "eve", None),
+                "/usr/sbin/useradd -M -s /usr/sbin/nologin -U eve",
+                "eve:x:1001:1001::/:/bin/sh\n",
+                groups,
+            ),
+            (
+                plan(CreateGroup, "team", None),
+                "/usr/sbin/groupadd team",
+                users,
+                "team:x:1101:\n",
+            ),
+            (
+                plan(Join, "anna", Some("family")),
+                "/usr/bin/gpasswd -a anna family",
+                users,
+                "family:x:1100:anna\n",
+            ),
+            (
+                plan(Leave, "anna", Some("old")),
+                "/usr/bin/gpasswd -d anna old",
+                users,
+                "old:x:1101:\n",
+            ),
+        ] {
+            assert_eq!(plan.shown(), shown);
+            let after = (parse(users_after).unwrap(), parse(groups_after).unwrap());
+            assert!(plan.done(&after.0, &after.1), "{shown}");
+            let before = (parse(users).unwrap(), parse("old:x:1101:anna\n").unwrap());
+            assert!(!plan.done(&before.0, &before.1), "{shown}");
+            // The log names it like the protocol.
+            let name = serde_json::to_value(plan.action).unwrap();
+            assert_eq!(name, plan.action.name());
+        }
     }
 }

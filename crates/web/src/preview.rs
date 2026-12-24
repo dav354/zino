@@ -252,7 +252,7 @@ impl Work {
         self.passphrase() && !matches!(self, Self::Key(plan) if plan.action == KeyAction::Load)
     }
 
-    /// What the helper runs, in order. Only property changes take several requests.
+    /// What the helper runs, in order.
     pub(crate) fn requests(
         &self,
         grant: &Grant,
@@ -271,7 +271,14 @@ impl Work {
             Self::Clone(plan) => DatasetOp::Clone(plan.clone()),
             Self::Destructive(plan) => DatasetOp::Destructive(plan.clone()),
             Self::Restore(review) => DatasetOp::Restore(review.plan.clone()),
-            Self::Files(review) => DatasetOp::Files(review.work.clone()),
+            Self::Files(review) => {
+                let snapshot = review.snapshot.clone().map(DatasetOp::Snapshot);
+                return snapshot
+                    .into_iter()
+                    .chain([DatasetOp::Files(review.work.clone())])
+                    .map(|op| DatasetRequest::new(grant.clone(), op))
+                    .collect();
+            }
             Self::Property(plans, rewrite) => {
                 let changes = plans.iter().map(|plan| DatasetOp::Property(plan.clone()));
                 let files = rewrite
@@ -290,7 +297,7 @@ impl Work {
         match (self, other) {
             (Self::Restore(a), Self::Restore(b)) => a.plan == b.plan,
             // Sizes keep changing; the work does not depend on them.
-            (Self::Files(a), Self::Files(b)) => a.work == b.work,
+            (Self::Files(a), Self::Files(b)) => a.work == b.work && a.snapshot == b.snapshot,
             (Self::Property(a, then), Self::Property(b, now)) => {
                 a == b && then.as_ref().map(|r| &r.work) == now.as_ref().map(|r| &r.work)
             }
@@ -306,10 +313,10 @@ impl Work {
             Self::Clone(plan) => shell(&plan.args()),
             Self::Destructive(plan) => shell(&plan.args()),
             Self::Key(plan) => keys::commands(plan),
-            Self::Files(review) => review.commands().into(),
+            Self::Files(review) => return review.commands(),
             Self::Property(plans, rewrite) => {
                 let mut lines: Vec<_> = plans.iter().map(|plan| shell(&plan.args())).collect();
-                lines.extend(rewrite.iter().map(|review| review.commands().into()));
+                lines.extend(rewrite.iter().filter_map(FilesReview::commands));
                 lines.join("\n")
             }
             Self::Restore(_) => return None,
@@ -392,6 +399,7 @@ async fn pool_notes(runner: &impl Runner, work: &Work) -> Result<Vec<String>, Re
         Work::Files(review) => match &review.work.action {
             FileAction::Recordsize(size) => Setting::Recordsize.feature(size).into_iter().collect(),
             FileAction::Rewrite => physical(review).collect(),
+            FileAction::Permissions(_) => Vec::new(),
         },
         Work::Property(plans, rewrite) => plans
             .iter()

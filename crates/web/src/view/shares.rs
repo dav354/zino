@@ -7,11 +7,12 @@ use axum::response::Response;
 use super::dataset::Tab;
 use super::nav::{Branch, State, nav};
 use super::{Frame, href, notice, page, unreadable};
-use crate::messages::{Kind, problem};
-use crate::workflow::Access;
+use crate::workflow::shares::access_name;
+use zino_core::accounts::Names;
+use zino_core::acl::{Acl, Permissions, bits};
+use zino_core::change::Owner;
 use zino_core::discovery::Discovery;
-use zino_core::reason::Reason;
-use zino_core::share::{self, Origin, Protocol, Servers, Share, Shares, SmbAccounts};
+use zino_core::share::{self, Origin, Protocol, Servers, Share, Shares};
 
 struct Row {
     path: String,
@@ -48,6 +49,8 @@ pub(super) struct Table {
     smb: Option<String>,
     export: Option<String>,
     directory: Option<String>,
+    /// Its permissions for all files.
+    existing: Option<String>,
     /// Why nothing can change here.
     denied: Option<String>,
 }
@@ -172,6 +175,9 @@ impl Table {
             directory: dataset
                 .filter(|_| change.is_ok())
                 .map(|name| href("/shares/directory?dataset=", name)),
+            existing: dataset
+                .filter(|_| change.is_ok())
+                .map(|name| href("/changes/permissions?dataset=", name)),
             denied: change.as_ref().err().cloned(),
             rows,
             notes: notes
@@ -187,72 +193,50 @@ impl Table {
     }
 }
 
+/// Who may use the files of a filesystem, as its top directory says.
+pub(crate) struct PermissionRow {
+    pub(super) who: String,
+    pub(super) access: String,
+    pub(super) limited: bool,
+}
+
+/// In the order in which the kernel asks.
+pub(crate) fn permissions(
+    found: &Permissions,
+    users: &Names,
+    groups: &Names,
+) -> Vec<PermissionRow> {
+    let Owner { uid, gid, mode } = found.owner;
+    let plain = Acl {
+        group: bits(mode, 3),
+        ..Acl::default()
+    };
+    let acl = found.acl.as_ref().unwrap_or(&plain);
+    let row = |who, bits| PermissionRow {
+        who,
+        access: access_name(bits),
+        limited: false,
+    };
+    let masked = |who, bits| PermissionRow {
+        limited: acl.effective(bits) != bits,
+        ..row(who, acl.effective(bits))
+    };
+    let user = |(id, bits): (&u32, &u8)| masked(users.label(*id), *bits);
+    let group = |(id, bits): (&u32, &u8)| masked(format!("Group {}", groups.label(*id)), *bits);
+    let mut rows = vec![row(format!("Owner {}", users.label(uid)), bits(mode, 6))];
+    rows.extend(acl.users.iter().map(user));
+    rows.push(masked(format!("Group {}", groups.label(gid)), acl.group));
+    rows.extend(acl.groups.iter().map(group));
+    rows.push(row("Everyone else".into(), bits(mode, 0)));
+    rows
+}
+
 #[derive(Template)]
 #[template(path = "shares.html")]
 struct SharesPage<'a> {
     frame: Frame<'a>,
     nav: Vec<Branch>,
     shares: Table,
-    accounts: Option<Accounts>,
-}
-
-/// Who can sign in over SMB.
-pub(crate) struct Accounts {
-    rows: Vec<AccountRow>,
-    /// Whether the helper may change them.
-    changes: bool,
-    note: Option<String>,
-}
-
-struct AccountRow {
-    name: String,
-    state: State,
-    /// Changes besides the password, by their name in the form.
-    more: Vec<(&'static str, &'static str)>,
-}
-
-impl Accounts {
-    pub(crate) fn new(people: &[&str], known: Result<SmbAccounts, String>) -> Self {
-        let known = match known {
-            Ok(known) => known,
-            Err(note) => {
-                return Self {
-                    rows: Vec::new(),
-                    changes: false,
-                    note: Some(note),
-                };
-            }
-        };
-        let row = |name: &&str| {
-            let (text, class, more) = match known.entries.get(*name) {
-                Some(true) => (
-                    "Active",
-                    "ok",
-                    [("disable", "Disable"), ("remove", "Remove")].into(),
-                ),
-                Some(false) => (
-                    "Disabled",
-                    "off",
-                    [("enable", "Enable"), ("remove", "Remove")].into(),
-                ),
-                None => ("No password", "off", Vec::new()),
-            };
-            AccountRow {
-                name: (*name).into(),
-                state: State {
-                    text: text.into(),
-                    class,
-                },
-                more,
-            }
-        };
-        let missing = Access::Refused(Reason::AccountsNotGranted);
-        Self {
-            rows: people.iter().map(row).collect(),
-            changes: known.changes,
-            note: (!known.changes).then(|| problem::access(&missing, Kind::Accounts, "")),
-        }
-    }
 }
 
 pub(crate) fn shares(
@@ -260,7 +244,6 @@ pub(crate) fn shares(
     frame: Frame<'_>,
     shares: &Shares,
     access: &Result<(), String>,
-    accounts: Option<Accounts>,
 ) -> Response {
     if !found.servers.any() {
         let message = "Neither Samba nor an NFS server is installed.".into();
@@ -275,7 +258,6 @@ pub(crate) fn shares(
     let page_data = SharesPage {
         nav: nav(found, None, false),
         shares: Table::new(shares, None, found.servers, access),
-        accounts,
         frame,
     };
     page(StatusCode::OK, &page_data)

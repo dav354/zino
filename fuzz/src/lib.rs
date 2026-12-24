@@ -3,6 +3,7 @@
 use std::sync::{LazyLock, Mutex};
 
 use serde_json::{Value, json};
+use zino_core::acl::Permissions;
 use zino_core::change::{Owner, Passphrase, in_subtree};
 use zino_core::dataset::{FileFacts, RestoreInput};
 use zino_core::query::{Query, Run, Runner};
@@ -24,6 +25,15 @@ pub fn grant() -> Grant {
         pool_guid: "1".into(),
         guid: "11".into(),
     }
+}
+
+fn plain(mode: u32) -> Permissions {
+    let root = Owner {
+        uid: 0,
+        gid: 0,
+        mode,
+    };
+    Permissions::plain(root)
 }
 
 pub fn success(stdout: &[u8]) -> Capture<'_> {
@@ -125,6 +135,7 @@ impl Host {
             }
             Query::SettableOf(one)
             | Query::DefaultQuotas(one)
+            | Query::AclTypes(one)
             | Query::AllProperties(one)
             | Query::Origin(one) => datasets("zfs get", &|name| name == one),
             Query::Snapshots(of) => snapshots(&|name| name == of),
@@ -236,6 +247,7 @@ static DATASETS: Records = LazyLock::new(|| {
             ("origin", "-"),
             ("sharenfs", "off"),
             ("sharesmb", "off"),
+            ("acltype", "off"),
             ("encryption", key("aes-256-gcm", "off")),
             ("encryptionroot", key(name, "-")),
             ("keystatus", key("unavailable", "-")),
@@ -340,7 +352,16 @@ impl Root for Host {
         self.exports.lock().unwrap().load()
     }
 
-    async fn set_owner(&self, place: Mounted, _: Owner, _: Owner) -> Result<(), Reason> {
+    async fn permissions(&self, _: Mounted) -> Result<Permissions, Reason> {
+        Ok(plain(0o755))
+    }
+
+    async fn set_permissions(
+        &self,
+        place: Mounted,
+        _: Permissions,
+        _: Permissions,
+    ) -> Result<(), Reason> {
         self.command(vec!["own".into(), "--".into(), place.dataset]);
         Ok(())
     }

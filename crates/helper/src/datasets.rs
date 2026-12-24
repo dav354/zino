@@ -19,7 +19,7 @@ use super::grants::recheck;
 use super::{
     DatasetOp, DatasetRequest, Grant, Grants, Jobs, Payload, Peer, Reason, Response, Root, Writing,
 };
-use zino_core::change::{Passphrase, Setting};
+use zino_core::change::{FileAction, Passphrase, Setting};
 use zino_core::dataset::DatasetName;
 use zino_core::query::Query;
 
@@ -130,6 +130,12 @@ pub(super) async fn datasets(
         DatasetOp::Compare(op) => checks.run(op, &cx).await,
         DatasetOp::RestorePreview(op) => checks.run(op, &cx).await,
         DatasetOp::Restore(op) => checks.run(op, &cx).await,
+        // Who may use files belongs to the shares (ADR 0047).
+        DatasetOp::Files(op)
+            if matches!(op.action, FileAction::Permissions(_)) && !grants.shares() =>
+        {
+            Response::refused(Reason::SharesNotGranted)
+        }
         DatasetOp::Files(op) => checks.run(op, &cx).await,
         DatasetOp::StopJob(op) => checks.run(op, &cx).await,
     }

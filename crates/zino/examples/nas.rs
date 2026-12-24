@@ -14,6 +14,8 @@ mod exports;
 #[allow(dead_code)]
 #[path = "../tests/common/nas/mod.rs"]
 mod nas;
+#[path = "../tests/common/people.rs"]
+mod people;
 #[allow(dead_code)]
 #[path = "../tests/common/samba.rs"]
 mod samba;

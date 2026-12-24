@@ -12,6 +12,7 @@ use tokio::sync::oneshot;
 use super::exports::Exports;
 use super::samba::{INCLUDING, Samba};
 use super::{ok, stage};
+use zino_core::acl::Permissions;
 use zino_core::change::{Owner, Passphrase};
 use zino_core::dataset::{FileFacts, RestoreInput};
 use zino_core::query::{Query, Run};
@@ -38,7 +39,7 @@ pub struct Fake {
     pub command: Run,
     /// Root readings other than status; unscripted ones are unavailable.
     pub readings: Mutex<HashMap<Query, Run>>,
-    /// Readings that replace the above once a `zfs` command ran.
+    /// Readings that replace the above once a `zfs` command or one for accounts ran.
     pub after_zfs: Mutex<HashMap<Query, Run>>,
     /// One entry per `zfs` command; without one, `command` decides.
     pub steps: Mutex<VecDeque<Step>>,
@@ -54,7 +55,7 @@ pub struct Fake {
     pub exports: Mutex<Exports>,
     pub samba: Mutex<Samba>,
     /// The top directory of every dataset.
-    pub owner: Mutex<Owner>,
+    pub top: Mutex<Permissions>,
 }
 
 impl Fake {
@@ -81,11 +82,11 @@ impl Fake {
             published: Arc::new(AtomicU32::new(0)),
             exports: Mutex::new(Exports::new(&[])),
             samba: Mutex::new(Samba::new(INCLUDING)),
-            owner: Mutex::new(Owner {
+            top: Mutex::new(Permissions::plain(Owner {
                 uid: 0,
                 gid: 0,
                 mode: 0o755,
-            }),
+            })),
         }
     }
 
@@ -224,14 +225,41 @@ impl Root for Fake {
         self.samba.lock().unwrap().smbpasswd(&args, secret)
     }
 
-    async fn set_owner(&self, place: Mounted, before: Owner, after: Owner) -> Result<(), Reason> {
+    async fn change_people(&self, program: &'static str, args: Vec<String>, _: &Writing) -> bool {
+        self.commands.lock().unwrap().push(args.clone());
+        if !matches!(self.command, Run::Success { .. }) {
+            return false;
+        }
+        let text = |query| match self.reading(&query) {
+            Run::Success { stdout, .. } => String::from_utf8(stdout).unwrap(),
+            other => panic!("{other:?}"),
+        };
+        let (users, groups) = (text(Query::Users), text(Query::Groups));
+        let (users, groups) = super::people::change(&users, &groups, program, &args);
+        self.set(Query::Users, super::ok(users.as_bytes()));
+        self.set(Query::Groups, super::ok(groups.as_bytes()));
+        let after = std::mem::take(&mut *self.after_zfs.lock().unwrap());
+        self.readings.lock().unwrap().extend(after);
+        true
+    }
+
+    async fn permissions(&self, _: Mounted) -> Result<Permissions, Reason> {
+        Ok(self.top.lock().unwrap().clone())
+    }
+
+    async fn set_permissions(
+        &self,
+        place: Mounted,
+        before: Permissions,
+        after: Permissions,
+    ) -> Result<(), Reason> {
         let command = vec!["own".into(), place.dataset, place.at];
         self.commands.lock().unwrap().push(command);
-        let mut owner = self.owner.lock().unwrap();
-        if *owner != before {
+        let mut top = self.top.lock().unwrap();
+        if *top != before {
             return Err(Reason::Stale);
         }
-        *owner = after;
+        *top = after;
         Ok(())
     }
 

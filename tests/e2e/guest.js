@@ -84,7 +84,64 @@ async function previewSnapshot(page, dataset, name, recursive) {
   await form.getByRole("button", { name: "Preview snapshot" }).click();
 }
 
+// Two accounts that change the same files, whoever made them.
+async function shareBetween(page, dataset, names) {
+  await page.goto(`/shares/directory?dataset=${dataset}`);
+  await page.locator('[name="owner"]').selectOption("0");
+  await page.locator('[name="others_right"]').selectOption("none");
+  for (const name of names) {
+    const entries = page.locator("main label").filter({ hasText: `${name} (` });
+    await entries.locator('select[name^="user:"]').selectOption("write");
+  }
+  await page.getByRole("button", { name: "Preview change" }).click();
+  await expect(page.locator("[data-command]")).toContainText(
+    `zfs set -- acltype=posix ${dataset}`,
+  );
+  await page.getByRole("button", { name: "Apply" }).click();
+  await expect(page.locator("h1")).toHaveText("Done: change permissions");
+  const { local, network } = step("shared").cli;
+  expect([local.exits, network.exits]).toEqual([
+    [0, 0],
+    [0, 0],
+  ]);
+  expect(local.size).toBe("line\nline\n".length);
+  // Nobody runs a new file, and nobody else reads it.
+  for (const { acl } of [local, network])
+    expect(acl).toEqual(expect.arrayContaining(["mask::rw-", "other::---"]));
+}
+
+// Files from before the permissions follow only on request.
+async function applyToExisting(page, dataset) {
+  const before = step("old").cli;
+  await page.goto(`/changes/permissions?dataset=${dataset}`);
+  await page.locator('[name="snapshot"]').uncheck();
+  await page.getByRole("button", { name: "Preview change" }).click();
+  await page.getByRole("button", { name: "Apply" }).click();
+  await expect(page.locator("h1")).toContainText("Started:");
+  await page.goto(`/datasets/${dataset}`);
+  const task = page
+    .locator("[data-task]")
+    .filter({ hasText: "Change the permissions of all files" });
+  // Without scripts the page does not follow the job.
+  await expect(async () => {
+    await page.reload();
+    await expect(task).toContainText("Files and directories changed:", {
+      timeout: 1000,
+    });
+  }).toPass({ timeout: 30_000 });
+  const after = step("followed").cli;
+  for (const name of ["outside", "mount/file"])
+    expect(after[name], name).toEqual(before[name]);
+  expect(after.file.owner).toBe("bob");
+  expect(after.exit).toBe(0);
+  const entries = (...some) => expect.arrayContaining(["other::---", ...some]);
+  expect(after.file.acl).toEqual(entries("mask::rw-"));
+  expect(after.script.acl).toEqual(entries("mask::rwx"));
+  expect(after.directory.acl).toEqual(entries("default:mask::rwx"));
+}
+
 module.exports = {
+  applyToExisting,
   byteFields,
   iec,
   inventory,
@@ -92,6 +149,7 @@ module.exports = {
   pools,
   previewSnapshot,
   reference,
+  shareBetween,
   signIn,
   step,
   tasks,

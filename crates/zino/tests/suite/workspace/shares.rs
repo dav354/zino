@@ -416,7 +416,7 @@ async fn the_owner_of_a_top_directory_is_reviewed_by_name() {
         let options = form.split(&option).skip(1);
         let shown = options.map(|rest| rest.split_once('>').unwrap().1.trim_start());
         let shown: Vec<_> = shown.map(|text| text.starts_with(label)).collect();
-        assert_eq!(shown, [true, true], "{value}");
+        assert!(shown.len() > 2 && shown.iter().all(|fits| *fits), "{value}");
     }
     assert_eq!(form.matches(r#"<option value="0""#).count(), 2);
 

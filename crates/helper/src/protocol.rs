@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 use super::StopJob;
+use zino_core::accounts::PeoplePlan;
 use zino_core::change::{
     CloneSnapshot, Create, Destructive, Directory, FileWork, Job, KeyPlan, Passphrase,
     PropertyChange, Row, Snapshot,
@@ -97,17 +98,24 @@ pub enum ShareOp {
     /// Who uses Zino's Samba shares now.
     Connections,
     /// Change owner, group and mode of a top directory.
-    Directory(Directory),
+    Directory(Box<Directory>),
     /// Which accounts can sign in over SMB.
     Accounts,
     /// Change one of them.
     Account(WithPassphrase<AccountPlan>),
+    /// Whether this helper may change the accounts and groups of the host.
+    MayChangePeople,
+    /// Change one of them.
+    People(PeoplePlan),
 }
 
 impl ShareOp {
     /// Readings go without the write lock.
     pub(super) fn writes(&self) -> bool {
-        !matches!(self, Self::Scope | Self::Connections | Self::Accounts)
+        !matches!(
+            self,
+            Self::Scope | Self::Connections | Self::Accounts | Self::MayChangePeople
+        )
     }
 }
 

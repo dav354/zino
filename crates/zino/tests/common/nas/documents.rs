@@ -3,7 +3,6 @@
 use serde_json::{Map, Value, json};
 
 use super::pools::{features, pool_list, unit_history, zed_history};
-use super::shares::{GROUPS, USERS};
 use super::{Entry, State};
 use zino_core::change::{DEFAULT_QUOTAS, DEFAULT_VOLBLOCKSIZE, SETTINGS, Setting, in_subtree};
 use zino_core::dataset::Source;
@@ -340,8 +339,8 @@ impl State {
             Query::Connections => success(super::shares::CONNECTIONS.into()),
             Query::SmbAccounts => self.samba.listed(),
             Query::SmbMinimum => self.samba.minimum(),
-            Query::Users => success(USERS.into()),
-            Query::Groups => success(GROUPS.into()),
+            Query::Users => success(self.people.0.clone().into()),
+            Query::Groups => success(self.people.1.clone().into()),
             Query::Sharing => {
                 let sharing = |name: &str, _: &Entry| {
                     let nfs = if name == "demo-media/library/series" {
@@ -353,6 +352,15 @@ impl State {
                 };
                 let filesystem = |name: &str| self.datasets[name].volume.is_none();
                 document("zfs get", "datasets", self.records(filesystem, sharing))
+            }
+            Query::AclTypes(root) => {
+                let types = |name: &str, _: &Entry| {
+                    let (value, source) = self.acl_type(name);
+                    json!({"acltype": field(value, &source)})
+                };
+                let filesystem =
+                    |name: &str| in_subtree(name, root) && self.datasets[name].volume.is_none();
+                document("zfs get", "datasets", self.records(filesystem, types))
             }
             Query::Rsync => success(b"rsync  version 3.4.1\n".to_vec()),
             // Nothing in this NAS has files.

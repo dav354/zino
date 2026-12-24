@@ -7,7 +7,7 @@ use std::future::Future;
 
 use futures_util::future::join;
 
-use crate::change::Owner;
+use crate::acl::Permissions;
 use crate::share::{Files, Servers};
 use crate::task::{self, Entry};
 use crate::zpool::{Capture, PoolSummary, ReadError, parse_pools};
@@ -22,6 +22,9 @@ pub const EXPORTFS: &str = "/usr/sbin/exportfs";
 pub const SMBCONTROL: &str = "/usr/bin/smbcontrol";
 const SMBSTATUS: &str = "/usr/bin/smbstatus";
 pub const SMBPASSWD: &str = "/usr/bin/smbpasswd";
+pub const USERADD: &str = "/usr/sbin/useradd";
+pub const GROUPADD: &str = "/usr/sbin/groupadd";
+pub const GPASSWD: &str = "/usr/bin/gpasswd";
 const PDBEDIT: &str = "/usr/bin/pdbedit";
 pub const TESTPARM: &str = "/usr/bin/testparm";
 const SYSTEMCTL: &str = "/usr/bin/systemctl";
@@ -62,6 +65,8 @@ pub enum Query {
     Rsync,
     /// `sharenfs` and `sharesmb` of every filesystem.
     Sharing,
+    /// Whether this filesystem and those below it apply ACLs.
+    AclTypes(String),
     /// Samba's configuration as it reads it, with every included file.
     Samba,
     /// Who uses which Samba share. Only root can tell.
@@ -121,6 +126,7 @@ impl Query {
             | Self::DefaultQuotas(_)
             | Self::AllProperties(_)
             | Self::Sharing
+            | Self::AclTypes(_)
             | Self::Dependencies(_)
             | Self::Snapshots(_)
             | Self::SnapshotTree(_)
@@ -184,6 +190,18 @@ impl Query {
                 "filesystem",
                 "guid,canmount,sharenfs,sharesmb",
             ],
+            Self::AclTypes(name) => {
+                return vec![
+                    "get",
+                    "-jp",
+                    "-r",
+                    "-t",
+                    "filesystem",
+                    "guid,acltype",
+                    "--",
+                    name,
+                ];
+            }
             Self::Samba => &["-s"],
             Self::Connections => &["--json", "--shares"],
             Self::SmbAccounts => &["-L", "-v"],
@@ -321,8 +339,11 @@ pub trait Runner: Send + Sync + 'static {
     fn share_files(&self) -> impl Future<Output = Files> + Send {
         std::future::ready(Files::default())
     }
-    /// Who owns this directory and what its mode allows.
-    fn owner(&self, _path: String) -> impl Future<Output = Result<Owner, ReadError>> + Send {
+    /// Who may use this directory.
+    fn permissions(
+        &self,
+        _path: String,
+    ) -> impl Future<Output = Result<Permissions, ReadError>> + Send {
         std::future::ready(Err(ReadError::Unavailable))
     }
 }
@@ -337,8 +358,11 @@ impl<T: Runner> Runner for std::sync::Arc<T> {
     fn share_files(&self) -> impl Future<Output = Files> + Send {
         (**self).share_files()
     }
-    fn owner(&self, path: String) -> impl Future<Output = Result<Owner, ReadError>> + Send {
-        (**self).owner(path)
+    fn permissions(
+        &self,
+        path: String,
+    ) -> impl Future<Output = Result<Permissions, ReadError>> + Send {
+        (**self).permissions(path)
     }
 }
 

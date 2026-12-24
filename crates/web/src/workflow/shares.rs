@@ -7,8 +7,9 @@ use std::sync::Mutex;
 use super::{Access, Change, PassphraseProblem, Problem};
 use crate::locked;
 use crate::preview::{Refusal, Refused, read_failed, refuse};
-use zino_core::accounts::{self, Names};
-use zino_core::change::{Directory, Owner, Passphrase, Target};
+use zino_core::accounts::{self, Names, PeopleAction, PeoplePlan, PeopleRefused};
+use zino_core::acl::{Permissions, letters};
+use zino_core::change::{Directory, Passphrase, Target};
 use zino_core::dataset::{self, Dataset, DatasetKind, Sharing};
 use zino_core::query::{Query, Runner};
 use zino_core::reason::Reason;
@@ -278,6 +279,47 @@ pub(crate) enum Pending {
     Directory(Directory, Accounts),
     /// With the shortest password that is acceptable.
     Account(AccountPlan, usize),
+    People(PeoplePlan),
+}
+
+/// Whether the helper may change the accounts and groups of the host.
+pub(crate) async fn may_change_people(socket: Option<&Path>) -> Result<(), Access> {
+    ask(socket, ShareOp::MayChangePeople).await.map(|_| ())
+}
+
+/// Plan one change to the accounts and groups of the host.
+pub(crate) async fn people(
+    runner: &impl Runner,
+    socket: Option<&Path>,
+    action: PeopleAction,
+    name: &str,
+    group: Option<&str>,
+) -> Result<PeoplePlan, Problem> {
+    may_change_people(socket).await.map_err(Problem::Access)?;
+    let read = async |query| {
+        let read = Names::parse(runner.run(query).await.capture());
+        read.map_err(|e| Problem::Planning(read_failed("the accounts of this host", e)))
+    };
+    let (users, groups) = (read(Query::Users).await?, read(Query::Groups).await?);
+    PeoplePlan::inspect(&users, &groups, action, name, group).map_err(|refused| {
+        let (kind, text) = match refused {
+            PeopleRefused::Name => (
+                Refused::Invalid,
+                "A name has up to 32 lowercase letters, digits, - and _, and starts with a letter or _.",
+            ),
+            PeopleRefused::Taken => (Refused::Conflict, "This name is in use already."),
+            PeopleRefused::NoPerson => (
+                Refused::Invalid,
+                "Only accounts of people can join or leave a group here.",
+            ),
+            PeopleRefused::SystemGroup => (
+                Refused::Invalid,
+                "Zino leaves groups of the system alone, and names that can stand for root.",
+            ),
+            PeopleRefused::Unchanged => (Refused::Conflict, "The group is already like this."),
+        };
+        Problem::Planning(refuse(kind, format!("{text} Nothing was planned.")))
+    })
 }
 
 /// Plan a change to who can sign in over SMB.
@@ -385,9 +427,13 @@ impl Accounts {
     }
 
     /// Those of `share` whom the permissions of its directory give less than the share does.
-    pub(crate) fn hindered<'a>(&self, share: &'a SmbShare, owner: Owner) -> Vec<&'a share::Access> {
+    pub(crate) fn hindered<'a>(
+        &self,
+        share: &'a SmbShare,
+        directory: &Permissions,
+    ) -> Vec<&'a share::Access> {
         let hindered = |access: &&share::Access| {
-            let allowed = accounts::allowed(&self.users, &self.groups, owner, &access.who);
+            let allowed = accounts::allowed(&self.users, &self.groups, directory, &access.who);
             allowed.is_some_and(|(read, write)| !read || access.write && !write)
         };
         share.accounts.iter().filter(hindered).collect()
@@ -402,13 +448,49 @@ impl Accounts {
             .collect()
     }
 
-    pub(crate) fn describe(&self, owner: Owner) -> String {
-        format!(
+    /// The groups for people, without those that only hold the account of the same name.
+    pub(crate) fn shared_groups(&self) -> Vec<&str> {
+        let ids = self.groups.people().into_iter();
+        let names = ids.filter_map(|id| self.groups.name(id));
+        names
+            .filter(|name| self.groups.person(name).is_some())
+            .filter(|name| self.users.person(name).is_none())
+            .collect()
+    }
+
+    pub(crate) fn describe(&self, found: &Permissions) -> String {
+        let owner = found.owner;
+        let mut text = format!(
             "owner {}, group {}, mode {:04o}",
             self.users.label(owner.uid),
             self.groups.label(owner.gid),
             owner.mode
-        )
+        );
+        let Some(acl) = &found.acl else {
+            return text;
+        };
+        let mut add = |who: String, bits| {
+            text += &format!(", {who}: {}", access_name(acl.effective(bits)));
+        };
+        add("the group".into(), acl.group);
+        for (id, bits) in &acl.users {
+            add(self.users.label(*id), *bits);
+        }
+        for (id, bits) in &acl.groups {
+            add(format!("group {}", self.groups.label(*id)), *bits);
+        }
+        text
+    }
+}
+
+/// What someone may do in a directory.
+pub(crate) fn access_name(permissions: u8) -> String {
+    match permissions {
+        0 => "no access".into(),
+        5 => "read".into(),
+        7 => "read and write".into(),
+        // Without the right to enter, the others are worth little.
+        other => letters(other),
     }
 }
 
@@ -453,38 +535,45 @@ pub(crate) async fn connections(socket: &Path) -> Option<BTreeSet<Connection>> {
 pub(crate) async fn top(
     runner: &impl Runner,
     dataset: &str,
-) -> Result<(Target, String, Owner), Refusal> {
+) -> Result<(Target, String, Permissions), Refusal> {
     let host = Host::read(runner).await?;
     let (mountpoint, guid) = host.mounted(dataset)?;
-    let owner = runner
-        .owner(mountpoint.clone())
-        .await
-        .map_err(|e| read_failed("the owner of its top directory", e))?;
+    let found = runner.permissions(mountpoint.clone()).await;
+    let found = found.map_err(|e| read_failed("the permissions of its top directory", e))?;
     let target = Target {
         name: dataset.into(),
         guid: guid.to_string(),
     };
-    Ok((target, mountpoint, owner))
+    Ok((target, mountpoint, found))
 }
 
 pub(crate) async fn directory(
     runner: &impl Runner,
     dataset: &str,
-    after: Owner,
+    after: Permissions,
 ) -> Result<Directory, Refusal> {
-    let (dataset, mountpoint, before) = top(runner, dataset).await?;
+    let (target, mountpoint, before) = top(runner, dataset).await?;
+    let enable = match after.acl {
+        None => Vec::new(),
+        Some(_) => {
+            let types = runner.run(Query::AclTypes(dataset.into())).await;
+            dataset::without_acls(types.capture(), dataset)
+                .map_err(|e| read_failed("the property acltype", e))?
+        }
+    };
     let plan = Directory {
-        dataset,
+        dataset: target,
         mountpoint,
         before,
         after,
+        enable,
     };
     if plan.supported() {
         Ok(plan)
     } else {
         Err(refuse(
             Refused::Invalid,
-            "Owner, group and permissions are already like this. Nothing was planned.".into(),
+            "The permissions are already like this. Nothing was planned.".into(),
         ))
     }
 }
@@ -506,10 +595,20 @@ impl Change for Pending {
                     Err(problem) => Err((problem, None)),
                 };
             }
+            Self::People(plan) => {
+                let group = plan.group.as_ref().map(|(name, _)| name.as_str());
+                let now = people(runner, Some(socket), plan.action, &plan.name, group).await;
+                return match now {
+                    Ok(now) if now == *plan => Ok(()),
+                    Ok(_) => Err((Problem::Changed(None), None)),
+                    Err(Problem::Planning(refusal)) => Err((Problem::Changed(Some(refusal)), None)),
+                    Err(problem) => Err((problem, None)),
+                };
+            }
             Self::Shares(plan) => review(runner, plan.draft.clone())
                 .await
                 .map(|(now, _)| now.samba == plan.samba && now.exports == plan.exports),
-            Self::Directory(plan, _) => directory(runner, &plan.dataset.name, plan.after)
+            Self::Directory(plan, _) => directory(runner, &plan.dataset.name, plan.after.clone())
                 .await
                 .map(|now| now == *plan),
         };
@@ -527,11 +626,12 @@ impl Change for Pending {
                 let exports = plan.exports.clone().map(ShareOp::Exports);
                 samba.into_iter().chain(exports).collect()
             }
-            Self::Directory(plan, _) => vec![ShareOp::Directory(plan.clone())],
+            Self::Directory(plan, _) => vec![ShareOp::Directory(Box::new(plan.clone()))],
             Self::Account(plan, _) => vec![ShareOp::Account(WithPassphrase {
                 plan: plan.clone(),
                 passphrase,
             })],
+            Self::People(plan) => vec![ShareOp::People(plan.clone())],
         };
         ops.into_iter().map(ShareRequest::new).collect()
     }

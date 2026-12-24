@@ -5,6 +5,7 @@ use axum::http::StatusCode;
 use super::Site;
 use super::shares::{cells, difference};
 use crate::common::router::reason;
+use zino_core::acl::Acl;
 use zino_core::share::OWN_SHARES;
 
 const DOWNLOADS: &str = "dataset=demo-media/downloads";
@@ -85,6 +86,65 @@ async fn a_new_share_goes_through_form_draft_and_review() {
         row[4..7],
         ["@family (read), alex (write)", "Zino", "Active"]
     );
+}
+
+#[tokio::test]
+async fn an_acl_counts_for_a_share() {
+    let site = Site::open().await;
+    let acl = |alex| Acl {
+        group: 5,
+        mask: Some(5),
+        users: [(1000, alex)].into(),
+        ..Acl::default()
+    };
+    site.save_smb(&format!("{DOWNLOADS}&share=&name=files&access:alex=read"))
+        .await;
+    for (alex, hindered) in [(5, false), (4, true)] {
+        site.nas.set_acl("demo-media/downloads", acl(alex));
+        let review = site.review().await;
+        assert_eq!(review.contains("do not allow it"), hindered, "{alex}");
+    }
+}
+
+#[tokio::test]
+async fn the_sharing_tab_shows_who_may_use_the_files() {
+    let site = Site::open().await;
+    let permissions = async || {
+        let (_, page) = site.get("/datasets/demo-media/downloads?tab=sharing").await;
+        let table = page.split(r#"data-section="permissions""#).nth(1).unwrap();
+        let rows = table.split("</table>").next().unwrap().split("<tr>");
+        rows.skip(2)
+            .map(|row| {
+                cells(row)
+                    .join(": ")
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            })
+            .collect::<Vec<_>>()
+    };
+    let plain = [
+        "Owner root (0): read and write",
+        "Group root (0): read",
+        "Everyone else: read",
+    ];
+    assert_eq!(permissions().await, plain);
+    let acl = Acl {
+        group: 0,
+        mask: Some(5),
+        users: [(1000, 7), (4711, 4)].into(),
+        groups: [(1100, 5)].into(),
+    };
+    site.nas.set_acl("demo-media/downloads", acl);
+    let named = [
+        "Owner root (0): read and write",
+        "alex (1000): read limited by the ACL mask",
+        "4711: r--",
+        "Group root (0): no access",
+        "Group family (1100): read",
+        "Everyone else: read",
+    ];
+    assert_eq!(permissions().await, named);
 }
 
 #[tokio::test]

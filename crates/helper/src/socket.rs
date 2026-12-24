@@ -301,6 +301,8 @@ fn describe(request: &Incoming) -> String {
                     plan.action.name()
                 )
             }
+            ShareOp::MayChangePeople => "op=share.may_change_people".into(),
+            ShareOp::People(plan) => format!("op=share.people action={}", plan.action.name()),
             ShareOp::Exports(plan) => {
                 format!("op=share.exports changes={}", plan.changes().len())
             }
@@ -363,6 +365,7 @@ fn describe(request: &Incoming) -> String {
                 let action = match work.action {
                     FileAction::Rewrite => "rewrite",
                     FileAction::Recordsize(_) => "copy",
+                    FileAction::Permissions(_) => "permissions",
                 };
                 format!("op=dataset.{action} dataset={}", known(&work.dataset.name))
             }

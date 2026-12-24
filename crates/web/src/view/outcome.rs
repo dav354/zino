@@ -126,6 +126,14 @@ impl Outcome {
         }
     }
 
+    /// A change to the accounts of the host.
+    pub(crate) fn accounts(heading: impl Into<String>) -> Self {
+        Self {
+            home: "/accounts",
+            ..Self::shares(heading)
+        }
+    }
+
     /// Show `problem` about an operation of `kind` on `target`.
     pub(crate) fn notice(&mut self, problem: &Problem, kind: Kind, target: &str) {
         self.problem = Some(problem::text(problem, kind, target));

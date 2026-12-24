@@ -18,6 +18,8 @@ use crate::view::{Frame, Outcome, Shape, Step, page};
 use crate::workflow::plans::Taken;
 use crate::workflow::shares::{self as flow, Accounts, Host, Pending};
 use crate::workflow::{self, Problem};
+use zino_core::accounts::PeopleAction;
+use zino_core::acl::Permissions;
 use zino_core::change::{Owner, Passphrase};
 use zino_core::discovery::Discovery;
 use zino_core::query::{EXPORTFS, Runner};
@@ -37,15 +39,6 @@ impl<R: Runner, V: Verifier> App<R, V> {
             )),
             _ => Ok(()),
         }
-    }
-
-    /// The SMB accounts for the page of all shares.
-    pub(super) async fn smb_accounts(&self) -> crate::view::shares::Accounts {
-        let socket = self.writes.get().map(|socket| socket.as_path());
-        let (known, people) =
-            futures_util::future::join(flow::accounts(socket), Accounts::read(&self.runner)).await;
-        let note = |denied| problem::access(&denied, Kind::Accounts, "");
-        crate::view::shares::Accounts::new(&people.people(), known.map_err(note))
     }
 
     /// The same as text for a page.
@@ -501,7 +494,7 @@ async fn review_draft<R: Runner, V: Verifier>(
     Ok(present(app, session, outcome, Pending::Shares(plan), notice).await)
 }
 
-async fn present<R: Runner, V: Verifier>(
+pub(super) async fn present<R: Runner, V: Verifier>(
     app: &App<R, V>,
     session: &WriteSession,
     mut outcome: Outcome,
@@ -559,10 +552,10 @@ async fn smb_effects<R: Runner, V: Verifier>(
                 format!("{} cannot use {} yet: the account has no SMB password or is disabled. Change that under SMB accounts.", access.who, share.name)
             }));
         }
-        let Ok(owner) = app.runner.owner(share.path.clone()).await else {
+        let Ok(directory) = app.runner.permissions(share.path.clone()).await else {
             continue;
         };
-        for access in accounts.hindered(share, owner) {
+        for access in accounts.hindered(share, &directory) {
             lines.push(format!(
                 "{} may {} the share {}, but the permissions of {} do not allow it. Change them with Owner and permissions.",
                 access.who,
@@ -631,14 +624,14 @@ fn ask_owner<'a, R, V>(
     Ask {
         app,
         session,
-        heading: format!("Owner of {dataset}"),
+        heading: format!("Permissions of {dataset}"),
         dataset,
     }
 }
 
 async fn show_directory<R: Runner, V: Verifier>(
     ask: &Ask<'_, R, V>,
-    wanted: Option<Owner>,
+    wanted: Option<Permissions>,
     problem: Option<(StatusCode, FormProblem)>,
 ) -> Result<Response, Response> {
     let runner = &ask.app.runner;
@@ -646,81 +639,109 @@ async fn show_directory<R: Runner, V: Verifier>(
     let (_, path, now) = ask.planned(top).await?;
     let accounts = Accounts::read(runner).await;
     let show = |found: &Discovery, frame: Frame<'_>, status, problem| {
-        let wanted = wanted.unwrap_or(now);
-        let form = DirectoryForm::new(ask.dataset, path, now, wanted, &accounts, problem);
+        let wanted = wanted.as_ref().unwrap_or(&now);
+        let form = DirectoryForm::new(ask.dataset, path, &now, wanted, &accounts, problem);
         share_forms::directory(found, frame, status, form)
     };
     Ok(ask.form(problem, show).await)
 }
 
+/// Accounts and groups with an entry of their own have a field each.
 #[derive(Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum Right {
-    Write,
-    Read,
-    None,
+#[serde(try_from = "BTreeMap<String, String>")]
+pub(super) struct SubmittedPermissions {
+    dataset: String,
+    wanted: Permissions,
 }
 
-impl Right {
-    /// A directory needs the search bit to be read.
-    fn bits(&self) -> u32 {
-        match self {
-            Self::Write => 7,
-            Self::Read => 5,
-            Self::None => 0,
-        }
+/// A directory needs the search bit to be read.
+fn right(text: &str) -> Option<u8> {
+    match text {
+        "write" => Some(7),
+        "read" => Some(5),
+        "none" => Some(0),
+        // The form offers an uncommon combination only if it is there already.
+        other => other.parse().ok().filter(|bits| *bits <= 7),
     }
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct SubmittedOwner {
-    dataset: String,
-    owner: u32,
-    group: u32,
-    group_right: Right,
-    others_right: Right,
-    #[serde(default, deserialize_with = "checkbox")]
-    keep_group: bool,
+impl TryFrom<BTreeMap<String, String>> for SubmittedPermissions {
+    type Error = &'static str;
+
+    fn try_from(mut fields: BTreeMap<String, String>) -> Result<Self, Self::Error> {
+        let keep_group = match fields.remove("keep_group").as_deref() {
+            None => 0,
+            Some("on") => 0o2000,
+            Some(_) => return Err("not a checkbox"),
+        };
+        let mut take = |name| fields.remove(name).ok_or("a field is missing");
+        let dataset = take("dataset")?;
+        let number = |text: String| text.parse().map_err(|_| "not a number");
+        let (uid, gid) = (number(take("owner")?)?, number(take("group")?)?);
+        let bits = |text: &str| right(text).map(u32::from).ok_or("unknown right");
+        let (group, others) = (bits(&take("group_right")?)?, bits(&take("others_right")?)?);
+        let (mut users, mut groups) = (BTreeMap::new(), BTreeMap::new());
+        for (field, value) in fields {
+            let (kind, id) = field.split_once(':').ok_or("unknown field")?;
+            let entries = match kind {
+                "user" => &mut users,
+                "group" => &mut groups,
+                _ => return Err("unknown field"),
+            };
+            let id: u32 = number(id.into())?;
+            if !value.is_empty() {
+                entries.insert(id, right(&value).ok_or("unknown right")?);
+            }
+        }
+        // It would never count.
+        users.remove(&uid);
+        let mode = keep_group | 0o700 | group << 3 | others;
+        Ok(Self {
+            dataset,
+            wanted: Permissions::granting(Owner { uid, gid, mode }, users, groups),
+        })
+    }
 }
 
 pub(super) async fn preview_directory<R: Runner, V: Verifier>(
     State(app): State<Arc<App<R, V>>>,
     session: WriteSession,
-    ValidForm(form): ValidForm<SubmittedOwner>,
+    ValidForm(form): ValidForm<SubmittedPermissions>,
 ) -> Result<Response, Response> {
     let ask = ask_owner(&app, &session, &form.dataset);
     ask.access().await?;
-    let wanted = Owner {
-        uid: form.owner,
-        gid: form.group,
-        mode: 0o700
-            | form.group_right.bits() << 3
-            | form.others_right.bits()
-            | if form.keep_group { 0o2000 } else { 0 },
-    };
-    let plan = match flow::directory(&app.runner, &form.dataset, wanted).await {
+    let plan = match flow::directory(&app.runner, &form.dataset, form.wanted.clone()).await {
         Ok(plan) => plan,
         Err(why) => {
             let problem = Some(form_problem(why));
-            return show_directory(&ask, Some(wanted), problem).await;
+            return show_directory(&ask, Some(form.wanted), problem).await;
         }
     };
     let accounts = Accounts::read(&app.runner).await;
-    let mut outcome = Outcome::shares(format!("Review the owner of {}", form.dataset));
+    let mut outcome = Outcome::shares(format!("Review the permissions of {}", form.dataset));
     outcome.step = Some(Step::Review);
     outcome.state_title = "Top directory";
     outcome.state = vec![
-        format!("Now: {}", accounts.describe(plan.before)),
-        format!("Then: {}", accounts.describe(plan.after)),
+        format!("Now: {}", accounts.describe(&plan.before)),
+        format!("Then: {}", accounts.describe(&plan.after)),
     ];
-    let at = zino_core::format::quote(&plan.mountpoint);
-    outcome.command = Some(format!(
-        "chown {}:{} {at}\nchmod {:04o} {at}",
-        plan.after.uid, plan.after.gid, plan.after.mode
-    ));
-    outcome.message =
-        Some("Only the top directory changes. The files and directories in it keep theirs.".into());
+    if !plan.enable.is_empty() {
+        let line = format!("ACLs begin to count in {}.", plan.enable.join(", "));
+        outcome.state.push(line);
+    }
+    if plan.before.inherited.is_some() && plan.after.inherited.is_none() {
+        outcome
+            .state
+            .push("New files no longer inherit an ACL.".into());
+    }
+    outcome.command = Some(plan.commands());
+    outcome.message = Some(
+        match plan.after.acl {
+            Some(_) => "New files and directories get the same access. Existing ones keep theirs until you apply it to them.",
+            None => "Only the top directory changes. The files and directories in it keep theirs until you apply it to them.",
+        }
+        .into(),
+    );
     Ok(present(
         &app,
         &session,
@@ -744,7 +765,7 @@ pub(super) async fn preview_account<R: Runner, V: Verifier>(
     session: WriteSession,
     ValidForm(form): ValidForm<AccountForm>,
 ) -> Response {
-    let mut outcome = Outcome::shares(format!("SMB account of {}", form.name));
+    let mut outcome = Outcome::accounts(format!("SMB account of {}", form.name));
     let socket = Some(session.socket.as_path());
     let planned = flow::account(&app.runner, socket, &form.name, form.action).await;
     let (plan, minimum) = match planned {
@@ -846,12 +867,17 @@ async fn run<R: Runner, V: Verifier>(
     }
     let kind = match &pending {
         Pending::Account(..) => Kind::Accounts,
+        Pending::People(_) => Kind::People,
         _ => Kind::Shares,
+    };
+    let result = |heading: String| match kind {
+        Kind::Shares => Outcome::shares(heading),
+        _ => Outcome::accounts(heading),
     };
     let password = match flow::password(&pending, form.passphrase, form.repeat_passphrase) {
         Ok(password) => password,
         Err(wrong) => {
-            let outcome = Outcome::shares("Not done");
+            let outcome = result("Not done".into());
             let problem = Problem::Passphrase(wrong);
             return Err(app.refuse(shape, outcome, &problem, kind, "").await);
         }
@@ -871,7 +897,16 @@ async fn run<R: Runner, V: Verifier>(
             (None, _) => ("change NFS exports", OWN_EXPORTS),
             (Some(_), Some(_)) => ("change shares", "SMB and NFS"),
         },
-        Pending::Directory(plan, _) => ("change owner", plan.dataset.name.as_str()),
+        Pending::Directory(plan, _) => ("change permissions", plan.dataset.name.as_str()),
+        Pending::People(plan) => (
+            match plan.action {
+                PeopleAction::CreateAccount => "create account",
+                PeopleAction::CreateGroup => "create group",
+                PeopleAction::Join => "add group member",
+                PeopleAction::Leave => "remove group member",
+            },
+            plan.name.as_str(),
+        ),
     };
     let operation = app.hub.begin(label, target, &app.account.name);
     let mut applied = workflow::apply(&pending, &app.runner, &session.socket, password).await;
@@ -895,7 +930,7 @@ async fn run<R: Runner, V: Verifier>(
         // The new difference belongs to the same draft.
         return review_draft(&app, &session, Some(Problem::Changed(None))).await;
     }
-    let mut outcome = Outcome::shares(format!("Done: {label}"));
+    let mut outcome = result(format!("Done: {label}"));
     outcome.step = Some(Step::Result);
     if let Err(problem) = applied.result {
         outcome.heading = format!("Not done: {label}");
@@ -911,11 +946,18 @@ async fn run<R: Runner, V: Verifier>(
             Some(true) => format!("{} can sign in over SMB.", plan.name),
             _ => format!("{} cannot sign in over SMB.", plan.name),
         },
+        Pending::People(plan) => match (plan.action, &plan.group) {
+            (PeopleAction::Join, Some((group, _))) => format!("{} is in {group}.", plan.name),
+            (PeopleAction::Leave, Some((group, _))) => {
+                format!("{} is no longer in {group}.", plan.name)
+            }
+            _ => format!("{} exists.", plan.name),
+        },
         Pending::Directory(plan, accounts) => {
             format!(
                 "{} now has {}.",
                 plan.mountpoint,
-                accounts.describe(plan.after)
+                accounts.describe(&plan.after)
             )
         }
     });

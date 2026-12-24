@@ -10,6 +10,7 @@ use super::icon::{self, Icon};
 use super::nav::{Branch, State, nav};
 use super::{Crumb, Frame, aria, href, missing, notice, page, reading, shares};
 use crate::messages::{at_work, describe, explain, source};
+use shares::PermissionRow;
 use zino_core::change::{Job, Setting, all_settings};
 use zino_core::dataset::{
     Dataset, DatasetKind, DatasetProperties, Dependencies, Property, Settable, Snapshots,
@@ -234,6 +235,8 @@ pub(crate) struct Selection {
     pub(crate) settable: Option<Result<BTreeMap<String, Settable>, ReadError>>,
     /// Read only for the Sharing tab.
     pub(crate) shares: Option<Shares>,
+    /// Who may use its files, read with them, unless it is not mounted.
+    pub(crate) permissions: Option<Result<Vec<PermissionRow>, String>>,
     /// Why they cannot change, read with them.
     pub(crate) share_access: Option<Result<(), String>>,
     /// Work on its files that runs now.
@@ -267,6 +270,7 @@ struct DatasetPage<'a> {
     snapshots: Result<Vec<SnapshotRow>, String>,
     dependencies_note: Option<String>,
     shares: shares::Table,
+    permissions: Option<Result<Vec<PermissionRow>, String>>,
     changes: Changes,
 }
 
@@ -662,6 +666,7 @@ pub(crate) fn dataset(
         settable_note,
         snapshots,
         dependencies_note: dependencies_note(&selection.dependencies),
+        permissions: selection.permissions,
         shares: shares::Table::new(
             &selection.shares.unwrap_or_default(),
             Some(name),

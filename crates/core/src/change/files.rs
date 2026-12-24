@@ -5,7 +5,9 @@ use std::future::Future;
 
 use serde::{Deserialize, Serialize};
 
+use super::directory::writable;
 use super::{Setting, Target, in_subtree};
+use crate::acl::Permissions;
 use crate::dataset::{self, AllProperties, Source, valid_name};
 use crate::discovery::{PoolFeatures, Versions, pool_features, versions};
 use crate::query::{Query, Run};
@@ -23,6 +25,8 @@ pub enum FileAction {
     Rewrite,
     /// Copy every file to a new dataset with this record size in bytes and swap the names.
     Recordsize(String),
+    /// Give everything the access that the top directory has now (ADR 0047).
+    Permissions(Box<Permissions>),
 }
 
 /// Work on the files of one filesystem, without its descendants.
@@ -124,6 +128,7 @@ impl FileWork {
                     Setting::Recordsize.canonical(size).as_ref() == Some(size)
                         && valid_name(&self.copy())
                 }
+                FileAction::Permissions(top) => writable(top),
             }
     }
 
@@ -181,6 +186,15 @@ impl FileWork {
                     .map_err(|e| Read("pool features", e))?;
                 work.physical = keeps_birth_times(&features, name);
                 return Ok(PlannedFiles { work, source });
+            }
+            // The permissions are not a property, so whoever plans this compares them.
+            FileAction::Permissions(_) if work.well_formed() => {
+                return Ok(PlannedFiles { work, source });
+            }
+            FileAction::Permissions(_) => {
+                return Err(State(
+                    "The top directory has permissions that Zino does not set. Change them with Owner and permissions first.",
+                ));
             }
             FileAction::Recordsize(size) => size,
         };
@@ -371,6 +385,7 @@ impl AllProperties {
 pub enum JobStep {
     Preparing,
     Rewriting,
+    ChangingPermissions,
     Copying,
     Comparing,
     /// Programs still use the original.
@@ -398,6 +413,11 @@ pub struct Job {
     /// The account that started it.
     pub uid: u32,
     pub step: JobStep,
+    /// Files and directories with new permissions, and those that kept theirs after an error.
+    #[serde(default)]
+    pub changed: u64,
+    #[serde(default)]
+    pub failed: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub result: Option<JobResult>,
     /// Unix seconds, if known.

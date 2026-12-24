@@ -23,6 +23,9 @@ pub(super) const DASHBOARD: Icon = icon("M2.5 14V8M6.5 14V3M10.5 14V9M14.5 14V5"
 pub(super) const SHARES: Icon = icon(
     "M4 6a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM12 2a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM12 10a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM5.8 7.1l4.4-2.2M5.8 8.9l4.4 2.2",
 );
+pub(super) const PEOPLE: Icon = icon(
+    "M6 2.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5zM1.5 13.5c0-5.3 9-5.3 9 0M10.5 2.8a2.5 2.5 0 0 1 0 4.4M12 9.8c1.7.6 2.5 1.8 2.5 3.7",
+);
 pub(super) const PLUS: Icon = icon("M8 2.5v11M2.5 8h11");
 pub(super) const CAMERA: Icon =
     icon("M1.5 5h3l1.3-2h4.4l1.3 2h3v8.5h-13zM10.5 9a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0z");

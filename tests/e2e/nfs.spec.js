@@ -1,6 +1,6 @@
 // NFS exports from the form to a client, and what happens past Zino.
 const { test, expect } = require("@playwright/test");
-const { signIn, step } = require("./guest");
+const { applyToExisting, shareBetween, signIn, step } = require("./guest");
 
 const photos = "tank/media/photos";
 const locked = "tank/media/locked";
@@ -71,9 +71,12 @@ test("a client sees exactly the reviewed exports", async ({ browser }) => {
   }
   await button(page, "Preview change").click();
   await button(page, "Apply").click();
-  await expect(heading(page)).toHaveText("Done: change owner");
+  await expect(heading(page)).toHaveText("Done: change permissions");
   seen = step("client").cli.photos;
   expect([seen.alice, seen.root]).toEqual([true, false]);
+
+  await shareBetween(page, photos, ["alice", "bob"]);
+  await applyToExisting(page, photos);
 
   // The server skips a name it cannot resolve and still reports success.
   await save(page, photos, { write: client, read: "missing.invalid" });

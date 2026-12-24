@@ -16,7 +16,7 @@ What concerns one object sits at that object. The foot of the tree holds the vie
 | Feature                              | At the object                                   | In the tree | Milestone |
 | ------------------------------------ | ----------------------------------------------- | ----------- | --------- |
 | Samba and NFS shares                 | Dataset, tab Sharing                            | Shares      | 0.4       |
-| Accounts, groups and permissions     | Dataset, tab Permissions                        | Users       | 0.4       |
+| Accounts, groups and permissions     | Dataset, tab Sharing, and Accounts              | Users       | 0.4       |
 | Scrub, snapshot and SMART schedules  | Dataset, tab Schedules; pool page for pool jobs | Schedules   | 0.5       |
 | Services, logs and module parameters | –                                               | Host        | 0.5       |
 | Replacing a disk                     | Disk page and context menu                      | –           | 0.6       |

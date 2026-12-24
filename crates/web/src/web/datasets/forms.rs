@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
+use std::time::SystemTime;
 
 use super::review::{prepare, present, review, review_granted};
 use crate::messages::{Kind, problem};
@@ -22,7 +23,7 @@ use serde::Deserialize;
 use zino_core::change::{Create, FileAction, PropertyChange, SETTINGS, Setting, Volume};
 use zino_core::dataset::{self, DatasetKind};
 use zino_core::discovery::Discovery;
-use zino_core::format::size_bytes;
+use zino_core::format::{rfc3339, size_bytes};
 use zino_core::query::{Query, Runner};
 use zino_helper::Grant;
 
@@ -199,7 +200,7 @@ pub(super) fn edit(work: &Work) -> Option<Edit> {
             ("/changes/property", fields)
         }
         Work::Files(review) => match &review.work.action {
-            FileAction::Rewrite => return None,
+            FileAction::Rewrite | FileAction::Permissions(_) => return None,
             FileAction::Recordsize(size) => {
                 let fields = vec![
                     ("dataset", review.work.dataset.name.clone()),
@@ -565,6 +566,48 @@ pub(in crate::web) async fn preview_rewrite<R: Runner, V: Verifier>(
     let action = FileAction::Rewrite;
     let planned = preview::files::preview(&app.runner, &form.dataset, &action, &grant.name).await;
     let planned = planned.map(Work::Files);
+    review_granted(&app, &session, &form.dataset, planned, None, Some(grant)).await
+}
+
+pub(in crate::web) async fn permissions_form<R: Runner, V: Verifier>(
+    State(app): State<Arc<App<R, V>>>,
+    session: WriteSession,
+    ValidForm(form): ValidForm<RewriteForm>,
+) -> Response {
+    let access = app.granted(session.shape, &form.dataset, "Apply permissions");
+    if let Err(page) = access.await {
+        return page;
+    }
+    let found = app.read().await;
+    let panel = app.panel().await;
+    let site = app.site(session.shape);
+    let heading = "Apply permissions".into();
+    let frame = Frame::new(&found, site, String::new(), heading, panel);
+    view::share_forms::existing(&found, frame, &form.dataset)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(in crate::web) struct PermissionsForm {
+    dataset: String,
+    #[serde(default, deserialize_with = "checkbox")]
+    snapshot: bool,
+}
+
+pub(in crate::web) async fn preview_permissions<R: Runner, V: Verifier>(
+    State(app): State<Arc<App<R, V>>>,
+    session: WriteSession,
+    ValidForm(form): ValidForm<PermissionsForm>,
+) -> Response {
+    let access = app.granted(session.shape, &form.dataset, "Apply permissions");
+    let grant = match access.await {
+        Ok(grant) => grant,
+        Err(page) => return page,
+    };
+    let name = form
+        .snapshot
+        .then(|| format!("before-permissions-{}", rfc3339(SystemTime::now())));
+    let planned = flow::permissions(&app.runner, &form.dataset, name.as_deref(), &grant.name).await;
     review_granted(&app, &session, &form.dataset, planned, None, Some(grant)).await
 }
 

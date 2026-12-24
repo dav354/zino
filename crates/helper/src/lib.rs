@@ -17,6 +17,7 @@ mod grants;
 mod jobs;
 mod lock;
 mod maintenance;
+mod permissions;
 mod protocol;
 mod reply;
 mod shares;
@@ -45,7 +46,8 @@ use std::time::{Duration, Instant};
 use datasets::Caller;
 use serde::Deserialize;
 
-use zino_core::change::{Owner, Passphrase};
+use zino_core::acl::Permissions;
+use zino_core::change::Passphrase;
 use zino_core::dataset::{FileFacts, RestoreInput};
 use zino_core::query::{self, Query, Run, Runner};
 use zino_core::reason::Reason;
@@ -138,12 +140,28 @@ pub trait Root: Send + Sync + 'static {
     ) -> impl Future<Output = bool> + Send {
         std::future::ready(false)
     }
-    /// Change the top directory of a mounted dataset if it still belongs to `before`.
-    fn set_owner(
+    /// Run one of the native commands for accounts and groups.
+    fn change_people(
+        &self,
+        _program: &'static str,
+        _args: Vec<String>,
+        _lock: &Writing,
+    ) -> impl Future<Output = bool> + Send {
+        std::future::ready(false)
+    }
+    /// Who may use the top directory of a mounted dataset.
+    fn permissions(
         &self,
         _place: Mounted,
-        _before: Owner,
-        _after: Owner,
+    ) -> impl Future<Output = Result<Permissions, Reason>> + Send {
+        std::future::ready(Err(Reason::UnsafeFile))
+    }
+    /// Change the top directory of a mounted dataset if it still has the permissions `before`.
+    fn set_permissions(
+        &self,
+        _place: Mounted,
+        _before: Permissions,
+        _after: Permissions,
     ) -> impl Future<Output = Result<(), Reason>> + Send {
         std::future::ready(Err(Reason::UnsafeFile))
     }
@@ -279,8 +297,28 @@ impl Root for System {
         host::write(Path::new(query::SMBPASSWD), &args, secret, lock.as_fd()).await
     }
 
-    async fn set_owner(&self, place: Mounted, before: Owner, after: Owner) -> Result<(), Reason> {
-        tokio::task::spawn_blocking(move || shares::set_owner(&place, before, after))
+    async fn change_people(
+        &self,
+        program: &'static str,
+        args: Vec<String>,
+        lock: &Writing,
+    ) -> bool {
+        host::write(Path::new(program), &args, None, lock.as_fd()).await
+    }
+
+    async fn permissions(&self, place: Mounted) -> Result<Permissions, Reason> {
+        tokio::task::spawn_blocking(move || permissions::read(&place))
+            .await
+            .map_err(|_| Reason::UnsafeFile)?
+    }
+
+    async fn set_permissions(
+        &self,
+        place: Mounted,
+        before: Permissions,
+        after: Permissions,
+    ) -> Result<(), Reason> {
+        tokio::task::spawn_blocking(move || permissions::set(&place, &before, &after))
             .await
             .map_err(|_| Reason::Unverified)?
     }

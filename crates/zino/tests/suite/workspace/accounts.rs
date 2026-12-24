@@ -1,19 +1,29 @@
-//! SMB accounts of the invented NAS, from the list to Apply.
+//! Accounts and groups of the invented NAS, from the list to Apply.
 
 use axum::http::StatusCode;
 
-use super::Site;
 use super::shares::cells;
-use crate::common::router::{plan_id, reason};
+use super::{Site, lab};
+use crate::common::nas::Trouble;
+use crate::common::router::{plan_id, reason, session, text};
 
 impl Site {
     /// Account and state of each row.
     async fn accounts(&self) -> Vec<(String, String)> {
-        let (_, page) = self.get("/shares").await;
-        let table = page.split(r#"data-section="smb-accounts""#).nth(1).unwrap();
+        let rows = self.table("accounts").await.into_iter();
+        rows.map(|row| (row[0].clone(), row[3].clone())).collect()
+    }
+
+    async fn table(&self, section: &str) -> Vec<Vec<String>> {
+        let (_, page) = self.get("/accounts").await;
+        let start = format!(r#"data-section="{section}""#);
+        let table = page.split(&start).nth(1).unwrap();
         let table = table.split("</table>").next().unwrap();
-        let rows = table.split("<tr>").skip(2).map(cells);
-        rows.map(|row| (row[0].clone(), row[1].clone())).collect()
+        table.split("<tr>").skip(2).map(cells).collect()
+    }
+
+    async fn change(&self, fields: &str) -> (StatusCode, String) {
+        self.post("/accounts/change", fields).await
     }
 
     async fn account(&self, name: &str, action: &str) -> (StatusCode, String) {
@@ -147,7 +157,167 @@ async fn passwords_of_another_server_are_left_alone() {
     site.nas.samba(|samba| {
         samba.main = samba.main.replace("standalone server", "member server");
     });
-    let (_, page) = site.get("/shares").await;
+    let (_, page) = site.get("/accounts").await;
     assert!(page.contains("Samba does not keep these passwords on this host"));
     assert!(!page.contains("Set password"));
+}
+
+#[tokio::test]
+async fn an_account_and_a_group_are_created_and_joined() {
+    let site = Site::open().await;
+    let groups = site.table("groups").await;
+    // The groups of single accounts say nothing new.
+    assert_eq!(groups.len(), 1);
+    assert_eq!(groups[0][..3], ["family", "1100", "alex, kim"]);
+    assert_eq!(
+        site.table("accounts").await[0][..3],
+        ["alex", "1000", "family"]
+    );
+
+    for (fields, lines, said) in [
+        (
+            "action=create_account&name=eve",
+            [
+                "/usr/sbin/useradd -M -s /usr/sbin/nologin -U eve",
+                "cannot sign in to this host",
+            ],
+            "eve exists.",
+        ),
+        (
+            "action=create_group&name=team",
+            ["/usr/sbin/groupadd team", "team has no members yet."],
+            "team exists.",
+        ),
+        (
+            "action=join&group=team&name=eve",
+            [
+                "/usr/bin/gpasswd -a eve team",
+                "eve gets every access that team has.",
+            ],
+            "eve is in team.",
+        ),
+        (
+            "action=leave&group=family&name=kim",
+            [
+                "/usr/bin/gpasswd -d kim family",
+                "kim loses the access that only family gives.",
+            ],
+            "kim is no longer in family.",
+        ),
+    ] {
+        let (status, review) = site.change(fields).await;
+        assert_eq!(status, StatusCode::OK, "{review}");
+        for line in lines {
+            assert!(review.contains(line), "{line}: {review}");
+        }
+        let (status, done) = site.apply(&review).await;
+        assert_eq!(status, StatusCode::OK, "{done}");
+        assert!(done.contains(said), "{done}");
+        assert!(
+            done.contains(r#"href="/accounts" aria-current="page""#),
+            "{done}"
+        );
+    }
+    let names = |rows: Vec<Vec<String>>, column: usize| -> Vec<_> {
+        let rows = rows.into_iter();
+        rows.map(|row| (row[0].clone(), row[column].clone()))
+            .collect()
+    };
+    let row = |name: &str, other: &str| (name.to_owned(), other.to_owned());
+    assert_eq!(
+        names(site.table("groups").await, 2),
+        [row("family", "alex"), row("team", "eve")]
+    );
+    assert_eq!(
+        names(site.table("accounts").await, 2),
+        [row("alex", "family"), row("kim", ""), row("eve", "team")]
+    );
+    let (_, history) = site.get("/history").await;
+    assert!(history.contains("Create account") && history.contains("Remove group member"));
+}
+
+#[tokio::test]
+async fn a_refused_change_leads_back_to_its_form() {
+    let site = Site::open().await;
+    let (_, form) = site.get("/accounts/change?action=join&group=family").await;
+    // Everyone is in it already.
+    assert!(form.contains("Add a member to family") && !form.contains("<option"));
+    for (fields, code, words) in [
+        ("action=create_account&name=Eve", "invalid", "lowercase"),
+        ("action=create_group&name=kim", "conflict", "in use already"),
+        (
+            "action=create_group&name=admin",
+            "invalid",
+            "stand for root",
+        ),
+        (
+            "action=join&group=nogroup&name=kim",
+            "invalid",
+            "stand for root",
+        ),
+        (
+            "action=join&group=family&name=kim",
+            "conflict",
+            "already like",
+        ),
+        (
+            "action=leave&group=family&name=eve",
+            "invalid",
+            "Only accounts",
+        ),
+    ] {
+        let before = site.nas.people();
+        let (status, page) = site.change(fields).await;
+        assert!(status.is_client_error(), "{fields}");
+        assert_eq!(reason(&page), code, "{fields}");
+        assert!(page.contains(words), "{page}");
+        let form = page.contains(r#"action="/accounts/change""#);
+        assert_eq!(form, !fields.contains("leave"), "{fields}");
+        assert_eq!(site.nas.people(), before);
+    }
+
+    let (_, form) = site.get("/accounts/change?action=create_account").await;
+    assert!(form.contains("no login or password for this host"));
+
+    site.nas.trouble(Trouble {
+        commands: vec!["/usr/sbin/groupadd".into()],
+        ..Trouble::default()
+    });
+    let (_, review) = site.change("action=create_group&name=team").await;
+    let (_, page) = site.apply(&review).await;
+    assert_eq!(reason(&page), "command_failed");
+    assert!(page.contains("Check its accounts and groups"), "{page}");
+    site.nas.trouble(Trouble::default());
+
+    // Someone else was faster.
+    let (_, review) = site.change("action=create_group&name=team").await;
+    site.nas.change_people("/usr/sbin/groupadd", &["team"]);
+    let (_, page) = site.apply(&review).await;
+    assert_eq!(reason(&page), "changed");
+    let (_, review) = site.change("action=leave&group=family&name=kim").await;
+    site.nas
+        .change_people("/usr/bin/gpasswd", &["-d", "kim", "family"]);
+    let (_, page) = site.apply(&review).await;
+    assert_eq!(reason(&page), "changed");
+}
+
+#[tokio::test]
+async fn the_page_says_what_the_helper_does_not_do() {
+    let site = Site::open().await;
+    let (_, page) = site.get("/accounts").await;
+    assert!(page.contains(r#"href="/accounts" aria-current="page""#));
+    assert!(page.contains("Create account…"));
+    assert!(!page.contains("--accounts") && !page.contains("--smb-users"));
+    let (_, page) = site.get("/shares").await;
+    assert!(page.contains(r#"href="/accounts" aria-current="false""#));
+
+    // This helper changes only datasets.
+    let lab = lab();
+    let cookie = session(&lab.router).await;
+    let (_, page) = text(&lab.router, "/accounts", Some(&cookie)).await;
+    assert!(page.contains("Add --accounts to its command"), "{page}");
+    assert!(!page.contains("Create account…"));
+    let form = "/accounts/change?action=create_group";
+    let (_, page) = text(&lab.router, form, Some(&cookie)).await;
+    assert_eq!(reason(&page), "people_not_granted");
 }

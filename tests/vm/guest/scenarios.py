@@ -13,12 +13,12 @@ import time
 from pathlib import Path
 
 from harness import (
+    ACCOUNTS,
     GRANT,
     MEDIA,
     POOLS,
     SEED,
     SHARES,
-    SMB_USERS,
     TOOLS,
     ZINO,
     Lab,
@@ -597,6 +597,68 @@ class Shares(Lab):
         err = result.stderr.decode(errors="replace").strip()
         return {"exit": result.returncode, "out": out, "err": err}
 
+    def step_shared(self):
+        """alice makes a file, bob changes it: locally and over the network."""
+        self.cli = {}
+        for place, write in (("local", self.write_here), ("network", self.write_there)):
+            file = MEDIA / "photos" / place
+            exits = [write(user, file.name) for user in ("alice", "bob")]
+            size = file.stat().st_size if file.exists() else None
+            acl = output(f"getfacl -cn {file}", check=False).split()
+            self.cli[place] = {"exits": exits, "size": size, "acl": acl}
+            file.unlink(missing_ok=True)
+
+    @staticmethod
+    def write_here(user, name):
+        command = as_user(user, f"tee -a {MEDIA}/photos/{name}")
+        written = subprocess.run(
+            command, input=b"line\n", stdout=subprocess.DEVNULL, check=False
+        )
+        return written.returncode
+
+    def write_there(self, user, name):
+        raise NotImplementedError
+
+    OUTSIDE = Path("/run/zino-outside")
+
+    def old_files(self):
+        """Mode, owner and entries of files from before the permissions."""
+        old = MEDIA / "photos/old"
+        found = {"outside": self.OUTSIDE}
+        for name in ("file", "script", "directory", "mount/file"):
+            found[name] = old / name
+        return {
+            name: {
+                "mode": oct(path.stat().st_mode & 0o7777),
+                "owner": path.owner(),
+                "acl": output(f"getfacl -cn {path}").split(),
+            }
+            for name, path in found.items()
+        }
+
+    def step_old(self):
+        old = MEDIA / "photos/old"
+        (old / "directory").mkdir(parents=True)
+        (old / "mount").mkdir()
+        run(f"mount -t tmpfs tmpfs {old}/mount")
+        for path, mode in (
+            (old / "file", 0o600),
+            (old / "script", 0o700),
+            (old / "mount/file", 0o600),
+            (self.OUTSIDE, 0o600),
+        ):
+            path.write_text("line\n")
+            path.chmod(mode)
+        shutil.chown(old / "file", "bob")
+        (old / "link").symlink_to(self.OUTSIDE)
+        self.cli = self.old_files()
+
+    def step_followed(self):
+        self.cli = self.old_files() | {"exit": self.write_here("alice", "old/file")}
+        run(f"umount {MEDIA}/photos/old/mount")
+        shutil.rmtree(MEDIA / "photos/old")
+        self.OUTSIDE.unlink()
+
     def step_helper_stop(self):
         self.stop_helper()
 
@@ -656,14 +718,22 @@ class Nfs(Shares):
                 run(f"umount -f {at}")
             self.cli[name] = seen
 
+    def write_there(self, user, name):
+        at = "/mnt/client/photos"
+        run(f"{self.NAMESPACE} mount {self.MOUNT} {self.SERVER}:{MEDIA}/photos {at}")
+        written = self.client(f"dd if=/etc/hostname of={at}/{name}", user)
+        run(f"umount -f {at}")
+        return written["exit"]
+
     def step_hold(self):
         """Keep one mounted while the export ends."""
         at = "/mnt/client/photos"
         mount = f"mount {self.MOUNT} {self.SERVER}:{MEDIA}/photos {at}"
-        self.cli = {"mount": self.client(mount), "read": self.client(f"cat {at}/file")}
+        read = f"cat {at}/file"
+        self.cli = {"mount": self.client(mount), "read": self.client(read, "alice")}
 
     def step_held(self):
-        self.cli = {"read": self.client("cat /mnt/client/photos/file")}
+        self.cli = {"read": self.client("cat /mnt/client/photos/file", "alice")}
         run("umount -f -l /mnt/client/photos")
 
     def step_by_hand(self):
@@ -672,7 +742,13 @@ class Nfs(Shares):
             file.write(f"{MEDIA} {self.CLIENT}(ro,no_subtree_check)\n")
 
     def step_lock_native(self):
-        run("zfs unmount tank/media/native")
+        # The server holds on to the files of its last client for a moment.
+        unmount = "zfs unmount tank/media/native"
+
+        def done():
+            return subprocess.run(words(unmount), check=False).returncode == 0
+
+        wait_until("the NFS server to let go", done, tries=300)
         run("zfs unload-key tank/media/native")
 
     def step_restart(self):
@@ -692,10 +768,17 @@ class Smb(Shares):
 
     MAIN = Path("/etc/samba/smb.conf")
     OWN = Path("/etc/samba/zino.conf")
-    OWN_FILES = ("/etc/samba", str(OWN))
+    PEOPLE = ("passwd", "shadow", "group", "gshadow", "subuid", "subgid")
+    OWN_FILES = (
+        "/etc/samba",
+        str(OWN),
+        "/etc",
+        "/etc/.pwd.lock",
+        *(f"/etc/{name}{backup}" for name in PEOPLE for backup in ("", "-")),
+    )
     INCLUDE = f"include = {OWN}\n"
     USERS = ("alice", "bob")
-    GRANT = SMB_USERS
+    GRANT = ACCOUNTS
     # The browser gives it to bob.
     WORD = "only for this guest"
 
@@ -733,6 +816,21 @@ class Smb(Shares):
                 "answer": read["out"][-300:] + read["err"][-300:],
             }
             new.unlink(missing_ok=True)
+
+    def write_there(self, user, name):
+        put = f"put /etc/hostname {name}"
+        return self.client([*words(self.smb(user)), "-c", put])["exit"]
+
+    def step_people(self):
+        """The account that the browser created."""
+        _, _, uid, *_, home, shell = output("getent passwd carol").strip().split(":")
+        self.cli = {
+            "uid": int(uid),
+            "shell": shell,
+            "home": Path(home).exists(),
+            "password": output("getent shadow carol").split(":")[1],
+            "groups": output("id -nG carol").split(),
+        }
 
     def step_include_early(self):
         """In the middle of [global], where it takes the settings after it along."""

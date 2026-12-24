@@ -211,9 +211,13 @@ op=dataset.set dataset=tank/media/library property=compression result=done
     ),
     "nfs": Expected(
         writes=lines("""
+zfs set -- acltype=posix tank/media/photos
 zfs unload-key -- tank/media/locked
 zfs load-key -L file://validated -- tank/media/locked
 zfs load-key -L file://validated -- tank/media/native
+"""),
+        properties=lines("""
+> tank/media/photos\tacltype\tposix\tlocal
 """),
         logged=lines("""
 op=share.directory dataset=tank/media/photos result=done
@@ -223,6 +227,12 @@ op=share.exports changes=2 result=done
 """),
     ),
     "smb": Expected(
+        writes=lines("""
+zfs set -- acltype=posix tank/media/photos
+"""),
+        properties=lines("""
+> tank/media/photos\tacltype\tposix\tlocal
+"""),
         logged=lines("""
 op=share.connections result=done
 op=share.directory dataset=tank/media/photos result=done
@@ -230,6 +240,10 @@ op=share.accounts result=done
 op=share.account uid=1002 action=set_password result=done
 op=share.account uid=1002 action=disable result=done
 op=share.account uid=1002 action=enable result=done
+op=share.people action=create_account result=done
+op=share.people action=create_group result=done
+op=share.people action=join result=done
+op=dataset.permissions dataset=tank/media/photos result=done
 op=share.samba changes=1 result=shares_refused
 op=share.samba changes=1 result=done
 """),

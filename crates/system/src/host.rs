@@ -2,7 +2,7 @@
 //!
 //! Failures stay distinct from empty results (ADR 0012).
 
-use std::fs::File;
+use std::fs::{File, Metadata};
 use std::future::Future;
 use std::io;
 use std::os::fd::{AsRawFd, BorrowedFd};
@@ -11,10 +11,12 @@ use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
 
+use rustix::io::Errno;
 use rustix::process::{Pid, Resource, Rlimit, Signal};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command;
 
+use zino_core::acl::{self, Acl, Permissions};
 use zino_core::change::Owner;
 use zino_core::query::{self, JOURNAL_FIELDS, Query, Run, Runner};
 use zino_core::share::{self, Files, Servers};
@@ -80,20 +82,54 @@ impl Runner for OpenZfs {
         read.await.unwrap_or_default()
     }
 
-    async fn owner(&self, path: String) -> Result<Owner, ReadError> {
-        let read = tokio::task::spawn_blocking(move || std::fs::symlink_metadata(path)).await;
-        match read {
-            Ok(Ok(meta)) if meta.is_dir() => Ok(Owner {
-                uid: meta.uid(),
-                gid: meta.gid(),
-                mode: meta.mode() & 0o7777,
-            }),
-            Ok(Err(error)) if error.kind() == io::ErrorKind::PermissionDenied => {
-                Err(ReadError::Denied)
+    async fn permissions(&self, path: String) -> Result<Permissions, ReadError> {
+        let read = tokio::task::spawn_blocking(move || {
+            let attribute =
+                |name: &str, bytes: &mut [u8]| rustix::fs::lgetxattr(&path, name, bytes);
+            match std::fs::symlink_metadata(&path) {
+                Ok(meta) if !meta.is_dir() => Err(ReadError::Unavailable),
+                meta => permissions(meta, attribute),
             }
-            _ => Err(ReadError::Unavailable),
-        }
+        });
+        let read = read.await;
+        read.unwrap_or(Err(ReadError::Unavailable))
     }
+}
+
+/// Who may use a file or directory. An ACL that Zino cannot read is an error, not a missing one.
+pub fn permissions(
+    meta: io::Result<Metadata>,
+    attribute: impl Fn(&str, &mut [u8]) -> rustix::io::Result<usize>,
+) -> Result<Permissions, ReadError> {
+    let failed = |error: io::Error| match error.kind() {
+        io::ErrorKind::PermissionDenied => ReadError::Denied,
+        _ => ReadError::Unavailable,
+    };
+    let meta = meta.map_err(failed)?;
+    let owner = Owner {
+        uid: meta.uid(),
+        gid: meta.gid(),
+        mode: meta.mode() & 0o7777,
+    };
+    // The kernel allows no attribute to be larger.
+    let mut bytes = vec![0; 1 << 16];
+    let mut read = |name| match attribute(name, &mut bytes) {
+        Ok(length) => {
+            let decoded = Acl::decode(&bytes[..length]);
+            decoded.map(Some).ok_or(ReadError::InvalidOutput)
+        }
+        Err(Errno::NODATA | Errno::OPNOTSUPP) => Ok(None),
+        Err(error) => Err(failed(error.into())),
+    };
+    let acl = match read(acl::ACCESS)? {
+        Some((mode, _)) if mode != owner.mode & 0o777 => return Err(ReadError::InvalidOutput),
+        found => found.map(|(_, acl)| acl),
+    };
+    Ok(Permissions {
+        owner,
+        acl,
+        inherited: read(acl::DEFAULT)?,
+    })
 }
 
 /// A text file of limited size; a missing one is empty.
@@ -417,11 +453,43 @@ mod tests {
             Err(ReadError::InvalidOutput)
         );
 
-        let owner = |path: &Path| OpenZfs.owner(path.to_string_lossy().into_owned());
+        let read = |path: &Path| OpenZfs.permissions(path.to_string_lossy().into_owned());
+        let owner = async |path: &Path| read(path).await.map(|found| found.owner);
         mode(&dir, 0o1750);
         assert_eq!(owner(&dir).await.unwrap().mode, 0o1750);
         for path in [&file, &dir.join("none")] {
             assert_eq!(owner(path).await, Err(ReadError::Unavailable));
+        }
+        assert_eq!(read(&dir).await.unwrap().acl, None);
+        let entries = Acl {
+            mask: Some(7),
+            users: [(4711, 7)].into(),
+            ..Acl::default()
+        };
+        let flags = rustix::fs::XattrFlags::empty();
+        match rustix::fs::setxattr(&dir, acl::ACCESS, &entries.encode(0o770), flags) {
+            Err(Errno::OPNOTSUPP) => {}
+            result => {
+                result.unwrap();
+                let found = read(&dir).await.unwrap();
+                assert_eq!((found.owner.mode, found.inherited), (0o1770, None));
+                assert_eq!(found.acl.as_ref(), Some(&entries));
+                // The mode and the ACL come from two moments.
+                let other = |name: &str, bytes: &mut [u8]| {
+                    if name == acl::DEFAULT {
+                        return Err(Errno::NODATA);
+                    }
+                    let text = entries.encode(0o470);
+                    bytes[..text.len()].copy_from_slice(&text);
+                    Ok(text.len())
+                };
+                let mixed = super::permissions(std::fs::metadata(&dir), other);
+                assert_eq!(mixed, Err(ReadError::InvalidOutput));
+                rustix::fs::setxattr(&dir, acl::DEFAULT, &entries.encode(0o750), flags).unwrap();
+                let found = read(&dir).await.unwrap();
+                // The mask takes the group's place in the mode.
+                assert_eq!(found.inherited, Some((0o770, entries)));
+            }
         }
         // Nothing is closed to root.
         if !rustix::process::geteuid().is_root() {
