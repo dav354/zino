@@ -80,9 +80,9 @@ impl Operation for ShareRequest {
     type Evidence = Payload;
 
     fn client_timeout(&self) -> Duration {
-        match self.op {
-            ShareOp::Scope => super::socket::CLIENT_TIMEOUT,
-            _ => super::socket::WRITE_TIMEOUT,
+        match self.op.writes() {
+            false => super::socket::CLIENT_TIMEOUT,
+            true => super::socket::WRITE_TIMEOUT,
         }
     }
 
@@ -90,9 +90,11 @@ impl Operation for ShareRequest {
         let ok = response.ok();
         let valid = match (&self.op, &response.payload) {
             (ShareOp::Scope, Payload::Scope(_)) => true,
-            (ShareOp::Scope, Payload::None) => !ok,
+            (ShareOp::Connections, Payload::Connections(_)) => ok,
+            (ShareOp::Accounts, Payload::Accounts(_)) => ok,
+            (op, Payload::None) if !op.writes() => !ok,
             (_, Payload::None) => !ok || !response.read_only,
-            (ShareOp::Exports(_), Payload::Refused(_)) => !ok,
+            (ShareOp::Exports(_) | ShareOp::Samba(_), Payload::Refused(_)) => !ok,
             _ => false,
         };
         valid.then_some(response.payload)

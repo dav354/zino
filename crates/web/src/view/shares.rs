@@ -7,8 +7,11 @@ use axum::response::Response;
 use super::dataset::Tab;
 use super::nav::{Branch, State, nav};
 use super::{Frame, href, notice, page, unreadable};
+use crate::messages::{Kind, problem};
+use crate::workflow::Access;
 use zino_core::discovery::Discovery;
-use zino_core::share::{self, Origin, Protocol, Servers, Share, Shares};
+use zino_core::reason::Reason;
+use zino_core::share::{self, Origin, Protocol, Servers, Share, Shares, SmbAccounts};
 
 struct Row {
     path: String,
@@ -20,9 +23,15 @@ struct Row {
     access: String,
     origin: String,
     state: State,
-    /// The form for it, and the path whose export can end.
     edit: Option<String>,
-    remove: Option<String>,
+    remove: Option<Remove>,
+}
+
+/// The form that ends a share: where it goes, and its one field.
+struct Remove {
+    action: &'static str,
+    field: &'static str,
+    value: String,
 }
 
 /// The table, whose column for the dataset is left out on its own page.
@@ -35,7 +44,8 @@ pub(super) struct Table {
     /// Whether any row can change.
     changes: bool,
     empty: &'static str,
-    /// New exports and the owner of the top directory, for the page of a dataset.
+    /// New shares and the owner of the top directory, for the page of a dataset.
+    smb: Option<String>,
     export: Option<String>,
     directory: Option<String>,
     /// Why nothing can change here.
@@ -100,9 +110,7 @@ impl Table {
             let holder = share.dataset.as_ref().map(|(name, _)| name.as_str());
             dataset.is_none() || holder == dataset
         };
-        let managed = |share: &Share| {
-            change.is_ok() && share.protocol == Protocol::Nfs && share.origin == Origin::Managed
-        };
+        let managed = |share: &Share| change.is_ok() && share.origin == Origin::Managed;
         let rows = shares.shares.iter().filter(wanted).map(|share| Row {
             path: match (share.path.as_str(), share.name.as_str()) {
                 // Samba gives everyone their own.
@@ -128,17 +136,39 @@ impl Table {
                 .then_some(share.dataset.as_ref())
                 .flatten()
                 .filter(|(_, mounted)| *mounted)
-                .map(|(name, _)| href("/shares/export?dataset=", name)),
-            remove: managed(share).then(|| share.path.clone()),
+                .map(|(name, _)| match share.protocol {
+                    Protocol::Nfs => href("/shares/export?dataset=", name),
+                    Protocol::Smb => {
+                        let form = href("/shares/smb?dataset=", name);
+                        form + &href("&share=", &share.name)
+                    }
+                }),
+            remove: managed(share).then(|| match share.protocol {
+                Protocol::Nfs => Remove {
+                    action: "/shares/remove",
+                    field: "path",
+                    value: share.path.clone(),
+                },
+                Protocol::Smb => Remove {
+                    action: "/shares/smb/remove",
+                    field: "share",
+                    value: share.name.clone(),
+                },
+            }),
         });
         let rows: Vec<_> = rows.collect();
+        // One of each kind is enough; it can change.
+        let new = |installed: bool, protocol: &str, form: &str| {
+            dataset
+                .filter(|_| installed && change.is_ok())
+                .filter(|_| rows.iter().all(|row| row.protocol != protocol))
+                .map(|name| href(form, name))
+        };
         let notes = shares.errors.iter();
         Self {
             changes: rows.iter().any(|row| row.remove.is_some()),
-            export: dataset
-                .filter(|_| servers.nfs && change.is_ok())
-                .filter(|_| rows.iter().all(|row| row.protocol != "NFS"))
-                .map(|name| href("/shares/export?dataset=", name)),
+            smb: new(servers.smb, "SMB", "/shares/smb?dataset="),
+            export: new(servers.nfs, "NFS", "/shares/export?dataset="),
             directory: dataset
                 .filter(|_| change.is_ok())
                 .map(|name| href("/shares/directory?dataset=", name)),
@@ -163,6 +193,66 @@ struct SharesPage<'a> {
     frame: Frame<'a>,
     nav: Vec<Branch>,
     shares: Table,
+    accounts: Option<Accounts>,
+}
+
+/// Who can sign in over SMB.
+pub(crate) struct Accounts {
+    rows: Vec<AccountRow>,
+    /// Whether the helper may change them.
+    changes: bool,
+    note: Option<String>,
+}
+
+struct AccountRow {
+    name: String,
+    state: State,
+    /// Changes besides the password, by their name in the form.
+    more: Vec<(&'static str, &'static str)>,
+}
+
+impl Accounts {
+    pub(crate) fn new(people: &[&str], known: Result<SmbAccounts, String>) -> Self {
+        let known = match known {
+            Ok(known) => known,
+            Err(note) => {
+                return Self {
+                    rows: Vec::new(),
+                    changes: false,
+                    note: Some(note),
+                };
+            }
+        };
+        let row = |name: &&str| {
+            let (text, class, more) = match known.entries.get(*name) {
+                Some(true) => (
+                    "Active",
+                    "ok",
+                    [("disable", "Disable"), ("remove", "Remove")].into(),
+                ),
+                Some(false) => (
+                    "Disabled",
+                    "off",
+                    [("enable", "Enable"), ("remove", "Remove")].into(),
+                ),
+                None => ("No password", "off", Vec::new()),
+            };
+            AccountRow {
+                name: (*name).into(),
+                state: State {
+                    text: text.into(),
+                    class,
+                },
+                more,
+            }
+        };
+        let missing = Access::Refused(Reason::AccountsNotGranted);
+        Self {
+            rows: people.iter().map(row).collect(),
+            changes: known.changes,
+            note: (!known.changes).then(|| problem::access(&missing, Kind::Accounts, "")),
+        }
+    }
 }
 
 pub(crate) fn shares(
@@ -170,6 +260,7 @@ pub(crate) fn shares(
     frame: Frame<'_>,
     shares: &Shares,
     access: &Result<(), String>,
+    accounts: Option<Accounts>,
 ) -> Response {
     if !found.servers.any() {
         let message = "Neither Samba nor an NFS server is installed.".into();
@@ -184,6 +275,7 @@ pub(crate) fn shares(
     let page_data = SharesPage {
         nav: nav(found, None, false),
         shares: Table::new(shares, None, found.servers, access),
+        accounts,
         frame,
     };
     page(StatusCode::OK, &page_data)

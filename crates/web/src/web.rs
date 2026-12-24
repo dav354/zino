@@ -311,12 +311,19 @@ pub fn router<R: Runner, V: Verifier>(app: Arc<App<R, V>>) -> Router {
         )
         .route("/shares/export/line", post(shares::export_line::<R, V>))
         .route("/shares/remove", post(shares::remove::<R, V>))
+        .route(
+            "/shares/smb",
+            get(shares::smb_form::<R, V>).post(shares::save_smb::<R, V>),
+        )
+        .route("/shares/smb/text", post(shares::smb_text::<R, V>))
+        .route("/shares/smb/remove", post(shares::remove_smb::<R, V>))
         .route("/shares/discard", post(shares::discard::<R, V>))
         .route("/shares/review", post(shares::review::<R, V>))
         .route(
             "/shares/directory",
             get(shares::directory_form::<R, V>).post(shares::preview_directory::<R, V>),
         )
+        .route("/shares/account", post(shares::preview_account::<R, V>))
         .route("/shares/apply", post(shares::apply::<R, V>))
         .route("/changes/apply", post(datasets::apply::<R, V>))
         .route("/api/v1/metrics", get(stream::api_metrics::<R, V>))

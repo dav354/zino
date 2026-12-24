@@ -8,7 +8,7 @@ use zino_core::share::{
 };
 use zino_helper::{ShareOp, ShareRequest};
 
-const MEDIA: &str = "/mnt/media";
+pub(super) const MEDIA: &str = "/mnt/media";
 const PHOTOS: &str = "/mnt/media/photos";
 
 fn export(path: &str, who: &str, write: bool) -> Export {
@@ -25,7 +25,7 @@ fn export(path: &str, who: &str, write: bool) -> Export {
 }
 
 /// The inventory with an NFS server whose files are `files`; nothing is shared by OpenZFS.
-fn host(files: &[(&str, &str)]) -> Fake {
+pub(super) fn host(files: &[(&str, &str)]) -> Fake {
     let root = Fake::inventory(&["idle"]);
     let Run::Success { stdout, .. } = root.reading(&Query::DatasetList) else {
         panic!("expected a listing")
@@ -46,7 +46,7 @@ fn host(files: &[(&str, &str)]) -> Fake {
     root
 }
 
-fn datasets(root: &Fake) -> std::collections::BTreeMap<String, dataset::Dataset> {
+pub(super) fn datasets(root: &Fake) -> std::collections::BTreeMap<String, dataset::Dataset> {
     dataset::list(root.reading(&Query::DatasetList).capture()).unwrap()
 }
 
@@ -64,12 +64,12 @@ fn plan(root: &Fake, changes: &[(&str, Option<Export>)]) -> ExportPlan {
     ExportPlan::inspect(&reading, &changes).unwrap()
 }
 
-async fn send(root: &Fake, grants: &Grants, read_only: bool, op: ShareOp) -> Response {
+pub(super) async fn send(root: &Fake, grants: &Grants, read_only: bool, op: ShareOp) -> Response {
     let body = serde_json::to_vec(&ShareRequest::new(op)).unwrap();
     helper::handle(root, read_only, grants, &body).await
 }
 
-fn grants() -> Grants {
+pub(super) fn grants() -> Grants {
     granted(Some(&media())).with_shares(true)
 }
 
@@ -77,7 +77,7 @@ async fn apply(root: &Fake, plan: &ExportPlan) -> Response {
     send(root, &grants(), false, ShareOp::Exports(plan.clone())).await
 }
 
-fn ran(root: &Fake) -> Vec<String> {
+pub(super) fn ran(root: &Fake) -> Vec<String> {
     let commands = root.commands().into_iter();
     commands.map(|mut command| command.remove(0)).collect()
 }

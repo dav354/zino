@@ -9,15 +9,16 @@ test("a share leads to its dataset and back to all shares", async ({
   await all.click();
   await expect(all).toHaveAttribute("aria-current", "page");
   const main = page.locator("main");
-  await expect(main.locator("tbody tr")).toHaveCount(7);
-  await main.getByRole("columnheader", { name: "State" }).click();
-  await expect(main.locator("tbody tr").first()).toContainText("Active");
+  const shares = main.locator('[data-section="shares"]');
+  await expect(shares.locator("tbody tr")).toHaveCount(7);
+  await shares.getByRole("columnheader", { name: "State" }).click();
+  await expect(shares.locator("tbody tr").first()).toContainText("Active");
   await main.getByRole("link", { name: "demo-media/photos" }).click();
   await expect(page).toHaveURL("/datasets/demo-media/photos?tab=sharing");
   await expect(main.locator("tbody tr")).toHaveCount(1);
   await expect(main.locator("tbody tr")).toContainText("alex (write)");
   await page.goBack();
-  await expect(main.locator("tbody tr")).toHaveCount(7);
+  await expect(shares.locator("tbody tr")).toHaveCount(7);
 });
 
 const vault = "/datasets/demo-media/vault?tab=sharing";
@@ -66,7 +67,7 @@ test("an export goes through the form, the draft and the review", async ({
   await page.goto("/shares");
   const row = page.locator("main tbody tr").filter({ hasText: path });
   await expect(row).toContainText("Zino");
-  const remove = row.getByRole("button", { name: `Stop exporting ${path}` });
+  const remove = row.getByRole("button", { name: `Remove NFS share ${path}` });
   await remove.click();
   await close();
   await draft.getByRole("button", { name: "Discard" }).click();
@@ -84,6 +85,7 @@ test("an export goes through the form, the draft and the review", async ({
 test("the owner of a top directory is chosen by name", async ({ page }) => {
   const dialog = page.getByRole("dialog");
   await page.goto(vault);
+  await page.locator("#more-sharing summary").click();
   await page.getByRole("link", { name: "Owner and permissions…" }).click();
   await dialog.locator('[name="owner"]').selectOption("alex (1000)");
   await dialog.locator('[name="group"]').selectOption("family (1100)");
@@ -96,9 +98,92 @@ test("the owner of a top directory is chosen by name", async ({ page }) => {
   );
   await dialog.getByRole("button", { name: "Apply" }).click();
   await expect(dialog.locator("h1")).toHaveText("Done: change owner");
-  await dialog.getByRole("link", { name: "Close" }).click();
+  await page.goto(vault);
+  await page.locator("#more-sharing summary").click();
   await page.getByRole("link", { name: "Owner and permissions…" }).click();
   await expect(dialog).toContainText(
     "Now: owner alex (1000), group family (1100), mode 2770",
   );
+});
+
+test("a Samba share names its accounts, and a new name ends the old share", async ({
+  page,
+}) => {
+  const problems = [];
+  page.on("pageerror", (error) => problems.push(String(error)));
+  const dialog = page.getByRole("dialog");
+  const apply = async (heading) => {
+    await dialog.getByRole("button", { name: "Apply" }).click();
+    await expect(dialog.locator("h1")).toHaveText(heading);
+    await dialog.getByRole("link", { name: "Close" }).click();
+  };
+  await page.goto("/datasets/demo-media/downloads?tab=sharing");
+  await page.getByRole("link", { name: "Share over SMB…" }).click();
+  await expect(dialog.getByLabel("Name")).toHaveValue("downloads");
+  await dialog.getByLabel("Name").fill("photos");
+  await dialog.getByLabel("alex").selectOption("read and write");
+  await dialog.getByLabel("Group family").selectOption("read");
+  await expect(dialog.locator("[data-live-command]")).toContainText(
+    "valid users = @family alex",
+  );
+  const save = dialog.getByRole("button", { name: "Save in the draft" });
+  await save.click();
+  await expect(dialog.getByRole("alert")).toContainText(
+    "Another Samba file already defines the share photos.",
+  );
+  await expect(dialog.getByLabel("alex")).toHaveValue("write");
+  await dialog.getByLabel("Name").fill("downloads");
+  await save.click();
+  await dialog.getByRole("button", { name: "Review changes" }).click();
+  await expect(dialog.locator("[data-difference]")).toContainText(
+    "+ [downloads]",
+  );
+  await expect(dialog.locator("[data-state]")).toContainText(
+    "alex may write to the share downloads",
+  );
+  await apply("Done: change SMB shares");
+
+  const row = page.locator("main tbody tr");
+  await expect(row).toContainText("@family (read), alex (write)");
+  await row.getByRole("link", { name: "Change SMB share" }).click();
+  await dialog.getByLabel("Name").fill("Files");
+  await save.click();
+  await dialog.getByRole("button", { name: "Review changes" }).click();
+  await expect(dialog.locator("[data-state]")).toContainText(
+    "Disconnects 10.20.0.15 from downloads.",
+  );
+  await apply("Done: change SMB shares");
+  await expect(row).toContainText("Files");
+  await expect(row).toHaveCount(1);
+
+  await row.getByRole("button", { name: "Remove SMB share Files" }).click();
+  await dialog.getByRole("button", { name: "Review changes" }).click();
+  await apply("Done: change SMB shares");
+  await expect(page.locator("main")).toContainText(
+    "This dataset is not shared.",
+  );
+  expect(problems).toEqual([]);
+});
+
+test("an SMB password is set in the dialog", async ({ page }) => {
+  const dialog = page.getByRole("dialog");
+  await page.goto("/shares");
+  const accounts = page.locator('[data-section="smb-accounts"]');
+  const kim = accounts.locator("tbody tr").filter({ hasText: "kim" });
+  await expect(kim).toContainText("Disabled");
+  await kim.getByRole("button", { name: "Set SMB password of kim" }).click();
+  const password = dialog.getByLabel("Password", { exact: true });
+  await password.fill("long enough");
+  await dialog.getByLabel("Repeat password").fill("long enough");
+  await dialog.getByRole("button", { name: "Apply" }).click();
+  await expect(dialog.locator("h1")).toHaveText("Done: set SMB password");
+  await dialog.getByRole("link", { name: "Close" }).click();
+  await expect(kim).toContainText("Active");
+  // Back to what the other tests expect.
+  await kim.locator("summary").click();
+  await kim.getByRole("button", { name: "Disable" }).click();
+  await dialog.getByRole("button", { name: "Apply" }).click();
+  await expect(dialog.locator("h1")).toHaveText("Done: disable SMB account");
+  await dialog.getByRole("link", { name: "Close" }).click();
+  await expect(kim).toContainText("Disabled");
 });

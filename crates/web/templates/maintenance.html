@@ -13,10 +13,10 @@
 <p>{{ message }}</p>
 {% endif %} {% if let Some(warning) = outcome.warning %}
 <p class="warning" role="note"><strong>Warning:</strong> {{ warning }}</p>
-{% endif %} {% if let Some((file, lines)) = outcome.difference %}
+{% endif %} {% for (file, lines) in outcome.differences %}
 <p>Changes of <code>{{ file }}</code>:</p>
 <pre data-difference>{{ lines }}</pre>
-{% endif %} {% if let Some(command) = outcome.command %}
+{% endfor %} {% if let Some(command) = outcome.command %}
 <p>Native command:</p>
 <pre data-command>{{ command }}</pre>
 {% endif %} {% if !outcome.state.is_empty() %}
@@ -42,21 +42,21 @@
   /></label>
   {% endif %} {% if outcome.repeat_passphrase %}
   <label
-    ><span>Passphrase</span>
+    ><span>{{ outcome.secret.0|capitalize }}</span>
     <input
       type="password"
       name="passphrase"
       required
-      minlength="8"
+      minlength="{{ outcome.secret.1 }}"
       autocomplete="new-password"
   /></label>
   <label
-    ><span>Repeat passphrase</span>
+    ><span>Repeat {{ outcome.secret.0 }}</span>
     <input
       type="password"
       name="repeat_passphrase"
       required
-      minlength="8"
+      minlength="{{ outcome.secret.1 }}"
       autocomplete="new-password"
   /></label>
   {% else if outcome.passphrase %}

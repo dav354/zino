@@ -18,6 +18,10 @@ On 2026-12-24 with two Debian 13 guests, Samba 4.22.11, nfs-utils 2.8.3 and Open
 | NFS clients see mounted descendants as empty directories unless `crossmnt` is set.                                                                                                                    | Offer it as a choice and explain it.                                                         |
 | `exportfs -ra` ends with 1 while an exported path is missing.                                                                                                                                         | Do not destroy a filesystem with a managed share.                                            |
 | `smbpasswd -s` accepts an empty password as root and ignores the minimum length. It leaves the Linux password alone, even with `unix password sync`.                                                  | Zino refuses an empty password and one below the native minimum length.                      |
+| `smbpasswd -a` also enables a disabled entry. A password of more than 254 bytes fails; umlauts, spaces and `%` work.                                                                                  | The review says that the account can sign in again.                                          |
+| An open SMB connection survives a disabled entry and a new password.                                                                                                                                  | The review says so.                                                                          |
+| Samba creates files that only their owner may write, whatever the directory allows. `inherit permissions = yes` takes the permissions of the directory instead.                                       | Every managed SMB share sets it, so that several writers can change the same files.          |
+| An include in the middle of `[global]` takes the global lines after it into the last share of the included file. At the end of `smb.conf` it changes nothing else, and its file may be missing.       | The shown command appends it. Zino refuses shares that would change another section.         |
 | With `sharenfs` in use, OpenZFS reloads every export when it unmounts a filesystem: saved ones become active, unsaved ones are dropped.                                                               | The active exports can change without Zino, so compare them right before and after applying. |
 | Two entries for one path and client: the server ignores one, and `exportfs` ends with 1.                                                                                                              | Both are shown as a conflict, and Zino never writes the second.                              |
 | The exit status of `exportfs -ra` is no evidence: it skips a host name it cannot resolve and ends with 0, and ends with 1 for a missing path although the others load.                                | Decide by the active exports alone and name the refused clients.                             |
@@ -36,6 +40,7 @@ On 2026-12-24 with two Debian 13 guests, Samba 4.22.11, nfs-utils 2.8.3 and Open
    read only = yes
    valid users = anna ben
    write list = anna
+   inherit permissions = yes
    root preexec = /usr/bin/mountpoint -q /srv/media
    root preexec close = yes
 ```

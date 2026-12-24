@@ -98,6 +98,18 @@ Write this command into sudoers as well. **Export over NFS** on the **Sharing** 
 
 Zino writes only `/etc/exports.d/zino.exports`. The exports work without it, and refuse access while their filesystem is not mounted. After a change by hand, Zino shows the file but leaves it alone. Exports from other files and from `sharenfs` stay view-only. A filesystem cannot be destroyed while Zino exports it. The draft ends with `serve`.
 
+### SMB shares
+
+The same grant covers SMB shares. Samba reads them only after one line at the end of `smb.conf`, which Zino never writes itself; the page shows the command. **Share over SMB** on the **Sharing** tab asks for a name and what each account and group may do. The share joins the same draft. Before anything changes, the helper lets Samba check its whole configuration with the new shares. Apply disconnects the clients of changed and removed shares, and the review names them. Zino writes only `/etc/samba/zino.conf`.
+
+Samba keeps its own passwords, apart from those of Linux. `--smb-users` allows setting, disabling, enabling and removing them under **Shares**:
+
+```sh
+sudo /usr/local/bin/zino helper --datasets tank/media --shares --smb-users
+```
+
+This applies to every account for people on the host, not only to those of one dataset, and never to root or system accounts. Zino asks for the password with Apply and keeps it nowhere. An open connection outlives a disabled account and a new password.
+
 **Owner and permissions** changes the top directory only, never the files in it. It refuses a directory with POSIX ACLs.
 
 Zino never enables a pool feature. `zino plan` covers scrub, TRIM, snapshots, `set` and `inherit`; everything else is browser-only.

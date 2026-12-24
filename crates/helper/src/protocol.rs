@@ -1,6 +1,6 @@
 //! The request and response types on the helper socket.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -12,7 +12,7 @@ use zino_core::change::{
 use zino_core::dataset::{Compare, Comparison, RestoreInput, RestorePlan, RestoreReview};
 use zino_core::maintenance::{Observed, Op};
 use zino_core::reason::Reason;
-use zino_core::share::ExportPlan;
+use zino_core::share::{AccountPlan, Connection, ExportPlan, SmbAccounts, SmbPlan};
 use zino_core::smart::Smart;
 
 pub const VERSION: u32 = 1;
@@ -92,8 +92,23 @@ pub enum ShareOp {
     Scope,
     /// Replace Zino's exports and load them.
     Exports(ExportPlan),
+    /// Replace Zino's Samba shares, load them and disconnect the clients of changed ones.
+    Samba(SmbPlan),
+    /// Who uses Zino's Samba shares now.
+    Connections,
     /// Change owner, group and mode of a top directory.
     Directory(Directory),
+    /// Which accounts can sign in over SMB.
+    Accounts,
+    /// Change one of them.
+    Account(WithPassphrase<AccountPlan>),
+}
+
+impl ShareOp {
+    /// Readings go without the write lock.
+    pub(super) fn writes(&self) -> bool {
+        !matches!(self, Self::Scope | Self::Connections | Self::Accounts)
+    }
 }
 
 impl ShareRequest {
@@ -292,8 +307,10 @@ pub enum Payload {
     /// The verified size of a published restore.
     Restored(u64),
     Job(Option<Job>),
-    /// The exports that the NFS server did not take.
+    /// The exports or shares that the server did not take.
     Refused(Vec<String>),
+    Connections(BTreeSet<Connection>),
+    Accounts(SmbAccounts),
 }
 
 /// One answer: a refusal reason or success, and exactly one payload (ADR 0022).

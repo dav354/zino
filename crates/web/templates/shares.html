@@ -1,3 +1,67 @@
 {% extends "layout.html" %} {% block main %}
 <h1>Shares</h1>
-{{ shares|safe }} {% endblock %}
+{{ shares|safe }} {% if let Some(accounts) = accounts %}
+<h2>SMB accounts</h2>
+{% if !accounts.rows.is_empty() %}
+<table data-sortable data-section="smb-accounts">
+  <thead>
+    <tr>
+      <th>Account</th>
+      <th>State</th>
+      {% if accounts.changes %}
+      <th data-unsorted><span class="visually-hidden">Actions</span></th>
+      {% endif %}
+    </tr>
+  </thead>
+  <tbody>
+    {% for row in accounts.rows %}
+    <tr>
+      <td>{{ row.name }}</td>
+      <td class="{{ row.state.class }}">{{ row.state.text }}</td>
+      {% if accounts.changes %}
+      <td class="actions">
+        <form
+          method="post"
+          action="/shares/account"
+          hx-boost="true"
+          hx-target="#dialog-body"
+          hx-push-url="false"
+        >
+          <input type="hidden" name="name" value="{{ row.name }}" />
+          <button
+            type="submit"
+            name="action"
+            value="set_password"
+            id="password:{{ row.name }}"
+            aria-haspopup="dialog"
+            aria-label="Set SMB password of {{ row.name }}"
+          >
+            Set password…
+          </button>
+          {% if !row.more.is_empty() %}
+          <details class="menu" id="more:{{ row.name }}">
+            <summary aria-label="More for {{ row.name }}">More</summary>
+            <div>
+              {% for (action, label) in row.more %}
+              <button
+                type="submit"
+                name="action"
+                value="{{ action }}"
+                aria-haspopup="dialog"
+              >
+                {{ label }}
+              </button>
+              {% endfor %}
+            </div>
+          </details>
+          {% endif %}
+        </form>
+      </td>
+      {% endif %}
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endif %} {% if let Some(note) = accounts.note %}
+<p class="hint">{{ note }}</p>
+{% endif %} {% endif %} {% endblock %}

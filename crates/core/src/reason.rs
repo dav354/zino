@@ -63,9 +63,17 @@ pub enum Reason {
     NotShared,
     /// The helper runs without `--shares`.
     SharesNotGranted,
+    /// The helper runs without `--smb-users`.
+    AccountsNotGranted,
+    /// Root, a part of the system or no account at all.
+    NoPerson,
+    /// Too short for Samba's own policy, or too long for `smbpasswd`.
+    PasswordRefused,
     /// The NFS server did not take every export; the former file is back.
     ExportRefused,
-    /// The same, but the former exports did not come back completely.
+    /// Samba cannot use the new shares; the former file is back.
+    SharesRefused,
+    /// The same as one of these two, but the former shares did not come back completely.
     SharesNotRestored,
     /// Zino exports the filesystem.
     Shared,

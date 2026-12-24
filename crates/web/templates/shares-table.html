@@ -1,6 +1,17 @@
-{% if export.is_some() || directory.is_some() %}
+{% if smb.is_some() || export.is_some() || directory.is_some() %}
 <div class="toolbar" role="group" aria-label="Sharing">
-  {% if let Some(href) = export %}
+  {% if let Some(href) = smb %}
+  <a
+    class="button"
+    id="action-smb"
+    href="{{ href }}"
+    aria-haspopup="dialog"
+    hx-boost="true"
+    hx-target="#dialog-body"
+    hx-push-url="false"
+    >Share over SMB…</a
+  >
+  {% endif %} {% if let Some(href) = export %}
   <a
     class="button"
     id="action-export"
@@ -12,16 +23,20 @@
     >Export over NFS…</a
   >
   {% endif %} {% if let Some(href) = directory %}
-  <a
-    class="button"
-    id="action-directory"
-    href="{{ href }}"
-    aria-haspopup="dialog"
-    hx-boost="true"
-    hx-target="#dialog-body"
-    hx-push-url="false"
-    >Owner and permissions…</a
-  >
+  <details class="menu" id="more-sharing">
+    <summary>More</summary>
+    <div>
+      <a
+        id="action-directory"
+        href="{{ href }}"
+        aria-haspopup="dialog"
+        hx-boost="true"
+        hx-target="#dialog-body"
+        hx-push-url="false"
+        >Owner and permissions…</a
+      >
+    </div>
+  </details>
   {% endif %}
 </div>
 {% endif %} {% for note in notes %}
@@ -71,27 +86,31 @@
         {% if let Some(href) = row.edit %}
         <a
           class="button"
-          id="change:{{ row.path }}"
+          id="change:{{ row.protocol }}:{{ row.path }}:{{ row.name }}"
           href="{{ href }}"
           aria-haspopup="dialog"
-          aria-label="Change the export of {{ row.path }}"
+          aria-label="Change {{ row.protocol }} share of {{ row.path }}"
           hx-target="#dialog-body"
           hx-push-url="false"
           >Change…</a
         >
-        {% endif %} {% if let Some(path) = row.remove %}
+        {% endif %} {% if let Some(remove) = row.remove %}
         <form
           method="post"
-          action="/shares/remove"
+          action="{{ remove.action }}"
           hx-target="#dialog-body"
           hx-push-url="false"
         >
-          <input type="hidden" name="path" value="{{ path }}" />
+          <input
+            type="hidden"
+            name="{{ remove.field }}"
+            value="{{ remove.value }}"
+          />
           <button
             type="submit"
-            id="remove:{{ path }}"
+            id="remove:{{ row.protocol }}:{{ remove.value }}"
             aria-haspopup="dialog"
-            aria-label="Stop exporting {{ path }}"
+            aria-label="Remove {{ row.protocol }} share {{ remove.value }}"
           >
             Remove
           </button>

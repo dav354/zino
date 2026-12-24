@@ -31,6 +31,8 @@ pub enum Kind {
     Compare,
     Files,
     Shares,
+    /// Who can sign in over SMB.
+    Accounts,
 }
 
 /// What a helper refusal or failure means for the operator.
@@ -43,6 +45,15 @@ pub(crate) fn reason(reason: Reason, kind: Kind) -> &'static str {
         }
         (Reason::Stale, Shares) => {
             "The shares or their filesystems changed after the preview. Nothing ran. Review it again."
+        }
+        (Reason::Stale, Accounts) => {
+            "The account changed after the preview. Nothing ran. Review it again."
+        }
+        (Reason::CommandFailed, Accounts) => {
+            "Samba did not take the change. Check the account before trying again."
+        }
+        (Reason::Unsupported, Accounts) => {
+            "Samba does not keep these passwords on this host, so Zino cannot change them."
         }
         (Reason::Stale, _) => {
             "The dataset changed after the preview. Nothing ran. Review it again."
@@ -174,11 +185,23 @@ pub(crate) fn reason(reason: Reason, kind: Kind) -> &'static str {
         (Reason::SharesNotGranted, _) => {
             "The running helper was started without --shares. Nothing ran."
         }
+        (Reason::AccountsNotGranted, _) => {
+            "The running helper was started without --smb-users. Nothing ran."
+        }
+        (Reason::NoPerson, _) => {
+            "Only accounts of people can sign in over SMB, not root or those of the system. Nothing ran."
+        }
+        (Reason::PasswordRefused, _) => {
+            "The password is shorter than Samba allows or longer than 254 bytes. Nothing ran."
+        }
         (Reason::ExportRefused, _) => {
             "The NFS server did not take every export. The former exports are back."
         }
+        (Reason::SharesRefused, _) => {
+            "Samba cannot use the new shares. The former ones are still in place."
+        }
         (Reason::SharesNotRestored, _) => {
-            "The NFS server did not take every export, and the former ones did not come back completely. Check /etc/exports.d/zino.exports and run exportfs -ra."
+            "The server did not take the change, and the former shares did not come back completely. Check /etc/exports.d/zino.exports and /etc/samba/zino.conf."
         }
         (Reason::Shared, _) => "Zino shares this filesystem. Remove its share first. Nothing ran.",
         (Reason::WrongPeer, _) => "The helper serves a different account.",
@@ -200,6 +223,8 @@ pub fn helper_command(kind: Kind, target: &str) -> String {
         Kind::Maintenance => "sudo zino helper".into(),
         Kind::Shares if target.is_empty() => "sudo zino helper --datasets DATASET --shares".into(),
         Kind::Shares => format!("sudo zino helper --datasets {} --shares", quote(target)),
+        // They belong to the host, not to a dataset.
+        Kind::Accounts => "sudo zino helper --datasets DATASET --shares --smb-users".into(),
         _ => format!("sudo zino helper --datasets {}", quote(target)),
     }
 }

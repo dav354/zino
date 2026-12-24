@@ -1,10 +1,10 @@
 //! What the NAS shares: a few of each origin, and one with a mistake.
 
-use super::Exports;
+use super::{Exports, Samba};
 use zino_core::share::{EXPORTS, Files};
 
 /// Set up by hand. `private` is locked, so its unguarded share shows an empty directory.
-pub(super) const SAMBA: &str = "\
+const SAMBA: &str = "\
 [global]
 \tserver role = standalone server
 
@@ -21,7 +21,15 @@ pub(super) const SAMBA: &str = "\
 \tpath = /srv/media/private
 \tread only = No
 \tvalid users = kim
+\tinclude = /etc/samba/zino.conf
 ";
+
+/// One client with two sessions, and one that uses a share of someone else.
+pub(super) const CONNECTIONS: &str = r#"{"tcons": {
+    "1": {"service": "downloads", "machine": "10.20.0.15"},
+    "2": {"service": "downloads", "machine": "10.20.0.15"},
+    "3": {"service": "photos", "machine": "10.20.0.16"}
+}}"#;
 
 pub(super) const USERS: &str = "\
 root:x:0:0:root:/root:/bin/bash
@@ -52,6 +60,16 @@ const ACTIVE: &str = "\
 /srv/media/library/series\t10.20.0.0/24(ro,sync,root_squash,mountpoint,sec=sys)
 /srv/media/exchange\t10.20.0.0/24(rw,sync,root_squash,sec=sys)
 ";
+
+pub(super) fn samba() -> Samba {
+    let mut samba = Samba::new(SAMBA);
+    // Kim could sign in once.
+    for (name, enabled) in [("alex", true), ("kim", false)] {
+        let entry = (enabled, "their secret".into());
+        samba.accounts.insert(name.into(), entry);
+    }
+    samba
+}
 
 pub(super) fn exports() -> Exports {
     let files = Files {

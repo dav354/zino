@@ -5,6 +5,7 @@ pub mod helper;
 pub mod lab;
 pub mod nas;
 pub mod router;
+pub mod samba;
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Mutex;

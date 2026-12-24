@@ -1,4 +1,4 @@
-//! The forms for an export and for the owner of a top directory.
+//! The forms for shares and for the owner of a top directory.
 
 use askama::Template;
 use axum::http::StatusCode;
@@ -11,7 +11,7 @@ use crate::workflow::shares::Accounts;
 use zino_core::accounts::Names;
 use zino_core::change::Owner;
 use zino_core::discovery::Discovery;
-use zino_core::share::{Access, Export};
+use zino_core::share::{Access, Export, SmbShare};
 
 /// A box to tick with its consequence.
 struct Check {
@@ -76,6 +76,92 @@ impl ExportForm {
     }
 }
 
+struct AccountRow {
+    who: String,
+    label: String,
+    rights: Vec<Choice>,
+}
+
+pub(crate) struct SmbForm {
+    dataset: String,
+    /// The name before the change; empty for a new share.
+    share: String,
+    name: String,
+    path: String,
+    accounts: Vec<AccountRow>,
+    problem: Option<Problem>,
+}
+
+impl SmbForm {
+    pub(crate) fn new(
+        dataset: &str,
+        former: &str,
+        share: &SmbShare,
+        accounts: &Accounts,
+        problem: Option<Problem>,
+    ) -> Self {
+        let people = |names: &Names| {
+            let ids = names.people().into_iter().filter(|id| *id != 0);
+            let names = ids.filter_map(|id| names.name(id).map(str::to_owned));
+            names.collect::<Vec<_>>()
+        };
+        let mut offered = people(&accounts.users);
+        // The group that only holds its own account says nothing new.
+        let groups = people(&accounts.groups).into_iter();
+        let groups: Vec<_> = groups.filter(|name| !offered.contains(name)).collect();
+        offered.extend(groups.into_iter().map(|name| format!("@{name}")));
+        for access in &share.accounts {
+            if !offered.contains(&access.who) {
+                offered.push(access.who.clone());
+            }
+        }
+        let row = |who: String| {
+            let now = share.accounts.iter().find(|access| access.who == who);
+            let now = now.map_or("none", |a| if a.write { "write" } else { "read" });
+            AccountRow {
+                label: match who.strip_prefix('@') {
+                    Some(group) => format!("Group {group}"),
+                    None => who.clone(),
+                },
+                rights: listed(now, rights()),
+                who,
+            }
+        };
+        Self {
+            dataset: dataset.into(),
+            share: former.into(),
+            name: share.name.clone(),
+            path: share.path.clone(),
+            accounts: offered.into_iter().map(row).collect(),
+            problem,
+        }
+    }
+}
+
+#[derive(Template)]
+#[template(path = "smb.html")]
+struct SmbPage<'a> {
+    frame: Frame<'a>,
+    nav: Vec<Branch>,
+    step: Option<Step>,
+    form: SmbForm,
+}
+
+pub(crate) fn smb(
+    found: &Discovery,
+    frame: Frame<'_>,
+    status: StatusCode,
+    form: SmbForm,
+) -> Response {
+    let page_data = SmbPage {
+        nav: nav(found, Some(&form.dataset), false),
+        step: Some(Step::Configure),
+        form,
+        frame,
+    };
+    page(status, &page_data)
+}
+
 #[derive(Template)]
 #[template(path = "export.html")]
 struct ExportPage<'a> {
@@ -127,13 +213,17 @@ fn right(bits: u32) -> Vec<Choice> {
         bits if bits & 4 != 0 => "read",
         _ => "none",
     };
+    listed(chosen, rights())
+}
+
+fn rights() -> Vec<(String, String)> {
     let options = [
         ("write", "read and write"),
         ("read", "read"),
         ("none", "no access"),
     ];
     let options = options.map(|(value, label)| (value.to_owned(), label.to_owned()));
-    listed(chosen, options.into())
+    options.into()
 }
 
 impl DirectoryForm {

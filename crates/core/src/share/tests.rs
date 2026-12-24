@@ -1,7 +1,7 @@
 use super::*;
 use crate::dataset::{Property, Source};
 
-fn filesystem(at: &str, mounted: bool) -> Dataset {
+pub(super) fn filesystem(at: &str, mounted: bool) -> Dataset {
     Dataset {
         guid: 1,
         used_bytes: 0,
@@ -257,27 +257,34 @@ fn samba_shares_name_who_may_do_what() {
 
 #[test]
 fn zinos_samba_file_decides_what_is_managed() {
-    let own = "[Open]\n   path = /srv/open\n   guest ok = yes\n   write list = anna\n[later]\n   path = /srv/later\n";
-    let shares = smb::shares(SAMBA, own, true);
-    assert_eq!(
-        (shares[2].origin, shares[2].state),
-        (Origin::Managed, State::Active)
-    );
-    // Without the include Samba does not know it.
-    assert_eq!(
-        (shares[3].origin, shares[3].state),
-        (Origin::Managed, State::Inactive)
-    );
-    for other in [
-        own.replace("/srv/open", "/srv/other"),
-        own.replace("anna", "ben"),
-    ] {
-        assert_eq!(
-            smb::shares(SAMBA, &other, true)[2].origin,
-            Origin::Conflict,
-            "{other}"
+    let share = |name: &str, who: &str| samba::SmbShare {
+        name: name.into(),
+        path: format!("/srv/{name}"),
+        accounts: vec![Access {
+            who: who.into(),
+            write: true,
+        }],
+    };
+    let own = |who| samba::write_shares(&[share("later", "ben"), share("Open", who)]);
+    let effective = samba::write_shares(&[share("open", "anna")]).replace("/open", "/Open");
+    let seen = |own: &str| {
+        let shares = smb::shares(&effective, own, true);
+        assert!(
+            shares
+                .iter()
+                .all(|s| s.file.is_some() == (s.origin != Origin::Conflict))
         );
-    }
+        let seen = shares.iter().map(|s| (s.origin, s.state));
+        <[_; 2]>::try_from(seen.collect::<Vec<_>>()).unwrap()
+    };
+    // Without the include Samba does not know the second one.
+    let both = |origin| [(origin, State::Active), (origin, State::Inactive)];
+    assert_eq!(seen(&own("anna")), both(Origin::Managed));
+    let edited = format!("{}# my own line\n", own("anna"));
+    assert_eq!(seen(&edited), both(Origin::Edited));
+    assert_eq!(seen(&own("ben"))[0].0, Origin::Conflict);
+    let moved = own("anna").replace("/srv/Open", "/srv/other");
+    assert_eq!(seen(&moved)[0].0, Origin::Conflict);
 }
 
 #[test]
@@ -364,7 +371,7 @@ impl Host {
 
     fn refusal(&self, changes: &Changes) -> String {
         match self.plan(changes) {
-            Err(Refused::Export(why)) => why,
+            Err(Refused::Wanted(why)) => why,
             other => panic!("{other:?}"),
         }
     }
@@ -580,13 +587,13 @@ fn clients_have_one_spelling() {
         ),
         ("a/24", "a/24 is not an address, a network or a host name."),
     ] {
-        assert_eq!(plan(&[who]), Err(Refused::Export(why.into())), "{who:?}");
+        assert_eq!(plan(&[who]), Err(Refused::Wanted(why.into())), "{who:?}");
     }
     let long = format!("{}.lan", "a".repeat(250));
     assert!(plan(&[&long]).is_err());
     assert!(plan(&[&long[1..]]).is_ok());
     let refusal = |who: &[&str]| match plan(who) {
-        Err(Refused::Export(why)) => why,
+        Err(Refused::Wanted(why)) => why,
         other => panic!("{other:?}"),
     };
     assert_eq!(refusal(&["nas", "nas"]), "nas is listed twice.");

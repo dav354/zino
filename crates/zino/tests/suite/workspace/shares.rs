@@ -58,7 +58,7 @@ async fn shares_name_their_origin_access_and_state() {
 }
 
 /// The text of every cell of a table row.
-fn cells(row: &str) -> Vec<String> {
+pub(super) fn cells(row: &str) -> Vec<String> {
     let cells = row.split("<td").skip(1).map(|cell| {
         let cell = cell.split_once('>').unwrap().1;
         let cell = cell.split("</td>").next().unwrap();
@@ -111,32 +111,32 @@ impl Site {
             .exports(|server| (server.own().map(str::to_owned), server.active().to_owned()))
     }
 
-    async fn save(&self, form: &str) -> String {
+    pub(super) async fn save(&self, form: &str) -> String {
         let (status, page) = self.post("/shares/export", form).await;
         assert_eq!(status, StatusCode::OK, "{page}");
         assert!(page.contains("Saved in the draft"), "{page}");
         page
     }
 
-    async fn review(&self) -> String {
+    pub(super) async fn review(&self) -> String {
         let (status, page) = self.post("/shares/review", "").await;
         assert_eq!(status, StatusCode::OK, "{page}");
         page
     }
 
-    async fn apply(&self, review: &str) -> (StatusCode, String) {
+    pub(super) async fn apply(&self, review: &str) -> (StatusCode, String) {
         let plan = format!("plan={}", plan_id(review));
         self.post("/shares/apply", &plan).await
     }
 
     /// Whether every page still asks to review the draft.
-    async fn drafts(&self) -> bool {
+    pub(super) async fn drafts(&self) -> bool {
         self.get("/").await.1.contains(r#"aria-label="Draft""#)
     }
 }
 
 /// The removed and added lines of a review.
-fn difference(page: &str) -> Vec<&str> {
+pub(super) fn difference(page: &str) -> Vec<&str> {
     let lines = page.split("<pre data-difference>").nth(1).unwrap();
     lines
         .split("</pre>")
@@ -407,6 +407,17 @@ async fn the_owner_of_a_top_directory_is_reviewed_by_name() {
         form.matches(&option).count()
     };
     assert_eq!((chosen(&form, "read"), chosen(&form, "0")), (2, 2));
+    for (value, label) in [
+        ("write", "read and write"),
+        ("read", "read"),
+        ("none", "no access"),
+    ] {
+        let option = format!(r#"<option value="{value}""#);
+        let options = form.split(&option).skip(1);
+        let shown = options.map(|rest| rest.split_once('>').unwrap().1.trim_start());
+        let shown: Vec<_> = shown.map(|text| text.starts_with(label)).collect();
+        assert_eq!(shown, [true, true], "{value}");
+    }
     assert_eq!(form.matches(r#"<option value="0""#).count(), 2);
 
     let same = format!("{PHOTOS}&owner=0&group=0&group_right=read&others_right=read");

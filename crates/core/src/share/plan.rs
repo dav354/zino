@@ -7,12 +7,14 @@ use std::net::IpAddr;
 use serde::{Deserialize, Serialize};
 
 use super::nfs::{self, Client, parse};
+use super::smb::sections;
 use super::{Access, Files, OWN_EXPORTS, Origin, State, place};
 use crate::change::Target;
 use crate::dataset::{Dataset, Sharing};
 use crate::zpool::ReadError;
 
-const HEADER: &str = "# Written by Zino. It does not touch this file after a change by hand.\n";
+pub(super) const HEADER: &str =
+    "# Written by Zino. It does not touch this file after a change by hand.\n";
 
 /// One filesystem for one or more clients.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -71,7 +73,7 @@ impl Export {
 }
 
 /// Whether a file for shares can hold this path without a special meaning.
-fn shareable(path: &str) -> bool {
+pub(super) fn shareable(path: &str) -> bool {
     path.starts_with('/')
         && !path
             .chars()
@@ -207,8 +209,10 @@ pub enum Refused {
     Foreign,
     /// Nothing differs from the saved exports.
     Unchanged,
-    /// The wanted export is not possible, and why.
-    Export(String),
+    /// Samba does not read Zino's file.
+    NotIncluded,
+    /// What is wanted is not possible, and why.
+    Wanted(String),
 }
 
 impl ExportPlan {
@@ -236,12 +240,12 @@ impl ExportPlan {
             match wanted {
                 Some(export) => {
                     if export.path != *path {
-                        return Err(Refused::Export("The export names another path.".into()));
+                        return Err(Refused::Wanted("The export names another path.".into()));
                     }
-                    export.check().map_err(Refused::Export)?;
+                    export.check().map_err(Refused::Wanted)?;
                     let (name, _) = at
                         .filter(|(_, mounted)| *mounted)
-                        .ok_or_else(|| Refused::Export(unmounted(path)))?;
+                        .ok_or_else(|| Refused::Wanted(unmounted(path)))?;
                     free(reading, saved, name, path)?;
                     after.insert(path.clone(), export.clone());
                 }
@@ -366,12 +370,12 @@ fn clients(exports: &[Export]) -> Vec<(String, Client)> {
     nfs::flat(lines.collect())
 }
 
-fn unmounted(path: &str) -> String {
+pub(super) fn unmounted(path: &str) -> String {
     format!("No filesystem is mounted at {path}. Mount it first.")
 }
 
 /// The filesystem that OpenZFS mounts exactly there. Of several the mounted one counts.
-fn filesystem<'a>(reading: &Reading<'a>, path: &str) -> Option<(&'a str, bool)> {
+pub(super) fn filesystem<'a>(reading: &Reading<'a>, path: &str) -> Option<(&'a str, bool)> {
     let at = |(name, dataset): (&'a String, &'a Dataset)| {
         let (at, mounted) = place(dataset)?;
         (at == path).then_some((name.as_str(), mounted))
@@ -388,7 +392,7 @@ fn free(
     path: &str,
 ) -> Result<(), Refused> {
     if reading.native.get(name).is_some_and(|s| s.nfs != "off") {
-        return Err(Refused::Export(format!(
+        return Err(Refused::Wanted(format!(
             "OpenZFS already exports {name} through sharenfs. Turn that off first: zfs set sharenfs=off {name}"
         )));
     }
@@ -396,7 +400,7 @@ fn free(
         .iter()
         .find(|(file, text)| file != OWN_EXPORTS && parse(text).iter().any(|(at, _)| at == path));
     match other {
-        Some((file, _)) => Err(Refused::Export(format!("{file} already exports {path}."))),
+        Some((file, _)) => Err(Refused::Wanted(format!("{file} already exports {path}."))),
         None => Ok(()),
     }
 }
@@ -419,16 +423,21 @@ fn foreign(saved: &[(String, String)], active: &str) -> (Vec<String>, Vec<String
     (activated, ended)
 }
 
-/// Whether Zino's file exports what `dataset` holds. An unreadable file counts as a yes.
+/// Whether a file of Zino shares what `dataset` holds. An unreadable file counts as a yes.
 pub fn exported(files: &Files, datasets: &BTreeMap<String, Dataset>, dataset: &str) -> bool {
     let Some((path, _)) = datasets.get(dataset).and_then(place) else {
         return false;
     };
-    match &files.exports {
+    let smb = match &files.own_shares {
+        Ok(text) => sections(text).iter().any(|s| s.text("path") == path),
+        Err(_) => true,
+    };
+    let nfs = match &files.exports {
         Ok(files) => files
             .iter()
             .filter(|(file, _)| file == OWN_EXPORTS)
             .any(|(_, text)| parse(text).iter().any(|(at, _)| at == path)),
         Err(_) => true,
-    }
+    };
+    smb || nfs
 }

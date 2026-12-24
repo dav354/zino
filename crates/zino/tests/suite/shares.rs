@@ -76,7 +76,7 @@ fn facts<'s>(
 
 #[tokio::test]
 async fn every_source_of_the_guest_is_told_apart() {
-    use Origin::{Conflict, External, Managed, OpenZfs};
+    use Origin::{Conflict, Edited, External, Managed, OpenZfs};
     use Protocol::{Nfs, Smb};
     use State::{Active, Inactive, Unknown};
     let shares = shares("running").await;
@@ -103,7 +103,8 @@ async fn every_source_of_the_guest_is_told_apart() {
     let mut states: Vec<_> = both.iter().map(|(_, state, _)| *state).collect();
     states.sort_by_key(|state| *state == Inactive);
     assert_eq!(states, [Active, Inactive]);
-    assert_eq!(facts(Smb, "docs"), [(Managed, Active, Some("tank/docs"))]);
+    // Written by hand there.
+    assert_eq!(facts(Smb, "docs"), [(Edited, Active, Some("tank/docs"))]);
     assert_eq!(
         facts(Smb, "byhand"),
         [(External, Active, Some("tank/media"))]

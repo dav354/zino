@@ -231,7 +231,7 @@ pub async fn write(
     };
     command.args(args);
     if secret.is_some() {
-        // These commands print nothing there.
+        // What little these commands print ends up in the lock file.
         command.stdin(Stdio::piped()).stdout(held);
     }
     let Ok(mut child) = command.spawn() else {

@@ -121,6 +121,11 @@ for (const appearance of ["light", "dark"]) {
     await dialog.locator('[name="write"]').fill("10.20.0.15");
     await expect(dialog.locator("[data-live-command]")).toContainText("(rw,");
     await matches(dialog, "export");
+    await page.goto("/datasets/demo-media/downloads?tab=sharing");
+    await page.locator("#action-smb").click();
+    await dialog.getByLabel("alex").selectOption("write");
+    await expect(dialog.locator("[data-live-command]")).toContainText("alex");
+    await matches(dialog, "smb");
     await context.clearCookies();
     await page.goto("/login");
     // The name of the machine that runs the test is not part of the look.

@@ -468,6 +468,9 @@ legend {
 .actions form {
   display: inline;
 }
+.actions .menu {
+  display: inline-block;
+}
 details > .fields {
   margin-top: 0.5rem;
 }

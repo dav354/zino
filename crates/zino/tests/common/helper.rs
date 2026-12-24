@@ -10,12 +10,14 @@ use std::time::{Duration, Instant};
 use tokio::sync::oneshot;
 
 use super::exports::Exports;
+use super::samba::{INCLUDING, Samba};
 use super::{ok, stage};
 use zino_core::change::{Owner, Passphrase};
 use zino_core::dataset::{FileFacts, RestoreInput};
 use zino_core::query::{Query, Run};
 use zino_core::reason::Reason;
 use zino_core::share::Files;
+use zino_core::zpool::ReadError;
 use zino_helper::{Grant, Grants, Listen, Mounted, Peer, Publication, Root, Writing};
 
 type RestoreGate = (oneshot::Sender<()>, oneshot::Receiver<()>);
@@ -50,6 +52,7 @@ pub struct Fake {
     pub restore_gate: Mutex<Option<RestoreGate>>,
     pub published: Arc<AtomicU32>,
     pub exports: Mutex<Exports>,
+    pub samba: Mutex<Samba>,
     /// The top directory of every dataset.
     pub owner: Mutex<Owner>,
 }
@@ -77,6 +80,7 @@ impl Fake {
             restore_gate: Mutex::new(None),
             published: Arc::new(AtomicU32::new(0)),
             exports: Mutex::new(Exports::new(&[])),
+            samba: Mutex::new(Samba::new(INCLUDING)),
             owner: Mutex::new(Owner {
                 uid: 0,
                 gid: 0,
@@ -184,7 +188,9 @@ impl Root for Fake {
     }
 
     async fn share_files(&self) -> Files {
-        self.exports.lock().unwrap().files.clone()
+        let mut files = self.exports.lock().unwrap().files.clone();
+        files.own_shares = Ok(self.samba.lock().unwrap().own.clone().unwrap_or_default());
+        files
     }
 
     async fn replace_exports(&self, text: Option<String>) -> bool {
@@ -195,6 +201,27 @@ impl Root for Fake {
     async fn load_exports(&self, _: &Writing) -> bool {
         self.commands.lock().unwrap().push(vec!["load".into()]);
         self.exports.lock().unwrap().load()
+    }
+
+    async fn try_shares(&self, text: String) -> Result<String, ReadError> {
+        self.commands.lock().unwrap().push(vec!["try".into()]);
+        let tried = self.samba.lock().unwrap().with(&text);
+        tried.ok_or(ReadError::CommandFailed)
+    }
+
+    async fn replace_shares(&self, text: Option<String>) -> bool {
+        self.commands.lock().unwrap().push(vec!["replace".into()]);
+        self.samba.lock().unwrap().replace(text)
+    }
+
+    async fn load_shares(&self, closing: Vec<String>, _: &Writing) -> bool {
+        self.commands.lock().unwrap().push(vec!["load".into()]);
+        self.samba.lock().unwrap().load(closing)
+    }
+
+    async fn smbpasswd(&self, args: Vec<String>, secret: Option<&Passphrase>, _: &Writing) -> bool {
+        self.commands.lock().unwrap().push(args.clone());
+        self.samba.lock().unwrap().smbpasswd(&args, secret)
     }
 
     async fn set_owner(&self, place: Mounted, before: Owner, after: Owner) -> Result<(), Reason> {
@@ -251,6 +278,15 @@ impl Root for Fake {
 
     async fn read(&self, query: Query) -> Run {
         tokio::time::sleep(self.read_time).await;
+        if query == Query::Samba {
+            return self.samba.lock().unwrap().read();
+        }
+        if query == Query::SmbAccounts {
+            return self.samba.lock().unwrap().listed();
+        }
+        if query == Query::SmbMinimum {
+            return self.samba.lock().unwrap().minimum();
+        }
         let readings = self.readings.lock().unwrap();
         let one = match &query {
             Query::SettableOf(name) => Some((Query::Settable, name)),

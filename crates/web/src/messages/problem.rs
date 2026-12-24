@@ -17,6 +17,12 @@ pub(crate) fn access(access: &Access, kind: Kind, target: &str) -> String {
         Access::NotRunning if kind == Kind::Shares => format!(
             "No helper is running for your account. To change shares, start `{start}` in a second terminal."
         ),
+        Access::NotRunning if kind == Kind::Accounts => format!(
+            "No helper is running for your account. To change SMB accounts, start `{start}` in a second terminal."
+        ),
+        Access::Refused(Reason::AccountsNotGranted) => {
+            format!("The running helper does not change SMB accounts. Restart it with `{start}`.")
+        }
         Access::Refused(Reason::SharesNotGranted) => {
             format!("The running helper does not change shares. Restart it with `{start}`.")
         }
@@ -107,6 +113,12 @@ pub(crate) fn text(problem: &Problem, kind: Kind, target: &str) -> String {
         Problem::Missing => "This plan was already applied, belongs to another session or no longer exists. Nothing ran.".into(),
         Problem::JobEnded => "This work is not running any more.".into(),
         Problem::Unconfirmed => "The typed name did not match. Nothing ran. Review the plan and type the name again.".into(),
+        Problem::Passphrase(PassphraseProblem::Mismatch) if kind == Kind::Accounts => {
+            "The passwords did not match. Nothing ran. Set the password again.".into()
+        }
+        Problem::Passphrase(PassphraseProblem::Invalid) if kind == Kind::Accounts => {
+            "The password is too short, longer than 254 bytes or has control characters. Nothing ran. Set the password again.".into()
+        }
         Problem::Passphrase(wrong) => match wrong {
             PassphraseProblem::Unexpected => "This plan does not accept a passphrase. Nothing ran.",
             PassphraseProblem::Repeated => "This plan accepts one passphrase. Nothing ran.",
@@ -211,6 +223,20 @@ mod tests {
         assert_eq!(state, Outcome::Unknown);
         assert!(note.starts_with("Changed: atime. The outcome of quota is unknown: "));
         assert!(note.ends_with("Not tried: sync.") && !note.contains("failed"));
+    }
+
+    #[test]
+    fn smb_accounts_have_their_own_words() {
+        let start = access(&Access::NotRunning, Kind::Accounts, "");
+        assert!(start.contains("SMB accounts") && start.contains("--smb-users"));
+        for (wrong, words) in [
+            (PassphraseProblem::Mismatch, "The passwords did not match"),
+            (PassphraseProblem::Invalid, "The password is too short"),
+        ] {
+            let problem = Problem::Passphrase(wrong);
+            assert!(text(&problem, Kind::Accounts, "").starts_with(words));
+            assert!(!text(&problem, Kind::Key, "tank").contains("password"));
+        }
     }
 
     #[test]

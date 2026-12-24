@@ -8,6 +8,7 @@ use super::nav::{Branch, nav};
 use super::{Control, Frame, href, page};
 use crate::messages::{Kind, problem};
 use crate::workflow::Problem;
+use zino_core::change::Passphrase;
 use zino_core::discovery::Discovery;
 
 /// A preview, refusal or result of a maintenance operation or dataset change.
@@ -27,8 +28,8 @@ pub(crate) struct Outcome {
     pub(crate) state_title: &'static str,
     pub(crate) state: Vec<String>,
     pub(crate) command: Option<String>,
-    /// A file and its removed and added lines.
-    pub(crate) difference: Option<(&'static str, String)>,
+    /// Files and their removed and added lines.
+    pub(crate) differences: Vec<(&'static str, String)>,
     /// Offer the review of the draft for shares.
     pub(crate) draft: bool,
     /// Where the page belongs if it names neither a pool nor a dataset.
@@ -39,6 +40,8 @@ pub(crate) struct Outcome {
     pub(crate) confirm: Option<String>,
     pub(crate) passphrase: bool,
     pub(crate) repeat_passphrase: bool,
+    /// What the page calls it, and its least length.
+    pub(crate) secret: (&'static str, usize),
     /// Offer a fresh preview of this operation.
     pub(crate) retry: Option<Control>,
     /// Return to the form with the reviewed values.
@@ -98,13 +101,14 @@ impl Outcome {
             state_title: "Observed state",
             state: Vec::new(),
             command: None,
-            difference: None,
+            differences: Vec::new(),
             draft: false,
             home: "/",
             plan: None,
             confirm: None,
             passphrase: false,
             repeat_passphrase: false,
+            secret: ("passphrase", Passphrase::MIN_BYTES),
             retry: None,
             edit: None,
             created: None,
