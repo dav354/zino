@@ -781,7 +781,8 @@ dialog::backdrop {
   font-size: 1.125rem;
 }
 
-@media (max-width: 75rem) {
+/* The tree takes a variable part of the window. */
+@container (max-width: 56rem) {
   .split {
     grid-template-columns: minmax(0, 1fr);
   }

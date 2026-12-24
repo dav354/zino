@@ -80,6 +80,7 @@ header .menu {
 }
 main {
   grid-column: 3;
+  container-type: inline-size;
   overflow: auto;
   padding: 0.5rem 1rem 1.5rem;
 }

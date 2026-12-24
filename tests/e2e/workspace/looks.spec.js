@@ -19,6 +19,11 @@ test("the tree resizes by keyboard and never widens a narrow page", async ({
   await expect(page).toHaveURL(`${photosPath}?tab=snapshots`);
   await page.reload();
   expect((await tree.boundingBox()).width).toBe(before + 16);
+  // Beside a wide tree the two parts of the page stand below each other.
+  await page.goto(photosPath);
+  for (let step = 0; step < 16; step++) await handle.press("ArrowRight");
+  const excess = (main) => main.scrollWidth - main.clientWidth;
+  expect(await page.locator("main").evaluate(excess)).toBe(0);
   await page.setViewportSize({ width: 400, height: 800 });
   for (const path of ["/", photosPath, `${photosPath}?tab=snapshots`]) {
     await page.goto(path);
