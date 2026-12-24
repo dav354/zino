@@ -421,4 +421,46 @@ mod tests {
         assert!(!can_rewrite(&versions("2.2.9-0ubuntu3", "2.4.0")));
         assert!(!can_rewrite(&versions("2.4", "2.4")));
     }
+
+    #[test]
+    fn birth_times_are_kept_if_the_pool_itself_has_the_feature() {
+        let pool = |name: &str, state: &str| PoolFeatures {
+            name: name.into(),
+            compatibility: None,
+            readonly: None,
+            flags: BTreeMap::from([(PHYSICAL_REWRITE.into(), state.into())]),
+        };
+        for (state, kept) in [("enabled", true), ("active", true), ("disabled", false)] {
+            let other = if kept { "disabled" } else { "active" };
+            let pools = BTreeMap::from([(1, pool("backup", other)), (2, pool("tank", state))]);
+            assert_eq!(keeps_birth_times(&pools, "tank/media"), kept, "{state}");
+            assert!(!keeps_birth_times(&pools, "rack/media"));
+        }
+    }
+
+    #[test]
+    fn work_on_files_needs_valid_names_and_a_supported_record_size() {
+        let work = |name: &str, action| {
+            let dataset = Target {
+                name: name.into(),
+                guid: "7".into(),
+            };
+            let physical = false;
+            FileWork {
+                dataset,
+                action,
+                physical,
+            }
+            .well_formed()
+        };
+        let size = |size: &str| FileAction::Recordsize(size.into());
+        let long = format!("tank/{}", "x".repeat(250));
+        assert!(work("tank/media", FileAction::Rewrite));
+        assert!(work(&long, FileAction::Rewrite));
+        assert!(!work("tank//media", FileAction::Rewrite));
+        assert!(work("tank/media", size("1048576")));
+        assert!(!work("tank/media", size("1M")));
+        // Its copy has a longer name.
+        assert!(!work(&long, size("1048576")));
+    }
 }

@@ -23,7 +23,7 @@ use zino_core::change::{
 };
 use zino_core::dataset;
 use zino_core::query::{self, Query};
-use zino_system::host;
+use zino_system::host::{self, Ended};
 use zino_system::metrics::unix_now;
 
 /// A record always has this size, so that a shorter one leaves nothing of a longer one behind.
@@ -605,13 +605,14 @@ async fn restore(root: &impl Root, lock: &WriteLock, planned: &PlannedFiles) -> 
     share(root, &writing, planned).await
 }
 
-/// A directory only root can enter, where the copy is mounted until the swap.
-pub(super) fn private_directory(parent: &Path, id: u64) -> Result<String, Reason> {
+/// A directory only `owner` can enter, where the copy is mounted until the swap. Tests use their
+/// own account instead of root.
+pub(super) fn private_directory(parent: &Path, owner: u32, id: u64) -> Result<String, Reason> {
     use std::os::unix::fs::{DirBuilderExt, MetadataExt};
     let created = std::fs::DirBuilder::new().mode(0o700).create(parent);
     let found = std::fs::symlink_metadata(parent).map_err(|_| Reason::CommandFailed)?;
     let exists = created.is_err_and(|e| e.kind() != io::ErrorKind::AlreadyExists);
-    if exists || !found.is_dir() || found.uid() != 0 || found.mode() & 0o077 != 0 {
+    if exists || !found.is_dir() || found.uid() != owner || found.mode() & 0o077 != 0 {
         return Err(Reason::CommandFailed);
     }
     Ok(format!("{}/{id}", parent.display()))
@@ -652,6 +653,10 @@ pub(super) async fn run(
     )
     .await
     .map_err(|_| Reason::CommandFailed)?;
+    outcome(&command, &ended)
+}
+
+fn outcome(command: &FileCommand, ended: &Ended) -> Result<(), Reason> {
     match (command, ended.code) {
         _ if ended.output => Err(Reason::CopyDiffers),
         (_, Some(0)) => Ok(()),
@@ -660,3 +665,6 @@ pub(super) async fn run(
         _ => Err(Reason::CopyFailed),
     }
 }
+
+#[cfg(test)]
+mod tests;

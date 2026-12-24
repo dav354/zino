@@ -170,7 +170,7 @@ impl Root for System {
     }
 
     fn private_directory(&self, job: u64) -> Result<String, Reason> {
-        jobs::private_directory(&Path::new(SOCKET_DIR).join("copy"), job)
+        jobs::private_directory(&Path::new(SOCKET_DIR).join("copy"), 0, job)
     }
 
     async fn on_files(

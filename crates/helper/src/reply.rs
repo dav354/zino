@@ -147,3 +147,51 @@ impl DatasetOp {
         )
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use zino_core::change::{FileAction, FileWork, Job, JobStep, Target};
+
+    #[test]
+    fn a_refused_disk_reading_is_an_answer() {
+        let refused = Response::refused(Reason::NotAllowed);
+        assert_eq!(DiskRequest::new("tank", 7).evidence(refused), Some(None));
+        let empty = Response::done(Payload::None);
+        assert_eq!(DiskRequest::new("tank", 7).evidence(empty), None);
+    }
+
+    #[test]
+    fn a_job_is_believed_only_for_the_requested_work() {
+        let work = |guid: &str| FileWork {
+            dataset: Target {
+                name: "tank/media".into(),
+                guid: guid.into(),
+            },
+            action: FileAction::Rewrite,
+            physical: false,
+        };
+        let job = |guid: &str| {
+            Payload::Job(Some(Job {
+                id: 1,
+                work: work(guid),
+                uid: 1000,
+                step: JobStep::Preparing,
+                result: None,
+                ended_at: None,
+            }))
+        };
+        let refused = |payload| Response::answer(Some(Reason::NotAllowed), payload);
+        let start = DatasetRequest {
+            op: DatasetOp::Files(work("7")),
+            ..DatasetRequest::job()
+        };
+        assert_eq!(start.evidence(Response::done(job("7"))), Some(job("7")));
+        assert_eq!(start.evidence(Response::done(job("8"))), None);
+        assert_eq!(start.evidence(refused(job("7"))), None);
+        let ask = DatasetRequest::job();
+        assert_eq!(ask.evidence(Response::done(job("7"))), Some(job("7")));
+        assert_eq!(ask.evidence(Response::done(Payload::None)), None);
+        assert_eq!(ask.evidence(refused(job("7"))), None);
+    }
+}

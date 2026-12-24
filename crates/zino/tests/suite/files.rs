@@ -11,6 +11,8 @@ use crate::common::nas::{Nas, Trouble};
 use crate::common::router::{Pam, plan_id, post, session, text};
 use crate::common::{self, helper::Scratch};
 use zino_core::change::{FileAction, FileWork, Job, JobResult, JobStep, Target};
+use zino_core::dataset;
+use zino_core::query::{Query, Runner};
 use zino_core::reason::Reason;
 use zino_helper::{self as helper, DatasetOp, DatasetRequest, Grants, Listen, Payload, StopJob};
 
@@ -299,6 +301,132 @@ async fn a_swap_that_cannot_be_undone_says_so() {
     .await;
     site.apply("/changes/property", &copying()).await;
     assert_eq!(site.ended().await, JobResult::Failed(Reason::PartlySwapped));
+    // Nothing more is tried.
+    let ran = site.nas.ran();
+    assert_eq!(
+        ran.last().unwrap(),
+        &format!("inherit -- mountpoint {PHOTOS}")
+    );
+}
+
+/// Hold the write lock as another change does.
+fn other_change(site: &Site) -> std::fs::File {
+    let path = site.socket().with_file_name("write.lock");
+    let file = std::fs::File::options().write(true).open(path).unwrap();
+    file.lock().unwrap();
+    file
+}
+
+#[tokio::test]
+async fn a_copy_waits_for_another_change() {
+    let site = Site::open(Trouble {
+        time: Duration::from_millis(300),
+        ..Trouble::default()
+    })
+    .await;
+    let limited = format!("set -- defaultuserquota=1073741824 {PHOTOS}");
+    assert!(site.nas.by_hand(&limited));
+    site.apply("/changes/property", &copying()).await;
+    site.job(|job| job.step == JobStep::Copying).await;
+    let other = other_change(&site);
+    site.job(|job| job.step == JobStep::Comparing).await;
+    // Long enough for the comparison to end meanwhile.
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    drop(other);
+    assert_eq!(site.ended().await, JobResult::Done);
+    let ran = site.nas.ran();
+    assert!(ran.contains(&format!("{limited}-new")), "{ran:?}");
+    // Nobody shared it before.
+    assert_eq!(ran.last().unwrap(), &format!("mount -- {PHOTOS}"));
+}
+
+#[tokio::test]
+async fn a_copy_can_be_stopped_while_it_waits_for_another_change() {
+    let site = Site::open(Trouble {
+        time: Duration::from_millis(300),
+        ..Trouble::default()
+    })
+    .await;
+    site.apply("/changes/property", &copying()).await;
+    let job = site.job(|job| job.step == JobStep::Copying).await;
+    let other = other_change(&site);
+    site.job(|job| job.step == JobStep::Comparing).await;
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    let stop = format!("dataset={PHOTOS}&id={}", job.id);
+    assert_eq!(site.post("/jobs/stop", &stop).await.0, StatusCode::OK);
+    // It looks again every two seconds.
+    tokio::time::sleep(Duration::from_millis(2200)).await;
+    drop(other);
+    assert_eq!(site.ended().await, JobResult::Stopped);
+    assert!(site.unchanged().await);
+}
+
+#[tokio::test]
+async fn a_rewrite_can_be_stopped() {
+    let site = Site::open(Trouble {
+        time: Duration::from_secs(30),
+        ..Trouble::default()
+    })
+    .await;
+    let body = format!("dataset={PHOTOS}");
+    site.apply("/changes/rewrite", &body).await;
+    let job = site.job(|job| job.step == JobStep::Rewriting).await;
+    let stop = format!("{body}&id={}", job.id);
+    assert_eq!(site.post("/jobs/stop", &stop).await.0, StatusCode::OK);
+    assert_eq!(site.ended().await, JobResult::Stopped);
+}
+
+#[tokio::test]
+async fn a_copy_needs_exactly_its_own_space() {
+    let site = Site::open(Trouble::default()).await;
+    let bytes = async |name: &str, property: &str| {
+        let run = site.nas.run(Query::AllProperties(name.into())).await;
+        let all = dataset::all_properties(run.capture(), name).unwrap();
+        all.bytes(property).unwrap()
+    };
+    let limit = |quota: u64| {
+        let limited = format!("set -- quota={quota} demo-media/photos");
+        assert!(site.nas.by_hand(&limited));
+    };
+    let needed = bytes(PHOTOS, "referenced").await;
+    let quota = 4 << 40;
+    limit(quota);
+    let fitting = quota - bytes("demo-media/photos", "available").await + needed;
+    limit(fitting - 1);
+    let (_, page) = site.post("/changes/property", &copying()).await;
+    assert!(page.contains("too little space"), "{page}");
+    limit(fitting);
+    let (status, page) = site.post("/changes/property", &copying()).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+}
+
+#[tokio::test]
+async fn a_name_in_use_or_a_reservation_prevents_the_copy() {
+    for (command, told) in [
+        (
+            format!("create -- {PHOTOS}-new"),
+            "kept original (-old) exists",
+        ),
+        (
+            format!("create -- {PHOTOS}-old"),
+            "kept original (-old) exists",
+        ),
+        (
+            format!("set -- refreservation=1073741824 {PHOTOS}"),
+            "Remove the reservation first",
+        ),
+    ] {
+        let site = Site::open(Trouble::default()).await;
+        assert!(site.nas.by_hand(&command), "{command}");
+        let (status, page) = site.post("/changes/property", &copying()).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{page}");
+        assert!(page.contains(told), "{command}: {page}");
+    }
+    let site = Site::open(Trouble::default()).await;
+    let none = format!("set -- refreservation=0 {PHOTOS}");
+    assert!(site.nas.by_hand(&none));
+    let (status, page) = site.post("/changes/property", &copying()).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
 }
 
 #[tokio::test]
@@ -422,6 +550,14 @@ async fn a_job_is_told_and_stopped_only_inside_the_grant() {
         physical: false,
     };
     let (socket, _) = limited(&nas, &scratch, PHOTOS).await;
+    // The pool cannot keep birth times, so this was planned from another state.
+    let outdated = FileWork {
+        physical: true,
+        ..work.clone()
+    };
+    let start = DatasetRequest::new(raw.clone(), DatasetOp::Files(outdated));
+    let refused = helper::call(&socket, &start).await.unwrap();
+    assert_eq!(refused.result, Err(Reason::Stale));
     let start = DatasetRequest::new(raw, DatasetOp::Files(work.clone()));
     let reply = helper::call(&socket, &start).await.unwrap();
     let Payload::Job(Some(job)) = reply.evidence else {
