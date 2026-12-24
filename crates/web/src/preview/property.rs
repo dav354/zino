@@ -113,7 +113,42 @@ pub async fn properties(
         };
         return Err(refuse(Refused::Conflict, text.into()));
     }
+    quota_fits(runner, &settable, &plans)
+        .await
+        .map_err(|r| about(Setting::Quota, r))?;
     Ok(plans)
+}
+
+/// OpenZFS takes no quota below `used`, which counts snapshots and children, but one equal to
+/// it (`dsl_dir_set_quota_check`). Without a reading of `used` the decision stays with it.
+async fn quota_fits(
+    runner: &impl Runner,
+    settable: &BTreeMap<String, dataset::Settable>,
+    plans: &[PropertyChange],
+) -> Result<(), Refusal> {
+    let Some(plan) = plans.iter().find(|plan| plan.setting == Setting::Quota) else {
+        return Ok(());
+    };
+    let quota: u64 = plan
+        .action
+        .value()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0);
+    let found = dataset::find(|query| runner.run(query), &plan.dataset).await;
+    match found {
+        Ok(Some(now))
+            if (1..now.used_bytes).contains(&quota) && now.guid == settable[&plan.dataset].guid =>
+        {
+            Err(refuse(
+                Refused::Conflict,
+                format!(
+                    "{} is already used. Nothing was planned.",
+                    iec(now.used_bytes)
+                ),
+            ))
+        }
+        _ => Ok(()),
+    }
 }
 
 /// The action with a canonical value, if `setting` allows it.

@@ -1,5 +1,7 @@
 //! The workspace: page parts, dialogs without scripts, ended sessions and changes on an invented NAS.
 
+use std::sync::Arc;
+
 use axum::Router;
 use axum::body::Body;
 use axum::http::{HeaderMap, Method, Request, StatusCode, header};
@@ -11,9 +13,9 @@ use crate::common::guest;
 use crate::common::helper::Scratch;
 use crate::common::helper::{Fake, granted, media};
 use crate::common::lab::Lab;
-use crate::common::nas;
+use crate::common::nas::{self, Nas, Trouble};
 use crate::common::router::{HOST, Pam, plan_id, post, reason, session, text};
-use zino_core::query::Query;
+use zino_core::query::{Query, Runner};
 use zino_helper::Listen;
 
 struct Reply {
@@ -78,19 +80,30 @@ fn lab() -> Lab {
 struct Site {
     router: Router,
     cookie: String,
+    nas: Arc<Nas>,
     _scratch: Scratch,
 }
 
 impl Site {
     async fn open() -> Self {
         let scratch = Scratch::new();
-        let router = nas::open(Pam, &scratch.0.join("nas"), 8080).await;
+        let nas = Arc::new(Nas::default());
+        let router = nas::open_with(nas.clone(), Pam, &scratch.0.join("nas"), 8080).await;
         let cookie = session(&router).await;
         Self {
             router,
             cookie,
+            nas,
             _scratch: scratch,
         }
+    }
+
+    /// Let these commands fail from now on, by their beginning.
+    fn fail(&self, command: &str) {
+        self.nas.trouble(Trouble {
+            commands: vec![command.into()],
+            ..Trouble::default()
+        });
     }
 
     async fn get(&self, uri: &str) -> (StatusCode, String) {
@@ -603,10 +616,11 @@ async fn several_properties_take_one_review_and_stop_at_the_first_failure() {
     assert_eq!(status, StatusCode::CONFLICT);
     assert!(page.contains("already has this value"));
 
-    // A quota below the space in use fails; what follows is not tried.
+    // The second of three commands fails; what follows is not tried.
     let partial =
-        "dataset=demo-media/photos&property=atime&action=set&value=off&quota=1M&reservation=1M";
+        "dataset=demo-media/photos&property=atime&action=set&value=off&quota=2T&reservation=1M";
     let (_, page) = review(partial).await;
+    site.fail("set -- quota=");
     let (status, result) = site
         .post("/changes/apply", &format!("plan={}", plan_id(&page)))
         .await;
@@ -639,6 +653,49 @@ async fn several_properties_take_one_review_and_stop_at_the_first_failure() {
     let row = |name: &str| between(&after, &format!(r#"data-property="{name}""#), "</tr>");
     assert!(row("atime").contains("off") && row("atime").contains("Local"));
     assert!(row("reservation").contains("none"));
+}
+
+#[tokio::test]
+async fn a_quota_below_the_used_space_is_refused_in_the_form() {
+    let site = Site::open().await;
+    let used = zino_core::dataset::list(site.nas.run(Query::DatasetList).await.capture()).unwrap()
+        ["demo-media/photos"]
+        .used_bytes;
+    let review = async |form: &str| {
+        let form = format!("dataset=demo-media/photos&property={form}");
+        site.post("/changes/property", &form).await
+    };
+    let below = used - 1;
+    for (form, problem) in [
+        (
+            format!("quota&action=set&value={below}"),
+            ">1.0 TiB is already used.",
+        ),
+        (
+            format!("atime&action=set&value=on&quota={below}"),
+            ">quota: 1.0 TiB is already used.",
+        ),
+    ] {
+        let (status, page) = review(&form).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{page}");
+        assert!(page.contains(problem) && page.contains(&format!(r#"value="{below}""#)));
+        assert!(!page.contains(r#"name="plan""#));
+    }
+    // OpenZFS takes the used space itself, no limit, and any quota for users.
+    for form in [
+        format!("quota&action=set&value={used}"),
+        "quota&action=set&value=none".into(),
+        "defaultuserquota&action=set&value=1M".into(),
+    ] {
+        let (status, page) = review(&form).await;
+        assert_eq!(status, StatusCode::OK, "{form}: {page}");
+    }
+    // The used space can grow until Apply; then the reason is the same.
+    let (_, page) = review(&format!("quota&action=set&value={used}")).await;
+    assert!(site.nas.by_hand("create -- demo-media/photos/new"));
+    let plan = format!("plan={}", plan_id(&page));
+    let (_, result) = site.post("/changes/apply", &plan).await;
+    assert_eq!(reason(&result), "changed", "{result}");
 }
 
 #[tokio::test]
@@ -739,7 +796,8 @@ async fn the_property_form_changes_only_what_the_operator_chose() {
     assert!(words.contains(r#"<option value="on" selected"#), "{words}");
 
     // The first of several commands fails: the result names it and the rest.
-    let (_, page) = review("property=quota&action=set&value=1M&reservation=1M").await;
+    let (_, page) = review("property=quota&action=set&value=4T&reservation=1M").await;
+    site.fail("set -- quota=");
     let (_, result) = site
         .post("/changes/apply", &format!("plan={}", plan_id(&page)))
         .await;
