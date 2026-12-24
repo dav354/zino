@@ -15,7 +15,8 @@ use zino_core::dataset::{self, Dataset, Sharing};
 use zino_core::query::{Query, Runner};
 use zino_core::share::{
     self, AccountPlan, Changes, Connection, Export, ExportPlan, Files, NfsRestart, OWN_EXPORTS,
-    OWN_SHARES, Offer, Protocol, Reading, SAMBA, SmbChanges, SmbPlan, SmbShare, key, own_exports,
+    OWN_SHARES, Offer, Protocol, Reading, SAMBA, SmbChanges, SmbPlan, SmbShare, Takeover, key,
+    own_exports,
 };
 use zino_core::zpool::ReadError;
 use zino_helper::{self as helper, Grant, Payload, ShareOp, ShareRequest, WithPassphrase};
@@ -160,6 +161,16 @@ impl Host {
         own.and_then(share::own_shares).unwrap_or_default()
     }
 
+    /// The export of `path` in other files or by OpenZFS.
+    pub(crate) fn foreign_export(&self, path: &str) -> Option<Takeover<Export>> {
+        share::foreign_export(&self.reading(), path)
+    }
+
+    /// The Samba share `name` of `path` in other files or by OpenZFS.
+    pub(crate) fn foreign_smb(&self, name: &str, path: &str) -> Option<Takeover<SmbShare>> {
+        share::foreign_smb(&self.reading(), self.samba.as_deref().ok()?, name, path)
+    }
+
     /// Refuse a form that nothing could come of.
     pub(crate) fn smb_ready(&self) -> Result<(), Refusal> {
         // No change at all is refused for the same reasons as any other.
@@ -273,6 +284,19 @@ fn same_for_mac(draft: &Wanted, host: &Host, changes: &mut SmbChanges) {
     wanted.extend(others.map(|(name, share)| (name, Some(SmbShare { mac, ..share }))));
     for (name, share) in wanted {
         changes.entry(name).or_insert(share);
+    }
+}
+
+/// Refuse to take over a share that still exists elsewhere, also under a new name.
+pub(crate) fn gone(host: &Host, former: &str, path: &str) -> Result<(), Refusal> {
+    match host.foreign_smb(former, path) {
+        None => Ok(()),
+        Some(_) => Err(refuse(
+            Refused::Conflict,
+            format!(
+                "Zino does not define the share {former}. Remove it there first. Nothing was planned."
+            ),
+        )),
     }
 }
 

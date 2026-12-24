@@ -9,7 +9,7 @@ use crate::dataset::Sharing;
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct Section {
     pub(super) name: String,
-    values: BTreeMap<String, String>,
+    pub(super) values: BTreeMap<String, String>,
 }
 
 pub(super) fn sections(text: &str) -> Vec<Section> {
@@ -52,11 +52,16 @@ impl Section {
         words(&self.text(key).replace(',', " "))
     }
 
+    /// Whether an account of the share may write, by the name in its lists.
+    pub(super) fn may_write(&self, who: &String, readers: &[String], writers: &[String]) -> bool {
+        writers.contains(who) || !self.on("read only", true) && !readers.contains(who)
+    }
+
     pub(super) fn access(&self) -> Vec<Access> {
         let writable = !self.on("read only", true);
         let (readers, writers) = (self.names("read list"), self.names("write list"));
         let one = |who: String| {
-            let write = writers.contains(&who) || writable && !readers.contains(&who);
+            let write = self.may_write(&who, &readers, &writers);
             Access { who, write }
         };
         let valid = self.names("valid users");
@@ -119,6 +124,7 @@ impl Section {
             guarded: self.text("root preexec").contains("mountpoint -q")
                 && self.on("root preexec close", false),
             dataset: None,
+            whole: false,
         }
     }
 }
@@ -152,6 +158,11 @@ pub(super) fn shares(effective: &str, own: &str, runs: bool) -> Vec<Share> {
     known.chain(missing).collect()
 }
 
+/// The name under which `sharesmb` shares a dataset.
+pub(super) fn native_name(dataset: &str) -> String {
+    dataset.replace(['/', ' ', ':'], "_")
+}
+
 /// What `sharesmb` asks for. Only root and members of `sambashare` see whether it is in use.
 pub(super) fn native(native: &BTreeMap<String, Sharing>) -> Vec<Share> {
     let shared = native
@@ -159,7 +170,7 @@ pub(super) fn native(native: &BTreeMap<String, Sharing>) -> Vec<Share> {
         .filter(|(_, sharing)| sharing.smb != "off" && sharing.mountable);
     let shares = shared.map(|(dataset, _)| Share {
         protocol: Protocol::Smb,
-        name: dataset.replace(['/', ' ', ':'], "_"),
+        name: native_name(dataset),
         path: String::new(),
         access: Vec::new(),
         origin: Origin::OpenZfs,
@@ -167,6 +178,7 @@ pub(super) fn native(native: &BTreeMap<String, Sharing>) -> Vec<Share> {
         state: State::Unknown,
         guarded: true,
         dataset: Some((dataset.clone(), false)),
+        whole: true,
     });
     shares.collect()
 }

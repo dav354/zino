@@ -21,7 +21,7 @@ pub(super) struct Options {
 }
 
 impl Options {
-    fn parse(text: &str) -> Self {
+    pub(super) fn parse(text: &str) -> Self {
         let mut found = Self {
             write: false,
             sync: true,
@@ -89,40 +89,67 @@ fn without_comment(line: &str) -> &str {
 
 /// Every export of a file. `exportfs` skips a line without an absolute path, and so does this.
 pub(super) fn parse(text: &str) -> Vec<(String, Vec<Client>)> {
-    // A backslash continues a line, but not a comment.
-    let joined = text.split_inclusive('\n').map(|line| {
-        let kept = without_comment(line);
-        match kept.strip_suffix("\\\n") {
-            Some(kept) => format!("{kept} "),
-            None => format!("{}\n", kept.trim_end_matches('\n')),
-        }
+    let exports = entries(text).into_iter().map(|(path, clients)| {
+        let clients = clients.into_iter().map(|(host, options)| Client {
+            host,
+            options: Options::parse(&options),
+        });
+        (path, clients.collect())
     });
-    let joined: String = joined.collect();
-    let lines = joined.lines().filter_map(|line| {
-        let mut words = words(line).into_iter();
-        let path = unescape(&words.next()?);
-        let mut defaults = String::new();
-        let mut clients = Vec::new();
-        for word in words {
-            if let Some(options) = word.strip_prefix('-') {
-                defaults = options.into();
-                continue;
-            }
-            let (host, own) = word.split_once('(').unwrap_or((&word, ""));
-            clients.push(Client {
-                host: if host.is_empty() { "*" } else { host }.into(),
-                options: Options::parse(&format!("{defaults},{}", own.trim_end_matches(')'))),
-            });
+    exports.collect()
+}
+
+/// The same with the options of each client as text, defaults of the line first.
+pub(super) fn entries(text: &str) -> Vec<(String, Vec<(String, String)>)> {
+    let lines = joined(text).into_iter();
+    lines.filter_map(|(line, _)| entry_of(&line)).collect()
+}
+
+/// The lines of a file that export `path`, as they are.
+pub(super) fn lines(text: &str, path: &str) -> Vec<String> {
+    let lines = joined(text).into_iter();
+    let here = lines.filter(|(line, _)| entry_of(line).is_some_and(|(at, _)| at == path));
+    here.map(|(_, raw)| raw.trim_end().to_owned()).collect()
+}
+
+/// Each line without its comment, and as it is. A backslash continues a line, but not a comment.
+fn joined(text: &str) -> Vec<(String, String)> {
+    let mut lines = Vec::new();
+    let (mut line, mut raw) = (String::new(), String::new());
+    for part in text.split_inclusive('\n') {
+        raw += part;
+        let kept = without_comment(part);
+        if let Some(kept) = kept.strip_suffix("\\\n") {
+            line += kept;
+            line.push(' ');
+            continue;
         }
-        if clients.is_empty() {
-            clients.push(Client {
-                host: "*".into(),
-                options: Options::parse(&defaults),
-            });
+        line += kept.trim_end_matches('\n');
+        lines.push((std::mem::take(&mut line), std::mem::take(&mut raw)));
+    }
+    lines.push((line, raw));
+    lines
+}
+
+fn entry_of(line: &str) -> Option<(String, Vec<(String, String)>)> {
+    let mut words = words(line).into_iter();
+    let path = unescape(&words.next()?);
+    let mut defaults = String::new();
+    let mut clients = Vec::new();
+    for word in words {
+        if let Some(options) = word.strip_prefix('-') {
+            defaults = options.into();
+            continue;
         }
-        path.starts_with('/').then_some((path, clients))
-    });
-    lines.collect()
+        let (host, own) = word.split_once('(').unwrap_or((&word, ""));
+        let host = if host.is_empty() { "*" } else { host };
+        let options = format!("{defaults},{}", own.trim_end_matches(')'));
+        clients.push((host.into(), options));
+    }
+    if clients.is_empty() {
+        clients.push(("*".into(), defaults));
+    }
+    path.starts_with('/').then_some((path, clients))
 }
 
 /// Whether the server's `active` client is the saved one. It lists the full name of a host.
@@ -232,5 +259,6 @@ fn share(
         state,
         guarded: clients.iter().all(|client| client.options.guarded),
         dataset: None,
+        whole: false,
     }
 }

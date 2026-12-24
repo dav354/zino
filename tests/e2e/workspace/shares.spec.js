@@ -102,6 +102,33 @@ test("the NFS server restarts from its button", async ({ page }) => {
   await expect(button).toBeFocused();
 });
 
+test("a share of another file says what has to go first", async ({ page }) => {
+  const dialog = page.getByRole("dialog");
+  const foreign = dialog.locator('[data-section="foreign"]');
+  await page.goto("/datasets/demo-media/library/films?tab=sharing");
+  await page.getByRole("link", { name: "Take over NFS share" }).click();
+  await expect(foreign).toContainText(
+    "/srv/media/library/films 10.20.0.0/24(ro,mountpoint)",
+  );
+  await dialog.getByLabel("May only read").fill("10.20.0.7");
+  await dialog.getByRole("button", { name: "Save in the draft" }).click();
+  await expect(dialog.getByRole("alert")).toContainText(
+    "/etc/exports already exports /srv/media/library/films.",
+  );
+  await expect(foreign).toBeVisible();
+  await expect(dialog.getByLabel("May only read")).toHaveValue("10.20.0.7");
+  await dialog.getByRole("link", { name: "Cancel" }).click();
+
+  await page.goto("/datasets/demo-media/library/music?tab=sharing");
+  await page.getByRole("link", { name: "Take over SMB share" }).click();
+  await expect(foreign).toContainText("[music]");
+  await expect(foreign).toContainText("Guests get in only if you choose so.");
+  await expect(dialog.getByLabel("Name")).toHaveValue("music");
+  await dialog.getByRole("button", { name: "Save in the draft" }).click();
+  await expect(dialog.getByRole("alert")).toBeVisible();
+  await expect(page.getByRole("group", { name: "Draft" })).toHaveCount(0);
+});
+
 test("existing files get the permissions after a snapshot", async ({
   page,
 }) => {

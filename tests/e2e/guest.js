@@ -150,6 +150,21 @@ async function applyToExisting(page, dataset) {
   expect(after.directory.acl).toEqual(entries("default:mask::rwx"));
 }
 
+// The form keeps its values while the administrator removes the other definition.
+async function takeOver(page, dataset, look) {
+  await page.goto(`/datasets/${dataset}?tab=sharing`);
+  await page.getByRole("link", { name: "Take over" }).click();
+  await look();
+  const save = page.getByRole("button", { name: "Save in the draft" });
+  await save.click();
+  await expect(page.locator("[data-reason]")).toContainText(
+    /already|there first/,
+  );
+  step("foreign-gone");
+  await save.click();
+  await expect(page.locator("h1")).toHaveText("Saved in the draft");
+}
+
 module.exports = {
   applyToExisting,
   byteFields,
@@ -162,6 +177,7 @@ module.exports = {
   shareBetween,
   signIn,
   step,
+  takeOver,
   tasks,
   user,
   utc,

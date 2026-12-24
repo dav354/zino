@@ -825,6 +825,18 @@ class Nfs(Shares):
         with self.EXPORTS.open("a") as file:
             file.write(f"{MEDIA} {self.CLIENT}(ro,no_subtree_check)\n")
 
+    def step_foreign(self):
+        """A loaded export of the administrator."""
+        with self.EXPORTS.open("a") as file:
+            file.write(f"{MEDIA}/photos {self.CLIENT}(ro,insecure,no_subtree_check)\n")
+        run("exportfs -ra")
+
+    def step_foreign_gone(self):
+        """Without its line, as the page says; the server still has it."""
+        lines = self.EXPORTS.read_text().splitlines(keepends=True)
+        kept = [line for line in lines if not line.startswith(f"{MEDIA}/photos ")]
+        self.EXPORTS.write_text("".join(kept))
+
     def step_lock_native(self):
         # On Linux 7.0 the server can keep a filesystem busy without any client.
         run("systemctl restart nfs-server")
@@ -988,6 +1000,20 @@ class Smb(Shares):
         out, _ = self.held.communicate(b"get file -\nquit\n", timeout=30)
         text = out.decode(errors="replace")
         self.cli = {"reads": text.count("photos\n"), "answer": text[-600:]}
+
+    FOREIGN = (
+        "[photos]\npath = /mnt/media/photos\ncomment = by hand\n"
+        "valid users = alice\nread only = no\nforce user = bob\n"
+    )
+
+    def step_foreign(self):
+        """A share of the administrator; the line of Zino stays the last one."""
+        text = self.MAIN.read_text()
+        self.MAIN.write_text(text.replace(self.INCLUDE, self.FOREIGN + self.INCLUDE))
+        run("smbcontrol smbd reload-config")
+
+    def step_foreign_gone(self):
+        self.MAIN.write_text(self.MAIN.read_text().replace(self.FOREIGN, ""))
 
     def step_stop_smbd(self):
         run("systemctl stop smbd")

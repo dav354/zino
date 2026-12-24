@@ -154,6 +154,12 @@ pub(in crate::web) async fn smb_form<R: Runner, V: Verifier>(
         let saved = || host.saved_smb().into_iter().find(|s| key(&s.name) == at);
         draft.remove(&at).unwrap_or_else(saved)
     };
+    // Saving it must not change the options for Mac clients of the other shares.
+    let foreign = || {
+        let share = host.foreign_smb(&form.share, &path)?.share;
+        Some(SmbShare { mac, ..share })
+    };
+    let share = share.or_else(foreign);
     let former = share.as_ref().map(|share| share.name.clone());
     let share = share.unwrap_or_else(|| SmbShare {
         name: form.dataset.rsplit('/').next().unwrap_or_default().into(),
@@ -182,7 +188,8 @@ async fn show_smb<R: Runner, V: Verifier>(
     let snapshots = dataset::snapshots(snapshots.capture(), ask.dataset, false).unwrap_or_default();
     let below = host.below(&share.path);
     ask.form(problem, |found, frame, status, problem| {
-        let form = SmbForm::new(ask.dataset, former, share, &accounts, problem)
+        let foreign = host.foreign_smb(former, &share.path);
+        let form = SmbForm::new(ask.dataset, former, share, &accounts, foreign, problem)
             .with_versions(share, &snapshots, &below);
         share_forms::smb(found, frame, status, form)
     })
@@ -206,7 +213,10 @@ pub(in crate::web) async fn save_smb<R: Runner, V: Verifier>(
     }
     changes.insert(key(&share.name), Some(share.clone()));
     let free = flow::free_name(&app.draft, &host, &form.share, &share.name);
-    match free.and_then(|()| flow::save_smb(&app.draft, &host, changes)) {
+    match free
+        .and_then(|()| flow::gone(&host, &form.share, &path))
+        .and_then(|()| flow::save_smb(&app.draft, &host, changes))
+    {
         Ok(()) => Ok(saved(&app, session.shape).await),
         Err(why) => Ok(show_smb(&ask, &host, &form.share, &share, Some(form_problem(why))).await),
     }

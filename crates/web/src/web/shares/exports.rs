@@ -74,7 +74,8 @@ pub(in crate::web) async fn export_form<R: Runner, V: Verifier>(
         Some(Offer { export, programs })
     };
     let offer = wanted.unwrap_or_else(saved);
-    let offer = offer.unwrap_or_else(|| {
+    let foreign = || Some(Offer::from(host.foreign_export(&path)?.share));
+    let offer = offer.or_else(foreign).unwrap_or_else(|| {
         Offer::from(Export {
             path: path.clone(),
             clients: Vec::new(),
@@ -107,7 +108,8 @@ async fn show_export<R: Runner, V: Verifier>(
 ) -> Response {
     ask.form(problem, |found, frame, status, problem| {
         let below = host.below(&offer.export.path);
-        let form = ExportForm::new(ask.dataset, offer, &below, problem);
+        let foreign = host.foreign_export(&offer.export.path);
+        let form = ExportForm::new(ask.dataset, offer, &below, foreign, problem);
         share_forms::export(found, frame, status, form)
     })
     .await

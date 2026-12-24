@@ -15,7 +15,7 @@ use zino_core::acl::{Acl, Permissions, bits};
 use zino_core::change::Owner;
 use zino_core::dataset::Snapshots;
 use zino_core::discovery::Discovery;
-use zino_core::share::{Access, Offer, SmbShare, Versions};
+use zino_core::share::{Access, Export, Offer, Removal, SAMBA, SmbShare, Takeover, Versions};
 
 /// A box to tick with its consequence.
 struct Check {
@@ -25,12 +25,53 @@ struct Check {
     on: bool,
 }
 
+/// What taking over a share from something else means.
+struct Foreign {
+    /// Each lost setting with what ends.
+    lost: Vec<(String, String)>,
+    protects: bool,
+    /// What to do, and the text for it.
+    remove: Vec<(String, String)>,
+}
+
+impl<T> From<Takeover<T>> for Foreign {
+    fn from(takeover: Takeover<T>) -> Self {
+        let remove = takeover.remove.into_iter().map(|removal| match removal {
+            Removal::Lines { file, lines } => (format!("Remove from {file}:"), lines.join("\n")),
+            Removal::Section(name) => (
+                format!(
+                    "Remove this section with all its lines from {SAMBA} or a file it includes:"
+                ),
+                format!("[{name}]"),
+            ),
+            Removal::Property { command, below } if below.is_empty() => ("Run:".into(), command),
+            Removal::Property { command, below } => (
+                format!(
+                    "Run this. It also ends the share of these filesystems if they inherit it: {}.",
+                    below.join(", ")
+                ),
+                command,
+            ),
+        });
+        Self {
+            protects: takeover.lost.iter().any(|lost| lost.protects),
+            remove: remove.collect(),
+            lost: takeover
+                .lost
+                .into_iter()
+                .map(|lost| (lost.setting, lost.effect))
+                .collect(),
+        }
+    }
+}
+
 pub(crate) struct ExportForm {
     dataset: String,
     path: String,
     write: String,
     read: String,
     checks: Vec<Check>,
+    foreign: Option<Foreign>,
     problem: Option<Problem>,
 }
 
@@ -39,6 +80,7 @@ impl ExportForm {
         dataset: &str,
         offer: &Offer,
         below: &[&str],
+        foreign: Option<Takeover<Export>>,
         problem: Option<Problem>,
     ) -> Self {
         let export = &offer.export;
@@ -82,6 +124,7 @@ impl ExportForm {
                     on: offer.programs,
                 },
             ],
+            foreign: foreign.map(Foreign::from),
             problem,
         }
     }
@@ -105,6 +148,7 @@ pub(crate) struct SmbForm {
     versions_hint: String,
     mac: Check,
     time_machine: String,
+    foreign: Option<Foreign>,
     problem: Option<Problem>,
 }
 
@@ -114,6 +158,7 @@ impl SmbForm {
         former: &str,
         share: &SmbShare,
         accounts: &Accounts,
+        foreign: Option<Takeover<SmbShare>>,
         problem: Option<Problem>,
     ) -> Self {
         let people = |names: &Names| {
@@ -167,6 +212,7 @@ impl SmbForm {
                 None | Some(0) => String::new(),
                 Some(limit) => limit.to_string(),
             },
+            foreign: foreign.map(Foreign::from),
             problem,
         }
     }

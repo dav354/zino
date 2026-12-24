@@ -210,13 +210,19 @@ async fn a_changed_share_names_who_loses_the_connection() {
 
 #[tokio::test]
 async fn both_servers_change_in_turn_and_the_first_failure_ends_it() {
-    let smb = format!("{DOWNLOADS}&share=&name=downloads&access:kim=read");
-    let nfs = format!("{DOWNLOADS}&read=10.20.0.0/24");
+    let smb = format!("{DOWNLOADS}&share=&name=downloads&access:kim=read&guests=read");
+    let nfs = format!("{DOWNLOADS}&read=10.20.0.0/24&trust_root=on");
     let site = Site::open().await;
     site.save_smb(&smb).await;
     site.save(&nfs).await;
     let review = site.review().await;
     assert_eq!(review.matches("<pre data-difference>").count(), 2);
+    for risk in [
+        "everyone in the network can read files.",
+        "Root on a client can",
+    ] {
+        assert!(review.contains(risk), "{risk}: {review}");
+    }
     site.nas.samba(|samba| samba.rejects = Some("[downloads]"));
     let (status, page) = site.apply(&review).await;
     assert_ne!(status, StatusCode::OK);

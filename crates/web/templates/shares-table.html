@@ -105,6 +105,17 @@
           hx-push-url="false"
           >Change…</a
         >
+        {% endif %} {% if let Some(href) = row.take %}
+        <a
+          class="button"
+          id="take:{{ row.protocol }}:{{ row.path }}:{{ row.name }}"
+          href="{{ href }}"
+          aria-haspopup="dialog"
+          aria-label="Take over {{ row.protocol }} share of {{ row.path }}"
+          hx-target="#dialog-body"
+          hx-push-url="false"
+          >Take over…</a
+        >
         {% endif %} {% if let Some(remove) = row.remove %}
         <form
           method="post"

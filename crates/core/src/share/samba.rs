@@ -180,7 +180,7 @@ fn check_name(name: &str) -> Result<(), String> {
 }
 
 /// A name that Samba reads as one account or group and nothing else.
-fn check_account(who: &str) -> Result<(), String> {
+pub(super) fn check_account(who: &str) -> Result<(), String> {
     let name = who.strip_prefix('@').unwrap_or(who);
     let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-');
     if name.is_empty() || name.starts_with('-') || !name.chars().all(plain) {

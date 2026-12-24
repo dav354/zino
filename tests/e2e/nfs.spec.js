@@ -1,6 +1,12 @@
 // NFS exports from the form to a client, and what happens past Zino.
 const { test, expect } = require("@playwright/test");
-const { applyToExisting, shareBetween, signIn, step } = require("./guest");
+const {
+  applyToExisting,
+  shareBetween,
+  signIn,
+  step,
+  takeOver,
+} = require("./guest");
 
 const photos = "tank/media/photos";
 const locked = "tank/media/locked";
@@ -197,6 +203,23 @@ test("a client sees exactly the reviewed exports", async ({ browser }) => {
   );
   await apply(page);
   expect(step("held").cli.read.exit).not.toBe(0);
+
+  // An export of the administrator moves to Zino once its line is gone.
+  step("foreign");
+  await takeOver(page, photos, async () => {
+    await expect(page.locator("main")).toContainText(
+      `/mnt/media/photos ${client}(ro,insecure,no_subtree_check)`,
+    );
+    await expect(page.locator("main")).toContainText("above 1023");
+  });
+  await review(page);
+  await expect(difference(page)).toHaveText(
+    `+ /mnt/media/photos ${client}(ro,${options})`,
+  );
+  await apply(page);
+  seen = step("client").cli;
+  expect(seen.photos.file).toBe("photos");
+  expect(seen.active).not.toContain("insecure");
 
   step("edit");
   await page.goto("/shares");

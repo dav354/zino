@@ -861,3 +861,149 @@ fn two_exports_cannot_disagree_about_one_filesystem() {
     );
     assert!(host.plan(&wanted(false)).is_ok());
 }
+
+fn effects(lost: &[Lost]) -> Vec<(&str, bool)> {
+    let lost = lost.iter();
+    lost.map(|l| (l.setting.as_str(), l.protects)).collect()
+}
+
+#[test]
+fn an_export_of_another_file_names_what_zino_does_not_write() {
+    let text = "/srv/docs *(ro)\n/srv/media -async,no_wdelay 10.20.0.5(rw,no_root_squash) \\\n  \
+                10.20.0.6(ro,all_squash,anonuid=1000,mountpoint) # mine\n";
+    let mut host = Host::new(&[(EXPORTS, text)], "");
+    let found = |host: &Host, path| {
+        let reading = Reading {
+            files: &host.files,
+            datasets: &host.datasets,
+            native: &host.native,
+        };
+        foreign_export(&reading, path)
+    };
+    let media = found(&host, "/srv/media").unwrap();
+    let mut expected = export("/srv/media", &[("10.20.0.5", true), ("10.20.0.6", false)]);
+    // Both clients agree on this, but not on root.
+    expected.asynchronous = true;
+    assert_eq!(media.share, expected);
+    assert_eq!(
+        effects(&media.lost),
+        [
+            ("no_root_squash for 10.20.0.5", false),
+            ("no_wdelay for 10.20.0.5", false),
+            ("all_squash for 10.20.0.6", true),
+            ("anonuid=1000 for 10.20.0.6", false),
+            ("no_wdelay for 10.20.0.6", false),
+        ]
+    );
+    let lines = Removal::Lines {
+        file: EXPORTS.into(),
+        lines: vec![text.split_once('\n').unwrap().1.trim_end().into()],
+    };
+    assert_eq!(media.remove, [lines]);
+
+    // Nothing is lost here, and nothing at all is there for the others.
+    assert_eq!(found(&host, "/srv/docs").unwrap().lost, []);
+    for path in ["/srv", "/srv/locked", "/srv/media/films"] {
+        assert_eq!(found(&host, path), None, "{path}");
+    }
+    let own = write_exports(&[expected]);
+    assert_eq!(
+        found(&Host::new(&[(OWN_EXPORTS, &own)], ""), "/srv/media"),
+        None
+    );
+
+    // Two files for one client: the first counts, and both have to go.
+    let twice = [
+        (EXPORTS, "/srv/media *(ro,async,crossmnt)\n"),
+        ("/etc/exports.d/b.exports", "/srv/media *(rw) nas(ro)\n"),
+    ];
+    let twice = found(&Host::new(&twice, ""), "/srv/media").unwrap();
+    assert_eq!(
+        twice.share,
+        export("/srv/media", &[("*", false), ("nas", false)])
+    );
+    assert_eq!(twice.remove.len(), 2);
+    let settings = effects(&twice.lost);
+    assert_eq!(
+        settings,
+        [("async for *", false), ("crossmnt for *", false)]
+    );
+
+    let on = |nfs: &str| Sharing {
+        programs: false,
+        protected: true,
+        nfs: nfs.into(),
+        smb: "off".into(),
+        mountable: true,
+    };
+    host.native.insert("tank".into(), on("on"));
+    host.native.insert("tank/docs".into(), on("on"));
+    host.native.insert("tank/media".into(), on("ro"));
+    let whole = found(&host, "/srv").unwrap();
+    assert_eq!(whole.share, export("/srv", &[]));
+    assert_eq!(effects(&whole.lost), [("sharenfs", false)]);
+    let property = Removal::Property {
+        command: "zfs set sharenfs=off tank".into(),
+        below: vec!["tank/docs".into()],
+    };
+    assert_eq!(whole.remove, [property]);
+    let line = "/srv *(sec=sys,rw,crossmnt,no_root_squash,no_subtree_check,mountpoint)\n";
+    host.files.exports = Ok(saved(&[(ZFS_EXPORTS, line)]));
+    let whole = found(&host, "/srv").unwrap();
+    let share = &whole.share;
+    assert!(share.descendants && share.trust_root && !share.asynchronous);
+    assert_eq!((whole.lost, whole.remove.len()), (vec![], 1));
+    // A file that OpenZFS left behind has nothing for anyone to remove.
+    host.native.clear();
+    assert_eq!(found(&host, "/srv"), None);
+}
+
+#[test]
+fn each_lost_export_option_says_whether_it_protected_something() {
+    let lost = |options: &str| {
+        let text = format!("/srv/media nas({options})\n");
+        let host = Host::new(&[(EXPORTS, &text)], "");
+        let reading = Reading {
+            files: &host.files,
+            datasets: &host.datasets,
+            native: &host.native,
+        };
+        let found = foreign_export(&reading, "/srv/media").unwrap();
+        found.lost.iter().map(|l| l.protects).collect::<Vec<_>>()
+    };
+    for kept in [
+        "rw,async,no_root_squash,crossmnt,subtree_check",
+        "sec=sys,secure,hide,mp=/srv,anonuid=65534,anongid=65534,xprtsec=none",
+    ] {
+        assert!(lost(kept).is_empty(), "{kept}");
+    }
+    for harmless in [
+        "sec=krb5:sys",
+        "insecure",
+        "nohide",
+        "fsid=0",
+        "fsid=root",
+        "fsid=7",
+        "anongid=100",
+    ] {
+        assert_eq!(lost(harmless), [false], "{harmless}");
+    }
+    for protects in ["sec=krb5p", "xprtsec=mtls", "all_squash", "something=new"] {
+        assert_eq!(lost(protects), [true], "{protects}");
+    }
+    let text = |option| export_effect_text(option);
+    assert_ne!(text("fsid=0"), text("fsid=7"));
+    assert_eq!(text("fsid=0"), text("fsid=root"));
+}
+
+fn export_effect_text(option: &str) -> String {
+    let text = format!("/srv/media nas({option})\n");
+    let host = Host::new(&[(EXPORTS, &text)], "");
+    let reading = Reading {
+        files: &host.files,
+        datasets: &host.datasets,
+        native: &host.native,
+    };
+    let found = foreign_export(&reading, "/srv/media").unwrap();
+    found.lost[0].effect.clone()
+}

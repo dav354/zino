@@ -39,7 +39,11 @@ It reuses the parts of the existing forms and makes one plan of the existing ste
 
 ## Adoption
 
-Zino never edits a foreign file. The preview shows the share as Zino would write it, options that Zino cannot express, and the lines to remove. As long as the foreign definition exists, the name or path is taken and Zino writes nothing. After its removal the prepared share waits in the draft.
+Zino never edits a foreign file. **Take over…** on the **Sharing** tab opens the usual form for the share, filled with what the other definition says. Above it stand the lines to remove or the command to run, and every setting that Zino does not write with its effect. A setting that may protect something, or that Zino does not know, adds a warning. Values of commands and unknown settings stay hidden, because they can hold passwords.
+
+The form shows the result as usual and refuses to save while the other definition exists, also under another name. It keeps its values, so the administrator removes the definition and saves again. Only the open form remembers them: a draft entry that cannot be applied would block every other change. After it is closed, the usual empty form is left.
+
+It is offered for a mounted filesystem in the grant whose mountpoint is the shared path. A share of a subdirectory, a home directory or an export that no file defines has no counterpart in Zino.
 
 ## NFS server
 

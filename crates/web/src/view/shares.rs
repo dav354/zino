@@ -25,6 +25,8 @@ struct Row {
     origin: String,
     state: State,
     edit: Option<String>,
+    /// The form with what something else defines.
+    take: Option<String>,
     remove: Option<Remove>,
 }
 
@@ -114,6 +116,22 @@ impl Table {
             dataset.is_none() || holder == dataset
         };
         let managed = |share: &Share| change.is_ok() && share.origin == Origin::Managed;
+        let form = |share: &Share, name: &str| match share.protocol {
+            Protocol::Nfs => href("/shares/export?dataset=", name),
+            Protocol::Smb => href("/shares/smb?dataset=", name) + &href("&share=", &share.name),
+        };
+        // Only the page of a dataset knows whether the helper may change it.
+        let foreign = |share: &Share| {
+            dataset.is_some()
+                && change.is_ok()
+                && matches!(share.origin, Origin::External | Origin::OpenZfs)
+                && share.state != share::State::Unsaved
+                && share.whole
+        };
+        let mounted = |share: &Share| {
+            let holder = share.dataset.as_ref().filter(|(_, mounted)| *mounted);
+            holder.map(|(name, _)| form(share, name))
+        };
         let rows = shares.shares.iter().filter(wanted).map(|share| Row {
             path: match (share.path.as_str(), share.name.as_str()) {
                 // Samba gives everyone their own.
@@ -135,17 +153,8 @@ impl Table {
             access: access(share),
             origin: origin(share),
             state: state(share),
-            edit: managed(share)
-                .then_some(share.dataset.as_ref())
-                .flatten()
-                .filter(|(_, mounted)| *mounted)
-                .map(|(name, _)| match share.protocol {
-                    Protocol::Nfs => href("/shares/export?dataset=", name),
-                    Protocol::Smb => {
-                        let form = href("/shares/smb?dataset=", name);
-                        form + &href("&share=", &share.name)
-                    }
-                }),
+            edit: managed(share).then(|| mounted(share)).flatten(),
+            take: foreign(share).then(|| mounted(share)).flatten(),
             remove: managed(share).then(|| match share.protocol {
                 Protocol::Nfs => Remove {
                     action: "/shares/remove",
@@ -169,7 +178,9 @@ impl Table {
         };
         let notes = shares.errors.iter();
         Self {
-            changes: rows.iter().any(|row| row.remove.is_some()),
+            changes: rows
+                .iter()
+                .any(|row| row.remove.is_some() || row.take.is_some()),
             smb: new(servers.smb, "SMB", "/shares/smb?dataset="),
             export: new(servers.nfs, "NFS", "/shares/export?dataset="),
             directory: dataset
@@ -283,6 +294,7 @@ mod tests {
                 state: saved,
                 guarded,
                 dataset: Some(("tank".into(), mounted)),
+                whole: true,
             })
             .text
         };

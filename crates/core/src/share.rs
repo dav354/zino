@@ -7,6 +7,7 @@ mod samba;
 #[cfg(test)]
 mod samba_tests;
 mod smb;
+mod takeover;
 mod versions;
 
 pub use accounts::{
@@ -23,6 +24,7 @@ pub use samba::{
     includes_own, own_shares, takes_guests, with_own, without_mac, write_shares,
 };
 pub use smb::key;
+pub use takeover::{Lost, Removal, Takeover, foreign_export, foreign_smb};
 pub use versions::Versions;
 
 use std::collections::BTreeMap;
@@ -152,6 +154,8 @@ pub struct Share {
     pub guarded: bool,
     /// The filesystem that holds the path, and whether it is mounted.
     pub dataset: Option<(String, bool)>,
+    /// Whether the path is where that filesystem belongs, not a directory in it.
+    pub whole: bool,
 }
 
 /// Every share that could be read, and what could not.
@@ -223,6 +227,9 @@ pub async fn observe(
                 }
                 None => share.dataset = holder(datasets, &native, &share.path),
             }
+            let holder = share.dataset.as_ref();
+            let place = holder.and_then(|(name, _)| place(datasets.get(name)?));
+            share.whole = place.is_some_and(|(path, _)| path == share.path);
         }
     }
     found
@@ -258,6 +265,7 @@ fn add_unshared(
                 state: State::Inactive,
                 guarded: true,
                 dataset: None,
+                whole: true,
             });
         }
     }

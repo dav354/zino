@@ -79,11 +79,22 @@ Zino SHALL show how it would write an external share and SHALL never edit a file
 
 - **WHEN** the external share has an option that Zino does not write
 - **THEN** the preview names the option and what is lost without it
+- **AND** it warns if the option may protect something or is unknown
+
+#### Scenario: Settings that can hold a secret
+
+- **WHEN** the external share runs a command or has an unknown setting
+- **THEN** the preview names the setting without its value
 
 #### Scenario: Both definitions
 
 - **WHEN** the external definition still exists
-- **THEN** Zino does not write its own
+- **THEN** Zino refuses to save its own, names what has to go and keeps the values of the form
+
+#### Scenario: After the removal
+
+- **WHEN** the administrator removed the external definition and saves the same form again
+- **THEN** the share waits in the draft like any other
 
 ### Requirement: A dataset and its share in one form
 

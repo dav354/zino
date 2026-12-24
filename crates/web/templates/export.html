@@ -2,7 +2,7 @@
 <h1>Export {{ form.dataset }} over NFS</h1>
 {% include "steps.html" %} {% if let Some(problem) = form.problem %}
 <p role="alert" data-reason="{{ problem.code }}">{{ problem.text }}</p>
-{% endif %}
+{% endif %} {% include "foreign.html" %}
 <form method="post" action="/shares/export" class="fields">
   <input type="hidden" name="dataset" value="{{ form.dataset }}" />
   <label><span>Path</span> <code>{{ form.path }}</code></label>

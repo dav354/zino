@@ -484,3 +484,145 @@ fn guests_need_the_consent_of_the_whole_server() {
     assert!(takes("Bad User") && takes("Bad Password"));
     assert!(!takes("Never") && !takes_guests("[global]\n") && !takes_guests(""));
 }
+
+impl Host {
+    fn foreign(&self, name: &str, path: &str) -> Option<Takeover<SmbShare>> {
+        let reading = Reading {
+            files: &self.files,
+            datasets: &self.datasets,
+            native: &self.native,
+        };
+        foreign_smb(&reading, &self.samba, name, path)
+    }
+
+    /// With this section in another file.
+    fn with(mut self, section: &str) -> Self {
+        self.samba += section;
+        self
+    }
+}
+
+#[test]
+fn a_samba_share_of_another_file_keeps_its_accounts() {
+    let section = "[Films]\n\tpath = /srv/media\n\tcomment = Films\n\tcreate mask = 0640\n\
+        \thosts allow = 10.20.0.\n\tpreexec = mount -o password=geheim\n\todd = geheim\n\
+        \tvalid users = anna, +film @film DOM\\ben carl\n\tread only = No\n\tread list = carl dora\n";
+    let host = Host::new("").with(section);
+    let found = host.foreign("films", "/srv/media").unwrap();
+    let accounts = &[("anna", true), ("@film", true), ("carl", false)];
+    assert_eq!(found.share, share("Films", "/srv/media", accounts));
+    let lost: Vec<_> = found
+        .lost
+        .iter()
+        .map(|l| (l.setting.as_str(), l.protects))
+        .collect();
+    assert_eq!(
+        lost,
+        [
+            ("read or write list with dora", false),
+            ("access of DOM\\ben", false),
+            ("comment = Films", false),
+            ("create mask = 0640", true),
+            ("hosts allow = 10.20.0.", true),
+            ("odd", true),
+            ("preexec", false),
+        ]
+    );
+    assert!(!format!("{found:?}").contains("geheim"));
+    assert_eq!(found.remove, [Removal::Section("Films".into())]);
+
+    for (name, path) in [
+        ("films", "/srv/my docs"),
+        ("other", "/srv/media"),
+        ("films", "/srv/locked"),
+    ] {
+        assert_eq!(host.foreign(name, path), None, "{name} {path}");
+    }
+    let printer = "[films]\n\tpath = /srv/media\n\tprintable = Yes\n";
+    let printer = Host::new("").with(printer);
+    assert_eq!(printer.foreign("films", "/srv/media"), None);
+    // Its own share is nothing to take over.
+    let own = write_shares(&[share("Films", "/srv/media", ANNA)]);
+    assert_eq!(Host::new(&own).foreign("films", "/srv/media"), None);
+}
+
+#[test]
+fn a_share_for_everyone_asks_who_may_use_it() {
+    let open = "[open]\n\tpath = /srv/media\n\tguest ok = Yes\n\twrite list = anna\n";
+    let found = Host::new("").with(open).foreign("open", "/srv/media");
+    let found = found.unwrap();
+    assert_eq!(
+        found.share.accounts,
+        share("", "", &[("anna", true)]).accounts
+    );
+    let lost: Vec<_> = found.lost.iter().map(|l| l.setting.as_str()).collect();
+    assert_eq!(lost, ["valid users", "guest ok = Yes"]);
+
+    let mut host = Host::new("");
+    let on = |smb: &str| Sharing {
+        programs: false,
+        protected: true,
+        nfs: "off".into(),
+        smb: smb.into(),
+        mountable: true,
+    };
+    for (name, value) in [
+        ("tank/media", "on"),
+        ("tank/media/a", "on"),
+        ("tank/docs", "on"),
+    ] {
+        host.native.insert(name.into(), on(value));
+    }
+    let found = host.foreign("tank_media", "/srv/media").unwrap();
+    assert_eq!(found.share, share("tank_media", "/srv/media", &[]));
+    let property = Removal::Property {
+        command: "zfs set sharesmb=off tank/media".into(),
+        below: vec!["tank/media/a".into()],
+    };
+    assert_eq!(found.remove, [property]);
+    assert_eq!(host.foreign("media", "/srv/media"), None);
+}
+
+#[test]
+fn each_lost_setting_of_a_share_says_whether_it_protected_something() {
+    let lost = |setting: &str| {
+        let section = format!("[a]\n\tpath = /srv/media\n\tvalid users = anna\n\t{setting}\n");
+        let found = Host::new("").with(&section).foreign("a", "/srv/media");
+        let found = found.unwrap().lost.into_iter();
+        found.map(|l| l.protects).collect::<Vec<_>>()
+    };
+    for kept in [
+        "inherit permissions = Yes",
+        "available = Yes",
+        "root preexec = /usr/bin/mountpoint -q /srv/media",
+        "root preexec close = Yes",
+        "guest ok = No",
+        "browseable = Yes",
+    ] {
+        assert!(lost(kept).is_empty(), "{kept}");
+    }
+    for harmless in [
+        "guest only = Yes",
+        "browseable = No",
+        "force user = anna",
+        "admin users = anna",
+        "force directory mode = 0750",
+        "root preexec = /bin/true",
+        "root preexec = /bin/mountpoint -q /srv;reboot",
+        "root preexec = /bin/mountpoint -q /srv && reboot",
+    ] {
+        assert_eq!(lost(harmless), [false], "{harmless}");
+    }
+    for protects in [
+        "vfs objects = recycle",
+        "invalid users = ben",
+        "max connections = 3",
+        "server smb encrypt = required",
+        "veto files = /*.exe/",
+        "directory mask = 0750",
+        "inherit permissions = No",
+        "available = No",
+    ] {
+        assert_eq!(lost(protects), [true], "{protects}");
+    }
+}

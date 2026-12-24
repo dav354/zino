@@ -1,6 +1,12 @@
 // Samba shares from the form to a client, and what happens past Zino.
 const { test, expect } = require("@playwright/test");
-const { applyToExisting, shareBetween, signIn, step } = require("./guest");
+const {
+  applyToExisting,
+  shareBetween,
+  signIn,
+  step,
+  takeOver,
+} = require("./guest");
 
 const photos = "tank/media/photos";
 const form = `/shares/smb?dataset=${photos}`;
@@ -225,6 +231,28 @@ test("each account gets exactly what the review said", async ({ browser }) => {
   await apply(page);
   const held = step("held").cli;
   expect(held.reads, held.answer).toBe(1);
+
+  // A share of the administrator moves to Zino once its section is gone.
+  step("foreign");
+  await takeOver(page, photos, async () => {
+    for (const text of ["[photos]", "comment = by hand", "force user = bob"])
+      await expect(main(page)).toContainText(text);
+    await expect(page.locator('[name="access:alice"]')).toHaveValue("write");
+  });
+  await review(page);
+  await apply(page);
+  seen = step("client").cli;
+  expect(seen.own).toContain("[photos]");
+  expect(rights(seen), JSON.stringify(seen)).toEqual([
+    true,
+    true,
+    false,
+    false,
+  ]);
+  await page.goto("/shares");
+  await button(page, "Remove SMB share photos").click();
+  await button(page, "Review changes").click();
+  await apply(page);
 
   // A stopped server offers the share once it starts, also without Zino.
   step("stop-smbd");
