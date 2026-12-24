@@ -361,6 +361,16 @@ async fn the_owner_of_a_top_directory_changes_only_where_it_is_mounted() {
         assert_eq!(answer.reason, Some(reason), "{plan:?}");
     }
     assert!(root.commands().is_empty());
+
+    // Someone is faster than the helper: nothing ran, and the answer says so.
+    let reading = root.top.lock().unwrap().clone();
+    *root.next_top.lock().unwrap() = Some(owned(0o700));
+    let answer = send(reviewed.clone()).await;
+    assert_eq!(answer.reason, Some(Reason::Stale));
+    assert_eq!(*root.top.lock().unwrap(), owned(0o700));
+    *root.top.lock().unwrap() = reading;
+    root.commands.lock().unwrap().clear();
+
     assert!(send(reviewed.clone()).await.ok());
     assert_eq!(*root.top.lock().unwrap(), after);
     assert_eq!(root.commands(), [["own", "tank/media", MEDIA]]);

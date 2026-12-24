@@ -118,6 +118,22 @@ async fn what_the_form_does_not_show_stays_and_is_named() {
     set(0o750, Some((0o770, Acl::default())));
     let form = site.permissions_form().await;
     assert!(form.contains("mode 0750; new files get other access"));
+
+    // The special bits are not part of what new files get.
+    let mut same = Permissions::granting(
+        Owner {
+            uid: 0,
+            gid: 0,
+            mode: 0o2770,
+        },
+        [(1000, 7)].into(),
+        [].into(),
+    );
+    same.owner.mode |= 0o2000;
+    site.nas.set_top("demo-media/library", same);
+    let form = site.permissions_form().await;
+    assert!(form.contains("mode 2770"), "{form}");
+    assert!(!form.contains("new files get other access"));
 }
 
 #[tokio::test]
