@@ -25,5 +25,5 @@ One pull request per section. Each ends with fixtures, guest scenarios with a se
 
 ## 4. Finish
 
-- [ ] 4.1 Reboot, remove Zino and reach both shares from the second machine, also on Ubuntu and Proxmox VE.
+- [x] 4.1 Reboot, remove Zino and reach both shares from the second machine, also on Ubuntu and Proxmox VE.
 - [ ] 4.2 Record the evidence, update the docs and archive the change.
