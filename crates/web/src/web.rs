@@ -18,6 +18,7 @@ use serde_json::json;
 use tokio::time::Instant;
 
 use crate::live::{self, Hub};
+use crate::locked;
 use crate::messages::Kind;
 use crate::pam::{self, Account, LoginError, Password};
 use crate::session::{IDLE, LIFETIME, Sessions};
@@ -182,10 +183,7 @@ impl<R: Runner, V: Verifier> App<R, V> {
             return found.clone();
         }
         let mut found = discover(&self.runner).await;
-        self.memory
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .retain(&mut found);
+        locked(&self.memory).retain(&mut found);
         let found = Arc::new(found);
         *last = Some((Instant::now(), found.clone()));
         found
@@ -219,9 +217,7 @@ impl<R: Runner, V: Verifier> App<R, V> {
     }
 
     fn sessions(&self) -> MutexGuard<'_, Sessions> {
-        self.sessions
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+        locked(&self.sessions)
     }
 
     fn signed_in(&self, headers: &HeaderMap) -> bool {

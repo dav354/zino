@@ -1,6 +1,6 @@
 //! Follow and stop the helper's work on files (ADR 0043).
 
-use std::sync::{Arc, PoisonError};
+use std::sync::Arc;
 
 use axum::extract::State;
 use axum::http::StatusCode;
@@ -8,6 +8,7 @@ use axum::response::Response;
 use serde::Deserialize;
 
 use crate::live;
+use crate::locked;
 use crate::messages::Kind;
 use crate::preview::files;
 use crate::view::Outcome;
@@ -21,7 +22,7 @@ use zino_helper::{self as helper, DatasetOp, DatasetRequest, Payload, StopJob, U
 impl<R: Runner, V: Verifier> App<R, V> {
     /// The job at work on `dataset`, as last seen.
     pub(in crate::web) fn job(&self, dataset: &str) -> Option<Job> {
-        let job = self.job.lock().unwrap_or_else(PoisonError::into_inner);
+        let job = locked(&self.job);
         job.clone()
             .filter(|job| job.result.is_none() && job.work.dataset.name == dataset)
     }
@@ -32,7 +33,7 @@ impl<R: Runner, V: Verifier> App<R, V> {
             false => format!("uid {}", job.uid),
         };
         self.hub.job(job, &files::label(&job.work), account);
-        *self.job.lock().unwrap_or_else(PoisonError::into_inner) = Some(job.clone());
+        *locked(&self.job) = Some(job.clone());
     }
 
     /// Show the helper's job in the task panel until it ends, also after a restart.

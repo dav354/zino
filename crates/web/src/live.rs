@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 use tokio::sync::broadcast;
 use tokio::time::Instant;
 
+use crate::locked;
 use zino_core::change::Job;
 use zino_core::format::rfc3339;
 use zino_core::query::{Query, Runner};
@@ -107,7 +108,7 @@ impl Hub {
     }
 
     fn lock(&self) -> MutexGuard<'_, Inner> {
-        self.inner.lock().unwrap_or_else(|p| p.into_inner())
+        locked(&self.inner)
     }
 
     pub fn epoch(&self) -> &str {

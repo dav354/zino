@@ -11,6 +11,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use super::{App, Verifier, unauthenticated};
+use crate::locked;
 use zino_core::discovery::{Discovery, Kept};
 use zino_core::format::rfc3339;
 use zino_core::query::{Runner, observe_pools, read_history};
@@ -25,11 +26,7 @@ pub(super) async fn api_pools<R: Runner, V: Verifier>(
     }
     let now = SystemTime::now();
     let pools = observe_pools(&app.runner).await;
-    let kept = app
-        .memory
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .retain_pools(&pools, now);
+    let kept = locked(&app.memory).retain_pools(&pools, now);
     let observed_at = rfc3339(now);
     match (pools, kept) {
         (Ok(pools), _) => Json(json!({"observed_at": observed_at, "pools": pools})).into_response(),

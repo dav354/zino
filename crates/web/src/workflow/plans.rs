@@ -8,6 +8,7 @@ use std::sync::Mutex;
 use tokio::time::Instant;
 
 use super::PLAN_LIFETIME;
+use crate::locked;
 
 pub(crate) struct Plans<T>(Mutex<HashMap<String, Stored<T>>>);
 
@@ -36,7 +37,7 @@ impl<T> Plans<T> {
     /// Store `work` for `session`, dropping expired plans. `confirm` is the name to type.
     pub(crate) fn insert(&self, session: &str, work: T, confirm: Option<String>) -> Option<String> {
         let id = crate::session::random_token().ok()?;
-        let mut plans = self.0.lock().unwrap_or_else(|p| p.into_inner());
+        let mut plans = locked(&self.0);
         plans.retain(|_, plan| plan.created.elapsed() < PLAN_LIFETIME);
         plans.insert(
             id.clone(),
@@ -53,7 +54,7 @@ impl<T> Plans<T> {
     /// Take a plan for Apply. Taking it under the lock makes it single-use, even across tabs.
     pub(crate) fn take(&self, id: &str, session: &str, typed: &str) -> Taken<T> {
         let stored = {
-            let mut plans = self.0.lock().unwrap_or_else(|p| p.into_inner());
+            let mut plans = locked(&self.0);
             match plans.get(id) {
                 Some(plan) if plan.session == session => plans.remove(id),
                 _ => None,

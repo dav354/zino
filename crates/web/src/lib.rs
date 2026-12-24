@@ -11,3 +11,10 @@ pub mod session;
 mod view;
 pub mod web;
 mod workflow;
+
+use std::sync::{Mutex, MutexGuard, PoisonError};
+
+/// Lock `shared` also after a panic elsewhere, which must not fail every later request.
+fn locked<T>(shared: &Mutex<T>) -> MutexGuard<'_, T> {
+    shared.lock().unwrap_or_else(PoisonError::into_inner)
+}
