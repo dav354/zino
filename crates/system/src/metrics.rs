@@ -4,6 +4,8 @@
 //! is unknown, never zero.
 
 use std::collections::BTreeMap;
+use std::io::Read;
+use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime};
 use std::{fs, io};
@@ -105,35 +107,8 @@ impl Reader for Proc {
 }
 
 fn read_bounded(source: Source) -> Result<String, ReadError> {
-    use std::io::Read;
     if matches!(source, Source::Block | Source::Interfaces) {
-        let mut devices = BTreeMap::new();
-        for entry in fs::read_dir(source.path()).map_err(io)? {
-            if devices.len() == MAX_DEVICES {
-                return Err(ReadError::Truncated);
-            }
-            let entry = entry.map_err(io)?;
-            let name = entry.file_name().into_string();
-            let name = name.map_err(|_| ReadError::InvalidOutput)?;
-            // The kernel links stacked and virtual devices to no hardware.
-            let hardware = u8::from(entry.path().join("device").try_exists().map_err(io)?);
-            if source == Source::Interfaces {
-                devices.insert(name, hardware.to_string());
-                continue;
-            }
-            let mut flag = String::new();
-            let read = fs::File::open(entry.path().join("removable"))
-                .and_then(|file| file.take(16).read_to_string(&mut flag));
-            match read {
-                Ok(_) => {}
-                // Unplugged since the listing.
-                Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
-                Err(e) => return Err(io(e)),
-            }
-            devices.insert(name, format!("{} {hardware}", flag.trim()));
-        }
-        let lines: Vec<_> = devices.iter().map(|(n, r)| format!("{n} {r}")).collect();
-        return Ok(lines.join("\n"));
+        return devices(source, Path::new(source.path()));
     }
     let file = fs::File::open(source.path()).map_err(io)?;
     let mut buf = Vec::new();
@@ -144,6 +119,45 @@ fn read_bounded(source: Source) -> Result<String, ReadError> {
         return Err(ReadError::Truncated);
     }
     String::from_utf8(buf).map_err(|_| ReadError::InvalidOutput)
+}
+
+/// One record per device in `dir`. An entry that cannot be read is absent, not an error for all.
+fn devices(source: Source, dir: &Path) -> Result<String, ReadError> {
+    let mut devices = BTreeMap::new();
+    for entry in fs::read_dir(dir).map_err(io)? {
+        if devices.len() == MAX_DEVICES {
+            return Err(ReadError::Truncated);
+        }
+        let entry = entry.map_err(io)?;
+        let path = entry.path();
+        // The bonding module puts the plain file `bonding_masters` between the interfaces.
+        if !path.is_dir() {
+            continue;
+        }
+        let Ok(name) = entry.file_name().into_string() else {
+            continue;
+        };
+        // The kernel links stacked and virtual devices to no hardware.
+        let Ok(hardware) = path.join("device").try_exists().map(u8::from) else {
+            continue;
+        };
+        if source == Source::Interfaces {
+            devices.insert(name, hardware.to_string());
+            continue;
+        }
+        let mut flag = String::new();
+        let read = fs::File::open(path.join("removable"))
+            .and_then(|file| file.take(16).read_to_string(&mut flag));
+        match read {
+            Ok(_) => {}
+            // Unplugged since the listing.
+            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(io(e)),
+        }
+        devices.insert(name, format!("{} {hardware}", flag.trim()));
+    }
+    let lines: Vec<_> = devices.iter().map(|(n, r)| format!("{n} {r}")).collect();
+    Ok(lines.join("\n"))
 }
 
 fn io(error: io::Error) -> ReadError {
@@ -576,7 +590,28 @@ pub fn unix_now() -> u64 {
 
 #[cfg(test)]
 mod tests {
+    use std::os::unix::fs::symlink;
+
     use super::*;
+
+    #[test]
+    fn a_file_or_an_odd_entry_hides_no_interface() {
+        let dir = std::env::temp_dir().join(format!("zino-net-{}", std::process::id()));
+        fs::create_dir_all(dir.join("devices/nic1/device")).unwrap();
+        fs::create_dir_all(dir.join("devices/vmbr0")).unwrap();
+        fs::create_dir_all(dir.join("devices/odd")).unwrap();
+        // A link to itself makes the question for hardware fail.
+        symlink("device", dir.join("devices/odd/device")).unwrap();
+        let class = dir.join("net");
+        fs::create_dir(&class).unwrap();
+        for name in ["nic1", "vmbr0", "odd"] {
+            symlink(dir.join("devices").join(name), class.join(name)).unwrap();
+        }
+        fs::write(class.join("bonding_masters"), "\n").unwrap();
+        let found = devices(Source::Interfaces, &class);
+        fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(found, Ok("nic1 1\nvmbr0 0".into()));
+    }
 
     #[test]
     fn rates_need_a_comparable_baseline() {
