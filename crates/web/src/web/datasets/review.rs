@@ -1,6 +1,6 @@
 //! Render reviews and Apply results of dataset changes from the plan service.
 
-use crate::messages::{self, Kind};
+use crate::messages::{Kind, problem};
 use crate::preview::{self, Preview, Refusal, Work};
 use crate::view::{Outcome, Step};
 use crate::web::auth::WriteSession;
@@ -227,7 +227,7 @@ async fn run<R: Runner, V: Verifier>(
         }
         _ => problem,
     });
-    let (state, note) = messages::outcome(applied.result.as_ref(), work.kind(), &dataset);
+    let (state, note) = problem::outcome(applied.result.as_ref(), work.kind(), &dataset);
     if let Some(job) = applied.evidence.iter().find_map(started) {
         app.show(job);
         tokio::spawn(app.clone().follow());

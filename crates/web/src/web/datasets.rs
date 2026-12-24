@@ -5,7 +5,7 @@
 //! again as root. Forms work without JavaScript.
 
 use super::{App, Verifier};
-use crate::messages::Kind;
+use crate::messages::{Kind, problem};
 use crate::preview::Refused;
 use crate::view::{Outcome, Shape};
 use crate::workflow::{Problem, datasets::access};
@@ -56,7 +56,7 @@ impl<R: Runner, V: Verifier> App<R, V> {
     pub(super) async fn access_note(&self, dataset: &str) -> Result<Grant, String> {
         access(self.writes.get().map(|socket| socket.as_path()), dataset)
             .await
-            .map_err(|denied| crate::messages::access(&denied, Kind::Dataset, dataset))
+            .map_err(|denied| problem::access(&denied, Kind::Dataset, dataset))
     }
 }
 

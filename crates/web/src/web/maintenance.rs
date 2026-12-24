@@ -9,7 +9,7 @@ use serde::Deserialize;
 
 use super::auth::WriteSession;
 use super::{App, ValidForm, Verifier};
-use crate::messages::{self, Kind};
+use crate::messages::{Kind, problem};
 use crate::view::{Control, Maintenance, Outcome};
 use crate::workflow::maintenance::{Plan, access};
 use crate::workflow::{self, Access, Problem, plans::Taken};
@@ -173,7 +173,7 @@ async fn run<R: Runner, V: Verifier>(
     let operation = app.hub.begin(label, &plan.pool, &app.account.name);
     let applied = workflow::apply(&plan, &app.runner, &session.socket, None).await;
     let result = applied.result.as_ref();
-    let (state, note) = messages::outcome(result, Kind::Maintenance, &plan.pool);
+    let (state, note) = problem::outcome(result, Kind::Maintenance, &plan.pool);
     operation.finish(state, note);
     // Let the task panel show the result without waiting for the next sample.
     app.hub.sample(&app.runner).await;

@@ -3,9 +3,11 @@
 //!
 //! Each problem has a stable code that the web pages render as `data-reason`,
 //! so tests and scripts need not match prose. Never include raw command output.
+//!
+//! `preview` and `workflow` take their words from here; [`problem`] words what they return.
 
-use crate::preview::{Refused, listed};
-use crate::workflow::{Access, PassphraseProblem, Problem};
+pub(crate) mod problem;
+
 use zino_core::change::{FileAction, Job, JobResult, JobStep};
 use zino_core::dataset::Source;
 use zino_core::format::quote;
@@ -171,171 +173,6 @@ pub fn helper_command(kind: Kind, target: &str) -> String {
     }
 }
 
-/// Why the helper cannot take changes of `kind` on `target`, and which command would.
-pub(crate) fn access(access: &Access, kind: Kind, target: &str) -> String {
-    let start = helper_command(kind, target);
-    match access {
-        Access::ServeReadOnly => "serve runs with --read-only.".into(),
-        Access::NotRunning if kind == Kind::Maintenance => format!(
-            "No helper is running for your account. Start it in a second terminal with `{start}`, then preview again."
-        ),
-        Access::NotRunning => format!(
-            "No helper is running for your account. To change this dataset, start `{start}` in a second terminal."
-        ),
-        Access::NoAnswer => "The helper did not answer.".into(),
-        Access::Outdated => format!(
-            "The running helper cannot change datasets. Restart it from the same Zino build with `{start}`."
-        ),
-        Access::HelperReadOnly => reason(Reason::ReadOnly, kind).into(),
-        Access::Refused(refused) => reason(*refused, kind).into(),
-        Access::MaintenanceOnly => format!(
-            "The running helper allows only scrub and TRIM. Restart it with `{start}` to change this dataset."
-        ),
-        Access::Outside(grants) => format!(
-            "The running helper allows changes only in {} and {} descendants.",
-            grants.join(", "),
-            if grants.len() == 1 { "its" } else { "their" }
-        ),
-        Access::NoScope => "The helper did not return its scope.".into(),
-    }
-}
-
-fn access_code(access: &Access) -> String {
-    match access {
-        Access::ServeReadOnly => "serve_read_only",
-        Access::NotRunning => "helper_missing",
-        Access::NoAnswer => "helper_silent",
-        Access::Outdated => "helper_outdated",
-        Access::HelperReadOnly => "read_only",
-        Access::Refused(reason) => return reason.code(),
-        Access::MaintenanceOnly => "maintenance_only",
-        Access::Outside(_) => "outside_grant",
-        Access::NoScope => "no_scope",
-    }
-    .into()
-}
-
-fn planning_code(kind: Refused) -> &'static str {
-    match kind {
-        Refused::ReadFailed => "read_failed",
-        Refused::NotFound => "not_found",
-        Refused::Invalid => "invalid",
-        Refused::Conflict => "conflict",
-    }
-}
-
-/// How the task list reports an applied change.
-pub(crate) fn outcome(
-    result: Result<&(), &Problem>,
-    kind: Kind,
-    target: &str,
-) -> (Outcome, String) {
-    match result {
-        Ok(()) => (Outcome::Completed, String::new()),
-        Err(failure) => (
-            match unanswered(failure) {
-                true => Outcome::Unknown,
-                false => Outcome::Failed,
-            },
-            problem(failure, kind, target),
-        ),
-    }
-}
-
-fn unanswered(problem: &Problem) -> bool {
-    match problem {
-        // The command ran, but nobody saw its result.
-        Problem::UnknownOutcome | Problem::Helper(Reason::Unverified) => true,
-        Problem::Partial { cause, .. } => unanswered(cause),
-        _ => false,
-    }
-}
-
-/// The text of a problem with an operation of `kind` on `target`.
-pub(crate) fn problem(problem: &Problem, kind: Kind, target: &str) -> String {
-    match problem {
-        Problem::Access(denied) => access(denied, kind, target),
-        Problem::Planning(refusal) => refusal.problem.clone(),
-        Problem::OutsideGrant(grant) => {
-            format!("The target must be inside {grant}. Nothing was planned.")
-        }
-        Problem::TooLarge => "The plan names too many datasets or files for one request. Choose a smaller subtree or shorter names. Nothing was planned.".into(),
-        Problem::RequestTooLarge => "The request is too large. Nothing ran.".into(),
-        Problem::NoPlan => "Could not create a plan. Nothing was planned.".into(),
-        Problem::Expired => "The preview is older than two minutes. Nothing ran.".into(),
-        Problem::Missing => "This plan was already applied, belongs to another session or no longer exists. Nothing ran.".into(),
-        Problem::JobEnded => "This work is not running any more.".into(),
-        Problem::Unconfirmed => "The typed name did not match. Nothing ran. Review the plan and type the name again.".into(),
-        Problem::Passphrase(wrong) => match wrong {
-            PassphraseProblem::Unexpected => "This plan does not accept a passphrase. Nothing ran.",
-            PassphraseProblem::Repeated => "This plan accepts one passphrase. Nothing ran.",
-            PassphraseProblem::Mismatch => {
-                "The passphrases did not match. Nothing ran. Review the operation again."
-            }
-            PassphraseProblem::Invalid => {
-                "Use a passphrase of 8 to 512 bytes with no control characters. Nothing ran. Review the operation again."
-            }
-        }
-        .into(),
-        Problem::Changed(Some(refusal)) => refusal
-            .problem
-            .replace("Nothing was planned.", "Nothing ran."),
-        Problem::Changed(None) => reason(Reason::Stale, kind).into(),
-        Problem::Helper(refused) => reason(*refused, kind).into(),
-        Problem::NotRunning => "No helper is running for your account. Nothing ran.".into(),
-        Problem::UnknownOutcome if kind == Kind::Maintenance => "The helper stopped or did not answer within two minutes; the outcome is unknown. Check the pool and the task panel before trying again.".into(),
-        Problem::Partial { done, failed, skipped, cause } => {
-            let unknown = unanswered(cause);
-            let cause = self::problem(cause, kind, target).replace(" Nothing ran.", "");
-            let before = match done.as_slice() {
-                [] => String::new(),
-                done => format!("Changed: {}. ", listed(done)),
-            };
-            let what = match unknown {
-                true => format!("The outcome of {failed} is unknown"),
-                false => format!("{failed} failed"),
-            };
-            let rest = match skipped.as_slice() {
-                [] => String::new(),
-                skipped => format!(" Not tried: {}.", listed(skipped)),
-            };
-            format!("{before}{what}: {cause}{rest}")
-        }
-        Problem::UnknownOutcome => "The helper stopped or did not answer within two minutes. The change may still be running; its outcome is unknown. Check the dataset before trying again.".into(),
-    }
-}
-
-/// The stable code of a problem, rendered as `data-reason`.
-pub(crate) fn problem_code(problem: &Problem) -> String {
-    match problem {
-        Problem::Access(denied) => return access_code(denied),
-        Problem::Planning(refusal) => {
-            return refusal
-                .reason
-                .map_or_else(|| planning_code(refusal.kind).into(), Reason::code);
-        }
-        Problem::OutsideGrant(_) => "outside_grant",
-        Problem::TooLarge | Problem::RequestTooLarge => "too_large",
-        Problem::NoPlan => "no_plan",
-        Problem::Expired => "expired",
-        Problem::Missing => "plan_missing",
-        Problem::Unconfirmed => "name_mismatch",
-        Problem::JobEnded => "job_ended",
-        Problem::Passphrase(wrong) => match wrong {
-            PassphraseProblem::Unexpected => "passphrase_unexpected",
-            PassphraseProblem::Repeated => "passphrase_repeated",
-            PassphraseProblem::Mismatch => "passphrase_mismatch",
-            PassphraseProblem::Invalid => "passphrase_invalid",
-        },
-        Problem::Changed(_) => "changed",
-        Problem::Helper(refused) => return refused.code(),
-        Problem::NotRunning => "helper_missing",
-        Problem::UnknownOutcome => "unknown_outcome",
-        Problem::Partial { cause, .. } => return problem_code(cause),
-    }
-    .into()
-}
-
 /// What a running job does, for a page that does not follow its steps.
 pub(crate) fn at_work(action: &FileAction) -> &'static str {
     match action {
@@ -409,24 +246,6 @@ pub fn describe(error: ReadError) -> String {
         .unwrap_or_else(|| "unknown error".into())
 }
 
-/// Why there are no SMART values, for the page of a disk.
-pub(crate) fn no_smart(access: &Access) -> String {
-    let start = "sudo zino helper";
-    match access {
-        Access::ServeReadOnly => {
-            "SMART values come from the helper, which Zino does not use with --read-only.".into()
-        }
-        Access::NotRunning => {
-            format!("SMART values need root. Start `{start}` in a second terminal, then refresh.")
-        }
-        Access::Outdated => format!(
-            "The running helper cannot read SMART values. Restart it from the same Zino build with `{start}`."
-        ),
-        Access::Refused(Reason::TimedOut) => "The disk did not answer within 10 seconds.".into(),
-        _ => "The helper could not read SMART values.".into(),
-    }
-}
-
 /// What an operator can do about each failure. Never includes raw command output.
 pub fn explain(error: ReadError) -> &'static str {
     match error {
@@ -461,35 +280,5 @@ pub(crate) fn source(source: &Source) -> String {
         Source::Temporary => "Temporary".into(),
         Source::None => "\u{2014}".into(),
         Source::Other(kind) => kind.to_lowercase(),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn an_unknown_step_is_not_called_failed() {
-        let partial = Problem::Partial {
-            done: vec!["atime"],
-            failed: "quota",
-            skipped: vec!["sync"],
-            cause: Box::new(Problem::UnknownOutcome),
-        };
-        let (state, note) = outcome(Err(&partial), Kind::Property, "tank");
-        assert_eq!(state, Outcome::Unknown);
-        assert!(note.starts_with("Changed: atime. The outcome of quota is unknown: "));
-        assert!(note.ends_with("Not tried: sync.") && !note.contains("failed"));
-    }
-
-    #[test]
-    fn a_change_nobody_confirmed_is_unknown_and_not_failed() {
-        let told = |problem| outcome(Err(&problem), Kind::Snapshot, "tank").0;
-        assert_eq!(told(Problem::UnknownOutcome), Outcome::Unknown);
-        assert_eq!(told(Problem::Helper(Reason::Unverified)), Outcome::Unknown);
-        assert_eq!(
-            told(Problem::Helper(Reason::CommandFailed)),
-            Outcome::Failed
-        );
     }
 }

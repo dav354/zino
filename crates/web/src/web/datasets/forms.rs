@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use super::review::{prepare, present, review, review_granted};
-use crate::messages::{self, Kind};
+use crate::messages::{Kind, problem};
 use crate::preview::create::{PRESETS, Preset, create};
 use crate::preview::{self, Action, Refusal, Refused, Work};
 use crate::view::create::Input;
@@ -266,8 +266,8 @@ fn creation_fields(plan: &Create, preset: &Preset) -> Vec<(&'static str, String)
 fn form_problem(refusal: Refusal, kind: Kind, dataset: &str) -> FormProblem {
     let problem = Problem::Planning(refusal);
     FormProblem {
-        text: messages::problem(&problem, kind, dataset),
-        code: messages::problem_code(&problem),
+        text: problem::text(&problem, kind, dataset),
+        code: problem::code(&problem),
     }
 }
 

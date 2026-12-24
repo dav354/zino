@@ -7,6 +7,7 @@ use axum::http::{HeaderMap, Uri};
 use axum::response::Response;
 
 use super::{App, Verifier, datasets, shape, sign_in, token, unauthenticated};
+use crate::messages::problem;
 use crate::preview;
 use crate::view::dataset::Tab;
 use crate::view::{self, Frame};
@@ -71,7 +72,7 @@ async fn live_page<R: Runner, V: Verifier>(
                     member.guid,
                 )
                 .await
-                .map_err(|access| crate::messages::no_smart(&access)),
+                .map_err(|access| problem::no_smart(&access)),
                 _ => Err("ZFS does not use this disk now, so Zino does not read it.".into()),
             };
             view::disk::disk(

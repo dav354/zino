@@ -6,6 +6,8 @@ use axum::response::Response;
 
 use super::nav::{Branch, nav};
 use super::{Control, Frame, href, page};
+use crate::messages::{Kind, problem};
+use crate::workflow::Problem;
 use zino_core::discovery::Discovery;
 
 /// A preview, refusal or result of a maintenance operation or dataset change.
@@ -102,14 +104,9 @@ impl Outcome {
     }
 
     /// Show `problem` about an operation of `kind` on `target`.
-    pub(crate) fn notice(
-        &mut self,
-        problem: &crate::workflow::Problem,
-        kind: crate::messages::Kind,
-        target: &str,
-    ) {
-        self.problem = Some(crate::messages::problem(problem, kind, target));
-        self.reason = crate::messages::problem_code(problem);
+    pub(crate) fn notice(&mut self, problem: &Problem, kind: Kind, target: &str) {
+        self.problem = Some(problem::text(problem, kind, target));
+        self.reason = problem::code(problem);
     }
 
     /// A dataset change page that links back to `dataset`.
