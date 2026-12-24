@@ -124,7 +124,7 @@ Such entries are POSIX ACLs. OpenZFS applies them only with `acltype=posix`, so 
 sudo /usr/local/bin/zino helper --datasets tank/media --shares --smb-users --accounts
 ```
 
-A new account has no password and no login shell, so it can only own files and use shares. Zino never deletes an account or a group, because its number would go to the next one together with its files. It refuses everything below UID or GID 1000, and group names such as `admin` or `docker` that other software trusts like root. It cannot know which other groups you gave such rights yourself.
+A new account has no password and no login shell, so it can only own files and use shares. Zino never deletes an account or a group, because its number would go to the next one together with its files. It refuses everything below UID or GID 1000, the private group of another account, and group names such as `admin` or `docker` that other software trusts like root. It cannot know which other groups you gave such rights yourself.
 
 Zino never enables a pool feature. `zino plan` covers scrub, TRIM, snapshots, `set` and `inherit`; everything else is browser-only.
 
