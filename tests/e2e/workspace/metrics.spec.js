@@ -205,6 +205,48 @@ test("a gap in the history is neither zero nor a line", async ({ page }) => {
   await expect(network.nth(1)).toHaveText("no data");
 });
 
+test("the axis of rates follows the largest value shown", async ({ page }) => {
+  const steady = (value) => {
+    const values = Array(120).fill(value);
+    return { average: values, peak: values, mean: value };
+  };
+  let rates = {};
+  await page.route("**/api/v1/metrics/history/*", (route) =>
+    route.fulfill({
+      json: {
+        step_seconds: 30,
+        end: 1797000000,
+        series: Object.fromEntries(
+          Object.entries(rates).map(([name, value]) => [name, steady(value)]),
+        ),
+      },
+    }),
+  );
+  const load = page.getByRole("region", { name: "Host load" });
+  const axis = (chart) =>
+    load.locator(`[data-chart="${chart}"] .chart text[text-anchor="end"]`);
+  const KiB = 1024;
+  // An idle link stays flat, small rates are readable, and large ones fit.
+  rates = { net_receive: 60, net_send: 10, disk_read: 9 * KiB };
+  await page.goto("/");
+  await expect(axis("Network")).toHaveText(["4 KiB/s", "0", "4 KiB/s"]);
+  await expect(axis("Disks")).toHaveText(["16 KiB/s", "0", "4 KiB/s"]);
+  await expect(axis("CPU").first()).toHaveText("100 %");
+  rates = {
+    net_receive: 300 * KiB * KiB,
+    net_send: 20 * KiB,
+    "net_receive:eth0": 300 * KiB * KiB,
+    "net_send:eth0": 20 * KiB,
+  };
+  await load.getByRole("button", { name: "Week" }).click();
+  await expect(axis("Network")).toHaveText(["512 MiB/s", "0", "128 MiB/s"]);
+  // Only the devices that are switched on count.
+  await load.getByRole("button", { name: /^\d+ interfaces?$/ }).click();
+  await expect(axis("Network").first()).toHaveText("512 MiB/s");
+  await load.locator('[data-device="eth0"]').getByRole("button").click();
+  await expect(axis("Network")).toHaveText(["4 KiB/s", "0", "4 KiB/s"]);
+});
+
 test("the dashboard names what needs attention", async ({ page }) => {
   await page.goto("/");
   const problems = page.locator("[data-problem]");

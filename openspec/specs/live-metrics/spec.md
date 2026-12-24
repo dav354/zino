@@ -49,6 +49,11 @@ The collector SHALL read fixed, bounded sources without escalation, preserve ind
 - **WHEN** the operator chooses another range and its history cannot be loaded
 - **THEN** the charts keep the old range and the status names it
 
+#### Scenario: Small and large rates
+
+- **WHEN** an interface or a disk carries a few KiB/s, or a device is switched off
+- **THEN** the axis ends at the next power of two above the largest value shown, but not below 4 KiB/s
+
 #### Scenario: Load of single devices
 
 - **WHEN** the operator opens the disks or interfaces below their chart

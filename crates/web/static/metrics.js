@@ -91,9 +91,10 @@
     return element;
   };
   const known = (values) => values.filter((v) => v != null);
-  // The next power of two leaves the scale still while a rate moves.
+  // The next power of two leaves the scale still while a rate moves. The floor of 4 KiB/s
+  // keeps an idle link flat.
   const scale = (value) => {
-    let top = 2 ** 20;
+    let top = 2 ** 12;
     while (top < value) top *= 2;
     return top;
   };
