@@ -325,7 +325,7 @@ impl State {
             Query::SettableOf(name) => only(self.settable(), name),
             Query::DefaultQuotas(name) => only(self.default_quotas(), name),
             Query::Version => versions("zfs-2.3.9", "zfs-kmod-2.3.9"),
-            Query::PoolList => pool_list(),
+            Query::PoolList => pool_list(self.drives),
             Query::PoolStatus | Query::TaskStatus => self.status(),
             Query::TaskUnits => success(b"[]".to_vec()),
             Query::ZedHistory => zed_history(),
@@ -338,7 +338,7 @@ impl State {
             Query::Rsync => success(b"rsync  version 3.4.1\n".to_vec()),
             // Nothing in this NAS has files.
             Query::Diff { .. } => success(Vec::new()),
-            Query::PoolFeatures => features(self.trouble.physical_rewrite),
+            Query::PoolFeatures => features(self.trouble.physical_rewrite, self.drives),
             Query::Snapshots(name) => document("zfs list", "datasets", self.snapshots(name, false)),
             Query::SnapshotTree(name) => {
                 document("zfs list", "datasets", self.snapshots(name, true))

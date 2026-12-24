@@ -44,7 +44,7 @@
 {% if let Some(note) = topology_note %}
 <p role="alert">{{ note }}</p>
 {% endif %} {% if !rows.is_empty() %}
-<div class="groups">
+<div class="groups {% if many %}many{% endif %}">
   {% for group in groups %}
   <figure>
     <figcaption>
@@ -52,13 +52,15 @@
     </figcaption>
     <ul>
       {% for disk in group.disks() %}
-      <li class="{{ disk.class }}" title="{{ disk.model }}">
-        {% if let Some(icon) = disk.icon %}{{ icon|safe }}{% endif %} {% if let
-        Some(href) = disk.href %}<a href="{{ href }}">{{ disk.name }}</a>{% else
-        %}<span>{{ disk.name }}</span>{% endif %} {% if disk.class != "ok"
-        %}<small>{{ disk.state }}</small> {% else if let Some((_, size)) =
-        disk.size %}<small>{{ size }}</small>
-        {% endif %}
+      <li class="{{ disk.class }}" title="{{ disk.name }}">
+        {% if let Some(icon) = disk.icon %}{{ icon|safe }}{% endif %}
+        <span class="visually-hidden">{{ disk.kind }}</span>
+        {% if let Some(href) = disk.href %}<a href="{{ href }}"
+          >{{ disk.shown }}</a
+        >{% else %}<span>{{ disk.shown }}</span>{% endif %} {% if disk.class !=
+        "ok" %}<small>{{ disk.state }}</small> {% else if !many %}{% if let
+        Some((_, size)) = disk.size %}<small>{{ size }}</small>{% endif %}{%
+        endif %}
       </li>
       {% endfor %}
     </ul>
@@ -69,8 +71,8 @@
   <thead>
     <tr>
       <th>Device</th>
-      <th>Kind</th>
-      <th>Role</th>
+      <th class="model">Model</th>
+      <th>Serial number</th>
       <th class="num">Size</th>
       <th>State</th>
       <th class="activity">Activity, last hour</th>
@@ -81,13 +83,18 @@
   <tbody>
     {% for vdev in rows %}
     <tr data-vdev="{{ vdev.name }}">
-      <td data-depth="{{ vdev.depth }}">
-        {% if let Some(href) = vdev.href %}<a href="{{ href }}"
-          >{{ vdev.name }}</a
-        >{% else %}{{ vdev.name }}{% endif %}
+      <td data-depth="{{ vdev.depth }}" title="{{ vdev.name }}">
+        {% if let Some(open) = vdev.open %}<span data-fold="{{ open }}"
+          >{{ vdev.shown }}</span
+        >{% else if let Some(href) = vdev.href %}<a href="{{ href }}"
+          >{{ vdev.shown }}</a
+        >{% else %}{{ vdev.shown }}{% endif %}
+        <span class="muted">{{ vdev.role }}</span>
       </td>
-      <td title="{{ vdev.model }}">{{ vdev.kind }}</td>
-      <td>{{ vdev.role }}</td>
+      <td class="model {% if vdev.icon.is_none() %}muted{% endif %}">
+        {{ vdev.model }}
+      </td>
+      <td class="serial">{{ vdev.serial }}</td>
       {% if let Some((bytes, size)) = vdev.size %}
       <td class="num" data-bytes="{{ bytes }}">{{ size }}</td>
       {% else %}

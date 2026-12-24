@@ -28,10 +28,12 @@
 .strip small {
   display: block;
 }
+.strip .disclose {
+  margin-top: 0.25rem;
+}
 .disclose {
   gap: 0;
   height: auto;
-  margin-top: 0.25rem;
   padding: 0;
   border: 0;
   background: none;

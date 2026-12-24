@@ -4,6 +4,9 @@
   <h1>{{ name }}</h1>
   <span class="state {{ class }}">{{ state }}</span>
 </div>
+{% if let Some(name) = full_name %}
+<p data-full-name>{{ name }}</p>
+{% endif %}
 <p class="hint">{{ about }}</p>
 {% for finding in findings %}
 <p class="problem" data-finding>{{ finding }}</p>

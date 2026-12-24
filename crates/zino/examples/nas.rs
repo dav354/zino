@@ -1,6 +1,7 @@
 //! `serve` and its helper over an invented NAS, for browser tests only.
 //!
-//! Usage: `nas PORT`. The password is `correct`. Nothing here is installed.
+//! Usage: `nas PORT [drives]`, with pools of many disks if asked. The account is `alice`, the
+//! password `correct`. Nothing here is installed.
 
 use zino_web::pam::{Account, LoginError, Password};
 use zino_web::web::Verifier;
@@ -23,9 +24,14 @@ impl Verifier for Known {
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let port: u16 = std::env::args().nth(1).ok_or("usage: nas PORT")?.parse()?;
+    let mut args = std::env::args().skip(1);
+    let port: u16 = args.next().ok_or("usage: nas PORT [drives]")?.parse()?;
+    let nas = match args.next().as_deref() {
+        Some("drives") => nas::Nas::with_drives(),
+        _ => nas::Nas::default(),
+    };
     let dir = std::env::temp_dir().join(format!("zino-nas-{}", std::process::id()));
-    let router = nas::open(Known, &dir, port).await;
+    let router = nas::open_with(std::sync::Arc::new(nas), Known, &dir, port).await;
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await?;
     println!("Listen     http://127.0.0.1:{port}");
     tokio::select! {

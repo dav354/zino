@@ -1,4 +1,4 @@
-// Sort tables by a column. The server's order returns with the third click.
+// Sort tables by a column; the server's order returns with the third click. Fold groups of rows.
 "use strict";
 
 (() => {
@@ -35,17 +35,46 @@
         th.ariaSort = order.down ? "descending" : "ascending";
       } else th.removeAttribute("aria-sort");
     }
-    rows.sort((a, b) => {
-      const first = a.dataset.order - b.dataset.order;
-      if (!order) return first;
-      const by = compare(
+    rows.sort((a, b) => a.dataset.order - b.dataset.order);
+    const by = ([a], [b]) => {
+      const result = compare(
         value(a.cells[order.column]),
         value(b.cells[order.column]),
       );
-      return (order.down ? -by : by) || first;
-    });
-    body.append(...rows);
+      return order.down ? -result : result;
+    };
+    body.append(...(order ? arrange(rows, by) : rows));
   };
+  // Rows below another one, such as the disks of a mirror, stay with it.
+  const depth = (row) => Number(row.cells[0].dataset.depth ?? 0);
+  const arrange = (rows, by) => {
+    const families = [];
+    for (const row of rows) {
+      if (families.length && depth(row) > depth(rows[0]))
+        families.at(-1).push(row);
+      else families.push([row]);
+    }
+    families.sort(by);
+    return families.flatMap(([row, ...below]) => [row, ...arrange(below, by)]);
+  };
+
+  // Which groups were folded or opened by hand in this tab.
+  let folds = {};
+  try {
+    folds = JSON.parse(sessionStorage.getItem("zino.folds")) ?? {};
+  } catch {
+    // Invalid or blocked tab storage: every group starts as the server says.
+  }
+  const fold = (button) => {
+    const row = button.closest("tr");
+    let below = row.nextElementSibling;
+    while (below && depth(below) > depth(row)) {
+      below.hidden = button.ariaExpanded !== "true";
+      below = below.nextElementSibling;
+    }
+  };
+  const group = (button) =>
+    `${location.pathname} ${button.closest("tr").dataset.vdev}`;
 
   const enhance = (root) => {
     for (const table of root.querySelectorAll("table[data-sortable]")) {
@@ -57,9 +86,31 @@
         th.append(button);
       }
       if (chosen.has(name(table))) sort(table);
+      // Without this script every group stays open, so only it makes the buttons.
+      for (const mark of table.querySelectorAll("span[data-fold]")) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "disclose";
+        button.append(...mark.childNodes);
+        mark.replaceWith(button);
+        button.ariaExpanded = String(folds[group(button)] ?? mark.dataset.fold);
+        fold(button);
+      }
     }
   };
 
+  document.addEventListener("click", (event) => {
+    const button = event.target.closest("td .disclose");
+    if (!button) return;
+    folds[group(button)] = button.ariaExpanded !== "true";
+    button.ariaExpanded = String(folds[group(button)]);
+    fold(button);
+    try {
+      sessionStorage.setItem("zino.folds", JSON.stringify(folds));
+    } catch {
+      // The choice then ends with the page.
+    }
+  });
   document.addEventListener("click", (event) => {
     const th = event.target.closest("table[data-sortable] th");
     if (!th || !event.target.closest("button")) return;

@@ -5,6 +5,7 @@
 
 mod datasets;
 pub mod documents;
+mod drives;
 mod metrics;
 mod pools;
 mod seed;
@@ -42,6 +43,8 @@ struct State {
     next: u64,
     scrubs: BTreeMap<&'static str, Scrub>,
     trouble: Trouble,
+    /// Whether the pools of [`drives`] are there too.
+    drives: bool,
     /// Every `zfs` command and every work on files, in order.
     ran: Vec<String>,
 }
@@ -202,6 +205,13 @@ pub async fn open_with(
 }
 
 impl Nas {
+    /// With two more pools: `ids` and `rack`.
+    pub fn with_drives() -> Self {
+        let nas = Self::default();
+        nas.state().drives = true;
+        nas
+    }
+
     pub fn trouble(&self, trouble: Trouble) {
         self.state().trouble = trouble;
     }
@@ -231,6 +241,7 @@ impl Default for Nas {
                 time: Duration::from_secs(4),
                 ..Trouble::default()
             },
+            drives: false,
             ran: Vec::new(),
             scrubs: BTreeMap::from([
                 (

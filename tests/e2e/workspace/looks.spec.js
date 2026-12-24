@@ -1,6 +1,6 @@
 // Layout, accessibility and the reviewed images, on the invented NAS.
-const { readFileSync } = require("node:fs");
 const { test, expect } = require("@playwright/test");
+const barriers = require("../axe");
 
 const photosPath = "/datasets/demo-media/photos";
 
@@ -58,22 +58,11 @@ for (const [appearance, width] of [
   test(`axe finds no barriers in ${appearance} at ${width} pixels`, async ({
     browser,
   }) => {
-    const rules = readFileSync(process.env.ZINO_AXE, "utf8");
     const page = await browser.newPage({
       colorScheme: appearance,
       // Tall enough that nothing is half covered by a scrolling edge.
       viewport: { width, height: 1600 },
     });
-    const barriers = async (name) => {
-      await page.evaluate(rules);
-      const found = await page.evaluate(async () => {
-        const { violations } = await window.axe.run(document, {
-          runOnly: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"],
-        });
-        return violations.map((v) => [v.id, v.nodes.map((n) => n.html)]);
-      });
-      expect.soft(found, name).toEqual([]);
-    };
     for (const path of [
       "/",
       "/settings",
@@ -89,14 +78,14 @@ for (const [appearance, width] of [
       "/changes/snapshot?dataset=demo-media",
     ]) {
       await page.goto(path);
-      await barriers(path);
+      await barriers(page, path);
     }
     await page.goto(photosPath);
     await page.locator("#more-actions summary").click();
-    await barriers("menu");
+    await barriers(page, "menu");
     await page.getByRole("button", { name: "Destroy" }).click();
     await expect(page.getByRole("dialog").locator("h1")).toBeVisible();
-    await barriers("dialog");
+    await barriers(page, "dialog");
     await page.close();
   });
 }

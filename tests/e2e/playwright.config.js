@@ -6,6 +6,13 @@ const guest = Boolean(process.env.ZINO_REFERENCE);
 // Shards run side by side, each with its own NAS.
 const port = process.env.ZINO_NAS_PORT || "18082";
 const nasURL = `http://127.0.0.1:${port}`;
+// A second NAS with long device names and many disks, for disks.spec.js.
+const drivesPort = Number(port) + 1000;
+const nas = (port, more = "") => ({
+  command: `../../target/debug/examples/nas ${port} ${more}`,
+  url: `http://127.0.0.1:${port}/login`,
+  reuseExistingServer: false,
+});
 const outputDir = path.resolve(
   __dirname,
   process.env.ZINO_OUTPUT || "../../target/playwright",
@@ -19,13 +26,7 @@ module.exports = defineConfig({
     : "workspace/*.spec.js",
   outputDir,
   globalSetup: guest ? undefined : "./sign-in.js",
-  webServer: guest
-    ? undefined
-    : {
-        command: `../../target/debug/examples/nas ${port}`,
-        url: `${nasURL}/login`,
-        reuseExistingServer: false,
-      },
+  webServer: guest ? undefined : [nas(port), nas(drivesPort, "drives")],
   reporter: "line",
   workers: 1,
   timeout: 60_000,

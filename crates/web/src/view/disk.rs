@@ -6,7 +6,7 @@ use axum::response::Response;
 
 use super::icon::DiskIcon;
 use super::nav::{Branch, health, nav};
-use super::pool::{Disk, curve, look};
+use super::pool::{Disks, curve, device, look, names};
 use super::{Crumb, Frame, href, missing, notice, page, reading};
 use zino_core::discovery::{Discovery, Vdev};
 use zino_core::format::{iec, plural};
@@ -33,7 +33,9 @@ struct DiskPage<'a> {
     frame: Frame<'a>,
     nav: Vec<Branch>,
     icon: DiskIcon,
-    name: &'a str,
+    name: String,
+    /// The name in ZFS, if it is another one.
+    full_name: Option<&'a str>,
     state: &'a str,
     class: &'static str,
     about: String,
@@ -58,7 +60,7 @@ pub(crate) fn disk(
     mut frame: Frame<'_>,
     pool: &str,
     guid: &str,
-    disk: Option<&Disk>,
+    disks: &Disks,
     smart: Result<Smart, String>,
 ) -> Response {
     let topology = reading(&found.status, &found.stale.status);
@@ -72,9 +74,14 @@ pub(crate) fn disk(
             message,
         );
     };
-    let Some(vdev) = data.pools.get(pool).and_then(|root| root.member(guid)) else {
+    let member = data.pools.get(pool).and_then(|root| {
+        let vdev = root.member(guid)?;
+        Some((vdev, names(root, disks).remove(&vdev.guid)?))
+    });
+    let Some((vdev, name)) = member else {
         return missing(found, frame, "Disk", guid);
     };
+    let disk = device(vdev, disks);
     let (icon, kind) = look(vdev, disk.map(|d| &d.device));
     let (report, smart_note) = match smart {
         Ok(Smart::Report(report)) => (*report, None),
@@ -93,7 +100,7 @@ pub(crate) fn disk(
             .map(|s| format!("serial number {s}")),
     ];
     let busy = disk.map(|d| d.busy.as_slice()).unwrap_or_default();
-    frame.title.clone_from(&vdev.name);
+    frame.title.clone_from(&name);
     frame.crumbs = vec![Crumb {
         label: format!("Pool {pool}"),
         href: href("/pools/", pool),
@@ -101,7 +108,8 @@ pub(crate) fn disk(
     let page_data = DiskPage {
         nav: nav(found, Some(pool), false),
         icon,
-        name: &vdev.name,
+        full_name: (vdev.name != name).then_some(&vdev.name),
+        name,
         state: &vdev.state,
         class: health(&vdev.state),
         about: about.into_iter().flatten().collect::<Vec<_>>().join(", "),

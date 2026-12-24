@@ -69,15 +69,17 @@ test("tables sort by value and return to the original order", async ({
   const rows = page.locator('table[data-section="topology"] tbody tr');
   const names = () => rows.evaluateAll((r) => r.map((x) => x.dataset.vdev));
   const original = await names();
+  expect(original).toEqual(["mirror-0", "sde", "sdf"]);
   const heading = page.getByRole("button", { name: "Device" });
   await heading.focus();
   await heading.press("Enter");
-  expect(await names()).toEqual([...original].sort());
+  expect(await names()).toEqual(original);
   await expect(
     page.getByRole("columnheader", { name: "Device" }),
   ).toHaveAttribute("aria-sort", "ascending");
   await heading.click();
-  expect(await names()).toEqual([...original].sort().reverse());
+  // The disks stay below their mirror.
+  expect(await names()).toEqual(["mirror-0", "sdf", "sde"]);
   await heading.click();
   expect(await names()).toEqual(original);
   // 12.0 TiB is more than 8.0 TiB, although "8" sorts after "1".

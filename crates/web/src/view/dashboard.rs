@@ -10,6 +10,7 @@ use axum::response::Response;
 
 use super::nav::{Branch, health, nav};
 use super::panel::SCANS;
+use super::pool::{Disks, Names, names};
 use super::{Frame, href, page, reading};
 use crate::messages::explain;
 use zino_core::dataset::Dataset;
@@ -57,6 +58,7 @@ pub(super) fn problems(
     found: &Discovery,
     rows: &[Row],
     facts: &BTreeMap<String, task::Facts>,
+    disks: &Disks,
 ) -> Vec<Problem> {
     let status = reading(&found.status, &found.stale.status).data;
     let mut problems = Vec::new();
@@ -64,7 +66,7 @@ pub(super) fn problems(
         if row.health != "ONLINE" {
             let mut members = Vec::new();
             if let Some(root) = status.and_then(|s| s.pools.get(&row.name)) {
-                failed_members(root, &mut members);
+                failed_members(root, &names(root, disks), &mut members);
             }
             problems.push(Problem {
                 title: format!("{} is {}", row.name, row.health),
@@ -104,12 +106,13 @@ pub(super) fn problems(
 }
 
 /// Devices that explain an unhealthy pool, without the groups above them.
-pub(super) fn failed_members(vdev: &Vdev, members: &mut Vec<String>) {
+pub(super) fn failed_members(vdev: &Vdev, names: &Names, members: &mut Vec<String>) {
     if vdev.vdevs.is_empty() && health(&vdev.state) != "ok" {
-        members.push(format!("{} is {}", vdev.name, vdev.state));
+        let name = names.get(&vdev.guid).unwrap_or(&vdev.name);
+        members.push(format!("{name} is {}", vdev.state));
     }
     for child in vdev.vdevs.values() {
-        failed_members(child, members);
+        failed_members(child, names, members);
     }
 }
 
@@ -304,6 +307,7 @@ pub(crate) fn dashboard(
     found: &Discovery,
     frame: Frame<'_>,
     facts: &BTreeMap<String, task::Facts>,
+    disks: &Disks,
 ) -> Response {
     let pools = reading(&found.pools, &found.stale.pools);
     let topology = reading(&found.status, &found.stale.status).data;
@@ -325,7 +329,7 @@ pub(crate) fn dashboard(
     }
     let page_data = Dashboard {
         nav: nav(found, None, false),
-        problems: problems(found, &rows, facts),
+        problems: problems(found, &rows, facts, disks),
         largest: largest(reading(&found.datasets, &found.stale.datasets).data),
         rows,
         note: pools.note("pools"),

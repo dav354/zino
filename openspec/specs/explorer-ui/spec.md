@@ -279,12 +279,29 @@ The task list SHALL load journal entries below the tasks only when the operator 
 
 ### Requirement: Devices of a pool
 
-The pool page SHALL list every device the pool reports with its role, kind, state, error counts and recent load, and SHALL draw each disk by its medium and width as far as the kernel reports them.
+The pool page SHALL list every device the pool reports with its model, serial number, size, state, error counts and recent load, and each group with its role. It SHALL draw each disk by its medium and width as far as the kernel reports them, and name that kind in text. On narrow screens the recent load and the model MAY be left to the page of the disk.
 
 #### Scenario: Log, cache and spare
 
 - **WHEN** a pool has special, dedup, log, cache or spare devices beside its data
 - **THEN** the page lists them with their role, and a spare that is available does not count as a problem
+
+#### Scenario: Long device names
+
+- **WHEN** a pool names its disks by a long name, such as one from `/dev/disk/by-id`
+- **THEN** the page shows the kernel name of a found disk or the end of the long name, tells all disks of the pool apart, and keeps the full name in a tooltip and on the page of the disk
+- **AND** commands and links use the name and GUID of ZFS
+
+#### Scenario: Many disks
+
+- **WHEN** a pool has more than twelve disks
+- **THEN** healthy groups start folded and groups with a member that is not healthy or has errors start open
+- **AND** a choice made by hand survives live updates, and without scripts every group is open
+
+#### Scenario: Sorted devices
+
+- **WHEN** the operator sorts the devices by a column
+- **THEN** the disks of a group stay below their group
 
 #### Scenario: Unknown disk
 

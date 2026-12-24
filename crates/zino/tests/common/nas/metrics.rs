@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use futures_util::future::BoxFuture;
 use serde_json::json;
 
-use super::{GIB, MIB, Nas};
+use super::{GIB, MIB, Nas, drives};
 use zino_core::query::Run;
 use zino_core::zpool::ReadError;
 use zino_system::metrics::{Device, Media, Reader, Source as File};
@@ -76,6 +76,9 @@ impl Reader for Nas {
 
     fn devices(&self, paths: Vec<String>) -> BoxFuture<'_, BTreeMap<String, Device>> {
         let known = paths.into_iter().filter_map(|path| {
+            if let Some(device) = drives::find(&path) {
+                return Some((path, device));
+            }
             let node = path.strip_prefix("/dev/")?;
             let (name, media, inches, bytes) = match node.strip_suffix("p1") {
                 Some(name) => (name, Media::Nvme, None, 256_060_514_304),

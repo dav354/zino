@@ -5,7 +5,7 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use serde_json::{Map, Value, json};
 
 use super::documents::{document, plain, success};
-use super::{MIB, Scrub, State, TIB};
+use super::{MIB, Scrub, State, TIB, drives};
 use zino_core::change::PHYSICAL_REWRITE;
 use zino_core::query::Run;
 
@@ -131,6 +131,7 @@ impl State {
                 }
                 (name.to_owned(), record)
             })
+            .chain(self.drives.then(drives::status).into_iter().flatten())
             .collect();
         document("zpool status", "pools", pools)
     }
@@ -166,9 +167,13 @@ impl State {
     }
 }
 
-pub(super) fn features(physical_rewrite: bool) -> Run {
-    let pools = POOLS
-        .into_iter()
+fn pools(drives: bool) -> impl Iterator<Item = (&'static str, u64, &'static str, u64, u64)> {
+    let more = drives.then_some(drives::POOLS).into_iter().flatten();
+    POOLS.into_iter().chain(more)
+}
+
+pub(super) fn features(physical_rewrite: bool, drives: bool) -> Run {
+    let pools = pools(drives)
         .map(|(name, guid, ..)| {
             // The backup pool keeps an old compatibility set.
             let (compatibility, state) = match name {
@@ -198,9 +203,8 @@ pub(super) fn features(physical_rewrite: bool) -> Run {
     document("zpool get", "pools", pools)
 }
 
-pub(super) fn pool_list() -> Run {
-    let pools = POOLS
-        .into_iter()
+pub(super) fn pool_list(drives: bool) -> Run {
+    let pools = pools(drives)
         .map(|(name, guid, health, size, allocated)| {
             let record = json!({
                 "name": name,

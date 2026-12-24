@@ -8,7 +8,7 @@ What the page of one disk shows and how its SMART data is read without disturbin
 
 ### Requirement: Health of a disk
 
-The explorer SHALL have a page for each disk of a pool that starts with what needs attention, then shows the values the disk reports, its self-tests and the errors ZFS counted. A value the disk does not report SHALL be left out, not shown as zero.
+The explorer SHALL have a page for each disk of a pool that names it as the pool page does, with the full name in ZFS below, starts with what needs attention, then shows the values the disk reports, its self-tests and the errors ZFS counted. A value the disk does not report SHALL be left out, not shown as zero.
 
 #### Scenario: A disk with unreadable sectors
 

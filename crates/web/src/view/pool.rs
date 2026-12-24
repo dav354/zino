@@ -14,7 +14,7 @@ use super::nav::{Branch, health, nav};
 use super::panel::SCANS;
 use super::{Control, Frame, href, missing, notice, page, reading, unreadable};
 use zino_core::discovery::{Discovery, Vdev};
-use zino_core::format::iec;
+use zino_core::format::{iec, plural};
 use zino_core::maintenance::Op;
 use zino_system::metrics::{Device, Media};
 
@@ -41,19 +41,102 @@ fn collect(vdev: &Vdev, paths: &mut Vec<String>) {
     }
 }
 
+/// The name to show for each disk of a pool, by its GUID. Everything else, such as commands
+/// and links, uses the name and GUID of ZFS.
+pub(super) type Names = BTreeMap<u64, String>;
+
+/// Names up to this length stay as they are; others keep only their end.
+const SHORT: usize = 12;
+const END: usize = 8;
+
+/// The name of a disk, and the `-partN` behind it, as in `/dev/disk/by-id`.
+fn partition(name: &str) -> (&str, &str) {
+    let number = name.trim_end_matches(|c: char| c.is_ascii_digit());
+    match number.strip_suffix("-part") {
+        Some(disk) if !disk.is_empty() && number != name => name.split_at(disk.len()),
+        _ => (name, ""),
+    }
+}
+
+/// The name the kernel gives a found disk, else the end of `name`, where serial numbers are.
+fn short(name: &str, device: Option<&str>) -> String {
+    if let Some(device) = device {
+        return device.into();
+    }
+    if name.chars().count() <= SHORT {
+        return name.into();
+    }
+    let (disk, _) = partition(name);
+    match disk.chars().count().saturating_sub(END) {
+        0 => disk.into(),
+        cut => format!("…{}", disk.chars().skip(cut).collect::<String>()),
+    }
+}
+
+/// Short names that tell all disks below `root` apart.
+pub(super) fn names(root: &Vdev, disks: &Disks) -> Names {
+    // A spare in use appears twice with one GUID.
+    let mut leaves = BTreeMap::new();
+    collect_leaves(root, &mut leaves);
+    let mut names: Names = leaves
+        .iter()
+        .map(|(guid, vdev)| {
+            let device = device(vdev, disks).map(|disk| disk.device.name.as_str());
+            (*guid, short(&vdev.name, device))
+        })
+        .collect();
+    // Equal names first show their partition, then all of the name, which can again equal a
+    // short one.
+    for whole in [false, true, true] {
+        let mut uses = BTreeMap::new();
+        for name in names.values() {
+            *uses.entry(name.clone()).or_insert(0) += 1;
+        }
+        for (guid, name) in names.iter_mut().filter(|(_, name)| uses[*name] > 1) {
+            let full = leaves[guid].name.as_str();
+            match whole {
+                true => full.clone_into(name),
+                false => name.push_str(partition(full).1),
+            }
+        }
+    }
+    names
+}
+
+fn collect_leaves<'a>(vdev: &'a Vdev, leaves: &mut BTreeMap<u64, &'a Vdev>) {
+    if vdev.vdevs.is_empty() {
+        leaves.insert(vdev.guid, vdev);
+    }
+    for child in vdev.vdevs.values() {
+        collect_leaves(child, leaves);
+    }
+}
+
+/// The disk behind a member, but not one that has taken the path of a missing member.
+pub(super) fn device<'a>(vdev: &Vdev, disks: &'a Disks) -> Option<&'a Disk> {
+    vdev.open_path().and_then(|path| disks.get(path))
+}
+
 struct VdevRow {
+    /// The name in ZFS.
     name: String,
+    shown: String,
     /// The page of a disk.
     href: Option<String>,
     /// `None` for a group such as a mirror.
     icon: Option<DiskIcon>,
     kind: String,
+    /// The number of disks for a group.
     model: String,
+    serial: String,
     size: Option<(u64, String)>,
     state: String,
     class: &'static str,
+    /// Empty below a group, which already names it.
     role: &'static str,
     depth: usize,
+    /// Whether a group that can be folded starts open.
+    open: Option<bool>,
     /// The path of the load curve, and the newest value.
     activity: Option<String>,
     now: Option<String>,
@@ -86,81 +169,113 @@ const ROLES: [(&str, &str); 6] = [
     ("spare", "Spare"),
 ];
 
-fn groups(pool: &str, root: &Vdev, disks: &Disks) -> Vec<Group> {
-    let order = |vdev: &Vdev| ROLES.iter().position(|(class, _)| *class == vdev.class);
-    let mut top: Vec<_> = root.vdevs.values().collect();
-    // Older readings name no class; those devices hold data.
-    top.sort_by_key(|vdev| order(vdev).unwrap_or(0));
-    top.into_iter()
-        .map(|vdev| {
+/// With more disks, symbols get smaller and healthy groups start folded.
+const MANY: usize = 12;
+
+/// What the rows of one pool have in common.
+struct Devices<'a> {
+    pool: &'a str,
+    disks: &'a Disks,
+    names: &'a Names,
+}
+
+impl Devices<'_> {
+    fn groups(&self, root: &Vdev) -> Vec<Group> {
+        let order = |vdev: &Vdev| ROLES.iter().position(|(class, _)| *class == vdev.class);
+        let mut top = self.sorted(root);
+        // Older readings name no class; those devices hold data.
+        top.sort_by_key(|vdev| order(vdev).unwrap_or(0));
+        let groups = top.into_iter().map(|vdev| {
             let role = order(vdev).map_or("Data", |i| ROLES[i].1);
             let mut rows = Vec::new();
-            flatten(pool, vdev, role, 0, disks, &mut rows);
+            self.flatten(vdev, 0, &mut rows);
+            let healthy = rows.iter().all(|row| row.class == "ok" && !row.failing);
+            let single = vdev.vdevs.is_empty();
+            rows[0].role = role;
+            rows[0].open = (!single).then_some(!healthy || self.names.len() <= MANY);
             Group {
                 role,
-                name: match vdev.vdevs.is_empty() {
+                name: match single {
                     true => String::new(),
                     false => vdev.name.clone(),
                 },
                 rows,
             }
-        })
-        .collect()
-}
+        });
+        groups.collect()
+    }
 
-fn flatten(
-    pool: &str,
-    vdev: &Vdev,
-    role: &'static str,
-    depth: usize,
-    disks: &Disks,
-    rows: &mut Vec<VdevRow>,
-) {
-    let disk = vdev.path.as_ref().and_then(|path| disks.get(path));
-    let device = disk.map(|disk| &disk.device);
-    let (icon, kind) = if vdev.vdevs.is_empty() {
-        let (icon, kind) = look(vdev, device);
-        (Some(icon), kind)
-    } else {
-        (None, vdev.vdev_type.clone())
-    };
-    let counts = [
-        (&vdev.read_errors, "read"),
-        (&vdev.write_errors, "write"),
-        (&vdev.checksum_errors, "checksum"),
-    ];
-    let found: Vec<_> = counts
-        .iter()
-        .filter_map(|(count, name)| {
-            let count = count.as_deref().filter(|count| *count != "0")?;
-            Some(format!("{count} {name}"))
-        })
-        .collect();
-    let counted = counts.iter().any(|(count, _)| count.is_some());
-    let busy = disk.map(|disk| disk.busy.as_slice()).unwrap_or_default();
-    // The current interval may not have a reading yet.
-    let now = busy.iter().rev().take(2).flatten().next();
-    rows.push(VdevRow {
-        name: vdev.name.clone(),
-        href: (vdev.vdev_type == "disk").then(|| super::disk::disk_href(pool, vdev.guid)),
-        icon,
-        kind,
-        model: device.and_then(|d| d.model.clone()).unwrap_or_default(),
-        size: device.and_then(|d| d.bytes).map(|n| (n, iec(n))),
-        class: health(&vdev.state),
-        state: vdev.state.clone(),
-        role,
-        depth,
-        activity: busy.iter().any(Option::is_some).then(|| curve(busy)),
-        now: now.map(|percent| format!("{percent:.0} %")),
-        failing: !found.is_empty(),
-        errors: counted.then(|| match found.is_empty() {
-            true => "none".into(),
-            false => found.join(", "),
-        }),
-    });
-    for child in vdev.vdevs.values() {
-        flatten(pool, child, role, depth + 1, disks, rows);
+    fn shown<'a>(&'a self, vdev: &'a Vdev) -> &'a str {
+        match vdev.vdevs.is_empty() {
+            true => self.names.get(&vdev.guid).unwrap_or(&vdev.name),
+            false => &vdev.name,
+        }
+    }
+
+    /// The members of `vdev` by the names on the page: `sdb` before `sdaa`.
+    fn sorted<'a>(&self, vdev: &'a Vdev) -> Vec<&'a Vdev> {
+        let mut members: Vec<_> = vdev.vdevs.values().collect();
+        members.sort_by_cached_key(|member| {
+            let name = self.shown(member);
+            (name.len(), name.to_owned())
+        });
+        members
+    }
+
+    fn flatten(&self, vdev: &Vdev, depth: usize, rows: &mut Vec<VdevRow>) {
+        let disk = device(vdev, self.disks);
+        let device = disk.map(|disk| &disk.device);
+        let (icon, kind, model) = if vdev.vdevs.is_empty() {
+            let (icon, kind) = look(vdev, device);
+            let model = device.and_then(|d| d.model.clone()).unwrap_or_default();
+            (Some(icon), kind, model)
+        } else {
+            let mut leaves = BTreeMap::new();
+            collect_leaves(vdev, &mut leaves);
+            let disks = plural(leaves.len() as u64, "disk");
+            (None, vdev.vdev_type.clone(), disks)
+        };
+        let counts = [
+            (&vdev.read_errors, "read"),
+            (&vdev.write_errors, "write"),
+            (&vdev.checksum_errors, "checksum"),
+        ];
+        let found: Vec<_> = counts
+            .iter()
+            .filter_map(|(count, name)| {
+                let count = count.as_deref().filter(|count| *count != "0")?;
+                Some(format!("{count} {name}"))
+            })
+            .collect();
+        let counted = counts.iter().any(|(count, _)| count.is_some());
+        let busy = disk.map(|disk| disk.busy.as_slice()).unwrap_or_default();
+        // The current interval may not have a reading yet.
+        let now = busy.iter().rev().take(2).flatten().next();
+        rows.push(VdevRow {
+            name: vdev.name.clone(),
+            shown: self.shown(vdev).to_owned(),
+            href: (vdev.vdev_type == "disk").then(|| super::disk::disk_href(self.pool, vdev.guid)),
+            icon,
+            kind,
+            model,
+            serial: device.and_then(|d| d.serial.clone()).unwrap_or_default(),
+            size: device.and_then(|d| d.bytes).map(|n| (n, iec(n))),
+            class: health(&vdev.state),
+            state: vdev.state.clone(),
+            role: "",
+            depth,
+            open: None,
+            activity: busy.iter().any(Option::is_some).then(|| curve(busy)),
+            now: now.map(|percent| format!("{percent:.0} %")),
+            failing: !found.is_empty(),
+            errors: counted.then(|| match found.is_empty() {
+                true => "none".into(),
+                false => found.join(", "),
+            }),
+        });
+        for child in self.sorted(vdev) {
+            self.flatten(child, depth + 1, rows);
+        }
     }
 }
 
@@ -170,6 +285,7 @@ pub(super) fn look(vdev: &Vdev, device: Option<&Device>) -> (DiskIcon, String) {
         let kind = match vdev.vdev_type.as_str() {
             "disk" => "Disk",
             "file" => "File",
+            "dspare" => "Distributed spare",
             other => other,
         };
         return (icon::DISK, kind.into());
@@ -237,6 +353,7 @@ struct PoolPage<'a> {
     summary_note: Option<String>,
     checkpoint: Option<String>,
     groups: &'a [Group],
+    many: bool,
     rows: Vec<&'a VdevRow>,
     topology_note: Option<String>,
     children: Vec<ChildRow>,
@@ -291,9 +408,13 @@ pub(crate) fn pool(
             }
         };
     };
-    let groups = root
-        .map(|root| groups(name, root, disks))
-        .unwrap_or_default();
+    let names = root.map(|root| names(root, disks)).unwrap_or_default();
+    let devices = Devices {
+        pool: name,
+        disks,
+        names: &names,
+    };
+    let groups = root.map(|root| devices.groups(root)).unwrap_or_default();
     let pool_features = features
         .data
         .and_then(|f| f.get(&guid))
@@ -336,6 +457,7 @@ pub(crate) fn pool(
         icon: icon::POOL,
         rows: groups.iter().flat_map(|g| &g.rows).collect(),
         groups: &groups,
+        many: names.len() > MANY,
         children,
         actions,
         more,
@@ -357,11 +479,25 @@ pub(crate) fn pool(
 mod tests {
     use super::*;
 
+    fn found(name: &str) -> Disk {
+        let device = Device {
+            name: name.into(),
+            media: Media::Ssd,
+            inches: None,
+            bytes: None,
+            model: None,
+            serial: None,
+        };
+        let busy = Vec::new();
+        Disk { device, busy }
+    }
+
     #[test]
     fn only_open_devices_are_looked_up_and_a_spare_is_no_problem() {
         let leaf = |name: &str, state: &str| {
             serde_json::json!({
-                "name": name, "guid": "1", "vdev_type": "disk", "state": state,
+                "name": name, "guid": name.as_bytes()[2].to_string(), "vdev_type": "disk",
+                "state": state,
                 "path": format!("/dev/{name}"),
             })
         };
@@ -376,8 +512,11 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(paths(&root), ["/dev/sda", "/dev/sdf", "/dev/sdg"]);
+        let taken = Disks::from([("/dev/sdb".into(), found("sdb"))]);
+        assert!(device(&root.vdevs["sdb"], &taken).is_none());
         let mut failed = Vec::new();
-        super::super::dashboard::failed_members(&root, &mut failed);
+        let names = names(&root, &Disks::new());
+        super::super::dashboard::failed_members(&root, &names, &mut failed);
         assert_eq!(
             failed,
             [
@@ -387,6 +526,114 @@ mod tests {
                 "sde is UNAVAIL"
             ]
         );
+    }
+
+    #[test]
+    fn a_short_name_is_the_disk_of_the_kernel_or_the_end_of_the_name() {
+        for (name, device, expected) in [
+            (
+                "ata-INTEL_SSDSC2BB160G4_BTWL3234004U160MGN-part3",
+                Some("sda"),
+                "sda",
+            ),
+            (
+                "ata-INTEL_SSDSC2BB160G4_BTWL3234004U160MGN-part3",
+                None,
+                "…4U160MGN",
+            ),
+            ("scsi-35000c500a1b2c3d4", None, "…a1b2c3d4"),
+            ("nvme-eui.0025385b21404321-part1", None, "…21404321"),
+            ("wwn-0x5000c500a1b2c3d4", None, "…a1b2c3d4"),
+            ("5e3a7c1e-93d0-4a43-b1a6-0d2f7f3c9b11", None, "…7f3c9b11"),
+            ("sda", None, "sda"),
+            ("sda1", Some("sda"), "sda"),
+            ("/var/tmp/pool/disk-a", None, "…l/disk-a"),
+            ("16868128235803519657", None, "…03519657"),
+            ("Größe-Übung-Straße-Ärger", None, "…ße-Ärger"),
+            // Nothing but digits or a partition is still a name.
+            ("-part1", None, "-part1"),
+            ("disk-part123456", None, "disk"),
+        ] {
+            assert_eq!(short(name, device), expected, "{name}");
+        }
+    }
+
+    #[test]
+    fn short_names_tell_all_disks_of_a_pool_apart() {
+        let shown = |members: &[(&str, Option<&str>)]| {
+            let mut disks = Disks::new();
+            let mut vdevs = serde_json::Map::new();
+            for (n, (name, device)) in members.iter().enumerate() {
+                let path = format!("/dev/disk/by-id/{name}");
+                vdevs.insert(
+                    (*name).into(),
+                    serde_json::json!({
+                        "name": name, "guid": n.to_string(), "vdev_type": "disk",
+                        "state": "ONLINE", "path": path,
+                    }),
+                );
+                if let Some(kernel) = device {
+                    disks.insert(path, found(kernel));
+                }
+            }
+            let root: Vdev = serde_json::from_value(serde_json::json!({
+                "name": "tank", "guid": "99", "vdev_type": "root", "state": "ONLINE",
+                "vdevs": vdevs,
+            }))
+            .unwrap();
+            names(&root, &disks).into_values().collect::<Vec<_>>()
+        };
+        let one_disk = [
+            ("nvme-X_1234567890-part1", Some("nvme0n1")),
+            ("nvme-X_1234567890-part2", Some("nvme0n1")),
+            ("ata-Y_1234567890", Some("sda")),
+        ];
+        assert_eq!(shown(&one_disk), ["nvme0n1-part1", "nvme0n1-part2", "sda"]);
+        // Without a partition in the name, all of it is needed.
+        assert_eq!(
+            shown(&[("sda1", Some("sda")), ("sda2", Some("sda"))]),
+            ["sda1", "sda2"]
+        );
+        let same_end = [("ata-A_0000012345678", None), ("ata-B_0000012345678", None)];
+        assert_eq!(shown(&same_end), same_end.map(|(name, _)| name));
+        // A missing disk that ZFS still calls sda is not the one that is sda now.
+        let taken = [("sda", None), ("ata-Y_1234567890", Some("sda"))];
+        assert_eq!(shown(&taken), ["sda", "ata-Y_1234567890"]);
+    }
+
+    #[test]
+    fn disks_in_use_as_a_spare_stay_below_their_mirror() {
+        let status = include_str!(
+            "../../../../tests/fixtures/proxmox-9.3/openzfs-2.4.4/spare-in-use-status.json"
+        );
+        let status: serde_json::Value = serde_json::from_str(status).unwrap();
+        let root = status["pools"]["classes"]["vdevs"]["classes"].clone();
+        let root: Vdev = serde_json::from_value(root).unwrap();
+        let disks = Disks::new();
+        let devices = Devices {
+            pool: "classes",
+            disks: &disks,
+            names: &names(&root, &disks),
+        };
+        let groups = devices.groups(&root);
+        let rows: Vec<_> = groups[0]
+            .rows
+            .iter()
+            .map(|r| (r.depth, &*r.shown))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                (0, "mirror-0"),
+                (1, "spare-0"),
+                (2, "…lasses/a"),
+                (2, "…lasses/f"),
+                (1, "…lasses/b"),
+            ]
+        );
+        assert_eq!(groups[0].rows[0].model, "3 disks");
+        assert_eq!(groups[0].rows[0].open, Some(true));
+        assert!(groups[0].rows[1].open.is_none());
     }
 
     #[test]

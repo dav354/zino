@@ -87,8 +87,12 @@ struct Site {
 
 impl Site {
     async fn open() -> Self {
+        Self::with(Nas::default()).await
+    }
+
+    async fn with(nas: Nas) -> Self {
         let scratch = Scratch::new();
-        let nas = Arc::new(Nas::default());
+        let nas = Arc::new(nas);
         let router = nas::open_with(nas.clone(), Pam, &scratch.0.join("nas"), 8080).await;
         let cookie = session(&router).await;
         Self {
@@ -767,23 +771,79 @@ async fn the_pool_page_lists_every_device_with_its_role_and_kind() {
     let (status, page) = site.get("/pools/demo-media").await;
     assert_eq!(status, StatusCode::OK, "{page}");
     let row = |name: &str| between(&page, &format!(r#"<tr data-vdev="{name}">"#), "</tr>");
-    for (name, role, kind, state) in [
-        ("mirror-0", "Data", "mirror", "ONLINE"),
-        ("sda", "Data", "HDD 3.5 in", "ONLINE"),
-        ("nvme0n1", "Log", "NVMe SSD", "ONLINE"),
-        ("nvme1n1", "Cache", "NVMe SSD", "ONLINE"),
-        ("sdg", "Spare", "HDD 3.5 in", "AVAIL"),
+    for (name, role, state) in [
+        ("mirror-0", "Data", "ONLINE"),
+        ("nvme0n1", "Log", "ONLINE"),
+        ("nvme1n1", "Cache", "ONLINE"),
+        ("sdg", "Spare", "AVAIL"),
     ] {
-        for text in [role, kind, state] {
+        for text in [role, state] {
             assert!(row(name).contains(text), "{name}: {text}: {}", row(name));
         }
     }
+    // The symbols name the kind.
+    let symbols = between(&page, r#"class="groups"#, "<table");
+    assert!(symbols.contains("HDD 3.5 in") && symbols.contains("NVMe SSD"));
+    // The group above already has the role.
+    assert!(!row("sda").contains("Data"));
     assert!(row("sda").contains("3.6 TiB") && row("sda").contains("none"));
     // A spare counts no errors, so the page claims nothing about them.
     assert!(!row("sdg").contains("none"));
     let (_, backup) = site.get("/pools/demo-backup").await;
     assert!(backup.contains("214 checksum"));
-    assert!(between(&backup, r#"class="groups""#, "</figure>").contains("FAULTED"));
+    assert!(between(&backup, r#"class="groups"#, "</figure>").contains("FAULTED"));
+}
+
+#[tokio::test]
+async fn long_device_names_are_short_only_on_the_page() {
+    let site = Site::with(Nas::with_drives()).await;
+    let (_, page) = site.get("/pools/ids").await;
+    let row = |name: &str| between(&page, &format!(r#"<tr data-vdev="{name}">"#), "</tr>");
+    let missing = "ata-WDC_WD40EFRX-68N32N0_WD-WCC7K4EF5GH6";
+    for (name, shown) in [
+        ("ata-WDC_WD40EFRX-68N32N0_WD-WCC7K1AB2CD3", ">sdax</a"),
+        (missing, ">…K4EF5GH6</a"),
+        // One drive holds both.
+        (
+            "nvme-Samsung_SSD_980_PRO_250GB_S5GZNX0R123456A-part1",
+            ">nvme2n1-part1</a",
+        ),
+        (
+            "nvme-Samsung_SSD_980_PRO_250GB_S5GZNX0R123456A-part2",
+            ">nvme2n1-part2</a",
+        ),
+    ] {
+        assert!(row(name).contains(shown), "{name}: {}", row(name));
+        assert!(row(name).contains(&format!(r#"title="{name}""#)));
+    }
+    assert!(row(missing).contains("/pools/ids/disks/3101"));
+
+    let (_, disk) = site.get("/pools/ids/disks/3101").await;
+    assert!(between(&disk, "<h1", "</h1>").contains("…K4EF5GH6"));
+    assert!(between(&disk, "<p data-full-name>", "</p>").contains(missing));
+    let (_, plain) = site.get("/pools/demo-media/disks/3001").await;
+    assert!(!plain.contains("data-full-name"));
+    // The dashboard uses the names of the pool page.
+    let (_, dashboard) = site.get("/").await;
+    assert!(dashboard.contains("…K4EF5GH6 is UNAVAIL."));
+    assert!(dashboard.contains("…L2200140 is FAULTED"), "{dashboard}");
+}
+
+#[tokio::test]
+async fn only_groups_with_trouble_start_open_in_a_large_pool() {
+    let site = Site::with(Nas::with_drives()).await;
+    let (_, page) = site.get("/pools/rack").await;
+    let open = |page: &str, name: &str| {
+        let row = between(page, &format!(r#"<tr data-vdev="{name}">"#), "</tr>");
+        between(row, r#"data-fold=""#, "\"").to_owned()
+    };
+    assert_eq!(open(&page, "raidz2-3"), "true");
+    for healthy in ["raidz2-0", "raidz2-7", "mirror-8"] {
+        assert_eq!(open(&page, healthy), "false", "{healthy}");
+    }
+    assert!(page.contains("6 disks"));
+    let (_, small) = site.get("/pools/demo-media").await;
+    assert_eq!(open(&small, "mirror-0"), "true");
 }
 
 #[tokio::test]

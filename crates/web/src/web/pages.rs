@@ -39,7 +39,14 @@ async fn live_page<R: Runner, V: Verifier>(
     let site = app.site(shape(headers));
     let frame = |title| Frame::new(&found, site, uri.path().into(), title, panel);
     match target {
-        Target::Dashboard => view::dashboard(&found, frame("Pools".into()), &app.hub.facts()),
+        Target::Dashboard => {
+            // Only the members of a pool in trouble are named.
+            let pools = found.status.iter().flat_map(|t| t.pools.values());
+            let troubled = pools.filter(|root| root.state != "ONLINE");
+            let disks = app.disks(troubled.flat_map(view::pool::paths).collect());
+            let frame = frame("Pools".into());
+            view::dashboard(&found, frame, &app.hub.facts(), &disks.await)
+        }
         Target::Settings => view::settings::settings(&found, frame("Settings".into())),
         Target::Pool(name) => {
             let controls = app.controls(&found, &name);
@@ -58,11 +65,12 @@ async fn live_page<R: Runner, V: Verifier>(
         }
         Target::Disk(pool, guid) => {
             let status = found.status.as_ref().ok();
-            let member = status.and_then(|t| t.pools.get(&pool)?.member(&guid));
-            let path = member.and_then(|disk| disk.open_path()).map(str::to_owned);
-            let mut disks = app.disks(path.clone().into_iter().collect()).await;
-            let disk = path.as_ref().and_then(|path| disks.remove(path));
-            let smart = match (member, &path) {
+            let root = status.and_then(|t| t.pools.get(&pool));
+            let member = root.and_then(|root| root.member(&guid));
+            // Its name depends on the other disks of the pool.
+            let paths = member.and(root).map(view::pool::paths).unwrap_or_default();
+            let disks = app.disks(paths).await;
+            let smart = match (member, member.and_then(|disk| disk.open_path())) {
                 (Some(member), Some(_)) => crate::workflow::disk::smart(
                     app.writes.get().map(|socket| socket.as_path()),
                     &pool,
@@ -72,14 +80,7 @@ async fn live_page<R: Runner, V: Verifier>(
                 .map_err(|access| problem::no_smart(&access)),
                 _ => Err("ZFS does not use this disk now, so Zino does not read it.".into()),
             };
-            view::disk::disk(
-                &found,
-                frame("Disk".into()),
-                &pool,
-                &guid,
-                disk.as_ref(),
-                smart,
-            )
+            view::disk::disk(&found, frame("Disk".into()), &pool, &guid, &disks, smart)
         }
         Target::Dataset(name) => {
             let mut selection = app.selection(&found, &name).await;
