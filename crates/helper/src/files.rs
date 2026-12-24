@@ -229,12 +229,13 @@ fn free_below(mut dir: File, path: &str, owner: u32) -> Result<(), Reason> {
             Some(_) => ResolveFlags::NO_SYMLINKS,
             None => INSIDE,
         };
-        let flags = DIRECTORY | OFlags::CLOEXEC;
-        dir = match rustix::fs::openat2(&dir, name, flags, Mode::empty(), resolve) {
-            Ok(next) => next.into(),
+        dir = match open(&dir, name, DIRECTORY, resolve, 0) {
+            Ok(next) => next,
             // OpenZFS creates the rest as root.
-            Err(Errno::NOENT) => return Ok(()),
-            Err(Errno::XDEV) => return Err(Reason::MountpointInUse),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(e) if e.kind() == io::ErrorKind::CrossesDevices => {
+                return Err(Reason::MountpointInUse);
+            }
             Err(_) => return Err(Reason::UnsafeMountpoint),
         };
     }

@@ -393,6 +393,10 @@ mod tests {
         let mut root = listed;
         set(&mut root, "tank", "/", Source::Local, true);
         assert_eq!(inherited_path(&root, "tank/new").as_deref(), Some("/new"));
+        set(&mut root, "tank", "/tank", Source::Default, true);
+        set(&mut root, "tank/ab", "/tank/ab", Source::Default, true);
+        let plan = MountpointChange::inspect(&root, "tank", Some("/data")).unwrap();
+        assert!(plan.moves.iter().any(|m| m.to == "/data/ab"));
         for at in ["/", "/home", "/var/lib/vz"] {
             set(&mut root, "tank", at, Source::Local, true);
             let plan = MountpointChange::inspect(&root, "tank", Some("/data"));
