@@ -20,6 +20,7 @@ use super::exports::Exports;
 use super::samba::Samba;
 use metrics::smart;
 use seed::seed;
+use zino_core::acl::{Acl, Permissions};
 use zino_core::change::{Owner, Passphrase, Setting};
 use zino_core::query::{Query, Run, Runner};
 use zino_core::reason::Reason;
@@ -101,6 +102,7 @@ struct Entry {
     key: Option<bool>,
     origin: Option<String>,
     owner: Owner,
+    pub acl: Option<Acl>,
     snapshots: BTreeMap<String, Snapshot>,
 }
 
@@ -137,8 +139,10 @@ impl Runner for Nas {
         }
     }
 
-    async fn owner(&self, path: String) -> Result<Owner, ReadError> {
-        self.state().owner(&path).ok_or(ReadError::Unavailable)
+    async fn permissions(&self, path: String) -> Result<Permissions, ReadError> {
+        self.state()
+            .permissions(&path)
+            .ok_or(ReadError::Unavailable)
     }
 }
 
@@ -311,6 +315,11 @@ impl Nas {
     /// Look at the NFS server, or change it as another terminal would.
     pub fn exports<T>(&self, with: impl FnOnce(&mut Exports) -> T) -> T {
         with(&mut self.state().exports)
+    }
+
+    /// Give the top directory of `dataset` an ACL.
+    pub fn set_acl(&self, dataset: &str, acl: Acl) {
+        self.state().datasets.get_mut(dataset).unwrap().acl = Some(acl);
     }
 
     /// The same for Samba.

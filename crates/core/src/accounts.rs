@@ -1,6 +1,6 @@
 //! Accounts and groups by number, as `getent` lists them from every source of the host.
 
-use crate::change::Owner;
+use crate::acl::{Asker, ENTER, Permissions, READ, WRITE};
 use crate::zpool::{Capture, ReadError};
 
 /// Numbers from here to [`NOBODY`] belong to people; those below to the system.
@@ -75,32 +75,40 @@ impl Names {
     }
 }
 
-/// Whether owner, group and mode of a directory let an account, or a `@group`, read and write.
+/// Whether the permissions of a directory let an account, or a `@group`, read and write.
 /// `None` for a name that is not listed.
-pub fn allowed(users: &Names, groups: &Names, owner: Owner, who: &str) -> Option<(bool, bool)> {
-    let bits = match who.strip_prefix('@') {
-        Some(group) if groups.find(group)?.id == owner.gid => owner.mode >> 3,
-        Some(_) => owner.mode,
+pub fn allowed(
+    users: &Names,
+    groups: &Names,
+    directory: &Permissions,
+    who: &str,
+) -> Option<(bool, bool)> {
+    let (uid, belongs) = match who.strip_prefix('@') {
+        Some(group) => (None, vec![groups.find(group)?.id]),
         None => {
             let account = users.find(who)?;
-            let member = |group: &Entry| group.group.split(',').any(|member| member == who);
-            let shares = |group: &Entry| group.id == owner.gid && member(group);
-            if account.id == owner.uid {
-                owner.mode >> 6
-            } else if account.group == owner.gid.to_string() || groups.0.iter().any(shares) {
-                owner.mode >> 3
-            } else {
-                owner.mode
-            }
+            let member = |group: &&Entry| group.group.split(',').any(|member| member == who);
+            let further = groups.0.iter().filter(member).map(|group| group.id);
+            let primary = account.group.parse().ok();
+            (
+                Some(account.id),
+                primary.into_iter().chain(further).collect(),
+            )
         }
     };
+    let asker = Asker {
+        uid,
+        groups: &belongs,
+    };
     // Entering a directory needs its search bit.
-    Some((bits & 0o5 == 0o5, bits & 0o3 == 0o3))
+    let may = |want| directory.permit(asker, want | ENTER);
+    Some((may(READ), may(WRITE)))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::change::Owner;
 
     fn parse(text: &str) -> Result<Names, ReadError> {
         Names::parse(Capture::Success {
@@ -132,12 +140,15 @@ mod tests {
     fn the_permissions_of_a_directory_are_read_for_accounts_and_groups() {
         let users = parse("anna:x:1000:100::/:/bin/sh\nben:x:1001:1100::/:/bin/sh\nkim:x:1002:100::/:/bin/sh\nlea:x:1003:100::/:/bin/sh\n").unwrap();
         let groups = parse("users:x:100:\nfamily:x:1100:kim,leander\n").unwrap();
-        let owner = |mode| Owner {
-            uid: 1000,
-            gid: 1100,
-            mode,
+        let directory = |mode| Permissions {
+            owner: Owner {
+                uid: 1000,
+                gid: 1100,
+                mode,
+            },
+            acl: None,
         };
-        let may = |mode, who| allowed(&users, &groups, owner(mode), who);
+        let may = |mode, who| allowed(&users, &groups, &directory(mode), who);
         // Owner, primary group, further group, and nobody of these.
         for (who, wanted) in [
             ("anna", (true, true)),

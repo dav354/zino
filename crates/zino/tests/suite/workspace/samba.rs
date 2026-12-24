@@ -5,6 +5,7 @@ use axum::http::StatusCode;
 use super::Site;
 use super::shares::{cells, difference};
 use crate::common::router::reason;
+use zino_core::acl::Acl;
 use zino_core::share::OWN_SHARES;
 
 const DOWNLOADS: &str = "dataset=demo-media/downloads";
@@ -85,6 +86,27 @@ async fn a_new_share_goes_through_form_draft_and_review() {
         row[4..7],
         ["@family (read), alex (write)", "Zino", "Active"]
     );
+}
+
+#[tokio::test]
+async fn an_acl_counts_for_a_share_and_is_not_overwritten() {
+    let site = Site::open().await;
+    let acl = |alex| Acl {
+        group: 5,
+        mask: Some(5),
+        users: [(1000, alex)].into(),
+        ..Acl::default()
+    };
+    site.save_smb(&format!("{DOWNLOADS}&share=&name=files&access:alex=read"))
+        .await;
+    for (alex, hindered) in [(5, false), (4, true)] {
+        site.nas.set_acl("demo-media/downloads", acl(alex));
+        let review = site.review().await;
+        assert_eq!(review.contains("do not allow it"), hindered, "{alex}");
+    }
+    let (status, page) = site.get(&format!("/shares/directory?{DOWNLOADS}")).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(page.contains("/srv/media/downloads has an ACL"), "{page}");
 }
 
 #[tokio::test]

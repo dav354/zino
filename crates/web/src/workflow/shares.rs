@@ -8,8 +8,10 @@ use super::{Access, Change, PassphraseProblem, Problem};
 use crate::locked;
 use crate::preview::{Refusal, Refused, read_failed, refuse};
 use zino_core::accounts::{self, Names};
+use zino_core::acl::Permissions;
 use zino_core::change::{Directory, Owner, Passphrase, Target};
 use zino_core::dataset::{self, Dataset, DatasetKind, Sharing};
+use zino_core::format::quote;
 use zino_core::query::{Query, Runner};
 use zino_core::reason::Reason;
 use zino_core::share::{
@@ -385,9 +387,13 @@ impl Accounts {
     }
 
     /// Those of `share` whom the permissions of its directory give less than the share does.
-    pub(crate) fn hindered<'a>(&self, share: &'a SmbShare, owner: Owner) -> Vec<&'a share::Access> {
+    pub(crate) fn hindered<'a>(
+        &self,
+        share: &'a SmbShare,
+        directory: &Permissions,
+    ) -> Vec<&'a share::Access> {
         let hindered = |access: &&share::Access| {
-            let allowed = accounts::allowed(&self.users, &self.groups, owner, &access.who);
+            let allowed = accounts::allowed(&self.users, &self.groups, directory, &access.who);
             allowed.is_some_and(|(read, write)| !read || access.write && !write)
         };
         share.accounts.iter().filter(hindered).collect()
@@ -456,10 +462,19 @@ pub(crate) async fn top(
 ) -> Result<(Target, String, Owner), Refusal> {
     let host = Host::read(runner).await?;
     let (mountpoint, guid) = host.mounted(dataset)?;
-    let owner = runner
-        .owner(mountpoint.clone())
+    let Permissions { owner, acl } = runner
+        .permissions(mountpoint.clone())
         .await
-        .map_err(|e| read_failed("the owner of its top directory", e))?;
+        .map_err(|e| read_failed("the permissions of its top directory", e))?;
+    if acl.is_some() {
+        return Err(refuse(
+            Refused::Conflict,
+            format!(
+                "{mountpoint} has an ACL, which Zino does not change yet. getfacl {} shows it.",
+                quote(&mountpoint)
+            ),
+        ));
+    }
     let target = Target {
         name: dataset.into(),
         guid: guid.to_string(),

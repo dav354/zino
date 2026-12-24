@@ -559,10 +559,10 @@ async fn smb_effects<R: Runner, V: Verifier>(
                 format!("{} cannot use {} yet: the account has no SMB password or is disabled. Change that under SMB accounts.", access.who, share.name)
             }));
         }
-        let Ok(owner) = app.runner.owner(share.path.clone()).await else {
+        let Ok(directory) = app.runner.permissions(share.path.clone()).await else {
             continue;
         };
-        for access in accounts.hindered(share, owner) {
+        for access in accounts.hindered(share, &directory) {
             lines.push(format!(
                 "{} may {} the share {}, but the permissions of {} do not allow it. Change them with Owner and permissions.",
                 access.who,

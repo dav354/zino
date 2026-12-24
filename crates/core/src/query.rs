@@ -7,7 +7,7 @@ use std::future::Future;
 
 use futures_util::future::join;
 
-use crate::change::Owner;
+use crate::acl::Permissions;
 use crate::share::{Files, Servers};
 use crate::task::{self, Entry};
 use crate::zpool::{Capture, PoolSummary, ReadError, parse_pools};
@@ -321,8 +321,11 @@ pub trait Runner: Send + Sync + 'static {
     fn share_files(&self) -> impl Future<Output = Files> + Send {
         std::future::ready(Files::default())
     }
-    /// Who owns this directory and what its mode allows.
-    fn owner(&self, _path: String) -> impl Future<Output = Result<Owner, ReadError>> + Send {
+    /// Who may use this directory.
+    fn permissions(
+        &self,
+        _path: String,
+    ) -> impl Future<Output = Result<Permissions, ReadError>> + Send {
         std::future::ready(Err(ReadError::Unavailable))
     }
 }
@@ -337,8 +340,11 @@ impl<T: Runner> Runner for std::sync::Arc<T> {
     fn share_files(&self) -> impl Future<Output = Files> + Send {
         (**self).share_files()
     }
-    fn owner(&self, path: String) -> impl Future<Output = Result<Owner, ReadError>> + Send {
-        (**self).owner(path)
+    fn permissions(
+        &self,
+        path: String,
+    ) -> impl Future<Output = Result<Permissions, ReadError>> + Send {
+        (**self).permissions(path)
     }
 }
 

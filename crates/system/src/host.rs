@@ -11,10 +11,12 @@ use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
 
+use rustix::io::Errno;
 use rustix::process::{Pid, Resource, Rlimit, Signal};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command;
 
+use zino_core::acl::{Acl, Permissions};
 use zino_core::change::Owner;
 use zino_core::query::{self, JOURNAL_FIELDS, Query, Run, Runner};
 use zino_core::share::{self, Files, Servers};
@@ -80,20 +82,39 @@ impl Runner for OpenZfs {
         read.await.unwrap_or_default()
     }
 
-    async fn owner(&self, path: String) -> Result<Owner, ReadError> {
-        let read = tokio::task::spawn_blocking(move || std::fs::symlink_metadata(path)).await;
-        match read {
-            Ok(Ok(meta)) if meta.is_dir() => Ok(Owner {
-                uid: meta.uid(),
-                gid: meta.gid(),
-                mode: meta.mode() & 0o7777,
-            }),
-            Ok(Err(error)) if error.kind() == io::ErrorKind::PermissionDenied => {
-                Err(ReadError::Denied)
-            }
-            _ => Err(ReadError::Unavailable),
-        }
+    async fn permissions(&self, path: String) -> Result<Permissions, ReadError> {
+        let read = tokio::task::spawn_blocking(move || permissions(Path::new(&path))).await;
+        read.unwrap_or(Err(ReadError::Unavailable))
     }
+}
+
+/// Who may use a directory. An ACL that Zino cannot read is an error, not a missing one.
+fn permissions(path: &Path) -> Result<Permissions, ReadError> {
+    let failed = |error: io::Error| match error.kind() {
+        io::ErrorKind::PermissionDenied => ReadError::Denied,
+        _ => ReadError::Unavailable,
+    };
+    let meta = std::fs::symlink_metadata(path).map_err(failed)?;
+    if !meta.is_dir() {
+        return Err(ReadError::Unavailable);
+    }
+    let owner = Owner {
+        uid: meta.uid(),
+        gid: meta.gid(),
+        mode: meta.mode() & 0o7777,
+    };
+    // The kernel allows no attribute to be larger.
+    let mut bytes = vec![0; 1 << 16];
+    let read = rustix::fs::lgetxattr(path, "system.posix_acl_access", bytes.as_mut_slice());
+    let acl = match read {
+        Ok(length) => {
+            let acl = Acl::parse(&bytes[..length], owner.mode);
+            Some(acl.ok_or(ReadError::InvalidOutput)?)
+        }
+        Err(Errno::NODATA | Errno::OPNOTSUPP) => None,
+        Err(error) => return Err(failed(error.into())),
+    };
+    Ok(Permissions { owner, acl })
 }
 
 /// A text file of limited size; a missing one is empty.
@@ -417,11 +438,29 @@ mod tests {
             Err(ReadError::InvalidOutput)
         );
 
-        let owner = |path: &Path| OpenZfs.owner(path.to_string_lossy().into_owned());
+        let read = |path: &Path| OpenZfs.permissions(path.to_string_lossy().into_owned());
+        let owner = async |path: &Path| read(path).await.map(|found| found.owner);
         mode(&dir, 0o1750);
         assert_eq!(owner(&dir).await.unwrap().mode, 0o1750);
         for path in [&file, &dir.join("none")] {
             assert_eq!(owner(path).await, Err(ReadError::Unavailable));
+        }
+        assert_eq!(read(&dir).await.unwrap().acl, None);
+        // `u::rwx,u:4711:rwx,g::---,m::rwx,o::---`
+        let entries = [(1, 7, u32::MAX), (2, 7, 4711), (4, 0, u32::MAX), (16, 7, u32::MAX), (32, 0, u32::MAX)];
+        let entries = entries.iter().flat_map(|(tag, may, id): &(u8, u8, u32)| {
+            [&[*tag, 0, *may, 0], &id.to_le_bytes()[..]].concat()
+        });
+        let bytes: Vec<u8> = [2, 0, 0, 0].into_iter().chain(entries).collect();
+        let flags = rustix::fs::XattrFlags::empty();
+        match rustix::fs::setxattr(&dir, "system.posix_acl_access", &bytes, flags) {
+            Err(Errno::OPNOTSUPP) => {}
+            result => {
+                result.unwrap();
+                let found = read(&dir).await.unwrap();
+                assert_eq!(found.owner.mode, 0o1770);
+                assert_eq!(found.acl.unwrap().users, [(4711, 7)].into());
+            }
         }
         // Nothing is closed to root.
         if !rustix::process::geteuid().is_root() {

@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 
 use super::pools::now;
 use super::{Entry, Snapshot, State, TIB};
+use zino_core::acl::Permissions;
 use zino_core::change::{Owner, Setting, in_subtree};
 use zino_core::dataset::Source;
 
@@ -26,6 +27,7 @@ impl State {
             local: BTreeMap::new(),
             key: None,
             origin: None,
+            acl: None,
             owner: Owner {
                 uid: 0,
                 gid: 0,
@@ -84,13 +86,16 @@ impl State {
             .find_map(|(root, entry)| Some((root, entry.key?)))
     }
 
-    /// The owner of the filesystem that is mounted at `path`.
-    pub(super) fn owner(&self, path: &str) -> Option<Owner> {
+    /// Who may use the filesystem that is mounted at `path`.
+    pub(super) fn permissions(&self, path: &str) -> Option<Permissions> {
         let mut entries = self.datasets.iter();
         let (_, entry) = entries.find(|(name, entry)| {
             entry.volume.is_none() && self.mounted(name) && self.mountpoint(name).0 == path
         })?;
-        Some(entry.owner)
+        Some(Permissions {
+            owner: entry.owner,
+            acl: entry.acl.clone(),
+        })
     }
 
     pub(super) fn mountpoint(&self, name: &str) -> (String, Source) {
