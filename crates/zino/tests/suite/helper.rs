@@ -3,6 +3,7 @@
 mod accounts;
 mod create;
 mod keys;
+mod people;
 mod property;
 mod reply;
 mod samba;

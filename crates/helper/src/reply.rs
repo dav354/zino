@@ -92,6 +92,7 @@ impl Operation for ShareRequest {
             (ShareOp::Scope, Payload::Scope(_)) => true,
             (ShareOp::Connections, Payload::Connections(_)) => ok,
             (ShareOp::Accounts, Payload::Accounts(_)) => ok,
+            (ShareOp::MayChangePeople, Payload::None) => true,
             (op, Payload::None) if !op.writes() => !ok,
             (_, Payload::None) => !ok || !response.read_only,
             (ShareOp::Exports(_) | ShareOp::Samba(_), Payload::Refused(_)) => !ok,

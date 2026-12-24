@@ -185,8 +185,8 @@ test("a Samba share names its accounts, and a new name ends the old share", asyn
 
 test("an SMB password is set in the dialog", async ({ page }) => {
   const dialog = page.getByRole("dialog");
-  await page.goto("/shares");
-  const accounts = page.locator('[data-section="smb-accounts"]');
+  await page.goto("/accounts");
+  const accounts = page.locator('[data-section="accounts"]');
   const kim = accounts.locator("tbody tr").filter({ hasText: "kim" });
   await expect(kim).toContainText("Disabled");
   await kim.getByRole("button", { name: "Set SMB password of kim" }).click();
@@ -204,4 +204,37 @@ test("an SMB password is set in the dialog", async ({ page }) => {
   await expect(dialog.locator("h1")).toHaveText("Done: disable SMB account");
   await dialog.getByRole("link", { name: "Close" }).click();
   await expect(kim).toContainText("Disabled");
+});
+
+test("an account is created and joins a group", async ({ page }) => {
+  const dialog = page.getByRole("dialog");
+  const apply = async (heading) => {
+    await dialog.getByRole("button", { name: "Preview change" }).click();
+    await dialog.getByRole("button", { name: "Apply" }).click();
+    await expect(dialog.locator("h1")).toHaveText(heading);
+    await dialog.getByRole("link", { name: "Close" }).click();
+  };
+  await page.goto("/accounts");
+  await page.getByRole("link", { name: "Create account…" }).click();
+  await dialog.getByLabel("Name").fill("Eve");
+  await dialog.getByRole("button", { name: "Preview change" }).click();
+  await expect(dialog.getByRole("alert")).toContainText("lowercase");
+  await dialog.getByLabel("Name").fill("eve");
+  await apply("Done: create account");
+  const people = page.locator('[data-section="accounts"] tbody tr');
+  await expect(people.filter({ hasText: "eve" })).toHaveCount(1);
+
+  await page.getByRole("link", { name: "Add a member to family" }).click();
+  await dialog.getByLabel("Account").selectOption("eve");
+  await apply("Done: add group member");
+  const family = page
+    .locator('[data-section="groups"] tbody tr')
+    .filter({ hasText: "family" });
+  await expect(family).toContainText("alex, kim, eve");
+  await family.locator("summary").click();
+  await family.getByRole("button", { name: "Remove eve" }).click();
+  await dialog.getByRole("button", { name: "Apply" }).click();
+  await expect(dialog.locator("h1")).toHaveText("Done: remove group member");
+  await dialog.getByRole("link", { name: "Close" }).click();
+  await expect(family).not.toContainText("eve");
 });

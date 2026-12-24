@@ -8,7 +8,7 @@
 
 ## Decision
 
-- Add a separate `--accounts` grant for creating accounts and groups and changing members. Refuse everything below UID or GID 1000. Created accounts have no login shell and no password.
+- Add a separate `--accounts` grant for creating accounts and groups and changing members. Refuse everything below UID or GID 1000. Created accounts have no login shell and no password. Also refuse names such as `admin`, `docker` and `wheel` at any number: Ubuntu's sudoers file grants root to `admin` although the group does not exist, so whoever creates it would get root.
 - Never delete accounts or groups.
 - Put ACLs under `--shares`, within the dataset grant. Whoever may publish a filesystem on the network may already decide who reaches it. No release exists yet whose sudoers rules this would widen.
 - Read and write ACLs through the kernel's extended attributes with `rustix`. Walk files in the helper, with descriptors relative to their directory and without following links.

@@ -20,6 +20,7 @@ pub(crate) use history::history;
 pub(crate) use outcome::{Edit, Outcome, Step, outcome};
 pub(crate) use panel::Panel;
 
+pub(crate) mod accounts;
 pub(crate) mod create;
 mod dashboard;
 pub(crate) mod dataset;
@@ -199,6 +200,10 @@ impl<'a> Frame<'a> {
         aria(self.path == "/shares")
     }
 
+    fn at_accounts(&self) -> &'static str {
+        aria(self.path == "/accounts")
+    }
+
     fn at_settings(&self) -> &'static str {
         aria(self.path == "/settings")
     }
@@ -209,6 +214,10 @@ impl<'a> Frame<'a> {
 
     fn shares_icon(&self) -> Icon {
         icon::SHARES
+    }
+
+    fn accounts_icon(&self) -> Icon {
+        icon::PEOPLE
     }
 
     fn settings_icon(&self) -> Icon {

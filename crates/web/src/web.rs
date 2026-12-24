@@ -33,8 +33,8 @@ use crate::workflow::shares::Draft;
 use crate::workflow::{self, Problem};
 use api::{api_history, api_inventory, api_pools, api_tasks};
 use pages::{
-    dashboard, dataset_page, disk_page, history_page, pool_page, settings_page, shares_page,
-    snapshot_page, tasks,
+    accounts_page, dashboard, dataset_page, disk_page, history_page, pool_page, settings_page,
+    shares_page, snapshot_page, tasks,
 };
 use zino_core::change::Job;
 use zino_core::dataset::DatasetKind;
@@ -48,6 +48,7 @@ use zino_system::metrics::{Metrics, Proc, Range, Reader, unix_now};
 
 pub use zino_core::format::{iec, rfc3339};
 
+mod accounts;
 mod api;
 mod assets;
 pub(crate) mod auth;
@@ -357,6 +358,11 @@ pub fn router<R: Runner, V: Verifier>(app: Arc<App<R, V>>) -> Router {
         .route(
             "/shares/directory",
             get(shares::directory_form::<R, V>).post(shares::preview_directory::<R, V>),
+        )
+        .route("/accounts", get(accounts_page::<R, V>))
+        .route(
+            "/accounts/change",
+            get(accounts::form::<R, V>).post(accounts::preview::<R, V>),
         )
         .route("/shares/account", post(shares::preview_account::<R, V>))
         .route("/shares/apply", post(shares::apply::<R, V>))

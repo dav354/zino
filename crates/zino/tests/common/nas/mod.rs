@@ -17,6 +17,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use super::exports::Exports;
+use super::people;
 use super::samba::Samba;
 use metrics::smart;
 use seed::seed;
@@ -53,6 +54,8 @@ struct State {
     drives: bool,
     exports: Exports,
     samba: Samba,
+    /// `/etc/passwd` and `/etc/group`.
+    people: (String, String),
     /// Every `zfs` command and every work on files, in order.
     ran: Vec<String>,
 }
@@ -195,6 +198,17 @@ impl Root for Nas {
         self.state().samba.smbpasswd(&args, secret)
     }
 
+    async fn change_people(&self, program: &'static str, args: Vec<String>, _: &Writing) -> bool {
+        let mut state = self.state();
+        let line = format!("{program} {}", args.join(" "));
+        if state.trouble.commands.iter().any(|c| line.starts_with(c)) {
+            return false;
+        }
+        let (users, groups) = &state.people;
+        state.people = people::change(users, groups, program, &args);
+        true
+    }
+
     async fn permissions(&self, place: Mounted) -> Result<Permissions, Reason> {
         let found = self.state().permissions(&place.at);
         found.ok_or(Reason::UnsafeFile)
@@ -278,7 +292,8 @@ pub async fn open_with(
         read_only: false,
         grants: Grants::dataset(grant)
             .with_shares(true)
-            .with_smb_users(true),
+            .with_smb_users(true)
+            .with_accounts(true),
     };
     let account = Account {
         uid,
@@ -333,6 +348,19 @@ impl Nas {
     }
 
     /// The same for Samba.
+    /// The contents of `/etc/passwd` and `/etc/group`.
+    pub fn people(&self) -> (String, String) {
+        self.state().people.clone()
+    }
+
+    /// Someone else runs a native command for accounts.
+    pub fn change_people(&self, program: &str, args: &[&str]) {
+        let args: Vec<_> = args.iter().map(|arg| (*arg).to_owned()).collect();
+        let mut state = self.state();
+        let (users, groups) = &state.people;
+        state.people = people::change(users, groups, program, &args);
+    }
+
     pub fn samba<T>(&self, with: impl FnOnce(&mut Samba) -> T) -> T {
         with(&mut self.state().samba)
     }
@@ -355,6 +383,7 @@ impl Default for Nas {
             drives: false,
             exports: shares::exports(),
             samba: shares::samba(),
+            people: (shares::USERS.into(), shares::GROUPS.into()),
             ran: Vec::new(),
             scrubs: BTreeMap::from([
                 (

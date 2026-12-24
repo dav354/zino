@@ -26,3 +26,6 @@
 [{"version":4,"op":"scope"},{"read_only":false,"payload":{"scope":[{"name":"tank/media","pool_guid":"1","guid":"11"}]}}]
 [{"version":4,"op":{"exports":{"before":[],"after":[{"path":"/mnt/media","clients":[{"who":"10.0.0.0/8","write":true}],"asynchronous":false,"trust_root":false,"descendants":false}],"datasets":{"/mnt/media":{"name":"tank/media","guid":"11"}},"activated":[],"ended":[]}}},{"read_only":false,"reason":"export_refused","payload":{"refused":["/mnt/media for *"]}}]
 [{"version":4,"op":{"directory":{"dataset":{"name":"tank/media","guid":"11"},"mountpoint":"/mnt/media","before":{"owner":{"uid":0,"gid":0,"mode":493},"acl":null,"inherited":null},"after":{"owner":{"uid":0,"gid":0,"mode":509},"acl":{"group":5,"mask":7,"users":{"1000":7},"groups":{}},"inherited":[509,{"group":5,"mask":7,"users":{"1000":7},"groups":{}}]},"enable":["tank/media"]}}},{"read_only":false}]
+[{"version":4,"op":"may_change_people"},{"read_only":false}]
+[{"version":4,"op":{"people":{"action":"join","name":"anna","uid":1000,"group":["family",1100]}}},{"read_only":false}]
+[{"version":4,"op":{"people":{"action":"create_account","name":"eve","uid":null,"group":null}}},{"read_only":false,"reason":"system_group"}]

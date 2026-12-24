@@ -56,7 +56,13 @@ Zino SHALL create accounts that cannot sign in to Linux, create groups, and chan
 - **WHEN** a request adds an account to a group below GID 1000
 - **THEN** the helper refuses it, also from a client that bypasses `serve`
 
+#### Scenario: Name that means root
+
+- **WHEN** a request creates or fills a group that common software trusts like root, such as `admin` or `docker`
+- **THEN** the helper refuses it, whatever number the group has
+
 #### Scenario: Name in use
 
-- **WHEN** the name already exists in any account source of the host
+- **WHEN** `getent` lists the name, whatever account source it comes from
 - **THEN** the form refuses it
+- **AND** a name in a source that is not listed is refused by the native command, and nothing changes

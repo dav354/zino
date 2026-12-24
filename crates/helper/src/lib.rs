@@ -140,6 +140,15 @@ pub trait Root: Send + Sync + 'static {
     ) -> impl Future<Output = bool> + Send {
         std::future::ready(false)
     }
+    /// Run one of the native commands for accounts and groups.
+    fn change_people(
+        &self,
+        _program: &'static str,
+        _args: Vec<String>,
+        _lock: &Writing,
+    ) -> impl Future<Output = bool> + Send {
+        std::future::ready(false)
+    }
     /// Who may use the top directory of a mounted dataset.
     fn permissions(
         &self,
@@ -286,6 +295,15 @@ impl Root for System {
         let lines = secret.map(Passphrase::twice);
         let secret = lines.as_ref().map(|lines| lines.0.as_slice());
         host::write(Path::new(query::SMBPASSWD), &args, secret, lock.as_fd()).await
+    }
+
+    async fn change_people(
+        &self,
+        program: &'static str,
+        args: Vec<String>,
+        lock: &Writing,
+    ) -> bool {
+        host::write(Path::new(program), &args, None, lock.as_fd()).await
     }
 
     async fn permissions(&self, place: Mounted) -> Result<Permissions, Reason> {

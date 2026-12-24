@@ -225,6 +225,22 @@ impl Root for Fake {
         self.samba.lock().unwrap().smbpasswd(&args, secret)
     }
 
+    async fn change_people(&self, program: &'static str, args: Vec<String>, _: &Writing) -> bool {
+        self.commands.lock().unwrap().push(args.clone());
+        if !matches!(self.command, Run::Success { .. }) {
+            return false;
+        }
+        let text = |query| match self.reading(&query) {
+            Run::Success { stdout, .. } => String::from_utf8(stdout).unwrap(),
+            other => panic!("{other:?}"),
+        };
+        let (users, groups) = (text(Query::Users), text(Query::Groups));
+        let (users, groups) = super::people::change(&users, &groups, program, &args);
+        self.set(Query::Users, super::ok(users.as_bytes()));
+        self.set(Query::Groups, super::ok(groups.as_bytes()));
+        true
+    }
+
     async fn permissions(&self, _: Mounted) -> Result<Permissions, Reason> {
         Ok(self.top.lock().unwrap().clone())
     }

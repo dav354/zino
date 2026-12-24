@@ -7,15 +7,12 @@ use axum::response::Response;
 use super::dataset::Tab;
 use super::nav::{Branch, State, nav};
 use super::{Frame, href, notice, page, unreadable};
-use crate::messages::{Kind, problem};
-use crate::workflow::Access;
 use crate::workflow::shares::access_name;
 use zino_core::accounts::Names;
 use zino_core::acl::{Acl, Permissions, bits};
 use zino_core::change::Owner;
 use zino_core::discovery::Discovery;
-use zino_core::reason::Reason;
-use zino_core::share::{self, Origin, Protocol, Servers, Share, Shares, SmbAccounts};
+use zino_core::share::{self, Origin, Protocol, Servers, Share, Shares};
 
 struct Row {
     path: String,
@@ -240,66 +237,6 @@ struct SharesPage<'a> {
     frame: Frame<'a>,
     nav: Vec<Branch>,
     shares: Table,
-    accounts: Option<Accounts>,
-}
-
-/// Who can sign in over SMB.
-pub(crate) struct Accounts {
-    rows: Vec<AccountRow>,
-    /// Whether the helper may change them.
-    changes: bool,
-    note: Option<String>,
-}
-
-struct AccountRow {
-    name: String,
-    state: State,
-    /// Changes besides the password, by their name in the form.
-    more: Vec<(&'static str, &'static str)>,
-}
-
-impl Accounts {
-    pub(crate) fn new(people: &[&str], known: Result<SmbAccounts, String>) -> Self {
-        let known = match known {
-            Ok(known) => known,
-            Err(note) => {
-                return Self {
-                    rows: Vec::new(),
-                    changes: false,
-                    note: Some(note),
-                };
-            }
-        };
-        let row = |name: &&str| {
-            let (text, class, more) = match known.entries.get(*name) {
-                Some(true) => (
-                    "Active",
-                    "ok",
-                    [("disable", "Disable"), ("remove", "Remove")].into(),
-                ),
-                Some(false) => (
-                    "Disabled",
-                    "off",
-                    [("enable", "Enable"), ("remove", "Remove")].into(),
-                ),
-                None => ("No password", "off", Vec::new()),
-            };
-            AccountRow {
-                name: (*name).into(),
-                state: State {
-                    text: text.into(),
-                    class,
-                },
-                more,
-            }
-        };
-        let missing = Access::Refused(Reason::AccountsNotGranted);
-        Self {
-            rows: people.iter().map(row).collect(),
-            changes: known.changes,
-            note: (!known.changes).then(|| problem::access(&missing, Kind::Accounts, "")),
-        }
-    }
 }
 
 pub(crate) fn shares(
@@ -307,7 +244,6 @@ pub(crate) fn shares(
     frame: Frame<'_>,
     shares: &Shares,
     access: &Result<(), String>,
-    accounts: Option<Accounts>,
 ) -> Response {
     if !found.servers.any() {
         let message = "Neither Samba nor an NFS server is installed.".into();
@@ -322,7 +258,6 @@ pub(crate) fn shares(
     let page_data = SharesPage {
         nav: nav(found, None, false),
         shares: Table::new(shares, None, found.servers, access),
-        accounts,
         frame,
     };
     page(StatusCode::OK, &page_data)

@@ -12,7 +12,7 @@ use super::{
     Grants, Payload, Reason, Response, Root, ShareOp, ShareRequest, WithPassphrase,
     permissions::directory,
 };
-use zino_core::accounts::Names;
+use zino_core::accounts::{Names, PeoplePlan, PeopleRefused};
 use zino_core::change::Target;
 use zino_core::dataset;
 use zino_core::query::{self, Query};
@@ -30,17 +30,20 @@ pub(super) async fn shares(
     request: ShareRequest,
     caller: Caller<'_>,
 ) -> Response {
-    let accounts = matches!(request.op, ShareOp::Accounts | ShareOp::Account(_));
-    let granted = match request.op {
+    let (granted, missing) = match request.op {
         // The pages warn about shares for accounts without a password.
-        ShareOp::Accounts => grants.shares() || grants.smb_users(),
-        ShareOp::Account(_) => grants.smb_users(),
-        _ => grants.shares(),
+        ShareOp::Accounts => (
+            grants.shares() || grants.smb_users(),
+            Reason::AccountsNotGranted,
+        ),
+        ShareOp::Account(_) => (grants.smb_users(), Reason::AccountsNotGranted),
+        ShareOp::MayChangePeople | ShareOp::People(_) => {
+            (grants.accounts(), Reason::PeopleNotGranted)
+        }
+        _ => (grants.shares(), Reason::SharesNotGranted),
     };
-    match (granted, accounts) {
-        (true, _) => {}
-        (false, true) => return Response::refused(Reason::AccountsNotGranted),
-        (false, false) => return Response::refused(Reason::SharesNotGranted),
+    if !granted {
+        return Response::refused(missing);
     }
     if let ShareOp::Scope = request.op {
         return super::datasets::scope(root, grants).await;
@@ -73,6 +76,11 @@ pub(super) async fn shares(
         ShareOp::Scope | ShareOp::Connections | ShareOp::Accounts => {
             Response::refused(Reason::BadRequest)
         }
+        ShareOp::MayChangePeople => Response::done(Payload::None),
+        ShareOp::People(plan) => match people(root, &plan, caller).await {
+            Ok(()) => Response::done(Payload::None),
+            Err(reason) => Response::refused(reason),
+        },
         ShareOp::Account(request) => match account(root, &request, caller).await {
             Ok(()) => Response::done(Payload::None),
             Err(reason) => Response::refused(reason),
@@ -283,6 +291,39 @@ async fn account(
     match now.is_ok_and(|now| now.get(&plan.name).copied() == plan.after()) {
         true => Ok(()),
         false => Err(Reason::Unverified),
+    }
+}
+
+/// The accounts and groups of the host.
+async fn people_now(root: &impl Root) -> Result<(Names, Names), Reason> {
+    let read = async |query| {
+        Names::parse(root.read(query).await.capture()).map_err(|_| Reason::StatusFailed)
+    };
+    Ok((read(Query::Users).await?, read(Query::Groups).await?))
+}
+
+async fn people(root: &impl Root, plan: &PeoplePlan, caller: Caller<'_>) -> Result<(), Reason> {
+    let (users, groups) = people_now(root).await?;
+    let group = plan.group.as_ref().map(|(name, _)| name.as_str());
+    match PeoplePlan::inspect(&users, &groups, plan.action, &plan.name, group) {
+        Ok(current) if current == *plan => {}
+        Err(PeopleRefused::Name) => return Err(Reason::BadRequest),
+        Err(PeopleRefused::Taken) => return Err(Reason::Exists),
+        Err(PeopleRefused::NoPerson) => return Err(Reason::NoPerson),
+        Err(PeopleRefused::SystemGroup) => return Err(Reason::SystemGroup),
+        Ok(_) | Err(PeopleRefused::Unchanged) => return Err(Reason::Stale),
+    }
+    let lock = caller.writing.ok_or(Reason::LockFailed)?;
+    if !(caller.connected)() {
+        return Err(Reason::NotAllowed);
+    }
+    let (program, args) = plan.command();
+    if !root.change_people(program, args, lock).await {
+        return Err(Reason::CommandFailed);
+    }
+    match people_now(root).await {
+        Ok((users, groups)) if plan.done(&users, &groups) => Ok(()),
+        _ => Err(Reason::Unverified),
     }
 }
 

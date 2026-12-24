@@ -207,6 +207,7 @@ fn below(
 #[cfg(test)]
 mod tests {
     use std::fs::OpenOptions;
+    use std::os::fd::AsFd;
     use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt, symlink};
 
     use rustix::fs::CWD;
@@ -324,6 +325,11 @@ mod tests {
         let again = Progress::default();
         assert_eq!(run(&again), Ok(()));
         assert_eq!(again.changed.load(Ordering::Relaxed), 0);
+
+        // The walk goes on past a name that is gone by now.
+        let dir = File::open(&top).unwrap();
+        let gone = below(dir.as_fd(), c"gone", &wanted, &again);
+        assert_eq!(gone.err(), Some(Errno::NOENT));
 
         // Only root can give a file to a group of others.
         if !rustix::process::geteuid().is_root() {

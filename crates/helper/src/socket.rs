@@ -301,6 +301,8 @@ fn describe(request: &Incoming) -> String {
                     plan.action.name()
                 )
             }
+            ShareOp::MayChangePeople => "op=share.may_change_people".into(),
+            ShareOp::People(plan) => format!("op=share.people action={}", plan.action.name()),
             ShareOp::Exports(plan) => {
                 format!("op=share.exports changes={}", plan.changes().len())
             }

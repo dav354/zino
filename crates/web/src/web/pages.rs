@@ -18,6 +18,7 @@ enum Target {
     Dashboard,
     Settings,
     Shares,
+    Accounts,
     Pool(String),
     /// A pool and the GUID of one of its disks.
     Disk(String, String),
@@ -52,13 +53,9 @@ async fn live_page<R: Runner, V: Verifier>(
         Target::Shares => {
             let shares = app.shares(&found).await;
             let access = app.share_note(None).await;
-            // Without shares there is nothing to sign in to, and the reason is the same.
-            let accounts = match found.servers.smb && access.is_ok() {
-                true => Some(app.smb_accounts().await),
-                false => None,
-            };
-            view::shares::shares(&found, frame("Shares".into()), &shares, &access, accounts)
+            view::shares::shares(&found, frame("Shares".into()), &shares, &access)
         }
+        Target::Accounts => app.accounts(&found, frame("Accounts".into())).await,
         Target::Pool(name) => {
             let controls = app.controls(&found, &name);
             let root = found.status.as_ref().ok().and_then(|t| t.pools.get(&name));
@@ -149,6 +146,14 @@ pub(super) async fn shares_page<R: Runner, V: Verifier>(
     uri: Uri,
 ) -> Response {
     live_page(&app, &headers, &uri, Target::Shares).await
+}
+
+pub(super) async fn accounts_page<R: Runner, V: Verifier>(
+    State(app): State<Arc<App<R, V>>>,
+    headers: HeaderMap,
+    uri: Uri,
+) -> Response {
+    live_page(&app, &headers, &uri, Target::Accounts).await
 }
 
 pub(super) async fn pool_page<R: Runner, V: Verifier>(

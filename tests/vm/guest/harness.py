@@ -22,7 +22,7 @@ MEDIA = Path("/mnt/media")
 CLEAN = {"LC_ALL": "C", "PATH": "/usr/sbin:/usr/bin:/sbin:/bin"}
 GRANT = "--datasets tank/media"
 SHARES = f"{GRANT} --shares"
-SMB_USERS = f"{SHARES} --smb-users"
+ACCOUNTS = f"{SHARES} --smb-users --accounts"
 POOLS = "zpool list -jp -o name,guid,health,size,allocated,free"
 
 
@@ -162,7 +162,7 @@ def prepare_accounts():
     helper = f"{ZINO} helper"
     rule = Path("/etc/sudoers.d/zino-helper")
     rule.write_text(
-        f"alice ALL=(root) NOPASSWD: {helper}, {helper} --read-only, {helper} {GRANT}, {helper} {SHARES}, {helper} {SMB_USERS}\n"
+        f"alice ALL=(root) NOPASSWD: {helper}, {helper} --read-only, {helper} {GRANT}, {helper} {SHARES}, {helper} {ACCOUNTS}\n"
     )
     rule.chmod(0o440)
     run("visudo -cq")

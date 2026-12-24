@@ -13,12 +13,12 @@ import time
 from pathlib import Path
 
 from harness import (
+    ACCOUNTS,
     GRANT,
     MEDIA,
     POOLS,
     SEED,
     SHARES,
-    SMB_USERS,
     TOOLS,
     ZINO,
     Lab,
@@ -768,10 +768,17 @@ class Smb(Shares):
 
     MAIN = Path("/etc/samba/smb.conf")
     OWN = Path("/etc/samba/zino.conf")
-    OWN_FILES = ("/etc/samba", str(OWN))
+    PEOPLE = ("passwd", "shadow", "group", "gshadow", "subuid", "subgid")
+    OWN_FILES = (
+        "/etc/samba",
+        str(OWN),
+        "/etc",
+        "/etc/.pwd.lock",
+        *(f"/etc/{name}{backup}" for name in PEOPLE for backup in ("", "-")),
+    )
     INCLUDE = f"include = {OWN}\n"
     USERS = ("alice", "bob")
-    GRANT = SMB_USERS
+    GRANT = ACCOUNTS
     # The browser gives it to bob.
     WORD = "only for this guest"
 
@@ -813,6 +820,17 @@ class Smb(Shares):
     def write_there(self, user, name):
         put = f"put /etc/hostname {name}"
         return self.client([*words(self.smb(user)), "-c", put])["exit"]
+
+    def step_people(self):
+        """The account that the browser created."""
+        _, _, uid, *_, home, shell = output("getent passwd carol").strip().split(":")
+        self.cli = {
+            "uid": int(uid),
+            "shell": shell,
+            "home": Path(home).exists(),
+            "password": output("getent shadow carol").split(":")[1],
+            "groups": output("id -nG carol").split(),
+        }
 
     def step_include_early(self):
         """In the middle of [global], where it takes the settings after it along."""

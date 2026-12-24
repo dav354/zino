@@ -18,6 +18,7 @@ use crate::view::{Frame, Outcome, Shape, Step, page};
 use crate::workflow::plans::Taken;
 use crate::workflow::shares::{self as flow, Accounts, Host, Pending};
 use crate::workflow::{self, Problem};
+use zino_core::accounts::PeopleAction;
 use zino_core::acl::Permissions;
 use zino_core::change::{Owner, Passphrase};
 use zino_core::discovery::Discovery;
@@ -38,15 +39,6 @@ impl<R: Runner, V: Verifier> App<R, V> {
             )),
             _ => Ok(()),
         }
-    }
-
-    /// The SMB accounts for the page of all shares.
-    pub(super) async fn smb_accounts(&self) -> crate::view::shares::Accounts {
-        let socket = self.writes.get().map(|socket| socket.as_path());
-        let (known, people) =
-            futures_util::future::join(flow::accounts(socket), Accounts::read(&self.runner)).await;
-        let note = |denied| problem::access(&denied, Kind::Accounts, "");
-        crate::view::shares::Accounts::new(&people.people(), known.map_err(note))
     }
 
     /// The same as text for a page.
@@ -502,7 +494,7 @@ async fn review_draft<R: Runner, V: Verifier>(
     Ok(present(app, session, outcome, Pending::Shares(plan), notice).await)
 }
 
-async fn present<R: Runner, V: Verifier>(
+pub(super) async fn present<R: Runner, V: Verifier>(
     app: &App<R, V>,
     session: &WriteSession,
     mut outcome: Outcome,
@@ -773,7 +765,7 @@ pub(super) async fn preview_account<R: Runner, V: Verifier>(
     session: WriteSession,
     ValidForm(form): ValidForm<AccountForm>,
 ) -> Response {
-    let mut outcome = Outcome::shares(format!("SMB account of {}", form.name));
+    let mut outcome = Outcome::accounts(format!("SMB account of {}", form.name));
     let socket = Some(session.socket.as_path());
     let planned = flow::account(&app.runner, socket, &form.name, form.action).await;
     let (plan, minimum) = match planned {
@@ -875,12 +867,17 @@ async fn run<R: Runner, V: Verifier>(
     }
     let kind = match &pending {
         Pending::Account(..) => Kind::Accounts,
+        Pending::People(_) => Kind::People,
         _ => Kind::Shares,
+    };
+    let result = |heading: String| match kind {
+        Kind::Shares => Outcome::shares(heading),
+        _ => Outcome::accounts(heading),
     };
     let password = match flow::password(&pending, form.passphrase, form.repeat_passphrase) {
         Ok(password) => password,
         Err(wrong) => {
-            let outcome = Outcome::shares("Not done");
+            let outcome = result("Not done".into());
             let problem = Problem::Passphrase(wrong);
             return Err(app.refuse(shape, outcome, &problem, kind, "").await);
         }
@@ -901,6 +898,15 @@ async fn run<R: Runner, V: Verifier>(
             (Some(_), Some(_)) => ("change shares", "SMB and NFS"),
         },
         Pending::Directory(plan, _) => ("change permissions", plan.dataset.name.as_str()),
+        Pending::People(plan) => (
+            match plan.action {
+                PeopleAction::CreateAccount => "create account",
+                PeopleAction::CreateGroup => "create group",
+                PeopleAction::Join => "add group member",
+                PeopleAction::Leave => "remove group member",
+            },
+            plan.name.as_str(),
+        ),
     };
     let operation = app.hub.begin(label, target, &app.account.name);
     let mut applied = workflow::apply(&pending, &app.runner, &session.socket, password).await;
@@ -924,7 +930,7 @@ async fn run<R: Runner, V: Verifier>(
         // The new difference belongs to the same draft.
         return review_draft(&app, &session, Some(Problem::Changed(None))).await;
     }
-    let mut outcome = Outcome::shares(format!("Done: {label}"));
+    let mut outcome = result(format!("Done: {label}"));
     outcome.step = Some(Step::Result);
     if let Err(problem) = applied.result {
         outcome.heading = format!("Not done: {label}");
@@ -939,6 +945,13 @@ async fn run<R: Runner, V: Verifier>(
         Pending::Account(plan, _) => match plan.after() {
             Some(true) => format!("{} can sign in over SMB.", plan.name),
             _ => format!("{} cannot sign in over SMB.", plan.name),
+        },
+        Pending::People(plan) => match (plan.action, &plan.group) {
+            (PeopleAction::Join, Some((group, _))) => format!("{} is in {group}.", plan.name),
+            (PeopleAction::Leave, Some((group, _))) => {
+                format!("{} is no longer in {group}.", plan.name)
+            }
+            _ => format!("{} exists.", plan.name),
         },
         Pending::Directory(plan, accounts) => {
             format!(

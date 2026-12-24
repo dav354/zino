@@ -14,6 +14,8 @@ pub struct Grants {
     shares: bool,
     /// Whether accounts may get, lose or change their SMB password.
     smb_users: bool,
+    /// Whether accounts and groups may be created and members changed (ADR 0047).
+    accounts: bool,
 }
 
 impl Grants {
@@ -22,6 +24,7 @@ impl Grants {
             datasets,
             shares: false,
             smb_users: false,
+            accounts: false,
         }
     }
 
@@ -31,6 +34,14 @@ impl Grants {
 
     pub fn with_smb_users(self, smb_users: bool) -> Self {
         Self { smb_users, ..self }
+    }
+
+    pub fn with_accounts(self, accounts: bool) -> Self {
+        Self { accounts, ..self }
+    }
+
+    pub fn accounts(&self) -> bool {
+        self.accounts
     }
 
     pub fn smb_users(&self) -> bool {

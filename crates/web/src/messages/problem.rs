@@ -20,6 +20,13 @@ pub(crate) fn access(access: &Access, kind: Kind, target: &str) -> String {
         Access::NotRunning if kind == Kind::Accounts => format!(
             "No helper is running for your account. To change SMB accounts, start `{start}` in a second terminal."
         ),
+        Access::NotRunning if kind == Kind::People => format!(
+            "No helper is running for your account. To change accounts and groups, start `{start}` in a second terminal."
+        ),
+        Access::Refused(Reason::PeopleNotGranted) => {
+            "The running helper does not change accounts and groups. Add --accounts to its command to allow that."
+                .into()
+        }
         Access::Refused(Reason::AccountsNotGranted) => {
             format!("The running helper does not change SMB accounts. Restart it with `{start}`.")
         }

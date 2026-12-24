@@ -33,6 +33,8 @@ pub enum Kind {
     Shares,
     /// Who can sign in over SMB.
     Accounts,
+    /// Linux accounts and groups.
+    People,
 }
 
 /// What a helper refusal or failure means for the operator.
@@ -46,11 +48,21 @@ pub(crate) fn reason(reason: Reason, kind: Kind) -> &'static str {
         (Reason::Stale, Shares) => {
             "The shares or their filesystems changed after the preview. Nothing ran. Review it again."
         }
-        (Reason::Stale, Accounts) => {
+        (Reason::Stale, Accounts | People) => {
             "The account changed after the preview. Nothing ran. Review it again."
         }
         (Reason::CommandFailed, Accounts) => {
             "Samba did not take the change. Check the account before trying again."
+        }
+        (Reason::CommandFailed, People) => {
+            "The host did not take the change. Check its accounts and groups before trying again."
+        }
+        (Reason::Exists, People) => "This name is in use already. Nothing ran.",
+        (Reason::Unverified, People) => {
+            "The helper ran the command, but the result could not be read back. Check the accounts and groups before trying again."
+        }
+        (Reason::NoPerson, People) => {
+            "Only accounts of people can join or leave a group here. Nothing ran."
         }
         (Reason::Unsupported, Accounts) => {
             "Samba does not keep these passwords on this host, so Zino cannot change them."
@@ -189,6 +201,12 @@ pub(crate) fn reason(reason: Reason, kind: Kind) -> &'static str {
         (Reason::AccountsNotGranted, _) => {
             "The running helper was started without --smb-users. Nothing ran."
         }
+        (Reason::PeopleNotGranted, _) => {
+            "The running helper was started without --accounts. Nothing ran."
+        }
+        (Reason::SystemGroup, _) => {
+            "Zino leaves groups of the system alone, and names that can stand for root. Nothing ran."
+        }
         (Reason::NoPerson, _) => {
             "Only accounts of people can sign in over SMB, not root or those of the system. Nothing ran."
         }
@@ -226,6 +244,7 @@ pub fn helper_command(kind: Kind, target: &str) -> String {
         Kind::Shares => format!("sudo zino helper --datasets {} --shares", quote(target)),
         // They belong to the host, not to a dataset.
         Kind::Accounts => "sudo zino helper --datasets DATASET --shares --smb-users".into(),
+        Kind::People => "sudo zino helper --datasets DATASET --shares --accounts".into(),
         _ => format!("sudo zino helper --datasets {}", quote(target)),
     }
 }

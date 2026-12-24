@@ -102,7 +102,7 @@ Zino writes only `/etc/exports.d/zino.exports`. The exports work without it, and
 
 The same grant covers SMB shares. Samba reads them only after one line at the end of `smb.conf`, which Zino never writes itself; the page shows the command. **Share over SMB** on the **Sharing** tab asks for a name and what each account and group may do. The share joins the same draft. Before anything changes, the helper lets Samba check its whole configuration with the new shares. Apply disconnects the clients of changed and removed shares, and the review names them. Zino writes only `/etc/samba/zino.conf`.
 
-Samba keeps its own passwords, apart from those of Linux. `--smb-users` allows setting, disabling, enabling and removing them under **Shares**:
+Samba keeps its own passwords, apart from those of Linux. `--smb-users` allows setting, disabling, enabling and removing them under **Accounts**:
 
 ```sh
 sudo /usr/local/bin/zino helper --datasets tank/media --shares --smb-users
@@ -115,6 +115,16 @@ This applies to every account for people on the host, not only to those of one d
 A share says who may connect, the files say who may read and write. **Owner and permissions** on the **Sharing** tab changes the top directory of a filesystem: its owner, its group and everyone else, and an entry of their own for further accounts and groups. New files and directories get the same entries, existing ones keep theirs. **Apply to existing files** changes them too, in the background and after an optional snapshot. It keeps their owners, makes no file executable and leaves links and mounted filesystems below alone.
 
 Such entries are POSIX ACLs. OpenZFS applies them only with `acltype=posix`, so the review includes that property and names the filesystems below that inherit it.
+
+### Accounts and groups
+
+**Accounts** below **Shares** lists the accounts for people, their groups and who can sign in over SMB. `--accounts` also allows creating accounts and groups and changing who is in a group:
+
+```sh
+sudo /usr/local/bin/zino helper --datasets tank/media --shares --smb-users --accounts
+```
+
+A new account has no password and no login shell, so it can only own files and use shares. Zino never deletes an account or a group, because its number would go to the next one together with its files. It refuses everything below UID or GID 1000, and group names such as `admin` or `docker` that other software trusts like root. It cannot know which other groups you gave such rights yourself.
 
 Zino never enables a pool feature. `zino plan` covers scrub, TRIM, snapshots, `set` and `inherit`; everything else is browser-only.
 

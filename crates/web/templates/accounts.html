@@ -1,0 +1,161 @@
+{% extends "layout.html" %} {% block main %}
+<h1>Accounts</h1>
+{% if changes %}
+<div class="toolbar" role="group" aria-label="New">
+  <a
+    class="button"
+    id="new-account"
+    href="/accounts/change?action=create_account"
+    aria-haspopup="dialog"
+    hx-boost="true"
+    hx-target="#dialog-body"
+    hx-push-url="false"
+    >Create account…</a
+  >
+  <a
+    class="button"
+    id="new-group"
+    href="/accounts/change?action=create_group"
+    aria-haspopup="dialog"
+    hx-boost="true"
+    hx-target="#dialog-body"
+    hx-push-url="false"
+    >Create group…</a
+  >
+</div>
+{% endif %} {% for note in notes %}
+<p class="hint">{{ note }}</p>
+{% endfor %} {% if people.is_empty() %}
+<p>This host has no accounts for people.</p>
+{% else %}
+<table data-sortable data-section="accounts">
+  <thead>
+    <tr>
+      <th>Account</th>
+      <th>Number</th>
+      <th>Groups</th>
+      {% if smb %}
+      <th>SMB</th>
+      {% endif %} {% if smb_changes %}
+      <th data-unsorted><span class="visually-hidden">Actions</span></th>
+      {% endif %}
+    </tr>
+  </thead>
+  <tbody>
+    {% for row in people %}
+    <tr>
+      <td>{{ row.name }}</td>
+      <td>{{ row.uid }}</td>
+      <td>{{ row.groups }}</td>
+      {% if let Some(smb) = row.smb %}
+      <td class="{{ smb.state.class }}">{{ smb.state.text }}</td>
+      {% if smb_changes %}
+      <td class="actions">
+        <form
+          method="post"
+          action="/shares/account"
+          hx-boost="true"
+          hx-target="#dialog-body"
+          hx-push-url="false"
+        >
+          <input type="hidden" name="name" value="{{ row.name }}" />
+          <button
+            type="submit"
+            name="action"
+            value="set_password"
+            id="password:{{ row.name }}"
+            aria-haspopup="dialog"
+            aria-label="Set SMB password of {{ row.name }}"
+          >
+            Set SMB password…
+          </button>
+          {% if !smb.more.is_empty() %}
+          <details class="menu" id="more:{{ row.name }}">
+            <summary aria-label="More for {{ row.name }}">More</summary>
+            <div>
+              {% for (action, label) in smb.more %}
+              <button
+                type="submit"
+                name="action"
+                value="{{ action }}"
+                aria-haspopup="dialog"
+              >
+                {{ label }} SMB
+              </button>
+              {% endfor %}
+            </div>
+          </details>
+          {% endif %}
+        </form>
+      </td>
+      {% endif %} {% endif %}
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endif %}
+<h2>Groups</h2>
+{% if groups.is_empty() %}
+<p>This host has no groups for people.</p>
+{% else %}
+<table data-sortable data-section="groups">
+  <thead>
+    <tr>
+      <th>Group</th>
+      <th>Number</th>
+      <th>Members</th>
+      {% if changes %}
+      <th data-unsorted><span class="visually-hidden">Actions</span></th>
+      {% endif %}
+    </tr>
+  </thead>
+  <tbody>
+    {% for row in groups %}
+    <tr>
+      <td>{{ row.name }}</td>
+      <td>{{ row.gid }}</td>
+      <td>{{ row.members }}</td>
+      {% if changes %}
+      <td class="actions">
+        <form
+          method="post"
+          action="/accounts/change"
+          hx-boost="true"
+          hx-target="#dialog-body"
+          hx-push-url="false"
+        >
+          <input type="hidden" name="action" value="leave" />
+          <input type="hidden" name="group" value="{{ row.name }}" />
+          <a
+            class="button"
+            id="join:{{ row.name }}"
+            href="{{ row.add_href }}"
+            aria-haspopup="dialog"
+            aria-label="Add a member to {{ row.name }}"
+            >Add member…</a
+          >
+          {% if !row.listed.is_empty() %}
+          <details class="menu" id="members:{{ row.name }}">
+            <summary aria-label="More for {{ row.name }}">More</summary>
+            <div>
+              {% for member in row.listed %}
+              <button
+                type="submit"
+                name="name"
+                value="{{ member }}"
+                aria-haspopup="dialog"
+              >
+                Remove {{ member }}
+              </button>
+              {% endfor %}
+            </div>
+          </details>
+          {% endif %}
+        </form>
+      </td>
+      {% endif %}
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endif %} {% endblock %}

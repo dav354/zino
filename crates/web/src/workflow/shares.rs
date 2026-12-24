@@ -7,7 +7,7 @@ use std::sync::Mutex;
 use super::{Access, Change, PassphraseProblem, Problem};
 use crate::locked;
 use crate::preview::{Refusal, Refused, read_failed, refuse};
-use zino_core::accounts::{self, Names};
+use zino_core::accounts::{self, Names, PeopleAction, PeoplePlan, PeopleRefused};
 use zino_core::acl::{Permissions, letters};
 use zino_core::change::{Directory, Passphrase, Target};
 use zino_core::dataset::{self, Dataset, DatasetKind, Sharing};
@@ -279,6 +279,47 @@ pub(crate) enum Pending {
     Directory(Directory, Accounts),
     /// With the shortest password that is acceptable.
     Account(AccountPlan, usize),
+    People(PeoplePlan),
+}
+
+/// Whether the helper may change the accounts and groups of the host.
+pub(crate) async fn may_change_people(socket: Option<&Path>) -> Result<(), Access> {
+    ask(socket, ShareOp::MayChangePeople).await.map(|_| ())
+}
+
+/// Plan one change to the accounts and groups of the host.
+pub(crate) async fn people(
+    runner: &impl Runner,
+    socket: Option<&Path>,
+    action: PeopleAction,
+    name: &str,
+    group: Option<&str>,
+) -> Result<PeoplePlan, Problem> {
+    may_change_people(socket).await.map_err(Problem::Access)?;
+    let read = async |query| {
+        let read = Names::parse(runner.run(query).await.capture());
+        read.map_err(|e| Problem::Planning(read_failed("the accounts of this host", e)))
+    };
+    let (users, groups) = (read(Query::Users).await?, read(Query::Groups).await?);
+    PeoplePlan::inspect(&users, &groups, action, name, group).map_err(|refused| {
+        let (kind, text) = match refused {
+            PeopleRefused::Name => (
+                Refused::Invalid,
+                "A name has up to 32 lowercase letters, digits, - and _, and starts with a letter or _.",
+            ),
+            PeopleRefused::Taken => (Refused::Conflict, "This name is in use already."),
+            PeopleRefused::NoPerson => (
+                Refused::Invalid,
+                "Only accounts of people can join or leave a group here.",
+            ),
+            PeopleRefused::SystemGroup => (
+                Refused::Invalid,
+                "Zino leaves groups of the system alone, and names that can stand for root.",
+            ),
+            PeopleRefused::Unchanged => (Refused::Conflict, "The group is already like this."),
+        };
+        Problem::Planning(refuse(kind, format!("{text} Nothing was planned.")))
+    })
 }
 
 /// Plan a change to who can sign in over SMB.
@@ -404,6 +445,16 @@ impl Accounts {
         let names = ids.filter_map(|id| self.users.name(id));
         names
             .filter(|name| self.users.person(name).is_some())
+            .collect()
+    }
+
+    /// The groups for people, without those that only hold the account of the same name.
+    pub(crate) fn shared_groups(&self) -> Vec<&str> {
+        let ids = self.groups.people().into_iter();
+        let names = ids.filter_map(|id| self.groups.name(id));
+        names
+            .filter(|name| self.groups.person(name).is_some())
+            .filter(|name| self.users.person(name).is_none())
             .collect()
     }
 
@@ -544,6 +595,16 @@ impl Change for Pending {
                     Err(problem) => Err((problem, None)),
                 };
             }
+            Self::People(plan) => {
+                let group = plan.group.as_ref().map(|(name, _)| name.as_str());
+                let now = people(runner, Some(socket), plan.action, &plan.name, group).await;
+                return match now {
+                    Ok(now) if now == *plan => Ok(()),
+                    Ok(_) => Err((Problem::Changed(None), None)),
+                    Err(Problem::Planning(refusal)) => Err((Problem::Changed(Some(refusal)), None)),
+                    Err(problem) => Err((problem, None)),
+                };
+            }
             Self::Shares(plan) => review(runner, plan.draft.clone())
                 .await
                 .map(|(now, _)| now.samba == plan.samba && now.exports == plan.exports),
@@ -570,6 +631,7 @@ impl Change for Pending {
                 plan: plan.clone(),
                 passphrase,
             })],
+            Self::People(plan) => vec![ShareOp::People(plan.clone())],
         };
         ops.into_iter().map(ShareRequest::new).collect()
     }

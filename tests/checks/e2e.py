@@ -240,6 +240,10 @@ op=share.accounts result=done
 op=share.account uid=1002 action=set_password result=done
 op=share.account uid=1002 action=disable result=done
 op=share.account uid=1002 action=enable result=done
+op=share.people action=create_account result=done
+op=share.people action=create_group result=done
+op=share.people action=join result=done
+op=dataset.permissions dataset=tank/media/photos result=done
 op=share.samba changes=1 result=shares_refused
 op=share.samba changes=1 result=done
 """),
