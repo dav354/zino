@@ -1,4 +1,4 @@
-# Applied by https://github.com/apps/settings once it is installed for the repository.
+# Applied by https://github.com/apps/settings when a push to main changes this file.
 repository:
   description: Native OpenZFS administration for Linux.
   topics: zfs, openzfs, nas, linux, storage, web-ui, rust
