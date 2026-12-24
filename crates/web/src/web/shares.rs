@@ -87,8 +87,7 @@ impl<R: Runner, V: Verifier> Ask<'_, R, V> {
         problem: Option<(StatusCode, FormProblem)>,
         show: impl FnOnce(&Discovery, Frame<'_>, StatusCode, Option<FormProblem>) -> Response,
     ) -> Response {
-        let found = self.app.read().await;
-        let panel = self.app.panel().await;
+        let (found, panel) = self.app.around(self.session.shape).await;
         let site = self.app.site(self.session.shape);
         let frame = Frame::new(&found, site, "/shares".into(), self.heading.clone(), panel);
         let (status, problem) = problem.unzip();
@@ -219,12 +218,9 @@ pub(super) async fn export_line<R: Runner, V: Verifier>(
     _session: WriteSession,
     ValidForm(form): ValidForm<SubmittedExport>,
 ) -> Response {
-    let host = Host::read(&app.runner).await;
-    let path = host.and_then(|host| host.mounted(&form.dataset));
-    let line = match path {
-        Ok((path, _)) => Some(form.export(&path)).filter(|export| !export.clients.is_empty()),
-        Err(_) => None,
-    };
+    let path = app.mounted_at(&form.dataset).await;
+    let line = path.map(|path| form.export(&path));
+    let line = line.filter(|export| !export.clients.is_empty());
     let commands = line.map(|export| export.line()).unwrap_or_default();
     page(
         StatusCode::OK,
@@ -375,10 +371,8 @@ pub(super) async fn smb_text<R: Runner, V: Verifier>(
     _session: WriteSession,
     ValidForm(form): ValidForm<SubmittedShare>,
 ) -> Response {
-    let host = Host::read(&app.runner).await;
-    let path = host.and_then(|host| host.mounted(&form.dataset));
-    let commands = match path {
-        Ok((path, _)) if !form.accounts.is_empty() => form.share(&path).text(),
+    let commands = match app.mounted_at(&form.dataset).await {
+        Some(path) if !form.accounts.is_empty() => form.share(&path).text(),
         _ => String::new(),
     };
     page(

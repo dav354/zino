@@ -17,10 +17,11 @@
       Number(size[1]) * 1024 ** Math.max(0, zino.units.indexOf(size[2] ?? "B"))
     );
   };
+  const { compare: collate } = new Intl.Collator("en", { numeric: true });
   const compare = (a, b) =>
     typeof a === "number" && typeof b === "number"
       ? a - b
-      : String(a).localeCompare(String(b), "en", { numeric: true });
+      : collate(String(a), String(b));
 
   const name = (table) =>
     `${location.pathname} ${table.dataset.section ?? table.parentElement.id}`;
@@ -36,11 +37,12 @@
       } else th.removeAttribute("aria-sort");
     }
     rows.sort((a, b) => a.dataset.order - b.dataset.order);
+    // Thousands of snapshots compare often, so each cell is read once.
+    const values = new Map(
+      order && rows.map((row) => [row, value(row.cells[order.column])]),
+    );
     const by = ([a], [b]) => {
-      const result = compare(
-        value(a.cells[order.column]),
-        value(b.cells[order.column]),
-      );
+      const result = compare(values.get(a), values.get(b));
       return order.down ? -result : result;
     };
     body.append(...(order ? arrange(rows, by) : rows));

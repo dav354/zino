@@ -14,7 +14,7 @@ use super::shares::granted;
 use super::{Grants, Mounted, Reason, Root, files};
 use zino_core::acl::{self, Acl, Permissions};
 use zino_core::change::{Directory, Owner};
-use zino_core::dataset::{self, DatasetKind};
+use zino_core::dataset;
 use zino_core::query::Query;
 use zino_system::host;
 
@@ -31,9 +31,7 @@ pub(super) async fn directory(
     let datasets = dataset::list(root.read(Query::DatasetList).await.capture())
         .map_err(|_| Reason::StatusFailed)?;
     let found = datasets.get(&plan.dataset.name).ok_or(Reason::Stale)?;
-    let mounted = matches!(&found.kind, DatasetKind::Filesystem { mounted: true, mountpoint }
-        if mountpoint.value == plan.mountpoint);
-    if !mounted || found.guid.to_string() != plan.dataset.guid {
+    if found.mounted_at() != Some(&plan.mountpoint) || found.guid.to_string() != plan.dataset.guid {
         return Err(Reason::Stale);
     }
     let place = Mounted {

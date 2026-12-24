@@ -10,7 +10,7 @@ use crate::preview::{Refusal, Refused, read_failed, refuse};
 use zino_core::accounts::{self, Names, PeopleAction, PeoplePlan, PeopleRefused};
 use zino_core::acl::{Permissions, letters};
 use zino_core::change::{Directory, Passphrase, Target};
-use zino_core::dataset::{self, Dataset, DatasetKind, Sharing};
+use zino_core::dataset::{self, Dataset, Sharing};
 use zino_core::query::{Query, Runner};
 use zino_core::reason::Reason;
 use zino_core::share::{
@@ -158,18 +158,15 @@ impl Host {
                 format!("Dataset {dataset} is not in the current reading. Nothing was planned."),
             )
         })?;
-        match &found.kind {
-            DatasetKind::Filesystem {
-                mounted: true,
-                mountpoint,
-            } if mountpoint.value.starts_with('/') => Ok((mountpoint.value.clone(), found.guid)),
-            _ => Err(refuse(
+        let path = found.mounted_at().ok_or_else(|| {
+            refuse(
                 Refused::Conflict,
                 format!(
                     "{dataset} is not mounted by OpenZFS. Mount it first. Nothing was planned."
                 ),
-            )),
-        }
+            )
+        })?;
+        Ok((path.to_owned(), found.guid))
     }
 
     /// Zino's export of `path`, if it has one.
@@ -654,6 +651,7 @@ impl Change for Pending {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use zino_core::dataset::DatasetKind;
     use zino_core::dataset::{Property, Source};
 
     #[test]

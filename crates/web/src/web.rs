@@ -14,6 +14,7 @@ use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use futures_util::future;
 use serde_json::json;
 use tokio::time::Instant;
 
@@ -37,7 +38,6 @@ use pages::{
     shares_page, snapshot_page, tasks,
 };
 use zino_core::change::Job;
-use zino_core::dataset::DatasetKind;
 use zino_core::dataset::{observe_dependencies, observe_snapshots};
 use zino_core::discovery::{Discovery, Memory, discover};
 use zino_core::query::Runner;
@@ -211,11 +211,37 @@ impl<R: Runner, V: Verifier> App<R, V> {
         }
     }
 
+    /// The latest reading of any age, for what shows nothing of it or only a preview.
+    async fn known(self: &Arc<Self>) -> Arc<Discovery> {
+        let last = locked(&self.last).clone();
+        match last {
+            Some((_, found)) => found,
+            None => self.read().await,
+        }
+    }
+
+    /// Where a filesystem was mounted lately, for the preview of a line.
+    async fn mounted_at(self: &Arc<Self>, dataset: &str) -> Option<String> {
+        let found = self.known().await;
+        let dataset = found.datasets.as_ref().ok()?.get(dataset)?;
+        dataset.mounted_at().map(str::to_owned)
+    }
+
+    /// The state and the task panel around a form or an outcome. A dialog leaves both out.
+    async fn around(self: &Arc<Self>, shape: Shape) -> (Arc<Discovery>, Panel) {
+        match shape {
+            Shape::Dialog => (self.known().await, self.last_panel()),
+            Shape::Page | Shape::Workspace => (self.read().await, self.panel().await),
+        }
+    }
+
     /// The next page must not show the reading from before a change.
     async fn forget(&self) {
         let mut reading = self.reading.lock().await;
         *reading = None;
-        *locked(&self.last) = None;
+        let mut last = locked(&self.last);
+        let expired = Instant::now().checked_sub(RECENT);
+        *last = last.take().and_then(|(_, found)| Some((expired?, found)));
     }
 
     /// One round of every query, with retained copies attached to failed sections.
@@ -248,6 +274,10 @@ impl<R: Runner, V: Verifier> App<R, V> {
 
     async fn panel(self: &Arc<Self>) -> Panel {
         self.fresh_tasks().await;
+        self.last_panel()
+    }
+
+    fn last_panel(&self) -> Panel {
         let (tasks, _, error) = self.hub.tasks();
         let writes = self.writes.get().is_some();
         Panel::new(
@@ -261,9 +291,14 @@ impl<R: Runner, V: Verifier> App<R, V> {
 
     /// The snapshots of a dataset and what depends on them.
     async fn selection(&self, found: &Discovery, dataset: &str) -> Selection {
+        let (snapshots, dependencies) = future::join(
+            observe_snapshots(&self.runner, &found.datasets, dataset),
+            observe_dependencies(&self.runner, &found.datasets, dataset),
+        )
+        .await;
         Selection {
-            snapshots: observe_snapshots(&self.runner, &found.datasets, dataset).await,
-            dependencies: observe_dependencies(&self.runner, &found.datasets, dataset).await,
+            snapshots,
+            dependencies,
             settable: None,
             shares: None,
             share_access: None,
@@ -284,18 +319,8 @@ impl<R: Runner, V: Verifier> App<R, V> {
         found: &Discovery,
         name: &str,
     ) -> Option<Result<Vec<PermissionRow>, String>> {
-        let DatasetKind::Filesystem {
-            mounted: true,
-            mountpoint,
-        } = &found.datasets.as_ref().ok()?.get(name)?.kind
-        else {
-            return None;
-        };
-        // `legacy` hides where it is mounted.
-        let path = mountpoint.value.clone();
-        if !path.starts_with('/') {
-            return None;
-        }
+        let dataset = found.datasets.as_ref().ok()?.get(name)?;
+        let path = dataset.mounted_at()?.to_owned();
         Some(match self.runner.permissions(path.clone()).await {
             Ok(permissions) => {
                 let Accounts { users, groups } = Accounts::read(&self.runner).await;
@@ -542,8 +567,7 @@ impl<R: Runner, V: Verifier> App<R, V> {
         status: StatusCode,
         outcome: Outcome,
     ) -> Response {
-        let found = self.read().await;
-        let panel = self.panel().await;
+        let (found, panel) = self.around(shape).await;
         let frame = Frame::new(
             &found,
             self.site(shape),
