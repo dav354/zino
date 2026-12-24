@@ -56,7 +56,7 @@ fn cookie_name(port: u16) -> String {
     format!("zino_session_{port}")
 }
 
-const CSP: &str = "default-src 'none'; style-src 'self'; script-src 'self'; \
+const CSP: &str = "default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; \
                    connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
 /// A comment on an idle stream keeps proxies open and rechecks the session.
 pub const HEARTBEAT: Duration = Duration::from_secs(15);

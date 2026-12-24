@@ -188,3 +188,27 @@ test("without scripts the system appearance applies and no choice is offered", a
 });
 
 // Any refused style or script and any uncaught error fails the test that saw it.
+
+test("the tab icon is readable in light and dark tabs", async ({ page }) => {
+  await page.goto("/login");
+  const href = await page.locator('link[rel="icon"]').getAttribute("href");
+  for (const [scheme, dark] of [
+    ["light", true],
+    ["dark", false],
+  ]) {
+    await page.emulateMedia({ colorScheme: scheme });
+    const brightness = await page.evaluate(async (src) => {
+      const image = new Image();
+      image.src = `${src}?${Math.random()}`;
+      await image.decode();
+      const canvas = new OffscreenCanvas(32, 32).getContext("2d");
+      canvas.drawImage(image, 0, 0, 32, 32);
+      const { data } = canvas.getImageData(0, 0, 32, 32);
+      const drawn = [];
+      for (let i = 0; i < data.length; i += 4)
+        if (data[i + 3] > 250) drawn.push(data[i]);
+      return drawn.reduce((sum, v) => sum + v, 0) / drawn.length;
+    }, href);
+    expect(brightness < 128, scheme).toBe(dark);
+  }
+});

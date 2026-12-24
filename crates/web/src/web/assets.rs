@@ -1,4 +1,4 @@
-//! Embedded styles and scripts. The CSP allows no others and nothing inline.
+//! Embedded styles, scripts and the icon. The CSP allows no others and nothing inline.
 
 use std::hash::{DefaultHasher, Hash, Hasher};
 
@@ -10,7 +10,7 @@ use axum::routing::get;
 const CSS: &str = "text/css; charset=utf-8";
 const JS: &str = "text/javascript; charset=utf-8";
 
-const FILES: [(&str, &str, &str); 11] = [
+const FILES: [(&str, &str, &str); 12] = [
     (
         "/static/tokens.css",
         CSS,
@@ -60,6 +60,11 @@ const FILES: [(&str, &str, &str); 11] = [
         "/static/metrics.js",
         JS,
         include_str!("../../static/metrics.js"),
+    ),
+    (
+        "/static/icon.svg",
+        "image/svg+xml",
+        include_str!("../../static/icon.svg"),
     ),
     // Version, source and hash: static/vendor/README.md.
     (

@@ -146,10 +146,10 @@ async fn pages_need_no_inline_styles_or_scripts() {
             let asset = htmx(&site.router, Method::GET, &asset, None, &[], "").await;
             assert_eq!(asset.status, StatusCode::OK, "{file}");
             let kind = asset.headers[header::CONTENT_TYPE].to_str().unwrap();
-            let expected = if file.ends_with(".css") {
-                "text/css"
-            } else {
-                "text/javascript"
+            let expected = match file.rsplit_once('.') {
+                Some((_, "css")) => "text/css",
+                Some((_, "svg")) => "image/svg+xml",
+                _ => "text/javascript",
             };
             assert!(kind.starts_with(expected), "{file}: {kind}");
         }

@@ -649,6 +649,7 @@ async fn the_csp_allows_only_own_scripts_and_connections() {
     assert!(csp.contains("script-src 'self'"));
     assert!(csp.contains("connect-src 'self'"));
     assert!(csp.contains("style-src 'self'"));
+    assert!(csp.contains("img-src 'self'"));
     assert!(!csp.contains("unsafe-"));
 }
 
