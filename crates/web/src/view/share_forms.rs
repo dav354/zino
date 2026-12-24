@@ -342,3 +342,26 @@ pub(crate) fn directory(
     };
     page(status, &page_data)
 }
+
+/// Ask before all files get the permissions of their top directory.
+#[derive(Template)]
+#[template(path = "existing.html")]
+struct ExistingPage<'a> {
+    frame: Frame<'a>,
+    nav: Vec<Branch>,
+    step: Option<Step>,
+    back_href: String,
+    dataset: &'a str,
+}
+
+pub(crate) fn existing(found: &Discovery, mut frame: Frame<'_>, dataset: &str) -> Response {
+    frame.path = super::href("/changes/permissions?dataset=", dataset);
+    let page_data = ExistingPage {
+        nav: nav(found, Some(dataset), false),
+        step: Some(Step::Configure),
+        back_href: super::href("/datasets/", dataset),
+        dataset,
+        frame,
+    };
+    page(StatusCode::OK, &page_data)
+}

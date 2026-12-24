@@ -61,6 +61,8 @@ pub enum Reason {
     NotRestored,
     /// OpenZFS could not share the dataset again.
     NotShared,
+    /// Some files kept their former permissions.
+    PartlyChanged,
     /// The helper runs without `--shares`.
     SharesNotGranted,
     /// The helper runs without `--smb-users`.

@@ -86,14 +86,17 @@ impl Runner for OpenZfs {
         let read = tokio::task::spawn_blocking(move || {
             let attribute =
                 |name: &str, bytes: &mut [u8]| rustix::fs::lgetxattr(&path, name, bytes);
-            permissions(std::fs::symlink_metadata(&path), attribute)
+            match std::fs::symlink_metadata(&path) {
+                Ok(meta) if !meta.is_dir() => Err(ReadError::Unavailable),
+                meta => permissions(meta, attribute),
+            }
         });
         let read = read.await;
         read.unwrap_or(Err(ReadError::Unavailable))
     }
 }
 
-/// Who may use a directory. An ACL that Zino cannot read is an error, not a missing one.
+/// Who may use a file or directory. An ACL that Zino cannot read is an error, not a missing one.
 pub fn permissions(
     meta: io::Result<Metadata>,
     attribute: impl Fn(&str, &mut [u8]) -> rustix::io::Result<usize>,
@@ -103,9 +106,6 @@ pub fn permissions(
         _ => ReadError::Unavailable,
     };
     let meta = meta.map_err(failed)?;
-    if !meta.is_dir() {
-        return Err(ReadError::Unavailable);
-    }
     let owner = Owner {
         uid: meta.uid(),
         gid: meta.gid(),

@@ -1,6 +1,6 @@
 // Samba shares from the form to a client, and what happens past Zino.
 const { test, expect } = require("@playwright/test");
-const { shareBetween, signIn, step } = require("./guest");
+const { applyToExisting, shareBetween, signIn, step } = require("./guest");
 
 const photos = "tank/media/photos";
 const form = `/shares/smb?dataset=${photos}`;
@@ -126,6 +126,7 @@ test("each account gets exactly what the review said", async ({ browser }) => {
   await review(page);
   await apply(page);
   await shareBetween(page, photos, ["alice", "bob"]);
+  await applyToExisting(page, photos);
 
   await page.goto(`${form}&share=photos`);
   await save(page, { alice: "read", bob: "none" });

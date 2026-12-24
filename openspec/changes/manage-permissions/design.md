@@ -21,14 +21,14 @@ The **Sharing** tab shows one row each for the owner, the group, everyone else a
 
 Without named entries Zino changes only owner, group and mode, as today. Named entries need `acltype=posix`. Zino writes the same entries as the access ACL and the default ACL of the top directory. The mask always allows what the entries allow.
 
-**Apply to existing files** is off. If chosen, the helper runs it as a [job](../../../docs/decisions/0043-work-on-existing-files.md):
+**Apply to existing files** is an action of its own in the same menu, so it also works without changing the top directory. It gives everything the access that the top directory has by then. The helper runs it as a [job](../../../docs/decisions/0043-work-on-existing-files.md):
 
 - It opens every entry relative to its directory without following links, and never leaves the filesystem.
 - It keeps the owner. A file gets the execute right only where it had one.
 - It counts files and errors, can be stopped, and says that stopped work stays half done.
-- The review offers a snapshot first. A snapshot is the only way back, because the former permissions are not recorded anywhere else.
+- The form offers a snapshot first, chosen by default. A snapshot is the only way back, because the former permissions are not recorded anywhere else.
 
-The helper writes the ACL through the system calls of the kernel. The package `acl` is not needed; the review shows the equivalent `setfacl` command.
+The helper writes the ACL through the system calls of the kernel. The package `acl` is not needed; the review of the top directory shows the equivalent `setfacl` command.
 
 ## Accounts and groups
 

@@ -112,7 +112,7 @@ This applies to every account for people on the host, not only to those of one d
 
 ### Access to files
 
-A share says who may connect, the files say who may read and write. **Owner and permissions** on the **Sharing** tab changes the top directory of a filesystem: its owner, its group and everyone else, and an entry of their own for further accounts and groups. New files and directories get the same entries, existing ones keep theirs.
+A share says who may connect, the files say who may read and write. **Owner and permissions** on the **Sharing** tab changes the top directory of a filesystem: its owner, its group and everyone else, and an entry of their own for further accounts and groups. New files and directories get the same entries, existing ones keep theirs. **Apply to existing files** changes them too, in the background and after an optional snapshot. It keeps their owners, makes no file executable and leaves links and mounted filesystems below alone.
 
 Such entries are POSIX ACLs. OpenZFS applies them only with `acltype=posix`, so the review includes that property and names the filesystems below that inherit it.
 

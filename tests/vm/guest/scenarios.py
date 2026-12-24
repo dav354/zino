@@ -619,6 +619,46 @@ class Shares(Lab):
     def write_there(self, user, name):
         raise NotImplementedError
 
+    OUTSIDE = Path("/run/zino-outside")
+
+    def old_files(self):
+        """Mode, owner and entries of files from before the permissions."""
+        old = MEDIA / "photos/old"
+        found = {"outside": self.OUTSIDE}
+        for name in ("file", "script", "directory", "mount/file"):
+            found[name] = old / name
+        return {
+            name: {
+                "mode": oct(path.stat().st_mode & 0o7777),
+                "owner": path.owner(),
+                "acl": output(f"getfacl -cn {path}").split(),
+            }
+            for name, path in found.items()
+        }
+
+    def step_old(self):
+        old = MEDIA / "photos/old"
+        (old / "directory").mkdir(parents=True)
+        (old / "mount").mkdir()
+        run(f"mount -t tmpfs tmpfs {old}/mount")
+        for path, mode in (
+            (old / "file", 0o600),
+            (old / "script", 0o700),
+            (old / "mount/file", 0o600),
+            (self.OUTSIDE, 0o600),
+        ):
+            path.write_text("line\n")
+            path.chmod(mode)
+        shutil.chown(old / "file", "bob")
+        (old / "link").symlink_to(self.OUTSIDE)
+        self.cli = self.old_files()
+
+    def step_followed(self):
+        self.cli = self.old_files() | {"exit": self.write_here("alice", "old/file")}
+        run(f"umount {MEDIA}/photos/old/mount")
+        shutil.rmtree(MEDIA / "photos/old")
+        self.OUTSIDE.unlink()
+
     def step_helper_stop(self):
         self.stop_helper()
 

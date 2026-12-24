@@ -35,6 +35,17 @@
         hx-push-url="false"
         >Owner and permissions…</a
       >
+      {% if let Some(href) = existing %}
+      <a
+        id="action-existing"
+        href="{{ href }}"
+        aria-haspopup="dialog"
+        hx-boost="true"
+        hx-target="#dialog-body"
+        hx-push-url="false"
+        >Apply to existing files…</a
+      >
+      {% endif %}
     </div>
   </details>
   {% endif %}

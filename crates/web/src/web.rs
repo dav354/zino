@@ -323,6 +323,10 @@ pub fn router<R: Runner, V: Verifier>(app: Arc<App<R, V>>) -> Router {
             get(datasets::create_form::<R, V>).post(datasets::preview_create::<R, V>),
         )
         .route("/changes/rewrite", post(datasets::preview_rewrite::<R, V>))
+        .route(
+            "/changes/permissions",
+            get(datasets::permissions_form::<R, V>).post(datasets::preview_permissions::<R, V>),
+        )
         .route("/jobs/stop", post(datasets::stop::<R, V>))
         .route("/changes/key", post(datasets::preview_key::<R, V>))
         .route("/changes/clone", post(datasets::preview_clone::<R, V>))

@@ -52,6 +52,8 @@ pub(super) struct Table {
     smb: Option<String>,
     export: Option<String>,
     directory: Option<String>,
+    /// Its permissions for all files.
+    existing: Option<String>,
     /// Why nothing can change here.
     denied: Option<String>,
 }
@@ -176,6 +178,9 @@ impl Table {
             directory: dataset
                 .filter(|_| change.is_ok())
                 .map(|name| href("/shares/directory?dataset=", name)),
+            existing: dataset
+                .filter(|_| change.is_ok())
+                .map(|name| href("/changes/permissions?dataset=", name)),
             denied: change.as_ref().err().cloned(),
             rows,
             notes: notes

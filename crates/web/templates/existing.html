@@ -1,0 +1,17 @@
+{% extends "layout.html" %} {% block main %}
+<h1>Apply permissions to the files in {{ dataset }}</h1>
+{% include "steps.html" %}
+<p>Every file and directory gets the access that the top directory has now.</p>
+<form method="post" action="/changes/permissions" class="fields">
+  <input type="hidden" name="dataset" value="{{ dataset }}" />
+  <label class="check"
+    ><span>Take a snapshot first</span>
+    <input type="checkbox" name="snapshot" value="on" checked />
+    <small>The only record of the former permissions.</small></label
+  >
+  <div class="buttons">
+    <a class="button" data-close href="{{ back_href }}">Cancel</a>
+    <button type="submit" class="primary">Preview change</button>
+  </div>
+</form>
+{% endblock %}

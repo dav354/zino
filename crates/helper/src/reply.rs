@@ -206,6 +206,8 @@ mod tests {
                 work: work(guid),
                 uid: 1000,
                 step: JobStep::Preparing,
+                changed: 0,
+                failed: 0,
                 result: None,
                 ended_at: None,
             }))

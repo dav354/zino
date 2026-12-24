@@ -31,8 +31,7 @@ pub struct Directory {
 impl Directory {
     pub fn supported(&self) -> bool {
         self.before != self.after
-            && self.after.owner.mode & !MODE == 0
-            && self.after.grantable()
+            && writable(&self.after)
             && (self.enable.is_empty() || self.after.acl.is_some())
     }
 
@@ -67,6 +66,11 @@ impl Directory {
         let args = ["set", "--", "acltype=posix", &self.dataset.name];
         (!self.enable.is_empty()).then(|| args.map(str::to_owned).into())
     }
+}
+
+/// Whether Zino gives a directory these permissions itself.
+pub(super) fn writable(permissions: &Permissions) -> bool {
+    permissions.owner.mode & !MODE == 0 && permissions.grantable()
 }
 
 fn entries(acl: &Acl, mode: u32) -> Vec<String> {

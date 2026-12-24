@@ -8,8 +8,8 @@
 
 ## 2. Existing files
 
-- [ ] 2.1 Walk one filesystem without following links.
-- [ ] 2.2 Run it as a job that can be stopped, with an optional snapshot first.
+- [x] 2.1 Walk one filesystem without following links.
+- [x] 2.2 Run it as a job that can be stopped, with an optional snapshot first.
 - [ ] 2.3 Test links, a mounted child, a stop and a file that disappears.
 
 ## 3. Accounts and groups

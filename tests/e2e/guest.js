@@ -110,7 +110,33 @@ async function shareBetween(page, dataset, names) {
     expect(acl).toEqual(expect.arrayContaining(["mask::rw-", "other::---"]));
 }
 
+// Files from before the permissions follow only on request.
+async function applyToExisting(page, dataset) {
+  const before = step("old").cli;
+  await page.goto(`/changes/permissions?dataset=${dataset}`);
+  await page.locator('[name="snapshot"]').uncheck();
+  await page.getByRole("button", { name: "Preview change" }).click();
+  await page.getByRole("button", { name: "Apply" }).click();
+  await expect(page.locator("h1")).toContainText("Started:");
+  const task = page
+    .locator("[data-task]")
+    .filter({ hasText: "Change the permissions of all files" });
+  await expect(task).toContainText("Files and directories changed:", {
+    timeout: 30_000,
+  });
+  const after = step("followed").cli;
+  for (const name of ["outside", "mount/file"])
+    expect(after[name], name).toEqual(before[name]);
+  expect(after.file.owner).toBe("bob");
+  expect(after.exit).toBe(0);
+  const entries = (...some) => expect.arrayContaining(["other::---", ...some]);
+  expect(after.file.acl).toEqual(entries("mask::rw-"));
+  expect(after.script.acl).toEqual(entries("mask::rwx"));
+  expect(after.directory.acl).toEqual(entries("default:mask::rwx"));
+}
+
 module.exports = {
+  applyToExisting,
   byteFields,
   iec,
   inventory,

@@ -7,6 +7,7 @@
 use std::path::Path;
 
 use super::plans::Plans;
+use super::shares::{self, Accounts};
 use super::{Access, Change, PassphraseProblem, Problem};
 use crate::messages::{self, Kind};
 use crate::preview::{self, Refusal, Refused, Work, create::create};
@@ -105,6 +106,24 @@ pub(crate) async fn property(
     Ok(Work::Property(plans, rewrite))
 }
 
+/// Plan to give all files the access of their top directory, with a snapshot of this name first.
+pub(crate) async fn permissions(
+    runner: &impl Runner,
+    dataset: &str,
+    snapshot: Option<&str>,
+    grant: &str,
+) -> Result<Work, Refusal> {
+    let (_, _, top) = shares::top(runner, dataset).await?;
+    let access = Accounts::read(runner).await.describe(&top);
+    let action = FileAction::Permissions(Box::new(top));
+    let mut review = preview::files::preview(runner, dataset, &action, grant).await?;
+    review.access = access;
+    if let Some(name) = snapshot {
+        review.snapshot = Some(preview::snapshot(runner, dataset, false, name).await?);
+    }
+    Ok(Work::Files(review))
+}
+
 /// Plan the same operation again from fresh readings.
 pub(crate) async fn replan(
     runner: &impl Runner,
@@ -139,6 +158,10 @@ pub(crate) async fn replan(
             .map(Work::Snapshot),
         Work::Files(review) => {
             let action = &review.work.action;
+            if let FileAction::Permissions(_) = action {
+                let snapshot = review.snapshot.as_ref().map(|plan| plan.name.as_str());
+                return permissions(runner, dataset, snapshot, &grant.name).await;
+            }
             preview::files::preview(runner, dataset, action, &grant.name)
                 .await
                 .map(Work::Files)

@@ -84,6 +84,22 @@ test("an export goes through the form, the draft and the review", async ({
   expect(problems).toEqual([]);
 });
 
+test("existing files get the permissions after a snapshot", async ({
+  page,
+}) => {
+  await page.goto("/datasets/demo-media/photos?tab=sharing");
+  await page.locator("#more-sharing summary").click();
+  await page.locator("#action-existing").click();
+  const dialog = page.locator("dialog");
+  await expect(dialog.getByLabel("Take a snapshot first")).toBeChecked();
+  await dialog.getByRole("button", { name: "Preview change" }).click();
+  await expect(dialog).toContainText("Snapshot first: demo-media/photos@");
+  await dialog.getByRole("button", { name: "Apply" }).click();
+  await expect(dialog.locator("h1")).toContainText(
+    "Started: change the permissions of all files",
+  );
+});
+
 test("the owner of a top directory is chosen by name", async ({ page }) => {
   const dialog = page.getByRole("dialog");
   await page.goto(vault);

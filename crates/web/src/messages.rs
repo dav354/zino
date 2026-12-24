@@ -182,6 +182,7 @@ pub(crate) fn reason(reason: Reason, kind: Kind) -> &'static str {
         (Reason::NotShared, _) => {
             "The dataset is in its place, but OpenZFS could not share it again. Run zfs share for it."
         }
+        (Reason::PartlyChanged, _) => "Some files keep their former permissions.",
         (Reason::SharesNotGranted, _) => {
             "The running helper was started without --shares. Nothing ran."
         }
@@ -234,6 +235,7 @@ pub(crate) fn at_work(action: &FileAction) -> &'static str {
     match action {
         FileAction::Rewrite => "Existing files are being rewritten.",
         FileAction::Recordsize(_) => "Existing files are being copied to a new record size.",
+        FileAction::Permissions(_) => "Existing files are getting new permissions.",
     }
 }
 
@@ -246,6 +248,9 @@ pub(crate) fn job(job: &Job) -> (Outcome, String) {
         let step = match job.step {
             JobStep::Preparing => "Preparing".into(),
             JobStep::Rewriting => "Rewriting files".into(),
+            JobStep::ChangingPermissions => {
+                format!("Changing permissions, {} changed", job.changed)
+            }
             JobStep::Copying => format!("Copying files to {copy}"),
             JobStep::Comparing => format!("Comparing {copy} with the original"),
             JobStep::Waiting => format!("Waiting until no program uses {name}"),
@@ -253,6 +258,9 @@ pub(crate) fn job(job: &Job) -> (Outcome, String) {
         };
         return (Outcome::Running, step);
     };
+    if let FileAction::Permissions(_) = job.work.action {
+        return changed_permissions(job, result);
+    }
     match result {
         JobResult::Done if copying => (
             Outcome::Completed,
@@ -290,6 +298,27 @@ pub(crate) fn job(job: &Job) -> (Outcome, String) {
         JobResult::Unknown => (
             Outcome::Unknown,
             "The helper stopped before the end. The files are intact.".into(),
+        ),
+    }
+}
+
+fn changed_permissions(job: &Job, result: JobResult) -> (Outcome, String) {
+    let changed = format!("Files and directories changed: {}.", job.changed);
+    match result {
+        JobResult::Done => (Outcome::Completed, changed),
+        JobResult::Stopped => (
+            Outcome::Cancelled,
+            format!("{changed} The others keep their permissions."),
+        ),
+        JobResult::Failed(Reason::PartlyChanged) => (
+            Outcome::Failed,
+            format!("{changed} Failed: {}.", job.failed),
+        ),
+        JobResult::Failed(why) => (Outcome::Failed, reason(why, Kind::Files).into()),
+        JobResult::Unknown => (
+            Outcome::Unknown,
+            "The helper stopped before the end. Some files may keep their former permissions."
+                .into(),
         ),
     }
 }

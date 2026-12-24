@@ -363,6 +363,7 @@ fn describe(request: &Incoming) -> String {
                 let action = match work.action {
                     FileAction::Rewrite => "rewrite",
                     FileAction::Recordsize(_) => "copy",
+                    FileAction::Permissions(_) => "permissions",
                 };
                 format!("op=dataset.{action} dataset={}", known(&work.dataset.name))
             }

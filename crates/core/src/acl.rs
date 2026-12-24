@@ -160,6 +160,37 @@ impl Permissions {
         }
     }
 
+    /// The same access to something inside the directory, for its owner `uid`. A file can be
+    /// run only if it is `executable` already.
+    pub fn below(&self, uid: u32, directory: bool, executable: bool) -> Self {
+        let mode = self.owner.mode | 0o700;
+        if directory {
+            let owner = Owner {
+                uid,
+                mode,
+                ..self.owner
+            };
+            return Self {
+                owner,
+                ..self.clone()
+            };
+        }
+        let allowed = if executable { 7 } else { 6 };
+        let acl = self.acl.clone().map(|acl| Acl {
+            mask: Some(acl.effective(allowed)),
+            ..acl
+        });
+        Self {
+            owner: Owner {
+                uid,
+                mode: mode & (u32::from(allowed) * 0o111),
+                ..self.owner
+            },
+            acl,
+            inherited: None,
+        }
+    }
+
     /// The owning group's own part of the mode, which a mask hides.
     pub fn group(&self) -> u8 {
         let shown = bits(self.owner.mode, 3);
@@ -303,6 +334,29 @@ mod tests {
         assert_eq!(may(1003, &[100]), [true, false]);
         assert_eq!(may(1003, &[1002]), [false; 2]);
         assert!(plain.grantable() && named.grantable());
+    }
+
+    #[test]
+    fn files_inside_get_the_same_access_but_are_not_made_executable() {
+        let owner = |uid, mode| Owner {
+            uid,
+            gid: 100,
+            mode,
+        };
+        let plain = Permissions::plain(owner(0, 0o2570));
+        assert_eq!(plain.below(7, true, false).owner, owner(7, 0o2770));
+        assert_eq!(plain.below(7, false, false).owner, owner(7, 0o660));
+        assert_eq!(plain.below(7, false, true).owner, owner(7, 0o770));
+
+        let named = Permissions::granting(owner(0, 0o750), [(1001, 7)].into(), [].into());
+        assert_eq!(named.below(7, true, false).inherited, named.inherited);
+        let file = named.below(7, false, false);
+        assert_eq!((file.owner, &file.inherited), (owner(7, 0o660), &None));
+        // As the kernel does it for a new file: only the mask is narrower.
+        let acl = file.acl.unwrap();
+        assert_eq!((acl.mask, acl.users[&1001]), (Some(6), 7));
+        let script = named.below(7, false, true);
+        assert_eq!((script.owner.mode, script.acl), (0o770, named.acl));
     }
 
     #[test]

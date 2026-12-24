@@ -230,6 +230,7 @@ impl Root for Nas {
             state.ran.push(match &command {
                 FileCommand::Rewrite { physical: true } => format!("rewrite -P {}", source.at),
                 FileCommand::Rewrite { physical: false } => format!("rewrite {}", source.at),
+                FileCommand::Permissions(_) => format!("permissions {}", source.at),
                 FileCommand::Copy(to) => format!("copy {} {}", source.at, to.dataset),
                 FileCommand::Compare(to) => format!("compare {} {}", source.at, to.dataset),
             });

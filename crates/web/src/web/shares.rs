@@ -745,8 +745,8 @@ pub(super) async fn preview_directory<R: Runner, V: Verifier>(
     outcome.command = Some(plan.commands());
     outcome.message = Some(
         match plan.after.acl {
-            Some(_) => "New files and directories get the same access. Existing ones keep theirs.",
-            None => "Only the top directory changes. The files and directories in it keep theirs.",
+            Some(_) => "New files and directories get the same access. Existing ones keep theirs until you apply it to them.",
+            None => "Only the top directory changes. The files and directories in it keep theirs until you apply it to them.",
         }
         .into(),
     );

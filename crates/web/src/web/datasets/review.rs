@@ -206,7 +206,10 @@ async fn run<R: Runner, V: Verifier>(
     // A job reports itself; only a change that ends with this request is an operation.
     let begin = |label: &str| app.hub.begin(label, &dataset, &app.account.name);
     let operation = match work {
-        Work::Files(_) => None,
+        Work::Files(review) => {
+            let snapshot = review.snapshot.clone().map(Work::Snapshot);
+            snapshot.map(|work| begin(&work.label()))
+        }
         Work::Property(plans, Some(_)) => Some(begin(&Work::Property(plans.clone(), None).label())),
         _ => Some(begin(&work.label())),
     };
@@ -222,6 +225,15 @@ async fn run<R: Runner, V: Verifier>(
                 done: names.by_ref().take(applied.completed).collect(),
                 failed: names.next().unwrap_or_default(),
                 skipped: names.collect(),
+                cause: Box::new(problem),
+            }
+        }
+        // The snapshot is there, but the work on the files did not start.
+        Work::Files(review) if review.snapshot.is_some() && applied.completed == 1 => {
+            Problem::Partial {
+                done: vec!["the snapshot"],
+                failed: "the permissions of the files",
+                skipped: Vec::new(),
                 cause: Box::new(problem),
             }
         }
