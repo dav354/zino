@@ -10,6 +10,8 @@ Recurring maintenance must keep running when the web service is stopped or remov
 
 Let OpenZFS own native operations. Prefer existing timers and native tools for recurring maintenance and transient systemd services for long managed processes. Use `zbus` for systemd D-Bus operations. Detect existing schedules, including Debian's `/etc/cron.d/zfsutils-linux`, before adding a timer, so the same pool is not scrubbed twice.
 
+Schedules are timers, never cron jobs. Units log to the journal, show their last and next run, catch up after downtime and record duration and failure for any collector that reads systemd. For scrub and TRIM use the templates OpenZFS installs, such as `zfs-scrub-monthly@tank.timer`. To move a pool from Debian's cron job, set `org.debian:periodic-scrub=disable` or `org.debian:periodic-trim=disable` on its root dataset in the same reviewed change. The cron file stays as it is and still serves the other pools.
+
 ## Alternatives
 
 An in-process scheduler couples storage to web service uptime. A persistent job database still cannot discover external work alone. Rotated JSONL is a possible fallback if journal retention proves insufficient.

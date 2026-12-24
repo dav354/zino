@@ -8,7 +8,7 @@ A hand-written Samba configuration may use ordered includes, variables and setti
 
 ## Decision
 
-Read the effective configuration and its sources. Write only explicitly owned native fragments, such as a Samba include, an `exports.d` file or a systemd override. When a bootstrap include is missing, show the required manual step. Treat foreign resources as external and ambiguous or modified definitions as conflicts. Use native ZFS operations for properties, not drop-ins.
+Read the effective configuration and its sources. Write only explicitly owned native fragments, such as a Samba include, an `exports.d` file or a systemd override. When a bootstrap include is missing, show the command that adds it. `zino install` offers the same step: it shows the diff and, once confirmed, appends `include = /etc/samba/zino.conf` to the end of `smb.conf`, because settings after an include would belong to its last share. The web interface and the helper never edit that file. Treat foreign resources as external and ambiguous or modified definitions as conflicts. Use native ZFS operations for properties, not drop-ins.
 
 ## Alternatives
 
