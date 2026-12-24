@@ -295,7 +295,7 @@
       devices.forEach((device, i) => {
         const button = rows[i].cells[0].firstChild;
         button.className = `key ${device.color}`;
-        button.textContent = device.name + device.note;
+        button.textContent = device.name;
         button.ariaPressed = String(device.shown);
         put(rows[i], `:${device.name}`);
       });

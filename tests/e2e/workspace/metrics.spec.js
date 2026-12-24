@@ -49,6 +49,7 @@ test("the dashboard shows the host load from one stream", async ({ page }) => {
   const disk = disks.locator('[data-device="sda"]');
   const name = disk.getByRole("button");
   await expect(name).toHaveClass("key device-1");
+  await expect(name).toHaveText("sda");
   await expect(name).toHaveAttribute("aria-pressed", "true");
   await name.press("Enter");
   await expect(name).toHaveAttribute("aria-pressed", "false");
