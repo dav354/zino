@@ -3,7 +3,7 @@
 use serde_json::{Map, Value, json};
 
 use super::pools::{features, pool_list, unit_history, zed_history};
-use super::shares::{GROUPS, SAMBA, USERS};
+use super::shares::{GROUPS, USERS};
 use super::{Entry, State};
 use zino_core::change::{DEFAULT_QUOTAS, DEFAULT_VOLBLOCKSIZE, SETTINGS, Setting, in_subtree};
 use zino_core::dataset::Source;
@@ -336,7 +336,8 @@ impl State {
                 document("zfs get", "datasets", self.records(|n| n == name, size))
             }
             Query::AllProperties(name) => self.all(name),
-            Query::Samba => success(SAMBA.into()),
+            Query::Samba => self.samba.read(),
+            Query::Connections => success(super::shares::CONNECTIONS.into()),
             Query::Users => success(USERS.into()),
             Query::Groups => success(GROUPS.into()),
             Query::Sharing => {

@@ -81,7 +81,7 @@ impl Operation for ShareRequest {
 
     fn client_timeout(&self) -> Duration {
         match self.op {
-            ShareOp::Scope => super::socket::CLIENT_TIMEOUT,
+            ShareOp::Scope | ShareOp::Connections => super::socket::CLIENT_TIMEOUT,
             _ => super::socket::WRITE_TIMEOUT,
         }
     }
@@ -90,7 +90,8 @@ impl Operation for ShareRequest {
         let ok = response.ok();
         let valid = match (&self.op, &response.payload) {
             (ShareOp::Scope, Payload::Scope(_)) => true,
-            (ShareOp::Scope, Payload::None) => !ok,
+            (ShareOp::Connections, Payload::Connections(_)) => ok,
+            (ShareOp::Scope | ShareOp::Connections, Payload::None) => !ok,
             (_, Payload::None) => !ok || !response.read_only,
             (ShareOp::Exports(_) | ShareOp::Samba(_), Payload::Refused(_)) => !ok,
             _ => false,

@@ -1,14 +1,23 @@
 //! Accounts and groups by number, as `getent` lists them from every source of the host.
 
+use crate::change::Owner;
 use crate::zpool::{Capture, ReadError};
 
 /// Numbers from here to [`NOBODY`] belong to people; those below to the system.
 const FIRST: u32 = 1000;
 const NOBODY: u32 = 65534;
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Entry {
+    id: u32,
+    name: String,
+    /// The primary group of an account, or the members of a group.
+    group: String,
+}
+
 /// Names by number. Of several names for one number the first counts, as everywhere else.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Names(Vec<(u32, String)>);
+pub struct Names(Vec<Entry>);
 
 impl Names {
     /// The output of `getent passwd` or `getent group`.
@@ -18,15 +27,23 @@ impl Names {
         let entry = |line: &str| {
             let mut fields = line.split(':');
             let name = fields.next().filter(|name| !name.is_empty())?;
-            Some((fields.nth(1)?.parse().ok()?, name.to_owned()))
+            Some(Entry {
+                name: name.to_owned(),
+                id: fields.nth(1)?.parse().ok()?,
+                group: fields.next()?.to_owned(),
+            })
         };
         let entries: Option<Vec<_>> = text.lines().map(entry).collect();
         entries.map(Self).ok_or(ReadError::InvalidOutput)
     }
 
     pub fn name(&self, id: u32) -> Option<&str> {
-        let found = self.0.iter().find(|(known, _)| *known == id);
-        found.map(|(_, name)| name.as_str())
+        let found = self.0.iter().find(|known| known.id == id);
+        found.map(|known| known.name.as_str())
+    }
+
+    fn find(&self, name: &str) -> Option<&Entry> {
+        self.0.iter().find(|known| known.name == name)
     }
 
     /// The name with its number, or the number alone.
@@ -42,13 +59,36 @@ impl Names {
         let mut people: Vec<_> = self
             .0
             .iter()
-            .map(|(id, _)| *id)
+            .map(|known| known.id)
             .filter(|id| *id == 0 || (FIRST..NOBODY).contains(id))
             .collect();
         people.sort_unstable();
         people.dedup();
         people
     }
+}
+
+/// Whether owner, group and mode of a directory let an account, or a `@group`, read and write.
+/// `None` for a name that is not listed.
+pub fn allowed(users: &Names, groups: &Names, owner: Owner, who: &str) -> Option<(bool, bool)> {
+    let bits = match who.strip_prefix('@') {
+        Some(group) if groups.find(group)?.id == owner.gid => owner.mode >> 3,
+        Some(_) => owner.mode,
+        None => {
+            let account = users.find(who)?;
+            let member = |group: &Entry| group.group.split(',').any(|member| member == who);
+            let shares = |group: &Entry| group.id == owner.gid && member(group);
+            if account.id == owner.uid {
+                owner.mode >> 6
+            } else if account.group == owner.gid.to_string() || groups.0.iter().any(shares) {
+                owner.mode >> 3
+            } else {
+                owner.mode
+            }
+        }
+    };
+    // Entering a directory needs its search bit.
+    Some((bits & 0o5 == 0o5, bits & 0o3 == 0o3))
 }
 
 #[cfg(test)]
@@ -76,8 +116,35 @@ mod tests {
             parse("users:x:100:anna,ben\n").unwrap().name(100),
             Some("users")
         );
-        for broken in ["root", "root:x:zero:", ":x:0:"] {
+        for broken in ["root", "root:x:0", "root:x:zero:", ":x:0:"] {
             assert_eq!(parse(broken), Err(ReadError::InvalidOutput), "{broken}");
         }
+    }
+
+    #[test]
+    fn the_permissions_of_a_directory_are_read_for_accounts_and_groups() {
+        let users = parse("anna:x:1000:100::/:/bin/sh\nben:x:1001:1100::/:/bin/sh\nkim:x:1002:100::/:/bin/sh\nlea:x:1003:100::/:/bin/sh\n").unwrap();
+        let groups = parse("users:x:100:\nfamily:x:1100:kim,leander\n").unwrap();
+        let owner = |mode| Owner {
+            uid: 1000,
+            gid: 1100,
+            mode,
+        };
+        let may = |mode, who| allowed(&users, &groups, owner(mode), who);
+        // Owner, primary group, further group, and nobody of these.
+        for (who, wanted) in [
+            ("anna", (true, true)),
+            ("ben", (true, false)),
+            ("kim", (true, false)),
+            ("@family", (true, false)),
+            ("lea", (false, false)),
+            ("@users", (false, false)),
+        ] {
+            assert_eq!(may(0o2750, who), Some(wanted), "{who}");
+        }
+        assert_eq!(may(0o077, "anna"), Some((false, false)));
+        assert_eq!(may(0o706, "lea"), Some((false, false)));
+        assert_eq!(may(0o707, "lea"), Some((true, true)));
+        assert_eq!((may(0o777, "eve"), may(0o777, "@eve")), (None, None));
     }
 }

@@ -332,7 +332,7 @@ impl Incoming {
             Self::Maintenance(request) => request.op != "hello",
             Self::Dataset(request) => request.op.writes(),
             Self::Disk(_) => false,
-            Self::Share(request) => !matches!(request.op, ShareOp::Scope),
+            Self::Share(request) => !matches!(request.op, ShareOp::Scope | ShareOp::Connections),
         }
     }
 

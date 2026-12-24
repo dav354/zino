@@ -50,7 +50,10 @@ impl Samba {
 
     pub fn read(&self) -> Run {
         match self.with(self.own.as_deref().unwrap_or_default()) {
-            Some(text) => super::ok(text.as_bytes()),
+            Some(text) => Run::Success {
+                stdout: text.into_bytes(),
+                stderr: Vec::new(),
+            },
             None => Run::Error(zino_core::zpool::ReadError::CommandFailed),
         }
     }

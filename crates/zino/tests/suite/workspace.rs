@@ -1,5 +1,6 @@
 //! The workspace: page parts, dialogs without scripts, ended sessions and changes on an invented NAS.
 
+mod samba;
 mod shares;
 
 use std::sync::Arc;

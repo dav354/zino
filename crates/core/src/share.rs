@@ -11,7 +11,8 @@ pub use plan::{
     Changes, Export, ExportPlan, Reading, Refused, exported, own_exports, write_exports,
 };
 pub use samba::{
-    SmbChanges, SmbPlan, SmbShare, effective, includes_own, own_shares, with_own, write_shares,
+    Connection, SmbChanges, SmbPlan, SmbShare, connections, effective, includes_own, own_shares,
+    with_own, write_shares,
 };
 pub use smb::key;
 

@@ -1,6 +1,6 @@
 //! The request and response types on the helper socket.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -12,7 +12,7 @@ use zino_core::change::{
 use zino_core::dataset::{Compare, Comparison, RestoreInput, RestorePlan, RestoreReview};
 use zino_core::maintenance::{Observed, Op};
 use zino_core::reason::Reason;
-use zino_core::share::{ExportPlan, SmbPlan};
+use zino_core::share::{Connection, ExportPlan, SmbPlan};
 use zino_core::smart::Smart;
 
 pub const VERSION: u32 = 1;
@@ -94,6 +94,8 @@ pub enum ShareOp {
     Exports(ExportPlan),
     /// Replace Zino's Samba shares, load them and disconnect the clients of changed ones.
     Samba(SmbPlan),
+    /// Who uses Zino's Samba shares now.
+    Connections,
     /// Change owner, group and mode of a top directory.
     Directory(Directory),
 }
@@ -294,8 +296,9 @@ pub enum Payload {
     /// The verified size of a published restore.
     Restored(u64),
     Job(Option<Job>),
-    /// The exports that the NFS server did not take.
+    /// The exports or shares that the server did not take.
     Refused(Vec<String>),
+    Connections(BTreeSet<Connection>),
 }
 
 /// One answer: a refusal reason or success, and exactly one payload (ADR 0022).

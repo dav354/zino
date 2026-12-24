@@ -1,6 +1,7 @@
 //! Zino's exports and the top directory of a shared filesystem, version 4 of the protocol
 //! (ADR 0033).
 
+use std::collections::BTreeSet;
 use std::fs::{self, DirBuilder, File, OpenOptions, Permissions};
 use std::io::{self, Write};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
@@ -16,7 +17,8 @@ use zino_core::change::{Directory, Owner, Target};
 use zino_core::dataset::{self, DatasetKind};
 use zino_core::query::{self, Query};
 use zino_core::share::{
-    self, ExportPlan, OWN_EXPORTS, Reading, Refused, SmbPlan, write_exports, write_shares,
+    self, Connection, ExportPlan, OWN_EXPORTS, Reading, Refused, SmbPlan, key, own_shares,
+    write_exports, write_shares,
 };
 use zino_core::zpool::ReadError;
 use zino_system::host;
@@ -34,11 +36,17 @@ pub(super) async fn shares(
     if let ShareOp::Scope = request.op {
         return super::datasets::scope(root, grants).await;
     }
+    if let ShareOp::Connections = request.op {
+        return match connections(root).await {
+            Ok(used) => Response::done(Payload::Connections(used)),
+            Err(reason) => Response::refused(reason),
+        };
+    }
     if read_only {
         return Response::refused(Reason::ReadOnly);
     }
     match request.op {
-        ShareOp::Scope => Response::refused(Reason::BadRequest),
+        ShareOp::Scope | ShareOp::Connections => Response::refused(Reason::BadRequest),
         ShareOp::Exports(plan) => match exports(root, grants, &plan, caller).await {
             Ok(()) => Response::done(Payload::None),
             Err((reason, refused)) => Response::answer(Some(reason), Payload::Refused(refused)),
@@ -115,6 +123,17 @@ async fn exports(
         false => Reason::SharesNotRestored,
     };
     Err((reason, refused))
+}
+
+/// Clients of Zino's own shares. The others are nobody's business here.
+async fn connections(root: &impl Root) -> Result<BTreeSet<Connection>, Reason> {
+    let files = root.share_files().await;
+    let own = files.own_shares.ok().and_then(|text| own_shares(&text));
+    let own = own.ok_or(Reason::StatusFailed)?;
+    let used = share::connections(root.read(Query::Connections).await.capture())
+        .map_err(|_| Reason::StatusFailed)?;
+    let ours = |used: &Connection| own.iter().any(|s| key(&s.name) == key(&used.share));
+    Ok(used.into_iter().filter(ours).collect())
 }
 
 async fn samba(

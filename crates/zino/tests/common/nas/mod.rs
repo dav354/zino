@@ -17,6 +17,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use super::exports::Exports;
+use super::samba::Samba;
 use metrics::smart;
 use seed::seed;
 use zino_core::change::{Owner, Passphrase, Setting};
@@ -50,6 +51,7 @@ struct State {
     /// Whether the pools of [`drives`] are there too.
     drives: bool,
     exports: Exports,
+    samba: Samba,
     /// Every `zfs` command and every work on files, in order.
     ran: Vec<String>,
 }
@@ -127,7 +129,12 @@ impl Runner for Nas {
     }
 
     async fn share_files(&self) -> Files {
-        self.state().exports.files.clone()
+        let state = self.state();
+        let own_shares = state.samba.own.clone().unwrap_or_default();
+        Files {
+            own_shares: Ok(own_shares),
+            ..state.exports.files.clone()
+        }
     }
 
     async fn owner(&self, path: String) -> Result<Owner, ReadError> {
@@ -164,6 +171,21 @@ impl Root for Nas {
 
     async fn load_exports(&self, _: &Writing) -> bool {
         self.state().exports.load()
+    }
+
+    async fn try_shares(&self, text: String) -> Result<String, ReadError> {
+        self.state()
+            .samba
+            .with(&text)
+            .ok_or(ReadError::CommandFailed)
+    }
+
+    async fn replace_shares(&self, text: Option<String>) -> bool {
+        self.state().samba.replace(text)
+    }
+
+    async fn load_shares(&self, closing: Vec<String>, _: &Writing) -> bool {
+        self.state().samba.load(closing)
     }
 
     async fn set_owner(&self, place: Mounted, before: Owner, after: Owner) -> Result<(), Reason> {
@@ -285,6 +307,11 @@ impl Nas {
         with(&mut self.state().exports)
     }
 
+    /// The same for Samba.
+    pub fn samba<T>(&self, with: impl FnOnce(&mut Samba) -> T) -> T {
+        with(&mut self.state().samba)
+    }
+
     fn state(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(|p| p.into_inner())
     }
@@ -302,6 +329,7 @@ impl Default for Nas {
             },
             drives: false,
             exports: shares::exports(),
+            samba: shares::samba(),
             ran: Vec::new(),
             scrubs: BTreeMap::from([
                 (

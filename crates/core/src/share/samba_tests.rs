@@ -1,5 +1,6 @@
 use super::*;
 use crate::dataset::Dataset;
+use crate::zpool::{Capture, ReadError};
 
 /// A configuration that reads Zino's file, as `testparm -s` prints it, with these shares.
 fn samba(own: &str) -> String {
@@ -290,4 +291,27 @@ fn only_a_direct_include_is_replaced_for_the_trial() {
     );
     assert_eq!(with_own("[global]\n", "/run/x"), None);
     assert_eq!(with_own(&main.repeat(2), "/run/x"), None);
+}
+
+#[test]
+fn a_client_is_listed_once_for_each_share_it_uses() {
+    let read = |text: &str| {
+        connections(Capture::Success {
+            stdout: text.as_bytes(),
+            stderr: b"",
+        })
+    };
+    // As Samba 4.22 prints it, without fields that Zino does not read.
+    let text = r#"{"version": "4.22.11", "tcons": {
+        "1": {"service": "media", "machine": "10.20.0.15", "encryption": {"cipher": ""}},
+        "2": {"service": "media", "machine": "10.20.0.15"},
+        "3": {"service": "IPC$", "machine": "10.20.0.16"}}}"#;
+    let found = read(text).unwrap();
+    let found: Vec<_> = found
+        .iter()
+        .map(|c| (c.share.as_str(), c.machine.as_str()))
+        .collect();
+    assert_eq!(found, [("IPC$", "10.20.0.16"), ("media", "10.20.0.15")]);
+    assert!(read(r#"{"tcons": {}}"#).unwrap().is_empty());
+    assert_eq!(read("{}"), Err(ReadError::InvalidOutput));
 }

@@ -8,6 +8,8 @@ use super::plan::{HEADER, Reading, Refused, filesystem, shareable, unmounted};
 use super::smb::{Section, key, sections};
 use super::{Access, OWN_SHARES};
 use crate::change::Target;
+use crate::format::quote;
+use crate::query::SMBCONTROL;
 use crate::zpool::{Capture, ReadError};
 
 /// Names with a meaning of their own in Samba or on Windows.
@@ -233,6 +235,14 @@ impl SmbPlan {
             .collect()
     }
 
+    /// What loads the file, after it was written.
+    pub fn commands(&self) -> Vec<String> {
+        let close = self.closing().into_iter();
+        let close = close.map(|name| format!("{SMBCONTROL} smbd close-share {}", quote(name)));
+        let reload = format!("{SMBCONTROL} smbd reload-config");
+        std::iter::once(reload).chain(close).collect()
+    }
+
     /// What Samba does not take as planned, by its configuration before and after the change.
     /// A setting that belongs to nobody's plan counts too: lines after the `include` end up in
     /// the last share of the included file.
@@ -330,4 +340,33 @@ pub fn effective(capture: Capture<'_>) -> Result<String, ReadError> {
             .map_err(|_| ReadError::InvalidOutput),
         Capture::Error(error) => Err(error),
     }
+}
+
+/// A client that uses a share now.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Connection {
+    pub share: String,
+    /// Its address or name.
+    pub machine: String,
+}
+
+/// The output of `smbstatus --json --shares`.
+pub fn connections(capture: Capture<'_>) -> Result<BTreeSet<Connection>, ReadError> {
+    #[derive(Deserialize)]
+    struct Used {
+        service: String,
+        machine: String,
+    }
+    #[derive(Deserialize)]
+    struct Status {
+        tcons: BTreeMap<String, Used>,
+    }
+    let (text, _) = capture.complete()?;
+    let status: Status = serde_json::from_slice(text).map_err(|_| ReadError::InvalidOutput)?;
+    let used = status.tcons.into_values().map(|used| Connection {
+        share: used.service,
+        machine: used.machine,
+    });
+    Ok(used.collect())
 }

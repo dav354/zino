@@ -290,6 +290,7 @@ fn describe(request: &Incoming) -> String {
         }
         Incoming::Share(r) => match &r.op {
             ShareOp::Scope => "op=share.scope".into(),
+            ShareOp::Connections => "op=share.connections".into(),
             ShareOp::Exports(plan) => {
                 format!("op=share.exports changes={}", plan.changes().len())
             }

@@ -27,8 +27,8 @@ pub(crate) struct Outcome {
     pub(crate) state_title: &'static str,
     pub(crate) state: Vec<String>,
     pub(crate) command: Option<String>,
-    /// A file and its removed and added lines.
-    pub(crate) difference: Option<(&'static str, String)>,
+    /// Files and their removed and added lines.
+    pub(crate) differences: Vec<(&'static str, String)>,
     /// Offer the review of the draft for shares.
     pub(crate) draft: bool,
     /// Where the page belongs if it names neither a pool nor a dataset.
@@ -98,7 +98,7 @@ impl Outcome {
             state_title: "Observed state",
             state: Vec::new(),
             command: None,
-            difference: None,
+            differences: Vec::new(),
             draft: false,
             home: "/",
             plan: None,
