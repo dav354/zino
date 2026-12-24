@@ -91,7 +91,7 @@ pub(crate) fn reason(reason: Reason, kind: Kind) -> &'static str {
             "zfs reported a failure. Check whether the dataset exists before trying again."
         }
         (Reason::CommandFailed, Key) => {
-            "OpenZFS reported a failure. Check the key and mount state before trying again."
+            "OpenZFS reported a failure. A program or the NFS server may still use the filesystem. Check the key and mount state before trying again."
         }
         (Reason::CommandFailed, Destructive) => {
             "zfs reported a failure. Some data may already have changed. Check the dataset before trying again."

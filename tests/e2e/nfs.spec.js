@@ -115,6 +115,8 @@ test("a client sees exactly the reviewed exports", async ({ browser }) => {
     await button(page, "Apply").click();
     await expect(heading(page)).toContainText("Done:");
   };
+  // See step_lock_native.
+  step("restart");
   await key("Unload", locked);
   await page.goto("/shares");
   await expect(
