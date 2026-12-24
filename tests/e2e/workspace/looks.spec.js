@@ -36,6 +36,19 @@ test("the tree resizes by keyboard and never widens a narrow page", async ({
   await expect(page.getByRole("link", { name: "Dashboard" })).toBeVisible();
 });
 
+test("tables show every column beside the tree", async ({ page }) => {
+  const excess = (e) => e.scrollWidth - e.clientWidth;
+  await page.setViewportSize({ width: 900, height: 800 });
+  for (const path of ["/", "/pools/demo-media"]) {
+    await page.goto(path);
+    expect(await page.locator("main").evaluate(excess), path).toBe(0);
+  }
+  // On a phone the table scrolls, but no value covers the next one.
+  await page.setViewportSize({ width: 400, height: 800 });
+  await page.goto("/");
+  expect(await page.locator(".usage").last().evaluate(excess)).toBe(0);
+});
+
 // Every page and one dialog, in both appearances and on a narrow screen.
 for (const [appearance, width] of [
   ["light", 1280],

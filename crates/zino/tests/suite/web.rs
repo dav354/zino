@@ -308,6 +308,24 @@ async fn differing_tool_and_module_versions_are_shown_side_by_side() {
 }
 
 #[tokio::test]
+async fn a_nearly_full_pool_has_the_same_colour_on_both_pages() {
+    for (allocated, full) in [("79", false), ("80", true)] {
+        let h = Harness::with_recorder(guest(), IDLE);
+        let cookie = h.session().await;
+        h.recorder.edit(Query::PoolList, |doc| {
+            let properties = &mut doc["pools"]["archive"]["properties"];
+            properties["size"]["value"] = json!("100");
+            properties["allocated"]["value"] = json!(allocated);
+        });
+        for path in ["/", "/pools/archive"] {
+            let page = h.get(path, Some(&cookie)).await.body;
+            let marked = page.contains(r#"data-full="true""#);
+            assert_eq!(marked, full, "{path} at {allocated} %");
+        }
+    }
+}
+
+#[tokio::test]
 async fn the_pool_page_shows_member_states_and_its_own_feature_flags() {
     let h = Harness::with_recorder(guest(), IDLE);
     let cookie = h.session().await;

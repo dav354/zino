@@ -681,6 +681,9 @@ ul.hint[data-maintenance-state] {
 .space .data {
   --part: var(--chart-read);
 }
+.space .data[data-full="true"] {
+  --part: var(--warning);
+}
 .space .snapshots {
   --part: var(--chart-write);
 }
@@ -787,6 +790,10 @@ dialog::backdrop {
   .split {
     grid-template-columns: minmax(0, 1fr);
   }
+  /* The page of a disk shows its activity; its errors must stay in sight. */
+  .activity:not(.wide) {
+    display: none;
+  }
 }
 @media (max-width: 48rem) {
   main table {
@@ -841,6 +848,26 @@ table[data-section="pools"] td {
   margin-right: 0.5rem;
   background: var(--track);
   vertical-align: -0.125rem;
+}
+@container (max-width: 56rem) {
+  .bar {
+    width: 5rem;
+  }
+  .usage {
+    width: auto;
+  }
+  /* The percentage says the same. */
+  table[data-section="pools"] .bar {
+    display: none;
+  }
+}
+@media (min-width: 48rem) {
+  @container (max-width: 56rem) {
+    table[data-section="pools"] [data-field="scan"] {
+      min-width: 8rem;
+      white-space: normal;
+    }
+  }
 }
 .bar rect {
   fill: var(--chart-read);

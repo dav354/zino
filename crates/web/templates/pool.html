@@ -31,7 +31,12 @@
   </figcaption>
   <svg viewBox="0 0 1000 10" preserveAspectRatio="none" aria-hidden="true">
     <rect class="available" width="1000" height="10" />
-    <rect class="data" width="{{ row.share }}" height="10" />
+    <rect
+      class="data"
+      data-full="{{ row.full }}"
+      width="{{ row.share }}"
+      height="10"
+    />
   </svg>
 </figure>
 {% endif %}
@@ -68,7 +73,7 @@
       <th>Role</th>
       <th class="num">Size</th>
       <th>State</th>
-      <th>Activity, last hour</th>
+      <th class="activity">Activity, last hour</th>
       <th class="num">Busy now</th>
       <th>Errors</th>
     </tr>

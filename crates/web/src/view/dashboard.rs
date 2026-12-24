@@ -92,7 +92,7 @@ pub(super) fn problems(
                 href: row.href.clone(),
             });
         }
-        if row.percent >= NEARLY_FULL {
+        if row.full {
             problems.push(Problem {
                 title: format!("{} is {} % full", row.name, row.percent),
                 text: format!("{} free. Writes get slower as the pool fills up.", row.free),
@@ -167,6 +167,7 @@ pub(crate) struct Row {
     pub(super) allocated: String,
     pub(super) free: String,
     pub(super) percent: u64,
+    pub(super) full: bool,
     /// Width of the bar out of 1000.
     pub(super) share: u64,
     /// The latest scrub or resilver the pool remembers.
@@ -176,6 +177,7 @@ pub(crate) struct Row {
 
 impl From<&PoolSummary> for Row {
     fn from(pool: &PoolSummary) -> Self {
+        let percent = share(pool.allocated_bytes, pool.size_bytes, 100);
         Self {
             name: pool.name.clone(),
             href: href("/pools/", &pool.name),
@@ -188,7 +190,8 @@ impl From<&PoolSummary> for Row {
             size_bytes: pool.size_bytes,
             allocated_bytes: pool.allocated_bytes,
             free_bytes: pool.free_bytes,
-            percent: share(pool.allocated_bytes, pool.size_bytes, 100),
+            percent,
+            full: percent >= NEARLY_FULL,
             share: share(pool.allocated_bytes, pool.size_bytes, 1000),
             scan: String::new(),
             scan_class: "",
