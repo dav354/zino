@@ -67,21 +67,25 @@ jobs:
         with:
           persist-credentials: false
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libpam0g-dev
-      - run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --no-self-update
+      - run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component rust-src --no-self-update
       - run: cargo test --locked --workspace
       - run: cargo build --locked --release
       # Proxmox VE 9 is Debian 13 with another kernel. Unpinned, to test what users have today.
       - name: Start the binary on the supported systems
         run: |
           for image in debian:13 ubuntu:26.04; do
-            docker run --rm --network none --env LD_BIND_NOW=1 --volume "$PWD/target/release/zino:/zino:ro" "$image" \
-              sh -ec 'ldd /zino; /zino 2>&1 | grep "^Usage: zino serve"'
+            docker run --rm --network none --env LD_BIND_NOW=1 --env VERSION="${GITHUB_REF_NAME#v}" \
+              --volume "$PWD/target/release/zino:/zino:ro" "$image" \
+              sh -ec 'ldd /zino; test "$(/zino --version)" = "zino $VERSION"'
           done
-      - name: Pack the binary with its license
+      - name: Pack the binary with all licenses
         run: |
           name="zino-${GITHUB_REF_NAME#v}-$ARCH-linux"
           mkdir "$name"
           cp target/release/zino LICENSE "$name"
+          rust=$(rustc --print sysroot)
+          RUST_SRC_PATH="$rust/lib/rustlib/src/rust/library" python3 .github/notices.py >"$name/LICENSES-crates.txt"
+          cp "$rust/share/doc/rust/COPYRIGHT-library.html" "$name/LICENSES-rust.html"
           tar --owner=0 --group=0 -czf "$name.tar.gz" "$name"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

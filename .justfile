@@ -12,7 +12,12 @@ check:
     cargo test --locked --workspace
     python3 tests/fixtures/check.py
     cargo deny --locked check bans licenses sources
+    just notices >/dev/null
     cd crates/web/static/vendor && sha256sum --check --quiet SHA256SUMS
+
+[doc('Print the licence texts of what the binary contains')]
+notices:
+    @python3 .github/notices.py
 
 [doc('Check dependencies for known vulnerabilities; downloads the RustSec database')]
 audit:

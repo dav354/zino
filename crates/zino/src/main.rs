@@ -25,6 +25,7 @@ Usage: zino serve [--read-only] [--port PORT]
        zino plan set DATASET PROPERTY=VALUE
        zino plan inherit DATASET PROPERTY
        sudo zino helper [--read-only | --datasets DATASET [--shares]]
+       zino --version
 
 serve listens on 127.0.0.1 (default port 8080).
 serve requires the Linux password of the account running Zino.
@@ -49,6 +50,7 @@ enum Command {
         datasets: Option<String>,
         shares: bool,
     },
+    Version,
 }
 
 impl Command {
@@ -86,6 +88,7 @@ impl Command {
             ["helper", ..] => {
                 Err("helper takes either --read-only or --datasets DATASET [--shares].")
             }
+            ["--version"] => Ok(Self::Version),
             ["serve", rest @ ..] => Options::parse(rest.iter().copied()).map(Self::Serve),
             _ => Err("Expected serve, status, tasks, plan or helper."),
         }
@@ -133,6 +136,10 @@ fn main() -> ExitCode {
             datasets,
             shares,
         }) => return helper(read_only, datasets.as_deref(), shares),
+        Ok(Command::Version) => {
+            println!("zino {}", env!("CARGO_PKG_VERSION"));
+            return ExitCode::SUCCESS;
+        }
         Ok(command) => return local(command),
         Err(message) => {
             eprintln!("{message}\n\n{USAGE}");
@@ -216,8 +223,8 @@ fn local(command: Command) -> ExitCode {
             Command::Tasks => cli::tasks(&OpenZfs, &mut out, &mut err).await,
             Command::Follow => cli::follow(&OpenZfs, &mut out, &mut err, stop()).await,
             Command::Plan(plan) => cli::plan(&OpenZfs, &plan, &mut out, &mut err).await,
-            Command::Serve(_) | Command::Helper { .. } => {
-                unreachable!("serve and the helper start in main")
+            Command::Serve(_) | Command::Helper { .. } | Command::Version => {
+                unreachable!("main handles these itself")
             }
         }
     });
@@ -384,6 +391,8 @@ mod tests {
             "serve --port 80 --port 81",
             "serve --listen 0.0.0.0",
             "serve --config file",
+            "serve --version",
+            "--version extra",
             "status --read-only",
             "status --port 8080",
             "tasks --port 8080",
