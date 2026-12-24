@@ -3,6 +3,7 @@
 The Playwright file with the same name drives the steps.
 """
 
+import contextlib
 import os
 import secrets
 import shutil
@@ -758,10 +759,13 @@ class Nfs(Shares):
             file.write(f"{MEDIA} {self.CLIENT}(ro,no_subtree_check)\n")
 
     def step_lock_native(self):
-        # The server holds on to the files of its last client for a moment.
+        # The server holds on to the files of a client whose goodbye was lost for 90 seconds.
         unmount = "zfs unmount tank/media/native"
 
         def done():
+            for client in Path("/proc/fs/nfsd/clients").glob("*/ctl"):
+                with contextlib.suppress(OSError):
+                    client.write_text("expire\n")
             return subprocess.run(words(unmount), check=False).returncode == 0
 
         wait_until("the NFS server to let go", done, tries=300)
