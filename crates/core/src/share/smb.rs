@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use super::samba::SmbShare;
+use super::samba::{SmbShare, own_shares};
 use super::{Access, OWN_SHARES, Origin, Protocol, Share, State, words};
 use crate::dataset::Sharing;
 
@@ -113,7 +113,7 @@ impl Section {
             path: self.text("path").into(),
             access: self.access(),
             origin,
-            file: (origin == Origin::Managed).then(|| OWN_SHARES.into()),
+            file: matches!(origin, Origin::Managed | Origin::Edited).then(|| OWN_SHARES.into()),
             state,
             guarded: self.text("root preexec").contains("mountpoint -q")
                 && self.on("root preexec close", false),
@@ -124,17 +124,21 @@ impl Section {
 
 /// The shares of the `effective` configuration, and those of Zino's file `own` that it lacks.
 pub(super) fn shares(effective: &str, own: &str, runs: bool) -> Vec<Share> {
+    let zino = match own_shares(own) {
+        Some(_) => Origin::Managed,
+        None => Origin::Edited,
+    };
     let own = sections(own);
     let effective = sections(effective);
     let same = |a: &Section, b: &Section| key(&a.name) == key(&b.name);
     let missing = own.iter().filter(|o| !effective.iter().any(|e| same(o, e)));
-    let missing = missing.map(|section| section.share(Origin::Managed, State::Inactive));
+    let missing = missing.map(|section| section.share(zino, State::Inactive));
     let known = effective.iter().filter(|s| s.is_storage()).map(|section| {
         // Samba merges two sections with one name, so another file shows in the values.
         let origin = match own.iter().find(|o| same(o, section)) {
             None => Origin::External,
             Some(o) if (o.text("path"), o.access()) == (section.text("path"), section.access()) => {
-                Origin::Managed
+                zino
             }
             Some(_) => Origin::Conflict,
         };
