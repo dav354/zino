@@ -7,7 +7,7 @@ use crate::messages::source;
 use zino_core::change::PropertyAction as Action;
 use zino_core::change::{PropertyChange, Row, Setting, in_subtree};
 use zino_core::dataset::{self};
-use zino_core::format::iec;
+use zino_core::format::{self, iec};
 use zino_core::query::{Query, Runner};
 use zino_core::zpool::ReadError;
 
@@ -192,6 +192,15 @@ pub(super) fn property(
         ));
     }
     Ok(plan)
+}
+
+/// A native value in its shortest exact form: sizes with units and an unset limit as `none`.
+pub(crate) fn display(setting: Setting, value: &str) -> String {
+    match value.parse() {
+        Ok(0) if !setting.inheritable() => "none".into(),
+        Ok(bytes) => format::size(bytes),
+        Err(_) => value.into(),
+    }
 }
 
 pub(crate) fn shown(setting: Setting, row: &Row) -> String {

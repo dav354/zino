@@ -4,7 +4,7 @@
 //! helper reading because `serve` cannot see the snapshot's files.
 
 pub use property::properties;
-pub(crate) use property::{readable, settable, shown, unsupported};
+pub(crate) use property::{display, readable, settable, shown, unsupported};
 
 pub(crate) mod clone;
 mod property;
@@ -209,7 +209,8 @@ impl Work {
             Self::Property(plans, None) => match plans.as_slice() {
                 [plan] => match &plan.action {
                     Action::Set(v) => {
-                        format!("set {}={v} on {}", plan.setting.name(), plan.dataset)
+                        let (name, value) = (plan.setting.name(), display(plan.setting, v));
+                        format!("set {name}={value} on {}", plan.dataset)
                     }
                     Action::Reset => format!(
                         "reset {} on {} and descendants",

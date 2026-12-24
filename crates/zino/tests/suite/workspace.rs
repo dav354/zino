@@ -824,6 +824,11 @@ async fn the_property_form_changes_only_what_the_operator_chose() {
         "{page}"
     );
 
+    // The heading is for reading, the command stays exact.
+    let (_, page) = review("property=reservation&action=set&value=500G").await;
+    assert!(page.contains("Review: set reservation=500G on demo-media/library"));
+    assert!(page.contains("zfs set -- reservation=536870912000 demo-media/library"));
+
     // Without scripts a value can be picked while Inherit stays selected.
     let (status, page) = review("property=atime&action=inherit&value=on&compression=zstd").await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{page}");

@@ -10,7 +10,7 @@ use super::field::{self, Field, Problem, listed, size};
 use super::nav::{Branch, nav};
 use super::{Frame, Step, page};
 use crate::messages::source;
-use crate::preview::shell;
+use crate::preview::{display, shell};
 use zino_core::change::{
     PropertyAction, PropertyChange, Setting, all_settings, can_rewrite, keeps_birth_times,
     rewrite_args,
@@ -75,15 +75,6 @@ struct PropertyPage<'a> {
     /// Whether the further properties are the point of the form.
     open: bool,
     problem: Option<Problem>,
-}
-
-/// `value` as the form shows it: sizes with units and an unset limit as `none`.
-fn display(setting: Setting, value: &str) -> String {
-    match setting {
-        Setting::Compression | Setting::Atime | Setting::Sync => value.into(),
-        limit if !limit.inheritable() && value == "0" => "none".into(),
-        _ => size(value),
-    }
 }
 
 /// The choice to inherit `setting`, with what it leads to.
