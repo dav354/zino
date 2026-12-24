@@ -1,6 +1,6 @@
 # 0033. Grant share changes explicitly and pass SMB passwords through Apply only
 
-**Status:** Accepted, guest probe pending; scheduled for 0.4
+**Status:** Accepted; used by the [share proposal](../../openspec/changes/share-datasets/proposal.md)
 
 ## Context
 
@@ -22,4 +22,4 @@
 
 ## Consequences
 
-SMB and Linux passwords can differ, and the interface must say so. Domain members and other password backends stay view-only. Probe in the Debian guest: input without a terminal, password policy errors, disabled accounts, process arguments and logs for the test password, and access from a second machine.
+SMB and Linux passwords can differ, and the interface must say so. Domain members and other password backends stay view-only. The [Debian guest](../../openspec/changes/share-datasets/design.md#measured) confirmed input without a terminal, access from a second machine and an unchanged Linux password. As root, `smbpasswd` accepts an empty password and ignores the minimum length, so the helper checks both.

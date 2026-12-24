@@ -52,11 +52,11 @@ An [internal checkpoint inside 0.1](tests/vm/README.md#pool-queries), not a requ
 - Implemented: [change `sync`](openspec/specs/dataset-changes/spec.md#requirement-synchronous-writes) with a warning for `disabled` ([ADR 0023](docs/decisions/0023-dataset-write-scope.md)).
 - Also implemented: [checkpoints and data errors](openspec/specs/explorer-ui/spec.md#requirement-checkpoints-and-data-errors-stand-out) stand out on the dashboard and the pool page.
 - A device query that hangs delays every page, because the inventory queries run one after another with ten seconds each. Read independent sections together and answer with the last reading meanwhile.
-- Share changes and SMB passwords need [their own grants](docs/decisions/0033-share-grants-and-smb-passwords.md). Decide in the share proposal how a dataset gets its mountpoint, because an unmounted dataset cannot be shared.
-- Unlocking a dataset mounts it, but like `zfs mount` does not bring back its `sharenfs` export. Decide in the share proposal whether Zino then also runs `zfs share`, as it already does after copying files to a new record size.
-- Samba includes, NFS exports, effective versus saved configuration, external and conflicting shares, explicit adoption previews, `sharesmb` and `sharenfs` detection, mount guards and session visibility. Native users, groups, UID/GID, POSIX ACLs and a combined dataset and share wizard.
-- Edit the NFS options of an export in a form: clients or networks, read-only, `sync`, `root_squash` and security flavour. Edit server settings such as versions and threads through `/etc/nfs.conf.d/`. Explain each option, warn about `no_root_squash` and `async`, and show the resulting line.
-- Investigate Windows Previous Versions via `shadow_copy2` and snapshot schedules. Verify the native NFS `mountpoint` guard. Offer a browser-only GitHub Pages configurator that downloads a plan with packages, commands, TOML, systemd snippets, proxy examples and OIDC redirects. Never collect host credentials online.
+- Proposed: [share datasets over SMB and NFS](openspec/changes/share-datasets/proposal.md) with owned files, a draft, access per account, SMB passwords and mount guards.
+- After that: native users and groups with UID/GID, POSIX ACLs, choosing the mountpoint of a dataset, explicit adoption previews for external shares and a combined dataset and share wizard.
+- Edit NFS server settings such as versions and threads through `/etc/nfs.conf.d/`. Show connected NFS clients.
+- SMB options for macOS clients and Time Machine, and guest access with a warning.
+- Investigate Windows Previous Versions via `shadow_copy2` and snapshot schedules. Offer a browser-only GitHub Pages configurator that downloads a plan with packages, commands, TOML, systemd snippets, proxy examples and OIDC redirects. Never collect host credentials online.
 - **Exit:** another VM mounts both protocols, tests allowed and denied access, reconnects after reboot and verifies that external configuration survives. An unmounted dataset never exposes the underlying directory.
 
 ### 0.5 — installation, maintenance and first external testers
