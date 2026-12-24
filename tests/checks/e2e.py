@@ -222,6 +222,18 @@ op=share.exports changes=1 result=done
 op=share.exports changes=2 result=done
 """),
     ),
+    "smb": Expected(
+        logged=lines("""
+op=share.connections result=done
+op=share.directory dataset=tank/media/photos result=done
+op=share.accounts result=done
+op=share.account uid=1002 action=set_password result=done
+op=share.account uid=1002 action=disable result=done
+op=share.account uid=1002 action=enable result=done
+op=share.samba changes=1 result=shares_refused
+op=share.samba changes=1 result=done
+"""),
+    ),
 }
 
 

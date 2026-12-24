@@ -144,7 +144,7 @@ test("a client sees exactly the reviewed exports", async ({ browser }) => {
   // Access ends for a client that has it mounted.
   expect(step("hold").cli.read.out).toBe("photos");
   await page.goto("/shares");
-  await button(page, "Stop exporting /mnt/media/photos").click();
+  await button(page, "Remove NFS share /mnt/media/photos").click();
   await button(page, "Review changes").click();
   await expect(difference(page)).toHaveText(
     `- /mnt/media/photos ${client}(ro,${options})`,

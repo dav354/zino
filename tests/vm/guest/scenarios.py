@@ -4,6 +4,7 @@ The Playwright file with the same name drives the steps.
 """
 
 import os
+import secrets
 import shutil
 import signal
 import subprocess
@@ -17,6 +18,7 @@ from harness import (
     POOLS,
     SEED,
     SHARES,
+    SMB_USERS,
     TOOLS,
     ZINO,
     Lab,
@@ -562,8 +564,48 @@ class Interruption(Lab):
         run("umount /usr/sbin/zfs")
 
 
-class Nfs(Lab):
-    """NFS exports, seen by a client with its own address in a network namespace."""
+class Shares(Lab):
+    """A client of this host with its own address in a network namespace."""
+
+    SERVER = "10.99.0.1"
+    CLIENT = "10.99.0.2"
+    GRANT = SHARES
+
+    def prepare(self):
+        run("ip netns add client")
+        run("ip link add zino0 type veth peer name eth0 netns client")
+        run(f"ip address add {self.SERVER}/24 dev zino0")
+        run("ip link set zino0 up")
+        for command in (f"address add {self.CLIENT}/24 dev eth0", "link set eth0 up"):
+            run(f"ip -n client {command}")
+
+    def start(self):
+        super().start()
+        self.start_helper(self.GRANT)
+
+    NAMESPACE = "nsenter --net=/run/netns/client"
+
+    def client(self, command, user="root"):
+        """What a command on the client reports. The mounts stay in this namespace."""
+        prefix = f"{self.NAMESPACE} timeout 20"
+        if user != "root":
+            prefix += f" setpriv --reuid={user} --regid={user} --init-groups"
+        result = subprocess.run(
+            [*words(prefix), *words(command)], capture_output=True, check=False
+        )
+        out = result.stdout.decode(errors="replace").strip()
+        err = result.stderr.decode(errors="replace").strip()
+        return {"exit": result.returncode, "out": out, "err": err}
+
+    def step_helper_stop(self):
+        self.stop_helper()
+
+    def finish(self):
+        run("ip netns delete client")
+
+
+class Nfs(Shares):
+    """NFS exports from the form to the client."""
 
     OWN = Path("/etc/exports.d/zino.exports")
     # OpenZFS rewrites its own file whenever it mounts or unmounts a shared filesystem.
@@ -575,8 +617,6 @@ class Nfs(Lab):
     )
     NAMES = ("photos", "locked", "native")
     EXPORTS = Path("/etc/exports")
-    SERVER = "10.99.0.1"
-    CLIENT = "10.99.0.2"
     # Never hang on an export that ended.
     MOUNT = "-t nfs4 -o soft,timeo=20,retrans=1,lookupcache=none,noac"
 
@@ -595,28 +635,7 @@ class Nfs(Lab):
         run(f"zfs create {encrypted} -o sharenfs=ro={self.CLIENT} tank/media/native")
         for name in self.NAMES:
             (MEDIA / name / "file").write_text(f"{name}\n")
-        run("ip netns add client")
-        run("ip link add zino0 type veth peer name eth0 netns client")
-        run(f"ip address add {self.SERVER}/24 dev zino0")
-        run("ip link set zino0 up")
-        for command in (f"address add {self.CLIENT}/24 dev eth0", "link set eth0 up"):
-            run(f"ip -n client {command}")
-
-    def start(self):
-        super().start()
-        self.start_helper(SHARES)
-
-    def client(self, command, user="root"):
-        """What a command on the client reports. The mounts stay in this namespace."""
-        prefix = "nsenter --net=/run/netns/client timeout 20"
-        if user != "root":
-            prefix += f" setpriv --reuid={user} --regid={user} --init-groups"
-        result = subprocess.run(
-            [*words(prefix), *words(command)], capture_output=True, check=False
-        )
-        out = result.stdout.decode(errors="replace").strip()
-        err = result.stderr.decode(errors="replace").strip()
-        return {"exit": result.returncode, "out": out, "err": err}
+        super().prepare()
 
     def step_client(self):
         """Mount each filesystem, read and write as two users, and leave again."""
@@ -663,12 +682,106 @@ class Nfs(Lab):
         with self.OWN.open("a") as file:
             file.write("# my own line\n")
 
-    def step_helper_stop(self):
-        self.stop_helper()
-
     def finish(self):
         run("systemctl stop nfs-server")
-        run("ip netns delete client")
+        super().finish()
+
+
+class Smb(Shares):
+    """Samba shares from the form to the client, as two accounts."""
+
+    MAIN = Path("/etc/samba/smb.conf")
+    OWN = Path("/etc/samba/zino.conf")
+    OWN_FILES = ("/etc/samba", str(OWN))
+    INCLUDE = f"include = {OWN}\n"
+    USERS = ("alice", "bob")
+    GRANT = SMB_USERS
+    # The browser gives it to bob.
+    WORD = "only for this guest"
+
+    def prepare(self):
+        prepare_media()
+        (MEDIA / "photos/file").write_text("photos\n")
+        run("systemctl start smbd")
+        own = secrets.token_hex(16)
+        run("smbpasswd -s -a alice", input=f"{own}\n{own}\n".encode())
+        for user, word in zip(self.USERS, (own, self.WORD), strict=True):
+            login = self.login(user)
+            login.touch(mode=0o600)
+            login.write_text(f"username = {user}\npassword = {word}\n")
+        super().prepare()
+
+    @staticmethod
+    def login(user):
+        return Path(f"/run/zino-smb-{user}")
+
+    def smb(self, user):
+        return f"smbclient //{self.SERVER}/photos -A {self.login(user)}"
+
+    def step_client(self):
+        """Read and write as each account."""
+        self.cli = {"own": self.OWN.read_text() if self.OWN.exists() else ""}
+        for user in self.USERS:
+            read = self.client([*words(self.smb(user)), "-c", "get file -"])
+            put = f"put /etc/hostname by-{user}"
+            written = self.client([*words(self.smb(user)), "-c", put])
+            self.cli[user] = {
+                "read": read["exit"] == 0 and "photos" in read["out"].splitlines(),
+                "write": written["exit"] == 0,
+                "answer": read["out"][-300:] + read["err"][-300:],
+            }
+            (MEDIA / f"photos/by-{user}").unlink(missing_ok=True)
+
+    def step_include_early(self):
+        """In the middle of [global], where it takes the settings after it along."""
+        text = self.MAIN.read_text()
+        self.MAIN.write_text(text.replace("[global]\n", f"[global]\n{self.INCLUDE}", 1))
+
+    def step_include(self):
+        """Where the page says."""
+        text = self.MAIN.read_text().replace(self.INCLUDE, "")
+        self.MAIN.write_text(text + self.INCLUDE)
+
+    def step_unmount_photos(self):
+        run("zfs unmount tank/media/photos")
+
+    def step_mount_photos(self):
+        run("zfs mount tank/media/photos")
+
+    def step_hold(self):
+        """Keep a client connected while the share ends."""
+        self.held = subprocess.Popen(
+            [*words(self.NAMESPACE), *words(self.smb("alice"))],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+        )
+        self.held.stdin.write(b"get file -\n")
+        self.held.stdin.flush()
+        time.sleep(2)
+
+    def step_held(self):
+        out, _ = self.held.communicate(b"get file -\nquit\n", timeout=30)
+        text = out.decode(errors="replace")
+        self.cli = {"reads": text.count("photos\n"), "answer": text[-600:]}
+
+    def step_stop_smbd(self):
+        run("systemctl stop smbd")
+
+    def step_restart(self):
+        run("systemctl restart smbd")
+
+    def step_edit(self):
+        with self.OWN.open("a") as file:
+            file.write("# my own line\n")
+
+    def finish(self):
+        texts = [*self.logs(), output("journalctl --no-pager")]
+        forms = (self.WORD, self.WORD.encode().hex())
+        if any(form in text for form in forms for text in texts):
+            sys.exit("Found an SMB password in a log.")
+        run("systemctl stop smbd")
+        super().finish()
 
 
 SCENARIOS = {
@@ -680,4 +793,5 @@ SCENARIOS = {
     "files": Files,
     "interruption": Interruption,
     "nfs": Nfs,
+    "smb": Smb,
 }
