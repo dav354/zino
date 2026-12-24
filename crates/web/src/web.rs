@@ -26,10 +26,10 @@ use crate::session::{IDLE, LIFETIME, Sessions};
 use crate::view::dataset::Selection;
 use crate::view::shares::PermissionRow;
 use crate::view::{self, Frame, Outcome, Panel, Shape, Site};
+use crate::workflow::accounts::Accounts;
 use crate::workflow::datasets::Pending;
 use crate::workflow::maintenance::Plan;
 use crate::workflow::plans::Plans;
-use crate::workflow::shares::Accounts;
 use crate::workflow::shares::Draft;
 use crate::workflow::{self, Problem};
 use api::{api_history, api_inventory, api_pools, api_tasks};
@@ -414,28 +414,35 @@ pub fn router<R: Runner, V: Verifier>(app: Arc<App<R, V>>) -> Router {
         )
         .route(
             "/shares/export",
-            get(shares::export_form::<R, V>).post(shares::save_export::<R, V>),
+            get(shares::exports::export_form::<R, V>).post(shares::exports::save_export::<R, V>),
         )
-        .route("/shares/export/line", post(shares::export_line::<R, V>))
-        .route("/shares/remove", post(shares::remove::<R, V>))
+        .route(
+            "/shares/export/line",
+            post(shares::exports::export_line::<R, V>),
+        )
+        .route("/shares/remove", post(shares::exports::remove::<R, V>))
         .route(
             "/shares/smb",
-            get(shares::smb_form::<R, V>).post(shares::save_smb::<R, V>),
+            get(shares::samba::smb_form::<R, V>).post(shares::samba::save_smb::<R, V>),
         )
-        .route("/shares/smb/text", post(shares::smb_text::<R, V>))
-        .route("/shares/smb/remove", post(shares::remove_smb::<R, V>))
+        .route("/shares/smb/text", post(shares::samba::smb_text::<R, V>))
+        .route(
+            "/shares/smb/remove",
+            post(shares::samba::remove_smb::<R, V>),
+        )
         .route("/shares/discard", post(shares::discard::<R, V>))
         .route("/shares/review", post(shares::review::<R, V>))
         .route(
             "/shares/directory",
-            get(shares::directory_form::<R, V>).post(shares::preview_directory::<R, V>),
+            get(shares::permissions::directory_form::<R, V>)
+                .post(shares::permissions::preview_directory::<R, V>),
         )
         .route("/accounts", get(accounts_page::<R, V>))
         .route(
             "/accounts/change",
             get(accounts::form::<R, V>).post(accounts::preview::<R, V>),
         )
-        .route("/shares/account", post(shares::preview_account::<R, V>))
+        .route("/shares/account", post(accounts::preview_account::<R, V>))
         .route("/shares/apply", post(shares::apply::<R, V>))
         .route("/changes/apply", post(datasets::apply::<R, V>))
         .route("/api/v1/metrics", get(stream::api_metrics::<R, V>))

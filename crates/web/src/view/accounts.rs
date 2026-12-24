@@ -9,7 +9,7 @@ use super::nav::{Branch, State, nav};
 use super::{Frame, Step, page};
 use crate::messages::{Kind, problem};
 use crate::workflow::Access;
-use crate::workflow::shares::Accounts;
+use crate::workflow::accounts::Accounts;
 use zino_core::accounts::PeopleAction;
 use zino_core::discovery::Discovery;
 use zino_core::reason::Reason;

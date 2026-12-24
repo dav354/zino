@@ -6,8 +6,9 @@
 
 use std::path::Path;
 
+use super::accounts::Accounts;
 use super::plans::Plans;
-use super::shares::{self, Accounts};
+use super::shares;
 use super::{Access, Change, PassphraseProblem, Problem, ask};
 use crate::messages::{self, Kind};
 use crate::preview::{self, Refusal, Refused, Work, create::create};

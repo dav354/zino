@@ -9,7 +9,7 @@ use axum::response::Response;
 use super::field::{Choice, Problem, listed};
 use super::nav::{Branch, nav};
 use super::{Frame, Step, page};
-use crate::workflow::shares::{Accounts, access_name};
+use crate::workflow::accounts::{Accounts, access_name};
 use zino_core::accounts::Names;
 use zino_core::acl::{Acl, Permissions, bits};
 use zino_core::change::Owner;

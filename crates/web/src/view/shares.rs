@@ -7,7 +7,7 @@ use axum::response::Response;
 use super::dataset::Tab;
 use super::nav::{Branch, State, nav};
 use super::{Frame, href, notice, page, unreadable};
-use crate::workflow::shares::access_name;
+use crate::workflow::accounts::access_name;
 use zino_core::accounts::Names;
 use zino_core::acl::{Acl, Permissions, bits};
 use zino_core::change::Owner;

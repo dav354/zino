@@ -5,6 +5,7 @@
 //! handlers only turn these typed results into pages. This module knows no
 //! kind of resource; each kind implements [`Change`] in its own module.
 
+pub(crate) mod accounts;
 pub(crate) mod datasets;
 pub(crate) mod disk;
 pub(crate) mod maintenance;

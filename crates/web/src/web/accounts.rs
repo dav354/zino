@@ -14,10 +14,12 @@ use crate::messages::{Kind, problem};
 use crate::view::field::Problem as FormProblem;
 use crate::view::{self, Frame, Outcome, Step};
 use crate::workflow::Problem;
-use crate::workflow::shares::{self as flow, Accounts, Pending};
+use crate::workflow::accounts::{self as flow, Accounts};
+use crate::workflow::shares::Pending;
 use zino_core::accounts::{PeopleAction, PeoplePlan};
 use zino_core::discovery::Discovery;
 use zino_core::query::Runner;
+use zino_core::share::AccountAction;
 
 impl<R: Runner, V: Verifier> App<R, V> {
     pub(super) async fn accounts(&self, found: &Discovery, frame: Frame<'_>) -> Response {
@@ -132,4 +134,67 @@ fn effect(plan: &PeoplePlan) -> Vec<String> {
             "Programs that run already keep it until they end.".into(),
         ],
     }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct AccountForm {
+    name: String,
+    action: AccountAction,
+}
+
+/// Review who can sign in over SMB; a password follows with Apply.
+pub(super) async fn preview_account<R: Runner, V: Verifier>(
+    State(app): State<Arc<App<R, V>>>,
+    session: WriteSession,
+    ValidForm(form): ValidForm<AccountForm>,
+) -> Response {
+    let mut outcome = Outcome::accounts(format!("SMB account of {}", form.name));
+    let socket = Some(session.socket.as_path());
+    let planned = flow::account(&app.runner, socket, &form.name, form.action).await;
+    let (plan, minimum) = match planned {
+        Ok(planned) => planned,
+        Err(problem) => {
+            return app
+                .refuse(session.shape, outcome, &problem, Kind::Accounts, "")
+                .await;
+        }
+    };
+    outcome.step = Some(Step::Review);
+    let name = &plan.name;
+    outcome.state = match (plan.action, plan.before) {
+        (AccountAction::SetPassword, None) => {
+            vec![format!("{name} can sign in to the shares that allow it.")]
+        }
+        (AccountAction::SetPassword, Some(false)) => {
+            vec![format!("{name} can sign in again, with the new password.")]
+        }
+        (AccountAction::SetPassword, Some(true)) => {
+            vec!["The new password replaces the present one.".into()]
+        }
+        (AccountAction::Enable, _) => {
+            vec![format!("{name} can sign in again, with the same password.")]
+        }
+        (AccountAction::Disable, _) => vec![
+            format!("{name} cannot sign in any more. Samba keeps the password."),
+            "Open connections stay until they end.".into(),
+        ],
+        (AccountAction::Remove, _) => vec![
+            format!("{name} cannot sign in any more. Samba forgets the password."),
+            "Open connections stay until they end.".into(),
+        ],
+    };
+    outcome.command = Some(plan.command());
+    outcome.message = Some("The Linux account and its password stay as they are.".into());
+    outcome.passphrase = plan.needs_password();
+    outcome.repeat_passphrase = plan.needs_password();
+    outcome.secret = ("password", minimum);
+    present(
+        &app,
+        &session,
+        outcome,
+        Pending::Account(plan, minimum),
+        None,
+    )
+    .await
 }
