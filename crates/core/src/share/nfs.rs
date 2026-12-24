@@ -68,7 +68,7 @@ fn unescape(text: &str) -> String {
     while let Some((&first, tail)) = rest.split_first() {
         let octal = tail
             .get(..3)
-            .filter(|_| first == b'\\')
+            .filter(|digits| first == b'\\' && digits.iter().all(|d| (b'0'..=b'7').contains(d)))
             .and_then(|digits| u8::from_str_radix(std::str::from_utf8(digits).ok()?, 8).ok());
         bytes.push(octal.unwrap_or(first));
         rest = if octal.is_some() { &tail[3..] } else { tail };
@@ -76,21 +76,30 @@ fn unescape(text: &str) -> String {
     String::from_utf8_lossy(&bytes).into_owned()
 }
 
-/// The part before a comment. A quoted `#` belongs to the path.
+/// The part before a comment. Within a word or quotes `#` belongs to the path.
 fn without_comment(line: &str) -> &str {
-    let mut quoted = false;
-    let end = line.find(|c| {
+    let (mut quoted, mut between) = (false, true);
+    let end = line.find(|c: char| {
         quoted ^= c == '"';
-        c == '#' && !quoted
+        let starts = std::mem::replace(&mut between, c.is_ascii_whitespace()) && !quoted;
+        c == '#' && starts
     });
     &line[..end.unwrap_or(line.len())]
 }
 
 /// Every export of a file. `exportfs` skips a line without an absolute path, and so does this.
 pub(super) fn parse(text: &str) -> Vec<(String, Vec<Client>)> {
-    let joined = text.replace("\\\n", " ");
+    // A backslash continues a line, but not a comment.
+    let joined = text.split_inclusive('\n').map(|line| {
+        let kept = without_comment(line);
+        match kept.strip_suffix("\\\n") {
+            Some(kept) => format!("{kept} "),
+            None => format!("{}\n", kept.trim_end_matches('\n')),
+        }
+    });
+    let joined: String = joined.collect();
     let lines = joined.lines().filter_map(|line| {
-        let mut words = words(without_comment(line)).into_iter();
+        let mut words = words(line).into_iter();
         let path = unescape(&words.next()?);
         let mut defaults = String::new();
         let mut clients = Vec::new();

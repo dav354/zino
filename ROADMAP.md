@@ -142,7 +142,7 @@ An [internal checkpoint inside 0.1](tests/vm/README.md#pool-queries), not a requ
 
 - **0.3:** Zino is licensed under [AGPL-3.0-or-later](LICENSE), which keeps modified versions open even when they are only offered as a service. MIT or Apache-2.0 would have allowed the widest reuse. Done: a `deny.toml` for licenses, sources and advisories, and workspace lints that require a safety comment on every `unsafe` block.
 - **0.3:** implemented: the [guest lab rebuilt in Python](openspec/specs/guest-lab/spec.md) with a prepared image and independent scenarios, before the interface changes the browser tests.
-- **0.4:** implemented: automated accessibility checks and screenshot comparisons in Playwright. Still open: fuzz the helper protocol and the native output parsers with `cargo-fuzz`; property tests cover known shapes, not arbitrary bytes from a peer.
+- **0.4:** implemented: automated accessibility checks and screenshot comparisons in Playwright, and [fuzzing](tests/README.md#fuzzing) of the helper protocol and the native output parsers; property tests cover known shapes, not arbitrary bytes from a peer. Still open: fuzz weekly in CI.
 - **0.5:** a written threat model and `SECURITY.md` before external testers. Harden both systemd units and check them with `systemd-analyze security`. CI and dependency updates are set up.
 - **First published binary:** implemented: the [release workflow](docs/decisions/0046-release-process.md) adds the licence texts of all linked crates, vendored scripts and Rust's standard library, moved from 0.9, because their licences require them with every copy.
 - **0.9:** an SBOM and dependency data embedded by `cargo-auditable`.

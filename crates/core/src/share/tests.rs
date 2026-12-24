@@ -168,6 +168,16 @@ fn every_way_to_write_an_export_is_understood() {
 }
 
 #[test]
+fn words_escapes_and_comments_end_where_exportfs_ends_them() {
+    // `xgettok` and `xskip` of nfs-utils 3.2.1.
+    let text = "/a\u{a0}b *(ro)\n/a\\+12 *(ro)\n/a#b *(ro) # all\n# no\\\n/c *(ro)\n";
+    let shares = nfs::shares(&saved(&[(EXPORTS, text)]), "");
+    let paths: Vec<_> = shares.iter().map(|share| share.path.as_str()).collect();
+    assert_eq!(paths, ["/a\u{a0}b", "/a\\+12", "/a#b", "/c"]);
+    assert!(shares.iter().all(|share| access(share) == [("*", false)]));
+}
+
+#[test]
 fn the_same_export_in_zinos_file_and_another_is_a_conflict() {
     let twice = saved(&[
         (EXPORTS, "/srv/media 10.20.0.0/24(rw)\n"),

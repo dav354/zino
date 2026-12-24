@@ -1,0 +1,200 @@
+//! Output of native commands: one line with the command, such as `zfs list`, then what it printed.
+#![no_main]
+
+use std::collections::BTreeSet;
+
+use libfuzzer_sys::{Corpus, fuzz_target};
+use serde_json::to_vec;
+use zino_core::change::{DestructiveAction, in_subtree};
+use zino_core::dataset::{self, Compare, compare};
+use zino_core::format::misleading;
+use zino_core::query::Query;
+use zino_core::zpool::parse_pools;
+use zino_core::{accounts::Names, discovery, maintenance, smart, task};
+use zino_fuzz::{GRANT, Host, block_on, grant, success};
+use zino_helper::{DatasetOp, DatasetRequest, DiskRequest, Operation, Payload, Response};
+
+fuzz_target!(|input: &[u8]| -> Corpus {
+    let Some(end) = input.iter().position(|b| *b == b'\n') else {
+        return Corpus::Reject;
+    };
+    let output = &input[end + 1..];
+    match &input[..end] {
+        b"zpool list" => pool_list(output),
+        b"zpool get" => pool_features(output),
+        b"zpool status" => pool_status(output),
+        b"zfs version" => versions(output),
+        b"zfs list" => dataset_list(output),
+        b"zfs get" => dataset_get(output),
+        b"zfs diff" => diff(output),
+        b"zfs destroy" => plan(|q| matches!(q, Query::DestroyPreview { .. }), output),
+        b"journalctl" => journal(output),
+        b"systemctl" => drop(task::units(success(output))),
+        b"getent" => names(output),
+        b"smartctl" => disk(output),
+        _ => return Corpus::Reject,
+    }
+    Corpus::Keep
+});
+
+/// Plan every kind of destroy and rollback on a host where `output` answers one query.
+fn plan(which: fn(&Query) -> bool, output: &[u8]) {
+    let host = Host::answering(which, output);
+    for action in [
+        DestructiveAction::Dataset("tank/media/private".into()),
+        DestructiveAction::Selection("tank/media@a,b".into()),
+        DestructiveAction::Rollback("tank/media@a".into()),
+        DestructiveAction::Snapshots {
+            name: "tank/media@a".into(),
+            recursive: true,
+        },
+    ] {
+        let read = |query| std::future::ready(host.answer(&query));
+        if let Ok(plan) = block_on(action.inspect(read, "tank")) {
+            assert!(plan.well_formed());
+            let dataset = action.dataset().unwrap();
+            for snapshot in plan.snapshots.iter().chain(&plan.rollback_to) {
+                assert!(in_subtree(
+                    snapshot.name.split('@').next().unwrap(),
+                    dataset
+                ));
+            }
+        }
+    }
+}
+
+fn pool_list(output: &[u8]) {
+    if let Ok(pools) = parse_pools(success(output), None) {
+        let guids: BTreeSet<_> = pools.iter().map(|pool| pool.guid).collect();
+        assert_eq!(guids.len(), pools.len());
+        assert!(!output.is_empty(), "a blank listing needs a status");
+    }
+}
+
+fn pool_features(output: &[u8]) {
+    if let Ok(pools) = discovery::pool_features(success(output), None) {
+        to_vec(&pools).unwrap();
+    }
+}
+
+fn pool_status(output: &[u8]) {
+    let topology = discovery::pool_status(success(output), None);
+    let tasks = task::pools(success(output));
+    // Both read the same document, so they agree on whether it is one and on its pools.
+    assert_eq!(topology.as_ref().err(), tasks.as_ref().err());
+    if parse_pools(success(b""), Some(success(output))).is_ok() {
+        assert!(tasks.as_ref().is_ok_and(|pools| pools.is_empty()));
+    }
+    let (Ok(topology), Ok(tasks)) = (topology, tasks) else {
+        return;
+    };
+    to_vec(&topology).unwrap();
+    assert_eq!(topology.pools.len() + topology.errors.len(), tasks.len());
+    for (name, pool) in tasks {
+        let observed = maintenance::observe(success(output), &name);
+        assert_eq!(observed.is_ok(), pool.is_ok());
+        if let Ok(pool) = pool {
+            to_vec(&pool.tasks).unwrap();
+            assert_eq!(observed.unwrap().unwrap().guid, pool.guid.to_string());
+            if let Some(root) = topology.pools.get(&name) {
+                assert_eq!(root.guid, pool.guid);
+            }
+        }
+    }
+}
+
+fn versions(output: &[u8]) {
+    let versions = discovery::versions(success(output));
+    for version in [&versions.userland, &versions.module].into_iter().flatten() {
+        assert!(version.starts_with("zfs-") && version.is_ascii());
+    }
+}
+
+fn dataset_list(output: &[u8]) {
+    if let Ok(listed) = dataset::list(success(output)) {
+        to_vec(&listed).unwrap();
+        let guids: BTreeSet<_> = listed.values().map(|dataset| dataset.guid).collect();
+        assert_eq!(guids.len(), listed.len());
+        assert!(listed.keys().all(|name| !name.contains('@')));
+    }
+    for recursive in [false, true] {
+        if let Ok(found) = dataset::snapshots(success(output), GRANT, recursive) {
+            for name in found.keys() {
+                let parent = dataset::SnapshotName::parse(name).unwrap().dataset();
+                assert!(parent.as_str() == GRANT || recursive && parent.within(GRANT));
+            }
+        }
+    }
+    let _ = dataset::snapshot_guids(success(output), GRANT);
+    plan(|q| matches!(q, Query::SnapshotState { .. }), output);
+    plan(|q| matches!(q, Query::Bookmarks(_)), output);
+}
+
+fn dataset_get(output: &[u8]) {
+    if let Ok(properties) = dataset::properties(success(output), None) {
+        to_vec(&properties).unwrap();
+    }
+    if let Ok(mut settable) = dataset::settable(success(output)) {
+        let _ = dataset::add_default_quotas(&mut settable, success(output));
+    }
+    if let Ok(keys) = dataset::keys(success(output), "tank") {
+        assert!(keys.keys().all(|name| in_subtree(name, "tank")));
+    }
+    let _ = dataset::sharing(success(output));
+    let _ = dataset::all_properties(success(output), GRANT);
+    let _ = dataset::volume_block_size(success(output), GRANT, 11);
+    plan(|q| matches!(q, Query::Origin(_)), output);
+    let host = Host::answering(|q| matches!(q, Query::Dependencies(_)), output);
+    let listed = dataset::list(host.answer(&Query::DatasetList).capture());
+    let _ = block_on(dataset::observe_dependencies(&host, &listed, GRANT));
+}
+
+/// What the helper may answer to `request` fits the reply limit, and `serve` believes it.
+fn deliverable(request: &impl Operation, payload: Payload) {
+    let response = Response {
+        read_only: false,
+        reason: None,
+        payload,
+    };
+    assert!((to_vec(&response).unwrap().len() as u64) < request.reply_limit());
+    assert!(request.evidence(response).is_some());
+}
+
+fn diff(output: &[u8]) {
+    if let Ok(found) = compare::parse(success(output), "/mnt/media") {
+        let shown = found.entries.iter().map(|entry| entry.label());
+        assert!(!shown.into_iter().any(|label| label.chars().any(misleading)));
+        let input = Compare {
+            from: "tank/media@a".into(),
+            to: None,
+        };
+        let request = DatasetRequest::new(grant(), DatasetOp::Compare(input));
+        deliverable(&request, Payload::Comparison(found));
+    }
+}
+
+fn disk(output: &[u8]) {
+    if let Some(smart) = smart::parse(output) {
+        deliverable(&DiskRequest::new("tank", 2), Payload::Smart(smart));
+    }
+}
+
+fn journal(output: &[u8]) {
+    if let Ok(entries) = task::history(success(output), success(output)) {
+        to_vec(&entries).unwrap();
+        assert!(entries.is_sorted_by_key(|entry| entry.time));
+        let mut texts = entries
+            .iter()
+            .flat_map(|entry| [&entry.unit, &entry.pool])
+            .flatten();
+        assert!(!texts.any(|text| text.contains(char::is_control)));
+    }
+}
+
+fn names(output: &[u8]) {
+    if let Ok(names) = Names::parse(success(output)) {
+        let people = names.people();
+        assert!(people.is_sorted_by(|a, b| a < b));
+        assert!(people.iter().all(|id| names.name(*id).is_some()));
+    }
+}
