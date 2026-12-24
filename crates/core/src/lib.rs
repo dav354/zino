@@ -11,6 +11,7 @@ pub mod maintenance;
 mod proptests;
 pub mod query;
 pub mod reason;
+pub mod redundancy;
 pub mod secret;
 pub mod share;
 pub mod smart;

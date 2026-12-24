@@ -236,6 +236,9 @@ struct Status {
     state: String,
     #[serde(deserialize_with = "unique_objects")]
     vdevs: BTreeMap<String, Vdev>,
+    /// Read again and checked as a task; here it only says whether a resilver runs.
+    #[serde(default)]
+    scan_stats: serde_json::Value,
     #[serde(flatten)]
     beside: Beside<Vdev>,
 }
@@ -260,6 +263,18 @@ pub struct Vdev {
     pub read_errors: Option<String>,
     pub write_errors: Option<String>,
     pub checksum_errors: Option<String>,
+    /// Bytes a scrub or resilver wrote to this disk. The number stays when it ends.
+    #[serde(default, skip_serializing)]
+    scan_processed: Option<String>,
+    /// The disk waits for the resilver after the current one.
+    #[serde(default, skip_serializing)]
+    resilver_deferred: Option<String>,
+    /// A disk that does not hold all its data yet.
+    #[serde(skip)]
+    pub behind: bool,
+    /// On the root: whether a resilver or rebuild runs.
+    #[serde(skip)]
+    pub resilvering: bool,
     #[serde(default, deserialize_with = "unique_objects")]
     pub vdevs: BTreeMap<String, Vdev>,
 }
@@ -273,6 +288,21 @@ impl Vdev {
             "ONLINE" | "DEGRADED" | "AVAIL" | "INUSE"
         );
         self.path.as_deref().filter(|_| open)
+    }
+
+    /// The GUIDs of the disks below this device that ZFS has open.
+    pub fn readable(&self) -> BTreeSet<u64> {
+        let below = self.vdevs.values().flat_map(Self::readable);
+        let own = (self.vdev_type == "disk" && self.open_path().is_some()).then_some(self.guid);
+        below.chain(own).collect()
+    }
+
+    fn mark_behind(&mut self, resilver: bool) {
+        let written = resilver && self.scan_processed.is_some();
+        self.behind = self.vdevs.is_empty() && (written || self.resilver_deferred.is_some());
+        for child in self.vdevs.values_mut() {
+            child.mark_behind(resilver);
+        }
     }
 
     /// The disk below this device with the decimal `guid`.
@@ -348,6 +378,12 @@ fn pool_root(name: &str, mut status: Status, guids: &mut BTreeSet<u64>) -> Resul
             }
         }
     }
+    let resilver =
+        status.scan_stats["function"] == "RESILVER" && status.scan_stats["state"] == "SCANNING";
+    let rebuilds = status.scan_stats["rebuild_stats"].as_object();
+    let rebuild = rebuilds.is_some_and(|all| all.values().any(|one| one["state"] == "ACTIVE"));
+    root.mark_behind(resilver);
+    root.resilvering = resilver || rebuild;
     // The root VDEV can stay ONLINE while the pool is SUSPENDED.
     root.state = status.state;
     if root.state.trim().is_empty() {
