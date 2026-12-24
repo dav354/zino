@@ -10,7 +10,7 @@ use super::field::{self, Field, Problem, block_sizes, choices, size};
 use super::nav::{Branch, nav};
 use super::{Frame, Step, page};
 use crate::preview::create::{PRESETS, Preset};
-use zino_core::change::{DEFAULT_VOLBLOCKSIZE, SETTINGS, Setting};
+use zino_core::change::{DEFAULT_VOLBLOCKSIZE, SETTINGS, Setting, largest_recordsize};
 use zino_core::dataset::Settable;
 use zino_core::discovery::Discovery;
 use zino_core::format;
@@ -57,12 +57,12 @@ struct CreatePage<'a> {
     problem: Option<Problem>,
 }
 
-fn field(setting: Setting, input: &Input, parent: Option<&Settable>) -> Field {
+fn field(setting: Setting, input: &Input, parent: Option<&Settable>, largest: u64) -> Field {
     let value = input.values.get(&setting).cloned().unwrap_or_default();
     let inherited = parent
         .and_then(|p| p.values.get(&setting))
         .map_or("unknown", |p| p.value.as_str());
-    let options = field::options(setting);
+    let options = field::options(setting, largest);
     let (value, choices) = if options.is_empty() {
         (size(&value), Vec::new())
     } else {
@@ -120,10 +120,11 @@ pub(crate) fn create(
         .into_iter()
         .filter(|s| s.applies(volume))
         .partition::<Vec<_>, _>(|s| matches!(s, Setting::Compression | Setting::Quota));
+    let largest = largest_recordsize(found, &input.dataset);
     let fields = |settings: Vec<Setting>| {
         settings
             .into_iter()
-            .map(|s| field(s, input, parent))
+            .map(|s| field(s, input, parent, largest))
             .collect()
     };
     let (common, advanced) = (fields(common), fields(advanced));

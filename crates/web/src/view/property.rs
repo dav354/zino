@@ -13,7 +13,7 @@ use crate::messages::source;
 use crate::preview::{display, shell};
 use zino_core::change::{
     PropertyAction, PropertyChange, Setting, all_settings, can_rewrite, keeps_birth_times,
-    rewrite_args,
+    largest_recordsize, rewrite_args,
 };
 use zino_core::dataset::{DatasetKind, Settable, Source};
 use zino_core::discovery::Discovery;
@@ -96,6 +96,7 @@ fn focused(
     values: &Settable,
     input: &Input,
     setting: Setting,
+    largest: u64,
 ) -> Option<Focused> {
     let now = values.values.get(&setting)?;
     let dataset = input.dataset.as_str();
@@ -117,7 +118,7 @@ fn focused(
         Some(PropertyAction::Set(value)) => value.clone(),
         _ => input.unused.clone().unwrap_or_else(|| now.value.clone()),
     };
-    let options = field::options(setting);
+    let options = field::options(setting, largest);
     let (value, choices) = match options.is_empty() {
         true => (display(setting, &value), Vec::new()),
         false => (value.clone(), listed(&value, options)),
@@ -157,12 +158,13 @@ fn other(
     values: &Settable,
     input: &Input,
     setting: Setting,
+    largest: u64,
 ) -> Option<Field> {
     let now = values.values.get(&setting)?;
     let dataset = input.dataset.as_str();
     let value = input.others.get(&setting).cloned().unwrap_or_default();
     let keep = format!("No change, {}", display(setting, &now.value));
-    let options = field::options(setting);
+    let options = field::options(setting, largest);
     let (choices, placeholder) = if options.is_empty() {
         (Vec::new(), keep)
     } else {
@@ -256,13 +258,14 @@ pub(crate) fn property(
     values: &Settable,
     problem: Option<Problem>,
 ) -> Response {
+    let largest = largest_recordsize(found, &input.dataset);
     let others: Vec<_> = all_settings()
         .filter(|setting| Some(*setting) != input.focused)
-        .filter_map(|setting| other(settable, values, input, setting))
+        .filter_map(|setting| other(settable, values, input, setting, largest))
         .collect();
     let focused = input
         .focused
-        .and_then(|setting| focused(settable, values, input, setting));
+        .and_then(|setting| focused(settable, values, input, setting, largest));
     frame.path = href(&input.dataset, input.focused);
     let page_data = PropertyPage {
         nav: nav(found, Some(&input.dataset), false),

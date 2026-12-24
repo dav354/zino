@@ -9,7 +9,7 @@ use super::directory::writable;
 use super::{Setting, Target, in_subtree};
 use crate::acl::Permissions;
 use crate::dataset::{self, AllProperties, Source, valid_name};
-use crate::discovery::{PoolFeatures, Versions, pool_features, versions};
+use crate::discovery::{PoolFeatures, Versions, pool_features, pool_flag, versions};
 use crate::query::{Query, Run};
 use crate::zpool::ReadError;
 
@@ -85,12 +85,8 @@ pub fn can_rewrite(versions: &Versions) -> bool {
 
 /// Whether the pool of `dataset` can keep the birth times of rewritten blocks.
 pub fn keeps_birth_times(features: &BTreeMap<u64, PoolFeatures>, dataset: &str) -> bool {
-    let pool = dataset.split('/').next();
-    features
-        .values()
-        .find(|features| Some(features.name.as_str()) == pool)
-        .and_then(|features| features.flags.get(PHYSICAL_REWRITE))
-        .is_some_and(|state| state == "enabled" || state == "active")
+    let state = pool_flag(features, dataset, PHYSICAL_REWRITE);
+    matches!(state, Some("enabled" | "active"))
 }
 
 /// The arguments that rewrite every file below `at`, without other filesystems mounted there.

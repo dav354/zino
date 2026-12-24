@@ -313,9 +313,7 @@ impl Root for System {
     }
 
     async fn max_recordsize(&self) -> Option<u64> {
-        // A sysfs read does not block.
-        let text = std::fs::read_to_string(host::MAX_RECORDSIZE).ok()?;
-        text.strip_suffix('\n')?.parse().ok()
+        OpenZfs.max_recordsize()
     }
 }
 

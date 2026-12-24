@@ -78,6 +78,11 @@ The explorer SHALL preview one or several property changes of one dataset togeth
 - **WHEN** the operator previews `atime=off` or a supported `recordsize` on a filesystem
 - **THEN** the preview explains the effect on future reads or newly created files respectively, and apply verifies the native value and source
 
+#### Scenario: Offer large records
+
+- **WHEN** the host allows records of 16M and the pool has `large_blocks`
+- **THEN** every form offers sizes up to 16M; without the feature it stops at 128K, and with an unreadable host limit at 1M
+
 #### Scenario: Set or clear space limits
 
 - **WHEN** an operator sets a quota or reservation or clears it with `none`

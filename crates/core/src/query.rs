@@ -335,6 +335,10 @@ pub trait Runner: Send + Sync + 'static {
     fn servers(&self) -> Servers {
         Servers::default()
     }
+    /// The largest record size that the module allows, if it says so.
+    fn max_recordsize(&self) -> Option<u64> {
+        None
+    }
     /// The files that define shares.
     fn share_files(&self) -> impl Future<Output = Files> + Send {
         std::future::ready(Files::default())
@@ -354,6 +358,9 @@ impl<T: Runner> Runner for std::sync::Arc<T> {
     }
     fn servers(&self) -> Servers {
         (**self).servers()
+    }
+    fn max_recordsize(&self) -> Option<u64> {
+        (**self).max_recordsize()
     }
     fn share_files(&self) -> impl Future<Output = Files> + Send {
         (**self).share_files()

@@ -25,6 +25,8 @@ pub struct Discovery {
     pub properties: Result<BTreeMap<String, DatasetProperties>, ReadError>,
     /// Whether there is anything to say about shares.
     pub servers: Servers,
+    /// What the module allows, if it says so.
+    pub max_recordsize: Option<u64>,
     /// Last successful reading of each section that failed this time.
     pub stale: Sections,
 }
@@ -172,8 +174,21 @@ pub async fn discover(runner: &impl Runner) -> Discovery {
         datasets,
         properties,
         servers: runner.servers(),
+        max_recordsize: runner.max_recordsize(),
         stale: Sections::default(),
     }
+}
+
+/// The state of `feature` on the pool of `dataset`, if both are listed.
+pub fn pool_flag<'a>(
+    features: &'a BTreeMap<u64, PoolFeatures>,
+    dataset: &str,
+    feature: &str,
+) -> Option<&'a str> {
+    let pool = dataset.split('/').next();
+    let mut pools = features.values();
+    let found = pools.find(|features| Some(features.name.as_str()) == pool)?;
+    found.flags.get(feature).map(String::as_str)
 }
 
 #[derive(Deserialize)]

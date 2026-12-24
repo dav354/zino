@@ -26,7 +26,7 @@ pub const TIMEOUT: Duration = Duration::from_secs(10);
 pub const MAX_OUTPUT: usize = 4 << 20;
 const SMARTCTL: &str = "/usr/sbin/smartctl";
 /// Read by the helper before a large record size; not a [`Query`].
-pub const MAX_RECORDSIZE: &str = "/sys/module/zfs/parameters/zfs_max_recordsize";
+const MAX_RECORDSIZE: &str = "/sys/module/zfs/parameters/zfs_max_recordsize";
 
 /// The real user and group ID of this process.
 pub fn ids() -> (u32, u32) {
@@ -69,6 +69,12 @@ impl Runner for OpenZfs {
             smb: there(query::SMBD),
             nfs: there(query::EXPORTFS),
         }
+    }
+
+    fn max_recordsize(&self) -> Option<u64> {
+        // A sysfs read does not block.
+        let text = std::fs::read_to_string(MAX_RECORDSIZE).ok()?;
+        text.strip_suffix('\n')?.parse().ok()
     }
 
     async fn share_files(&self) -> Files {

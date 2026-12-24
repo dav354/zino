@@ -1,7 +1,8 @@
 //! Explicit values, inheritance and recursive resets.
 
-use super::{LARGE_BLOCK, MAX_RECORDSIZE, in_subtree};
+use super::{LARGE_BLOCK, MAX_RECORDSIZE, USUAL_RECORDSIZE, in_subtree};
 use crate::dataset::{Settable, Source, valid_name};
+use crate::discovery::{Discovery, pool_flag};
 use crate::format::size_bytes;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -109,6 +110,17 @@ impl Setting {
             }
             _ => None,
         }
+    }
+}
+
+/// The largest record size that this host and the pool of `dataset` allow.
+pub fn largest_recordsize(found: &Discovery, dataset: &str) -> u64 {
+    let host = found.max_recordsize.unwrap_or(USUAL_RECORDSIZE);
+    let features = found.features.as_ref().ok();
+    let large = features.and_then(|all| pool_flag(all, dataset, "feature@large_blocks"));
+    match large {
+        Some("enabled" | "active") | None => host.min(MAX_RECORDSIZE),
+        Some(_) => LARGE_BLOCK,
     }
 }
 

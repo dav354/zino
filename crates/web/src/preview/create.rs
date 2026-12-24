@@ -1,5 +1,6 @@
 //! Creation presets propose form values; only the operator's final choices reach the helper.
 
+use super::files::shown;
 use super::{Refusal, Refused, Work, missing, read_failed, refuse, source, unsupported};
 use zino_core::change::{Create, DEFAULT_VOLBLOCKSIZE, Setting, Target, Volume};
 use zino_core::dataset::{self, DatasetKind};
@@ -143,8 +144,8 @@ pub(super) fn effect(plan: &Create, preset: Preset) -> Vec<String> {
         );
     }
     for (setting, value) in &plan.properties {
-        let value = match (setting, value.as_str()) {
-            (Setting::Recordsize, "1048576") => "1M (1048576 bytes)",
+        let value = match setting {
+            Setting::Recordsize => &format!("{} ({value} bytes)", shown(value)),
             _ => value,
         };
         lines.push(format!("{}={value} (Local)", setting.name()));

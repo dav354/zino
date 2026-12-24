@@ -1084,3 +1084,22 @@ async fn a_pool_review_leads_back_to_its_pool() {
         "{review}"
     );
 }
+
+#[tokio::test]
+async fn record_sizes_end_where_the_host_does() {
+    let site = Site::open().await;
+    let offered = async |uri: &str| {
+        let (status, page) = site.get(uri).await;
+        assert_eq!(status, StatusCode::OK, "{uri}: {page}");
+        ["8388608", "16777216", "33554432"].map(|size| page.contains(&format!(r#"value="{size}""#)))
+    };
+    let edit = "/changes/property?property=recordsize&dataset=";
+    assert_eq!(
+        offered(&format!("{edit}demo-media/photos")).await,
+        [true, true, false]
+    );
+    assert_eq!(
+        offered("/changes/create?dataset=demo-media").await,
+        [true, true, false]
+    );
+}

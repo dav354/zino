@@ -134,6 +134,10 @@ impl Runner for Nas {
         }
     }
 
+    fn max_recordsize(&self) -> Option<u64> {
+        Some(16 << 20)
+    }
+
     async fn share_files(&self) -> Files {
         let state = self.state();
         let own_shares = state.samba.own.clone().unwrap_or_default();
