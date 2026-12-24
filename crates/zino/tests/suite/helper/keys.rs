@@ -195,6 +195,30 @@ async fn every_key_change_confirms_each_step_before_the_next() {
 }
 
 #[tokio::test]
+async fn an_unlocked_filesystem_is_shared_again() {
+    for (ok, reason) in [(true, None), (false, Some(Reason::NotShared))] {
+        let steps: &[(bool, Edit)] = &[(true, loaded), (true, mounted), (ok, unchanged)];
+        let share = |doc: &mut Value| set_source(doc, ENCRYPTED, "sharenfs", "on", "LOCAL", "-");
+        let (root, body) = prepared("load", LOCKED, steps);
+        root.edit(key_query(), share);
+        for step in root.steps.lock().unwrap().iter_mut() {
+            let Run::Success { stdout, .. } = &mut step.readings[0].1 else {
+                unreachable!()
+            };
+            let mut doc = serde_json::from_slice(stdout).unwrap();
+            share(&mut doc);
+            *stdout = serde_json::to_vec(&doc).unwrap();
+        }
+        let mut request: Value = serde_json::from_slice(&body).unwrap();
+        request["op"]["key"]["plan"]["before"]["mount"]["shared"] = json!(true);
+        let body = serde_json::to_vec(&request).unwrap();
+        let response = helper::handle(&root, false, &granted(Some(&media())), &body).await;
+        assert_eq!(response.reason, reason);
+        assert_eq!(ran(&root), ["load-key", "mount", "share"]);
+    }
+}
+
+#[tokio::test]
 async fn only_the_key_command_receives_the_passphrase() {
     let (root, body) = prepared("load", LOCKED, &[(true, loaded), (true, mounted)]);
     let response = helper::handle(&root, false, &granted(Some(&media())), &body).await;

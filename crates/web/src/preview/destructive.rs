@@ -2,18 +2,20 @@
 
 use super::{Refusal, Refused, Work, read_failed, refuse};
 use zino_core::change::{Destructive, DestructiveAction, DestructiveBlocked};
+use zino_core::dataset;
 use zino_core::format::iec;
-use zino_core::query::Runner;
+use zino_core::query::{Query, Runner};
+use zino_core::reason::Reason;
+use zino_core::share;
 
 pub(crate) async fn preview(
     runner: &impl Runner,
     action: &DestructiveAction,
     grant: &str,
 ) -> Result<Work, Refusal> {
-    action
+    let plan = action
         .inspect(|query| runner.run(query), grant)
         .await
-        .map(Work::Destructive)
         .map_err(|why| {
             let mut refusal = match why {
                 DestructiveBlocked::Invalid => refuse(
@@ -35,7 +37,22 @@ pub(crate) async fn preview(
             };
             refusal.heading = format!("Review: {}", action.label());
             refusal
-        })
+        })?;
+    if let DestructiveAction::Dataset(name) = action {
+        let listed = runner.run(Query::DatasetList).await;
+        let datasets = dataset::list(listed.capture()).map_err(|e| read_failed("datasets", e))?;
+        if share::exported(&runner.share_files().await, &datasets, name) {
+            return Err(Refusal {
+                heading: format!("Review: {}", action.label()),
+                reason: Some(Reason::Shared),
+                ..refuse(
+                    Refused::Conflict,
+                    format!("Zino shares {name}. Remove its share first. Nothing was planned."),
+                )
+            });
+        }
+    }
+    Ok(Work::Destructive(plan))
 }
 
 pub(super) fn effect(plan: &Destructive) -> Vec<String> {

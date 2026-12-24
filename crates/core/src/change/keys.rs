@@ -238,6 +238,11 @@ impl KeyPlan {
             && self.before.mount.as_ref().is_some_and(KeyMount::mountable)
     }
 
+    /// Whether `sharenfs` or `sharesmb` takes effect with the mount.
+    pub fn share(&self) -> bool {
+        self.mount() && self.before.mount.as_ref().is_some_and(|m| m.shared)
+    }
+
     pub fn unmount(&self) -> bool {
         self.action == KeyAction::Unload && self.before.mount.as_ref().is_some_and(|m| m.mounted)
     }

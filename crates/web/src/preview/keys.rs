@@ -35,7 +35,9 @@ pub(super) fn commands(plan: &KeyPlan) -> String {
         args.splice(1..1, ["-L".into(), "file://<validated key file>".into()]);
     }
     let native = shell(&args);
-    if plan.mount() {
+    if plan.share() {
+        format!("{native}\n{}\n{}", command("mount"), command("share"))
+    } else if plan.mount() {
         format!("{native}\n{}", command("mount"))
     } else if plan.unmount() {
         format!("{}\n{native}", command("unmount"))
@@ -46,6 +48,7 @@ pub(super) fn commands(plan: &KeyPlan) -> String {
 
 pub(super) fn effect(plan: &KeyPlan) -> Vec<String> {
     let state = match plan.action {
+        KeyAction::Load if plan.share() => "locked → key loaded, filesystem mounted and shared",
         KeyAction::Load if plan.mount() => "locked → key loaded and filesystem mounted",
         KeyAction::Load => "locked → key loaded (no mount)",
         KeyAction::Unload if plan.unmount() => "mounted → unmounted and locked",
