@@ -158,8 +158,17 @@ pub(super) async fn api_metric_history<R: Runner, V: Verifier>(
     let Ok(Path(range)) = range else {
         return unknown_range();
     };
-    let devices = query.as_deref() == Some("devices");
-    let report = app.metrics.history().report(range, unix_now(), devices);
+    // `devices` asks for all of them, `devices=sda,sdb` for these.
+    let names = query.as_deref().and_then(|query| {
+        let (key, names) = query.split_once('=').unwrap_or((query, ""));
+        (key == "devices").then(|| names.split(',').filter(|name| !name.is_empty()).collect())
+    });
+    let wanted = |device: &str| {
+        names
+            .as_ref()
+            .is_some_and(|names: &Vec<_>| names.is_empty() || names.contains(&device))
+    };
+    let report = app.metrics.history().report(range, unix_now(), wanted);
     Json(report).into_response()
 }
 
