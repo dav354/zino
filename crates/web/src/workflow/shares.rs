@@ -304,6 +304,7 @@ impl Change for Pending {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use zino_core::dataset::{Property, Source};
 
     #[test]
     fn a_change_made_during_apply_stays_in_the_draft() {
@@ -327,5 +328,56 @@ mod tests {
         assert_eq!(draft.wanted("/srv"), Some(Some(export(true))));
         draft.clear();
         assert_eq!(draft.len(), 0);
+    }
+
+    #[test]
+    fn a_host_tells_what_is_mounted_and_saved() {
+        let filesystem = |at: &str, mounted| Dataset {
+            guid: 7,
+            used_bytes: 0,
+            available_bytes: 0,
+            referenced_bytes: 0,
+            kind: DatasetKind::Filesystem {
+                mounted,
+                mountpoint: Property {
+                    value: at.into(),
+                    source: Source::Default,
+                },
+            },
+        };
+        let export = |path: &str| Export {
+            path: path.into(),
+            clients: vec![share::Access {
+                who: "*".into(),
+                write: false,
+            }],
+            asynchronous: false,
+            trust_root: false,
+            descendants: false,
+        };
+        let own = share::write_exports(&[export("/srv"), export("/srv-old")]);
+        let host = Host {
+            files: Files {
+                exports: Ok(vec![(OWN_EXPORTS.into(), own)]),
+                ..Files::default()
+            },
+            datasets: BTreeMap::from([
+                ("a".into(), filesystem("/", true)),
+                ("b".into(), filesystem("/srv", true)),
+                ("b/in".into(), filesystem("/srv/in", true)),
+                ("b/off".into(), filesystem("/srv/off", false)),
+                ("c".into(), filesystem("/srv-old", true)),
+                ("d".into(), filesystem("legacy", true)),
+            ]),
+            native: BTreeMap::new(),
+        };
+        assert_eq!(host.mounted("b").ok(), Some(("/srv".into(), 7)));
+        for name in ["b/off", "d", "none"] {
+            assert!(host.mounted(name).is_err(), "{name}");
+        }
+        assert_eq!(host.saved("/srv-old"), Some(export("/srv-old")));
+        assert_eq!(host.saved("/srv/in"), None);
+        assert_eq!(host.below("/srv"), ["b/in"]);
+        assert_eq!(host.below("/"), ["b", "b/in", "c"]);
     }
 }

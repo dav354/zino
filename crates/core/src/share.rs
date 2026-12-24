@@ -239,13 +239,13 @@ fn add_unshared(
     }
 }
 
-/// Where a filesystem is or would be mounted by OpenZFS.
+/// Where a filesystem is or would be mounted, or a word such as `none`.
 fn place(dataset: &Dataset) -> Option<(&str, bool)> {
     match &dataset.kind {
         DatasetKind::Filesystem {
             mounted,
             mountpoint,
-        } if mountpoint.value.starts_with('/') => Some((&mountpoint.value, *mounted)),
+        } => Some((&mountpoint.value, *mounted)),
         _ => None,
     }
 }

@@ -359,7 +359,9 @@ async fn read(pipe: Option<impl AsyncRead + Unpin>, limit: usize) -> Read {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs::Permissions;
     use std::os::fd::AsFd;
+    use std::os::unix::fs::PermissionsExt;
 
     #[tokio::test]
     async fn a_stop_lets_the_command_end_itself() {
@@ -393,5 +395,42 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
         // Neither is there until someone writes one.
         assert_eq!(exports(&main, &dir).unwrap()[0].1, "");
+    }
+
+    #[tokio::test]
+    async fn unreadable_places_are_told_apart() {
+        let dir = std::env::temp_dir().join(format!("zino-places-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mode = |path: &Path, mode| {
+            std::fs::set_permissions(path, Permissions::from_mode(mode)).unwrap();
+        };
+        let (file, closed) = (dir.join("file"), dir.join("closed"));
+        std::fs::create_dir_all(closed.join("inner")).unwrap();
+        let size = |size| std::fs::write(&file, "x".repeat(size)).unwrap();
+        size(MAX_OUTPUT);
+        assert_eq!(text(&file).map(|text| text.len()), Ok(MAX_OUTPUT));
+        size(MAX_OUTPUT + 1);
+        assert_eq!(text(&file), Err(ReadError::Truncated));
+        assert_eq!(text(&dir), Err(ReadError::InvalidOutput));
+        assert_eq!(
+            exports(&dir.join("none"), &file),
+            Err(ReadError::InvalidOutput)
+        );
+
+        let owner = |path: &Path| OpenZfs.owner(path.to_string_lossy().into_owned());
+        mode(&dir, 0o1750);
+        assert_eq!(owner(&dir).await.unwrap().mode, 0o1750);
+        for path in [&file, &dir.join("none")] {
+            assert_eq!(owner(path).await, Err(ReadError::Unavailable));
+        }
+        // Nothing is closed to root.
+        if !rustix::process::geteuid().is_root() {
+            mode(&closed, 0);
+            assert_eq!(text(&closed.join("file")), Err(ReadError::Denied));
+            assert_eq!(exports(&file, &closed), Err(ReadError::Denied));
+            assert_eq!(owner(&closed.join("inner")).await, Err(ReadError::Denied));
+            mode(&closed, 0o700);
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

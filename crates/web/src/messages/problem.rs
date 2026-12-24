@@ -223,4 +223,22 @@ mod tests {
             Outcome::Failed
         );
     }
+
+    #[test]
+    fn a_missing_helper_names_the_command_for_the_kind_of_change() {
+        let told = |kind, target| access(&Access::NotRunning, kind, target);
+        assert!(told(Kind::Maintenance, "").contains("`sudo zino helper`"));
+        let shares = told(Kind::Shares, "tank/media");
+        assert!(
+            shares.contains(
+                "To change shares, start `sudo zino helper --datasets tank/media --shares`"
+            )
+        );
+        assert!(told(Kind::Shares, "").contains("--datasets DATASET --shares"));
+        let dataset = told(Kind::Snapshot, "tank/media");
+        assert!(
+            dataset
+                .contains("To change this dataset, start `sudo zino helper --datasets tank/media`")
+        );
+    }
 }

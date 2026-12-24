@@ -188,3 +188,34 @@ pub(crate) fn shares(
     };
     page(StatusCode::OK, &page_data)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_share_without_its_filesystem_never_looks_active() {
+        let shown = |saved, guarded, mounted| {
+            state(&Share {
+                protocol: Protocol::Nfs,
+                name: "/srv".into(),
+                path: "/srv".into(),
+                access: Vec::new(),
+                origin: Origin::Managed,
+                file: None,
+                state: saved,
+                guarded,
+                dataset: Some(("tank".into(), mounted)),
+            })
+            .text
+        };
+        use share::State::{Active, Inactive};
+        assert_eq!(shown(Active, true, true), "Active");
+        assert_eq!(shown(Active, true, false), "Not mounted");
+        assert_eq!(
+            shown(Active, false, false),
+            "Not mounted, directory exposed"
+        );
+        assert_eq!(shown(Inactive, false, false), "Not active");
+    }
+}

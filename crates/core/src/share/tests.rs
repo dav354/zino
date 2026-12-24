@@ -78,6 +78,13 @@ fn a_hand_edit_of_the_own_file_is_not_called_managed() {
 }
 
 #[test]
+fn one_file_server_is_enough_to_show_shares() {
+    let servers = |smb, nfs| Servers { smb, nfs };
+    assert!(servers(true, false).any() && servers(false, true).any());
+    assert!(!servers(false, false).any());
+}
+
+#[test]
 fn the_number_of_threads_tells_whether_the_server_runs() {
     assert!(nfsd_runs("rc 0 0 0\nth 16 0 0.000\n"));
     assert!(!nfsd_runs("rc 0 0 0\nth 0 0 0.000\n"));
@@ -113,6 +120,19 @@ fn every_way_to_write_an_export_is_understood() {
     );
     assert_eq!(access(&shares[1]), [("*", false)]);
     assert_eq!(access(&shares[2]), [("*", true)]);
+    let state = |saved_as: &str, active: &str| {
+        let shares = nfs::shares(&saved(&[(EXPORTS, saved_as)]), active);
+        shares[0].state
+    };
+    // The options of a client count after the defaults of the line.
+    let line = "/a -async,no_root_squash,all_squash *(sync,root_squash,no_all_squash)\n";
+    assert_eq!(state(line, "/a\t*(ro)\n"), State::Active);
+    let twice = "/a *(sec=sys:krb5:sys)\n";
+    assert_eq!(state(twice, "/a\t*(ro,sec=sys:krb5)\n"), State::Active);
+    assert_eq!(state(twice, "/a\t*(ro,sec=sys)\n"), State::Inactive);
+    // The table of the server escapes what the file quotes.
+    let quoted = "\"/a#b\" *(ro) # not \"/c\"\n";
+    assert_eq!(state(quoted, "/a\\043b\t*(ro)\n"), State::Active);
     // The server lists the full name of a host.
     let shares = nfs::shares(
         &saved(&[(EXPORTS, "/a nas(ro)\n")]),
@@ -216,6 +236,11 @@ fn samba_shares_name_who_may_do_what() {
     assert_eq!(access(&shares[2]), open);
     assert!(shares.iter().all(|s| s.origin == Origin::External));
     assert!(shares.iter().all(|s| s.state == State::Active));
+    // Without the second line a failed check does not end the connection.
+    let half = "[half]\n   path = /srv\n   root preexec = /usr/bin/mountpoint -q /srv\n";
+    assert!(!smb::shares(half, "", true)[0].guarded);
+    let full = format!("{half}   root preexec close = yes\n");
+    assert!(smb::shares(&full, "", true)[0].guarded);
     let stopped = smb::shares(SAMBA, "", false);
     assert!(stopped.iter().all(|s| s.state == State::Inactive));
 }
@@ -418,6 +443,15 @@ fn a_plan_holds_the_whole_difference() {
     stopped.files.nfsd_runs = false;
     let plan = stopped.plan(&changes).unwrap();
     assert!(plan.activated.is_empty() && plan.ended.is_empty());
+}
+
+#[test]
+fn an_own_export_that_is_not_loaded_is_no_side_effect() {
+    let own = write_exports(&[export("/srv/media", &[("10.20.0.5", false)])]);
+    let host = Host::new(&[(OWN_EXPORTS, &own)], "");
+    let docs = wanted(&[export("/srv/docs", &[("10.20.0.5", false)])]);
+    let plan = host.plan(&docs).unwrap();
+    assert!(plan.activated.is_empty(), "{:?}", plan.activated);
 }
 
 #[test]

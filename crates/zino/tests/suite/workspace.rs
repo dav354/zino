@@ -1041,3 +1041,15 @@ async fn a_disk_page_shows_its_verdict_and_never_wakes_a_disk() {
     let (_, faulted) = site.get("/pools/demo-backup/disks/3006").await;
     assert!(faulted.contains("Zino does not read it"), "{faulted}");
 }
+
+#[tokio::test]
+async fn a_pool_review_leads_back_to_its_pool() {
+    let site = Site::open().await;
+    let (_, review) = site
+        .post("/pools/demo-backup/maintenance", "op=scrub.start")
+        .await;
+    assert!(
+        review.contains(r#"data-close href="/pools/demo-backup""#),
+        "{review}"
+    );
+}

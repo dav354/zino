@@ -162,7 +162,7 @@ async fn an_export_waits_in_the_draft_until_it_is_applied() {
             "{PHOTOS}&write=10.20.0.15%0A10.20.0.16&read=10.20.0.0/24"
         ))
         .await;
-    assert!(saved.contains("The host is unchanged."));
+    assert!(saved.contains("One change waits") && saved.contains(r#"id="review-draft""#));
     assert_eq!(site.exported(), before);
     assert!(site.drafts().await);
     // The form continues from the draft.
@@ -175,6 +175,13 @@ async fn an_export_waits_in_the_draft_until_it_is_applied() {
     );
     assert_eq!(difference(&review), [format!("+ {line}")]);
     assert!(review.contains(OWN_EXPORTS) && review.contains("exportfs -ra"));
+    for part in [
+        r#"action="/shares/apply""#,
+        r#"data-close href="/shares""#,
+        "<h2>Effect</h2>",
+    ] {
+        assert!(review.contains(part), "{part}");
+    }
     // Loading the files has consequences beyond the draft.
     assert!(review.contains("Also becomes active: /srv/media/projects"));
     assert!(review.contains("Ends, because no file defines it: /srv/media/exchange"));
@@ -204,7 +211,7 @@ async fn a_changed_and_a_removed_export_show_the_former_line() {
     site.save(&format!("{PHOTOS}&write=*")).await;
     assert!(site.drafts().await);
     let saved = site.save(&format!("{PHOTOS}&read=*")).await;
-    assert!(saved.contains("so the draft is empty"));
+    assert!(saved.contains("so the draft is empty") && !saved.contains("review-draft"));
     assert!(!site.drafts().await);
 
     site.save(&format!("{PHOTOS}&write=*&descendants=on")).await;
@@ -277,6 +284,7 @@ async fn an_exported_filesystem_is_not_destroyed() {
     let (status, page) = site.post("/changes/destructive", destroy).await;
     assert_eq!(status, StatusCode::CONFLICT);
     assert!(page.contains("Zino shares demo-media/downloads. Remove its share first."));
+    assert!(page.contains("<h1>Review: "));
     assert!(page.contains(r#"<a href="/shares" hx-boost="false">Open Shares</a>"#));
     assert!(!page.contains("data-command"));
 }
@@ -394,6 +402,12 @@ async fn the_owner_of_a_top_directory_is_reviewed_by_name() {
     // System accounts are not offered.
     assert!(form.contains("alex (1000)") && form.contains("family (1100)"));
     assert!(!form.contains("nobody"));
+    let chosen = |form: &str, value: &str| {
+        let option = format!(r#"<option value="{value}" selected>"#);
+        form.matches(&option).count()
+    };
+    assert_eq!((chosen(&form, "read"), chosen(&form, "0")), (2, 2));
+    assert_eq!(form.matches(r#"<option value="0""#).count(), 2);
 
     let same = format!("{PHOTOS}&owner=0&group=0&group_right=read&others_right=read");
     let (status, page) = site.post("/shares/directory", &same).await;
@@ -410,6 +424,7 @@ async fn the_owner_of_a_top_directory_is_reviewed_by_name() {
     assert_eq!(status, StatusCode::OK, "{done}");
     let (_, form) = site.get(&format!("/shares/directory?{PHOTOS}")).await;
     assert!(form.contains("Now: owner alex (1000), group family (1100), mode 2770"));
+    assert_eq!((chosen(&form, "write"), chosen(&form, "none")), (1, 1));
     // Someone else changes it between review and Apply.
     let mine = format!("{PHOTOS}&owner=1001&group=1100&group_right=write&others_right=none");
     let (_, review) = site.post("/shares/directory", &mine).await;
@@ -418,6 +433,12 @@ async fn the_owner_of_a_top_directory_is_reviewed_by_name() {
     let (status, page) = site.apply(&review).await;
     assert_ne!(status, StatusCode::OK);
     assert_eq!(reason(&page), "changed");
+    // An owner without an account stays a choice.
+    let gone = format!("{PHOTOS}&owner=4711&group=0&group_right=read&others_right=none");
+    let (_, review) = site.post("/shares/directory", &gone).await;
+    assert_eq!(site.apply(&review).await.0, StatusCode::OK);
+    let (_, form) = site.get(&format!("/shares/directory?{PHOTOS}")).await;
+    assert_eq!((chosen(&form, "4711"), chosen(&form, "read")), (1, 1));
 }
 
 #[tokio::test]

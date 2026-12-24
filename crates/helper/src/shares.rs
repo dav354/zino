@@ -236,6 +236,21 @@ mod tests {
         replace(&file, None).unwrap();
         assert_eq!(fs::read_dir(file.parent().unwrap()).unwrap().count(), 0);
         assert!(replace(&base.join("no/dir/file"), Some("")).is_err());
+        assert!(
+            replace(file.parent().unwrap(), None).is_err(),
+            "a directory"
+        );
+        // Not the root of a mounted dataset.
+        let place = Mounted {
+            dataset: "tank".into(),
+            at: base.to_string_lossy().into_owned(),
+        };
+        let owner = Owner {
+            uid: 0,
+            gid: 0,
+            mode: 0o755,
+        };
+        assert_eq!(set_owner(&place, owner, owner), Err(Reason::UnsafeFile));
         fs::remove_dir_all(&base).unwrap();
     }
 

@@ -209,3 +209,34 @@ async fn a_key_stored_in_a_file_is_never_changed_to_a_prompt() {
     assert_eq!(answer.reason, Some(zino_core::reason::Reason::BadRequest));
     assert!(lab.root.commands().is_empty());
 }
+
+#[tokio::test]
+async fn a_key_review_shows_every_command_and_its_effect() {
+    let lab = start(Helper::Granting(Some(media())));
+    let cookie = session(&lab.router).await;
+    for (canmount, shared, commands, effect) in [
+        ("off", "off", "load-key -- NAME", "key loaded (no mount)"),
+        (
+            "on",
+            "off",
+            "load-key -- NAME\nmount -- NAME",
+            "key loaded and filesystem mounted",
+        ),
+        (
+            "on",
+            "on",
+            "load-key -- NAME\nmount -- NAME\nshare -- NAME",
+            "key loaded, filesystem mounted and shared",
+        ),
+    ] {
+        let mut reading = key_reading(&lab.root, "prompt", canmount);
+        reading["datasets"][ROOT]["properties"]["sharenfs"]["value"] = json!(shared);
+        set_keys(&lab, &reading);
+        let (_, review) = load_preview(&lab, &cookie).await;
+        let shown = review.split("<pre data-command>").nth(1).unwrap();
+        let shown = shown.split("</pre>").next().unwrap();
+        let commands = commands.replace("NAME", ROOT);
+        assert_eq!(shown.trim().replace("/usr/sbin/zfs ", ""), commands);
+        assert!(review.contains(effect), "{review}");
+    }
+}
