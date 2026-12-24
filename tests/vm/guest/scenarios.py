@@ -259,6 +259,41 @@ class Datasets(Granted):
         run("zfs create tank/media")
 
 
+class Mountpoint(Granted):
+    """Paths that Zino refuses, and a filesystem that moves with its child."""
+
+    SHARED = Path("/etc/exports.d/zino.exports")
+
+    def prepare(self):
+        super().prepare()
+        run("zfs create tank/media/move")
+        run("zfs create tank/media/move/child")
+        (MEDIA / "move/child/note").write_text("kept\n")
+        for name in ("full", "empty", "open", "owned", "mount"):
+            Path("/mnt", name).mkdir()
+        Path("/mnt/full/file").touch()
+        Path("/mnt/open").chmod(0o777)
+        shutil.chown("/mnt/owned", "alice", "alice")
+        Path("/mnt/link").symlink_to("/mnt/empty")
+        run("mount -t tmpfs tmpfs /mnt/mount")
+
+    def step_share(self):
+        self.SHARED.parent.mkdir(exist_ok=True)
+        self.SHARED.write_text(f"{MEDIA}/move/child 10.20.0.0/24(ro)\n")
+
+    def step_unshare(self):
+        self.SHARED.unlink()
+
+    def step_busy(self):
+        self.busy = spawn_in(MEDIA / "move/child")
+
+    def step_unbusy(self):
+        terminate(self.busy)
+
+    def step_where(self):
+        self.cli = [str(note) for note in Path("/mnt").glob("**/note")]
+
+
 class Lifecycle(Granted):
     """Comparison, file restore, destruction and rollback.
 
@@ -923,6 +958,7 @@ SCENARIOS = {
     "explorer": Explorer,
     "maintenance": Maintenance,
     "datasets": Datasets,
+    "mountpoint": Mountpoint,
     "lifecycle": Lifecycle,
     "keys": Keys,
     "files": Files,

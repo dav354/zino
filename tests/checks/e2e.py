@@ -106,6 +106,28 @@ op=dataset.clone snapshot=tank/media@browser target=tank/media/check result=done
 op=dataset.scope result=scope_changed
 """),
     ),
+    "mountpoint": Expected(
+        writes=lines("""
+zfs set -- mountpoint=/mnt/new/deep tank/media/move
+zfs set -- mountpoint=/mnt/empty tank/media/move
+zfs inherit -- mountpoint tank/media/move
+zfs create -o mountpoint=/mnt/films -- tank/media/films
+"""),
+        properties=lines("""
+> tank/media/move\tmountpoint\t/mnt/new/deep\tlocal
+< tank/media/move\tmountpoint\t/mnt/new/deep\tlocal
+> tank/media/move\tmountpoint\t/mnt/empty\tlocal
+< tank/media/move\tmountpoint\t/mnt/empty\tlocal
+> tank/media/films\tmountpoint\t/mnt/films\tlocal
+"""),
+        logged=lines("""
+op=dataset.mountpoint dataset=tank/media/move result=mountpoint_in_use
+op=dataset.mountpoint dataset=tank/media/move result=unsafe_mountpoint
+op=dataset.mountpoint dataset=tank/media/move result=in_use
+op=dataset.create dataset=tank/media/films type=filesystem result=unsafe_mountpoint
+"""),
+        counted={"op=dataset.mountpoint dataset=tank/media/move result=done": 3},
+    ),
     "lifecycle": Expected(
         writes=lines("""
 zfs destroy -r -- tank/media/old
