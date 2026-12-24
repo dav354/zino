@@ -57,6 +57,59 @@ async function person(page, link, fill) {
   await expect(heading(page)).toContainText("Done:");
 }
 
+// Former versions, Time Machine and guests, each from the second machine.
+async function options(page) {
+  const media = "/shares/smb?dataset=tank/media";
+  step("former");
+  await page.goto(`${form}&share=photos`);
+  const versions = page.locator('[name="versions"]');
+  await expect(versions).toContainText("auto-%Y-%m-%d-%H%M, 1 of 2 snapshots");
+  await versions.selectOption("utc:auto-%Y-%m-%d-%H%M");
+  await page.locator('[name="mac"]').check();
+  await page.locator('[name="time_machine"]').fill("100");
+  await save(page, {});
+  await page.goto(media);
+  await expect(page.locator('[name="mac"]')).toBeChecked();
+  await page.locator('[name="guests"]').selectOption("read");
+  await save(page, {});
+  await review(page);
+  await expect(main(page)).toContainText("avahi-daemon is not running");
+  await expect(main(page)).toContainText(
+    "Everyone in the network can read the files of media without a password.",
+  );
+  await expect(main(page)).not.toContainText("still refuses guests");
+  step("start-avahi");
+  await review(page);
+  await expect(main(page)).not.toContainText("avahi-daemon is not running");
+  await apply(page);
+  const seen = step("options").cli;
+  const said = JSON.stringify(seen);
+  expect(seen.current.out, said).toContain("current");
+  expect(seen.changed.out, said).toContain("former");
+  expect(seen.deleted.out, said).toContain("former");
+  expect(seen.written.exit, said).not.toBe(0);
+  expect(seen.guest_reads.out, said).toContain("public");
+  expect(seen.guest_writes.exit, said).not.toBe(0);
+  expect(seen.guest_elsewhere.exit, said).not.toBe(0);
+  console.log(`announced after a reload: ${seen.announced}`);
+  step("restart");
+  console.log(`announced after a restart: ${step("options").cli.announced}`);
+
+  // Back to the plain share, in the file that former versions of Zino wrote.
+  await page.goto("/shares");
+  await button(page, "Remove SMB share media").click();
+  await page.goto(`${form}&share=photos`);
+  await versions.selectOption("");
+  await page.locator('[name="mac"]').uncheck();
+  await page.locator('[name="time_machine"]').fill("");
+  await save(page, {});
+  await review(page);
+  await apply(page);
+  const plain = step("client").cli;
+  expect(plain.own).not.toMatch(/vfs|guest|fruit|shadow/);
+  expect(rights(plain)).toEqual([true, true, true, true]);
+}
+
 // Name the step that hangs before the whole test ends.
 test.use({ actionTimeout: 30_000 });
 
@@ -137,6 +190,7 @@ test("each account gets exactly what the review said", async ({ browser }) => {
   await apply(page);
   await shareBetween(page, photos, ["alice", "bob"]);
   await applyToExisting(page, photos);
+  await options(page);
 
   await person(page, "Create account…", (form) =>
     form.locator('[name="name"]').fill("carol"),

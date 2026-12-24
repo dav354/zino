@@ -37,6 +37,20 @@ from harness import (
 )
 
 SLOW = Path("/opt/slow")  # /run is noexec.
+# Ask the network for Time Machine targets, as a Mac does.
+TIME_MACHINES = """\
+import socket
+query = bytes([0, 1, 0, 0, 0, 1] + [0] * 6) + b"\\x06_adisk\\x04_tcp\\x05local\\0\\0\\x0c\\0\\1"
+asker = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+asker.bind(("10.99.0.2", 0))
+asker.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_IF, socket.inet_aton("10.99.0.2"))
+asker.settimeout(5)
+asker.sendto(query, ("224.0.0.251", 5353))
+try:
+    print(asker.recv(9000))
+except TimeoutError:
+    print("nobody answers")
+"""
 # A snapshot waits before it runs, until the harness releases it.
 HELD_SNAPSHOT = f"""\
 if [[ ${{1-}} == snapshot ]]; then
@@ -886,6 +900,46 @@ class Smb(Shares):
     def write_there(self, user, name):
         put = f"put /etc/hostname {name}"
         return self.client([*words(self.smb(user)), "-c", put])["exit"]
+
+    def step_former(self):
+        """A changed and a deleted file, both in a snapshot named after its time."""
+        photos, public = MEDIA / "photos", MEDIA / "public"
+        for name in ("changed", "deleted"):
+            (photos / name).write_text("former\n")
+        now = time.gmtime()
+        run(
+            f"zfs snapshot tank/media/photos@auto-{time.strftime('%Y-%m-%d-%H%M', now)}"
+        )
+        run("zfs snapshot tank/media/photos@before-upgrade")
+        self.token = time.strftime("@GMT-%Y.%m.%d-%H.%M.00", now)
+        (photos / "changed").write_text("current\n")
+        (photos / "deleted").unlink()
+        # Only the share keeps a guest from writing here.
+        public.mkdir()
+        public.chmod(0o777)
+        (public / "file").write_text("public\n")
+
+    def step_start_avahi(self):
+        run("systemctl start avahi-daemon")
+
+    def step_options(self):
+        """Former versions as alice, both shares as a guest, and what Macs are told."""
+        photos = words(self.smb("alice"))
+        guest = {
+            share: [*words(f"smbclient //{self.SERVER}/{share} -N")]
+            for share in ("media", "photos")
+        }
+        asked = {
+            "current": [*photos, "-c", "get changed -"],
+            "changed": [*photos, "-c", f"get {self.token}\\changed -"],
+            "deleted": [*photos, "-c", f"get {self.token}\\deleted -"],
+            "written": [*photos, "-c", f"put /etc/hostname {self.token}\\changed"],
+            "guest_reads": [*guest["media"], "-c", "get public\\file -"],
+            "guest_writes": [*guest["media"], "-c", "put /etc/hostname public\\new"],
+            "guest_elsewhere": [*guest["photos"], "-c", "ls"],
+        }
+        self.cli = {name: self.client(command) for name, command in asked.items()}
+        self.cli["announced"] = self.client(["python3", "-c", TIME_MACHINES])["out"]
 
     def step_people(self):
         """The account that the browser created."""

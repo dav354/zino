@@ -154,13 +154,13 @@ async fn review_draft<R: Runner, V: Verifier>(
     let (plan, host) = ask.planned(planned).await?;
     let mut outcome = Outcome::shares(ask.heading);
     outcome.step = Some(Step::Review);
-    let mut commands = Vec::new();
+    let (mut commands, mut warnings) = (Vec::new(), Vec::new());
     if let Some(plan) = &plan.samba {
         let difference = plan.difference().join("\n");
         outcome.differences.push((OWN_SHARES, difference));
         commands.extend(plan.commands());
         outcome.state = samba::effects(app, session, plan, &host).await;
-        outcome.warning = samba::warning(plan);
+        warnings.extend(samba::warning(plan).map(str::to_owned));
     }
     if let Some(plan) = &plan.exports {
         let difference = plan.difference().join("\n");
@@ -170,8 +170,9 @@ async fn review_draft<R: Runner, V: Verifier>(
         commands.extend(exports::commands(plan));
         commands.push(format!("{EXPORTFS} -ra"));
         outcome.state.extend(exports::effects(plan, &host));
-        outcome.warning = exports::warning(plan).or(outcome.warning);
+        warnings.extend(exports::warning(plan));
     }
+    outcome.warning = (!warnings.is_empty()).then(|| warnings.join(" "));
     outcome.command = Some(commands.join("\n"));
     outcome.message = Some("The helper writes each file, loads it and compares the result with what the server offers. If they differ, it restores the former file.".into());
     Ok(present(app, session, outcome, Pending::Shares(plan), notice).await)

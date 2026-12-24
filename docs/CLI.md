@@ -105,6 +105,12 @@ Zino writes only `/etc/exports.d/zino.exports`. The exports work without it, and
 
 The same grant covers SMB shares. Samba reads them only after one line at the end of `smb.conf`, which Zino never writes itself; the page shows the command. **Share over SMB** on the **Sharing** tab asks for a name and what each account and group may do. The share joins the same draft. Before anything changes, the helper lets Samba check its whole configuration with the new shares. Apply disconnects the clients of changed and removed shares, and the review names them. Zino writes only `/etc/samba/zino.conf`.
 
+Three options are off until chosen:
+
+- **Previous Versions** shows snapshots to Windows. Samba reads the time from their names, with one pattern per share, so the form offers the patterns in use. Every reader then also sees deleted files.
+- **Mac clients** sets options for macOS that count for all shares of Zino together. A share can then be a Time Machine target with a size limit. Macs find it by themselves if `avahi-daemon` runs.
+- **Guests** come without a password and may read, or also write. Every SMB account then gets in as well.
+
 Samba keeps its own passwords, apart from those of Linux. `--smb-users` allows setting, disabling, enabling and removing them under **Accounts**:
 
 ```sh

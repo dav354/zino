@@ -8,8 +8,9 @@
 
 ## Decision
 
-- An NFS client that may write can leave a program there that runs on this host with the rights of its owner, and as root if the export trusts root. So `--shares` also allows `setuid=off` and `devices=off` on the exported filesystems. Zino sets both before it exports anything writable and exports nothing if that fails. The operator can allow both per export, after a warning.
 - Add a separate `--shares` grant for owned Samba and NFS fragments and the reload of the affected service. It also allows a restart of the NFS server, which interrupts all its clients, so only as an action of its own with a review. It allows shares only for datasets inside a `--datasets` grant. Existing commands gain nothing.
+- An NFS client that may write can leave a program there that runs on this host with the rights of its owner, and as root if the export trusts root. So `--shares` also allows `setuid=off` and `devices=off` on the exported filesystems. Zino sets both before it exports anything writable and exports nothing if that fails. The operator can allow both per export, after a warning.
+- The same grant opens an SMB share to guests, because an NFS export without a password already belongs to it. Guests are off by default, read-only unless chosen otherwise, and named in the review.
 - Add a separate `--smb-users` grant to create, enable, disable and remove Samba entries and set their password for existing Linux accounts. Refuse root and system accounts.
 - Follow [ADR 0026](0026-encryption-key-input.md) for the password: entered twice at Apply, never in a preview, plan, log or history. The helper writes it to the standard input of `smbpasswd -s` and overwrites its buffers.
 - Show Samba accounts as present, disabled or missing. Never read or export password hashes.

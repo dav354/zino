@@ -12,7 +12,12 @@ Zino SHALL offer the snapshots of a shared filesystem as Previous Versions only 
 #### Scenario: Snapshots that do not fit
 
 - **WHEN** some snapshots carry no time in their name, or the filesystem has mounted children
-- **THEN** the form says that their versions do not appear
+- **THEN** the form says how many never appear, and names the children whose files do not open
+
+#### Scenario: A pattern of one's own
+
+- **WHEN** a request names a pattern that is no date with an optional time
+- **THEN** nothing is saved
 
 ### Requirement: Mac clients
 
@@ -23,6 +28,16 @@ Zino SHALL set the options for Mac clients for all its shares together, and requ
 - **WHEN** a share is a Time Machine target and `avahi-daemon` runs
 - **THEN** Samba announces it with the chosen size limit
 
+#### Scenario: One switch
+
+- **WHEN** the operator changes the options for Mac clients in one share
+- **THEN** all shares of Zino change in the same review, which names external shares without these options
+
+#### Scenario: A target without its options
+
+- **WHEN** the options are switched off while a share is a Time Machine target, or a target has no limit or nobody who may write
+- **THEN** Zino names the reason and saves nothing
+
 ### Requirement: Guest access
 
 Zino SHALL open a share to guests only after a warning in the review, and read-only unless the operator chooses otherwise.
@@ -32,6 +47,11 @@ Zino SHALL open a share to guests only after a warning in the review, and read-o
 - **WHEN** a client connects without an account to a share with guest access
 - **THEN** it can read and cannot write
 - **AND** every other share still refuses it
+
+#### Scenario: Samba refuses guests
+
+- **WHEN** `map to guest` keeps guests out
+- **THEN** the review says so
 
 ### Requirement: NFS server settings
 

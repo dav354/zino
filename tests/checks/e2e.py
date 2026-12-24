@@ -291,6 +291,7 @@ op=share.people action=join result=done
 op=dataset.permissions dataset=tank/media/photos result=done
 op=share.samba changes=1 result=shares_refused
 op=share.samba changes=1 result=done
+op=share.samba changes=2 result=done
 """),
     ),
 }

@@ -9,9 +9,9 @@ One pull request per section, each with fixtures, guests on Debian, Ubuntu and P
 
 ## 2. SMB switches
 
-- [ ] 2.1 Previous Versions.
-- [ ] 2.2 Mac clients and Time Machine.
-- [ ] 2.3 Guest access with its warning.
+- [x] 2.1 Previous Versions.
+- [x] 2.2 Mac clients and Time Machine.
+- [x] 2.3 Guest access with its warning.
 
 ## 3. NFS server
 
