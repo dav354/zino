@@ -166,6 +166,11 @@ impl Host {
         self.samba(&SmbChanges::new()).map(|_| ())
     }
 
+    /// Samba's configuration, which a planned share has read already.
+    pub(crate) fn configuration(&self) -> &str {
+        self.samba.as_deref().unwrap_or_default()
+    }
+
     /// The mounted filesystems below `path`, which clients see as empty directories.
     pub(crate) fn below(&self, path: &str) -> Vec<&str> {
         dataset::mounted_below(&self.datasets, path)
@@ -240,8 +245,40 @@ pub(crate) fn free_name(
     Ok(())
 }
 
+/// Every Samba share of Zino as it would be with the draft.
+pub(crate) fn drafted_smb(draft: &Wanted, host: &Host) -> BTreeMap<String, SmbShare> {
+    let saved = host.saved_smb().into_iter();
+    let mut shares: BTreeMap<_, _> = saved.map(|s| (key(&s.name), s)).collect();
+    for (name, wanted) in &draft.samba {
+        match wanted {
+            Some(share) => shares.insert(name.clone(), share.clone()),
+            None => shares.remove(name),
+        };
+    }
+    shares
+}
+
+/// Give all shares of Zino the options for Mac clients of the one in `changes`.
+fn same_for_mac(draft: &Wanted, host: &Host, changes: &mut SmbChanges) {
+    let Some(mac) = changes.values().flatten().map(|share| share.mac).next() else {
+        return;
+    };
+    // The plan starts from the saved shares, so it also needs what the draft does to them.
+    let saved = host.saved_smb().into_iter();
+    let mut unlike: BTreeMap<_, _> = saved.map(|s| (key(&s.name), s)).collect();
+    unlike.retain(|_, share| share.mac != mac);
+    let others = drafted_smb(draft, host).into_iter();
+    let others = others.filter(|(name, share)| share.mac != mac || unlike.contains_key(name));
+    let mut wanted: SmbChanges = unlike.keys().map(|name| (name.clone(), None)).collect();
+    wanted.extend(others.map(|(name, share)| (name, Some(SmbShare { mac, ..share }))));
+    for (name, share) in wanted {
+        changes.entry(name).or_insert(share);
+    }
+}
+
 /// The same for Samba shares. A new name is the end of the old share and a new one.
-pub(crate) fn save_smb(draft: &Draft, host: &Host, changes: SmbChanges) -> Result<(), Refusal> {
+pub(crate) fn save_smb(draft: &Draft, host: &Host, mut changes: SmbChanges) -> Result<(), Refusal> {
+    same_for_mac(&draft.wanted(), host, &mut changes);
     host.samba(&changes)?;
     let saved = host.saved_smb();
     let mut draft = locked(&draft.0);
@@ -482,6 +519,7 @@ mod tests {
             name: "Media".into(),
             path: "/srv".into(),
             accounts: export(write).clients,
+            ..SmbShare::default()
         };
         let draft = Draft::default();
         let reviewed = Wanted {

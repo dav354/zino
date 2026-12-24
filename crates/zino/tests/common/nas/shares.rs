@@ -80,6 +80,7 @@ pub(super) fn exports() -> Exports {
         active: Ok(ACTIVE.into()),
         own_shares: Ok(String::new()),
         smbd_runs: true,
+        avahi_runs: false,
         nfsd_runs: true,
     };
     Exports {

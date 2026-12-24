@@ -83,6 +83,7 @@ impl Runner for OpenZfs {
             active: text(Path::new(share::ACTIVE_EXPORTS)),
             own_shares: text(Path::new(share::OWN_SHARES)),
             smbd_runs: Path::new(share::SMBD_PID).exists(),
+            avahi_runs: Path::new(share::AVAHI_PID).exists(),
             nfsd_runs: text(Path::new(share::NFSD)).is_ok_and(|text| share::nfsd_runs(&text)),
         });
         read.await.unwrap_or_default()

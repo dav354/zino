@@ -211,6 +211,35 @@ test("a Samba share names its accounts, and a new name ends the old share", asyn
   expect(problems).toEqual([]);
 });
 
+test("a share for guests and Macs says what follows", async ({ page }) => {
+  const problems = [];
+  page.on("pageerror", (error) => problems.push(String(error)));
+  const dialog = page.getByRole("dialog");
+  await page.goto("/datasets/demo-media/vault?tab=sharing");
+  await page.getByRole("link", { name: "Share over SMB…" }).click();
+  await dialog.getByLabel("alex").selectOption("read and write");
+  await dialog.getByLabel("Guests").selectOption("read");
+  await dialog
+    .getByLabel("Previous Versions")
+    .selectOption("daily-%Y-%m-%d, 7 of 7 snapshots");
+  await dialog.getByRole("checkbox", { name: "Mac clients" }).check();
+  await dialog.getByLabel("Time Machine").fill("500");
+  await expect(dialog.locator("[data-live-command]")).toContainText(
+    "fruit:time machine max size = 500G",
+  );
+  await dialog.getByRole("button", { name: "Save in the draft" }).click();
+  await dialog.getByRole("button", { name: "Review changes" }).click();
+  await expect(dialog).toContainText(
+    "Without a password, everyone in the network can read files.",
+  );
+  await expect(dialog.locator("[data-state]")).toContainText("deleted since");
+  await dialog.getByRole("link", { name: /Close|Cancel/ }).click();
+  await page.goto("/shares");
+  await page.getByRole("button", { name: "Discard" }).click();
+  await expect(page.locator("#draft-review")).toHaveCount(0);
+  expect(problems).toEqual([]);
+});
+
 test("an SMB password is set in the dialog", async ({ page }) => {
   const dialog = page.getByRole("dialog");
   await page.goto("/accounts");

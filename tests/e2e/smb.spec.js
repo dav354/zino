@@ -20,7 +20,8 @@ async function save(page, access) {
   for (const [name, right] of Object.entries(access))
     await page.locator(`[name="access:${name}"]`).selectOption(right);
   await button(page, "Save in the draft").click();
-  await expect(heading(page)).toHaveText("Saved in the draft");
+  // The whole page, so that a refusal shows its reason.
+  await expect(main(page)).toContainText("Saved in the draft");
 }
 
 async function review(page) {

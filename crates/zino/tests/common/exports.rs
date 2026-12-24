@@ -25,6 +25,7 @@ impl Exports {
                 active: Ok(String::new()),
                 own_shares: Ok(String::new()),
                 smbd_runs: false,
+                avahi_runs: false,
                 nfsd_runs: true,
             },
             skips: Vec::new(),

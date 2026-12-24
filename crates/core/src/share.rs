@@ -7,6 +7,7 @@ mod samba;
 #[cfg(test)]
 mod samba_tests;
 mod smb;
+mod versions;
 
 pub use accounts::{
     AccountAction, AccountPlan, AccountRefused, SmbAccounts, entries, minimum, own_database,
@@ -18,10 +19,11 @@ pub use plan::{
     write_exports,
 };
 pub use samba::{
-    Connection, SmbChanges, SmbPlan, SmbShare, connections, effective, includes_own, own_shares,
-    with_own, write_shares,
+    Connection, SmbChanges, SmbPlan, SmbShare, connections, effective, global_modules,
+    includes_own, own_shares, takes_guests, with_own, without_mac, write_shares,
 };
 pub use smb::key;
+pub use versions::Versions;
 
 use std::collections::BTreeMap;
 
@@ -41,6 +43,8 @@ pub const SAMBA: &str = "/etc/samba/smb.conf";
 pub const OWN_SHARES: &str = "/etc/samba/zino.conf";
 /// Exists while Samba runs.
 pub const SMBD_PID: &str = "/run/samba/smbd.pid";
+/// Exists while `avahi-daemon` runs, which tells the network about Time Machine targets.
+pub const AVAHI_PID: &str = "/run/avahi-daemon/pid";
 /// The statistics of the NFS server.
 pub const NFSD: &str = "/proc/net/rpc/nfsd";
 /// Written by OpenZFS from `sharenfs`.
@@ -75,6 +79,7 @@ pub struct Files {
     /// Zino's own Samba file; empty if there is none.
     pub own_shares: Result<String, ReadError>,
     pub smbd_runs: bool,
+    pub avahi_runs: bool,
     /// The table of exports can be full while the server is stopped.
     pub nfsd_runs: bool,
 }
@@ -87,6 +92,7 @@ impl Default for Files {
             active: Err(none),
             own_shares: Err(none),
             smbd_runs: false,
+            avahi_runs: false,
             nfsd_runs: false,
         }
     }

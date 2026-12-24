@@ -46,6 +46,11 @@ impl Accounts {
         share.accounts.iter().filter(hindered).collect()
     }
 
+    /// Whether the account that Samba uses for guests may read and write there.
+    pub(crate) fn guests(&self, directory: &Permissions) -> Option<(bool, bool)> {
+        accounts::allowed(&self.users, &self.groups, directory, "nobody")
+    }
+
     /// The accounts for people, without root.
     pub(crate) fn people(&self) -> Vec<&str> {
         let ids = self.users.people().into_iter();

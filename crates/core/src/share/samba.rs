@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use super::plan::{HEADER, Reading, Refused, filesystem, shareable, unmounted};
 use super::smb::{Section, key, sections};
-use super::{Access, OWN_SHARES};
+use super::{Access, OWN_SHARES, Versions, words};
 use crate::change::Target;
 use crate::format::quote;
 use crate::query::SMBCONTROL;
@@ -15,36 +15,110 @@ use crate::zpool::{Capture, ReadError};
 /// Names with a meaning of their own in Samba or on Windows.
 const RESERVED: [&str; 6] = ["global", "homes", "printers", "print$", "ipc$", "admin$"];
 
+/// What macOS needs, in the order in which Samba wants the modules.
+const MAC: &str = "catia fruit streams_xattr";
+const MODULES: &str = "vfs objects";
+/// Turns snapshots into former versions.
+const VERSIONS: &str = "shadow_copy2";
+
 /// One filesystem for one or more accounts and groups.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SmbShare {
     pub name: String,
     pub path: String,
     /// A group starts with `@`.
     pub accounts: Vec<Access>,
+    /// Whether clients without an account may write; `None` keeps them out.
+    pub guests: Option<bool>,
+    /// The snapshots that Windows shows as former versions.
+    pub versions: Option<Versions>,
+    /// Options for Mac clients, the same for all shares of Zino.
+    pub mac: bool,
+    /// The GiB that Time Machine may fill.
+    pub time_machine: Option<u32>,
 }
 
 impl SmbShare {
     /// Its section in the file.
     pub fn text(&self) -> String {
-        let names = |only_writers: bool| {
-            let accounts = self.accounts.iter().filter(|a| a.write || !only_writers);
-            let names: Vec<_> = accounts.map(|a| a.who.as_str()).collect();
-            names.join(" ")
+        let list = |option: &str, wanted: fn(&Access) -> bool| {
+            let names = self.accounts.iter().filter(|a| wanted(a));
+            match names.map(|a| a.who.as_str()).collect::<Vec<_>>().join(" ") {
+                none if none.is_empty() => none,
+                names => format!("   {option} = {names}\n"),
+            }
         };
-        let writers = match names(true) {
-            none if none.is_empty() => none,
-            writers => format!("   write list = {writers}\n"),
+        let access = match self.guests {
+            None => list("valid users", |_| true),
+            // Whoever gets in as a guest also gets in with an account.
+            Some(_) => format!("   guest ok = yes\n{}", list("read list", |a| !a.write)),
         };
         // Otherwise a second writer could only read the files that the first one creates.
         format!(
-            "[{}]\n   path = {path}\n   read only = yes\n   valid users = {}\n{writers}   \
-             inherit permissions = yes\n   root preexec = /usr/bin/mountpoint -q '{path}'\n   root preexec close = yes\n",
+            "[{}]\n   path = {path}\n   read only = {}\n{access}{}   \
+             inherit permissions = yes\n   root preexec = /usr/bin/mountpoint -q '{path}'\n   root preexec close = yes\n{}",
             self.name,
-            names(false),
+            if self.guests == Some(true) {
+                "no"
+            } else {
+                "yes"
+            },
+            list("write list", |a| a.write),
+            self.modules(),
             path = self.path,
         )
+    }
+
+    fn modules(&self) -> String {
+        let (mac, versions) = (self.mac.then_some(MAC), &self.versions);
+        let modules = versions.as_ref().map(|_| VERSIONS).into_iter().chain(mac);
+        let mut lines = match modules.collect::<Vec<_>>().join(" ") {
+            none if none.is_empty() => return none,
+            modules => vec![format!("vfs objects = {modules}")],
+        };
+        if let Some(Versions { format, local }) = versions {
+            lines.push("shadow:snapdir = .zfs/snapshot".into());
+            lines.push("shadow:sort = desc".into());
+            lines.push(format!("shadow:format = {format}"));
+            lines.extend(local.then(|| "shadow:localtime = yes".into()));
+        }
+        if self.mac {
+            lines.push("fruit:metadata = stream".into());
+        }
+        if let Some(limit) = self.time_machine {
+            lines.push("fruit:time machine = yes".into());
+            lines.push(format!("fruit:time machine max size = {limit}G"));
+        }
+        lines.iter().map(|line| format!("   {line}\n")).collect()
+    }
+
+    /// The share that a section describes, whatever else it says.
+    fn read(section: Section) -> Self {
+        let guests = section.on("guest ok", false);
+        let lists = [("read list", false), ("write list", true)];
+        let listed = lists.into_iter().flat_map(|(list, write)| {
+            let names = section.names(list).into_iter();
+            names.map(move |who| Access { who, write })
+        });
+        let modules = section.names(MODULES);
+        let has = |name: &str| modules.iter().any(|module| module == name);
+        let limit = section.text("fruit:time machine max size");
+        Self {
+            path: section.text("path").into(),
+            accounts: match guests {
+                true => listed.collect(),
+                false => section.access(),
+            },
+            guests: guests.then(|| !section.on("read only", true)),
+            versions: has(VERSIONS).then(|| Versions {
+                format: section.text("shadow:format").into(),
+                local: section.on("shadow:localtime", false),
+            }),
+            mac: has("fruit"),
+            time_machine: limit.strip_suffix('G').and_then(|gib| gib.parse().ok()),
+            name: section.name,
+        }
     }
 
     fn check(&self) -> Result<(), String> {
@@ -56,8 +130,26 @@ impl SmbShare {
                 self.path.escape_debug()
             ));
         }
-        if self.accounts.is_empty() {
+        if self.accounts.is_empty() && self.guests.is_none() {
             return Err("Choose at least one account or group.".into());
+        }
+        if self.guests.is_some() && !self.accounts.is_sorted_by_key(|account| account.write) {
+            return Err("With guests, readers come before writers.".into());
+        }
+        if let Some(versions) = &self.versions {
+            versions.check()?;
+        }
+        if self.time_machine == Some(0) {
+            return Err("The limit for Time Machine is a whole number of GiB from 1.".into());
+        }
+        if self.time_machine.is_some() && !self.mac {
+            return Err(format!(
+                "{} is a Time Machine target, which needs the options for Mac clients.",
+                self.name
+            ));
+        }
+        if self.time_machine.is_some() && !self.accounts.iter().any(|account| account.write) {
+            return Err("Time Machine needs an account or group that may write.".into());
         }
         let mut seen = BTreeSet::new();
         for account in &self.accounts {
@@ -114,16 +206,17 @@ pub fn own_shares(text: &str) -> Option<Vec<SmbShare>> {
     if text.is_empty() {
         return Some(Vec::new());
     }
-    let shares = sections(text).into_iter().map(|section| SmbShare {
-        path: section.text("path").into(),
-        accounts: section.access(),
-        name: section.name,
-    });
-    let shares: Vec<_> = shares.collect();
+    let shares: Vec<_> = sections(text).into_iter().map(SmbShare::read).collect();
     let sound = shares.iter().all(|share| share.check().is_ok())
+        && alike(&shares)
         && shares.is_sorted_by(|a, b| key(&a.name) < key(&b.name))
         && write_shares(&shares) == text;
     sound.then_some(shares)
+}
+
+/// Whether all shares treat Mac clients alike. macOS mixes them up otherwise.
+fn alike(shares: &[SmbShare]) -> bool {
+    shares.windows(2).all(|pair| pair[0].mac == pair[1].mac)
 }
 
 /// Wanted shares by [`key`]; `None` removes one.
@@ -200,6 +293,10 @@ impl SmbPlan {
         let after: Vec<_> = after.into_values().collect();
         if after == before {
             return Err(Refused::Unchanged);
+        }
+        if !alike(&after) {
+            let why = "All shares of Zino need the same options for Mac clients.";
+            return Err(Refused::Wanted(why.into()));
         }
         Ok(Self {
             before,
@@ -305,6 +402,39 @@ impl SmbPlan {
         }
         difference
     }
+}
+
+/// The shares of other files without the options for Mac clients.
+pub fn without_mac(samba: &str, own: &[SmbShare]) -> Vec<String> {
+    let sections = sections(samba);
+    let global = sections.iter().find(|section| section.name == "global");
+    let global = global.map_or("", |section| section.text(MODULES));
+    let others = sections.iter().filter(|section| {
+        let modules = match section.text(MODULES) {
+            "" => global,
+            modules => modules,
+        };
+        section.is_storage()
+            && !own
+                .iter()
+                .any(|share| key(&share.name) == key(&section.name))
+            && !words(modules).iter().any(|module| module == "fruit")
+    });
+    others.map(|section| section.name.clone()).collect()
+}
+
+/// The modules from `[global]`, which a share with modules of its own does without.
+pub fn global_modules(samba: &str) -> Option<String> {
+    let global = sections(samba).into_iter().find(|s| s.name == "global")?;
+    let modules = global.text(MODULES);
+    (!modules.is_empty()).then(|| modules.into())
+}
+
+/// Whether Samba lets clients in without an account at all.
+pub fn takes_guests(samba: &str) -> bool {
+    let global = sections(samba).into_iter().find(|s| s.name == "global");
+    let policy = global.map(|section| section.text("map to guest").to_lowercase());
+    policy.is_some_and(|policy| matches!(policy.as_str(), "bad user" | "bad password"))
 }
 
 /// Whether Samba reads Zino's file.

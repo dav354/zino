@@ -13,8 +13,9 @@ use crate::workflow::accounts::{Accounts, access_name};
 use zino_core::accounts::Names;
 use zino_core::acl::{Acl, Permissions, bits};
 use zino_core::change::Owner;
+use zino_core::dataset::Snapshots;
 use zino_core::discovery::Discovery;
-use zino_core::share::{Access, Offer, SmbShare};
+use zino_core::share::{Access, Offer, SmbShare, Versions};
 
 /// A box to tick with its consequence.
 struct Check {
@@ -99,6 +100,11 @@ pub(crate) struct SmbForm {
     name: String,
     path: String,
     accounts: Vec<AccountRow>,
+    guests: Vec<Choice>,
+    versions: Vec<Choice>,
+    versions_hint: String,
+    mac: Check,
+    time_machine: String,
     problem: Option<Problem>,
 }
 
@@ -143,8 +149,63 @@ impl SmbForm {
             name: share.name.clone(),
             path: share.path.clone(),
             accounts: offered.into_iter().map(row).collect(),
+            guests: listed(
+                share
+                    .guests
+                    .map_or("none", |w| if w { "write" } else { "read" }),
+                rights(),
+            ),
+            versions: Vec::new(),
+            versions_hint: String::new(),
+            mac: Check {
+                name: "mac",
+                label: "Mac clients",
+                hint: "Options for macOS, in all shares of Zino together.".into(),
+                on: share.mac,
+            },
+            time_machine: match share.time_machine {
+                None | Some(0) => String::new(),
+                Some(limit) => limit.to_string(),
+            },
             problem,
         }
+    }
+
+    /// Offer the patterns among these snapshots, and the one in use.
+    pub(crate) fn with_versions(
+        mut self,
+        share: &SmbShare,
+        snapshots: &Snapshots,
+        below: &[&str],
+    ) -> Self {
+        let all = snapshots.len();
+        let mut found = Versions::find(snapshots);
+        let timeless = all - found.iter().map(|(_, count)| count).sum::<usize>();
+        if let Some(now) = &share.versions
+            && !found.iter().any(|(pattern, _)| pattern == now)
+        {
+            found.push((now.clone(), 0));
+        }
+        let value = |versions: &Versions| {
+            let clock = if versions.local { "local" } else { "utc" };
+            format!("{clock}:{}", versions.format)
+        };
+        let mut options = vec![(String::new(), "off".into())];
+        options.extend(found.iter().map(|(pattern, count)| {
+            let label = format!("{}, {count} of {all} snapshots", pattern.format);
+            (value(pattern), label)
+        }));
+        let now = share.versions.as_ref().map(value).unwrap_or_default();
+        self.versions = listed(&now, options);
+        let mut hint = String::from("Every reader then also sees deleted files.");
+        if timeless > 0 {
+            hint += &format!(" Without a time in their name, {timeless} never appear.");
+        }
+        if !below.is_empty() {
+            hint += &format!(" Files in {} do not open.", below.join(", "));
+        }
+        self.versions_hint = hint;
+        self
     }
 }
 

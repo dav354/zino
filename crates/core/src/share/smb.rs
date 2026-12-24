@@ -40,7 +40,7 @@ impl Section {
         self.values.get(key).map_or("", String::as_str)
     }
 
-    fn on(&self, key: &str, default: bool) -> bool {
+    pub(super) fn on(&self, key: &str, default: bool) -> bool {
         match self.text(key).to_lowercase().as_str() {
             "" => default,
             value => matches!(value, "yes" | "true" | "on" | "1"),
@@ -48,7 +48,7 @@ impl Section {
     }
 
     /// The names of a list, which spaces or commas separate.
-    fn names(&self, key: &str) -> Vec<String> {
+    pub(super) fn names(&self, key: &str) -> Vec<String> {
         words(&self.text(key).replace(',', " "))
     }
 
@@ -88,11 +88,12 @@ impl Section {
             if section.on("read only", true) {
                 values.remove("read only");
             }
-            for value in values
-                .values_mut()
-                .filter(|v| v.eq_ignore_ascii_case("yes"))
-            {
-                *value = "yes".into();
+            for value in values.values_mut() {
+                for word in ["yes", "no"] {
+                    if value.eq_ignore_ascii_case(word) {
+                        *value = word.into();
+                    }
+                }
             }
             values
         };
@@ -101,7 +102,7 @@ impl Section {
     }
 
     /// Printers and their drivers are no storage.
-    fn is_storage(&self) -> bool {
+    pub(super) fn is_storage(&self) -> bool {
         !matches!(self.name.as_str(), "global" | "printers" | "print$")
             && !self.on("printable", false)
     }

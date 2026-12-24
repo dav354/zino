@@ -22,6 +22,7 @@ fn share(name: &str, path: &str, accounts: &[(&str, bool)]) -> SmbShare {
         name: name.into(),
         path: path.into(),
         accounts: accounts.iter().map(access).collect(),
+        ..SmbShare::default()
     }
 }
 
@@ -317,4 +318,169 @@ fn a_client_is_listed_once_for_each_share_it_uses() {
     assert_eq!(found, [("IPC$", "10.20.0.16"), ("media", "10.20.0.15")]);
     assert!(read(r#"{"tcons": {}}"#).unwrap().is_empty());
     assert_eq!(read("{}"), Err(ReadError::InvalidOutput));
+}
+
+/// Everything that a share can have, with these accounts.
+fn full(accounts: &[(&str, bool)]) -> SmbShare {
+    SmbShare {
+        guests: Some(false),
+        versions: Some(Versions {
+            format: "auto-%Y-%m-%d-%H%M".into(),
+            local: true,
+        }),
+        mac: true,
+        time_machine: Some(500),
+        ..share("Media", "/srv/media", accounts)
+    }
+}
+
+const BEN_ANNA: &[(&str, bool)] = &[("ben", false), ("anna", true)];
+
+#[test]
+fn every_option_is_read_back_as_it_was_written() {
+    let share = full(BEN_ANNA);
+    let lines: Vec<_> = share.text().lines().map(str::to_owned).collect();
+    let options: Vec<_> = lines.iter().map(|line| line.trim()).collect();
+    assert_eq!(
+        options,
+        [
+            "[Media]",
+            "path = /srv/media",
+            "read only = yes",
+            "guest ok = yes",
+            "read list = ben",
+            "write list = anna",
+            "inherit permissions = yes",
+            "root preexec = /usr/bin/mountpoint -q '/srv/media'",
+            "root preexec close = yes",
+            "vfs objects = shadow_copy2 catia fruit streams_xattr",
+            "shadow:snapdir = .zfs/snapshot",
+            "shadow:sort = desc",
+            "shadow:format = auto-%Y-%m-%d-%H%M",
+            "shadow:localtime = yes",
+            "fruit:metadata = stream",
+            "fruit:time machine = yes",
+            "fruit:time machine max size = 500G",
+        ]
+    );
+    let mut variants = vec![share.clone()];
+    variants.push(SmbShare {
+        guests: Some(true),
+        ..share.clone()
+    });
+    variants.push(SmbShare {
+        guests: None,
+        ..share.clone()
+    });
+    variants.push(SmbShare {
+        time_machine: None,
+        versions: None,
+        accounts: Vec::new(),
+        ..share.clone()
+    });
+    variants.push(SmbShare {
+        time_machine: None,
+        mac: false,
+        versions: Some(Versions {
+            format: "%Y%m%d".into(),
+            local: false,
+        }),
+        ..share.clone()
+    });
+    let host = Host::new("");
+    for share in variants {
+        let text = write_shares(std::slice::from_ref(&share));
+        let read = own_shares(&text);
+        assert_eq!(read.as_deref(), Some(&[share.clone()][..]), "{text}");
+        let plan = host.plan(&wanted(std::slice::from_ref(&share))).unwrap();
+        assert_eq!(plan.changes(), wanted(&[share]));
+        let now = samba(&text).replace("= no", "= No");
+        assert_eq!(plan.refused(&host.samba, &now), Vec::<String>::new());
+        if now.contains("guest ok") {
+            let closed = now.replace("guest ok = Yes", "guest ok = No");
+            assert_eq!(plan.refused(&host.samba, &closed), ["Media"]);
+        }
+    }
+    let text = write_shares(&[share]);
+    for (from, to) in [
+        ("500G", "500"),
+        ("500G", "0500G"),
+        ("time machine = yes", "time machine = no"),
+        ("%H%M", "%H%M%u"),
+        ("sort = desc", "sort = asc"),
+        ("shadow_copy2 catia", "catia shadow_copy2"),
+        ("read list = ben", "read list = ben\n   valid users = ben"),
+        ("metadata = stream", "metadata = netatalk"),
+    ] {
+        assert!(text.contains(from), "{from}");
+        assert_eq!(own_shares(&text.replace(from, to)), None, "{to}");
+    }
+}
+
+#[test]
+fn options_that_cannot_work_are_refused() {
+    let host = Host::new("");
+    let refused = |change: fn(&mut SmbShare)| {
+        let mut share = full(BEN_ANNA);
+        change(&mut share);
+        host.refusal(share)
+    };
+    assert!(refused(|s| s.time_machine = Some(0)).contains("from 1"));
+    assert_eq!(
+        refused(|s| s.mac = false),
+        "Media is a Time Machine target, which needs the options for Mac clients."
+    );
+    assert!(refused(|s| s.accounts.truncate(1)).contains("may write"));
+    assert!(refused(|s| s.accounts.reverse()).contains("before writers"));
+    let injected = |s: &mut SmbShare| {
+        s.versions = Some(Versions {
+            format: "%Y-%m-%d\n   root preexec = id".into(),
+            local: false,
+        });
+    };
+    assert!(refused(injected).contains("no pattern"));
+}
+
+#[test]
+fn all_shares_treat_mac_clients_alike() {
+    let mac = |name, path, mac| SmbShare {
+        mac,
+        ..share(name, path, ANNA)
+    };
+    let (docs, media) = (
+        mac("docs", "/srv/my docs", false),
+        mac("media", "/srv/media", true),
+    );
+    assert_eq!(
+        own_shares(&write_shares(&[docs.clone(), media.clone()])),
+        None
+    );
+    let host = Host::new(&write_shares(std::slice::from_ref(&docs)));
+    let one = host.refusal(media.clone());
+    assert!(one.starts_with("All shares of Zino need the same"), "{one}");
+    let both = wanted(&[SmbShare { mac: true, ..docs }, media]);
+    let plan = host.plan(&both).unwrap();
+    assert_eq!(plan.after.len(), 2);
+
+    let others = |samba: &str| without_mac(samba, &plan.after);
+    assert_eq!(others(&host.samba), ["scans"]);
+    let with = |from: &str, line: &str| host.samba.replace(from, &format!("{from}\t{line}\n"));
+    assert!(others(&with("[scans]\n", "vfs objects = catia fruit")).is_empty());
+    let global = with("[global]\n", "vfs objects = fruit");
+    assert!(others(&global).is_empty());
+    assert_eq!(global_modules(&global).as_deref(), Some("fruit"));
+    assert_eq!(global_modules(&host.samba), None);
+    let printers =
+        format!("{global}[scans2]\n\tvfs objects = recycle\n[printers]\n\tpath = /tmp\n");
+    assert_eq!(
+        others(&printers.replace("= fruit", "= full_audit")),
+        ["scans", "scans2"]
+    );
+}
+
+#[test]
+fn guests_need_the_consent_of_the_whole_server() {
+    let takes = |value: &str| takes_guests(&format!("[global]\n\tmap to guest = {value}\n"));
+    assert!(takes("Bad User") && takes("Bad Password"));
+    assert!(!takes("Never") && !takes_guests("[global]\n") && !takes_guests(""));
 }

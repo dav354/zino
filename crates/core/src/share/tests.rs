@@ -264,6 +264,7 @@ fn zinos_samba_file_decides_what_is_managed() {
             who: who.into(),
             write: true,
         }],
+        ..samba::SmbShare::default()
     };
     let own = |who| samba::write_shares(&[share("later", "ben"), share("Open", who)]);
     let effective = samba::write_shares(&[share("open", "anna")]).replace("/open", "/Open");
@@ -367,6 +368,7 @@ impl Host {
                 active: Ok(active.into()),
                 own_shares: Ok(String::new()),
                 smbd_runs: false,
+                avahi_runs: false,
                 nfsd_runs: true,
             },
             datasets: datasets.into(),

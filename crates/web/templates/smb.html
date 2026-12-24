@@ -32,6 +32,47 @@
   <p class="hint">
     The most an account gets from its own entry and its groups counts.
   </p>
+  <label
+    ><span>Guests</span>
+    <select name="guests">
+      {% for choice in form.guests %} {% include "choice.html" %} {% endfor %}
+    </select>
+    <small
+      >Without a password. Every SMB account then gets in as well.</small
+    ></label
+  >
+  <label
+    ><span>Previous Versions</span>
+    <select name="versions">
+      {% for choice in form.versions %} {% include "choice.html" %} {% endfor %}
+    </select>
+    <small>{{ form.versions_hint }}</small></label
+  >
+  <label class="check"
+    ><span>{{ form.mac.label }}</span> {% if form.mac.on %}<input
+      type="checkbox"
+      name="{{ form.mac.name }}"
+      value="on"
+      checked
+    />{% else %}<input
+      type="checkbox"
+      name="{{ form.mac.name }}"
+      value="on"
+    />{% endif %} <small>{{ form.mac.hint }}</small></label
+  >
+  <label
+    ><span>Time Machine</span>
+    <input
+      name="time_machine"
+      type="number"
+      min="1"
+      value="{{ form.time_machine }}"
+    />
+    <small
+      >Size limit in GiB, empty for none. Needs the options for Mac
+      clients.</small
+    ></label
+  >
   <pre
     data-live-command
     aria-label="Section of the file"

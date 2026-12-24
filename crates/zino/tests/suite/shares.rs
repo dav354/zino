@@ -40,6 +40,7 @@ impl Runner for Guest {
             active: Ok(self.text("active")),
             own_shares: Ok(self.text("zino-samba")),
             smbd_runs: share_probe(&format!("{}-smbd", self.0))["exit"] == 0,
+            avahi_runs: false,
             nfsd_runs: nfsd_runs(&self.text("nfsd")),
         }
     }

@@ -160,6 +160,7 @@ async fn review_draft<R: Runner, V: Verifier>(
         outcome.differences.push((OWN_SHARES, difference));
         commands.extend(plan.commands());
         outcome.state = samba::effects(app, session, plan, &host).await;
+        outcome.warning = samba::warning(plan);
     }
     if let Some(plan) = &plan.exports {
         let difference = plan.difference().join("\n");
@@ -169,7 +170,7 @@ async fn review_draft<R: Runner, V: Verifier>(
         commands.extend(exports::commands(plan));
         commands.push(format!("{EXPORTFS} -ra"));
         outcome.state.extend(exports::effects(plan, &host));
-        outcome.warning = exports::warning(plan);
+        outcome.warning = exports::warning(plan).or(outcome.warning);
     }
     outcome.command = Some(commands.join("\n"));
     outcome.message = Some("The helper writes each file, loads it and compares the result with what the server offers. If they differ, it restores the former file.".into());
