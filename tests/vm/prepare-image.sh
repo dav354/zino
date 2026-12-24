@@ -21,7 +21,7 @@ systemctl mask zfs-load-module.service
 # Nothing may install or upgrade packages while a scenario runs.
 systemctl list-timers --all --no-pager
 systemctl mask apt-daily.timer apt-daily-upgrade.timer
-# It disables itself at the next full hour, which a scenario would report as a changed file.
+# On the full hour this one disables itself and so changes /etc.
 systemctl mask apt-listchanges.timer
 packages=$(dpkg-query -W -f '${Package} ${Version}\n' zfs-dkms zfsutils-linux cargo-web rustc-web sudo systemd)
 # The next boot is a first boot again and runs the scenario's user data.

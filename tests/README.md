@@ -11,8 +11,7 @@ Rust tests live next to the [crates](../crates/). Those of the whole program sha
 ## Browser tests without a guest
 
 ```sh
-nix develop .#lab -c cargo build --locked --example nas
-nix develop .#lab -c playwright test --config tests/e2e/playwright.config.js
+nix develop .#lab -c just browser
 ```
 
-Playwright starts the [invented NAS](../crates/zino/examples/nas.rs), signs in once and runs the [workspace tests](e2e/workspace/). `just firefox` runs the same tests in Firefox from the lab shell, without comparing images. To look around yourself, run `target/debug/examples/nas 8080` and sign in with `correct`.
+Playwright starts the [invented NAS](../crates/zino/examples/nas.rs), signs in once and runs the [workspace tests](e2e/workspace/). `just firefox` runs the same tests in Firefox from the lab shell, without comparing images. CI compares the images too and keeps the differences as the artifact `browser`. After an intended change, renew them with `just browser looks --update-snapshots` and review them before committing. To look around yourself, run `target/debug/examples/nas 8080` and sign in with `correct`.
