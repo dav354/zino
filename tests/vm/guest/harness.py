@@ -272,7 +272,7 @@ class Drift:
     PROPERTY = re.compile(
         r"[<>] tank/media(/[^\t]+)?\t"
         r"(compression|atime|recordsize|sync|quota|reservation|volsize|refreservation"
-        r"|acltype|canmount|mountpoint)\t.*"
+        r"|acltype|canmount|mountpoint|setuid|devices)\t.*"
         r"|> tank/media/private\tkeylocation\t.*"
     )
     FEATURE = re.compile(

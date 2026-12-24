@@ -741,6 +741,25 @@ class Nfs(Shares):
         run(f"umount -f {at}")
         return written["exit"]
 
+    def step_programs(self):
+        """What a setuid program of alice from the network may do here, run by bob."""
+        at = "/mnt/client/photos"
+        run(f"{self.NAMESPACE} mount {self.MOUNT} {self.SERVER}:{MEDIA}/photos {at}")
+        for command in (f"cp /usr/bin/id {at}/id", f"chmod 4755 {at}/id"):
+            done = self.client(command, "alice")
+            if done["exit"] != 0:
+                raise RuntimeError(f"{command}: {done['err']}")
+        run(f"umount -f {at}")
+        program = MEDIA / "photos/id"
+        if not program.stat().st_mode & 0o4000:
+            raise RuntimeError("The client could not leave a setuid program.")
+        ran = output(as_user("bob", f"{program} -nu")).strip()
+        program.unlink()
+        self.cli = {"alice": ran == "alice"}
+        for name in ("photos", "photos/raw"):
+            options = output(f"findmnt -no OPTIONS {MEDIA}/{name}").strip().split(",")
+            self.cli[Path(name).name] = {"nosuid", "nodev"} <= set(options)
+
     def step_hold(self):
         """Keep one mounted while the export ends."""
         at = "/mnt/client/photos"

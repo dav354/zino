@@ -11,8 +11,10 @@ const button = (page, name) => page.getByRole("button", { name });
 const heading = (page) => page.locator("h1");
 const difference = (page) => page.locator("[data-difference]");
 
-async function save(page, dataset, access) {
+async function save(page, dataset, access, boxes = {}) {
   await page.goto(`/shares/export?dataset=${dataset}`);
+  for (const [name, on] of Object.entries(boxes))
+    await page.locator(`[name="${name}"]`).setChecked(on);
   for (const [name, clients] of Object.entries(access))
     await page.locator(`[name="${name}"]`).fill(clients);
   await button(page, "Save in the draft").click();
@@ -56,6 +58,10 @@ test("a client sees exactly the reviewed exports", async ({ browser }) => {
   await expect(page.locator("main")).toContainText(
     `see empty directories instead of ${photos}/raw`,
   );
+  const command = page.locator("[data-command]");
+  await expect(command).toContainText(
+    `zfs set -- setuid=off devices=off ${photos}`,
+  );
   await apply(page);
   seen = step("client").cli.photos;
   expect(seen.file).toBe("photos");
@@ -75,11 +81,40 @@ test("a client sees exactly the reviewed exports", async ({ browser }) => {
   seen = step("client").cli.photos;
   expect([seen.alice, seen.root]).toEqual([true, false]);
 
+  // A program that alice leaves over the network has no rights of alice here, unless someone wants it.
+  const guarded = { photos: true, raw: true, alice: false };
+  seen = step("programs").cli;
+  expect(seen).toEqual({ ...guarded, raw: false });
+  const risk = "Clients can leave programs that run on this host";
+  for (const on of [true, false]) {
+    await save(page, photos, {}, { programs: on, descendants: true });
+    // Only the filesystem may change, so there need not be a line of the file.
+    await page.goto("/shares");
+    await button(page, "Review").click();
+    const value = on ? "on" : "off";
+    await expect(command).toContainText(
+      `zfs set -- setuid=${value} devices=${value} ${photos} ${photos}/raw`,
+    );
+    const warned = expect(page.locator("main"));
+    if (on) await warned.toContainText(risk);
+    else await warned.not.toContainText(risk);
+    await apply(page);
+    seen = step("programs").cli;
+    expect(seen).toEqual(
+      on ? { photos: false, raw: false, alice: true } : guarded,
+    );
+  }
+
   await shareBetween(page, photos, ["alice", "bob"]);
   await applyToExisting(page, photos);
 
   // The server skips a name it cannot resolve and still reports success.
-  await save(page, photos, { write: client, read: "missing.invalid" });
+  await save(
+    page,
+    photos,
+    { write: client, read: "missing.invalid" },
+    { descendants: false },
+  );
   await review(page);
   await button(page, "Apply").click();
   await expect(page.getByRole("alert")).toBeVisible();

@@ -215,12 +215,31 @@ op=dataset.set dataset=tank/media/library property=compression result=done
     ),
     "nfs": Expected(
         writes=lines("""
+zfs set -- setuid=off devices=off tank/media/photos
+zfs set -- setuid=on devices=on tank/media/photos tank/media/photos/raw
+zfs set -- setuid=off devices=off tank/media/photos tank/media/photos/raw
 zfs set -- acltype=posix tank/media/photos
 zfs unload-key -- tank/media/locked
 zfs load-key -L file://validated -- tank/media/locked
 zfs load-key -L file://validated -- tank/media/native
 """),
         properties=lines("""
+> tank/media/photos\tdevices\toff\tlocal
+> tank/media/photos\tsetuid\toff\tlocal
+< tank/media/photos\tdevices\toff\tlocal
+< tank/media/photos\tsetuid\toff\tlocal
+> tank/media/photos\tdevices\ton\tlocal
+> tank/media/photos\tsetuid\ton\tlocal
+> tank/media/photos/raw\tdevices\ton\tlocal
+> tank/media/photos/raw\tsetuid\ton\tlocal
+< tank/media/photos\tdevices\ton\tlocal
+< tank/media/photos\tsetuid\ton\tlocal
+< tank/media/photos/raw\tdevices\ton\tlocal
+< tank/media/photos/raw\tsetuid\ton\tlocal
+> tank/media/photos\tdevices\toff\tlocal
+> tank/media/photos\tsetuid\toff\tlocal
+> tank/media/photos/raw\tdevices\toff\tlocal
+> tank/media/photos/raw\tsetuid\toff\tlocal
 > tank/media/photos\tacltype\tposix\tlocal
 """),
         logged=lines("""
