@@ -101,7 +101,7 @@ struct Crumb {
     href: String,
 }
 
-fn unreadable(what: &str, error: ReadError) -> String {
+pub(crate) fn unreadable(what: &str, error: ReadError) -> String {
     format!(
         "Could not read {what}: {}. {}",
         describe(error),

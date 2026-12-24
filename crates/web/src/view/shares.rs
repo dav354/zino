@@ -9,6 +9,9 @@ use super::nav::{Branch, State, nav};
 use super::{Frame, href, notice, page, unreadable};
 use crate::messages::{Kind, problem};
 use crate::workflow::Access;
+use zino_core::accounts::Names;
+use zino_core::acl::{Acl, ENTER, Permissions, READ, WRITE, bits};
+use zino_core::change::Owner;
 use zino_core::discovery::Discovery;
 use zino_core::reason::Reason;
 use zino_core::share::{self, Origin, Protocol, Servers, Share, Shares, SmbAccounts};
@@ -185,6 +188,57 @@ impl Table {
             },
         }
     }
+}
+
+/// Who may use the files of a filesystem, as its top directory says.
+pub(crate) struct PermissionRow {
+    pub(super) who: String,
+    pub(super) access: String,
+    pub(super) limited: bool,
+}
+
+fn rights(bits: u8) -> String {
+    match bits {
+        0 => "no access".into(),
+        5 => "read".into(),
+        7 => "read and write".into(),
+        // Without the right to enter, the others are worth little.
+        _ => [(READ, 'r'), (WRITE, 'w'), (ENTER, 'x')]
+            .map(|(bit, letter)| if bits & bit == 0 { '-' } else { letter })
+            .iter()
+            .collect(),
+    }
+}
+
+/// In the order in which the kernel asks.
+pub(crate) fn permissions(
+    found: &Permissions,
+    users: &Names,
+    groups: &Names,
+) -> Vec<PermissionRow> {
+    let Owner { uid, gid, mode } = found.owner;
+    let plain = Acl {
+        group: bits(mode, 3),
+        ..Acl::default()
+    };
+    let acl = found.acl.as_ref().unwrap_or(&plain);
+    let row = |who, bits| PermissionRow {
+        who,
+        access: rights(bits),
+        limited: false,
+    };
+    let masked = |who, bits| PermissionRow {
+        limited: acl.effective(bits) != bits,
+        ..row(who, acl.effective(bits))
+    };
+    let user = |(id, bits): (&u32, &u8)| masked(users.label(*id), *bits);
+    let group = |(id, bits): (&u32, &u8)| masked(format!("Group {}", groups.label(*id)), *bits);
+    let mut rows = vec![row(format!("Owner {}", users.label(uid)), bits(mode, 6))];
+    rows.extend(acl.users.iter().map(user));
+    rows.push(masked(format!("Group {}", groups.label(gid)), acl.group));
+    rows.extend(acl.groups.iter().map(group));
+    rows.push(row("Everyone else".into(), bits(mode, 0)));
+    rows
 }
 
 #[derive(Template)]

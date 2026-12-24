@@ -23,10 +23,12 @@ use crate::messages::Kind;
 use crate::pam::{self, Account, LoginError, Password};
 use crate::session::{IDLE, LIFETIME, Sessions};
 use crate::view::dataset::Selection;
+use crate::view::shares::PermissionRow;
 use crate::view::{self, Frame, Outcome, Panel, Shape, Site};
 use crate::workflow::datasets::Pending;
 use crate::workflow::maintenance::Plan;
 use crate::workflow::plans::Plans;
+use crate::workflow::shares::Accounts;
 use crate::workflow::shares::Draft;
 use crate::workflow::{self, Problem};
 use api::{api_history, api_inventory, api_pools, api_tasks};
@@ -35,6 +37,7 @@ use pages::{
     snapshot_page, tasks,
 };
 use zino_core::change::Job;
+use zino_core::dataset::DatasetKind;
 use zino_core::dataset::{observe_dependencies, observe_snapshots};
 use zino_core::discovery::{Discovery, Memory, discover};
 use zino_core::query::Runner;
@@ -222,6 +225,7 @@ impl<R: Runner, V: Verifier> App<R, V> {
             settable: None,
             shares: None,
             share_access: None,
+            permissions: None,
             job: None,
         }
     }
@@ -230,6 +234,33 @@ impl<R: Runner, V: Verifier> App<R, V> {
         let kept = found.stale.datasets.as_ref().map(|kept| &kept.data);
         let datasets = found.datasets.as_ref().ok().or(kept);
         share::observe(&self.runner, found.servers, datasets).await
+    }
+
+    /// Who may use the files of a mounted filesystem.
+    async fn permissions(
+        &self,
+        found: &Discovery,
+        name: &str,
+    ) -> Option<Result<Vec<PermissionRow>, String>> {
+        let DatasetKind::Filesystem {
+            mounted: true,
+            mountpoint,
+        } = &found.datasets.as_ref().ok()?.get(name)?.kind
+        else {
+            return None;
+        };
+        // `legacy` hides where it is mounted.
+        let path = mountpoint.value.clone();
+        if !path.starts_with('/') {
+            return None;
+        }
+        Some(match self.runner.permissions(path.clone()).await {
+            Ok(permissions) => {
+                let Accounts { users, groups } = Accounts::read(&self.runner).await;
+                Ok(view::shares::permissions(&permissions, &users, &groups))
+            }
+            Err(error) => Err(view::unreadable(&path, error)),
+        })
     }
 
     fn sessions(&self) -> MutexGuard<'_, Sessions> {

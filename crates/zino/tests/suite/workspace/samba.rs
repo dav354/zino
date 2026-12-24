@@ -110,6 +110,47 @@ async fn an_acl_counts_for_a_share_and_is_not_overwritten() {
 }
 
 #[tokio::test]
+async fn the_sharing_tab_shows_who_may_use_the_files() {
+    let site = Site::open().await;
+    let permissions = async || {
+        let (_, page) = site.get("/datasets/demo-media/downloads?tab=sharing").await;
+        let table = page.split(r#"data-section="permissions""#).nth(1).unwrap();
+        let rows = table.split("</table>").next().unwrap().split("<tr>");
+        rows.skip(2)
+            .map(|row| {
+                cells(row)
+                    .join(": ")
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            })
+            .collect::<Vec<_>>()
+    };
+    let plain = [
+        "Owner root (0): read and write",
+        "Group root (0): read",
+        "Everyone else: read",
+    ];
+    assert_eq!(permissions().await, plain);
+    let acl = Acl {
+        group: 0,
+        mask: Some(5),
+        users: [(1000, 7), (4711, 4)].into(),
+        groups: [(1100, 5)].into(),
+    };
+    site.nas.set_acl("demo-media/downloads", acl);
+    let named = [
+        "Owner root (0): read and write",
+        "alex (1000): read limited by the ACL mask",
+        "4711: r--",
+        "Group root (0): no access",
+        "Group family (1100): read",
+        "Everyone else: read",
+    ];
+    assert_eq!(permissions().await, named);
+}
+
+#[tokio::test]
 async fn a_changed_share_names_who_loses_the_connection() {
     let site = Site::open().await;
     site.save_smb(&format!(

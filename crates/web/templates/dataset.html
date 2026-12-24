@@ -157,4 +157,28 @@ properties_note %}
   <span class="hint">The review shows how much space they free together.</span>
 </form>
 {% endif %} {% endif %} {% endmatch %} {% when Tab::Sharing %} {{ shares|safe }}
-{% endmatch %} {% endblock %}
+{% if let Some(permissions) = permissions %}
+<h2>Permissions of the top directory</h2>
+{% match permissions %} {% when Err with (note) %}
+<p role="alert">{{ note }}</p>
+{% when Ok with (rows) %}
+<table data-section="permissions">
+  <thead>
+    <tr>
+      <th>Who</th>
+      <th>Access</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for row in rows %}
+    <tr>
+      <td>{{ row.who }}</td>
+      <td>
+        {{ row.access }}{% if row.limited %}
+        <span class="hint">limited by the ACL mask</span>{% endif %}
+      </td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endmatch %} {% endif %} {% endmatch %} {% endblock %}

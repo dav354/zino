@@ -447,7 +447,13 @@ mod tests {
         }
         assert_eq!(read(&dir).await.unwrap().acl, None);
         // `u::rwx,u:4711:rwx,g::---,m::rwx,o::---`
-        let entries = [(1, 7, u32::MAX), (2, 7, 4711), (4, 0, u32::MAX), (16, 7, u32::MAX), (32, 0, u32::MAX)];
+        let entries = [
+            (1, 7, u32::MAX),
+            (2, 7, 4711),
+            (4, 0, u32::MAX),
+            (16, 7, u32::MAX),
+            (32, 0, u32::MAX),
+        ];
         let entries = entries.iter().flat_map(|(tag, may, id): &(u8, u8, u32)| {
             [&[*tag, 0, *may, 0], &id.to_le_bytes()[..]].concat()
         });

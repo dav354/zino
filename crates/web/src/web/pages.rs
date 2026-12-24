@@ -111,6 +111,7 @@ async fn live_page<R: Runner, V: Verifier>(
             if known && matches!(tab, Some(Tab::Sharing)) {
                 selection.shares = Some(app.shares(&found).await);
                 selection.share_access = Some(app.share_note(Some(&name)).await);
+                selection.permissions = app.permissions(&found, &name).await;
             }
             selection.job = app.job(&name);
             view::dataset::dataset(&found, frame(name.clone()), &name, tab, selection, changes)
