@@ -1,6 +1,7 @@
-{% extends "layout.html" %} {% block main %} {% include "steps.html" %}
+{% extends "layout.html" %} {% block main %}
 <h1>{{ outcome.heading }}</h1>
-{% if frame.dialog() %} {% else if let Some(dataset) = outcome.dataset %}
+{% include "steps.html" %} {% if frame.dialog() %} {% else if let Some(dataset)
+= outcome.dataset %}
 <p>Dataset <a href="{{ back_href }}">{{ dataset }}</a></p>
 {% else if !outcome.pool.is_empty() %}
 <p>Pool <a href="{{ pool_href }}">{{ outcome.pool }}</a></p>

@@ -30,6 +30,15 @@ test("the dashboard shows the host load from one stream", async ({ page }) => {
     "Pressure 6.2 %",
   );
   await expect(load.locator(".chart svg")).toHaveCount(4);
+  // The lower half has its own extent, but both share one scale.
+  const axis = (chart) =>
+    load.locator(`[data-chart="${chart}"] .chart text[text-anchor="end"]`);
+  await expect(axis("Network")).toHaveText(["64 MiB/s", "0", "16 MiB/s"]);
+  const heights = await axis("Network").evaluateAll((texts) =>
+    texts.map((text) => Number(text.getAttribute("y"))),
+  );
+  const [above, below] = [heights[1] - heights[0], heights[2] - heights[1]];
+  expect(above / below).toBeCloseTo(4, 1);
   // Devices unfold inside the same chart, with one color each.
   const disks = load.locator('[data-chart="Disks"]');
   const lines = disks.locator("path.average");
@@ -39,6 +48,8 @@ test("the dashboard shows the host load from one stream", async ({ page }) => {
     /^4\d\.\d MiB\/s$/,
     /^[23]\.\d MiB\/s$/,
   ]);
+  // Unfolded devices are compared, so the halves are equal again.
+  await expect(axis("Network")).toHaveText(["64 MiB/s", "0", "64 MiB/s"]);
   const unfold = load.getByRole("button", { name: /^\d+ disks$/ });
   await unfold.click();
   await expect(load.locator(".chart svg")).toHaveCount(4);

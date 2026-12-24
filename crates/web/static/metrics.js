@@ -351,7 +351,12 @@
             ),
           ),
         );
-      const bottom = chart.mirror ? -top : 0;
+      // Little traffic downwards needs little room; both halves keep one scale.
+      const below = Math.max(
+        top / 4,
+        scale(Math.max(0, ...known(peak.at(-1)))),
+      );
+      const bottom = !chart.mirror ? 0 : split ? -top : -below;
       const x = (i) =>
         (left + (i / (count - 1)) * (width - left - 1)).toFixed(1);
       const y = (v) =>
@@ -390,7 +395,7 @@
         }
         previous = mark;
       }
-      for (const v of chart.mirror ? [top, 0, -top] : [top, top / 2, 0]) {
+      for (const v of chart.mirror ? [top, 0, bottom] : [top, top / 2, 0]) {
         picture.append(
           svg("line", {
             x1: left,

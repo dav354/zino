@@ -1,6 +1,6 @@
-{% extends "layout.html" %} {% block main %} {% include "steps.html" %}
+{% extends "layout.html" %} {% block main %}
 <h1>Create dataset in {{ input.dataset }}</h1>
-{% if let Some(problem) = problem %}
+{% include "steps.html" %} {% if let Some(problem) = problem %}
 <p role="alert" data-reason="{{ problem.code }}">{{ problem.text }}</p>
 {% endif %}
 <form method="post" action="/changes/create" data-form="create" class="fields">

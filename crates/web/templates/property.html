@@ -1,9 +1,9 @@
-{% extends "layout.html" %} {% block main %} {% include "steps.html" %}
+{% extends "layout.html" %} {% block main %}
 <h1>
   {% if let Some(focused) = focused %}Change {{ focused.name }} on {{ dataset
   }}{% else %}Change properties of {{ dataset }}{% endif %}
 </h1>
-{% if let Some(problem) = problem %}
+{% include "steps.html" %} {% if let Some(problem) = problem %}
 <p role="alert" data-reason="{{ problem.code }}">{{ problem.text }}</p>
 {% endif %}
 <form

@@ -87,8 +87,8 @@ pre:empty {
   stroke-linecap: round;
 }
 
-/* Health and state. The word is always there; color repeats it. */
-.ok {
+/* Health and state. The word is always there; color repeats it. Healthy rows stay quiet. */
+.state.ok {
   color: var(--healthy);
 }
 .warn {
@@ -360,9 +360,6 @@ summary::before,
 }
 main > :is(.steps, .buttons, pre) {
   max-width: 46rem;
-}
-main > .steps {
-  margin-top: 0.75rem;
 }
 .plain .buttons {
   justify-content: flex-start;
@@ -808,9 +805,17 @@ dialog::backdrop {
 #dialog-body.htmx-request {
   cursor: progress;
 }
+/* The title bar of the sign-in window and of dialogs */
+:is(.window, #dialog-body) h1 {
+  margin: 0;
+  padding: 0.4375rem 0.75rem;
+  border-bottom: 1px solid var(--border);
+  background: var(--selected);
+  font-size: var(--size);
+}
 #dialog-body h1 {
-  margin-top: 0.5rem;
-  font-size: 1.125rem;
+  margin: -1rem -1.25rem 0.75rem;
+  padding-inline: 1.25rem;
 }
 
 /* The tree takes a variable part of the window. */
