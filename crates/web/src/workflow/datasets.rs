@@ -8,14 +8,13 @@ use std::path::Path;
 
 use super::plans::Plans;
 use super::shares::{self, Accounts};
-use super::{Access, Change, PassphraseProblem, Problem};
+use super::{Access, Change, PassphraseProblem, Problem, ask};
 use crate::messages::{self, Kind};
 use crate::preview::{self, Refusal, Refused, Work, create::create};
 use zino_core::change::{FileAction, Passphrase, PropertyAction, Setting, in_subtree};
 use zino_core::dataset::RestoreInput;
 use zino_core::query::Runner;
-use zino_core::reason::Reason;
-use zino_helper::{self as helper, DatasetOp, DatasetRequest, Grant, Payload, Unreachable};
+use zino_helper::{self as helper, DatasetOp, DatasetRequest, Grant, Payload};
 
 /// A reviewed change waiting for Apply, with the grant it was planned under.
 pub(crate) struct Pending {
@@ -25,23 +24,9 @@ pub(crate) struct Pending {
 
 /// The helper's grant for `dataset`. `socket` is `None` when `serve` is read-only.
 pub(crate) async fn access(socket: Option<&Path>, dataset: &str) -> Result<Grant, Access> {
-    let socket = socket.ok_or(Access::ServeReadOnly)?;
-    let reply = helper::call(socket, &DatasetRequest::scope())
-        .await
-        .map_err(|unreachable| match unreachable {
-            Unreachable::NotRunning => Access::NotRunning,
-            Unreachable::NoAnswer => Access::NoAnswer,
-        })?;
-    if reply.result == Err(Reason::UnsupportedVersion) {
-        return Err(Access::Outdated);
-    }
-    if reply.read_only {
-        return Err(Access::HelperReadOnly);
-    }
-    match (reply.result, reply.evidence) {
-        (Err(reason), _) => Err(Access::Refused(reason)),
-        (Ok(()), Payload::Scope(grants)) if grants.is_empty() => Err(Access::MaintenanceOnly),
-        (Ok(()), Payload::Scope(grants)) => helper::covering(&grants, dataset)
+    match ask(socket, &DatasetRequest::scope()).await? {
+        Payload::Scope(grants) if grants.is_empty() => Err(Access::MaintenanceOnly),
+        Payload::Scope(grants) => helper::covering(&grants, dataset)
             .cloned()
             .ok_or_else(|| Access::Outside(grants.into_iter().map(|grant| grant.name).collect())),
         _ => Err(Access::NoScope),

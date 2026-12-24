@@ -32,7 +32,7 @@ use zino_helper::{Payload, covering};
 impl<R: Runner, V: Verifier> App<R, V> {
     /// Why shares cannot change, of `dataset` or at all.
     pub(super) async fn share_access(&self, dataset: Option<&str>) -> Result<(), workflow::Access> {
-        let grants = flow::access(self.writes.get().map(|socket| socket.as_path())).await?;
+        let grants = flow::access(self.socket()).await?;
         match dataset {
             Some(name) if covering(&grants, name).is_none() => Err(workflow::Access::Outside(
                 grants.into_iter().map(|grant| grant.name).collect(),

@@ -4,7 +4,7 @@
 //! in `Host`, which blocks DNS rebinding; state-changing forms also need a
 //! same-origin `Origin` when the browser sends one (ADR 0013).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::Duration;
 
@@ -218,6 +218,11 @@ impl<R: Runner, V: Verifier> App<R, V> {
             Some((_, found)) => found,
             None => self.read().await,
         }
+    }
+
+    /// The socket of the helper, unless `serve` is read-only.
+    fn socket(&self) -> Option<&Path> {
+        self.writes.get().map(|socket| socket.as_path())
     }
 
     /// Where a filesystem was mounted lately, for the preview of a line.

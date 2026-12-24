@@ -105,67 +105,47 @@ pub trait Root: Send + Sync + 'static {
         std::future::ready(Err(Reason::CommandFailed))
     }
     /// The files that define shares, and what the servers offer.
-    fn share_files(&self) -> impl Future<Output = Files> + Send {
-        std::future::ready(Files::default())
-    }
+    fn share_files(&self) -> impl Future<Output = Files> + Send;
     /// Replace Zino's exports, or remove the file.
-    fn replace_exports(&self, _text: Option<String>) -> impl Future<Output = bool> + Send {
-        std::future::ready(false)
-    }
+    fn replace_exports(&self, text: Option<String>) -> impl Future<Output = bool> + Send;
     /// Let the NFS server load every file with exports.
-    fn load_exports(&self, _lock: &Writing) -> impl Future<Output = bool> + Send {
-        std::future::ready(false)
-    }
+    fn load_exports(&self, lock: &Writing) -> impl Future<Output = bool> + Send;
     /// Samba's whole configuration as it would be with `text` as Zino's file.
-    fn try_shares(&self, _text: String) -> impl Future<Output = Result<String, ReadError>> + Send {
-        std::future::ready(Err(ReadError::Unavailable))
-    }
+    fn try_shares(&self, text: String) -> impl Future<Output = Result<String, ReadError>> + Send;
     /// Replace Zino's Samba shares, or remove the file.
-    fn replace_shares(&self, _text: Option<String>) -> impl Future<Output = bool> + Send {
-        std::future::ready(false)
-    }
+    fn replace_shares(&self, text: Option<String>) -> impl Future<Output = bool> + Send;
     /// Let the running Samba server load its files, and disconnect the clients of `closing`.
     fn load_shares(
         &self,
-        _closing: Vec<String>,
-        _lock: &Writing,
-    ) -> impl Future<Output = bool> + Send {
-        std::future::ready(false)
-    }
+        closing: Vec<String>,
+        lock: &Writing,
+    ) -> impl Future<Output = bool> + Send;
     /// Run `smbpasswd`, with a password for its standard input if it asks for one.
     fn smbpasswd(
         &self,
-        _args: Vec<String>,
-        _secret: Option<&Passphrase>,
-        _lock: &Writing,
-    ) -> impl Future<Output = bool> + Send {
-        std::future::ready(false)
-    }
+        args: Vec<String>,
+        secret: Option<&Passphrase>,
+        lock: &Writing,
+    ) -> impl Future<Output = bool> + Send;
     /// Run one of the native commands for accounts and groups.
     fn change_people(
         &self,
-        _program: &'static str,
-        _args: Vec<String>,
-        _lock: &Writing,
-    ) -> impl Future<Output = bool> + Send {
-        std::future::ready(false)
-    }
+        program: &'static str,
+        args: Vec<String>,
+        lock: &Writing,
+    ) -> impl Future<Output = bool> + Send;
     /// Who may use the top directory of a mounted dataset.
     fn permissions(
         &self,
-        _place: Mounted,
-    ) -> impl Future<Output = Result<Permissions, Reason>> + Send {
-        std::future::ready(Err(Reason::UnsafeFile))
-    }
+        place: Mounted,
+    ) -> impl Future<Output = Result<Permissions, Reason>> + Send;
     /// Change the top directory of a mounted dataset if it is still as `before`.
     fn set_permissions(
         &self,
-        _place: Mounted,
-        _before: Before,
-        _after: Permissions,
-    ) -> impl Future<Output = Result<(), Reason>> + Send {
-        std::future::ready(Err(Reason::UnsafeFile))
-    }
+        place: Mounted,
+        before: Before,
+        after: Permissions,
+    ) -> impl Future<Output = Result<(), Reason>> + Send;
     /// The output of `smartctl` for the disk behind a device node.
     fn smart(&self, path: String) -> impl Future<Output = Run> + Send;
     /// The host's largest record size in bytes.

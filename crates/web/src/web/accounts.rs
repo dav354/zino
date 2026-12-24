@@ -21,7 +21,7 @@ use zino_core::query::Runner;
 
 impl<R: Runner, V: Verifier> App<R, V> {
     pub(super) async fn accounts(&self, found: &Discovery, frame: Frame<'_>) -> Response {
-        let socket = self.writes.get().map(|socket| socket.as_path());
+        let socket = self.socket();
         let known = async {
             let known = flow::accounts(socket).await;
             let known = known.map_err(|denied| problem::access(&denied, Kind::Accounts, ""));
@@ -76,8 +76,7 @@ async fn show<R: Runner, V: Verifier>(
     form: &PeopleForm,
     problem: Option<&Problem>,
 ) -> Response {
-    let found = app.read().await;
-    let panel = app.panel().await;
+    let (found, panel) = app.around(session.shape).await;
     let site = app.site(session.shape);
     let group = form.group.as_deref();
     let title = view::accounts::heading(form.action, group);

@@ -32,71 +32,45 @@ pub(super) async fn shares(
 ) -> Response {
     let (granted, missing) = match request.op {
         // The pages warn about shares for accounts without a password.
-        ShareOp::Accounts => (
+        ShareOp::SmbUsers => (
             grants.shares() || grants.smb_users(),
-            Reason::AccountsNotGranted,
+            Reason::SmbUsersNotGranted,
         ),
-        ShareOp::Account(_) => (grants.smb_users(), Reason::AccountsNotGranted),
+        ShareOp::SmbUser(_) => (grants.smb_users(), Reason::SmbUsersNotGranted),
         ShareOp::MayChangePeople | ShareOp::People(_) => {
-            (grants.accounts(), Reason::PeopleNotGranted)
+            (grants.people(), Reason::PeopleNotGranted)
         }
         _ => (grants.shares(), Reason::SharesNotGranted),
     };
     if !granted {
         return Response::refused(missing);
     }
-    if let ShareOp::Scope = request.op {
-        return super::datasets::scope(root, grants).await;
-    }
-    if let ShareOp::Connections = request.op {
-        return match connections(root).await {
-            Ok(used) => Response::done(Payload::Connections(used)),
-            Err(reason) => Response::refused(reason),
-        };
-    }
-    if let ShareOp::Accounts = request.op {
-        return match accounts_now(root).await {
-            Ok((users, entries, minimum)) => {
-                let people = entries.into_iter();
-                Response::done(Payload::Accounts(SmbAccounts {
-                    entries: people
-                        .filter(|(name, _)| users.person(name).is_some())
-                        .collect(),
-                    minimum,
-                    changes: grants.smb_users() && !read_only,
-                }))
-            }
-            Err(reason) => Response::refused(reason),
-        };
-    }
-    if read_only {
+    let writes = request.op.writes() || matches!(request.op, ShareOp::MayChangePeople);
+    if read_only && writes {
         return Response::refused(Reason::ReadOnly);
     }
-    match request.op {
-        ShareOp::Scope | ShareOp::Connections | ShareOp::Accounts => {
-            Response::refused(Reason::BadRequest)
+    let done = |()| Payload::None;
+    let shared = |result: Result<(), Failure>| match result {
+        Ok(()) => Response::done(Payload::None),
+        Err(Failure { reason, refused }) => {
+            Response::answer(Some(reason), Payload::Refused(refused))
         }
+    };
+    match request.op {
+        ShareOp::Scope => super::datasets::scope(root, grants).await,
+        ShareOp::Connections => Response::of(connections(root).await.map(Payload::Connections)),
+        ShareOp::SmbUsers => {
+            let changes = grants.smb_users() && !read_only;
+            Response::of(smb_users(root, changes).await.map(Payload::Accounts))
+        }
+        ShareOp::SmbUser(request) => Response::of(account(root, &request, caller).await.map(done)),
         ShareOp::MayChangePeople => Response::done(Payload::None),
-        ShareOp::People(plan) => match people(root, &plan, caller).await {
-            Ok(()) => Response::done(Payload::None),
-            Err(reason) => Response::refused(reason),
-        },
-        ShareOp::Account(request) => match account(root, &request, caller).await {
-            Ok(()) => Response::done(Payload::None),
-            Err(reason) => Response::refused(reason),
-        },
-        ShareOp::Exports(plan) => match exports(root, grants, &plan, caller).await {
-            Ok(()) => Response::done(Payload::None),
-            Err((reason, refused)) => Response::answer(Some(reason), Payload::Refused(refused)),
-        },
-        ShareOp::Samba(plan) => match samba(root, grants, &plan, caller).await {
-            Ok(()) => Response::done(Payload::None),
-            Err((reason, refused)) => Response::answer(Some(reason), Payload::Refused(refused)),
-        },
-        ShareOp::Directory(plan) => match directory(root, grants, &plan, caller).await {
-            Ok(()) => Response::done(Payload::None),
-            Err(reason) => Response::refused(reason),
-        },
+        ShareOp::People(plan) => Response::of(people(root, &plan, caller).await.map(done)),
+        ShareOp::Directory(plan) => {
+            Response::of(directory(root, grants, &plan, caller).await.map(done))
+        }
+        ShareOp::Exports(plan) => shared(exports(root, grants, &plan, caller).await),
+        ShareOp::Samba(plan) => shared(samba(root, grants, &plan, caller).await),
     }
 }
 
@@ -110,7 +84,20 @@ pub(super) async fn granted(
     recheck(root, grant).await
 }
 
-type Failure = (Reason, Vec<String>);
+struct Failure {
+    reason: Reason,
+    /// The shares or clients that a server did not take.
+    refused: Vec<String>,
+}
+
+impl From<Reason> for Failure {
+    fn from(reason: Reason) -> Self {
+        Self {
+            reason,
+            refused: Vec::new(),
+        }
+    }
+}
 
 async fn exports(
     root: &impl Root,
@@ -118,12 +105,11 @@ async fn exports(
     plan: &ExportPlan,
     caller: Caller<'_>,
 ) -> Result<(), Failure> {
-    let plain = |reason| (reason, Vec::new());
     let files = root.share_files().await;
     let datasets = dataset::list(root.read(Query::DatasetList).await.capture())
-        .map_err(|_| plain(Reason::StatusFailed))?;
+        .map_err(|_| Reason::StatusFailed)?;
     let native = dataset::sharing(root.read(Query::Sharing).await.capture())
-        .map_err(|_| plain(Reason::StatusFailed))?;
+        .map_err(|_| Reason::StatusFailed)?;
     let reading = Reading {
         files: &files,
         datasets: &datasets,
@@ -131,23 +117,20 @@ async fn exports(
     };
     match ExportPlan::inspect(&reading, &plan.changes()) {
         Ok(current) if current == *plan => {}
-        Err(Refused::Read(_)) => return Err(plain(Reason::StatusFailed)),
-        _ => return Err(plain(Reason::Stale)),
+        Err(Refused::Read(_)) => return Err(Reason::StatusFailed.into()),
+        _ => return Err(Reason::Stale.into()),
     }
     for dataset in plan.datasets.values() {
-        granted(root, grants, dataset).await.map_err(plain)?;
+        granted(root, grants, dataset).await?;
     }
     // An export with descendants offers them as well, wherever they come from.
     let changes = plan.changes();
     let deep = changes.values().flatten().filter(|e| e.descendants);
     let mut below = deep.flat_map(|e| dataset::mounted_below(&datasets, &e.path));
     if below.any(|name| covering(grants.datasets(), name).is_none()) {
-        return Err(plain(Reason::NotGranted));
+        return Err(Reason::NotGranted.into());
     }
-    let lock = caller.writing.ok_or(plain(Reason::LockFailed))?;
-    if !(caller.connected)() {
-        return Err(plain(Reason::NotAllowed));
-    }
+    let lock = caller.ready()?;
     let wanted = write_exports(&plan.after);
     let refused = if root.replace_exports(Some(wanted)).await {
         // Its status says little: it fails because of the entries of others and reports success
@@ -171,7 +154,7 @@ async fn exports(
         true => Reason::ExportRefused,
         false => Reason::SharesNotRestored,
     };
-    Err((reason, refused))
+    Err(Failure { reason, refused })
 }
 
 /// Clients of Zino's own shares. The others are nobody's business here.
@@ -191,12 +174,11 @@ async fn samba(
     plan: &SmbPlan,
     caller: Caller<'_>,
 ) -> Result<(), Failure> {
-    let plain = |reason| (reason, Vec::new());
     let files = root.share_files().await;
     let datasets = dataset::list(root.read(Query::DatasetList).await.capture())
-        .map_err(|_| plain(Reason::StatusFailed))?;
+        .map_err(|_| Reason::StatusFailed)?;
     let native = dataset::sharing(root.read(Query::Sharing).await.capture())
-        .map_err(|_| plain(Reason::StatusFailed))?;
+        .map_err(|_| Reason::StatusFailed)?;
     let reading = Reading {
         files: &files,
         datasets: &datasets,
@@ -206,14 +188,13 @@ async fn samba(
     let former = configuration().await;
     match SmbPlan::inspect(&reading, former.as_deref().map_err(|e| *e), &plan.changes()) {
         Ok(current) if current == *plan => {}
-        Err(Refused::Read(_)) => return Err(plain(Reason::StatusFailed)),
-        _ => return Err(plain(Reason::Stale)),
+        Err(Refused::Read(_)) => return Err(Reason::StatusFailed.into()),
+        _ => return Err(Reason::Stale.into()),
     }
     let former = former.unwrap_or_default();
     for dataset in plan.datasets.values() {
-        granted(root, grants, dataset).await.map_err(plain)?;
+        granted(root, grants, dataset).await?;
     }
-    let lock = caller.writing.ok_or(plain(Reason::LockFailed))?;
     // A wrong value would keep `smbd` from its next start, so nothing is replaced before.
     let wanted = write_shares(&plan.after);
     let refused = match root.try_shares(wanted.clone()).await {
@@ -221,11 +202,12 @@ async fn samba(
         Err(_) => vec!["all, because Samba's check failed".into()],
     };
     if !refused.is_empty() {
-        return Err((Reason::SharesRefused, refused));
+        return Err(Failure {
+            reason: Reason::SharesRefused,
+            refused,
+        });
     }
-    if !(caller.connected)() {
-        return Err(plain(Reason::NotAllowed));
-    }
+    let lock = caller.ready()?;
     let load = async || {
         let closing = plan.closing().into_iter().map(str::to_owned).collect();
         !files.smbd_runs || root.load_shares(closing, lock).await
@@ -251,7 +233,7 @@ async fn samba(
         true => Reason::SharesRefused,
         false => Reason::SharesNotRestored,
     };
-    Err((reason, refused))
+    Err(Failure { reason, refused })
 }
 
 /// The accounts of the host, those that Samba knows and the shortest password it wants.
@@ -266,6 +248,17 @@ async fn accounts_now(root: &impl Root) -> Result<(Names, BTreeMap<String, bool>
         share::entries(root.read(Query::SmbAccounts).await.capture()).map_err(failed)?,
         share::minimum(root.read(Query::SmbMinimum).await.capture()).map_err(failed)?,
     ))
+}
+
+/// Which people can sign in over SMB.
+async fn smb_users(root: &impl Root, changes: bool) -> Result<SmbAccounts, Reason> {
+    let (users, mut entries, minimum) = accounts_now(root).await?;
+    entries.retain(|name, _| users.person(name).is_some());
+    Ok(SmbAccounts {
+        entries,
+        minimum,
+        changes,
+    })
 }
 
 async fn account(
@@ -287,10 +280,7 @@ async fn account(
     if password.is_some_and(|password| !password_fits(password, minimum)) {
         return Err(Reason::PasswordRefused);
     }
-    let lock = caller.writing.ok_or(Reason::LockFailed)?;
-    if !(caller.connected)() {
-        return Err(Reason::NotAllowed);
-    }
+    let lock = caller.ready()?;
     if !root.smbpasswd(plan.args(), password, lock).await {
         return Err(Reason::CommandFailed);
     }
@@ -320,10 +310,7 @@ async fn people(root: &impl Root, plan: &PeoplePlan, caller: Caller<'_>) -> Resu
         Err(PeopleRefused::SystemGroup) => return Err(Reason::SystemGroup),
         Ok(_) | Err(PeopleRefused::Unchanged) => return Err(Reason::Stale),
     }
-    let lock = caller.writing.ok_or(Reason::LockFailed)?;
-    if !(caller.connected)() {
-        return Err(Reason::NotAllowed);
-    }
+    let lock = caller.ready()?;
     let (program, args) = plan.command();
     if !root.change_people(program, args, lock).await {
         return Err(Reason::CommandFailed);

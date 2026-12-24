@@ -66,7 +66,7 @@ pub enum Reason {
     /// The helper runs without `--shares`.
     SharesNotGranted,
     /// The helper runs without `--smb-users`.
-    AccountsNotGranted,
+    SmbUsersNotGranted,
     /// The helper runs without `--accounts`.
     PeopleNotGranted,
     /// Root, a part of the system or no account at all.

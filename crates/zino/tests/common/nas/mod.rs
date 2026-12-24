@@ -295,7 +295,7 @@ pub async fn open_with(
         grants: Grants::dataset(grant)
             .with_shares(true)
             .with_smb_users(true)
-            .with_accounts(true),
+            .with_people(true),
     };
     let account = Account {
         uid,

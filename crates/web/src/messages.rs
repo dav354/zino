@@ -79,9 +79,6 @@ pub(crate) fn reason(reason: Reason, kind: Kind) -> &'static str {
         (Reason::UnsafeFile, Shares) => {
             "The filesystem could not be opened at its mountpoint. Its path must not use symlinks. Nothing ran."
         }
-        (Reason::Unsupported, Shares) => {
-            "The directory has an access control list, which decides instead of owner and mode. Change it with setfacl."
-        }
         (Reason::Unsupported, Compare) => "Compare snapshots on a mounted filesystem.",
         (Reason::StatusFailed, Compare) => "Could not read the native comparison.",
         (Reason::TimedOut, Compare) => {
@@ -198,7 +195,7 @@ pub(crate) fn reason(reason: Reason, kind: Kind) -> &'static str {
         (Reason::SharesNotGranted, _) => {
             "The running helper was started without --shares. Nothing ran."
         }
-        (Reason::AccountsNotGranted, _) => {
+        (Reason::SmbUsersNotGranted, _) => {
             "The running helper was started without --smb-users. Nothing ran."
         }
         (Reason::PeopleNotGranted, _) => {

@@ -25,10 +25,8 @@ impl DatasetOperation for WithPassphrase<KeyPlan> {
     }
 
     async fn run<R: Root>(&self, cx: &Context<'_, R>) -> Response {
-        match run(cx, &self.plan, self.passphrase.as_ref()).await {
-            Err(reason) => Response::refused(reason),
-            Ok(()) => Response::done(Payload::None),
-        }
+        let result = run(cx, &self.plan, self.passphrase.as_ref()).await;
+        Response::of(result.map(|()| Payload::None))
     }
 }
 

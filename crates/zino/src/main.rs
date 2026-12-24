@@ -157,7 +157,7 @@ fn main() -> ExitCode {
                 grants
                     .with_shares(shares)
                     .with_smb_users(smb_users)
-                    .with_accounts(accounts)
+                    .with_people(accounts)
             });
         }
         Ok(Command::Version) => {
@@ -357,7 +357,7 @@ fn helper(
                 } else {
                     ""
                 },
-                if listen.grants.accounts() {
+                if listen.grants.people() {
                     ", Linux accounts and groups"
                 } else {
                     ""

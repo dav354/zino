@@ -28,7 +28,7 @@ fn people() -> Fake {
 }
 
 fn allowed() -> Grants {
-    grants().with_accounts(true)
+    grants().with_people(true)
 }
 
 fn plan(action: PeopleAction, name: &str, member: Option<(u32, &str, u32)>) -> PeoplePlan {

@@ -246,15 +246,9 @@ impl DatasetOperation for StopJob {
     }
 
     async fn run<R: Root>(&self, cx: &Context<'_, R>) -> Response {
-        match cx
-            .caller
-            .jobs
-            .ok_or(Reason::Stale)
-            .and_then(|jobs| jobs.stop(self))
-        {
-            Ok(()) => Response::done(Payload::None),
-            Err(reason) => Response::refused(reason),
-        }
+        let jobs = cx.caller.jobs.ok_or(Reason::Stale);
+        let stopped = jobs.and_then(|jobs| jobs.stop(self));
+        Response::of(stopped.map(|()| Payload::None))
     }
 }
 
@@ -299,10 +293,7 @@ impl DatasetOperation for FileWork {
             }
             jobs.begin(self.clone(), cx.grant.clone(), cx.caller.peer.uid)
         };
-        match started.await {
-            Ok(job) => Response::done(Payload::Job(Some(job))),
-            Err(reason) => Response::refused(reason),
-        }
+        Response::of(started.await.map(|job| Payload::Job(Some(job))))
     }
 }
 

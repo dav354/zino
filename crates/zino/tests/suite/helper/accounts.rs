@@ -45,7 +45,7 @@ fn password(text: &str) -> Option<Passphrase> {
 }
 
 fn op(plan: &AccountPlan, passphrase: Option<Passphrase>) -> ShareOp {
-    ShareOp::Account(WithPassphrase {
+    ShareOp::SmbUser(WithPassphrase {
         plan: plan.clone(),
         passphrase,
     })
@@ -64,7 +64,7 @@ async fn people_are_listed_with_what_samba_knows() {
         (grants(), false, false),
         (Grants::default().with_smb_users(true), false, true),
     ] {
-        let answer = send(&root, &grants, read_only, ShareOp::Accounts).await;
+        let answer = send(&root, &grants, read_only, ShareOp::SmbUsers).await;
         let known = SmbAccounts {
             entries: [("anna".into(), true), ("ben".into(), false)].into(),
             minimum: 10,
@@ -72,10 +72,10 @@ async fn people_are_listed_with_what_samba_knows() {
         };
         assert_eq!(answer.payload, Payload::Accounts(known));
     }
-    let answer = send(&root, &Grants::default(), false, ShareOp::Accounts).await;
-    assert_eq!(answer.reason, Some(Reason::AccountsNotGranted));
+    let answer = send(&root, &Grants::default(), false, ShareOp::SmbUsers).await;
+    assert_eq!(answer.reason, Some(Reason::SmbUsersNotGranted));
     root.samba.lock().unwrap().main = "[global]\n\tserver role = member server\n".into();
-    let answer = send(&root, &users(), false, ShareOp::Accounts).await;
+    let answer = send(&root, &users(), false, ShareOp::SmbUsers).await;
     assert_eq!(answer.reason, Some(Reason::Unsupported));
 }
 
@@ -107,7 +107,7 @@ async fn an_unacceptable_request_runs_nothing() {
     let anna = change("anna", 1000, Disable, Some(true));
     let good = || password("long enough");
     for (plan, secret, grants, read_only, reason) in [
-        (&kim, good(), grants(), false, Reason::AccountsNotGranted),
+        (&kim, good(), grants(), false, Reason::SmbUsersNotGranted),
         (&kim, good(), users(), true, Reason::ReadOnly),
         (&kim, None, users(), false, Reason::BadRequest),
         (&kim, password(""), users(), false, Reason::BadRequest),

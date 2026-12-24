@@ -52,6 +52,14 @@ pub(super) struct Caller<'a> {
 }
 
 impl<'a> Caller<'a> {
+    /// The write lock, right before the first change: someone still waits for it.
+    pub(super) fn ready(&self) -> Result<&'a Writing, Reason> {
+        let writing = self.writing.ok_or(Reason::LockFailed)?;
+        (self.connected)()
+            .then_some(writing)
+            .ok_or(Reason::NotAllowed)
+    }
+
     /// A caller whose time starts now and who holds no lock yet.
     pub(super) fn new(
         jobs: Option<&'a Jobs>,

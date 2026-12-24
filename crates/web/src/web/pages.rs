@@ -79,13 +79,11 @@ async fn live_page<R: Runner, V: Verifier>(
             let paths = member.and(root).map(view::pool::paths).unwrap_or_default();
             let disks = app.disks(paths).await;
             let smart = match (member, member.and_then(|disk| disk.open_path())) {
-                (Some(member), Some(_)) => crate::workflow::disk::smart(
-                    app.writes.get().map(|socket| socket.as_path()),
-                    &pool,
-                    member.guid,
-                )
-                .await
-                .map_err(|access| problem::no_smart(&access)),
+                (Some(member), Some(_)) => {
+                    crate::workflow::disk::smart(app.socket(), &pool, member.guid)
+                        .await
+                        .map_err(|access| problem::no_smart(&access))
+                }
                 _ => Err("ZFS does not use this disk now, so Zino does not read it.".into()),
             };
             view::disk::disk(&found, frame("Disk".into()), &pool, &guid, &disks, smart)

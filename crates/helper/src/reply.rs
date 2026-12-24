@@ -91,7 +91,7 @@ impl Operation for ShareRequest {
         let valid = match (&self.op, &response.payload) {
             (ShareOp::Scope, Payload::Scope(_)) => true,
             (ShareOp::Connections, Payload::Connections(_)) => ok,
-            (ShareOp::Accounts, Payload::Accounts(_)) => ok,
+            (ShareOp::SmbUsers, Payload::Accounts(_)) => ok,
             (ShareOp::MayChangePeople, Payload::None) => true,
             (op, Payload::None) if !op.writes() => !ok,
             (_, Payload::None) => !ok || !response.read_only,

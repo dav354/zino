@@ -43,7 +43,7 @@ impl<R: Runner, V: Verifier> App<R, V> {
         dataset: &str,
         heading: impl Into<String>,
     ) -> Result<Grant, Response> {
-        match access(self.writes.get().map(|socket| socket.as_path()), dataset).await {
+        match access(self.socket(), dataset).await {
             Ok(grant) => Ok(grant),
             Err(denied) => {
                 let outcome = Outcome::dataset(dataset, heading);
@@ -57,7 +57,7 @@ impl<R: Runner, V: Verifier> App<R, V> {
 
     /// The helper's grant for `dataset`, or a note for its page.
     pub(super) async fn access_note(&self, dataset: &str) -> Result<Grant, String> {
-        access(self.writes.get().map(|socket| socket.as_path()), dataset)
+        access(self.socket(), dataset)
             .await
             .map_err(|denied| problem::access(&denied, Kind::Dataset, dataset))
     }

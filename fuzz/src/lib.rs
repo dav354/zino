@@ -352,6 +352,27 @@ impl Root for Host {
         self.exports.lock().unwrap().load()
     }
 
+    // The targets fuzz no operation that needs these.
+    async fn try_shares(&self, _: String) -> Result<String, ReadError> {
+        Err(ReadError::Unavailable)
+    }
+
+    async fn replace_shares(&self, _: Option<String>) -> bool {
+        false
+    }
+
+    async fn load_shares(&self, _: Vec<String>, _: &Writing) -> bool {
+        false
+    }
+
+    async fn smbpasswd(&self, _: Vec<String>, _: Option<&Passphrase>, _: &Writing) -> bool {
+        false
+    }
+
+    async fn change_people(&self, _: &'static str, _: Vec<String>, _: &Writing) -> bool {
+        false
+    }
+
     async fn permissions(&self, _: Mounted) -> Result<Permissions, Reason> {
         Ok(plain(0o755))
     }

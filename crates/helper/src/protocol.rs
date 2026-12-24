@@ -100,9 +100,9 @@ pub enum ShareOp {
     /// Change owner, group and mode of a top directory.
     Directory(Box<Directory>),
     /// Which accounts can sign in over SMB.
-    Accounts,
+    SmbUsers,
     /// Change one of them.
-    Account(WithPassphrase<AccountPlan>),
+    SmbUser(WithPassphrase<AccountPlan>),
     /// Whether this helper may change the accounts and groups of the host.
     MayChangePeople,
     /// Change one of them.
@@ -114,7 +114,7 @@ impl ShareOp {
     pub(super) fn writes(&self) -> bool {
         !matches!(
             self,
-            Self::Scope | Self::Connections | Self::Accounts | Self::MayChangePeople
+            Self::Scope | Self::Connections | Self::SmbUsers | Self::MayChangePeople
         )
     }
 }
@@ -344,6 +344,10 @@ impl Response {
 
     pub(super) fn refused(reason: Reason) -> Self {
         Self::answer(Some(reason), Payload::None)
+    }
+
+    pub(super) fn of(result: Result<Payload, Reason>) -> Self {
+        result.map_or_else(Self::refused, Self::done)
     }
 
     /// `None` for success; a failed operation may still carry what it read.

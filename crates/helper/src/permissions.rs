@@ -50,10 +50,7 @@ pub(super) async fn directory(
     if root.permissions(place.clone()).await? != plan.before {
         return Err(Reason::Stale);
     }
-    let lock = caller.writing.ok_or(Reason::LockFailed)?;
-    if !(caller.connected)() {
-        return Err(Reason::NotAllowed);
-    }
+    let lock = caller.ready()?;
     let mut before = Before::All(plan.before.clone());
     if let Some(args) = plan.enabling() {
         if !root.zfs(args, None, lock).await {

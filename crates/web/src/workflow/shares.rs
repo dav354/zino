@@ -19,9 +19,7 @@ use zino_core::share::{
     SmbShare, key, own_exports, password_fits,
 };
 use zino_core::zpool::ReadError;
-use zino_helper::{
-    self as helper, Grant, Payload, ShareOp, ShareRequest, Unreachable, WithPassphrase,
-};
+use zino_helper::{self as helper, Grant, Payload, ShareOp, ShareRequest, WithPassphrase};
 
 /// Wanted shares of both servers.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -73,29 +71,14 @@ pub(crate) async fn access(socket: Option<&Path>) -> Result<Vec<Grant>, Access> 
 
 /// Which accounts can sign in over SMB, as only root can tell.
 pub(crate) async fn accounts(socket: Option<&Path>) -> Result<SmbAccounts, Access> {
-    match ask(socket, ShareOp::Accounts).await? {
+    match ask(socket, ShareOp::SmbUsers).await? {
         Payload::Accounts(accounts) => Ok(accounts),
         _ => Err(Access::NoScope),
     }
 }
 
-/// Ask a helper that could change something.
 async fn ask(socket: Option<&Path>, op: ShareOp) -> Result<Payload, Access> {
-    let socket = socket.ok_or(Access::ServeReadOnly)?;
-    let reply = helper::call(socket, &ShareRequest::new(op))
-        .await
-        .map_err(|unreachable| match unreachable {
-            Unreachable::NotRunning => Access::NotRunning,
-            Unreachable::NoAnswer => Access::NoAnswer,
-        })?;
-    if reply.result == Err(Reason::UnsupportedVersion) {
-        return Err(Access::Outdated);
-    }
-    if reply.read_only {
-        return Err(Access::HelperReadOnly);
-    }
-    reply.result.map_err(Access::Refused)?;
-    Ok(reply.evidence)
+    super::ask(socket, &ShareRequest::new(op)).await
 }
 
 /// Everything that decides about a share, read once.
@@ -334,7 +317,7 @@ pub(crate) async fn account(
 ) -> Result<(AccountPlan, usize), Problem> {
     let known = accounts(socket).await.map_err(Problem::Access)?;
     if !known.changes {
-        return Err(Problem::Access(Access::Refused(Reason::AccountsNotGranted)));
+        return Err(Problem::Access(Access::Refused(Reason::SmbUsersNotGranted)));
     }
     let users = runner.run(Query::Users).await;
     let users = Names::parse(users.capture())
@@ -638,7 +621,7 @@ impl Change for Pending {
                 samba.into_iter().chain(exports).collect()
             }
             Self::Directory(plan, _) => vec![ShareOp::Directory(Box::new(plan.clone()))],
-            Self::Account(plan, _) => vec![ShareOp::Account(WithPassphrase {
+            Self::Account(plan, _) => vec![ShareOp::SmbUser(WithPassphrase {
                 plan: plan.clone(),
                 passphrase,
             })],

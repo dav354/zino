@@ -27,7 +27,7 @@ pub(crate) fn access(access: &Access, kind: Kind, target: &str) -> String {
             "The running helper does not change accounts and groups. Add --accounts to its command to allow that."
                 .into()
         }
-        Access::Refused(Reason::AccountsNotGranted) => {
+        Access::Refused(Reason::SmbUsersNotGranted) => {
             format!("The running helper does not change SMB accounts. Restart it with `{start}`.")
         }
         Access::Refused(Reason::SharesNotGranted) => {
