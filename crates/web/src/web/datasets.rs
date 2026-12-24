@@ -4,6 +4,8 @@
 //! to the helper's grant. Apply re-reads, then the helper checks everything
 //! again as root. Forms work without JavaScript.
 
+use std::sync::Arc;
+
 use super::{App, Verifier};
 use crate::messages::{Kind, problem};
 use crate::preview::Refused;
@@ -36,12 +38,12 @@ pub(super) use review::apply;
 impl<R: Runner, V: Verifier> App<R, V> {
     /// The helper's grant for `dataset`, or the page that explains why there is none.
     async fn granted(
-        &self,
+        self: &Arc<Self>,
         shape: Shape,
         dataset: &str,
         heading: impl Into<String>,
     ) -> Result<Grant, Response> {
-        match access(self.writes.get().map(|socket| socket.as_path()), dataset).await {
+        match access(self.socket(), dataset).await {
             Ok(grant) => Ok(grant),
             Err(denied) => {
                 let outcome = Outcome::dataset(dataset, heading);
@@ -55,7 +57,7 @@ impl<R: Runner, V: Verifier> App<R, V> {
 
     /// The helper's grant for `dataset`, or a note for its page.
     pub(super) async fn access_note(&self, dataset: &str) -> Result<Grant, String> {
-        access(self.writes.get().map(|socket| socket.as_path()), dataset)
+        access(self.socket(), dataset)
             .await
             .map_err(|denied| problem::access(&denied, Kind::Dataset, dataset))
     }

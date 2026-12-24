@@ -173,9 +173,13 @@
         if (!reply.ok) throw new Error();
         const html = await reply.text();
         const news = new DOMParser().parseFromString(html, "text/html");
+        const focused = document.activeElement?.id;
         for (const id of ["panel-summary", "task-list"]) {
           document.getElementById(id).replaceWith(news.getElementById(id));
         }
+        window.htmx?.process(document.getElementById("task-list"));
+        if (focused && document.activeElement === document.body)
+          document.getElementById(focused)?.focus();
         window.zinoSort?.(panel);
         tellFailures();
       }

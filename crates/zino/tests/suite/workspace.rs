@@ -209,6 +209,34 @@ async fn htmx_gets_only_the_part_it_asked_for() {
 }
 
 #[tokio::test]
+async fn a_dialog_reads_the_whole_host_only_for_what_it_shows() {
+    let lab = lab();
+    let cookie = session(&lab.router).await;
+    let form = "dataset=tank/media&name=films&preset=general";
+    let read = async |headers, body: &str| {
+        let whole = |query: &&Query| **query == Query::PoolStatus;
+        let calls = || lab.recorder.calls().iter().filter(whole).count();
+        let before = calls();
+        let uri = match body.starts_with("plan=") {
+            true => "/changes/apply",
+            false => "/changes/create",
+        };
+        let method = Method::POST;
+        let reply = htmx(&lab.router, method, uri, Some(&cookie), headers, body).await;
+        (calls() - before, reply.body)
+    };
+    // The first one finds nothing yet.
+    let (_, review) = read(DIALOG, form).await;
+    let plan = format!("plan={}", plan_id(&review));
+    let (readings, done) = read(DIALOG, &plan).await;
+    assert!(done.contains(r#"data-step="result""#), "{done}");
+    assert_eq!(readings, 0);
+    // A page shows the tree, so it never comes from before the change.
+    let (readings, _) = read(&[], form).await;
+    assert_eq!(readings, 1);
+}
+
+#[tokio::test]
 async fn what_could_not_be_read_is_unknown_and_never_absent() {
     let lab = lab();
     for query in [

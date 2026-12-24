@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use super::*;
 use crate::common::helper::Step;
-use zino_core::acl::Permissions;
+use zino_core::acl::{Acl, Permissions};
 use zino_core::change::{Directory, Owner};
 use zino_core::dataset;
 use zino_core::share::{
@@ -162,6 +162,36 @@ async fn shares_need_their_own_grant_and_a_dataset_inside_it() {
         (scope.reason, scope.payload),
         (None, Payload::Scope(vec![media()]))
     );
+}
+
+#[tokio::test]
+async fn an_export_never_offers_a_filesystem_outside_the_grant() {
+    let deep = || Export {
+        descendants: true,
+        ..export(MEDIA, "*", false)
+    };
+    let root = host(&[]);
+    let inside = plan(&root, &[(MEDIA, Some(deep()))]);
+    assert_eq!(apply(&root, &inside).await.reason, None);
+
+    let root = host(&[]);
+    let Run::Success { stdout, .. } = root.reading(&Query::DatasetList) else {
+        panic!("expected a listing")
+    };
+    let mut doc: serde_json::Value = serde_json::from_slice(&stdout).unwrap();
+    let mut other = doc["datasets"][&media().name].clone();
+    other["name"] = json!("tank/private");
+    other["properties"]["guid"]["value"] = json!("4711");
+    other["properties"]["mountpoint"]["value"] = json!(format!("{MEDIA}/private"));
+    doc["datasets"]["tank/private"] = other;
+    root.set(
+        Query::DatasetList,
+        common::ok(&serde_json::to_vec(&doc).unwrap()),
+    );
+    let outside = plan(&root, &[(MEDIA, Some(deep()))]);
+    let refused = apply(&root, &outside).await.reason;
+    assert_eq!(refused, Some(Reason::NotGranted));
+    assert!(root.commands().is_empty());
 }
 
 #[tokio::test]
@@ -331,6 +361,16 @@ async fn the_owner_of_a_top_directory_changes_only_where_it_is_mounted() {
         assert_eq!(answer.reason, Some(reason), "{plan:?}");
     }
     assert!(root.commands().is_empty());
+
+    // Someone is faster than the helper: nothing ran, and the answer says so.
+    let reading = root.top.lock().unwrap().clone();
+    *root.next_top.lock().unwrap() = Some(owned(0o700));
+    let answer = send(reviewed.clone()).await;
+    assert_eq!(answer.reason, Some(Reason::Stale));
+    assert_eq!(*root.top.lock().unwrap(), owned(0o700));
+    *root.top.lock().unwrap() = reading;
+    root.commands.lock().unwrap().clear();
+
     assert!(send(reviewed.clone()).await.ok());
     assert_eq!(*root.top.lock().unwrap(), after);
     assert_eq!(root.commands(), [["own", "tank/media", MEDIA]]);
@@ -433,8 +473,23 @@ async fn acls_are_turned_on_where_the_review_said() {
         })),
     });
     let answer = send(&root, &grants(), false, plan(&root, &enable)).await;
-    assert_eq!(answer.reason, Some(Reason::Stale));
+    assert_eq!(answer.reason, Some(Reason::Unverified));
     assert_eq!(root.top.lock().unwrap().owner.uid, 1002);
+
+    // An ACL from earlier counts again. Nobody could review it, and it goes.
+    let root = Arc::new(host(&[]));
+    root.set(query(), off.clone());
+    let other = root.clone();
+    root.steps.lock().unwrap().push_back(Step {
+        ok: true,
+        readings: vec![(query(), on.clone())],
+        meanwhile: Some(Box::new(move || {
+            other.top.lock().unwrap().acl = Some(Acl::default());
+        })),
+    });
+    let answer = send(&root, &grants(), false, plan(&root, &enable)).await;
+    assert_eq!(answer.reason, None);
+    assert_eq!(*root.top.lock().unwrap(), after);
 
     let root = host(&[]);
     root.set(query(), off);

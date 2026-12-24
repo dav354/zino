@@ -631,10 +631,11 @@ fn a_result_counts_only_if_the_server_offers_exactly_the_plan() {
         export("/srv/media", &[("nas", false)]),
     ];
     let plan = host.plan(&wanted(&new)).unwrap();
+    let before = host.files.clone();
     let after = |active: &str, other: &str| {
         let own = write_exports(&plan.after);
         let host = Host::new(&[(EXPORTS, other), (OWN_EXPORTS, &own)], active);
-        plan.refused(&host.files).unwrap()
+        plan.refused(&before, &host.files).unwrap()
     };
     let docs = "/srv/docs\t10.1.0.1(rw,sync,mountpoint)\n";
     let media = "/srv/media\tnas.lan(ro,sync,mountpoint)\n";
@@ -648,9 +649,18 @@ fn a_result_counts_only_if_the_server_offers_exactly_the_plan() {
     // Another file may go on to export the same.
     assert!(after(&still, "/srv/docs 10.1.0.2(ro)\n").is_empty());
 
+    // An export whose host is unknown by now stops no other change.
+    let only = host.plan(&wanted(&new[1..])).unwrap();
+    let own = write_exports(&only.after);
+    let now = Host::new(&[(OWN_EXPORTS, &own)], media).files;
+    assert_eq!(only.refused(&before, &now), Ok(Vec::new()));
+    let worked = Host::new(&[], "/srv/docs\t10.1.0.1(ro,sync,mountpoint)\n").files;
+    let lost = Ok(vec!["/srv/docs for 10.1.0.1".into()]);
+    assert_eq!(only.refused(&worked, &now), lost);
+
     let mut unreadable = host.files.clone();
     unreadable.active = Err(ReadError::Denied);
-    assert_eq!(plan.refused(&unreadable), Err(ReadError::Denied));
+    assert_eq!(plan.refused(&before, &unreadable), Err(ReadError::Denied));
 }
 
 #[test]

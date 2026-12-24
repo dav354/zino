@@ -9,7 +9,7 @@ use super::nav::{Branch, State, nav};
 use super::{Frame, Step, page};
 use crate::messages::{Kind, problem};
 use crate::workflow::Access;
-use crate::workflow::shares::Accounts;
+use crate::workflow::accounts::Accounts;
 use zino_core::accounts::PeopleAction;
 use zino_core::discovery::Discovery;
 use zino_core::reason::Reason;
@@ -87,7 +87,7 @@ pub(crate) fn accounts(
     let mut notes = Vec::new();
     let smb_known = known.and_then(|known| known.map_err(|note| notes.push(note)).ok());
     if smb_known.as_ref().is_some_and(|known| !known.changes) {
-        let missing = Access::Refused(Reason::AccountsNotGranted);
+        let missing = Access::Refused(Reason::SmbUsersNotGranted);
         notes.push(problem::access(&missing, Kind::Accounts, ""));
     }
     let changes = may_change.map_err(|note| notes.push(note)).is_ok();

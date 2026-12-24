@@ -1,4 +1,9 @@
-<div id="task-list">
+<div
+  id="task-list"
+  hx-boost="true"
+  hx-target="#dialog-body"
+  hx-push-url="false"
+>
   {% if let Some(note) = panel.note %}
   <p>{{ note }}</p>
   {% endif %}
@@ -47,7 +52,13 @@
           {% for control in task.controls %}
           <form method="post" action="{{ control.action }}">
             <input type="hidden" name="op" value="{{ control.op }}" />
-            <button type="submit">{{ control.label }}</button>
+            <button
+              type="submit"
+              id="{{ control.op }}:{{ task.id }}"
+              aria-haspopup="dialog"
+            >
+              {{ control.label }}
+            </button>
           </form>
           {% endfor %}
         </td>

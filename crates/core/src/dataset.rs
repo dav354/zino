@@ -27,6 +27,19 @@ pub struct Dataset {
     pub kind: DatasetKind,
 }
 
+impl Dataset {
+    /// Where the filesystem is mounted. `legacy` hides that.
+    pub fn mounted_at(&self) -> Option<&str> {
+        match &self.kind {
+            DatasetKind::Filesystem {
+                mounted: true,
+                mountpoint,
+            } => Some(mountpoint.value.as_str()).filter(|path| path.starts_with('/')),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum DatasetKind {
@@ -632,6 +645,17 @@ pub(crate) fn origin(capture: Capture<'_>, name: &str, guid: u64) -> Result<Stri
         Ok(record.value("origin")?.to_owned())
     })?;
     origins.remove(name).ok_or(ReadError::InvalidOutput)
+}
+
+/// The filesystems mounted below `path`.
+pub fn mounted_below<'a>(datasets: &'a BTreeMap<String, Dataset>, path: &str) -> Vec<&'a str> {
+    let above = path.trim_end_matches('/');
+    let below = |dataset: &Dataset| {
+        let rest = dataset.mounted_at().and_then(|at| at.strip_prefix(above));
+        rest.is_some_and(|rest| rest.len() > 1 && rest.starts_with('/'))
+    };
+    let found = datasets.iter().filter(|(_, dataset)| below(dataset));
+    found.map(|(name, _)| name.as_str()).collect()
 }
 
 pub fn volume_block_size(capture: Capture<'_>, name: &str, guid: u64) -> Result<u64, ReadError> {

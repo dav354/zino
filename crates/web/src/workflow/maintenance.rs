@@ -9,7 +9,7 @@ use zino_core::change::Passphrase;
 use zino_core::maintenance::{self, Observed, Op};
 use zino_core::query::{Query, Runner};
 use zino_core::reason::Reason;
-use zino_helper::{self as helper, Request, Unreachable};
+use zino_helper::{self as helper, Request};
 
 /// A reviewed operation waiting for Apply, with the state it was planned from.
 pub(crate) struct Plan {
@@ -20,12 +20,9 @@ pub(crate) struct Plan {
 
 /// Whether a write-capable helper answers; scrub and TRIM need no named grant.
 pub(crate) async fn access(socket: &Path) -> Result<(), Access> {
-    match helper::call(socket, &Request::hello()).await {
-        Ok(hello) if hello.result.is_ok() && !hello.read_only => Ok(()),
-        Ok(_) => Err(Access::HelperReadOnly),
-        Err(Unreachable::NotRunning) => Err(Access::NotRunning),
-        Err(Unreachable::NoAnswer) => Err(Access::NoAnswer),
-    }
+    let hello = helper::call(socket, &Request::hello()).await?;
+    let writes = hello.result.is_ok() && !hello.read_only;
+    writes.then_some(()).ok_or(Access::HelperReadOnly)
 }
 
 impl Change for Plan {

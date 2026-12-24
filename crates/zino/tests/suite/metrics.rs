@@ -274,6 +274,10 @@ async fn stacked_devices_do_not_count_twice() {
     assert_eq!(second["now"]["disk_read"], 524288.0);
     assert_eq!(second["now"]["net_receive"], 524288.0);
     assert_eq!(second["now"]["busy:sda"], 25.6);
+    // Pools may lie on md0, but hundreds of zvols would fill the history.
+    let now = second["now"].as_object().unwrap();
+    assert!(now.contains_key("busy:md0") && now.contains_key("disk_read:md0"));
+    assert!(!now.keys().any(|name| name.ends_with(":zd0")));
     // A failed sysfs read does not prove that the interfaces are virtual.
     let mut unknown = files(1050624, "");
     unknown.insert(Source::Interfaces, Err(ReadError::Denied));

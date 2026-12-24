@@ -10,9 +10,8 @@ Details of planned features that go beyond their entry in the [roadmap](../ROADM
 
 ## Sharing
 
-- A share from Zino's own fragment is **Managed**, any other **External** and view-only, an ambiguous one a **Conflict** that needs review. Show invalid or shadowed definitions instead of flattening them. Adoption is a separate proposal that says what the administrator must move or remove.
-- Never duplicate a share that ZFS already provides. Check the identity of the dataset at the mountpoint before activating an export.
-- Show filesystem permissions, POSIX ACLs, numeric IDs, protocol limits and SMB sessions together. For Previous Versions reuse an existing snapshot schedule or propose a dedicated one.
+- Adopting an external share is a separate proposal that says what the administrator must move or remove.
+- For Previous Versions reuse an existing snapshot schedule or propose a dedicated one.
 
 ## Host and NAS Doctor
 

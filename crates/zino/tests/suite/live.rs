@@ -618,7 +618,7 @@ async fn every_page_shows_the_task_panel() {
             page.contains(r#"<a href="/history">Full history</a>"#),
             "{path}"
         );
-        assert!(page.contains(r#"<div id="task-list">"#), "{path}");
+        assert!(page.contains(r#"id="task-list""#), "{path}");
         assert!(page.contains(r#"data-state="paused""#), "{path}");
         assert!(
             page.contains(r#"<span data-field="actor">unknown</span>"#),

@@ -84,21 +84,31 @@ async function previewSnapshot(page, dataset, name, recursive) {
   await form.getByRole("button", { name: "Preview snapshot" }).click();
 }
 
-// Two accounts that change the same files, whoever made them.
-async function shareBetween(page, dataset, names) {
+async function setAccess(page, dataset, others, entries) {
   await page.goto(`/shares/directory?dataset=${dataset}`);
   await page.locator('[name="owner"]').selectOption("0");
-  await page.locator('[name="others_right"]').selectOption("none");
-  for (const name of names) {
-    const entries = page.locator("main label").filter({ hasText: `${name} (` });
-    await entries.locator('select[name^="user:"]').selectOption("write");
+  await page.locator('[name="group_right"]').selectOption("none");
+  await page.locator('[name="others_right"]').selectOption(others);
+  for (const [name, right] of Object.entries(entries)) {
+    const labels = page.locator("main label").filter({ hasText: `${name} (` });
+    await labels.locator('select[name^="user:"]').selectOption(right);
   }
   await page.getByRole("button", { name: "Preview change" }).click();
-  await expect(page.locator("[data-command]")).toContainText(
-    `zfs set -- acltype=posix ${dataset}`,
-  );
+  const command = await page.locator("[data-command]").textContent();
   await page.getByRole("button", { name: "Apply" }).click();
   await expect(page.locator("h1")).toHaveText("Done: change permissions");
+  return command;
+}
+
+// Two accounts that change the same files, whoever made them.
+async function shareBetween(page, dataset, names) {
+  expect(step("old-acl").cli.mode).toBe("0o750");
+  // Linux has to ask the ACL also where it allows nobody anything.
+  const denied = await setAccess(page, dataset, "read", { alice: "none" });
+  expect(denied).toContain(`zfs set -- acltype=posix ${dataset}`);
+  expect(step("readers").cli).toEqual({ alice: false, bob: true });
+  const write = Object.fromEntries(names.map((name) => [name, "write"]));
+  await setAccess(page, dataset, "none", write);
   const { local, network } = step("shared").cli;
   expect([local.exits, network.exits]).toEqual([
     [0, 0],

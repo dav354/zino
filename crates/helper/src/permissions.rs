@@ -14,7 +14,7 @@ use super::shares::granted;
 use super::{Grants, Mounted, Reason, Root, files};
 use zino_core::acl::{self, Acl, Permissions};
 use zino_core::change::{Directory, Owner};
-use zino_core::dataset::{self, DatasetKind};
+use zino_core::dataset;
 use zino_core::query::Query;
 use zino_system::host;
 
@@ -31,9 +31,7 @@ pub(super) async fn directory(
     let datasets = dataset::list(root.read(Query::DatasetList).await.capture())
         .map_err(|_| Reason::StatusFailed)?;
     let found = datasets.get(&plan.dataset.name).ok_or(Reason::Stale)?;
-    let mounted = matches!(&found.kind, DatasetKind::Filesystem { mounted: true, mountpoint }
-        if mountpoint.value == plan.mountpoint);
-    if !mounted || found.guid.to_string() != plan.dataset.guid {
+    if found.mounted_at() != Some(&plan.mountpoint) || found.guid.to_string() != plan.dataset.guid {
         return Err(Reason::Stale);
     }
     let place = Mounted {
@@ -52,11 +50,8 @@ pub(super) async fn directory(
     if root.permissions(place.clone()).await? != plan.before {
         return Err(Reason::Stale);
     }
-    let lock = caller.writing.ok_or(Reason::LockFailed)?;
-    if !(caller.connected)() {
-        return Err(Reason::NotAllowed);
-    }
-    let mut before = plan.before.clone();
+    let lock = caller.ready()?;
+    let mut before = Before::All(plan.before.clone());
     if let Some(args) = plan.enabling() {
         if !root.zfs(args, None, lock).await {
             return Err(Reason::CommandFailed);
@@ -64,14 +59,35 @@ pub(super) async fn directory(
         if without_acls().await != Ok(Vec::new()) {
             return Err(Reason::Unverified);
         }
-        // An ACL from earlier may count again. The reviewed one replaces it.
-        before = Permissions {
-            owner: before.owner,
-            ..root.permissions(place.clone()).await?
-        };
+        // An ACL from earlier may count again and contradict the mode. The reviewed one
+        // replaces it.
+        before = Before::Owner(plan.before.owner);
     }
-    root.set_permissions(place, before, plan.after.clone())
+    let enabled = matches!(before, Before::Owner(_));
+    match root
+        .set_permissions(place, before, plan.after.clone())
         .await
+    {
+        // Both would say that nothing ran, but ACLs count by now.
+        Err(Reason::Stale | Reason::UnsafeFile) if enabled => Err(Reason::Unverified),
+        result => result,
+    }
+}
+
+/// What must still be there when a directory changes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Before {
+    All(Permissions),
+    Owner(Owner),
+}
+
+impl Before {
+    pub fn is(&self, found: &Permissions) -> bool {
+        match self {
+            Self::All(all) => found == all,
+            Self::Owner(owner) => found.owner == *owner,
+        }
+    }
 }
 
 /// Who may use the top directory of a mounted dataset.
@@ -84,18 +100,21 @@ fn read_from(dir: &File) -> Result<Permissions, Reason> {
     host::permissions(dir.metadata(), attribute).map_err(|_| Reason::UnsafeFile)
 }
 
-/// Change the top directory of a mounted dataset if it still has the permissions `before`.
-pub(super) fn set(
-    place: &Mounted,
-    before: &Permissions,
-    after: &Permissions,
-) -> Result<(), Reason> {
+/// Change the top directory of a mounted dataset if it is still as `before`.
+pub(super) fn set(place: &Mounted, before: &Before, after: &Permissions) -> Result<(), Reason> {
     let dir = files::readable(&files::mounted(place)?)?;
     change(&dir, before, after)
 }
 
-fn change(dir: &File, before: &Permissions, after: &Permissions) -> Result<(), Reason> {
-    if read_from(dir)? != *before {
+fn change(dir: &File, before: &Before, after: &Permissions) -> Result<(), Reason> {
+    let found = match before {
+        Before::All(_) => read_from(dir)?,
+        Before::Owner(_) => {
+            let meta = dir.metadata().map_err(|_| Reason::UnsafeFile)?;
+            Permissions::plain(host::owner(&meta))
+        }
+    };
+    if !before.is(&found) {
         return Err(Reason::Stale);
     }
     apply(dir, after).map_err(|_| Reason::CommandFailed)?;
@@ -140,8 +159,11 @@ pub(super) fn set_below(
     walk(files::readable(&files::mounted(place)?)?, top, progress)
 }
 
+/// Every open level needs a file descriptor, of which the helper has 1024.
+const DEEPEST: usize = 256;
+
 /// Links, other filesystems and what disappears meanwhile are left alone. An error elsewhere
-/// is counted and the rest goes on.
+/// is counted and the rest goes on, as is everything below the deepest level.
 fn walk(root: File, top: &Permissions, progress: &Progress) -> Result<(), Reason> {
     let mut open = vec![Dir::new(root).map_err(|_| Reason::UnsafeFile)?];
     while let Some(dir) = open.last_mut() {
@@ -164,9 +186,9 @@ fn walk(root: File, top: &Permissions, progress: &Progress) -> Result<(), Reason
             below(parent, name, top, progress)
         });
         match next {
-            Ok(Some(dir)) => open.push(dir),
+            Ok(Some(dir)) if depth < DEEPEST => open.push(dir),
             Ok(None) | Err(Errno::NOENT | Errno::XDEV) => {}
-            Err(_) => {
+            Ok(Some(_)) | Err(_) => {
                 progress.failed.fetch_add(1, Ordering::Relaxed);
             }
         }
@@ -235,12 +257,13 @@ mod tests {
         };
         let plain = |mode| Permissions::plain(owner(mode));
         let (before, after) = (plain(0o750), plain(0o2770));
-        assert_eq!(change(&dir, &after, &before), Err(Reason::Stale));
-        assert_eq!(change(&dir, &before, &after), Ok(()));
+        let all = |permissions: &Permissions| Before::All(permissions.clone());
+        assert_eq!(change(&dir, &all(&after), &before), Err(Reason::Stale));
+        assert_eq!(change(&dir, &all(&before), &after), Ok(()));
         assert_eq!(dir.metadata().unwrap().mode() & 0o7777, 0o2770);
 
         let named = Permissions::granting(owner(0o2750), [(4711, 7)].into(), [(4712, 5)].into());
-        match change(&dir, &after, &named) {
+        match change(&dir, &all(&after), &named) {
             // The filesystem of the build has no ACLs.
             Err(Reason::CommandFailed) => {}
             result => {
@@ -249,9 +272,14 @@ mod tests {
                 let new = File::open(path.join("new")).unwrap();
                 let inherited = read_from(&new).unwrap().acl.unwrap();
                 assert_eq!(inherited.users, [(4711, 7)].into());
-                assert_eq!(change(&dir, &after, &before), Err(Reason::Stale));
+                assert_eq!(change(&dir, &all(&after), &before), Err(Reason::Stale));
+                // Only the owner and the mode count where an earlier ACL may be left.
+                let other = Before::Owner(before.owner);
+                assert_eq!(change(&dir, &other, &named), Err(Reason::Stale));
+                let same = Before::Owner(named.owner);
+                assert_eq!(change(&dir, &same, &named), Ok(()));
                 // The group keeps its own part, without what the mask allowed.
-                assert_eq!(change(&dir, &named, &before), Ok(()));
+                assert_eq!(change(&dir, &all(&named), &before), Ok(()));
                 assert_eq!(read_from(&dir), Ok(before));
             }
         }
@@ -261,8 +289,30 @@ mod tests {
             at: path.to_string_lossy().into_owned(),
         };
         assert_eq!(read(&place), Err(Reason::UnsafeFile));
-        assert_eq!(set(&place, &after, &after), Err(Reason::UnsafeFile));
+        assert_eq!(set(&place, &all(&after), &after), Err(Reason::UnsafeFile));
         std::fs::remove_dir_all(&path).unwrap();
+    }
+
+    #[test]
+    fn a_very_deep_tree_is_changed_only_so_far() {
+        let base = std::env::temp_dir().join(format!("zino-deep-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let deep = |levels| base.join(vec!["d"; levels].join("/"));
+        std::fs::create_dir_all(deep(DEEPEST + 1)).unwrap();
+        let meta = std::fs::metadata(&base).unwrap();
+        let wanted = Permissions::plain(Owner {
+            uid: meta.uid(),
+            gid: meta.gid(),
+            mode: 0o711,
+        });
+        let progress = Progress::default();
+        let result = walk(File::open(&base).unwrap(), &wanted, &progress);
+        assert_eq!(result, Err(Reason::PartlyChanged));
+        assert_eq!(progress.failed.load(Ordering::Relaxed), 1);
+        let mode = |levels| std::fs::metadata(deep(levels)).unwrap().mode() & 0o777;
+        assert_eq!(mode(DEEPEST), 0o711);
+        assert_ne!(mode(DEEPEST + 1), 0o711);
+        std::fs::remove_dir_all(&base).unwrap();
     }
 
     #[test]

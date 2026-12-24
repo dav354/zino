@@ -70,7 +70,7 @@ pub(in crate::web) fn done(mut outcome: Outcome, work: &Work, message: String) -
 
 /// Check access and size, store the plan and show it, with `notice` as the problem if given.
 pub(super) async fn review<R: Runner, V: Verifier>(
-    app: &App<R, V>,
+    app: &Arc<App<R, V>>,
     session: &WriteSession,
     dataset: &str,
     planned: Result<Work, Refusal>,
@@ -80,7 +80,7 @@ pub(super) async fn review<R: Runner, V: Verifier>(
 }
 
 pub(super) async fn review_granted<R: Runner, V: Verifier>(
-    app: &App<R, V>,
+    app: &Arc<App<R, V>>,
     session: &WriteSession,
     dataset: &str,
     planned: Result<Work, Refusal>,
@@ -99,7 +99,7 @@ pub(super) async fn review_granted<R: Runner, V: Verifier>(
 }
 
 pub(super) async fn present<R: Runner, V: Verifier>(
-    app: &App<R, V>,
+    app: &Arc<App<R, V>>,
     session: &WriteSession,
     dataset: &str,
     (work, preview): (Work, Preview),
@@ -253,8 +253,7 @@ async fn run<R: Runner, V: Verifier>(
             .unwrap_or_else(|| begin(&work.label()))
             .finish(state, note);
     }
-    // The next page must not show the reading from before the change.
-    *app.reading.lock().await = None;
+    app.forget().await;
     match (applied.evidence.as_slice(), work) {
         ([Payload::Created(created)], Work::Snapshot(plan)) => {
             outcome.state_title = "Snapshots found afterwards";

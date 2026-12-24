@@ -1,0 +1,168 @@
+//! Who may use the files of a filesystem (ADR 0047).
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use axum::extract::State;
+use axum::http::StatusCode;
+use axum::response::Response;
+use serde::Deserialize;
+
+use super::{Ask, DatasetQuery, form_problem, present};
+use crate::view::field::Problem as FormProblem;
+use crate::view::share_forms::{self, DirectoryForm};
+use crate::view::{Frame, Outcome, Step};
+use crate::web::auth::WriteSession;
+use crate::web::{App, ValidForm, Verifier};
+use crate::workflow::accounts::Accounts;
+use crate::workflow::shares::{self as flow, Pending};
+use zino_core::acl::Permissions;
+use zino_core::change::Owner;
+use zino_core::discovery::Discovery;
+use zino_core::query::Runner;
+
+pub(in crate::web) async fn directory_form<R: Runner, V: Verifier>(
+    State(app): State<Arc<App<R, V>>>,
+    session: WriteSession,
+    ValidForm(form): ValidForm<DatasetQuery>,
+) -> Result<Response, Response> {
+    let ask = ask_owner(&app, &session, &form.dataset);
+    ask.access().await?;
+    show_directory(&ask, None, None).await
+}
+
+fn ask_owner<'a, R, V>(
+    app: &'a Arc<App<R, V>>,
+    session: &'a WriteSession,
+    dataset: &'a str,
+) -> Ask<'a, R, V> {
+    Ask {
+        app,
+        session,
+        heading: format!("Permissions of {dataset}"),
+        dataset,
+    }
+}
+
+async fn show_directory<R: Runner, V: Verifier>(
+    ask: &Ask<'_, R, V>,
+    wanted: Option<Permissions>,
+    problem: Option<(StatusCode, FormProblem)>,
+) -> Result<Response, Response> {
+    let runner = &ask.app.runner;
+    let top = flow::top(runner, ask.dataset).await;
+    let (_, path, now) = ask.planned(top).await?;
+    let accounts = Accounts::read(runner).await;
+    let show = |found: &Discovery, frame: Frame<'_>, status, problem| {
+        let wanted = wanted.as_ref().unwrap_or(&now);
+        let form = DirectoryForm::new(ask.dataset, path, &now, wanted, &accounts, problem);
+        share_forms::directory(found, frame, status, form)
+    };
+    Ok(ask.form(problem, show).await)
+}
+
+/// Accounts and groups with an entry of their own have a field each.
+#[derive(Deserialize)]
+#[serde(try_from = "BTreeMap<String, String>")]
+pub(in crate::web) struct SubmittedPermissions {
+    dataset: String,
+    wanted: Permissions,
+}
+
+/// A directory needs the search bit to be read.
+fn right(text: &str) -> Option<u8> {
+    match text {
+        "write" => Some(7),
+        "read" => Some(5),
+        "none" => Some(0),
+        // The form offers an uncommon combination only if it is there already.
+        other => other.parse().ok().filter(|bits| *bits <= 7),
+    }
+}
+
+impl TryFrom<BTreeMap<String, String>> for SubmittedPermissions {
+    type Error = &'static str;
+
+    fn try_from(mut fields: BTreeMap<String, String>) -> Result<Self, Self::Error> {
+        let keep_group = match fields.remove("keep_group").as_deref() {
+            None => 0,
+            Some("on") => 0o2000,
+            Some(_) => return Err("not a checkbox"),
+        };
+        let mut take = |name| fields.remove(name).ok_or("a field is missing");
+        let dataset = take("dataset")?;
+        let number = |text: String| text.parse().map_err(|_| "not a number");
+        let (uid, gid) = (number(take("owner")?)?, number(take("group")?)?);
+        let bits = |text: &str| right(text).map(u32::from).ok_or("unknown right");
+        let (group, others) = (bits(&take("group_right")?)?, bits(&take("others_right")?)?);
+        let (mut users, mut groups) = (BTreeMap::new(), BTreeMap::new());
+        for (field, value) in fields {
+            let (kind, id) = field.split_once(':').ok_or("unknown field")?;
+            let entries = match kind {
+                "user" => &mut users,
+                "group" => &mut groups,
+                _ => return Err("unknown field"),
+            };
+            let id: u32 = number(id.into())?;
+            if !value.is_empty() {
+                entries.insert(id, right(&value).ok_or("unknown right")?);
+            }
+        }
+        // It would never count.
+        users.remove(&uid);
+        let mode = keep_group | 0o700 | group << 3 | others;
+        Ok(Self {
+            dataset,
+            wanted: Permissions::granting(Owner { uid, gid, mode }, users, groups),
+        })
+    }
+}
+
+pub(in crate::web) async fn preview_directory<R: Runner, V: Verifier>(
+    State(app): State<Arc<App<R, V>>>,
+    session: WriteSession,
+    ValidForm(form): ValidForm<SubmittedPermissions>,
+) -> Result<Response, Response> {
+    let ask = ask_owner(&app, &session, &form.dataset);
+    ask.access().await?;
+    let plan = match flow::directory(&app.runner, &form.dataset, form.wanted.clone()).await {
+        Ok(plan) => plan,
+        Err(why) => {
+            let problem = Some(form_problem(why));
+            return show_directory(&ask, Some(form.wanted), problem).await;
+        }
+    };
+    let accounts = Accounts::read(&app.runner).await;
+    let mut outcome = Outcome::shares(format!("Review the permissions of {}", form.dataset));
+    outcome.step = Some(Step::Review);
+    outcome.state_title = "Top directory";
+    outcome.state = vec![
+        format!("Now: {}", accounts.describe(&plan.before)),
+        format!("Then: {}", accounts.describe(&plan.after)),
+    ];
+    if !plan.enable.is_empty() {
+        let line = format!("ACLs begin to count in {}.", plan.enable.join(", "));
+        outcome.state.push(line);
+    }
+    if plan.before.inherited.is_some() && plan.after.inherited.is_none() {
+        outcome
+            .state
+            .push("New files no longer inherit an ACL.".into());
+    }
+    outcome.command = Some(plan.commands());
+    outcome.message = Some(
+        match plan.after.acl {
+            Some(_) => "New files and directories get the same access. Existing ones keep theirs until you apply it to them.",
+            None => "Only the top directory changes. The files and directories in it keep theirs until you apply it to them.",
+        }
+        .into(),
+    );
+    Ok(present(
+        &app,
+        &session,
+        outcome,
+        Pending::Directory(plan, accounts),
+        None,
+    )
+    .await)
+}

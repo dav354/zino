@@ -96,6 +96,14 @@ impl Runner for OpenZfs {
     }
 }
 
+pub fn owner(meta: &Metadata) -> Owner {
+    Owner {
+        uid: meta.uid(),
+        gid: meta.gid(),
+        mode: meta.mode() & 0o7777,
+    }
+}
+
 /// Who may use a file or directory. An ACL that Zino cannot read is an error, not a missing one.
 pub fn permissions(
     meta: io::Result<Metadata>,
@@ -106,11 +114,7 @@ pub fn permissions(
         _ => ReadError::Unavailable,
     };
     let meta = meta.map_err(failed)?;
-    let owner = Owner {
-        uid: meta.uid(),
-        gid: meta.gid(),
-        mode: meta.mode() & 0o7777,
-    };
+    let owner = owner(&meta);
     // The kernel allows no attribute to be larger.
     let mut bytes = vec![0; 1 << 16];
     let mut read = |name| match attribute(name, &mut bytes) {

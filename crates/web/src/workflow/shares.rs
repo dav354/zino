@@ -4,24 +4,21 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::Mutex;
 
-use super::{Access, Change, PassphraseProblem, Problem};
+use super::accounts::{Accounts, account, people};
+use super::{Access, Change, Problem};
 use crate::locked;
 use crate::preview::{Refusal, Refused, read_failed, refuse};
-use zino_core::accounts::{self, Names, PeopleAction, PeoplePlan, PeopleRefused};
-use zino_core::acl::{Permissions, letters};
+use zino_core::accounts::PeoplePlan;
+use zino_core::acl::Permissions;
 use zino_core::change::{Directory, Passphrase, Target};
-use zino_core::dataset::{self, Dataset, DatasetKind, Sharing};
+use zino_core::dataset::{self, Dataset, Sharing};
 use zino_core::query::{Query, Runner};
-use zino_core::reason::Reason;
 use zino_core::share::{
-    self, AccountAction, AccountPlan, AccountRefused, Changes, Connection, Export, ExportPlan,
-    Files, OWN_EXPORTS, OWN_SHARES, Protocol, Reading, SAMBA, SmbAccounts, SmbChanges, SmbPlan,
-    SmbShare, key, own_exports, password_fits,
+    self, AccountPlan, Changes, Connection, Export, ExportPlan, Files, OWN_EXPORTS, OWN_SHARES,
+    Protocol, Reading, SAMBA, SmbChanges, SmbPlan, SmbShare, key, own_exports,
 };
 use zino_core::zpool::ReadError;
-use zino_helper::{
-    self as helper, Grant, Payload, ShareOp, ShareRequest, Unreachable, WithPassphrase,
-};
+use zino_helper::{self as helper, Grant, Payload, ShareOp, ShareRequest, WithPassphrase};
 
 /// Wanted shares of both servers.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -71,31 +68,8 @@ pub(crate) async fn access(socket: Option<&Path>) -> Result<Vec<Grant>, Access> 
     }
 }
 
-/// Which accounts can sign in over SMB, as only root can tell.
-pub(crate) async fn accounts(socket: Option<&Path>) -> Result<SmbAccounts, Access> {
-    match ask(socket, ShareOp::Accounts).await? {
-        Payload::Accounts(accounts) => Ok(accounts),
-        _ => Err(Access::NoScope),
-    }
-}
-
-/// Ask a helper that could change something.
-async fn ask(socket: Option<&Path>, op: ShareOp) -> Result<Payload, Access> {
-    let socket = socket.ok_or(Access::ServeReadOnly)?;
-    let reply = helper::call(socket, &ShareRequest::new(op))
-        .await
-        .map_err(|unreachable| match unreachable {
-            Unreachable::NotRunning => Access::NotRunning,
-            Unreachable::NoAnswer => Access::NoAnswer,
-        })?;
-    if reply.result == Err(Reason::UnsupportedVersion) {
-        return Err(Access::Outdated);
-    }
-    if reply.read_only {
-        return Err(Access::HelperReadOnly);
-    }
-    reply.result.map_err(Access::Refused)?;
-    Ok(reply.evidence)
+pub(super) async fn ask(socket: Option<&Path>, op: ShareOp) -> Result<Payload, Access> {
+    super::ask(socket, &ShareRequest::new(op)).await
 }
 
 /// Everything that decides about a share, read once.
@@ -158,18 +132,15 @@ impl Host {
                 format!("Dataset {dataset} is not in the current reading. Nothing was planned."),
             )
         })?;
-        match &found.kind {
-            DatasetKind::Filesystem {
-                mounted: true,
-                mountpoint,
-            } if mountpoint.value.starts_with('/') => Ok((mountpoint.value.clone(), found.guid)),
-            _ => Err(refuse(
+        let path = found.mounted_at().ok_or_else(|| {
+            refuse(
                 Refused::Conflict,
                 format!(
                     "{dataset} is not mounted by OpenZFS. Mount it first. Nothing was planned."
                 ),
-            )),
-        }
+            )
+        })?;
+        Ok((path.to_owned(), found.guid))
     }
 
     /// Zino's export of `path`, if it has one.
@@ -192,20 +163,7 @@ impl Host {
 
     /// The mounted filesystems below `path`, which clients see as empty directories.
     pub(crate) fn below(&self, path: &str) -> Vec<&str> {
-        let below = |(name, dataset): (&'_ String, &'_ Dataset)| match &dataset.kind {
-            DatasetKind::Filesystem {
-                mounted: true,
-                mountpoint,
-            } => {
-                let rest = mountpoint.value.strip_prefix(path.trim_end_matches('/'))?;
-                (rest.len() > 1 && rest.starts_with('/')).then_some(())?;
-                self.datasets
-                    .get_key_value(name)
-                    .map(|(name, _)| name.as_str())
-            }
-            _ => None,
-        };
-        self.datasets.iter().filter_map(below).collect()
+        dataset::mounted_below(&self.datasets, path)
     }
 }
 
@@ -258,6 +216,25 @@ pub(crate) fn save(
     Ok(())
 }
 
+/// Refuse a new name that another share of Zino has, because it would take its place.
+pub(crate) fn free_name(
+    draft: &Draft,
+    host: &Host,
+    former: &str,
+    name: &str,
+) -> Result<(), Refusal> {
+    let wanted = key(name);
+    let taken = match locked(&draft.0).samba.get(&wanted) {
+        Some(waiting) => waiting.is_some(),
+        None => host.saved_smb().iter().any(|s| key(&s.name) == wanted),
+    };
+    if taken && wanted != key(former) {
+        let text = format!("Another share already has the name {name}. Nothing was planned.");
+        return Err(refuse(Refused::Conflict, text));
+    }
+    Ok(())
+}
+
 /// The same for Samba shares. A new name is the end of the old share and a new one.
 pub(crate) fn save_smb(draft: &Draft, host: &Host, changes: SmbChanges) -> Result<(), Refusal> {
     host.samba(&changes)?;
@@ -280,94 +257,6 @@ pub(crate) enum Pending {
     /// With the shortest password that is acceptable.
     Account(AccountPlan, usize),
     People(PeoplePlan),
-}
-
-/// Whether the helper may change the accounts and groups of the host.
-pub(crate) async fn may_change_people(socket: Option<&Path>) -> Result<(), Access> {
-    ask(socket, ShareOp::MayChangePeople).await.map(|_| ())
-}
-
-/// Plan one change to the accounts and groups of the host.
-pub(crate) async fn people(
-    runner: &impl Runner,
-    socket: Option<&Path>,
-    action: PeopleAction,
-    name: &str,
-    group: Option<&str>,
-) -> Result<PeoplePlan, Problem> {
-    may_change_people(socket).await.map_err(Problem::Access)?;
-    let read = async |query| {
-        let read = Names::parse(runner.run(query).await.capture());
-        read.map_err(|e| Problem::Planning(read_failed("the accounts of this host", e)))
-    };
-    let (users, groups) = (read(Query::Users).await?, read(Query::Groups).await?);
-    PeoplePlan::inspect(&users, &groups, action, name, group).map_err(|refused| {
-        let (kind, text) = match refused {
-            PeopleRefused::Name => (
-                Refused::Invalid,
-                "A name has up to 32 lowercase letters, digits, - and _, and starts with a letter or _.",
-            ),
-            PeopleRefused::Taken => (Refused::Conflict, "This name is in use already."),
-            PeopleRefused::NoPerson => (
-                Refused::Invalid,
-                "Only accounts of people can join or leave a group here.",
-            ),
-            PeopleRefused::SystemGroup => (
-                Refused::Invalid,
-                "Zino leaves groups of the system alone, and names that can stand for root.",
-            ),
-            PeopleRefused::Unchanged => (Refused::Conflict, "The group is already like this."),
-        };
-        Problem::Planning(refuse(kind, format!("{text} Nothing was planned.")))
-    })
-}
-
-/// Plan a change to who can sign in over SMB.
-pub(crate) async fn account(
-    runner: &impl Runner,
-    socket: Option<&Path>,
-    name: &str,
-    action: AccountAction,
-) -> Result<(AccountPlan, usize), Problem> {
-    let known = accounts(socket).await.map_err(Problem::Access)?;
-    if !known.changes {
-        return Err(Problem::Access(Access::Refused(Reason::AccountsNotGranted)));
-    }
-    let users = runner.run(Query::Users).await;
-    let users = Names::parse(users.capture())
-        .map_err(|e| Problem::Planning(read_failed("the accounts of this host", e)))?;
-    let plan = AccountPlan::inspect(&users, &known.entries, name, action).map_err(|refused| {
-        Problem::Planning(match refused {
-            AccountRefused::NoPerson => refuse(
-                Refused::Invalid,
-                "Only accounts of people can sign in over SMB, not root or those of the system. Nothing was planned.".into(),
-            ),
-            AccountRefused::Unchanged => refuse(
-                Refused::Conflict,
-                format!("The SMB account of {name} is already like this. Nothing was planned."),
-            ),
-        })
-    })?;
-    Ok((plan, known.minimum.max(Passphrase::MIN_BYTES)))
-}
-
-/// The password an account plan takes from the Apply form, checked before anything runs.
-pub(crate) fn password(
-    pending: &Pending,
-    password: Option<Passphrase>,
-    repeated: Option<Passphrase>,
-) -> Result<Option<Passphrase>, PassphraseProblem> {
-    let minimum = match pending {
-        Pending::Account(plan, minimum) if plan.needs_password() => *minimum,
-        _ if password.is_some() || repeated.is_some() => return Err(PassphraseProblem::Unexpected),
-        _ => return Ok(None),
-    };
-    if password != repeated {
-        return Err(PassphraseProblem::Mismatch);
-    }
-    let fits = |password: &Passphrase| password.valid() && password_fits(password, minimum);
-    let password = password.filter(fits).ok_or(PassphraseProblem::Invalid)?;
-    Ok(Some(password))
 }
 
 /// What the draft changes on each server.
@@ -405,92 +294,6 @@ impl Reviewed {
             applied.exports.clear();
         }
         draft.applied(&applied);
-    }
-}
-
-/// The names behind the numbers of a review.
-#[derive(Default)]
-pub(crate) struct Accounts {
-    pub(crate) users: Names,
-    pub(crate) groups: Names,
-}
-
-impl Accounts {
-    /// Without `getent` there are only numbers.
-    pub(crate) async fn read(runner: &impl Runner) -> Self {
-        let (users, groups) =
-            futures_util::future::join(runner.run(Query::Users), runner.run(Query::Groups)).await;
-        Self {
-            users: Names::parse(users.capture()).unwrap_or_default(),
-            groups: Names::parse(groups.capture()).unwrap_or_default(),
-        }
-    }
-
-    /// Those of `share` whom the permissions of its directory give less than the share does.
-    pub(crate) fn hindered<'a>(
-        &self,
-        share: &'a SmbShare,
-        directory: &Permissions,
-    ) -> Vec<&'a share::Access> {
-        let hindered = |access: &&share::Access| {
-            let allowed = accounts::allowed(&self.users, &self.groups, directory, &access.who);
-            allowed.is_some_and(|(read, write)| !read || access.write && !write)
-        };
-        share.accounts.iter().filter(hindered).collect()
-    }
-
-    /// The accounts for people, without root.
-    pub(crate) fn people(&self) -> Vec<&str> {
-        let ids = self.users.people().into_iter();
-        let names = ids.filter_map(|id| self.users.name(id));
-        names
-            .filter(|name| self.users.person(name).is_some())
-            .collect()
-    }
-
-    /// The groups for people, without those that only hold the account of the same name.
-    pub(crate) fn shared_groups(&self) -> Vec<&str> {
-        let ids = self.groups.people().into_iter();
-        let names = ids.filter_map(|id| self.groups.name(id));
-        names
-            .filter(|name| self.groups.person(name).is_some())
-            .filter(|name| self.users.person(name).is_none())
-            .collect()
-    }
-
-    pub(crate) fn describe(&self, found: &Permissions) -> String {
-        let owner = found.owner;
-        let mut text = format!(
-            "owner {}, group {}, mode {:04o}",
-            self.users.label(owner.uid),
-            self.groups.label(owner.gid),
-            owner.mode
-        );
-        let Some(acl) = &found.acl else {
-            return text;
-        };
-        let mut add = |who: String, bits| {
-            text += &format!(", {who}: {}", access_name(acl.effective(bits)));
-        };
-        add("the group".into(), acl.group);
-        for (id, bits) in &acl.users {
-            add(self.users.label(*id), *bits);
-        }
-        for (id, bits) in &acl.groups {
-            add(format!("group {}", self.groups.label(*id)), *bits);
-        }
-        text
-    }
-}
-
-/// What someone may do in a directory.
-pub(crate) fn access_name(permissions: u8) -> String {
-    match permissions {
-        0 => "no access".into(),
-        5 => "read".into(),
-        7 => "read and write".into(),
-        // Without the right to enter, the others are worth little.
-        other => letters(other),
     }
 }
 
@@ -550,9 +353,11 @@ pub(crate) async fn top(
 pub(crate) async fn directory(
     runner: &impl Runner,
     dataset: &str,
-    after: Permissions,
+    mut after: Permissions,
 ) -> Result<Directory, Refusal> {
     let (target, mountpoint, before) = top(runner, dataset).await?;
+    // The form does not show the sticky bit, so it stays.
+    after.owner.mode |= before.owner.mode & 0o1000;
     let enable = match after.acl {
         None => Vec::new(),
         Some(_) => {
@@ -627,7 +432,7 @@ impl Change for Pending {
                 samba.into_iter().chain(exports).collect()
             }
             Self::Directory(plan, _) => vec![ShareOp::Directory(Box::new(plan.clone()))],
-            Self::Account(plan, _) => vec![ShareOp::Account(WithPassphrase {
+            Self::Account(plan, _) => vec![ShareOp::SmbUser(WithPassphrase {
                 plan: plan.clone(),
                 passphrase,
             })],
@@ -640,6 +445,7 @@ impl Change for Pending {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use zino_core::dataset::DatasetKind;
     use zino_core::dataset::{Property, Source};
 
     #[test]

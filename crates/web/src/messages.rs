@@ -79,9 +79,6 @@ pub(crate) fn reason(reason: Reason, kind: Kind) -> &'static str {
         (Reason::UnsafeFile, Shares) => {
             "The filesystem could not be opened at its mountpoint. Its path must not use symlinks. Nothing ran."
         }
-        (Reason::Unsupported, Shares) => {
-            "The directory has an access control list, which decides instead of owner and mode. Change it with setfacl."
-        }
         (Reason::Unsupported, Compare) => "Compare snapshots on a mounted filesystem.",
         (Reason::StatusFailed, Compare) => "Could not read the native comparison.",
         (Reason::TimedOut, Compare) => {
@@ -94,7 +91,7 @@ pub(crate) fn reason(reason: Reason, kind: Kind) -> &'static str {
             "zfs reported a failure. Check whether the dataset exists before trying again."
         }
         (Reason::CommandFailed, Key) => {
-            "OpenZFS reported a failure. Check the key and mount state before trying again."
+            "OpenZFS reported a failure. A program or the NFS server may still use the filesystem. Check the key and mount state before trying again."
         }
         (Reason::CommandFailed, Destructive) => {
             "zfs reported a failure. Some data may already have changed. Check the dataset before trying again."
@@ -198,7 +195,7 @@ pub(crate) fn reason(reason: Reason, kind: Kind) -> &'static str {
         (Reason::SharesNotGranted, _) => {
             "The running helper was started without --shares. Nothing ran."
         }
-        (Reason::AccountsNotGranted, _) => {
+        (Reason::SmbUsersNotGranted, _) => {
             "The running helper was started without --smb-users. Nothing ran."
         }
         (Reason::PeopleNotGranted, _) => {
@@ -214,7 +211,7 @@ pub(crate) fn reason(reason: Reason, kind: Kind) -> &'static str {
             "The password is shorter than Samba allows or longer than 254 bytes. Nothing ran."
         }
         (Reason::ExportRefused, _) => {
-            "The NFS server did not take every export. The former exports are back."
+            "The NFS server did not take every export. The former exports are back. Enter a host by its address or full name, not by an alias."
         }
         (Reason::SharesRefused, _) => {
             "Samba cannot use the new shares. The former ones are still in place."
@@ -332,6 +329,10 @@ fn changed_permissions(job: &Job, result: JobResult) -> (Outcome, String) {
         JobResult::Failed(Reason::PartlyChanged) => (
             Outcome::Failed,
             format!("{changed} Failed: {}.", job.failed),
+        ),
+        JobResult::Failed(Reason::Unverified) => (
+            Outcome::Failed,
+            format!("{changed} The top directory changed meanwhile. Apply its permissions again."),
         ),
         JobResult::Failed(why) => (Outcome::Failed, reason(why, Kind::Files).into()),
         JobResult::Unknown => (

@@ -494,9 +494,16 @@ def capture(name, image):
 def attempt(name, image):
     try:
         return capture(name, image)
-    except (LabError, OSError, subprocess.CalledProcessError) as error:
+    # The last two come from a report that ends early. The other guests go on.
+    except (
+        LabError,
+        OSError,
+        subprocess.CalledProcessError,
+        ValueError,
+        LookupError,
+    ) as error:
         log(f"{name}: failed")
-        return None, str(error)
+        return None, f"{type(error).__name__}: {error}"
 
 
 def main():

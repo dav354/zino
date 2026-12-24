@@ -4,7 +4,8 @@ use axum::http::StatusCode;
 
 use super::Site;
 use crate::common::router::reason;
-use zino_core::acl::Acl;
+use zino_core::acl::{Acl, Permissions};
+use zino_core::change::Owner;
 
 const LIBRARY: &str = "dataset=demo-media/library";
 const ROOT: &str = "owner=0&group=0&group_right=read&others_right=none";
@@ -94,6 +95,45 @@ async fn accounts_and_groups_get_access_of_their_own() {
     assert_eq!(site.apply(&review).await.0, StatusCode::OK);
     let form = site.permissions_form().await;
     assert!(form.contains("Now: owner root (0), group root (0), mode 0750"));
+}
+
+#[tokio::test]
+async fn what_the_form_does_not_show_stays_and_is_named() {
+    let site = Site::open().await;
+    let set = |mode, inherited| {
+        let owner = Owner {
+            uid: 0,
+            gid: 0,
+            mode,
+        };
+        let top = Permissions {
+            inherited,
+            ..Permissions::plain(owner)
+        };
+        site.nas.set_top("demo-media/library", top);
+    };
+    set(0o1777, None);
+    let (_, review) = site.preview("").await;
+    assert!(review.contains("mode 1750"), "{review}");
+    set(0o750, Some((0o770, Acl::default())));
+    let form = site.permissions_form().await;
+    assert!(form.contains("mode 0750; new files get other access"));
+
+    // The special bits are not part of what new files get.
+    let mut same = Permissions::granting(
+        Owner {
+            uid: 0,
+            gid: 0,
+            mode: 0o2770,
+        },
+        [(1000, 7)].into(),
+        [].into(),
+    );
+    same.owner.mode |= 0o2000;
+    site.nas.set_top("demo-media/library", same);
+    let form = site.permissions_form().await;
+    assert!(form.contains("mode 2770"), "{form}");
+    assert!(!form.contains("new files get other access"));
 }
 
 #[tokio::test]

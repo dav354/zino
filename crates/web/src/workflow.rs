@@ -5,6 +5,7 @@
 //! handlers only turn these typed results into pages. This module knows no
 //! kind of resource; each kind implements [`Change`] in its own module.
 
+pub(crate) mod accounts;
 pub(crate) mod datasets;
 pub(crate) mod disk;
 pub(crate) mod maintenance;
@@ -41,6 +42,28 @@ pub(crate) enum Access {
     Outside(Vec<String>),
     /// The helper answered without its scope.
     NoScope,
+}
+
+impl From<Unreachable> for Access {
+    fn from(unreachable: Unreachable) -> Self {
+        match unreachable {
+            Unreachable::NotRunning => Self::NotRunning,
+            Unreachable::NoAnswer => Self::NoAnswer,
+        }
+    }
+}
+
+/// Ask a helper that could change something. `socket` is `None` when `serve` is read-only.
+async fn ask<T: Operation>(socket: Option<&Path>, request: &T) -> Result<T::Evidence, Access> {
+    let reply = helper::call(socket.ok_or(Access::ServeReadOnly)?, request).await?;
+    if reply.result == Err(Reason::UnsupportedVersion) {
+        return Err(Access::Outdated);
+    }
+    if reply.read_only {
+        return Err(Access::HelperReadOnly);
+    }
+    reply.result.map_err(Access::Refused)?;
+    Ok(reply.evidence)
 }
 
 /// What a passphrase in the Apply form got wrong.

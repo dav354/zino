@@ -4,7 +4,7 @@
 //! in `Host`, which blocks DNS rebinding; state-changing forms also need a
 //! same-origin `Origin` when the browser sends one (ADR 0013).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::Duration;
 
@@ -14,6 +14,7 @@ use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use futures_util::future;
 use serde_json::json;
 use tokio::time::Instant;
 
@@ -25,10 +26,10 @@ use crate::session::{IDLE, LIFETIME, Sessions};
 use crate::view::dataset::Selection;
 use crate::view::shares::PermissionRow;
 use crate::view::{self, Frame, Outcome, Panel, Shape, Site};
+use crate::workflow::accounts::Accounts;
 use crate::workflow::datasets::Pending;
 use crate::workflow::maintenance::Plan;
 use crate::workflow::plans::Plans;
-use crate::workflow::shares::Accounts;
 use crate::workflow::shares::Draft;
 use crate::workflow::{self, Problem};
 use api::{api_history, api_inventory, api_pools, api_tasks};
@@ -37,7 +38,6 @@ use pages::{
     shares_page, snapshot_page, tasks,
 };
 use zino_core::change::Job;
-use zino_core::dataset::DatasetKind;
 use zino_core::dataset::{observe_dependencies, observe_snapshots};
 use zino_core::discovery::{Discovery, Memory, discover};
 use zino_core::query::Runner;
@@ -82,6 +82,13 @@ impl Verifier for Pam {
     }
 }
 
+/// How long a page waits for a reading before it shows the last one.
+const PATIENCE: Duration = Duration::from_secs(2);
+/// How old that may be. An older one says too little about the host.
+const RECENT: Duration = Duration::from_secs(60);
+
+type Completed = (Instant, Arc<Discovery>);
+
 pub struct App<R, V> {
     runner: R,
     verifier: V,
@@ -94,7 +101,9 @@ pub struct App<R, V> {
     signing_in: Arc<tokio::sync::Mutex<()>>,
     memory: Mutex<Memory>,
     /// The latest inventory and its completion time.
-    reading: tokio::sync::Mutex<Option<(Instant, Arc<Discovery>)>>,
+    reading: tokio::sync::Mutex<Option<Completed>>,
+    /// The same without waiting for the reading in progress.
+    last: Mutex<Option<Completed>>,
     hub: Arc<Hub>,
     metrics: Arc<Metrics>,
     reader: Arc<dyn Reader>,
@@ -159,6 +168,7 @@ impl<R: Runner, V: Verifier> App<R, V> {
             signing_in: Arc::default(),
             memory: Mutex::new(Memory::default()),
             reading: tokio::sync::Mutex::new(None),
+            last: Mutex::new(None),
             hub: Arc::new(Hub::default()),
             metrics: Arc::new(Metrics::default()),
             reader,
@@ -186,8 +196,61 @@ impl<R: Runner, V: Verifier> App<R, V> {
         let _ = self.writes.set(socket);
     }
 
+    /// The state of the host. A disk that does not answer delays a page only until [`PATIENCE`]
+    /// ends; the reading goes on for the next one.
+    async fn read(self: &Arc<Self>) -> Arc<Discovery> {
+        let app = self.clone();
+        let reading = tokio::spawn(async move { app.read_now().await });
+        if let Ok(Ok(found)) = tokio::time::timeout(PATIENCE, reading).await {
+            return found;
+        }
+        let last = locked(&self.last).clone();
+        match last.filter(|(completed, _)| completed.elapsed() < RECENT) {
+            Some((_, found)) => found,
+            None => self.read_now().await,
+        }
+    }
+
+    /// The latest reading of any age, for what shows nothing of it or only a preview.
+    async fn known(self: &Arc<Self>) -> Arc<Discovery> {
+        let last = locked(&self.last).clone();
+        match last {
+            Some((_, found)) => found,
+            None => self.read().await,
+        }
+    }
+
+    /// The socket of the helper, unless `serve` is read-only.
+    fn socket(&self) -> Option<&Path> {
+        self.writes.get().map(|socket| socket.as_path())
+    }
+
+    /// Where a filesystem was mounted lately, for the preview of a line.
+    async fn mounted_at(self: &Arc<Self>, dataset: &str) -> Option<String> {
+        let found = self.known().await;
+        let dataset = found.datasets.as_ref().ok()?.get(dataset)?;
+        dataset.mounted_at().map(str::to_owned)
+    }
+
+    /// The state and the task panel around a form or an outcome. A dialog leaves both out.
+    async fn around(self: &Arc<Self>, shape: Shape) -> (Arc<Discovery>, Panel) {
+        match shape {
+            Shape::Dialog => (self.known().await, self.last_panel()),
+            Shape::Page | Shape::Workspace => (self.read().await, self.panel().await),
+        }
+    }
+
+    /// The next page must not show the reading from before a change.
+    async fn forget(&self) {
+        let mut reading = self.reading.lock().await;
+        *reading = None;
+        let mut last = locked(&self.last);
+        let expired = Instant::now().checked_sub(RECENT);
+        *last = last.take().and_then(|(_, found)| Some((expired?, found)));
+    }
+
     /// One round of every query, with retained copies attached to failed sections.
-    async fn read(&self) -> Arc<Discovery> {
+    async fn read_now(&self) -> Arc<Discovery> {
         let mut last = self.reading.lock().await;
         if let Some((completed, found)) = last.as_ref()
             && completed.elapsed() < live::BUSY
@@ -198,15 +261,28 @@ impl<R: Runner, V: Verifier> App<R, V> {
         locked(&self.memory).retain(&mut found);
         let found = Arc::new(found);
         *last = Some((Instant::now(), found.clone()));
+        locked(&self.last).clone_from(&last);
         found
     }
 
-    async fn fresh_tasks(&self) {
-        self.hub.refresh(&self.runner, live::BUSY).await;
+    /// Like [`Self::read`] for the tasks, which the hub keeps with the time of their reading.
+    async fn fresh_tasks(self: &Arc<Self>) {
+        let app = self.clone();
+        let mut refresh =
+            tokio::spawn(async move { app.hub.refresh(&app.runner, live::BUSY).await });
+        let waited = tokio::time::timeout(PATIENCE, &mut refresh).await;
+        // Before the first answer there is nothing to show, not even an error.
+        if waited.is_err() && matches!(self.hub.tasks(), (_, None, None)) {
+            let _ = refresh.await;
+        }
     }
 
-    async fn panel(&self) -> Panel {
+    async fn panel(self: &Arc<Self>) -> Panel {
         self.fresh_tasks().await;
+        self.last_panel()
+    }
+
+    fn last_panel(&self) -> Panel {
         let (tasks, _, error) = self.hub.tasks();
         let writes = self.writes.get().is_some();
         Panel::new(
@@ -220,9 +296,14 @@ impl<R: Runner, V: Verifier> App<R, V> {
 
     /// The snapshots of a dataset and what depends on them.
     async fn selection(&self, found: &Discovery, dataset: &str) -> Selection {
+        let (snapshots, dependencies) = future::join(
+            observe_snapshots(&self.runner, &found.datasets, dataset),
+            observe_dependencies(&self.runner, &found.datasets, dataset),
+        )
+        .await;
         Selection {
-            snapshots: observe_snapshots(&self.runner, &found.datasets, dataset).await,
-            dependencies: observe_dependencies(&self.runner, &found.datasets, dataset).await,
+            snapshots,
+            dependencies,
             settable: None,
             shares: None,
             share_access: None,
@@ -243,18 +324,8 @@ impl<R: Runner, V: Verifier> App<R, V> {
         found: &Discovery,
         name: &str,
     ) -> Option<Result<Vec<PermissionRow>, String>> {
-        let DatasetKind::Filesystem {
-            mounted: true,
-            mountpoint,
-        } = &found.datasets.as_ref().ok()?.get(name)?.kind
-        else {
-            return None;
-        };
-        // `legacy` hides where it is mounted.
-        let path = mountpoint.value.clone();
-        if !path.starts_with('/') {
-            return None;
-        }
+        let dataset = found.datasets.as_ref().ok()?.get(name)?;
+        let path = dataset.mounted_at()?.to_owned();
         Some(match self.runner.permissions(path.clone()).await {
             Ok(permissions) => {
                 let Accounts { users, groups } = Accounts::read(&self.runner).await;
@@ -343,28 +414,35 @@ pub fn router<R: Runner, V: Verifier>(app: Arc<App<R, V>>) -> Router {
         )
         .route(
             "/shares/export",
-            get(shares::export_form::<R, V>).post(shares::save_export::<R, V>),
+            get(shares::exports::export_form::<R, V>).post(shares::exports::save_export::<R, V>),
         )
-        .route("/shares/export/line", post(shares::export_line::<R, V>))
-        .route("/shares/remove", post(shares::remove::<R, V>))
+        .route(
+            "/shares/export/line",
+            post(shares::exports::export_line::<R, V>),
+        )
+        .route("/shares/remove", post(shares::exports::remove::<R, V>))
         .route(
             "/shares/smb",
-            get(shares::smb_form::<R, V>).post(shares::save_smb::<R, V>),
+            get(shares::samba::smb_form::<R, V>).post(shares::samba::save_smb::<R, V>),
         )
-        .route("/shares/smb/text", post(shares::smb_text::<R, V>))
-        .route("/shares/smb/remove", post(shares::remove_smb::<R, V>))
+        .route("/shares/smb/text", post(shares::samba::smb_text::<R, V>))
+        .route(
+            "/shares/smb/remove",
+            post(shares::samba::remove_smb::<R, V>),
+        )
         .route("/shares/discard", post(shares::discard::<R, V>))
         .route("/shares/review", post(shares::review::<R, V>))
         .route(
             "/shares/directory",
-            get(shares::directory_form::<R, V>).post(shares::preview_directory::<R, V>),
+            get(shares::permissions::directory_form::<R, V>)
+                .post(shares::permissions::preview_directory::<R, V>),
         )
         .route("/accounts", get(accounts_page::<R, V>))
         .route(
             "/accounts/change",
             get(accounts::form::<R, V>).post(accounts::preview::<R, V>),
         )
-        .route("/shares/account", post(shares::preview_account::<R, V>))
+        .route("/shares/account", post(accounts::preview_account::<R, V>))
         .route("/shares/apply", post(shares::apply::<R, V>))
         .route("/changes/apply", post(datasets::apply::<R, V>))
         .route("/api/v1/metrics", get(stream::api_metrics::<R, V>))
@@ -495,9 +573,13 @@ impl<R: Runner, V: Verifier> App<R, V> {
     }
 
     /// Render a preview, refusal or result inside the usual frame.
-    async fn outcome(&self, shape: Shape, status: StatusCode, outcome: Outcome) -> Response {
-        let found = self.read().await;
-        let panel = self.panel().await;
+    async fn outcome(
+        self: &Arc<Self>,
+        shape: Shape,
+        status: StatusCode,
+        outcome: Outcome,
+    ) -> Response {
+        let (found, panel) = self.around(shape).await;
         let frame = Frame::new(
             &found,
             self.site(shape),
@@ -567,7 +649,7 @@ fn problem_status(problem: &Problem) -> StatusCode {
 impl<R: Runner, V: Verifier> App<R, V> {
     /// Show `problem` with an operation of `kind` on `target` and answer with its status.
     async fn refuse(
-        &self,
+        self: &Arc<Self>,
         shape: Shape,
         outcome: Outcome,
         problem: &Problem,

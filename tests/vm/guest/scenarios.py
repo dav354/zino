@@ -597,6 +597,22 @@ class Shares(Lab):
         err = result.stderr.decode(errors="replace").strip()
         return {"exit": result.returncode, "out": out, "err": err}
 
+    def step_old_acl(self):
+        """Leave an ACL that contradicts the mode, as OpenZFS keeps it while ACLs are off."""
+        photos = MEDIA / "photos"
+        run("zfs set acltype=posix tank/media/photos")
+        run(f"setfacl -m u:bob:rwx {photos}")
+        run("zfs inherit acltype tank/media/photos")
+        photos.chmod(0o750)
+        self.cli = {"mode": oct(photos.stat().st_mode & 0o7777)}
+
+    def step_readers(self):
+        self.cli = {}
+        for user in ("alice", "bob"):
+            command = as_user(user, f"ls {MEDIA}/photos")
+            listed = subprocess.run(command, capture_output=True, check=False)
+            self.cli[user] = listed.returncode == 0
+
     def step_shared(self):
         """alice makes a file, bob changes it: locally and over the network."""
         self.cli = {}
@@ -742,13 +758,9 @@ class Nfs(Shares):
             file.write(f"{MEDIA} {self.CLIENT}(ro,no_subtree_check)\n")
 
     def step_lock_native(self):
-        # The server holds on to the files of its last client for a moment.
-        unmount = "zfs unmount tank/media/native"
-
-        def done():
-            return subprocess.run(words(unmount), check=False).returncode == 0
-
-        wait_until("the NFS server to let go", done, tries=300)
+        # On Linux 7.0 the server can keep a filesystem busy without any client.
+        run("systemctl restart nfs-server")
+        run("zfs unmount tank/media/native")
         run("zfs unload-key tank/media/native")
 
     def step_restart(self):

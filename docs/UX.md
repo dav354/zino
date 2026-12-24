@@ -11,12 +11,12 @@ Design for someone who knows Debian but may be creating a first dataset. Keep th
 - A section appears only when the host supports it and the account may use it. Unavailable actions stay in place with their reason.
 - Name the cause and the way out: “Media was not exported: tank/media is not mounted. Mount the dataset and retry.” Offer sanitized details and a link to the task.
 
-What concerns one object sits at that object. The foot of the tree holds the views across all of them, which stay visible below a long tree: Shares, Users, Schedules and Host. An entry appears once its feature exists and its native packages are installed. Settings come last and hold only what belongs to Zino.
+What concerns one object sits at that object. The foot of the tree holds the views across all of them, which stay visible below a long tree: Shares, Accounts, Schedules and Host. An entry appears once its feature exists and its native packages are installed. Settings come last and hold only what belongs to Zino.
 
 | Feature                              | At the object                                   | In the tree | Milestone |
 | ------------------------------------ | ----------------------------------------------- | ----------- | --------- |
 | Samba and NFS shares                 | Dataset, tab Sharing                            | Shares      | 0.4       |
-| Accounts, groups and permissions     | Dataset, tab Sharing, and Accounts              | Users       | 0.4       |
+| Accounts, groups and permissions     | Dataset, tab Sharing, and Accounts              | Accounts    | 0.4       |
 | Scrub, snapshot and SMART schedules  | Dataset, tab Schedules; pool page for pool jobs | Schedules   | 0.5       |
 | Services, logs and module parameters | –                                               | Host        | 0.5       |
 | Replacing a disk                     | Disk page and context menu                      | –           | 0.6       |

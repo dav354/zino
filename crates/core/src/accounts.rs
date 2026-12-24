@@ -42,7 +42,8 @@ impl Names {
     /// The output of `getent passwd` or `getent group`.
     pub fn parse(capture: Capture<'_>) -> Result<Self, ReadError> {
         let (text, _) = capture.complete()?;
-        let text = std::str::from_utf8(text).map_err(|_| ReadError::InvalidOutput)?;
+        // Only the comment of an account may be in another encoding.
+        let text = String::from_utf8_lossy(text);
         let entry = |line: &str| {
             let mut fields = line.split(':');
             let name = fields.next().filter(|name| !name.is_empty())?;
@@ -221,6 +222,10 @@ impl PeoplePlan {
             .person(group)
             .filter(|_| !LIKE_ROOT.contains(&group))
             .ok_or(PeopleRefused::SystemGroup)?;
+        // It decides about the files of that account.
+        if action == PeopleAction::Join && users.find(group).is_some() {
+            return Err(PeopleRefused::SystemGroup);
+        }
         let possible = match action {
             // Only an entry in the group can end.
             PeopleAction::Leave => groups.members(group).contains(&name),
@@ -291,6 +296,11 @@ mod tests {
             parse("users:x:100:anna,ben\n").unwrap().name(100),
             Some("users")
         );
+        let latin = Capture::Success {
+            stdout: b"ben:x:1001:100:J\xfcrgen:/:/bin/sh\n",
+            stderr: b"",
+        };
+        assert_eq!(Names::parse(latin).unwrap().name(1001), Some("ben"));
         for broken in ["root", "root:x:0", "root:x:zero:", ":x:0:"] {
             assert_eq!(parse(broken), Err(ReadError::InvalidOutput), "{broken}");
         }
@@ -388,6 +398,9 @@ mod tests {
             assert_eq!(plan(Join, name, Some("family")).is_ok(), joins, "{name}");
             assert_eq!(plan(Leave, name, Some("family")).is_ok(), leaves, "{name}");
         }
+        // The group of a single account.
+        let private = plan(Join, "ben", Some("anna"));
+        assert_eq!(private, Err(PeopleRefused::SystemGroup));
         assert_eq!(groups.members("family"), ["anna", "kimmy"]);
         assert!(groups.members("anna").is_empty());
     }

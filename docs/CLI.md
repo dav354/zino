@@ -11,7 +11,7 @@ zino plan trim start|suspend|cancel POOL
 zino plan snapshot DATASET@NAME [--recursive]
 zino plan set DATASET PROPERTY=VALUE
 zino plan inherit DATASET PROPERTY
-sudo zino helper [--read-only | --datasets DATASET]
+sudo zino helper [--read-only | --datasets DATASET [--shares [--smb-users] [--accounts]]]
 zino --version
 ```
 
@@ -96,7 +96,7 @@ sudo /usr/local/bin/zino helper --datasets tank/media --shares
 
 Write this command into sudoers as well. **Export over NFS** on the **Sharing** tab asks which hosts may write and which may only read. Saving puts the change into a draft for the host, and every page then offers its review. The review shows the lines that change and what else loading them does: exports that others saved become active, and unsaved ones end. After Apply, Zino compares what the server offers with the plan and restores the former file if they differ.
 
-Zino writes only `/etc/exports.d/zino.exports`. The exports work without it, and refuse access while their filesystem is not mounted. After a change by hand, Zino shows the file but leaves it alone. Exports from other files and from `sharenfs` stay view-only. A filesystem cannot be destroyed while Zino exports it. The draft ends with `serve`.
+Zino writes only `/etc/exports.d/zino.exports`. The exports work without it, and refuse access while their filesystem is not mounted. After a change by hand, Zino shows the file but leaves it alone. Exports from other files and from `sharenfs` stay view-only. An export with descendants needs a grant for every filesystem mounted below it. Other mounts there, such as a USB disk, and later ones are exported too. A filesystem cannot be destroyed while Zino exports it. The draft ends with `serve`.
 
 ### SMB shares
 
@@ -124,7 +124,7 @@ Such entries are POSIX ACLs. OpenZFS applies them only with `acltype=posix`, so 
 sudo /usr/local/bin/zino helper --datasets tank/media --shares --smb-users --accounts
 ```
 
-A new account has no password and no login shell, so it can only own files and use shares. Zino never deletes an account or a group, because its number would go to the next one together with its files. It refuses everything below UID or GID 1000, and group names such as `admin` or `docker` that other software trusts like root. It cannot know which other groups you gave such rights yourself.
+A new account has no password and no login shell, so it can only own files and use shares. Zino never deletes an account or a group, because its number would go to the next one together with its files. It refuses everything below UID or GID 1000, the private group of another account, and group names such as `admin` or `docker` that other software trusts like root. It cannot know which other groups you gave such rights yourself.
 
 Zino never enables a pool feature. `zino plan` covers scrub, TRIM, snapshots, `set` and `inherit`; everything else is browser-only.
 

@@ -272,6 +272,12 @@ impl Collector {
     }
 }
 
+/// The disks of virtual machines would push those of the host out of the limited history.
+fn volume(row: &Value) -> bool {
+    let name = row["name"].as_str();
+    name.is_some_and(|name| name.starts_with("zd"))
+}
+
 /// The values a chart follows, by series name. A missing one is a gap, not zero.
 /// Names with a colon belong to one device.
 fn now_values(sample: &Value) -> BTreeMap<String, f64> {
@@ -321,14 +327,19 @@ fn now_values(sample: &Value) -> BTreeMap<String, f64> {
         for (name, field) in rates {
             let known: Vec<_> = counted.iter().filter_map(|r| r[field].as_f64()).collect();
             put(name, (!known.is_empty()).then(|| known.iter().sum()));
-            for row in rows {
+            for row in rows.iter().filter(|row| !volume(row)) {
                 if let Some(device) = row["name"].as_str() {
                     put(&format!("{name}:{device}"), row[field].as_f64());
                 }
             }
         }
     }
-    for row in sample["disks"]["data"].as_array().into_iter().flatten() {
+    for row in sample["disks"]["data"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|row| !volume(row))
+    {
         if let (Some(name), Some(busy)) = (row["name"].as_str(), row["busy_percent"].as_f64()) {
             put(&format!("busy:{name}"), Some(busy));
         }

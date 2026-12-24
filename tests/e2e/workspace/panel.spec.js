@@ -39,6 +39,25 @@ test("the task panel follows a running scrub on every page", async ({
   await expect(page.locator("tr[data-source] td")).toHaveText(cells);
 });
 
+test("a control in the panel opens the dialog and keeps the focus", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const stop = page.locator("#task-list").getByRole("button", { name: "Stop" });
+  await stop.focus();
+  // The list follows the running scrub, and the focus stays on the new button.
+  const list = await page.locator("#task-list").elementHandle();
+  await expect
+    .poll(() => list.evaluate((e) => e.isConnected), { timeout: 15_000 })
+    .toBe(false);
+  await expect(stop).toBeFocused();
+  await stop.press("Enter");
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("button", { name: "Apply" })).toBeVisible();
+  await expect(page).toHaveURL(/\/$/);
+  await dialog.getByRole("link", { name: "Cancel" }).click();
+});
+
 test("without scripts the panel shows the tasks as of page load", async ({
   browser,
 }) => {

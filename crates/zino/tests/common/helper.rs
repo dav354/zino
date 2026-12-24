@@ -19,7 +19,7 @@ use zino_core::query::{Query, Run};
 use zino_core::reason::Reason;
 use zino_core::share::Files;
 use zino_core::zpool::ReadError;
-use zino_helper::{Grant, Grants, Listen, Mounted, Peer, Publication, Root, Writing};
+use zino_helper::{Before, Grant, Grants, Listen, Mounted, Peer, Publication, Root, Writing};
 
 type RestoreGate = (oneshot::Sender<()>, oneshot::Receiver<()>);
 
@@ -56,6 +56,8 @@ pub struct Fake {
     pub samba: Mutex<Samba>,
     /// The top directory of every dataset.
     pub top: Mutex<Permissions>,
+    /// What someone else makes of it right after the next reading.
+    pub next_top: Mutex<Option<Permissions>>,
 }
 
 impl Fake {
@@ -87,6 +89,7 @@ impl Fake {
                 gid: 0,
                 mode: 0o755,
             })),
+            next_top: Mutex::new(None),
         }
     }
 
@@ -244,19 +247,22 @@ impl Root for Fake {
     }
 
     async fn permissions(&self, _: Mounted) -> Result<Permissions, Reason> {
-        Ok(self.top.lock().unwrap().clone())
+        let mut top = self.top.lock().unwrap();
+        let next = self.next_top.lock().unwrap().take();
+        let next = next.unwrap_or_else(|| top.clone());
+        Ok(std::mem::replace(&mut *top, next))
     }
 
     async fn set_permissions(
         &self,
         place: Mounted,
-        before: Permissions,
+        before: Before,
         after: Permissions,
     ) -> Result<(), Reason> {
         let command = vec!["own".into(), place.dataset, place.at];
         self.commands.lock().unwrap().push(command);
         let mut top = self.top.lock().unwrap();
-        if *top != before {
+        if !before.is(&top) {
             return Err(Reason::Stale);
         }
         *top = after;

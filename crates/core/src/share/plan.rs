@@ -292,13 +292,19 @@ impl ExportPlan {
     }
 
     /// The clients that the server does not offer as planned, and those that should be gone.
-    pub fn refused(&self, files: &Files) -> Result<Vec<String>, ReadError> {
+    /// One that was missing in `former` and that nobody changed is none of this plan's business.
+    pub fn refused(&self, former: &Files, files: &Files) -> Result<Vec<String>, ReadError> {
         let saved = files.exports.as_ref().map_err(|error| *error)?;
         let saved: Vec<_> = saved.iter().flat_map(|(_, text)| parse(text)).collect();
         let active = parse(files.active.as_ref().map_err(|error| *error)?);
+        let earlier = parse(former.active.as_ref().map_err(|error| *error)?);
+        let changes = self.changes();
         let name = |path: &str, client: &Client| format!("{path} for {}", client.host);
         let mut wrong = Vec::new();
         for (path, client) in clients(&self.after) {
+            if !changes.contains_key(&path) && nfs::offered(&earlier, &path, &client).is_none() {
+                continue;
+            }
             if nfs::offered(&active, &path, &client) != Some(true) {
                 wrong.push(name(&path, &client));
             }

@@ -10,6 +10,7 @@ check:
     openspec validate --all --strict --no-interactive
     cargo clippy --locked --workspace --all-targets -- -D warnings
     cargo test --locked --workspace
+    cargo check --locked --manifest-path fuzz/Cargo.toml
     python3 tests/fixtures/check.py
     cargo deny --locked check bans licenses sources
     just notices >/dev/null

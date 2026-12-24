@@ -69,7 +69,7 @@ pub(super) async fn preview<R: Runner, V: Verifier>(
 }
 
 async fn planned<R: Runner, V: Verifier>(
-    app: &App<R, V>,
+    app: &Arc<App<R, V>>,
     session: &WriteSession,
     op: Op,
     pool: &str,
