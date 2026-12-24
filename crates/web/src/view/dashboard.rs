@@ -113,7 +113,7 @@ pub(super) fn failed_members(vdev: &Vdev, members: &mut Vec<String>) {
     }
 }
 
-/// A dataset without children, so that no space is listed twice.
+/// A dataset with the space it uses without its children, so that nothing is listed twice.
 pub(super) struct Largest {
     name: String,
     href: String,
@@ -125,32 +125,31 @@ pub(super) struct Largest {
 
 const LARGEST: usize = 7;
 
-pub(super) fn largest(datasets: Option<&BTreeMap<String, Dataset>>) -> Vec<Largest> {
+fn largest(datasets: Option<&BTreeMap<String, Dataset>>) -> Vec<Largest> {
     let Some(datasets) = datasets else {
         return Vec::new();
     };
-    let mut leaves: Vec<_> = datasets
+    let mut own: BTreeMap<_, _> = datasets
         .iter()
-        .filter(|(name, _)| {
-            let below = format!("{name}/");
-            name.contains('/')
-                && !datasets
-                    .range(below.clone()..)
-                    .next()
-                    .is_some_and(|(next, _)| next.starts_with(&below))
-        })
+        .map(|(name, dataset)| (name.as_str(), dataset.used_bytes))
         .collect();
-    leaves.sort_by_key(|(_, dataset)| Reverse(dataset.used_bytes));
-    leaves.truncate(LARGEST);
-    let most = leaves.first().map_or(0, |(_, d)| d.used_bytes);
-    leaves
-        .into_iter()
-        .map(|(name, dataset)| Largest {
-            name: name.clone(),
+    for (name, dataset) in datasets {
+        let parent = name.rsplit_once('/').map(|(parent, _)| parent);
+        if let Some(bytes) = parent.and_then(|parent| own.get_mut(parent)) {
+            *bytes = bytes.saturating_sub(dataset.used_bytes);
+        }
+    }
+    let mut own: Vec<_> = own.into_iter().collect();
+    own.sort_by_key(|(_, bytes)| Reverse(*bytes));
+    own.truncate(LARGEST);
+    let most = own.first().map_or(0, |(_, bytes)| *bytes);
+    own.into_iter()
+        .map(|(name, bytes)| Largest {
+            name: name.into(),
             href: href("/datasets/", name),
-            used: iec(dataset.used_bytes),
-            bytes: dataset.used_bytes,
-            share: share(dataset.used_bytes, most, 1000),
+            used: iec(bytes),
+            bytes,
+            share: share(bytes, most, 1000),
         })
         .collect()
 }
@@ -334,4 +333,47 @@ pub(crate) fn dashboard(
         frame,
     };
     page(StatusCode::OK, &page_data)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use zino_core::dataset::{DatasetKind, Property, Source};
+
+    #[test]
+    fn a_parent_counts_with_its_own_data_but_not_with_its_children() {
+        let dataset = |used_bytes| Dataset {
+            guid: 1,
+            kind: DatasetKind::Filesystem {
+                mounted: false,
+                mountpoint: Property {
+                    value: "none".into(),
+                    source: Source::Default,
+                },
+            },
+            used_bytes,
+            available_bytes: 0,
+            referenced_bytes: 0,
+        };
+        let datasets = [
+            ("tank", 100),
+            ("tank/a", 90),
+            ("tank/a/b", 20),
+            ("tank/a/b/c", 15),
+            ("tank/a-b", 9),
+        ];
+        let datasets = datasets.map(|(name, used)| (name.to_owned(), dataset(used)));
+        let rows = largest(Some(&BTreeMap::from(datasets)));
+        let own: Vec<_> = rows.iter().map(|r| (r.name.as_str(), r.bytes)).collect();
+        assert_eq!(
+            own,
+            [
+                ("tank/a", 70),
+                ("tank/a/b/c", 15),
+                ("tank/a-b", 9),
+                ("tank/a/b", 5),
+                ("tank", 1),
+            ]
+        );
+    }
 }
