@@ -1,6 +1,6 @@
 # Architecture
 
-This document describes the intended system. The [working preview](README.md#try-the-preview) has the web server `serve`, local monitoring commands and a [foreground helper](docs/decisions/0022-foreground-helper.md) for scrub, TRIM and, within a grant, dataset changes. The [Debian test lab](tests/vm/README.md) supplies fixtures for the inventory readers. Accepted ADRs set design constraints; proposed ADRs still need review. Candidate libraries, command names and paths below illustrate the boundaries, not a shipping API.
+This document describes the intended system. The [working preview](README.md#try-the-preview) has the web server `serve`, local monitoring commands and a [foreground helper](docs/decisions/0022-foreground-helper.md) for scrub, TRIM and, within a grant, datasets, shares and accounts. The [Debian test lab](tests/vm/README.md) supplies fixtures for the inventory readers. Accepted ADRs set design constraints; proposed ADRs still need review. Candidate libraries, command names and paths below illustrate the boundaries, not a shipping API.
 
 ## One executable, distinct trust boundaries
 
@@ -48,7 +48,7 @@ Use Rust and a small Cargo workspace. The following is the intended stack, not a
 
 ### Workspace and test layout
 
-Keep policy and typed resources independent of rendering and OS calls. [ADR 0036](docs/decisions/0036-functional-core-and-crates.md) splits the code into internal crates that compile into one binary: rules in `core`, native commands in `system`, root checks in `helper`, the browser side in `web`. Plan `ui/{templates,static,components}`, `tests/{fixtures,integration,e2e,vm,scenarios}`, and later `packaging/{debian,systemd}`. Extract shell, package and checks into `nix/` only as the flake grows. No empty workspace or stub services are needed during planning.
+Keep policy and typed resources independent of rendering and OS calls. [ADR 0036](docs/decisions/0036-functional-core-and-crates.md) splits the code into internal crates that compile into one binary: rules in `core`, native commands in `system`, root checks in `helper`, the browser side in `web`.
 
 Keep `cargo build --release` possible without Nix. The pinned development shell supplies Clippy, rustfmt, rust-analyzer, cargo-nextest, cargo-deny and cargo-llvm-cov. It uses the starter's Alejandra through treefmt for Nix, not a second Nix formatter. The lab pairs QEMU/KVM with Playwright. Follow the [operating modes](docs/CLI.md) and [planned integrations](docs/FEATURES.md#integrations) when planning client-facing code.
 
@@ -89,7 +89,7 @@ Per-pool compatibility settings constrain feature enablement; they do not prove 
 
 ## Write path
 
-The preview implements this path for [scrubs and TRIM](openspec/specs/maintenance-controls/spec.md) and, within an [explicit subtree](docs/decisions/0023-dataset-write-scope.md), for [snapshots and property changes](openspec/specs/dataset-changes/spec.md) and for [creation, cloning, recursive resets, destruction, rollback, single-file restore and encryption key changes](openspec/specs/dataset-lifecycle/spec.md), and for [work on existing files](docs/decisions/0043-work-on-existing-files.md), through the [foreground helper](openspec/specs/write-helper/spec.md). Changes to owned files outside OpenZFS are future work.
+The preview implements this path for [scrubs and TRIM](openspec/specs/maintenance-controls/spec.md) and, within an [explicit subtree](docs/decisions/0023-dataset-write-scope.md), for [snapshots and property changes](openspec/specs/dataset-changes/spec.md) and for [creation, cloning, recursive resets, destruction, rollback, single-file restore and encryption key changes](openspec/specs/dataset-lifecycle/spec.md), and for [work on existing files](docs/decisions/0043-work-on-existing-files.md), through the [foreground helper](openspec/specs/write-helper/spec.md). [Shares](docs/decisions/0033-share-grants-and-smb-passwords.md) use it for Zino's own Samba and NFS files.
 
 1. Authorize the exact actor, operation and resource. Reject writes in read-only mode at the service and helper boundaries, including requests from extensions or the CLI.
 2. Build a plan from fresh state: stable IDs, expected values, affected dependents, actual changes, native operations, service reloads and irreversible steps. Treat missing dependency information as uncertainty. Never put secrets in previews.
@@ -137,7 +137,7 @@ Exercise concurrency, full filesystem, unavailable remote, missing mount, lost p
 
 ## Decision index
 
-A missing number was merged into another record: 0020 into 0037, 0027 into 0045, 0028 and 0029 into 0022, 0035 into 0030, 0038 and 0040 into 0023. Git holds the old text.
+A missing number was merged into another record: 0020 into 0037, 0027 into 0045, 0028 and 0029 into 0022, 0035 into 0030, 0038 and 0040 into 0023. 0044 was never used. Git holds the old text.
 
 | ADR                                                            | Status   | Subject                                                 |
 | -------------------------------------------------------------- | -------- | ------------------------------------------------------- |

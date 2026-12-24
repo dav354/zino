@@ -11,7 +11,7 @@ zino plan trim start|suspend|cancel POOL
 zino plan snapshot DATASET@NAME [--recursive]
 zino plan set DATASET PROPERTY=VALUE
 zino plan inherit DATASET PROPERTY
-sudo zino helper [--read-only | --datasets DATASET]
+sudo zino helper [--read-only | --datasets DATASET [--shares [--smb-users] [--accounts]]]
 zino --version
 ```
 
