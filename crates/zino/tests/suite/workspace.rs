@@ -498,9 +498,8 @@ async fn the_property_form_starts_from_the_current_value_and_keeps_entries() {
     assert!(page.contains("lz4 (Inherited from demo-media)"), "{page}");
     assert!(page.contains("Inherit lz4 from demo-media"));
     let ways = page.split_whitespace().collect::<Vec<_>>().join(" ");
-    assert!(between(&ways, r#"value="inherit" data-command"#, "/>").contains("checked"));
-    assert!(!between(&ways, r#"value="set" data-command"#, "/>").contains("checked"));
-    assert!(page.contains("/usr/sbin/zfs set -- compression={} demo-media/photos"));
+    assert!(between(&ways, r#"value="inherit""#, "/>").contains("checked"));
+    assert!(!between(&ways, r#"value="set""#, "/>").contains("checked"));
     // Without a property the form offers all of them.
     let (_, all) = site.get(form).await;
     assert_eq!(all.matches("No change, ").count(), 8, "{all}");
@@ -525,6 +524,38 @@ async fn the_property_form_starts_from_the_current_value_and_keeps_entries() {
     }
     let outside = "/changes/property?dataset=demo-backup/replica";
     assert_eq!(site.get(outside).await.0, StatusCode::SERVICE_UNAVAILABLE);
+}
+
+#[tokio::test]
+async fn the_property_form_names_its_commands_before_the_review() {
+    let site = Site::open().await;
+    let photos = "dataset=demo-media/photos&property=compression&action";
+    for (body, commands) in [
+        (
+            "dataset=a/my data&property=atime&action=reset&quota=<1&sync=inherit",
+            "<code>/usr/sbin/zfs inherit -r -- atime &#39;a/my data&#39;\n\
+             /usr/sbin/zfs inherit -- sync &#39;a/my data&#39;\n\
+             /usr/sbin/zfs set -- &#39;quota=&#60;1&#39; &#39;a/my data&#39;</code>",
+        ),
+        // Nothing to set yet.
+        ("dataset=demo-media&property=quota&action=set&value=", ""),
+        (
+            &format!("{photos}=set&value=zstd&existing=on"),
+            "<code>/usr/sbin/zfs set -- compression=zstd demo-media/photos\n\
+             /usr/sbin/zfs rewrite -r -x /srv/media/photos</code>",
+        ),
+        // Copying the files takes the place of the change.
+        (
+            "dataset=demo-media/photos&property=recordsize&action=set&value=1M&existing=on",
+            "",
+        ),
+    ] {
+        let (status, page) = site.post("/changes/property/commands", body).await;
+        assert_eq!((status, page.trim()), (StatusCode::OK, commands), "{body}");
+    }
+    let uri = "/changes/property/commands";
+    let (status, _) = post(&site.router, uri, None, photos, None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
 }
 
 #[tokio::test]

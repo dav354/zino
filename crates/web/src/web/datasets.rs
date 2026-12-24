@@ -25,7 +25,7 @@ pub(super) use compare::compare;
 pub(super) use destructive::{preview_destructive, preview_selection};
 pub(super) use forms::{
     changes, create_form, preview_clone, preview_create, preview_property, preview_rewrite,
-    preview_snapshot, property_form, snapshot_form,
+    preview_snapshot, property_commands, property_form, snapshot_form,
 };
 pub(super) use job::stop;
 pub(super) use keys::preview_key;

@@ -271,6 +271,10 @@ pub fn router<R: Runner, V: Verifier>(app: Arc<App<R, V>>) -> Router {
             get(datasets::property_form::<R, V>).post(datasets::preview_property::<R, V>),
         )
         .route(
+            "/changes/property/commands",
+            post(datasets::property_commands::<R, V>),
+        )
+        .route(
             "/changes/create",
             get(datasets::create_form::<R, V>).post(datasets::preview_create::<R, V>),
         )

@@ -213,49 +213,11 @@
     if (state.width) setWidth(state.width);
   });
 
-  // Show what the property form would run, before the review checks it.
-  const quote = (value) =>
-    /^[\w.%+-]+$/.test(value) ? value : `'${value.replaceAll("'", "'\\''")}'`;
-  const showCommand = (form) => {
-    const line = form.querySelector("[data-live-command]");
-    if (!line) return;
-    const fill = (template, value) =>
-      template.replace("{}", () => quote(value));
-    const commands = [];
-    const way = form.querySelector("[name=action]:checked");
-    const value = form.elements.value?.value.trim() ?? "";
-    if (way && (way.value !== "set" || value)) {
-      commands.push(fill(way.dataset.command, value));
-    }
-    for (const field of form.querySelectorAll("[data-set]")) {
-      const chosen = field.value.trim();
-      if (!field.dataset.set || !chosen) continue;
-      commands.push(
-        chosen === "inherit"
-          ? field.dataset.inherit
-          : fill(field.dataset.set, chosen),
-      );
-    }
-    const existing = form.elements.existing;
-    if (existing?.checked) {
-      // Without a command of its own, only the review can show what runs instead.
-      if (existing.dataset.command) commands.push(existing.dataset.command);
-      else commands.length = 0;
-    }
-    line.textContent = commands.join("\n");
-    line.hidden = !commands.length;
-  };
-  const showCommands = () => {
-    for (const form of document.querySelectorAll('[data-form="property"]')) {
-      showCommand(form);
-    }
-  };
   document.addEventListener("input", (event) => {
     const form = event.target.closest?.('[data-form="property"]');
-    if (!form) return;
     // Choosing a value means setting it.
-    if (event.target.name === "value") form.elements.action.value = "set";
-    showCommand(form);
+    if (form && event.target.name === "value")
+      form.elements.action.value = "set";
   });
 
   // The server takes a value beside another choice for a mistake.
@@ -291,7 +253,6 @@
     } else if (event.detail.target === body) {
       if (!dialog.open) dialog.showModal();
       dialog.scrollTo(0, 0);
-      showCommands();
       const heading = body.querySelector("h1");
       if (heading) dialog.setAttribute("aria-label", heading.textContent);
       // A review starts at its text, so Enter never applies it by accident.
@@ -307,6 +268,8 @@
   );
   document.body.addEventListener("htmx:sendError", (event) => {
     const { elt, requestConfig } = event.detail;
+    // Without its live commands a form still works.
+    if (elt.matches("[data-live-command]")) return;
     const apply = applies.includes(requestConfig.path);
     if (dialog.open || apply) {
       if (!dialog.open) dialog.showModal();
@@ -351,5 +314,4 @@
   });
 
   restore();
-  showCommands();
 })();

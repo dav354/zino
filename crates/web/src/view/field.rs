@@ -22,9 +22,6 @@ pub(super) struct Field {
     pub(super) choices: Vec<Choice>,
     pub(super) placeholder: String,
     pub(super) hint: &'static str,
-    /// Native commands for the live preview, with `{}` for the value; empty without one.
-    pub(super) set: String,
-    pub(super) inherit: String,
 }
 
 impl Field {
@@ -35,8 +32,6 @@ impl Field {
             choices: Vec::new(),
             placeholder: String::new(),
             hint: "",
-            set: String::new(),
-            inherit: String::new(),
         }
     }
 }

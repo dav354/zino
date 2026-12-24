@@ -47,7 +47,6 @@ pub(crate) struct Input {
 struct Way {
     value: &'static str,
     label: String,
-    command: String,
     checked: bool,
 }
 
@@ -70,7 +69,7 @@ struct PropertyPage<'a> {
     dataset: &'a str,
     focused: Option<Focused>,
     /// The offer to change existing files too.
-    existing: Option<Existing>,
+    existing: Option<&'static str>,
     apply_existing: bool,
     others: Vec<Field>,
     /// Whether the further properties are the point of the form.
@@ -85,26 +84,6 @@ fn display(setting: Setting, value: &str) -> String {
         limit if !limit.inheritable() && value == "0" => "none".into(),
         _ => size(value),
     }
-}
-
-/// The native command for `action`, with `{}` in place of a value.
-fn command(dataset: &str, setting: Setting, action: PropertyAction) -> String {
-    let plan = PropertyChange {
-        dataset: dataset.into(),
-        setting,
-        action,
-        rows: Vec::new(),
-    };
-    let args = plan.args();
-    // Only the dataset can need quotes; the script inserts the value.
-    shell(&args).replace(
-        &format!("'{}={{}}'", setting.name()),
-        &format!("{}={{}}", setting.name()),
-    )
-}
-
-fn set_command(dataset: &str, setting: Setting) -> String {
-    command(dataset, setting, PropertyAction::Set("{}".into()))
 }
 
 /// The choice to inherit `setting`, with what it leads to.
@@ -138,10 +117,9 @@ fn focused(
         None if local || !setting.inheritable() => "set",
         None => "inherit",
     };
-    let way = |value, label, action| Way {
+    let way = |value, label| Way {
         value,
         label,
-        command: command(dataset, setting, action),
         checked: chosen == value,
     };
     let value = match &input.action {
@@ -163,19 +141,14 @@ fn focused(
     Some(Focused {
         name: setting.name(),
         now: format!("{} ({})", display(setting, &now.value), source(&now.source)),
-        inherit: setting.inheritable().then(|| {
-            way(
-                "inherit",
-                inherit_label(settable, dataset, setting),
-                PropertyAction::Inherit,
-            )
-        }),
-        set: way("set", "Set".into(), PropertyAction::Set("{}".into())),
+        inherit: setting
+            .inheritable()
+            .then(|| way("inherit", inherit_label(settable, dataset, setting))),
+        set: way("set", "Set".into()),
         reset: overrides.map(|count| {
             way(
                 "reset",
                 format!("Inherit here and drop {count} override(s) below"),
-                PropertyAction::Reset,
             )
         }),
         field: Field {
@@ -217,48 +190,69 @@ fn other(
         choices,
         placeholder,
         hint: field::hint(setting),
-        set: set_command(dataset, setting),
-        inherit: match setting.inheritable() {
-            true => command(dataset, setting, PropertyAction::Inherit),
-            false => String::new(),
-        },
         ..Field::new(setting.name())
     })
 }
 
-/// The offer to change the files of a mounted filesystem that exist, too.
-struct Existing {
-    label: &'static str,
-    /// What runs after the change; empty if something else runs instead.
-    command: String,
-}
-
-fn existing(found: &Discovery, dataset: &str, setting: Setting) -> Option<Existing> {
-    let DatasetKind::Filesystem {
-        mounted: true,
-        mountpoint,
-    } = &found.datasets.as_ref().ok()?.get(dataset)?.kind
-    else {
-        return None;
-    };
-    match setting {
-        Setting::Compression if can_rewrite(&found.versions) => Some(Existing {
-            label: "Also rewrite existing files",
-            command: {
-                let physical = found
-                    .features
-                    .as_ref()
-                    .is_ok_and(|features| keeps_birth_times(features, dataset));
-                let args = rewrite_args(physical, &mountpoint.value);
-                shell(&args.into_iter().map(str::to_owned).collect::<Vec<_>>())
-            },
-        }),
-        Setting::Recordsize => Some(Existing {
-            label: "Also change existing files, by copying them",
-            command: String::new(),
-        }),
+/// Where a filesystem is mounted.
+fn mounted<'a>(found: &'a Discovery, dataset: &str) -> Option<&'a str> {
+    match &found.datasets.as_ref().ok()?.get(dataset)?.kind {
+        DatasetKind::Filesystem {
+            mounted: true,
+            mountpoint,
+        } => Some(&mountpoint.value),
         _ => None,
     }
+}
+
+/// The offer to change the files of a mounted filesystem that exist, too.
+fn existing(found: &Discovery, dataset: &str, setting: Setting) -> Option<&'static str> {
+    mounted(found, dataset)?;
+    match setting {
+        Setting::Compression if can_rewrite(&found.versions) => Some("Also rewrite existing files"),
+        Setting::Recordsize => Some("Also change existing files, by copying them"),
+        _ => None,
+    }
+}
+
+#[derive(Template)]
+#[template(path = "commands.html")]
+struct Commands {
+    commands: String,
+}
+
+/// What `changes` would run, unchecked. `rewrite` is given if the existing files change too.
+pub(crate) fn commands(
+    input: &Input,
+    changes: Vec<(Setting, PropertyAction)>,
+    rewrite: Option<&Discovery>,
+) -> Response {
+    let dataset = input.dataset.as_str();
+    let chosen = changes.into_iter().filter(|(_, a)| a.value() != Some(""));
+    let mut lines: Vec<_> = chosen
+        .map(|(setting, action)| {
+            let change = PropertyChange {
+                dataset: dataset.into(),
+                setting,
+                action,
+                rows: Vec::new(),
+            };
+            shell(&change.args())
+        })
+        .collect();
+    if let Some(found) = rewrite {
+        match mounted(found, dataset).filter(|_| input.focused == Some(Setting::Compression)) {
+            Some(at) => {
+                let features = found.features.as_ref();
+                let physical = features.is_ok_and(|f| keeps_birth_times(f, dataset));
+                lines.push(shell(&rewrite_args(physical, at)));
+            }
+            // Something else runs instead, which only the review can show.
+            None => lines.clear(),
+        }
+    }
+    let commands = lines.join("\n");
+    page(StatusCode::OK, &Commands { commands })
 }
 
 /// Render the form for a dataset that `settable` lists.
@@ -295,21 +289,4 @@ pub(crate) fn property(
         frame,
     };
     page(status, &page_data)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_live_command_quotes_only_the_dataset() {
-        assert_eq!(
-            set_command("tank/my data", Setting::Quota),
-            "/usr/sbin/zfs set -- quota={} 'tank/my data'"
-        );
-        assert_eq!(
-            command("tank", Setting::Atime, PropertyAction::Reset),
-            "/usr/sbin/zfs inherit -r -- atime tank"
-        );
-    }
 }

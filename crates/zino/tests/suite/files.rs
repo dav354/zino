@@ -123,8 +123,9 @@ async fn a_rewrite_keeps_birth_times_where_the_pool_allows_it() {
         ..Trouble::default()
     })
     .await;
-    let form = format!("/changes/property?dataset={PHOTOS}&property=compression");
-    assert!(site.get(&form).await.contains("rewrite -r -x -P"));
+    let form = format!("dataset={PHOTOS}&property=compression&existing=on");
+    let (_, commands) = site.post("/changes/property/commands", &form).await;
+    assert!(commands.contains("rewrite -r -x -P"));
     let body = format!("dataset={PHOTOS}");
     let (_, review) = site.post("/changes/rewrite", &body).await;
     assert!(review.contains("activates the enabled pool feature feature@physical_rewrite"));

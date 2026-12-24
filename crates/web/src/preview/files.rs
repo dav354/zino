@@ -48,20 +48,19 @@ pub(crate) async fn preview(
 fn commands(planned: &PlannedFiles) -> String {
     let at = planned.mountpoint();
     let name = &planned.work.dataset.name;
-    let zfs = |args: &[&str]| shell(&args.iter().map(|a| (*a).to_owned()).collect::<Vec<_>>());
     if planned.work.action == FileAction::Rewrite {
-        return zfs(&rewrite_args(planned.work.physical, at));
+        return shell(&rewrite_args(planned.work.physical, at));
     }
     let (copy, original) = (planned.work.copy(), planned.work.original());
     [
-        zfs(&["mount", "-o", "remount,ro", "--", name]),
+        shell(&["mount", "-o", "remount,ro", "--", name]),
         shell(&planned.create("<private directory>")),
         format!(
             "/usr/bin/rsync -aHAXSx --numeric-ids {} '<private directory>'",
             quote(&format!("{}/", at.trim_end_matches('/')))
         ),
-        zfs(&["rename", "--", name, &original]),
-        zfs(&["rename", "--", &copy, name]),
+        shell(&["rename", "--", name, &original]),
+        shell(&["rename", "--", &copy, name]),
     ]
     .join("\n")
 }

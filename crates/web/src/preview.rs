@@ -331,9 +331,9 @@ fn names(plans: &[PropertyChange]) -> String {
 }
 
 /// Display argv as a shell line that can be pasted.
-pub(crate) fn shell(args: &[String]) -> String {
+pub(crate) fn shell(args: &[impl AsRef<str>]) -> String {
     std::iter::once(ZFS)
-        .chain(args.iter().map(String::as_str))
+        .chain(args.iter().map(AsRef::as_ref))
         .map(quote)
         .collect::<Vec<_>>()
         .join(" ")
@@ -560,7 +560,7 @@ mod tests {
 
     #[test]
     fn names_with_spaces_are_quoted_for_display() {
-        let args = vec!["snapshot".into(), "--".into(), "tank/my data@daily".into()];
+        let args = ["snapshot", "--", "tank/my data@daily"];
         assert_eq!(
             shell(&args),
             "/usr/sbin/zfs snapshot -- 'tank/my data@daily'"

@@ -54,6 +54,9 @@ pre {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+pre:empty {
+  display: none;
+}
 :focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 1px;

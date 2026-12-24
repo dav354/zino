@@ -38,14 +38,9 @@
       type="checkbox"
       name="existing"
       value="on"
-      data-command="{{ existing.command }}"
       checked
-    />{% else %}<input
-      type="checkbox"
-      name="existing"
-      value="on"
-      data-command="{{ existing.command }}"
-    />{% endif %} <span>{{ existing.label }}</span></label
+    />{% else %}<input type="checkbox" name="existing" value="on" />{% endif %}
+    <span>{{ existing }}</span></label
   >
   {% endif %} {% if !others.is_empty() %} {% if open %}
   <details open>
@@ -58,7 +53,14 @@
     {% include "others.html" %}
   </details>
   {% endif %} {% endif %}
-  <pre data-live-command aria-label="Native commands" hidden></pre>
+  <pre
+    data-live-command
+    aria-label="Native commands"
+    hx-post="/changes/property/commands"
+    hx-trigger="load, input from:closest form delay:200ms"
+    hx-target="this"
+    hx-select="code"
+  ></pre>
   <div class="buttons">
     <a class="button" data-close href="{{ back_href }}">Cancel</a>
     <button type="submit" class="primary">Preview change</button>

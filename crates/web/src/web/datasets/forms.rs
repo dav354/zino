@@ -618,6 +618,23 @@ async fn change<R: Runner, V: Verifier>(
     view::property::property(&found, frame, status, input, &settable, values, problem)
 }
 
+/// The commands of the form as it stands, before its review checks them.
+pub(in crate::web) async fn property_commands<R: Runner, V: Verifier>(
+    State(app): State<Arc<App<R, V>>>,
+    _: WriteSession,
+    ValidForm(form): ValidForm<PropertyForm>,
+) -> Response {
+    let input = match form.input() {
+        Ok(input) => input,
+        Err(invalid) => return invalid,
+    };
+    let found = match input.existing {
+        true => Some(app.read().await),
+        false => None,
+    };
+    view::property::commands(&input, wanted(&input), found.as_deref())
+}
+
 pub(in crate::web) async fn preview_property<R: Runner, V: Verifier>(
     State(app): State<Arc<App<R, V>>>,
     session: WriteSession,
