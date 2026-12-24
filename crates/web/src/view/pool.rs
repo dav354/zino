@@ -311,13 +311,13 @@ pub(crate) fn pool(
         .map(|_| href("/datasets/", name));
     let mut actions: Vec<_> = controls.iter().map(action).collect();
     let mut state = Vec::new();
-    for (name, kinds) in [("Scrub", SCANS), ("TRIM", &["TRIM"])] {
-        state.push(match frame.panel.latest(&guid.to_string(), kinds) {
-            Some(work) => {
+    for (label, kinds) in [("Scrub", SCANS), ("TRIM", &["TRIM"])] {
+        state.push(match frame.panel.latest((name, &guid.to_string()), kinds) {
+            Ok(work) => {
                 let line = format!("{}: {}", work.kind, work.outcome(&work.ended));
                 (line, work.class)
             }
-            None => (format!("{name}: none on record"), ""),
+            Err(none) => (format!("{label}: {none}"), ""),
         });
     }
     if facts.damaged {

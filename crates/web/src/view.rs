@@ -129,11 +129,13 @@ impl<T> Reading<'_, T> {
     /// A sentence for a failed section, or `None` when it is current.
     fn note(&self, what: &str) -> Option<String> {
         let error = self.error?;
-        let tail = match &self.since {
-            Some(since) => format!("Showing the last successful reading from {since}."),
-            None => "No inventory is shown.".into(),
-        };
-        Some(format!("{} {tail}", unreadable(what, error)))
+        let problem = unreadable(what, error);
+        Some(match &self.since {
+            Some(since) => {
+                format!("{problem} Showing the last successful reading from {since}.")
+            }
+            None => problem,
+        })
     }
 
     fn check(&self, label: &'static str, ok: String) -> Check {

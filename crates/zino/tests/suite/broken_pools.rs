@@ -248,6 +248,7 @@ async fn an_unreadable_pool_shows_its_own_error_and_refuses_plans() {
         let (_, dashboard) = text(&lab.router, "/", Some(&cookie)).await;
         assert!(dashboard.contains("DEGRADED (status unreadable)"));
         assert!(!dashboard.contains("ONLINE (status unreadable)"));
+        assert_eq!(dashboard.matches(">unknown</td>").count(), 1);
         let (_, list) = text(&lab.router, "/tasks", Some(&cookie)).await;
         for page in [&dashboard, &list] {
             assert!(page.contains("Could not read task status of archive"));

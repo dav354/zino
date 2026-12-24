@@ -15,7 +15,8 @@ use crate::common::helper::{Fake, granted, media};
 use crate::common::lab::Lab;
 use crate::common::nas::{self, Nas, Trouble};
 use crate::common::router::{HOST, Pam, plan_id, post, reason, session, text};
-use zino_core::query::{Query, Runner};
+use zino_core::query::{Query, Run, Runner};
+use zino_core::zpool::ReadError;
 use zino_helper::Listen;
 
 struct Reply {
@@ -196,6 +197,40 @@ async fn htmx_gets_only_the_part_it_asked_for() {
     assert_eq!(get(restore).await, (true, true, true));
     let unknown = &[("hx-request", "true"), ("hx-target", "elsewhere")];
     assert_eq!(get(unknown).await, (true, true, true));
+}
+
+#[tokio::test]
+async fn what_could_not_be_read_is_unknown_and_never_absent() {
+    let lab = lab();
+    for query in [
+        Query::TaskStatus,
+        Query::DatasetProperties,
+        Query::Dependencies("tank/media".into()),
+    ] {
+        let failed = Run::Error(ReadError::TimedOut);
+        lab.recorder.replace(query, failed);
+    }
+    let cookie = session(&lab.router).await;
+    for (uri, unknown, absent) in [
+        ("/", r#"data-field="scan" class="">unknown<"#, "on record"),
+        ("/pools/tank", ">Scrub: unknown<", "on record"),
+        ("/tasks", ">Status unknown<", "Nothing running"),
+        (
+            "/datasets/tank/media",
+            "Whether this dataset is encrypted could not be read.",
+            "is not encrypted",
+        ),
+        // The page still shows what the inventory says.
+        (
+            "/datasets/tank/media",
+            "Could not read dataset properties",
+            "No inventory",
+        ),
+    ] {
+        let (_, page) = text(&lab.router, uri, Some(&cookie)).await;
+        assert!(page.contains(unknown), "{uri}: {page}");
+        assert!(!page.contains(absent), "{uri}: {absent}");
+    }
 }
 
 #[tokio::test]

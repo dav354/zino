@@ -191,7 +191,7 @@ impl From<&PoolSummary> for Row {
             free_bytes: pool.free_bytes,
             percent: share(pool.allocated_bytes, pool.size_bytes, 100),
             share: share(pool.allocated_bytes, pool.size_bytes, 1000),
-            scan: "none on record".into(),
+            scan: String::new(),
             scan_class: "",
         }
     }
@@ -312,10 +312,13 @@ pub(crate) fn dashboard(
         .map(|p| row(p, topology))
         .collect();
     for row in &mut rows {
-        if let Some(scan) = frame.panel.latest(&row.guid, SCANS) {
-            let day = scan.ended.split('T').next().unwrap_or_default();
-            row.scan = format!("{} {}", scan.kind, scan.outcome(day));
-            row.scan_class = scan.class;
+        match frame.panel.latest((&row.name, &row.guid), SCANS) {
+            Ok(scan) => {
+                let day = scan.ended.split('T').next().unwrap_or_default();
+                row.scan = format!("{} {}", scan.kind, scan.outcome(day));
+                row.scan_class = scan.class;
+            }
+            Err(none) => row.scan = none.into(),
         }
     }
     let page_data = Dashboard {

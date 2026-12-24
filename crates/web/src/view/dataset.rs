@@ -286,7 +286,7 @@ fn actions(
     changes: &Changes,
     volume: bool,
     locked: bool,
-    key_root: Option<&str>,
+    dependencies: Option<&Dependencies>,
 ) -> (Vec<Action>, Vec<Action>) {
     let name = changes.dataset.as_str();
     let action = |id, label, icon, href: String, reason: Option<String>| Action {
@@ -357,10 +357,11 @@ fn actions(
             key("key-change", "Change key", "change", None),
         ]
     } else {
-        let reason = match key_root {
-            None => "This dataset is not encrypted.".into(),
-            Some(root) if root == name => "The key status could not be read.".into(),
-            Some(root) => format!("The key belongs to {root}. Load or unload it there."),
+        let reason = match dependencies.map(|d| d.encryption_root.as_deref()) {
+            None => "Whether this dataset is encrypted could not be read.".into(),
+            Some(None) => "This dataset is not encrypted.".into(),
+            Some(Some(root)) if root == name => "The key status could not be read.".into(),
+            Some(Some(root)) => format!("The key belongs to {root}. Load or unload it there."),
         };
         vec![key("key", "Unload key", "unload", Some(reason))]
     };
@@ -594,7 +595,7 @@ pub(crate) fn dataset(
     let locked = is_locked(dataset, props);
     let snapshots = snapshot_rows(selection.snapshots, dependencies);
     let (kind, icon) = kind(dataset);
-    let (actions, more) = actions(&changes, volume, locked, key_root);
+    let (actions, more) = actions(&changes, volume, locked, dependencies);
     let mut facts = facts(dataset, dependencies);
     facts.extend(settings(props, settable).into_iter().map(|fact| {
         Fact {

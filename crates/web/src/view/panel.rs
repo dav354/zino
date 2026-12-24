@@ -21,6 +21,8 @@ pub(crate) struct Panel {
     pub(super) writes: bool,
     /// What the folded panel still says.
     pub(super) summary: String,
+    /// The pools whose work is unknown now; `None` for all of them.
+    unread: Option<Vec<String>>,
 }
 
 /// The parts of the panel that change, for a page that is already open.
@@ -207,7 +209,7 @@ fn task_class(task: &Task) -> &'static str {
 }
 
 /// How many tasks run and what the newest two are.
-pub(super) fn summary(tasks: &[&Task], operations: &[Operation]) -> String {
+fn summary(tasks: &[&Task], operations: &[Operation]) -> Option<String> {
     let changes = operations
         .iter()
         .rev()
@@ -225,7 +227,7 @@ pub(super) fn summary(tasks: &[&Task], operations: &[Operation]) -> String {
     });
     let active: Vec<_> = changes.chain(work).collect();
     if active.is_empty() {
-        return "Nothing running".into();
+        return None;
     }
     let count = if active.len() > 1 {
         format!("{} running: ", active.len())
@@ -238,7 +240,7 @@ pub(super) fn summary(tasks: &[&Task], operations: &[Operation]) -> String {
         String::new()
     };
     let named = &active[..active.len().min(2)];
-    format!("{count}{}{more}", named.join(", "))
+    Some(format!("{count}{}{more}", named.join(", ")))
 }
 
 fn kind_name(kind: Kind) -> &'static str {
@@ -254,10 +256,18 @@ fn kind_name(kind: Kind) -> &'static str {
 pub(super) const SCANS: &[&str] = &["Scrub", "Resilver"];
 
 impl Panel {
-    /// The latest work of one of these kinds on the pool with this GUID.
-    pub(super) fn latest(&self, guid: &str, kinds: &[&str]) -> Option<&TaskRow> {
+    /// The latest work of one of these kinds on a pool, or the word for having none to show.
+    pub(super) fn latest(
+        &self,
+        (pool, guid): (&str, &str),
+        kinds: &[&str],
+    ) -> Result<&TaskRow, &'static str> {
         let mut rows = self.rows.iter();
-        rows.find(|row| row.guid == guid && kinds.contains(&row.kind.as_str()))
+        let found = rows.find(|row| row.guid == guid && kinds.contains(&row.kind.as_str()));
+        found.ok_or(match &self.unread {
+            Some(pools) if pools.iter().all(|name| name != pool) => "none on record",
+            _ => UNKNOWN,
+        })
     }
 
     pub(crate) fn new(
@@ -282,7 +292,15 @@ impl Panel {
         rows.sort_by_key(|(active, started, _)| (!active, Reverse(*started)));
         Self {
             writes,
-            summary: summary(&native, operations),
+            summary: match summary(&native, operations) {
+                Some(running) => running,
+                None if error.is_some() || !pool_errors.is_empty() => "Status unknown".into(),
+                None => "Nothing running".into(),
+            },
+            unread: match error {
+                Some(_) => None,
+                None => Some(pool_errors.keys().cloned().collect()),
+            },
             rows: rows.into_iter().map(|(.., row)| row).collect(),
             note: match error {
                 // The dashboard already explains this.
