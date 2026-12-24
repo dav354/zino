@@ -593,7 +593,11 @@ pub(crate) fn dataset(
     let key_root = dependencies.and_then(|d| d.encryption_root.as_deref());
     let state = state(dataset, props);
     let locked = is_locked(dataset, props);
-    let snapshots = snapshot_rows(selection.snapshots, dependencies);
+    let mut snapshots = snapshot_rows(selection.snapshots, dependencies);
+    if let Ok(rows) = &mut snapshots {
+        // The newest first; RFC 3339 times sort as text.
+        rows.sort_by(|a, b| b.created.cmp(&a.created));
+    }
     let (kind, icon) = kind(dataset);
     let (actions, more) = actions(&changes, volume, locked, dependencies);
     let mut facts = facts(dataset, dependencies);

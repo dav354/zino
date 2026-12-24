@@ -127,11 +127,13 @@ properties_note %}
         <a
           id="snapshot:{{ row.name }}"
           href="{{ row.href }}"
+          title="{{ row.name }}"
+          aria-label="{{ row.name }}"
           aria-haspopup="dialog"
           hx-boost="true"
           hx-target="#dialog-body"
           hx-push-url="false"
-          >{{ row.name }}</a
+          >@{{ row.component }}</a
         >
       </td>
       <td><time datetime="{{ row.created }}">{{ row.created }}</time></td>

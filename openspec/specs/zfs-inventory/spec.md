@@ -41,7 +41,7 @@ The explorer SHALL distinguish nested filesystems and volumes, retain their full
 
 ### Requirement: Native snapshot inventory
 
-The explorer SHALL show snapshots of the selected filesystem or volume with their full names and native creation times, independently of write access.
+The explorer SHALL show snapshots of the selected filesystem or volume, the newest first, with their names and native creation times, independently of write access.
 
 #### Scenario: Snapshot created outside the explorer
 

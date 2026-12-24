@@ -19,7 +19,11 @@ test("tree and tabs lead to devices, properties and snapshots", async ({
   ).toHaveText("Inherited from demo-media");
   await page.getByRole("link", { name: "Snapshots" }).click();
   const snapshots = page.locator('table[data-section="snapshots"]');
-  await expect(snapshots).toContainText("demo-media/photos@daily");
+  await expect(snapshots.locator("tbody a")).toHaveText([
+    "@daily",
+    "@weekly-2026-50",
+    "@monthly-2026-11",
+  ]);
   await expect(snapshots.locator("time").first()).toHaveText(
     "2026-12-18T00:00:00Z",
   );
@@ -311,7 +315,7 @@ test("selected snapshots are reviewed together in the dialog", async ({
   await page.getByLabel("Select daily-2026-12-13").check();
   await destroy.click();
   await expect(dialog.locator("[data-command]")).toHaveText(
-    "/usr/sbin/zfs destroy -- 'demo-media/homes/sam@daily-2026-12-12,daily-2026-12-13'",
+    "/usr/sbin/zfs destroy -- 'demo-media/homes/sam@daily-2026-12-13,daily-2026-12-12'",
   );
   await expect(dialog.locator("ul[data-state]")).toContainText(
     "Estimated space reclaimed",

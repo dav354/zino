@@ -91,11 +91,7 @@ test("dataset changes stay inside the helper's subtree and match root", async ({
   await page.goto("/datasets/tank/media/photos?tab=snapshots");
   await expect(
     page.locator('table[data-section="snapshots"] tbody a'),
-  ).toHaveText([
-    "tank/media/photos@browser",
-    "tank/media/photos@single",
-    "tank/media/photos@taken",
-  ]);
+  ).toHaveText(["@browser", "@single", "@taken"]);
 
   await previewProperty(page, "tank/media", "compression");
   await expect(effect.first()).toHaveText(

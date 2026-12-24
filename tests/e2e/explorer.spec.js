@@ -300,7 +300,7 @@ test("external property and snapshot changes appear on refresh", async ({
     await page.goto(`/datasets/${name.split("@")[0]}?tab=snapshots`);
     const row = page.locator('table[data-section="snapshots"] tbody tr');
     await expect(row).toHaveCount(1);
-    await expect(row.locator("td").first()).toHaveText(name);
+    await expect(row.getByRole("link", { name, exact: true })).toBeVisible();
     const seconds = root.snapshots.datasets[name].properties.creation.value;
     await expect(row.locator("time")).toHaveText(
       new Date(Number(seconds) * 1000).toISOString().replace(".000Z", "Z"),
