@@ -661,6 +661,7 @@ async fn several_properties_take_one_review_and_stop_at_the_first_failure() {
         .await;
     assert_eq!(status, StatusCode::BAD_GATEWAY, "{result}");
     assert_eq!(reason(&result), "command_failed");
+    assert!(result.contains(r#"data-step="result""#));
     assert!(result.contains("Changed: atime. quota failed:"), "{result}");
     assert!(result.contains("Not tried: reservation."));
     assert!(!result.contains("Nothing ran"));

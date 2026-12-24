@@ -47,6 +47,7 @@ pub(in crate::web) fn reviewed(work: &Work, preview: Preview) -> Outcome {
 /// The page of a plan at Apply. A refusal can lead back to the form it came from.
 pub(in crate::web) fn applying(work: &Work) -> Outcome {
     let mut outcome = Outcome::dataset(work.dataset(), work.label());
+    outcome.step = Some(Step::Result);
     outcome.edit = super::forms::edit(work);
     outcome
 }
@@ -58,7 +59,6 @@ pub(in crate::web) fn done(mut outcome: Outcome, work: &Work, message: String) -
         _ => format!("Done: {}", work.label()),
     };
     outcome.message = Some(message);
-    outcome.step = Some(Step::Result);
     outcome.edit = None;
     outcome.created = match work {
         Work::Create { plan, .. } => Some(plan.name.clone()),
