@@ -98,6 +98,12 @@ test("existing files get the permissions after a snapshot", async ({
   await expect(dialog.locator("h1")).toContainText(
     "Started: change the permissions of all files",
   );
+  await dialog.getByRole("link", { name: "Close" }).click();
+  // Later tests use this dataset as well.
+  const task = page
+    .locator("[data-task]")
+    .filter({ hasText: "Change the permissions of all files" });
+  await expect(task.locator('[data-field="state"]')).toHaveText("completed");
 });
 
 test("the owner of a top directory is chosen by name", async ({ page }) => {
@@ -175,7 +181,9 @@ test("a Samba share names its accounts, and a new name ends the old share", asyn
   await expect(row).toHaveCount(1);
 
   await row.getByRole("button", { name: "Remove SMB share Files" }).click();
-  await dialog.getByRole("button", { name: "Review changes" }).click();
+  await dialog.getByRole("link", { name: "Close" }).click();
+  // The page behind the dialog already knows about the draft.
+  await page.locator("#draft-review").click();
   await apply("Done: change SMB shares");
   await expect(page.locator("main")).toContainText(
     "This dataset is not shared.",

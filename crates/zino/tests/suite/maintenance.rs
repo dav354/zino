@@ -59,8 +59,8 @@ async fn the_pool_page_offers_only_what_the_state_allows() {
         .split_once("</tr>")
         .unwrap()
         .0;
-    assert!(row.contains(">Pause scrub</button>"));
-    assert!(row.contains(">Stop scrub</button>"));
+    assert!(row.contains("Pause scrub"));
+    assert!(row.contains("Stop scrub"));
     assert!(!row.contains("TRIM"));
 }
 

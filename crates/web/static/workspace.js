@@ -231,8 +231,14 @@
   // The request whose answer belongs into the dialog.
   let pending = null;
   const applies = ["/changes/apply", "/maintenance/apply", "/shares/apply"];
-  // They change the draft, which every page shows.
-  const drafts = ["/shares/export", "/shares/remove"];
+  // These change what the page shows without an Apply: the draft or a running job.
+  const direct = [
+    "/shares/export",
+    "/shares/remove",
+    "/shares/smb",
+    "/shares/smb/remove",
+    "/jobs/stop",
+  ];
   const applying = () => applies.includes(pending?.path);
   const say = (text) => {
     const alert = document.createElement("p");
@@ -244,7 +250,7 @@
     const { target, xhr, requestConfig } = event.detail;
     if (target !== body) return;
     pending = { xhr, path: requestConfig.path };
-    if (applying() || drafts.includes(pending.path)) applied = true;
+    if (applying() || direct.includes(pending.path)) applied = true;
   });
   document.body.addEventListener("htmx:afterRequest", (event) => {
     if (event.detail.xhr === pending?.xhr) pending = null;

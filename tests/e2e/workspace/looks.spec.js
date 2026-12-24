@@ -77,6 +77,8 @@ for (const [appearance, width] of [
       `${photosPath}?tab=sharing`,
       "/shares/export?dataset=demo-media/photos",
       "/shares/directory?dataset=demo-media/photos",
+      "/shares/smb?dataset=demo-media/photos",
+      "/changes/permissions?dataset=demo-media/photos",
       "/datasets/demo-media/private",
       "/snapshots/demo-media/photos@daily",
       "/changes/create?dataset=demo-media",
