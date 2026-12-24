@@ -2,5 +2,8 @@
 /result*
 /target/
 /tests/oidc/client/target/
+/fuzz/artifacts/
+/fuzz/corpus/
+/fuzz/target/
 /mutants.out*/
 __pycache__/

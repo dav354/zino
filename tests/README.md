@@ -15,3 +15,7 @@ nix develop .#lab -c just browser
 ```
 
 Playwright starts the [invented NAS](../crates/zino/examples/nas.rs), signs in once and runs the [workspace tests](e2e/workspace/). `just firefox` runs the same tests in Firefox from the lab shell, without comparing images. CI compares the images too and keeps the differences as the artifact `browser`. After an intended change, renew them with `just browser looks --update-snapshots` and review them before committing. To look around yourself, run `target/debug/examples/nas 8080` and sign in with `correct`.
+
+## Fuzzing
+
+`just fuzz 600` runs every [target](../fuzz/fuzz_targets/) for ten minutes. [seeds.py](../fuzz/seeds.py) fills the corpora from the fixtures and from example requests. After a failure, `cargo fuzz run --sanitizer none <target> <file>` repeats the input that libFuzzer saved in `fuzz/artifacts/`; fix it together with a regression test in the crate. The targets run without a sanitizer: Nixpkgs builds its compiler without one, and the parsers contain no `unsafe`.

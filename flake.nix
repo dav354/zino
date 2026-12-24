@@ -85,6 +85,7 @@
             # keep-sorted start
             cargo
             pkgs.cargo-deny
+            pkgs.cargo-fuzz
             pkgs.cargo-llvm-cov
             pkgs.cargo-mutants
             pkgs.cargo-nextest

@@ -31,6 +31,11 @@ cov:
 mutants *args:
     RUSTFLAGS='-Clink-arg=-fuse-ld=mold' CARGO_PROFILE_DEV_DEBUG=0 cargo mutants --test-tool nextest --package zino-core --package zino-helper --test-workspace true --file 'crates/core/src/change/**' --file 'crates/helper/src/**' {{ args }}
 
+[doc('Fuzz the helper protocol and the native output parsers, each target for this many seconds')]
+fuzz seconds='60':
+    python3 fuzz/seeds.py
+    for target in $(cargo fuzz list); do cargo fuzz run --sanitizer none $target -- -max_total_time={{ seconds }} -timeout=5 || exit 1; done
+
 [doc('Browser tests on an invented NAS; pass extra Playwright options; needs the lab shell')]
 browser *args:
     cargo build --locked --example nas
