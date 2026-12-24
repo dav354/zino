@@ -306,6 +306,8 @@ async fn the_creation_form_keeps_entered_values_without_scripts() {
     for id in ["general", "media", "documents", "backups", "vm"] {
         assert!(form.contains(&format!(r#"data-preset="{id}""#)));
     }
+    // Only the review names the version of a preset.
+    assert!(form.contains("General") && !form.contains("General v1"));
     assert!(form.contains(r#"<option value="" selected>Inherit lz4</option>"#));
 
     // A preset replaces its predecessor's proposals, never the operator's own values.

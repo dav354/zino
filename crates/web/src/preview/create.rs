@@ -17,31 +17,31 @@ pub struct Preset {
 pub(crate) const PRESETS: [Preset; 5] = [
     Preset {
         id: "general",
-        label: "General v1",
+        label: "General",
         values: &[],
         block_size: None,
     },
     Preset {
         id: "media",
-        label: "Media v1",
+        label: "Media",
         values: &[(Setting::Atime, "off"), (Setting::Recordsize, "1048576")],
         block_size: None,
     },
     Preset {
         id: "documents",
-        label: "Documents v1",
+        label: "Documents",
         values: &[],
         block_size: None,
     },
     Preset {
         id: "backups",
-        label: "Backups v1",
+        label: "Backups",
         values: &[(Setting::Compression, "zstd")],
         block_size: None,
     },
     Preset {
         id: "vm",
-        label: "VM volume v1",
+        label: "VM volume",
         values: &[],
         block_size: Some(DEFAULT_VOLBLOCKSIZE),
     },
@@ -122,8 +122,9 @@ pub(crate) async fn create(
     Ok(Work::Create { plan, preset })
 }
 
+/// The review names the version, so that a later preset cannot be mistaken for this one.
 pub(super) fn effect(plan: &Create, preset: Preset) -> Vec<String> {
-    let mut lines = vec![format!("Preset: {}", preset.label)];
+    let mut lines = vec![format!("Preset: {} v1", preset.label)];
     if let Some(v) = plan.volume {
         lines.push(format!(
             "volsize={} bytes, volblocksize={} bytes ({})",
