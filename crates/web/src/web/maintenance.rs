@@ -10,41 +10,42 @@ use serde::Deserialize;
 use super::auth::WriteSession;
 use super::{App, ValidForm, Verifier};
 use crate::messages::{Kind, problem};
-use crate::view::{Control, Maintenance, Outcome};
+use crate::view::{Control, Outcome};
 use crate::workflow::maintenance::{Plan, access};
 use crate::workflow::{self, Access, Problem, plans::Taken};
 use zino_core::discovery::Discovery;
-use zino_core::maintenance::{self, Op};
+use zino_core::maintenance::{self, OPS, Op};
 use zino_core::query::Runner;
 use zino_core::reason::Reason;
 
 impl<R: Runner, V: Verifier> App<R, V> {
     /// Controls from the shared sample; a preview re-reads before planning.
-    pub(super) fn maintenance(&self, found: &Discovery, pool: &str) -> Option<Maintenance> {
-        let guid = found
-            .pools
-            .as_ref()
-            .ok()?
-            .iter()
-            .find(|p| p.name == pool)?
-            .guid;
+    /// None in read-only mode or while the state of the pool is unknown.
+    pub(super) fn controls(&self, found: &Discovery, pool: &str) -> Vec<Control> {
+        let listed = found.pools.as_ref().ok();
+        let Some(guid) = listed.and_then(|all| Some(all.iter().find(|p| p.name == pool)?.guid))
+        else {
+            return Vec::new();
+        };
         let (tasks, _, error) = self.hub.tasks();
-        if error.is_some()
+        if self.writes.get().is_none()
+            || error.is_some()
             || self.hub.pool_errors().contains_key(pool)
             || !maintenance::valid_pool_name(pool)
         {
-            return None;
+            return Vec::new();
         }
         let tasks: Vec<_> = tasks.into_iter().filter(|t| t.pool == pool).collect();
         // Work under this name with another GUID means the pool was replaced.
         if tasks.iter().any(|t| t.pool_guid != guid) {
-            return None;
+            return Vec::new();
         }
         let damaged = self.hub.facts_of(pool).damaged;
-        Some(Maintenance::new(
-            pool,
-            &maintenance::summarize(guid, &tasks, damaged),
-        ))
+        let observed = maintenance::summarize(guid, &tasks, damaged);
+        OPS.into_iter()
+            .filter(|op| op.allowed(&observed))
+            .map(|op| Control::new(pool, op, &observed))
+            .collect()
     }
 }
 

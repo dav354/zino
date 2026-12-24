@@ -9,9 +9,9 @@ use axum::http::StatusCode;
 use axum::response::Response;
 
 use super::{Control, page, unreadable};
-use zino_core::format::{duration, iec, rfc3339};
+use zino_core::format::{duration, iec, plural, rfc3339};
 use zino_core::maintenance::Op;
-use zino_core::task::{self, Kind, Operation, Origin, Task};
+use zino_core::task::{self, Kind, Operation, Origin, State, Task};
 use zino_core::zpool::ReadError;
 
 /// The task panel below every page, rendered from the shared snapshot.
@@ -42,6 +42,15 @@ pub(super) struct TaskRow {
     pub(super) target: String,
     pub(super) kind: String,
     pub(super) progress: String,
+    /// When finished work ended; empty for all other.
+    pub(super) ended: String,
+    /// How long finished work took and how many errors it found.
+    result: String,
+    /// The share done, and whether errors were found by now.
+    percent: String,
+    pub(super) errors: bool,
+    /// The pool of native work; empty for a change.
+    guid: String,
     pub(super) rate: String,
     pub(super) remaining: String,
     pub(super) state: &'static str,
@@ -53,22 +62,48 @@ pub(super) struct TaskRow {
 
 pub(super) const UNKNOWN: &str = "unknown";
 
+fn time(secs: u64) -> String {
+    rfc3339(UNIX_EPOCH + Duration::from_secs(secs))
+}
+
 fn started(at: Option<u64>) -> String {
-    at.map_or(UNKNOWN.into(), |secs| {
-        rfc3339(UNIX_EPOCH + Duration::from_secs(secs))
-    })
+    at.map_or(UNKNOWN.into(), time)
+}
+
+/// The parts that are known, e.g. `5 h 33 min, no errors`.
+fn joined<const N: usize>(parts: [&str; N]) -> String {
+    let known: Vec<_> = parts.into_iter().filter(|p| !p.is_empty()).collect();
+    known.join(", ")
 }
 
 impl TaskRow {
     fn new(task: &Task, writes: bool) -> Self {
-        let progress = match task.total_bytes {
-            0 => UNKNOWN.into(),
+        let percent = match task.total_bytes {
+            0 => String::new(),
             total => format!(
-                "{:.1} % ({} of {})",
-                task.done_bytes.min(total) as f64 * 100.0 / total as f64,
-                iec(task.done_bytes),
-                iec(total)
+                "{:.1} %",
+                task.done_bytes.min(total) as f64 * 100.0 / total as f64
             ),
+        };
+        let done = match task.total_bytes {
+            0 => UNKNOWN.into(),
+            total => format!("{percent} ({} of {})", iec(task.done_bytes), iec(total)),
+        };
+        let ended = task.ended_at.map_or(String::new(), time);
+        let took = task.ended_at.zip(task.started_at);
+        let took = took.map_or(String::new(), |(end, start)| {
+            duration(end.saturating_sub(start))
+        });
+        let errors = match task.errors {
+            Some(0) if task.state.is_active() => String::new(),
+            Some(0) => "no errors".into(),
+            Some(count) => plural(count, "error"),
+            None => String::new(),
+        };
+        let result = joined([&took, &errors]);
+        let progress = match task.state {
+            State::Completed => joined([&ended, &result]),
+            _ => joined([&done, &ended, &result]),
         };
         Self {
             id: task.id.clone(),
@@ -82,6 +117,11 @@ impl TaskRow {
             target: task.pool.clone(),
             kind: kind_name(task.kind).into(),
             progress,
+            ended,
+            result,
+            percent,
+            errors: task.errors.is_some_and(|count| count > 0),
+            guid: task.pool_guid.to_string(),
             rate: task
                 .rate_bytes_per_second
                 .map_or(UNKNOWN.into(), |r| format!("{}/s", iec(r))),
@@ -114,6 +154,16 @@ impl TaskRow {
             },
         }
     }
+
+    /// What became of the work, e.g. `finished 2026-12-17, 5 h 33 min, no errors`.
+    /// `ended` says when, as exactly as there is room for.
+    pub(super) fn outcome(&self, ended: &str) -> String {
+        match self.state {
+            "completed" => joined([&format!("finished {ended}"), &self.result]),
+            "cancelled" => joined([&format!("cancelled {ended}"), &self.result]),
+            state => joined([state, &self.percent, &self.result]),
+        }
+    }
 }
 
 impl From<&Operation> for TaskRow {
@@ -126,6 +176,11 @@ impl From<&Operation> for TaskRow {
             target: operation.target.clone(),
             kind: operation.label.clone(),
             progress: operation.note.clone(),
+            ended: String::new(),
+            result: String::new(),
+            percent: String::new(),
+            errors: false,
+            guid: String::new(),
             rate: String::new(),
             remaining: String::new(),
             state: operation.outcome.name(),
@@ -142,10 +197,11 @@ impl From<&Operation> for TaskRow {
     }
 }
 
-/// Cancelled work stands out; the others need no color.
+/// Errors and cancelled work stand out; the others need no color.
 fn task_class(task: &Task) -> &'static str {
-    match task.state {
-        zino_core::task::State::Cancelled => "warn",
+    match (task.errors, task.state) {
+        (Some(1..), _) => "bad",
+        (_, State::Cancelled) => "warn",
         _ => "",
     }
 }
@@ -194,7 +250,16 @@ fn kind_name(kind: Kind) -> &'static str {
     }
 }
 
+/// The kinds that read all data, of which a pool remembers the last one.
+pub(super) const SCANS: &[&str] = &["Scrub", "Resilver"];
+
 impl Panel {
+    /// The latest work of one of these kinds on the pool with this GUID.
+    pub(super) fn latest(&self, guid: &str, kinds: &[&str]) -> Option<&TaskRow> {
+        let mut rows = self.rows.iter();
+        rows.find(|row| row.guid == guid && kinds.contains(&row.kind.as_str()))
+    }
+
     pub(crate) fn new(
         tasks: &[Task],
         operations: &[Operation],

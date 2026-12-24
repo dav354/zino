@@ -42,10 +42,7 @@ async fn live_page<R: Runner, V: Verifier>(
         Target::Dashboard => view::dashboard(&found, frame("Pools".into()), &app.hub.facts()),
         Target::Settings => view::settings::settings(&found, frame("Settings".into())),
         Target::Pool(name) => {
-            let maintenance = app
-                .writes
-                .get()
-                .and_then(|_| app.maintenance(&found, &name));
+            let controls = app.controls(&found, &name);
             let root = found.status.as_ref().ok().and_then(|t| t.pools.get(&name));
             let paths = root.map(view::pool::paths).unwrap_or_default();
             let disks = app.disks(paths).await;
@@ -54,7 +51,7 @@ async fn live_page<R: Runner, V: Verifier>(
                 &found,
                 frame(name.clone()),
                 &name,
-                maintenance,
+                &controls,
                 &disks,
                 &facts,
             )

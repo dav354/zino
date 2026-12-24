@@ -12,7 +12,7 @@ use icon::Icon;
 use nav::{Branch, nav};
 use zino_core::discovery::{Discovery, Kept};
 use zino_core::format::rfc3339;
-use zino_core::maintenance::{OPS, Observed, Op, describe as describe_observed};
+use zino_core::maintenance::{Observed, Op};
 use zino_core::zpool::ReadError;
 
 pub(crate) use dashboard::dashboard;
@@ -263,25 +263,6 @@ impl Control {
             action: format!("{}/maintenance", href("/pools/", pool)),
             op: op.name(),
             label: op.label(observed),
-        }
-    }
-}
-
-/// What the pool page offers to run; absent in read-only mode.
-pub(crate) struct Maintenance {
-    pub(crate) controls: Vec<Control>,
-    pub(crate) state: Vec<String>,
-}
-
-impl Maintenance {
-    pub(crate) fn new(pool: &str, observed: &Observed) -> Self {
-        Self {
-            controls: OPS
-                .into_iter()
-                .filter(|op| op.allowed(observed))
-                .map(|op| Control::new(pool, op, observed))
-                .collect(),
-            state: describe_observed(observed),
         }
     }
 }

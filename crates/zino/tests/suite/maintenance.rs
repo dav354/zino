@@ -51,7 +51,7 @@ async fn the_pool_page_offers_only_what_the_state_allows() {
     }
     assert!(!page.contains("Start scrub"));
     assert!(page.contains(r#"action="/pools/tank/maintenance""#));
-    assert!(page.contains("<li>Scrub: running</li>"));
+    assert!(page.contains(">Scrub: running, "));
     let row = page
         .split_once("data-task=\"")
         .unwrap()
@@ -62,6 +62,40 @@ async fn the_pool_page_offers_only_what_the_state_allows() {
     assert!(row.contains(">Pause scrub</button>"));
     assert!(row.contains(">Stop scrub</button>"));
     assert!(!row.contains("TRIM"));
+}
+
+#[tokio::test]
+async fn a_finished_scrub_says_when_how_long_and_how_many_errors() {
+    for (errors, class, state, told) in [
+        ("0", "", "completed", "no errors"),
+        ("3", "bad", "completed with errors", "3 errors"),
+    ] {
+        let lab = start("scrub-running", None);
+        lab.recorder.edit(Query::TaskStatus, |doc| {
+            let scan = &mut doc["pools"]["tank"]["scan_stats"];
+            scan["state"] = "FINISHED".into();
+            scan["start_time"] = "1797460000".into();
+            scan["end_time"] = "1797480000".into();
+            scan["errors"] = errors.into();
+        });
+        let cookie = session(&lab.router).await;
+        let ended = "2026-12-17T04:00:00Z, 5 h 33 min";
+        for (uri, expected) in [
+            (
+                "/",
+                format!(r#"class="{class}">Scrub finished 2026-12-17, 5 h 33 min, {told}<"#),
+            ),
+            (
+                "/pools/tank",
+                format!(r#"class="{class}">Scrub: finished {ended}, {told}<"#),
+            ),
+            ("/tasks", format!(">{state}<")),
+            ("/tasks", format!(">{ended}, {told}<")),
+        ] {
+            let (_, page) = text(&lab.router, uri, Some(&cookie)).await;
+            assert!(page.contains(&expected), "{expected}: {page}");
+        }
+    }
 }
 
 #[tokio::test]

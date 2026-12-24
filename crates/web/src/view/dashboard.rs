@@ -9,7 +9,7 @@ use axum::http::StatusCode;
 use axum::response::Response;
 
 use super::nav::{Branch, health, nav};
-use super::panel::UNKNOWN;
+use super::panel::SCANS;
 use super::{Frame, href, page, reading};
 use crate::messages::explain;
 use zino_core::dataset::Dataset;
@@ -172,6 +172,7 @@ pub(crate) struct Row {
     pub(super) share: u64,
     /// The latest scrub or resilver the pool remembers.
     scan: String,
+    scan_class: &'static str,
 }
 
 impl From<&PoolSummary> for Row {
@@ -190,7 +191,8 @@ impl From<&PoolSummary> for Row {
             free_bytes: pool.free_bytes,
             percent: share(pool.allocated_bytes, pool.size_bytes, 100),
             share: share(pool.allocated_bytes, pool.size_bytes, 1000),
-            scan: String::new(),
+            scan: "none on record".into(),
+            scan_class: "",
         }
     }
 }
@@ -310,31 +312,11 @@ pub(crate) fn dashboard(
         .map(|p| row(p, topology))
         .collect();
     for row in &mut rows {
-        let scan = frame
-            .panel
-            .rows
-            .iter()
-            .find(|t| t.target == row.name && matches!(t.kind.as_str(), "Scrub" | "Resilver"));
-        row.scan = scan.map_or_else(
-            || "none on record".into(),
-            |t| {
-                if t.active {
-                    format!(
-                        "{} {}, {}",
-                        t.kind,
-                        t.state,
-                        t.progress.split(" (").next().unwrap_or(UNKNOWN)
-                    )
-                } else {
-                    format!(
-                        "{} {}, started {}",
-                        t.kind,
-                        t.state,
-                        t.started.split('T').next().unwrap_or(UNKNOWN)
-                    )
-                }
-            },
-        );
+        if let Some(scan) = frame.panel.latest(&row.guid, SCANS) {
+            let day = scan.ended.split('T').next().unwrap_or_default();
+            row.scan = format!("{} {}", scan.kind, scan.outcome(day));
+            row.scan_class = scan.class;
+        }
     }
     let page_data = Dashboard {
         nav: nav(found, None, false),

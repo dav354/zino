@@ -33,7 +33,8 @@
         </td>
         <td>
           <span data-field="state" class="{{ task.class }}"
-            >{{ task.state }}{% if task.stale %} (stale){% endif %}</span
+            >{{ task.state }}{% if task.errors %} with errors{% endif %}{% if
+            task.stale %} (stale){% endif %}</span
           >
           <span data-field="progress">{{ task.progress }}</span>
           {% if task.active %}<span class="muted"

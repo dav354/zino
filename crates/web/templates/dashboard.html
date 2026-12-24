@@ -63,7 +63,7 @@
       <td class="num" data-field="size_bytes" data-bytes="{{ row.size_bytes }}">
         {{ row.size }}
       </td>
-      <td>{{ row.scan }}</td>
+      <td data-field="scan" class="{{ row.scan_class }}">{{ row.scan }}</td>
     </tr>
     {% endfor %}
   </tbody>

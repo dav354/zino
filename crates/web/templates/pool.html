@@ -6,15 +6,15 @@
   <span class="state {{ row.class }}">{{ row.health }}</span>
   {% endif %}
 </div>
-{% if let Some(state) = maintenance %} {% if !actions.is_empty() %}
+{% if !actions.is_empty() %}
 <div data-controls>{% include "toolbar.html" %}</div>
 {% endif %}
 <ul class="hint" data-maintenance-state>
-  {% for line in state %}
-  <li>{{ line }}</li>
+  {% for (line, class) in state %}
+  <li class="{{ class }}">{{ line }}</li>
   {% endfor %}
 </ul>
-{% endif %} {% if let Some(text) = checkpoint %}
+{% if let Some(text) = checkpoint %}
 <p class="problem" data-checkpoint>
   <strong>Checkpoint</strong> <span>{{ text }}</span>
 </p>

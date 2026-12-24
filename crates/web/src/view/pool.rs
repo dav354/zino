@@ -11,7 +11,8 @@ use super::dashboard::{Row, row};
 use super::dataset::{Action, ChildRow, children};
 use super::icon::{self, DiskIcon, Icon};
 use super::nav::{Branch, health, nav};
-use super::{Control, Frame, Maintenance, href, missing, notice, page, reading, unreadable};
+use super::panel::SCANS;
+use super::{Control, Frame, href, missing, notice, page, reading, unreadable};
 use zino_core::discovery::{Discovery, Vdev};
 use zino_core::format::iec;
 use zino_core::maintenance::Op;
@@ -228,8 +229,8 @@ struct PoolPage<'a> {
     nav: Vec<Branch>,
     icon: Icon,
     name: &'a str,
-    /// What maintenance is doing; absent in read-only mode.
-    maintenance: Option<Vec<String>>,
+    /// The last scan and TRIM with their class, and whether there are data errors.
+    state: Vec<(String, &'static str)>,
     actions: Vec<Action>,
     more: Vec<Action>,
     summary: Option<Row>,
@@ -250,7 +251,7 @@ pub(crate) fn pool(
     found: &Discovery,
     frame: Frame<'_>,
     name: &str,
-    maintenance: Option<Maintenance>,
+    controls: &[Control],
     disks: &Disks,
     facts: &zino_core::task::Facts,
 ) -> Response {
@@ -308,11 +309,20 @@ pub(crate) fn pool(
         .data
         .filter(|d| d.contains_key(name))
         .map(|_| href("/datasets/", name));
-    let mut actions: Vec<_> = maintenance
-        .iter()
-        .flat_map(|m| &m.controls)
-        .map(action)
-        .collect();
+    let mut actions: Vec<_> = controls.iter().map(action).collect();
+    let mut state = Vec::new();
+    for (name, kinds) in [("Scrub", SCANS), ("TRIM", &["TRIM"])] {
+        state.push(match frame.panel.latest(&guid.to_string(), kinds) {
+            Some(work) => {
+                let line = format!("{}: {}", work.kind, work.outcome(&work.ended));
+                (line, work.class)
+            }
+            None => (format!("{name}: none on record"), ""),
+        });
+    }
+    if facts.damaged {
+        state.push(("Data errors: found".into(), "bad"));
+    }
     let more = actions.split_off(actions.len().min(2));
     let page_data = PoolPage {
         nav: nav(found, Some(name), false),
@@ -337,7 +347,7 @@ pub(crate) fn pool(
             .unwrap_or_default(),
         features_note: features.note("pool features"),
         root_dataset,
-        maintenance: maintenance.map(|m| m.state),
+        state,
         frame,
     };
     page(StatusCode::OK, &page_data)
