@@ -21,6 +21,7 @@ from checks import (
     inventory,
     lifecycle,
     metrics,
+    shares,
     tasks,
 )
 
@@ -144,6 +145,7 @@ def main():
     check_rejections(documents)
     tasks.check_report(load("tasks.json"))
     metrics.check_report(load("metrics.json"))
+    shares.check_report(load("shares.json"))
     # Proxmox VE always imports its own pool, so it has no empty inventory to check.
     inventory.check_inventory(*load_inventory(UBUNTU))
     for guest in (GUEST, UBUNTU, PROXMOX):
