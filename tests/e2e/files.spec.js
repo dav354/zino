@@ -66,7 +66,7 @@ test("existing files are copied, compared, swapped and rewritten", async ({
   expect(state(swapped, `${name}-old`).slice(0, 2)).toEqual(["131072", "no"]);
 
   await include("compression", "zstd");
-  const rewriting = "Rewrite the files of";
+  const rewriting = "Rewrite the files";
   await expect(status(rewriting)).toHaveText("completed", { timeout: 60_000 });
   expect(state(step("smaller"))).toEqual(["1048576", "yes", mountpoint]);
 });

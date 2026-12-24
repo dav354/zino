@@ -165,6 +165,18 @@ main {
 #panel-body p {
   margin: 0.375rem 0.75rem;
 }
+.tasks td {
+  white-space: nowrap;
+}
+/* Long names and reasons wrap, so the buttons stay on the screen. */
+@media (min-width: 48rem) {
+  .tasks td:not([data-field="started"], :has(form)) {
+    white-space: normal;
+  }
+  .tasks [data-field] {
+    overflow-wrap: anywhere;
+  }
+}
 #panel-resize {
   position: absolute;
   inset: -4px 0 auto;

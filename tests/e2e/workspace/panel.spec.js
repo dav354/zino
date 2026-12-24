@@ -185,6 +185,43 @@ test("a task update received while collapsed replaces the previous row", async (
   await expect(updated.locator('[data-field="state"]')).toHaveText("paused");
 });
 
+test("a failure stays on the folded bar and pushes no button off the screen", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1366, height: 768 });
+  let id = "zino-1";
+  await page.route("**/tasks", async (route) => {
+    const response = await route.fetch();
+    const row = `<tr data-task="${id}" data-state="failed"><td data-field="started">2026-12-18T00:00:00Z
+      <td data-field="kind">Create filesystem demo-media/${"long-name/".repeat(9)}
+      <td>demo-media<td>Zino, account alice
+      <td><span data-field="state" class="bad">failed</span> ${"A reason in words. ".repeat(9)}<td></tr>`;
+    const body = (await response.text()).replace("</tbody>", `${row}</tbody>`);
+    await route.fulfill({ response, body });
+  });
+  await page.goto("/");
+  const failed = page.locator("#panel-failed");
+  const row = () => page.locator(`[data-task="${id}"]`);
+  await expect(row()).toBeVisible();
+  const excess = (body) => body.scrollWidth - body.clientWidth;
+  expect(await page.locator("#panel-body").evaluate(excess)).toBe(0);
+  await expect(
+    page.locator("[data-tasks]").getByRole("button", { name: "Stop scrub" }),
+  ).toBeInViewport({ ratio: 1 });
+  // It was on the screen, so the folded bar does not repeat it.
+  await toggle(page).click();
+  await expect(failed).toBeEmpty();
+  id = "zino-2";
+  await expect(failed).toHaveText("1 failed");
+  await expect(failed).toHaveClass("bad");
+  await toggle(page).click();
+  await toggle(page).click();
+  await expect(failed).toBeEmpty();
+  await page.reload();
+  await expect(row()).toHaveCount(1);
+  await expect(failed).toBeEmpty();
+});
+
 test("history distinguishes empty, denied, failed and signed-out responses", async ({
   page,
 }) => {

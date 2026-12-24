@@ -683,7 +683,7 @@ async fn several_properties_take_one_review_and_stop_at_the_first_failure() {
     );
     let (_, after) = site.get("/datasets/demo-media/photos").await;
     let panel = between(&after, r#"id="task-list""#, "</table>");
-    assert!(panel.contains("Change atime, compression and recordsize on demo-media/photos"));
+    assert!(panel.contains(">Change atime, compression and recordsize<"));
     assert!(panel.contains(r#"class="bad""#));
     let row = |name: &str| between(&after, &format!(r#"data-property="{name}""#), "</tr>");
     assert!(row("atime").contains("off") && row("atime").contains("Local"));

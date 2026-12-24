@@ -201,9 +201,6 @@ dd {
 time {
   white-space: nowrap;
 }
-.tasks td {
-  white-space: nowrap;
-}
 .tasks thead {
   position: sticky;
   top: 0;

@@ -168,6 +168,18 @@ impl TaskRow {
     }
 }
 
+/// A label without its target, which has a column of its own.
+fn brief(label: &str, target: &str) -> String {
+    // A restore names files, which can look like anything.
+    if label.starts_with("Restore ") {
+        return label.into();
+    }
+    match label.strip_suffix(&format!(" {target}")) {
+        Some(verb) => verb.trim_end_matches(" on").trim_end_matches(" of").into(),
+        None => label.replacen(&format!(" {target}@"), " @", 1),
+    }
+}
+
 impl From<&Operation> for TaskRow {
     fn from(operation: &Operation) -> Self {
         Self {
@@ -176,7 +188,7 @@ impl From<&Operation> for TaskRow {
             origin: "Zino".into(),
             actor: operation.account.clone(),
             target: operation.target.clone(),
-            kind: operation.label.clone(),
+            kind: brief(&operation.label, &operation.target),
             progress: operation.note.clone(),
             ended: String::new(),
             result: String::new(),
@@ -315,6 +327,36 @@ impl Panel {
                         .join(" "),
                 ),
             },
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::brief;
+
+    #[test]
+    fn a_task_does_not_repeat_its_target() {
+        for (label, short) in [
+            ("Set atime=on on tank/a", "Set atime=on"),
+            ("Rewrite the files of tank/a", "Rewrite the files"),
+            ("Destroy tank/a", "Destroy"),
+            (
+                "Snapshot tank/a@x and descendants",
+                "Snapshot @x and descendants",
+            ),
+            ("Clone tank/a@x to tank/a2", "Clone @x to tank/a2"),
+            // Other names that only look like it stay whole.
+            (
+                "Create filesystem tank/a/tank/a",
+                "Create filesystem tank/a/tank/a",
+            ),
+            (
+                "Restore my tank/a@x as tank/a",
+                "Restore my tank/a@x as tank/a",
+            ),
+        ] {
+            assert_eq!(brief(label, "tank/a"), short);
         }
     }
 }

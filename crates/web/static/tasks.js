@@ -8,7 +8,10 @@
   const toggle = panel.querySelector("#panel-toggle");
   const handle = panel.querySelector("#panel-resize");
   const key = "zino.panel";
+  const failed = panel.querySelector("#panel-failed");
   let height = 160;
+  // The failed tasks that were on the screen in this tab.
+  let seen = [];
 
   try {
     const saved = JSON.parse(sessionStorage.getItem(key));
@@ -19,6 +22,7 @@
     ) {
       height = saved.height;
       content.hidden = saved.collapsed;
+      if (Array.isArray(saved.seen)) seen = saved.seen;
     }
   } catch {
     // Invalid or unavailable tab storage must not disable live updates.
@@ -28,11 +32,26 @@
     try {
       sessionStorage.setItem(
         key,
-        JSON.stringify({ height, collapsed: content.hidden }),
+        JSON.stringify({
+          height,
+          collapsed: content.hidden,
+          seen: seen.length ? seen : undefined,
+        }),
       );
     } catch {
       console.warn("Cannot save task panel layout in this tab.");
     }
+  };
+  // A failure stays on the folded bar until the panel was open.
+  const tellFailures = () => {
+    const rows = [...panel.querySelectorAll('tr[data-state="failed"]')];
+    const ids = rows.map((row) => row.dataset.task);
+    if (!content.hidden && ids.some((id) => !seen.includes(id))) {
+      seen = ids;
+      save();
+    }
+    const news = ids.filter((id) => !seen.includes(id)).length;
+    failed.textContent = news ? `${news} failed` : "";
   };
   const layout = (requested = height) => {
     const max = Math.floor(parseFloat(getComputedStyle(panel).maxHeight));
@@ -71,6 +90,7 @@
     content.hidden = !content.hidden;
     layout();
     save();
+    tellFailures();
   };
   // The whole bar folds the panel; its heading is the button for the keyboard.
   panel.querySelector(".panel-bar").addEventListener("click", togglePanel);
@@ -132,6 +152,7 @@
   toggle.hidden = false;
   toggle.nextElementSibling.hidden = true;
   layout();
+  tellFailures();
 
   if (!window.EventSource) return;
   const stream = panel.querySelector("[data-stream]");
@@ -156,6 +177,7 @@
           document.getElementById(id).replaceWith(news.getElementById(id));
         }
         window.zinoSort?.(panel);
+        tellFailures();
       }
       if (source.readyState === EventSource.OPEN) say("Live.");
     } catch {

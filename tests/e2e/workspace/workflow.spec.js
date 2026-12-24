@@ -187,7 +187,8 @@ test("properties change together in one dialog with a live command", async ({
   // The result reaches the task list on its own.
   const result = page
     .locator('[data-task^="zino-"]')
-    .filter({ hasText: `Change atime and quota on ${media}` });
+    .filter({ hasText: "Change atime and quota" });
+  await expect(result.locator('[data-field="target"]')).toHaveText(media);
   await expect(result).toHaveAttribute("data-state", "completed");
   await expect(result).toContainText("Zino, account alice");
   await page.keyboard.press("Escape");
@@ -221,7 +222,7 @@ test("existing files are rewritten, stopped and copied to a new record size", as
   await expect(dialog.locator("h1")).toHaveText("Stopping");
   await dialog.getByRole("link", { name: "Close" }).click();
   const rows = page.locator("[data-task]");
-  const row = rows.filter({ hasText: "Rewrite the files of" });
+  const row = rows.filter({ hasText: "Rewrite the files" });
   await expect(row.locator('[data-field="state"]')).toHaveText("cancelled");
 
   await page.locator("#edit-recordsize").click();
@@ -277,7 +278,7 @@ test("the menu and a snapshot lead to reviewed actions", async ({
   await expect(
     other
       .locator('[data-task^="zino-"][data-state="completed"]')
-      .filter({ hasText: "demo-media/photos@menu" }),
+      .filter({ hasText: "Snapshot @menu" }),
   ).toContainText("Zino, account alice");
   await page.keyboard.press("Escape");
   await page.getByRole("link", { name: /^Snapshots/ }).click();
