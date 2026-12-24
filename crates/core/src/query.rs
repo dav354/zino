@@ -7,12 +7,17 @@ use std::future::Future;
 
 use futures_util::future::join;
 
+use crate::share::{Files, Servers};
 use crate::task::{self, Entry};
 use crate::zpool::{Capture, PoolSummary, ReadError, parse_pools};
 
 pub const ZPOOL: &str = "/usr/sbin/zpool";
 pub const ZFS: &str = "/usr/sbin/zfs";
 pub const RSYNC: &str = "/usr/bin/rsync";
+/// The servers of file shares. Whether they are there decides what Zino shows.
+pub const SMBD: &str = "/usr/sbin/smbd";
+pub const EXPORTFS: &str = "/usr/sbin/exportfs";
+const TESTPARM: &str = "/usr/bin/testparm";
 const SYSTEMCTL: &str = "/usr/bin/systemctl";
 const JOURNALCTL: &str = "/usr/bin/journalctl";
 pub const JOURNAL_FIELDS: &str = "--output-fields=MESSAGE,UNIT,MESSAGE_ID,_UID,_PID";
@@ -49,6 +54,10 @@ pub enum Query {
     AllProperties(String),
     /// Whether `rsync` is installed.
     Rsync,
+    /// `sharenfs` and `sharesmb` of every filesystem.
+    Sharing,
+    /// Samba's configuration as it reads it, with every included file.
+    Samba,
     /// Origin, encryption root and snapshot space of a dataset; clones and holds of its snapshots.
     Dependencies(String),
     /// Snapshots of exactly this dataset.
@@ -96,6 +105,7 @@ impl Query {
             | Self::SettableOf(_)
             | Self::DefaultQuotas(_)
             | Self::AllProperties(_)
+            | Self::Sharing
             | Self::Dependencies(_)
             | Self::Snapshots(_)
             | Self::SnapshotTree(_)
@@ -104,6 +114,7 @@ impl Query {
             | Self::Diff { .. }
             | Self::DestroyPreview { .. } => ZFS,
             Self::Rsync => RSYNC,
+            Self::Samba => TESTPARM,
             Self::TaskUnits => SYSTEMCTL,
             Self::ZedHistory | Self::UnitHistory => JOURNALCTL,
         }
@@ -148,6 +159,14 @@ impl Query {
             Self::DefaultQuotas(name) => return vec!["get", "-jp", DEFAULT_QUOTAS, "--", name],
             Self::AllProperties(name) => return vec!["get", "-jp", "all", "--", name],
             Self::Rsync => &["--version"],
+            Self::Sharing => &[
+                "get",
+                "-jp",
+                "-t",
+                "filesystem",
+                "guid,canmount,sharenfs,sharesmb",
+            ],
+            Self::Samba => &["-s"],
             Self::Dependencies(name) => {
                 return vec![
                     "get",
@@ -271,11 +290,25 @@ impl Run {
 /// Executes a [`Query`]. The live implementation runs OpenZFS; tests record calls.
 pub trait Runner: Send + Sync + 'static {
     fn run(&self, query: Query) -> impl Future<Output = Run> + Send;
+    /// Which file servers the host has.
+    fn servers(&self) -> Servers {
+        Servers::default()
+    }
+    /// The files that define shares.
+    fn share_files(&self) -> impl Future<Output = Files> + Send {
+        std::future::ready(Files::default())
+    }
 }
 
 impl<T: Runner> Runner for std::sync::Arc<T> {
     fn run(&self, query: Query) -> impl Future<Output = Run> + Send {
         (**self).run(query)
+    }
+    fn servers(&self) -> Servers {
+        (**self).servers()
+    }
+    fn share_files(&self) -> impl Future<Output = Files> + Send {
+        (**self).share_files()
     }
 }
 

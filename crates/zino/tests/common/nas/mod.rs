@@ -9,6 +9,7 @@ mod drives;
 mod metrics;
 mod pools;
 mod seed;
+mod shares;
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -20,6 +21,8 @@ use seed::seed;
 use zino_core::change::{Passphrase, Setting};
 use zino_core::query::{Query, Run, Runner};
 use zino_core::reason::Reason;
+use zino_core::share::{Files, Servers};
+use zino_core::zpool::ReadError;
 use zino_helper::{self as helper, FileCommand, Grants, Listen, Mounted, Root, Running, Writing};
 use zino_web::pam::Account;
 use zino_web::session::{IDLE, LIFETIME};
@@ -62,6 +65,8 @@ pub struct Trouble {
     pub time: Duration,
     /// The pools know the feature for it and have not used it yet.
     pub physical_rewrite: bool,
+    /// Queries without an answer.
+    pub silent: Vec<Query>,
 }
 
 /// The last scrub of a pool. A running one advances with real time.
@@ -104,7 +109,22 @@ struct Snapshot {
 
 impl Runner for Nas {
     async fn run(&self, query: Query) -> Run {
-        self.state().answer(&query)
+        let state = self.state();
+        match state.trouble.silent.contains(&query) {
+            true => Run::Error(ReadError::CommandFailed),
+            false => state.answer(&query),
+        }
+    }
+
+    fn servers(&self) -> Servers {
+        Servers {
+            smb: true,
+            nfs: true,
+        }
+    }
+
+    async fn share_files(&self) -> Files {
+        shares::files()
     }
 }
 
@@ -214,6 +234,11 @@ impl Nas {
 
     pub fn trouble(&self, trouble: Trouble) {
         self.state().trouble = trouble;
+    }
+
+    /// Let this query fail from now on.
+    pub fn silence(&self, query: Query) {
+        self.state().trouble.silent.push(query);
     }
 
     pub fn ran(&self) -> Vec<String> {

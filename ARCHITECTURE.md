@@ -75,15 +75,15 @@ Per-pool compatibility settings constrain feature enablement; they do not prove 
 
 ## Who owns what?
 
-| Resource                                    | Read or compare                                               | Permitted ownership after write support                                                     |
-| ------------------------------------------- | ------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
-| Pools, VDEVs, filesystems, zvols, snapshots | OpenZFS CLI and native history                                | Validated operations on explicit targets, no mirrored configuration tree                    |
-| Samba                                       | Saved includes, `testparm -s`, active sessions and `sharesmb` | A dedicated include such as `/etc/samba/zino.conf` after explicit bootstrap approval        |
-| NFS                                         | Saved exports, `exportfs -s`, mount identity and `sharenfs`   | `/etc/exports.d/zino.exports`, optionally `/etc/nfs.conf.d/zino.conf`                       |
-| Services and schedules                      | Installed units, timers and D-Bus state                       | Dedicated `*.d/zino.conf` overrides or clearly named native units                           |
-| Kernel and ZFS module settings              | Effective settings and ordered configuration                  | Only approved fragments such as `/etc/sysctl.d/90-zino.conf` or `/etc/modprobe.d/zino.conf` |
-| Users, groups and permissions               | OS identities, ACLs and protocol status                       | Native tools with explicit policy; never rewrite account databases directly                 |
-| Zino preferences                            | Own TOML and optional theme, rule and extension fragments     | Only Zino settings and credential references; no duplicate source of storage truth          |
+| Resource                                    | Read or compare                                                   | Permitted ownership after write support                                                     |
+| ------------------------------------------- | ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| Pools, VDEVs, filesystems, zvols, snapshots | OpenZFS CLI and native history                                    | Validated operations on explicit targets, no mirrored configuration tree                    |
+| Samba                                       | Saved includes, `testparm -s`, active sessions and `sharesmb`     | A dedicated include such as `/etc/samba/zino.conf` after explicit bootstrap approval        |
+| NFS                                         | Saved exports, `/var/lib/nfs/etab`, mount identity and `sharenfs` | `/etc/exports.d/zino.exports`, optionally `/etc/nfs.conf.d/zino.conf`                       |
+| Services and schedules                      | Installed units, timers and D-Bus state                           | Dedicated `*.d/zino.conf` overrides or clearly named native units                           |
+| Kernel and ZFS module settings              | Effective settings and ordered configuration                      | Only approved fragments such as `/etc/sysctl.d/90-zino.conf` or `/etc/modprobe.d/zino.conf` |
+| Users, groups and permissions               | OS identities, ACLs and protocol status                           | Native tools with explicit policy; never rewrite account databases directly                 |
+| Zino preferences                            | Own TOML and optional theme, rule and extension fragments         | Only Zino settings and credential references; no duplicate source of storage truth          |
 
 `testparm` and `exportfs` report effective state, not file ownership. Combine their output with fragment provenance to apply [ADR 0005](docs/decisions/0005-native-configuration-dropins.md).
 

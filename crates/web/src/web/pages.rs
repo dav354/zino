@@ -17,6 +17,7 @@ use zino_core::query::{Query, Runner, read_history};
 enum Target {
     Dashboard,
     Settings,
+    Shares,
     Pool(String),
     /// A pool and the GUID of one of its disks.
     Disk(String, String),
@@ -48,6 +49,10 @@ async fn live_page<R: Runner, V: Verifier>(
             view::dashboard(&found, frame, &app.hub.facts(), &disks.await)
         }
         Target::Settings => view::settings::settings(&found, frame("Settings".into())),
+        Target::Shares => {
+            let shares = app.shares(&found).await;
+            view::shares::shares(&found, frame("Shares".into()), &shares)
+        }
         Target::Pool(name) => {
             let controls = app.controls(&found, &name);
             let root = found.status.as_ref().ok().and_then(|t| t.pools.get(&name));
@@ -97,6 +102,9 @@ async fn live_page<R: Runner, V: Verifier>(
                 let query = Query::SettableOf(name.clone());
                 selection.settable = Some(preview::readable(&app.runner, query, &name).await);
             }
+            if known && matches!(tab, Some(Tab::Sharing)) {
+                selection.shares = Some(app.shares(&found).await);
+            }
             selection.job = app.job(&name);
             view::dataset::dataset(&found, frame(name.clone()), &name, tab, selection, changes)
         }
@@ -125,6 +133,14 @@ pub(super) async fn settings_page<R: Runner, V: Verifier>(
     uri: Uri,
 ) -> Response {
     live_page(&app, &headers, &uri, Target::Settings).await
+}
+
+pub(super) async fn shares_page<R: Runner, V: Verifier>(
+    State(app): State<Arc<App<R, V>>>,
+    headers: HeaderMap,
+    uri: Uri,
+) -> Response {
+    live_page(&app, &headers, &uri, Target::Shares).await
 }
 
 pub(super) async fn pool_page<R: Runner, V: Verifier>(

@@ -39,7 +39,7 @@ test("the tree resizes by keyboard and never widens a narrow page", async ({
 test("tables show every column beside the tree", async ({ page }) => {
   const excess = (e) => e.scrollWidth - e.clientWidth;
   await page.setViewportSize({ width: 900, height: 800 });
-  for (const path of ["/", "/pools/demo-media"]) {
+  for (const path of ["/", "/pools/demo-media", "/shares"]) {
     await page.goto(path);
     expect(await page.locator("main").evaluate(excess), path).toBe(0);
   }
@@ -66,11 +66,13 @@ for (const [appearance, width] of [
     for (const path of [
       "/",
       "/settings",
+      "/shares",
       "/history",
       "/pools/demo-media",
       "/pools/demo-backup",
       photosPath,
       `${photosPath}?tab=snapshots`,
+      `${photosPath}?tab=sharing`,
       "/datasets/demo-media/private",
       "/snapshots/demo-media/photos@daily",
       "/changes/create?dataset=demo-media",
@@ -104,6 +106,8 @@ for (const appearance of ["light", "dark"]) {
       });
     await page.goto("/settings");
     await matches(page.locator("main"), "settings");
+    await page.goto("/shares");
+    await matches(page.locator("main"), "shares");
     await page.goto("/datasets/demo-media/library");
     await matches(page.locator("main"), "dataset");
     await page.locator("#edit-recordsize").click();

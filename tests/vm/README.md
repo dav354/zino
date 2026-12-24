@@ -24,6 +24,7 @@ Unexpected results make the runner exit nonzero after printing its report. `--he
 | `helper`     | [sudo and socket permissions](#sudo-and-the-helper-socket)            |
 | `datasets`   | [Snapshots, properties and sudo matching](#dataset-writes)            |
 | `lifecycle`  | [Destroy, rollback, diff, restore and encryption](#dataset-lifecycle) |
+| `shares`     | What Samba, the NFS server and OpenZFS list without root              |
 
 ## Pitfalls
 
@@ -57,7 +58,7 @@ Fixtures only, because no guest can show it: a single failed query, different to
 
 ## Renew a fixture
 
-Write the report of a native probe outside the repository and review it before replacing anything under [tests/fixtures](../fixtures/debian-13/openzfs-2.3.9/). `tasks`, `metrics`, `helper`, `datasets` and `lifecycle` are saved whole. GUIDs and allocations change between runs.
+Write the report of a native probe outside the repository and review it before replacing anything under [tests/fixtures](../fixtures/debian-13/openzfs-2.3.9/). `tasks`, `metrics`, `helper`, `datasets`, `lifecycle` and `shares` are saved whole. GUIDs and allocations change between runs.
 
 The `zfs` report is split, and [one check](../checks/inventory.py) compares the GUIDs across its files:
 

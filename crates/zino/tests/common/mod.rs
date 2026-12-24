@@ -59,6 +59,10 @@ pub fn dataset_probe(name: &str) -> serde_json::Value {
     named(&debian_json("datasets.json")["probes"], "name", name)
 }
 
+pub fn share_probe(name: &str) -> serde_json::Value {
+    named(&debian_json("shares.json")["probes"], "name", name)
+}
+
 /// Answers from fixtures and records every query.
 pub struct Recorder {
     pub replies: HashMap<Query, Run>,

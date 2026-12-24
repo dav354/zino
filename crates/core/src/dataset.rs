@@ -187,6 +187,25 @@ fn decode<T>(
     Ok(datasets)
 }
 
+/// How OpenZFS shares a filesystem itself: `off`, `on` or options.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Sharing {
+    pub nfs: String,
+    pub smb: String,
+    /// Whether it can be mounted at all, which `canmount=off` rules out.
+    pub mountable: bool,
+}
+
+pub fn sharing(capture: Capture<'_>) -> Result<BTreeMap<String, Sharing>, ReadError> {
+    decode(capture, "zfs get", |record, _| {
+        Ok(Sharing {
+            nfs: record.value("sharenfs")?.into(),
+            smb: record.value("sharesmb")?.into(),
+            mountable: record.value("canmount")? != "off",
+        })
+    })
+}
+
 pub type Snapshots = BTreeMap<String, SystemTime>;
 
 pub fn valid_name(name: &str) -> bool {

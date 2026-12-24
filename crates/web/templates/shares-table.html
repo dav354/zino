@@ -1,0 +1,44 @@
+{% for note in notes %}
+<p role="alert">{{ note }}</p>
+{% endfor %} {% if rows.is_empty() %}
+<p>{{ empty }}</p>
+{% else %}
+<table data-sortable data-section="shares" hx-boost="true">
+  <thead>
+    <tr>
+      <th>Path</th>
+      <th>Type</th>
+      <th>Name</th>
+      {% if datasets %}
+      <th>Dataset</th>
+      {% endif %}
+      <th>Access</th>
+      <th>Defined by</th>
+      <th>State</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for row in rows %}
+    <tr>
+      <td>
+        {% for part in row.path.split_inclusive('/') %}{{ part }}<wbr />{%
+        endfor %}
+      </td>
+      <td>{{ row.protocol }}</td>
+      <td>{{ row.name }}</td>
+      {% if datasets %}
+      <td>
+        {% if let Some((name, href)) = row.dataset %}<a href="{{ href }}"
+          >{% for part in name.split_inclusive('/') %}{{ part }}<wbr />{% endfor
+          %}</a
+        >{% endif %}
+      </td>
+      {% endif %}
+      <td>{{ row.access }}</td>
+      <td>{{ row.origin }}</td>
+      <td class="{{ row.state.class }}">{{ row.state.text }}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endif %}

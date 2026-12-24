@@ -38,9 +38,16 @@
         <ul>
           {% for item in nav %} {{ item|safe }} {% endfor %}
         </ul>
-        <a href="/settings" aria-current="{{ frame.at_settings() }}"
-          >{{ frame.settings_icon()|safe }} Settings</a
-        >
+        <div class="foot">
+          {% if frame.shares %}
+          <a href="/shares" aria-current="{{ frame.at_shares() }}"
+            >{{ frame.shares_icon()|safe }} Shares</a
+          >
+          {% endif %}
+          <a href="/settings" aria-current="{{ frame.at_settings() }}"
+            >{{ frame.settings_icon()|safe }} Settings</a
+          >
+        </div>
       </nav>
       <div
         id="tree-resize"

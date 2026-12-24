@@ -43,16 +43,16 @@ Extends [ADR 0007](decisions/0007-git-configuration-history.md).
 
 ## Commands and installation
 
-| Command     | Purpose                                                                                        |
-| ----------- | ---------------------------------------------------------------------------------------------- |
-| `setup`     | Choose deployment, login, allowed users, service account and secrets; preview, then save       |
-| `install`   | Show and apply the systemd service; an unchanged installation gives an empty diff              |
-| `uninstall` | Remove units and sockets; review private files; keep pools, shares, native drop-ins and timers |
-| `doctor`    | Explain [capabilities](../ARCHITECTURE.md#zfs-capabilities-host-support-is-not-pool-state)     |
-| `auth`      | Show the status, test OIDC, or `recovery --ttl 15m`                                            |
-| `notify`    | Send a notification from a script                                                              |
-| `recovery`  | Review an exported configuration for selective restoration                                     |
-| `mcp`       | Start the optional MCP adapter on stdio                                                        |
+| Command     | Purpose                                                                                                           |
+| ----------- | ----------------------------------------------------------------------------------------------------------------- |
+| `setup`     | Choose deployment, login, allowed users, service account and secrets; preview, then save                          |
+| `install`   | Show and apply the systemd service and the Samba include; an unchanged installation gives an empty diff           |
+| `uninstall` | Remove units and sockets; review private files; keep pools, shares, the Samba include, native drop-ins and timers |
+| `doctor`    | Explain [capabilities](../ARCHITECTURE.md#zfs-capabilities-host-support-is-not-pool-state)                        |
+| `auth`      | Show the status, test OIDC, or `recovery --ttl 15m`                                                               |
+| `notify`    | Send a notification from a script                                                                                 |
+| `recovery`  | Review an exported configuration for selective restoration                                                        |
+| `mcp`       | Start the optional MCP adapter on stdio                                                                           |
 
 - `setup` is optional and may become a step of `install`. Saving a configuration enables nothing. Creating a human Linux account is a separate action, never a side effect of choosing a login.
 - systemd runs the same `serve` process. The service user is not the person who signs in ([ADR 0009](decisions/0009-oidc-authentication.md)). An existing account or unit does not become the installer's own. Add `zino-helper.service` only if needed.

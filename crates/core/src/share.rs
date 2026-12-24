@@ -1,0 +1,270 @@
+//! The SMB shares and NFS exports of the host, from every source that can define them.
+
+mod nfs;
+mod smb;
+
+use std::collections::BTreeMap;
+
+use futures_util::future::join3;
+
+use crate::dataset::{Dataset, DatasetKind, Sharing, sharing};
+use crate::query::{Query, Runner};
+use crate::zpool::ReadError;
+
+pub const EXPORTS: &str = "/etc/exports";
+pub const EXPORTS_DIR: &str = "/etc/exports.d";
+pub const ACTIVE_EXPORTS: &str = "/var/lib/nfs/etab";
+/// The only files in which Zino defines shares (ADR 0005).
+pub const OWN_EXPORTS: &str = "/etc/exports.d/zino.exports";
+pub const OWN_SHARES: &str = "/etc/samba/zino.conf";
+/// Exists while Samba runs.
+pub const SMBD_PID: &str = "/run/samba/smbd.pid";
+/// Written by OpenZFS from `sharenfs`.
+const ZFS_EXPORTS: &str = "/etc/exports.d/zfs.exports";
+
+/// Which servers the host has. Without one, nothing about it is shown.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Servers {
+    pub smb: bool,
+    pub nfs: bool,
+}
+
+impl Servers {
+    pub fn any(self) -> bool {
+        self.smb || self.nfs
+    }
+}
+
+/// The files that define shares, as text.
+#[derive(Debug, Clone)]
+pub struct Files {
+    /// `/etc/exports` and the files beside it by path, in the order in which `exportfs` reads them.
+    pub exports: Result<Vec<(String, String)>, ReadError>,
+    /// What the NFS server offers now.
+    pub active: Result<String, ReadError>,
+    /// Zino's own Samba file; empty if there is none.
+    pub own_shares: Result<String, ReadError>,
+    pub smbd_runs: bool,
+}
+
+impl Default for Files {
+    fn default() -> Self {
+        let none = ReadError::Unavailable;
+        Self {
+            exports: Err(none),
+            active: Err(none),
+            own_shares: Err(none),
+            smbd_runs: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Protocol {
+    Smb,
+    Nfs,
+}
+
+/// Who defined a share, and so who may change it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Origin {
+    Managed,
+    /// `sharenfs` or `sharesmb`.
+    OpenZfs,
+    External,
+    /// Zino's file and another one define the same share.
+    Conflict,
+}
+
+/// Whether the server offers what is saved.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum State {
+    Active,
+    /// Saved, but not or not like this in use.
+    Inactive,
+    /// In use, but no file brings it back after a restart.
+    Unsaved,
+    /// Only root could tell.
+    Unknown,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Access {
+    /// An account, a group, a client or a network.
+    pub who: String,
+    pub write: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Share {
+    pub protocol: Protocol,
+    /// The name of an SMB share, the path of an export.
+    pub name: String,
+    pub path: String,
+    pub access: Vec<Access>,
+    pub origin: Origin,
+    /// The file that defines it, if known.
+    pub file: Option<String>,
+    pub state: State,
+    /// Whether it refuses access while its filesystem is not mounted.
+    pub guarded: bool,
+    /// The filesystem that holds the path, and whether it is mounted.
+    pub dataset: Option<(String, bool)>,
+}
+
+/// Every share that could be read, and what could not.
+#[derive(Debug, Default)]
+pub struct Shares {
+    pub shares: Vec<Share>,
+    pub errors: Vec<(&'static str, ReadError)>,
+}
+
+/// Read every source of the installed servers. One that fails does not hide the others.
+pub async fn observe(
+    runner: &impl Runner,
+    installed: Servers,
+    datasets: Option<&BTreeMap<String, Dataset>>,
+) -> Shares {
+    let (files, samba, native) = join3(
+        runner.share_files(),
+        async {
+            match installed.smb {
+                true => Some(runner.run(Query::Samba).await),
+                false => None,
+            }
+        },
+        runner.run(Query::Sharing),
+    )
+    .await;
+    let mut found = Shares::default();
+    let native = match sharing(native.capture()) {
+        Ok(native) => native,
+        Err(error) => {
+            found.errors.push(("the OpenZFS sharing properties", error));
+            BTreeMap::new()
+        }
+    };
+    if let Some(samba) = samba {
+        match (samba.capture().complete(), files.own_shares) {
+            (Ok((text, _)), Ok(own)) => {
+                let text = String::from_utf8_lossy(text);
+                found
+                    .shares
+                    .extend(smb::shares(&text, &own, files.smbd_runs));
+            }
+            (Err(error), _) | (_, Err(error)) => {
+                found.errors.push(("the Samba configuration", error));
+            }
+        }
+        found.shares.extend(smb::native(&native));
+    }
+    if installed.nfs {
+        match (files.exports, files.active) {
+            (Ok(saved), Ok(active)) => found.shares.extend(nfs::shares(&saved, &active)),
+            (Err(error), _) | (_, Err(error)) => found.errors.push(("the NFS exports", error)),
+        }
+        add_unshared(&mut found.shares, &native, datasets);
+    }
+    for share in &mut found.shares {
+        // `sharesmb` belongs to a dataset, not to a path.
+        if let Some(datasets) = datasets {
+            match &share.dataset {
+                Some((name, _)) => {
+                    let place = datasets.get(name).and_then(place);
+                    share.path = place.map_or("", |(path, _)| path).into();
+                    share.dataset = Some((name.clone(), place.is_some_and(|(_, on)| on)));
+                }
+                None => share.dataset = holder(datasets, &native, &share.path),
+            }
+        }
+    }
+    found
+        .shares
+        .sort_by(|a, b| (&a.path, a.protocol, &a.name).cmp(&(&b.path, b.protocol, &b.name)));
+    found
+}
+
+/// Filesystems with `sharenfs` that OpenZFS does not share now, for example since unlocking.
+fn add_unshared(
+    shares: &mut Vec<Share>,
+    native: &BTreeMap<String, Sharing>,
+    datasets: Option<&BTreeMap<String, Dataset>>,
+) {
+    let shared = native
+        .iter()
+        .filter(|(_, sharing)| sharing.nfs != "off" && sharing.mountable);
+    for (name, _) in shared {
+        let Some((path, _)) = datasets.and_then(|d| d.get(name)).and_then(place) else {
+            continue;
+        };
+        let listed = shares.iter().any(|share| {
+            share.protocol == Protocol::Nfs && share.origin == Origin::OpenZfs && share.path == path
+        });
+        if !listed {
+            shares.push(Share {
+                protocol: Protocol::Nfs,
+                name: path.into(),
+                path: path.into(),
+                access: Vec::new(),
+                origin: Origin::OpenZfs,
+                file: None,
+                state: State::Inactive,
+                guarded: true,
+                dataset: None,
+            });
+        }
+    }
+}
+
+/// Where a filesystem is or would be mounted by OpenZFS.
+fn place(dataset: &Dataset) -> Option<(&str, bool)> {
+    match &dataset.kind {
+        DatasetKind::Filesystem {
+            mounted,
+            mountpoint,
+        } if mountpoint.value.starts_with('/') => Some((&mountpoint.value, *mounted)),
+        _ => None,
+    }
+}
+
+/// The filesystem closest above `path`. Of several for the same place the mounted one counts.
+fn holder(
+    datasets: &BTreeMap<String, Dataset>,
+    native: &BTreeMap<String, Sharing>,
+    path: &str,
+) -> Option<(String, bool)> {
+    // One with `canmount=off` only passes its mountpoint on to its children.
+    let holds = |name: &String| native.get(name).is_none_or(|sharing| sharing.mountable);
+    datasets
+        .iter()
+        .filter(|(name, _)| holds(name))
+        .filter_map(|(name, dataset)| Some((name, place(dataset)?)))
+        .filter(|(_, (at, _))| {
+            path.strip_prefix(at.trim_end_matches('/'))
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+        })
+        .max_by_key(|(_, (at, mounted))| (at.len(), *mounted))
+        .map(|(name, (_, mounted))| (name.clone(), mounted))
+}
+
+/// Words separated by white space; double quotes keep them together.
+fn words(line: &str) -> Vec<String> {
+    let mut words = Vec::new();
+    let mut word = None::<String>;
+    let mut quoted = false;
+    for c in line.chars() {
+        match c {
+            '"' => {
+                quoted = !quoted;
+                word.get_or_insert_default();
+            }
+            c if c.is_whitespace() && !quoted => words.extend(word.take()),
+            c => word.get_or_insert_default().push(c),
+        }
+    }
+    words.extend(word);
+    words
+}
+
+#[cfg(test)]
+mod tests;

@@ -37,6 +37,7 @@ from checks import (
     lifecycle,
     metrics,
     pam,
+    shares,
     tasks,
 )
 
@@ -99,6 +100,7 @@ SCENARIOS = {
     ),
     "datasets": Scenario("datasets-guest.sh", datasets.check_report),
     "lifecycle": Scenario("lifecycle-guest.sh", lifecycle.check_report, mirrors=False),
+    "shares": Scenario("shares-guest.sh", shares.check_report, mirrors=False),
     **{f"e2e-{name}": browser(name) for name in e2e.EXPECTED},
 }
 GROUPS = {

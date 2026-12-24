@@ -156,4 +156,5 @@ properties_note %}
   <button type="submit" aria-haspopup="dialog">Destroy selected…</button>
   <span class="hint">The review shows how much space they free together.</span>
 </form>
-{% endif %} {% endif %} {% endmatch %} {% endmatch %} {% endblock %}
+{% endif %} {% endif %} {% endmatch %} {% when Tab::Sharing %} {{ shares|safe }}
+{% endmatch %} {% endblock %}

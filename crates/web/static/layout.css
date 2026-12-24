@@ -62,8 +62,8 @@ header .menu {
   background: var(--raised);
   border-right: 1px solid var(--border);
 }
-/* Settings stay at the foot, also below a long tree. */
-#tree > a[href="/settings"] {
+/* Whatever belongs to the whole host stays at the foot, also below a long tree. */
+#tree > .foot {
   position: sticky;
   bottom: 0;
   margin-top: auto;
