@@ -1,6 +1,6 @@
 # Isolated OIDC trial
 
-A test-only experiment for [the archived trial](../../openspec/changes/archive/2026-12-20-explore-oidc-login/proposal.md), whose contract is the [oidc-lab spec](../../openspec/specs/oidc-lab/spec.md). It does not change `serve`, PAM, the demo or any host state, and the [client](client/src/main.rs) is never shipped.
+A test-only experiment. Its contract is the [oidc-lab spec](../../openspec/specs/oidc-lab/spec.md), and [ADR 0009](../../docs/decisions/0009-oidc-authentication.md) holds the results and open questions. It does not change `serve`, PAM, the demo or any host state, and the [client](client/src/main.rs) is never shipped.
 
 ```sh
 nix develop .#lab -c bash tests/oidc/run.sh            # all cases, about 1.5 minutes

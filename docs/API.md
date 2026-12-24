@@ -1,0 +1,34 @@
+# HTTP API of the preview
+
+Read-only JSON and server-sent events in `serve`, with the browser's session cookie. Without a valid session every route answers 401. A stable versioned API with tokens follows in [0.7](../ROADMAP.md#07--stable-api-and-monitoring-integrations). The socket of the helper is internal and never an API.
+
+| Route                                 | Content                                                                                                     |
+| ------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `GET /api/v1/pools`                   | Pool summary                                                                                                |
+| `GET /api/v1/inventory`               | Versions, pools and datasets ([contract](../openspec/specs/explorer-ui/spec.md#scenario-partial-inventory)) |
+| `GET /api/v1/tasks`                   | Current tasks and recent changes                                                                            |
+| `GET /api/v1/events`                  | Task changes as SSE                                                                                         |
+| `GET /api/v1/history`                 | Recent journal entries                                                                                      |
+| `GET /api/v1/metrics`                 | Host load as SSE                                                                                            |
+| `GET /api/v1/metrics/history/{range}` | Averages and peaks                                                                                          |
+
+A section holds `data` or a sanitized `error` such as `denied`. No stream extends the session; the visible task panel does that with `POST /api/v1/keepalive`.
+
+## Tasks
+
+`GET /api/v1/tasks` returns `tasks`, `operations`, `observed_at`, `epoch`, `error` and `pool_errors`. `operations` holds the last 100 changes made through Zino with account, target, times, a `note` and the `outcome` `running`, `completed`, `failed`, `cancelled` or `unknown`; a restart clears them. `pool_errors` names each pool whose status alone was unreadable; its last known tasks stay, marked `stale`. A task ID identifies native work. TRIM has one entry per pool, so separate runs during downtime look like one.
+
+`GET /api/v1/history` returns `history.data` or `history.error`, from up to 200 recent journal records per source in time order.
+
+On `GET /api/v1/events`, replace the whole list on `snapshot`, upsert by `id` on `task` and `operation`, delete by `id` on `removed`, and update `error` and `pool_errors` on `status`. Send the last SSE ID as `Last-Event-ID` when reconnecting. The server keeps 64 changes in memory; an unknown position, a restart or a slow client gets a new snapshot. The stream is for display, not a durable queue for automation.
+
+## Metrics
+
+`GET /api/v1/metrics` sends an event `metrics` on connect and every 2 seconds. Each is a complete sample without an ID; missed samples are not replayed.
+
+- `observed_at` and the sections `arc`, `memory`, `cpu`, `pressure.cpu`, `pressure.memory`, `pressure.io`, `network` and `disks`. Pressure values are the kernel's 10-second averages in percent.
+- Rates in bytes per second and `busy_percent` are `null` until two comparable readings exist, for example after a counter reset or a replaced device.
+- `network` omits `lo`. `disks` lists whole, non-removable devices with I/O since boot. `hardware` is `false` for virtual devices such as zvols and bridges.
+- `now` holds one number per charted series: `cpu` in percent, `arc` and `other` in bytes of memory, `disk_read`, `disk_write`, `net_receive` and `net_send` in bytes per second, and `busy:<disk>` in percent. The four rates also exist per device, such as `disk_read:sda`. A series without a reading is missing.
+
+`GET /api/v1/metrics/history/{range}` with `hour`, `six_hours`, `day`, `week` or `month` returns 120 averages and peaks per series; add `?devices` for single disks and interfaces. They end at `end`, in seconds since the epoch, and are `step_seconds` apart; `null` marks a gap. `mean` covers all samples in the range, or is `null` without any. `since` is the time of the first reading ([ADR 0037](decisions/0037-metric-history.md)).

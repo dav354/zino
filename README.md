@@ -128,7 +128,7 @@ The **Tasks** panel follows scrubs, resilvers and TRIM across pages. Drag the to
 
 To control maintenance, run `serve` without `--read-only` and start the [foreground helper](docs/CLI.md#control-scrubs-and-trim) as the same user through `sudo` in a second terminal. Start it with `--datasets DATASET` to also [create filesystems or volumes, take snapshots, change properties and manage encryption keys](docs/CLI.md#snapshots-and-dataset-properties) in that subtree. On a filesystem page, **Create dataset** opens the form: choose a preset and clear any unwanted overrides in **Advanced**. Click a property in the table to change it, alone or together with others. The review lists the overrides a recursive reset would remove. For a new encrypted filesystem, check **Encrypt with a new passphrase** and enter it at Apply. On an existing encryption root, use **More**. Select a snapshot under **Snapshots**: **Compare** shows changed paths between two snapshots or between a snapshot and the live filesystem, without an Apply step. **Restore a file** copies a regular file from a snapshot to a new name after review and verifies it before publishing. On the pool page, choose **Start scrub** or **Start TRIM**. Review the pool, current state and native command before choosing **Apply**. Use the pool page or the active task row to pause, resume or stop work. These forms also work without JavaScript.
 
-Choose **Show earlier events** below the tasks to read recent ZED and systemd entries without leaving the selected page. Without JavaScript, reload for current tasks and use **Full history**. Reading the system journal exposes more than ZFS logs to the account; live tasks need no journal access. See the [preview API](docs/INTEGRATIONS.md#preview-task-stream).
+Choose **Show earlier events** below the tasks to read recent ZED and systemd entries without leaving the selected page. Without JavaScript, reload for current tasks and use **Full history**. Reading the system journal exposes more than ZFS logs to the account; live tasks need no journal access. See the [preview API](docs/API.md).
 
 A failed pool query reports an error instead of an empty host. If access is denied, check the invoking account's access to `/dev/zfs`. The explorer does not retry as root.
 
@@ -141,13 +141,13 @@ target/release/zino tasks follow   # report changes until Ctrl-C
 target/release/zino plan set tank/media compression=zstd   # preview only, as in the browser
 ```
 
-They run as your account, refuse root and print journal limitations on stderr. `status` and `tasks` exit 1 if the pool or task reading fails and 0 for any successful reading, including a degraded pool or none at all. `follow` keeps reporting through failures and marks progress stale until the next reading. Journal entries are recent context, not a complete log. `plan` previews a scrub, TRIM, snapshot or property change without applying it and exits 3 if the change is not possible. See the [CLI guide](docs/CLI.md#2-check-a-host-from-a-terminal).
+They run as your account, refuse root and print journal limitations on stderr. `status` and `tasks` exit 1 if the pool or task reading fails and 0 for any successful reading, including a degraded pool or none at all. `follow` keeps reporting through failures and marks progress stale until the next reading. Journal entries are recent context, not a complete log. `plan` previews a scrub, TRIM, snapshot or property change without applying it and exits 3 if the change is not possible. See the [CLI guide](docs/CLI.md#check-a-host-from-a-terminal).
 
 `cargo test --locked --workspace` runs without PAM or ZFS. [`tests/vm/capture.py e2e`](tests/vm/README.md) checks the preview end to end in a Debian guest.
 
 #### Tested environment and limits
 
-The preview has been tested on x86_64 Debian 13 with kernel 6.12, OpenZFS 2.3.9 from `contrib` and the default PAM stack. Other releases may work. Zino checks each query on its own and reports unsupported output instead of guessing. See the test evidence for [inventory and access](openspec/changes/archive/2026-12-18-add-read-only-explorer/evidence.md), [task observation](openspec/changes/archive/2026-12-19-add-task-observation/evidence.md), [maintenance controls](openspec/changes/archive/2026-12-20-add-maintenance-controls/evidence.md) and [dataset changes](openspec/changes/archive/2026-12-20-add-dataset-changes/evidence.md).
+The preview has been tested on x86_64 Debian 13 with kernel 6.12, OpenZFS 2.3.9 from `contrib` and the default PAM stack. Other releases may work. Zino checks each query on its own and reports unsupported output instead of guessing. The [guest lab](tests/vm/README.md#browser-scenarios) lists what was tested.
 
 - **Sign-in:** only the account running Zino, through the existing `login` PAM service. Root is refused. Stacks that prompt for more than a password deny every attempt. Sessions live in memory and expire after 15 minutes idle or 8 hours total. With JavaScript, a visible task panel sends a keepalive every five minutes. Lock unattended screens.
 - **Network:** plain HTTP on `127.0.0.1` only. Use an SSH tunnel. There is no TLS, proxy or multi-user mode.
@@ -155,17 +155,17 @@ The preview has been tested on x86_64 Debian 13 with kernel 6.12, OpenZFS 2.3.9 
 
 ## Read the plan
 
-| Question                                              | Document                                                 |
-| ----------------------------------------------------- | -------------------------------------------------------- |
-| Who is this for, and what stays outside the product?  | [Vision](VISION.md)                                      |
-| What belongs in each release, including later ideas?  | [Roadmap](ROADMAP.md)                                    |
-| What should an administrator be able to do?           | [Feature catalogue](docs/FEATURES.md)                    |
-| How should the interface behave?                      | [UX and design](docs/UX.md)                              |
-| What would a manual run or systemd install look like? | [CLI mock-up and operating modes](docs/CLI.md)           |
-| What runs with privileges, and who owns state?        | [Architecture and decision index](ARCHITECTURE.md)       |
-| Which libraries and native interfaces are planned?    | [Technology choices](ARCHITECTURE.md#technology-choices) |
-| How do clients and alerts fit together?               | [Integration examples](docs/INTEGRATIONS.md)             |
-| How do we work, commit and version changes?           | [Contributor and agent rules](AGENTS.md)                 |
+| Question                                              | Document                                                                                |
+| ----------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| Who is this for, and what stays outside the product?  | [Vision](VISION.md)                                                                     |
+| What belongs in each release, including later ideas?  | [Roadmap](ROADMAP.md)                                                                   |
+| What should an administrator be able to do?           | [Feature catalogue](docs/FEATURES.md)                                                   |
+| How should the interface behave?                      | [UX and design](docs/UX.md)                                                             |
+| What would a manual run or systemd install look like? | [CLI guide](docs/CLI.md), [planned install](docs/FEATURES.md#commands-and-installation) |
+| What runs with privileges, and who owns state?        | [Architecture and decision index](ARCHITECTURE.md)                                      |
+| Which libraries and native interfaces are planned?    | [Technology choices](ARCHITECTURE.md#technology-choices)                                |
+| How do clients and alerts fit together?               | [Integrations](docs/FEATURES.md#integrations)                                           |
+| How do we work, commit and version changes?           | [Contributor and agent rules](AGENTS.md)                                                |
 
 The [baseline specs](openspec/specs/) describe the reviewed explorer, including [task observation](openspec/specs/task-observation/spec.md) and [live updates](openspec/specs/live-updates/spec.md). New work starts as a change under `openspec/changes/`.
 

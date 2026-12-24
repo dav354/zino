@@ -1,91 +1,48 @@
 # Interaction design
 
-Design for someone who knows Debian but might be creating a first dataset. Keep the information density of a storage console and the persistence of the Proxmox task panel. Borrow the idea of guided choices from HexOS, not a separate simplified product. All screens below are design examples, not implemented views.
+Design for someone who knows Debian but may be creating a first dataset. Keep the density of a storage console and the persistent task panel of Proxmox VE. Take guided choices from HexOS, not a separate simplified product. The [interface spec](../openspec/specs/explorer-ui/spec.md) describes what is built: tree on the left, tabs and actions in the center, tasks at the bottom.
 
-## One layout
+## Principles
 
-```text
-nas01  /  Storage  /  tank  /  media          Read-only   Last read 14:32
-┌───────────────────┬───────────────────────────────────────────────────┐
-│ Dashboard         │ tank/media                                        │
-│ Storage           │ Summary  Properties  Snapshots  Permissions        │
-│   Disks           │                                                   │
-│   Pools           │ Property       Value        Source                │
-│     tank          │ compression    zstd         Local                 │
-│       media       │ atime          off          Inherited from tank   │
-│       backup      │ dedup          off          Default               │
-│ Sharing           │                                                   │
-│ System            │                                                   │
-├───────────────────┴───────────────────────────────────────────────────┤
-│ Tasks   Logs       Started  Origin     Target     Work      Status    │
-│                    14:28    External   tank       Scrub     64%       │
-└───────────────────────────────────────────────────────────────────────┘
-```
+- Use real ZFS names and explain them in place: “Inherited from tank. Changes to the parent apply here unless you set a local value.” Never infer an author from “Local”.
+- Show common properties first and reveal the rest in place. A setting may choose whether all supported properties are listed; it never changes authorization or warnings.
+- Selecting a resource changes the center, not the tasks. Keep selection, open nodes, sorting and sizes across refreshes. If a target disappears, say so instead of selecting another disk for the next action.
+- Every double-click or right-click action has a visible equivalent for the keyboard. A selection of several targets lists all of them before a change. Color alone never carries health or focus.
+- A section appears only when the host supports it and the account may use it. Unavailable actions stay in place with their reason.
+- Name the cause and the way out: “Media was not exported: tank/media is not mounted. Mount the dataset and retry.” Offer sanitized details and a link to the task.
 
-The preview includes the dashboard, storage tree, detail views with reviewed changes and [task panel](../openspec/specs/explorer-ui/spec.md#requirement-task-panel-on-every-page). Later sections appear only when supported and authorized. Selecting a resource changes the central tabs, not the global task view. Preserve selection, expanded nodes, sorting and panel size across refreshes. If a target disappears, show what vanished rather than selecting a different disk for the next action.
-
-Show common properties first and reveal the rest in place. Every preview shows the native command. A setting chooses whether all supported properties are listed; it never changes authorization or warnings.
-
-Group the full tree into Dashboard, Storage, Sharing, Access Control, Data Protection and System. Pool tabs are Overview, VDEVs, Datasets, Properties, Snapshots, I/O Statistics and History. The contextual toolbar eventually adds Scrub, TRIM, Add VDEV, Create Dataset and Export. Keep Tasks, System Log and ZFS Events in the bottom panel across tabs.
-
-Use real ZFS names and property origins. Explain a term alongside it: “Inherited from tank — changes to the parent apply here unless you set a local value.” Do not infer the author from “Local”.
-
-Use searchable, sortable tables, resize handles, keyboard navigation and optional context menus. Provide a visible keyboard-accessible equivalent for double-click editing or right-click actions. Multi-select must list all affected targets before applying a change. Never rely on color alone for health or focus.
-
-## First visit
-
-1. Offer **Existing server**, **Read-only**, **Guided setup** and **Skip setup** when supported. Discovery is not import or adoption. Experienced admins can go straight to the dashboard. Offer **Always show advanced options** without a forced tutorial.
-2. Show detected capabilities and explain unavailable controls in place. Use the [source and freshness indicators](../openspec/specs/explorer-ui/spec.md#requirement-visible-freshness) throughout navigation.
-3. For guided setup, ask what the storage is for before offering presets. Show the real values and whether they are inherited. Keep setup progress dismissible: pool, drive health, scrubs, users, sharing, notifications, snapshots, external backup and recovery export. Derive completion from actual state, including manually configured timers.
-
-### Example: four equal data disks
-
-Use deterministic layout recommendations, not an AI model. Offer optional hardware checks. Exclude the OS disk, occupied devices and detected filesystems from automatic selection. Show serial numbers again at destructive confirmation. For four 8 TB disks, compare RAIDZ2 (roughly 16 TB before overhead, any two disks may fail), RAIDZ1 (roughly 24 TB, one failure) and two mirrors (roughly 16 TB, one failure per mirror). Explain why losing both members of one mirror loses the pool. Actual usable space depends on layout and overhead. Keep custom layouts available. Redundancy is not backup.
-
-### Example: share a media dataset
-
-Start with parent, name, purpose, quota, mountpoint, compression, optional sharing and snapshots. Provide presets for photos and documents, media, computer backups, Time Machine, general files, VM storage, archive and custom. Expand to recordsize, atime, sync, dedup, ACL type, xattrs, encryption, reservations, cache policy, logbias, special blocks, metadata and custom properties. Presets propose a diff; they must never silently replace local choices.
-
-The shared-folder flow covers name and location → purpose → users and permissions → protocol → snapshot protection → review. Show no access, read and read/write per user or group, followed by the effective filesystem and protocol checks. Never flatten complex existing ACLs into this simple matrix. Keep them intact in Advanced. On success, present the actual network path and client-specific connection instructions. Do not announce success just because a file was written.
+The full tree gets Sharing, Access Control, Data Protection and System next to Dashboard and Storage. A pool gains views for I/O statistics and history, and the bottom panel gains the system log and ZFS events.
 
 ## Review a change
 
-Show current → proposed values, inheritance changes, impacted shares, jobs and consumers, native command or configuration diff, required service reload, risks and what cannot be undone. For destructive work, require typing the exact target. On a stale plan, return to review with the new diff; never reinterpret an old confirmation. Use precise errors: “Media was not exported: tank/media is not mounted. Mount the dataset and retry.” Offer sanitized technical details and a link to the task.
+Show current and proposed values, changed inheritance, affected shares, jobs and consumers, the native command or file diff, reloads, risks and what cannot be undone. Mark steps as reversible, partly reversible or irreversible, and say which settings affect only new writes. A destructive step needs the exact name typed. A stale plan returns to the review with the new differences; an old confirmation is never reinterpreted.
 
-For example, the preview for a media dataset with inherited compression and only two explicit choices is `zfs create -o recordsize=1M -o atime=off tank/media`. Do not add a compression override just because the effective value was displayed. Explain which settings only affect new writes. Offer **Discard**, **Validate** and **Apply**, marking steps as reversible, partially reversible or irreversible.
+Never set a value only because it was displayed: with inherited compression and two choices the command is `zfs create -o recordsize=1M -o atime=off tank/media`.
 
 ## Follow work without losing context
 
-Drag the panel's top edge or focus it and press Up or Down. Click the bar to fold the panel; it still names what is running. The tab remembers the layout.
+Planned: open a task for duration, bytes, rate, remaining time, repairs, errors and live logs. Unknown progress stays unknown. A lost stream is not a failed scrub: mark the view stale, reconnect and read again.
 
-Planned: open a row for duration, bytes scanned or sent, rate, ETA, repairs, errors and live logs. Show unknown progress as unknown. Expose pause, resume or cancel only if both operation and policy allow it. A disconnected stream is not a failed scrub: mark the view stale, reconnect and reconcile.
+## First visit
+
+Planned for 0.5.
+
+1. Offer **Existing server**, **Read-only**, **Guided setup** and **Skip setup** where supported. Discovery is neither import nor adoption. Experienced administrators go straight to the dashboard and can choose **Always show advanced options**.
+2. Show the detected capabilities and explain unavailable controls in place.
+3. Ask what the storage is for before offering presets, and show the real values and their origin. Progress is dismissible and covers pool, disk health, scrubs, users, sharing, notifications, snapshots, external backup and recovery export. Derive it from the actual state, including timers someone else configured.
+
+### Example: four equal data disks
+
+Recommend layouts by fixed rules, not with an AI model. Leave out the system disk, disks in use and detected filesystems, and show serial numbers again at the confirmation. For four 8 TB disks compare RAIDZ2 (about 16 TB, any two may fail), RAIDZ1 (about 24 TB, one may fail) and two mirrors (about 16 TB, one per mirror; losing both disks of one mirror loses the pool). Usable space is lower. Custom layouts stay possible. Redundancy is not a backup.
+
+### Example: share a media dataset
+
+Ask for name and location, purpose, users and permissions, protocol, snapshot protection, then review. Presets cover photos and documents, media, computer backups, Time Machine, general files, VM storage, archive and custom. They propose a diff and never replace local choices silently. Advanced adds properties such as ACL type, xattrs, cache policy, `logbias`, special blocks and custom ones.
+
+Show no access, read, or read and write per user or group, followed by the effective filesystem and protocol checks. Never flatten complex ACLs into this matrix; keep them intact in Advanced. At the end give the actual network path and instructions per client. A written file alone is no success.
 
 ## Color and layout API
 
-The preview already ships System, Light, Dark and 14 built-in palettes chosen per browser tab. Colors are eight roles (surface, text, muted, border, focus, success, warning, error); System, Light and Dark reach 4.5:1 for text and 3:1 for focus, while the palettes keep their original colors ([ADR 0021](decisions/0021-built-in-palettes.md)). For 0.7, plan versioned TOML themes mapped to allowlisted CSS custom properties, with the built-in palettes as theme files in the same format. Separate surfaces, borders, text and accents from success, warning, error, chart read/write, network RX/TX and storage health tokens. Share tokens with extension widgets; do not allow executable theme code. Preview locally and reject invalid values without losing the last working palette.
+System, Light, Dark and 14 palettes are built in ([ADR 0021](decisions/0021-built-in-palettes.md)). For 0.7, plan versioned TOML themes with a name, a version, a mode and allowlisted color tokens. Separate surface, text and focus from status, chart read and write, network and storage health. Extension widgets share the tokens. A theme never runs code. Preview locally, and reject invalid values without losing the last working palette. A gray and orange palette in the style of Proxmox may follow.
 
-Example palette excerpt, not a complete theme:
-
-```toml
-[theme]
-name = "Gruvbox Dark"
-version = 1
-mode = "dark"
-
-[colors]
-background = "#282828"
-text = "#ebdbb2"
-focus = "#fe8019"
-
-[charts]
-read = "#83a598"
-write = "#d3869b"
-
-[storage]
-healthy = "#b8bb26"
-degraded = "#fabd2f"
-faulted = "#fb4934"
-offline = "#928374"
-```
-
-Add high contrast and a Proxmox-inspired gray/orange palette later. Support Base16/Base24 and Stylix imports. Default to compact with little animation. Remember per-user system/light/dark choice, font, font size, motion preference, sidebar width and task-panel height. Verify contrast, keyboard focus, zoom and text labels in every mode.
+Stay compact with little animation. Remember appearance, font, font size, motion, sidebar width and panel height per user. Verify contrast, focus, zoom and text labels in every mode.
