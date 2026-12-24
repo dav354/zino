@@ -99,11 +99,13 @@ test("existing files get the permissions after a snapshot", async ({
     "Started: change the permissions of all files",
   );
   await dialog.getByRole("link", { name: "Close" }).click();
-  // Later tests use this dataset as well.
+  // Later tests use this dataset as well. The work takes four seconds here.
   const task = page
     .locator("[data-task]")
     .filter({ hasText: "Change the permissions of all files" });
-  await expect(task.locator('[data-field="state"]')).toHaveText("completed");
+  await expect(task.locator('[data-field="state"]')).toHaveText("completed", {
+    timeout: 20_000,
+  });
 });
 
 test("the owner of a top directory is chosen by name", async ({ page }) => {
