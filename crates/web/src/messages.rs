@@ -333,6 +333,10 @@ fn changed_permissions(job: &Job, result: JobResult) -> (Outcome, String) {
             Outcome::Failed,
             format!("{changed} Failed: {}.", job.failed),
         ),
+        JobResult::Failed(Reason::Unverified) => (
+            Outcome::Failed,
+            format!("{changed} The top directory changed meanwhile. Apply its permissions again."),
+        ),
         JobResult::Failed(why) => (Outcome::Failed, reason(why, Kind::Files).into()),
         JobResult::Unknown => (
             Outcome::Unknown,

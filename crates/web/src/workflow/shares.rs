@@ -466,8 +466,14 @@ impl Accounts {
             self.groups.label(owner.gid),
             owner.mode
         );
+        let mode = owner.mode & 0o777;
+        let inherited = found.acl.clone().map(|acl| (mode, acl));
+        let end = match found.inherited == inherited {
+            true => "",
+            false => "; new files get other access",
+        };
         let Some(acl) = &found.acl else {
-            return text;
+            return text + end;
         };
         let mut add = |who: String, bits| {
             text += &format!(", {who}: {}", access_name(acl.effective(bits)));
@@ -479,7 +485,7 @@ impl Accounts {
         for (id, bits) in &acl.groups {
             add(format!("group {}", self.groups.label(*id)), *bits);
         }
-        text
+        text + end
     }
 }
 
@@ -550,9 +556,11 @@ pub(crate) async fn top(
 pub(crate) async fn directory(
     runner: &impl Runner,
     dataset: &str,
-    after: Permissions,
+    mut after: Permissions,
 ) -> Result<Directory, Refusal> {
     let (target, mountpoint, before) = top(runner, dataset).await?;
+    // The form does not show the sticky bit, so it stays.
+    after.owner.mode |= before.owner.mode & 0o1000;
     let enable = match after.acl {
         None => Vec::new(),
         Some(_) => {

@@ -19,7 +19,7 @@ use zino_core::query::{Query, Run};
 use zino_core::reason::Reason;
 use zino_core::share::Files;
 use zino_core::zpool::ReadError;
-use zino_helper::{Grant, Grants, Listen, Mounted, Peer, Publication, Root, Writing};
+use zino_helper::{Before, Grant, Grants, Listen, Mounted, Peer, Publication, Root, Writing};
 
 type RestoreGate = (oneshot::Sender<()>, oneshot::Receiver<()>);
 
@@ -250,13 +250,13 @@ impl Root for Fake {
     async fn set_permissions(
         &self,
         place: Mounted,
-        before: Permissions,
+        before: Before,
         after: Permissions,
     ) -> Result<(), Reason> {
         let command = vec!["own".into(), place.dataset, place.at];
         self.commands.lock().unwrap().push(command);
         let mut top = self.top.lock().unwrap();
-        if *top != before {
+        if !before.is(&top) {
             return Err(Reason::Stale);
         }
         *top = after;

@@ -144,8 +144,12 @@ impl Permissions {
         }
         let group = bits(owner.mode, 3);
         let named = users.values().chain(groups.values());
-        // A narrower mask would take away what an entry says.
-        let mask = named.fold(group, |all, one| all | one);
+        // A narrower mask would take away what an entry says. With an empty one Linux skips the
+        // ACL, and an account without access would get what everyone else gets.
+        let mask = match named.fold(group, |all, one| all | one) {
+            0 => READ,
+            mask => mask,
+        };
         let mode = owner.mode & !0o070 | u32::from(mask) << 3;
         let acl = Acl {
             group,
@@ -227,7 +231,9 @@ impl Permissions {
             group: bits(mode, 3),
             ..Acl::default()
         };
-        let acl = self.acl.as_ref().unwrap_or(&plain);
+        // Linux skips an ACL with an empty mask.
+        let counts = |_: &&Acl| bits(mode, 3) != 0;
+        let acl = self.acl.as_ref().filter(counts).unwrap_or(&plain);
         if asker.uid == Some(uid) {
             return enough(bits(mode, 6));
         }
@@ -339,6 +345,30 @@ mod tests {
         assert_eq!(may(1003, &[100]), [true, false]);
         assert_eq!(may(1003, &[1002]), [false; 2]);
         assert!(plain.grantable() && named.grantable());
+    }
+
+    #[test]
+    fn no_access_counts_also_where_everyone_else_may_read() {
+        let owner = Owner {
+            uid: 0,
+            gid: 100,
+            mode: 0o705,
+        };
+        let named = Permissions::granting(owner, [(1001, 0)].into(), [].into());
+        assert_eq!((named.owner.mode, named.group()), (0o745, 0));
+        let may = |permissions: &Permissions, uid, groups: &[u32]| {
+            let uid = Some(uid);
+            permissions.permit(Asker { uid, groups }, READ)
+        };
+        assert!(named.grantable() && !may(&named, 1001, &[]) && !may(&named, 7, &[100]));
+        assert!(may(&named, 7, &[]));
+        assert!(!may(&named.below(0, false, false), 1001, &[]));
+        // As setfacl writes it: only owner, group and others count.
+        let mut empty = named.clone();
+        empty.owner.mode = 0o705;
+        empty.acl.as_mut().unwrap().mask = Some(0);
+        assert!(may(&empty, 1001, &[]) && !may(&empty, 7, &[100]));
+        assert!(!empty.grantable());
     }
 
     #[test]

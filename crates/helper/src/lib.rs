@@ -28,6 +28,7 @@ pub use reply::{Operation, Reply};
 pub use grants::{GrantError, Grants, covering, resolve};
 pub use jobs::{FileCommand, Jobs, Mounted, Running, StopJob};
 pub use lock::{WriteLock, Writing};
+pub use permissions::Before;
 pub use protocol::fits_apply;
 use protocol::{DATASET_VERSION, DISK_VERSION, SHARE_VERSION, VERSION};
 pub use protocol::{
@@ -156,11 +157,11 @@ pub trait Root: Send + Sync + 'static {
     ) -> impl Future<Output = Result<Permissions, Reason>> + Send {
         std::future::ready(Err(Reason::UnsafeFile))
     }
-    /// Change the top directory of a mounted dataset if it still has the permissions `before`.
+    /// Change the top directory of a mounted dataset if it is still as `before`.
     fn set_permissions(
         &self,
         _place: Mounted,
-        _before: Permissions,
+        _before: Before,
         _after: Permissions,
     ) -> impl Future<Output = Result<(), Reason>> + Send {
         std::future::ready(Err(Reason::UnsafeFile))
@@ -315,7 +316,7 @@ impl Root for System {
     async fn set_permissions(
         &self,
         place: Mounted,
-        before: Permissions,
+        before: Before,
         after: Permissions,
     ) -> Result<(), Reason> {
         tokio::task::spawn_blocking(move || permissions::set(&place, &before, &after))

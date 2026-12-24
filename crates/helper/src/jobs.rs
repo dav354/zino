@@ -394,7 +394,13 @@ async fn set_permissions(root: &impl Root, running: &mut Running) -> Result<(), 
     };
     running.step(JobStep::ChangingPermissions);
     let command = FileCommand::Permissions(top.clone());
-    on_files(root, running, &mounted(&planned), command).await
+    let place = mounted(&planned);
+    on_files(root, running, &place, command).await?;
+    // Files that were done before keep access that ended meanwhile.
+    match root.permissions(place).await {
+        Ok(now) if now == **top => Ok(()),
+        _ => Err(Reason::Unverified.into()),
+    }
 }
 
 /// The write lock, once no other change holds it.

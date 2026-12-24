@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use super::*;
 use crate::common::helper::Step;
-use zino_core::acl::Permissions;
+use zino_core::acl::{Acl, Permissions};
 use zino_core::change::{Directory, Owner};
 use zino_core::dataset;
 use zino_core::share::{
@@ -433,8 +433,23 @@ async fn acls_are_turned_on_where_the_review_said() {
         })),
     });
     let answer = send(&root, &grants(), false, plan(&root, &enable)).await;
-    assert_eq!(answer.reason, Some(Reason::Stale));
+    assert_eq!(answer.reason, Some(Reason::Unverified));
     assert_eq!(root.top.lock().unwrap().owner.uid, 1002);
+
+    // An ACL from earlier counts again. Nobody could review it, and it goes.
+    let root = Arc::new(host(&[]));
+    root.set(query(), off.clone());
+    let other = root.clone();
+    root.steps.lock().unwrap().push_back(Step {
+        ok: true,
+        readings: vec![(query(), on.clone())],
+        meanwhile: Some(Box::new(move || {
+            other.top.lock().unwrap().acl = Some(Acl::default());
+        })),
+    });
+    let answer = send(&root, &grants(), false, plan(&root, &enable)).await;
+    assert_eq!(answer.reason, None);
+    assert_eq!(*root.top.lock().unwrap(), after);
 
     let root = host(&[]);
     root.set(query(), off);

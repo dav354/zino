@@ -27,7 +27,9 @@ use zino_core::query::{Query, Run, Runner};
 use zino_core::reason::Reason;
 use zino_core::share::{Files, Servers};
 use zino_core::zpool::ReadError;
-use zino_helper::{self as helper, FileCommand, Grants, Listen, Mounted, Root, Running, Writing};
+use zino_helper::{
+    self as helper, Before, FileCommand, Grants, Listen, Mounted, Root, Running, Writing,
+};
 use zino_web::pam::Account;
 use zino_web::session::{IDLE, LIFETIME};
 use zino_web::web::{App, Verifier, router};
@@ -217,12 +219,12 @@ impl Root for Nas {
     async fn set_permissions(
         &self,
         place: Mounted,
-        before: Permissions,
+        before: Before,
         after: Permissions,
     ) -> Result<(), Reason> {
         let mut state = self.state();
         let entry = state.datasets.get_mut(&place.dataset).unwrap();
-        if entry.top != before {
+        if !before.is(&entry.top) {
             return Err(Reason::Stale);
         }
         entry.top = after;
@@ -345,6 +347,10 @@ impl Nas {
     /// Give the top directory of `dataset` an ACL.
     pub fn set_acl(&self, dataset: &str, acl: Acl) {
         self.state().datasets.get_mut(dataset).unwrap().top.acl = Some(acl);
+    }
+
+    pub fn set_top(&self, dataset: &str, top: Permissions) {
+        self.state().datasets.get_mut(dataset).unwrap().top = top;
     }
 
     /// The contents of `/etc/passwd` and `/etc/group`.

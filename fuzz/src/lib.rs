@@ -359,7 +359,7 @@ impl Root for Host {
     async fn set_permissions(
         &self,
         place: Mounted,
-        _: Permissions,
+        _: zino_helper::Before,
         _: Permissions,
     ) -> Result<(), Reason> {
         self.command(vec!["own".into(), "--".into(), place.dataset]);

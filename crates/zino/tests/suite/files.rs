@@ -240,6 +240,29 @@ async fn a_change_of_permissions_can_be_stopped() {
 }
 
 #[tokio::test]
+async fn files_that_got_former_permissions_are_reported() {
+    let site = Site::open(Trouble {
+        time: Duration::from_secs(1),
+        ..Trouble::default()
+    })
+    .await;
+    site.apply("/changes/permissions", &format!("dataset={PHOTOS}"))
+        .await;
+    site.job(|job: &Job| job.step == JobStep::ChangingPermissions)
+        .await;
+    site.nas.set_acl(PHOTOS, Acl::default());
+    assert_eq!(site.ended().await, JobResult::Failed(Reason::Unverified));
+    for _ in 0..200 {
+        let tasks = site.get("/api/v1/tasks").await;
+        if tasks.contains("The top directory changed meanwhile.") {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("the task never ended");
+}
+
+#[tokio::test]
 async fn permissions_of_files_need_shares_and_the_current_state() {
     let nas = Arc::new(Nas::default());
     let raw = helper::resolve(&*nas, PHOTOS).await.unwrap();
