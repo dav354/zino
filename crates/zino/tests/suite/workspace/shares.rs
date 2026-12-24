@@ -407,6 +407,17 @@ async fn the_owner_of_a_top_directory_is_reviewed_by_name() {
         form.matches(&option).count()
     };
     assert_eq!((chosen(&form, "read"), chosen(&form, "0")), (2, 2));
+    for (value, label) in [
+        ("write", "read and write"),
+        ("read", "read"),
+        ("none", "no access"),
+    ] {
+        let option = format!(r#"<option value="{value}""#);
+        let options = form.split(&option).skip(1);
+        let shown = options.map(|rest| rest.split_once('>').unwrap().1.trim_start());
+        let shown: Vec<_> = shown.map(|text| text.starts_with(label)).collect();
+        assert_eq!(shown, [true, true], "{value}");
+    }
     assert_eq!(form.matches(r#"<option value="0""#).count(), 2);
 
     let same = format!("{PHOTOS}&owner=0&group=0&group_right=read&others_right=read");

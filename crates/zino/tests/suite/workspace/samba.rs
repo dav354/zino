@@ -54,12 +54,21 @@ async fn a_new_share_goes_through_form_draft_and_review() {
     );
     let (_, text) = site.post("/shares/smb/text", &fields).await;
     assert!(text.contains("[Files]\n") && text.contains("write list = alex"));
+    let (_, nobody) = site
+        .post(
+            "/shares/smb/text",
+            &format!("{DOWNLOADS}&share=&name=Files"),
+        )
+        .await;
+    assert!(!nobody.contains("[Files]"));
     let saved = site.save_smb(&fields).await;
     assert!(saved.contains("One change waits"));
     assert_eq!(site.own_shares(), None);
     // The form shows what waits.
     let (_, form) = site.get(&format!("/shares/smb?{DOWNLOADS}")).await;
     assert!(form.contains(r#"value="Files""#));
+    let (_, other) = site.get("/shares/smb?dataset=demo-media/exchange").await;
+    assert!(other.contains(r#"value="exchange""#), "{other}");
 
     let review = site.review().await;
     assert!(review.contains(OWN_SHARES) && !review.contains("exportfs"));
@@ -93,6 +102,15 @@ async fn a_changed_share_names_who_loses_the_connection() {
     assert!(
         page.contains("/shares/smb?dataset=demo-media/downloads&#38;share=downloads"),
         "{page}"
+    );
+    // The form shows what is saved.
+    let saved = site
+        .get(&format!("/shares/smb?{DOWNLOADS}&share=downloads"))
+        .await;
+    assert!(
+        saved.1.contains(r#"<option value="read" selected>"#),
+        "{}",
+        saved.1
     );
     // The same again leaves nothing to do.
     let same = format!("{DOWNLOADS}&share=downloads&name=downloads&access:kim=read");

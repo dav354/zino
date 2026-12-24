@@ -78,10 +78,11 @@ async fn an_unusable_password_changes_nothing() {
         assert_eq!(reason(&page), code);
         assert!(page.contains("password") && !page.contains("passphrase "));
     }
-    let (_, review) = site.account("alex", "disable").await;
-    let extra = "&passphrase=long+enough&repeat_passphrase=long+enough";
-    let (_, page) = site.apply_password(&review, extra).await;
-    assert_eq!(reason(&page), "passphrase_unexpected");
+    for extra in ["&passphrase=long+enough", "&repeat_passphrase=long+enough"] {
+        let (_, review) = site.account("alex", "disable").await;
+        let (_, page) = site.apply_password(&review, extra).await;
+        assert_eq!(reason(&page), "passphrase_unexpected");
+    }
     let entry = |on| Some((on, "their secret".into()));
     assert_eq!(
         (site.entry("alex"), site.entry("kim")),
@@ -116,8 +117,14 @@ async fn accounts_are_disabled_enabled_and_removed() {
         assert_ne!(status, StatusCode::OK);
         assert_eq!(reason(&page), code, "{name} {action}");
     }
-    // Someone else was faster.
-    let (_, review) = site.account("alex", "disable").await;
+    // Someone else was faster. Removing would still work, but is not what was reviewed.
+    let (_, review) = site.account("alex", "remove").await;
+    site.nas
+        .samba(|samba| samba.accounts.get_mut("alex").unwrap().0 = false);
+    let (_, page) = site.apply(&review).await;
+    assert_eq!(reason(&page), "changed");
+    assert_eq!(site.entry("alex").map(|(on, _)| on), Some(false));
+    let (_, review) = site.account("alex", "enable").await;
     site.nas.samba(|samba| samba.accounts.clear());
     let (_, page) = site.apply(&review).await;
     assert_eq!(reason(&page), "changed");

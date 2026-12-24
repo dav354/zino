@@ -156,7 +156,12 @@ async fn samba_shares_follow_the_grant_and_the_reviewed_state() {
         assert_eq!(answer.reason, Some(reason));
     }
     type Meanwhile = fn(&mut common::samba::Samba);
-    let cases: [(Meanwhile, Reason); 4] = [
+    let cases: [(Meanwhile, Reason); 5] = [
+        // Another share of Zino, with which the same change would still work.
+        (
+            |samba| samba.own = Some(write_shares(&[share("other", MEDIA, false)])),
+            Reason::Stale,
+        ),
         (|samba| samba.own = Some("[media]\n".into()), Reason::Stale),
         (
             |samba| samba.main += "\n[Media]\n\tpath = /srv\n",

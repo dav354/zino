@@ -226,6 +226,20 @@ mod tests {
     }
 
     #[test]
+    fn smb_accounts_have_their_own_words() {
+        let start = access(&Access::NotRunning, Kind::Accounts, "");
+        assert!(start.contains("SMB accounts") && start.contains("--smb-users"));
+        for (wrong, words) in [
+            (PassphraseProblem::Mismatch, "The passwords did not match"),
+            (PassphraseProblem::Invalid, "The password is too short"),
+        ] {
+            let problem = Problem::Passphrase(wrong);
+            assert!(text(&problem, Kind::Accounts, "").starts_with(words));
+            assert!(!text(&problem, Kind::Key, "tank").contains("password"));
+        }
+    }
+
+    #[test]
     fn a_change_nobody_confirmed_is_unknown_and_not_failed() {
         let told = |problem| outcome(Err(&problem), Kind::Snapshot, "tank").0;
         assert_eq!(told(Problem::UnknownOutcome), Outcome::Unknown);
