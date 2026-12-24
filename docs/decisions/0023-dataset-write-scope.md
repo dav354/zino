@@ -24,7 +24,7 @@
 - A separate grant for `sync` protects little against a caller that may destroy datasets in the same subtree.
 - Leaving out `sync=disabled` would send operators back to SSH for the value they ask for most.
 - Rollback with `-R` would also destroy clones of newer snapshots. Zino never uses it, and a clone blocks the rollback instead.
-- Tying its warning to ECC memory would mislead, because ECC does not protect against this loss.
+- Tying the `sync` warning to ECC memory would mislead, because ECC does not protect against this loss.
 - Quotas for single users first would need a list of accounts and their use, which belongs to the later work on users.
 - Checking the version for default quotas instead of trying the query misses vendors that add them to older releases.
 

@@ -1,6 +1,6 @@
 # Pool management design
 
-**Proposed for review.** Reuse the review, plan and helper path of the [dataset changes](../archive/2026-12-20-add-dataset-changes/design.md) and the [typed confirmation](../../specs/explorer-access/spec.md#requirement-typed-confirmation-for-destructive-plans) of the dataset lifecycle. Grants follow [ADR 0024](../../../docs/decisions/0024-pool-and-disk-grants.md).
+**Proposed for review.** Reuse the review, plan and helper path of the [dataset changes](../../specs/dataset-changes/spec.md) and the [typed confirmation](../../specs/explorer-access/spec.md#requirement-typed-confirmation-for-destructive-plans) of the dataset lifecycle. Grants follow [ADR 0024](../../../docs/decisions/0024-pool-and-disk-grants.md).
 
 ## Probe the native contract first
 
