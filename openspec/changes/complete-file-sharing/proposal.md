@@ -12,7 +12,7 @@ Shares, accounts and permissions work, but a new share still takes four separate
 - Create a dataset, its permissions and its share in one form with one review.
 - Preview the adoption of an external share: what Zino would write, what differs and which lines the administrator removes.
 - Change NFS versions and threads in a file of its own, and show connected NFS clients.
-- Offer three switches per SMB share: Mac clients with Time Machine, Previous Versions and guest access.
+- Offer Previous Versions, guest access and Time Machine per SMB share, and the options for Mac clients for all shares together.
 
 Not in this change: editing `smb.conf`, `/etc/exports` or `sharenfs`, snapshot schedules, printers, domain membership, and Kerberos for NFS.
 

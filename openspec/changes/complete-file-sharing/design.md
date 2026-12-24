@@ -2,14 +2,25 @@
 
 **Proposed for review.** It extends [the shares](../share-datasets/design.md) and keeps their draft, checks and owned files.
 
-## To measure first
+## Measured
 
-Nothing below is implemented before a guest has answered these. The answers replace this list.
+On 2026-12-24 with two Debian 13 guests, OpenZFS 2.3.9, Samba 4.22.11 and nfs-utils 2.8.3, the packages also on Ubuntu 26.04:
 
-- Which of `vfs_fruit`, `streams_xattr` and `catia` a Debian Samba ships without another package, and what a missing one does to the whole server.
-- Whether `shadow_copy2` finds snapshots through `.zfs/snapshot` with `snapdir=hidden`, with names of several patterns, and in a share whose dataset has mounted children.
-- Whether `nfs.conf.d` is read on all three systems, and which settings need a restart that interrupts clients.
-- What `zfs set mountpoint` does while a file is open, and which children move along.
+| Finding                                                                                                                                                                                                      | Consequence                                                                                                     |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------- |
+| `zfs set mountpoint` fails while a file or directory of the filesystem or a child is in use, and then nothing has moved.                                                                                     | Name the busy filesystem; nothing has to be undone.                                                             |
+| Children with an inherited mountpoint move along, those with their own stay. The old directory of the filesystem is removed.                                                                                 | The review lists what moves.                                                                                    |
+| OpenZFS mounts over a directory with contents, follows symlinks, accepts `..`, and gives two filesystems the same path. It creates missing parents as root with mode 0755.                                   | The helper checks all of it itself, right before the command.                                                   |
+| Debian 13 and Ubuntu 26.04 ship `shadow_copy2`, `fruit`, `streams_xattr` and `catia` in the package `samba`.                                                                                                 | No further package. An unknown module only breaks its own share, but hides the share behind "bad network name". |
+| `shadow_copy2` finds snapshots with `snapdir=hidden`, also files deleted since, and refuses to write to them.                                                                                                | `snapdir` stays as it is.                                                                                       |
+| It reads the time from the name and with one pattern per share. A name without a time, such as `before-upgrade`, never appears. A pattern without the end of the name lists a version that cannot be opened. | The form offers the patterns found among the snapshots, and says how many of them fit.                          |
+| Files in a mounted child list their versions, but none opens, even with `crossmountpoints`.                                                                                                                  | Say so in the form. A child needs a share of its own.                                                           |
+| `testparm` warns if some shares use `fruit` and others do not: macOS then behaves unpredictably.                                                                                                             | One switch for all shares of Zino, not one per share. External shares without it are named.                     |
+| Samba announces a Time Machine target itself while `avahi-daemon` runs. Without it nothing is announced.                                                                                                     | Name the missing service.                                                                                       |
+| With Debian's `map to guest = Bad User`, an unknown name becomes a guest, a wrong password of a known one is refused. Other shares stay closed to guests, and the share stays read-only.                     | `guest ok` is enough. If `map to guest` differs, say that guests are refused.                                   |
+| Files in `/etc/nfs.conf.d` count after `/etc/nfs.conf`, the last name wins. `reload` ignores versions and threads, only a restart applies them.                                                              | Compare with `nfsconf --get` after writing.                                                                     |
+| A restart takes under a second. Clients with NFS 4.2 and 3 went on writing, one with 4.0 stood still for 102 seconds.                                                                                        | The review names connected clients with NFS 4.0.                                                                |
+| Only root can read `/proc/fs/nfsd/clients`. It names address and version. NFS 3 keeps no such state; that its clients are missing is not measured yet.                                                       | The page says that NFS 3 clients are missing.                                                                   |
 
 ## Mountpoint
 
@@ -25,17 +36,15 @@ Zino never edits a foreign file. The preview shows the share as Zino would write
 
 ## NFS server
 
-`/etc/nfs.conf.d/zino.conf` holds versions and threads only. A value from another file is shown with its origin. The review warns if a restart interrupts clients. Clients come from `/proc/fs/nfsd/clients`, which only root can read, so the helper passes on the address, version and name.
+`/etc/nfs.conf.d/zino.conf` holds versions and threads only. A value from another file is shown with its origin. The review warns if a restart interrupts clients. The helper passes on the address, version and name of the connected clients.
 
 ## SMB switches
 
-| Switch            | Writes                                                          | Warning                                                                             |
-| ----------------- | --------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
-| Mac clients       | the modules for Mac metadata, optionally as Time Machine target | Existing metadata files look different afterwards; Time Machine needs a size limit. |
-| Previous Versions | `shadow_copy2` on `.zfs/snapshot`                               | Every reader of the share sees former versions, also of files deleted since.        |
-| Guest access      | `guest ok`, read-only unless chosen otherwise                   | Everyone in the network gets in without a password.                                 |
-
-Mac options affect the whole server if other shares lack them. If the measurement confirms that, the form says so.
+| Switch                      | Writes                                                          | Warning                                                                      |
+| --------------------------- | --------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| Mac clients, for all shares | the modules for Mac metadata, optionally as Time Machine target | Time Machine needs a size limit, or it fills the pool.                       |
+| Previous Versions           | `shadow_copy2` on `.zfs/snapshot`                               | Every reader of the share sees former versions, also of files deleted since. |
+| Guest access                | `guest ok`, read-only unless chosen otherwise                   | Everyone in the network gets in without a password.                          |
 
 ## Alternatives
 

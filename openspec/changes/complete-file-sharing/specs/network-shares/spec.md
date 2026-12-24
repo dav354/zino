@@ -9,13 +9,18 @@ Zino SHALL offer the snapshots of a shared filesystem as Previous Versions only 
 - **WHEN** a Windows client asks for the versions of a file that two snapshots hold
 - **THEN** it gets both with their times and cannot change them
 
+#### Scenario: Snapshots that do not fit
+
+- **WHEN** some snapshots carry no time in their name, or the filesystem has mounted children
+- **THEN** the form says that their versions do not appear
+
 ### Requirement: Mac clients
 
-Zino SHALL offer the options for Mac clients per share, and a size limit for each Time Machine target.
+Zino SHALL set the options for Mac clients for all its shares together, and require a size limit for each Time Machine target.
 
 #### Scenario: Time Machine
 
-- **WHEN** a share is a Time Machine target
+- **WHEN** a share is a Time Machine target and `avahi-daemon` runs
 - **THEN** Samba announces it with the chosen size limit
 
 ### Requirement: Guest access
@@ -44,7 +49,7 @@ Zino SHALL show the clients connected to the NFS server when a helper with the s
 #### Scenario: One client
 
 - **WHEN** a client has mounted an export
-- **THEN** the page shows its address and protocol version
+- **THEN** the page shows its address and protocol version, and says that NFS 3 clients are not listed
 
 ### Requirement: Adoption preview
 
