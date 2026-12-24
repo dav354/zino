@@ -16,6 +16,9 @@ use zino_core::dataset;
 use zino_core::query::{Query, Runner};
 use zino_core::reason::Reason;
 use zino_helper::{self as helper, DatasetOp, DatasetRequest, Grants, Listen, Payload, StopJob};
+use zino_web::pam::Account;
+use zino_web::session::{IDLE, LIFETIME};
+use zino_web::web::{App, router};
 
 const PHOTOS: &str = "demo-media/photos/raw";
 
@@ -492,6 +495,33 @@ async fn a_swap_that_cannot_be_undone_says_so() {
         ran.last().unwrap(),
         &format!("inherit -- mountpoint {PHOTOS}")
     );
+}
+
+/// Another `serve` finds a job that is over. Its next page shows what the job left behind.
+#[tokio::test]
+async fn a_page_after_the_end_of_a_job_is_not_from_before() {
+    let site = Site::open(Trouble::default()).await;
+    site.apply("/changes/rewrite", &format!("dataset={PHOTOS}"))
+        .await;
+    assert_eq!(site.ended().await, JobResult::Done);
+
+    let account = Account {
+        uid: zino_system::host::ids().0,
+        name: "alice".into(),
+    };
+    let nas = site.nas.clone();
+    let app = App::with_reader(nas.clone(), Pam, account, 8080, IDLE, LIFETIME, nas);
+    app.enable_writes(site.socket());
+    let router = router(app.clone());
+    let cookie = session(&router).await;
+    let page = async || {
+        let uri = format!("/datasets/{PHOTOS}");
+        text(&router, &uri, Some(&cookie)).await.1
+    };
+    assert!(!page().await.contains("demo-media/later"));
+    assert!(site.nas.by_hand("create -- demo-media/later"));
+    app.follow().await;
+    assert!(page().await.contains("demo-media/later"));
 }
 
 /// Hold the write lock as another change does.
