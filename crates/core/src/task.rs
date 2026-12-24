@@ -94,6 +94,9 @@ pub struct Operation {
     /// The pool or dataset it was planned for.
     pub target: String,
     pub account: String,
+    /// The native work that it starts, if any.
+    #[serde(skip)]
+    pub starts: Option<Kind>,
     pub outcome: Outcome,
     /// What went wrong; empty otherwise.
     pub note: String,
@@ -114,6 +117,19 @@ pub enum Outcome {
     /// Nobody knows whether the command ran.
     #[default]
     Unknown,
+}
+
+impl Operation {
+    /// Whether this change started `task`: the same work on the same pool, begun while the
+    /// command ran. A command that resumes paused work did not start it.
+    pub fn started(&self, task: &Task) -> bool {
+        self.outcome == Outcome::Completed
+            && self.starts == Some(task.kind)
+            && self.target == task.pool
+            && task.started_at.is_some()
+            && self.started_at <= task.started_at
+            && task.started_at <= self.ended_at
+    }
 }
 
 impl Outcome {

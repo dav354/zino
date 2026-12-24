@@ -1086,6 +1086,37 @@ async fn a_pool_review_leads_back_to_its_pool() {
 }
 
 #[tokio::test]
+async fn a_scrub_names_the_account_only_if_zino_started_it() {
+    let site = Site::open().await;
+    let (_, page) = site
+        .post("/pools/demo-backup/maintenance", "op=scrub.start")
+        .await;
+    let (status, page) = site
+        .post("/maintenance/apply", &format!("plan={}", plan_id(&page)))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    let (_, tasks) = site.get("/tasks").await;
+    let rows: Vec<_> = tasks.split("data-task=").skip(1).collect();
+    let row = |pool: &str| {
+        let target = format!(r#"<td data-field="target">{pool}</td>"#);
+        let native = |r: &&&str| r.starts_with("\"scrub-") && r.contains(&target);
+        *rows.iter().find(native).expect(pool)
+    };
+    let own = row("demo-backup");
+    assert!(
+        own.contains(r#"<span data-field="origin">Zino</span>"#),
+        "{own}"
+    );
+    assert!(
+        own.contains(r#"<span data-field="actor">alice</span>"#),
+        "{own}"
+    );
+    let foreign = row("demo-media");
+    assert!(foreign.contains(r#"<span data-field="origin">External</span>"#));
+    assert!(!foreign.contains("data-field=\"actor\""));
+}
+
+#[tokio::test]
 async fn record_sizes_end_where_the_host_does() {
     let site = Site::open().await;
     let offered = async |uri: &str| {

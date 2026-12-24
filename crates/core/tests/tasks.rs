@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use serde_json::{Value, json};
 
-use zino_core::task::{self, Kind, Origin, State, Task};
+use zino_core::task::{self, Kind, Operation, Origin, Outcome, State, Task};
 use zino_core::zpool::{Capture, ReadError};
 
 fn report() -> Value {
@@ -451,4 +451,46 @@ fn a_checkpoint_is_a_fact_of_the_pool() {
     );
     let without = task::parse(ok(pool_status("expanding"))).unwrap();
     assert_eq!(without.facts["classes"], task::Facts::default());
+}
+
+#[test]
+fn a_change_started_only_the_matching_work_that_began_with_it() {
+    let scrub = only("scrub-running", Kind::Scrub);
+    let begun = scrub.started_at.unwrap();
+    let operation = Operation {
+        id: "zino-1".into(),
+        label: "Start scrub".into(),
+        target: "tank".into(),
+        account: "alice".into(),
+        starts: Some(Kind::Scrub),
+        outcome: Outcome::Completed,
+        note: String::new(),
+        started_at: Some(begun),
+        ended_at: Some(begun),
+    };
+    assert!(operation.started(&scrub));
+    let differs = |change: fn(&mut Operation)| {
+        let mut other = operation.clone();
+        change(&mut other);
+        !other.started(&scrub)
+    };
+    assert!(differs(|o| o.outcome = Outcome::Unknown));
+    assert!(differs(|o| o.starts = Some(Kind::Trim)));
+    assert!(differs(|o| o.starts = None));
+    assert!(differs(|o| o.target = "tank2".into()));
+    // A scrub that was only resumed began earlier.
+    assert!(differs(|o| {
+        o.started_at = o.started_at.map(|at| at + 1);
+        o.ended_at = o.started_at;
+    }));
+    assert!(differs(|o| {
+        o.started_at = o.started_at.map(|at| at - 2);
+        o.ended_at = o.started_at;
+    }));
+    assert!(differs(|o| o.ended_at = None));
+    let undated = Task {
+        started_at: None,
+        ..scrub.clone()
+    };
+    assert!(!operation.started(&undated));
 }

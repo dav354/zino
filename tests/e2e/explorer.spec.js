@@ -519,7 +519,7 @@ async function checkScrub(page, id, state) {
   await expect(row).toHaveAttribute("data-task", id, { timeout: 15000 });
   await expect(row).toHaveAttribute("data-state", state, { timeout: 15000 });
   await expect(row.locator('[data-field="target"]')).toHaveText("tank");
-  await expect(row.locator('[data-field="actor"]')).toHaveText("unknown");
+  await expect(row.locator('[data-field="actor"]')).toHaveCount(0);
   return row;
 }
 

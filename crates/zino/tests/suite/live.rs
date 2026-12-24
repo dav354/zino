@@ -620,10 +620,7 @@ async fn every_page_shows_the_task_panel() {
         );
         assert!(page.contains(r#"id="task-list""#), "{path}");
         assert!(page.contains(r#"data-state="paused""#), "{path}");
-        assert!(
-            page.contains(r#"<span data-field="actor">unknown</span>"#),
-            "{path}"
-        );
+        assert!(!page.contains(r#"data-field="actor""#), "{path}");
         assert!(
             page.contains(r#"<span data-field="rate">unknown</span>"#),
             "{path}"

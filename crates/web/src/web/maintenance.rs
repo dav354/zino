@@ -171,7 +171,8 @@ async fn run<R: Runner, V: Verifier>(
         }
     };
     let label = plan.op.label(&plan.expect);
-    let operation = app.hub.begin(label, &plan.pool, &app.account.name);
+    let starts = plan.op.starts();
+    let operation = app.hub.begin(label, &plan.pool, &app.account.name, starts);
     let applied = workflow::apply(&plan, &app.runner, &session.socket, None).await;
     let result = applied.result.as_ref();
     let (state, note) = problem::outcome(result, Kind::Maintenance, &plan.pool);

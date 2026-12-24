@@ -204,7 +204,7 @@ async fn run<R: Runner, V: Verifier>(
         }
     };
     // A job reports itself; only a change that ends with this request is an operation.
-    let begin = |label: &str| app.hub.begin(label, &dataset, &app.account.name);
+    let begin = |label: &str| app.hub.begin(label, &dataset, &app.account.name, None);
     let operation = match work {
         Work::Files(review) => {
             let snapshot = review.snapshot.clone().map(Work::Snapshot);

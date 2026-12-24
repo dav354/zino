@@ -139,7 +139,6 @@ scrub-5381206763181087289-1797626685
   kind       scrub
   state      running
   origin     external
-  actor      unknown
   ...
 2026-12-19T20:45:10Z  scrub-5381206763181087289-1797626685  running -> paused
 ```

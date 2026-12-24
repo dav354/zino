@@ -213,7 +213,7 @@ test("properties change together in one dialog with a live command", async ({
     .filter({ hasText: "Change atime and quota" });
   await expect(result.locator('[data-field="target"]')).toHaveText(media);
   await expect(result).toHaveAttribute("data-state", "completed");
-  await expect(result).toContainText("Zino, account alice");
+  await expect(result).toContainText("Zino (alice)");
   await page.keyboard.press("Escape");
   await expect(page.locator('tr[data-property="quota"]')).toContainText(
     "500.0 GiB",
@@ -302,7 +302,7 @@ test("the menu and a snapshot lead to reviewed actions", async ({
     other
       .locator('[data-task^="zino-"][data-state="completed"]')
       .filter({ hasText: "Snapshot @menu" }),
-  ).toContainText("Zino, account alice");
+  ).toContainText("Zino (alice)");
   await page.keyboard.press("Escape");
   await page.getByRole("link", { name: /^Snapshots/ }).click();
   await page

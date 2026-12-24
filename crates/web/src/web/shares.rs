@@ -287,7 +287,7 @@ async fn run<R: Runner, V: Verifier>(
             plan.name.as_str(),
         ),
     };
-    let operation = app.hub.begin(label, target, &app.account.name);
+    let operation = app.hub.begin(label, target, &app.account.name, None);
     let mut applied = workflow::apply(&pending, &app.runner, &session.socket, password).await;
     if let Pending::Shares(plan) = &pending {
         plan.applied(&app.draft, applied.completed);

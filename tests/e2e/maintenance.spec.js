@@ -47,7 +47,7 @@ test("plain forms control a scrub and reject a plan made stale over SSH", async 
   await expect(page.locator('[data-task][data-state="running"]')).toHaveCount(
     1,
   );
-  await expect(row.locator('[data-field="origin"]')).toHaveText("External");
+  await expect(row.locator("td").nth(3)).toHaveText("Zino (alice)");
   await review(page, row, "Pause scrub", "scrub -p");
   checkScan(await apply(page, "Pause scrub"), "paused", id);
   await expect(row).toHaveAttribute("data-state", "paused");

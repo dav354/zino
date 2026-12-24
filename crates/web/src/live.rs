@@ -17,7 +17,7 @@ use crate::locked;
 use zino_core::change::Job;
 use zino_core::format::rfc3339;
 use zino_core::query::{Query, Runner};
-use zino_core::task::{self, Facts, Operation, Outcome, Reading, State, Task};
+use zino_core::task::{self, Facts, Kind, Operation, Outcome, Reading, State, Task};
 use zino_core::zpool::ReadError;
 use zino_system::metrics::unix_now;
 
@@ -157,7 +157,14 @@ impl Hub {
     }
 
     /// Record that `account` applied a change. The result follows through the guard.
-    pub(crate) fn begin(self: &Arc<Self>, label: &str, target: &str, account: &str) -> Underway {
+    /// `starts` names the native work that it starts.
+    pub(crate) fn begin(
+        self: &Arc<Self>,
+        label: &str,
+        target: &str,
+        account: &str,
+        starts: Option<Kind>,
+    ) -> Underway {
         let mut inner = self.lock();
         inner.started += 1;
         let operation = Operation {
@@ -165,6 +172,7 @@ impl Hub {
             label: capitalized(label),
             target: target.into(),
             account: account.into(),
+            starts,
             outcome: Outcome::Running,
             note: String::new(),
             started_at: Some(unix_now()),
@@ -187,6 +195,7 @@ impl Hub {
             label: capitalized(label),
             target: job.work.dataset.name.clone(),
             account,
+            starts: None,
             outcome,
             note,
             started_at: Some(job.id / 1000),
@@ -438,16 +447,16 @@ mod tests {
     #[test]
     fn an_abandoned_change_ends_unknown_and_old_ones_make_room() {
         let hub = Arc::new(Hub::default());
-        drop(hub.begin("snapshot tank@a", "tank", "alice"));
+        drop(hub.begin("snapshot tank@a", "tank", "alice", None));
         let only = &hub.operations()[0];
         assert_eq!(
             (only.label.as_str(), only.outcome),
             ("Snapshot tank@a", Outcome::Unknown)
         );
         assert!(only.ended_at.is_some());
-        let displaced = hub.begin("destroy tank/a", "tank/a", "alice");
+        let displaced = hub.begin("destroy tank/a", "tank/a", "alice", None);
         for _ in 0..OPERATIONS {
-            hub.begin("start", "tank", "alice")
+            hub.begin("start", "tank", "alice", None)
                 .finish(Outcome::Completed, String::new());
         }
         displaced.finish(Outcome::Completed, String::new());

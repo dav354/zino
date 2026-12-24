@@ -31,10 +31,10 @@
         <td data-field="kind">{{ task.kind }}</td>
         <td data-field="target">{{ task.target }}</td>
         <td>
-          <span data-field="origin">{{ task.origin }}</span
-          ><span class="muted"
-            >, account <span data-field="actor">{{ task.actor }}</span></span
-          >
+          <span data-field="origin">{{ task.origin }}</span>
+          {% if !task.actor.is_empty() %}<span class="muted"
+            >(<span data-field="actor">{{ task.actor }}</span>)</span
+          >{% endif %}
         </td>
         <td>
           <span data-field="state" class="{{ task.class }}"

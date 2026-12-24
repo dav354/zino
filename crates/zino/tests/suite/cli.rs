@@ -141,7 +141,6 @@ async fn tasks_without_the_journal_still_show_the_scrub() {
         "  kind       scrub",
         "  state      running",
         "  origin     external",
-        "  actor      unknown",
         "  rate       unknown",
     ] {
         assert!(out.contains(line), "{line}: {out}");

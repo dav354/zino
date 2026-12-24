@@ -40,6 +40,7 @@ pub(super) struct TaskRow {
     pub(super) id: String,
     pub(super) started: String,
     pub(super) origin: String,
+    /// Who did it, where Zino knows; empty otherwise.
     pub(super) actor: String,
     pub(super) target: String,
     pub(super) kind: String,
@@ -79,7 +80,12 @@ fn joined<const N: usize>(parts: [&str; N]) -> String {
 }
 
 impl TaskRow {
-    fn new(task: &Task, writes: bool) -> Self {
+    fn new(task: &Task, operations: &[Operation], writes: bool) -> Self {
+        // Native state names nobody; only a change of this server can (ADR 0016).
+        let own = match task.origin {
+            Origin::Unit(_) => None,
+            Origin::External | Origin::Unknown => operations.iter().find(|o| o.started(task)),
+        };
         let percent = match task.total_bytes {
             0 => String::new(),
             total => format!(
@@ -110,12 +116,13 @@ impl TaskRow {
         Self {
             id: task.id.clone(),
             started: started(task.started_at),
-            origin: match &task.origin {
-                Origin::Unit(unit) => unit.clone(),
-                Origin::External => "External".into(),
-                Origin::Unknown => UNKNOWN.into(),
+            origin: match (&task.origin, own) {
+                (Origin::Unit(unit), _) => unit.clone(),
+                (_, Some(_)) => "Zino".into(),
+                (Origin::External, None) => "External".into(),
+                (Origin::Unknown, None) => UNKNOWN.into(),
             },
-            actor: UNKNOWN.into(),
+            actor: own.map(|o| o.account.clone()).unwrap_or_default(),
             target: task.pool.clone(),
             kind: kind_name(task.kind).into(),
             progress,
@@ -292,7 +299,7 @@ impl Panel {
         let mut native: Vec<_> = tasks.iter().collect();
         native.sort_by_key(|t| Reverse(t.started_at));
         let work = native.iter().map(|t| {
-            let row = TaskRow::new(t, writes && error.is_none());
+            let row = TaskRow::new(t, operations, writes && error.is_none());
             (t.state.is_active(), t.started_at, row)
         });
         let changes = operations.iter().rev().map(|o| {
