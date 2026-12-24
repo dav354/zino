@@ -4,7 +4,7 @@ use crate::common::{ok, share_probe};
 use zino_core::dataset;
 use zino_core::query::{Query, Run, Runner};
 use zino_core::share::{
-    EXPORTS, Files, OWN_EXPORTS, Origin, Protocol, Servers, Share, State, observe,
+    EXPORTS, Files, OWN_EXPORTS, Origin, Protocol, Servers, Share, State, nfsd_runs, observe,
 };
 
 /// The guest while the servers ran, after changes past them, or with both stopped.
@@ -40,7 +40,7 @@ impl Runner for Guest {
             active: Ok(self.text("active")),
             own_shares: Ok(self.text("zino-samba")),
             smbd_runs: share_probe(&format!("{}-smbd", self.0))["exit"] == 0,
-            nfsd_runs: self.0 != "stopped",
+            nfsd_runs: nfsd_runs(&self.text("nfsd")),
         }
     }
 }

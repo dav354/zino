@@ -73,10 +73,7 @@ impl Runner for OpenZfs {
             active: text(Path::new(share::ACTIVE_EXPORTS)),
             own_shares: text(Path::new(share::OWN_SHARES)),
             smbd_runs: Path::new(share::SMBD_PID).exists(),
-            nfsd_runs: text(Path::new(share::NFSD)).is_ok_and(|text| {
-                let threads = text.lines().find_map(|line| line.strip_prefix("th "));
-                threads.is_some_and(|threads| !threads.starts_with("0 "))
-            }),
+            nfsd_runs: text(Path::new(share::NFSD)).is_ok_and(|text| share::nfsd_runs(&text)),
         });
         read.await.unwrap_or_default()
     }

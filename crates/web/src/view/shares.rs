@@ -35,6 +35,7 @@ pub(super) struct Table {
 fn origin(share: &Share) -> String {
     match (share.origin, &share.file, share.protocol) {
         (Origin::Managed, ..) => "Zino".into(),
+        (Origin::Edited, ..) => "Zino, changed by hand".into(),
         (Origin::OpenZfs, _, Protocol::Nfs) => "sharenfs".into(),
         (Origin::OpenZfs, _, Protocol::Smb) => "sharesmb".into(),
         (Origin::External, Some(file), _) => file.clone(),

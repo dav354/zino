@@ -1,6 +1,6 @@
 //! Exports as `exports(5)` writes them, in the saved files and in the server's own table.
 
-use super::{Access, OWN_EXPORTS, Origin, Protocol, Share, State, ZFS_EXPORTS, words};
+use super::{Access, OWN_EXPORTS, Origin, Protocol, Share, State, ZFS_EXPORTS, own_exports, words};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Client {
@@ -149,6 +149,7 @@ pub(super) fn offered(
 /// The saved exports with their state, then those that only the server knows.
 pub(super) fn shares(saved: &[(String, String)], active: &str) -> Vec<Share> {
     let active = flat(parse(active));
+    let edited = own_exports(saved).is_none();
     let files: Vec<_> = saved
         .iter()
         .flat_map(|(file, text)| parse(text).into_iter().map(move |e| (file.as_str(), e)))
@@ -179,6 +180,7 @@ pub(super) fn shares(saved: &[(String, String)], active: &str) -> Vec<Share> {
             clients,
             match *file {
                 _ if twice => Origin::Conflict,
+                OWN_EXPORTS if edited => Origin::Edited,
                 OWN_EXPORTS => Origin::Managed,
                 ZFS_EXPORTS => Origin::OpenZfs,
                 _ => Origin::External,

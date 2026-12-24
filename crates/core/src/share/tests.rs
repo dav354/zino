@@ -33,7 +33,10 @@ const ETAB: &str = "\
 /srv/media\t10.99.0.0/16(rw,sync,wdelay,hide,nocrossmnt,secure,root_squash,no_all_squash,no_subtree_check,secure_locks,acl,no_pnfs,mountpoint,anonuid=65534,anongid=65534,sec=sys,rw,secure,root_squash,no_all_squash)
 /srv/with\\040space\t*(ro,sync,wdelay,hide,nocrossmnt,secure,root_squash,no_all_squash,no_subtree_check,secure_locks,acl,no_pnfs,anonuid=65534,anongid=65534,sec=sys,ro,secure,root_squash,no_all_squash)
 ";
-const MEDIA: &str = "/srv/media 10.20.0.0/24(ro,sync,no_subtree_check,mountpoint) 10.99.0.0/16(rw,sync,no_subtree_check,mountpoint)\n";
+const MEDIA: &str = "\
+# Written by Zino. It does not touch this file after a change by hand.
+/srv/media 10.20.0.0/24(ro,sync,root_squash,sec=sys,no_subtree_check,mountpoint) 10.99.0.0/16(rw,sync,root_squash,sec=sys,no_subtree_check,mountpoint)
+";
 
 #[test]
 fn exports_are_compared_with_what_the_server_offers() {
@@ -65,6 +68,20 @@ fn exports_are_compared_with_what_the_server_offers() {
         access(media),
         [("10.20.0.0/24", false), ("10.99.0.0/16", true)]
     );
+}
+
+#[test]
+fn a_hand_edit_of_the_own_file_is_not_called_managed() {
+    let edited = MEDIA.replace("(ro,sync", "(ro,insecure,sync");
+    let shares = nfs::shares(&saved(&[(OWN_EXPORTS, &edited)]), ETAB);
+    assert_eq!(shares[0].origin, Origin::Edited);
+}
+
+#[test]
+fn the_number_of_threads_tells_whether_the_server_runs() {
+    assert!(nfsd_runs("rc 0 0 0\nth 16 0 0.000\n"));
+    assert!(!nfsd_runs("rc 0 0 0\nth 0 0 0.000\n"));
+    assert!(!nfsd_runs(""));
 }
 
 #[test]

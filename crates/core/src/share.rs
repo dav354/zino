@@ -25,7 +25,7 @@ pub const OWN_EXPORTS: &str = "/etc/exports.d/zino.exports";
 pub const OWN_SHARES: &str = "/etc/samba/zino.conf";
 /// Exists while Samba runs.
 pub const SMBD_PID: &str = "/run/samba/smbd.pid";
-/// Its `th` line starts with the number of server threads.
+/// The statistics of the NFS server.
 pub const NFSD: &str = "/proc/net/rpc/nfsd";
 /// Written by OpenZFS from `sharenfs`.
 const ZFS_EXPORTS: &str = "/etc/exports.d/zfs.exports";
@@ -41,6 +41,12 @@ impl Servers {
     pub fn any(self) -> bool {
         self.smb || self.nfs
     }
+}
+
+/// Whether the statistics of the NFS server count any threads.
+pub fn nfsd_runs(statistics: &str) -> bool {
+    let threads = statistics.lines().find_map(|line| line.strip_prefix("th "));
+    threads.is_some_and(|threads| !threads.starts_with("0 "))
 }
 
 /// The files that define shares, as text.
@@ -85,6 +91,8 @@ pub enum Origin {
     External,
     /// Zino's file and another one define the same share.
     Conflict,
+    /// In Zino's file, which holds something that Zino does not write.
+    Edited,
 }
 
 /// Whether the server offers what is saved.

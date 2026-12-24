@@ -14,7 +14,7 @@ def check_report(report):
         equal([p["exports-root"]["exit"], p.out("exports-root")], [0, ""])
         assert "Permission denied" in p.err("exports-root")
         for phase in PHASES:
-            for name in ("exports", "zfs-exports", "zino-exports", "active"):
+            for name in ("exports", "zfs-exports", "zino-exports", "active", "nfsd"):
                 p.succeed(f"{phase}-{name}")
             for name in ("samba", "zino-samba", "datasets", "sharing"):
                 assert p[f"{phase}-{name}"]["exit"] == 0
@@ -39,6 +39,12 @@ def check_report(report):
     with expect("stopping the servers clears the table and the process ID"):
         equal(active("stopped"), [])
         equal([p[f"{phase}-smbd"]["exit"] for phase in PHASES], [0, 0, 1])
+
+    with expect("the statistics count no thread of a stopped server"):
+        # They outlive it, so their presence says nothing.
+        lines = [p.out(f"{phase}-nfsd").splitlines() for phase in PHASES]
+        threads = [line for found in lines for line in found if line.startswith("th ")]
+        equal([line.split()[1] == "0" for line in threads], [False, False, True])
 
     with expect("testparm merges the included file and does not list sharesmb"):
         merged = p.out("running-samba")

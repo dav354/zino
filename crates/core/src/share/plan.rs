@@ -408,7 +408,7 @@ fn foreign(saved: &[(String, String)], active: &str) -> (Vec<String>, Vec<String
         let clients: Vec<_> = share.access.iter().map(|a| a.who.as_str()).collect();
         let clients = clients.join(", ");
         match (share.origin, share.state, &share.file) {
-            (Origin::Managed, ..) => {}
+            (Origin::Managed | Origin::Edited, ..) => {}
             (_, State::Inactive, Some(file)) => {
                 activated.push(format!("{} for {clients}, from {file}", share.path));
             }
