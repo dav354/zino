@@ -30,11 +30,11 @@ async fn main() {
         _ => panic!("unknown access scenario"),
     };
     let account = invoking_account().unwrap();
+    let mut form = format!("user={}&password=", account.name);
     let app = router(App::with_timeouts(
         NoStorage, Pam, account, 8080, idle, lifetime,
     ));
     let request = || Request::builder().header(header::HOST, "127.0.0.1:8080");
-    let mut form = String::from("password=");
     // The guest generates hexadecimal passwords, already safe as form data.
     assert!(stdin().read_line(&mut form).unwrap() > 0);
     assert_eq!(form.pop(), Some('\n'));

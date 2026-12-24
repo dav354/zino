@@ -19,7 +19,6 @@ use zino_core::query::Runner;
 #[template(path = "login.html")]
 struct LoginPage<'a> {
     host: &'a str,
-    user: &'a str,
     read_only: bool,
     error: Option<&'a str>,
 }
@@ -35,7 +34,6 @@ pub(super) async fn login_page<R: Runner, V: Verifier>(
         StatusCode::OK,
         &LoginPage {
             host: &app.host,
-            user: &app.account.name,
             read_only: app.writes.get().is_none(),
             error: None,
         },
@@ -51,6 +49,9 @@ const DENIAL: Duration = Duration::from_secs(2);
 
 #[derive(Deserialize)]
 pub(super) struct LoginForm {
+    /// Missing counts as wrong.
+    #[serde(default)]
+    user: String,
     password: String,
 }
 
@@ -58,8 +59,12 @@ pub(super) async fn login<R: Runner, V: Verifier>(
     State(app): State<Arc<App<R, V>>>,
     Form(form): Form<LoginForm>,
 ) -> Response {
-    let password = Password::from(form.password);
-    let user = &app.account.name;
+    let mut password = Password::from(form.password);
+    // A wrong name takes the way of a wrong password, so neither text nor time tells which it was.
+    let known = form.user == app.account.name;
+    if !known {
+        password.spoil();
+    }
     let read_only = app.writes.get().is_none();
     let turn = tokio::time::timeout(QUEUE, app.signing_in.clone().lock_owned());
     let Ok(checking) = turn.await else {
@@ -70,7 +75,6 @@ pub(super) async fn login<R: Runner, V: Verifier>(
             StatusCode::TOO_MANY_REQUESTS,
             &LoginPage {
                 host: &app.host,
-                user,
                 read_only,
                 error,
             },
@@ -81,7 +85,8 @@ pub(super) async fn login<R: Runner, V: Verifier>(
         // Released when PAM is done, even if this client has gone away.
         let _checking = checking;
         let started = Instant::now();
-        let result = worker.verifier.verify(&worker.account, password);
+        let verified = worker.verifier.verify(&worker.account, password);
+        let result = verified.and_then(|()| known.then_some(()).ok_or(LoginError::Rejected));
         if result.is_err() {
             std::thread::sleep(DENIAL.saturating_sub(started.elapsed()));
         }
@@ -118,7 +123,6 @@ pub(super) async fn login<R: Runner, V: Verifier>(
                 StatusCode::SERVICE_UNAVAILABLE,
                 &LoginPage {
                     host: &app.host,
-                    user,
                     read_only,
                     error,
                 },
@@ -130,7 +134,6 @@ pub(super) async fn login<R: Runner, V: Verifier>(
                 StatusCode::UNAUTHORIZED,
                 &LoginPage {
                     host: &app.host,
-                    user,
                     read_only,
                     error: Some("Sign-in failed."),
                 },

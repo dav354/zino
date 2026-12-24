@@ -24,7 +24,7 @@ Login      alice via PAM (service login)
 Install    none
 ```
 
-Run it as an existing unprivileged account and sign in with that account's Linux password. `--port` accepts 1 to 65535. Open the address locally or through an SSH tunnel; never expose the plain HTTP form on the LAN. Ctrl-C ends the interface and its sessions. Close the tunnel as well: another account on the host could now take the port and show a copied sign-in page.
+Run it as an existing unprivileged account and sign in with that account's name and Linux password. `--port` accepts 1 to 65535. Open the address locally or through an SSH tunnel; never expose the plain HTTP form on the LAN. Ctrl-C ends the interface and its sessions. Close the tunnel as well: another account on the host could now take the port and show a copied sign-in page.
 
 With `--read-only`, the server rejects every change, even while a helper runs.
 

@@ -15,10 +15,13 @@ endblock %} {% block content %}
       <label for="user">User name</label>
       <input
         id="user"
-        value="{{ user }}"
+        name="user"
         autocomplete="username"
+        autocapitalize="off"
+        spellcheck="false"
         aria-describedby="account"
-        readonly
+        required
+        autofocus
       />
       <label for="password">Password</label>
       <input
@@ -27,7 +30,6 @@ endblock %} {% block content %}
         name="password"
         autocomplete="current-password"
         required
-        autofocus
       />
     </div>
     <div class="foot">

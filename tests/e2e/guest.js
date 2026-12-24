@@ -36,6 +36,7 @@ function iec(text) {
 
 async function signIn(page) {
   await page.goto("/login");
+  await page.getByLabel("User name").fill(user);
   await page.getByLabel("Password").fill(password);
   await page.getByRole("button", { name: "Sign in" }).click();
   await expect(page).toHaveURL(/\/$/);

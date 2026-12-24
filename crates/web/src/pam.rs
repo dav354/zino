@@ -117,6 +117,13 @@ impl Password {
     pub fn as_bytes(&self) -> &[u8] {
         &self.0.0
     }
+
+    /// Change every byte, so that PAM refuses it like any other wrong password.
+    pub(crate) fn spoil(&mut self) {
+        for byte in self.0.0.iter_mut().filter(|byte| **byte != 0) {
+            *byte = *byte % 255 + 1;
+        }
+    }
 }
 
 /// Check process privileges without consulting NSS or PAM.

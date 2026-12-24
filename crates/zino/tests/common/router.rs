@@ -33,7 +33,7 @@ pub fn request(method: Method, uri: &str, cookie: Option<&str>) -> Request<Body>
     }
     let body = if uri == "/login" {
         builder = builder.header(header::CONTENT_TYPE, "application/x-www-form-urlencoded");
-        Body::from("password=correct")
+        Body::from("user=alice&password=correct")
     } else {
         Body::empty()
     };

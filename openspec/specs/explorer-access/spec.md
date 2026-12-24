@@ -20,6 +20,11 @@ The manual explorer SHALL use a local-only listener, require successful PAM auth
 - **WHEN** PAM is unavailable, the account is locked, credentials are wrong or the authenticated user is not authorized
 - **THEN** host data remains inaccessible, no fallback account is created and diagnostics contain no credentials
 
+#### Scenario: Wrong user name
+
+- **WHEN** someone signs in with another user name and any password
+- **THEN** the answer and its delay are those of a wrong password, and no page names the account before a sign-in
+
 #### Scenario: Expired or missing session
 
 - **WHEN** a browser or API client requests real inventory without a valid session, after expiry or after logout

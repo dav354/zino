@@ -90,8 +90,12 @@ impl Harness {
     }
 
     async fn login(&self, password: &str) -> Reply {
-        let body = format!("password={password}");
-        self.send(request(Method::POST, "/login", None, Some(&body)))
+        self.sign_in(&format!("user=alice&password={password}"))
+            .await
+    }
+
+    async fn sign_in(&self, form: &str) -> Reply {
+        self.send(request(Method::POST, "/login", None, Some(form)))
             .await
     }
 
@@ -661,7 +665,7 @@ async fn anonymous_requests_see_no_inventory_and_run_nothing() {
     assert_eq!(page.status, StatusCode::SEE_OTHER);
     assert_eq!(page.headers[header::LOCATION], "/login");
     let login = h.get("/login", None).await;
-    assert!(login.body.contains(r#"value="alice""#));
+    assert!(login.body.contains(r#"name="user""#) && !login.body.contains("alice"));
     let api = h.get("/api/v1/pools", None).await;
     assert_eq!(api.status, StatusCode::UNAUTHORIZED);
     assert_eq!(
@@ -687,6 +691,27 @@ async fn wrong_and_unavailable_logins_create_no_session() {
     }
     assert_eq!(h.verifications.load(Ordering::SeqCst), 2);
     assert!(h.recorder.calls().is_empty());
+}
+
+#[tokio::test]
+async fn a_wrong_name_is_refused_like_a_wrong_password() {
+    let h = Harness::new(ok(LIST));
+    let wrong = h.login("wrong").await;
+    assert!(!wrong.body.contains("alice"));
+    // PAM checks a changed password then; `bnqqdbs` is what changes to `correct`.
+    for form in [
+        "user=mallory&password=correct",
+        "user=&password=correct",
+        "password=correct",
+        "user=Alice&password=correct",
+        "user=mallory&password=bnqqdbs",
+    ] {
+        let reply = h.sign_in(form).await;
+        assert_eq!((reply.status, &reply.body), (wrong.status, &wrong.body));
+        assert!(!reply.headers.contains_key(header::SET_COOKIE), "{form}");
+    }
+    // Every attempt asked PAM once and waited as long as any refusal.
+    assert_eq!(h.verifications.load(Ordering::SeqCst), 6);
 }
 
 #[tokio::test]
@@ -852,14 +877,24 @@ async fn foreign_hosts_and_origins_are_refused() {
     );
 
     let before = h.verifications.load(Ordering::SeqCst);
-    let mut cross = request(Method::POST, "/login", None, Some("password=correct"));
+    let mut cross = request(
+        Method::POST,
+        "/login",
+        None,
+        Some("user=alice&password=correct"),
+    );
     cross
         .headers_mut()
         .insert(header::ORIGIN, "http://evil.example".parse().unwrap());
     assert_eq!(h.send(cross).await.status, StatusCode::FORBIDDEN);
     assert_eq!(h.verifications.load(Ordering::SeqCst), before);
 
-    let mut same = request(Method::POST, "/login", None, Some("password=correct"));
+    let mut same = request(
+        Method::POST,
+        "/login",
+        None,
+        Some("user=alice&password=correct"),
+    );
     same.headers_mut()
         .insert(header::ORIGIN, format!("http://{HOST}").parse().unwrap());
     assert_eq!(h.send(same).await.status, StatusCode::SEE_OTHER);
@@ -966,7 +1001,14 @@ async fn a_sign_in_waits_for_its_turn_but_never_forever() {
         IDLE,
         LIFETIME,
     );
-    let login = || request(Method::POST, "/login", None, Some("password=correct"));
+    let login = || {
+        request(
+            Method::POST,
+            "/login",
+            None,
+            Some("user=alice&password=correct"),
+        )
+    };
     let first = tokio::spawn(router(app.clone()).oneshot(login()));
     let checking = tokio::task::spawn_blocking(move || {
         checking.recv().unwrap();

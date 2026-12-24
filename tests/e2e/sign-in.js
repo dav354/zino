@@ -5,7 +5,7 @@ module.exports = async (config) => {
   const { baseURL, storageState } = config.projects[0].use;
   const context = await request.newContext({ baseURL });
   const reply = await context.post("/login", {
-    form: { password: "correct" },
+    form: { user: "alice", password: "correct" },
     maxRedirects: 0,
   });
   if (reply.status() !== 303) throw new Error(`login: ${reply.status()}`);

@@ -225,10 +225,6 @@ body.plain {
   gap: 0.625rem 1rem;
   padding: 1.125rem 0.75rem;
 }
-.window input[readonly] {
-  background: none;
-  border-color: transparent;
-}
 .window .foot {
   display: flex;
   justify-content: space-between;

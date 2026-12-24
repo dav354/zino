@@ -8,7 +8,7 @@
 
 ## Decision
 
-- Accept exactly one identity in `serve`: the account from the process's real UID, resolved through NSS at startup. Ignore `$USER`, `$LOGNAME` and the submitted user name for identity. Refuse to start as root.
+- Accept exactly one identity in `serve`: the account from the process's real UID, resolved through NSS at startup. Ignore `$USER` and `$LOGNAME`. The submitted user name never selects an account: any other name is refused like a wrong password, after the same PAM check, so the page does not name the account. Refuse to start as root.
 - Use the existing `login` PAM service. Its `pam_nologin` check honours a host-wide login block and its failure delay slows guessing. Never fall back to another service or to an unauthenticated mode.
 - Grant a session only when `pam_authenticate` and `pam_acct_mgmt` both return `PAM_SUCCESS`. Treat every other result, including a required password change, as a denial. Reject an empty password before calling PAM. Do not open PAM sessions or change credentials.
 - Run PAM calls off the async runtime, one at a time. Return the same generic message for every denial. Never log, echo or store the password; zero the buffer after use.

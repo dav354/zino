@@ -97,7 +97,7 @@ mount --bind hanging /etc/pam.d/login
 setpriv --reuid=alice --regid=alice --init-groups env -u SUDO_UID zino serve --read-only &
 server=$!
 sleep 1
-curl --silent --max-time 2 --data password=example http://127.0.0.1:8080/login || test $? = 28
+curl --silent --max-time 2 --data 'user=alice&password=example' http://127.0.0.1:8080/login || test $? = 28
 pgrep -u alice -x sleep
 kill -TERM $server
 wait $server

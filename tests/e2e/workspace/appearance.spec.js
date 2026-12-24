@@ -189,6 +189,17 @@ test("without scripts the system appearance applies and no choice is offered", a
 
 // Any refused style or script and any uncaught error fails the test that saw it.
 
+test("the sign-in page starts in an empty name", async ({ browser }) => {
+  const context = await browser.newContext({ storageState: undefined });
+  const page = await context.newPage();
+  await page.goto("/login");
+  const name = page.getByLabel("User name");
+  await expect(name).toBeFocused();
+  await expect(name).toHaveValue("");
+  await expect(name).toHaveAttribute("autocomplete", "username");
+  await context.close();
+});
+
 test("the tab icon is readable in light and dark tabs", async ({ page }) => {
   await page.goto("/login");
   const href = await page.locator('link[rel="icon"]').getAttribute("href");
