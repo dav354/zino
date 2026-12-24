@@ -16,9 +16,10 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
+use super::exports::Exports;
 use metrics::smart;
 use seed::seed;
-use zino_core::change::{Passphrase, Setting};
+use zino_core::change::{Owner, Passphrase, Setting};
 use zino_core::query::{Query, Run, Runner};
 use zino_core::reason::Reason;
 use zino_core::share::{Files, Servers};
@@ -48,6 +49,7 @@ struct State {
     trouble: Trouble,
     /// Whether the pools of [`drives`] are there too.
     drives: bool,
+    exports: Exports,
     /// Every `zfs` command and every work on files, in order.
     ran: Vec<String>,
 }
@@ -96,6 +98,7 @@ struct Entry {
     /// Set on an encryption root: whether its key is loaded.
     key: Option<bool>,
     origin: Option<String>,
+    owner: Owner,
     snapshots: BTreeMap<String, Snapshot>,
 }
 
@@ -124,7 +127,11 @@ impl Runner for Nas {
     }
 
     async fn share_files(&self) -> Files {
-        shares::files()
+        self.state().exports.files.clone()
+    }
+
+    async fn owner(&self, path: String) -> Result<Owner, ReadError> {
+        self.state().owner(&path).ok_or(ReadError::Unavailable)
     }
 }
 
@@ -145,6 +152,28 @@ impl Root for Nas {
 
     async fn read(&self, query: Query) -> Run {
         self.state().answer(&query)
+    }
+
+    async fn share_files(&self) -> Files {
+        Runner::share_files(self).await
+    }
+
+    async fn replace_exports(&self, text: Option<String>) -> bool {
+        self.state().exports.replace(text)
+    }
+
+    async fn load_exports(&self, _: &Writing) -> bool {
+        self.state().exports.load()
+    }
+
+    async fn set_owner(&self, place: Mounted, before: Owner, after: Owner) -> Result<(), Reason> {
+        let mut state = self.state();
+        let entry = state.datasets.get_mut(&place.dataset).unwrap();
+        if entry.owner != before {
+            return Err(Reason::Stale);
+        }
+        entry.owner = after;
+        Ok(())
     }
 
     fn private_directory(&self, job: u64) -> Result<String, Reason> {
@@ -207,7 +236,7 @@ pub async fn open_with(
         operator: uid,
         directory_owner: uid,
         read_only: false,
-        grants: Grants::dataset(grant),
+        grants: Grants::dataset(grant).with_shares(true),
     };
     let account = Account {
         uid,
@@ -251,6 +280,11 @@ impl Nas {
         self.state().zfs(&args)
     }
 
+    /// Look at the NFS server, or change it as another terminal would.
+    pub fn exports<T>(&self, with: impl FnOnce(&mut Exports) -> T) -> T {
+        with(&mut self.state().exports)
+    }
+
     fn state(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(|p| p.into_inner())
     }
@@ -267,6 +301,7 @@ impl Default for Nas {
                 ..Trouble::default()
             },
             drives: false,
+            exports: shares::exports(),
             ran: Vec::new(),
             scrubs: BTreeMap::from([
                 (

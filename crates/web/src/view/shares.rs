@@ -6,9 +6,9 @@ use axum::response::Response;
 
 use super::dataset::Tab;
 use super::nav::{Branch, State, nav};
-use super::{Frame, notice, page, unreadable};
+use super::{Frame, href, notice, page, unreadable};
 use zino_core::discovery::Discovery;
-use zino_core::share::{self, Origin, Protocol, Share, Shares};
+use zino_core::share::{self, Origin, Protocol, Servers, Share, Shares};
 
 struct Row {
     path: String,
@@ -20,6 +20,9 @@ struct Row {
     access: String,
     origin: String,
     state: State,
+    /// The form for it, and the path whose export can end.
+    edit: Option<String>,
+    remove: Option<String>,
 }
 
 /// The table, whose column for the dataset is left out on its own page.
@@ -29,12 +32,20 @@ pub(super) struct Table {
     rows: Vec<Row>,
     notes: Vec<String>,
     datasets: bool,
+    /// Whether any row can change.
+    changes: bool,
     empty: &'static str,
+    /// New exports and the owner of the top directory, for the page of a dataset.
+    export: Option<String>,
+    directory: Option<String>,
+    /// Why nothing can change here.
+    denied: Option<String>,
 }
 
 fn origin(share: &Share) -> String {
     match (share.origin, &share.file, share.protocol) {
         (Origin::Managed, ..) => "Zino".into(),
+        (Origin::Edited, ..) => "Zino, changed by hand".into(),
         (Origin::OpenZfs, _, Protocol::Nfs) => "sharenfs".into(),
         (Origin::OpenZfs, _, Protocol::Smb) => "sharesmb".into(),
         (Origin::External, Some(file), _) => file.clone(),
@@ -79,10 +90,18 @@ fn access(share: &Share) -> String {
 
 impl Table {
     /// Every share, or those of `dataset`.
-    pub(super) fn new(shares: &Shares, dataset: Option<&str>) -> Self {
+    pub(super) fn new(
+        shares: &Shares,
+        dataset: Option<&str>,
+        servers: Servers,
+        change: &Result<(), String>,
+    ) -> Self {
         let wanted = |share: &&Share| {
             let holder = share.dataset.as_ref().map(|(name, _)| name.as_str());
             dataset.is_none() || holder == dataset
+        };
+        let managed = |share: &Share| {
+            change.is_ok() && share.protocol == Protocol::Nfs && share.origin == Origin::Managed
         };
         let rows = shares.shares.iter().filter(wanted).map(|share| Row {
             path: match (share.path.as_str(), share.name.as_str()) {
@@ -105,10 +124,26 @@ impl Table {
             access: access(share),
             origin: origin(share),
             state: state(share),
+            edit: managed(share)
+                .then_some(share.dataset.as_ref())
+                .flatten()
+                .filter(|(_, mounted)| *mounted)
+                .map(|(name, _)| href("/shares/export?dataset=", name)),
+            remove: managed(share).then(|| share.path.clone()),
         });
+        let rows: Vec<_> = rows.collect();
         let notes = shares.errors.iter();
         Self {
-            rows: rows.collect(),
+            changes: rows.iter().any(|row| row.remove.is_some()),
+            export: dataset
+                .filter(|_| servers.nfs && change.is_ok())
+                .filter(|_| rows.iter().all(|row| row.protocol != "NFS"))
+                .map(|name| href("/shares/export?dataset=", name)),
+            directory: dataset
+                .filter(|_| change.is_ok())
+                .map(|name| href("/shares/directory?dataset=", name)),
+            denied: change.as_ref().err().cloned(),
+            rows,
             notes: notes
                 .map(|(what, error)| unreadable(what, *error))
                 .collect(),
@@ -130,7 +165,12 @@ struct SharesPage<'a> {
     shares: Table,
 }
 
-pub(crate) fn shares(found: &Discovery, frame: Frame<'_>, shares: &Shares) -> Response {
+pub(crate) fn shares(
+    found: &Discovery,
+    frame: Frame<'_>,
+    shares: &Shares,
+    access: &Result<(), String>,
+) -> Response {
     if !found.servers.any() {
         let message = "Neither Samba nor an NFS server is installed.".into();
         return notice(
@@ -143,8 +183,39 @@ pub(crate) fn shares(found: &Discovery, frame: Frame<'_>, shares: &Shares) -> Re
     }
     let page_data = SharesPage {
         nav: nav(found, None, false),
-        shares: Table::new(shares, None),
+        shares: Table::new(shares, None, found.servers, access),
         frame,
     };
     page(StatusCode::OK, &page_data)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_share_without_its_filesystem_never_looks_active() {
+        let shown = |saved, guarded, mounted| {
+            state(&Share {
+                protocol: Protocol::Nfs,
+                name: "/srv".into(),
+                path: "/srv".into(),
+                access: Vec::new(),
+                origin: Origin::Managed,
+                file: None,
+                state: saved,
+                guarded,
+                dataset: Some(("tank".into(), mounted)),
+            })
+            .text
+        };
+        use share::State::{Active, Inactive};
+        assert_eq!(shown(Active, true, true), "Active");
+        assert_eq!(shown(Active, true, false), "Not mounted");
+        assert_eq!(
+            shown(Active, false, false),
+            "Not mounted, directory exposed"
+        );
+        assert_eq!(shown(Inactive, false, false), "Not active");
+    }
 }

@@ -136,7 +136,7 @@ pub(super) async fn datasets(
 }
 
 /// Every grant, each checked against a fresh reading.
-async fn scope(root: &impl Root, grants: &Grants) -> Response {
+pub(super) async fn scope(root: &impl Root, grants: &Grants) -> Response {
     let mut reason = None;
     for grant in grants.datasets() {
         if let Err(changed) = recheck(root, grant).await {

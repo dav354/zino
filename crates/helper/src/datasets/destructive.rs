@@ -2,7 +2,10 @@
 
 use super::{Context, DatasetOperation, Needs, writable, written};
 use crate::{Reason, Response, Root};
-use zino_core::change::{Destructive, DestructiveBlocked};
+use zino_core::change::{Destructive, DestructiveAction, DestructiveBlocked};
+use zino_core::dataset;
+use zino_core::query::Query;
+use zino_core::share;
 
 impl DatasetOperation for Destructive {
     fn needs(&self) -> Option<Needs<'_>> {
@@ -21,6 +24,15 @@ impl DatasetOperation for Destructive {
             Ok(current) if &current == self => (),
             Err(DestructiveBlocked::Read(..)) => return Response::refused(Reason::StatusFailed),
             _ => return Response::refused(Reason::Stale),
+        }
+        if let DestructiveAction::Dataset(name) = &self.action {
+            let datasets = dataset::list(root.read(Query::DatasetList).await.capture());
+            let Ok(datasets) = datasets else {
+                return Response::refused(Reason::StatusFailed);
+            };
+            if share::exported(&root.share_files().await, &datasets, name) {
+                return Response::refused(Reason::Shared);
+            }
         }
         let success = cx.zfs(self.args(), None).await;
         written(success, self.verified(|query| root.read(query)).await)

@@ -51,7 +51,8 @@ async fn live_page<R: Runner, V: Verifier>(
         Target::Settings => view::settings::settings(&found, frame("Settings".into())),
         Target::Shares => {
             let shares = app.shares(&found).await;
-            view::shares::shares(&found, frame("Shares".into()), &shares)
+            let access = app.share_note(None).await;
+            view::shares::shares(&found, frame("Shares".into()), &shares, &access)
         }
         Target::Pool(name) => {
             let controls = app.controls(&found, &name);
@@ -104,6 +105,7 @@ async fn live_page<R: Runner, V: Verifier>(
             }
             if known && matches!(tab, Some(Tab::Sharing)) {
                 selection.shares = Some(app.shares(&found).await);
+                selection.share_access = Some(app.share_note(Some(&name)).await);
             }
             selection.job = app.job(&name);
             view::dataset::dataset(&found, frame(name.clone()), &name, tab, selection, changes)

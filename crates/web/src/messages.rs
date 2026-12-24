@@ -30,6 +30,7 @@ pub enum Kind {
     Restore,
     Compare,
     Files,
+    Shares,
 }
 
 /// What a helper refusal or failure means for the operator.
@@ -40,8 +41,23 @@ pub(crate) fn reason(reason: Reason, kind: Kind) -> &'static str {
         (Reason::Stale, Compare) => {
             "The filesystem or its snapshots changed. Refresh and compare again."
         }
+        (Reason::Stale, Shares) => {
+            "The shares or their filesystems changed after the preview. Nothing ran. Review it again."
+        }
         (Reason::Stale, _) => {
             "The dataset changed after the preview. Nothing ran. Review it again."
+        }
+        (Reason::NotGranted, Shares) => {
+            "The helper was started with --datasets for another dataset. Nothing ran."
+        }
+        (Reason::CommandFailed, Shares) => {
+            "The owner or the permissions could not be changed. Check them before trying again."
+        }
+        (Reason::UnsafeFile, Shares) => {
+            "The filesystem could not be opened at its mountpoint. Its path must not use symlinks. Nothing ran."
+        }
+        (Reason::Unsupported, Shares) => {
+            "The directory has an access control list, which decides instead of owner and mode. Change it with setfacl."
         }
         (Reason::Unsupported, Compare) => "Compare snapshots on a mounted filesystem.",
         (Reason::StatusFailed, Compare) => "Could not read the native comparison.",
@@ -149,9 +165,22 @@ pub(crate) fn reason(reason: Reason, kind: Kind) -> &'static str {
         (Reason::NotRestored, _) => {
             "The original is unchanged but may still be read-only or not mounted."
         }
+        (Reason::NotShared, Key) => {
+            "The filesystem is unlocked and mounted, but OpenZFS could not share it. Run zfs share for it."
+        }
         (Reason::NotShared, _) => {
             "The dataset is in its place, but OpenZFS could not share it again. Run zfs share for it."
         }
+        (Reason::SharesNotGranted, _) => {
+            "The running helper was started without --shares. Nothing ran."
+        }
+        (Reason::ExportRefused, _) => {
+            "The NFS server did not take every export. The former exports are back."
+        }
+        (Reason::SharesNotRestored, _) => {
+            "The NFS server did not take every export, and the former ones did not come back completely. Check /etc/exports.d/zino.exports and run exportfs -ra."
+        }
+        (Reason::Shared, _) => "Zino shares this filesystem. Remove its share first. Nothing ran.",
         (Reason::WrongPeer, _) => "The helper serves a different account.",
         (
             Reason::BadRequest
@@ -169,6 +198,8 @@ pub(crate) fn reason(reason: Reason, kind: Kind) -> &'static str {
 pub fn helper_command(kind: Kind, target: &str) -> String {
     match kind {
         Kind::Maintenance => "sudo zino helper".into(),
+        Kind::Shares if target.is_empty() => "sudo zino helper --datasets DATASET --shares".into(),
+        Kind::Shares => format!("sudo zino helper --datasets {} --shares", quote(target)),
         _ => format!("sudo zino helper --datasets {}", quote(target)),
     }
 }

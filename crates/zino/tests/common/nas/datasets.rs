@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use super::pools::now;
 use super::{Entry, Snapshot, State, TIB};
-use zino_core::change::{Setting, in_subtree};
+use zino_core::change::{Owner, Setting, in_subtree};
 use zino_core::dataset::Source;
 
 impl State {
@@ -26,6 +26,11 @@ impl State {
             local: BTreeMap::new(),
             key: None,
             origin: None,
+            owner: Owner {
+                uid: 0,
+                gid: 0,
+                mode: 0o755,
+            },
             snapshots: BTreeMap::new(),
         };
         // The planner refuses occupied names, so nothing is replaced here.
@@ -77,6 +82,15 @@ impl State {
     pub(super) fn key<'a>(&'a self, name: &'a str) -> Option<(&'a str, bool)> {
         self.lineage(name)
             .find_map(|(root, entry)| Some((root, entry.key?)))
+    }
+
+    /// The owner of the filesystem that is mounted at `path`.
+    pub(super) fn owner(&self, path: &str) -> Option<Owner> {
+        let mut entries = self.datasets.iter();
+        let (_, entry) = entries.find(|(name, entry)| {
+            entry.volume.is_none() && self.mounted(name) && self.mountpoint(name).0 == path
+        })?;
+        Some(entry.owner)
     }
 
     pub(super) fn mountpoint(&self, name: &str) -> (String, Source) {

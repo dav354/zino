@@ -1,0 +1,466 @@
+//! Shares on the invented NAS: what the pages list, and changes from the draft to Apply.
+
+use axum::http::StatusCode;
+
+use super::{Site, lab};
+use crate::common::router::{plan_id, reason, session, text};
+use zino_core::query::Query;
+use zino_core::share::{EXPORTS, OWN_EXPORTS};
+
+const PHOTOS: &str = "dataset=demo-media/photos";
+const PATH: &str = "/srv/media/photos";
+const HEADER: &str = "# Written by Zino. It does not touch this file after a change by hand.\n";
+const OPTIONS: &str = "sync,root_squash,sec=sys,no_subtree_check,mountpoint";
+
+#[tokio::test]
+async fn shares_name_their_origin_access_and_state() {
+    let site = Site::open().await;
+    let (status, page) = site.get("/shares").await;
+    assert_eq!(status, StatusCode::OK);
+    let table = page.split(r#"data-section="shares""#).nth(1).unwrap();
+    let table = table.split("</table>").next().unwrap();
+    let rows: Vec<_> = table.split("<tr>").skip(2).map(cells).collect();
+    let row = |path: &str| rows.iter().find(|row| row[0] == path).unwrap();
+    for (path, rest) in [
+        (
+            "/srv/media/exchange",
+            "NFS||demo-media/exchange|10.20.0.0/24 (write)|exportfs|Active until a restart",
+        ),
+        (
+            "/srv/media/library/films",
+            "NFS||demo-media/library/films|10.20.0.0/24 (read)|/etc/exports|Active",
+        ),
+        (
+            "/srv/media/library/music",
+            "SMB|music|demo-media/library/music|guests (read), all SMB accounts (read)|smb.conf|Active",
+        ),
+        (
+            "/srv/media/library/series",
+            "NFS||demo-media/library/series|10.20.0.0/24 (read)|sharenfs|Active",
+        ),
+        (
+            "/srv/media/photos",
+            "SMB|photos|demo-media/photos|alex (write), kim (read)|smb.conf|Active",
+        ),
+        (
+            "/srv/media/private",
+            "SMB|private|demo-media/private|kim (write)|smb.conf|Not mounted, directory exposed",
+        ),
+        (
+            "/srv/media/projects",
+            "NFS||demo-media/projects|10.20.0.15 (write)|/etc/exports|Not active",
+        ),
+    ] {
+        assert_eq!(row(path)[1..].join("|"), rest, "{path}");
+    }
+    assert_eq!(rows.len(), 7);
+    assert!(page.contains(r#"href="/shares" aria-current="page""#));
+}
+
+/// The text of every cell of a table row.
+fn cells(row: &str) -> Vec<String> {
+    let cells = row.split("<td").skip(1).map(|cell| {
+        let cell = cell.split_once('>').unwrap().1;
+        let cell = cell.split("</td>").next().unwrap();
+        let text = cell.split('<').map(|part| part.rsplit('>').next().unwrap());
+        text.collect::<String>().trim().to_owned()
+    });
+    cells.collect()
+}
+
+#[tokio::test]
+async fn a_dataset_shows_its_own_shares_only() {
+    let site = Site::open().await;
+    let (_, page) = site.get("/datasets/demo-media/photos?tab=sharing").await;
+    assert_eq!(page.matches("<td>SMB</td>").count(), 1);
+    assert!(!page.contains("<th>Dataset</th>") && !page.contains("<td>NFS</td>"));
+    let (_, page) = site.get("/datasets/demo-media/vault?tab=sharing").await;
+    assert!(page.contains("This dataset is not shared."));
+    // A volume has no files to share.
+    let (status, page) = site.get("/datasets/demo-media/vm?tab=sharing").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert!(!page.contains("id=\"tab:Sharing\""));
+}
+
+#[tokio::test]
+async fn a_failed_source_hides_no_other_shares() {
+    let site = Site::open().await;
+    site.nas.silence(Query::Samba);
+    let (status, page) = site.get("/shares").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(page.contains("Could not read the Samba configuration"));
+    assert!(page.contains("<td>NFS</td>") && !page.contains("<td>SMB</td>"));
+}
+
+#[tokio::test]
+async fn a_host_without_file_servers_never_mentions_shares() {
+    let lab = lab();
+    let cookie = session(&lab.router).await;
+    let (_, page) = text(&lab.router, "/datasets/tank/media", Some(&cookie)).await;
+    assert!(!page.contains("/shares") && !page.contains("Sharing"));
+    for path in ["/shares", "/datasets/tank/media?tab=sharing"] {
+        let (status, _) = text(&lab.router, path, Some(&cookie)).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{path}");
+    }
+}
+
+impl Site {
+    /// Zino's file, and what the server offers.
+    fn exported(&self) -> (Option<String>, String) {
+        self.nas
+            .exports(|server| (server.own().map(str::to_owned), server.active().to_owned()))
+    }
+
+    async fn save(&self, form: &str) -> String {
+        let (status, page) = self.post("/shares/export", form).await;
+        assert_eq!(status, StatusCode::OK, "{page}");
+        assert!(page.contains("Saved in the draft"), "{page}");
+        page
+    }
+
+    async fn review(&self) -> String {
+        let (status, page) = self.post("/shares/review", "").await;
+        assert_eq!(status, StatusCode::OK, "{page}");
+        page
+    }
+
+    async fn apply(&self, review: &str) -> (StatusCode, String) {
+        let plan = format!("plan={}", plan_id(review));
+        self.post("/shares/apply", &plan).await
+    }
+
+    /// Whether every page still asks to review the draft.
+    async fn drafts(&self) -> bool {
+        self.get("/").await.1.contains(r#"aria-label="Draft""#)
+    }
+}
+
+/// The removed and added lines of a review.
+fn difference(page: &str) -> Vec<&str> {
+    let lines = page.split("<pre data-difference>").nth(1).unwrap();
+    lines
+        .split("</pre>")
+        .next()
+        .unwrap()
+        .trim()
+        .lines()
+        .collect()
+}
+
+#[tokio::test]
+async fn an_export_waits_in_the_draft_until_it_is_applied() {
+    let site = Site::open().await;
+    let before = site.exported();
+    let (status, form) = site.get(&format!("/shares/export?{PHOTOS}")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(form.contains(
+        "clients see demo-media/photos/2024, demo-media/photos/2025, demo-media/photos/raw as empty"
+    ));
+
+    let saved = site
+        .save(&format!(
+            "{PHOTOS}&write=10.20.0.15%0A10.20.0.16&read=10.20.0.0/24"
+        ))
+        .await;
+    assert!(saved.contains("One change waits") && saved.contains(r#"id="review-draft""#));
+    assert_eq!(site.exported(), before);
+    assert!(site.drafts().await);
+    // The form continues from the draft.
+    let (_, form) = site.get(&format!("/shares/export?{PHOTOS}")).await;
+    assert!(form.contains("10.20.0.15\n10.20.0.16"));
+
+    let review = site.review().await;
+    let line = format!(
+        "{PATH} 10.20.0.15(rw,{OPTIONS}) 10.20.0.16(rw,{OPTIONS}) 10.20.0.0/24(ro,{OPTIONS})"
+    );
+    assert_eq!(difference(&review), [format!("+ {line}")]);
+    assert!(review.contains(OWN_EXPORTS) && review.contains("exportfs -ra"));
+    for part in [
+        r#"action="/shares/apply""#,
+        r#"data-close href="/shares""#,
+        "<h2>Effect</h2>",
+    ] {
+        assert!(review.contains(part), "{part}");
+    }
+    // Loading the files has consequences beyond the draft.
+    assert!(review.contains("Also becomes active: /srv/media/projects"));
+    assert!(review.contains("Ends, because no file defines it: /srv/media/exchange"));
+    assert!(review.contains("see empty directories instead of demo-media/photos/2024"));
+    assert_eq!(site.exported(), before);
+
+    let (status, done) = site.apply(&review).await;
+    assert_eq!(status, StatusCode::OK, "{done}");
+    let (own, active) = site.exported();
+    assert_eq!(own, Some(format!("{HEADER}{line}\n")));
+    assert!(active.contains("/srv/media/photos\t10.20.0.15(rw"));
+    assert!(!site.drafts().await);
+    let (_, page) = site.get("/datasets/demo-media/photos?tab=sharing").await;
+    assert!(page.contains("<td>Zino</td>") && page.contains(r#"value="/srv/media/photos""#));
+    let (_, page) = site.get("/").await;
+    assert!(page.contains("Change NFS exports"));
+}
+
+#[tokio::test]
+async fn a_changed_and_a_removed_export_show_the_former_line() {
+    let site = Site::open().await;
+    site.save(&format!("{PHOTOS}&read=*")).await;
+    let review = site.review().await;
+    assert_eq!(site.apply(&review).await.0, StatusCode::OK);
+
+    // Back to what is saved: nothing is left to review.
+    site.save(&format!("{PHOTOS}&write=*")).await;
+    assert!(site.drafts().await);
+    let saved = site.save(&format!("{PHOTOS}&read=*")).await;
+    assert!(saved.contains("so the draft is empty") && !saved.contains("review-draft"));
+    assert!(!site.drafts().await);
+
+    site.save(&format!("{PHOTOS}&write=*&descendants=on")).await;
+    let review = site.review().await;
+    let changed = difference(&review);
+    assert_eq!(changed[0], format!("- {PATH} *(ro,{OPTIONS})"));
+    assert!(changed[1].starts_with("+ ") && changed[1].contains("crossmnt"));
+    assert!(!review.contains("empty directories instead"));
+
+    let (status, page) = site.post("/shares/remove", &format!("path={PATH}")).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    let review = site.review().await;
+    assert_eq!(difference(&review), [format!("- {PATH} *(ro,{OPTIONS})")]);
+    assert_eq!(site.apply(&review).await.0, StatusCode::OK);
+    let (own, active) = site.exported();
+    assert!(own.is_none_or(|own| !own.contains(PATH)) && !active.contains(PATH));
+}
+
+#[tokio::test]
+async fn a_discarded_draft_never_reaches_the_host() {
+    let site = Site::open().await;
+    let before = site.exported();
+    site.save(&format!("{PHOTOS}&read=*")).await;
+    let review = site.review().await;
+    let (status, _) = site.post("/shares/discard", "").await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert!(!site.drafts().await);
+    let (status, page) = site.apply(&review).await;
+    assert_ne!(status, StatusCode::OK, "{page}");
+    assert_eq!(reason(&page), "plan_missing");
+    assert_eq!(site.exported(), before);
+}
+
+#[tokio::test]
+async fn a_file_that_changed_meanwhile_leads_to_a_new_review() {
+    let site = Site::open().await;
+    site.save(&format!("{PHOTOS}&read=*")).await;
+    let review = site.review().await;
+    site.nas.exports(|server| {
+        let files = server.files.exports.as_mut().unwrap();
+        let by_hand = files.iter_mut().find(|(path, _)| path == EXPORTS).unwrap();
+        by_hand.1 += "/srv/media/downloads 10.20.0.9(ro)\n";
+    });
+    let (_, again) = site.apply(&review).await;
+    assert_eq!(reason(&again), "changed");
+    assert!(
+        again.contains("Also becomes active: /srv/media/downloads"),
+        "{again}"
+    );
+    assert!(site.exported().0.is_none() && site.drafts().await);
+    let (status, page) = site.apply(&again).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(
+        site.exported()
+            .1
+            .contains("/srv/media/downloads\t10.20.0.9")
+    );
+}
+
+#[tokio::test]
+async fn an_exported_filesystem_is_not_destroyed() {
+    let site = Site::open().await;
+    let destroy = "action=destroy_dataset&name=demo-media/downloads";
+    let (status, _) = site.post("/changes/destructive", destroy).await;
+    assert_eq!(status, StatusCode::OK);
+
+    site.save("dataset=demo-media/downloads&read=*").await;
+    let review = site.review().await;
+    assert_eq!(site.apply(&review).await.0, StatusCode::OK);
+    let (status, page) = site.post("/changes/destructive", destroy).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(page.contains("Zino shares demo-media/downloads. Remove its share first."));
+    assert!(page.contains("<h1>Review: "));
+    assert!(page.contains(r#"<a href="/shares" hx-boost="false">Open Shares</a>"#));
+    assert!(!page.contains("data-command"));
+}
+
+#[tokio::test]
+async fn a_client_the_server_skips_is_named_and_the_draft_stays() {
+    let site = Site::open().await;
+    let before = site.exported();
+    site.nas
+        .exports(|server| server.skips.push("typo.lan".into()));
+    site.save(&format!("{PHOTOS}&read=typo.lan%0A10.20.0.7"))
+        .await;
+    let review = site.review().await;
+    let (status, page) = site.apply(&review).await;
+    assert_ne!(status, StatusCode::OK);
+    assert_eq!(reason(&page), "export_refused");
+    assert!(page.contains("typo.lan") && page.contains("Not done"));
+    assert_eq!(site.exported().0, before.0);
+    assert!(!site.exported().1.contains(PATH));
+    assert!(site.drafts().await);
+}
+
+#[tokio::test]
+async fn a_wrong_client_returns_to_the_form_with_the_input() {
+    let site = Site::open().await;
+    let form = format!("{PHOTOS}&write=10.20.0.300&read=nas.lan&trust_root=on");
+    let (status, page) = site.post("/shares/export", &form).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{page}");
+    assert_eq!(reason(&page), "invalid");
+    assert!(page.contains("10.20.0.300") && page.contains("nas.lan"));
+    assert_eq!(page.matches(" checked").count(), 1);
+    assert!(!site.drafts().await);
+    let (_, line) = site
+        .post("/shares/export/line", &format!("{PHOTOS}&read=nas.lan"))
+        .await;
+    assert!(
+        line.contains(&format!("{PATH} nas.lan(ro,{OPTIONS})")),
+        "{line}"
+    );
+    let (_, line) = site.post("/shares/export/line", PHOTOS).await;
+    assert!(!line.contains(PATH));
+}
+
+#[tokio::test]
+async fn risky_options_are_repeated_in_the_review() {
+    for (form, warned) in [
+        ("", None),
+        (
+            "&trust_root=on",
+            Some("Root on a client can read and change every file."),
+        ),
+        (
+            "&asynchronous=on",
+            Some("A crash of this host can lose data"),
+        ),
+        (
+            "&trust_root=on&asynchronous=on",
+            Some("change every file, and a crash"),
+        ),
+    ] {
+        let site = Site::open().await;
+        site.save(&format!("{PHOTOS}&read=*{form}")).await;
+        let review = site.review().await;
+        match warned {
+            Some(text) => assert!(review.contains(text), "{form}"),
+            None => assert!(!review.contains("Root on a client") && !review.contains("crash")),
+        }
+    }
+}
+
+#[tokio::test]
+async fn what_others_define_is_not_offered_for_change() {
+    let site = Site::open().await;
+    let (_, page) = site.get("/shares").await;
+    assert!(!page.contains("/shares/remove") && !page.contains("Change…"));
+    // Another file already exports it.
+    let films = "dataset=demo-media/library/films&read=*";
+    let (status, page) = site.post("/shares/export", films).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(page.contains(EXPORTS), "{page}");
+    // It is locked, so clients would fill the directory below.
+    let (status, page) = site.get("/shares/export?dataset=demo-media/private").await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(page.contains("is not mounted"));
+
+    site.nas
+        .exports(|server| server.replace(Some("/srv/media/photos *(rw,insecure)\n".into())));
+    let (_, page) = site.get("/shares").await;
+    assert!(page.contains("Zino, changed by hand") && !page.contains("/shares/remove"));
+    let (status, page) = site
+        .post("/shares/export", &format!("{PHOTOS}&read=*"))
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(page.contains("was changed by hand"), "{page}");
+}
+
+#[tokio::test]
+async fn a_stopped_server_is_named_in_the_review() {
+    let site = Site::open().await;
+    site.nas.exports(|server| server.files.nfsd_runs = false);
+    site.save(&format!("{PHOTOS}&read=*")).await;
+    let review = site.review().await;
+    assert!(review.contains("The NFS server is not running."));
+}
+
+#[tokio::test]
+async fn the_owner_of_a_top_directory_is_reviewed_by_name() {
+    let site = Site::open().await;
+    let (status, form) = site.get(&format!("/shares/directory?{PHOTOS}")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        form.contains("owner root (0), group root (0), mode 0755"),
+        "{form}"
+    );
+    // System accounts are not offered.
+    assert!(form.contains("alex (1000)") && form.contains("family (1100)"));
+    assert!(!form.contains("nobody"));
+    let chosen = |form: &str, value: &str| {
+        let option = format!(r#"<option value="{value}" selected>"#);
+        form.matches(&option).count()
+    };
+    assert_eq!((chosen(&form, "read"), chosen(&form, "0")), (2, 2));
+    assert_eq!(form.matches(r#"<option value="0""#).count(), 2);
+
+    let same = format!("{PHOTOS}&owner=0&group=0&group_right=read&others_right=read");
+    let (status, page) = site.post("/shares/directory", &same).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(page.contains("are already like this"));
+
+    let wanted =
+        format!("{PHOTOS}&owner=1000&group=1100&group_right=write&others_right=none&keep_group=on");
+    let (status, review) = site.post("/shares/directory", &wanted).await;
+    assert_eq!(status, StatusCode::OK, "{review}");
+    assert!(review.contains("owner alex (1000), group family (1100), mode 2770"));
+    assert!(review.contains("chown 1000:1100 /srv/media/photos\nchmod 2770 /srv/media/photos"));
+    let (status, done) = site.apply(&review).await;
+    assert_eq!(status, StatusCode::OK, "{done}");
+    let (_, form) = site.get(&format!("/shares/directory?{PHOTOS}")).await;
+    assert!(form.contains("Now: owner alex (1000), group family (1100), mode 2770"));
+    assert_eq!((chosen(&form, "write"), chosen(&form, "none")), (1, 1));
+    // Someone else changes it between review and Apply.
+    let mine = format!("{PHOTOS}&owner=1001&group=1100&group_right=write&others_right=none");
+    let (_, review) = site.post("/shares/directory", &mine).await;
+    let (_, other) = site.post("/shares/directory", &same).await;
+    assert_eq!(site.apply(&other).await.0, StatusCode::OK);
+    let (status, page) = site.apply(&review).await;
+    assert_ne!(status, StatusCode::OK);
+    assert_eq!(reason(&page), "changed");
+    // An owner without an account stays a choice.
+    let gone = format!("{PHOTOS}&owner=4711&group=0&group_right=read&others_right=none");
+    let (_, review) = site.post("/shares/directory", &gone).await;
+    assert_eq!(site.apply(&review).await.0, StatusCode::OK);
+    let (_, form) = site.get(&format!("/shares/directory?{PHOTOS}")).await;
+    assert_eq!((chosen(&form, "4711"), chosen(&form, "read")), (1, 1));
+}
+
+#[tokio::test]
+async fn a_helper_without_the_grant_explains_how_to_get_it() {
+    // This helper changes datasets, but was started without --shares.
+    let lab = lab();
+    let cookie = session(&lab.router).await;
+    let (_, page) = text(
+        &lab.router,
+        "/shares/export?dataset=tank/media",
+        Some(&cookie),
+    )
+    .await;
+    assert_eq!(reason(&page), "shares_not_granted");
+    assert!(
+        page.contains("sudo zino helper --datasets tank/media --shares"),
+        "{page}"
+    );
+
+    let site = Site::open().await;
+    let (_, page) = site.get("/shares/export?dataset=demo-backup/replica").await;
+    assert_eq!(reason(&page), "outside_grant");
+    let (_, page) = site.get("/datasets/demo-backup/replica?tab=sharing").await;
+    assert!(page.contains("only in demo-media") && !page.contains("Export over NFS"));
+}

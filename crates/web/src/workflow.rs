@@ -9,6 +9,7 @@ pub(crate) mod datasets;
 pub(crate) mod disk;
 pub(crate) mod maintenance;
 pub(crate) mod plans;
+pub(crate) mod shares;
 
 use std::future::Future;
 use std::path::Path;

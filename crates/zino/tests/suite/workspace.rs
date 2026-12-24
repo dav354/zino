@@ -1,5 +1,7 @@
 //! The workspace: page parts, dialogs without scripts, ended sessions and changes on an invented NAS.
 
+mod shares;
+
 use std::sync::Arc;
 
 use axum::Router;
@@ -75,98 +77,6 @@ fn lab() -> Lab {
             ..listen
         })
     })
-}
-
-#[tokio::test]
-async fn shares_name_their_origin_access_and_state() {
-    let site = Site::open().await;
-    let (status, page) = site.get("/shares").await;
-    assert_eq!(status, StatusCode::OK);
-    let table = page.split(r#"data-section="shares""#).nth(1).unwrap();
-    let table = table.split("</table>").next().unwrap();
-    let rows: Vec<_> = table.split("<tr>").skip(2).map(cells).collect();
-    let row = |path: &str| rows.iter().find(|row| row[0] == path).unwrap();
-    for (path, rest) in [
-        (
-            "/srv/media/exchange",
-            "NFS||demo-media/exchange|10.20.0.0/24 (write)|exportfs|Active until a restart",
-        ),
-        (
-            "/srv/media/library/films",
-            "NFS||demo-media/library/films|10.20.0.0/24 (read)|/etc/exports|Active",
-        ),
-        (
-            "/srv/media/library/music",
-            "SMB|music|demo-media/library/music|guests (read), all SMB accounts (read)|smb.conf|Active",
-        ),
-        (
-            "/srv/media/library/series",
-            "NFS||demo-media/library/series|10.20.0.0/24 (read)|sharenfs|Active",
-        ),
-        (
-            "/srv/media/photos",
-            "SMB|photos|demo-media/photos|alex (write), kim (read)|smb.conf|Active",
-        ),
-        (
-            "/srv/media/private",
-            "SMB|private|demo-media/private|kim (write)|smb.conf|Not mounted, directory exposed",
-        ),
-        (
-            "/srv/media/projects",
-            "NFS||demo-media/projects|10.20.0.15 (write)|/etc/exports|Not active",
-        ),
-    ] {
-        assert_eq!(row(path)[1..].join("|"), rest, "{path}");
-    }
-    assert_eq!(rows.len(), 7);
-    assert!(page.contains(r#"href="/shares" aria-current="page""#));
-}
-
-/// The text of every cell of a table row.
-fn cells(row: &str) -> Vec<String> {
-    let cells = row.split("<td").skip(1).map(|cell| {
-        let cell = cell.split_once('>').unwrap().1;
-        let cell = cell.split("</td>").next().unwrap();
-        let text = cell.split('<').map(|part| part.rsplit('>').next().unwrap());
-        text.collect::<String>().trim().to_owned()
-    });
-    cells.collect()
-}
-
-#[tokio::test]
-async fn a_dataset_shows_its_own_shares_only() {
-    let site = Site::open().await;
-    let (_, page) = site.get("/datasets/demo-media/photos?tab=sharing").await;
-    assert_eq!(page.matches("<td>SMB</td>").count(), 1);
-    assert!(!page.contains("<th>Dataset</th>") && !page.contains("<td>NFS</td>"));
-    let (_, page) = site.get("/datasets/demo-media/vault?tab=sharing").await;
-    assert!(page.contains("This dataset is not shared."));
-    // A volume has no files to share.
-    let (status, page) = site.get("/datasets/demo-media/vm?tab=sharing").await;
-    assert_eq!(status, StatusCode::NOT_FOUND);
-    assert!(!page.contains("id=\"tab:Sharing\""));
-}
-
-#[tokio::test]
-async fn a_failed_source_hides_no_other_shares() {
-    let site = Site::open().await;
-    site.nas.silence(Query::Samba);
-    let (status, page) = site.get("/shares").await;
-    assert_eq!(status, StatusCode::OK);
-    assert!(page.contains("Could not read the Samba configuration"));
-    assert!(page.contains("<td>NFS</td>") && !page.contains("<td>SMB</td>"));
-}
-
-#[tokio::test]
-async fn a_host_without_file_servers_never_mentions_shares() {
-    let lab = lab();
-    let cookie = session(&lab.router).await;
-    let (_, page) = text(&lab.router, "/datasets/tank/media", Some(&cookie)).await;
-    assert!(!page.contains("/shares") && !page.contains("Sharing"));
-    for path in ["/shares", "/datasets/tank/media?tab=sharing"] {
-        let (status, _) = text(&lab.router, path, Some(&cookie)).await;
-        assert_eq!(status, StatusCode::NOT_FOUND, "{path}");
-    }
 }
 
 /// A signed-in session on the invented NAS, whose helper allows changes in `demo-media`.
@@ -1130,4 +1040,16 @@ async fn a_disk_page_shows_its_verdict_and_never_wakes_a_disk() {
     // A faulted disk may have lost its name to another one, so nothing is read.
     let (_, faulted) = site.get("/pools/demo-backup/disks/3006").await;
     assert!(faulted.contains("Zino does not read it"), "{faulted}");
+}
+
+#[tokio::test]
+async fn a_pool_review_leads_back_to_its_pool() {
+    let site = Site::open().await;
+    let (_, review) = site
+        .post("/pools/demo-backup/maintenance", "op=scrub.start")
+        .await;
+    assert!(
+        review.contains(r#"data-close href="/pools/demo-backup""#),
+        "{review}"
+    );
 }

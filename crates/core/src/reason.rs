@@ -61,6 +61,14 @@ pub enum Reason {
     NotRestored,
     /// OpenZFS could not share the dataset again.
     NotShared,
+    /// The helper runs without `--shares`.
+    SharesNotGranted,
+    /// The NFS server did not take every export; the former file is back.
+    ExportRefused,
+    /// The same, but the former exports did not come back completely.
+    SharesNotRestored,
+    /// Zino exports the filesystem.
+    Shared,
 }
 
 impl Reason {

@@ -73,6 +73,8 @@ for (const [appearance, width] of [
       photosPath,
       `${photosPath}?tab=snapshots`,
       `${photosPath}?tab=sharing`,
+      "/shares/export?dataset=demo-media/photos",
+      "/shares/directory?dataset=demo-media/photos",
       "/datasets/demo-media/private",
       "/snapshots/demo-media/photos@daily",
       "/changes/create?dataset=demo-media",
@@ -114,6 +116,11 @@ for (const appearance of ["light", "dark"]) {
     const dialog = page.getByRole("dialog");
     await expect(dialog.locator("h1")).toBeVisible();
     await matches(dialog, "property");
+    await page.goto(`${photosPath}?tab=sharing`);
+    await page.locator("#action-export").click();
+    await dialog.locator('[name="write"]').fill("10.20.0.15");
+    await expect(dialog.locator("[data-live-command]")).toContainText("(rw,");
+    await matches(dialog, "export");
     await context.clearCookies();
     await page.goto("/login");
     // The name of the machine that runs the test is not part of the look.

@@ -35,7 +35,7 @@ Zino SHALL collect share changes in a draft and change the host only after a rev
 
 #### Scenario: File changed meanwhile
 
-- **WHEN** an owned file changes after the draft was started
+- **WHEN** an owned file changes between review and apply
 - **THEN** nothing is applied and the review shows the new difference
 
 #### Scenario: Foreign edits become active

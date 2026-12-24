@@ -1,4 +1,30 @@
-{% for note in notes %}
+{% if export.is_some() || directory.is_some() %}
+<div class="toolbar" role="group" aria-label="Sharing">
+  {% if let Some(href) = export %}
+  <a
+    class="button"
+    id="action-export"
+    href="{{ href }}"
+    aria-haspopup="dialog"
+    hx-boost="true"
+    hx-target="#dialog-body"
+    hx-push-url="false"
+    >Export over NFS…</a
+  >
+  {% endif %} {% if let Some(href) = directory %}
+  <a
+    class="button"
+    id="action-directory"
+    href="{{ href }}"
+    aria-haspopup="dialog"
+    hx-boost="true"
+    hx-target="#dialog-body"
+    hx-push-url="false"
+    >Owner and permissions…</a
+  >
+  {% endif %}
+</div>
+{% endif %} {% for note in notes %}
 <p role="alert">{{ note }}</p>
 {% endfor %} {% if rows.is_empty() %}
 <p>{{ empty }}</p>
@@ -15,6 +41,9 @@
       <th>Access</th>
       <th>Defined by</th>
       <th>State</th>
+      {% if changes %}
+      <th data-unsorted><span class="visually-hidden">Actions</span></th>
+      {% endif %}
     </tr>
   </thead>
   <tbody>
@@ -37,8 +66,43 @@
       <td>{{ row.access }}</td>
       <td>{{ row.origin }}</td>
       <td class="{{ row.state.class }}">{{ row.state.text }}</td>
+      {% if changes %}
+      <td class="actions">
+        {% if let Some(href) = row.edit %}
+        <a
+          class="button"
+          id="change:{{ row.path }}"
+          href="{{ href }}"
+          aria-haspopup="dialog"
+          aria-label="Change the export of {{ row.path }}"
+          hx-target="#dialog-body"
+          hx-push-url="false"
+          >Change…</a
+        >
+        {% endif %} {% if let Some(path) = row.remove %}
+        <form
+          method="post"
+          action="/shares/remove"
+          hx-target="#dialog-body"
+          hx-push-url="false"
+        >
+          <input type="hidden" name="path" value="{{ path }}" />
+          <button
+            type="submit"
+            id="remove:{{ path }}"
+            aria-haspopup="dialog"
+            aria-label="Stop exporting {{ path }}"
+          >
+            Remove
+          </button>
+        </form>
+        {% endif %}
+      </td>
+      {% endif %}
     </tr>
     {% endfor %}
   </tbody>
 </table>
+{% endif %} {% if let Some(denied) = denied %}
+<p class="hint">{{ denied }}</p>
 {% endif %}

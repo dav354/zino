@@ -33,7 +33,10 @@ const ETAB: &str = "\
 /srv/media\t10.99.0.0/16(rw,sync,wdelay,hide,nocrossmnt,secure,root_squash,no_all_squash,no_subtree_check,secure_locks,acl,no_pnfs,mountpoint,anonuid=65534,anongid=65534,sec=sys,rw,secure,root_squash,no_all_squash)
 /srv/with\\040space\t*(ro,sync,wdelay,hide,nocrossmnt,secure,root_squash,no_all_squash,no_subtree_check,secure_locks,acl,no_pnfs,anonuid=65534,anongid=65534,sec=sys,ro,secure,root_squash,no_all_squash)
 ";
-const MEDIA: &str = "/srv/media 10.20.0.0/24(ro,sync,no_subtree_check,mountpoint) 10.99.0.0/16(rw,sync,no_subtree_check,mountpoint)\n";
+const MEDIA: &str = "\
+# Written by Zino. It does not touch this file after a change by hand.
+/srv/media 10.20.0.0/24(ro,sync,root_squash,sec=sys,no_subtree_check,mountpoint) 10.99.0.0/16(rw,sync,root_squash,sec=sys,no_subtree_check,mountpoint)
+";
 
 #[test]
 fn exports_are_compared_with_what_the_server_offers() {
@@ -68,6 +71,27 @@ fn exports_are_compared_with_what_the_server_offers() {
 }
 
 #[test]
+fn a_hand_edit_of_the_own_file_is_not_called_managed() {
+    let edited = MEDIA.replace("(ro,sync", "(ro,insecure,sync");
+    let shares = nfs::shares(&saved(&[(OWN_EXPORTS, &edited)]), ETAB);
+    assert_eq!(shares[0].origin, Origin::Edited);
+}
+
+#[test]
+fn one_file_server_is_enough_to_show_shares() {
+    let servers = |smb, nfs| Servers { smb, nfs };
+    assert!(servers(true, false).any() && servers(false, true).any());
+    assert!(!servers(false, false).any());
+}
+
+#[test]
+fn the_number_of_threads_tells_whether_the_server_runs() {
+    assert!(nfsd_runs("rc 0 0 0\nth 16 0 0.000\n"));
+    assert!(!nfsd_runs("rc 0 0 0\nth 0 0 0.000\n"));
+    assert!(!nfsd_runs(""));
+}
+
+#[test]
 fn an_export_that_is_only_saved_or_only_in_use_says_so() {
     let changed = MEDIA.replace("(ro", "(rw");
     for text in [
@@ -96,6 +120,19 @@ fn every_way_to_write_an_export_is_understood() {
     );
     assert_eq!(access(&shares[1]), [("*", false)]);
     assert_eq!(access(&shares[2]), [("*", true)]);
+    let state = |saved_as: &str, active: &str| {
+        let shares = nfs::shares(&saved(&[(EXPORTS, saved_as)]), active);
+        shares[0].state
+    };
+    // The options of a client count after the defaults of the line.
+    let line = "/a -async,no_root_squash,all_squash *(sync,root_squash,no_all_squash)\n";
+    assert_eq!(state(line, "/a\t*(ro)\n"), State::Active);
+    let twice = "/a *(sec=sys:krb5:sys)\n";
+    assert_eq!(state(twice, "/a\t*(ro,sec=sys:krb5)\n"), State::Active);
+    assert_eq!(state(twice, "/a\t*(ro,sec=sys)\n"), State::Inactive);
+    // The table of the server escapes what the file quotes.
+    let quoted = "\"/a#b\" *(ro) # not \"/c\"\n";
+    assert_eq!(state(quoted, "/a\\043b\t*(ro)\n"), State::Active);
     // The server lists the full name of a host.
     let shares = nfs::shares(
         &saved(&[(EXPORTS, "/a nas(ro)\n")]),
@@ -199,6 +236,11 @@ fn samba_shares_name_who_may_do_what() {
     assert_eq!(access(&shares[2]), open);
     assert!(shares.iter().all(|s| s.origin == Origin::External));
     assert!(shares.iter().all(|s| s.state == State::Active));
+    // Without the second line a failed check does not end the connection.
+    let half = "[half]\n   path = /srv\n   root preexec = /usr/bin/mountpoint -q /srv\n";
+    assert!(!smb::shares(half, "", true)[0].guarded);
+    let full = format!("{half}   root preexec close = yes\n");
+    assert!(smb::shares(&full, "", true)[0].guarded);
     let stopped = smb::shares(SAMBA, "", false);
     assert!(stopped.iter().all(|s| s.state == State::Inactive));
 }
@@ -251,4 +293,399 @@ fn a_path_belongs_to_the_closest_filesystem() {
     let native = BTreeMap::from([("tank".into(), parent)]);
     let found = super::holder(&datasets, &native, "/srv/other");
     assert_eq!(found, Some(("rpool".into(), true)));
+}
+
+fn export(path: &str, clients: &[(&str, bool)]) -> Export {
+    let clients = clients.iter().map(|(who, write)| Access {
+        who: (*who).into(),
+        write: *write,
+    });
+    Export {
+        path: path.into(),
+        clients: clients.collect(),
+        asynchronous: false,
+        trust_root: false,
+        descendants: false,
+    }
+}
+
+fn wanted(exports: &[Export]) -> Changes {
+    let exports = exports.iter();
+    exports.map(|e| (e.path.clone(), Some(e.clone()))).collect()
+}
+
+/// A host whose server offers what `files` say, plus `extra`.
+struct Host {
+    files: Files,
+    datasets: BTreeMap<String, Dataset>,
+    native: BTreeMap<String, Sharing>,
+}
+
+impl Host {
+    fn new(files: &[(&str, &str)], active: &str) -> Self {
+        let datasets = [
+            ("tank", "/srv", true),
+            ("tank/docs", "/srv/docs", true),
+            ("tank/locked", "/srv/locked", false),
+            ("tank/media", "/srv/media", true),
+        ];
+        let datasets = datasets.map(|(n, at, mounted)| (n.to_owned(), filesystem(at, mounted)));
+        Self {
+            files: Files {
+                exports: Ok(saved(files)),
+                active: Ok(active.into()),
+                own_shares: Ok(String::new()),
+                smbd_runs: false,
+                nfsd_runs: true,
+            },
+            datasets: datasets.into(),
+            native: BTreeMap::new(),
+        }
+    }
+
+    fn plan(&self, changes: &Changes) -> Result<ExportPlan, Refused> {
+        let reading = Reading {
+            files: &self.files,
+            datasets: &self.datasets,
+            native: &self.native,
+        };
+        ExportPlan::inspect(&reading, changes)
+    }
+
+    fn refusal(&self, changes: &Changes) -> String {
+        match self.plan(changes) {
+            Err(Refused::Export(why)) => why,
+            other => panic!("{other:?}"),
+        }
+    }
+}
+
+#[test]
+fn the_own_file_is_read_back_only_as_it_was_written() {
+    let mut second = export("/srv/with space", &[("*.lan", true), ("fd00::/64", false)]);
+    second.asynchronous = true;
+    second.trust_root = true;
+    second.descendants = true;
+    let exports = [export("/srv/media", &[("10.20.0.0/24", false)]), second];
+    let text = write_exports(&exports);
+    let lines: Vec<_> = text.lines().skip(1).collect();
+    assert_eq!(
+        lines,
+        [
+            "/srv/media 10.20.0.0/24(ro,sync,root_squash,sec=sys,no_subtree_check,mountpoint)",
+            "/srv/with\\040space *.lan(rw,async,no_root_squash,sec=sys,no_subtree_check,mountpoint,crossmnt) \
+             fd00::/64(ro,async,no_root_squash,sec=sys,no_subtree_check,mountpoint,crossmnt)",
+        ]
+    );
+    let own = |text: &str| own_exports(&saved(&[(EXPORTS, "/srv *(ro)\n"), (OWN_EXPORTS, text)]));
+    assert_eq!(own(&text).as_deref(), Some(&exports[..]));
+    assert_eq!(own(""), Some(vec![]));
+    assert_eq!(own(&write_exports(&[])), Some(vec![]));
+    assert_eq!(own_exports(&[]), Some(vec![]));
+    for foreign in [
+        format!("{text}# mine\n"),
+        text.replace("(ro,sync", "(ro,insecure,sync"),
+        text.replace("(ro,sync", "(ro"),
+        text.replace(" fd00::/64(ro,async", " fd00::/64(ro,sync"),
+        text.trim_end().into(),
+        write_exports(&[exports[1].clone(), exports[0].clone()]),
+        write_exports(&[exports[0].clone(), exports[0].clone()]),
+        write_exports(&[export("/srv/media", &[("10.20.0.5/24", false)])]),
+    ] {
+        assert_eq!(own(&foreign), None, "{foreign}");
+    }
+}
+
+#[test]
+fn a_plan_holds_the_whole_difference() {
+    let old = export("/srv/media", &[("10.20.0.0/24", false)]);
+    let own = write_exports(std::slice::from_ref(&old));
+    let host = Host::new(
+        &[(EXPORTS, "/opt 10.1.0.1(rw)\n"), (OWN_EXPORTS, &own)],
+        "/srv/media\t10.20.0.0/24(ro,sync,mountpoint)\n/tmp\t10.1.0.2(rw)\n",
+    );
+    let new = export("/srv/media", &[("10.20.0.0/24", true)]);
+    let docs = export("/srv/docs", &[("nas.lan", false)]);
+    let changes = wanted(&[new.clone(), docs.clone()]);
+    let plan = host.plan(&changes).unwrap();
+    assert_eq!(plan.before, std::slice::from_ref(&old));
+    assert_eq!(plan.after, [docs.clone(), new.clone()]);
+    assert_eq!(plan.changes(), changes);
+    let datasets: Vec<_> = plan.datasets.iter().collect();
+    let names: Vec<_> = datasets
+        .iter()
+        .map(|(path, target)| (path.as_str(), target.name.as_str(), target.guid.as_str()))
+        .collect();
+    assert_eq!(
+        names,
+        [
+            ("/srv/docs", "tank/docs", "1"),
+            ("/srv/media", "tank/media", "1")
+        ]
+    );
+    assert_eq!(plan.activated, ["/opt for 10.1.0.1, from /etc/exports"]);
+    assert_eq!(plan.ended, ["/tmp for 10.1.0.2"]);
+    assert_eq!(
+        plan.difference(),
+        [
+            format!("+ {}", docs.line()),
+            format!("- {}", old.line()),
+            format!("+ {}", new.line()),
+        ]
+    );
+    // What is already saved is no change.
+    assert_eq!(host.plan(&wanted(&[old])), Err(Refused::Unchanged));
+    assert_eq!(host.plan(&Changes::new()), Err(Refused::Unchanged));
+    let gone = Changes::from([("/srv/docs".into(), None)]);
+    assert_eq!(host.plan(&gone), Err(Refused::Unchanged));
+    // A stopped server loads every file when it starts, not because of this change.
+    let mut stopped = host;
+    stopped.files.nfsd_runs = false;
+    let plan = stopped.plan(&changes).unwrap();
+    assert!(plan.activated.is_empty() && plan.ended.is_empty());
+}
+
+#[test]
+fn an_own_export_that_is_not_loaded_is_no_side_effect() {
+    let own = write_exports(&[export("/srv/media", &[("10.20.0.5", false)])]);
+    let host = Host::new(&[(OWN_EXPORTS, &own)], "");
+    let docs = wanted(&[export("/srv/docs", &[("10.20.0.5", false)])]);
+    let plan = host.plan(&docs).unwrap();
+    assert!(plan.activated.is_empty(), "{:?}", plan.activated);
+}
+
+#[test]
+fn only_a_mounted_filesystem_without_another_export_can_be_shared() {
+    let mut host = Host::new(&[(EXPORTS, "/srv/docs 10.1.0.1(rw)\n")], "");
+    let any = &[("*", false)][..];
+    let refusal = |host: &Host, path| host.refusal(&wanted(&[export(path, any)]));
+    for path in ["/srv/locked", "/srv/media/films", "/nowhere"] {
+        assert_eq!(
+            refusal(&host, path),
+            format!("No filesystem is mounted at {path}. Mount it first.")
+        );
+    }
+    assert_eq!(
+        refusal(&host, "/srv/docs"),
+        "/etc/exports already exports /srv/docs."
+    );
+    let on = Sharing {
+        nfs: "on".into(),
+        smb: "off".into(),
+        mountable: true,
+    };
+    host.native.insert("tank/media".into(), on);
+    assert!(refusal(&host, "/srv/media").contains("zfs set sharenfs=off tank/media"));
+    host.native.get_mut("tank/media").unwrap().nfs = "off".into();
+    assert!(host.plan(&wanted(&[export("/srv/media", any)])).is_ok());
+    let other = Changes::from([("/srv".into(), Some(export("/srv/media", any)))]);
+    assert_eq!(host.refusal(&other), "The export names another path.");
+}
+
+#[test]
+fn an_export_can_end_after_its_filesystem_is_gone() {
+    let gone = [
+        export("/srv/gone", &[("*", false)]),
+        export("/srv/locked", &[("*", false)]),
+    ];
+    let host = Host::new(&[(OWN_EXPORTS, &write_exports(&gone))], "");
+    let end = Changes::from([("/srv/gone".into(), None), ("/srv/locked".into(), None)]);
+    let plan = host.plan(&end).unwrap();
+    assert!(plan.after.is_empty());
+    let datasets: Vec<_> = plan.datasets.values().map(|t| t.name.as_str()).collect();
+    assert_eq!(datasets, ["tank/locked"]);
+}
+
+#[test]
+fn unreadable_or_foreign_files_allow_no_plan() {
+    let changes = wanted(&[export("/srv/media", &[("*", false)])]);
+    let mut host = Host::new(&[(OWN_EXPORTS, "/srv/media *(ro)\n")], "");
+    assert_eq!(host.plan(&changes), Err(Refused::Foreign));
+    host.files.exports = Err(ReadError::Denied);
+    assert_eq!(host.plan(&changes), Err(Refused::Read(ReadError::Denied)));
+    host.files.exports = Ok(Vec::new());
+    host.files.active = Err(ReadError::Truncated);
+    assert_eq!(
+        host.plan(&changes),
+        Err(Refused::Read(ReadError::Truncated))
+    );
+}
+
+#[test]
+fn clients_have_one_spelling() {
+    let host = Host::new(&[], "");
+    let plan = |who: &[&str]| {
+        let clients: Vec<_> = who.iter().map(|who| (*who, false)).collect();
+        host.plan(&wanted(&[export("/srv/media", &clients)]))
+    };
+    for who in [
+        "*",
+        "10.20.0.5",
+        "10.20.0.0/24",
+        "10.20.0.5/32",
+        "128.0.0.0/1",
+        "fd00::5",
+        "fd00::/64",
+        "fd00::5/128",
+        "nas",
+        "nas-2.lan",
+        "*.lan",
+        "3com.lan",
+    ] {
+        assert!(plan(&[who]).is_ok(), "{who}");
+    }
+    for (who, why) in [
+        (
+            "10.20.0.5/24",
+            "The network of 10.20.0.5/24 is 10.20.0.0/24.",
+        ),
+        ("fd00::5/64", "The network of fd00::5/64 is fd00::/64."),
+        (
+            "10.20.0.0/024",
+            "The network of 10.20.0.0/024 is 10.20.0.0/24.",
+        ),
+        ("0.0.0.0/0", "0.0.0.0/0 has no valid prefix length."),
+        ("10.20.0.0/33", "10.20.0.0/33 has no valid prefix length."),
+        ("fd00::/129", "fd00::/129 has no valid prefix length."),
+        ("FD00::5", "Write fd00::5 instead of FD00::5."),
+        (
+            "10.20.0.300",
+            "10.20.0.300 is not an address, a network or a host name.",
+        ),
+        ("", " is not an address, a network or a host name."),
+        ("a b", "a b is not an address, a network or a host name."),
+        (
+            "a(rw)",
+            "a(rw) is not an address, a network or a host name.",
+        ),
+        ("-a", "-a is not an address, a network or a host name."),
+        ("a..b", "a..b is not an address, a network or a host name."),
+        (
+            "@staff",
+            "@staff is not an address, a network or a host name.",
+        ),
+        (
+            "a\n/ *",
+            "a\\n/ * is not an address, a network or a host name.",
+        ),
+        ("a/24", "a/24 is not an address, a network or a host name."),
+    ] {
+        assert_eq!(plan(&[who]), Err(Refused::Export(why.into())), "{who:?}");
+    }
+    let long = format!("{}.lan", "a".repeat(250));
+    assert!(plan(&[&long]).is_err());
+    assert!(plan(&[&long[1..]]).is_ok());
+    let refusal = |who: &[&str]| match plan(who) {
+        Err(Refused::Export(why)) => why,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(refusal(&["nas", "nas"]), "nas is listed twice.");
+    assert_eq!(refusal(&[]), "Name at least one host or network.");
+}
+
+#[test]
+fn a_path_that_a_file_cannot_hold_is_refused() {
+    let mut host = Host::new(&[], "");
+    for path in [
+        "/srv/a\"b",
+        "/srv/a\\b",
+        "/srv/a%b",
+        "/srv/a#b",
+        "/srv/a\nb",
+        "legacy",
+    ] {
+        host.datasets
+            .insert("tank/odd".into(), filesystem(path, true));
+        let why = host.refusal(&wanted(&[export(path, &[("*", false)])]));
+        assert!(
+            why.contains("characters that an export cannot hold"),
+            "{why}"
+        );
+    }
+}
+
+#[test]
+fn a_result_counts_only_if_the_server_offers_exactly_the_plan() {
+    let old = export("/srv/docs", &[("10.1.0.1", false), ("10.1.0.2", false)]);
+    let own = write_exports(std::slice::from_ref(&old));
+    let host = Host::new(&[(OWN_EXPORTS, &own)], "");
+    let new = [
+        export("/srv/docs", &[("10.1.0.1", true)]),
+        export("/srv/media", &[("nas", false)]),
+    ];
+    let plan = host.plan(&wanted(&new)).unwrap();
+    let after = |active: &str, other: &str| {
+        let own = write_exports(&plan.after);
+        let host = Host::new(&[(EXPORTS, other), (OWN_EXPORTS, &own)], active);
+        plan.refused(&host.files).unwrap()
+    };
+    let docs = "/srv/docs\t10.1.0.1(rw,sync,mountpoint)\n";
+    let media = "/srv/media\tnas.lan(ro,sync,mountpoint)\n";
+    let both = format!("{docs}{media}");
+    assert!(after(&both, "").is_empty());
+    assert_eq!(after(docs, ""), ["/srv/media for nas"]);
+    let reads = both.replace("(rw", "(ro");
+    assert_eq!(after(&reads, ""), ["/srv/docs for 10.1.0.1"]);
+    let still = format!("{both}/srv/docs\t10.1.0.2(ro,sync,mountpoint)\n");
+    assert_eq!(after(&still, ""), ["/srv/docs for 10.1.0.2"]);
+    // Another file may go on to export the same.
+    assert!(after(&still, "/srv/docs 10.1.0.2(ro)\n").is_empty());
+
+    let mut unreadable = host.files.clone();
+    unreadable.active = Err(ReadError::Denied);
+    assert_eq!(plan.refused(&unreadable), Err(ReadError::Denied));
+}
+
+#[test]
+fn the_former_state_counts_as_restored_only_with_file_and_server() {
+    let old = export("/srv/docs", &[("nas", false)]);
+    let own = write_exports(std::slice::from_ref(&old));
+    let active = "/srv/docs\tnas.lan(ro,sync,mountpoint)\n";
+    let host = Host::new(&[(OWN_EXPORTS, &own)], active);
+    let new = [
+        export("/srv/docs", &[("nas", true)]),
+        export("/srv/media", &[("nas", true)]),
+    ];
+    let plan = host.plan(&wanted(&new)).unwrap();
+    let restored = |former: &str, file: &str, now: &str| {
+        let former = Host::new(&[(OWN_EXPORTS, &own)], former).files;
+        plan.restored(&former, &Host::new(&[(OWN_EXPORTS, file)], now).files)
+    };
+    assert!(restored(active, &own, active));
+    // It was only saved before, and loading it activated it.
+    assert!(restored("", &own, active));
+    let elsewhere = format!("{active}/opt\t*(rw)\n");
+    assert!(restored(active, &own, &elsewhere));
+    for now in [
+        "",
+        &active.replace("(ro", "(rw"),
+        &format!("{active}/srv/media\tnas.lan(rw,sync,mountpoint)\n"),
+        &format!("{active}/srv/docs\tnasty.lan(ro,sync,mountpoint)\n"),
+    ] {
+        assert!(!restored(active, &own, now), "{now}");
+    }
+    assert!(!restored(active, &write_exports(&plan.after), active));
+    let mut unreadable = host.files.clone();
+    unreadable.exports = Err(ReadError::Denied);
+    assert!(!plan.restored(&host.files, &unreadable));
+    assert!(!plan.restored(
+        &Files {
+            active: Err(ReadError::Denied),
+            ..host.files.clone()
+        },
+        &host.files
+    ));
+}
+
+#[test]
+fn a_filesystem_in_the_own_file_counts_as_exported() {
+    let own = write_exports(&[export("/srv/media", &[("*", false)])]);
+    let mut host = Host::new(&[(EXPORTS, "/srv/docs *(ro)\n"), (OWN_EXPORTS, &own)], "");
+    let is = |host: &Host, name| exported(&host.files, &host.datasets, name);
+    assert!(is(&host, "tank/media"));
+    for name in ["tank/docs", "tank", "tank/missing"] {
+        assert!(!is(&host, name), "{name}");
+    }
+    host.files.exports = Err(ReadError::Denied);
+    assert!(is(&host, "tank/docs"));
 }

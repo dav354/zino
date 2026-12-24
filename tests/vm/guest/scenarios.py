@@ -16,6 +16,7 @@ from harness import (
     MEDIA,
     POOLS,
     SEED,
+    SHARES,
     TOOLS,
     ZINO,
     Lab,
@@ -561,6 +562,115 @@ class Interruption(Lab):
         run("umount /usr/sbin/zfs")
 
 
+class Nfs(Lab):
+    """NFS exports, seen by a client with its own address in a network namespace."""
+
+    OWN = Path("/etc/exports.d/zino.exports")
+    # OpenZFS rewrites its own file whenever it mounts or unmounts a shared filesystem.
+    OWN_FILES = (
+        "/etc/exports.d",
+        str(OWN),
+        "/etc/exports.d/zfs.exports",
+        "/etc/exports.d/zfs.exports.lock",
+    )
+    NAMES = ("photos", "locked", "native")
+    EXPORTS = Path("/etc/exports")
+    SERVER = "10.99.0.1"
+    CLIENT = "10.99.0.2"
+    # Never hang on an export that ended.
+    MOUNT = "-t nfs4 -o soft,timeo=20,retrans=1,lookupcache=none,noac"
+
+    def prepare(self):
+        prepare_media()
+        run("zfs create tank/media/photos/raw")
+        key = Path("/run/zino-share-key")
+        key.touch(mode=0o600)
+        key.write_text((SEED / "key-input").read_text().splitlines()[0] + "\n")
+        run("systemctl start nfs-server")
+        encrypted = (
+            f"-o encryption=on -o keyformat=passphrase -o keylocation=file://{key}"
+        )
+        run(f"zfs create {encrypted} tank/media/locked")
+        # Shared by OpenZFS alone.
+        run(f"zfs create {encrypted} -o sharenfs=ro={self.CLIENT} tank/media/native")
+        for name in self.NAMES:
+            (MEDIA / name / "file").write_text(f"{name}\n")
+        run("ip netns add client")
+        run("ip link add zino0 type veth peer name eth0 netns client")
+        run(f"ip address add {self.SERVER}/24 dev zino0")
+        run("ip link set zino0 up")
+        for command in (f"address add {self.CLIENT}/24 dev eth0", "link set eth0 up"):
+            run(f"ip -n client {command}")
+
+    def start(self):
+        super().start()
+        self.start_helper(SHARES)
+
+    def client(self, command, user="root"):
+        """What a command on the client reports. The mounts stay in this namespace."""
+        prefix = "nsenter --net=/run/netns/client timeout 20"
+        if user != "root":
+            prefix += f" setpriv --reuid={user} --regid={user} --init-groups"
+        result = subprocess.run(
+            [*words(prefix), *words(command)], capture_output=True, check=False
+        )
+        out = result.stdout.decode(errors="replace").strip()
+        err = result.stderr.decode(errors="replace").strip()
+        return {"exit": result.returncode, "out": out, "err": err}
+
+    def step_client(self):
+        """Mount each filesystem, read and write as two users, and leave again."""
+        self.cli = {"active": Path("/var/lib/nfs/etab").read_text()}
+        for name in self.NAMES:
+            at = Path("/mnt/client") / name
+            at.mkdir(parents=True, exist_ok=True)
+            source = f"{self.SERVER}:{MEDIA}/{name}"
+            mount = self.client(f"mount {self.MOUNT} {source} {at}")
+            seen = {"mount": mount["exit"]}
+            if mount["exit"] == 0:
+                seen["file"] = self.client(f"cat {at}/file", "alice")["out"]
+                seen["names"] = self.client(f"ls {at}", "alice")["out"].split()
+                for user in ("alice", "root"):
+                    written = self.client(f"touch {at}/by-{user}", user)
+                    seen[user] = written["exit"] == 0
+                    (MEDIA / name / f"by-{user}").unlink(missing_ok=True)
+                run(f"umount -f {at}")
+            self.cli[name] = seen
+
+    def step_hold(self):
+        """Keep one mounted while the export ends."""
+        at = "/mnt/client/photos"
+        mount = f"mount {self.MOUNT} {self.SERVER}:{MEDIA}/photos {at}"
+        self.cli = {"mount": self.client(mount), "read": self.client(f"cat {at}/file")}
+
+    def step_held(self):
+        self.cli = {"read": self.client("cat /mnt/client/photos/file")}
+        run("umount -f -l /mnt/client/photos")
+
+    def step_by_hand(self):
+        """An export that the running server has not loaded."""
+        with self.EXPORTS.open("a") as file:
+            file.write(f"{MEDIA} {self.CLIENT}(ro,no_subtree_check)\n")
+
+    def step_lock_native(self):
+        run("zfs unmount tank/media/native")
+        run("zfs unload-key tank/media/native")
+
+    def step_restart(self):
+        run("systemctl restart nfs-server")
+
+    def step_edit(self):
+        with self.OWN.open("a") as file:
+            file.write("# my own line\n")
+
+    def step_helper_stop(self):
+        self.stop_helper()
+
+    def finish(self):
+        run("systemctl stop nfs-server")
+        run("ip netns delete client")
+
+
 SCENARIOS = {
     "explorer": Explorer,
     "maintenance": Maintenance,
@@ -569,4 +679,5 @@ SCENARIOS = {
     "keys": Keys,
     "files": Files,
     "interruption": Interruption,
+    "nfs": Nfs,
 }

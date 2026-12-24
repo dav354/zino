@@ -1,0 +1,49 @@
+{% extends "layout.html" %} {% block main %}
+<h1>Owner of {{ form.dataset }}</h1>
+{% include "steps.html" %} {% if let Some(problem) = form.problem %}
+<p role="alert" data-reason="{{ problem.code }}">{{ problem.text }}</p>
+{% endif %}
+<p>Now: {{ form.now }}</p>
+<form method="post" action="/shares/directory" class="fields">
+  <input type="hidden" name="dataset" value="{{ form.dataset }}" />
+  <label><span>Top directory</span> <code>{{ form.path }}</code></label>
+  <label
+    ><span>Owner</span>
+    <select name="owner">
+      {% for choice in form.owner %} {% include "choice.html" %} {% endfor %}
+    </select>
+    <small>May always read and write.</small></label
+  >
+  <label
+    ><span>Group</span>
+    <select name="group">
+      {% for choice in form.group %} {% include "choice.html" %} {% endfor %}
+    </select></label
+  >
+  {% for (name, label, choices) in form.rights %}
+  <label
+    ><span>{{ label }}</span>
+    <select name="{{ name }}">
+      {% for choice in choices %} {% include "choice.html" %} {% endfor %}
+    </select></label
+  >
+  {% endfor %}
+  <label class="check"
+    ><span>Pass on the group</span> {% if form.keep_group %}<input
+      type="checkbox"
+      name="keep_group"
+      value="on"
+      checked
+    />{% else %}<input type="checkbox" name="keep_group" value="on" />{% endif
+    %}
+    <small
+      >New files belong to this group instead of the group of their
+      author.</small
+    ></label
+  >
+  <div class="buttons">
+    <a class="button" data-close href="/shares">Cancel</a>
+    <button type="submit" class="primary">Preview change</button>
+  </div>
+</form>
+{% endblock %}

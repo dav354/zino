@@ -120,6 +120,10 @@ async fn run<R: Root>(
         if observed().await?.get(&plan.name) != Some(&plan.expected(true)) {
             return Err(Reason::Unverified);
         }
+        // Mounting alone does not share it again.
+        if plan.share() && (!cx.connected() || !cx.zfs(mount("share"), None).await) {
+            return Err(Reason::NotShared);
+        }
     }
     Ok(())
 }

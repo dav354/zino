@@ -1,6 +1,7 @@
 exclude_re = [
     # Only the Debian guest runs these: they start the real zfs and zpool or read /sys.
     "impl Root for System",
+    "impl Runner for OpenZfs>::(servers|share_files) ",
     # Flags share no bits, so both operators give the same value.
     'replace \| with \^',
     # These need root: a peer with more than 64 groups and a key file of root.

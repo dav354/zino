@@ -289,13 +289,15 @@ test("an export made over SSH appears and disappears", async ({ page }) => {
   await page.getByRole("link", { name: "Shares" }).click();
   const main = page.locator("main");
   const rows = main.locator('table[data-section="shares"] tbody tr');
-  await expect(rows).toHaveCount(1); // Samba's home directories
+  const row = rows.filter({ hasText: "/mnt/media" });
+  await expect(main.locator("h1")).toHaveText("Shares");
+  await expect(row).toHaveCount(0);
   step("share");
   await page.getByRole("link", { name: "Refresh" }).click();
-  const row = rows.filter({ hasText: "/mnt/media" });
   await expect(row).toContainText("10.20.0.0/24 (read)");
   await expect(row).toContainText("Active until a restart");
   await row.getByRole("link", { name: "tank/media" }).click();
+  await expect(main.locator("h1")).toHaveText("tank/media");
   await expect(main).toContainText("10.20.0.0/24 (read)");
   step("unshare");
   await page.getByRole("link", { name: "Refresh" }).click();

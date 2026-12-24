@@ -6,6 +6,7 @@ use std::fs::File;
 use std::future::Future;
 use std::io;
 use std::os::fd::{AsRawFd, BorrowedFd};
+use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
@@ -14,6 +15,7 @@ use rustix::process::{Pid, Resource, Rlimit, Signal};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command;
 
+use zino_core::change::Owner;
 use zino_core::query::{self, JOURNAL_FIELDS, Query, Run, Runner};
 use zino_core::share::{self, Files, Servers};
 use zino_core::zpool::ReadError;
@@ -73,8 +75,24 @@ impl Runner for OpenZfs {
             active: text(Path::new(share::ACTIVE_EXPORTS)),
             own_shares: text(Path::new(share::OWN_SHARES)),
             smbd_runs: Path::new(share::SMBD_PID).exists(),
+            nfsd_runs: text(Path::new(share::NFSD)).is_ok_and(|text| share::nfsd_runs(&text)),
         });
         read.await.unwrap_or_default()
+    }
+
+    async fn owner(&self, path: String) -> Result<Owner, ReadError> {
+        let read = tokio::task::spawn_blocking(move || std::fs::symlink_metadata(path)).await;
+        match read {
+            Ok(Ok(meta)) if meta.is_dir() => Ok(Owner {
+                uid: meta.uid(),
+                gid: meta.gid(),
+                mode: meta.mode() & 0o7777,
+            }),
+            Ok(Err(error)) if error.kind() == io::ErrorKind::PermissionDenied => {
+                Err(ReadError::Denied)
+            }
+            _ => Err(ReadError::Unavailable),
+        }
     }
 }
 
@@ -341,7 +359,9 @@ async fn read(pipe: Option<impl AsyncRead + Unpin>, limit: usize) -> Read {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs::Permissions;
     use std::os::fd::AsFd;
+    use std::os::unix::fs::PermissionsExt;
 
     #[tokio::test]
     async fn a_stop_lets_the_command_end_itself() {
@@ -375,5 +395,42 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
         // Neither is there until someone writes one.
         assert_eq!(exports(&main, &dir).unwrap()[0].1, "");
+    }
+
+    #[tokio::test]
+    async fn unreadable_places_are_told_apart() {
+        let dir = std::env::temp_dir().join(format!("zino-places-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mode = |path: &Path, mode| {
+            std::fs::set_permissions(path, Permissions::from_mode(mode)).unwrap();
+        };
+        let (file, closed) = (dir.join("file"), dir.join("closed"));
+        std::fs::create_dir_all(closed.join("inner")).unwrap();
+        let size = |size| std::fs::write(&file, "x".repeat(size)).unwrap();
+        size(MAX_OUTPUT);
+        assert_eq!(text(&file).map(|text| text.len()), Ok(MAX_OUTPUT));
+        size(MAX_OUTPUT + 1);
+        assert_eq!(text(&file), Err(ReadError::Truncated));
+        assert_eq!(text(&dir), Err(ReadError::InvalidOutput));
+        assert_eq!(
+            exports(&dir.join("none"), &file),
+            Err(ReadError::InvalidOutput)
+        );
+
+        let owner = |path: &Path| OpenZfs.owner(path.to_string_lossy().into_owned());
+        mode(&dir, 0o1750);
+        assert_eq!(owner(&dir).await.unwrap().mode, 0o1750);
+        for path in [&file, &dir.join("none")] {
+            assert_eq!(owner(path).await, Err(ReadError::Unavailable));
+        }
+        // Nothing is closed to root.
+        if !rustix::process::geteuid().is_root() {
+            mode(&closed, 0);
+            assert_eq!(text(&closed.join("file")), Err(ReadError::Denied));
+            assert_eq!(exports(&file, &closed), Err(ReadError::Denied));
+            assert_eq!(owner(&closed.join("inner")).await, Err(ReadError::Denied));
+            mode(&closed, 0o700);
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

@@ -24,7 +24,7 @@ Usage: zino serve [--read-only] [--port PORT]
        zino plan snapshot DATASET@NAME [--recursive]
        zino plan set DATASET PROPERTY=VALUE
        zino plan inherit DATASET PROPERTY
-       sudo zino helper [--read-only | --datasets DATASET]
+       sudo zino helper [--read-only | --datasets DATASET [--shares]]
 
 serve listens on 127.0.0.1 (default port 8080).
 serve requires the Linux password of the account running Zino.
@@ -33,7 +33,8 @@ status, tasks and plan read the host as the calling user, without a listener.
 plan previews a change like the browser and never applies it.
 helper carries out changes from your own serve as root; start it with sudo.
 Without --datasets it allows only scrub and TRIM.
---datasets also allows dataset and snapshot changes, including destruction and rollback, under DATASET.";
+--datasets also allows dataset and snapshot changes, including destruction and rollback, under DATASET.
+--shares also allows sharing them over the network and changing who owns their top directories.";
 
 /// Local commands never take listener options (ADR 0019).
 #[derive(Debug, PartialEq, Eq)]
@@ -46,6 +47,7 @@ enum Command {
     Helper {
         read_only: bool,
         datasets: Option<String>,
+        shares: bool,
     },
 }
 
@@ -60,18 +62,30 @@ impl Command {
             ["helper"] => Ok(Self::Helper {
                 read_only: false,
                 datasets: None,
+                shares: false,
             }),
             ["helper", "--read-only"] => Ok(Self::Helper {
                 read_only: true,
                 datasets: None,
+                shares: false,
             }),
-            ["helper", "--datasets", name] if !name.is_empty() && !name.starts_with('-') => {
+            ["helper", "--datasets", name, rest @ ..]
+                if !name.is_empty()
+                    && !name.starts_with('-')
+                    && matches!(rest, [] | ["--shares"]) =>
+            {
                 Ok(Self::Helper {
                     read_only: false,
                     datasets: Some((*name).to_owned()),
+                    shares: !rest.is_empty(),
                 })
             }
-            ["helper", ..] => Err("helper takes either --read-only or --datasets DATASET."),
+            ["helper", "--shares", ..] => {
+                Err("--shares needs --datasets DATASET before it, which says what may be shared.")
+            }
+            ["helper", ..] => {
+                Err("helper takes either --read-only or --datasets DATASET [--shares].")
+            }
             ["serve", rest @ ..] => Options::parse(rest.iter().copied()).map(Self::Serve),
             _ => Err("Expected serve, status, tasks, plan or helper."),
         }
@@ -117,7 +131,8 @@ fn main() -> ExitCode {
         Ok(Command::Helper {
             read_only,
             datasets,
-        }) => return helper(read_only, datasets.as_deref()),
+            shares,
+        }) => return helper(read_only, datasets.as_deref(), shares),
         Ok(command) => return local(command),
         Err(message) => {
             eprintln!("{message}\n\n{USAGE}");
@@ -223,7 +238,7 @@ fn operator_uid(value: Option<&str>) -> Option<u32> {
 
 /// Serve scrub and TRIM requests for the account that ran sudo (ADR 0022),
 /// plus dataset requests within an explicit subtree (ADR 0023).
-fn helper(read_only: bool, datasets: Option<&str>) -> ExitCode {
+fn helper(read_only: bool, datasets: Option<&str>, shares: bool) -> ExitCode {
     if !zino_web::pam::running_as_root() {
         eprintln!("zino: start the helper with sudo: sudo zino helper");
         return ExitCode::FAILURE;
@@ -249,7 +264,7 @@ fn helper(read_only: bool, datasets: Option<&str>) -> ExitCode {
         let grants = match datasets {
             None => helper::Grants::default(),
             Some(name) => match helper::resolve(&helper::System, name).await {
-                Ok(grant) => helper::Grants::dataset(grant),
+                Ok(grant) => helper::Grants::dataset(grant).with_shares(shares),
                 Err(error) => {
                     let why = match error {
                         helper::GrantError::InvalidName => "is not a filesystem or volume name",
@@ -291,7 +306,8 @@ fn helper(read_only: bool, datasets: Option<&str>) -> ExitCode {
             (_, true) => "read-only, changes nothing".to_owned(),
             ([], false) => "scrub and TRIM".to_owned(),
             (grants, false) => format!(
-                "scrub and TRIM, datasets in {}",
+                "scrub and TRIM, datasets{} in {}",
+                if shares { " and their shares" } else { "" },
                 grants
                     .iter()
                     .map(|grant| grant.name.as_str())
@@ -385,6 +401,10 @@ mod tests {
             "helper --datasets tank --datasets tank",
             "helper --datasets tank extra",
             "helper --datasets=tank",
+            "helper --shares",
+            "helper --shares --datasets tank",
+            "helper --read-only --shares",
+            "helper --datasets tank --shares --shares",
             "serve --datasets tank",
             "status --datasets tank",
             "plan",
@@ -407,15 +427,31 @@ mod tests {
     }
 
     #[test]
+    fn a_wrong_helper_command_is_told_what_it_needs() {
+        let message = |args: &[&str]| Command::parse(args).unwrap_err();
+        assert!(message(&["helper", "--shares"]).starts_with("--shares needs --datasets"));
+        assert!(message(&["helper", "extra"]).starts_with("helper takes either"));
+    }
+
+    #[test]
     fn local_commands_are_distinct_from_listeners() {
         assert_eq!(Command::parse(&["status"]), Ok(Command::Status));
         assert_eq!(Command::parse(&["tasks"]), Ok(Command::Tasks));
         assert_eq!(Command::parse(&["tasks", "follow"]), Ok(Command::Follow));
         assert_eq!(
+            Command::parse(&["helper"]),
+            Ok(Command::Helper {
+                read_only: false,
+                datasets: None,
+                shares: false
+            })
+        );
+        assert_eq!(
             Command::parse(&["helper", "--read-only"]),
             Ok(Command::Helper {
                 read_only: true,
-                datasets: None
+                datasets: None,
+                shares: false
             })
         );
         assert_eq!(
@@ -433,7 +469,16 @@ mod tests {
             Command::parse(&["helper", "--datasets", "tank/media"]),
             Ok(Command::Helper {
                 read_only: false,
-                datasets: Some("tank/media".into())
+                datasets: Some("tank/media".into()),
+                shares: false
+            })
+        );
+        assert_eq!(
+            Command::parse(&["helper", "--datasets", "tank/media", "--shares"]),
+            Ok(Command::Helper {
+                read_only: false,
+                datasets: Some("tank/media".into()),
+                shares: true
             })
         );
         assert!(matches!(

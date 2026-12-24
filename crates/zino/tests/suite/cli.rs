@@ -335,3 +335,17 @@ async fn vanished_work_is_unknown_never_completed() {
     assert!(out.contains("running -> unknown"), "{out}");
     assert!(!out.contains("completed"), "{out}");
 }
+
+#[test]
+fn a_command_that_cannot_start_fails() {
+    let zino = |args: &[&str]| {
+        let mut zino = std::process::Command::new(env!("CARGO_BIN_EXE_zino"));
+        zino.args(args).env_remove("SUDO_UID").output().unwrap()
+    };
+    let usage = zino(&["unknown"]);
+    assert_eq!(usage.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&usage.stderr).contains("Usage: zino serve"));
+    let helper = zino(&["helper"]);
+    assert_eq!(helper.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&helper.stderr).contains("zino: "));
+}

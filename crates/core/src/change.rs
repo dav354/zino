@@ -13,6 +13,7 @@ use crate::dataset::{Dataset, valid_name};
 mod clone;
 mod create;
 mod destructive;
+mod directory;
 mod files;
 mod keys;
 mod property;
@@ -24,6 +25,7 @@ pub use clone::CloneSnapshot;
 pub use create::{Create, DEFAULT_VOLBLOCKSIZE, Volume};
 pub use destructive::Blocked as DestructiveBlocked;
 pub use destructive::{Destructive, DestructiveAction};
+pub use directory::{Directory, Owner};
 pub use files::{FileAction, FileWork, Job, JobResult, JobStep};
 pub use files::{
     FilesBlocked, PHYSICAL_REWRITE, PlannedFiles, can_rewrite, keeps_birth_times, rewrite_args,

@@ -1,0 +1,331 @@
+//! Changes to Zino's exports and to top directories.
+
+use super::*;
+use zino_core::change::{Directory, Owner};
+use zino_core::dataset;
+use zino_core::share::{
+    Access, Changes, EXPORTS, Export, ExportPlan, OWN_EXPORTS, Reading, write_exports,
+};
+use zino_helper::{ShareOp, ShareRequest};
+
+const MEDIA: &str = "/mnt/media";
+const PHOTOS: &str = "/mnt/media/photos";
+
+fn export(path: &str, who: &str, write: bool) -> Export {
+    Export {
+        path: path.into(),
+        clients: vec![Access {
+            who: who.into(),
+            write,
+        }],
+        asynchronous: false,
+        trust_root: false,
+        descendants: false,
+    }
+}
+
+/// The inventory with an NFS server whose files are `files`; nothing is shared by OpenZFS.
+fn host(files: &[(&str, &str)]) -> Fake {
+    let root = Fake::inventory(&["idle"]);
+    let Run::Success { stdout, .. } = root.reading(&Query::DatasetList) else {
+        panic!("expected a listing")
+    };
+    let mut doc: serde_json::Value = serde_json::from_slice(&stdout).unwrap();
+    doc["output_version"]["command"] = json!("zfs get");
+    for record in doc["datasets"].as_object_mut().unwrap().values_mut() {
+        for (key, value) in [("sharenfs", "off"), ("sharesmb", "off"), ("canmount", "on")] {
+            record["properties"][key] =
+                json!({"value": value, "source": {"type": "DEFAULT", "data": "-"}});
+        }
+    }
+    root.set(
+        Query::Sharing,
+        common::ok(&serde_json::to_vec(&doc).unwrap()),
+    );
+    *root.exports.lock().unwrap() = common::exports::Exports::new(files);
+    root
+}
+
+fn datasets(root: &Fake) -> std::collections::BTreeMap<String, dataset::Dataset> {
+    dataset::list(root.reading(&Query::DatasetList).capture()).unwrap()
+}
+
+/// The plan for these exports by path, made from what `root` sees now.
+fn plan(root: &Fake, changes: &[(&str, Option<Export>)]) -> ExportPlan {
+    let changes = changes.iter().cloned();
+    let changes: Changes = changes.map(|(path, e)| (path.to_owned(), e)).collect();
+    let native = dataset::sharing(root.reading(&Query::Sharing).capture()).unwrap();
+    let exports = root.exports.lock().unwrap();
+    let reading = Reading {
+        files: &exports.files,
+        datasets: &datasets(root),
+        native: &native,
+    };
+    ExportPlan::inspect(&reading, &changes).unwrap()
+}
+
+async fn send(root: &Fake, grants: &Grants, read_only: bool, op: ShareOp) -> Response {
+    let body = serde_json::to_vec(&ShareRequest::new(op)).unwrap();
+    helper::handle(root, read_only, grants, &body).await
+}
+
+fn grants() -> Grants {
+    granted(Some(&media())).with_shares(true)
+}
+
+async fn apply(root: &Fake, plan: &ExportPlan) -> Response {
+    send(root, &grants(), false, ShareOp::Exports(plan.clone())).await
+}
+
+fn ran(root: &Fake) -> Vec<String> {
+    let commands = root.commands().into_iter();
+    commands.map(|mut command| command.remove(0)).collect()
+}
+
+#[tokio::test]
+async fn an_export_is_written_loaded_and_compared_with_the_server() {
+    let root = host(&[]);
+    let new = export(MEDIA, "10.20.0.0/24", true);
+    let created = plan(&root, &[(MEDIA, Some(new.clone()))]);
+    let answer = apply(&root, &created).await;
+    assert_eq!((answer.reason, answer.payload), (None, Payload::None));
+    assert_eq!(ran(&root), ["replace", "load"]);
+    let text = write_exports(std::slice::from_ref(&new));
+    assert_eq!(root.exports.lock().unwrap().own(), Some(text.as_str()));
+    assert!(root.exports.lock().unwrap().active().contains(MEDIA));
+
+    let removed = plan(&root, &[(MEDIA, None)]);
+    assert!(apply(&root, &removed).await.ok());
+    assert_eq!(root.exports.lock().unwrap().active(), "");
+}
+
+#[tokio::test]
+async fn shares_need_their_own_grant_and_a_dataset_inside_it() {
+    let root = host(&[]);
+    let wanted = plan(&root, &[(MEDIA, Some(export(MEDIA, "*", false)))]);
+    let photos = Grant {
+        name: "tank/media/photos".into(),
+        guid: "8299729217290187709".into(),
+        ..media()
+    };
+    let without = granted(Some(&media()));
+    let elsewhere = granted(Some(&photos)).with_shares(true);
+    let replaced = granted(Some(&Grant {
+        guid: "1".into(),
+        ..media()
+    }));
+    let owner = Directory {
+        dataset: Target {
+            name: "tank/media".into(),
+            guid: media().guid,
+        },
+        mountpoint: MEDIA.into(),
+        before: *root.owner.lock().unwrap(),
+        after: Owner {
+            uid: 1000,
+            gid: 1000,
+            mode: 0o2770,
+        },
+    };
+    for op in [ShareOp::Exports(wanted), ShareOp::Directory(owner)] {
+        for (grants, read_only, reason) in [
+            (&without, false, Reason::SharesNotGranted),
+            (&Grants::default(), false, Reason::SharesNotGranted),
+            (&grants(), true, Reason::ReadOnly),
+            (&elsewhere, false, Reason::NotGranted),
+            (
+                &replaced.clone().with_shares(true),
+                false,
+                Reason::ScopeChanged,
+            ),
+        ] {
+            let answer = send(&root, grants, read_only, op.clone()).await;
+            assert_eq!(answer.reason, Some(reason), "{op:?}");
+        }
+    }
+    assert!(root.commands().is_empty());
+
+    let scope = send(&root, &without, false, ShareOp::Scope).await;
+    assert_eq!(scope.reason, Some(Reason::SharesNotGranted));
+    let scope = send(&root, &grants(), false, ShareOp::Scope).await;
+    assert_eq!(
+        (scope.reason, scope.payload),
+        (None, Payload::Scope(vec![media()]))
+    );
+}
+
+#[tokio::test]
+async fn a_reviewed_plan_ends_with_any_change_of_what_it_came_from() {
+    let own = write_exports(&[export(PHOTOS, "*", false)]);
+    type Meanwhile = fn(&Fake);
+    let cases: [(Meanwhile, Reason); 6] = [
+        (
+            |root| {
+                let mut exports = root.exports.lock().unwrap();
+                exports.replace(Some(write_exports(&[])));
+            },
+            Reason::Stale,
+        ),
+        (
+            |root| {
+                let mut exports = root.exports.lock().unwrap();
+                exports.replace(Some("/mnt/media/photos *(rw)\n".into()));
+            },
+            Reason::Stale,
+        ),
+        (
+            |root| {
+                root.edit(Query::DatasetList, |doc| {
+                    set_source(doc, "tank/media", "mounted", "no", "NONE", "-");
+                });
+            },
+            Reason::Stale,
+        ),
+        (
+            |root| {
+                root.edit(Query::Sharing, |doc| {
+                    set_source(doc, "tank/media", "sharenfs", "on", "LOCAL", "-");
+                });
+            },
+            Reason::Stale,
+        ),
+        (
+            |root| root.set(Query::Sharing, Run::Error(ReadError::Denied)),
+            Reason::StatusFailed,
+        ),
+        (
+            |root| {
+                root.exports.lock().unwrap().files.active = Err(ReadError::Denied);
+            },
+            Reason::StatusFailed,
+        ),
+    ];
+    for (i, (meanwhile, reason)) in cases.into_iter().enumerate() {
+        let root = host(&[(OWN_EXPORTS, &own)]);
+        let wanted = plan(&root, &[(MEDIA, Some(export(MEDIA, "*", true)))]);
+        meanwhile(&root);
+        let answer = apply(&root, &wanted).await;
+        assert_eq!(answer.reason, Some(reason), "case {i}");
+        assert!(root.commands().is_empty(), "case {i}");
+    }
+}
+
+#[tokio::test]
+async fn a_refused_export_brings_the_former_file_back() {
+    let old = export(MEDIA, "10.20.0.0/24", false);
+    let own = write_exports(std::slice::from_ref(&old));
+    for files in [
+        &[][..],
+        &[(EXPORTS, "/opt *(ro)\n"), (OWN_EXPORTS, own.as_str())],
+    ] {
+        let root = host(files);
+        let (text, active) = {
+            let mut exports = root.exports.lock().unwrap();
+            exports.skips.push("unknown.lan".into());
+            (
+                exports.own().map(str::to_owned),
+                exports.active().to_owned(),
+            )
+        };
+        let wanted = plan(&root, &[(MEDIA, Some(export(MEDIA, "unknown.lan", true)))]);
+        let answer = apply(&root, &wanted).await;
+        assert_eq!(answer.reason, Some(Reason::ExportRefused));
+        let refused = vec!["/mnt/media for unknown.lan".into()];
+        assert_eq!(answer.payload, Payload::Refused(refused));
+        assert_eq!(ran(&root), ["replace", "load", "replace", "load"]);
+        let exports = root.exports.lock().unwrap();
+        assert_eq!(exports.own(), text.as_deref());
+        assert_eq!(exports.active(), active);
+    }
+}
+
+#[tokio::test]
+async fn a_failed_way_back_is_never_called_restored() {
+    let own = write_exports(&[export(MEDIA, "10.20.0.0/24", true)]);
+    let root = host(&[(OWN_EXPORTS, &own)]);
+    {
+        let mut exports = root.exports.lock().unwrap();
+        exports.skips.push("unknown.lan".into());
+        exports.loads = 1;
+    }
+    let wanted = plan(&root, &[(MEDIA, Some(export(MEDIA, "unknown.lan", true)))]);
+    let answer = apply(&root, &wanted).await;
+    assert_eq!(answer.reason, Some(Reason::SharesNotRestored));
+
+    // Nothing was written, so everything is as before.
+    let root = host(&[(OWN_EXPORTS, &own)]);
+    root.exports.lock().unwrap().writable = false;
+    let wanted = plan(&root, &[(MEDIA, None)]);
+    let answer = apply(&root, &wanted).await;
+    assert_eq!(answer.reason, Some(Reason::ExportRefused));
+    assert_eq!(root.exports.lock().unwrap().own(), Some(own.as_str()));
+}
+
+#[tokio::test]
+async fn the_owner_of_a_top_directory_changes_only_where_it_is_mounted() {
+    let root = host(&[]);
+    let before = *root.owner.lock().unwrap();
+    let after = Owner {
+        uid: 1000,
+        gid: 100,
+        mode: 0o2770,
+    };
+    let reviewed = Directory {
+        dataset: Target {
+            name: "tank/media".into(),
+            guid: media().guid,
+        },
+        mountpoint: MEDIA.into(),
+        before,
+        after,
+    };
+    let send = |plan: Directory| send(&root, &GRANTS, false, ShareOp::Directory(plan));
+    static GRANTS: std::sync::LazyLock<Grants> = std::sync::LazyLock::new(grants);
+    let photos = Target {
+        name: "tank/media/photos".into(),
+        guid: "8299729217290187709".into(),
+    };
+    let other = Target {
+        guid: "1".into(),
+        ..reviewed.dataset.clone()
+    };
+    for (plan, reason) in [
+        (
+            Directory {
+                after: before,
+                ..reviewed.clone()
+            },
+            Reason::BadRequest,
+        ),
+        (
+            Directory {
+                mountpoint: "/etc".into(),
+                ..reviewed.clone()
+            },
+            Reason::Stale,
+        ),
+        (
+            Directory {
+                dataset: photos,
+                mountpoint: PHOTOS.into(),
+                ..reviewed.clone()
+            },
+            Reason::Stale,
+        ),
+        (
+            Directory {
+                dataset: other,
+                ..reviewed.clone()
+            },
+            Reason::Stale,
+        ),
+    ] {
+        let answer = send(plan.clone()).await;
+        assert_eq!(answer.reason, Some(reason), "{plan:?}");
+    }
+    assert!(root.commands().is_empty());
+    assert!(send(reviewed.clone()).await.ok());
+    assert_eq!(*root.owner.lock().unwrap(), after);
+    assert_eq!(root.commands(), [["own", "tank/media", MEDIA]]);
+    assert_eq!(send(reviewed).await.reason, Some(Reason::Stale));
+}

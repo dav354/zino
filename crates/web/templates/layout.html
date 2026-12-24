@@ -59,6 +59,28 @@
         hidden
       ></div>
       <main id="main" tabindex="-1">
+        {% if frame.site.draft > 0 %}
+        <div class="draft" role="group" aria-label="Draft">
+          <p>
+            {% if frame.site.draft == 1 %}1 change{% else %}{{ frame.site.draft
+            }} changes{% endif %} to shares not applied yet
+          </p>
+          <form
+            method="post"
+            action="/shares/review"
+            hx-boost="true"
+            hx-target="#dialog-body"
+            hx-push-url="false"
+          >
+            <button type="submit" id="draft-review" aria-haspopup="dialog">
+              Review
+            </button>
+          </form>
+          <form method="post" action="/shares/discard">
+            <button type="submit">Discard</button>
+          </form>
+        </div>
+        {% endif %}
         <div class="context">
           {% if !frame.crumbs.is_empty() %}
           <ol aria-label="Path">

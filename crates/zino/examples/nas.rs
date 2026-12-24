@@ -6,6 +6,10 @@
 use zino_web::pam::{Account, LoginError, Password};
 use zino_web::web::Verifier;
 
+// The tests use more of it.
+#[allow(dead_code)]
+#[path = "../tests/common/exports.rs"]
+mod exports;
 // Only the tests cause trouble on it.
 #[allow(dead_code)]
 #[path = "../tests/common/nas/mod.rs"]

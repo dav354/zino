@@ -234,6 +234,8 @@ pub(crate) struct Selection {
     pub(crate) settable: Option<Result<BTreeMap<String, Settable>, ReadError>>,
     /// Read only for the Sharing tab.
     pub(crate) shares: Option<Shares>,
+    /// Why they cannot change, read with them.
+    pub(crate) share_access: Option<Result<(), String>>,
     /// Work on its files that runs now.
     pub(crate) job: Option<Job>,
 }
@@ -660,7 +662,12 @@ pub(crate) fn dataset(
         settable_note,
         snapshots,
         dependencies_note: dependencies_note(&selection.dependencies),
-        shares: shares::Table::new(&selection.shares.unwrap_or_default(), Some(name)),
+        shares: shares::Table::new(
+            &selection.shares.unwrap_or_default(),
+            Some(name),
+            found.servers,
+            &selection.share_access.unwrap_or(Ok(())),
+        ),
         changes,
         frame,
     };

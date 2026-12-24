@@ -2,7 +2,10 @@
 
 use std::time::Duration;
 
-use super::{DatasetOp, DatasetRequest, DiskRequest, Payload, Reason, Request, Response};
+use super::{
+    DatasetOp, DatasetRequest, DiskRequest, Payload, Reason, Request, Response, ShareOp,
+    ShareRequest,
+};
 use serde::Serialize;
 use zino_core::dataset::compare::MAX_DIFF_REPLY;
 use zino_core::maintenance::Observed;
@@ -70,6 +73,29 @@ impl Operation for DiskRequest {
             (false, Payload::None) => Some(None),
             _ => None,
         }
+    }
+}
+
+impl Operation for ShareRequest {
+    type Evidence = Payload;
+
+    fn client_timeout(&self) -> Duration {
+        match self.op {
+            ShareOp::Scope => super::socket::CLIENT_TIMEOUT,
+            _ => super::socket::WRITE_TIMEOUT,
+        }
+    }
+
+    fn evidence(&self, response: Response) -> Option<Self::Evidence> {
+        let ok = response.ok();
+        let valid = match (&self.op, &response.payload) {
+            (ShareOp::Scope, Payload::Scope(_)) => true,
+            (ShareOp::Scope, Payload::None) => !ok,
+            (_, Payload::None) => !ok || !response.read_only,
+            (ShareOp::Exports(_), Payload::Refused(_)) => !ok,
+            _ => false,
+        };
+        valid.then_some(response.payload)
     }
 }
 
@@ -151,7 +177,7 @@ impl DatasetOp {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use zino_core::change::{FileAction, FileWork, Job, JobStep, Target};
+    use zino_core::change::{Directory, FileAction, FileWork, Job, JobStep, Owner, Target};
 
     #[test]
     fn a_refused_disk_reading_is_an_answer() {
@@ -193,5 +219,38 @@ mod tests {
         assert_eq!(ask.evidence(Response::done(job("7"))), Some(job("7")));
         assert_eq!(ask.evidence(Response::done(Payload::None)), None);
         assert_eq!(ask.evidence(refused(job("7"))), None);
+    }
+
+    #[test]
+    fn a_share_request_accepts_only_the_answers_to_its_operation() {
+        let scope = ShareRequest::new(ShareOp::Scope);
+        let owner = Owner {
+            uid: 0,
+            gid: 0,
+            mode: 0o755,
+        };
+        let change = ShareRequest::new(ShareOp::Directory(Directory {
+            dataset: Target {
+                name: "tank".into(),
+                guid: "1".into(),
+            },
+            mountpoint: "/tank".into(),
+            before: owner,
+            after: owner,
+        }));
+        let refused = || Response::refused(Reason::Stale);
+        let read_only = |response| Response {
+            read_only: true,
+            ..response
+        };
+        assert_eq!(scope.evidence(refused()), Some(Payload::None));
+        assert_eq!(scope.evidence(Response::done(Payload::None)), None);
+        assert_eq!(change.evidence(refused()), Some(Payload::None));
+        assert_eq!(change.evidence(read_only(refused())), Some(Payload::None));
+        // A helper that refuses every change cannot have made one.
+        let done = Response::done(Payload::None);
+        assert_eq!(change.evidence(read_only(done)), None);
+        assert_eq!(scope.client_timeout(), super::super::socket::CLIENT_TIMEOUT);
+        assert_eq!(change.client_timeout(), super::super::socket::WRITE_TIMEOUT);
     }
 }

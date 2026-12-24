@@ -85,6 +85,20 @@ A dataset page offers these actions, or says why one is unavailable. Select a sn
 - **Clone:** enter the full name of a new dataset in the same grant. The clone keeps its origin snapshot from being removed. If `feature@livelist` is enabled on the pool, cloning activates it, which can prevent older OpenZFS versions from importing the pool for writing.
 - **Destroy** and **Roll back:** type the full name before Apply. Only datasets without children can be destroyed, together with their snapshots. Several snapshots ticked in the list can be destroyed together after one review. Rollback discards later writes and lists the newer snapshots it removes, never clones. The grant root is exempt from both. Holds, dependent clones, deferred clone origins and replication bookmarks at risk block the operation. Avoid changes over SSH to the same datasets meanwhile.
 
+### NFS exports
+
+`--shares` also allows exports of the granted filesystems, and the owner, group and mode of their top directory:
+
+```sh
+sudo /usr/local/bin/zino helper --datasets tank/media --shares
+```
+
+Write this command into sudoers as well. **Export over NFS** on the **Sharing** tab asks which hosts may write and which may only read. Saving puts the change into a draft for the host, and every page then offers its review. The review shows the lines that change and what else loading them does: exports that others saved become active, and unsaved ones end. After Apply, Zino compares what the server offers with the plan and restores the former file if they differ.
+
+Zino writes only `/etc/exports.d/zino.exports`. The exports work without it, and refuse access while their filesystem is not mounted. After a change by hand, Zino shows the file but leaves it alone. Exports from other files and from `sharenfs` stay view-only. A filesystem cannot be destroyed while Zino exports it. The draft ends with `serve`.
+
+**Owner and permissions** changes the top directory only, never the files in it. It refuses a directory with POSIX ACLs.
+
 Zino never enables a pool feature. `zino plan` covers scrub, TRIM, snapshots, `set` and `inherit`; everything else is browser-only.
 
 ## Check a host from a terminal

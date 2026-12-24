@@ -208,8 +208,8 @@ fn existing(found: &Discovery, dataset: &str, setting: Setting) -> Option<&'stat
 
 #[derive(Template)]
 #[template(path = "commands.html")]
-struct Commands {
-    commands: String,
+pub(crate) struct Commands {
+    pub(crate) commands: String,
 }
 
 /// What `changes` would run, unchecked. `rewrite` is given if the existing files change too.
