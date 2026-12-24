@@ -246,8 +246,52 @@
     alert.textContent = text;
     body.prepend(alert);
   };
+  // The pressed button and what it will change; the style shows them after a moment.
+  const waiting = new Map();
+  const wait = (key, button) => {
+    const marked = [dialog.open ? body : workspace];
+    if (button) marked.push(button);
+    waiting.set(key, marked);
+    for (const element of marked) element.setAttribute("aria-busy", "true");
+  };
+  const ready = (key) => {
+    const marked = waiting.get(key) ?? [];
+    waiting.delete(key);
+    for (const element of marked) element.removeAttribute("aria-busy");
+  };
+  // HTMX would send a second press after the first answer, even after a lost connection.
+  document.addEventListener(
+    "submit",
+    (event) => {
+      if (!event.target.classList.contains("htmx-request")) return;
+      event.preventDefault();
+      event.stopPropagation();
+    },
+    true,
+  );
+  // A form that HTMX leaves alone loads a whole page.
+  document.addEventListener("submit", (event) => {
+    if (!event.defaultPrevented) wait(event.target, event.submitter);
+  });
+  window.addEventListener("pageshow", () => {
+    for (const key of [...waiting.keys()]) ready(key);
+  });
+  document.body.addEventListener("htmx:historyCacheMiss", (event) =>
+    wait(event.detail.xhr),
+  );
+  for (const name of [
+    "htmx:beforeSwap",
+    "htmx:afterRequest",
+    "htmx:historyCacheMissLoad",
+  ]) {
+    document.body.addEventListener(name, (event) => ready(event.detail.xhr));
+  }
+
   document.body.addEventListener("htmx:beforeRequest", (event) => {
-    const { target, xhr, requestConfig } = event.detail;
+    const { target, xhr, requestConfig, elt } = event.detail;
+    if (target !== body && target !== workspace) return;
+    const { submitter } = requestConfig.triggeringEvent ?? {};
+    wait(xhr, submitter ?? elt.closest("a, button"));
     if (target !== body) return;
     pending = { xhr, path: requestConfig.path };
     if (applying() || direct.includes(pending.path)) applied = true;

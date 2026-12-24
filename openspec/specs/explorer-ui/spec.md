@@ -243,6 +243,20 @@ Every page SHALL show a task panel with start time, origin, target, kind, progre
 - **WHEN** `alice` starts one scrub in the browser and another scrub starts over SSH
 - **THEN** the first shows `Zino (alice)`, and the second shows only its origin without an account
 
+### Requirement: Show that an answer is pending
+
+The pressed button and the dialog or workspace that waits for an answer SHALL show it after 200 ms without color or a layout shift, mark themselves `aria-busy`, and stand still under `prefers-reduced-motion`.
+
+#### Scenario: Slow review
+
+- **WHEN** a review, an Apply or a page change takes longer than 200 ms
+- **THEN** a thin line shows where the answer will appear and on the pressed button, and disappears with the answer
+
+#### Scenario: Apply pressed twice
+
+- **WHEN** the operator presses Apply again while it runs, and the connection then fails
+- **THEN** the browser has sent it once
+
 ### Requirement: Journal entries in the task list
 
 The task list SHALL load journal entries below the tasks only when the operator asks for them, without leaving the selected resource. It SHALL keep live task updates independent of that reading and retain the full-page fallback.

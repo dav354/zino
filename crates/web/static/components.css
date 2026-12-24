@@ -286,6 +286,47 @@ button:hover,
 .button:hover {
   background: var(--hover);
 }
+/* A line runs along what waits for an answer, but not for a fast one. */
+#workspace,
+:is(button, .button)[aria-busy="true"] {
+  position: relative;
+}
+:is(#workspace, #dialog-body)[aria-busy="true"]::before,
+:is(button, .button)[aria-busy="true"]::after {
+  position: absolute;
+  z-index: 1;
+  inset: 0 0 auto;
+  height: 2px;
+  background: linear-gradient(currentcolor, currentcolor) no-repeat;
+  background-size: 30% 100%;
+  content: "";
+  pointer-events: none;
+  animation: busy 1.2s linear 200ms infinite backwards;
+}
+:is(button, .button)[aria-busy="true"]::after {
+  inset: auto 0 0;
+}
+@keyframes busy {
+  from {
+    background-position-x: -50%;
+  }
+  to {
+    background-position-x: 150%;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  :is(#workspace, #dialog-body)[aria-busy="true"]::before,
+  :is(button, .button)[aria-busy="true"]::after {
+    background-size: 100% 100%;
+    animation: hold 200ms;
+  }
+}
+@keyframes hold {
+  from,
+  to {
+    opacity: 0;
+  }
+}
 /* An irreversible step does not look like the usual next one. */
 .danger,
 .danger:hover {
@@ -866,9 +907,6 @@ dialog::backdrop {
 }
 #dialog-body {
   padding: 1rem 1.25rem 1.25rem;
-}
-#dialog-body.htmx-request {
-  cursor: progress;
 }
 /* The title bar of the sign-in window and of dialogs */
 :is(.window, #dialog-body) h1 {

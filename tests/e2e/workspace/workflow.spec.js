@@ -485,3 +485,93 @@ test("without scripts the same creation completes on full pages", async ({
   await expect(page.getByText("This dataset is not encrypted.")).toBeVisible();
   await context.close();
 });
+
+test("a slow answer shows on what waits for it, and Apply runs once", async ({
+  page,
+}) => {
+  const dialog = page.getByRole("dialog");
+  const hold = async (path, answer = (route) => route.continue()) => {
+    let release;
+    const gate = new Promise((resolve) => (release = resolve));
+    await page.route(
+      path,
+      async (route) => {
+        await gate;
+        await answer(route);
+      },
+      { times: 1 },
+    );
+    return release;
+  };
+  // What the line of an element looks like: its delay, and where it would be seen.
+  const line = (locator, pseudo) =>
+    locator.evaluate((element, pseudo) => {
+      const { content, animationName, animationDelay, opacity } =
+        getComputedStyle(element, pseudo);
+      return content === "none"
+        ? null
+        : { animationName, animationDelay, opacity };
+    }, pseudo);
+  const running = {
+    animationName: "busy",
+    animationDelay: "0.2s",
+    opacity: "1",
+  };
+  const workspace = page.locator("#workspace");
+  await page.goto("/datasets/demo-media/exchange");
+  expect(await line(workspace, "::before")).toBeNull();
+
+  // A page change shows at the top of the workspace.
+  let release = await hold("**/datasets/demo-media/photos");
+  await page.locator('#tree a[href="/datasets/demo-media/photos"]').click();
+  await expect(workspace).toHaveAttribute("aria-busy", "true");
+  expect(await line(workspace, "::before")).toEqual(running);
+  release();
+  await expect(page.locator("h1")).toContainText("photos");
+  await expect(workspace).not.toHaveAttribute("aria-busy");
+  await page.goBack();
+  await expect(page).toHaveURL(/exchange$/);
+  await expect(page.locator("[aria-busy]")).toHaveCount(0);
+
+  // A review shows on the pressed button and in the dialog, without moving anything.
+  await page.getByRole("link", { name: "Create dataset" }).click();
+  await dialog.locator('[name="name"]').fill("slow");
+  const preview = dialog.getByRole("button", { name: "Preview creation" });
+  const before = await preview.boundingBox();
+  release = await hold("**/changes/create");
+  await preview.click();
+  await expect(preview).toHaveAttribute("aria-busy", "true");
+  await expect(page.locator("#dialog-body")).toHaveAttribute(
+    "aria-busy",
+    "true",
+  );
+  expect(await line(preview, "::after")).toEqual(running);
+  expect(await preview.boundingBox()).toEqual(before);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await expect
+    .poll(() => line(preview, "::after"))
+    .toEqual({ animationName: "hold", animationDelay: "0s", opacity: "1" });
+  await page.emulateMedia({ reducedMotion: null });
+  release();
+
+  // Neither a second press nor a lost connection sends Apply again.
+  const apply = dialog.getByRole("button", { name: "Apply" });
+  await expect(apply).toBeVisible();
+  await expect(page.locator("[aria-busy]")).toHaveCount(0);
+  let sent = 0;
+  page.on("request", (request) => {
+    if (request.url().endsWith("/changes/apply")) sent += 1;
+  });
+  release = await hold("**/changes/apply", (route) => route.abort());
+  await apply.click();
+  await expect(apply).toHaveAttribute("aria-busy", "true");
+  await apply.click();
+  await apply.press("Enter");
+  release();
+  await expect(dialog.getByRole("alert")).toContainText(
+    "The outcome is unknown.",
+  );
+  await expect(page.locator("[aria-busy]")).toHaveCount(0);
+  await page.waitForTimeout(300);
+  expect(sent).toBe(1);
+});
