@@ -86,7 +86,7 @@ fn the_own_samba_file_is_read_back_only_as_it_was_written() {
     let text = write_shares(&shares);
     assert!(text.contains(
         "[Media]\n   path = /srv/media\n   read only = yes\n   valid users = anna @film\n   \
-         write list = anna\n   root preexec = /usr/bin/mountpoint -q '/srv/media'\n   \
+         write list = anna\n   inherit permissions = yes\n   root preexec = /usr/bin/mountpoint -q '/srv/media'\n   \
          root preexec close = yes\n[my docs]\n"
     ));
     assert_eq!(text.matches("write list").count(), 1);
@@ -97,6 +97,7 @@ fn the_own_samba_file_is_read_back_only_as_it_was_written() {
         format!("{text}   guest ok = yes\n"),
         format!("{text}# mine\n"),
         text.replace("   root preexec close = yes\n", ""),
+        text.replace("   inherit permissions = yes\n", ""),
         text.replace("read only = yes", "read only = no"),
         text.replace("valid users = ben", "valid users = "),
         write_shares(&[shares[1].clone(), shares[0].clone()]),

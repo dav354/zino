@@ -117,6 +117,10 @@ test("each account gets exactly what the review said", async ({ browser }) => {
   step("mount-photos");
   expect(rights(step("client").cli)).toEqual([true, true, true, false]);
 
+  // New files are open to everyone who may write to the directory.
+  step("group");
+  expect(Number(step("client").cli.alice.mode) & 0o060).toBe(0o060);
+
   await page.goto(`${form}&share=photos`);
   await save(page, { alice: "read", bob: "none" });
   await review(page);

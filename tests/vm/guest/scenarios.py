@@ -725,12 +725,14 @@ class Smb(Shares):
             read = self.client([*words(self.smb(user)), "-c", "get file -"])
             put = f"put /etc/hostname by-{user}"
             written = self.client([*words(self.smb(user)), "-c", put])
+            new = MEDIA / f"photos/by-{user}"
             self.cli[user] = {
                 "read": read["exit"] == 0 and "photos" in read["out"].splitlines(),
                 "write": written["exit"] == 0,
+                "mode": oct(new.stat().st_mode & 0o7777) if new.exists() else None,
                 "answer": read["out"][-300:] + read["err"][-300:],
             }
-            (MEDIA / f"photos/by-{user}").unlink(missing_ok=True)
+            new.unlink(missing_ok=True)
 
     def step_include_early(self):
         """In the middle of [global], where it takes the settings after it along."""
@@ -747,6 +749,10 @@ class Smb(Shares):
 
     def step_mount_photos(self):
         run("zfs mount tank/media/photos")
+
+    def step_group(self):
+        """Let a group write as well."""
+        run("chmod g+w /mnt/media/photos")
 
     def step_hold(self):
         """Keep a client connected while the share ends."""

@@ -37,9 +37,10 @@ impl SmbShare {
             none if none.is_empty() => none,
             writers => format!("   write list = {writers}\n"),
         };
+        // Otherwise a second writer could only read the files that the first one creates.
         format!(
             "[{}]\n   path = {path}\n   read only = yes\n   valid users = {}\n{writers}   \
-             root preexec = /usr/bin/mountpoint -q '{path}'\n   root preexec close = yes\n",
+             inherit permissions = yes\n   root preexec = /usr/bin/mountpoint -q '{path}'\n   root preexec close = yes\n",
             self.name,
             names(false),
             path = self.path,
