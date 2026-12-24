@@ -1,6 +1,6 @@
 // Samba shares from the form to a client, and what happens past Zino.
 const { test, expect } = require("@playwright/test");
-const { signIn, step } = require("./guest");
+const { shareBetween, signIn, step } = require("./guest");
 
 const photos = "tank/media/photos";
 const form = `/shares/smb?dataset=${photos}`;
@@ -102,7 +102,7 @@ test("each account gets exactly what the review said", async ({ browser }) => {
   await owner.selectOption(await alice.getAttribute("value"));
   await button(page, "Preview change").click();
   await button(page, "Apply").click();
-  await expect(heading(page)).toHaveText("Done: change owner");
+  await expect(heading(page)).toHaveText("Done: change permissions");
   expect(rights(step("client").cli)).toEqual([true, true, true, false]);
 
   // The empty directory below the mountpoint stays hidden.
@@ -120,6 +120,12 @@ test("each account gets exactly what the review said", async ({ browser }) => {
   // New files are open to everyone who may write to the directory.
   step("group");
   expect(Number(step("client").cli.alice.mode) & 0o060).toBe(0o060);
+
+  await page.goto(`${form}&share=photos`);
+  await save(page, { alice: "write", bob: "write" });
+  await review(page);
+  await apply(page);
+  await shareBetween(page, photos, ["alice", "bob"]);
 
   await page.goto(`${form}&share=photos`);
   await save(page, { alice: "read", bob: "none" });

@@ -597,6 +597,28 @@ class Shares(Lab):
         err = result.stderr.decode(errors="replace").strip()
         return {"exit": result.returncode, "out": out, "err": err}
 
+    def step_shared(self):
+        """alice makes a file, bob changes it: locally and over the network."""
+        self.cli = {}
+        for place, write in (("local", self.write_here), ("network", self.write_there)):
+            file = MEDIA / "photos" / place
+            exits = [write(user, file.name) for user in ("alice", "bob")]
+            size = file.stat().st_size if file.exists() else None
+            acl = output(f"getfacl -cn {file}", check=False).split()
+            self.cli[place] = {"exits": exits, "size": size, "acl": acl}
+            file.unlink(missing_ok=True)
+
+    @staticmethod
+    def write_here(user, name):
+        command = as_user(user, f"tee -a {MEDIA}/photos/{name}")
+        written = subprocess.run(
+            command, input=b"line\n", stdout=subprocess.DEVNULL, check=False
+        )
+        return written.returncode
+
+    def write_there(self, user, name):
+        raise NotImplementedError
+
     def step_helper_stop(self):
         self.stop_helper()
 
@@ -656,14 +678,22 @@ class Nfs(Shares):
                 run(f"umount -f {at}")
             self.cli[name] = seen
 
+    def write_there(self, user, name):
+        at = "/mnt/client/photos"
+        run(f"{self.NAMESPACE} mount {self.MOUNT} {self.SERVER}:{MEDIA}/photos {at}")
+        written = self.client(f"dd if=/etc/hostname of={at}/{name}", user)
+        run(f"umount -f {at}")
+        return written["exit"]
+
     def step_hold(self):
         """Keep one mounted while the export ends."""
         at = "/mnt/client/photos"
         mount = f"mount {self.MOUNT} {self.SERVER}:{MEDIA}/photos {at}"
-        self.cli = {"mount": self.client(mount), "read": self.client(f"cat {at}/file")}
+        read = f"cat {at}/file"
+        self.cli = {"mount": self.client(mount), "read": self.client(read, "alice")}
 
     def step_held(self):
-        self.cli = {"read": self.client("cat /mnt/client/photos/file")}
+        self.cli = {"read": self.client("cat /mnt/client/photos/file", "alice")}
         run("umount -f -l /mnt/client/photos")
 
     def step_by_hand(self):
@@ -733,6 +763,10 @@ class Smb(Shares):
                 "answer": read["out"][-300:] + read["err"][-300:],
             }
             new.unlink(missing_ok=True)
+
+    def write_there(self, user, name):
+        put = f"put /etc/hostname {name}"
+        return self.client([*words(self.smb(user)), "-c", put])["exit"]
 
     def step_include_early(self):
         """In the middle of [global], where it takes the settings after it along."""

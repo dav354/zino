@@ -84,6 +84,32 @@ async function previewSnapshot(page, dataset, name, recursive) {
   await form.getByRole("button", { name: "Preview snapshot" }).click();
 }
 
+// Two accounts that change the same files, whoever made them.
+async function shareBetween(page, dataset, names) {
+  await page.goto(`/shares/directory?dataset=${dataset}`);
+  await page.locator('[name="owner"]').selectOption("0");
+  await page.locator('[name="others_right"]').selectOption("none");
+  for (const name of names) {
+    const entries = page.locator("main label").filter({ hasText: `${name} (` });
+    await entries.locator('select[name^="user:"]').selectOption("write");
+  }
+  await page.getByRole("button", { name: "Preview change" }).click();
+  await expect(page.locator("[data-command]")).toContainText(
+    `zfs set -- acltype=posix ${dataset}`,
+  );
+  await page.getByRole("button", { name: "Apply" }).click();
+  await expect(page.locator("h1")).toHaveText("Done: change permissions");
+  const { local, network } = step("shared").cli;
+  expect([local.exits, network.exits]).toEqual([
+    [0, 0],
+    [0, 0],
+  ]);
+  expect(local.size).toBe("line\nline\n".length);
+  // Nobody runs a new file, and nobody else reads it.
+  for (const { acl } of [local, network])
+    expect(acl).toEqual(expect.arrayContaining(["mask::rw-", "other::---"]));
+}
+
 module.exports = {
   byteFields,
   iec,
@@ -92,6 +118,7 @@ module.exports = {
   pools,
   previewSnapshot,
   reference,
+  shareBetween,
   signIn,
   step,
   tasks,
