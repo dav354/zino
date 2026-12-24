@@ -48,7 +48,7 @@ fuzz_target!(|input: &[u8]| -> Corpus {
         assert_eq!(own.as_ref(), Some(&planned.after), "{:?}", server.own());
         server.load();
         assert_eq!(
-            planned.refused(&server.files),
+            planned.refused(&former, &server.files),
             Ok(Vec::new()),
             "{}",
             server.active()

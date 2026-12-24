@@ -322,12 +322,14 @@ pub(super) async fn smb_form<R: Runner, V: Verifier>(
         let saved = || host.saved_smb().into_iter().find(|s| key(&s.name) == at);
         draft.remove(&at).unwrap_or_else(saved)
     };
+    let former = share.as_ref().map(|share| share.name.clone());
     let share = share.unwrap_or_else(|| SmbShare {
         name: form.dataset.rsplit('/').next().unwrap_or_default().into(),
         path,
         accounts: Vec::new(),
     });
-    Ok(show_smb(&ask, &form.share, &share, None).await)
+    let former = former.unwrap_or(form.share);
+    Ok(show_smb(&ask, &former, &share, None).await)
 }
 
 async fn show_smb<R: Runner, V: Verifier>(
@@ -360,7 +362,8 @@ pub(super) async fn save_smb<R: Runner, V: Verifier>(
         changes.insert(key(&form.share), None);
     }
     changes.insert(key(&share.name), Some(share.clone()));
-    match flow::save_smb(&app.draft, &host, changes) {
+    let free = flow::free_name(&app.draft, &host, &form.share, &share.name);
+    match free.and_then(|()| flow::save_smb(&app.draft, &host, changes)) {
         Ok(()) => Ok(saved(&app, session.shape).await),
         Err(why) => Ok(show_smb(&ask, &form.share, &share, Some(form_problem(why))).await),
     }
@@ -549,7 +552,7 @@ async fn smb_effects<R: Runner, V: Verifier>(
             let people = share.accounts.iter().filter(|a| !a.who.starts_with('@'));
             let without = people.filter(|a| known.entries.get(&a.who) != Some(&true));
             lines.extend(without.map(|access| {
-                format!("{} cannot use {} yet: the account has no SMB password or is disabled. Change that under SMB accounts.", access.who, share.name)
+                format!("{} cannot use {} yet: the account has no SMB password or is disabled. Change that under Accounts.", access.who, share.name)
             }));
         }
         let Ok(directory) = app.runner.permissions(share.path.clone()).await else {

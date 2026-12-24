@@ -634,6 +634,23 @@ pub(crate) fn origin(capture: Capture<'_>, name: &str, guid: u64) -> Result<Stri
     origins.remove(name).ok_or(ReadError::InvalidOutput)
 }
 
+/// The filesystems mounted below `path`.
+pub fn mounted_below<'a>(datasets: &'a BTreeMap<String, Dataset>, path: &str) -> Vec<&'a str> {
+    let above = path.trim_end_matches('/');
+    let below = |dataset: &Dataset| match &dataset.kind {
+        DatasetKind::Filesystem {
+            mounted: true,
+            mountpoint,
+        } => mountpoint
+            .value
+            .strip_prefix(above)
+            .is_some_and(|rest| rest.len() > 1 && rest.starts_with('/')),
+        _ => false,
+    };
+    let found = datasets.iter().filter(|(_, dataset)| below(dataset));
+    found.map(|(name, _)| name.as_str()).collect()
+}
+
 pub fn volume_block_size(capture: Capture<'_>, name: &str, guid: u64) -> Result<u64, ReadError> {
     let blocks = decode(capture, "zfs get", |record, found| {
         if record.kind != "VOLUME" || found != guid || record.name != name {

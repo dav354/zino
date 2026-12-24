@@ -192,20 +192,7 @@ impl Host {
 
     /// The mounted filesystems below `path`, which clients see as empty directories.
     pub(crate) fn below(&self, path: &str) -> Vec<&str> {
-        let below = |(name, dataset): (&'_ String, &'_ Dataset)| match &dataset.kind {
-            DatasetKind::Filesystem {
-                mounted: true,
-                mountpoint,
-            } => {
-                let rest = mountpoint.value.strip_prefix(path.trim_end_matches('/'))?;
-                (rest.len() > 1 && rest.starts_with('/')).then_some(())?;
-                self.datasets
-                    .get_key_value(name)
-                    .map(|(name, _)| name.as_str())
-            }
-            _ => None,
-        };
-        self.datasets.iter().filter_map(below).collect()
+        dataset::mounted_below(&self.datasets, path)
     }
 }
 
@@ -255,6 +242,25 @@ pub(crate) fn save(
         Some(_) => draft.exports.insert(path.into(), wanted),
         None => draft.exports.remove(path),
     };
+    Ok(())
+}
+
+/// Refuse a new name that another share of Zino has, because it would take its place.
+pub(crate) fn free_name(
+    draft: &Draft,
+    host: &Host,
+    former: &str,
+    name: &str,
+) -> Result<(), Refusal> {
+    let wanted = key(name);
+    let taken = match locked(&draft.0).samba.get(&wanted) {
+        Some(waiting) => waiting.is_some(),
+        None => host.saved_smb().iter().any(|s| key(&s.name) == wanted),
+    };
+    if taken && wanted != key(former) {
+        let text = format!("Another share already has the name {name}. Nothing was planned.");
+        return Err(refuse(Refused::Conflict, text));
+    }
     Ok(())
 }
 

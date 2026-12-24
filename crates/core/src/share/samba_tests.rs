@@ -166,7 +166,7 @@ fn only_a_mounted_filesystem_under_a_free_name_can_be_shared() {
         "Another Samba file already defines the share Scans."
     );
     for name in [
-        "Homes", "global", "IPC$", "", " a", "a\nb", "a]", "a%u", "#a", LONG,
+        "Homes", "global", "IPC$", "", " a", "a\nb", "a]", "a%u", "#a", "-a", LONG,
     ] {
         host.refusal(media(name));
     }

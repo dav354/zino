@@ -165,6 +165,36 @@ async fn shares_need_their_own_grant_and_a_dataset_inside_it() {
 }
 
 #[tokio::test]
+async fn an_export_never_offers_a_filesystem_outside_the_grant() {
+    let deep = || Export {
+        descendants: true,
+        ..export(MEDIA, "*", false)
+    };
+    let root = host(&[]);
+    let inside = plan(&root, &[(MEDIA, Some(deep()))]);
+    assert_eq!(apply(&root, &inside).await.reason, None);
+
+    let root = host(&[]);
+    let Run::Success { stdout, .. } = root.reading(&Query::DatasetList) else {
+        panic!("expected a listing")
+    };
+    let mut doc: serde_json::Value = serde_json::from_slice(&stdout).unwrap();
+    let mut other = doc["datasets"][&media().name].clone();
+    other["name"] = json!("tank/private");
+    other["properties"]["guid"]["value"] = json!("4711");
+    other["properties"]["mountpoint"]["value"] = json!(format!("{MEDIA}/private"));
+    doc["datasets"]["tank/private"] = other;
+    root.set(
+        Query::DatasetList,
+        common::ok(&serde_json::to_vec(&doc).unwrap()),
+    );
+    let outside = plan(&root, &[(MEDIA, Some(deep()))]);
+    let refused = apply(&root, &outside).await.reason;
+    assert_eq!(refused, Some(Reason::NotGranted));
+    assert!(root.commands().is_empty());
+}
+
+#[tokio::test]
 async fn a_reviewed_plan_ends_with_any_change_of_what_it_came_from() {
     let own = write_exports(&[export(PHOTOS, "*", false)]);
     type Meanwhile = fn(&Fake);

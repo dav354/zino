@@ -75,7 +75,7 @@ fn check_name(name: &str) -> Result<(), String> {
     if name.is_empty() || name.trim() != name || name.chars().count() > 80 {
         return Err("A share name has 1 to 80 characters and no space at either end.".into());
     }
-    if name.contains(special) || name.starts_with('#') {
+    if name.contains(special) || name.starts_with(['#', '-']) {
         return Err(format!(
             "The share name {} contains a character that Samba does not allow.",
             name.escape_debug()

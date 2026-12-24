@@ -137,6 +137,13 @@ async fn exports(
     for dataset in plan.datasets.values() {
         granted(root, grants, dataset).await.map_err(plain)?;
     }
+    // An export with descendants offers them as well, wherever they come from.
+    let changes = plan.changes();
+    let deep = changes.values().flatten().filter(|e| e.descendants);
+    let mut below = deep.flat_map(|e| dataset::mounted_below(&datasets, &e.path));
+    if below.any(|name| covering(grants.datasets(), name).is_none()) {
+        return Err(plain(Reason::NotGranted));
+    }
     let lock = caller.writing.ok_or(plain(Reason::LockFailed))?;
     if !(caller.connected)() {
         return Err(plain(Reason::NotAllowed));
@@ -146,7 +153,7 @@ async fn exports(
         // Its status says little: it fails because of the entries of others and reports success
         // after skipping an unknown host. Only the server's own table counts.
         root.load_exports(lock).await;
-        let refused = plan.refused(&root.share_files().await);
+        let refused = plan.refused(&files, &root.share_files().await);
         refused.unwrap_or_else(|_| vec!["all, because the active exports are unreadable".into()])
     } else {
         vec!["all, because the file could not be written".into()]

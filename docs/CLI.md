@@ -96,7 +96,7 @@ sudo /usr/local/bin/zino helper --datasets tank/media --shares
 
 Write this command into sudoers as well. **Export over NFS** on the **Sharing** tab asks which hosts may write and which may only read. Saving puts the change into a draft for the host, and every page then offers its review. The review shows the lines that change and what else loading them does: exports that others saved become active, and unsaved ones end. After Apply, Zino compares what the server offers with the plan and restores the former file if they differ.
 
-Zino writes only `/etc/exports.d/zino.exports`. The exports work without it, and refuse access while their filesystem is not mounted. After a change by hand, Zino shows the file but leaves it alone. Exports from other files and from `sharenfs` stay view-only. A filesystem cannot be destroyed while Zino exports it. The draft ends with `serve`.
+Zino writes only `/etc/exports.d/zino.exports`. The exports work without it, and refuse access while their filesystem is not mounted. After a change by hand, Zino shows the file but leaves it alone. Exports from other files and from `sharenfs` stay view-only. An export with descendants needs a grant for every filesystem mounted below it. Other mounts there, such as a USB disk, and later ones are exported too. A filesystem cannot be destroyed while Zino exports it. The draft ends with `serve`.
 
 ### SMB shares
 

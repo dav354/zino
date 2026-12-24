@@ -68,6 +68,17 @@ async fn a_new_share_goes_through_form_draft_and_review() {
     // The form shows what waits.
     let (_, form) = site.get(&format!("/shares/smb?{DOWNLOADS}")).await;
     assert!(form.contains(r#"value="Files""#));
+    // Under a new name it is still one share.
+    assert!(form.contains(r#"name="share" value="Files""#), "{form}");
+    let renamed = format!("{DOWNLOADS}&share=Files&name=Films&access:kim=read");
+    let renamed = site.save_smb(&renamed).await;
+    assert!(renamed.contains("One change waits"), "{renamed}");
+    let taken = "dataset=demo-media/exchange&share=&name=films&access:kim=read";
+    let (status, page) = site.post("/shares/smb", taken).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(page.contains("Another share already has the name films."));
+    site.save_smb(&fields.replace("share=&", "share=Films&"))
+        .await;
     let (_, other) = site.get("/shares/smb?dataset=demo-media/exchange").await;
     assert!(other.contains(r#"value="exchange""#), "{other}");
 
@@ -82,6 +93,9 @@ async fn a_new_share_goes_through_form_draft_and_review() {
     assert!(!site.drafts().await);
     let row = site.smb_row("Files").await.unwrap();
     assert_eq!(row[1], "SMB");
+    let taken = taken.replace("films", "files");
+    let (status, _) = site.post("/shares/smb", &taken).await;
+    assert_eq!(status, StatusCode::CONFLICT);
     assert_eq!(
         row[4..7],
         ["@family (read), alex (write)", "Zino", "Active"]

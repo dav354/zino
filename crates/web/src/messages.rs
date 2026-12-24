@@ -214,7 +214,7 @@ pub(crate) fn reason(reason: Reason, kind: Kind) -> &'static str {
             "The password is shorter than Samba allows or longer than 254 bytes. Nothing ran."
         }
         (Reason::ExportRefused, _) => {
-            "The NFS server did not take every export. The former exports are back."
+            "The NFS server did not take every export. The former exports are back. Enter a host by its address or full name, not by an alias."
         }
         (Reason::SharesRefused, _) => {
             "Samba cannot use the new shares. The former ones are still in place."
