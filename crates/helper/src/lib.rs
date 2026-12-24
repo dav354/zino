@@ -7,7 +7,8 @@
 //!
 //! Version 1 carries scrub and TRIM. Version 2 carries dataset operations,
 //! available only with an explicit `--datasets` subtree (ADR 0023). Version 3
-//! reads the SMART data of a pool member (ADR 0041).
+//! reads the SMART data of a pool member (ADR 0041). Version 4 changes shares and needs
+//! `--shares` as well (ADR 0033).
 
 mod datasets;
 mod disk;
@@ -18,6 +19,7 @@ mod lock;
 mod maintenance;
 mod protocol;
 mod reply;
+mod shares;
 mod socket;
 
 pub use reply::{Operation, Reply};
@@ -26,10 +28,10 @@ pub use grants::{GrantError, Grants, covering, resolve};
 pub use jobs::{FileCommand, Jobs, Mounted, Running, StopJob};
 pub use lock::{WriteLock, Writing};
 pub use protocol::fits_apply;
-use protocol::{DATASET_VERSION, DISK_VERSION, VERSION};
+use protocol::{DATASET_VERSION, DISK_VERSION, SHARE_VERSION, VERSION};
 pub use protocol::{
     DatasetOp, DatasetRequest, DiskRequest, Grant, MAX_REQUEST, Payload, Request, Response,
-    WithPassphrase, fits,
+    ShareOp, ShareRequest, WithPassphrase, fits,
 };
 pub use socket::{
     Listen, SOCKET_DIR, StartError, Unreachable, answer, bind, call, serve, socket_path,
@@ -43,10 +45,11 @@ use std::time::{Duration, Instant};
 use datasets::Caller;
 use serde::Deserialize;
 
-use zino_core::change::Passphrase;
+use zino_core::change::{Owner, Passphrase};
 use zino_core::dataset::{FileFacts, RestoreInput};
 use zino_core::query::{self, Query, Run, Runner};
 use zino_core::reason::Reason;
+use zino_core::share::{self, Files};
 use zino_core::zpool::ReadError;
 use zino_system::host::{self, OpenZfs};
 use zino_system::metrics::Device;
@@ -97,6 +100,27 @@ pub trait Root: Send + Sync + 'static {
         _job: &Running,
     ) -> impl Future<Output = Result<(), Reason>> + Send {
         std::future::ready(Err(Reason::CommandFailed))
+    }
+    /// The files that define shares, and what the servers offer.
+    fn share_files(&self) -> impl Future<Output = Files> + Send {
+        std::future::ready(Files::default())
+    }
+    /// Replace Zino's exports, or remove the file.
+    fn replace_exports(&self, _text: Option<String>) -> impl Future<Output = bool> + Send {
+        std::future::ready(false)
+    }
+    /// Let the NFS server load every file with exports.
+    fn load_exports(&self, _lock: &Writing) -> impl Future<Output = bool> + Send {
+        std::future::ready(false)
+    }
+    /// Change the top directory of a mounted dataset if it still belongs to `before`.
+    fn set_owner(
+        &self,
+        _place: Mounted,
+        _before: Owner,
+        _after: Owner,
+    ) -> impl Future<Output = Result<(), Reason>> + Send {
+        std::future::ready(Err(Reason::UnsafeFile))
     }
     /// The output of `smartctl` for the disk behind a device node.
     fn smart(&self, path: String) -> impl Future<Output = Run> + Send;
@@ -182,6 +206,27 @@ impl Root for System {
         jobs::run(command, source, job).await
     }
 
+    async fn share_files(&self) -> Files {
+        OpenZfs.share_files().await
+    }
+
+    async fn replace_exports(&self, text: Option<String>) -> bool {
+        let replace = move || shares::replace(Path::new(share::OWN_EXPORTS), text.as_deref());
+        let replaced = tokio::task::spawn_blocking(replace).await;
+        replaced.is_ok_and(|result| result.is_ok())
+    }
+
+    async fn load_exports(&self, lock: &Writing) -> bool {
+        let args = ["-ra".to_owned()];
+        host::write(Path::new(query::EXPORTFS), &args, None, lock.as_fd()).await
+    }
+
+    async fn set_owner(&self, place: Mounted, before: Owner, after: Owner) -> Result<(), Reason> {
+        tokio::task::spawn_blocking(move || shares::set_owner(&place, before, after))
+            .await
+            .map_err(|_| Reason::Unverified)?
+    }
+
     async fn smart(&self, path: String) -> Run {
         let find = tokio::task::spawn_blocking(move || Device::find(&path)).await;
         match find.ok().flatten() {
@@ -208,6 +253,7 @@ enum Incoming {
     Maintenance(Request),
     Dataset(DatasetRequest),
     Disk(DiskRequest),
+    Share(ShareRequest),
 }
 
 impl Incoming {
@@ -217,6 +263,7 @@ impl Incoming {
             VERSION => serde_json::from_slice(line).map(Self::Maintenance),
             DATASET_VERSION => serde_json::from_slice(line).map(Self::Dataset),
             DISK_VERSION => serde_json::from_slice(line).map(Self::Disk),
+            SHARE_VERSION => serde_json::from_slice(line).map(Self::Share),
             _ => return Err(Reason::UnsupportedVersion),
         }
         .map_err(|_| Reason::BadRequest)
@@ -231,6 +278,7 @@ impl Incoming {
             Self::Maintenance(request) => request.reply_limit(),
             Self::Dataset(request) => request.reply_limit(),
             Self::Disk(request) => request.reply_limit(),
+            Self::Share(request) => request.reply_limit(),
         }
     }
 
@@ -240,6 +288,7 @@ impl Incoming {
             Self::Maintenance(request) => request.op != "hello",
             Self::Dataset(request) => request.op.writes(),
             Self::Disk(_) => false,
+            Self::Share(request) => !matches!(request.op, ShareOp::Scope),
         }
     }
 
@@ -280,6 +329,9 @@ impl Incoming {
                 return maintenance::maintain(root, read_only, caller.writing, request).await;
             }
             Self::Disk(request) => return disk::read(root, request).await,
+            Self::Share(request) => {
+                return shares::shares(root, read_only, grants, request, caller).await;
+            }
             Self::Dataset(request) => request,
         };
         let apply = matches!(request.op, DatasetOp::Restore(_));

@@ -9,12 +9,14 @@ use std::time::{Duration, Instant};
 
 use tokio::sync::oneshot;
 
+use super::exports::Exports;
 use super::{ok, stage};
-use zino_core::change::Passphrase;
+use zino_core::change::{Owner, Passphrase};
 use zino_core::dataset::{FileFacts, RestoreInput};
 use zino_core::query::{Query, Run};
 use zino_core::reason::Reason;
-use zino_helper::{Grant, Grants, Listen, Peer, Publication, Root, Writing};
+use zino_core::share::Files;
+use zino_helper::{Grant, Grants, Listen, Mounted, Peer, Publication, Root, Writing};
 
 type RestoreGate = (oneshot::Sender<()>, oneshot::Receiver<()>);
 
@@ -47,6 +49,9 @@ pub struct Fake {
     pub restore_error: Mutex<Option<Reason>>,
     pub restore_gate: Mutex<Option<RestoreGate>>,
     pub published: Arc<AtomicU32>,
+    pub exports: Mutex<Exports>,
+    /// The top directory of every dataset.
+    pub owner: Mutex<Owner>,
 }
 
 impl Fake {
@@ -71,6 +76,12 @@ impl Fake {
             restore_error: Mutex::new(None),
             restore_gate: Mutex::new(None),
             published: Arc::new(AtomicU32::new(0)),
+            exports: Mutex::new(Exports::new(&[])),
+            owner: Mutex::new(Owner {
+                uid: 0,
+                gid: 0,
+                mode: 0o755,
+            }),
         }
     }
 
@@ -170,6 +181,31 @@ impl Root for Fake {
             return step.ok;
         }
         matches!(self.command, Run::Success { .. })
+    }
+
+    async fn share_files(&self) -> Files {
+        self.exports.lock().unwrap().files.clone()
+    }
+
+    async fn replace_exports(&self, text: Option<String>) -> bool {
+        self.commands.lock().unwrap().push(vec!["replace".into()]);
+        self.exports.lock().unwrap().replace(text)
+    }
+
+    async fn load_exports(&self, _: &Writing) -> bool {
+        self.commands.lock().unwrap().push(vec!["load".into()]);
+        self.exports.lock().unwrap().load()
+    }
+
+    async fn set_owner(&self, place: Mounted, before: Owner, after: Owner) -> Result<(), Reason> {
+        let command = vec!["own".into(), place.dataset, place.at];
+        self.commands.lock().unwrap().push(command);
+        let mut owner = self.owner.lock().unwrap();
+        if *owner != before {
+            return Err(Reason::Stale);
+        }
+        *owner = after;
+        Ok(())
     }
 
     async fn smart(&self, _: String) -> Run {

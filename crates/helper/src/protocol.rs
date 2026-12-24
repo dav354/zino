@@ -6,17 +6,19 @@ use serde::{Deserialize, Serialize};
 
 use super::StopJob;
 use zino_core::change::{
-    CloneSnapshot, Create, Destructive, FileWork, Job, KeyPlan, Passphrase, PropertyChange, Row,
-    Snapshot,
+    CloneSnapshot, Create, Destructive, Directory, FileWork, Job, KeyPlan, Passphrase,
+    PropertyChange, Row, Snapshot,
 };
 use zino_core::dataset::{Compare, Comparison, RestoreInput, RestorePlan, RestoreReview};
 use zino_core::maintenance::{Observed, Op};
 use zino_core::reason::Reason;
+use zino_core::share::ExportPlan;
 use zino_core::smart::Smart;
 
 pub const VERSION: u32 = 1;
 pub const DATASET_VERSION: u32 = 2;
 pub const DISK_VERSION: u32 = 3;
+pub const SHARE_VERSION: u32 = 4;
 /// Room for a plan that names several hundred datasets.
 pub const MAX_REQUEST: usize = 64 * 1024;
 
@@ -71,6 +73,34 @@ impl DiskRequest {
             version: DISK_VERSION,
             pool: pool.into(),
             guid: guid.to_string(),
+        }
+    }
+}
+
+/// A change to shares, checked against every dataset grant.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ShareRequest {
+    pub version: u32,
+    pub op: ShareOp,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum ShareOp {
+    /// Below which datasets this helper may change shares.
+    Scope,
+    /// Replace Zino's exports and load them.
+    Exports(ExportPlan),
+    /// Change owner, group and mode of a top directory.
+    Directory(Directory),
+}
+
+impl ShareRequest {
+    pub fn new(op: ShareOp) -> Self {
+        Self {
+            version: SHARE_VERSION,
+            op,
         }
     }
 }
@@ -262,6 +292,8 @@ pub enum Payload {
     /// The verified size of a published restore.
     Restored(u64),
     Job(Option<Job>),
+    /// The exports that the NFS server did not take.
+    Refused(Vec<String>),
 }
 
 /// One answer: a refusal reason or success, and exactly one payload (ADR 0022).

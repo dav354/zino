@@ -1,5 +1,6 @@
 //! Fixtures and fakes for every test binary.
 
+pub mod exports;
 pub mod helper;
 pub mod lab;
 pub mod nas;
@@ -154,6 +155,11 @@ impl Runner for Recorder {
             _ => None,
         });
         found.unwrap_or(missing)
+    }
+
+    /// No NFS server, so nothing in its files.
+    async fn share_files(&self) -> zino_core::share::Files {
+        exports::Exports::new(&[]).files
     }
 }
 

@@ -10,11 +10,24 @@ use zino_core::zpool::parse_pools;
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Grants {
     datasets: Vec<Grant>,
+    /// Whether shares of these datasets may change too (ADR 0033).
+    shares: bool,
 }
 
 impl Grants {
     pub fn new(datasets: Vec<Grant>) -> Self {
-        Self { datasets }
+        Self {
+            datasets,
+            shares: false,
+        }
+    }
+
+    pub fn with_shares(self, shares: bool) -> Self {
+        Self { shares, ..self }
+    }
+
+    pub fn shares(&self) -> bool {
+        self.shares
     }
 
     /// One dataset subtree, as `--datasets` grants it.

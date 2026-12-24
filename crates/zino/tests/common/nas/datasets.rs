@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use super::pools::now;
 use super::{Entry, Snapshot, State, TIB};
-use zino_core::change::{Setting, in_subtree};
+use zino_core::change::{Owner, Setting, in_subtree};
 use zino_core::dataset::Source;
 
 impl State {
@@ -26,6 +26,11 @@ impl State {
             local: BTreeMap::new(),
             key: None,
             origin: None,
+            owner: Owner {
+                uid: 0,
+                gid: 0,
+                mode: 0o755,
+            },
             snapshots: BTreeMap::new(),
         };
         // The planner refuses occupied names, so nothing is replaced here.

@@ -203,6 +203,12 @@ pub(super) fn mounted(mounted: &Mounted) -> Result<File, Reason> {
     Ok(dir)
 }
 
+/// The same directory, opened so that its attributes can be read and changed.
+pub(super) fn readable(dir: &File) -> Result<File, Reason> {
+    let flags = OFlags::RDONLY.union(OFlags::DIRECTORY);
+    open(dir, ".", flags, INSIDE, 0).map_err(|_| Reason::UnsafeFile)
+}
+
 struct Opened {
     source_dir: File,
     dir: File,

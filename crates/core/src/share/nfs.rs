@@ -3,19 +3,19 @@
 use super::{Access, OWN_EXPORTS, Origin, Protocol, Share, State, ZFS_EXPORTS, words};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Client {
-    host: String,
-    options: Options,
+pub(super) struct Client {
+    pub(super) host: String,
+    pub(super) options: Options,
 }
 
 /// The options that decide who may do what. Others do not make an export another one.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Options {
-    write: bool,
-    sync: bool,
-    root_squash: bool,
+pub(super) struct Options {
+    pub(super) write: bool,
+    pub(super) sync: bool,
+    pub(super) root_squash: bool,
     all_squash: bool,
-    descendants: bool,
+    pub(super) descendants: bool,
     guarded: bool,
     security: Vec<String>,
 }
@@ -87,7 +87,7 @@ fn without_comment(line: &str) -> &str {
 }
 
 /// Every export of a file. `exportfs` skips a line without an absolute path, and so does this.
-fn parse(text: &str) -> Vec<(String, Vec<Client>)> {
+pub(super) fn parse(text: &str) -> Vec<(String, Vec<Client>)> {
     let joined = text.replace("\\\n", " ");
     let lines = joined.lines().filter_map(|line| {
         let mut words = words(without_comment(line)).into_iter();
@@ -116,12 +116,39 @@ fn parse(text: &str) -> Vec<(String, Vec<Client>)> {
     lines.collect()
 }
 
+/// Whether the server's `active` client is the saved one. It lists the full name of a host.
+pub(super) fn same_host(active: &Client, saved: &Client) -> bool {
+    let domain = active.host.strip_prefix(saved.host.as_str());
+    domain.is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
+}
+
+/// The entry for `client` at `path`; its exact name counts first.
+fn entry(active: &[(String, Client)], path: &str, client: &Client) -> Option<usize> {
+    let here = |(at, c): &(String, Client)| at == path && c.host == client.host;
+    let renamed = |(at, c): &(String, Client)| at == path && same_host(c, client);
+    let position = active.iter().position(here);
+    position.or_else(|| active.iter().position(renamed))
+}
+
+pub(super) fn flat(exports: Vec<(String, Vec<Client>)>) -> Vec<(String, Client)> {
+    let each = exports.into_iter();
+    each.flat_map(|(path, clients)| clients.into_iter().map(move |c| (path.clone(), c)))
+        .collect()
+}
+
+/// Whether `exports` let this client in, and then whether with the same options.
+pub(super) fn offered(
+    exports: &[(String, Vec<Client>)],
+    path: &str,
+    client: &Client,
+) -> Option<bool> {
+    let flat = flat(exports.to_vec());
+    entry(&flat, path, client).map(|i| flat[i].1.options == client.options)
+}
+
 /// The saved exports with their state, then those that only the server knows.
 pub(super) fn shares(saved: &[(String, String)], active: &str) -> Vec<Share> {
-    let active: Vec<_> = parse(active)
-        .into_iter()
-        .flat_map(|(path, clients)| clients.into_iter().map(move |c| (path.clone(), c)))
-        .collect();
+    let active = flat(parse(active));
     let files: Vec<_> = saved
         .iter()
         .flat_map(|(file, text)| parse(text).into_iter().map(move |e| (file.as_str(), e)))
@@ -139,14 +166,7 @@ pub(super) fn shares(saved: &[(String, String)], active: &str) -> Vec<Share> {
         });
         let mut all_active = true;
         for client in clients {
-            let same = |(at, c): &(String, Client)| at == path && c.host == client.host;
-            // The server lists the full name of a host.
-            let renamed = |(at, c): &(String, Client)| {
-                let domain = c.host.strip_prefix(client.host.as_str());
-                at == path && domain.is_some_and(|rest| rest.starts_with('.'))
-            };
-            let position = active.iter().position(same);
-            match position.or_else(|| active.iter().position(renamed)) {
+            match entry(&active, path, client) {
                 Some(i) => {
                     saved[i] = true;
                     all_active &= active[i].1.options == client.options;

@@ -1,11 +1,17 @@
 //! The SMB shares and NFS exports of the host, from every source that can define them.
 
 mod nfs;
+mod plan;
 mod smb;
+
+pub use plan::{
+    Changes, Export, ExportPlan, Reading, Refused, exported, own_exports, write_exports,
+};
 
 use std::collections::BTreeMap;
 
 use futures_util::future::join3;
+use serde::{Deserialize, Serialize};
 
 use crate::dataset::{Dataset, DatasetKind, Sharing, sharing};
 use crate::query::{Query, Runner};
@@ -19,6 +25,8 @@ pub const OWN_EXPORTS: &str = "/etc/exports.d/zino.exports";
 pub const OWN_SHARES: &str = "/etc/samba/zino.conf";
 /// Exists while Samba runs.
 pub const SMBD_PID: &str = "/run/samba/smbd.pid";
+/// Its `th` line starts with the number of server threads.
+pub const NFSD: &str = "/proc/net/rpc/nfsd";
 /// Written by OpenZFS from `sharenfs`.
 const ZFS_EXPORTS: &str = "/etc/exports.d/zfs.exports";
 
@@ -45,6 +53,8 @@ pub struct Files {
     /// Zino's own Samba file; empty if there is none.
     pub own_shares: Result<String, ReadError>,
     pub smbd_runs: bool,
+    /// The table of exports can be full while the server is stopped.
+    pub nfsd_runs: bool,
 }
 
 impl Default for Files {
@@ -55,6 +65,7 @@ impl Default for Files {
             active: Err(none),
             own_shares: Err(none),
             smbd_runs: false,
+            nfsd_runs: false,
         }
     }
 }
@@ -88,7 +99,8 @@ pub enum State {
     Unknown,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Access {
     /// An account, a group, a client or a network.
     pub who: String,
@@ -160,7 +172,10 @@ pub async fn observe(
     }
     if installed.nfs {
         match (files.exports, files.active) {
-            (Ok(saved), Ok(active)) => found.shares.extend(nfs::shares(&saved, &active)),
+            (Ok(saved), Ok(active)) => {
+                let active = if files.nfsd_runs { active.as_str() } else { "" };
+                found.shares.extend(nfs::shares(&saved, active));
+            }
             (Err(error), _) | (_, Err(error)) => found.errors.push(("the NFS exports", error)),
         }
         add_unshared(&mut found.shares, &native, datasets);

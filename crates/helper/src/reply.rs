@@ -2,7 +2,10 @@
 
 use std::time::Duration;
 
-use super::{DatasetOp, DatasetRequest, DiskRequest, Payload, Reason, Request, Response};
+use super::{
+    DatasetOp, DatasetRequest, DiskRequest, Payload, Reason, Request, Response, ShareOp,
+    ShareRequest,
+};
 use serde::Serialize;
 use zino_core::dataset::compare::MAX_DIFF_REPLY;
 use zino_core::maintenance::Observed;
@@ -70,6 +73,29 @@ impl Operation for DiskRequest {
             (false, Payload::None) => Some(None),
             _ => None,
         }
+    }
+}
+
+impl Operation for ShareRequest {
+    type Evidence = Payload;
+
+    fn client_timeout(&self) -> Duration {
+        match self.op {
+            ShareOp::Scope => super::socket::CLIENT_TIMEOUT,
+            _ => super::socket::WRITE_TIMEOUT,
+        }
+    }
+
+    fn evidence(&self, response: Response) -> Option<Self::Evidence> {
+        let ok = response.ok();
+        let valid = match (&self.op, &response.payload) {
+            (ShareOp::Scope, Payload::Scope(_)) => true,
+            (ShareOp::Scope, Payload::None) => !ok,
+            (_, Payload::None) => !ok || !response.read_only,
+            (ShareOp::Exports(_), Payload::Refused(_)) => !ok,
+            _ => false,
+        };
+        valid.then_some(response.payload)
     }
 }
 
