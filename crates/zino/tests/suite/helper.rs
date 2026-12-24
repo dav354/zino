@@ -4,6 +4,7 @@ mod create;
 mod keys;
 mod property;
 mod reply;
+mod samba;
 mod shares;
 mod snapshot;
 mod socket;

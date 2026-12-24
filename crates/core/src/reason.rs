@@ -65,7 +65,9 @@ pub enum Reason {
     SharesNotGranted,
     /// The NFS server did not take every export; the former file is back.
     ExportRefused,
-    /// The same, but the former exports did not come back completely.
+    /// Samba cannot use the new shares; the former file is back.
+    SharesRefused,
+    /// The same as one of these two, but the former shares did not come back completely.
     SharesNotRestored,
     /// Zino exports the filesystem.
     Shared,

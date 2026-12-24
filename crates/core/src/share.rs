@@ -2,11 +2,18 @@
 
 mod nfs;
 mod plan;
+mod samba;
+#[cfg(test)]
+mod samba_tests;
 mod smb;
 
 pub use plan::{
     Changes, Export, ExportPlan, Reading, Refused, exported, own_exports, write_exports,
 };
+pub use samba::{
+    SmbChanges, SmbPlan, SmbShare, effective, includes_own, own_shares, with_own, write_shares,
+};
+pub use smb::key;
 
 use std::collections::BTreeMap;
 
@@ -22,6 +29,7 @@ pub const EXPORTS_DIR: &str = "/etc/exports.d";
 pub const ACTIVE_EXPORTS: &str = "/var/lib/nfs/etab";
 /// The only files in which Zino defines shares (ADR 0005).
 pub const OWN_EXPORTS: &str = "/etc/exports.d/zino.exports";
+pub const SAMBA: &str = "/etc/samba/smb.conf";
 pub const OWN_SHARES: &str = "/etc/samba/zino.conf";
 /// Exists while Samba runs.
 pub const SMBD_PID: &str = "/run/samba/smbd.pid";

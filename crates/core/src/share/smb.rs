@@ -2,15 +2,17 @@
 
 use std::collections::BTreeMap;
 
+use super::samba::SmbShare;
 use super::{Access, OWN_SHARES, Origin, Protocol, Share, State, words};
 use crate::dataset::Sharing;
 
-struct Section {
-    name: String,
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct Section {
+    pub(super) name: String,
     values: BTreeMap<String, String>,
 }
 
-fn sections(text: &str) -> Vec<Section> {
+pub(super) fn sections(text: &str) -> Vec<Section> {
     let mut found: Vec<Section> = Vec::new();
     for line in text.lines().map(str::trim) {
         if let Some(name) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
@@ -28,8 +30,13 @@ fn sections(text: &str) -> Vec<Section> {
     found
 }
 
+/// Samba tells no names apart by their case.
+pub fn key(name: &str) -> String {
+    name.to_lowercase()
+}
+
 impl Section {
-    fn text(&self, key: &str) -> &str {
+    pub(super) fn text(&self, key: &str) -> &str {
         self.values.get(key).map_or("", String::as_str)
     }
 
@@ -45,7 +52,7 @@ impl Section {
         words(&self.text(key).replace(',', " "))
     }
 
-    fn access(&self) -> Vec<Access> {
+    pub(super) fn access(&self) -> Vec<Access> {
         let writable = !self.on("read only", true);
         let (readers, writers) = (self.names("read list"), self.names("write list"));
         let one = |who: String| {
@@ -74,6 +81,25 @@ impl Section {
         access
     }
 
+    /// Whether it says exactly what Zino wrote for `share`. Samba leaves out `read only = yes`.
+    pub(super) fn is_only(&self, share: &SmbShare) -> bool {
+        let meant = |section: &Self| {
+            let mut values = section.values.clone();
+            if section.on("read only", true) {
+                values.remove("read only");
+            }
+            for value in values
+                .values_mut()
+                .filter(|v| v.eq_ignore_ascii_case("yes"))
+            {
+                *value = "yes".into();
+            }
+            values
+        };
+        let wanted = sections(&share.text());
+        self.name == share.name && meant(self) == meant(&wanted[0])
+    }
+
     /// Printers and their drivers are no storage.
     fn is_storage(&self) -> bool {
         !matches!(self.name.as_str(), "global" | "printers" | "print$")
@@ -100,7 +126,7 @@ impl Section {
 pub(super) fn shares(effective: &str, own: &str, runs: bool) -> Vec<Share> {
     let own = sections(own);
     let effective = sections(effective);
-    let same = |a: &Section, b: &Section| a.name.eq_ignore_ascii_case(&b.name);
+    let same = |a: &Section, b: &Section| key(&a.name) == key(&b.name);
     let missing = own.iter().filter(|o| !effective.iter().any(|e| same(o, e)));
     let missing = missing.map(|section| section.share(Origin::Managed, State::Inactive));
     let known = effective.iter().filter(|s| s.is_storage()).map(|section| {

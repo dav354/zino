@@ -14,8 +14,12 @@ use super::grants::{covering, recheck};
 use super::{Grants, Mounted, Payload, Reason, Response, Root, ShareOp, ShareRequest, files};
 use zino_core::change::{Directory, Owner, Target};
 use zino_core::dataset::{self, DatasetKind};
-use zino_core::query::Query;
-use zino_core::share::{ExportPlan, OWN_EXPORTS, Reading, Refused, write_exports};
+use zino_core::query::{self, Query};
+use zino_core::share::{
+    self, ExportPlan, OWN_EXPORTS, Reading, Refused, SmbPlan, write_exports, write_shares,
+};
+use zino_core::zpool::ReadError;
+use zino_system::host;
 
 pub(super) async fn shares(
     root: &impl Root,
@@ -36,6 +40,10 @@ pub(super) async fn shares(
     match request.op {
         ShareOp::Scope => Response::refused(Reason::BadRequest),
         ShareOp::Exports(plan) => match exports(root, grants, &plan, caller).await {
+            Ok(()) => Response::done(Payload::None),
+            Err((reason, refused)) => Response::answer(Some(reason), Payload::Refused(refused)),
+        },
+        ShareOp::Samba(plan) => match samba(root, grants, &plan, caller).await {
             Ok(()) => Response::done(Payload::None),
             Err((reason, refused)) => Response::answer(Some(reason), Payload::Refused(refused)),
         },
@@ -109,6 +117,75 @@ async fn exports(
     Err((reason, refused))
 }
 
+async fn samba(
+    root: &impl Root,
+    grants: &Grants,
+    plan: &SmbPlan,
+    caller: Caller<'_>,
+) -> Result<(), Failure> {
+    let plain = |reason| (reason, Vec::new());
+    let files = root.share_files().await;
+    let datasets = dataset::list(root.read(Query::DatasetList).await.capture())
+        .map_err(|_| plain(Reason::StatusFailed))?;
+    let native = dataset::sharing(root.read(Query::Sharing).await.capture())
+        .map_err(|_| plain(Reason::StatusFailed))?;
+    let reading = Reading {
+        files: &files,
+        datasets: &datasets,
+        native: &native,
+    };
+    let configuration = async || share::effective(root.read(Query::Samba).await.capture());
+    let former = configuration().await;
+    match SmbPlan::inspect(&reading, former.as_deref().map_err(|e| *e), &plan.changes()) {
+        Ok(current) if current == *plan => {}
+        Err(Refused::Read(_)) => return Err(plain(Reason::StatusFailed)),
+        _ => return Err(plain(Reason::Stale)),
+    }
+    let former = former.unwrap_or_default();
+    for dataset in plan.datasets.values() {
+        granted(root, grants, dataset).await.map_err(plain)?;
+    }
+    let lock = caller.writing.ok_or(plain(Reason::LockFailed))?;
+    // A wrong value would keep `smbd` from its next start, so nothing is replaced before.
+    let wanted = write_shares(&plan.after);
+    let refused = match root.try_shares(wanted.clone()).await {
+        Ok(tried) => plan.refused(&former, &tried),
+        Err(_) => vec!["all, because Samba's check failed".into()],
+    };
+    if !refused.is_empty() {
+        return Err((Reason::SharesRefused, refused));
+    }
+    if !(caller.connected)() {
+        return Err(plain(Reason::NotAllowed));
+    }
+    let load = async || {
+        let closing = plan.closing().into_iter().map(str::to_owned).collect();
+        !files.smbd_runs || root.load_shares(closing, lock).await
+    };
+    let refused = if !root.replace_shares(Some(wanted)).await {
+        vec!["all, because the file could not be written".into()]
+    } else if !load().await {
+        vec!["all, because the server did not load them".into()]
+    } else {
+        match configuration().await {
+            Ok(now) => plan.refused(&former, &now),
+            Err(_) => vec!["all, because Samba's configuration is unreadable".into()],
+        }
+    };
+    if refused.is_empty() {
+        return Ok(());
+    }
+    let saved = files.own_shares.unwrap_or_default();
+    root.replace_shares((!saved.is_empty()).then_some(saved))
+        .await;
+    let restored = load().await && configuration().await.is_ok_and(|now| now == former);
+    let reason = match restored {
+        true => Reason::SharesRefused,
+        false => Reason::SharesNotRestored,
+    };
+    Err((reason, refused))
+}
+
 async fn directory(
     root: &impl Root,
     grants: &Grants,
@@ -175,6 +252,40 @@ pub(super) fn replace(path: &Path, text: Option<&str>) -> io::Result<()> {
         }
     }
     File::open(dir)?.sync_all()
+}
+
+/// Let `testparm` read a private copy of the configuration that includes `text`.
+pub(super) async fn try_shares(base: &Path, text: String) -> Result<String, ReadError> {
+    let dir = base.join("samba");
+    let prepare = {
+        let dir = dir.clone();
+        move || {
+            let main = fs::read_to_string(share::SAMBA)?;
+            let own = dir.join("zino.conf");
+            let main =
+                share::with_own(&main, &own.to_string_lossy()).ok_or(io::ErrorKind::InvalidData)?;
+            // Left behind by a helper that was killed.
+            let _ = fs::remove_dir_all(&dir);
+            DirBuilder::new().mode(0o700).create(&dir)?;
+            fs::write(own, text)?;
+            fs::write(dir.join("smb.conf"), main)
+        }
+    };
+    let prepared = tokio::task::spawn_blocking(prepare).await;
+    let tried = match prepared {
+        Ok(Ok(())) => {
+            let copy = dir.join("smb.conf");
+            let args = ["-s", &copy.to_string_lossy()];
+            let program = Path::new(query::TESTPARM);
+            let run = host::run(program, &args, host::MAX_OUTPUT, host::TIMEOUT).await;
+            share::effective(run.capture())
+        }
+        _ => Err(ReadError::Unavailable),
+    };
+    let own = dir.join("zino.conf");
+    let _ = tokio::task::spawn_blocking(move || fs::remove_dir_all(dir)).await;
+    // Only the name of the file differs from the real configuration.
+    Ok(tried?.replace(&*own.to_string_lossy(), share::OWN_SHARES))
 }
 
 /// Change the top directory of a mounted dataset if it still belongs to `before`.

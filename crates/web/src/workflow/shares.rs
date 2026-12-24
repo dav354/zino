@@ -13,7 +13,7 @@ use zino_core::dataset::{self, Dataset, DatasetKind, Sharing};
 use zino_core::query::{Query, Runner};
 use zino_core::reason::Reason;
 use zino_core::share::{
-    self, Changes, Export, ExportPlan, Files, OWN_EXPORTS, Reading, own_exports,
+    self, Changes, Export, ExportPlan, Files, OWN_EXPORTS, OWN_SHARES, Reading, SAMBA, own_exports,
 };
 use zino_helper::{self as helper, Grant, Payload, ShareOp, ShareRequest, Unreachable};
 
@@ -166,7 +166,13 @@ pub(crate) fn refusal(why: share::Refused) -> Refusal {
             Refused::Conflict,
             "The exports are already like this. Nothing was planned.".into(),
         ),
-        share::Refused::Export(why) => {
+        share::Refused::NotIncluded => refuse(
+            Refused::Conflict,
+            format!(
+                "Samba does not read {OWN_SHARES} yet. Add `include = {OWN_SHARES}` as the last line of [global] in {SAMBA}. Nothing was planned."
+            ),
+        ),
+        share::Refused::Wanted(why) => {
             refuse(Refused::Invalid, format!("{why} Nothing was planned."))
         }
     }

@@ -1,7 +1,7 @@
 use super::*;
 use crate::dataset::{Property, Source};
 
-fn filesystem(at: &str, mounted: bool) -> Dataset {
+pub(super) fn filesystem(at: &str, mounted: bool) -> Dataset {
     Dataset {
         guid: 1,
         used_bytes: 0,
@@ -364,7 +364,7 @@ impl Host {
 
     fn refusal(&self, changes: &Changes) -> String {
         match self.plan(changes) {
-            Err(Refused::Export(why)) => why,
+            Err(Refused::Wanted(why)) => why,
             other => panic!("{other:?}"),
         }
     }
@@ -580,13 +580,13 @@ fn clients_have_one_spelling() {
         ),
         ("a/24", "a/24 is not an address, a network or a host name."),
     ] {
-        assert_eq!(plan(&[who]), Err(Refused::Export(why.into())), "{who:?}");
+        assert_eq!(plan(&[who]), Err(Refused::Wanted(why.into())), "{who:?}");
     }
     let long = format!("{}.lan", "a".repeat(250));
     assert!(plan(&[&long]).is_err());
     assert!(plan(&[&long[1..]]).is_ok());
     let refusal = |who: &[&str]| match plan(who) {
-        Err(Refused::Export(why)) => why,
+        Err(Refused::Wanted(why)) => why,
         other => panic!("{other:?}"),
     };
     assert_eq!(refusal(&["nas", "nas"]), "nas is listed twice.");

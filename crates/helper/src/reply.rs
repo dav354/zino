@@ -92,7 +92,7 @@ impl Operation for ShareRequest {
             (ShareOp::Scope, Payload::Scope(_)) => true,
             (ShareOp::Scope, Payload::None) => !ok,
             (_, Payload::None) => !ok || !response.read_only,
-            (ShareOp::Exports(_), Payload::Refused(_)) => !ok,
+            (ShareOp::Exports(_) | ShareOp::Samba(_), Payload::Refused(_)) => !ok,
             _ => false,
         };
         valid.then_some(response.payload)

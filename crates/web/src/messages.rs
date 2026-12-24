@@ -177,6 +177,9 @@ pub(crate) fn reason(reason: Reason, kind: Kind) -> &'static str {
         (Reason::ExportRefused, _) => {
             "The NFS server did not take every export. The former exports are back."
         }
+        (Reason::SharesRefused, _) => {
+            "Samba cannot use the new shares. The former ones are still in place."
+        }
         (Reason::SharesNotRestored, _) => {
             "The NFS server did not take every export, and the former ones did not come back completely. Check /etc/exports.d/zino.exports and run exportfs -ra."
         }

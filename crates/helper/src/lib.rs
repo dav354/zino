@@ -113,6 +113,22 @@ pub trait Root: Send + Sync + 'static {
     fn load_exports(&self, _lock: &Writing) -> impl Future<Output = bool> + Send {
         std::future::ready(false)
     }
+    /// Samba's whole configuration as it would be with `text` as Zino's file.
+    fn try_shares(&self, _text: String) -> impl Future<Output = Result<String, ReadError>> + Send {
+        std::future::ready(Err(ReadError::Unavailable))
+    }
+    /// Replace Zino's Samba shares, or remove the file.
+    fn replace_shares(&self, _text: Option<String>) -> impl Future<Output = bool> + Send {
+        std::future::ready(false)
+    }
+    /// Let the running Samba server load its files, and disconnect the clients of `closing`.
+    fn load_shares(
+        &self,
+        _closing: Vec<String>,
+        _lock: &Writing,
+    ) -> impl Future<Output = bool> + Send {
+        std::future::ready(false)
+    }
     /// Change the top directory of a mounted dataset if it still belongs to `before`.
     fn set_owner(
         &self,
@@ -211,14 +227,36 @@ impl Root for System {
     }
 
     async fn replace_exports(&self, text: Option<String>) -> bool {
-        let replace = move || shares::replace(Path::new(share::OWN_EXPORTS), text.as_deref());
-        let replaced = tokio::task::spawn_blocking(replace).await;
-        replaced.is_ok_and(|result| result.is_ok())
+        replace(share::OWN_EXPORTS, text).await
     }
 
     async fn load_exports(&self, lock: &Writing) -> bool {
         let args = ["-ra".to_owned()];
         host::write(Path::new(query::EXPORTFS), &args, None, lock.as_fd()).await
+    }
+
+    async fn try_shares(&self, text: String) -> Result<String, ReadError> {
+        shares::try_shares(Path::new(SOCKET_DIR), text).await
+    }
+
+    async fn replace_shares(&self, text: Option<String>) -> bool {
+        replace(share::OWN_SHARES, text).await
+    }
+
+    async fn load_shares(&self, closing: Vec<String>, lock: &Writing) -> bool {
+        let control = async |args: &[&str]| {
+            let args: Vec<_> = ["smbd"]
+                .iter()
+                .chain(args)
+                .map(|a| (*a).to_owned())
+                .collect();
+            host::write(Path::new(query::SMBCONTROL), &args, None, lock.as_fd()).await
+        };
+        let mut done = control(&["reload-config"]).await;
+        for share in &closing {
+            done &= control(&["close-share", share]).await;
+        }
+        done
     }
 
     async fn set_owner(&self, place: Mounted, before: Owner, after: Owner) -> Result<(), Reason> {
@@ -240,6 +278,12 @@ impl Root for System {
         let text = std::fs::read_to_string(host::MAX_RECORDSIZE).ok()?;
         text.strip_suffix('\n')?.parse().ok()
     }
+}
+
+async fn replace(path: &'static str, text: Option<String>) -> bool {
+    let replace = move || shares::replace(Path::new(path), text.as_deref());
+    let replaced = tokio::task::spawn_blocking(replace).await;
+    replaced.is_ok_and(|result| result.is_ok())
 }
 
 /// Only the version decides which request type to accept.
