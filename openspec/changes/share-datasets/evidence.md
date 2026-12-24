@@ -32,3 +32,21 @@ Guest `e2e-nfs` uses a client with its own address in a network namespace of the
 | Existing helper command          | `a_helper_without_the_grant_explains_how_to_get_it`                                                                      |
 | Dataset outside the grant        | `a_helper_without_the_grant_explains_how_to_get_it`, helper tests in `suite/helper/shares.rs`                            |
 | Shares grant without datasets    | Command line tests in `crates/zino/src/main.rs`                                                                          |
+
+## 3. SMB shares and accounts
+
+Guest `e2e-smb` uses `smbclient` as two accounts from a network namespace, like `e2e-nfs`.
+
+| Scenario                                       | Test                                                                                                       |
+| ---------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| Missing include, without a scenario of its own | Guest `e2e-smb`, `a_share_that_cannot_work_is_refused_in_the_form`                                         |
+| Samba would not start                          | Guest `e2e-smb` with the include in the middle of `[global]`, `an_unusable_configuration_replaces_nothing` |
+| Read and write                                 | Guest `e2e-smb`, `a_new_share_goes_through_form_draft_and_review`                                          |
+| Unmounted filesystem, mounted again            | Guest `e2e-smb` over SMB                                                                                   |
+| Name used elsewhere                            | `a_share_that_cannot_work_is_refused_in_the_form`                                                          |
+| Filesystem permissions forbid it               | Guest `e2e-smb`, `a_new_share_goes_through_form_draft_and_review`                                          |
+| Removed share in use                           | Guest `e2e-smb` with a connected client, `a_changed_share_names_who_loses_the_connection`                  |
+| Foreign content in an owned file               | Guest `e2e-smb`, `zinos_samba_file_decides_what_is_managed`                                                |
+| Set a password                                 | Guest `e2e-smb`, which also searches the logs and the journal for it, browser `shares.spec.js`             |
+| Weak or empty password                         | `an_unusable_password_changes_nothing`, `an_unacceptable_request_runs_nothing`                             |
+| System account                                 | `an_unacceptable_request_runs_nothing`                                                                     |
