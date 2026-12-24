@@ -84,6 +84,15 @@ impl State {
             .find_map(|(root, entry)| Some((root, entry.key?)))
     }
 
+    /// The owner of the filesystem that is mounted at `path`.
+    pub(super) fn owner(&self, path: &str) -> Option<Owner> {
+        let mut entries = self.datasets.iter();
+        let (_, entry) = entries.find(|(name, entry)| {
+            entry.volume.is_none() && self.mounted(name) && self.mountpoint(name).0 == path
+        })?;
+        Some(entry.owner)
+    }
+
     pub(super) fn mountpoint(&self, name: &str) -> (String, Source) {
         self.lineage(name)
             .find_map(|(from, entry)| {

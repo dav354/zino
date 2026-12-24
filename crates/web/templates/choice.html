@@ -1,0 +1,5 @@
+{% if choice.selected %}
+<option value="{{ choice.value }}" selected>{{ choice.label }}</option>
+{% else %}
+<option value="{{ choice.value }}">{{ choice.label }}</option>
+{% endif %}

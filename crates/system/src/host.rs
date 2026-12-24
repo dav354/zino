@@ -6,6 +6,7 @@ use std::fs::File;
 use std::future::Future;
 use std::io;
 use std::os::fd::{AsRawFd, BorrowedFd};
+use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
@@ -14,6 +15,7 @@ use rustix::process::{Pid, Resource, Rlimit, Signal};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command;
 
+use zino_core::change::Owner;
 use zino_core::query::{self, JOURNAL_FIELDS, Query, Run, Runner};
 use zino_core::share::{self, Files, Servers};
 use zino_core::zpool::ReadError;
@@ -76,6 +78,21 @@ impl Runner for OpenZfs {
             nfsd_runs: text(Path::new(share::NFSD)).is_ok_and(|text| share::nfsd_runs(&text)),
         });
         read.await.unwrap_or_default()
+    }
+
+    async fn owner(&self, path: String) -> Result<Owner, ReadError> {
+        let read = tokio::task::spawn_blocking(move || std::fs::symlink_metadata(path)).await;
+        match read {
+            Ok(Ok(meta)) if meta.is_dir() => Ok(Owner {
+                uid: meta.uid(),
+                gid: meta.gid(),
+                mode: meta.mode() & 0o7777,
+            }),
+            Ok(Err(error)) if error.kind() == io::ErrorKind::PermissionDenied => {
+                Err(ReadError::Denied)
+            }
+            _ => Err(ReadError::Unavailable),
+        }
     }
 }
 

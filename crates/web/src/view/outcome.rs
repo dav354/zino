@@ -27,6 +27,12 @@ pub(crate) struct Outcome {
     pub(crate) state_title: &'static str,
     pub(crate) state: Vec<String>,
     pub(crate) command: Option<String>,
+    /// A file and its removed and added lines.
+    pub(crate) difference: Option<(&'static str, String)>,
+    /// Offer the review of the draft for shares.
+    pub(crate) draft: bool,
+    /// Where the page belongs if it names neither a pool nor a dataset.
+    home: &'static str,
     /// The plan to apply; only a preview has one.
     pub(crate) plan: Option<String>,
     /// The name the operator must type before an irreversible plan runs.
@@ -92,6 +98,9 @@ impl Outcome {
             state_title: "Observed state",
             state: Vec::new(),
             command: None,
+            difference: None,
+            draft: false,
+            home: "/",
             plan: None,
             confirm: None,
             passphrase: false,
@@ -100,6 +109,16 @@ impl Outcome {
             edit: None,
             created: None,
             step: None,
+        }
+    }
+
+    /// A change to the shares of the host.
+    pub(crate) fn shares(heading: impl Into<String>) -> Self {
+        Self {
+            apply: "/shares/apply",
+            state_title: "Effect",
+            home: "/shares",
+            ..Self::pool("", heading)
         }
     }
 
@@ -141,13 +160,10 @@ pub(crate) fn outcome(
 ) -> Response {
     let (selected, back_href) = match &outcome.dataset {
         Some(dataset) => (dataset.as_str(), href("/datasets/", dataset)),
+        None if outcome.pool.is_empty() => ("", outcome.home.into()),
         None => (outcome.pool.as_str(), href("/pools/", &outcome.pool)),
     };
-    frame.path = if selected.is_empty() {
-        "/".into()
-    } else {
-        back_href.clone()
-    };
+    frame.path = back_href.clone();
     let page_data = OutcomePage {
         nav: nav(found, Some(selected), false),
         pool_href: href("/pools/", &outcome.pool),

@@ -23,6 +23,21 @@ pub(super) const SAMBA: &str = "\
 \tvalid users = kim
 ";
 
+pub(super) const USERS: &str = "\
+root:x:0:0:root:/root:/bin/bash
+nobody:x:65534:65534:nobody:/nonexistent:/usr/sbin/nologin
+alex:x:1000:1000::/home/alex:/bin/bash
+kim:x:1001:1001::/home/kim:/bin/bash
+";
+
+pub(super) const GROUPS: &str = "\
+root:x:0:
+alex:x:1000:
+kim:x:1001:
+family:x:1100:alex,kim
+nogroup:x:65534:
+";
+
 const BY_HAND: &str = "\
 /srv/media/library/films 10.20.0.0/24(ro,mountpoint)
 /srv/media/projects 10.20.0.15(rw)

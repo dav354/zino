@@ -79,7 +79,9 @@
   const enhance = (root) => {
     for (const table of root.querySelectorAll("table[data-sortable]")) {
       for (const th of table.tHead.rows[0].cells) {
-        if (th.querySelector("button") || !th.textContent.trim()) continue;
+        if (th.matches("[data-unsorted]") || th.querySelector("button"))
+          continue;
+        if (!th.textContent.trim()) continue;
         const button = document.createElement("button");
         button.type = "button";
         button.append(...th.childNodes);

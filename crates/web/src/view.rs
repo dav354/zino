@@ -33,6 +33,7 @@ pub(crate) mod panel;
 pub(crate) mod pool;
 pub(crate) mod property;
 pub(crate) mod settings;
+pub(crate) mod share_forms;
 pub(crate) mod shares;
 pub(crate) mod snapshot;
 
@@ -53,6 +54,8 @@ pub(crate) struct Site<'a> {
     pub(crate) host: &'a str,
     pub(crate) user: &'a str,
     pub(crate) shape: Shape,
+    /// Changes to shares that nobody applied yet.
+    pub(crate) draft: usize,
 }
 
 pub(crate) fn page(status: StatusCode, template: &impl Template) -> Response {

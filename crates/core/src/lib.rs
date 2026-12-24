@@ -1,5 +1,6 @@
 //! Types, rules, parsers and plans. Nothing here starts a process, opens a file or uses a socket.
 
+pub mod accounts;
 pub mod change;
 pub mod dataset;
 pub mod discovery;

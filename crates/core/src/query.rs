@@ -7,6 +7,7 @@ use std::future::Future;
 
 use futures_util::future::join;
 
+use crate::change::Owner;
 use crate::share::{Files, Servers};
 use crate::task::{self, Entry};
 use crate::zpool::{Capture, PoolSummary, ReadError, parse_pools};
@@ -16,6 +17,7 @@ pub const ZFS: &str = "/usr/sbin/zfs";
 pub const RSYNC: &str = "/usr/bin/rsync";
 /// The servers of file shares. Whether they are there decides what Zino shows.
 pub const SMBD: &str = "/usr/sbin/smbd";
+const GETENT: &str = "/usr/bin/getent";
 pub const EXPORTFS: &str = "/usr/sbin/exportfs";
 const TESTPARM: &str = "/usr/bin/testparm";
 const SYSTEMCTL: &str = "/usr/bin/systemctl";
@@ -58,6 +60,9 @@ pub enum Query {
     Sharing,
     /// Samba's configuration as it reads it, with every included file.
     Samba,
+    /// Every account and every group, also those of a directory service.
+    Users,
+    Groups,
     /// Origin, encryption root and snapshot space of a dataset; clones and holds of its snapshots.
     Dependencies(String),
     /// Snapshots of exactly this dataset.
@@ -115,6 +120,7 @@ impl Query {
             | Self::DestroyPreview { .. } => ZFS,
             Self::Rsync => RSYNC,
             Self::Samba => TESTPARM,
+            Self::Users | Self::Groups => GETENT,
             Self::TaskUnits => SYSTEMCTL,
             Self::ZedHistory | Self::UnitHistory => JOURNALCTL,
         }
@@ -167,6 +173,8 @@ impl Query {
                 "guid,canmount,sharenfs,sharesmb",
             ],
             Self::Samba => &["-s"],
+            Self::Users => &["passwd"],
+            Self::Groups => &["group"],
             Self::Dependencies(name) => {
                 return vec![
                     "get",
@@ -298,6 +306,10 @@ pub trait Runner: Send + Sync + 'static {
     fn share_files(&self) -> impl Future<Output = Files> + Send {
         std::future::ready(Files::default())
     }
+    /// Who owns this directory and what its mode allows.
+    fn owner(&self, _path: String) -> impl Future<Output = Result<Owner, ReadError>> + Send {
+        std::future::ready(Err(ReadError::Unavailable))
+    }
 }
 
 impl<T: Runner> Runner for std::sync::Arc<T> {
@@ -309,6 +321,9 @@ impl<T: Runner> Runner for std::sync::Arc<T> {
     }
     fn share_files(&self) -> impl Future<Output = Files> + Send {
         (**self).share_files()
+    }
+    fn owner(&self, path: String) -> impl Future<Output = Result<Owner, ReadError>> + Send {
+        (**self).owner(path)
     }
 }
 

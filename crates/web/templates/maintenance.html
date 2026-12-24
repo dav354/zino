@@ -11,6 +11,9 @@
 <p>{{ message }}</p>
 {% endif %} {% if let Some(warning) = outcome.warning %}
 <p class="warning" role="note"><strong>Warning:</strong> {{ warning }}</p>
+{% endif %} {% if let Some((file, lines)) = outcome.difference %}
+<p>Changes of <code>{{ file }}</code>:</p>
+<pre data-difference>{{ lines }}</pre>
 {% endif %} {% if let Some(command) = outcome.command %}
 <p>Native command:</p>
 <pre data-command>{{ command }}</pre>
@@ -70,7 +73,7 @@
   </p>
 </form>
 {% endif %} {% if outcome.plan.is_some() || outcome.edit.is_some() ||
-created_href.is_some() || frame.dialog() %}
+created_href.is_some() || outcome.draft || frame.dialog() %}
 <div class="buttons">
   {% if let Some(edit) = outcome.edit %}
   <form method="get" action="{{ edit.action }}">
@@ -90,10 +93,17 @@ created_href.is_some() || frame.dialog() %}
   >
     Apply
   </button>
+  {% else if outcome.draft %}
+  <a class="button" data-close href="{{ back_href }}">Close</a>
+  <button type="submit" form="review-draft" class="primary">
+    Review changes
+  </button>
   {% else if frame.dialog() %}
   <a class="button primary" data-close href="{{ back_href }}">Close</a>
   {% endif %}
 </div>
+{% endif %} {% if outcome.draft %}
+<form method="post" action="/shares/review" id="review-draft"></form>
 {% endif %} {% if let Some(retry) = outcome.retry %}
 <form method="post" action="{{ retry.action }}">
   <input type="hidden" name="op" value="{{ retry.op }}" />

@@ -24,10 +24,11 @@ use crate::pam::{self, Account, LoginError, Password};
 use crate::session::{IDLE, LIFETIME, Sessions};
 use crate::view::dataset::Selection;
 use crate::view::{self, Frame, Outcome, Panel, Shape, Site};
-use crate::workflow::Problem;
 use crate::workflow::datasets::Pending;
 use crate::workflow::maintenance::Plan;
 use crate::workflow::plans::Plans;
+use crate::workflow::shares::Draft;
+use crate::workflow::{self, Problem};
 use api::{api_history, api_inventory, api_pools, api_tasks};
 use pages::{
     dashboard, dataset_page, disk_page, history_page, pool_page, settings_page, shares_page,
@@ -50,6 +51,7 @@ pub(crate) mod auth;
 mod datasets;
 mod maintenance;
 mod pages;
+mod shares;
 mod stream;
 
 /// Browsers share cookies between ports, so each server needs its own name.
@@ -97,6 +99,9 @@ pub struct App<R, V> {
     plans: Plans<Plan>,
     /// Reviewed dataset changes, kept apart so neither apply route can take the other's plan.
     changes: Plans<Pending>,
+    /// Reviewed changes to shares, and those that nobody reviewed yet.
+    share_plans: Plans<workflow::shares::Pending>,
+    draft: Draft,
     /// The helper's last known work on files.
     job: Mutex<Option<Job>>,
     /// Held while the job is followed, so that one task does it.
@@ -156,6 +161,8 @@ impl<R: Runner, V: Verifier> App<R, V> {
             writes: OnceLock::new(),
             plans: Plans::new(),
             changes: Plans::new(),
+            share_plans: Plans::new(),
+            draft: Draft::default(),
             job: Mutex::default(),
             following: tokio::sync::Mutex::default(),
         })
@@ -214,6 +221,7 @@ impl<R: Runner, V: Verifier> App<R, V> {
             dependencies: observe_dependencies(&self.runner, &found.datasets, dataset).await,
             settable: None,
             shares: None,
+            share_access: None,
             job: None,
         }
     }
@@ -297,6 +305,19 @@ pub fn router<R: Runner, V: Verifier>(app: Arc<App<R, V>>) -> Router {
             "/changes/destroy-snapshots",
             post(datasets::preview_selection::<R, V>),
         )
+        .route(
+            "/shares/export",
+            get(shares::export_form::<R, V>).post(shares::save_export::<R, V>),
+        )
+        .route("/shares/export/line", post(shares::export_line::<R, V>))
+        .route("/shares/remove", post(shares::remove::<R, V>))
+        .route("/shares/discard", post(shares::discard::<R, V>))
+        .route("/shares/review", post(shares::review::<R, V>))
+        .route(
+            "/shares/directory",
+            get(shares::directory_form::<R, V>).post(shares::preview_directory::<R, V>),
+        )
+        .route("/shares/apply", post(shares::apply::<R, V>))
         .route("/changes/apply", post(datasets::apply::<R, V>))
         .route("/api/v1/metrics", get(stream::api_metrics::<R, V>))
         .route(
@@ -421,6 +442,7 @@ impl<R: Runner, V: Verifier> App<R, V> {
             host: &self.host,
             user: &self.account.name,
             shape,
+            draft: self.draft.len(),
         }
     }
 

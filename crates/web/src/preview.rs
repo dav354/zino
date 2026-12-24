@@ -74,7 +74,7 @@ pub(crate) fn refuse(kind: Refused, problem: String) -> Refusal {
     }
 }
 
-fn read_failed(what: &str, error: ReadError) -> Refusal {
+pub(crate) fn read_failed(what: &str, error: ReadError) -> Refusal {
     refuse(
         Refused::ReadFailed,
         format!(

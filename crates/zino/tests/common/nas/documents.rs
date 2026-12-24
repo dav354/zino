@@ -3,7 +3,7 @@
 use serde_json::{Map, Value, json};
 
 use super::pools::{features, pool_list, unit_history, zed_history};
-use super::shares::SAMBA;
+use super::shares::{GROUPS, SAMBA, USERS};
 use super::{Entry, State};
 use zino_core::change::{DEFAULT_QUOTAS, DEFAULT_VOLBLOCKSIZE, SETTINGS, Setting, in_subtree};
 use zino_core::dataset::Source;
@@ -337,6 +337,8 @@ impl State {
             }
             Query::AllProperties(name) => self.all(name),
             Query::Samba => success(SAMBA.into()),
+            Query::Users => success(USERS.into()),
+            Query::Groups => success(GROUPS.into()),
             Query::Sharing => {
                 let sharing = |name: &str, _: &Entry| {
                     let nfs = if name == "demo-media/library/series" {

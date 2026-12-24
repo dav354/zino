@@ -14,12 +14,18 @@ pub(crate) fn access(access: &Access, kind: Kind, target: &str) -> String {
         Access::NotRunning if kind == Kind::Maintenance => format!(
             "No helper is running for your account. Start it in a second terminal with `{start}`, then preview again."
         ),
+        Access::NotRunning if kind == Kind::Shares => format!(
+            "No helper is running for your account. To change shares, start `{start}` in a second terminal."
+        ),
+        Access::Refused(Reason::SharesNotGranted) => {
+            format!("The running helper does not change shares. Restart it with `{start}`.")
+        }
         Access::NotRunning => format!(
             "No helper is running for your account. To change this dataset, start `{start}` in a second terminal."
         ),
         Access::NoAnswer => "The helper did not answer.".into(),
         Access::Outdated => format!(
-            "The running helper cannot change datasets. Restart it from the same Zino build with `{start}`."
+            "The running helper is too old for this. Restart it from the same Zino build with `{start}`."
         ),
         Access::HelperReadOnly => reason(Reason::ReadOnly, kind).into(),
         Access::Refused(refused) => reason(*refused, kind).into(),

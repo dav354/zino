@@ -230,7 +230,9 @@
   let applied = false;
   // The request whose answer belongs into the dialog.
   let pending = null;
-  const applies = ["/changes/apply", "/maintenance/apply"];
+  const applies = ["/changes/apply", "/maintenance/apply", "/shares/apply"];
+  // They change the draft, which every page shows.
+  const drafts = ["/shares/export", "/shares/remove"];
   const applying = () => applies.includes(pending?.path);
   const say = (text) => {
     const alert = document.createElement("p");
@@ -242,7 +244,7 @@
     const { target, xhr, requestConfig } = event.detail;
     if (target !== body) return;
     pending = { xhr, path: requestConfig.path };
-    if (applying()) applied = true;
+    if (applying() || drafts.includes(pending.path)) applied = true;
   });
   document.body.addEventListener("htmx:afterRequest", (event) => {
     if (event.detail.xhr === pending?.xhr) pending = null;

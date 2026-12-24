@@ -129,6 +129,10 @@ impl Runner for Nas {
     async fn share_files(&self) -> Files {
         self.state().exports.files.clone()
     }
+
+    async fn owner(&self, path: String) -> Result<Owner, ReadError> {
+        self.state().owner(&path).ok_or(ReadError::Unavailable)
+    }
 }
 
 impl Root for Nas {
@@ -232,7 +236,7 @@ pub async fn open_with(
         operator: uid,
         directory_owner: uid,
         read_only: false,
-        grants: Grants::dataset(grant),
+        grants: Grants::dataset(grant).with_shares(true),
     };
     let account = Account {
         uid,
@@ -274,6 +278,11 @@ impl Nas {
     pub fn by_hand(&self, command: &str) -> bool {
         let args: Vec<_> = command.split(' ').collect();
         self.state().zfs(&args)
+    }
+
+    /// Look at the NFS server, or change it as another terminal would.
+    pub fn exports<T>(&self, with: impl FnOnce(&mut Exports) -> T) -> T {
+        with(&mut self.state().exports)
     }
 
     fn state(&self) -> MutexGuard<'_, State> {

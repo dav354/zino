@@ -1,0 +1,57 @@
+{% extends "layout.html" %} {% block main %}
+<h1>Export {{ form.dataset }} over NFS</h1>
+{% include "steps.html" %} {% if let Some(problem) = form.problem %}
+<p role="alert" data-reason="{{ problem.code }}">{{ problem.text }}</p>
+{% endif %}
+<form method="post" action="/shares/export" class="fields">
+  <input type="hidden" name="dataset" value="{{ form.dataset }}" />
+  <label><span>Path</span> <code>{{ form.path }}</code></label>
+  <label
+    ><span>May read and write</span>
+    <textarea
+      name="write"
+      rows="3"
+      placeholder="10.0.0.0/24"
+      autocapitalize="off"
+      spellcheck="false"
+    >
+{{ form.write }}</textarea>
+    <small
+      >One per line: an address, a network, a host name or * for any
+      host.</small
+    ></label
+  >
+  <label
+    ><span>May only read</span>
+    <textarea name="read" rows="3" autocapitalize="off" spellcheck="false">
+{{ form.read }}</textarea>
+    <small
+      >The most exact entry counts for a host: its address or name before its
+      network.</small
+    ></label
+  >
+  {% for check in form.checks %}
+  <label class="check"
+    ><span>{{ check.label }}</span> {% if check.on %}<input
+      type="checkbox"
+      name="{{ check.name }}"
+      value="on"
+      checked
+    />{% else %}<input type="checkbox" name="{{ check.name }}" value="on" />{%
+    endif %} <small>{{ check.hint }}</small></label
+  >
+  {% endfor %}
+  <pre
+    data-live-command
+    aria-label="Line of the file"
+    hx-post="/shares/export/line"
+    hx-trigger="load, input from:closest form delay:200ms"
+    hx-target="this"
+    hx-select="code"
+  ></pre>
+  <div class="buttons">
+    <a class="button" data-close href="/shares">Cancel</a>
+    <button type="submit" class="primary">Save in the draft</button>
+  </div>
+</form>
+{% endblock %}

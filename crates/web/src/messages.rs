@@ -198,6 +198,8 @@ pub(crate) fn reason(reason: Reason, kind: Kind) -> &'static str {
 pub fn helper_command(kind: Kind, target: &str) -> String {
     match kind {
         Kind::Maintenance => "sudo zino helper".into(),
+        Kind::Shares if target.is_empty() => "sudo zino helper --datasets DATASET --shares".into(),
+        Kind::Shares => format!("sudo zino helper --datasets {} --shares", quote(target)),
         _ => format!("sudo zino helper --datasets {}", quote(target)),
     }
 }
