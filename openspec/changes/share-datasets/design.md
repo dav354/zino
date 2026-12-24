@@ -27,6 +27,7 @@ On 2026-12-24 with two Debian 13 guests, Samba 4.22.11, nfs-utils 2.8.3 and Open
 | The exit status of `exportfs -ra` is no evidence: it skips a host name it cannot resolve and ends with 0, and ends with 1 for a missing path although the others load.                                                  | Decide by the active exports alone and name the refused clients.                                                   |
 | `exportfs -ra` fills `etab` also while the server is stopped. `/proc/net/rpc/nfsd` stays as well, but its `th` line then counts 0 threads.                                                                              | Without threads an export is not active, and the review says so.                                                   |
 | Debian's NFS server comes without `/etc/exports.d`.                                                                                                                                                                     | The helper creates it.                                                                                             |
+| `zfs set setuid=off` works at once on a mounted filesystem, also with open files. Its mounted children show the inherited `off`, but still run setuid programs until they are mounted again.                            | Zino sets both properties on each offered filesystem itself.                                                       |
 | `exportfs -s` without root prints nothing and ends with 0.                                                                                                                                                              | Read `/var/lib/nfs/etab` instead.                                                                                  |
 | On Proxmox VE with Linux 7.0 the NFS server sometimes keeps a filesystem busy without a client or an open file. Ending the export, flushing its caches and `unlock_filesystem` do not help, only restarting the server. | Zino names the NFS server when unloading a key fails, and never restarts it, because that interrupts every client. |
 | `testparm -s` and `/var/lib/nfs/etab` are readable without root, Samba accounts and connections are not.                                                                                                                | Only accounts and connections go through the helper.                                                               |
@@ -70,7 +71,7 @@ SMB and NFS are applied one after the other. If the first fails, the second does
 sudo zino helper --datasets tank/media --shares --smb-users
 ```
 
-`--shares` allows managed shares, disconnecting their users and the owner, group and mode of the shared top directory, all only below the dataset grant. `--smb-users` allows SMB entries of existing Linux accounts from UID 1000 up, never root or system accounts. Without them the pages show everything and explain the missing option.
+`--shares` allows managed shares, disconnecting their users and the owner, group and mode of the shared top directory, and `setuid` and `devices` of an exported filesystem, all only below the dataset grant. `--smb-users` allows SMB entries of existing Linux accounts from UID 1000 up, never root or system accounts. Without them the pages show everything and explain the missing option.
 
 ## Alternatives
 
