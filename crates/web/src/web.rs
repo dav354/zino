@@ -82,6 +82,13 @@ impl Verifier for Pam {
     }
 }
 
+/// How long a page waits for a reading before it shows the last one.
+const PATIENCE: Duration = Duration::from_secs(2);
+/// How old that may be. An older one says too little about the host.
+const RECENT: Duration = Duration::from_secs(60);
+
+type Completed = (Instant, Arc<Discovery>);
+
 pub struct App<R, V> {
     runner: R,
     verifier: V,
@@ -94,7 +101,9 @@ pub struct App<R, V> {
     signing_in: Arc<tokio::sync::Mutex<()>>,
     memory: Mutex<Memory>,
     /// The latest inventory and its completion time.
-    reading: tokio::sync::Mutex<Option<(Instant, Arc<Discovery>)>>,
+    reading: tokio::sync::Mutex<Option<Completed>>,
+    /// The same without waiting for the reading in progress.
+    last: Mutex<Option<Completed>>,
     hub: Arc<Hub>,
     metrics: Arc<Metrics>,
     reader: Arc<dyn Reader>,
@@ -159,6 +168,7 @@ impl<R: Runner, V: Verifier> App<R, V> {
             signing_in: Arc::default(),
             memory: Mutex::new(Memory::default()),
             reading: tokio::sync::Mutex::new(None),
+            last: Mutex::new(None),
             hub: Arc::new(Hub::default()),
             metrics: Arc::new(Metrics::default()),
             reader,
@@ -186,8 +196,30 @@ impl<R: Runner, V: Verifier> App<R, V> {
         let _ = self.writes.set(socket);
     }
 
+    /// The state of the host. A disk that does not answer delays a page only until [`PATIENCE`]
+    /// ends; the reading goes on for the next one.
+    async fn read(self: &Arc<Self>) -> Arc<Discovery> {
+        let app = self.clone();
+        let reading = tokio::spawn(async move { app.read_now().await });
+        if let Ok(Ok(found)) = tokio::time::timeout(PATIENCE, reading).await {
+            return found;
+        }
+        let last = locked(&self.last).clone();
+        match last.filter(|(completed, _)| completed.elapsed() < RECENT) {
+            Some((_, found)) => found,
+            None => self.read_now().await,
+        }
+    }
+
+    /// The next page must not show the reading from before a change.
+    async fn forget(&self) {
+        let mut reading = self.reading.lock().await;
+        *reading = None;
+        *locked(&self.last) = None;
+    }
+
     /// One round of every query, with retained copies attached to failed sections.
-    async fn read(&self) -> Arc<Discovery> {
+    async fn read_now(&self) -> Arc<Discovery> {
         let mut last = self.reading.lock().await;
         if let Some((completed, found)) = last.as_ref()
             && completed.elapsed() < live::BUSY
@@ -198,14 +230,23 @@ impl<R: Runner, V: Verifier> App<R, V> {
         locked(&self.memory).retain(&mut found);
         let found = Arc::new(found);
         *last = Some((Instant::now(), found.clone()));
+        locked(&self.last).clone_from(&last);
         found
     }
 
-    async fn fresh_tasks(&self) {
-        self.hub.refresh(&self.runner, live::BUSY).await;
+    /// Like [`Self::read`] for the tasks, which the hub keeps with the time of their reading.
+    async fn fresh_tasks(self: &Arc<Self>) {
+        let app = self.clone();
+        let mut refresh =
+            tokio::spawn(async move { app.hub.refresh(&app.runner, live::BUSY).await });
+        let waited = tokio::time::timeout(PATIENCE, &mut refresh).await;
+        // Before the first answer there is nothing to show, not even an error.
+        if waited.is_err() && matches!(self.hub.tasks(), (_, None, None)) {
+            let _ = refresh.await;
+        }
     }
 
-    async fn panel(&self) -> Panel {
+    async fn panel(self: &Arc<Self>) -> Panel {
         self.fresh_tasks().await;
         let (tasks, _, error) = self.hub.tasks();
         let writes = self.writes.get().is_some();
@@ -495,7 +536,12 @@ impl<R: Runner, V: Verifier> App<R, V> {
     }
 
     /// Render a preview, refusal or result inside the usual frame.
-    async fn outcome(&self, shape: Shape, status: StatusCode, outcome: Outcome) -> Response {
+    async fn outcome(
+        self: &Arc<Self>,
+        shape: Shape,
+        status: StatusCode,
+        outcome: Outcome,
+    ) -> Response {
         let found = self.read().await;
         let panel = self.panel().await;
         let frame = Frame::new(
@@ -567,7 +613,7 @@ fn problem_status(problem: &Problem) -> StatusCode {
 impl<R: Runner, V: Verifier> App<R, V> {
     /// Show `problem` with an operation of `kind` on `target` and answer with its status.
     async fn refuse(
-        &self,
+        self: &Arc<Self>,
         shape: Shape,
         outcome: Outcome,
         problem: &Problem,

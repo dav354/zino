@@ -50,7 +50,7 @@ impl<R: Runner, V: Verifier> App<R, V> {
 
 /// One request about shares, whose refusals all look alike.
 struct Ask<'a, R, V> {
-    app: &'a App<R, V>,
+    app: &'a Arc<App<R, V>>,
     session: &'a WriteSession,
     heading: String,
     /// Empty for the whole draft.
@@ -170,7 +170,7 @@ pub(super) async fn export_form<R: Runner, V: Verifier>(
 }
 
 fn ask_export<'a, R, V>(
-    app: &'a App<R, V>,
+    app: &'a Arc<App<R, V>>,
     session: &'a WriteSession,
     dataset: &'a str,
 ) -> Ask<'a, R, V> {
@@ -291,7 +291,7 @@ impl SubmittedShare {
 }
 
 fn ask_smb<'a, R, V>(
-    app: &'a App<R, V>,
+    app: &'a Arc<App<R, V>>,
     session: &'a WriteSession,
     dataset: &'a str,
 ) -> Ask<'a, R, V> {
@@ -432,7 +432,7 @@ pub(super) async fn remove<R: Runner, V: Verifier>(
     Ok(saved(&app, session.shape).await)
 }
 
-async fn saved<R: Runner, V: Verifier>(app: &App<R, V>, shape: Shape) -> Response {
+async fn saved<R: Runner, V: Verifier>(app: &Arc<App<R, V>>, shape: Shape) -> Response {
     let mut outcome = Outcome::shares("Saved in the draft");
     outcome.message = Some(match app.draft.len() {
         0 => "The shares are already like this, so the draft is empty.".into(),
@@ -460,7 +460,7 @@ pub(super) async fn review<R: Runner, V: Verifier>(
 }
 
 async fn review_draft<R: Runner, V: Verifier>(
-    app: &App<R, V>,
+    app: &Arc<App<R, V>>,
     session: &WriteSession,
     notice: Option<Problem>,
 ) -> Result<Response, Response> {
@@ -495,7 +495,7 @@ async fn review_draft<R: Runner, V: Verifier>(
 }
 
 pub(super) async fn present<R: Runner, V: Verifier>(
-    app: &App<R, V>,
+    app: &Arc<App<R, V>>,
     session: &WriteSession,
     mut outcome: Outcome,
     pending: Pending,
@@ -517,7 +517,7 @@ pub(super) async fn present<R: Runner, V: Verifier>(
 
 /// Who loses the connection, and who gets less than the share promises.
 async fn smb_effects<R: Runner, V: Verifier>(
-    app: &App<R, V>,
+    app: &Arc<App<R, V>>,
     session: &WriteSession,
     plan: &SmbPlan,
     host: &Host,
@@ -617,7 +617,7 @@ pub(super) async fn directory_form<R: Runner, V: Verifier>(
 }
 
 fn ask_owner<'a, R, V>(
-    app: &'a App<R, V>,
+    app: &'a Arc<App<R, V>>,
     session: &'a WriteSession,
     dataset: &'a str,
 ) -> Ask<'a, R, V> {

@@ -4,6 +4,8 @@
 //! to the helper's grant. Apply re-reads, then the helper checks everything
 //! again as root. Forms work without JavaScript.
 
+use std::sync::Arc;
+
 use super::{App, Verifier};
 use crate::messages::{Kind, problem};
 use crate::preview::Refused;
@@ -36,7 +38,7 @@ pub(super) use review::apply;
 impl<R: Runner, V: Verifier> App<R, V> {
     /// The helper's grant for `dataset`, or the page that explains why there is none.
     async fn granted(
-        &self,
+        self: &Arc<Self>,
         shape: Shape,
         dataset: &str,
         heading: impl Into<String>,

@@ -551,6 +551,45 @@ async fn a_vanished_selection_is_explained_and_never_replaced() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_disk_that_does_not_answer_delays_no_page_for_long() {
+    let h = Harness::with_recorder(guest(), IDLE);
+    let cookie = h.session().await;
+    h.get("/", Some(&cookie)).await;
+    let hang = |queries: &[Query]| *h.recorder.hanging.lock().unwrap() = queries.to_vec();
+    let took = async || {
+        let start = tokio::time::Instant::now();
+        let page = h.get("/", Some(&cookie)).await;
+        assert!(page.body.contains(r#"data-pool="archive""#));
+        (start.elapsed().as_secs(), page.body)
+    };
+    hang(&[
+        Query::Version,
+        Query::PoolList,
+        Query::PoolStatus,
+        Query::TaskStatus,
+    ]);
+    tokio::time::advance(zino_web::live::BUSY).await;
+    // The inventory and the tasks each wait two seconds, then the last state follows.
+    let (seconds, page) = took().await;
+    assert_eq!(seconds, 4);
+    assert!(!page.contains("Could not read pools"), "{page}");
+    // Both went on and ended ten seconds after their start, not after thirty.
+    tokio::time::sleep(Duration::from_millis(7500)).await;
+    let (seconds, page) = took().await;
+    assert_eq!(seconds, 0);
+    assert!(page.contains("Could not read pools: timed out."), "{page}");
+
+    // What was seen long ago is not shown as the present.
+    tokio::time::advance(Duration::from_secs(61)).await;
+    assert_eq!(took().await.0, 12);
+    hang(&[]);
+    tokio::time::sleep(Duration::from_secs(10)).await;
+    let (seconds, page) = took().await;
+    assert_eq!(seconds, 0);
+    assert!(!page.contains("Could not read pools"));
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_failed_refresh_keeps_the_last_reading_marked_stale() {
     let h = Harness::with_recorder(guest(), IDLE);
     let cookie = h.session().await;

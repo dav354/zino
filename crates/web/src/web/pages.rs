@@ -28,7 +28,7 @@ enum Target {
 }
 
 async fn live_page<R: Runner, V: Verifier>(
-    app: &App<R, V>,
+    app: &Arc<App<R, V>>,
     headers: &HeaderMap,
     uri: &Uri,
     target: Target,

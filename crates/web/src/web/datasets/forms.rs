@@ -320,7 +320,7 @@ pub(in crate::web) async fn create_form<R: Runner, V: Verifier>(
 }
 
 async fn creation<R: Runner, V: Verifier>(
-    app: &App<R, V>,
+    app: &Arc<App<R, V>>,
     session: &WriteSession,
     form: &CreateInput,
     refusal: Option<Refusal>,
@@ -368,7 +368,7 @@ pub(in crate::web) async fn snapshot_form<R: Runner, V: Verifier>(
 }
 
 async fn take<R: Runner, V: Verifier>(
-    app: &App<R, V>,
+    app: &Arc<App<R, V>>,
     session: &WriteSession,
     form: &SnapshotForm,
     refusal: Option<Refusal>,
@@ -629,7 +629,7 @@ pub(in crate::web) async fn property_form<R: Runner, V: Verifier>(
 
 /// Show the property form with `refusal` as its problem, if given.
 async fn change<R: Runner, V: Verifier>(
-    app: &App<R, V>,
+    app: &Arc<App<R, V>>,
     session: &WriteSession,
     input: &PropertyInput,
     refusal: Option<Refusal>,

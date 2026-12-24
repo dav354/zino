@@ -59,7 +59,7 @@ pub(super) async fn form<R: Runner, V: Verifier>(
 }
 
 async fn refuse<R: Runner, V: Verifier>(
-    app: &App<R, V>,
+    app: &Arc<App<R, V>>,
     session: &WriteSession,
     form: &PeopleForm,
     problem: &Problem,
@@ -71,7 +71,7 @@ async fn refuse<R: Runner, V: Verifier>(
 }
 
 async fn show<R: Runner, V: Verifier>(
-    app: &App<R, V>,
+    app: &Arc<App<R, V>>,
     session: &WriteSession,
     form: &PeopleForm,
     problem: Option<&Problem>,

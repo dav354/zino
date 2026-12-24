@@ -71,6 +71,8 @@ pub struct Recorder {
     pub replies: HashMap<Query, Run>,
     /// Replies swapped in after the recorder is shared, e.g. between two page loads.
     later: Mutex<HashMap<Query, Run>>,
+    /// Queries that end only with their time limit, as with a disk that does not answer.
+    pub hanging: Mutex<Vec<Query>>,
     calls: Mutex<Vec<Query>>,
 }
 
@@ -79,6 +81,7 @@ impl Recorder {
         Self {
             replies: HashMap::from([(Query::PoolList, list), (Query::PoolStatus, status)]),
             later: Mutex::new(HashMap::new()),
+            hanging: Mutex::new(Vec::new()),
             calls: Mutex::new(Vec::new()),
         }
     }
@@ -141,6 +144,10 @@ pub fn change(runner: &mut Recorder, query: Query, edit: impl FnOnce(&mut serde_
 impl Runner for Recorder {
     async fn run(&self, query: Query) -> Run {
         self.calls.lock().unwrap().push(query.clone());
+        if self.hanging.lock().unwrap().contains(&query) {
+            tokio::time::sleep(zino_system::host::TIMEOUT).await;
+            return Run::Error(zino_core::zpool::ReadError::TimedOut);
+        }
         // Unscripted queries behave like a host without that tool.
         let missing = Run::Error(match query {
             // The captures come from OpenZFS 2.3.9, which has none.

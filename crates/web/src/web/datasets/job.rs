@@ -52,7 +52,7 @@ impl<R: Runner, V: Verifier> App<R, V> {
                     self.show(&job);
                     running = job.result.is_none();
                     // The next page must not show the reading from before.
-                    *self.reading.lock().await = None;
+                    self.forget().await;
                 }
                 Ok(_) => running = false,
                 // The work goes on without a helper; ask the next one.

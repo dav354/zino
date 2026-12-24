@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::SystemTime;
 
-use futures_util::future::join;
+use futures_util::future::{join, join3};
 use serde::{Deserialize, Serialize};
 
 use crate::dataset::{self, Dataset, DatasetProperties};
@@ -141,23 +141,27 @@ impl Versions {
     }
 }
 
-/// Run each query once. A failed probe must not hide independent evidence.
+/// Run each query once, all together: one that hangs must not hold up the others. A failed probe
+/// must not hide independent evidence.
 pub async fn discover(runner: &impl Runner) -> Discovery {
     let observed_at = SystemTime::now();
-    let versions = versions(runner.run(Query::Version).await.capture());
-    let list = runner.run(Query::PoolList).await;
-    let status = runner.run(Query::PoolStatus).await;
+    let pools = join3(
+        runner.run(Query::PoolList),
+        runner.run(Query::PoolStatus),
+        runner.run(Query::PoolFeatures),
+    );
+    let datasets = join(
+        runner.run(Query::DatasetList),
+        runner.run(Query::DatasetProperties),
+    );
+    let (version, (list, status, features), (names, properties)) =
+        join3(runner.run(Query::Version), pools, datasets).await;
+    let versions = versions(version.capture());
     let pools = parse_pools(list.capture(), Some(status.capture()));
     let listed = pools.as_deref().ok();
     let status = pool_status(status.capture(), listed);
-    let features = pool_features(runner.run(Query::PoolFeatures).await.capture(), listed);
-    // Each of these visits every dataset, which takes seconds on a host with a thousand.
-    let (list, properties) = join(
-        runner.run(Query::DatasetList),
-        runner.run(Query::DatasetProperties),
-    )
-    .await;
-    let datasets = dataset::list(list.capture());
+    let features = pool_features(features.capture(), listed);
+    let datasets = dataset::list(names.capture());
     let properties = dataset::properties(properties.capture(), datasets.as_ref().ok());
     Discovery {
         observed_at,
