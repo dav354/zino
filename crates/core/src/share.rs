@@ -13,7 +13,8 @@ pub use accounts::{
     password_fits,
 };
 pub use plan::{
-    Changes, Export, ExportPlan, Offer, Reading, Refused, exported, own_exports, write_exports,
+    Changes, Export, ExportPlan, NfsRestart, Offer, Reading, Refused, exported, own_exports,
+    write_exports,
 };
 pub use samba::{
     Connection, SmbChanges, SmbPlan, SmbShare, connections, effective, includes_own, own_shares,
@@ -150,6 +151,7 @@ pub struct Share {
 #[derive(Debug, Default)]
 pub struct Shares {
     pub shares: Vec<Share>,
+    pub nfsd_runs: bool,
     pub errors: Vec<(&'static str, ReadError)>,
 }
 
@@ -193,6 +195,7 @@ pub async fn observe(
         found.shares.extend(smb::native(&native));
     }
     if installed.nfs {
+        found.nfsd_runs = files.nfsd_runs;
         match (files.exports, files.active) {
             (Ok(saved), Ok(active)) => {
                 let active = if files.nfsd_runs { active.as_str() } else { "" };

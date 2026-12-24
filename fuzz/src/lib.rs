@@ -355,6 +355,10 @@ impl Root for Host {
     }
 
     // The targets fuzz no operation that needs these.
+    async fn restart_nfs(&self, _: &Writing) -> bool {
+        false
+    }
+
     async fn try_shares(&self, _: String) -> Result<String, ReadError> {
         Err(ReadError::Unavailable)
     }

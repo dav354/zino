@@ -13,7 +13,7 @@ use zino_core::change::{
 use zino_core::dataset::{Compare, Comparison, RestoreInput, RestorePlan, RestoreReview};
 use zino_core::maintenance::{Observed, Op};
 use zino_core::reason::Reason;
-use zino_core::share::{AccountPlan, Connection, ExportPlan, SmbAccounts, SmbPlan};
+use zino_core::share::{AccountPlan, Connection, ExportPlan, NfsRestart, SmbAccounts, SmbPlan};
 use zino_core::smart::Smart;
 
 pub const VERSION: u32 = 1;
@@ -93,6 +93,8 @@ pub enum ShareOp {
     Scope,
     /// Replace Zino's exports and load them.
     Exports(ExportPlan),
+    /// Restart the NFS server, which interrupts its clients.
+    RestartNfs(NfsRestart),
     /// Replace Zino's Samba shares, load them and disconnect the clients of changed ones.
     Samba(SmbPlan),
     /// Who uses Zino's Samba shares now.

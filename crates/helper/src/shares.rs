@@ -17,8 +17,8 @@ use zino_core::change::Target;
 use zino_core::dataset;
 use zino_core::query::{self, Query};
 use zino_core::share::{
-    self, AccountPlan, AccountRefused, Connection, ExportPlan, OWN_EXPORTS, Reading, Refused,
-    SmbAccounts, SmbPlan, key, own_shares, password_fits, write_exports, write_shares,
+    self, AccountPlan, AccountRefused, Connection, ExportPlan, NfsRestart, OWN_EXPORTS, Reading,
+    Refused, SmbAccounts, SmbPlan, key, own_shares, password_fits, write_exports, write_shares,
 };
 use zino_core::zpool::ReadError;
 use zino_system::host;
@@ -70,6 +70,7 @@ pub(super) async fn shares(
             Response::of(directory(root, grants, &plan, caller).await.map(done))
         }
         ShareOp::Exports(plan) => shared(exports(root, grants, &plan, caller).await),
+        ShareOp::RestartNfs(plan) => Response::of(restart_nfs(root, &plan, caller).await.map(done)),
         ShareOp::Samba(plan) => shared(samba(root, grants, &plan, caller).await),
     }
 }
@@ -168,6 +169,26 @@ async fn exports(
         false => Reason::SharesNotRestored,
     };
     Err(Failure { reason, refused })
+}
+
+async fn restart_nfs(
+    root: &impl Root,
+    plan: &NfsRestart,
+    caller: Caller<'_>,
+) -> Result<(), Reason> {
+    match NfsRestart::inspect(&root.share_files().await) {
+        Ok(Some(current)) if current == *plan => {}
+        Ok(Some(_)) => return Err(Reason::Stale),
+        Ok(None) => return Err(Reason::NotAllowed),
+        Err(_) => return Err(Reason::StatusFailed),
+    }
+    if !root.restart_nfs(caller.ready()?).await {
+        return Err(Reason::CommandFailed);
+    }
+    match root.share_files().await.nfsd_runs {
+        true => Ok(()),
+        false => Err(Reason::Unverified),
+    }
 }
 
 /// Clients of Zino's own shares. The others are nobody's business here.

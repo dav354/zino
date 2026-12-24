@@ -313,7 +313,7 @@ impl ExportPlan {
             return Err(Refused::Unchanged);
         }
         let (activated, ended) = match reading.files.nfsd_runs {
-            true => foreign(saved, active),
+            true => loaded(saved, active, false),
             // It loads every file when it starts, whatever happens now.
             false => Default::default(),
         };
@@ -472,6 +472,31 @@ fn settled(native: &BTreeMap<String, Sharing>, dataset: &str, programs: bool) ->
     })
 }
 
+/// A restart of the NFS server, which loads every file with exports.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NfsRestart {
+    /// Exports that become active, and those that end because no file defines them.
+    pub activated: Vec<String>,
+    pub ended: Vec<String>,
+}
+
+impl NfsRestart {
+    /// The unit of the kernel's server. Debian's `nfs-kernel-server` is another name for it.
+    pub const ARGS: [&str; 2] = ["restart", "nfs-server"];
+
+    /// `None` if the server does not run: starting it is another decision.
+    pub fn inspect(files: &Files) -> Result<Option<Self>, ReadError> {
+        if !files.nfsd_runs {
+            return Ok(None);
+        }
+        let saved = files.exports.as_deref().map_err(|error| *error)?;
+        let active = files.active.as_deref().map_err(|error| *error)?;
+        let (activated, ended) = loaded(saved, active, true);
+        Ok(Some(Self { activated, ended }))
+    }
+}
+
 /// Every client of these exports, read as the server reads their lines.
 fn clients(exports: &[Export]) -> Vec<(String, Client)> {
     let lines = exports.iter().flat_map(|export| parse(&export.line()));
@@ -513,14 +538,15 @@ fn free(
     }
 }
 
-/// Exports of others that loading every file activates, and those that it ends.
-fn foreign(saved: &[(String, String)], active: &str) -> (Vec<String>, Vec<String>) {
+/// Exports that loading every file activates, and those that it ends. Without `own` only those
+/// of others.
+fn loaded(saved: &[(String, String)], active: &str, own: bool) -> (Vec<String>, Vec<String>) {
     let (mut activated, mut ended) = (Vec::new(), Vec::new());
     for share in nfs::shares(saved, active) {
         let clients: Vec<_> = share.access.iter().map(|a| a.who.as_str()).collect();
         let clients = clients.join(", ");
         match (share.origin, share.state, &share.file) {
-            (Origin::Managed | Origin::Edited, ..) => {}
+            (Origin::Managed | Origin::Edited, ..) if !own => {}
             (_, State::Inactive, Some(file)) => {
                 activated.push(format!("{} for {clients}, from {file}", share.path));
             }

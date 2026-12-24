@@ -207,6 +207,11 @@ impl Root for Fake {
         self.exports.lock().unwrap().load()
     }
 
+    async fn restart_nfs(&self, _: &Writing) -> bool {
+        self.commands.lock().unwrap().push(vec!["restart".into()]);
+        self.exports.lock().unwrap().restart()
+    }
+
     async fn try_shares(&self, text: String) -> Result<String, ReadError> {
         self.commands.lock().unwrap().push(vec!["try".into()]);
         let tried = self.samba.lock().unwrap().with(&text);

@@ -27,7 +27,7 @@ pub const GROUPADD: &str = "/usr/sbin/groupadd";
 pub const GPASSWD: &str = "/usr/bin/gpasswd";
 const PDBEDIT: &str = "/usr/bin/pdbedit";
 pub const TESTPARM: &str = "/usr/bin/testparm";
-const SYSTEMCTL: &str = "/usr/bin/systemctl";
+pub const SYSTEMCTL: &str = "/usr/bin/systemctl";
 const JOURNALCTL: &str = "/usr/bin/journalctl";
 pub const JOURNAL_FIELDS: &str = "--output-fields=MESSAGE,UNIT,MESSAGE_ID,_UID,_PID";
 const DATASET_COLUMNS: &str = "name,guid,type,used,available,referenced,mounted,mountpoint,volsize";

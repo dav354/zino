@@ -110,6 +110,8 @@ pub trait Root: Send + Sync + 'static {
     fn replace_exports(&self, text: Option<String>) -> impl Future<Output = bool> + Send;
     /// Let the NFS server load every file with exports.
     fn load_exports(&self, lock: &Writing) -> impl Future<Output = bool> + Send;
+    /// Restart the NFS server.
+    fn restart_nfs(&self, lock: &Writing) -> impl Future<Output = bool> + Send;
     /// Samba's whole configuration as it would be with `text` as Zino's file.
     fn try_shares(&self, text: String) -> impl Future<Output = Result<String, ReadError>> + Send;
     /// Replace Zino's Samba shares, or remove the file.
@@ -241,6 +243,11 @@ impl Root for System {
     async fn load_exports(&self, lock: &Writing) -> bool {
         let args = ["-ra".to_owned()];
         host::write(Path::new(query::EXPORTFS), &args, None, lock.as_fd()).await
+    }
+
+    async fn restart_nfs(&self, lock: &Writing) -> bool {
+        let args = share::NfsRestart::ARGS.map(str::to_owned);
+        host::write(Path::new(query::SYSTEMCTL), &args, None, lock.as_fd()).await
     }
 
     async fn try_shares(&self, text: String) -> Result<String, ReadError> {

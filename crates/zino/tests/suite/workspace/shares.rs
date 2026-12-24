@@ -464,6 +464,48 @@ async fn a_stopped_server_is_named_in_the_review() {
 }
 
 #[tokio::test]
+async fn the_nfs_server_restarts_after_a_review() {
+    let site = Site::open().await;
+    let button = async || site.get("/shares").await.1.contains("Restart NFS server…");
+    assert!(button().await);
+    // It concerns the host, not one dataset.
+    let (_, page) = site.get("/datasets/demo-media/photos?tab=sharing").await;
+    assert!(!page.contains("Restart NFS server"));
+    let restart = async || site.post("/shares/restart-nfs", "").await;
+    let (status, review) = restart().await;
+    assert_eq!(status, StatusCode::OK, "{review}");
+    for text in [
+        "/usr/bin/systemctl restart nfs-server",
+        "This interrupts every NFS client.",
+        "Also becomes active: /srv/media/projects for 10.20.0.15, from /etc/exports",
+        "Ends, because no file defines it: /srv/media/exchange for 10.20.0.0/24",
+    ] {
+        assert!(review.contains(text), "{text}: {review}");
+    }
+
+    // Someone loads the files meanwhile, so the review is out of date.
+    site.nas.exports(|server| server.load());
+    let (status, page) = site.apply(&review).await;
+    assert_eq!((status, reason(&page)), (StatusCode::CONFLICT, "changed"));
+
+    let (_, review) = restart().await;
+    assert!(!review.contains("Also becomes active"));
+    let (status, done) = site.apply(&review).await;
+    assert_eq!(status, StatusCode::OK, "{done}");
+    assert!(done.contains("Done: restart NFS server"));
+    assert!(done.contains("The NFS server is running again."));
+
+    let (_, review) = restart().await;
+    site.nas.exports(|server| server.returns = false);
+    let (_, page) = site.apply(&review).await;
+    assert!(page.contains("the NFS server does not run"), "{page}");
+    assert!(!button().await);
+    let (status, page) = restart().await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(page.contains("The NFS server is not running."));
+}
+
+#[tokio::test]
 async fn the_owner_of_a_top_directory_is_reviewed_by_name() {
     let site = Site::open().await;
     let (status, form) = site.get(&format!("/shares/directory?{PHOTOS}")).await;

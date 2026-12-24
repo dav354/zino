@@ -7,16 +7,16 @@ use axum::http::StatusCode;
 use axum::response::Response;
 use serde::Deserialize;
 
-use super::{Ask, DatasetQuery, form_problem, saved};
+use super::{Ask, DatasetQuery, form_problem, present, saved};
 use crate::view::field::Problem as FormProblem;
-use crate::view::page;
 use crate::view::share_forms::{self, ExportForm};
+use crate::view::{Outcome, Step, page};
 use crate::web::auth::WriteSession;
 use crate::web::{App, ValidForm, Verifier, checkbox};
-use crate::workflow::shares::{self as flow, Host};
+use crate::workflow::shares::{self as flow, Host, Pending};
 use zino_core::format::quote;
-use zino_core::query::Runner;
-use zino_core::share::{Access, Export, ExportPlan, Offer};
+use zino_core::query::{Runner, SYSTEMCTL};
+use zino_core::share::{Access, Export, ExportPlan, NfsRestart, Offer};
 
 /// One host or network per line.
 #[derive(Deserialize)]
@@ -170,6 +170,30 @@ pub(in crate::web) async fn remove<R: Runner, V: Verifier>(
     Ok(saved(&app, session.shape).await)
 }
 
+/// Review a restart of the NFS server. Zino never restarts it as part of another change.
+pub(in crate::web) async fn restart<R: Runner, V: Verifier>(
+    State(app): State<Arc<App<R, V>>>,
+    session: WriteSession,
+) -> Result<Response, Response> {
+    let ask = Ask {
+        app: &app,
+        session: &session,
+        heading: "Restart NFS server".into(),
+        dataset: "",
+    };
+    ask.access().await?;
+    let plan = ask.planned(flow::restart_nfs(&app.runner).await).await?;
+    let mut outcome = Outcome::shares(ask.heading);
+    outcome.step = Some(Step::Review);
+    outcome.command = Some(format!("{SYSTEMCTL} {}", NfsRestart::ARGS.join(" ")));
+    outcome.state = others(&plan.activated, &plan.ended);
+    outcome.warning = Some(
+        "This interrupts every NFS client. Most go on within a second, those with NFS 4.0 can stand still for about two minutes."
+            .into(),
+    );
+    Ok(present(&app, &session, outcome, Pending::RestartNfs(plan), None).await)
+}
+
 /// What changes on the filesystems before the server offers them.
 pub(super) fn commands(plan: &ExportPlan) -> impl Iterator<Item = String> {
     let line = |args: Vec<String>| {
@@ -203,11 +227,17 @@ pub(super) fn effects(plan: &ExportPlan, host: &Host) -> Vec<String> {
             ));
         }
     }
-    let others = plan.activated.iter();
-    lines.extend(others.map(|export| format!("Also becomes active: {export}")));
-    let ended = plan.ended.iter();
-    lines.extend(ended.map(|export| format!("Ends, because no file defines it: {export}")));
+    lines.extend(others(&plan.activated, &plan.ended));
     lines
+}
+
+/// What changes because the server loads every file.
+fn others(activated: &[String], ended: &[String]) -> Vec<String> {
+    let activated = activated.iter();
+    let activated = activated.map(|export| format!("Also becomes active: {export}"));
+    let ended = ended.iter();
+    let ended = ended.map(|export| format!("Ends, because no file defines it: {export}"));
+    activated.chain(ended).collect()
 }
 
 pub(super) fn warning(plan: &ExportPlan) -> Option<String> {

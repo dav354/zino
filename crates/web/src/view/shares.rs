@@ -236,6 +236,8 @@ pub(crate) fn permissions(
 struct SharesPage<'a> {
     frame: Frame<'a>,
     nav: Vec<Branch>,
+    /// Whether the NFS server can be restarted.
+    restart: bool,
     shares: Table,
 }
 
@@ -257,6 +259,7 @@ pub(crate) fn shares(
     }
     let page_data = SharesPage {
         nav: nav(found, None, false),
+        restart: shares.nfsd_runs && access.is_ok(),
         shares: Table::new(shares, None, found.servers, access),
         frame,
     };

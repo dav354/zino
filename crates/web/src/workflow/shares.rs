@@ -14,8 +14,8 @@ use zino_core::change::{Directory, Passphrase, Target};
 use zino_core::dataset::{self, Dataset, Sharing};
 use zino_core::query::{Query, Runner};
 use zino_core::share::{
-    self, AccountPlan, Changes, Connection, Export, ExportPlan, Files, OWN_EXPORTS, OWN_SHARES,
-    Offer, Protocol, Reading, SAMBA, SmbChanges, SmbPlan, SmbShare, key, own_exports,
+    self, AccountPlan, Changes, Connection, Export, ExportPlan, Files, NfsRestart, OWN_EXPORTS,
+    OWN_SHARES, Offer, Protocol, Reading, SAMBA, SmbChanges, SmbPlan, SmbShare, key, own_exports,
 };
 use zino_core::zpool::ReadError;
 use zino_helper::{self as helper, Grant, Payload, ShareOp, ShareRequest, WithPassphrase};
@@ -262,6 +262,7 @@ pub(crate) enum Pending {
     /// With the shortest password that is acceptable.
     Account(AccountPlan, usize),
     People(PeoplePlan),
+    RestartNfs(NfsRestart),
 }
 
 /// What the draft changes on each server.
@@ -337,6 +338,16 @@ pub(crate) async fn connections(socket: &Path) -> Option<BTreeSet<Connection>> {
         Payload::Connections(used) => Some(used),
         _ => None,
     }
+}
+
+/// What a restart of the NFS server changes besides interrupting its clients.
+pub(crate) async fn restart_nfs(runner: &impl Runner) -> Result<NfsRestart, Refusal> {
+    let files = runner.share_files().await;
+    let plan = NfsRestart::inspect(&files).map_err(|e| read_failed("the NFS exports", e))?;
+    plan.ok_or_else(|| {
+        let text = "The NFS server is not running. Nothing was planned.";
+        refuse(Refused::Conflict, text.into())
+    })
 }
 
 /// The top directory of `dataset` as it is now.
@@ -418,6 +429,7 @@ impl Change for Pending {
             Self::Shares(plan) => review(runner, plan.draft.clone())
                 .await
                 .map(|(now, _)| now.samba == plan.samba && now.exports == plan.exports),
+            Self::RestartNfs(plan) => restart_nfs(runner).await.map(|now| now == *plan),
             Self::Directory(plan, _) => directory(runner, &plan.dataset.name, plan.after.clone())
                 .await
                 .map(|now| now == *plan),
@@ -442,6 +454,7 @@ impl Change for Pending {
                 passphrase,
             })],
             Self::People(plan) => vec![ShareOp::People(plan.clone())],
+            Self::RestartNfs(plan) => vec![ShareOp::RestartNfs(plan.clone())],
         };
         ops.into_iter().map(ShareRequest::new).collect()
     }

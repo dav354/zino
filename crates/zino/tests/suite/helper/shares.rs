@@ -8,7 +8,8 @@ use zino_core::acl::{Acl, Permissions};
 use zino_core::change::{Directory, Owner};
 use zino_core::dataset;
 use zino_core::share::{
-    Access, Changes, EXPORTS, Export, ExportPlan, OWN_EXPORTS, Offer, Reading, write_exports,
+    Access, Changes, EXPORTS, Export, ExportPlan, NfsRestart, OWN_EXPORTS, Offer, Reading,
+    write_exports,
 };
 use zino_helper::{ShareOp, ShareRequest};
 
@@ -122,6 +123,69 @@ async fn an_export_is_written_loaded_and_compared_with_the_server() {
     let removed = plan(&root, &[(MEDIA, None)]);
     assert!(apply(&root, &removed).await.ok());
     assert_eq!(root.exports.lock().unwrap().active(), "");
+}
+
+#[tokio::test]
+async fn the_nfs_server_restarts_only_as_reviewed() {
+    let saved = export(PHOTOS, "10.20.0.5", false);
+    let own = write_exports(std::slice::from_ref(&saved));
+    let root = host(&[(EXPORTS, "/opt 10.1.0.1(ro)\n"), (OWN_EXPORTS, &own)]);
+    let inspect = |root: &Fake| NfsRestart::inspect(&root.exports.lock().unwrap().files);
+    let quiet = inspect(&root).unwrap().unwrap();
+    let nothing = NfsRestart {
+        activated: Vec::new(),
+        ended: Vec::new(),
+    };
+    assert_eq!(quiet, nothing);
+    // It loads every file, those of Zino as well.
+    let by_hand = "/tmp\t10.1.0.2(rw)\n";
+    root.exports.lock().unwrap().files.active = Ok(by_hand.into());
+    let plan = inspect(&root).unwrap().unwrap();
+    assert_eq!(
+        plan.activated,
+        [
+            "/opt for 10.1.0.1, from /etc/exports".to_owned(),
+            format!("{PHOTOS} for 10.20.0.5, from {OWN_EXPORTS}"),
+        ]
+    );
+    assert_eq!(plan.ended, ["/tmp for 10.1.0.2"]);
+
+    let op = || ShareOp::RestartNfs(plan.clone());
+    let without = granted(Some(&media()));
+    for (grants, read_only, op, reason) in [
+        (&without, false, op(), Reason::SharesNotGranted),
+        (&grants(), true, op(), Reason::ReadOnly),
+        (&grants(), false, ShareOp::RestartNfs(quiet), Reason::Stale),
+    ] {
+        let answer = send(&root, grants, read_only, op).await;
+        assert_eq!(answer.reason, Some(reason));
+    }
+    root.exports.lock().unwrap().files.nfsd_runs = false;
+    let answer = send(&root, &grants(), false, op()).await;
+    assert_eq!(answer.reason, Some(Reason::NotAllowed));
+    let mut unreadable = root.exports.lock().unwrap().files.clone();
+    unreadable.nfsd_runs = true;
+    unreadable.active = Err(zino_core::zpool::ReadError::Denied);
+    let readable = std::mem::replace(&mut root.exports.lock().unwrap().files, unreadable);
+    let answer = send(&root, &grants(), false, op()).await;
+    assert_eq!(answer.reason, Some(Reason::StatusFailed));
+    assert!(root.commands().is_empty());
+
+    root.exports.lock().unwrap().files = readable;
+    root.exports.lock().unwrap().files.nfsd_runs = true;
+    assert!(send(&root, &grants(), false, op()).await.ok());
+    assert_eq!(ran(&root), ["restart"]);
+    assert!(root.exports.lock().unwrap().active().contains(PHOTOS));
+
+    // The command fails, or reports success although the server is gone.
+    let again = ShareOp::RestartNfs(nothing);
+    root.exports.lock().unwrap().loads = 0;
+    let answer = send(&root, &grants(), false, again.clone()).await;
+    assert_eq!(answer.reason, Some(Reason::CommandFailed));
+    root.exports.lock().unwrap().loads = 1;
+    root.exports.lock().unwrap().returns = false;
+    let answer = send(&root, &grants(), false, again).await;
+    assert_eq!(answer.reason, Some(Reason::Unverified));
 }
 
 #[tokio::test]

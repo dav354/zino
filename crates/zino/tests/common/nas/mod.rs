@@ -185,6 +185,10 @@ impl Root for Nas {
         self.state().exports.load()
     }
 
+    async fn restart_nfs(&self, _: &Writing) -> bool {
+        self.state().exports.restart()
+    }
+
     async fn try_shares(&self, text: String) -> Result<String, ReadError> {
         self.state()
             .samba

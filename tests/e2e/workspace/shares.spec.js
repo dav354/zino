@@ -89,6 +89,19 @@ test("an export goes through the form, the draft and the review", async ({
   expect(problems).toEqual([]);
 });
 
+test("the NFS server restarts from its button", async ({ page }) => {
+  await page.goto("/shares");
+  const button = page.getByRole("button", { name: "Restart NFS server…" });
+  await button.click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.locator("[data-command]")).toHaveText(
+    "/usr/bin/systemctl restart nfs-server",
+  );
+  await expect(dialog).toContainText("This interrupts every NFS client.");
+  await dialog.getByRole("link", { name: "Cancel" }).click();
+  await expect(button).toBeFocused();
+});
+
 test("existing files get the permissions after a snapshot", async ({
   page,
 }) => {

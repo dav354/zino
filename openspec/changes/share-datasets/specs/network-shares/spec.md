@@ -62,6 +62,21 @@ Zino SHALL check the complete configuration before replacing an owned file, veri
 - **WHEN** the share name exists in another Samba file
 - **THEN** the review refuses it
 
+### Requirement: Restart the NFS server on request
+
+Zino SHALL restart the NFS server only through an action of its own with a review, and never as part of another change.
+
+#### Scenario: A restart
+
+- **WHEN** the operator chooses **Restart NFS server…** and the server runs
+- **THEN** the review warns that every NFS client is interrupted and lists the exports that become active or end
+- **AND** the result says whether the server runs again
+
+#### Scenario: A stopped server
+
+- **WHEN** the NFS server does not run
+- **THEN** the action is not offered and the helper refuses it
+
 ### Requirement: Only mounted datasets are shared
 
 Every managed share SHALL refuse access while its filesystem is not mounted.

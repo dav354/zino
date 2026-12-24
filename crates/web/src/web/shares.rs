@@ -250,10 +250,11 @@ async fn run<R: Runner, V: Verifier>(
     let kind = match &pending {
         Pending::Account(..) => Kind::Accounts,
         Pending::People(_) => Kind::People,
+        Pending::RestartNfs(_) => Kind::Nfs,
         _ => Kind::Shares,
     };
     let result = |heading: String| match kind {
-        Kind::Shares => Outcome::shares(heading),
+        Kind::Shares | Kind::Nfs => Outcome::shares(heading),
         _ => Outcome::accounts(heading),
     };
     let password = match people::password(&pending, form.passphrase, form.repeat_passphrase) {
@@ -279,6 +280,7 @@ async fn run<R: Runner, V: Verifier>(
             (None, _) => ("change NFS exports", OWN_EXPORTS),
             (Some(_), Some(_)) => ("change shares", "SMB and NFS"),
         },
+        Pending::RestartNfs(_) => ("restart NFS server", "nfs-server"),
         Pending::Directory(plan, _) => ("change permissions", plan.dataset.name.as_str()),
         Pending::People(plan) => (
             match plan.action {
@@ -324,6 +326,7 @@ async fn run<R: Runner, V: Verifier>(
     }
     outcome.message = Some(match &pending {
         Pending::Shares(_) => "The host offers exactly the reviewed shares.".into(),
+        Pending::RestartNfs(_) => "The NFS server is running again.".into(),
         Pending::Account(plan, _) => match plan.after() {
             Some(true) => format!("{} can sign in over SMB.", plan.name),
             _ => format!("{} cannot sign in over SMB.", plan.name),

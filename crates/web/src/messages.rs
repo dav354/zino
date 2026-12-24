@@ -31,6 +31,8 @@ pub enum Kind {
     Compare,
     Files,
     Shares,
+    /// The NFS server itself.
+    Nfs,
     /// Who can sign in over SMB.
     Accounts,
     /// Linux accounts and groups.
@@ -45,11 +47,18 @@ pub(crate) fn reason(reason: Reason, kind: Kind) -> &'static str {
         (Reason::Stale, Compare) => {
             "The filesystem or its snapshots changed. Refresh and compare again."
         }
-        (Reason::Stale, Shares) => {
+        (Reason::Stale, Shares | Nfs) => {
             "The shares or their filesystems changed after the preview. Nothing ran. Review it again."
         }
         (Reason::Stale, Accounts | People) => {
             "The account changed after the preview. Nothing ran. Review it again."
+        }
+        (Reason::NotAllowed, Nfs) => "The NFS server is not running. Nothing ran.",
+        (Reason::CommandFailed, Nfs) => {
+            "The NFS server did not restart. Until it runs again, clients wait. Check its journal: journalctl -u nfs-server"
+        }
+        (Reason::Unverified, Nfs) => {
+            "The restart ended, but the NFS server does not run. Check its journal: journalctl -u nfs-server"
         }
         (Reason::CommandFailed, Accounts) => {
             "Samba did not take the change. Check the account before trying again."
@@ -91,7 +100,7 @@ pub(crate) fn reason(reason: Reason, kind: Kind) -> &'static str {
             "zfs reported a failure. Check whether the dataset exists before trying again."
         }
         (Reason::CommandFailed, Key) => {
-            "OpenZFS reported a failure. A program or the NFS server may still use the filesystem. Check the key and mount state before trying again."
+            "OpenZFS reported a failure. A program or the NFS server may still use the filesystem. “Restart NFS server…” on the Shares page releases it. Check the key and mount state before trying again."
         }
         (Reason::CommandFailed, Destructive) => {
             "zfs reported a failure. Some data may already have changed. Check the dataset before trying again."
@@ -237,6 +246,7 @@ pub(crate) fn reason(reason: Reason, kind: Kind) -> &'static str {
 pub fn helper_command(kind: Kind, target: &str) -> String {
     match kind {
         Kind::Maintenance => "sudo zino helper".into(),
+        Kind::Nfs => helper_command(Kind::Shares, ""),
         Kind::Shares if target.is_empty() => "sudo zino helper --datasets DATASET --shares".into(),
         Kind::Shares => format!("sudo zino helper --datasets {} --shares", quote(target)),
         // They belong to the host, not to a dataset.

@@ -10,6 +10,8 @@ pub struct Exports {
     pub writable: bool,
     /// How often it still loads anything.
     pub loads: usize,
+    /// Whether it runs again after a restart.
+    pub returns: bool,
 }
 
 impl Exports {
@@ -28,6 +30,7 @@ impl Exports {
             skips: Vec::new(),
             writable: true,
             loads: usize::MAX,
+            returns: true,
         };
         server.load();
         server
@@ -52,6 +55,11 @@ impl Exports {
         files.extend(text.map(|text| (OWN_EXPORTS.to_owned(), text)));
         files.sort_by_key(|(path, _)| (path != EXPORTS, path.clone()));
         true
+    }
+
+    pub fn restart(&mut self) -> bool {
+        self.files.nfsd_runs = self.returns;
+        self.load()
     }
 
     /// One line per client, as the server's own table has them.

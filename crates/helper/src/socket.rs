@@ -306,6 +306,7 @@ fn describe(request: &Incoming) -> String {
             ShareOp::Exports(plan) => {
                 format!("op=share.exports changes={}", plan.changes().len())
             }
+            ShareOp::RestartNfs(_) => "op=share.restart_nfs".into(),
             ShareOp::Samba(plan) => format!("op=share.samba changes={}", plan.changes().len()),
             ShareOp::Directory(plan) => {
                 format!("op=share.directory dataset={}", known(&plan.dataset.name))

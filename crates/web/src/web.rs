@@ -420,6 +420,10 @@ pub fn router<R: Runner, V: Verifier>(app: Arc<App<R, V>>) -> Router {
             "/shares/export/line",
             post(shares::exports::export_line::<R, V>),
         )
+        .route(
+            "/shares/restart-nfs",
+            post(shares::exports::restart::<R, V>),
+        )
         .route("/shares/remove", post(shares::exports::remove::<R, V>))
         .route(
             "/shares/smb",
