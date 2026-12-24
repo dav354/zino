@@ -29,6 +29,25 @@ test("tree and tabs lead to devices, properties and snapshots", async ({
   );
 });
 
+test("the first stop of the keyboard leads past the tree", async ({ page }) => {
+  await page.goto(photosPath);
+  await page.keyboard.press("Tab");
+  const skip = page.getByRole("link", { name: "Skip to content" });
+  await expect(skip).toBeFocused();
+  await expect(skip).toBeInViewport({ ratio: 1 });
+  await page.keyboard.press("Enter");
+  await expect(skip).not.toBeInViewport();
+  await page.keyboard.press("Tab");
+  await expect(
+    page.locator("main").getByRole("link", { name: "Pool demo-media" }),
+  ).toBeFocused();
+  // The tree still swaps the page, and Back returns to it.
+  await treeLink(page, "/datasets/demo-media/library").click();
+  await expect(page.locator("main h1")).toHaveText("demo-media/library");
+  await page.goBack();
+  await expect(page.locator("main h1")).toHaveText("demo-media/photos");
+});
+
 function watch(page) {
   const problems = [];
   page.on("pageerror", (error) => problems.push(String(error)));

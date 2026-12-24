@@ -40,6 +40,12 @@ header .menu {
   margin-left: auto;
 }
 
+.skip:focus {
+  position: absolute;
+  z-index: 3;
+  padding: 0.5rem 0.75rem;
+  background: var(--raised);
+}
 #workspace {
   --tree: 17rem;
   display: grid;
@@ -76,6 +82,9 @@ header .menu {
 }
 #tree-resize:is(:hover, :focus-visible) {
   background: var(--focus);
+  outline: none;
+}
+main:focus {
   outline: none;
 }
 main {

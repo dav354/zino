@@ -10,6 +10,7 @@
     />
   </head>
   <body>
+    <a class="skip" href="#main">Skip to content</a>
     <header>
       <strong class="brand">Zino</strong>
       <span class="host">{{ frame.site.host }}</span>
@@ -50,7 +51,7 @@
         tabindex="0"
         hidden
       ></div>
-      <main>
+      <main id="main" tabindex="-1">
         <div class="context">
           {% if !frame.crumbs.is_empty() %}
           <ol aria-label="Path">

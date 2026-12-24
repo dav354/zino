@@ -61,7 +61,8 @@ pre:empty {
   outline: 2px solid var(--focus);
   outline-offset: 1px;
 }
-.visually-hidden {
+.visually-hidden,
+.skip:not(:focus) {
   position: absolute;
   width: 1px;
   height: 1px;
