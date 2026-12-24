@@ -1,0 +1,41 @@
+# Next version and changelog from the Conventional Commits, for `just release` (ADR 0046).
+[changelog]
+header = """
+# Changelog
+
+What changes for users, newest version first. Versions follow [SemVer](https://semver.org).
+
+"""
+body = """
+## {{ version | trim_start_matches(pat="v") }} ({{ timestamp | date(format="%Y-%m-%d") }})
+{% for group, commits in commits | group_by(attribute="group") %}
+### {{ group | striptags }}
+
+{% for commit in commits | sort(attribute="scope") -%}
+- **{{ commit.scope }}:** {{ commit.message }}
+{% if commit.breaking and commit.breaking_description != commit.message %}
+{{ commit.breaking_description | indent(prefix="  ", first=true) }}
+{% endif -%}
+{% endfor -%}
+{% endfor %}
+"""
+trim = true
+
+[git]
+conventional_commits = true
+protect_breaking_commits = true
+sort_commits = "newest"
+tag_pattern = "^v[0-9]"
+# The comment orders the groups. Commits without a group need no release.
+commit_parsers = [
+    { field = "breaking", pattern = "true", group = "<!-- 0 -->Incompatible", default_scope = "zino" },
+    { message = "^feat", group = "<!-- 1 -->New", default_scope = "zino" },
+    { message = "^fix", group = "<!-- 2 -->Fixed", default_scope = "zino" },
+    { message = "^perf", group = "<!-- 3 -->Faster", default_scope = "zino" },
+    { message = ".*", skip = true },
+]
+
+[bump]
+features_always_bump_minor = true
+# Minor during 0.x, major from 1.0 on.
+breaking_always_bump_major = false

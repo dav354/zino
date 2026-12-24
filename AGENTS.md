@@ -58,3 +58,4 @@ Co-authored-by: Pi (GPT-6.3 Astra) <pi@example.invalid>
 
 - Group release notes by scope and user-visible impact since the previous tag. `fix` → patch, `feat` → minor. Mark incompatible changes with `!` and a `BREAKING CHANGE:` footer explaining migration. Breaking changes bump minor during `0.x` and major from `1.0` onward. The highest applicable bump wins.
 - `docs`, `chore`, `test`, `ci`, `style` and internal `refactor` changes alone do not trigger a product release. Do not label planned features as shipped. The first release and promotion to `1.0` require explicit approval.
+- Prepare a release with `just release` on a branch and follow [ADR 0046](docs/decisions/0046-release-process.md). Edit the new changelog section for users before committing it.

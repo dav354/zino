@@ -10,6 +10,7 @@ repository:
   allow_rebase_merge: false
   delete_branch_on_merge: true
   enable_vulnerability_alerts: true
+  enable_automated_security_fixes: true
 
 branches:
   - name: main
@@ -18,6 +19,6 @@ branches:
       required_pull_request_reviews: null
       required_status_checks:
         strict: false
-        contexts: [check, msrv]
+        contexts: [check, browser, msrv]
       enforce_admins: false
       restrictions: null
