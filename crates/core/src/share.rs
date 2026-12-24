@@ -270,7 +270,8 @@ fn holder(
         .map(|(name, (_, mounted))| (name.clone(), mounted))
 }
 
-/// Words separated by white space; double quotes keep them together.
+/// Words separated by white space; double quotes keep them together. Like `exportfs` and Samba,
+/// this leaves a no-break space in its word.
 fn words(line: &str) -> Vec<String> {
     let mut words = Vec::new();
     let mut word = None::<String>;
@@ -281,7 +282,7 @@ fn words(line: &str) -> Vec<String> {
                 quoted = !quoted;
                 word.get_or_insert_default();
             }
-            c if c.is_whitespace() && !quoted => words.extend(word.take()),
+            c if c.is_ascii_whitespace() && !quoted => words.extend(word.take()),
             c => word.get_or_insert_default().push(c),
         }
     }
