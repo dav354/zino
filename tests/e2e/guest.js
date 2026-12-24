@@ -118,12 +118,17 @@ async function applyToExisting(page, dataset) {
   await page.getByRole("button", { name: "Preview change" }).click();
   await page.getByRole("button", { name: "Apply" }).click();
   await expect(page.locator("h1")).toContainText("Started:");
+  await page.goto(`/datasets/${dataset}`);
   const task = page
     .locator("[data-task]")
     .filter({ hasText: "Change the permissions of all files" });
-  await expect(task).toContainText("Files and directories changed:", {
-    timeout: 30_000,
-  });
+  // Without scripts the page does not follow the job.
+  await expect(async () => {
+    await page.reload();
+    await expect(task).toContainText("Files and directories changed:", {
+      timeout: 1000,
+    });
+  }).toPass({ timeout: 30_000 });
   const after = step("followed").cli;
   for (const name of ["outside", "mount/file"])
     expect(after[name], name).toEqual(before[name]);
