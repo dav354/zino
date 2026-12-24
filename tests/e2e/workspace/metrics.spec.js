@@ -183,8 +183,9 @@ test("a gap in the history is neither zero nor a line", async ({ page }) => {
   await expect(page.locator('tr[data-series="cpu"] td').nth(1)).toHaveText(
     "37.5 %",
   );
-  // Moving across a gap must not recreate the curves.
-  const kept = await line.evaluate((path) => {
+  // Moving across a gap must not recreate the curves. A new reading may, so find them here.
+  const kept = await page.locator('[data-chart="CPU"]').evaluate((chart) => {
+    const path = chart.querySelector("path.average");
     const plot = path.closest(".chart");
     const { left, width } = plot.getBoundingClientRect();
     plot.dispatchEvent(

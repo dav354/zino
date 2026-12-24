@@ -297,6 +297,7 @@ test("an export made over SSH appears and disappears", async ({ page }) => {
   await expect(row).toContainText("10.20.0.0/24 (read)");
   await expect(row).toContainText("Active until a restart");
   await row.getByRole("link", { name: "tank/media" }).click();
+  await expect(main.locator("h1")).toHaveText("tank/media");
   await expect(main).toContainText("10.20.0.0/24 (read)");
   step("unshare");
   await page.getByRole("link", { name: "Refresh" }).click();
