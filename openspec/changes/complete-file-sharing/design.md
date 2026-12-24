@@ -24,7 +24,14 @@ On 2026-12-24 with two Debian 13 guests, OpenZFS 2.3.9, Samba 4.22.11 and nfs-ut
 
 ## Mountpoint
 
-The form offers the inherited path and a path of one's own. The helper mounts as root, so a free choice could hide a system directory. It accepts only a path that is missing or an empty directory, below parents that belong to root and that nobody else may write to, and never one in a directory of the system such as `/etc`, `/usr`, `/var/lib` or `/home` itself. A change names every child that moves along, and is refused while Zino shares one of them.
+The form offers the inherited path and a path of one's own. The helper mounts as root, so a free choice could hide a system directory. It accepts only a path that is missing or an empty directory, below parents that belong to root and that nobody else may write to, and never one in a directory of the system. A change names every child that moves along, and is refused while Zino shares one of them.
+
+- **Directories of the system:** `/home` itself, and `/bin`, `/boot`, `/dev`, `/etc`, `/lib`, `/lib32`, `/lib64`, `/libx32`, `/proc`, `/root`, `/run`, `/sbin`, `/sys`, `/tmp`, `/usr` and `/var` with everything below. This excludes `/var/lib/vz` and `/var/www` too.
+- **Spelling:** absolute, without `.`, `..`, empty parts or a `/` at the end, and only characters that a share can hold.
+- **Taken:** the mountpoint of another dataset, mounted or not, also for the new place of a child. A directory that is a mount already counts as taken even if it is empty.
+- **Inheriting again** passes the same checks, so it is refused below a parent whose top directory belongs to someone else. That person could put a symlink there.
+- **Only a mounted filesystem moves,** and none that the host has in `/`, `/home` or another directory of the system. One with `legacy`, `none`, a temporary mountpoint or a locked key stays as it is.
+- **Preview and Apply:** `serve` checks spelling, other datasets and shares. Only the helper sees the directories, so their refusal comes at Apply, before anything runs.
 
 ## One form for a dataset and its share
 

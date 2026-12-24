@@ -56,6 +56,8 @@ pub struct Fake {
     pub samba: Mutex<Samba>,
     /// The top directory of every dataset.
     pub top: Mutex<Permissions>,
+    /// What the directories at a new mountpoint allow.
+    pub mountpoint: Mutex<Result<(), Reason>>,
     /// What someone else makes of it right after the next reading.
     pub next_top: Mutex<Option<Permissions>>,
 }
@@ -89,6 +91,7 @@ impl Fake {
                 gid: 0,
                 mode: 0o755,
             })),
+            mountpoint: Mutex::new(Ok(())),
             next_top: Mutex::new(None),
         }
     }
@@ -249,6 +252,10 @@ impl Root for Fake {
         let after = std::mem::take(&mut *self.after_zfs.lock().unwrap());
         self.readings.lock().unwrap().extend(after);
         true
+    }
+
+    async fn check_mountpoint(&self, _: String) -> Result<(), Reason> {
+        *self.mountpoint.lock().unwrap()
     }
 
     async fn permissions(&self, _: Mounted) -> Result<Permissions, Reason> {

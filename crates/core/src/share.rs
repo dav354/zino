@@ -12,6 +12,7 @@ pub use accounts::{
     AccountAction, AccountPlan, AccountRefused, SmbAccounts, entries, minimum, own_database,
     password_fits,
 };
+pub(crate) use plan::shareable;
 pub use plan::{
     Changes, Export, ExportPlan, NfsRestart, Offer, Reading, Refused, exported, own_exports,
     write_exports,

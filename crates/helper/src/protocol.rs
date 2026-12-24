@@ -7,8 +7,8 @@ use serde::{Deserialize, Serialize};
 use super::StopJob;
 use zino_core::accounts::PeoplePlan;
 use zino_core::change::{
-    CloneSnapshot, Create, Destructive, Directory, FileWork, Job, KeyPlan, Passphrase,
-    PropertyChange, Row, Snapshot,
+    CloneSnapshot, Create, Destructive, Directory, FileWork, Job, KeyPlan, MountpointChange,
+    Passphrase, PropertyChange, Row, Snapshot,
 };
 use zino_core::dataset::{Compare, Comparison, RestoreInput, RestorePlan, RestoreReview};
 use zino_core::maintenance::{Observed, Op};
@@ -152,6 +152,8 @@ pub enum DatasetOp {
     /// Create a filesystem or volume below a granted filesystem.
     Create(WithPassphrase<Create>),
     Key(WithPassphrase<KeyPlan>),
+    /// Mount a filesystem elsewhere.
+    Mountpoint(MountpointChange),
     /// Clone a snapshot to a new dataset inside the same grant.
     Clone(CloneSnapshot),
     /// A destroy or rollback with independently reviewed targets.

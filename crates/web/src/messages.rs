@@ -24,6 +24,7 @@ pub enum Kind {
     Create,
     Clone,
     Key,
+    Mountpoint,
     Destructive,
     Snapshot,
     Property,
@@ -98,6 +99,12 @@ pub(crate) fn reason(reason: Reason, kind: Kind) -> &'static str {
         }
         (Reason::CommandFailed, Create | Clone) => {
             "zfs reported a failure. Check whether the dataset exists before trying again."
+        }
+        (Reason::CommandFailed, Mountpoint) => {
+            "zfs reported a failure. Check where the filesystem and its children are mounted before trying again."
+        }
+        (Reason::InUse, Mountpoint) => {
+            "OpenZFS could not unmount the filesystem or one that moves with it, usually because a program still uses it. Nothing moved."
         }
         (Reason::CommandFailed, Key) => {
             "OpenZFS reported a failure. A program or the NFS server may still use the filesystem. “Restart NFS server…” on the Shares page releases it. Check the key and mount state before trying again."
@@ -229,6 +236,12 @@ pub(crate) fn reason(reason: Reason, kind: Kind) -> &'static str {
             "The server did not take the change, and the former shares did not come back completely. Check /etc/exports.d/zino.exports and /etc/samba/zino.conf."
         }
         (Reason::Shared, _) => "Zino shares this filesystem. Remove its share first. Nothing ran.",
+        (Reason::MountpointInUse, _) => {
+            "The new mountpoint is not an empty directory, is a mount already or belongs to another dataset. Nothing ran."
+        }
+        (Reason::UnsafeMountpoint, _) => {
+            "Every directory above the new mountpoint must belong to root, be writable only by root and be no symlink. Nothing ran."
+        }
         (Reason::WrongPeer, _) => "The helper serves a different account.",
         (
             Reason::BadRequest

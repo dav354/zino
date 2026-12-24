@@ -69,6 +69,8 @@ pub struct Trouble {
     pub commands: Vec<String>,
     /// How often a filesystem is still in use when it should be unmounted.
     pub busy: u32,
+    /// Why nothing can be mounted at a new path.
+    pub mountpoint: Option<Reason>,
     /// How work on files ends.
     pub files: Option<Reason>,
     /// How long each of them takes.
@@ -217,6 +219,10 @@ impl Root for Nas {
         let (users, groups) = &state.people;
         state.people = people::change(users, groups, program, &args);
         true
+    }
+
+    async fn check_mountpoint(&self, _: String) -> Result<(), Reason> {
+        self.state().trouble.mountpoint.map_or(Ok(()), Err)
     }
 
     async fn permissions(&self, place: Mounted) -> Result<Permissions, Reason> {

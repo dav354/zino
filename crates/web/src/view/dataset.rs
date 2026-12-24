@@ -431,14 +431,22 @@ pub(super) fn children(
 }
 
 /// What the shared reading says about space, mounting and origin.
-fn facts(dataset: &Dataset, dependencies: Option<&Dependencies>) -> Vec<Fact> {
+fn facts(
+    name: &str,
+    dataset: &Dataset,
+    dependencies: Option<&Dependencies>,
+    editable: bool,
+) -> Vec<Fact> {
     let mut facts = match &dataset.kind {
         DatasetKind::Filesystem {
             mounted,
             mountpoint,
         } => vec![
             text("mounted", if *mounted { "yes" } else { "no" }),
-            with_source("mountpoint", mountpoint),
+            Fact {
+                edit: (editable && *mounted).then(|| super::mountpoint::href(name)),
+                ..with_source("mountpoint", mountpoint)
+            },
         ],
         DatasetKind::Volume { size_bytes } => vec![Fact {
             source: Some(source(&size_bytes.source)),
@@ -621,7 +629,7 @@ pub(crate) fn dataset(
     }
     let (kind, icon) = kind(dataset);
     let (actions, more) = actions(&changes, volume, locked, dependencies);
-    let mut facts = facts(dataset, dependencies);
+    let mut facts = facts(name, dataset, dependencies, changes.allowed);
     facts.extend(settings(props, settable).into_iter().map(|fact| {
         Fact {
             edit: (changes.allowed && settable.is_some())

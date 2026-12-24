@@ -78,7 +78,7 @@ impl Export {
 }
 
 /// Whether a file for shares can hold this path without a special meaning.
-pub(super) fn shareable(path: &str) -> bool {
+pub(crate) fn shareable(path: &str) -> bool {
     path.starts_with('/')
         && !path
             .chars()

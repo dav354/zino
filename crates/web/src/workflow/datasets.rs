@@ -123,19 +123,11 @@ pub(crate) async fn replan(
         Work::Destructive(plan) => {
             preview::destructive::preview(runner, &plan.action, &grant.name).await
         }
-        Work::Create { plan, preset } => {
-            create(
-                runner,
-                dataset,
-                plan.name.clone(),
-                *preset,
-                plan.volume,
-                plan.properties.clone(),
-                plan.encrypted,
-            )
-            .await
-        }
+        Work::Create { plan, preset } => create(runner, plan.clone(), *preset).await,
         Work::Key(plan) => preview::keys::preview(runner, dataset, plan.action, &grant.name).await,
+        Work::Mountpoint(plan) => {
+            preview::mountpoint::preview(runner, dataset, plan.path.as_deref()).await
+        }
         Work::Clone(plan) => {
             preview::clone::clone_snapshot(runner, &plan.snapshot.name, &plan.name).await
         }

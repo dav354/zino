@@ -28,6 +28,7 @@ pub(crate) mod disk;
 pub(crate) mod field;
 mod history;
 mod icon;
+pub(crate) mod mountpoint;
 mod nav;
 mod outcome;
 pub(crate) mod panel;

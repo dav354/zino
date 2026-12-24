@@ -209,6 +209,46 @@ pub(super) fn readable(dir: &File) -> Result<File, Reason> {
     open(dir, ".", flags, INSIDE, 0).map_err(|_| Reason::UnsafeFile)
 }
 
+/// Whether `path` is missing or an empty directory that only root could put there.
+pub(super) fn mountpoint(path: &str) -> Result<(), Reason> {
+    let root = open(CWD, "/", DIRECTORY, ResolveFlags::empty(), 0)
+        .map_err(|_| Reason::UnsafeMountpoint)?;
+    free_below(root, path, 0)
+}
+
+/// The same for `path` below `dir`, whose directories must belong to `owner`.
+fn free_below(mut dir: File, path: &str, owner: u32) -> Result<(), Reason> {
+    let mut names = path.trim_start_matches('/').split('/').peekable();
+    while let Some(name) = names.next() {
+        let meta = dir.metadata().map_err(|_| Reason::UnsafeMountpoint)?;
+        if meta.uid() != owner || meta.mode() & 0o022 != 0 {
+            return Err(Reason::UnsafeMountpoint);
+        }
+        // Only the last one must not be a mount already.
+        let resolve = match names.peek() {
+            Some(_) => ResolveFlags::NO_SYMLINKS,
+            None => INSIDE,
+        };
+        let flags = DIRECTORY | OFlags::CLOEXEC;
+        dir = match rustix::fs::openat2(&dir, name, flags, Mode::empty(), resolve) {
+            Ok(next) => next.into(),
+            // OpenZFS creates the rest as root.
+            Err(Errno::NOENT) => return Ok(()),
+            Err(Errno::XDEV) => return Err(Reason::MountpointInUse),
+            Err(_) => return Err(Reason::UnsafeMountpoint),
+        };
+    }
+    let readable = readable(&dir).map_err(|_| Reason::UnsafeMountpoint)?;
+    let entries = rustix::fs::Dir::read_from(&readable).map_err(|_| Reason::UnsafeMountpoint)?;
+    for entry in entries {
+        let entry = entry.map_err(|_| Reason::UnsafeMountpoint)?;
+        if !matches!(entry.file_name().to_bytes(), b"." | b"..") {
+            return Err(Reason::MountpointInUse);
+        }
+    }
+    Ok(())
+}
+
 /// An entry of a directory itself, whatever it is. A mount there is an error.
 pub(super) fn pin(dir: BorrowedFd<'_>, name: &CStr) -> Result<OwnedFd, Errno> {
     let flags = OFlags::PATH | OFlags::NOFOLLOW | OFlags::CLOEXEC;

@@ -170,6 +170,7 @@ impl DatasetOp {
             self,
             Self::Create { .. }
                 | Self::Key { .. }
+                | Self::Mountpoint(_)
                 | Self::Clone(_)
                 | Self::Destructive(_)
                 | Self::StopJob(_)

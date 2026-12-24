@@ -11,10 +11,20 @@ Zino SHALL let the operator choose the mountpoint of a granted filesystem and SH
 
 #### Scenario: A path in use
 
-- **WHEN** the path is a directory with contents, a symlink, or in a directory of the system
+- **WHEN** the path is a directory with contents, a symlink, or in a directory of the system, belongs to another dataset or lies below a directory that someone other than root can change
 - **THEN** the helper refuses it before anything changes
 
 #### Scenario: A shared filesystem
 
 - **WHEN** Zino shares the filesystem or a child that would move along
 - **THEN** the change is refused and names that share
+
+#### Scenario: Children
+
+- **WHEN** other filesystems inherit the mountpoint
+- **THEN** the review lists where each of them moves
+
+#### Scenario: A busy filesystem
+
+- **WHEN** a program uses the filesystem or one that would move along
+- **THEN** nothing moves and the page names the filesystem

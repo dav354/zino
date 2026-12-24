@@ -8,6 +8,7 @@ mod compare;
 mod create;
 mod destructive;
 mod keys;
+mod mountpoint;
 mod property;
 mod restore;
 mod snapshot;
@@ -133,6 +134,7 @@ pub(super) async fn datasets(
         DatasetOp::Property(op) => checks.run(op, &cx).await,
         DatasetOp::Create(op) => checks.run(op, &cx).await,
         DatasetOp::Key(op) => checks.run(op, &cx).await,
+        DatasetOp::Mountpoint(op) => checks.run(op, &cx).await,
         DatasetOp::Clone(op) => checks.run(op, &cx).await,
         DatasetOp::Destructive(op) => checks.run(op, &cx).await,
         DatasetOp::Compare(op) => checks.run(op, &cx).await,

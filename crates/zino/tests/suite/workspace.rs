@@ -1,6 +1,7 @@
 //! The workspace: page parts, dialogs without scripts, ended sessions and changes on an invented NAS.
 
 mod accounts;
+mod mountpoint;
 mod permissions;
 mod samba;
 mod shares;
@@ -137,6 +138,7 @@ async fn pages_need_no_inline_styles_or_scripts() {
         "/snapshots/demo-media/photos@daily",
         "/changes/create?dataset=demo-media",
         "/changes/snapshot?dataset=demo-media",
+        "/changes/mountpoint?dataset=demo-media",
         "/changes/property?dataset=demo-media&property=quota",
     ] {
         let reply = htmx(&site.router, Method::GET, uri, Some(&site.cookie), &[], "").await;

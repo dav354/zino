@@ -96,6 +96,7 @@ fn volume(size: u64, block_size: Option<u64>) -> Create {
         name: "tank/media/disk".into(),
         volume: Some(Volume { size, block_size }),
         encrypted: false,
+        mountpoint: None,
         properties: Vec::new(),
         inherited: Vec::new(),
     }

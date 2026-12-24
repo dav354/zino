@@ -11,7 +11,7 @@ use crate::preview::{self, Action, Refusal, Refused, Work};
 use crate::view::create::Input;
 use crate::view::dataset::Changes;
 use crate::view::field::Problem as FormProblem;
-use crate::view::property::{INHERIT, Input as PropertyInput};
+use crate::view::property::{Commands, INHERIT, Input as PropertyInput};
 use crate::view::{self, Edit, Frame, Outcome};
 use crate::web::auth::WriteSession;
 use crate::web::{App, ValidForm, Verifier, checkbox};
@@ -20,7 +20,9 @@ use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
-use zino_core::change::{Create, FileAction, PropertyChange, SETTINGS, Setting, Volume};
+use zino_core::change::{
+    Create, FileAction, PropertyChange, SETTINGS, Setting, Target, Volume, mountpoint_args,
+};
 use zino_core::dataset::{self, DatasetKind};
 use zino_core::discovery::Discovery;
 use zino_core::format::{rfc3339, size_bytes};
@@ -87,6 +89,8 @@ pub(in crate::web) struct CreateInput {
     reservation: Option<String>,
     #[serde(default, deserialize_with = "checkbox")]
     encrypted: bool,
+    #[serde(default)]
+    mountpoint: String,
 }
 
 fn find(preset: &str) -> Result<Preset, Response> {
@@ -134,6 +138,7 @@ impl CreateInput {
             size: self.size.clone().unwrap_or_default(),
             block_size: keep(self.volblocksize.as_deref(), &block(&from), &block(&to)),
             encrypted: self.encrypted,
+            mountpoint: self.mountpoint.clone(),
             values: SETTINGS
                 .into_iter()
                 .map(|s| (s, keep(self.value(s), proposed(&from, s), proposed(&to, s))))
@@ -168,18 +173,25 @@ impl CreateInput {
             .into_iter()
             .filter_map(|s| Some((s, self.value(s).filter(|v| !v.is_empty())?.to_owned())))
             .collect();
-        let name = format!("{}/{}", self.dataset, self.name);
-        create(
-            runner,
-            &self.dataset,
-            name,
-            preset,
+        let draft = Create {
+            parent: Target {
+                name: self.dataset.clone(),
+                guid: String::new(),
+            },
+            name: format!("{}/{}", self.dataset, self.name),
             volume,
+            encrypted: self.encrypted,
+            mountpoint: path(&self.mountpoint).map(str::to_owned),
             properties,
-            self.encrypted,
-        )
-        .await
+            inherited: Vec::new(),
+        };
+        create(runner, draft, preset).await
     }
+}
+
+/// A path of its own; an empty field inherits.
+fn path(entered: &str) -> Option<&str> {
+    (!entered.is_empty()).then_some(entered)
 }
 
 /// The values of a planned change, to return from its review to the form.
@@ -193,6 +205,11 @@ pub(super) fn edit(work: &Work) -> Option<Edit> {
             ];
             fields.extend(plan.recursive.then(|| ("recursive", "on".into())));
             ("/changes/snapshot", fields)
+        }
+        Work::Mountpoint(plan) => {
+            let path = plan.path.clone().unwrap_or_default();
+            let fields = vec![("dataset", plan.dataset().into()), ("mountpoint", path)];
+            ("/changes/mountpoint", fields)
         }
         Work::Property(plans, rewrite) => {
             let mut fields = property_fields(plans);
@@ -252,6 +269,7 @@ fn creation_fields(plan: &Create, preset: &Preset) -> Vec<(&'static str, String)
         let block = volume.block_size.map_or(String::new(), |b| b.to_string());
         fields.push(("volblocksize", block));
     }
+    fields.extend(plan.mountpoint.iter().map(|p| ("mountpoint", p.clone())));
     fields.extend(plan.encrypted.then(|| ("encrypted", "on".into())));
     fields.extend(SETTINGS.into_iter().map(|setting| {
         let mut chosen = plan.properties.iter();
@@ -394,6 +412,72 @@ pub(in crate::web) async fn preview_snapshot<R: Runner, V: Verifier>(
     match prepare(&app.runner, planned.map(Work::Snapshot)).await {
         Ok(planned) => present(&app, &session, &form.dataset, planned, None, None).await,
         Err(refusal) => take(&app, &session, &form, Some(refusal)).await,
+    }
+}
+
+/// The mountpoint form as submitted, or its address. Empty means "inherit".
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(in crate::web) struct MountpointForm {
+    dataset: String,
+    mountpoint: Option<String>,
+}
+
+impl MountpointForm {
+    fn path(&self) -> Option<&str> {
+        self.mountpoint.as_deref().and_then(path)
+    }
+}
+
+pub(in crate::web) async fn mountpoint_form<R: Runner, V: Verifier>(
+    State(app): State<Arc<App<R, V>>>,
+    session: WriteSession,
+    ValidForm(form): ValidForm<MountpointForm>,
+) -> Response {
+    let access = app.granted(session.shape, &form.dataset, "Change mountpoint");
+    if let Err(page) = access.await {
+        return page;
+    }
+    relocate(&app, &session, &form, None).await
+}
+
+async fn relocate<R: Runner, V: Verifier>(
+    app: &Arc<App<R, V>>,
+    session: &WriteSession,
+    form: &MountpointForm,
+    refusal: Option<Refusal>,
+) -> Response {
+    let found = app.read().await;
+    let panel = app.panel().await;
+    let site = app.site(session.shape);
+    let title = "Change mountpoint".into();
+    let frame = Frame::new(&found, site, String::new(), title, panel);
+    let status = refusal
+        .as_ref()
+        .map_or(StatusCode::OK, |r| super::status(r.kind));
+    let problem = refusal.map(|r| form_problem(r, Kind::Mountpoint, &form.dataset));
+    let values = (form.dataset.as_str(), form.mountpoint.as_deref());
+    view::mountpoint::mountpoint(&found, frame, status, values, problem)
+}
+
+/// The command of the form as it stands, before its review checks it.
+pub(in crate::web) async fn mountpoint_commands(
+    _: WriteSession,
+    ValidForm(form): ValidForm<MountpointForm>,
+) -> Response {
+    let commands = preview::shell(&mountpoint_args(&form.dataset, form.path()));
+    view::page(StatusCode::OK, &Commands { commands })
+}
+
+pub(in crate::web) async fn preview_mountpoint<R: Runner, V: Verifier>(
+    State(app): State<Arc<App<R, V>>>,
+    session: WriteSession,
+    ValidForm(form): ValidForm<MountpointForm>,
+) -> Response {
+    let planned = preview::mountpoint::preview(&app.runner, &form.dataset, form.path()).await;
+    match prepare(&app.runner, planned).await {
+        Ok(planned) => present(&app, &session, &form.dataset, planned, None, None).await,
+        Err(refusal) => relocate(&app, &session, &form, Some(refusal)).await,
     }
 }
 

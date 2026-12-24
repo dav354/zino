@@ -391,6 +391,14 @@ pub fn router<R: Runner, V: Verifier>(app: Arc<App<R, V>>) -> Router {
             post(datasets::property_commands::<R, V>),
         )
         .route(
+            "/changes/mountpoint",
+            get(datasets::mountpoint_form::<R, V>).post(datasets::preview_mountpoint::<R, V>),
+        )
+        .route(
+            "/changes/mountpoint/commands",
+            post(datasets::mountpoint_commands),
+        )
+        .route(
             "/changes/create",
             get(datasets::create_form::<R, V>).post(datasets::preview_create::<R, V>),
         )

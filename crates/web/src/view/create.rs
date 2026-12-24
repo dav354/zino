@@ -7,6 +7,7 @@ use axum::http::StatusCode;
 use axum::response::Response;
 
 use super::field::{self, Field, Problem, block_sizes, choices, size};
+use super::mountpoint;
 use super::nav::{Branch, nav};
 use super::{Frame, Step, page};
 use crate::preview::create::{PRESETS, Preset};
@@ -28,6 +29,7 @@ pub(crate) struct Input {
     pub(crate) size: String,
     pub(crate) block_size: String,
     pub(crate) encrypted: bool,
+    pub(crate) mountpoint: String,
     pub(crate) values: BTreeMap<Setting, String>,
 }
 
@@ -121,13 +123,17 @@ pub(crate) fn create(
         .filter(|s| s.applies(volume))
         .partition::<Vec<_>, _>(|s| matches!(s, Setting::Compression | Setting::Quota));
     let largest = largest_recordsize(found, &input.dataset);
-    let fields = |settings: Vec<Setting>| {
+    let fields = |settings: Vec<Setting>| -> Vec<Field> {
         settings
             .into_iter()
             .map(|s| field(s, input, parent, largest))
             .collect()
     };
-    let (common, advanced) = (fields(common), fields(advanced));
+    let (common, mut advanced) = (fields(common), fields(advanced));
+    if !volume {
+        let name = format!("{}/{}", input.dataset, input.name);
+        advanced.push(mountpoint::field(found, &name, &input.mountpoint));
+    }
     let back_href = super::href("/datasets/", &input.dataset);
     frame.path = href(&input.dataset);
     let page_data = CreatePage {

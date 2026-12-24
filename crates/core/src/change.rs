@@ -16,6 +16,7 @@ mod destructive;
 mod directory;
 mod files;
 mod keys;
+mod mountpoint;
 mod property;
 #[cfg(test)]
 mod tests;
@@ -32,6 +33,9 @@ pub use files::{
 };
 pub use keys::{ENCRYPTION_FEATURE, KeyMount};
 pub use keys::{KeyAction, KeyPlan, KeyState, Passphrase};
+pub use mountpoint::{
+    MountBlocked, MountpointChange, Move, check_free, check_path, inherited_path, mountpoint_args,
+};
 pub use property::{
     DEFAULT_QUOTAS, PropertyAction, PropertyChange, Row, SETTINGS, Setting, all_settings,
     largest_recordsize, property_rows,

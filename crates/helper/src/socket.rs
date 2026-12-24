@@ -336,6 +336,9 @@ fn describe(request: &Incoming) -> String {
                 let name = known(&plan.name);
                 format!("op=dataset.{} dataset={name}", plan.action.command())
             }
+            DatasetOp::Mountpoint(plan) => {
+                format!("op=dataset.mountpoint dataset={}", known(plan.dataset()))
+            }
             DatasetOp::Clone(plan) => {
                 if plan.well_formed() {
                     format!(

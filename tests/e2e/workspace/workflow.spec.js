@@ -222,6 +222,50 @@ test("properties change together in one dialog with a live command", async ({
   expect(problems).toEqual([]);
 });
 
+test("a filesystem moves to a path of its own with a live command", async ({
+  page,
+}) => {
+  const problems = watch(page);
+  const dialog = page.getByRole("dialog");
+  const guests = "demo-media/exchange";
+  await page.goto(`/datasets/${guests}`);
+  const row = page.locator('tr[data-property="mountpoint"]');
+  await expect(row).toContainText("Inherited from demo-media");
+  await page.locator("#edit-mountpoint").click();
+  const live = dialog.locator("[data-live-command]");
+  await expect(live).toHaveText(
+    `/usr/sbin/zfs inherit -- mountpoint ${guests}`,
+  );
+  const path = dialog.getByLabel("mountpoint");
+  await path.fill("/etc/exchange");
+  await dialog.getByRole("button", { name: "Preview change" }).click();
+  await expect(dialog.getByRole("alert")).toContainText(
+    "belongs to the system",
+  );
+  await path.fill("/srv/exchange");
+  await expect(live).toHaveText(
+    `/usr/sbin/zfs set -- mountpoint=/srv/exchange ${guests}`,
+  );
+  await dialog.getByRole("button", { name: "Preview change" }).click();
+  await expect(dialog.locator("h1")).toHaveText(
+    `Review: move ${guests} to /srv/exchange`,
+  );
+  await dialog.getByRole("button", { name: "Apply" }).click();
+  await expect(dialog.locator("h1")).toContainText("Done:");
+  await page.keyboard.press("Escape");
+  await expect(row).toContainText("/srv/exchange");
+  await expect(row).toContainText("Local");
+  // Other tests expect it where it was.
+  await page.locator("#edit-mountpoint").click();
+  await path.fill("");
+  await dialog.getByRole("button", { name: "Preview change" }).click();
+  await dialog.getByRole("button", { name: "Apply" }).click();
+  await expect(dialog.locator("h1")).toContainText("Done:");
+  await page.keyboard.press("Escape");
+  await expect(row).toContainText("Inherited from demo-media");
+  expect(problems).toEqual([]);
+});
+
 test("existing files are rewritten, stopped and copied to a new record size", async ({
   page,
 }) => {

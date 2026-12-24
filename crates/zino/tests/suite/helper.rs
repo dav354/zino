@@ -3,6 +3,7 @@
 mod accounts;
 mod create;
 mod keys;
+mod mountpoint;
 mod people;
 mod property;
 mod reply;

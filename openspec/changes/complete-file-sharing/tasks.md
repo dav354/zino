@@ -5,7 +5,7 @@ One pull request per section, each with fixtures, guests on Debian, Ubuntu and P
 ## 1. Mountpoint
 
 - [x] 1.1 Measure the open questions in the guest and record them in the design.
-- [ ] 1.2 Choose the mountpoint at creation and change it later.
+- [x] 1.2 Choose the mountpoint at creation and change it later.
 
 ## 2. SMB switches
 

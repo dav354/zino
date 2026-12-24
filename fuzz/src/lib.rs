@@ -379,6 +379,10 @@ impl Root for Host {
         false
     }
 
+    async fn check_mountpoint(&self, _: String) -> Result<(), Reason> {
+        Ok(())
+    }
+
     async fn permissions(&self, _: Mounted) -> Result<Permissions, Reason> {
         Ok(plain(0o755))
     }

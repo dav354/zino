@@ -91,6 +91,10 @@ pub trait Root: Send + Sync + 'static {
     ) -> impl Future<Output = Result<Publication, Reason>> + Send {
         std::future::ready(Err(Reason::RestoreFailed))
     }
+    /// Whether a filesystem can be mounted at `path` without hiding or following anything.
+    fn check_mountpoint(&self, _path: String) -> impl Future<Output = Result<(), Reason>> + Send {
+        std::future::ready(Err(Reason::UnsafeMountpoint))
+    }
     /// A directory for the mount of the copy that a job with this ID makes.
     fn private_directory(&self, _job: u64) -> Result<String, Reason> {
         Err(Reason::CommandFailed)
@@ -217,6 +221,12 @@ impl Root for System {
         .await
         .map_err(|_| Reason::RestoreFailed)??;
         Ok(Publication::new(move |connected| staged.publish(connected)))
+    }
+
+    async fn check_mountpoint(&self, path: String) -> Result<(), Reason> {
+        tokio::task::spawn_blocking(move || files::mountpoint(&path))
+            .await
+            .map_err(|_| Reason::UnsafeMountpoint)?
     }
 
     fn private_directory(&self, job: u64) -> Result<String, Reason> {
