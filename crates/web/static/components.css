@@ -1,6 +1,6 @@
 /* Text */
 h1 {
-  margin: 0.75rem 0 0.5rem;
+  margin: 0.375rem 0;
   font-size: 1.25rem;
   font-weight: 600;
   line-height: 1.25;
@@ -60,6 +60,10 @@ pre:empty {
 :focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 1px;
+}
+/* The ring replaces the border of a field instead of doubling it. */
+:is(input, select):focus-visible {
+  outline-offset: -1px;
 }
 .visually-hidden,
 .skip:not(:focus) {
@@ -129,6 +133,13 @@ td {
   border-bottom: 1px solid var(--line);
   text-align: left;
 }
+/* Tables start where the text above them does. */
+:where(main) :is(th, td):first-child {
+  padding-left: 0;
+}
+.tasks :is(th, td):first-child {
+  padding-left: 0.75rem;
+}
 th {
   color: var(--muted);
   font-weight: 400;
@@ -144,6 +155,7 @@ th button {
   padding: 0;
   border: 0;
   background: none;
+  color: inherit;
 }
 /* The marker stays on the inner side, so numbers and headings align. */
 .num button {
@@ -218,8 +230,8 @@ table[data-stale="true"],
 }
 dl {
   display: grid;
-  grid-template-columns: max-content 1fr;
-  gap: 0.25rem 1rem;
+  grid-template-columns: 9rem minmax(0, 1fr);
+  gap: 0.25rem 0.75rem;
   margin: 0.375rem 0;
 }
 dt {
@@ -237,13 +249,13 @@ dd[data-state="warning"] {
   color: var(--warning);
 }
 td[data-depth="1"] {
-  padding-left: 1.5rem;
+  padding-left: 0.875rem;
 }
 td[data-depth="2"] {
-  padding-left: 2.5rem;
+  padding-left: 1.75rem;
 }
 td[data-depth="3"] {
-  padding-left: 3.5rem;
+  padding-left: 2.625rem;
 }
 
 /* Controls */
@@ -291,12 +303,49 @@ button:hover,
 button[aria-pressed="true"] {
   background: var(--selected);
 }
+.choices [aria-pressed="true"] {
+  border-color: var(--text);
+}
+td button {
+  height: 1.375rem;
+}
 select {
   padding-right: 0.25rem;
   max-width: 100%;
 }
 summary {
   cursor: pointer;
+  list-style: none;
+}
+summary::-webkit-details-marker {
+  display: none;
+}
+/* One mark for everything that folds. */
+summary::before,
+.disclose::before,
+.menu > summary::after {
+  content: "";
+  display: inline-block;
+  flex: none;
+  width: 0.375rem;
+  height: 0.375rem;
+  border: solid var(--muted);
+  border-width: 0 1.5px 1.5px 0;
+}
+summary::before,
+.disclose::before {
+  margin: 0 0.5rem 0 0.125rem;
+  transform: translateY(-0.0625rem) rotate(-45deg);
+}
+[open] > summary::before,
+.disclose[aria-expanded="true"]::before,
+.menu > summary::after {
+  transform: translateY(-0.125rem) rotate(45deg);
+}
+/* These open a panel of their own. */
+.menu > summary::before,
+[name="toolbar"] > summary::before {
+  content: none;
 }
 .buttons {
   display: flex;
@@ -346,6 +395,9 @@ main > .steps {
 }
 .fields :is(input, select) {
   min-width: 0;
+}
+#display-controls select {
+  justify-self: start;
 }
 .fields label > code {
   overflow-wrap: anywhere;
@@ -442,26 +494,14 @@ details > .fields {
   place-items: center;
   width: 1.5rem;
   height: 1.5rem;
-  list-style: none;
-}
-.node summary::-webkit-details-marker {
-  display: none;
 }
 .node summary::before {
-  content: "";
-  width: 0.375rem;
-  height: 0.375rem;
-  border: solid var(--muted);
-  border-width: 0 1.5px 1.5px 0;
-  transform: rotate(-45deg);
-}
-.node [open] > summary::before {
-  transform: translateY(-0.125rem) rotate(45deg);
+  margin: 0;
 }
 .node:has(> details:not([open])) + ul {
   display: none;
 }
-.node .icon {
+#tree .icon {
   color: var(--muted);
 }
 #tree a {
@@ -517,19 +557,21 @@ details > .fields {
 .toolbar details {
   position: relative;
 }
-.toolbar summary {
+.menu > summary,
+[name="toolbar"] > summary {
   display: inline-flex;
   align-items: center;
   gap: 0.375rem;
   height: var(--control);
   padding: 0 0.625rem;
-  border: 1px dashed var(--border);
+  border: 1px solid var(--border);
   border-radius: 2px;
-  color: var(--muted);
-  list-style: none;
+  background: var(--raised);
 }
-.toolbar summary::-webkit-details-marker {
-  display: none;
+[name="toolbar"] > summary {
+  border-style: dashed;
+  background: none;
+  color: var(--muted);
 }
 .toolbar details > p {
   position: absolute;
@@ -612,6 +654,9 @@ details > .fields {
 .groups li.warn {
   color: var(--degraded);
 }
+.groups li:is(.bad, .warn) small {
+  color: inherit;
+}
 .groups li.off,
 .groups li.ok small {
   color: var(--muted);
@@ -621,7 +666,7 @@ details > .fields {
   height: 2.75rem;
   fill: none;
   stroke: currentColor;
-  stroke-width: 1.1;
+  stroke-width: 0.7;
   stroke-linejoin: round;
   stroke-linecap: round;
 }
@@ -632,7 +677,7 @@ details > .fields {
   display: block;
   width: 100%;
   height: 1.125rem;
-  background: var(--track);
+  border-bottom: 1px solid var(--border);
 }
 .activity.wide {
   width: auto;
@@ -700,23 +745,6 @@ ul.hint[data-maintenance-state] {
 /* Menus: the user menu, More, and the context menu */
 .menu {
   position: relative;
-}
-.menu > summary {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.375rem;
-  height: var(--control);
-  padding: 0 0.625rem;
-  border: 1px solid var(--border);
-  border-radius: 2px;
-  list-style: none;
-}
-.menu > summary::-webkit-details-marker {
-  display: none;
-}
-.menu > summary::after {
-  content: "▾";
-  content: "▾" / "";
 }
 .menu > summary:hover {
   background: var(--hover);
@@ -796,7 +824,7 @@ dialog::backdrop {
   }
 }
 @media (max-width: 48rem) {
-  main table {
+  main table:not(.strip table) {
     display: block;
     overflow-x: auto;
   }

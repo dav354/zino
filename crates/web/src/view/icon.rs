@@ -51,11 +51,11 @@ pub(super) const HDD: DiskIcon = DiskIcon {
 pub(super) const SSD: DiskIcon = DiskIcon {
     path: "M5 3h14v18H5zM8 6.5h8v6H8zM8 15.5h5M9 21v-1.5h6V21",
 };
-/// Chips on a board; the kernel does not tell M.2, U.2 and cards apart.
+/// Chips on a module with its notch; the kernel does not tell M.2, U.2 and cards apart.
 pub(super) const NVME: DiskIcon = DiskIcon {
-    path: "M2 7h18v10H2zM20 9h2v6h-2M4.5 9.5h4v5h-4zM10.5 9.5h3v5h-3zM15.5 9.5h2.5v5h-2.5z",
+    path: "M2 8h20v2.5h-2v1.5h2v4H2v-2.5a1.5 1.5 0 0 0 0-3zM5.5 10h4v4h-4zM11.5 10h6v4h-6z",
 };
 /// Medium unknown.
 pub(super) const DISK: DiskIcon = DiskIcon {
-    path: "M4 5h16v14H4zM4 15h16M7 17h5M16.5 17h.5",
+    path: "M5 1.5h14v21H5zM7.5 19.5h5M16 19.5h.5",
 };

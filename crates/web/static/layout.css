@@ -96,12 +96,12 @@ main {
 .context {
   display: flex;
   flex-wrap: wrap;
-  justify-content: space-between;
   gap: 0 1rem;
+  margin-bottom: 0.375rem;
   color: var(--muted);
 }
 .context p {
-  margin: 0;
+  margin: 0 0 0 auto;
 }
 .context ol {
   display: flex;
@@ -203,6 +203,7 @@ main {
 body.plain {
   display: block;
   height: auto;
+  background: var(--raised);
 }
 .plain main {
   max-width: 28rem;
@@ -212,7 +213,7 @@ body.plain {
 .window {
   border: 1px solid var(--border);
   border-radius: 3px;
-  background: var(--raised);
+  background: var(--surface);
 }
 .window h1 {
   margin: 0;
@@ -242,6 +243,7 @@ body.plain {
   align-items: center;
   gap: 1rem;
   padding: 0.5rem 0.75rem;
+  background: var(--raised);
   border-top: 1px solid var(--line);
   color: var(--muted);
 }

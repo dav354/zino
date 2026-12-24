@@ -1,5 +1,5 @@
 {% extends "layout.html" %} {% block main %}
-<h1>{{ frame.site.host }}</h1>
+<h1 class="visually-hidden">{{ frame.site.host }}</h1>
 {% if not_installed %}
 <section class="missing" role="alert" data-missing>
   <h2>Required packages are missing</h2>
