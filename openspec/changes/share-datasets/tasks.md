@@ -10,11 +10,11 @@ One pull request per section. Each ends with fixtures, guest scenarios with a se
 
 ## 2. NFS exports and the draft
 
-- [ ] 2.1 Add `--shares`, the typed request and the owned file with restoring.
-- [ ] 2.2 Add the draft with its bar, review, apply and discard.
-- [ ] 2.3 Add the export form with explanations and warnings.
-- [ ] 2.4 Set owner, group and mode of the top directory.
-- [ ] 2.5 Share again after unlocking, and refuse to destroy a filesystem with a managed share.
+- [x] 2.1 Add `--shares`, the typed request and the owned file with restoring.
+- [x] 2.2 Add the draft with its bar, review, apply and discard.
+- [x] 2.3 Add the export form with explanations and warnings.
+- [x] 2.4 Set owner, group and mode of the top directory.
+- [x] 2.5 Share again after unlocking, and refuse to destroy a filesystem with a managed share.
 
 ## 3. SMB shares and accounts
 

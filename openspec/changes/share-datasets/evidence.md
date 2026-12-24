@@ -12,3 +12,23 @@ Maps each scenario to its tests. **Guest** ran in a disposable Debian 13 VM, **f
 | Foreign content in an owned file | Two definitions of one share: fixture `every_source_of_the_guest_is_told_apart`. Unknown content follows with the writer in section 2 |
 
 The check of 2026-12-24 ran with Debian 13, Samba 4.22.11, nfs-utils 2.8.3 and OpenZFS 2.3.9. `sharesmb` shows as unknown, because its files are readable only by root and the group `sambashare`.
+
+## 2. NFS exports and the draft
+
+Guest `e2e-nfs` uses a client with its own address in a network namespace of the same guest. A second machine follows with task 4.1.
+
+| Scenario                         | Test                                                                                                                     |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| Foreign content in an owned file | Guest `e2e-nfs`, `a_hand_edit_of_the_own_file_is_not_called_managed`                                                     |
+| Visible draft                    | `an_export_waits_in_the_draft_until_it_is_applied`, `a_discarded_draft_never_reaches_the_host`, browser `shares.spec.js` |
+| File changed meanwhile           | Guest `e2e-nfs`, `a_file_that_changed_meanwhile_leads_to_a_new_review`                                                   |
+| Foreign edits become active      | Guest `e2e-nfs`, `an_export_waits_in_the_draft_until_it_is_applied`                                                      |
+| Export not accepted              | Guest `e2e-nfs` with a name that does not resolve, `a_client_the_server_skips_is_named_and_the_draft_stays`              |
+| Unmounted filesystem             | Guest `e2e-nfs` over NFS, by unloading the key                                                                           |
+| Mounted again                    | Guest `e2e-nfs` over NFS, by loading the key                                                                             |
+| Descendants                      | Guest `e2e-nfs`                                                                                                          |
+| Unlock a shared filesystem       | Guest `e2e-nfs`                                                                                                          |
+| Destroy a shared filesystem      | Guest `e2e-nfs`, `an_exported_filesystem_is_not_destroyed`                                                               |
+| Existing helper command          | `a_helper_without_the_grant_explains_how_to_get_it`                                                                      |
+| Dataset outside the grant        | `a_helper_without_the_grant_explains_how_to_get_it`, helper tests in `suite/helper/shares.rs`                            |
+| Shares grant without datasets    | Command line tests in `crates/zino/src/main.rs`                                                                          |
