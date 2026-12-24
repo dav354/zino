@@ -53,7 +53,8 @@ An [internal checkpoint inside 0.1](tests/vm/README.md#pool-queries), not a requ
 - Also implemented: [checkpoints and data errors](openspec/specs/explorer-ui/spec.md#requirement-checkpoints-and-data-errors-stand-out) stand out on the dashboard and the pool page.
 - A device query that hangs delays every page, because the inventory queries run one after another with ten seconds each. Read independent sections together and answer with the last reading meanwhile.
 - Proposed: [share datasets over SMB and NFS](openspec/changes/share-datasets/proposal.md) with owned files, a draft, access per account, SMB passwords and mount guards.
-- After that: native users and groups with UID/GID, POSIX ACLs, choosing the mountpoint of a dataset, explicit adoption previews for external shares and a combined dataset and share wizard.
+- In progress: [accounts, groups and file permissions](openspec/changes/manage-permissions/proposal.md) with POSIX ACLs, so that several people can work in one share.
+- After that: choosing the mountpoint of a dataset, explicit adoption previews for external shares and a combined dataset and share wizard.
 - Edit NFS server settings such as versions and threads through `/etc/nfs.conf.d/`. Show connected NFS clients.
 - SMB options for macOS clients and Time Machine, and guest access with a warning.
 - Investigate Windows Previous Versions via `shadow_copy2` and snapshot schedules. Offer a browser-only GitHub Pages configurator that downloads a plan with packages, commands, TOML, systemd snippets, proxy examples and OIDC redirects. Never collect host credentials online.

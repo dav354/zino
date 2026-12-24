@@ -179,3 +179,4 @@ A missing number was merged into another record: 0020 into 0037, 0027 into 0045,
 | [0043](docs/decisions/0043-work-on-existing-files.md)          | Accepted | Long work on files in the helper                        |
 | [0045](docs/decisions/0045-rustix-for-system-calls.md)         | Accepted | `rustix` for Linux system calls                         |
 | [0046](docs/decisions/0046-release-process.md)                 | Accepted | Releases prepared by hand and built in CI               |
+| [0047](docs/decisions/0047-accounts-and-acls.md)               | Accepted | Account grant and ACLs without extra tools              |
