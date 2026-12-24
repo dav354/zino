@@ -30,14 +30,15 @@ use crate::workflow::maintenance::Plan;
 use crate::workflow::plans::Plans;
 use api::{api_history, api_inventory, api_pools, api_tasks};
 use pages::{
-    dashboard, dataset_page, disk_page, history_page, pool_page, settings_page, snapshot_page,
-    tasks,
+    dashboard, dataset_page, disk_page, history_page, pool_page, settings_page, shares_page,
+    snapshot_page, tasks,
 };
 use zino_core::change::Job;
 use zino_core::dataset::{observe_dependencies, observe_snapshots};
 use zino_core::discovery::{Discovery, Memory, discover};
 use zino_core::query::Runner;
 use zino_core::reason::Reason;
+use zino_core::share::{self, Shares};
 use zino_helper::MAX_REQUEST;
 use zino_system::metrics::{Metrics, Proc, Range, Reader, unix_now};
 
@@ -212,8 +213,15 @@ impl<R: Runner, V: Verifier> App<R, V> {
             snapshots: observe_snapshots(&self.runner, &found.datasets, dataset).await,
             dependencies: observe_dependencies(&self.runner, &found.datasets, dataset).await,
             settable: None,
+            shares: None,
             job: None,
         }
+    }
+
+    async fn shares(&self, found: &Discovery) -> Shares {
+        let kept = found.stale.datasets.as_ref().map(|kept| &kept.data);
+        let datasets = found.datasets.as_ref().ok().or(kept);
+        share::observe(&self.runner, found.servers, datasets).await
     }
 
     fn sessions(&self) -> MutexGuard<'_, Sessions> {
@@ -236,6 +244,7 @@ pub fn router<R: Runner, V: Verifier>(app: Arc<App<R, V>>) -> Router {
     let routes = Router::new()
         .route("/", get(dashboard::<R, V>))
         .route("/settings", get(settings_page::<R, V>))
+        .route("/shares", get(shares_page::<R, V>))
         .route("/pools/{name}", get(pool_page::<R, V>))
         .route("/pools/{name}/disks/{guid}", get(disk_page::<R, V>))
         .route("/datasets/{*name}", get(dataset_page::<R, V>))

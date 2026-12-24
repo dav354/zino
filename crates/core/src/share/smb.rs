@@ -1,0 +1,141 @@
+//! Shares as `testparm` prints them, and which of them Zino's own file defines.
+
+use std::collections::BTreeMap;
+
+use super::{Access, OWN_SHARES, Origin, Protocol, Share, State, words};
+use crate::dataset::Sharing;
+
+struct Section {
+    name: String,
+    values: BTreeMap<String, String>,
+}
+
+fn sections(text: &str) -> Vec<Section> {
+    let mut found: Vec<Section> = Vec::new();
+    for line in text.lines().map(str::trim) {
+        if let Some(name) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
+            found.push(Section {
+                name: name.into(),
+                values: BTreeMap::new(),
+            });
+        } else if let (Some(section), Some((key, value))) = (found.last_mut(), line.split_once('='))
+            && !line.starts_with(['#', ';'])
+        {
+            let value = value.trim().to_owned();
+            section.values.insert(key.trim().to_lowercase(), value);
+        }
+    }
+    found
+}
+
+impl Section {
+    fn text(&self, key: &str) -> &str {
+        self.values.get(key).map_or("", String::as_str)
+    }
+
+    fn on(&self, key: &str, default: bool) -> bool {
+        match self.text(key).to_lowercase().as_str() {
+            "" => default,
+            value => matches!(value, "yes" | "true" | "on" | "1"),
+        }
+    }
+
+    /// The names of a list, which spaces or commas separate.
+    fn names(&self, key: &str) -> Vec<String> {
+        words(&self.text(key).replace(',', " "))
+    }
+
+    fn access(&self) -> Vec<Access> {
+        let writable = !self.on("read only", true);
+        let (readers, writers) = (self.names("read list"), self.names("write list"));
+        let one = |who: String| {
+            let write = writers.contains(&who) || writable && !readers.contains(&who);
+            Access { who, write }
+        };
+        let valid = self.names("valid users");
+        let mut access = Vec::new();
+        if self.on("guest ok", false) {
+            access.push(Access {
+                who: "guests".into(),
+                write: writable,
+            });
+        }
+        if valid.is_empty() {
+            access.push(Access {
+                who: "all SMB accounts".into(),
+                write: writable,
+            });
+            let named = readers.iter().chain(&writers).cloned().map(one);
+            // The others are the same as every account.
+            access.extend(named.filter(|a| a.write != writable));
+        } else {
+            access.extend(valid.into_iter().map(one));
+        }
+        access
+    }
+
+    /// Printers and their drivers are no storage.
+    fn is_storage(&self) -> bool {
+        !matches!(self.name.as_str(), "global" | "printers" | "print$")
+            && !self.on("printable", false)
+    }
+
+    fn share(&self, origin: Origin, state: State) -> Share {
+        Share {
+            protocol: Protocol::Smb,
+            name: self.name.clone(),
+            path: self.text("path").into(),
+            access: self.access(),
+            origin,
+            file: (origin == Origin::Managed).then(|| OWN_SHARES.into()),
+            state,
+            guarded: self.text("root preexec").contains("mountpoint -q")
+                && self.on("root preexec close", false),
+            dataset: None,
+        }
+    }
+}
+
+/// The shares of the `effective` configuration, and those of Zino's file `own` that it lacks.
+pub(super) fn shares(effective: &str, own: &str, runs: bool) -> Vec<Share> {
+    let own = sections(own);
+    let effective = sections(effective);
+    let same = |a: &Section, b: &Section| a.name.eq_ignore_ascii_case(&b.name);
+    let missing = own.iter().filter(|o| !effective.iter().any(|e| same(o, e)));
+    let missing = missing.map(|section| section.share(Origin::Managed, State::Inactive));
+    let known = effective.iter().filter(|s| s.is_storage()).map(|section| {
+        // Samba merges two sections with one name, so another file shows in the values.
+        let origin = match own.iter().find(|o| same(o, section)) {
+            None => Origin::External,
+            Some(o) if (o.text("path"), o.access()) == (section.text("path"), section.access()) => {
+                Origin::Managed
+            }
+            Some(_) => Origin::Conflict,
+        };
+        let state = match runs && section.on("available", true) {
+            true => State::Active,
+            false => State::Inactive,
+        };
+        section.share(origin, state)
+    });
+    known.chain(missing).collect()
+}
+
+/// What `sharesmb` asks for. Only root and members of `sambashare` see whether it is in use.
+pub(super) fn native(native: &BTreeMap<String, Sharing>) -> Vec<Share> {
+    let shared = native
+        .iter()
+        .filter(|(_, sharing)| sharing.smb != "off" && sharing.mountable);
+    let shares = shared.map(|(dataset, _)| Share {
+        protocol: Protocol::Smb,
+        name: dataset.replace(['/', ' ', ':'], "_"),
+        path: String::new(),
+        access: Vec::new(),
+        origin: Origin::OpenZfs,
+        file: None,
+        state: State::Unknown,
+        guarded: true,
+        dataset: Some((dataset.clone(), false)),
+    });
+    shares.collect()
+}

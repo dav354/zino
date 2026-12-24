@@ -4,9 +4,9 @@ One pull request per section. Each ends with fixtures, guest scenarios with a se
 
 ## 1. See shares
 
-- [ ] 1.1 Read exports, active exports, the Samba configuration and `sharenfs` and `sharesmb`; detect the packages.
-- [ ] 1.2 Match paths to datasets and tell apart managed, OpenZFS, external and conflicting shares.
-- [ ] 1.3 Add **Shares** to the tree and **Sharing** to the dataset.
+- [x] 1.1 Read exports, active exports, the Samba configuration and `sharenfs` and `sharesmb`; detect the packages.
+- [x] 1.2 Match paths to datasets and tell apart managed, OpenZFS, external and conflicting shares.
+- [x] 1.3 Add **Shares** to the tree and **Sharing** to the dataset.
 
 ## 2. NFS exports and the draft
 

@@ -8,7 +8,7 @@ use axum::response::Response;
 
 use super::icon::{self, Icon};
 use super::nav::{Branch, State, nav};
-use super::{Crumb, Frame, aria, href, missing, notice, page, reading};
+use super::{Crumb, Frame, aria, href, missing, notice, page, reading, shares};
 use crate::messages::{at_work, describe, explain, source};
 use zino_core::change::{Job, Setting, all_settings};
 use zino_core::dataset::{
@@ -16,6 +16,7 @@ use zino_core::dataset::{
 };
 use zino_core::discovery::Discovery;
 use zino_core::format::{iec, rfc3339};
+use zino_core::share::Shares;
 use zino_core::zpool::ReadError;
 
 /// A section of the dataset page, selected by `?tab=`. A path suffix could be a child dataset.
@@ -23,11 +24,14 @@ use zino_core::zpool::ReadError;
 pub(crate) enum Tab {
     Overview,
     Snapshots,
+    /// Only where the host can share a filesystem.
+    Sharing,
 }
 
-const TABS: [(Tab, &str, &str); 2] = [
+const TABS: [(Tab, &str, &str); 3] = [
     (Tab::Overview, "overview", "Overview"),
     (Tab::Snapshots, "snapshots", "Snapshots"),
+    (Tab::Sharing, "sharing", "Sharing"),
 ];
 
 impl Tab {
@@ -228,6 +232,8 @@ pub(crate) struct Selection {
     pub(crate) dependencies: Result<Dependencies, ReadError>,
     /// Read only for the Overview tab.
     pub(crate) settable: Option<Result<BTreeMap<String, Settable>, ReadError>>,
+    /// Read only for the Sharing tab.
+    pub(crate) shares: Option<Shares>,
     /// Work on its files that runs now.
     pub(crate) job: Option<Job>,
 }
@@ -258,6 +264,7 @@ struct DatasetPage<'a> {
     settable_note: Option<String>,
     snapshots: Result<Vec<SnapshotRow>, String>,
     dependencies_note: Option<String>,
+    shares: shares::Table,
     changes: Changes,
 }
 
@@ -562,7 +569,9 @@ pub(crate) fn dataset(
             }
         };
     };
-    let Some(tab) = tab else {
+    let volume = matches!(dataset.kind, DatasetKind::Volume { .. });
+    let sharing = found.servers.any() && !volume;
+    let Some(tab) = tab.filter(|tab| *tab != Tab::Sharing || sharing) else {
         return notice(
             found,
             frame,
@@ -596,7 +605,6 @@ pub(crate) fn dataset(
             )),
         ),
     };
-    let volume = matches!(dataset.kind, DatasetKind::Volume { .. });
     let key_root = dependencies.and_then(|d| d.encryption_root.as_deref());
     let state = state(dataset, props);
     let locked = is_locked(dataset, props);
@@ -627,6 +635,7 @@ pub(crate) fn dataset(
         tab,
         tabs: TABS
             .into_iter()
+            .filter(|(other, ..)| *other != Tab::Sharing || sharing)
             .map(|(other, _, label)| TabLink {
                 label,
                 href: other.href(name),
@@ -651,6 +660,7 @@ pub(crate) fn dataset(
         settable_note,
         snapshots,
         dependencies_note: dependencies_note(&selection.dependencies),
+        shares: shares::Table::new(&selection.shares.unwrap_or_default(), Some(name)),
         changes,
         frame,
     };

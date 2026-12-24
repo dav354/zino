@@ -468,7 +468,8 @@ details > .fields {
 #tree > ul {
   padding-left: 0;
 }
-#tree > a {
+#tree > a,
+.foot a {
   display: flex;
   align-items: center;
   gap: 0.375rem;
@@ -516,7 +517,8 @@ details > .fields {
 #tree a:hover {
   text-decoration: underline;
 }
-#tree > a[aria-current="page"] {
+#tree > a[aria-current="page"],
+.foot a[aria-current="page"] {
   background: var(--selected);
 }
 /* The mark spans the tree at every depth. */

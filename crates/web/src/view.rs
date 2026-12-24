@@ -33,6 +33,7 @@ pub(crate) mod panel;
 pub(crate) mod pool;
 pub(crate) mod property;
 pub(crate) mod settings;
+pub(crate) mod shares;
 pub(crate) mod snapshot;
 
 /// Which part of a page a request asked for. Never what it is allowed to do.
@@ -88,6 +89,8 @@ pub(crate) struct Frame<'a> {
     path: String,
     title: String,
     panel: Panel,
+    /// Whether the host has a server for file shares.
+    shares: bool,
 }
 
 struct Crumb {
@@ -181,11 +184,16 @@ impl<'a> Frame<'a> {
             path,
             title,
             panel,
+            shares: found.servers.any(),
         }
     }
 
     fn at_dashboard(&self) -> &'static str {
         aria(self.path == "/")
+    }
+
+    fn at_shares(&self) -> &'static str {
+        aria(self.path == "/shares")
     }
 
     fn at_settings(&self) -> &'static str {
@@ -194,6 +202,10 @@ impl<'a> Frame<'a> {
 
     fn dashboard_icon(&self) -> Icon {
         icon::DASHBOARD
+    }
+
+    fn shares_icon(&self) -> Icon {
+        icon::SHARES
     }
 
     fn settings_icon(&self) -> Icon {

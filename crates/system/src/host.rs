@@ -14,7 +14,8 @@ use rustix::process::{Pid, Resource, Rlimit, Signal};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command;
 
-use zino_core::query::{JOURNAL_FIELDS, Query, Run, Runner};
+use zino_core::query::{self, JOURNAL_FIELDS, Query, Run, Runner};
+use zino_core::share::{self, Files, Servers};
 use zino_core::zpool::ReadError;
 
 pub const TIMEOUT: Duration = Duration::from_secs(10);
@@ -57,6 +58,67 @@ impl Runner for OpenZfs {
         )
         .await
     }
+
+    fn servers(&self) -> Servers {
+        let there = |program| Path::new(program).exists();
+        Servers {
+            smb: there(query::SMBD),
+            nfs: there(query::EXPORTFS),
+        }
+    }
+
+    async fn share_files(&self) -> Files {
+        let read = tokio::task::spawn_blocking(|| Files {
+            exports: exports(Path::new(share::EXPORTS), Path::new(share::EXPORTS_DIR)),
+            active: text(Path::new(share::ACTIVE_EXPORTS)),
+            own_shares: text(Path::new(share::OWN_SHARES)),
+            smbd_runs: Path::new(share::SMBD_PID).exists(),
+        });
+        read.await.unwrap_or_default()
+    }
+}
+
+/// A text file of limited size; a missing one is empty.
+fn text(path: &Path) -> Result<String, ReadError> {
+    let mut text = String::new();
+    let read = File::open(path).and_then(|file| {
+        io::Read::read_to_string(&mut io::Read::take(file, MAX_OUTPUT as u64 + 1), &mut text)
+    });
+    match read {
+        Ok(length) if length > MAX_OUTPUT => Err(ReadError::Truncated),
+        Ok(_) => Ok(text),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(text),
+        Err(error) if error.kind() == io::ErrorKind::PermissionDenied => Err(ReadError::Denied),
+        Err(_) => Err(ReadError::InvalidOutput),
+    }
+}
+
+/// The files of `exportfs` in its order: `main`, then those in `dir` that end in `.exports`.
+fn exports(main: &Path, dir: &Path) -> Result<Vec<(String, String)>, ReadError> {
+    let mut paths = vec![main.to_owned()];
+    match std::fs::read_dir(dir) {
+        Ok(entries) => {
+            for entry in entries {
+                let path = entry.map_err(|_| ReadError::InvalidOutput)?.path();
+                let hidden = path
+                    .file_name()
+                    .is_some_and(|name| name.as_encoded_bytes()[0] == b'.');
+                if !hidden && path.extension().is_some_and(|end| end == "exports") {
+                    paths.push(path);
+                }
+            }
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
+            return Err(ReadError::Denied);
+        }
+        Err(_) => return Err(ReadError::InvalidOutput),
+    }
+    paths[1..].sort();
+    let files = paths.into_iter();
+    files
+        .map(|path| Ok((path.to_string_lossy().into_owned(), text(&path)?)))
+        .collect()
 }
 
 fn command(program: &Path) -> Command {
@@ -290,5 +352,28 @@ mod tests {
         let shell = Path::new("/bin/sh");
         let ended = on_files(shell, &args, &dir, dir.as_fd(), true, stop).await;
         assert_eq!(ended.unwrap().code, Some(7));
+    }
+
+    #[test]
+    fn exports_come_from_the_files_that_exportfs_reads() {
+        let dir = std::env::temp_dir().join(format!("zino-exports-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir(&dir).unwrap();
+        let main = dir.join("exports");
+        for name in [
+            "b.exports",
+            "a.exports",
+            ".hidden.exports",
+            "a.exports.bak",
+            "exports",
+        ] {
+            std::fs::write(dir.join(name), name).unwrap();
+        }
+        let read = exports(&main, &dir).unwrap();
+        let read: Vec<_> = read.iter().map(|(_, text)| text.as_str()).collect();
+        assert_eq!(read, ["exports", "a.exports", "b.exports"]);
+        std::fs::remove_dir_all(&dir).unwrap();
+        // Neither is there until someone writes one.
+        assert_eq!(exports(&main, &dir).unwrap()[0].1, "");
     }
 }

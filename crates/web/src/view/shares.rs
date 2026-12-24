@@ -1,0 +1,150 @@
+//! The shares of the host, and those of one dataset.
+
+use askama::Template;
+use axum::http::StatusCode;
+use axum::response::Response;
+
+use super::dataset::Tab;
+use super::nav::{Branch, State, nav};
+use super::{Frame, notice, page, unreadable};
+use zino_core::discovery::Discovery;
+use zino_core::share::{self, Origin, Protocol, Share, Shares};
+
+struct Row {
+    path: String,
+    protocol: &'static str,
+    /// Exports have none beside their path.
+    name: String,
+    /// The dataset and its tab with the shares.
+    dataset: Option<(String, String)>,
+    access: String,
+    origin: String,
+    state: State,
+}
+
+/// The table, whose column for the dataset is left out on its own page.
+#[derive(Template)]
+#[template(path = "shares-table.html")]
+pub(super) struct Table {
+    rows: Vec<Row>,
+    notes: Vec<String>,
+    datasets: bool,
+    empty: &'static str,
+}
+
+fn origin(share: &Share) -> String {
+    match (share.origin, &share.file, share.protocol) {
+        (Origin::Managed, ..) => "Zino".into(),
+        (Origin::OpenZfs, _, Protocol::Nfs) => "sharenfs".into(),
+        (Origin::OpenZfs, _, Protocol::Smb) => "sharesmb".into(),
+        (Origin::External, Some(file), _) => file.clone(),
+        (Origin::External, None, Protocol::Smb) => "smb.conf".into(),
+        (Origin::External, None, Protocol::Nfs) => "exportfs".into(),
+        (Origin::Conflict, Some(file), _) => format!("Conflict, {file} and another file"),
+        (Origin::Conflict, None, _) => "Conflict, Zino and another file".into(),
+    }
+}
+
+fn state(share: &Share) -> State {
+    let unmounted = matches!(share.dataset, Some((_, false)));
+    let (text, class) = match share.state {
+        share::State::Inactive => ("Not active", "off"),
+        share::State::Unknown => ("Unknown", "off"),
+        // Clients would see and fill the directory below the mountpoint.
+        _ if unmounted && !share.guarded => ("Not mounted, directory exposed", "bad"),
+        _ if unmounted => ("Not mounted", "warn"),
+        share::State::Active => ("Active", "ok"),
+        share::State::Unsaved => ("Active until a restart", "warn"),
+    };
+    State {
+        text: text.into(),
+        class,
+    }
+}
+
+fn access(share: &Share) -> String {
+    if share.access.is_empty() {
+        return "unknown".into();
+    }
+    let access = share.access.iter().map(|access| {
+        let who = match access.who.as_str() {
+            "*" => "any host",
+            "%S" => "their owner",
+            who => who,
+        };
+        format!("{who} ({})", if access.write { "write" } else { "read" })
+    });
+    access.collect::<Vec<_>>().join(", ")
+}
+
+impl Table {
+    /// Every share, or those of `dataset`.
+    pub(super) fn new(shares: &Shares, dataset: Option<&str>) -> Self {
+        let wanted = |share: &&Share| {
+            let holder = share.dataset.as_ref().map(|(name, _)| name.as_str());
+            dataset.is_none() || holder == dataset
+        };
+        let rows = shares.shares.iter().filter(wanted).map(|share| Row {
+            path: match (share.path.as_str(), share.name.as_str()) {
+                // Samba gives everyone their own.
+                ("", "homes") => "home directories".into(),
+                (path, _) => path.into(),
+            },
+            protocol: match share.protocol {
+                Protocol::Smb => "SMB",
+                Protocol::Nfs => "NFS",
+            },
+            name: match share.protocol {
+                Protocol::Smb => share.name.clone(),
+                Protocol::Nfs => String::new(),
+            },
+            dataset: share
+                .dataset
+                .as_ref()
+                .map(|(name, _)| (name.clone(), Tab::Sharing.href(name))),
+            access: access(share),
+            origin: origin(share),
+            state: state(share),
+        });
+        let notes = shares.errors.iter();
+        Self {
+            rows: rows.collect(),
+            notes: notes
+                .map(|(what, error)| unreadable(what, *error))
+                .collect(),
+            datasets: dataset.is_none(),
+            empty: match dataset {
+                _ if !shares.errors.is_empty() => "No other shares were found.",
+                None => "This host shares nothing.",
+                Some(_) => "This dataset is not shared.",
+            },
+        }
+    }
+}
+
+#[derive(Template)]
+#[template(path = "shares.html")]
+struct SharesPage<'a> {
+    frame: Frame<'a>,
+    nav: Vec<Branch>,
+    shares: Table,
+}
+
+pub(crate) fn shares(found: &Discovery, frame: Frame<'_>, shares: &Shares) -> Response {
+    if !found.servers.any() {
+        let message = "Neither Samba nor an NFS server is installed.".into();
+        return notice(
+            found,
+            frame,
+            StatusCode::NOT_FOUND,
+            "No shares".into(),
+            message,
+        );
+    }
+    let page_data = SharesPage {
+        nav: nav(found, None, false),
+        shares: Table::new(shares, None),
+        frame,
+    };
+    page(StatusCode::OK, &page_data)
+}

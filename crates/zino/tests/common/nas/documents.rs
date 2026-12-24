@@ -3,6 +3,7 @@
 use serde_json::{Map, Value, json};
 
 use super::pools::{features, pool_list, unit_history, zed_history};
+use super::shares::SAMBA;
 use super::{Entry, State};
 use zino_core::change::{DEFAULT_QUOTAS, DEFAULT_VOLBLOCKSIZE, SETTINGS, Setting, in_subtree};
 use zino_core::dataset::Source;
@@ -335,6 +336,19 @@ impl State {
                 document("zfs get", "datasets", self.records(|n| n == name, size))
             }
             Query::AllProperties(name) => self.all(name),
+            Query::Samba => success(SAMBA.into()),
+            Query::Sharing => {
+                let sharing = |name: &str, _: &Entry| {
+                    let nfs = if name == "demo-media/library/series" {
+                        "ro=@10.20.0.0/24"
+                    } else {
+                        "off"
+                    };
+                    json!({"canmount": plain("on"), "sharenfs": plain(nfs), "sharesmb": plain("off")})
+                };
+                let filesystem = |name: &str| self.datasets[name].volume.is_none();
+                document("zfs get", "datasets", self.records(filesystem, sharing))
+            }
             Query::Rsync => success(b"rsync  version 3.4.1\n".to_vec()),
             // Nothing in this NAS has files.
             Query::Diff { .. } => success(Vec::new()),

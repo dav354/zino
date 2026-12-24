@@ -86,6 +86,13 @@ class Explorer(Lab):
         run(f"zpool create -o compatibility=legacy -m none archive {mirror}")
         run("zpool offline -f archive /dev/vdd")
 
+    def step_share(self):
+        run("systemctl start nfs-server")
+        run(f"exportfs -o ro,no_subtree_check 10.20.0.0/24:{MEDIA}")
+
+    def step_unshare(self):
+        run("systemctl stop nfs-server")
+
     def step_change(self):
         run("zfs set compression=zstd tank/media")
         run("zfs snapshot -- tank@root tank/media@external tank/volume@external")

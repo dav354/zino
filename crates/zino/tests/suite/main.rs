@@ -11,5 +11,6 @@ mod helper;
 mod live;
 mod maintenance;
 mod metrics;
+mod shares;
 mod web;
 mod workspace;

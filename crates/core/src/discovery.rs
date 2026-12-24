@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::dataset::{self, Dataset, DatasetProperties};
 use crate::query::{Query, Runner};
+use crate::share::Servers;
 use crate::zpool::{
     Beside, Capture, Object, PoolSummary, Property, ReadError, Version, decimal, decode,
     decode_status, parse_pools, unique_objects,
@@ -22,6 +23,8 @@ pub struct Discovery {
     pub features: Result<BTreeMap<u64, PoolFeatures>, ReadError>,
     pub datasets: Result<BTreeMap<String, Dataset>, ReadError>,
     pub properties: Result<BTreeMap<String, DatasetProperties>, ReadError>,
+    /// Whether there is anything to say about shares.
+    pub servers: Servers,
     /// Last successful reading of each section that failed this time.
     pub stale: Sections,
 }
@@ -164,6 +167,7 @@ pub async fn discover(runner: &impl Runner) -> Discovery {
         features,
         datasets,
         properties,
+        servers: runner.servers(),
         stale: Sections::default(),
     }
 }

@@ -10,6 +10,7 @@ mod proptests;
 pub mod query;
 pub mod reason;
 pub mod secret;
+pub mod share;
 pub mod smart;
 pub mod task;
 pub mod zpool;
