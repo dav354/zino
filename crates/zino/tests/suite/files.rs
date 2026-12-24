@@ -133,6 +133,7 @@ async fn all_files_get_the_permissions_of_the_top_directory() {
         "Access: owner root (0), group root (0), mode 0755",
         "Snapshot first: demo-media/photos/raw@before-permissions-2",
         "Only the snapshot still has the former permissions.",
+        "Links and mounted children stay as they are.",
         "zfs snapshot -- demo-media/photos/raw@before-permissions-2",
     ] {
         assert!(review.contains(text), "{text}: {review}");
@@ -158,6 +159,32 @@ async fn all_files_get_the_permissions_of_the_top_directory() {
     let (_, page) = site.post("/changes/apply", &plan).await;
     assert_eq!(reason(&page), "changed");
     assert_eq!(site.nas.ran().len(), 2);
+    // Not even the snapshot is taken then.
+    let site = Site::open(Trouble::default()).await;
+    let (_, review) = site.post("/changes/permissions", &wanted).await;
+    let other = format!("dataset={PHOTOS}&owner=1000&group=0&group_right=read&others_right=none");
+    let (_, faster) = site.post("/shares/directory", &other).await;
+    let faster = format!("plan={}", plan_id(&faster));
+    assert_eq!(site.post("/shares/apply", &faster).await.0, StatusCode::OK);
+    let plan = format!("plan={}", plan_id(&review));
+    let (_, page) = site.post("/changes/apply", &plan).await;
+    assert_eq!(reason(&page), "changed");
+    assert!(site.nas.ran().is_empty());
+
+    // Zino would not set what the top directory has.
+    site.nas.set_acl(
+        PHOTOS,
+        Acl {
+            group: 8,
+            ..Acl::default()
+        },
+    );
+    let (status, page) = site.post("/changes/permissions", &wanted).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(
+        page.contains("permissions that Zino does not set"),
+        "{page}"
+    );
 }
 
 #[tokio::test]
@@ -173,6 +200,43 @@ async fn the_snapshot_is_named_if_the_files_cannot_follow() {
     let (_, page) = site.apply("/changes/permissions", &wanted).await;
     assert!(page.contains("Changed: the snapshot."), "{page}");
     assert!(page.contains("the permissions of the files failed"));
+
+    // Without the snapshot nothing else begins.
+    let site = Site::open(Trouble {
+        commands: vec!["snapshot".into()],
+        ..Trouble::default()
+    })
+    .await;
+    let (_, page) = site.apply("/changes/permissions", &wanted).await;
+    assert_eq!(reason(&page), "command_failed");
+    assert!(!page.contains("Changed: the snapshot."), "{page}");
+    assert!(!site.nas.ran().iter().any(|ran| ran.starts_with("perm")));
+}
+
+#[tokio::test]
+async fn a_change_of_permissions_can_be_stopped() {
+    let site = Site::open(Trouble {
+        time: Duration::from_secs(30),
+        ..Trouble::default()
+    })
+    .await;
+    let body = format!("dataset={PHOTOS}");
+    site.apply("/changes/permissions", &body).await;
+    let changing = |job: &Job| job.step == JobStep::ChangingPermissions;
+    let job = site.job(changing).await;
+    let page = site.get(&format!("/datasets/{PHOTOS}")).await;
+    assert!(page.contains("Existing files are getting new permissions."));
+    let stop = format!("{body}&id={}", job.id);
+    assert_eq!(site.post("/jobs/stop", &stop).await.0, StatusCode::OK);
+    assert_eq!(site.ended().await, JobResult::Stopped);
+    for _ in 0..200 {
+        let tasks = site.get("/api/v1/tasks").await;
+        if tasks.contains("changed: 0. The others keep their permissions.") {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("the task never ended");
 }
 
 #[tokio::test]

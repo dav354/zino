@@ -274,4 +274,11 @@ mod tests {
                 .contains("To change this dataset, start `sudo zino helper --datasets tank/media`")
         );
     }
+
+    #[test]
+    fn accounts_need_a_helper_that_was_allowed_to_change_them() {
+        let text = access(&Access::NotRunning, Kind::People, "");
+        assert!(text.contains("`sudo zino helper --datasets DATASET --shares --accounts`"));
+        assert!(text.contains("change accounts and groups"));
+    }
 }

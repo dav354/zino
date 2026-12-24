@@ -1,6 +1,9 @@
 //! Changes to Zino's exports and to top directories.
 
+use std::sync::Arc;
+
 use super::*;
+use crate::common::helper::Step;
 use zino_core::acl::Permissions;
 use zino_core::change::{Directory, Owner};
 use zino_core::dataset;
@@ -376,6 +379,11 @@ async fn acls_are_turned_on_where_the_review_said() {
         dataset::without_acls(off.capture(), media),
         Ok(enable.to_vec())
     );
+    let own = acl_types(&[(media, "off", "LOCAL", "-")]);
+    assert_eq!(
+        dataset::without_acls(own.capture(), media),
+        Ok(vec![media.into()])
+    );
     let on = acl_types(&[(media, "posix", "LOCAL", "-")]);
     assert_eq!(dataset::without_acls(on.capture(), media), Ok(Vec::new()));
     assert!(dataset::without_acls(on.capture(), "tank").is_err());
@@ -412,6 +420,21 @@ async fn acls_are_turned_on_where_the_review_said() {
     let answer = send(&root, &grants(), false, plan(&root, &enable)).await;
     assert_eq!(answer.reason, Some(Reason::Unverified));
     assert_eq!(root.commands(), [set]);
+
+    // The owner changes while ACLs are turned on.
+    let root = Arc::new(host(&[]));
+    root.set(query(), off.clone());
+    let other = root.clone();
+    root.steps.lock().unwrap().push_back(Step {
+        ok: true,
+        readings: vec![(query(), on.clone())],
+        meanwhile: Some(Box::new(move || {
+            other.top.lock().unwrap().owner.uid = 1002;
+        })),
+    });
+    let answer = send(&root, &grants(), false, plan(&root, &enable)).await;
+    assert_eq!(answer.reason, Some(Reason::Stale));
+    assert_eq!(root.top.lock().unwrap().owner.uid, 1002);
 
     let root = host(&[]);
     root.set(query(), off);

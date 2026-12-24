@@ -292,6 +292,11 @@ mod tests {
             let missing: Vec<_> = without(tag).collect();
             assert_eq!(Acl::decode(&raw(&missing)), None, "{tag}");
         }
+        // One named entry of either kind already needs a mask.
+        for tag in [USER, GROUP] {
+            let missing: Vec<_> = without(tag).filter(|entry| entry.0 != MASK).collect();
+            assert_eq!(Acl::decode(&raw(&missing)), None, "{tag}");
+        }
         for more in [
             (USER, 7, 1001),
             (GROUP, 1, 1002),

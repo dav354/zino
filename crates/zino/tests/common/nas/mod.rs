@@ -347,7 +347,6 @@ impl Nas {
         self.state().datasets.get_mut(dataset).unwrap().top.acl = Some(acl);
     }
 
-    /// The same for Samba.
     /// The contents of `/etc/passwd` and `/etc/group`.
     pub fn people(&self) -> (String, String) {
         self.state().people.clone()
@@ -361,6 +360,7 @@ impl Nas {
         state.people = people::change(users, groups, program, &args);
     }
 
+    /// Like [`Nas::exports`] for Samba.
     pub fn samba<T>(&self, with: impl FnOnce(&mut Samba) -> T) -> T {
         with(&mut self.state().samba)
     }

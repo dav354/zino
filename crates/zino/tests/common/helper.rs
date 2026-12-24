@@ -39,7 +39,7 @@ pub struct Fake {
     pub command: Run,
     /// Root readings other than status; unscripted ones are unavailable.
     pub readings: Mutex<HashMap<Query, Run>>,
-    /// Readings that replace the above once a `zfs` command ran.
+    /// Readings that replace the above once a `zfs` command or one for accounts ran.
     pub after_zfs: Mutex<HashMap<Query, Run>>,
     /// One entry per `zfs` command; without one, `command` decides.
     pub steps: Mutex<VecDeque<Step>>,
@@ -238,6 +238,8 @@ impl Root for Fake {
         let (users, groups) = super::people::change(&users, &groups, program, &args);
         self.set(Query::Users, super::ok(users.as_bytes()));
         self.set(Query::Groups, super::ok(groups.as_bytes()));
+        let after = std::mem::take(&mut *self.after_zfs.lock().unwrap());
+        self.readings.lock().unwrap().extend(after);
         true
     }
 

@@ -45,6 +45,7 @@ async fn accounts_and_groups_get_access_of_their_own() {
     ] {
         assert_eq!(chosen(&form, field), label, "{field}");
     }
+    assert!(form.contains("Group family (1100)"));
 
     // The entry of the owner would never count.
     let entries = "&keep_group=on&user:0=read&user:1000=write&user:1001=&group:1100=read";
@@ -60,8 +61,13 @@ async fn accounts_and_groups_get_access_of_their_own() {
     ] {
         assert!(review.contains(line), "{line}: {review}");
     }
+    assert!(!review.contains("no longer inherit"));
     let (status, done) = site.apply(&review).await;
     assert_eq!(status, StatusCode::OK, "{done}");
+    assert!(
+        done.contains(r#"href="/shares" aria-current="page""#),
+        "{done}"
+    );
     let form = site.permissions_form().await;
     for (field, label) in [
         ("user:1000", "read and write"),
@@ -79,6 +85,7 @@ async fn accounts_and_groups_get_access_of_their_own() {
     let (_, review) = site.preview("&user:1001=none").await;
     assert!(!review.contains("begin to count") && !review.contains("acltype"));
     assert!(review.contains("kim (1001): no access"));
+    assert!(!review.contains("no longer inherit"));
 
     // Without entries only the mode is left.
     let (_, review) = site.preview("").await;

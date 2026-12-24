@@ -2,9 +2,10 @@
 
 use axum::http::StatusCode;
 
-use super::Site;
 use super::shares::cells;
-use crate::common::router::{plan_id, reason};
+use super::{Site, lab};
+use crate::common::nas::Trouble;
+use crate::common::router::{plan_id, reason, session, text};
 
 impl Site {
     /// Account and state of each row.
@@ -212,6 +213,10 @@ async fn an_account_and_a_group_are_created_and_joined() {
         let (status, done) = site.apply(&review).await;
         assert_eq!(status, StatusCode::OK, "{done}");
         assert!(done.contains(said), "{done}");
+        assert!(
+            done.contains(r#"href="/accounts" aria-current="page""#),
+            "{done}"
+        );
     }
     let names = |rows: Vec<Vec<String>>, column: usize| -> Vec<_> {
         let rows = rows.into_iter();
@@ -271,6 +276,19 @@ async fn a_refused_change_leads_back_to_its_form() {
         assert_eq!(site.nas.people(), before);
     }
 
+    let (_, form) = site.get("/accounts/change?action=create_account").await;
+    assert!(form.contains("no login or password for this host"));
+
+    site.nas.trouble(Trouble {
+        commands: vec!["/usr/sbin/groupadd".into()],
+        ..Trouble::default()
+    });
+    let (_, review) = site.change("action=create_group&name=team").await;
+    let (_, page) = site.apply(&review).await;
+    assert_eq!(reason(&page), "command_failed");
+    assert!(page.contains("Check its accounts and groups"), "{page}");
+    site.nas.trouble(Trouble::default());
+
     // Someone else was faster.
     let (_, review) = site.change("action=create_group&name=team").await;
     site.nas.change_people("/usr/sbin/groupadd", &["team"]);
@@ -281,4 +299,25 @@ async fn a_refused_change_leads_back_to_its_form() {
         .change_people("/usr/bin/gpasswd", &["-d", "kim", "family"]);
     let (_, page) = site.apply(&review).await;
     assert_eq!(reason(&page), "changed");
+}
+
+#[tokio::test]
+async fn the_page_says_what_the_helper_does_not_do() {
+    let site = Site::open().await;
+    let (_, page) = site.get("/accounts").await;
+    assert!(page.contains(r#"href="/accounts" aria-current="page""#));
+    assert!(page.contains("Create account…"));
+    assert!(!page.contains("--accounts") && !page.contains("--smb-users"));
+    let (_, page) = site.get("/shares").await;
+    assert!(page.contains(r#"href="/accounts" aria-current="false""#));
+
+    // This helper changes only datasets.
+    let lab = lab();
+    let cookie = session(&lab.router).await;
+    let (_, page) = text(&lab.router, "/accounts", Some(&cookie)).await;
+    assert!(page.contains("Add --accounts to its command"), "{page}");
+    assert!(!page.contains("Create account…"));
+    let form = "/accounts/change?action=create_group";
+    let (_, page) = text(&lab.router, form, Some(&cookie)).await;
+    assert_eq!(reason(&page), "people_not_granted");
 }

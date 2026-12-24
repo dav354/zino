@@ -59,6 +59,22 @@ fn a_record_that_does_not_fit_is_not_written() {
     assert_eq!(jobs.last().unwrap().work.dataset.name.len(), full);
 }
 
+#[test]
+fn a_record_tells_how_many_files_changed() {
+    let dir = Dir::new("progress");
+    let (jobs, running) = begun(&dir);
+    let counted = || jobs.last().map(|job| (job.changed, job.failed));
+    assert_eq!(counted(), Some((0, 0)));
+    running.progress.changed.store(5, Ordering::Relaxed);
+    running.progress.failed.store(2, Ordering::Relaxed);
+    running.save().unwrap();
+    assert_eq!(counted(), Some((5, 2)));
+
+    // The thread ends also when the helper drops the job.
+    drop(EndsWith(running.progress.clone()));
+    assert!(running.progress.stop.load(Ordering::Relaxed));
+}
+
 #[tokio::test]
 async fn only_the_running_job_itself_can_be_stopped() {
     let dir = Dir::new("stop");

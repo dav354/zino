@@ -178,4 +178,10 @@ async fn a_request_past_serve_gets_no_way_to_root() {
     let root = people().failing();
     let answer = send(&root, &allowed(), false, op(&good)).await;
     assert_eq!(answer.reason, Some(Reason::CommandFailed));
+
+    // The command says that it worked, but nothing changed.
+    let root = people();
+    root.after(Query::Groups, common::ok(GROUPS.as_bytes()));
+    let answer = send(&root, &allowed(), false, op(&good)).await;
+    assert_eq!(answer.reason, Some(Reason::Unverified));
 }

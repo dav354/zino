@@ -167,5 +167,16 @@ mod tests {
             back.commands(),
             "chown 0:0 /tank\nsetfacl -b /tank\nchmod 0755 /tank"
         );
+        // Either ACL alone has to go as well.
+        for (acl, inherited) in [(true, false), (false, true), (false, false)] {
+            let mut before = granting(1000, 7);
+            before.acl = before.acl.filter(|_| acl);
+            before.inherited = before.inherited.filter(|_| inherited);
+            let back = Directory {
+                before,
+                ..to(plain(owner))
+            };
+            assert_eq!(back.commands().contains("setfacl -b"), acl || inherited);
+        }
     }
 }

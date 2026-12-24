@@ -474,6 +474,17 @@ mod tests {
                 let found = read(&dir).await.unwrap();
                 assert_eq!((found.owner.mode, found.inherited), (0o1770, None));
                 assert_eq!(found.acl.as_ref(), Some(&entries));
+                // The mode and the ACL come from two moments.
+                let other = |name: &str, bytes: &mut [u8]| {
+                    if name == acl::DEFAULT {
+                        return Err(Errno::NODATA);
+                    }
+                    let text = entries.encode(0o470);
+                    bytes[..text.len()].copy_from_slice(&text);
+                    Ok(text.len())
+                };
+                let mixed = super::permissions(std::fs::metadata(&dir), other);
+                assert_eq!(mixed, Err(ReadError::InvalidOutput));
                 rustix::fs::setxattr(&dir, acl::DEFAULT, &entries.encode(0o750), flags).unwrap();
                 let found = read(&dir).await.unwrap();
                 // The mask takes the group's place in the mode.
