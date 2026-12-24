@@ -11,7 +11,18 @@ Design for someone who knows Debian but may be creating a first dataset. Keep th
 - A section appears only when the host supports it and the account may use it. Unavailable actions stay in place with their reason.
 - Name the cause and the way out: “Media was not exported: tank/media is not mounted. Mount the dataset and retry.” Offer sanitized details and a link to the task.
 
-The full tree gets Sharing, Access Control, Data Protection and System next to Dashboard and Storage. A pool gains views for I/O statistics and history, and the bottom panel gains the system log and ZFS events.
+What concerns one object sits at that object. The tree gets only the views across all of them, below the pools: Shares, Users, Schedules and Host. An entry appears once its feature exists and its native packages are installed. Settings stay at the foot and hold only what belongs to Zino.
+
+| Feature                              | At the object                                   | In the tree | Milestone |
+| ------------------------------------ | ----------------------------------------------- | ----------- | --------- |
+| Samba and NFS shares                 | Dataset, tab Sharing                            | Shares      | 0.4       |
+| Accounts, groups and permissions     | Dataset, tab Permissions                        | Users       | 0.4       |
+| Scrub, snapshot and SMART schedules  | Dataset, tab Schedules; pool page for pool jobs | Schedules   | 0.5       |
+| Services, logs and module parameters | –                                               | Host        | 0.5       |
+| Replacing a disk                     | Disk page and context menu                      | –           | 0.6       |
+| Creating and importing a pool        | Dashboard beside the pools, and context menu    | –           | 0.6       |
+
+Saved but unapplied changes to network files stay visible above every page, with their number and the ways to review, apply or discard them. A pool gains views for I/O statistics and history, and the bottom panel gains the system log and ZFS events.
 
 ## Review a change
 
