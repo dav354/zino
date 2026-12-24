@@ -77,6 +77,8 @@
           env = {
             LLVM_COV = lib.getExe' pkgs.rustc.llvmPackages.llvm "llvm-cov";
             LLVM_PROFDATA = lib.getExe' pkgs.rustc.llvmPackages.llvm "llvm-profdata";
+            # `just notices` reads the licences of the standard library there.
+            RUST_SRC_PATH = pkgs.rustPlatform.rustLibSrc;
           };
           packages = [
             config.treefmt.build.wrapper
