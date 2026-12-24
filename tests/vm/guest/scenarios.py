@@ -702,7 +702,13 @@ class Nfs(Shares):
             file.write(f"{MEDIA} {self.CLIENT}(ro,no_subtree_check)\n")
 
     def step_lock_native(self):
-        run("zfs unmount tank/media/native")
+        # The server holds on to the files of its last client for a moment.
+        unmount = "zfs unmount tank/media/native"
+
+        def done():
+            return subprocess.run(words(unmount), check=False).returncode == 0
+
+        wait_until("the NFS server to let go", done, tries=300)
         run("zfs unload-key tank/media/native")
 
     def step_restart(self):
