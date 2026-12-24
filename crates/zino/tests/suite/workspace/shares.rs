@@ -265,6 +265,23 @@ async fn a_file_that_changed_meanwhile_leads_to_a_new_review() {
 }
 
 #[tokio::test]
+async fn an_exported_filesystem_is_not_destroyed() {
+    let site = Site::open().await;
+    let destroy = "action=destroy_dataset&name=demo-media/downloads";
+    let (status, _) = site.post("/changes/destructive", destroy).await;
+    assert_eq!(status, StatusCode::OK);
+
+    site.save("dataset=demo-media/downloads&read=*").await;
+    let review = site.review().await;
+    assert_eq!(site.apply(&review).await.0, StatusCode::OK);
+    let (status, page) = site.post("/changes/destructive", destroy).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(page.contains("Zino shares demo-media/downloads. Remove its share first."));
+    assert!(page.contains(r#"<a href="/shares" hx-boost="false">Open Shares</a>"#));
+    assert!(!page.contains("data-command"));
+}
+
+#[tokio::test]
 async fn a_client_the_server_skips_is_named_and_the_draft_stays() {
     let site = Site::open().await;
     let before = site.exported();

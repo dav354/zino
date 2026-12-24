@@ -7,6 +7,8 @@
 <p>Pool <a href="{{ pool_href }}">{{ outcome.pool }}</a></p>
 {% endif %} {% if let Some(problem) = outcome.problem %}
 <p role="alert" data-reason="{{ outcome.reason }}">{{ problem }}</p>
+{% endif %} {% if outcome.reason == "shared" %}
+<p><a href="/shares" hx-boost="false">Open Shares</a></p>
 {% endif %} {% if let Some(message) = outcome.message %}
 <p>{{ message }}</p>
 {% endif %} {% if let Some(warning) = outcome.warning %}
