@@ -12,6 +12,7 @@ zino plan snapshot DATASET@NAME [--recursive]
 zino plan set DATASET PROPERTY=VALUE
 zino plan inherit DATASET PROPERTY
 sudo zino helper [--read-only | --datasets DATASET]
+zino --version
 ```
 
 ## Run the web interface

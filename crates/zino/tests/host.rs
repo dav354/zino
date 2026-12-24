@@ -471,3 +471,14 @@ async fn writes_report_success_and_take_a_secret_on_standard_input() {
     let nowhere = WriteLock::beside(&scratch.0.join("missing/helper.sock"));
     assert_eq!(nowhere.acquire().err(), Some(Reason::LockFailed));
 }
+
+#[test]
+fn the_version_is_that_of_the_package() {
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_zino"))
+        .arg("--version")
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let version = concat!("zino ", env!("CARGO_PKG_VERSION"), "\n");
+    assert_eq!(output.stdout, version.as_bytes());
+}

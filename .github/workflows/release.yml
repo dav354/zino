@@ -74,8 +74,9 @@ jobs:
       - name: Start the binary on the supported systems
         run: |
           for image in debian:13 ubuntu:26.04; do
-            docker run --rm --network none --env LD_BIND_NOW=1 --volume "$PWD/target/release/zino:/zino:ro" "$image" \
-              sh -ec 'ldd /zino; /zino 2>&1 | grep "^Usage: zino serve"'
+            docker run --rm --network none --env LD_BIND_NOW=1 --env VERSION="${GITHUB_REF_NAME#v}" \
+              --volume "$PWD/target/release/zino:/zino:ro" "$image" \
+              sh -ec 'ldd /zino; test "$(/zino --version)" = "zino $VERSION"'
           done
       - name: Pack the binary with its license
         run: |
