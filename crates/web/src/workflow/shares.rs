@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::Mutex;
 
-use super::{Access, Change, Problem};
+use super::{Access, Change, PassphraseProblem, Problem};
 use crate::locked;
 use crate::preview::{Refusal, Refused, read_failed, refuse};
 use zino_core::accounts::{self, Names};
@@ -13,11 +13,14 @@ use zino_core::dataset::{self, Dataset, DatasetKind, Sharing};
 use zino_core::query::{Query, Runner};
 use zino_core::reason::Reason;
 use zino_core::share::{
-    self, Changes, Connection, Export, ExportPlan, Files, OWN_EXPORTS, OWN_SHARES, Protocol,
-    Reading, SAMBA, SmbChanges, SmbPlan, SmbShare, key, own_exports,
+    self, AccountAction, AccountPlan, AccountRefused, Changes, Connection, Export, ExportPlan,
+    Files, OWN_EXPORTS, OWN_SHARES, Protocol, Reading, SAMBA, SmbAccounts, SmbChanges, SmbPlan,
+    SmbShare, key, own_exports, password_fits,
 };
 use zino_core::zpool::ReadError;
-use zino_helper::{self as helper, Grant, Payload, ShareOp, ShareRequest, Unreachable};
+use zino_helper::{
+    self as helper, Grant, Payload, ShareOp, ShareRequest, Unreachable, WithPassphrase,
+};
 
 /// Wanted shares of both servers.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -61,8 +64,24 @@ impl Draft {
 
 /// The helper's grants if it changes shares. `socket` is `None` when `serve` is read-only.
 pub(crate) async fn access(socket: Option<&Path>) -> Result<Vec<Grant>, Access> {
+    match ask(socket, ShareOp::Scope).await? {
+        Payload::Scope(grants) => Ok(grants),
+        _ => Err(Access::NoScope),
+    }
+}
+
+/// Which accounts can sign in over SMB, as only root can tell.
+pub(crate) async fn accounts(socket: Option<&Path>) -> Result<SmbAccounts, Access> {
+    match ask(socket, ShareOp::Accounts).await? {
+        Payload::Accounts(accounts) => Ok(accounts),
+        _ => Err(Access::NoScope),
+    }
+}
+
+/// Ask a helper that could change something.
+async fn ask(socket: Option<&Path>, op: ShareOp) -> Result<Payload, Access> {
     let socket = socket.ok_or(Access::ServeReadOnly)?;
-    let reply = helper::call(socket, &ShareRequest::new(ShareOp::Scope))
+    let reply = helper::call(socket, &ShareRequest::new(op))
         .await
         .map_err(|unreachable| match unreachable {
             Unreachable::NotRunning => Access::NotRunning,
@@ -74,11 +93,8 @@ pub(crate) async fn access(socket: Option<&Path>) -> Result<Vec<Grant>, Access> 
     if reply.read_only {
         return Err(Access::HelperReadOnly);
     }
-    match (reply.result, reply.evidence) {
-        (Err(reason), _) => Err(Access::Refused(reason)),
-        (Ok(()), Payload::Scope(grants)) => Ok(grants),
-        _ => Err(Access::NoScope),
-    }
+    reply.result.map_err(Access::Refused)?;
+    Ok(reply.evidence)
 }
 
 /// Everything that decides about a share, read once.
@@ -260,6 +276,56 @@ pub(crate) fn save_smb(draft: &Draft, host: &Host, changes: SmbChanges) -> Resul
 pub(crate) enum Pending {
     Shares(Reviewed),
     Directory(Directory, Accounts),
+    /// With the shortest password that is acceptable.
+    Account(AccountPlan, usize),
+}
+
+/// Plan a change to who can sign in over SMB.
+pub(crate) async fn account(
+    runner: &impl Runner,
+    socket: Option<&Path>,
+    name: &str,
+    action: AccountAction,
+) -> Result<(AccountPlan, usize), Problem> {
+    let known = accounts(socket).await.map_err(Problem::Access)?;
+    if !known.changes {
+        return Err(Problem::Access(Access::Refused(Reason::AccountsNotGranted)));
+    }
+    let users = runner.run(Query::Users).await;
+    let users = Names::parse(users.capture())
+        .map_err(|e| Problem::Planning(read_failed("the accounts of this host", e)))?;
+    let plan = AccountPlan::inspect(&users, &known.entries, name, action).map_err(|refused| {
+        Problem::Planning(match refused {
+            AccountRefused::NoPerson => refuse(
+                Refused::Invalid,
+                "Only accounts of people can sign in over SMB, not root or those of the system. Nothing was planned.".into(),
+            ),
+            AccountRefused::Unchanged => refuse(
+                Refused::Conflict,
+                format!("The SMB account of {name} is already like this. Nothing was planned."),
+            ),
+        })
+    })?;
+    Ok((plan, known.minimum.max(Passphrase::MIN_BYTES)))
+}
+
+/// The password an account plan takes from the Apply form, checked before anything runs.
+pub(crate) fn password(
+    pending: &Pending,
+    password: Option<Passphrase>,
+    repeated: Option<Passphrase>,
+) -> Result<Option<Passphrase>, PassphraseProblem> {
+    let minimum = match pending {
+        Pending::Account(plan, minimum) if plan.needs_password() => *minimum,
+        _ if password.is_some() || repeated.is_some() => return Err(PassphraseProblem::Unexpected),
+        _ => return Ok(None),
+    };
+    if password != repeated {
+        return Err(PassphraseProblem::Mismatch);
+    }
+    let fits = |password: &Passphrase| password.valid() && password_fits(password, minimum);
+    let password = password.filter(fits).ok_or(PassphraseProblem::Invalid)?;
+    Ok(Some(password))
 }
 
 /// What the draft changes on each server.
@@ -325,6 +391,15 @@ impl Accounts {
             allowed.is_some_and(|(read, write)| !read || access.write && !write)
         };
         share.accounts.iter().filter(hindered).collect()
+    }
+
+    /// The accounts for people, without root.
+    pub(crate) fn people(&self) -> Vec<&str> {
+        let ids = self.users.people().into_iter();
+        let names = ids.filter_map(|id| self.users.name(id));
+        names
+            .filter(|name| self.users.person(name).is_some())
+            .collect()
     }
 
     pub(crate) fn describe(&self, owner: Owner) -> String {
@@ -420,9 +495,17 @@ impl Change for Pending {
     async fn recheck(
         &self,
         runner: &impl Runner,
-        _socket: &Path,
+        socket: &Path,
     ) -> Result<(), (Problem, Option<Payload>)> {
         let same = match self {
+            Self::Account(plan, _) => {
+                return match account(runner, Some(socket), &plan.name, plan.action).await {
+                    Ok((now, _)) if now == *plan => Ok(()),
+                    Ok(_) => Err((Problem::Changed(None), None)),
+                    Err(Problem::Planning(refusal)) => Err((Problem::Changed(Some(refusal)), None)),
+                    Err(problem) => Err((problem, None)),
+                };
+            }
             Self::Shares(plan) => review(runner, plan.draft.clone())
                 .await
                 .map(|(now, _)| now.samba == plan.samba && now.exports == plan.exports),
@@ -437,7 +520,7 @@ impl Change for Pending {
         }
     }
 
-    fn requests(&self, _passphrase: Option<Passphrase>) -> Vec<ShareRequest> {
+    fn requests(&self, passphrase: Option<Passphrase>) -> Vec<ShareRequest> {
         let ops = match self {
             Self::Shares(plan) => {
                 let samba = plan.samba.clone().map(ShareOp::Samba);
@@ -445,6 +528,10 @@ impl Change for Pending {
                 samba.into_iter().chain(exports).collect()
             }
             Self::Directory(plan, _) => vec![ShareOp::Directory(plan.clone())],
+            Self::Account(plan, _) => vec![ShareOp::Account(WithPassphrase {
+                plan: plan.clone(),
+                passphrase,
+            })],
         };
         ops.into_iter().map(ShareRequest::new).collect()
     }

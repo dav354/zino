@@ -21,6 +21,8 @@ const GETENT: &str = "/usr/bin/getent";
 pub const EXPORTFS: &str = "/usr/sbin/exportfs";
 pub const SMBCONTROL: &str = "/usr/bin/smbcontrol";
 const SMBSTATUS: &str = "/usr/bin/smbstatus";
+pub const SMBPASSWD: &str = "/usr/bin/smbpasswd";
+const PDBEDIT: &str = "/usr/bin/pdbedit";
 pub const TESTPARM: &str = "/usr/bin/testparm";
 const SYSTEMCTL: &str = "/usr/bin/systemctl";
 const JOURNALCTL: &str = "/usr/bin/journalctl";
@@ -64,6 +66,10 @@ pub enum Query {
     Samba,
     /// Who uses which Samba share. Only root can tell.
     Connections,
+    /// The accounts in Samba's own password database, without their hashes. For root only.
+    SmbAccounts,
+    /// The shortest password that Samba lets people choose.
+    SmbMinimum,
     /// Every account and every group, also those of a directory service.
     Users,
     Groups,
@@ -125,6 +131,7 @@ impl Query {
             Self::Rsync => RSYNC,
             Self::Samba => TESTPARM,
             Self::Connections => SMBSTATUS,
+            Self::SmbAccounts | Self::SmbMinimum => PDBEDIT,
             Self::Users | Self::Groups => GETENT,
             Self::TaskUnits => SYSTEMCTL,
             Self::ZedHistory | Self::UnitHistory => JOURNALCTL,
@@ -179,6 +186,8 @@ impl Query {
             ],
             Self::Samba => &["-s"],
             Self::Connections => &["--json", "--shares"],
+            Self::SmbAccounts => &["-L", "-v"],
+            Self::SmbMinimum => &["-P", "min password length"],
             Self::Users => &["passwd"],
             Self::Groups => &["group"],
             Self::Dependencies(name) => {

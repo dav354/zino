@@ -8,6 +8,7 @@ use super::nav::{Branch, nav};
 use super::{Control, Frame, href, page};
 use crate::messages::{Kind, problem};
 use crate::workflow::Problem;
+use zino_core::change::Passphrase;
 use zino_core::discovery::Discovery;
 
 /// A preview, refusal or result of a maintenance operation or dataset change.
@@ -39,6 +40,8 @@ pub(crate) struct Outcome {
     pub(crate) confirm: Option<String>,
     pub(crate) passphrase: bool,
     pub(crate) repeat_passphrase: bool,
+    /// What the page calls it, and its least length.
+    pub(crate) secret: (&'static str, usize),
     /// Offer a fresh preview of this operation.
     pub(crate) retry: Option<Control>,
     /// Return to the form with the reviewed values.
@@ -105,6 +108,7 @@ impl Outcome {
             confirm: None,
             passphrase: false,
             repeat_passphrase: false,
+            secret: ("passphrase", Passphrase::MIN_BYTES),
             retry: None,
             edit: None,
             created: None,

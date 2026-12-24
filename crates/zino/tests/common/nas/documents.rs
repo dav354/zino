@@ -338,6 +338,8 @@ impl State {
             Query::AllProperties(name) => self.all(name),
             Query::Samba => self.samba.read(),
             Query::Connections => success(super::shares::CONNECTIONS.into()),
+            Query::SmbAccounts => self.samba.listed(),
+            Query::SmbMinimum => self.samba.minimum(),
             Query::Users => success(USERS.into()),
             Query::Groups => success(GROUPS.into()),
             Query::Sharing => {

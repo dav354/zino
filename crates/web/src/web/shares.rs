@@ -18,11 +18,12 @@ use crate::view::{Frame, Outcome, Shape, Step, page};
 use crate::workflow::plans::Taken;
 use crate::workflow::shares::{self as flow, Accounts, Host, Pending};
 use crate::workflow::{self, Problem};
-use zino_core::change::Owner;
+use zino_core::change::{Owner, Passphrase};
 use zino_core::discovery::Discovery;
 use zino_core::query::{EXPORTFS, Runner};
 use zino_core::share::{
-    Access, Export, ExportPlan, OWN_EXPORTS, OWN_SHARES, SmbChanges, SmbPlan, SmbShare, key,
+    Access, AccountAction, Export, ExportPlan, OWN_EXPORTS, OWN_SHARES, SmbChanges, SmbPlan,
+    SmbShare, key,
 };
 use zino_helper::{Payload, covering};
 
@@ -36,6 +37,15 @@ impl<R: Runner, V: Verifier> App<R, V> {
             )),
             _ => Ok(()),
         }
+    }
+
+    /// The SMB accounts for the page of all shares.
+    pub(super) async fn smb_accounts(&self) -> crate::view::shares::Accounts {
+        let socket = self.writes.get().map(|socket| socket.as_path());
+        let (known, people) =
+            futures_util::future::join(flow::accounts(socket), Accounts::read(&self.runner)).await;
+        let note = |denied| problem::access(&denied, Kind::Accounts, "");
+        crate::view::shares::Accounts::new(&people.people(), known.map_err(note))
     }
 
     /// The same as text for a page.
@@ -540,7 +550,15 @@ async fn smb_effects<R: Runner, V: Verifier>(
         }
     }
     let accounts = Accounts::read(&app.runner).await;
+    let known = flow::accounts(Some(&session.socket)).await;
     for share in plan.changes().values().flatten() {
+        if let Ok(known) = &known {
+            let people = share.accounts.iter().filter(|a| !a.who.starts_with('@'));
+            let without = people.filter(|a| known.entries.get(&a.who) != Some(&true));
+            lines.extend(without.map(|access| {
+                format!("{} cannot use {} yet: the account has no SMB password or is disabled. Change that under SMB accounts.", access.who, share.name)
+            }));
+        }
         let Ok(owner) = app.runner.owner(share.path.clone()).await else {
             continue;
         };
@@ -715,8 +733,76 @@ pub(super) async fn preview_directory<R: Runner, V: Verifier>(
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+pub(super) struct AccountForm {
+    name: String,
+    action: AccountAction,
+}
+
+/// Review who can sign in over SMB; a password follows with Apply.
+pub(super) async fn preview_account<R: Runner, V: Verifier>(
+    State(app): State<Arc<App<R, V>>>,
+    session: WriteSession,
+    ValidForm(form): ValidForm<AccountForm>,
+) -> Response {
+    let mut outcome = Outcome::shares(format!("SMB account of {}", form.name));
+    let socket = Some(session.socket.as_path());
+    let planned = flow::account(&app.runner, socket, &form.name, form.action).await;
+    let (plan, minimum) = match planned {
+        Ok(planned) => planned,
+        Err(problem) => {
+            return app
+                .refuse(session.shape, outcome, &problem, Kind::Accounts, "")
+                .await;
+        }
+    };
+    outcome.step = Some(Step::Review);
+    let name = &plan.name;
+    outcome.state = match (plan.action, plan.before) {
+        (AccountAction::SetPassword, None) => {
+            vec![format!("{name} can sign in to the shares that allow it.")]
+        }
+        (AccountAction::SetPassword, Some(false)) => {
+            vec![format!("{name} can sign in again, with the new password.")]
+        }
+        (AccountAction::SetPassword, Some(true)) => {
+            vec!["The new password replaces the present one.".into()]
+        }
+        (AccountAction::Enable, _) => {
+            vec![format!("{name} can sign in again, with the same password.")]
+        }
+        (AccountAction::Disable, _) => vec![
+            format!("{name} cannot sign in any more. Samba keeps the password."),
+            "Open connections stay until they end.".into(),
+        ],
+        (AccountAction::Remove, _) => vec![
+            format!("{name} cannot sign in any more. Samba forgets the password."),
+            "Open connections stay until they end.".into(),
+        ],
+    };
+    outcome.command = Some(plan.command());
+    outcome.message = Some("The Linux account and its password stay as they are.".into());
+    outcome.passphrase = plan.needs_password();
+    outcome.repeat_passphrase = plan.needs_password();
+    outcome.secret = ("password", minimum);
+    present(
+        &app,
+        &session,
+        outcome,
+        Pending::Account(plan, minimum),
+        None,
+    )
+    .await
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(super) struct ApplyForm {
     plan: String,
+    /// Wiped when the form is dropped.
+    #[serde(default)]
+    passphrase: Option<Passphrase>,
+    #[serde(default)]
+    repeat_passphrase: Option<Passphrase>,
 }
 
 pub(super) async fn apply<R: Runner, V: Verifier>(
@@ -758,7 +844,28 @@ async fn run<R: Runner, V: Verifier>(
             return review_draft(&app, &session, Some(Problem::Changed(None))).await;
         }
     }
+    let kind = match &pending {
+        Pending::Account(..) => Kind::Accounts,
+        _ => Kind::Shares,
+    };
+    let password = match flow::password(&pending, form.passphrase, form.repeat_passphrase) {
+        Ok(password) => password,
+        Err(wrong) => {
+            let outcome = Outcome::shares("Not done");
+            let problem = Problem::Passphrase(wrong);
+            return Err(app.refuse(shape, outcome, &problem, kind, "").await);
+        }
+    };
     let (label, target) = match &pending {
+        Pending::Account(plan, _) => (
+            match plan.action {
+                AccountAction::SetPassword => "set SMB password",
+                AccountAction::Disable => "disable SMB account",
+                AccountAction::Enable => "enable SMB account",
+                AccountAction::Remove => "remove SMB account",
+            },
+            plan.name.as_str(),
+        ),
         Pending::Shares(plan) => match (&plan.samba, &plan.exports) {
             (Some(_), None) => ("change SMB shares", OWN_SHARES),
             (None, _) => ("change NFS exports", OWN_EXPORTS),
@@ -767,7 +874,7 @@ async fn run<R: Runner, V: Verifier>(
         Pending::Directory(plan, _) => ("change owner", plan.dataset.name.as_str()),
     };
     let operation = app.hub.begin(label, target, &app.account.name);
-    let mut applied = workflow::apply(&pending, &app.runner, &session.socket, None).await;
+    let mut applied = workflow::apply(&pending, &app.runner, &session.socket, password).await;
     if let Pending::Shares(plan) = &pending {
         plan.applied(&app.draft, applied.completed);
         applied.result = applied
@@ -782,7 +889,7 @@ async fn run<R: Runner, V: Verifier>(
                 _ => cause,
             });
     }
-    let (state, note) = problem::outcome(applied.result.as_ref(), Kind::Shares, target);
+    let (state, note) = problem::outcome(applied.result.as_ref(), kind, target);
     operation.finish(state, note);
     if let (Err(Problem::Changed(None)), Pending::Shares(_)) = (&applied.result, &pending) {
         // The new difference belongs to the same draft.
@@ -796,10 +903,14 @@ async fn run<R: Runner, V: Verifier>(
             outcome.state_title = "Not accepted";
             outcome.state = refused;
         }
-        return Err(app.refuse(shape, outcome, &problem, Kind::Shares, "").await);
+        return Err(app.refuse(shape, outcome, &problem, kind, "").await);
     }
     outcome.message = Some(match &pending {
         Pending::Shares(_) => "The host offers exactly the reviewed shares.".into(),
+        Pending::Account(plan, _) => match plan.after() {
+            Some(true) => format!("{} can sign in over SMB.", plan.name),
+            _ => format!("{} cannot sign in over SMB.", plan.name),
+        },
         Pending::Directory(plan, accounts) => {
             format!(
                 "{} now has {}.",

@@ -188,6 +188,10 @@ impl Root for Nas {
         self.state().samba.load(closing)
     }
 
+    async fn smbpasswd(&self, args: Vec<String>, secret: Option<&Passphrase>, _: &Writing) -> bool {
+        self.state().samba.smbpasswd(&args, secret)
+    }
+
     async fn set_owner(&self, place: Mounted, before: Owner, after: Owner) -> Result<(), Reason> {
         let mut state = self.state();
         let entry = state.datasets.get_mut(&place.dataset).unwrap();
@@ -258,7 +262,9 @@ pub async fn open_with(
         operator: uid,
         directory_owner: uid,
         read_only: false,
-        grants: Grants::dataset(grant).with_shares(true),
+        grants: Grants::dataset(grant)
+            .with_shares(true)
+            .with_smb_users(true),
     };
     let account = Account {
         uid,

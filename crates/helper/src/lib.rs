@@ -129,6 +129,15 @@ pub trait Root: Send + Sync + 'static {
     ) -> impl Future<Output = bool> + Send {
         std::future::ready(false)
     }
+    /// Run `smbpasswd`, with a password for its standard input if it asks for one.
+    fn smbpasswd(
+        &self,
+        _args: Vec<String>,
+        _secret: Option<&Passphrase>,
+        _lock: &Writing,
+    ) -> impl Future<Output = bool> + Send {
+        std::future::ready(false)
+    }
     /// Change the top directory of a mounted dataset if it still belongs to `before`.
     fn set_owner(
         &self,
@@ -259,6 +268,17 @@ impl Root for System {
         done
     }
 
+    async fn smbpasswd(
+        &self,
+        args: Vec<String>,
+        secret: Option<&Passphrase>,
+        lock: &Writing,
+    ) -> bool {
+        let lines = secret.map(Passphrase::twice);
+        let secret = lines.as_ref().map(|lines| lines.0.as_slice());
+        host::write(Path::new(query::SMBPASSWD), &args, secret, lock.as_fd()).await
+    }
+
     async fn set_owner(&self, place: Mounted, before: Owner, after: Owner) -> Result<(), Reason> {
         tokio::task::spawn_blocking(move || shares::set_owner(&place, before, after))
             .await
@@ -332,7 +352,7 @@ impl Incoming {
             Self::Maintenance(request) => request.op != "hello",
             Self::Dataset(request) => request.op.writes(),
             Self::Disk(_) => false,
-            Self::Share(request) => !matches!(request.op, ShareOp::Scope | ShareOp::Connections),
+            Self::Share(request) => request.op.writes(),
         }
     }
 

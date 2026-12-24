@@ -291,6 +291,16 @@ fn describe(request: &Incoming) -> String {
         Incoming::Share(r) => match &r.op {
             ShareOp::Scope => "op=share.scope".into(),
             ShareOp::Connections => "op=share.connections".into(),
+            ShareOp::Accounts => "op=share.accounts".into(),
+            // Only a name that exists here is safe to print, so the log has the number.
+            ShareOp::Account(request) => {
+                let plan = &request.plan;
+                format!(
+                    "op=share.account uid={} action={}",
+                    plan.uid,
+                    plan.action.name()
+                )
+            }
             ShareOp::Exports(plan) => {
                 format!("op=share.exports changes={}", plan.changes().len())
             }

@@ -52,7 +52,12 @@ async fn live_page<R: Runner, V: Verifier>(
         Target::Shares => {
             let shares = app.shares(&found).await;
             let access = app.share_note(None).await;
-            view::shares::shares(&found, frame("Shares".into()), &shares, &access)
+            // Without shares there is nothing to sign in to, and the reason is the same.
+            let accounts = match found.servers.smb && access.is_ok() {
+                true => Some(app.smb_accounts().await),
+                false => None,
+            };
+            view::shares::shares(&found, frame("Shares".into()), &shares, &access, accounts)
         }
         Target::Pool(name) => {
             let controls = app.controls(&found, &name);

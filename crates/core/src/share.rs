@@ -1,5 +1,6 @@
 //! The SMB shares and NFS exports of the host, from every source that can define them.
 
+mod accounts;
 mod nfs;
 mod plan;
 mod samba;
@@ -7,6 +8,10 @@ mod samba;
 mod samba_tests;
 mod smb;
 
+pub use accounts::{
+    AccountAction, AccountPlan, AccountRefused, SmbAccounts, entries, minimum, own_database,
+    password_fits,
+};
 pub use plan::{
     Changes, Export, ExportPlan, Reading, Refused, exported, own_exports, write_exports,
 };

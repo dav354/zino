@@ -219,6 +219,11 @@ impl Root for Fake {
         self.samba.lock().unwrap().load(closing)
     }
 
+    async fn smbpasswd(&self, args: Vec<String>, secret: Option<&Passphrase>, _: &Writing) -> bool {
+        self.commands.lock().unwrap().push(args.clone());
+        self.samba.lock().unwrap().smbpasswd(&args, secret)
+    }
+
     async fn set_owner(&self, place: Mounted, before: Owner, after: Owner) -> Result<(), Reason> {
         let command = vec!["own".into(), place.dataset, place.at];
         self.commands.lock().unwrap().push(command);
@@ -275,6 +280,12 @@ impl Root for Fake {
         tokio::time::sleep(self.read_time).await;
         if query == Query::Samba {
             return self.samba.lock().unwrap().read();
+        }
+        if query == Query::SmbAccounts {
+            return self.samba.lock().unwrap().listed();
+        }
+        if query == Query::SmbMinimum {
+            return self.samba.lock().unwrap().minimum();
         }
         let readings = self.readings.lock().unwrap();
         let one = match &query {

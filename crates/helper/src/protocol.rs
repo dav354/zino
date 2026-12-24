@@ -12,7 +12,7 @@ use zino_core::change::{
 use zino_core::dataset::{Compare, Comparison, RestoreInput, RestorePlan, RestoreReview};
 use zino_core::maintenance::{Observed, Op};
 use zino_core::reason::Reason;
-use zino_core::share::{Connection, ExportPlan, SmbPlan};
+use zino_core::share::{AccountPlan, Connection, ExportPlan, SmbAccounts, SmbPlan};
 use zino_core::smart::Smart;
 
 pub const VERSION: u32 = 1;
@@ -98,6 +98,17 @@ pub enum ShareOp {
     Connections,
     /// Change owner, group and mode of a top directory.
     Directory(Directory),
+    /// Which accounts can sign in over SMB.
+    Accounts,
+    /// Change one of them.
+    Account(WithPassphrase<AccountPlan>),
+}
+
+impl ShareOp {
+    /// Readings go without the write lock.
+    pub(super) fn writes(&self) -> bool {
+        !matches!(self, Self::Scope | Self::Connections | Self::Accounts)
+    }
 }
 
 impl ShareRequest {
@@ -299,6 +310,7 @@ pub enum Payload {
     /// The exports or shares that the server did not take.
     Refused(Vec<String>),
     Connections(BTreeSet<Connection>),
+    Accounts(SmbAccounts),
 }
 
 /// One answer: a refusal reason or success, and exactly one payload (ADR 0022).

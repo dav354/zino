@@ -9,15 +9,16 @@ test("a share leads to its dataset and back to all shares", async ({
   await all.click();
   await expect(all).toHaveAttribute("aria-current", "page");
   const main = page.locator("main");
-  await expect(main.locator("tbody tr")).toHaveCount(7);
-  await main.getByRole("columnheader", { name: "State" }).click();
-  await expect(main.locator("tbody tr").first()).toContainText("Active");
+  const shares = main.locator('[data-section="shares"]');
+  await expect(shares.locator("tbody tr")).toHaveCount(7);
+  await shares.getByRole("columnheader", { name: "State" }).click();
+  await expect(shares.locator("tbody tr").first()).toContainText("Active");
   await main.getByRole("link", { name: "demo-media/photos" }).click();
   await expect(page).toHaveURL("/datasets/demo-media/photos?tab=sharing");
   await expect(main.locator("tbody tr")).toHaveCount(1);
   await expect(main.locator("tbody tr")).toContainText("alex (write)");
   await page.goBack();
-  await expect(main.locator("tbody tr")).toHaveCount(7);
+  await expect(shares.locator("tbody tr")).toHaveCount(7);
 });
 
 const vault = "/datasets/demo-media/vault?tab=sharing";
@@ -162,4 +163,27 @@ test("a Samba share names its accounts, and a new name ends the old share", asyn
     "This dataset is not shared.",
   );
   expect(problems).toEqual([]);
+});
+
+test("an SMB password is set in the dialog", async ({ page }) => {
+  const dialog = page.getByRole("dialog");
+  await page.goto("/shares");
+  const accounts = page.locator('[data-section="smb-accounts"]');
+  const kim = accounts.locator("tbody tr").filter({ hasText: "kim" });
+  await expect(kim).toContainText("Disabled");
+  await kim.getByRole("button", { name: "Set SMB password of kim" }).click();
+  const password = dialog.getByLabel("Password", { exact: true });
+  await password.fill("long enough");
+  await dialog.getByLabel("Repeat password").fill("long enough");
+  await dialog.getByRole("button", { name: "Apply" }).click();
+  await expect(dialog.locator("h1")).toHaveText("Done: set SMB password");
+  await dialog.getByRole("link", { name: "Close" }).click();
+  await expect(kim).toContainText("Active");
+  // Back to what the other tests expect.
+  await kim.locator("summary").click();
+  await kim.getByRole("button", { name: "Disable" }).click();
+  await dialog.getByRole("button", { name: "Apply" }).click();
+  await expect(dialog.locator("h1")).toHaveText("Done: disable SMB account");
+  await dialog.getByRole("link", { name: "Close" }).click();
+  await expect(kim).toContainText("Disabled");
 });

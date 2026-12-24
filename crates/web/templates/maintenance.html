@@ -42,21 +42,21 @@
   /></label>
   {% endif %} {% if outcome.repeat_passphrase %}
   <label
-    ><span>Passphrase</span>
+    ><span>{{ outcome.secret.0|capitalize }}</span>
     <input
       type="password"
       name="passphrase"
       required
-      minlength="8"
+      minlength="{{ outcome.secret.1 }}"
       autocomplete="new-password"
   /></label>
   <label
-    ><span>Repeat passphrase</span>
+    ><span>Repeat {{ outcome.secret.0 }}</span>
     <input
       type="password"
       name="repeat_passphrase"
       required
-      minlength="8"
+      minlength="{{ outcome.secret.1 }}"
       autocomplete="new-password"
   /></label>
   {% else if outcome.passphrase %}

@@ -1,5 +1,6 @@
 //! The workspace: page parts, dialogs without scripts, ended sessions and changes on an invented NAS.
 
+mod accounts;
 mod samba;
 mod shares;
 

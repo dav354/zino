@@ -323,6 +323,7 @@ pub fn router<R: Runner, V: Verifier>(app: Arc<App<R, V>>) -> Router {
             "/shares/directory",
             get(shares::directory_form::<R, V>).post(shares::preview_directory::<R, V>),
         )
+        .route("/shares/account", post(shares::preview_account::<R, V>))
         .route("/shares/apply", post(shares::apply::<R, V>))
         .route("/changes/apply", post(datasets::apply::<R, V>))
         .route("/api/v1/metrics", get(stream::api_metrics::<R, V>))

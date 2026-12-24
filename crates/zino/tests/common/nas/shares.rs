@@ -62,7 +62,13 @@ const ACTIVE: &str = "\
 ";
 
 pub(super) fn samba() -> Samba {
-    Samba::new(SAMBA)
+    let mut samba = Samba::new(SAMBA);
+    // Kim could sign in once.
+    for (name, enabled) in [("alex", true), ("kim", false)] {
+        let entry = (enabled, "their secret".into());
+        samba.accounts.insert(name.into(), entry);
+    }
+    samba
 }
 
 pub(super) fn exports() -> Exports {

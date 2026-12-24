@@ -36,6 +36,15 @@ impl Passphrase {
         self.0.as_bytes()
     }
 
+    /// Two equal lines, for a program that asks for a repetition. The last one has no end.
+    pub fn twice(&self) -> Wiped {
+        let mut lines = Wiped::with_capacity(2 * self.0.len() + 1);
+        lines.0.extend_from_slice(self.bytes());
+        lines.0.push(b'\n');
+        lines.0.extend_from_slice(self.bytes());
+        lines
+    }
+
     pub fn hex(&self) -> Hex<'_> {
         Hex(self.bytes())
     }

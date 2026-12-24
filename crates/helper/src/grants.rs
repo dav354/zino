@@ -12,6 +12,8 @@ pub struct Grants {
     datasets: Vec<Grant>,
     /// Whether shares of these datasets may change too (ADR 0033).
     shares: bool,
+    /// Whether accounts may get, lose or change their SMB password.
+    smb_users: bool,
 }
 
 impl Grants {
@@ -19,11 +21,20 @@ impl Grants {
         Self {
             datasets,
             shares: false,
+            smb_users: false,
         }
     }
 
     pub fn with_shares(self, shares: bool) -> Self {
         Self { shares, ..self }
+    }
+
+    pub fn with_smb_users(self, smb_users: bool) -> Self {
+        Self { smb_users, ..self }
+    }
+
+    pub fn smb_users(&self) -> bool {
+        self.smb_users
     }
 
     pub fn shares(&self) -> bool {

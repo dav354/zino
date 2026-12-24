@@ -54,6 +54,13 @@ impl Names {
         }
     }
 
+    /// The number of an account that belongs to a person.
+    pub fn person(&self, name: &str) -> Option<u32> {
+        // No command may take it for an option.
+        let found = self.find(name).filter(|_| !name.starts_with('-'))?;
+        (FIRST..NOBODY).contains(&found.id).then_some(found.id)
+    }
+
     /// Root, then everyone who is not a part of the system.
     pub fn people(&self) -> Vec<u32> {
         let mut people: Vec<_> = self

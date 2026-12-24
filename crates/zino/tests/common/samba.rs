@@ -1,5 +1,8 @@
 //! Samba in memory: it prints its configuration as `testparm -s` does.
 
+use std::collections::BTreeMap;
+
+use zino_core::change::Passphrase;
 use zino_core::query::Run;
 use zino_core::share::OWN_SHARES;
 
@@ -19,6 +22,10 @@ pub struct Samba {
     pub loads: usize,
     /// The shares whose clients were disconnected.
     pub closed: Vec<String>,
+    /// Its own accounts: whether each is enabled, and its password.
+    pub accounts: BTreeMap<String, (bool, String)>,
+    /// Whether `smbpasswd` works.
+    pub passwd: bool,
 }
 
 impl Samba {
@@ -30,6 +37,8 @@ impl Samba {
             writable: true,
             loads: usize::MAX,
             closed: Vec::new(),
+            accounts: BTreeMap::new(),
+            passwd: true,
         }
     }
 
@@ -50,10 +59,7 @@ impl Samba {
 
     pub fn read(&self) -> Run {
         match self.with(self.own.as_deref().unwrap_or_default()) {
-            Some(text) => Run::Success {
-                stdout: text.into_bytes(),
-                stderr: Vec::new(),
-            },
+            Some(text) => success(text),
             None => Run::Error(zino_core::zpool::ReadError::CommandFailed),
         }
     }
@@ -65,6 +71,45 @@ impl Samba {
         self.writable
     }
 
+    /// `pdbedit -L -v`.
+    pub fn listed(&self) -> Run {
+        let entry = |(name, (enabled, _)): (&String, &(bool, String))| {
+            let flags = if *enabled { "U " } else { "DU" };
+            format!(
+                "---------------\nUnix username:        {name}\nAccount Flags:        [{flags}         ]\n"
+            )
+        };
+        success(self.accounts.iter().map(entry).collect())
+    }
+
+    /// `pdbedit -P "min password length"`, here with more than Samba's usual 5.
+    pub fn minimum(&self) -> Run {
+        success("account policy \"min password length\" value is: 10\n".into())
+    }
+
+    /// `smbpasswd`, which takes any password from root.
+    pub fn smbpasswd(&mut self, args: &[String], secret: Option<&Passphrase>) -> bool {
+        let args: Vec<_> = args.iter().map(String::as_str).collect();
+        if !self.passwd {
+            return false;
+        }
+        match (args.as_slice(), secret) {
+            (["-s", "-a", name], Some(secret)) => {
+                let lines = String::from_utf8(secret.twice().0.clone()).unwrap();
+                let (first, second) = lines.split_once('\n').unwrap();
+                assert_eq!(first, second);
+                self.accounts.insert((*name).into(), (true, first.into()));
+                true
+            }
+            (["-x", name], None) => self.accounts.remove(*name).is_some(),
+            ([option @ ("-d" | "-e"), name], None) => {
+                let entry = self.accounts.get_mut(*name);
+                entry.map(|entry| entry.0 = *option == "-e").is_some()
+            }
+            other => panic!("smbpasswd does not take {other:?}"),
+        }
+    }
+
     pub fn load(&mut self, closing: Vec<String>) -> bool {
         if self.loads == 0 {
             return false;
@@ -72,5 +117,12 @@ impl Samba {
         self.loads -= 1;
         self.closed.extend(closing);
         true
+    }
+}
+
+fn success(text: String) -> Run {
+    Run::Success {
+        stdout: text.into_bytes(),
+        stderr: Vec::new(),
     }
 }
