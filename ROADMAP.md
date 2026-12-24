@@ -52,12 +52,9 @@ An [internal checkpoint inside 0.1](tests/vm/README.md#pool-queries), not a requ
 - Implemented: [change `sync`](openspec/specs/dataset-changes/spec.md#requirement-synchronous-writes) with a warning for `disabled` ([ADR 0023](docs/decisions/0023-dataset-write-scope.md)).
 - Also implemented: [checkpoints and data errors](openspec/specs/explorer-ui/spec.md#requirement-checkpoints-and-data-errors-stand-out) stand out on the dashboard and the pool page.
 - Implemented: a disk that does not answer delays a page by a few seconds only. The inventory queries run together, and after two seconds the page shows the last reading if it is at most a minute old.
-- Proposed: [share datasets over SMB and NFS](openspec/changes/share-datasets/proposal.md) with owned files, a draft, access per account, SMB passwords and mount guards.
-- In progress: [accounts, groups and file permissions](openspec/changes/manage-permissions/proposal.md) with POSIX ACLs, so that several people can work in one share.
-- Next, all of it before the 0.4.0 release: choosing the mountpoint of a dataset, explicit adoption previews for external shares and a combined dataset and share wizard.
-- Edit NFS server settings such as versions and threads through `/etc/nfs.conf.d/`. Show connected NFS clients.
-- SMB options for macOS clients and Time Machine, and guest access with a warning.
-- Investigate Windows Previous Versions via `shadow_copy2` and snapshot schedules.
+- Implemented: [share datasets over SMB and NFS](openspec/changes/share-datasets/proposal.md) with owned files, a draft, access per account, SMB passwords and mount guards.
+- Implemented: [accounts, groups and file permissions](openspec/changes/manage-permissions/proposal.md) with POSIX ACLs, so that several people can work in one share.
+- Proposed, all of it before the 0.4.0 release: [complete file sharing](openspec/changes/complete-file-sharing/proposal.md) with the mountpoint of a dataset, a combined dataset and share wizard, adoption previews, NFS server settings and clients, options for macOS and Time Machine, guest access and Windows Previous Versions.
 - **Exit:** another VM mounts both protocols, tests allowed and denied access, reconnects after reboot and verifies that external configuration survives. An unmounted dataset never exposes the underlying directory.
 
 ### 0.5 — installation, maintenance and first external testers

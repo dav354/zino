@@ -19,7 +19,7 @@ On 2026-12-24 in a disposable Debian 13 guest with OpenZFS 2.3.9, Samba 4.22.11 
 
 The **Sharing** tab shows one row each for the owner, the group, everyone else and every named account and group. **Owner and permissions** there changes them, with **read**, **read and write** or **no access**. Special bits and entries that do not fit are shown as they are and stay unchanged.
 
-Without named entries Zino changes only owner, group and mode, as today. Named entries need `acltype=posix`. Zino writes the same entries as the access ACL and the default ACL of the top directory. The mask always allows what the entries allow.
+Without named entries Zino changes only owner, group and mode, as today. Named entries need `acltype=posix`. Zino writes the same entries as the access ACL and the default ACL of the top directory. The mask always allows what the entries allow. It is never empty, because Linux then skips the ACL and an account without access would get what everyone else gets.
 
 **Apply to existing files** is an action of its own in the same menu, so it also works without changing the top directory. It gives everything the access that the top directory has by then. The helper runs it as a [job](../../../docs/decisions/0043-work-on-existing-files.md):
 
