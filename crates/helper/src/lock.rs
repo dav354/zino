@@ -1,4 +1,4 @@
-//! One native write at a time, across every helper on the host (ADR 0035).
+//! One native write at a time, across every helper on the host (ADR 0030).
 
 use std::fs::{File, OpenOptions, TryLockError};
 use std::os::fd::{AsFd, BorrowedFd};

@@ -1,4 +1,4 @@
-// A native write outlives its helper and keeps the next helper from writing (ADR 0035).
+// A native write outlives its helper and keeps the next helper from writing (ADR 0030).
 const { test, expect } = require("@playwright/test");
 const { previewSnapshot, signIn, step } = require("./guest");
 

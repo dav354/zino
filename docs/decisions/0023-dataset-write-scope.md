@@ -4,22 +4,34 @@
 
 ## Context
 
-[ADR 0022](0022-foreground-helper.md) authenticates a Unix account, not a particular web process. The [documented sudoers rule](../CLI.md#control-scrubs-and-trim) lets that account start a helper for pool maintenance. Adding dataset operations to that command would silently let existing callers retain blocks with snapshots, restrict writes with quotas or reserve pool capacity. A browser restriction alone would not protect the socket.
+[ADR 0022](0022-foreground-helper.md) authenticates a Unix account, not a web process. Adding dataset operations to the plain `helper` command would silently let existing [sudoers rules](../CLI.md#control-scrubs-and-trim) retain blocks with snapshots, restrict writes with quotas or reserve pool space. A restriction in the browser would not protect the socket.
 
 ## Decision
 
-Keep `sudo zino helper` limited to its current scrub and TRIM commands. Use `sudo zino helper --datasets tank/media` to add the reviewed dataset operations for one existing filesystem or volume and its descendants. This does not narrow or extend the pool maintenance grant. `--read-only` remains a separate mode with no writes.
+`sudo zino helper` never changes datasets. `--datasets tank/media` adds the reviewed dataset operations for one existing filesystem or volume and its descendants. It neither narrows nor extends pool maintenance. `--read-only` stays a separate mode.
 
-Use a literal dataset argument in a narrow sudoers rule, not a wildcard. At startup resolve the full name, pool GUID and dataset GUID from native state and display the grant. Reject a missing or ambiguous root. Before each dataset write check all three again and enforce the subtree on every target, even on requests that bypass `serve`. A rename or replacement does not transfer an active grant. A new helper invocation resolves the name again.
+- **Literal argument.** The sudoers rule names the dataset, without a wildcard.
+- **Bound to identity.** At startup the helper resolves the full name, pool GUID and dataset GUID, prints them, and refuses a missing or ambiguous root. It checks all three again before each write and enforces the subtree on every target, also for requests that bypass `serve`. A rename or replacement does not transfer the grant.
+- **Snapshots of a subtree** use one `zfs snapshot` with every reviewed name instead of `-r`. A child created meanwhile cannot slip in, and the command stays atomic.
+- **`sync`** may be set and inherited as `standard`, `always` or `disabled`. A review that leads to `disabled` warns that confirmed writes can be lost in a crash. It needs no typed name, because the change is reversible and destroys nothing by itself.
+- **Default quotas** (`defaultuserquota` and `defaultgroupquota`, OpenZFS 2.4) may be set on filesystems. They are never inherited and OpenZFS reports no source, so Zino treats any value other than 0 as set there.
 
 ## Alternatives
 
-- Extending the default command would change what an existing sudoers entry authorizes during an upgrade.
-- A flag without a dataset would make every imported pool writable through one grant.
-- `zfs allow` would change persistent native permissions, outside the foreground deployment's ownership boundary.
+- Extending the default command would change what an existing sudoers entry allows.
+- A flag without a dataset would make every imported pool writable.
+- `zfs allow` changes persistent native permissions, outside the foreground deployment's ownership.
+- A separate grant for `sync` protects little against a caller that may destroy datasets in the same subtree.
+- Leaving out `sync=disabled` would send operators back to SSH for the value they ask for most.
+- Rollback with `-R` would also destroy clones of newer snapshots. Zino never uses it, and a clone blocks the rollback instead.
+- Tying its warning to ECC memory would mislead, because ECC does not protect against this loss.
+- Quotas for single users first would need a list of accounts and their use, which belongs to the later work on users.
+- Checking the version for default quotas instead of trying the query misses vendors that add them to older releases.
 
 ## Consequences
 
-The operator must restart the helper to choose a different subtree. A pool root names its whole dataset tree. Descendants created under the grant are eligible for new plans, never retroactively added to an approved plan. The grant limits write targets, not space accounting: reservations and snapshots can still affect other users of the pool. Any process under the invoking UID can use the enabled operations. External edits can still race a name-based native command after the final check.
+The operator restarts the helper to choose another subtree. A pool root names its whole tree. New descendants can enter new plans, never an approved one. The grant limits targets, not space: reservations and snapshots still affect other users of the pool, and a low default quota blocks every user at once. Any process under the invoking UID can use the grant. An external edit can still race a native command after the last check.
 
-The [native probe](../../tests/vm/README.md#dataset-writes) confirmed the unprivileged reads and literal sudo argument matching. The [guest run](../../openspec/changes/archive/2026-12-20-add-dataset-changes/evidence.md) confirmed the grant, a refused sibling, a replaced root and exactly the reviewed commands in pool history. The refused startup and a restart with less access are fixture tests.
+New operations let an existing `--datasets` rule allow more after an update. Before the first release this affects nobody; afterwards it needs a release note.
+
+The [native probe](../../tests/vm/README.md#dataset-writes) and the [browser scenarios](../../tests/vm/README.md#browser-scenarios) confirmed unprivileged reads, literal sudo matching, a refused sibling, a replaced root and exactly the reviewed commands in pool history. The refused startup, a restart with less access and default quotas are fixture tests; the lab guest has OpenZFS 2.3.9.

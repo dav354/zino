@@ -1,4 +1,4 @@
-//! Host load from fixed `/proc` and `/sys` files (ADR 0020, ADR 0037).
+//! Host load from fixed `/proc` and `/sys` files (ADR 0037).
 //!
 //! One collector per `serve` process keeps the latest sample and a history. Rates need two comparable readings; anything else
 //! is unknown, never zero.

@@ -1,6 +1,6 @@
 # 0043. Run long work on files in the helper
 
-**Status:** Accepted; amends [ADR 0030](0030-native-writes-run-to-completion.md) for jobs, which can be stopped
+**Status:** Accepted; unlike the writes of [ADR 0030](0030-native-writes-run-to-completion.md), such jobs can be stopped
 
 Extends the operations of [ADR 0023](0023-dataset-write-scope.md). The scope of the grant stays the same.
 
@@ -12,8 +12,8 @@ New compression or a new record size applies only to blocks written later. `zfs 
 
 - The helper runs one such job at a time, next to normal requests. A file beside its socket holds the plan, the current step and the result, and the job locks it. The write lock is taken only for single native commands.
 - `serve` asks for the job, shows it in the task panel and can stop it. Reading and stopping need the same dataset grant as starting.
-- Rewriting runs `zfs rewrite -r -x` in the mounted filesystem, with `-P` if the pool has `physical_rewrite` enabled (OpenZFS 2.4). Blocks then keep their birth time and stay out of incremental sends. Zino does not enable the feature.
-- For a record size, mount the original read-only, create `NAME-new` with the same local properties, copy with `rsync`, compare every file by checksum, then swap the names. The original stays as `NAME-old`. If a step fails, undo it and make the original writable again.
+- Rewriting runs `zfs rewrite -r -x` in the mounted filesystem, with `-P` if the pool has `physical_rewrite` enabled (OpenZFS 2.4). Blocks then keep their birth time and stay out of incremental sends. Zino does not enable the feature. On OpenZFS 2.4.4, after rewriting 126 MB, the next incremental send had 126 MB without `-P` and 8 KB with it.
+- For a record size, mount the original read-only, create `NAME-new` with the same local properties, copy with `rsync`, compare every file by checksum, then swap the names. The original stays as `NAME-old`. If a step fails, undo it and make the original writable again. The probes showed that `zfs rewrite` ends cleanly on SIGTERM, that ZFS refuses `remount,ro` while a file is open for writing, and that `rsync` prints nothing in checksum mode when both sides match. Mounting does not bring back an NFS export, so a shared dataset needs `zfs share` afterwards.
 - `rsync` is optional. Without it, Zino offers no change of the record size for existing files.
 - Refuse what a copy would lose or break: pool roots, volumes, children, reservations, keys of its own and mountpoints outside ZFS.
 

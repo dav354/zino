@@ -20,7 +20,7 @@ The [interaction design](../UX.md) asks for a dense, Proxmox-like workspace: tre
 - Leptos or Dioxus keep Rust but ship WebAssembly and need the same rewrite.
 - Vanilla JavaScript alone avoids HTMX but means writing its swapping, history and focus handling ourselves.
 
-Reconsider a client framework if a planned view needs state that cannot live on the server, such as a drag-and-drop layout editor. The plan service of the [write path rebuild](../../openspec/changes/refactor-write-operations/design.md) keeps that possible.
+Reconsider a client framework if a planned view needs state that cannot live on the server, such as a drag-and-drop layout editor. The plan service of the [write path](../../ARCHITECTURE.md#write-path) keeps that possible.
 
 ## Consequences
 

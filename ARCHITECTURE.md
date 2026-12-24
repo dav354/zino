@@ -50,7 +50,7 @@ Use Rust and a small Cargo workspace. The following is the intended stack, not a
 
 Keep policy and typed resources independent of rendering and OS calls. [ADR 0036](docs/decisions/0036-functional-core-and-crates.md) splits the code into internal crates that compile into one binary: rules in `core`, native commands in `system`, root checks in `helper`, the browser side in `web`. Plan `ui/{templates,static,components}`, `tests/{fixtures,integration,e2e,vm,scenarios}`, and later `packaging/{debian,systemd}`. Extract shell, package and checks into `nix/` only as the flake grows. No empty workspace or stub services are needed during planning.
 
-Keep `cargo build --release` possible without Nix. The pinned development shell supplies Clippy, rustfmt, rust-analyzer, cargo-nextest, cargo-deny and cargo-llvm-cov. It uses the starter's Alejandra through treefmt for Nix, not a second Nix formatter. The lab pairs QEMU/KVM with Playwright. Follow the [operating modes](docs/CLI.md) and [integration examples](docs/INTEGRATIONS.md) when planning client-facing code.
+Keep `cargo build --release` possible without Nix. The pinned development shell supplies Clippy, rustfmt, rust-analyzer, cargo-nextest, cargo-deny and cargo-llvm-cov. It uses the starter's Alejandra through treefmt for Nix, not a second Nix formatter. The lab pairs QEMU/KVM with Playwright. Follow the [operating modes](docs/CLI.md) and [planned integrations](docs/FEATURES.md#integrations) when planning client-facing code.
 
 ## Read path: what is true now?
 
@@ -96,11 +96,11 @@ The preview implements this path for [scrubs and TRIM](openspec/specs/maintenanc
 3. Require explicit review and target confirmation for destructive steps. Bind approval to the plan, actor and observed state. Serialize conflicting work, re-read under the appropriate lock and refuse stale plans. A lock inside Zino cannot exclude SSH edits.
 4. The helper validates the local peer, operation, target, arguments, allowed paths and preconditions independently. No arbitrary command, path, shell script or generic systemd method. Use fixed executables with argument vectors and reject option injection. The browser never supplies raw argv.
 5. For owned files, stage on the same filesystem with restricted permissions, validate the resulting configuration, check for conflicts, replace atomically and reload only the affected service. Verify effective state and mount identity. On failure report what changed and whether safe restoration succeeded. Multi-command ZFS changes are not a transaction.
-6. Re-read state and record sanitized results. A failed history push does not undo a successful storage change. Never blindly replay a destructive operation after a disconnect. Native writes run to completion and one at a time ([ADR 0030](docs/decisions/0030-native-writes-run-to-completion.md)), also across a helper restart ([ADR 0035](docs/decisions/0035-writes-survive-helper-restart.md)); an answer that does not arrive in time is an unknown outcome.
+6. Re-read state and record sanitized results. A failed history push does not undo a successful storage change. Never blindly replay a destructive operation after a disconnect. Native writes run to completion and one at a time, also across a helper restart ([ADR 0030](docs/decisions/0030-native-writes-run-to-completion.md)); an answer that does not arrive in time is an unknown outcome.
 
 ## Identity, secrets and deployment
 
-[ADR 0004](docs/decisions/0004-privilege-separation.md) defines the process boundary. The [CLI](docs/CLI.md) shows how each deployment starts those processes. `serve` maps authenticated callers to these roles; the helper enforces the maximum for the service ([ADR 0031](docs/decisions/0031-roles-in-serve.md)):
+[ADR 0004](docs/decisions/0004-privilege-separation.md) defines the process boundary. The [CLI guide](docs/CLI.md) shows how the foreground deployment starts those processes, the [plan](docs/FEATURES.md#commands-and-installation) how the service would. `serve` maps authenticated callers to these roles; the helper enforces the maximum for the service ([ADR 0031](docs/decisions/0031-roles-in-serve.md)):
 
 | Principal               | Proposed maximum access                                                                             |
 | ----------------------- | --------------------------------------------------------------------------------------------------- |
@@ -109,11 +109,11 @@ The preview implements this path for [scrubs and TRIM](openspec/specs/maintenanc
 | Administrator           | Explicitly enabled storage and service operations, still subject to read-only mode and confirmation |
 | Automation or extension | Enumerated operations and resource subtrees only, e.g. `tank/proxmox` but not `tank/proxmox-old`    |
 
-Apply [ADR 0009](docs/decisions/0009-oidc-authentication.md) before granting a role. For OIDC use authorization code flow with PKCE and validate issuer, audience and callback flow. See the [provider configuration](docs/INTEGRATIONS.md#authentication-and-credentials) for group mapping.
+Apply [ADR 0009](docs/decisions/0009-oidc-authentication.md) before granting a role. For OIDC use authorization code flow with PKCE and validate issuer, audience and callback flow. See the [provider configuration](docs/FEATURES.md#authentication-and-credentials) for group mapping.
 
 For Caddy, Traefik or nginx, configure the external URL, trusted proxy addresses, TLS termination and unbuffered SSE. Ignore untrusted forwarded headers. Review session expiry, secure cookies, CSRF, origin checks, token revocation and log redaction before any write API. Leave certificate issuance to the operator.
 
-Resolve [credential references](docs/INTEGRATIONS.md#authentication-and-credentials) only in the consuming service. Return **configured**, **missing** or **invalid**, never the value.
+Resolve [credential references](docs/FEATURES.md#authentication-and-credentials) only in the consuming service. Return **configured**, **missing** or **invalid**, never the value.
 
 ## Task and event flow
 
@@ -125,7 +125,7 @@ A central collector fans out authorized [server-sent events](openspec/specs/live
 
 ## Interfaces and portability
 
-Keep OS calls behind the adapters, not in the UI. Validate incoming event payloads and isolate integration failures at the [client and extension boundaries](docs/INTEGRATIONS.md).
+Keep OS calls behind the adapters, not in the UI. Validate incoming event payloads and isolate integration failures at the [client and extension boundaries](docs/FEATURES.md#integrations).
 
 Keep storage, sharing and OS-specific behavior separate. Introduce small Rust traits only at real seams: `ServiceManager`, `DiskProvider`, `MetricsProvider`, `EventProvider`, `Scheduler`, `ShareManager` and `CredentialProvider`. A `SystemdManager` can precede `FreeBsdRcManager` or `IllumosSmfManager` without implementing either port now. A Samba probe records service name (`smbd` or `smb`), config path, `testparm` path and version. Do not refuse an unknown distribution solely by name; disable writes whose prerequisites cannot be verified. Use Linux facilities fully. Support is based on tested capabilities, not a promise that every OS implements every feature. See the [platform strategy](ROADMAP.md#platform-strategy).
 
@@ -137,49 +137,44 @@ Exercise concurrency, full filesystem, unavailable remote, missing mount, lost p
 
 ## Decision index
 
-| ADR                                                                | Status     | Subject                                                 |
-| ------------------------------------------------------------------ | ---------- | ------------------------------------------------------- |
-| [0001](docs/decisions/0001-rust-single-binary.md)                  | Accepted   | Rust and embedded UI                                    |
-| [0002](docs/decisions/0002-system-as-source-of-truth.md)           | Accepted   | Native state is authoritative                           |
-| [0003](docs/decisions/0003-zfs-cli-over-libzfs.md)                 | Accepted   | Structured CLI before library bindings                  |
-| [0004](docs/decisions/0004-privilege-separation.md)                | Accepted   | Separate HTTP and privileged operations                 |
-| [0005](docs/decisions/0005-native-configuration-dropins.md)        | Accepted   | Only own native fragments                               |
-| [0006](docs/decisions/0006-systemd-task-management.md)             | Proposed   | Native schedules through systemd                        |
-| [0007](docs/decisions/0007-git-configuration-history.md)           | Proposed   | Optional sanitized Git history                          |
-| [0008](docs/decisions/0008-linux-first-portability.md)             | Accepted   | Debian reference and capability-based ports             |
-| [0009](docs/decisions/0009-oidc-authentication.md)                 | Proposed   | Delegated authentication and recovery                   |
-| [0010](docs/decisions/0010-nix-development-environment.md)         | Accepted   | Nix for development, not deployment                     |
-| [0011](docs/decisions/0011-standalone-over-cockpit.md)             | Accepted   | Standalone application over a Cockpit module            |
-| [0012](docs/decisions/0012-pool-summary-parser.md)                 | Accepted   | Pool summary JSON and empty listings                    |
-| [0013](docs/decisions/0013-foreground-login.md)                    | Accepted   | Foreground login as the invoking account                |
-| [0014](docs/decisions/0014-pam-binding.md)                         | Accepted   | Minimal in-tree PAM binding                             |
-| [0015](docs/decisions/0015-web-stack.md)                           | Accepted   | Axum, Tokio and Askama; Debian build toolchain          |
-| [0016](docs/decisions/0016-observe-native-work.md)                 | Accepted   | Unprivileged task observation                           |
-| [0017](docs/decisions/0017-stream-dependency.md)                   | Accepted   | `futures-util` for server-sent events                   |
-| [0018](docs/decisions/0018-visible-panel-activity.md)              | Accepted   | Visible task panel counts as session activity           |
-| [0019](docs/decisions/0019-local-monitoring-cli.md)                | Accepted   | Local readers for monitoring commands                   |
-| [0020](docs/decisions/0020-dashboard-metrics-stream.md)            | Accepted   | Separate dashboard metrics stream                       |
-| [0021](docs/decisions/0021-built-in-palettes.md)                   | Accepted   | Built-in palettes with original colors                  |
-| [0022](docs/decisions/0022-foreground-helper.md)                   | Accepted   | Foreground write helper started with sudo               |
-| [0023](docs/decisions/0023-dataset-write-scope.md)                 | Accepted   | Explicit dataset subtree for writes                     |
-| [0024](docs/decisions/0024-pool-and-disk-grants.md)                | Proposed   | Pool and disk grants by explicit name                   |
-| [0025](docs/decisions/0025-file-access-in-snapshots.md)            | Accepted   | Snapshot comparison and file restore through the helper |
-| [0026](docs/decisions/0026-encryption-key-input.md)                | Accepted   | Encryption passphrases only at Apply                    |
-| [0027](docs/decisions/0027-libc-for-system-calls.md)               | Superseded | `libc` for Linux system calls                           |
-| [0028](docs/decisions/0028-internal-helper-protocol.md)            | Accepted   | Internal helper protocol with typed responses           |
-| [0029](docs/decisions/0029-helper-grant-set.md)                    | Accepted   | Helper requests checked against a set of grants         |
-| [0030](docs/decisions/0030-native-writes-run-to-completion.md)     | Accepted   | Native writes run to completion, one at a time          |
-| [0031](docs/decisions/0031-roles-in-serve.md)                      | Accepted   | Roles in `serve`, maximum in the helper                 |
-| [0032](docs/decisions/0032-snapshot-retention-with-sanoid.md)      | Accepted   | Snapshot schedules and retention with sanoid            |
-| [0033](docs/decisions/0033-share-grants-and-smb-passwords.md)      | Accepted   | Share grants and SMB passwords                          |
-| [0034](docs/decisions/0034-interface-foundation.md)                | Accepted   | Server-rendered workspace with HTMX                     |
-| [0035](docs/decisions/0035-writes-survive-helper-restart.md)       | Accepted   | Writes survive a helper restart                         |
-| [0036](docs/decisions/0036-functional-core-and-crates.md)          | Accepted   | Functional core and internal crates                     |
-| [0037](docs/decisions/0037-metric-history.md)                      | Accepted   | Metric history in fixed ring buffers                    |
-| [0038](docs/decisions/0038-sync-in-the-dataset-grant.md)           | Accepted   | `sync` in the dataset grant                             |
-| [0039](docs/decisions/0039-error-scrub-in-the-helper.md)           | Accepted   | Error scrub in the helper                               |
-| [0040](docs/decisions/0040-default-quotas-in-the-dataset-grant.md) | Accepted   | Default quotas in the dataset grant                     |
-| [0041](docs/decisions/0041-smart-through-the-helper.md)            | Accepted   | SMART data through the helper                           |
-| [0042](docs/decisions/0042-connection-limits.md)                   | Accepted   | Connection limits with `hyper`                          |
-| [0043](docs/decisions/0043-work-on-existing-files.md)              | Accepted   | Long work on files in the helper                        |
-| [0045](docs/decisions/0045-rustix-for-system-calls.md)             | Accepted   | `rustix` for Linux system calls                         |
+A missing number was merged into another record: 0020 into 0037, 0027 into 0045, 0028 and 0029 into 0022, 0035 into 0030, 0038 and 0040 into 0023. Git holds the old text.
+
+| ADR                                                            | Status   | Subject                                                 |
+| -------------------------------------------------------------- | -------- | ------------------------------------------------------- |
+| [0001](docs/decisions/0001-rust-single-binary.md)              | Accepted | Rust and embedded UI                                    |
+| [0002](docs/decisions/0002-system-as-source-of-truth.md)       | Accepted | Native state is authoritative                           |
+| [0003](docs/decisions/0003-zfs-cli-over-libzfs.md)             | Accepted | Structured CLI before library bindings                  |
+| [0004](docs/decisions/0004-privilege-separation.md)            | Accepted | Separate HTTP and privileged operations                 |
+| [0005](docs/decisions/0005-native-configuration-dropins.md)    | Accepted | Only own native fragments                               |
+| [0006](docs/decisions/0006-systemd-task-management.md)         | Proposed | Native schedules through systemd                        |
+| [0007](docs/decisions/0007-git-configuration-history.md)       | Proposed | Optional sanitized Git history                          |
+| [0008](docs/decisions/0008-linux-first-portability.md)         | Accepted | Debian reference and capability-based ports             |
+| [0009](docs/decisions/0009-oidc-authentication.md)             | Proposed | Delegated authentication and recovery                   |
+| [0010](docs/decisions/0010-nix-development-environment.md)     | Accepted | Nix for development, not deployment                     |
+| [0011](docs/decisions/0011-standalone-over-cockpit.md)         | Accepted | Standalone application over a Cockpit module            |
+| [0012](docs/decisions/0012-pool-summary-parser.md)             | Accepted | Pool summary JSON and empty listings                    |
+| [0013](docs/decisions/0013-foreground-login.md)                | Accepted | Foreground login as the invoking account                |
+| [0014](docs/decisions/0014-pam-binding.md)                     | Accepted | Minimal in-tree PAM binding                             |
+| [0015](docs/decisions/0015-web-stack.md)                       | Accepted | Axum, Tokio and Askama; Debian build toolchain          |
+| [0016](docs/decisions/0016-observe-native-work.md)             | Accepted | Unprivileged task observation                           |
+| [0017](docs/decisions/0017-stream-dependency.md)               | Accepted | `futures-util` for server-sent events                   |
+| [0018](docs/decisions/0018-visible-panel-activity.md)          | Accepted | Visible task panel counts as session activity           |
+| [0019](docs/decisions/0019-local-monitoring-cli.md)            | Accepted | Local readers for monitoring commands                   |
+| [0021](docs/decisions/0021-built-in-palettes.md)               | Accepted | Built-in palettes with original colors                  |
+| [0022](docs/decisions/0022-foreground-helper.md)               | Accepted | Foreground write helper, its protocol and grants        |
+| [0023](docs/decisions/0023-dataset-write-scope.md)             | Accepted | Explicit dataset subtree for writes                     |
+| [0024](docs/decisions/0024-pool-and-disk-grants.md)            | Proposed | Pool and disk grants by explicit name                   |
+| [0025](docs/decisions/0025-file-access-in-snapshots.md)        | Accepted | Snapshot comparison and file restore through the helper |
+| [0026](docs/decisions/0026-encryption-key-input.md)            | Accepted | Encryption passphrases only at Apply                    |
+| [0030](docs/decisions/0030-native-writes-run-to-completion.md) | Accepted | Native writes: complete, one at a time, across restarts |
+| [0031](docs/decisions/0031-roles-in-serve.md)                  | Accepted | Roles in `serve`, maximum in the helper                 |
+| [0032](docs/decisions/0032-snapshot-retention-with-sanoid.md)  | Accepted | Snapshot schedules and retention with sanoid            |
+| [0033](docs/decisions/0033-share-grants-and-smb-passwords.md)  | Accepted | Share grants and SMB passwords                          |
+| [0034](docs/decisions/0034-interface-foundation.md)            | Accepted | Server-rendered workspace with HTMX                     |
+| [0036](docs/decisions/0036-functional-core-and-crates.md)      | Accepted | Functional core and internal crates                     |
+| [0037](docs/decisions/0037-metric-history.md)                  | Accepted | Metrics stream and history in ring buffers              |
+| [0039](docs/decisions/0039-error-scrub-in-the-helper.md)       | Accepted | Error scrub in the helper                               |
+| [0041](docs/decisions/0041-smart-through-the-helper.md)        | Accepted | SMART data through the helper                           |
+| [0042](docs/decisions/0042-connection-limits.md)               | Accepted | Connection limits with `hyper`                          |
+| [0043](docs/decisions/0043-work-on-existing-files.md)          | Accepted | Long work on files in the helper                        |
+| [0045](docs/decisions/0045-rustix-for-system-calls.md)         | Accepted | `rustix` for Linux system calls                         |

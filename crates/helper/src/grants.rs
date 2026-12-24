@@ -1,4 +1,4 @@
-//! What this helper may change, resolved once at startup (ADR 0023, ADR 0029).
+//! What this helper may change, resolved once at startup (ADR 0022, ADR 0023).
 
 use super::{Grant, Reason, Root};
 use zino_core::change::in_subtree;

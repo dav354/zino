@@ -139,7 +139,7 @@ pub async fn on_files(
 
 /// Run a native write to completion and report only whether it succeeded.
 ///
-/// There is no timeout, and `lock` is the write lock (ADR 0030, ADR 0035).
+/// There is no timeout, and `lock` is the write lock (ADR 0030).
 pub async fn write(
     program: &Path,
     args: &[String],

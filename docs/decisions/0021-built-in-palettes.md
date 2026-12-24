@@ -8,7 +8,7 @@ Operators asked for the palettes they use elsewhere: Nord, Dracula, Gruvbox, Ros
 
 ## Decision
 
-- Build 14 palettes into the stylesheet as fixed values for nine roles: surface, text, muted, border, accent, focus, success, warning and error. No theme files, imports or operator CSS yet.
+- Build 14 palettes into the stylesheet as fixed values for eight roles: surface, text, muted, border, focus, success, warning and error. An accent role was dropped with the [rebuilt interface](0034-interface-foundation.md), where color stands only for state and measurements. No theme files, imports or operator CSS yet.
 - Use each palette's own colors unchanged. Its authors chose them together; adjusting single roles would make the palette look wrong to people who know it.
 - System, Light and Dark remain Zino's own appearance and meet 4.5:1 for text roles and 3:1 for focus. Every palette's main text meets 4.5:1; other roles keep whatever their palette gives them.
 - Never rely on color alone: stale tasks say "(stale)", failed sections carry a sentence and health shows its native word.
@@ -19,4 +19,4 @@ Adjusting the failing roles toward white or black keeps every ratio above the ta
 
 ## Consequences
 
-Operators who need strong contrast choose System, Light or Dark. In some palettes, muted and warning text are harder to read. A browser test checks the main text of every palette and all roles of the three own appearances. When TOML themes arrive in 0.5, the built-in palettes become theme files in that format instead of a second path; imported themes are likewise shown as defined.
+Operators who need strong contrast choose System, Light or Dark. In some palettes, muted and warning text are harder to read. A browser test checks the main text of every palette and all roles of the three own appearances. Browsers without `light-dark()` (before Chromium 123, Firefox 120 and Safari 17.5) show their default colors for those three. When TOML themes arrive in 0.5, the built-in palettes become theme files in that format instead of a second path; imported themes are likewise shown as defined.

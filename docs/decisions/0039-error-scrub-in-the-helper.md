@@ -6,11 +6,11 @@ Extends the operations of [ADR 0022](0022-foreground-helper.md). Who may use the
 
 ## Context
 
-`zpool scrub -e` reads only the blocks in the pool's error log. The probes on OpenZFS 2.4.4 showed that it succeeds without doing anything on a clean pool, that `zpool status -j` describes neither its progress nor its pause, and that a paused error scrub makes a normal scrub fail.
+`zpool scrub -e` reads only the blocks in the pool's error log. The probes on OpenZFS 2.4.4 showed that it succeeds without doing anything on a clean pool, that `zpool status -j` describes neither its progress nor its pause, and that a paused error scrub makes a normal scrub fail. The number of listed errors changes while it runs.
 
 ## Decision
 
-The helper accepts `scrub.errors`, with or without `--datasets`, and runs `zpool scrub -e` only if its own reading lists data errors and no scan is active. Zino does not pause or stop an error scrub, since it could not show the state it changes.
+The helper accepts `scrub.errors`, with or without `--datasets`, and runs `zpool scrub -e` only if its own reading lists data errors and no scan is active. A plan compares only whether errors exist, not how many. Zino does not pause or stop an error scrub, since it could not show the state it changes.
 
 ## Alternatives
 

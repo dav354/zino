@@ -264,7 +264,7 @@ pub enum Payload {
     Job(Option<Job>),
 }
 
-/// One answer: a refusal reason or success, and exactly one payload (ADR 0028).
+/// One answer: a refusal reason or success, and exactly one payload (ADR 0022).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Response {

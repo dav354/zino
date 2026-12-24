@@ -1,10 +1,10 @@
 # 0031. Enforce roles in serve, the maximum in the helper
 
-**Status:** Accepted for the 0.5 managed service; amends [ADR 0025](0025-file-access-in-snapshots.md) and [ADR 0029](0029-helper-grant-set.md)
+**Status:** Accepted for the 0.5 managed service; amends [ADR 0025](0025-file-access-in-snapshots.md) and [ADR 0022](0022-foreground-helper.md)
 
 ## Context
 
-In the foreground deployment the helper's peer is the person who signed in. In the [managed service](../CLI.md#4-install-a-persistent-service) every request comes from the service account `zino`, whoever is using the browser. The helper then cannot tell a Viewer from an Administrator. ADR 0029 assumed its checks would stay the same, and ADR 0025 checks whether the peer could write the restore target. For the service account that answer is meaningless, and an OIDC user may have no Unix account at all.
+In the foreground deployment the helper's peer is the person who signed in. In the [managed service](../FEATURES.md#commands-and-installation) every request comes from the service account `zino`, whoever is using the browser. The helper then cannot tell a Viewer from an Administrator. ADR 0025 checks whether the peer could write the restore target. For the service account that answer is meaningless, and an OIDC user may have no Unix account at all.
 
 ## Decision
 

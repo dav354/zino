@@ -22,4 +22,4 @@ Unloading a key unmounts the selected filesystem first and refuses when the file
 
 The passphrase crosses the loopback connection or SSH tunnel in the form body and sits briefly in two processes' memory. Any process under the operator's UID can request a key load while the helper runs. Fixtures and guest logs must be checked for the test passphrase.
 
-The [Debian browser run](../../openspec/changes/add-dataset-lifecycle/evidence.md#26--encryption-and-keys) checks for passphrases in plans, results, logs, process arguments, history and reports. Check the evidence again in the lifecycle review.
+The [Debian browser run](../../tests/e2e/keys.spec.js) checks for passphrases in plans, results, logs, process arguments, history and reports. The socket carries the passphrase as hex, because decoding a JSON string with escapes leaves a copy that is never wiped.

@@ -8,7 +8,7 @@
 
 ## Decision
 
-Add `futures-util` 0.3 as a direct dependency of `crates/zino` with default features off and only `std` enabled. Build each subscriber's stream with `stream::unfold` over the Tokio channels. Do not add `tokio-stream` or `async-stream`.
+Add `futures-util` 0.3 as a direct dependency with default features off and only `std` enabled. Build each subscriber's stream with `stream::unfold` over the Tokio channels. Do not add `tokio-stream` or `async-stream`.
 
 ## Alternatives
 
@@ -16,4 +16,4 @@ A hand-written `Stream` on top of `futures-core` alone needs custom poll code an
 
 ## Consequences
 
-No new crate enters the build. Review `futures-util` with `cargo deny` and `cargo audit` like the rest of the Axum stack. Raising its features needs a new review.
+No new crate enters the build. Review `futures-util` with `cargo deny` like the rest of the Axum stack. Raising its features needs a new review.

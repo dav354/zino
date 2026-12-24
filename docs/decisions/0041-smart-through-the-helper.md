@@ -21,4 +21,4 @@ Extends the operations of [ADR 0022](0022-foreground-helper.md). Who may use the
 
 ## Consequences
 
-Any process of the account can read the SMART data and serial numbers of pool members while a helper runs. A slow disk delays its page by up to ten seconds. With NVMe disks `smartctl` ignores the standby option; they wake by themselves in milliseconds.
+Any process of the account can read the SMART data and serial numbers of pool members while a helper runs. A slow disk delays its page by up to ten seconds. With NVMe disks `smartctl` ignores the standby option; they wake by themselves in milliseconds. The guest reads emulated SATA and NVMe drives; no real disk was read through Zino in a test.

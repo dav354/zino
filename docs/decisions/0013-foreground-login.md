@@ -20,4 +20,4 @@
 
 ## Consequences
 
-Foreground mode serves one person. Multi-user access waits for the managed service. Hosts whose `login` stack needs a terminal, PAM modules that prompt for more than a password or a lockout policy such as `pam_faillock` may deny every attempt; report that instead of retrying elsewhere. The PAM binding remains a separate dependency decision: the `pam` and `pam-client` crates named in the [technology choices](../../ARCHITECTURE.md#technology-choices) were last released in 2023 and 2022. Test every scenario of the [access contract](../../openspec/specs/explorer-access/spec.md) in the guest before exposing live inventory.
+Foreground mode serves one person. Multi-user access waits for the managed service. Hosts whose `login` stack needs a terminal, PAM modules that prompt for more than a password or a lockout policy such as `pam_faillock` may deny every attempt; report that instead of retrying elsewhere. [ADR 0014](0014-pam-binding.md) decides the PAM binding. Test every scenario of the [access contract](../../openspec/specs/explorer-access/spec.md) in the guest.

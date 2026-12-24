@@ -476,7 +476,7 @@ class Files(Granted):
 
 
 class Interruption(Lab):
-    """A native write outlives its helper and keeps the next one from writing (ADR 0035)."""
+    """A native write outlives its helper and keeps the next one from writing (ADR 0030)."""
 
     def prepare(self):
         prepare_media()

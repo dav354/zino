@@ -1,25 +1,25 @@
-# 0037. Keep metric history in fixed ring buffers
+# 0037. Stream metrics apart from tasks and keep their history in memory
 
 **Status:** Accepted
 
-Supersedes the on-demand sampling and the missing history of [ADR 0020](0020-dashboard-metrics-stream.md). Its separate stream stays.
-
 ## Context
 
-The dashboard shows only the current load, so the operator cannot see what happened before opening it. Proxmox VE answers this with averages and maxima per hour, day, week and month.
+The [task stream](../../openspec/specs/live-updates/spec.md) keeps 64 changes for reconnecting clients; frequent samples would push task events out. Current load alone does not show what happened before the operator opened the dashboard. Proxmox VE answers that with averages and maxima per hour, day, week and month.
 
 ## Decision
 
-Sample for as long as `serve` runs and keep each range in a ring buffer of fixed length. Every slot holds the average and the peak of its interval, or nothing if no reading succeeded. Keep the buffers in memory. A foreground run writes no files.
-
-Once 0.5 installs a service with a state directory, save the buffers to one file there and load them at start.
+- Metrics have their own authenticated event stream. Each event is a complete sample without replay, because a slow or reconnecting client needs the latest reading, not every one. All dashboards share one collector.
+- Sample every two seconds for as long as `serve` runs. Keep five ranges from an hour to a month in ring buffers of fixed length. A slot holds the average and the peak of its interval, or nothing if no reading succeeded. The number of device series is limited.
+- Keep the buffers in memory; a foreground run writes no files. Once 0.5 installs a service with a state directory, save them to one file there and load them at start.
 
 ## Alternatives
 
-- SQLite handles unknown queries and long retention, but these series are fixed and small. It would add a dependency, migrations and a file format to support.
+- One stream for tasks and metrics saves a connection but complicates subscriptions and event IDs.
+- Polling per browser duplicates work.
+- SQLite handles unknown queries and long retention, but these series are fixed and small. It adds a dependency, migrations and a file format.
 - RRDtool does the same job as an external program with its own files.
-- Prometheus or VictoriaMetrics suit several hosts. Exporting to them stays a later option.
+- Prometheus or VictoriaMetrics suit several hosts; exporting to them stays a later option.
 
 ## Consequences
 
-`serve` reads a few files in `/proc` every two seconds even without an open dashboard. Measure that idle cost. A new device or interface gets its series when it appears; limit how many are kept. Until 0.5 a restart loses the history.
+The dashboard holds a second connection. Browsers open about six per host, so hidden tabs close their streams; more than three visible dashboards in one browser still exceed the limit. The stream is not activity under [ADR 0018](0018-visible-panel-activity.md). `serve` reads a few files in `/proc` even without an open dashboard; that idle cost is not measured yet. Until 0.5 a restart loses the history.

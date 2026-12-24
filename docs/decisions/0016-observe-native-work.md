@@ -29,4 +29,4 @@ Running `serve` as root reads events and history directly but makes every web bu
 
 ## Consequences
 
-Initiators stay unknown for SSH and cron work. History depends on journal retention and group membership. A TRIM completed and restarted while Zino was down is indistinguishable from one long TRIM. A scan cancelled and restarted within one second would share an identity. The [0.2 exit test](../../openspec/changes/archive/2026-12-19-add-task-observation/evidence.md#live-updates) passed in the Debian guest.
+Initiators stay unknown for SSH and cron work. History depends on journal retention and group membership. A TRIM completed and restarted while Zino was down is indistinguishable from one long TRIM. A scan cancelled and restarted within one second would share an identity. The guest scenario [`e2e-explorer`](../../tests/vm/README.md#browser-scenarios) proves that two clients find the same scrub again after a restart of `serve`.

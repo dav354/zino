@@ -4,11 +4,11 @@
 
 ## Context
 
-[ADR 0013](0013-foreground-login.md) needs `pam_start`, `pam_authenticate`, `pam_acct_mgmt`, `pam_end` and a conversation callback that answers one password prompt. The [technology choices](../../ARCHITECTURE.md#technology-choices) named `pam` and `pam-client`. Both depend on the `pam-sys` 1.0 alpha, which runs `bindgen` and therefore needs libclang at build time. `pam` 0.8 was last released in 2023 and its default client feature pulls in `users` 0.10, which has three RustSec advisories. `pam-client` 0.5 was last released in 2022. `nonstick` 0.1.2 avoids `bindgen` but is an early release from a single maintainer and also covers the module API we do not need.
+[ADR 0013](0013-foreground-login.md) needs `pam_start`, `pam_authenticate`, `pam_acct_mgmt`, `pam_end` and a conversation callback that answers one password prompt. The crates `pam` and `pam-client` both depend on the `pam-sys` 1.0 alpha, which runs `bindgen` and therefore needs libclang at build time. `pam` 0.8 was last released in 2023 and its default client feature pulls in `users` 0.10, which has three RustSec advisories. `pam-client` 0.5 was last released in 2022. `nonstick` 0.1.2 avoids `bindgen` but is an early release from a single maintainer and also covers the module API we do not need.
 
 ## Decision
 
-Write a private module in `crates/zino` that declares the five Linux-PAM symbols and links `libpam`. Expose one safe function that takes the service, user name and password and returns success or a denial kind. No new crates.
+Write [one module](../../crates/web/src/pam.rs) that declares the five Linux-PAM symbols and links `libpam`. Expose one safe function that takes the service, user name and password and returns success or a denial kind. No new crates.
 
 - Keep every `unsafe` block in that module with a comment on the invariant it relies on. Answer only `PAM_PROMPT_ECHO_OFF`; fail the conversation on any other prompt type or a second password prompt. Allocate replies with `calloc` as PAM requires and never free memory PAM owns.
 - Copy the password into a buffer that is zeroed after `pam_end`, including on error paths.

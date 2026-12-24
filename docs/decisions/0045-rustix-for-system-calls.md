@@ -2,8 +2,6 @@
 
 **Status:** Accepted
 
-Supersedes [ADR 0027](0027-libc-for-system-calls.md).
-
 ## Context
 
 With `libc`, every system call is an `unsafe` block with its own pointers, sizes and `errno` handling. The helper, which runs as root, had eight of them. Most only opened, linked or checked a file.
@@ -19,6 +17,7 @@ Keep `libc` for what `rustix` does not cover: `SO_PEERGROUPS`, `getpwuid_r`, the
 ## Alternatives
 
 - Staying with `libc` avoids a dependency, but leaves each call's pointers and sizes to review.
+- Declaring the functions and constants by hand needs no crate, but a wrong constant fails only on the affected architecture or kernel.
 - `nix` covers similar calls, but wraps more than we need and has changed its API between releases.
 - Setting the file-system IDs through `libc` and checking with `accessat` would answer for root on a kernel or sandbox without `faccessat2`.
 

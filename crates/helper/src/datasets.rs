@@ -1,4 +1,4 @@
-//! One dispatcher for every dataset operation (ADR 0023, ADR 0029).
+//! One dispatcher for every dataset operation (ADR 0022, ADR 0023).
 //!
 //! Each operation lives in its own module and only states what it touches and
 //! what the pool must allow. The checks below run the same way for all of them.

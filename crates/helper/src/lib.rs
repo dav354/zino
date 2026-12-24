@@ -55,7 +55,7 @@ use zino_system::metrics::Device;
 pub trait Root: Send + Sync + 'static {
     fn status(&self) -> impl Future<Output = Run> + Send;
     /// A native write under the write lock. It runs to completion even if the
-    /// helper goes away, and reports only success (ADR 0035).
+    /// helper goes away, and reports only success (ADR 0030).
     fn zpool(&self, args: Vec<String>, lock: &Writing) -> impl Future<Output = bool> + Send;
     /// Like [`Self::zpool`], with an optional passphrase on standard input.
     fn zfs(

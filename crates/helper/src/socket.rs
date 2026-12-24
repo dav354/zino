@@ -107,7 +107,7 @@ const MAX_CONNECTIONS: usize = 16;
 ///
 /// Connections are answered concurrently, but at most one native write runs at
 /// a time on this host (ADR 0030). Stopping drops unfinished answers; a native
-/// write they started keeps running and keeps the lock (ADR 0035), and its
+/// write they started keeps running and keeps the lock (ADR 0030), and its
 /// outcome is then unknown to `serve`.
 pub async fn serve(
     root: &impl Root,

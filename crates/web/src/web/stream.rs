@@ -130,7 +130,7 @@ fn follow(state: Follow) -> Response {
     Sse::new(stream).into_response()
 }
 
-/// Live host load for dashboards. The stream is not session activity (ADR 0020).
+/// Live host load for dashboards. The stream is not session activity (ADR 0037).
 pub(super) async fn api_metrics<R: Runner, V: Verifier>(
     State(app): State<Arc<App<R, V>>>,
     headers: HeaderMap,
