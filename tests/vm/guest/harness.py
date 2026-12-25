@@ -266,7 +266,7 @@ class Drift:
 
     WRITE = re.compile(
         r"> [0-9.:-]+ (zpool (scrub|trim)( -[psc])? -- tank|zpool scrub -e -- worn"
-        r"|zfs (snapshot|set|inherit( -r)?|create .*|clone|rename|destroy( -r)?|rollback( -r)?"
+        r"|zfs (snapshot|set|inherit( -r)?|create( .*)?|clone|rename|destroy( -r)?|rollback( -r)?"
         r"|change-key .*|load-key( -L file:///proc/[0-9]+/fd/[0-9]+)?|unload-key) -- .*)"
     )
     PROPERTY = re.compile(

@@ -279,12 +279,22 @@ op=share.nfs_settings result=settings_refused
     ),
     "smb": Expected(
         writes=lines("""
+zfs create -- tank/media/refused
+zfs set -- acltype=posix tank/media/refused
 zfs set -- acltype=posix tank/media/photos
+zfs create -- tank/media/inbox
+zfs set -- acltype=posix tank/media/inbox
 """),
         properties=lines("""
+> tank/media/refused\tacltype\tposix\tlocal
 > tank/media/photos\tacltype\tposix\tlocal
+> tank/media/inbox\tacltype\tposix\tlocal
 """),
         logged=lines("""
+op=dataset.create dataset=tank/media/refused type=filesystem result=done
+op=dataset.create dataset=tank/media/inbox type=filesystem result=done
+op=share.directory dataset=tank/media/refused result=done
+op=share.directory dataset=tank/media/inbox result=done
 op=share.connections result=done
 op=share.directory dataset=tank/media/photos result=done
 op=share.accounts result=done

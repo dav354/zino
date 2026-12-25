@@ -63,6 +63,33 @@ async function person(page, link, fill) {
   await expect(heading(page)).toContainText("Done:");
 }
 
+// A filesystem that alice may change and bob may read, with its share, in one review.
+async function together(page, name) {
+  await page.goto("/changes/create?dataset=tank/media");
+  await page.locator('[name="name"]').fill(name);
+  await page.getByText("Permissions and shares").click();
+  for (const [account, right] of [
+    ["alice", "write"],
+    ["bob", "read"],
+  ]) {
+    const labels = page
+      .locator("main label")
+      .filter({ hasText: `${account} (` });
+    await labels.locator('select[name^="user:"]').selectOption(right);
+    await page.locator(`[name="access:${account}"]`).selectOption(right);
+  }
+  await page.locator('[name="others_right"]').selectOption("none");
+  await button(page, "Preview creation").click();
+  for (const command of [
+    `zfs create -- tank/media/${name}`,
+    `zfs set -- acltype=posix tank/media/${name}`,
+    "smbcontrol smbd reload-config",
+  ])
+    await expect(page.locator("[data-command]")).toContainText(command);
+  await expect(main(page)).not.toContainText("do not allow it");
+  await button(page, "Apply").click();
+}
+
 // Former versions, Time Machine and guests, each from the second machine.
 async function options(page) {
   const media = "/shares/smb?dataset=tank/media";
@@ -130,6 +157,12 @@ test("each account gets exactly what the review said", async ({ browser }) => {
     "echo 'include = /etc/samba/zino.conf' | sudo tee -a /etc/samba/smb.conf",
   );
   step("include-early");
+  // Samba refuses the share after the filesystem and its permissions are there.
+  await together(page, "refused");
+  await expect(page.getByRole("alert")).toContainText(
+    "Done: the filesystem and the permissions. The SMB share failed:",
+  );
+  await expect(main(page)).toContainText("[global]");
   await page.goto(form);
   await save(page, { alice: "write", bob: "read" });
   await review(page);
@@ -251,6 +284,25 @@ test("each account gets exactly what the review said", async ({ browser }) => {
   ]);
   await page.goto("/shares");
   await button(page, "Remove SMB share photos").click();
+  await button(page, "Review changes").click();
+  await apply(page);
+
+  await together(page, "inbox");
+  await expect(heading(page)).toHaveText(
+    "Done: create filesystem tank/media/inbox",
+  );
+  const { refused, ...inbox } = step("together").cli;
+  expect(inbox).toEqual({
+    alice: { write: true, read: true },
+    bob: { write: false, read: true },
+  });
+  // With an ACL the group bits show its mask.
+  expect(refused.mode).toBe("0o770");
+  expect(refused.acl).toEqual(
+    expect.arrayContaining(["user:alice:rwx", "user:bob:r-x", "other::---"]),
+  );
+  await page.goto("/shares");
+  await button(page, "Remove SMB share inbox").click();
   await button(page, "Review changes").click();
   await apply(page);
 

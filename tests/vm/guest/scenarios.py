@@ -954,8 +954,8 @@ class Smb(Shares):
     def login(user):
         return Path(f"/run/zino-smb-{user}")
 
-    def smb(self, user):
-        return f"smbclient //{self.SERVER}/photos -A {self.login(user)}"
+    def smb(self, user, share="photos"):
+        return f"smbclient //{self.SERVER}/{share} -A {self.login(user)}"
 
     def step_client(self):
         """Read and write as each account."""
@@ -976,6 +976,24 @@ class Smb(Shares):
     def write_there(self, user, name):
         put = f"put /etc/hostname {name}"
         return self.client([*words(self.smb(user)), "-c", put])["exit"]
+
+    def step_together(self):
+        """The share made with its filesystem, and the filesystem whose share was refused."""
+        (MEDIA / "inbox/file").write_text("inbox\n")
+        self.cli = {}
+        for user in self.USERS:
+            smb = words(self.smb(user, "inbox"))
+            read = self.client([*smb, "-c", "get file -"])
+            written = self.client([*smb, "-c", f"put /etc/hostname by-{user}"])
+            self.cli[user] = {
+                "read": read["exit"] == 0 and "inbox" in read["out"].splitlines(),
+                "write": written["exit"] == 0,
+            }
+        refused = MEDIA / "refused"
+        self.cli["refused"] = {
+            "mode": oct(refused.stat().st_mode & 0o7777),
+            "acl": output(f"getfacl -cp {refused}").split(),
+        }
 
     def step_former(self):
         """A changed and a deleted file, both in a snapshot named after its time."""
