@@ -546,6 +546,15 @@ mod tests {
             let info = format!("address: \"10.0.{high}.{low}:7\"\nminor version: 2\n");
             std::fs::write(at.join("info"), info).unwrap();
         };
+        // Root reads it anyway.
+        if !rustix::process::geteuid().is_root() {
+            let allow = |mode| {
+                std::fs::set_permissions(&clients, Permissions::from_mode(mode)).unwrap();
+            };
+            allow(0);
+            assert_eq!(nfs_server(&dir), Err(ReadError::Denied));
+            allow(0o700);
+        }
         connect(1);
         let server = nfs_server(&dir).unwrap();
         assert_eq!((server.settings.threads, server.more), (16, false));

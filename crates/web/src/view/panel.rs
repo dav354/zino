@@ -354,7 +354,31 @@ impl Panel {
 
 #[cfg(test)]
 mod tests {
-    use super::brief;
+    use super::*;
+
+    #[test]
+    fn running_work_says_how_long_it_takes_if_that_is_known() {
+        let operation = Operation {
+            id: "1".into(),
+            label: "Scrub tank".into(),
+            target: "tank".into(),
+            account: "alice".into(),
+            starts: None,
+            outcome: task::Outcome::Running,
+            note: String::new(),
+            started_at: None,
+            ended_at: None,
+        };
+        for (remaining, text) in [
+            ("2 h 3 min", "running, 2 h 3 min left"),
+            (UNKNOWN, "running"),
+            ("", "running"),
+        ] {
+            let mut row = TaskRow::from(&operation);
+            row.remaining = remaining.into();
+            assert_eq!(row.outcome(SystemTime::now(), false), text);
+        }
+    }
 
     #[test]
     fn a_task_does_not_repeat_its_target() {

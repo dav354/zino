@@ -539,6 +539,30 @@ mod tests {
     }
 
     #[test]
+    fn one_temperature_is_no_range() {
+        let disk = |guid: &str| serde_json::json!({ "name": guid, "guid": guid, "vdev_type": "disk", "state": "ONLINE", "path": "/dev/x" });
+        let root: Vdev = serde_json::from_value(serde_json::json!({
+            "name": "tank", "guid": "1", "vdev_type": "root", "state": "ONLINE",
+            "vdevs": { "2": disk("2"), "3": disk("3") },
+        }))
+        .unwrap();
+        for (known, text) in [
+            (&[][..], ""),
+            (&[(2, 31)], "31 °C"),
+            (&[(2, 31), (3, 31)], "31 °C"),
+            (&[(2, 44), (3, 31)], "31 to 44 °C"),
+            (&[(4, 31)], ""),
+        ] {
+            let celsius = known.iter().copied().collect();
+            let heat = Heat {
+                celsius,
+                reading: false,
+            };
+            assert_eq!(heat.range(&root), text);
+        }
+    }
+
+    #[test]
     fn only_open_devices_are_looked_up_and_a_spare_is_no_problem() {
         let leaf = |name: &str, state: &str| {
             serde_json::json!({

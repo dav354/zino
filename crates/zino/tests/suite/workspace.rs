@@ -1171,6 +1171,8 @@ async fn temperatures_follow_the_page_and_ask_each_disk_once() {
     assert!(pool.contains(r#"data-temperatures="false""#));
     assert!(row(&pool, "sda").contains("38 °C") && !row(&pool, "sdb").contains("°C"));
     assert!(pool.contains("36 to 44 °C"));
+    assert!(pool.contains("1 spare ready"));
+    assert!(pool.contains(r#"data-disks="nvme0n1 "#));
     let (_, dashboard) = site.get("/").await;
     assert!(dashboard.contains("36 to 44 °C"));
     celsius(&site).await;
@@ -1230,7 +1232,14 @@ async fn the_dashboard_says_how_many_disks_may_fail() {
         "{problem}"
     );
     // System, kernel and uptime come from the host that runs the test.
-    assert!(between(&page, "data-about>", "<").contains("OpenZFS "));
+    let about = between(&page, "data-about>", "<");
+    assert!(about.contains("OpenZFS "));
+    let up = std::fs::read_to_string("/proc/uptime").unwrap();
+    let days = up.split('.').next().unwrap().parse::<u64>().unwrap() / 86400;
+    assert!(
+        days == 0 || about.contains(&format!("up {days} day")),
+        "{about}"
+    );
 }
 
 #[tokio::test]

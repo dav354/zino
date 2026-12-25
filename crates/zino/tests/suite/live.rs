@@ -144,6 +144,8 @@ async fn the_task_list_reports_a_scrub_started_over_ssh() {
     assert!(body["error"].is_null());
     // A running scrub could belong to a unit, so units are read once.
     assert_eq!(recorder.calls(), [Query::TaskStatus, Query::TaskUnits]);
+    let (_, page) = text(&router, "/pools/tank", Some(&cookie)).await;
+    assert!(page.contains(r#"data-field="started"><time "#));
 }
 
 #[tokio::test]
@@ -206,6 +208,15 @@ async fn history_lists_zed_and_unit_lines_newest_first() {
     let finish = page.find("class=scrub_finish").unwrap();
     let start = page.find("class=scrub_start").unwrap();
     assert!(finish < start, "newest first");
+    let entry = entries
+        .iter()
+        .find(|e| e["class"] == "scrub_finish")
+        .unwrap();
+    let time = entry["time"].as_str().unwrap();
+    assert!(
+        page.contains(&format!(r#"<time datetime="{time}""#)),
+        "{time}"
+    );
 }
 
 #[tokio::test]
@@ -683,6 +694,21 @@ async fn metrics_need_a_session_but_are_measured_without_one() {
     assert_eq!(arc.len(), 120);
     assert!(arc[119].is_number() || arc[118].is_number());
     assert_eq!(arc[0], Value::Null, "nothing before the start");
+    // Devices only on request: all, or those with these names.
+    for (query, wanted) in [
+        ("", false),
+        ("?devices", true),
+        ("?devices=", true),
+        ("?devices=vda", true),
+        ("?devices=other", false),
+        ("?other=vda", false),
+    ] {
+        let (_, body) = text(&router, &format!("{history}{query}"), Some(&cookie)).await;
+        let body: Value = serde_json::from_str(&body).unwrap();
+        let series = body["series"].as_object().unwrap();
+        let found = series.keys().any(|name| name.contains(':'));
+        assert_eq!(found, wanted, "{query}: {:?}", series.keys());
+    }
     let since = body["since"].as_u64().unwrap();
     assert!(since.abs_diff(body["end"].as_u64().unwrap()) < 60);
     for range in ["year", "Hour"] {
