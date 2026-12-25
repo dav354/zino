@@ -276,8 +276,8 @@ class Drift:
         r"|> tank/media/private\tkeylocation\t.*"
     )
     FEATURE = re.compile(
-        r"< tank\tfeature@(livelist|encryption|large_blocks)\tenabled\tlocal"
-        r"|> tank\tfeature@(livelist|encryption|large_blocks)\tactive\tlocal"
+        r"< tank\tfeature@(livelist|encryption|large_blocks|physical_rewrite)\tenabled\tlocal"
+        r"|> tank\tfeature@(livelist|encryption|large_blocks|physical_rewrite)\tactive\tlocal"
     )
     # The last one follows the intent log, not a command.
     ACCOUNTING = re.compile(

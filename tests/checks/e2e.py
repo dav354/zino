@@ -21,6 +21,8 @@ class Expected:
     writes: list = field(default_factory=list)
     properties: list = field(default_factory=list)
     features: list = field(default_factory=list)
+    # Only where OpenZFS has them, from 2.4 on.
+    newer: list = field(default_factory=list)
     logged: list = field(default_factory=list)
     # Entries whose number matters.
     counted: dict = field(default_factory=dict)
@@ -219,6 +221,7 @@ zfs set -- compression=zstd tank/media/library
 > tank/media/library\tcompression\tzstd\tlocal
 """),
         features=activated("feature@large_blocks"),
+        newer=activated("feature@physical_rewrite"),
         logged=lines("""
 job dataset=tank/media/library result=in_use
 job dataset=tank/media/library result=stopped
@@ -345,7 +348,8 @@ def check_report(report, expected):
         equal([command(line) for line in report["allowed_writes"]], expected.writes)
         changed = [unnumbered(line) for line in report["allowed_properties"]]
         equal(changed, expected.properties)
-        equal(report["allowed_features"], expected.features)
+        features = [f for f in report["allowed_features"] if f not in expected.newer]
+        equal(features, expected.features)
 
     with expect("no watched file changed"):
         equal(report["changed_files"], [])
