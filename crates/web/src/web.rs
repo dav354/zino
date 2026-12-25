@@ -23,6 +23,7 @@ use crate::live::{self, Hub};
 use crate::locked;
 use crate::messages::Kind;
 use crate::pam::{self, Account, LoginError, Password};
+use crate::server::read_body;
 use crate::session::{IDLE, LIFETIME, Sessions};
 use crate::view::dataset::Selection;
 use crate::view::pool::Heat;
@@ -499,6 +500,7 @@ pub fn router<R: Runner, V: Verifier>(app: Arc<App<R, V>>) -> Router {
         .merge(assets::routes())
         .with_state(app);
     routes
+        .layer(middleware::from_fn(read_body))
         // A selection of snapshots may fill a helper request.
         .layer(DefaultBodyLimit::max(MAX_REQUEST))
         .layer(middleware::from_fn_with_state(port, guard))

@@ -941,6 +941,27 @@ async fn foreign_hosts_and_origins_are_refused() {
     );
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_body_that_never_comes_ends_the_request() {
+    let h = Harness::new(ok(LIST));
+    for (host, status) in [
+        (HOST, StatusCode::REQUEST_TIMEOUT),
+        // Refused without waiting for it.
+        ("evil.example", StatusCode::MISDIRECTED_REQUEST),
+    ] {
+        let begin = tokio::time::Instant::now();
+        let mut silent = request(Method::POST, "/login", None, None);
+        silent
+            .headers_mut()
+            .insert(header::HOST, host.parse().unwrap());
+        let nothing = futures_util::stream::pending::<Result<Vec<u8>, std::io::Error>>();
+        *silent.body_mut() = Body::from_stream(nothing);
+        assert_eq!(h.send(silent).await.status, status);
+        let waited = begin.elapsed() >= Duration::from_secs(30);
+        assert_eq!(waited, host == HOST, "{host}");
+    }
+}
+
 #[tokio::test]
 async fn logout_ends_the_session() {
     let h = Harness::new(ok(LIST));
