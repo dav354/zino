@@ -52,16 +52,26 @@
 </div>
 {% endif %} {% for note in notes %}
 <p role="alert">{{ note }}</p>
-{% endfor %} {% if rows.is_empty() %}
+{% endfor %} {% for problem in problems %}
+<p class="problem" data-problem>
+  <strong>{{ problem.title }}</strong>
+  <span>Clients can see and fill the directory where the dataset belongs.</span>
+  <a href="{{ problem.href }}">Open dataset</a>
+</p>
+{% endfor %} {% if groups.is_empty() %}
 <p>{{ empty }}</p>
-{% else %}
-<table data-sortable data-section="shares" hx-boost="true">
+{% endif %} {% for (title, rows) in groups %} {% if !title.is_empty() %}
+<h2>{{ title }}</h2>
+{% endif %}
+<table data-sortable data-section="shares{{ title }}" hx-boost="true">
   <thead>
     <tr>
       <th>Path</th>
+      {% if title.is_empty() %}
       <th>Type</th>
+      {% endif %} {% if *title != "NFS" %}
       <th>Name</th>
-      {% if datasets %}
+      {% endif %} {% if datasets %}
       <th>Dataset</th>
       {% endif %}
       <th>Access</th>
@@ -79,9 +89,11 @@
         {% for part in row.path.split_inclusive('/') %}{{ part }}<wbr />{%
         endfor %}
       </td>
+      {% if title.is_empty() %}
       <td>{{ row.protocol }}</td>
+      {% endif %} {% if *title != "NFS" %}
       <td>{{ row.name }}</td>
-      {% if datasets %}
+      {% endif %} {% if datasets %}
       <td>
         {% if let Some((name, href)) = row.dataset %}<a href="{{ href }}"
           >{% for part in name.split_inclusive('/') %}{{ part }}<wbr />{% endfor
@@ -144,6 +156,6 @@
     {% endfor %}
   </tbody>
 </table>
-{% endif %} {% if let Some(denied) = denied %}
+{% endfor %} {% if let Some(denied) = denied %}
 <p class="hint">{{ denied }}</p>
 {% endif %}

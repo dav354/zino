@@ -26,7 +26,7 @@ impl Site {
     async fn smb_row(&self, name: &str) -> Option<Vec<String>> {
         let (_, page) = self.get("/shares").await;
         let mut rows = page.split("<tr>").map(cells);
-        rows.find(|row| row.get(2).is_some_and(|cell| cell == name))
+        rows.find(|row| row.get(1).is_some_and(|cell| cell == name))
     }
 }
 
@@ -92,12 +92,11 @@ async fn a_new_share_goes_through_form_draft_and_review() {
     assert_eq!(status, StatusCode::OK, "{done}");
     assert!(!site.drafts().await);
     let row = site.smb_row("Files").await.unwrap();
-    assert_eq!(row[1], "SMB");
     let taken = taken.replace("films", "files");
     let (status, _) = site.post("/shares/smb", &taken).await;
     assert_eq!(status, StatusCode::CONFLICT);
     assert_eq!(
-        row[4..7],
+        row[3..6],
         ["@family (read), alex (write)", "Zino", "Active"]
     );
 }
@@ -345,7 +344,7 @@ async fn guests_versions_and_mac_clients_come_with_their_consequences() {
     assert_eq!(status, StatusCode::OK, "{done}");
     let row = site.smb_row("vault").await.unwrap();
     assert_eq!(
-        row[4],
+        row[3],
         "guests (read), all SMB accounts (read), kim (write)"
     );
 

@@ -18,43 +18,56 @@ async fn shares_name_their_origin_access_and_state() {
     let site = Site::open().await;
     let (status, page) = site.get("/shares").await;
     assert_eq!(status, StatusCode::OK);
-    let table = page.split(r#"data-section="shares""#).nth(1).unwrap();
-    let table = table.split("</table>").next().unwrap();
-    let rows: Vec<_> = table.split("<tr>").skip(2).map(cells).collect();
+    let rows: Vec<_> = ["SMB", "NFS"]
+        .iter()
+        .flat_map(|kind| {
+            let table = page
+                .split(&format!(r#"data-section="shares{kind}""#))
+                .nth(1);
+            let table = table.unwrap().split("</table>").next().unwrap();
+            table.split("<tr>").skip(2).map(cells).collect::<Vec<_>>()
+        })
+        .collect();
     let row = |path: &str| rows.iter().find(|row| row[0] == path).unwrap();
     for (path, rest) in [
         (
             "/srv/media/exchange",
-            "NFS||demo-media/exchange|10.20.0.0/24 (write)|exportfs|Active until a restart",
+            "demo-media/exchange|10.20.0.0/24 (write)|exportfs|Active until a restart",
         ),
         (
             "/srv/media/library/films",
-            "NFS||demo-media/library/films|10.20.0.0/24 (read)|/etc/exports|Active",
+            "demo-media/library/films|10.20.0.0/24 (read)|/etc/exports|Active",
         ),
         (
             "/srv/media/library/music",
-            "SMB|music|demo-media/library/music|guests (read), all SMB accounts (read)|smb.conf|Active",
+            "music|demo-media/library/music|guests (read), all SMB accounts (read)|smb.conf|Active",
         ),
         (
             "/srv/media/library/series",
-            "NFS||demo-media/library/series|10.20.0.0/24 (read)|sharenfs|Active",
+            "demo-media/library/series|10.20.0.0/24 (read)|sharenfs|Active",
         ),
         (
             "/srv/media/photos",
-            "SMB|photos|demo-media/photos|alex (write), kim (read)|smb.conf|Active",
+            "photos|demo-media/photos|alex (write), kim (read)|smb.conf|Active",
         ),
         (
             "/srv/media/private",
-            "SMB|private|demo-media/private|kim (write)|smb.conf|Not mounted, directory exposed",
+            "private|demo-media/private|kim (write)|smb.conf|Not mounted, directory exposed",
         ),
         (
             "/srv/media/projects",
-            "NFS||demo-media/projects|10.20.0.15 (write)|/etc/exports|Not active",
+            "demo-media/projects|10.20.0.15 (write)|/etc/exports|Not active",
         ),
     ] {
         assert_eq!(row(path)[1..].join("|"), rest, "{path}");
     }
     assert_eq!(rows.len(), 7);
+    // What needs attention comes first.
+    let problem = page
+        .find("demo-media/private is shared but not mounted")
+        .unwrap();
+    assert!(problem < page.find("<table").unwrap());
+    assert_eq!(page.matches("data-problem").count(), 1);
     assert!(page.contains(r#"href="/shares" aria-current="page""#));
 }
 
@@ -90,7 +103,7 @@ async fn a_failed_source_hides_no_other_shares() {
     let (status, page) = site.get("/shares").await;
     assert_eq!(status, StatusCode::OK);
     assert!(page.contains("Could not read the Samba configuration"));
-    assert!(page.contains("<td>NFS</td>") && !page.contains("<td>SMB</td>"));
+    assert!(page.contains("sharesNFS") && !page.contains("sharesSMB"));
 }
 
 #[tokio::test]
