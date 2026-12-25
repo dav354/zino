@@ -57,7 +57,7 @@ Playwright runs on the host and signs in as `alice`. It changes the guest only t
 
 After every step the guest compares pool history, pool properties, local dataset properties and files below `/etc`, `/home/alice` and `/usr/local` with the state before. Only the exact expected commands and changes may appear. `strace` counts outgoing IP connections of `serve` after its listener opened, not before. A report that contains a generated password is withheld.
 
-Fixtures only, because no guest can show it: a single failed query, different tool and module versions, a counter reset, `smartctl` on a real disk, OpenZFS 2.4 features such as default quotas and `zfs rewrite -P`, and a RAIDZ expansion. The guest is driven only by Chromium. Screen readers, forced colors and real browser zoom were not tested.
+Fixtures only, because no guest can show it: a single failed query, different tool and module versions, a counter reset, `smartctl` on a real disk, OpenZFS 2.4 features such as default quotas and `zfs rewrite -P`, and a RAIDZ expansion. The space of single snapshots is not compared with a guest either. No Mac used a share, no account source besides the local files was present, and a running change of permissions was stopped only in fixtures. An export made together with its filesystem ran only on the invented NAS. The guest is driven only by Chromium. Screen readers, forced colors and real browser zoom were not tested.
 
 ## Renew a fixture
 
@@ -135,6 +135,42 @@ The [spec](../../openspec/specs/dataset-lifecycle/spec.md) builds on these.
 - **Creation:** a `-b 16K` volume reports its block size as default, because 16K is the default.
 - **Encryption:** `create`, `load-key` and `change-key` read a passphrase from standard input without a terminal or confirmation. Fewer than 8 characters exit 1, a wrong one 255. A mounted key cannot be unloaded. History and journal never contained the passphrase.
 - **Restore:** a snapshot below `.zfs/snapshot` is its own mount, so `RESOLVE_NO_XDEV` on a path through it fails with `EXDEV`. Below the opened snapshot all flags work: a symlink gives `ELOOP`, `..` and another mount `EXDEV`. `O_TMPFILE` with `linkat` works and returns `EEXIST` for a taken name.
+
+### Shares
+
+Measured on 2026-12-24 with Samba 4.22.11 and nfs-utils 2.8.3, partly with a second machine. The [spec](../../openspec/specs/network-shares/spec.md) builds on these.
+
+- **Unmounted filesystem:** SMB and NFS serve the empty directory below it, unless `root preexec` runs `mountpoint -q` or the export has the option `mountpoint`. Both work again after mounting. On Debian 13, Ubuntu 26.04 and Proxmox VE 9.3 a second machine got the same access before and after a reboot, from files in the form that Zino writes and without Zino installed.
+- **Reading:** `testparm -s` and `/var/lib/nfs/etab` need no root. `exportfs -s` without root prints nothing and exits 0. Samba accounts and connections and `/proc/fs/nfsd/clients` need root. The latter lists no client with NFS 3, and one with 4.0 stays for a while after it unmounted.
+- **Checking Samba:** `testparm` exits 0 for an unknown parameter or a missing path, so compare what it prints. After a wrong value a reload has no effect and the next start fails. The same share name in two files is merged silently. An unknown module hides its share behind "bad network name".
+- **Include:** in the middle of `[global]` it takes the global lines after it into its last share. At the end of `smb.conf` it changes nothing else, and its file may be missing.
+- **SMB clients** keep their access after a share changed or ended until `smbcontrol smbd close-share`, and after their entry was disabled or got a new password.
+- **New files over SMB** can be written only by their owner, because `create mask` limits the ACL mask. `inherit permissions = yes` takes the permissions of the directory instead.
+- **Passwords:** `smbpasswd -s` as root accepts an empty one and ignores the minimum length. More than 254 bytes fail. `-a` also enables a disabled entry. The Linux password stays, even with `unix password sync`.
+- **`exportfs`** cannot check a file without applying it, and its exit status proves nothing: a name it cannot resolve is skipped with 0, a missing path gives 1 although the others load. `-ra` also activates what others saved, and fills `etab` while the server is stopped; `/proc/net/rpc/nfsd` then counts 0 threads. Of two entries for one path and client the server ignores one. With `sharenfs` in use, OpenZFS reloads every export when it unmounts a filesystem. Debian comes without `/etc/exports.d`.
+- **Descendants** look like empty directories to NFS clients without `crossmnt`.
+- **`setuid=off`** works at once on a mounted filesystem. Mounted children show the inherited value, but still run setuid programs until they are mounted again.
+- **Busy filesystem:** on Linux 7.0 the NFS server sometimes keeps one busy without a client. Only restarting the server helps.
+- **NFS settings:** files in `/etc/nfs.conf.d` count after `/etc/nfs.conf`, the last name wins. Only a restart applies versions and threads, a reload does not. `vers4=n` decides only about 4.0, 4.1 and 4.2 where no file names them. Without any version the server does not start.
+- **NFS restart:** it takes under a second. Clients with NFS 3 and 4.2 went on writing, one with 4.0 stood still for 102 seconds. systemd refuses the sixth start within ten seconds, for `nfs-mountd`, `nfs-idmapd` and `zfs-share` too.
+- **Previous Versions:** `shadow_copy2` works with `snapdir=hidden` and refuses to write. It reads the time from the name, with one pattern per share. Files in a mounted child list versions, but none opens, even with `crossmountpoints`.
+- **Mac clients:** `testparm` warns if only some shares use `fruit`. Samba announces a Time Machine target as `_adisk._tcp` while `avahi-daemon` runs. `e2e-smb` only prints that announcement, and nothing filled a target up to its limit.
+- **Guests:** with Debian's `map to guest = Bad User` an unknown name becomes a guest, while a wrong password of a known one is refused.
+
+### Mountpoints
+
+- `zfs set mountpoint` fails while a file of the filesystem or a child is in use, and then nothing has moved. Children with an inherited mountpoint move along. The old directory is removed.
+- OpenZFS mounts over a directory with contents, follows symlinks, accepts `..`, gives two filesystems the same path and creates missing parents as root with mode 0755. The helper checks all of that itself.
+
+### Permissions and accounts
+
+Measured with acl 2.3.2. The [spec](../../openspec/specs/file-access/spec.md) builds on these.
+
+- `acltype` is `off` by default, and reading or writing an ACL then fails with "Operation not supported". `posix` works at once on a mounted filesystem, and children inherit it. Back at `off` the entries stay on disk but are ignored.
+- Only the default ACL of a directory reaches new files; existing ones keep their permissions.
+- `chmod` on a directory with an ACL changes its mask, and so what every named entry may do. With an empty mask Linux skips the ACL.
+- `setfacl -R` walks into mounted children.
+- `useradd -M -s /usr/sbin/nologin -U NAME` creates a locked account. `gpasswd -a` succeeds also for an existing member.
 
 ## Probe pools and disks by hand
 
