@@ -84,6 +84,8 @@ impl Step {
 pub(crate) struct Edit {
     pub(crate) action: &'static str,
     pub(crate) fields: Vec<(&'static str, String)>,
+    /// Those with a name of their own.
+    pub(crate) further: Vec<(String, String)>,
 }
 
 impl Outcome {

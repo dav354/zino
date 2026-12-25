@@ -8,7 +8,7 @@ use axum::http::StatusCode;
 use axum::response::Response;
 use serde::Deserialize;
 
-use super::{Ask, DatasetQuery, form_problem, present};
+use super::{Ask, DatasetQuery, form_problem, named, present};
 use crate::view::field::Problem as FormProblem;
 use crate::view::share_forms::{self, DirectoryForm};
 use crate::view::{Frame, Outcome, Step};
@@ -84,38 +84,48 @@ impl TryFrom<BTreeMap<String, String>> for SubmittedPermissions {
     type Error = &'static str;
 
     fn try_from(mut fields: BTreeMap<String, String>) -> Result<Self, Self::Error> {
-        let keep_group = match fields.remove("keep_group").as_deref() {
-            None => 0,
-            Some("on") => 0o2000,
-            Some(_) => return Err("not a checkbox"),
-        };
-        let mut take = |name| fields.remove(name).ok_or("a field is missing");
-        let dataset = take("dataset")?;
-        let number = |text: String| text.parse().map_err(|_| "not a number");
-        let (uid, gid) = (number(take("owner")?)?, number(take("group")?)?);
-        let bits = |text: &str| right(text).map(u32::from).ok_or("unknown right");
-        let (group, others) = (bits(&take("group_right")?)?, bits(&take("others_right")?)?);
-        let (mut users, mut groups) = (BTreeMap::new(), BTreeMap::new());
-        for (field, value) in fields {
-            let (kind, id) = field.split_once(':').ok_or("unknown field")?;
-            let entries = match kind {
-                "user" => &mut users,
-                "group" => &mut groups,
-                _ => return Err("unknown field"),
-            };
-            let id: u32 = number(id.into())?;
+        let dataset = fields.remove("dataset").ok_or("a field is missing")?;
+        let wanted = permissions(&mut fields)?;
+        match fields.is_empty() {
+            true => Ok(Self { dataset, wanted }),
+            false => Err("unknown field"),
+        }
+    }
+}
+
+/// Take the permissions out of the fields of a form.
+pub(in crate::web) fn permissions(
+    fields: &mut BTreeMap<String, String>,
+) -> Result<Permissions, &'static str> {
+    let keep_group = match fields.remove("keep_group").as_deref() {
+        None => 0,
+        Some("on") => 0o2000,
+        Some(_) => return Err("not a checkbox"),
+    };
+    let mut take = |name| fields.remove(name).ok_or("a field is missing");
+    let number = |text: &str| text.parse().map_err(|_| "not a number");
+    let (uid, gid) = (number(&take("owner")?)?, number(&take("group")?)?);
+    let bits = |text: &str| right(text).map(u32::from).ok_or("unknown right");
+    let (group, others) = (bits(&take("group_right")?)?, bits(&take("others_right")?)?);
+    let mut entries = |kind| {
+        let mut entries = BTreeMap::new();
+        for (id, value) in named(fields, kind) {
+            let id: u32 = number(&id)?;
             if !value.is_empty() {
                 entries.insert(id, right(&value).ok_or("unknown right")?);
             }
         }
-        // It would never count.
-        users.remove(&uid);
-        let mode = keep_group | 0o700 | group << 3 | others;
-        Ok(Self {
-            dataset,
-            wanted: Permissions::granting(Owner { uid, gid, mode }, users, groups),
-        })
-    }
+        Ok::<_, &str>(entries)
+    };
+    let (mut users, groups) = (entries("user:")?, entries("group:")?);
+    // It would never count.
+    users.remove(&uid);
+    let mode = keep_group | 0o700 | group << 3 | others;
+    Ok(Permissions::granting(
+        Owner { uid, gid, mode },
+        users,
+        groups,
+    ))
 }
 
 pub(in crate::web) async fn preview_directory<R: Runner, V: Verifier>(

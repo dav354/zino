@@ -1,11 +1,12 @@
 //! Render reviews and Apply results of dataset changes from the plan service.
 
+use super::sharing::{self, Planned};
 use crate::messages::{Kind, problem};
 use crate::preview::{self, Preview, Refusal, Work};
 use crate::view::{Outcome, Step};
 use crate::web::auth::WriteSession;
 use crate::web::{App, ValidForm, Verifier};
-use crate::workflow::{self, Problem, datasets as flow, plans::Taken};
+use crate::workflow::{self, Problem, datasets as flow, plans::Taken, sharing as follow};
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::Response;
@@ -52,6 +53,15 @@ pub(in crate::web) fn applying(work: &Work) -> Outcome {
     outcome
 }
 
+/// The same with everything that the form had.
+fn applying_all(pending: &flow::Pending) -> Outcome {
+    let mut outcome = applying(&pending.work);
+    if let Some((_, wishes)) = &pending.further {
+        sharing::keep(wishes, &mut outcome);
+    }
+    outcome
+}
+
 /// The result page of an applied plan.
 pub(in crate::web) fn done(mut outcome: Outcome, work: &Work, message: String) -> Outcome {
     outcome.heading = match work {
@@ -88,7 +98,7 @@ pub(super) async fn review_granted<R: Runner, V: Verifier>(
     grant: Option<Grant>,
 ) -> Response {
     match prepare(&app.runner, planned).await {
-        Ok(prepared) => present(app, session, dataset, prepared, notice, grant).await,
+        Ok(prepared) => present(app, session, dataset, prepared, notice, grant, None).await,
         Err(refusal) => {
             let outcome = Outcome::dataset(dataset, refusal.heading.clone());
             let problem = Problem::Planning(refusal);
@@ -105,8 +115,12 @@ pub(super) async fn present<R: Runner, V: Verifier>(
     (work, preview): (Work, Preview),
     notice: Option<Problem>,
     grant: Option<Grant>,
+    further: Option<Planned>,
 ) -> Response {
     let mut outcome = reviewed(&work, preview);
+    if let Some(further) = &further {
+        further.describe(app, session, &mut outcome).await;
+    }
     let kind = work.kind();
     let grant = match grant {
         Some(grant) => grant,
@@ -118,7 +132,8 @@ pub(super) async fn present<R: Runner, V: Verifier>(
             Err(page) => return page,
         },
     };
-    match flow::store(&app.changes, &session.token, work, grant) {
+    let further = further.map(|planned| (planned.further, planned.wishes));
+    match flow::store(&app.changes, &session.token, work, grant, further) {
         Ok(plan) => outcome.plan = Some(plan),
         Err(problem) => {
             return app
@@ -162,7 +177,7 @@ async fn run<R: Runner, V: Verifier>(
         Taken::Ready(pending) => pending,
         Taken::Expired(pending) => {
             let work = &pending.work;
-            let outcome = applying(work);
+            let outcome = applying_all(&pending);
             return app
                 .refuse(
                     shape,
@@ -193,7 +208,15 @@ async fn run<R: Runner, V: Verifier>(
     };
     let work = &pending.work;
     let dataset = work.dataset().to_owned();
-    let mut outcome = applying(work);
+    let mut outcome = applying_all(&pending);
+    if pending.further.as_ref().is_some_and(|(_, w)| w.shares())
+        && let Err(waiting) = follow::waiting(&app.draft)
+    {
+        let problem = Problem::Changed(Some(waiting));
+        return app
+            .refuse(shape, outcome, &problem, work.kind(), &dataset)
+            .await;
+    }
     let passphrase = match flow::passphrase(work, form.passphrase, form.repeat_passphrase) {
         Ok(passphrase) => passphrase,
         Err(wrong) => {
@@ -239,6 +262,23 @@ async fn run<R: Runner, V: Verifier>(
         }
         _ => problem,
     });
+    if let (Work::Create { plan, .. }, Some((further, _))) = (work, &pending.further) {
+        applied.result = match applied.result {
+            Ok(()) => {
+                // The same form again would only find the name taken.
+                outcome.edit = None;
+                outcome.created = Some(plan.name.clone());
+                let mut ran = further.run(&app.runner, socket, &plan.name).await;
+                if let Some(Payload::Refused(refused)) = ran.evidence.pop() {
+                    outcome.state_title = "Not accepted";
+                    outcome.state = refused;
+                }
+                ran.result
+            }
+            Err(problem) if applied.sent => Err(further.stopped(0, problem)),
+            Err(problem) => Err(problem),
+        };
+    }
     let (state, note) = problem::outcome(applied.result.as_ref(), work.kind(), &dataset);
     if let Some(job) = applied.evidence.iter().find_map(started) {
         app.show(job);
@@ -288,6 +328,9 @@ async fn run<R: Runner, V: Verifier>(
         }
         [.., Payload::Job(_)] => {
             "The work goes on in the background. The task panel follows it.".into()
+        }
+        _ if pending.further.is_some() => {
+            "The helper ran each step and read the result back.".into()
         }
         [_, _, ..] => "The helper ran each command and read the result back.".into(),
         _ => "The helper ran the command and read the result back.".into(),

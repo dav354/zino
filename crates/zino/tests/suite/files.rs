@@ -202,7 +202,7 @@ async fn the_snapshot_is_named_if_the_files_cannot_follow() {
     let wanted = format!("{form}&snapshot=on");
     let (_, page) = site.apply("/changes/permissions", &wanted).await;
     assert!(page.contains("Changed: the snapshot."), "{page}");
-    assert!(page.contains("the permissions of the files failed"));
+    assert!(page.contains("The permissions of the files failed"));
 
     // Without the snapshot nothing else begins.
     let site = Site::open(Trouble {

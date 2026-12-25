@@ -6,6 +6,7 @@ mod nfsd;
 mod permissions;
 mod samba;
 mod shares;
+mod together;
 
 use std::sync::Arc;
 

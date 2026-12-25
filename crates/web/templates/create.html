@@ -67,7 +67,17 @@
     <span>Encrypt with a new passphrase</span>
     <small>Apply asks for it. Without it the data is lost.</small></label
   >
-  {% endif %} {% if open %}
+  {% endif %} {% if let Some(sharing) = sharing %} {% if sharing.open %}
+  <details open>
+    <summary>Permissions and shares</summary>
+    {% include "sharing.html" %}
+  </details>
+  {% else %}
+  <details>
+    <summary>Permissions and shares</summary>
+    {% include "sharing.html" %}
+  </details>
+  {% endif %} {% endif %} {% if open %}
   <details open>
     <summary>Advanced</summary>
     {% include "advanced.html" %}

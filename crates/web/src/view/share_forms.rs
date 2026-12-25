@@ -10,12 +10,15 @@ use super::field::{Choice, Problem, listed};
 use super::nav::{Branch, nav};
 use super::{Frame, Step, page};
 use crate::workflow::accounts::{Accounts, access_name};
+use crate::workflow::sharing::{Wishes, fresh};
 use zino_core::accounts::Names;
 use zino_core::acl::{Acl, Permissions, bits};
 use zino_core::change::Owner;
 use zino_core::dataset::Snapshots;
 use zino_core::discovery::Discovery;
-use zino_core::share::{Access, Export, Offer, Removal, SAMBA, SmbShare, Takeover, Versions};
+use zino_core::share::{
+    Access, Export, Offer, Removal, SAMBA, Servers, SmbShare, Takeover, Versions,
+};
 
 /// A box to tick with its consequence.
 struct Check {
@@ -68,8 +71,8 @@ impl<T> From<Takeover<T>> for Foreign {
 pub(crate) struct ExportForm {
     dataset: String,
     path: String,
-    write: String,
-    read: String,
+    pub(super) write: String,
+    pub(super) read: String,
     checks: Vec<Check>,
     foreign: Option<Foreign>,
     problem: Option<Problem>,
@@ -130,20 +133,20 @@ impl ExportForm {
     }
 }
 
-struct AccountRow {
-    who: String,
-    label: String,
-    rights: Vec<Choice>,
+pub(super) struct AccountRow {
+    pub(super) who: String,
+    pub(super) label: String,
+    pub(super) rights: Vec<Choice>,
 }
 
 pub(crate) struct SmbForm {
     dataset: String,
     /// The name before the change; empty for a new share.
     share: String,
-    name: String,
+    pub(super) name: String,
     path: String,
-    accounts: Vec<AccountRow>,
-    guests: Vec<Choice>,
+    pub(super) accounts: Vec<AccountRow>,
+    pub(super) guests: Vec<Choice>,
     versions: Vec<Choice>,
     versions_hint: String,
     mac: Check,
@@ -307,12 +310,12 @@ pub(crate) struct DirectoryForm {
     dataset: String,
     path: String,
     now: String,
-    owner: Vec<Choice>,
-    group: Vec<Choice>,
-    rights: [(&'static str, &'static str, Vec<Choice>); 2],
+    pub(super) owner: Vec<Choice>,
+    pub(super) group: Vec<Choice>,
+    pub(super) rights: [(&'static str, &'static str, Vec<Choice>); 2],
     /// Accounts and groups with an entry of their own, or without one yet.
-    entries: Vec<AccountRow>,
-    keep_group: bool,
+    pub(super) entries: Vec<AccountRow>,
+    pub(super) keep_group: bool,
     problem: Option<Problem>,
 }
 
@@ -455,6 +458,41 @@ pub(crate) fn directory(
         frame,
     };
     page(status, &page_data)
+}
+
+/// The permissions and shares of a filesystem in the form that creates it.
+pub(crate) struct Sharing {
+    pub(super) permissions: DirectoryForm,
+    /// Only with a Samba server.
+    pub(super) smb: Option<SmbForm>,
+    /// Only with an NFS server.
+    pub(super) nfs: Option<ExportForm>,
+    /// Whether something was asked for that the operator should see.
+    pub(super) open: bool,
+}
+
+impl Sharing {
+    pub(crate) fn new(servers: Servers, accounts: &Accounts, wishes: &Wishes) -> Self {
+        let now = fresh();
+        let wanted = wishes.permissions.as_ref().unwrap_or(&now);
+        let permissions = DirectoryForm::new("", String::new(), &now, wanted, accounts, None);
+        let share = wishes.smb.clone().unwrap_or_default();
+        let smb = SmbForm::new("", "", &share, accounts, None, None);
+        let export = wishes.nfs.clone().unwrap_or_else(|| Export {
+            path: String::new(),
+            clients: Vec::new(),
+            asynchronous: false,
+            trust_root: false,
+            descendants: false,
+        });
+        let nfs = ExportForm::new("", &export.into(), &[], None, None);
+        Self {
+            permissions,
+            smb: servers.smb.then_some(smb),
+            nfs: servers.nfs.then_some(nfs),
+            open: wishes.any(),
+        }
+    }
 }
 
 /// Ask before all files get the permissions of their top directory.

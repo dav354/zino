@@ -9,6 +9,7 @@ use axum::response::Response;
 use super::field::{self, Field, Problem, block_sizes, choices, size};
 use super::mountpoint;
 use super::nav::{Branch, nav};
+use super::share_forms::Sharing;
 use super::{Frame, Step, page};
 use crate::preview::create::{PRESETS, Preset};
 use zino_core::change::{DEFAULT_VOLBLOCKSIZE, SETTINGS, Setting, largest_recordsize};
@@ -56,6 +57,8 @@ struct CreatePage<'a> {
     advanced: Vec<Field>,
     /// Whether an advanced property already has a value the operator should see.
     open: bool,
+    /// Permissions and shares of the new filesystem.
+    sharing: Option<Sharing>,
     problem: Option<Problem>,
 }
 
@@ -115,6 +118,7 @@ pub(crate) fn create(
     status: StatusCode,
     input: &Input,
     parent: Option<&Settable>,
+    sharing: Option<Sharing>,
     problem: Option<Problem>,
 ) -> Response {
     let volume = input.preset.block_size.is_some();
@@ -161,6 +165,7 @@ pub(crate) fn create(
         common,
         open: advanced.iter().any(|f| !f.value.is_empty()),
         advanced,
+        sharing: sharing.filter(|_| !volume),
         input,
         problem,
         frame,

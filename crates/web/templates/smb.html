@@ -20,27 +20,7 @@
   /></label>
   {% if form.accounts.is_empty() %}
   <p role="alert">This host has no accounts for people yet.</p>
-  {% endif %} {% for account in form.accounts %}
-  <label
-    ><span>{{ account.label }}</span>
-    <select name="access:{{ account.who }}">
-      {% for choice in account.rights %} {% include "choice.html" %} {% endfor
-      %}
-    </select></label
-  >
-  {% endfor %}
-  <p class="hint">
-    The most an account gets from its own entry and its groups counts.
-  </p>
-  <label
-    ><span>Guests</span>
-    <select name="guests">
-      {% for choice in form.guests %} {% include "choice.html" %} {% endfor %}
-    </select>
-    <small
-      >Without a password. Every SMB account then gets in as well.</small
-    ></label
-  >
+  {% endif %} {% include "smb-access.html" %}
   <label
     ><span>Previous Versions</span>
     <select name="versions">

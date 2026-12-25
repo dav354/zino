@@ -9,6 +9,7 @@ use std::path::Path;
 use super::accounts::Accounts;
 use super::plans::Plans;
 use super::shares;
+use super::sharing::{self, Further, Wishes};
 use super::{Access, Change, PassphraseProblem, Problem, ask};
 use crate::messages::{self, Kind};
 use crate::preview::{self, Refusal, Refused, Work, create::create};
@@ -21,6 +22,8 @@ use zino_helper::{self as helper, DatasetOp, DatasetRequest, Grant, Payload};
 pub(crate) struct Pending {
     pub(crate) grant: Grant,
     pub(crate) work: Work,
+    /// What follows a creation.
+    pub(crate) further: Option<(Further, Wishes)>,
 }
 
 /// The helper's grant for `dataset`. `socket` is `None` when `serve` is read-only.
@@ -158,6 +161,7 @@ pub(crate) fn store(
     session: &str,
     work: Work,
     grant: Grant,
+    further: Option<(Further, Wishes)>,
 ) -> Result<String, Problem> {
     if let Work::Clone(plan) = &work
         && !in_subtree(&plan.parent.name, &grant.name)
@@ -169,8 +173,13 @@ pub(crate) fn store(
         return Err(Problem::TooLarge);
     }
     let confirm = work.confirm();
+    let pending = Pending {
+        grant,
+        work,
+        further,
+    };
     plans
-        .insert(session, Pending { grant, work }, confirm)
+        .insert(session, pending, confirm)
         .ok_or(Problem::NoPlan)
 }
 
@@ -208,10 +217,18 @@ impl Change for Pending {
         socket: &Path,
     ) -> Result<(), (Problem, Option<Payload>)> {
         match replan(runner, socket, &self.work, &self.grant).await {
-            Ok(observed) if self.work.same_plan(&observed) => Ok(()),
-            Ok(_) => Err((Problem::Changed(None), None)),
-            Err(refusal) => Err((Problem::Changed(Some(refusal)), None)),
+            Ok(observed) if self.work.same_plan(&observed) => {}
+            Ok(_) => return Err((Problem::Changed(None), None)),
+            Err(refusal) => return Err((Problem::Changed(Some(refusal)), None)),
         }
+        if let (Work::Create { plan, .. }, Some((further, wishes))) = (&self.work, &self.further) {
+            match sharing::plan(runner, plan, wishes).await {
+                Ok((now, _)) if now == *further => {}
+                Ok(_) => return Err((Problem::Changed(None), None)),
+                Err(refusal) => return Err((Problem::Changed(Some(refusal)), None)),
+            }
+        }
+        Ok(())
     }
 
     fn requests(&self, passphrase: Option<Passphrase>) -> Vec<DatasetRequest> {

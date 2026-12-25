@@ -146,10 +146,19 @@ pub(crate) fn text(problem: &Problem, kind: Kind, target: &str) -> String {
         Problem::UnknownOutcome if kind == Kind::Maintenance => "The helper stopped or did not answer within two minutes; the outcome is unknown. Check the pool and the task panel before trying again.".into(),
         Problem::Partial { done, failed, skipped, cause } => {
             let unknown = unanswered(cause);
+            // Only permissions and shares follow a creation.
+            let (verb, kind) = match kind {
+                Kind::Create if !done.is_empty() => ("Done", Kind::Shares),
+                _ => ("Changed", kind),
+            };
             let cause = text(cause, kind, target).replace(" Nothing ran.", "");
             let before = match done.as_slice() {
                 [] => String::new(),
-                done => format!("Changed: {}. ", listed(done)),
+                done => format!("{verb}: {}. ", listed(done)),
+            };
+            let failed = match failed.strip_prefix("the ") {
+                Some(name) if !unknown => &format!("The {name}"),
+                _ => *failed,
             };
             let what = match unknown {
                 true => format!("The outcome of {failed} is unknown"),

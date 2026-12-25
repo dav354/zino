@@ -72,6 +72,8 @@ pub struct Trouble {
     pub commands: Vec<String>,
     /// How often a filesystem is still in use when it should be unmounted.
     pub busy: u32,
+    /// The top directory of a new filesystem, if it is not the usual one.
+    pub top: Option<Permissions>,
     /// Why nothing can be mounted at a new path.
     pub mountpoint: Option<Reason>,
     /// How work on files ends.

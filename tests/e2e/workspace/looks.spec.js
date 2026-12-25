@@ -98,6 +98,9 @@ for (const [appearance, width] of [
       await page.goto(path);
       await barriers(page, path);
     }
+    await page.goto("/changes/create?dataset=demo-media&share=inbox");
+    await expect(page.locator('[name="access:alex"]')).toBeVisible();
+    await barriers(page, "permissions and shares");
     await page.goto(photosPath);
     await page.locator("#more-actions summary").click();
     await barriers(page, "menu");
@@ -161,6 +164,11 @@ for (const appearance of ["light", "dark"]) {
     await dialog.getByLabel("alex").selectOption("write");
     await expect(dialog.locator("[data-live-command]")).toContainText("alex");
     await matches(dialog, "smb");
+    await page.goto("/changes/create?dataset=demo-media&share=inbox");
+    // Tall enough to show all of it above the tasks, whose progress moves.
+    await page.setViewportSize({ width: 1280, height: 1800 });
+    await matches(page.locator("main form"), "create");
+    await page.setViewportSize({ width: 1280, height: 900 });
     await context.clearCookies();
     await page.goto("/login");
     // The name of the machine that runs the test is not part of the look.

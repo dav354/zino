@@ -321,7 +321,9 @@ impl State {
                 _ => return false,
             }
         }
+        let top = self.trouble.top.clone();
         let entry = self.add(name, 96 << 10);
+        entry.top = top.unwrap_or_else(|| entry.top.clone());
         (entry.volume, entry.block_size, entry.key, entry.local) = (volume, block_size, key, local);
         // OpenZFS leaves it unmounted.
         entry.unmounted = others.contains(&"canmount=noauto");

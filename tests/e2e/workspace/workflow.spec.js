@@ -102,6 +102,50 @@ test("tabs and tree change the URL while tree and tasks keep their state", async
   expect(problems).toEqual([]);
 });
 
+test("a dataset is created with its permissions and shares", async ({ page }, {
+  repeatEachIndex,
+}) => {
+  const child = `drop-${repeatEachIndex}`;
+  const problems = watch(page);
+  await page.goto("/datasets/demo-media/exchange");
+  await page.getByRole("link", { name: "Create dataset" }).click();
+  const dialog = page.getByRole("dialog");
+  const field = (name) => dialog.locator(`[name="${name}"]`);
+  const button = (name) => dialog.getByRole("button", { name });
+  await field("name").fill(child);
+  await expect(field("owner")).toBeHidden();
+  await dialog.getByText("Permissions and shares").click();
+  await field("user:1000").selectOption("write");
+  await field("access:alex").selectOption("write");
+  await field("write").fill("10.20.0.15");
+  await button("Preview creation").click();
+  const command = dialog.locator("[data-command]");
+  await expect(command).toContainText("setfacl --set u::rwx,u:1000:rwx,");
+  await expect(command).toContainText("exportfs -ra");
+  await expect(dialog.locator("[data-difference]")).toHaveCount(2);
+  await button("Back to the form").click();
+  await expect(field("user:1000")).toHaveValue("write");
+  await expect(field("write")).toHaveValue("10.20.0.15");
+  await button("Preview creation").click();
+  await button("Apply").click();
+  await expect(dialog.locator("h1")).toHaveText(
+    `Done: create filesystem demo-media/exchange/${child}`,
+  );
+  await page.goto("/shares");
+  const rows = page.locator("main tr").filter({ hasText: `/${child}` });
+  await expect(rows).toHaveCount(2);
+  for (const row of await rows.all()) await expect(row).toContainText("Zino");
+  // Other tests count the shares.
+  const remove = (name) => page.getByRole("button", { name, exact: true });
+  await remove(`Remove SMB share ${child}`).click();
+  await dialog.getByRole("link", { name: "Close" }).click();
+  await remove(`Remove NFS share /srv/media/exchange/${child}`).click();
+  await button("Review changes").click();
+  await button("Apply").click();
+  await expect(dialog.locator("h1")).toHaveText("Done: change shares");
+  expect(problems).toEqual([]);
+});
+
 test("a dataset is created in one dialog that returns to its button", async ({
   page,
 }, { repeatEachIndex }) => {

@@ -125,3 +125,13 @@ Zino SHALL create a filesystem, its permissions and its share after one review a
 
 - **WHEN** the server refuses the new share
 - **THEN** the result names the filesystem and the permissions as done and the share as failed
+
+#### Scenario: The new filesystem differs from the review
+
+- **WHEN** a plan made after the creation differs in more than the GUID
+- **THEN** that step and those after it do not run, and the result names them
+
+#### Scenario: Other changes wait in the draft
+
+- **WHEN** the draft holds changes to other shares
+- **THEN** Zino refuses to create a filesystem with a share and changes neither

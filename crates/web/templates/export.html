@@ -6,31 +6,7 @@
 <form method="post" action="/shares/export" class="fields">
   <input type="hidden" name="dataset" value="{{ form.dataset }}" />
   <label><span>Path</span> <code>{{ form.path }}</code></label>
-  <label
-    ><span>May read and write</span>
-    <textarea
-      name="write"
-      rows="3"
-      placeholder="10.0.0.0/24"
-      autocapitalize="off"
-      spellcheck="false"
-    >
-{{ form.write }}</textarea>
-    <small
-      >One per line: an address, a network, a host name or * for any
-      host.</small
-    ></label
-  >
-  <label
-    ><span>May only read</span>
-    <textarea name="read" rows="3" autocapitalize="off" spellcheck="false">
-{{ form.read }}</textarea>
-    <small
-      >The most exact entry counts for a host: its address or name before its
-      network.</small
-    ></label
-  >
-  {% for check in form.checks %}
+  {% include "export-clients.html" %} {% for check in form.checks %}
   <label class="check"
     ><span>{{ check.label }}</span> {% if check.on %}<input
       type="checkbox"

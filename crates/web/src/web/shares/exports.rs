@@ -37,18 +37,21 @@ pub(in crate::web) struct SubmittedExport {
     programs: bool,
 }
 
+/// The hosts and networks that may write and those that may only read.
+pub(in crate::web) fn clients(write: &str, read: &str) -> Vec<Access> {
+    let clients = |text: &str, write| {
+        let names = text.split_whitespace().map(str::to_owned);
+        names.map(|who| Access { who, write }).collect::<Vec<_>>()
+    };
+    [clients(write, true), clients(read, false)].concat()
+}
+
 impl SubmittedExport {
     fn offer(&self, path: &str) -> Offer {
-        let clients = |text: &str, write| {
-            let names = text.split_whitespace().map(str::to_owned);
-            names.map(|who| Access { who, write }).collect::<Vec<_>>()
-        };
-        let mut all = clients(&self.write, true);
-        all.extend(clients(&self.read, false));
         Offer {
             export: Export {
                 path: path.into(),
-                clients: all,
+                clients: clients(&self.write, &self.read),
                 asynchronous: self.asynchronous,
                 trust_root: self.trust_root,
                 descendants: self.descendants,

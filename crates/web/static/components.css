@@ -540,6 +540,9 @@ legend {
 details > .fields {
   margin-top: 0.5rem;
 }
+details legend {
+  font-weight: 600;
+}
 /* Steps of a change */
 .steps {
   display: flex;

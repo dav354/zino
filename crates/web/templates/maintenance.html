@@ -81,6 +81,8 @@ created_href.is_some() || outcome.draft || frame.dialog() %}
   <form method="get" action="{{ edit.action }}">
     {% for (name, value) in edit.fields %}
     <input type="hidden" name="{{ name }}" value="{{ value }}" />
+    {% endfor %} {% for (name, value) in edit.further %}
+    <input type="hidden" name="{{ name }}" value="{{ value }}" />
     {% endfor %}
     <button type="submit">Back to the form</button>
   </form>

@@ -20,7 +20,7 @@ One pull request per section, each with fixtures, guests on Debian, Ubuntu and P
 
 ## 4. Ways in
 
-- [ ] 4.1 One form for a dataset, its permissions and its share.
+- [x] 4.1 One form for a dataset, its permissions and its share.
 - [x] 4.2 Preview the adoption of an external share.
 
 ## 5. Finish

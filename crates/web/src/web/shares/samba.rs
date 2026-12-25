@@ -8,7 +8,7 @@ use axum::http::StatusCode;
 use axum::response::Response;
 use serde::Deserialize;
 
-use super::{Ask, form_problem, saved};
+use super::{Ask, form_problem, named, saved};
 use crate::view::field::Problem as FormProblem;
 use crate::view::page;
 use crate::view::share_forms::{self, SmbForm};
@@ -16,6 +16,7 @@ use crate::web::auth::WriteSession;
 use crate::web::{App, ValidForm, Verifier};
 use crate::workflow::accounts::{self as people, Accounts};
 use crate::workflow::shares::{self as flow, Host};
+use zino_core::acl::Permissions;
 use zino_core::dataset;
 use zino_core::query::{Query, Runner};
 use zino_core::share::{self, Access, SmbChanges, SmbPlan, SmbShare, Versions, key};
@@ -59,7 +60,6 @@ impl TryFrom<BTreeMap<String, String>> for SubmittedShare {
     fn try_from(mut fields: BTreeMap<String, String>) -> Result<Self, Self::Error> {
         let mut take = |name| fields.remove(name).ok_or("a field is missing");
         let (dataset, share, name) = (take("dataset")?, take("share")?, take("name")?);
-        let guests = right(&fields.remove("guests").unwrap_or("none".into()))?;
         let versions = fields.remove("versions").unwrap_or_default();
         let versions = match versions.split_once(':') {
             None if versions.is_empty() => None,
@@ -80,18 +80,9 @@ impl TryFrom<BTreeMap<String, String>> for SubmittedShare {
             // The check of the share explains what is wrong with 0.
             limit => Some(limit.parse().unwrap_or(0)),
         };
-        let mut accounts = Vec::new();
-        for (field, value) in fields {
-            let who = field.strip_prefix("access:").ok_or("unknown field")?;
-            if let Some(write) = right(&value)? {
-                accounts.push(Access {
-                    who: who.into(),
-                    write,
-                });
-            }
-        }
-        if guests.is_some() {
-            accounts.sort_by_key(|account| account.write);
+        let (accounts, guests) = access(&mut fields)?;
+        if !fields.is_empty() {
+            return Err("unknown field");
         }
         Ok(Self {
             dataset,
@@ -104,6 +95,23 @@ impl TryFrom<BTreeMap<String, String>> for SubmittedShare {
             time_machine,
         })
     }
+}
+
+/// Take who may use a share out of the fields of a form, and what guests may do.
+pub(in crate::web) fn access(
+    fields: &mut BTreeMap<String, String>,
+) -> Result<(Vec<Access>, Option<bool>), &'static str> {
+    let guests = right(&fields.remove("guests").unwrap_or("none".into()))?;
+    let mut accounts = Vec::new();
+    for (who, value) in named(fields, "access:") {
+        if let Some(write) = right(&value)? {
+            accounts.push(Access { who, write });
+        }
+    }
+    if guests.is_some() {
+        accounts.sort_by_key(|account| account.write);
+    }
+    Ok((accounts, guests))
 }
 
 impl SubmittedShare {
@@ -270,6 +278,7 @@ pub(super) async fn effects<R: Runner, V: Verifier>(
     session: &WriteSession,
     plan: &SmbPlan,
     host: &Host,
+    top: Option<&Permissions>,
 ) -> Vec<String> {
     let mut lines = Vec::new();
     let closing = plan.closing();
@@ -302,7 +311,11 @@ pub(super) async fn effects<R: Runner, V: Verifier>(
                 format!("{} cannot use {} yet: the account has no SMB password or is disabled. Change that under Accounts.", access.who, share.name)
             }));
         }
-        let Ok(directory) = app.runner.permissions(share.path.clone()).await else {
+        let directory = match top {
+            Some(top) => Ok(top.clone()),
+            None => app.runner.permissions(share.path.clone()).await,
+        };
+        let Ok(directory) = directory else {
             continue;
         };
         let guests = accounts.guests(&directory);

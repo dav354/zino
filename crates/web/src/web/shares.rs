@@ -5,6 +5,7 @@ pub(super) mod nfsd;
 pub(super) mod permissions;
 pub(super) mod samba;
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use axum::extract::State;
@@ -20,9 +21,10 @@ use crate::view::field::Problem as FormProblem;
 use crate::view::{Frame, Outcome, Shape, Step};
 use crate::workflow::accounts::{self as people};
 use crate::workflow::plans::Taken;
-use crate::workflow::shares::{self as flow, Pending};
+use crate::workflow::shares::{self as flow, Host, Pending, Reviewed};
 use crate::workflow::{self, Problem};
 use zino_core::accounts::PeopleAction;
+use zino_core::acl::Permissions;
 use zino_core::change::Passphrase;
 use zino_core::discovery::Discovery;
 use zino_core::query::{EXPORTFS, Runner};
@@ -95,6 +97,17 @@ impl<R: Runner, V: Verifier> Ask<'_, R, V> {
     }
 }
 
+/// Take the fields that begin with `kind` out of a form, without that beginning.
+fn named(fields: &mut BTreeMap<String, String>, kind: &str) -> Vec<(String, String)> {
+    let mut found = Vec::new();
+    fields.retain(|field, value| {
+        let name = field.strip_prefix(kind);
+        found.extend(name.map(|name| (name.to_owned(), std::mem::take(value))));
+        name.is_none()
+    });
+    found
+}
+
 fn form_problem(refusal: Refusal) -> (StatusCode, FormProblem) {
     let problem = Problem::Planning(refusal);
     let text = problem::text(&problem, Kind::Shares, "");
@@ -155,12 +168,29 @@ async fn review_draft<R: Runner, V: Verifier>(
     let (plan, host) = ask.planned(planned).await?;
     let mut outcome = Outcome::shares(ask.heading);
     outcome.step = Some(Step::Review);
-    let (mut commands, mut warnings) = (Vec::new(), Vec::new());
+    describe(app, session, &mut outcome, &plan, &host, None).await;
+    outcome.message = Some("The helper writes each file, loads it and compares the result with what the server offers. If they differ, it restores the former file.".into());
+    Ok(present(app, session, outcome, Pending::Shares(plan), notice).await)
+}
+
+/// Add what `plan` does to a review. `top` are the permissions that the shared directory
+/// will have, if they are not those of now.
+pub(super) async fn describe<R: Runner, V: Verifier>(
+    app: &Arc<App<R, V>>,
+    session: &WriteSession,
+    outcome: &mut Outcome,
+    plan: &Reviewed,
+    host: &Host,
+    top: Option<&Permissions>,
+) {
+    let mut commands: Vec<_> = outcome.command.take().into_iter().collect();
+    let mut warnings: Vec<_> = outcome.warning.take().into_iter().collect();
     if let Some(plan) = &plan.samba {
         let difference = plan.difference().join("\n");
         outcome.differences.push((OWN_SHARES, difference));
         commands.extend(plan.commands());
-        outcome.state = samba::effects(app, session, plan, &host).await;
+        let effects = samba::effects(app, session, plan, host, top).await;
+        outcome.state.extend(effects);
         warnings.extend(samba::warning(plan).map(str::to_owned));
     }
     if let Some(plan) = &plan.exports {
@@ -170,13 +200,11 @@ async fn review_draft<R: Runner, V: Verifier>(
         }
         commands.extend(exports::commands(plan));
         commands.push(format!("{EXPORTFS} -ra"));
-        outcome.state.extend(exports::effects(plan, &host));
+        outcome.state.extend(exports::effects(plan, host));
         warnings.extend(exports::warning(plan));
     }
     outcome.warning = (!warnings.is_empty()).then(|| warnings.join(" "));
     outcome.command = Some(commands.join("\n"));
-    outcome.message = Some("The helper writes each file, loads it and compares the result with what the server offers. If they differ, it restores the former file.".into());
-    Ok(present(app, session, outcome, Pending::Shares(plan), notice).await)
 }
 
 pub(super) async fn present<R: Runner, V: Verifier>(

@@ -10,8 +10,8 @@ use crate::locked;
 use crate::preview::{Refusal, Refused, read_failed, refuse};
 use zino_core::accounts::PeoplePlan;
 use zino_core::acl::Permissions;
-use zino_core::change::{Directory, Passphrase, Target};
-use zino_core::dataset::{self, Dataset, Sharing};
+use zino_core::change::{Create, Directory, Passphrase, Target};
+use zino_core::dataset::{self, Dataset, DatasetKind, Property, Sharing, Source};
 use zino_core::query::{Query, Runner};
 use zino_core::share::{
     self, AccountPlan, Changes, Connection, Export, ExportPlan, Files, NFS_CONF_DIR, NfsRestart,
@@ -73,6 +73,9 @@ pub(super) async fn ask(socket: Option<&Path>, op: ShareOp) -> Result<Payload, A
     super::ask(socket, &ShareRequest::new(op)).await
 }
 
+/// Stands for the GUID that OpenZFS has not chosen yet, with as many digits as one can have.
+pub(crate) const NEW: u64 = u64::MAX;
+
 /// Everything that decides about a share, read once.
 pub(crate) struct Host {
     pub(crate) files: Files,
@@ -123,6 +126,33 @@ impl Host {
             SmbPlan::inspect(&self.reading(), samba, changes),
             Protocol::Smb,
         )
+    }
+
+    /// The host as it will be once the filesystem of `plan` exists and is mounted at `path`.
+    pub(crate) fn with(mut self, plan: &Create, path: &str) -> Self {
+        let filesystem = Dataset {
+            guid: NEW,
+            used_bytes: 0,
+            available_bytes: 0,
+            referenced_bytes: 0,
+            kind: DatasetKind::Filesystem {
+                mounted: true,
+                mountpoint: Property {
+                    value: path.into(),
+                    source: Source::Local,
+                },
+            },
+        };
+        self.datasets.insert(plan.name.clone(), filesystem);
+        if let Some(parent) = self.native.get(&plan.parent.name) {
+            let sharing = Sharing {
+                mountable: true,
+                protected: false,
+                ..parent.clone()
+            };
+            self.native.insert(plan.name.clone(), sharing);
+        }
+        self
     }
 
     /// Where `dataset` is mounted and which GUID it has.
@@ -328,6 +358,7 @@ pub(crate) enum Pending {
 }
 
 /// What the draft changes on each server.
+#[derive(Clone, PartialEq)]
 pub(crate) struct Reviewed {
     pub(crate) samba: Option<SmbPlan>,
     pub(crate) exports: Option<ExportPlan>,
@@ -371,26 +402,32 @@ pub(crate) async fn review(
     draft: Wanted,
 ) -> Result<(Reviewed, Host), Refusal> {
     let host = Host::read(runner).await?;
-    let samba = match draft.samba.is_empty() {
-        true => None,
-        false => host.samba(&draft.samba)?,
-    };
-    let exports = match draft.exports.is_empty() {
-        true => None,
-        false => host.exports(&draft.exports)?,
-    };
-    if samba.is_none() && exports.is_none() {
-        return Err(refuse(
-            Refused::Conflict,
-            "The shares are already like this. Nothing was planned.".into(),
-        ));
+    Ok((host.review(draft)?, host))
+}
+
+impl Host {
+    /// Plan the whole draft.
+    pub(crate) fn review(&self, draft: Wanted) -> Result<Reviewed, Refusal> {
+        let samba = match draft.samba.is_empty() {
+            true => None,
+            false => self.samba(&draft.samba)?,
+        };
+        let exports = match draft.exports.is_empty() {
+            true => None,
+            false => self.exports(&draft.exports)?,
+        };
+        if samba.is_none() && exports.is_none() {
+            return Err(refuse(
+                Refused::Conflict,
+                "The shares are already like this. Nothing was planned.".into(),
+            ));
+        }
+        Ok(Reviewed {
+            samba,
+            exports,
+            draft,
+        })
     }
-    let reviewed = Reviewed {
-        samba,
-        exports,
-        draft,
-    };
-    Ok((reviewed, host))
 }
 
 /// Who uses Zino's Samba shares now, or `None` if nobody could tell.
@@ -574,8 +611,6 @@ impl Change for Pending {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use zino_core::dataset::DatasetKind;
-    use zino_core::dataset::{Property, Source};
 
     #[test]
     fn a_change_made_during_apply_stays_in_the_draft() {

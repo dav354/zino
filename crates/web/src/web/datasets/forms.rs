@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::time::SystemTime;
 
 use super::review::{prepare, present, review, review_granted};
+use super::sharing;
 use crate::messages::{Kind, problem};
 use crate::preview::create::{PRESETS, Preset, create};
 use crate::preview::{self, Action, Refusal, Refused, Work};
@@ -12,6 +13,7 @@ use crate::view::create::Input;
 use crate::view::dataset::Changes;
 use crate::view::field::Problem as FormProblem;
 use crate::view::property::{Commands, INHERIT, Input as PropertyInput};
+use crate::view::share_forms::Sharing;
 use crate::view::{self, Edit, Frame, Outcome};
 use crate::web::auth::WriteSession;
 use crate::web::{App, ValidForm, Verifier, checkbox};
@@ -71,7 +73,6 @@ pub(in crate::web) fn changes(
 ///
 /// A missing value means "propose the preset's"; an empty one means "inherit".
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 pub(in crate::web) struct CreateInput {
     pub(in crate::web) dataset: String,
     #[serde(default)]
@@ -91,6 +92,9 @@ pub(in crate::web) struct CreateInput {
     encrypted: bool,
     #[serde(default)]
     mountpoint: String,
+    /// It refuses every field that nobody knows.
+    #[serde(flatten)]
+    sharing: sharing::Submitted,
 }
 
 fn find(preset: &str) -> Result<Preset, Response> {
@@ -231,7 +235,11 @@ pub(super) fn edit(work: &Work) -> Option<Edit> {
         },
         _ => return None,
     };
-    Some(Edit { action, fields })
+    Some(Edit {
+        action,
+        fields,
+        further: Vec::new(),
+    })
 }
 
 /// The first change is the one the form is about; only it can be a reset.
@@ -296,6 +304,7 @@ pub(in crate::web) async fn show_create(
     found: &Discovery,
     frame: Frame<'_>,
     input: &CreateInput,
+    sharing: Option<Sharing>,
     refusal: Option<Refusal>,
 ) -> Response {
     let shown = match input.shown() {
@@ -321,7 +330,8 @@ pub(in crate::web) async fn show_create(
         .as_ref()
         .map_or(StatusCode::OK, |r| super::status(r.kind));
     let problem = refusal.map(|refusal| form_problem(refusal, Kind::Create, &input.dataset));
-    view::create::create(found, frame, status, &shown, parent.as_ref(), problem)
+    let parent = parent.as_ref();
+    view::create::create(found, frame, status, &shown, parent, sharing, problem)
 }
 
 /// The creation form, as a page or in the dialog. It needs the same access as the change.
@@ -347,7 +357,8 @@ async fn creation<R: Runner, V: Verifier>(
     let panel = app.panel().await;
     let site = app.site(session.shape);
     let frame = Frame::new(&found, site, String::new(), "Create dataset".into(), panel);
-    show_create(&app.runner, &found, frame, form, refusal).await
+    let sharing = sharing::offered(app, &found, &form.dataset, &form.sharing).await;
+    show_create(&app.runner, &found, frame, form, sharing, refusal).await
 }
 
 pub(in crate::web) async fn preview_create<R: Runner, V: Verifier>(
@@ -355,9 +366,15 @@ pub(in crate::web) async fn preview_create<R: Runner, V: Verifier>(
     session: WriteSession,
     ValidForm(form): ValidForm<CreateInput>,
 ) -> Response {
-    let planned = prepare(&app.runner, form.plan(&app.runner).await).await;
-    match planned {
-        Ok(planned) => present(&app, &session, &form.dataset, planned, None, None).await,
+    let planned = async {
+        let planned = prepare(&app.runner, form.plan(&app.runner).await).await?;
+        let further = sharing::plan(&app, &planned.0, &form.sharing).await?;
+        Ok((planned, further))
+    };
+    match planned.await {
+        Ok((planned, further)) => {
+            present(&app, &session, &form.dataset, planned, None, None, further).await
+        }
         // Entered values stay in the form next to the reason.
         Err(refusal) => creation(&app, &session, &form, Some(refusal)).await,
     }
@@ -410,7 +427,7 @@ pub(in crate::web) async fn preview_snapshot<R: Runner, V: Verifier>(
 ) -> Response {
     let planned = preview::snapshot(&app.runner, &form.dataset, form.recursive, &form.name).await;
     match prepare(&app.runner, planned.map(Work::Snapshot)).await {
-        Ok(planned) => present(&app, &session, &form.dataset, planned, None, None).await,
+        Ok(planned) => present(&app, &session, &form.dataset, planned, None, None, None).await,
         Err(refusal) => take(&app, &session, &form, Some(refusal)).await,
     }
 }
@@ -476,7 +493,7 @@ pub(in crate::web) async fn preview_mountpoint<R: Runner, V: Verifier>(
 ) -> Response {
     let planned = preview::mountpoint::preview(&app.runner, &form.dataset, form.path()).await;
     match prepare(&app.runner, planned).await {
-        Ok(planned) => present(&app, &session, &form.dataset, planned, None, None).await,
+        Ok(planned) => present(&app, &session, &form.dataset, planned, None, None, None).await,
         Err(refusal) => relocate(&app, &session, &form, Some(refusal)).await,
     }
 }
@@ -781,7 +798,18 @@ pub(in crate::web) async fn preview_property<R: Runner, V: Verifier>(
     };
     let planned = plan(&app.runner, &input, &grant).await;
     match prepare(&app.runner, planned).await {
-        Ok(planned) => present(&app, &session, &input.dataset, planned, None, Some(grant)).await,
+        Ok(planned) => {
+            present(
+                &app,
+                &session,
+                &input.dataset,
+                planned,
+                None,
+                Some(grant),
+                None,
+            )
+            .await
+        }
         // Entered values stay in the form next to the reason.
         Err(refusal) => change(&app, &session, &input, Some(refusal)).await,
     }

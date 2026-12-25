@@ -39,6 +39,10 @@ The form offers the inherited path and a path of one's own. The helper mounts as
 
 It reuses the parts of the existing forms and makes one plan of the existing steps: create, permissions, then share. The review lists all of them. They run one after the other and stop at the first failure. What is done stays and is named, because destroying a new dataset automatically would be worse than keeping it.
 
+- **Before the creation,** the plans assume a mounted filesystem with the owner, mode and inherited properties that OpenZFS gives a new one, and leave out only its GUID. They are made again before each step. If more than the GUID differs, nothing further runs.
+- **The draft** belongs to all shares of the host, so this review does not use it. While other changes wait there, it refuses to create a share.
+- **The form** asks who may use the files and each share. The options of a share stay in its own form.
+
 ## Adoption
 
 Zino never edits a foreign file. **Take over…** on the **Sharing** tab opens the usual form for the share, filled with what the other definition says. Above it stand the lines to remove or the command to run, and every setting that Zino does not write with its effect. A setting that may protect something, or that Zino does not know, adds a warning. Values of commands and unknown settings stay hidden, because they can hold passwords.

@@ -23,6 +23,7 @@ mod job;
 pub(super) mod keys;
 mod restore;
 pub(super) mod review;
+mod sharing;
 pub(super) use compare::compare;
 pub(super) use destructive::{preview_destructive, preview_selection};
 pub(super) use forms::{
