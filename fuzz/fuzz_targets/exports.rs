@@ -54,7 +54,9 @@ fuzz_target!(|input: &[u8]| -> Corpus {
             server.active()
         );
         assert!(planned.restored(&former, &former));
-        assert!(!planned.restored(&former, &server.files));
+        // A plan can also change only what files of clients may do.
+        let same = planned.before == planned.after;
+        assert_eq!(planned.restored(&former, &server.files), same);
     }
     Corpus::Keep
 });
