@@ -49,12 +49,12 @@ impl<R: Runner, V: Verifier> App<R, V> {
                 .map(|r| r.evidence)
             {
                 Ok(Payload::Job(Some(job))) => {
-                    self.show(&job);
                     running = job.result.is_none();
-                    // The next page must not show the reading from before.
+                    // The page that follows the news must not show the reading from before.
                     if !running {
                         self.forget().await;
                     }
+                    self.show(&job);
                 }
                 Ok(_) => running = false,
                 // The work goes on without a helper; ask the next one.
