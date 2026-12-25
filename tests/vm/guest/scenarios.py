@@ -334,8 +334,9 @@ class Lifecycle(Granted):
         # Two snapshots share a deleted file: only both together free it.
         run("zfs create -o compression=off tank/media/many")
         (MEDIA / "many/data").write_bytes(os.urandom(8 << 20))
-        run("zfs snapshot tank/media/many@a")
+        # The page lists the newest first, and by name within a second.
         run("zfs snapshot tank/media/many@c")
+        run("zfs snapshot tank/media/many@a")
         (MEDIA / "many/data").unlink()
         run("zfs snapshot tank/media/many@kept")
         run("zfs create tank/media/busy")
