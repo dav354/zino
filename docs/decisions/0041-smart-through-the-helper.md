@@ -18,6 +18,7 @@ Extends the operations of [ADR 0022](0022-foreground-helper.md). Who may use the
 
 - Adding the account to the group `disk` would allow it to read and write every block.
 - `/sys` has temperatures without root, but only for NVMe or with the module `drivetemp`.
+- Recording temperatures in the [metric history](0037-metric-history.md) would wake the helper every few minutes and can keep a disk from sleeping. The page of a disk shows what the disk recorded itself.
 - The state files of `smartd` are readable without root, but exist only where it is configured.
 
 ## Consequences
