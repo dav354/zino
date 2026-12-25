@@ -588,7 +588,10 @@ fn each_lost_setting_of_a_share_says_whether_it_protected_something() {
     let lost = |setting: &str| {
         let section = format!("[a]\n\tpath = /srv/media\n\tvalid users = anna\n\t{setting}\n");
         let found = Host::new("").with(&section).foreign("a", "/srv/media");
-        let found = found.unwrap().lost.into_iter();
+        found.unwrap().lost
+    };
+    let protected = |setting: &str| {
+        let found = lost(setting).into_iter();
         found.map(|l| l.protects).collect::<Vec<_>>()
     };
     for kept in [
@@ -611,7 +614,7 @@ fn each_lost_setting_of_a_share_says_whether_it_protected_something() {
         "root preexec = /bin/mountpoint -q /srv;reboot",
         "root preexec = /bin/mountpoint -q /srv && reboot",
     ] {
-        assert_eq!(lost(harmless), [false], "{harmless}");
+        assert_eq!(protected(harmless), [false], "{harmless}");
     }
     for protects in [
         "vfs objects = recycle",
@@ -621,8 +624,11 @@ fn each_lost_setting_of_a_share_says_whether_it_protected_something() {
         "veto files = /*.exe/",
         "directory mask = 0750",
         "inherit permissions = No",
-        "available = No",
     ] {
-        assert_eq!(lost(protects), [true], "{protects}");
+        assert_eq!(protected(protects), [true], "{protects}");
+        // Of a setting that Zino does not know, it shows only the name.
+        assert_eq!(lost(protects)[0].setting, protects);
     }
+    assert_eq!(protected("available = No"), [true]);
+    assert_eq!(lost("available = No")[0].setting, "available");
 }

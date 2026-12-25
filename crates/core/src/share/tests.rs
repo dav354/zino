@@ -995,6 +995,10 @@ fn each_lost_export_option_says_whether_it_protected_something() {
     let text = |option| export_effect_text(option);
     assert_ne!(text("fsid=0"), text("fsid=7"));
     assert_eq!(text("fsid=0"), text("fsid=root"));
+    // What Zino knows says more than that it does not know it.
+    for known in ["sec=krb5p", "xprtsec=mtls", "all_squash"] {
+        assert_ne!(text(known), text("something=new"), "{known}");
+    }
 }
 
 fn export_effect_text(option: &str) -> String {
