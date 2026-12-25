@@ -15,8 +15,8 @@ One pull request per section, each with fixtures, guests on Debian, Ubuntu and P
 
 ## 3. NFS server
 
-- [ ] 3.1 Show connected clients.
-- [ ] 3.2 Change versions and threads.
+- [x] 3.1 Show connected clients.
+- [x] 3.2 Change versions and threads.
 
 ## 4. Ways in
 

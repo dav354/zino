@@ -20,7 +20,9 @@ On 2026-12-24 with two Debian 13 guests, OpenZFS 2.3.9, Samba 4.22.11 and nfs-ut
 | With Debian's `map to guest = Bad User`, an unknown name becomes a guest, a wrong password of a known one is refused. Other shares stay closed to guests, and the share stays read-only.                     | `guest ok` is enough. If `map to guest` differs, say that guests are refused.                                   |
 | Files in `/etc/nfs.conf.d` count after `/etc/nfs.conf`, the last name wins. `reload` ignores versions and threads, only a restart applies them.                                                              | Compare with `nfsconf --get` after writing.                                                                     |
 | A restart takes under a second. Clients with NFS 4.2 and 3 went on writing, one with 4.0 stood still for 102 seconds.                                                                                        | The review names connected clients with NFS 4.0.                                                                |
-| Only root can read `/proc/fs/nfsd/clients`. It names address and version. NFS 3 keeps no such state; that its clients are missing is not measured yet.                                                       | The page says that NFS 3 clients are missing.                                                                   |
+| `vers4=n` only decides about 4.0, 4.1 and 4.2 where no file names them. Without any version the server does not start.                                                                                       | Write every version, and leave at least one on.                                                                 |
+| Restarting six times within ten seconds fails, because systemd limits `nfs-mountd` and `nfs-idmapd` to five starts.                                                                                          | A failed change needs two restarts, so nothing else tries again by itself.                                      |
+| Only root can read `/proc/fs/nfsd/clients`. It names address and version. A mounted client with NFS 3 is missing, one with 4.0 stays for a while after it unmounted.                                         | The page says that clients with NFS 3 are not listed.                                                           |
 
 ## Mountpoint
 
@@ -47,7 +49,7 @@ It is offered for a mounted filesystem in the grant whose mountpoint is the shar
 
 ## NFS server
 
-`/etc/nfs.conf.d/zino.conf` holds versions and threads only. A value from another file is shown with its origin. The review warns if a restart interrupts clients. The helper passes on the address, version and name of the connected clients.
+`/etc/nfs.conf.d/zino.conf` holds versions and threads only, always all five values, so that `nfsconf` has to know each of them. A value from another file is shown with its origin. Writing and restarting are one plan, because settings that wait for a restart would look like they count. The review warns that the restart interrupts clients. The helper passes on the address, version and name of the connected clients, which the page loads after the shares.
 
 ## SMB switches
 

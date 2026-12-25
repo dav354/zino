@@ -55,7 +55,23 @@ Zino SHALL open a share to guests only after a warning in the review, and read-o
 
 ### Requirement: NFS server settings
 
-Zino SHALL change NFS versions and threads only in a file of its own and SHALL say whether clients are interrupted.
+Zino SHALL change NFS versions and threads only in a file of its own, together with the restart that brings them into use, and SHALL say whether clients are interrupted. At least one version SHALL stay on.
+
+#### Scenario: New settings
+
+- **WHEN** the operator applies other versions and another number of threads
+- **THEN** the review names the restart and the connected clients with NFS 4.0
+- **AND** the change succeeds only if the running server then has exactly these settings
+
+#### Scenario: Settings that do not come into use
+
+- **WHEN** `nfsconf` or the restarted server shows another value
+- **THEN** Zino restores its former file, restarts the server again if it had restarted, and names the value
+
+#### Scenario: A change by hand
+
+- **WHEN** Zino's file holds anything that Zino does not write
+- **THEN** Zino leaves it alone and refuses the change
 
 #### Scenario: A value from another file
 
@@ -70,6 +86,11 @@ Zino SHALL show the clients connected to the NFS server when a helper with the s
 
 - **WHEN** a client has mounted an export
 - **THEN** the page shows its address and protocol version, and says that NFS 3 clients are not listed
+
+#### Scenario: No answer
+
+- **WHEN** no such helper runs, or it answers slowly
+- **THEN** the page still shows every share without waiting for it
 
 ### Requirement: Adoption preview
 
