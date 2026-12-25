@@ -416,3 +416,14 @@ pub(crate) fn source(source: &Source) -> String {
         Source::Other(kind) => kind.to_lowercase(),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_nfs_server_needs_the_grant_for_shares() {
+        let command = "sudo zino helper --datasets DATASET --shares";
+        assert_eq!(helper_command(Kind::Nfs, "tank"), command);
+    }
+}

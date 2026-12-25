@@ -298,6 +298,9 @@ async fn guests_versions_and_mac_clients_come_with_their_consequences() {
     );
     assert!(form.contains("daily-%Y-%m-%d, 7 of 7 snapshots"));
     assert!(form.contains("Every reader then also sees deleted files."));
+    assert!(!form.contains("do not open"));
+    let (_, library) = site.get("/shares/smb?dataset=demo-media/library").await;
+    assert!(library.contains(" Files in ") && library.contains(" do not open."));
     assert!(!form.contains("never appear"));
     let (_, form) = site
         .get("/shares/smb?dataset=demo-media/projects/zino")
@@ -347,6 +350,9 @@ async fn guests_versions_and_mac_clients_come_with_their_consequences() {
         row[3],
         "guests (read), all SMB accounts (read), kim (write)"
     );
+    // The pattern in use is among those found, so it is offered once.
+    let (_, form) = site.get(&format!("/shares/smb?{VAULT}&share=vault")).await;
+    assert_eq!(form.matches(" of 7 snapshots").count(), 1, "{form}");
 
     // Without the options a Time Machine target would be left alone.
     let off = format!("{DOWNLOADS}&share=files&name=files&access:alex=write");

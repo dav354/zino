@@ -207,3 +207,33 @@ pub(crate) fn password(
     let password = password.filter(fits).ok_or(PassphraseProblem::Invalid)?;
     Ok(Some(password))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use zino_core::change::Owner;
+    use zino_core::zpool::Capture;
+
+    #[test]
+    fn guests_have_the_rights_of_nobody() {
+        let names = |text: &str| {
+            let stdout = text.as_bytes();
+            Names::parse(Capture::Success {
+                stdout,
+                stderr: b"",
+            })
+            .unwrap()
+        };
+        let accounts = Accounts {
+            users: names("nobody:x:65534:65534::/:/bin/false\n"),
+            groups: names("nogroup:x:65534:\n"),
+        };
+        let guests = |mode| {
+            let (uid, gid) = (0, 0);
+            accounts.guests(&Permissions::plain(Owner { uid, gid, mode }))
+        };
+        assert_eq!(guests(0o770), Some((false, false)));
+        assert_eq!(guests(0o775), Some((true, false)));
+        assert_eq!(guests(0o777), Some((true, true)));
+    }
+}

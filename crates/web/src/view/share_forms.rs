@@ -479,3 +479,29 @@ pub(crate) fn existing(found: &Discovery, mut frame: Frame<'_>, dataset: &str) -
     };
     page(StatusCode::OK, &page_data)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_property_to_turn_off_names_the_filesystems_that_inherit_it() {
+        let step = |below: &[&str]| {
+            let foreign = Foreign::from(Takeover {
+                share: (),
+                lost: Vec::new(),
+                remove: vec![Removal::Property {
+                    command: "zfs set sharenfs=off tank".into(),
+                    below: below.iter().map(|name| (*name).into()).collect(),
+                }],
+            });
+            let [(text, command)] = &foreign.remove[..] else {
+                panic!("one step")
+            };
+            assert_eq!(command, "zfs set sharenfs=off tank");
+            text.clone()
+        };
+        assert_eq!(step(&[]), "Run:");
+        assert!(step(&["tank/a", "tank/b"]).ends_with("inherit it: tank/a, tank/b."));
+    }
+}
