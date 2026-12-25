@@ -246,6 +246,40 @@ async fn journal_permission_errors_are_denials() {
     assert_eq!(result, Run::Error(ReadError::Denied));
 }
 
+/// Measured on Debian 13; Ubuntu 26.04 and Proxmox VE 9 answer the same.
+#[tokio::test]
+async fn a_journal_without_scrub_units_is_empty_and_a_damaged_one_an_error() {
+    let probes: serde_json::Value =
+        serde_json::from_slice(&common::fixture("debian-13/journal-units.json")).unwrap();
+    let fields = Query::UnitHistory.args()[6];
+    let failed = Run::Error(ReadError::CommandFailed);
+    let expected = [
+        ok(b""),
+        Run::Error(ReadError::Denied),
+        failed.clone(),
+        failed.clone(),
+        failed.clone(),
+    ];
+    let probes = probes.as_array().unwrap();
+    assert_eq!(probes.len(), expected.len());
+    let argv = probes[0]["argv"].as_array().unwrap();
+    assert_eq!(argv[1..], Query::UnitHistory.args());
+
+    let script = r#"printf '%s' "$2" >&2; exit "$3""#;
+    let answer = async |stderr: &str, exit: &str, option: &str| {
+        let args = ["-c", script, "sh", option, stderr, exit];
+        run(&sh(), &args, 256, SECOND).await
+    };
+    for (probe, expected) in probes.iter().zip(expected) {
+        let result = answer(probe["stderr"].as_str().unwrap(), "1", fields).await;
+        assert_eq!(result, expected, "{}", probe["name"]);
+    }
+    // Only this exit code, and only from the journal.
+    let none = probes[0]["stderr"].as_str().unwrap();
+    assert_eq!(answer(none, "2", fields).await, failed);
+    assert_eq!(answer(none, "1", "-u").await, failed);
+}
+
 #[tokio::test]
 async fn only_explicit_diagnostics_identify_denied_or_unsupported_queries() {
     let probes = common::probes();
