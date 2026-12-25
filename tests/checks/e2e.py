@@ -272,7 +272,10 @@ op=share.directory dataset=tank/media/photos result=done
 op=share.exports changes=1 result=export_refused
 op=share.exports changes=1 result=done
 op=share.exports changes=2 result=done
+op=share.nfs_server result=done
+op=share.nfs_settings result=settings_refused
 """),
+        counted={"op=share.nfs_settings result=done": 3},
     ),
     "smb": Expected(
         writes=lines("""

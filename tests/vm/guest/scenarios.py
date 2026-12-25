@@ -736,12 +736,16 @@ class Nfs(Shares):
     """NFS exports from the form to the client."""
 
     OWN = Path("/etc/exports.d/zino.exports")
+    CONF = Path("/etc/nfs.conf.d/zino.conf")
+    OTHER = Path("/etc/nfs.conf.d/zz-other.conf")
     # OpenZFS rewrites its own file whenever it mounts or unmounts a shared filesystem.
     OWN_FILES = (
         "/etc/exports.d",
         str(OWN),
         "/etc/exports.d/zfs.exports",
         "/etc/exports.d/zfs.exports.lock",
+        "/etc/nfs.conf.d",
+        str(CONF),
     )
     NAMES = ("photos", "locked", "native")
     EXPORTS = Path("/etc/exports")
@@ -810,6 +814,57 @@ class Nfs(Shares):
             options = output(f"findmnt -no OPTIONS {MEDIA}/{name}").strip().split(",")
             self.cli[Path(name).name] = {"nosuid", "nodev"} <= set(options)
 
+    def connect(self, version):
+        """Mount with this version, which none of the other steps chooses."""
+        options = f"-o vers={version},nolock,soft,timeo=20,retrans=1"
+        source = f"{self.SERVER}:{MEDIA}/photos"
+        run(f"{self.NAMESPACE} mount -t nfs {options} {source} /mnt/client/photos")
+
+    def step_connect_3(self):
+        self.connect("3")
+
+    def step_connect_4_0(self):
+        self.connect("4.0")
+
+    def step_connect_4_2(self):
+        self.connect("4.2")
+
+    def step_disconnect(self):
+        run("umount /mnt/client/photos")
+
+    def step_server(self):
+        """How the kernel's server runs, and Zino's file."""
+        nfsd = Path("/proc/fs/nfsd")
+        self.cli = {
+            "threads": (nfsd / "threads").read_text().strip(),
+            "versions": (nfsd / "versions").read_text().strip(),
+            "own": self.CONF.read_text(),
+        }
+
+    def step_other_conf(self):
+        self.OTHER.write_text("[nfsd]\nthreads=9\n")
+
+    def step_no_other_conf(self):
+        self.OTHER.unlink()
+
+    # Later than every unit file, and it changes the number of threads after each start.
+    IGNORE = Path("/run/systemd/system/nfs-server.service.d/zz.conf")
+
+    def step_ignore_conf(self):
+        self.IGNORE.parent.mkdir(parents=True)
+        start = "/bin/sh -c 'echo 16 >/proc/fs/nfsd/threads'"
+        self.IGNORE.write_text(f"[Service]\nExecStartPost={start}\n")
+        run("systemctl daemon-reload")
+        self.forget_starts()
+
+    def step_obey_conf(self):
+        self.IGNORE.unlink()
+        run("systemctl daemon-reload")
+
+    def step_edit_conf(self):
+        with self.CONF.open("a") as file:
+            file.write("port=2049\n")
+
     def step_hold(self):
         """Keep one mounted while the export ends."""
         at = "/mnt/client/photos"
@@ -840,12 +895,20 @@ class Nfs(Shares):
 
     def step_lock_native(self):
         # On Linux 7.0 the server can keep a filesystem busy without any client.
-        run("systemctl restart nfs-server")
+        self.restart_nfs()
         run("zfs unmount tank/media/native")
         run("zfs unload-key tank/media/native")
 
-    def step_restart(self):
+    def forget_starts(self):
+        # systemd allows five in ten seconds, and the settings need as many.
+        run("systemctl reset-failed")
+
+    def restart_nfs(self):
+        self.forget_starts()
         run("systemctl restart nfs-server")
+
+    def step_restart(self):
+        self.restart_nfs()
 
     def step_edit(self):
         with self.OWN.open("a") as file:

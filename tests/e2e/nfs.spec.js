@@ -188,6 +188,81 @@ test("a client sees exactly the reviewed exports", async ({ browser }) => {
   await page.getByRole("link", { name: "Open Shares" }).click();
   await expect(heading(page)).toHaveText("Shares");
 
+  // Clients with NFS 4 are listed with their version, those with NFS 3 are not.
+  const server = page.locator("#nfs-server");
+  const own = "/etc/nfs.conf.d/zino.conf";
+  for (const [version, listed] of [
+    ["3", false],
+    ["4.2", true],
+    // Last, because the server keeps such a client until its lease ends.
+    ["4.0", true],
+  ]) {
+    step(`connect-${version.replace(".", "-")}`);
+    await page.goto("/shares");
+    await page.getByRole("link", { name: "Clients of the NFS server" }).click();
+    await expect(server).toContainText("Clients with NFS 3 are not listed.");
+    const row = server.locator("tbody tr").filter({ hasText: client });
+    await expect(row).toHaveCount(listed ? 1 : 0);
+    if (listed) await expect(row.locator("td").nth(1)).toHaveText(version);
+    if (version === "4.0") {
+      await page.goto("/shares");
+      await button(page, "Restart NFS server…").click();
+      await expect(page.locator("main")).toContainText(
+        `for about two minutes: ${client}.`,
+      );
+    }
+    step("disconnect");
+  }
+
+  // Versions and threads count after the restart, and only if no other file has the last word.
+  const settings = async (threads, versions) => {
+    await page.goto("/shares/nfs-settings");
+    await page.locator('[name="threads"]').fill(threads);
+    for (const version of ["3", "4.0", "4.1", "4.2"])
+      await page
+        .locator(`[name="vers${version}"]`)
+        .setChecked(versions.includes(version));
+    await button(page, "Preview change").click();
+  };
+  step("other-conf");
+  await settings("5", ["4.1", "4.2"]);
+  await expect(page.getByRole("alert")).toContainText(
+    "/etc/nfs.conf.d/zz-other.conf sets threads",
+  );
+  step("no-other-conf");
+  for (const [threads, versions, kernel] of [
+    ["5", ["4.1", "4.2"], "-3 +4 +4.1 +4.2 -4.0"],
+    ["6", ["3"], "+3"],
+    ["16", ["3", "4.0", "4.1", "4.2"], "+3 +4 +4.1 +4.2"],
+  ]) {
+    await settings(threads, versions);
+    await expect(difference(page)).toContainText(`+ threads=${threads}`);
+    await button(page, "Apply").click();
+    await expect(heading(page)).toHaveText("Done: change NFS server");
+    const now = step("server").cli;
+    expect(now.threads).toBe(threads);
+    const words = now.versions.split(" ");
+    for (const word of kernel.split(" ")) expect(words).toContain(word);
+    expect(now.own).toContain(`[nfsd]\nthreads=${threads}\n`);
+  }
+  // The kernel ignores this file, so the server does not run as wanted.
+  step("ignore-conf");
+  await settings("7", ["4.2"]);
+  await button(page, "Apply").click();
+  await expect(page.getByRole("alert")).toContainText(
+    "The former ones are back.",
+  );
+  await expect(page.locator("main")).toContainText("threads=7, because");
+  let now = step("server").cli;
+  expect(now.threads).toBe("16");
+  expect(now.own).toContain("threads=16\n");
+  step("obey-conf");
+  step("edit-conf");
+  await settings("7", ["4.2"]);
+  await expect(page.getByRole("alert")).toContainText(
+    `${own} was changed by hand`,
+  );
+
   // Nothing depends on Zino or on a running server from before.
   step("restart");
   seen = step("client").cli;
