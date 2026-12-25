@@ -1,6 +1,6 @@
 name: Weekly
 
-# What changes without a commit: new advisories and Debian's packages. Start it by hand before a release.
+# What changes without a commit: new advisories, Debian's packages and the inputs of the fuzzer. Start it by hand before a release.
 on:
   schedule:
     - cron: "17 4 * * 1"
@@ -23,6 +23,22 @@ jobs:
           persist-credentials: false
       - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
       - run: nix develop --command just audit
+
+  fuzz:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      - run: nix develop --command just fuzz 300
+      # The input that failed, to repeat it.
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz
+          path: fuzz/artifacts
 
   guests:
     runs-on: ubuntu-24.04

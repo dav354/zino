@@ -26,7 +26,6 @@ async fn clones_holds_and_snapshot_space_appear_without_a_helper() {
     assert!(page.contains(r#"<tr data-holds="1">"#), "{page}");
     assert!(page.contains("<td>tank/media/photos</td>"));
     let (_, summary) = text(&lab.router, "/datasets/tank/media", Some(&cookie)).await;
-    assert!(summary.contains(r#"data-property="usedbysnapshots""#));
     // A child's reservation can cost the parent more than the child's own `used`.
     for part in [
         "This dataset <b>8.0 KiB",

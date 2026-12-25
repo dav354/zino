@@ -11,6 +11,8 @@ pub(crate) mod disk;
 pub(crate) mod maintenance;
 pub(crate) mod plans;
 pub(crate) mod shares;
+pub(crate) mod sharing;
+pub(crate) mod temperature;
 
 use std::future::Future;
 use std::path::Path;

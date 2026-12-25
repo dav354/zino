@@ -23,12 +23,13 @@ mod job;
 pub(super) mod keys;
 mod restore;
 pub(super) mod review;
+mod sharing;
 pub(super) use compare::compare;
 pub(super) use destructive::{preview_destructive, preview_selection};
 pub(super) use forms::{
-    changes, create_form, permissions_form, preview_clone, preview_create, preview_permissions,
-    preview_property, preview_rewrite, preview_snapshot, property_commands, property_form,
-    snapshot_form,
+    changes, create_form, mountpoint_commands, mountpoint_form, permissions_form, preview_clone,
+    preview_create, preview_mountpoint, preview_permissions, preview_property, preview_rewrite,
+    preview_snapshot, property_commands, property_form, snapshot_form,
 };
 pub(super) use job::stop;
 pub(super) use keys::preview_key;

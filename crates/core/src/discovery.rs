@@ -25,6 +25,8 @@ pub struct Discovery {
     pub properties: Result<BTreeMap<String, DatasetProperties>, ReadError>,
     /// Whether there is anything to say about shares.
     pub servers: Servers,
+    /// What the module allows, if it says so.
+    pub max_recordsize: Option<u64>,
     /// Last successful reading of each section that failed this time.
     pub stale: Sections,
 }
@@ -172,8 +174,21 @@ pub async fn discover(runner: &impl Runner) -> Discovery {
         datasets,
         properties,
         servers: runner.servers(),
+        max_recordsize: runner.max_recordsize(),
         stale: Sections::default(),
     }
+}
+
+/// The state of `feature` on the pool of `dataset`, if both are listed.
+pub fn pool_flag<'a>(
+    features: &'a BTreeMap<u64, PoolFeatures>,
+    dataset: &str,
+    feature: &str,
+) -> Option<&'a str> {
+    let pool = dataset.split('/').next();
+    let mut pools = features.values();
+    let found = pools.find(|features| Some(features.name.as_str()) == pool)?;
+    found.flags.get(feature).map(String::as_str)
 }
 
 #[derive(Deserialize)]
@@ -221,6 +236,9 @@ struct Status {
     state: String,
     #[serde(deserialize_with = "unique_objects")]
     vdevs: BTreeMap<String, Vdev>,
+    /// Read again and checked as a task; here it only says whether a resilver runs.
+    #[serde(default)]
+    scan_stats: serde_json::Value,
     #[serde(flatten)]
     beside: Beside<Vdev>,
 }
@@ -245,6 +263,18 @@ pub struct Vdev {
     pub read_errors: Option<String>,
     pub write_errors: Option<String>,
     pub checksum_errors: Option<String>,
+    /// Bytes a scrub or resilver wrote to this disk. The number stays when it ends.
+    #[serde(default, skip_serializing)]
+    scan_processed: Option<String>,
+    /// The disk waits for the resilver after the current one.
+    #[serde(default, skip_serializing)]
+    resilver_deferred: Option<String>,
+    /// A disk that does not hold all its data yet.
+    #[serde(skip)]
+    pub behind: bool,
+    /// On the root: whether a resilver or rebuild runs.
+    #[serde(skip)]
+    pub resilvering: bool,
     #[serde(default, deserialize_with = "unique_objects")]
     pub vdevs: BTreeMap<String, Vdev>,
 }
@@ -258,6 +288,21 @@ impl Vdev {
             "ONLINE" | "DEGRADED" | "AVAIL" | "INUSE"
         );
         self.path.as_deref().filter(|_| open)
+    }
+
+    /// The GUIDs of the disks below this device that ZFS has open.
+    pub fn readable(&self) -> BTreeSet<u64> {
+        let below = self.vdevs.values().flat_map(Self::readable);
+        let own = (self.vdev_type == "disk" && self.open_path().is_some()).then_some(self.guid);
+        below.chain(own).collect()
+    }
+
+    fn mark_behind(&mut self, resilver: bool) {
+        let written = resilver && self.scan_processed.is_some();
+        self.behind = self.vdevs.is_empty() && (written || self.resilver_deferred.is_some());
+        for child in self.vdevs.values_mut() {
+            child.mark_behind(resilver);
+        }
     }
 
     /// The disk below this device with the decimal `guid`.
@@ -333,6 +378,12 @@ fn pool_root(name: &str, mut status: Status, guids: &mut BTreeSet<u64>) -> Resul
             }
         }
     }
+    let resilver =
+        status.scan_stats["function"] == "RESILVER" && status.scan_stats["state"] == "SCANNING";
+    let rebuilds = status.scan_stats["rebuild_stats"].as_object();
+    let rebuild = rebuilds.is_some_and(|all| all.values().any(|one| one["state"] == "ACTIVE"));
+    root.mark_behind(resilver);
+    root.resilvering = resilver || rebuild;
     // The root VDEV can stay ONLINE while the pool is SUSPENDED.
     root.state = status.state;
     if root.state.trim().is_empty() {
@@ -434,4 +485,25 @@ pub fn pool_features(
 
 fn property_guid(props: &BTreeMap<String, Property>) -> Result<u64, ReadError> {
     decimal(&props.get("guid").ok_or(ReadError::InvalidOutput)?.value)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn only_open_disks_are_read() {
+        let leaf = |guid: &str, kind: &str, state: &str| json!({ "name": guid, "guid": guid, "vdev_type": kind, "state": state, "path": "/dev/x" });
+        let root: Vdev = serde_json::from_value(json!({
+            "name": "tank", "guid": "1", "vdev_type": "root", "state": "DEGRADED",
+            "vdevs": {
+                "2": leaf("2", "disk", "ONLINE"),
+                "3": leaf("3", "disk", "FAULTED"),
+                "4": leaf("4", "file", "ONLINE"),
+            },
+        }))
+        .unwrap();
+        assert_eq!(root.readable(), [2].into());
+    }
 }

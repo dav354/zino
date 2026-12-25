@@ -79,10 +79,16 @@ pub enum Reason {
     ExportRefused,
     /// Samba cannot use the new shares; the former file is back.
     SharesRefused,
-    /// The same as one of these two, but the former shares did not come back completely.
+    /// The NFS server does not run with the new settings; the former file is back.
+    SettingsRefused,
+    /// The same as one of these three, but the former state did not come back completely.
     SharesNotRestored,
     /// Zino exports the filesystem.
     Shared,
+    /// The new mountpoint has contents, is one already or belongs to another dataset.
+    MountpointInUse,
+    /// A symlink leads to the new mountpoint, or someone other than root could replace it.
+    UnsafeMountpoint,
 }
 
 impl Reason {

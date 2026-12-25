@@ -117,7 +117,7 @@ fn leaf(drive: &Drive, part: &str, class: &str, guid: u64) -> (String, Value) {
 fn group(name: &str, class: &str, guid: u64, members: Map<String, Value>) -> (String, Value) {
     let healthy = members.values().all(|node| node["state"] == "ONLINE");
     let node = json!({
-        "name": name, "vdev_type": name.split('-').next().unwrap(), "guid": guid.to_string(),
+        "name": name, "vdev_type": name.trim_end_matches(|c: char| !c.is_alphabetic()), "guid": guid.to_string(),
         "class": class, "state": if healthy { "ONLINE" } else { "DEGRADED" },
         "read_errors": "0", "write_errors": "0", "checksum_errors": "0", "vdevs": members,
     });

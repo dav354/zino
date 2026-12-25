@@ -24,6 +24,7 @@ pub struct Report {
     /// The disk's own verdict.
     pub passed: Option<bool>,
     pub celsius: Option<u64>,
+    pub history: Option<History>,
     pub hours: Option<u64>,
     pub reallocated: Option<u64>,
     /// Sectors waiting to be read again or replaced.
@@ -36,6 +37,16 @@ pub struct Report {
     /// The newest first.
     pub tests: Vec<SelfTest>,
     pub attributes: Vec<Attribute>,
+}
+
+/// Temperatures in °C that the disk recorded itself, the oldest first.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct History {
+    /// Between two values.
+    pub minutes: u64,
+    /// `None` where the disk was off.
+    pub celsius: Vec<Option<i8>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -67,6 +78,8 @@ const TESTS: usize = 5;
 // ATA has 30 attributes. Both limits keep the answer below the helper's reply limit.
 const ATTRIBUTES: usize = 40;
 const TEXT: usize = 48;
+// Disks keep 128 or 478 values.
+const HISTORY: usize = 512;
 
 /// Without waking a disk in standby.
 pub fn args(node: &str) -> [&str; 6] {
@@ -108,6 +121,7 @@ pub fn parse(stdout: &[u8]) -> Option<Smart> {
         serial: doc["serial_number"].as_str().map(text),
         passed: doc.pointer("/smart_status/passed").and_then(Value::as_bool),
         celsius: number("/temperature/current").filter(|n| *n > 0),
+        history: history(&doc),
         hours: number("/power_on_time/hours"),
         reallocated: count(5, "Realloc").or(number("/scsi_grown_defect_list")),
         pending: count(197, "Pending"),
@@ -136,6 +150,21 @@ fn text(value: &str) -> String {
         .chars()
         .filter(|c| !crate::format::misleading(*c));
     kept.take(TEXT).collect()
+}
+
+fn history(doc: &Value) -> Option<History> {
+    let log = "/ata_sct_temperature_history";
+    let minutes = doc.pointer(&format!("{log}/logging_interval_minutes"))?;
+    let values: Vec<_> = list(doc, &format!("{log}/table"))
+        .map(|value| i8::try_from(value.as_i64()?).ok())
+        .collect();
+    // A new disk has not filled its record yet.
+    let first = values.iter().position(Option::is_some)?;
+    let first = first.max(values.len().saturating_sub(HISTORY));
+    Some(History {
+        minutes: minutes.as_u64().filter(|n| (1..=1440).contains(n))?,
+        celsius: values[first..].to_vec(),
+    })
 }
 
 fn attribute(row: &Value) -> Option<Attribute> {
@@ -226,5 +255,36 @@ mod tests {
         assert_eq!((report.passed, report.hours), (None, None));
         assert_eq!(report.attributes[2].name, "CRCError");
         assert!(report.attributes[2].failing);
+        assert_eq!(report.history, None);
+    }
+
+    #[test]
+    fn the_record_of_a_disk_starts_with_its_first_value() {
+        let read = |minutes: u64, table: Vec<Option<i64>>| {
+            let doc = serde_json::json!({
+                "smartctl": {"exit_status": 0}, "smart_support": {"available": true},
+                "ata_sct_temperature_history": {
+                    "logging_interval_minutes": minutes, "table": table,
+                },
+            });
+            let Some(Smart::Report(report)) = parse(&serde_json::to_vec(&doc).unwrap()) else {
+                panic!("no report")
+            };
+            report.history
+        };
+        let table = vec![None, None, Some(-3), None, Some(41), Some(900)];
+        let expected = History {
+            minutes: 10,
+            celsius: vec![Some(-3), None, Some(41), None],
+        };
+        assert_eq!(read(10, table), Some(expected));
+        // The newest values count.
+        let long = (0..600).map(|n| Some(n / 10)).collect();
+        let kept = read(1440, long).unwrap().celsius;
+        assert_eq!((kept.len(), kept[0], kept[511]), (512, Some(8), Some(59)));
+        for (minutes, table) in [(10, vec![]), (10, vec![None]), (0, vec![Some(1)])] {
+            assert_eq!(read(minutes, table), None);
+        }
+        assert_eq!(read(1441, vec![Some(1)]), None);
     }
 }

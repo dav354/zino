@@ -238,6 +238,19 @@ async function createAndReset(page, browser) {
     source: { type: "LOCAL" },
   });
   expect(films.compression.source.type).toBe("INHERITED");
+  // Large records, up to what the module of this host allows.
+  await previewProperty(page, "tank/media/films", "recordsize", "8388608");
+  await expect(page.locator("[data-command]")).toHaveText(
+    "/usr/sbin/zfs set -- recordsize=8388608 tank/media/films",
+  );
+  expect(
+    await applyProperty(
+      page,
+      "set recordsize=8M on tank/media/films",
+      "tank/media/films",
+      "recordsize",
+    ),
+  ).toMatchObject({ value: "8388608", source: { type: "LOCAL" } });
   await previewChild(page, "general", "films");
   await expect(page.getByRole("alert")).toContainText("Already exists");
   await expect(page.getByRole("button", { name: "Apply" })).toHaveCount(0);

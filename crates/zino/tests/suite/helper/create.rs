@@ -8,6 +8,7 @@ fn films(properties: &[(Setting, &str)]) -> zino_core::change::Create {
         name: "tank/media/films".into(),
         volume: None,
         encrypted: false,
+        mountpoint: None,
         properties: properties
             .iter()
             .map(|(s, v)| (*s, (*v).to_owned()))
@@ -182,6 +183,58 @@ async fn create_checks_the_grant_and_key_status_even_without_serve() {
         make(&root, &grant, films(&[])).await.reason,
         Some(Reason::StatusFailed)
     );
+    assert!(root.commands().is_empty());
+}
+
+#[tokio::test]
+async fn a_path_of_its_own_must_be_free_and_mounted() {
+    let mut plan = films(&[]);
+    plan.mountpoint = Some("/srv/films".into());
+    for (at, source, mounted, reason) in [
+        ("/srv/films", "LOCAL", "yes", None),
+        ("/srv/films", "LOCAL", "no", Some(Reason::Unverified)),
+        ("/srv/other", "LOCAL", "yes", Some(Reason::Unverified)),
+        ("/srv/films", "RECEIVED", "yes", Some(Reason::Unverified)),
+    ] {
+        let root = Fake::inventory(&["idle"]);
+        created(&root, "tank/media/films", |_| {});
+        let copy = Fake::inventory(&["idle"]);
+        copy.after_all(std::mem::take(&mut *root.after_zfs.lock().unwrap()));
+        let listed = copy.after_zfs.lock().unwrap().remove(&Query::DatasetList);
+        copy.set(Query::DatasetList, listed.unwrap());
+        copy.edit(Query::DatasetList, |doc| {
+            set_source(doc, "tank/media/films", "mountpoint", at, source, "-");
+            doc["datasets"]["tank/media/films"]["properties"]["mounted"]["value"] = json!(mounted);
+        });
+        root.after_all(std::mem::take(&mut *copy.after_zfs.lock().unwrap()));
+        root.after(Query::DatasetList, copy.reading(&Query::DatasetList));
+        let response = make(&root, &media(), plan.clone()).await;
+        assert_eq!(response.reason, reason, "{at} {source} {mounted}");
+        let command = [
+            "create",
+            "-o",
+            "mountpoint=/srv/films",
+            "--",
+            "tank/media/films",
+        ];
+        assert_eq!(root.commands(), [command]);
+    }
+    for reason in [Reason::MountpointInUse, Reason::UnsafeMountpoint] {
+        let root = Fake::inventory(&["idle"]);
+        *root.mountpoint.lock().unwrap() = Err(reason);
+        let response = make(&root, &media(), plan.clone()).await;
+        assert_eq!(response.reason, Some(reason));
+        assert!(root.commands().is_empty());
+    }
+    let root = Fake::inventory(&["idle"]);
+    root.edit(Query::DatasetList, |doc| {
+        set_source(doc, "tank", "mountpoint", "/srv/films", "LOCAL", "-");
+    });
+    let response = make(&root, &media(), plan.clone()).await;
+    assert_eq!(response.reason, Some(Reason::MountpointInUse));
+    plan.mountpoint = Some("/etc/films".into());
+    let response = make(&root, &media(), plan).await;
+    assert_eq!(response.reason, Some(Reason::BadRequest));
     assert!(root.commands().is_empty());
 }
 

@@ -125,12 +125,15 @@ impl History {
             .collect()
     }
 
-    /// The series of the whole host and, if asked for, of its devices.
-    pub fn report(&self, range: Range, at: u64, devices: bool) -> Value {
+    /// The series of the whole host, and those of the devices that `wanted` accepts.
+    pub fn report(&self, range: Range, at: u64, wanted: impl Fn(&str) -> bool) -> Value {
         let series: serde_json::Map<_, _> = self
             .series
             .keys()
-            .filter(|name| devices || !name.contains(':'))
+            .filter(|name| {
+                name.split_once(':')
+                    .is_none_or(|(_, device)| wanted(device))
+            })
             .map(|name| {
                 let mut sum = 0.0;
                 let mut count = 0_u64;
@@ -199,7 +202,7 @@ mod tests {
         one(&mut history, START, 0.0);
         one(&mut history, START + 2, 0.0);
         one(&mut history, START + 60, 90.0);
-        let mean = |at| history.report(Range::Hour, at, false)["series"]["cpu"]["mean"].clone();
+        let mean = |at| history.report(Range::Hour, at, |_| false)["series"]["cpu"]["mean"].clone();
         assert_eq!(mean(START + 60), 30.0);
         assert_eq!(mean(START + 3600), 90.0);
         assert!(mean(START + 3660).is_null());
@@ -256,14 +259,17 @@ mod tests {
     #[test]
     fn device_series_are_reported_only_on_request() {
         let mut history = History::default();
-        history.record(START, [("cpu".into(), 1.0), ("busy:sda".into(), 2.0)]);
-        let host = history.report(Range::Hour, START + 5, false);
+        let device = |name: &str| (format!("busy:{name}"), 2.0);
+        history.record(START, [("cpu".into(), 1.0), device("sda"), device("sdab")]);
+        let host = history.report(Range::Hour, START + 5, |_| false);
         assert_eq!(host["end"], START);
         assert_eq!(host["step_seconds"], 30);
         let series = host["series"].as_object().unwrap();
         assert_eq!(series.keys().collect::<Vec<_>>(), ["cpu"]);
         assert_eq!(series["cpu"]["peak"][SLOTS - 1], 1.0);
-        let all = history.report(Range::Hour, START + 5, true);
-        assert_eq!(all["series"]["busy:sda"]["peak"][SLOTS - 1], 2.0);
+        let one = history.report(Range::Hour, START + 5, |device| device == "sda");
+        let series = one["series"].as_object().unwrap();
+        assert_eq!(series.keys().collect::<Vec<_>>(), ["busy:sda", "cpu"]);
+        assert_eq!(series["busy:sda"]["peak"][SLOTS - 1], 2.0);
     }
 }

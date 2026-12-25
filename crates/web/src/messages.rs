@@ -24,6 +24,7 @@ pub enum Kind {
     Create,
     Clone,
     Key,
+    Mountpoint,
     Destructive,
     Snapshot,
     Property,
@@ -31,6 +32,8 @@ pub enum Kind {
     Compare,
     Files,
     Shares,
+    /// The NFS server itself.
+    Nfs,
     /// Who can sign in over SMB.
     Accounts,
     /// Linux accounts and groups.
@@ -45,11 +48,24 @@ pub(crate) fn reason(reason: Reason, kind: Kind) -> &'static str {
         (Reason::Stale, Compare) => {
             "The filesystem or its snapshots changed. Refresh and compare again."
         }
-        (Reason::Stale, Shares) => {
+        (Reason::Stale, Shares | Nfs) => {
             "The shares or their filesystems changed after the preview. Nothing ran. Review it again."
         }
         (Reason::Stale, Accounts | People) => {
             "The account changed after the preview. Nothing ran. Review it again."
+        }
+        (Reason::NotAllowed, Nfs) => "The NFS server is not running. Nothing ran.",
+        (Reason::SettingsRefused, _) => {
+            "The NFS server does not run with the new settings. The former ones are back."
+        }
+        (Reason::SharesNotRestored, Nfs) => {
+            "The NFS server does not run with the new settings, and the former ones did not come back completely. Check /etc/nfs.conf.d/zino.conf and its journal: journalctl -u nfs-server"
+        }
+        (Reason::CommandFailed, Nfs) => {
+            "The NFS server did not restart. Until it runs again, clients wait. Check its journal: journalctl -u nfs-server"
+        }
+        (Reason::Unverified, Nfs) => {
+            "The restart ended, but the NFS server does not run. Check its journal: journalctl -u nfs-server"
         }
         (Reason::CommandFailed, Accounts) => {
             "Samba did not take the change. Check the account before trying again."
@@ -74,7 +90,7 @@ pub(crate) fn reason(reason: Reason, kind: Kind) -> &'static str {
             "The helper was started with --datasets for another dataset. Nothing ran."
         }
         (Reason::CommandFailed, Shares) => {
-            "The owner or the permissions could not be changed. Check them before trying again."
+            "The filesystem did not take the change, and no share changed. Check its properties and permissions before trying again."
         }
         (Reason::UnsafeFile, Shares) => {
             "The filesystem could not be opened at its mountpoint. Its path must not use symlinks. Nothing ran."
@@ -90,8 +106,14 @@ pub(crate) fn reason(reason: Reason, kind: Kind) -> &'static str {
         (Reason::CommandFailed, Create | Clone) => {
             "zfs reported a failure. Check whether the dataset exists before trying again."
         }
+        (Reason::CommandFailed, Mountpoint) => {
+            "zfs reported a failure. Check where the filesystem and its children are mounted before trying again."
+        }
+        (Reason::InUse, Mountpoint) => {
+            "OpenZFS could not unmount the filesystem or one that moves with it, usually because a program still uses it. Nothing moved."
+        }
         (Reason::CommandFailed, Key) => {
-            "OpenZFS reported a failure. A program or the NFS server may still use the filesystem. Check the key and mount state before trying again."
+            "OpenZFS reported a failure. A program or the NFS server may still use the filesystem. “Restart NFS server…” on the Shares page releases it. Check the key and mount state before trying again."
         }
         (Reason::CommandFailed, Destructive) => {
             "zfs reported a failure. Some data may already have changed. Check the dataset before trying again."
@@ -220,6 +242,12 @@ pub(crate) fn reason(reason: Reason, kind: Kind) -> &'static str {
             "The server did not take the change, and the former shares did not come back completely. Check /etc/exports.d/zino.exports and /etc/samba/zino.conf."
         }
         (Reason::Shared, _) => "Zino shares this filesystem. Remove its share first. Nothing ran.",
+        (Reason::MountpointInUse, _) => {
+            "The new mountpoint is not an empty directory, is a mount already or belongs to another dataset. Nothing ran."
+        }
+        (Reason::UnsafeMountpoint, _) => {
+            "Every directory above the new mountpoint must belong to root, be writable only by root and be no symlink. Nothing ran."
+        }
         (Reason::WrongPeer, _) => "The helper serves a different account.",
         (
             Reason::BadRequest
@@ -237,6 +265,7 @@ pub(crate) fn reason(reason: Reason, kind: Kind) -> &'static str {
 pub fn helper_command(kind: Kind, target: &str) -> String {
     match kind {
         Kind::Maintenance => "sudo zino helper".into(),
+        Kind::Nfs => helper_command(Kind::Shares, ""),
         Kind::Shares if target.is_empty() => "sudo zino helper --datasets DATASET --shares".into(),
         Kind::Shares => format!("sudo zino helper --datasets {} --shares", quote(target)),
         // They belong to the host, not to a dataset.
@@ -385,5 +414,16 @@ pub(crate) fn source(source: &Source) -> String {
         Source::Temporary => "Temporary".into(),
         Source::None => "\u{2014}".into(),
         Source::Other(kind) => kind.to_lowercase(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_nfs_server_needs_the_grant_for_shares() {
+        let command = "sudo zino helper --datasets DATASET --shares";
+        assert_eq!(helper_command(Kind::Nfs, "tank"), command);
     }
 }

@@ -1,6 +1,7 @@
 //! Server-rendered pages. The URL holds the selection.
 
-use std::fmt::Write;
+use std::fmt::{self, Write};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use askama::Template;
 use axum::http::{HeaderValue, StatusCode};
@@ -28,11 +29,14 @@ pub(crate) mod disk;
 pub(crate) mod field;
 mod history;
 mod icon;
+pub(crate) mod mountpoint;
 mod nav;
+pub(crate) mod nfsd;
 mod outcome;
 pub(crate) mod panel;
 pub(crate) mod pool;
 pub(crate) mod property;
+mod redundancy;
 pub(crate) mod settings;
 pub(crate) mod share_forms;
 pub(crate) mod shares;
@@ -47,6 +51,34 @@ pub(crate) enum Shape {
     Workspace,
     /// The main part alone, inside the open dialog.
     Dialog,
+}
+
+/// A time as markup. Without scripts it reads as UTC; units.js makes it short and local.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct Moment(String);
+
+impl From<SystemTime> for Moment {
+    fn from(at: SystemTime) -> Self {
+        Self(rfc3339(at))
+    }
+}
+
+/// Seconds since the epoch.
+impl From<u64> for Moment {
+    fn from(secs: u64) -> Self {
+        (UNIX_EPOCH + Duration::from_secs(secs)).into()
+    }
+}
+
+impl fmt::Display for Moment {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Self(exact) = self;
+        let plain = exact.replace('T', " ").replace('Z', " UTC");
+        write!(
+            f,
+            r#"<time datetime="{exact}" title="{plain}">{plain}</time>"#
+        )
+    }
 }
 
 /// Who is looking at which host, and which part of the page they need.
@@ -89,7 +121,7 @@ pub(crate) fn expired(shape: Shape) -> Response {
 pub(crate) struct Frame<'a> {
     site: Site<'a>,
     crumbs: Vec<Crumb>,
-    observed: String,
+    observed: Moment,
     path: String,
     title: String,
     panel: Panel,
@@ -184,7 +216,7 @@ impl<'a> Frame<'a> {
         Self {
             site,
             crumbs: Vec::new(),
-            observed: rfc3339(found.observed_at),
+            observed: found.observed_at.into(),
             path,
             title,
             panel,
@@ -296,6 +328,14 @@ impl Control {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_time_reads_as_utc_without_scripts() {
+        assert_eq!(
+            Moment::from(1_797_478_380).to_string(),
+            r#"<time datetime="2026-12-17T03:33:00Z" title="2026-12-17 03:33:00 UTC">2026-12-17 03:33:00 UTC</time>"#
+        );
+    }
 
     #[test]
     fn names_are_percent_encoded_but_keep_their_hierarchy() {

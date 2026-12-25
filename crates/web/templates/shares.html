@@ -1,3 +1,41 @@
 {% extends "layout.html" %} {% block main %}
-<h1>Shares</h1>
-{{ shares|safe }} {% endblock %}
+<div class="head">
+  <h1>Shares</h1>
+  {% if restart %}
+  <div class="toolbar" role="group" aria-label="NFS server">
+    <a
+      class="button"
+      id="action-nfs-settings"
+      href="/shares/nfs-settings"
+      aria-haspopup="dialog"
+      hx-boost="true"
+      hx-target="#dialog-body"
+      hx-push-url="false"
+      >NFS server settings…</a
+    >
+    <form
+      method="post"
+      action="/shares/restart-nfs"
+      hx-boost="true"
+      hx-target="#dialog-body"
+      hx-push-url="false"
+    >
+      <button type="submit" id="action-restart-nfs" aria-haspopup="dialog">
+        Restart NFS server…
+      </button>
+    </form>
+  </div>
+  {% endif %} {% include "seen.html" %}
+</div>
+{{ shares|safe }} {% if nfsd_runs %}
+<section
+  id="nfs-server"
+  hx-get="/shares/nfs"
+  hx-trigger="load"
+  hx-target="this"
+  hx-select="#nfs-server"
+  hx-swap="outerHTML"
+>
+  <a href="/shares/nfs">Clients of the NFS server</a>
+</section>
+{% endif %} {% endblock %}

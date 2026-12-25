@@ -88,7 +88,7 @@ pub(crate) fn label(work: &FileWork) -> String {
     }
 }
 
-fn shown(bytes: &str) -> String {
+pub(super) fn shown(bytes: &str) -> String {
     bytes.parse().map_or_else(|_| bytes.into(), size)
 }
 

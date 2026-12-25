@@ -27,7 +27,10 @@ fn only_canonical_values_are_accepted() {
         (Compression, &["off", "on", "lz4", "zstd"][..]),
         (Atime, &["on", "off"]),
         (Sync, &["standard", "always", "disabled"]),
-        (Recordsize, &["512", "131072", "1048576"]),
+        (
+            Recordsize,
+            &["512", "131072", "1048576", "8388608", "16777216"],
+        ),
         (Quota, &["none", "1", "134217728"]),
         (Reservation, &["none", "16777216"]),
     ] {
@@ -39,7 +42,10 @@ fn only_canonical_values_are_accepted() {
         (Compression, &["gzip", "zstd-19", "LZ4", "", "lz4 "][..]),
         (Atime, &["yes", "relatime"]),
         (Sync, &["on", "off", "Disabled"]),
-        (Recordsize, &["256", "12345", "2097152", "2M", "100K", "-1"]),
+        (
+            Recordsize,
+            &["256", "12345", "33554432", "32M", "100K", "-1"],
+        ),
         (
             Quota,
             &["0", "-5", "1.1G", "0x10", "18446744073709551616", "inherit"],
@@ -53,6 +59,7 @@ fn only_canonical_values_are_accepted() {
     assert!(!Quota.inheritable() && !Reservation.inheritable());
     assert_eq!(Quota.native("none"), "0");
     assert_eq!(Recordsize.feature("1048576"), Some("feature@large_blocks"));
+    assert_eq!(Recordsize.canonical("16M").as_deref(), Some("16777216"));
     // People may use units; a plan for the helper holds decimal bytes only.
     for (value, bytes) in [
         ("128K", "131072"),
@@ -89,6 +96,7 @@ fn volume(size: u64, block_size: Option<u64>) -> Create {
         name: "tank/media/disk".into(),
         volume: Some(Volume { size, block_size }),
         encrypted: false,
+        mountpoint: None,
         properties: Vec::new(),
         inherited: Vec::new(),
     }

@@ -10,11 +10,15 @@ use super::field::{Choice, Problem, listed};
 use super::nav::{Branch, nav};
 use super::{Frame, Step, page};
 use crate::workflow::accounts::{Accounts, access_name};
+use crate::workflow::sharing::{Wishes, fresh};
 use zino_core::accounts::Names;
 use zino_core::acl::{Acl, Permissions, bits};
 use zino_core::change::Owner;
+use zino_core::dataset::Snapshots;
 use zino_core::discovery::Discovery;
-use zino_core::share::{Access, Export, SmbShare};
+use zino_core::share::{
+    Access, Export, Offer, Removal, SAMBA, Servers, SmbShare, Takeover, Versions,
+};
 
 /// A box to tick with its consequence.
 struct Check {
@@ -24,22 +28,65 @@ struct Check {
     on: bool,
 }
 
+/// What taking over a share from something else means.
+struct Foreign {
+    /// Each lost setting with what ends.
+    lost: Vec<(String, String)>,
+    protects: bool,
+    /// What to do, and the text for it.
+    remove: Vec<(String, String)>,
+}
+
+impl<T> From<Takeover<T>> for Foreign {
+    fn from(takeover: Takeover<T>) -> Self {
+        let remove = takeover.remove.into_iter().map(|removal| match removal {
+            Removal::Lines { file, lines } => (format!("Remove from {file}:"), lines.join("\n")),
+            Removal::Section(name) => (
+                format!(
+                    "Remove this section with all its lines from {SAMBA} or a file it includes:"
+                ),
+                format!("[{name}]"),
+            ),
+            Removal::Property { command, below } if below.is_empty() => ("Run:".into(), command),
+            Removal::Property { command, below } => (
+                format!(
+                    "Run this. It also ends the share of these filesystems if they inherit it: {}.",
+                    below.join(", ")
+                ),
+                command,
+            ),
+        });
+        Self {
+            protects: takeover.lost.iter().any(|lost| lost.protects),
+            remove: remove.collect(),
+            lost: takeover
+                .lost
+                .into_iter()
+                .map(|lost| (lost.setting, lost.effect))
+                .collect(),
+        }
+    }
+}
+
 pub(crate) struct ExportForm {
     dataset: String,
     path: String,
-    write: String,
-    read: String,
+    pub(super) write: String,
+    pub(super) read: String,
     checks: Vec<Check>,
+    foreign: Option<Foreign>,
     problem: Option<Problem>,
 }
 
 impl ExportForm {
     pub(crate) fn new(
         dataset: &str,
-        export: &Export,
+        offer: &Offer,
         below: &[&str],
+        foreign: Option<Takeover<Export>>,
         problem: Option<Problem>,
     ) -> Self {
+        let export = &offer.export;
         let clients = |write| {
             let clients = export.clients.iter().filter(|c: &&Access| c.write == write);
             let names: Vec<_> = clients.map(|client| client.who.as_str()).collect();
@@ -73,25 +120,38 @@ impl ExportForm {
                     hint: "Faster, but a crash of this host can lose confirmed data.".into(),
                     on: export.asynchronous,
                 },
+                Check {
+                    name: "programs",
+                    label: "Allow setuid programs and device files",
+                    hint: "Clients can then leave programs that run on this host with the rights of another account. Otherwise Zino turns both off.".into(),
+                    on: offer.programs,
+                },
             ],
+            foreign: foreign.map(Foreign::from),
             problem,
         }
     }
 }
 
-struct AccountRow {
-    who: String,
-    label: String,
-    rights: Vec<Choice>,
+pub(super) struct AccountRow {
+    pub(super) who: String,
+    pub(super) label: String,
+    pub(super) rights: Vec<Choice>,
 }
 
 pub(crate) struct SmbForm {
     dataset: String,
     /// The name before the change; empty for a new share.
     share: String,
-    name: String,
+    pub(super) name: String,
     path: String,
-    accounts: Vec<AccountRow>,
+    pub(super) accounts: Vec<AccountRow>,
+    pub(super) guests: Vec<Choice>,
+    versions: Vec<Choice>,
+    versions_hint: String,
+    mac: Check,
+    time_machine: String,
+    foreign: Option<Foreign>,
     problem: Option<Problem>,
 }
 
@@ -101,6 +161,7 @@ impl SmbForm {
         former: &str,
         share: &SmbShare,
         accounts: &Accounts,
+        foreign: Option<Takeover<SmbShare>>,
         problem: Option<Problem>,
     ) -> Self {
         let people = |names: &Names| {
@@ -136,8 +197,64 @@ impl SmbForm {
             name: share.name.clone(),
             path: share.path.clone(),
             accounts: offered.into_iter().map(row).collect(),
+            guests: listed(
+                share
+                    .guests
+                    .map_or("none", |w| if w { "write" } else { "read" }),
+                rights(),
+            ),
+            versions: Vec::new(),
+            versions_hint: String::new(),
+            mac: Check {
+                name: "mac",
+                label: "Mac clients",
+                hint: "Options for macOS, in all shares of Zino together.".into(),
+                on: share.mac,
+            },
+            time_machine: match share.time_machine {
+                None | Some(0) => String::new(),
+                Some(limit) => limit.to_string(),
+            },
+            foreign: foreign.map(Foreign::from),
             problem,
         }
+    }
+
+    /// Offer the patterns among these snapshots, and the one in use.
+    pub(crate) fn with_versions(
+        mut self,
+        share: &SmbShare,
+        snapshots: &Snapshots,
+        below: &[&str],
+    ) -> Self {
+        let all = snapshots.len();
+        let mut found = Versions::find(snapshots);
+        let timeless = all - found.iter().map(|(_, count)| count).sum::<usize>();
+        if let Some(now) = &share.versions
+            && !found.iter().any(|(pattern, _)| pattern == now)
+        {
+            found.push((now.clone(), 0));
+        }
+        let value = |versions: &Versions| {
+            let clock = if versions.local { "local" } else { "utc" };
+            format!("{clock}:{}", versions.format)
+        };
+        let mut options = vec![(String::new(), "off".into())];
+        options.extend(found.iter().map(|(pattern, count)| {
+            let label = format!("{}, {count} of {all} snapshots", pattern.format);
+            (value(pattern), label)
+        }));
+        let now = share.versions.as_ref().map(value).unwrap_or_default();
+        self.versions = listed(&now, options);
+        let mut hint = String::from("Every reader then also sees deleted files.");
+        if timeless > 0 {
+            hint += &format!(" Without a time in their name, {timeless} never appear.");
+        }
+        if !below.is_empty() {
+            hint += &format!(" Files in {} do not open.", below.join(", "));
+        }
+        self.versions_hint = hint;
+        self
     }
 }
 
@@ -193,12 +310,12 @@ pub(crate) struct DirectoryForm {
     dataset: String,
     path: String,
     now: String,
-    owner: Vec<Choice>,
-    group: Vec<Choice>,
-    rights: [(&'static str, &'static str, Vec<Choice>); 2],
+    pub(super) owner: Vec<Choice>,
+    pub(super) group: Vec<Choice>,
+    pub(super) rights: [(&'static str, &'static str, Vec<Choice>); 2],
     /// Accounts and groups with an entry of their own, or without one yet.
-    entries: Vec<AccountRow>,
-    keep_group: bool,
+    pub(super) entries: Vec<AccountRow>,
+    pub(super) keep_group: bool,
     problem: Option<Problem>,
 }
 
@@ -343,6 +460,41 @@ pub(crate) fn directory(
     page(status, &page_data)
 }
 
+/// The permissions and shares of a filesystem in the form that creates it.
+pub(crate) struct Sharing {
+    pub(super) permissions: DirectoryForm,
+    /// Only with a Samba server.
+    pub(super) smb: Option<SmbForm>,
+    /// Only with an NFS server.
+    pub(super) nfs: Option<ExportForm>,
+    /// Whether something was asked for that the operator should see.
+    pub(super) open: bool,
+}
+
+impl Sharing {
+    pub(crate) fn new(servers: Servers, accounts: &Accounts, wishes: &Wishes) -> Self {
+        let now = fresh();
+        let wanted = wishes.permissions.as_ref().unwrap_or(&now);
+        let permissions = DirectoryForm::new("", String::new(), &now, wanted, accounts, None);
+        let share = wishes.smb.clone().unwrap_or_default();
+        let smb = SmbForm::new("", "", &share, accounts, None, None);
+        let export = wishes.nfs.clone().unwrap_or_else(|| Export {
+            path: String::new(),
+            clients: Vec::new(),
+            asynchronous: false,
+            trust_root: false,
+            descendants: false,
+        });
+        let nfs = ExportForm::new("", &export.into(), &[], None, None);
+        Self {
+            permissions,
+            smb: servers.smb.then_some(smb),
+            nfs: servers.nfs.then_some(nfs),
+            open: wishes.any(),
+        }
+    }
+}
+
 /// Ask before all files get the permissions of their top directory.
 #[derive(Template)]
 #[template(path = "existing.html")]
@@ -364,4 +516,30 @@ pub(crate) fn existing(found: &Discovery, mut frame: Frame<'_>, dataset: &str) -
         frame,
     };
     page(StatusCode::OK, &page_data)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_property_to_turn_off_names_the_filesystems_that_inherit_it() {
+        let step = |below: &[&str]| {
+            let foreign = Foreign::from(Takeover {
+                share: (),
+                lost: Vec::new(),
+                remove: vec![Removal::Property {
+                    command: "zfs set sharenfs=off tank".into(),
+                    below: below.iter().map(|name| (*name).into()).collect(),
+                }],
+            });
+            let [(text, command)] = &foreign.remove[..] else {
+                panic!("one step")
+            };
+            assert_eq!(command, "zfs set sharenfs=off tank");
+            text.clone()
+        };
+        assert_eq!(step(&[]), "Run:");
+        assert!(step(&["tank/a", "tank/b"]).ends_with("inherit it: tank/a, tank/b."));
+    }
 }

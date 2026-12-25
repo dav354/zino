@@ -27,7 +27,9 @@ fuzz_target!(|input: &str| {
         active: Ok(active),
         own_shares: Ok(next()),
         smbd_runs: true,
+        avahi_runs: false,
         nfsd_runs: true,
+        ..Files::default()
     };
     let host = Host::answering(|q| *q == Query::Samba, samba.as_bytes()).with_files(files);
     let datasets = dataset::list(host.answer(&Query::DatasetList).capture()).unwrap();

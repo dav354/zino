@@ -9,11 +9,11 @@ test("a share leads to its dataset and back to all shares", async ({
   await all.click();
   await expect(all).toHaveAttribute("aria-current", "page");
   const main = page.locator("main");
-  const shares = main.locator('[data-section="shares"]');
+  const shares = main.locator('[data-section^="shares"]');
   await expect(shares.locator("tbody tr")).toHaveCount(7);
-  await shares.getByRole("columnheader", { name: "State" }).click();
+  await shares.getByRole("columnheader", { name: "State" }).first().click();
   await expect(shares.locator("tbody tr").first()).toContainText("Active");
-  await main.getByRole("link", { name: "demo-media/photos" }).click();
+  await shares.getByRole("link", { name: "demo-media/photos" }).click();
   await expect(page).toHaveURL("/datasets/demo-media/photos?tab=sharing");
   await expect(shares.locator("tbody tr")).toHaveCount(1);
   await expect(shares.locator("tbody tr")).toContainText("alex (write)");
@@ -44,6 +44,8 @@ test("an export goes through the form, the draft and the review", async ({
   await dialog.getByRole("button", { name: "Save in the draft" }).click();
   await expect(dialog.getByRole("alert")).toContainText("10.20.0.300");
   await write.fill("10.20.0.15");
+  const programs = dialog.getByLabel("Allow setuid programs");
+  await expect(programs).not.toBeChecked();
   await dialog.getByRole("button", { name: "Save in the draft" }).click();
   await expect(dialog.locator("h1")).toHaveText("Saved in the draft");
   await close();
@@ -53,6 +55,9 @@ test("an export goes through the form, the draft and the review", async ({
   await expect(page).toHaveURL("/pools/demo-media");
   await draft.getByRole("button", { name: "Review" }).click();
   await expect(lines).toHaveText(`+ ${path} 10.20.0.15(rw,${options})`);
+  await expect(dialog.locator("[data-command]")).toHaveText(
+    "zfs set -- setuid=off devices=off demo-media/vault\n/usr/sbin/exportfs -ra",
+  );
   await dialog.getByRole("button", { name: "Apply" }).click();
   await expect(dialog.locator("h1")).toHaveText("Done: change NFS exports");
   await close();
@@ -66,7 +71,7 @@ test("an export goes through the form, the draft and the review", async ({
   // Take it back from the list of all shares, once in vain.
   await page.goto("/shares");
   const row = page
-    .locator('[data-section="shares"] tbody tr')
+    .locator('[data-section^="shares"] tbody tr')
     .filter({ hasText: path });
   await expect(row).toContainText("Zino");
   const remove = row.getByRole("button", { name: `Remove NFS share ${path}` });
@@ -82,6 +87,86 @@ test("an export goes through the form, the draft and the review", async ({
   await close();
   await expect(row).toHaveCount(0);
   expect(problems).toEqual([]);
+});
+
+test("the NFS server restarts from its button", async ({ page }) => {
+  await page.goto("/shares");
+  const button = page.getByRole("button", { name: "Restart NFS server…" });
+  await button.click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.locator("[data-command]")).toHaveText(
+    "/usr/bin/systemctl restart nfs-server",
+  );
+  await expect(dialog).toContainText("This interrupts every NFS client.");
+  await dialog.getByRole("link", { name: "Cancel" }).click();
+  await expect(button).toBeFocused();
+});
+
+test("a share of another file says what has to go first", async ({ page }) => {
+  const dialog = page.getByRole("dialog");
+  const foreign = dialog.locator('[data-section="foreign"]');
+  await page.goto("/datasets/demo-media/library/films?tab=sharing");
+  await page.getByRole("link", { name: "Take over NFS share" }).click();
+  await expect(foreign).toContainText(
+    "/srv/media/library/films 10.20.0.0/24(ro,mountpoint)",
+  );
+  await dialog.getByLabel("May only read").fill("10.20.0.7");
+  await dialog.getByRole("button", { name: "Save in the draft" }).click();
+  await expect(dialog.getByRole("alert")).toContainText(
+    "/etc/exports already exports /srv/media/library/films.",
+  );
+  await expect(foreign).toBeVisible();
+  await expect(dialog.getByLabel("May only read")).toHaveValue("10.20.0.7");
+  await dialog.getByRole("link", { name: "Cancel" }).click();
+
+  await page.goto("/datasets/demo-media/library/music?tab=sharing");
+  await page.getByRole("link", { name: "Take over SMB share" }).click();
+  await expect(foreign).toContainText("[music]");
+  await expect(foreign).toContainText("Guests get in only if you choose so.");
+  await expect(dialog.getByLabel("Name")).toHaveValue("music");
+  await dialog.getByRole("button", { name: "Save in the draft" }).click();
+  await expect(dialog.getByRole("alert")).toBeVisible();
+  await expect(page.getByRole("group", { name: "Draft" })).toHaveCount(0);
+});
+
+test("the NFS server shows its clients and changes its threads", async ({
+  page,
+}) => {
+  await page.goto("/shares");
+  const server = page.locator("#nfs-server");
+  const clients = server.locator('[data-section="nfs-clients"] tbody tr');
+  await expect(clients).toHaveCount(2);
+  await expect(clients.first()).toContainText("10.20.0.15");
+  await expect(server).toContainText("Clients with NFS 3 are not listed.");
+  const threads = server.locator("dd").nth(1);
+  await expect(threads).toHaveText("16");
+
+  const dialog = page.getByRole("dialog");
+  await page.getByRole("link", { name: "NFS server settings…" }).click();
+  for (const version of ["NFS 3", "NFS 4.0", "NFS 4.1", "NFS 4.2"])
+    await dialog.getByLabel(version).uncheck();
+  await dialog.getByRole("button", { name: "Preview change" }).click();
+  await expect(dialog.getByRole("alert")).toHaveText(
+    "Leave at least one version on.",
+  );
+  const change = async (count) => {
+    await dialog.getByLabel("Threads").fill(count);
+    for (const version of ["NFS 3", "NFS 4.0", "NFS 4.1", "NFS 4.2"])
+      await dialog.getByLabel(version).check();
+    await dialog.getByRole("button", { name: "Preview change" }).click();
+    await expect(dialog.locator("[data-difference]")).toContainText(
+      `+ threads=${count}`,
+    );
+    await expect(dialog).toContainText("two minutes: 10.20.0.16.");
+    await dialog.getByRole("button", { name: "Apply" }).click();
+    await expect(dialog.locator("h1")).toHaveText("Done: change NFS server");
+    await dialog.getByRole("link", { name: "Close" }).click();
+    await expect(threads).toHaveText(count);
+  };
+  await change("24");
+  // Other tests expect the server as it was.
+  await page.getByRole("link", { name: "NFS server settings…" }).click();
+  await change("16");
 });
 
 test("existing files get the permissions after a snapshot", async ({
@@ -169,7 +254,7 @@ test("a Samba share names its accounts, and a new name ends the old share", asyn
   );
   await apply("Done: change SMB shares");
 
-  const row = page.locator('[data-section="shares"] tbody tr');
+  const row = page.locator('[data-section^="shares"] tbody tr');
   await expect(row).toContainText("@family (read), alex (write)");
   await row.getByRole("link", { name: "Change SMB share" }).click();
   await dialog.getByLabel("Name").fill("Files");
@@ -190,6 +275,35 @@ test("a Samba share names its accounts, and a new name ends the old share", asyn
   await expect(page.locator("main")).toContainText(
     "This dataset is not shared.",
   );
+  expect(problems).toEqual([]);
+});
+
+test("a share for guests and Macs says what follows", async ({ page }) => {
+  const problems = [];
+  page.on("pageerror", (error) => problems.push(String(error)));
+  const dialog = page.getByRole("dialog");
+  await page.goto("/datasets/demo-media/vault?tab=sharing");
+  await page.getByRole("link", { name: "Share over SMB…" }).click();
+  await dialog.getByLabel("alex").selectOption("read and write");
+  await dialog.getByLabel("Guests").selectOption("read");
+  await dialog
+    .getByLabel("Previous Versions")
+    .selectOption("daily-%Y-%m-%d, 7 of 7 snapshots");
+  await dialog.getByRole("checkbox", { name: "Mac clients" }).check();
+  await dialog.getByLabel("Time Machine").fill("500");
+  await expect(dialog.locator("[data-live-command]")).toContainText(
+    "fruit:time machine max size = 500G",
+  );
+  await dialog.getByRole("button", { name: "Save in the draft" }).click();
+  await dialog.getByRole("button", { name: "Review changes" }).click();
+  await expect(dialog).toContainText(
+    "Without a password, everyone in the network can read files.",
+  );
+  await expect(dialog.locator("[data-state]")).toContainText("deleted since");
+  await dialog.getByRole("link", { name: /Close|Cancel/ }).click();
+  await page.goto("/shares");
+  await page.getByRole("button", { name: "Discard" }).click();
+  await expect(page.locator("#draft-review")).toHaveCount(0);
   expect(problems).toEqual([]);
 });
 

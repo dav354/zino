@@ -264,6 +264,7 @@ fn zinos_samba_file_decides_what_is_managed() {
             who: who.into(),
             write: true,
         }],
+        ..samba::SmbShare::default()
     };
     let own = |who| samba::write_shares(&[share("later", "ben"), share("Open", who)]);
     let effective = samba::write_shares(&[share("open", "anna")]).replace("/open", "/Open");
@@ -303,9 +304,8 @@ fn a_path_belongs_to_the_closest_filesystem() {
     assert_eq!(holder("/home"), Some(("rpool".into(), true)));
     assert_eq!(super::holder(&BTreeMap::new(), &native, "/srv"), None);
     let parent = Sharing {
-        nfs: "off".into(),
-        smb: "off".into(),
         mountable: false,
+        ..protected()
     };
     let native = BTreeMap::from([("tank".into(), parent)]);
     let found = super::holder(&datasets, &native, "/srv/other");
@@ -328,7 +328,20 @@ fn export(path: &str, clients: &[(&str, bool)]) -> Export {
 
 fn wanted(exports: &[Export]) -> Changes {
     let exports = exports.iter();
-    exports.map(|e| (e.path.clone(), Some(e.clone()))).collect()
+    exports
+        .map(|e| (e.path.clone(), Some(e.clone().into())))
+        .collect()
+}
+
+/// Not shared by OpenZFS, and without rights for files of clients.
+fn protected() -> Sharing {
+    Sharing {
+        nfs: "off".into(),
+        smb: "off".into(),
+        mountable: true,
+        programs: false,
+        protected: true,
+    }
 }
 
 /// A host whose server offers what `files` say, plus `extra`.
@@ -347,16 +360,19 @@ impl Host {
             ("tank/media", "/srv/media", true),
         ];
         let datasets = datasets.map(|(n, at, mounted)| (n.to_owned(), filesystem(at, mounted)));
+        let native = datasets.iter().map(|(name, _)| (name.clone(), protected()));
         Self {
+            native: native.collect(),
             files: Files {
                 exports: Ok(saved(files)),
                 active: Ok(active.into()),
                 own_shares: Ok(String::new()),
                 smbd_runs: false,
+                avahi_runs: false,
                 nfsd_runs: true,
+                ..Files::default()
             },
             datasets: datasets.into(),
-            native: BTreeMap::new(),
         }
     }
 
@@ -488,14 +504,13 @@ fn only_a_mounted_filesystem_without_another_export_can_be_shared() {
     );
     let on = Sharing {
         nfs: "on".into(),
-        smb: "off".into(),
-        mountable: true,
+        ..protected()
     };
     host.native.insert("tank/media".into(), on);
     assert!(refusal(&host, "/srv/media").contains("zfs set sharenfs=off tank/media"));
     host.native.get_mut("tank/media").unwrap().nfs = "off".into();
     assert!(host.plan(&wanted(&[export("/srv/media", any)])).is_ok());
-    let other = Changes::from([("/srv".into(), Some(export("/srv/media", any)))]);
+    let other = Changes::from([("/srv".into(), Some(export("/srv/media", any).into()))]);
     assert_eq!(host.refusal(&other), "The export names another path.");
 }
 
@@ -715,4 +730,285 @@ fn a_filesystem_in_the_own_file_counts_as_exported() {
     }
     host.files.exports = Err(ReadError::Denied);
     assert!(is(&host, "tank/docs"));
+}
+
+#[test]
+fn a_writable_export_takes_the_rights_from_files_of_clients() {
+    let open = Sharing {
+        programs: true,
+        protected: false,
+        ..protected()
+    };
+    // A mounted child only follows its parent after it was mounted again.
+    let inherited = Sharing {
+        protected: false,
+        ..protected()
+    };
+    let mut host = Host::new(&[], "");
+    host.native = BTreeMap::from([
+        ("tank".into(), open.clone()),
+        ("tank/docs".into(), inherited),
+        ("tank/locked".into(), open.clone()),
+        ("tank/media".into(), protected()),
+    ]);
+    let any = &[("*", true)][..];
+    let offer = |path, clients: &[(&str, bool)], descendants, programs| {
+        let export = Export {
+            descendants,
+            ..export(path, clients)
+        };
+        Changes::from([(path.to_owned(), Some(Offer { export, programs }))])
+    };
+    let settings = |plan: &ExportPlan| {
+        let all = plan.settings.iter();
+        all.map(|(name, on)| (name.clone(), *on))
+            .collect::<Vec<_>>()
+    };
+    let off =
+        |names: &[&str]| -> Vec<_> { names.iter().map(|n| ((*n).to_owned(), false)).collect() };
+
+    let plan = host.plan(&offer("/srv", any, true, false)).unwrap();
+    // Nothing offers the locked one, and the last is as it should be.
+    assert_eq!(settings(&plan), off(&["tank", "tank/docs"]));
+    assert_eq!(
+        plan.commands(),
+        [[
+            "set",
+            "--",
+            "setuid=off",
+            "devices=off",
+            "tank",
+            "tank/docs"
+        ]]
+    );
+    assert_eq!(host.plan(&plan.changes()), Ok(plan.clone()));
+    assert!(!plan.settled(&host.native));
+    let now = BTreeMap::from(["tank", "tank/docs"].map(|name| (name.to_owned(), protected())));
+    assert!(plan.settled(&now));
+    assert!(!plan.settled(&BTreeMap::new()));
+
+    let plan = host.plan(&offer("/srv", any, false, false)).unwrap();
+    assert_eq!(settings(&plan), off(&["tank"]));
+    // Who only reads leaves nothing behind.
+    let plan = host.plan(&offer("/srv", &[("*", false)], true, true));
+    let plan = plan.unwrap();
+    assert!(plan.settings.is_empty() && plan.programs.is_empty());
+    assert!(plan.commands().is_empty() && plan.settled(&BTreeMap::new()));
+
+    // On request they stay, or come back.
+    let plan = host.plan(&offer("/srv", any, false, true)).unwrap();
+    assert!(plan.settings.is_empty());
+    assert_eq!(plan.programs, BTreeMap::from([("/srv".into(), true)]));
+    assert_eq!(host.plan(&plan.changes()), Ok(plan));
+    let plan = host.plan(&offer("/srv/media", any, false, true)).unwrap();
+    assert_eq!(
+        plan.commands(),
+        [["set", "--", "setuid=on", "devices=on", "tank/media"]]
+    );
+    assert!(!plan.settled(&host.native));
+    assert!(plan.settled(&BTreeMap::from([("tank/media".into(), open)])));
+}
+
+#[test]
+fn a_saved_export_can_gain_and_lose_its_protection() {
+    let saved = export("/srv/media", &[("*", true)]);
+    let own = write_exports(std::slice::from_ref(&saved));
+    let mut host = Host::new(&[(OWN_EXPORTS, &own)], "");
+    let offer = |programs| {
+        let export = saved.clone();
+        Changes::from([("/srv/media".into(), Some(Offer { export, programs }))])
+    };
+    assert_eq!(host.plan(&offer(false)), Err(Refused::Unchanged));
+    let plan = host.plan(&offer(true)).unwrap();
+    assert_eq!((&plan.before, plan.changes()), (&plan.after, offer(true)));
+    assert!(plan.difference().is_empty());
+    assert_eq!(plan.datasets["/srv/media"].name, "tank/media");
+
+    let media = host.native.get_mut("tank/media").unwrap();
+    (media.programs, media.protected) = (true, false);
+    assert_eq!(host.plan(&offer(true)), Err(Refused::Unchanged));
+    let plan = host.plan(&offer(false)).unwrap();
+    assert_eq!(
+        plan.settings,
+        BTreeMap::from([("tank/media".into(), false)])
+    );
+    assert_eq!(host.plan(&plan.changes()), Ok(plan));
+}
+
+#[test]
+fn two_exports_cannot_disagree_about_one_filesystem() {
+    let mut host = Host::new(&[], "");
+    let mut parent = export("/srv", &[("*", true)]);
+    parent.descendants = true;
+    let child = export("/srv/media", &[("*", true)]);
+    let wanted = |on| {
+        let child = Offer {
+            export: child.clone(),
+            programs: on,
+        };
+        Changes::from([
+            ("/srv".into(), Some(parent.clone().into())),
+            ("/srv/media".into(), Some(child)),
+        ])
+    };
+    // The default on every host: what one of them wants is so already.
+    for name in ["tank", "tank/docs", "tank/media"] {
+        let now = host.native.get_mut(name).unwrap();
+        (now.programs, now.protected) = (true, false);
+    }
+    assert_eq!(
+        host.refusal(&wanted(true)),
+        "Two exports offer tank/media, and only one of them allows setuid programs and device files."
+    );
+    assert!(host.plan(&wanted(false)).is_ok());
+}
+
+fn effects(lost: &[Lost]) -> Vec<(&str, bool)> {
+    let lost = lost.iter();
+    lost.map(|l| (l.setting.as_str(), l.protects)).collect()
+}
+
+#[test]
+fn an_export_of_another_file_names_what_zino_does_not_write() {
+    let text = "/srv/docs *(ro)\n/srv/media -async,no_wdelay 10.20.0.5(rw,no_root_squash) \\\n  \
+                10.20.0.6(ro,all_squash,anonuid=1000,mountpoint) # mine\n";
+    let mut host = Host::new(&[(EXPORTS, text)], "");
+    let found = |host: &Host, path| {
+        let reading = Reading {
+            files: &host.files,
+            datasets: &host.datasets,
+            native: &host.native,
+        };
+        foreign_export(&reading, path)
+    };
+    let media = found(&host, "/srv/media").unwrap();
+    let mut expected = export("/srv/media", &[("10.20.0.5", true), ("10.20.0.6", false)]);
+    // Both clients agree on this, but not on root.
+    expected.asynchronous = true;
+    assert_eq!(media.share, expected);
+    assert_eq!(
+        effects(&media.lost),
+        [
+            ("no_root_squash for 10.20.0.5", false),
+            ("no_wdelay for 10.20.0.5", false),
+            ("all_squash for 10.20.0.6", true),
+            ("anonuid=1000 for 10.20.0.6", false),
+            ("no_wdelay for 10.20.0.6", false),
+        ]
+    );
+    let lines = Removal::Lines {
+        file: EXPORTS.into(),
+        lines: vec![text.split_once('\n').unwrap().1.trim_end().into()],
+    };
+    assert_eq!(media.remove, [lines]);
+
+    // Nothing is lost here, and nothing at all is there for the others.
+    assert_eq!(found(&host, "/srv/docs").unwrap().lost, []);
+    for path in ["/srv", "/srv/locked", "/srv/media/films"] {
+        assert_eq!(found(&host, path), None, "{path}");
+    }
+    let own = write_exports(&[expected]);
+    assert_eq!(
+        found(&Host::new(&[(OWN_EXPORTS, &own)], ""), "/srv/media"),
+        None
+    );
+
+    // Two files for one client: the first counts, and both have to go.
+    let twice = [
+        (EXPORTS, "/srv/media *(ro,async,crossmnt)\n"),
+        ("/etc/exports.d/b.exports", "/srv/media *(rw) nas(ro)\n"),
+    ];
+    let twice = found(&Host::new(&twice, ""), "/srv/media").unwrap();
+    assert_eq!(
+        twice.share,
+        export("/srv/media", &[("*", false), ("nas", false)])
+    );
+    assert_eq!(twice.remove.len(), 2);
+    let settings = effects(&twice.lost);
+    assert_eq!(
+        settings,
+        [("async for *", false), ("crossmnt for *", false)]
+    );
+
+    let on = |nfs: &str| Sharing {
+        programs: false,
+        protected: true,
+        nfs: nfs.into(),
+        smb: "off".into(),
+        mountable: true,
+    };
+    host.native.insert("tank".into(), on("on"));
+    host.native.insert("tank/docs".into(), on("on"));
+    host.native.insert("tank/media".into(), on("ro"));
+    let whole = found(&host, "/srv").unwrap();
+    assert_eq!(whole.share, export("/srv", &[]));
+    assert_eq!(effects(&whole.lost), [("sharenfs", false)]);
+    let property = Removal::Property {
+        command: "zfs set sharenfs=off tank".into(),
+        below: vec!["tank/docs".into()],
+    };
+    assert_eq!(whole.remove, [property]);
+    let line = "/srv *(sec=sys,rw,crossmnt,no_root_squash,no_subtree_check,mountpoint)\n";
+    host.files.exports = Ok(saved(&[(ZFS_EXPORTS, line)]));
+    let whole = found(&host, "/srv").unwrap();
+    let share = &whole.share;
+    assert!(share.descendants && share.trust_root && !share.asynchronous);
+    assert_eq!((whole.lost, whole.remove.len()), (vec![], 1));
+    // A file that OpenZFS left behind has nothing for anyone to remove.
+    host.native.clear();
+    assert_eq!(found(&host, "/srv"), None);
+}
+
+#[test]
+fn each_lost_export_option_says_whether_it_protected_something() {
+    let lost = |options: &str| {
+        let text = format!("/srv/media nas({options})\n");
+        let host = Host::new(&[(EXPORTS, &text)], "");
+        let reading = Reading {
+            files: &host.files,
+            datasets: &host.datasets,
+            native: &host.native,
+        };
+        let found = foreign_export(&reading, "/srv/media").unwrap();
+        found.lost.iter().map(|l| l.protects).collect::<Vec<_>>()
+    };
+    for kept in [
+        "rw,async,no_root_squash,crossmnt,subtree_check",
+        "sec=sys,secure,hide,mp=/srv,anonuid=65534,anongid=65534,xprtsec=none",
+    ] {
+        assert!(lost(kept).is_empty(), "{kept}");
+    }
+    for harmless in [
+        "sec=krb5:sys",
+        "insecure",
+        "nohide",
+        "fsid=0",
+        "fsid=root",
+        "fsid=7",
+        "anongid=100",
+    ] {
+        assert_eq!(lost(harmless), [false], "{harmless}");
+    }
+    for protects in ["sec=krb5p", "xprtsec=mtls", "all_squash", "something=new"] {
+        assert_eq!(lost(protects), [true], "{protects}");
+    }
+    let text = |option| export_effect_text(option);
+    assert_ne!(text("fsid=0"), text("fsid=7"));
+    assert_eq!(text("fsid=0"), text("fsid=root"));
+    // What Zino knows says more than that it does not know it.
+    for known in ["sec=krb5p", "xprtsec=mtls", "all_squash"] {
+        assert_ne!(text(known), text("something=new"), "{known}");
+    }
+}
+
+fn export_effect_text(option: &str) -> String {
+    let text = format!("/srv/media nas({option})\n");
+    let host = Host::new(&[(EXPORTS, &text)], "");
+    let reading = Reading {
+        files: &host.files,
+        datasets: &host.datasets,
+        native: &host.native,
+    };
+    let found = foreign_export(&reading, "/srv/media").unwrap();
+    found.lost[0].effect.clone()
 }

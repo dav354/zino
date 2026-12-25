@@ -1,8 +1,11 @@
 {% extends "layout.html" %} {% block main %}
-<div class="title">
-  {{ icon|safe }}
-  <h1>{{ name }}</h1>
-  <span class="state {{ class }}">{{ state }}</span>
+<div class="head">
+  <div class="title">
+    {{ icon|safe }}
+    <h1>{{ name }}</h1>
+    <span class="state {{ class }}">{{ state }}</span>
+  </div>
+  {% include "seen.html" %}
 </div>
 {% if let Some(name) = full_name %}
 <p data-full-name>{{ name }}</p>
@@ -12,13 +15,6 @@
 <p class="problem" data-finding>{{ finding }}</p>
 {% endfor %} {% if let Some(text) = verdict %}
 <p data-verdict>{{ text }}</p>
-{% endif %} {% if let Some(path) = activity %}
-<h2>Activity, last hour</h2>
-<div class="activity wide">
-  <svg viewBox="0 0 120 100" preserveAspectRatio="none" aria-hidden="true">
-    <path d="{{ path }}" />
-  </svg>
-</div>
 {% endif %}
 <div class="split">
   <section>
@@ -68,8 +64,28 @@
     {% endif %}
   </section>
 </div>
-{% if !attributes.is_empty() %}
-<details>
+{% if let Some(drive) = drive %}
+<section
+  aria-label="Load"
+  data-metrics="disk"
+  data-disks="{{ drive }}"
+  data-stale="true"
+>
+  {% include "load.html" %}
+</section>
+{% endif %} {% if let Some(record) = record %}
+<div class="heading">
+  <h2>Temperature</h2>
+  <span class="muted">{{ record.summary }}</span>
+</div>
+<div
+  class="chart"
+  data-record="{{ record.values }}"
+  data-minutes="{{ record.minutes }}"
+  data-end="{{ record.end }}"
+></div>
+{% endif %} {% if !attributes.is_empty() %}
+<details class="fold">
   <summary>All SMART attributes</summary>
   <table data-sortable data-section="attributes">
     <thead>

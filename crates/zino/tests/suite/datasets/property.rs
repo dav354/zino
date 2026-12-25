@@ -270,3 +270,27 @@ async fn every_way_to_disable_sync_carries_the_warning() {
     assert!(page.contains("can lose the last seconds of writes"));
     assert!(page.contains("zfs create -o sync=disabled -- tank/media/scratch"));
 }
+
+#[tokio::test]
+async fn record_sizes_follow_the_pool_and_stay_usual_for_a_silent_host() {
+    // Without the feature, the present value of 1M stays listed.
+    for (state, offered) in [
+        ("enabled", [true, true, true, false]),
+        ("disabled", [true, false, true, false]),
+    ] {
+        let lab = start(Helper::Granting(Some(whole_tank())));
+        let cookie = session(&lab.router).await;
+        lab.edit(Query::PoolFeatures, |doc| {
+            doc["pools"]["tank"]["properties"]["feature@large_blocks"]["value"] = json!(state);
+        });
+        lab.edit(Query::Settable, |doc| {
+            set_source(doc, "tank/media", "recordsize", "1048576", "LOCAL", "-")
+        });
+        let uri = "/changes/property?dataset=tank/media&property=recordsize";
+        let (status, page) = text(&lab.router, uri, Some(&cookie)).await;
+        assert_eq!(status, StatusCode::OK, "{page}");
+        let sizes = ["131072", "524288", "1048576", "2097152"];
+        let found = sizes.map(|size| page.contains(&format!(r#"value="{size}""#)));
+        assert_eq!(found, offered, "{state}");
+    }
+}

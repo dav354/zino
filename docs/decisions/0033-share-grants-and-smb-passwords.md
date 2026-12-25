@@ -8,7 +8,9 @@
 
 ## Decision
 
-- Add a separate `--shares` grant for owned Samba and NFS fragments and the reload of the affected service. It allows shares only for datasets inside a `--datasets` grant. Existing commands gain nothing.
+- An NFS client that may write can leave a program there that runs on this host with the rights of its owner, and as root if the export trusts root. So `--shares` also allows `setuid=off` and `devices=off` on the exported filesystems. Zino sets both before it exports anything writable and exports nothing if that fails. The operator can allow both per export, after a warning.
+- Add a separate `--shares` grant for owned Samba and NFS fragments and the reload of the affected service. It also allows a restart of the NFS server, which interrupts all its clients, so only as an action with a review that says so: a restart alone, or new versions and threads in `/etc/nfs.conf.d/zino.conf`, which count only after one. A failed change restores the file and restarts again. It allows shares only for datasets inside a `--datasets` grant. Existing commands gain nothing.
+- The same grant opens an SMB share to guests, because an NFS export without a password already belongs to it. Guests are off by default, read-only unless chosen otherwise, and named in the review.
 - Add a separate `--smb-users` grant to create, enable, disable and remove Samba entries and set their password for existing Linux accounts. Refuse root and system accounts.
 - Follow [ADR 0026](0026-encryption-key-input.md) for the password: entered twice at Apply, never in a preview, plan, log or history. The helper writes it to the standard input of `smbpasswd -s` and overwrites its buffers.
 - Show Samba accounts as present, disabled or missing. Never read or export password hashes.
@@ -18,6 +20,8 @@
 
 - Synchronizing with the Linux password needs a PAM module or a stored password.
 - Leaving `smbpasswd` to the terminal keeps the helper smaller, but the share wizard could not produce a share anyone can open.
+- Refusing writable exports of filesystems with `setuid=on` is as safe, but every default filesystem has it, so each first export would need a second form. Leaving it to a warning protects nobody who skips it.
+- Writing versions and threads without the restart would show settings that do not count yet, and a wrong value would only surface at the next boot.
 - Including shares in `--datasets` would silently extend existing sudoers rules.
 
 ## Consequences

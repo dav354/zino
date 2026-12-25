@@ -80,7 +80,18 @@ impl Site {
     }
 
     async fn ended(&self) -> JobResult {
-        self.job(|job| job.result.is_some()).await.result.unwrap()
+        let job = self.job(|job| job.result.is_some()).await;
+        // `serve` asks the helper every two seconds.
+        for _ in 0..500 {
+            let tasks = self.get("/api/v1/tasks").await;
+            let tasks: serde_json::Value = serde_json::from_str(&tasks).unwrap();
+            let shown = tasks["operations"].as_array().unwrap();
+            if shown.iter().all(|task| task["outcome"] != "running") {
+                return job.result.unwrap();
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        panic!("serve never learned of the end")
     }
 
     /// Whether the original is where it was, writable, with its record size.
@@ -202,7 +213,7 @@ async fn the_snapshot_is_named_if_the_files_cannot_follow() {
     let wanted = format!("{form}&snapshot=on");
     let (_, page) = site.apply("/changes/permissions", &wanted).await;
     assert!(page.contains("Changed: the snapshot."), "{page}");
-    assert!(page.contains("the permissions of the files failed"));
+    assert!(page.contains("The permissions of the files failed"));
 
     // Without the snapshot nothing else begins.
     let site = Site::open(Trouble {

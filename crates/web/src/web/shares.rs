@@ -1,9 +1,11 @@
 //! Forms, review and Apply for shares. The draft is one per host, like the files it changes.
 
 pub(super) mod exports;
+pub(super) mod nfsd;
 pub(super) mod permissions;
 pub(super) mod samba;
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use axum::extract::State;
@@ -19,13 +21,14 @@ use crate::view::field::Problem as FormProblem;
 use crate::view::{Frame, Outcome, Shape, Step};
 use crate::workflow::accounts::{self as people};
 use crate::workflow::plans::Taken;
-use crate::workflow::shares::{self as flow, Pending};
+use crate::workflow::shares::{self as flow, Host, Pending, Reviewed};
 use crate::workflow::{self, Problem};
 use zino_core::accounts::PeopleAction;
+use zino_core::acl::Permissions;
 use zino_core::change::Passphrase;
 use zino_core::discovery::Discovery;
 use zino_core::query::{EXPORTFS, Runner};
-use zino_core::share::{AccountAction, OWN_EXPORTS, OWN_SHARES};
+use zino_core::share::{AccountAction, OWN_EXPORTS, OWN_NFS_CONF, OWN_SHARES};
 use zino_helper::{Payload, covering};
 
 impl<R: Runner, V: Verifier> App<R, V> {
@@ -94,6 +97,17 @@ impl<R: Runner, V: Verifier> Ask<'_, R, V> {
     }
 }
 
+/// Take the fields that begin with `kind` out of a form, without that beginning.
+fn named(fields: &mut BTreeMap<String, String>, kind: &str) -> Vec<(String, String)> {
+    let mut found = Vec::new();
+    fields.retain(|field, value| {
+        let name = field.strip_prefix(kind);
+        found.extend(name.map(|name| (name.to_owned(), std::mem::take(value))));
+        name.is_none()
+    });
+    found
+}
+
 fn form_problem(refusal: Refusal) -> (StatusCode, FormProblem) {
     let problem = Problem::Planning(refusal);
     let text = problem::text(&problem, Kind::Shares, "");
@@ -154,23 +168,43 @@ async fn review_draft<R: Runner, V: Verifier>(
     let (plan, host) = ask.planned(planned).await?;
     let mut outcome = Outcome::shares(ask.heading);
     outcome.step = Some(Step::Review);
-    let mut commands = Vec::new();
+    describe(app, session, &mut outcome, &plan, &host, None).await;
+    outcome.message = Some("The helper writes each file, loads it and compares the result with what the server offers. If they differ, it restores the former file.".into());
+    Ok(present(app, session, outcome, Pending::Shares(plan), notice).await)
+}
+
+/// Add what `plan` does to a review. `top` are the permissions that the shared directory
+/// will have, if they are not those of now.
+pub(super) async fn describe<R: Runner, V: Verifier>(
+    app: &Arc<App<R, V>>,
+    session: &WriteSession,
+    outcome: &mut Outcome,
+    plan: &Reviewed,
+    host: &Host,
+    top: Option<&Permissions>,
+) {
+    let mut commands: Vec<_> = outcome.command.take().into_iter().collect();
+    let mut warnings: Vec<_> = outcome.warning.take().into_iter().collect();
     if let Some(plan) = &plan.samba {
         let difference = plan.difference().join("\n");
         outcome.differences.push((OWN_SHARES, difference));
         commands.extend(plan.commands());
-        outcome.state = samba::effects(app, session, plan, &host).await;
+        let effects = samba::effects(app, session, plan, host, top).await;
+        outcome.state.extend(effects);
+        warnings.extend(samba::warning(plan).map(str::to_owned));
     }
     if let Some(plan) = &plan.exports {
         let difference = plan.difference().join("\n");
-        outcome.differences.push((OWN_EXPORTS, difference));
+        if !difference.is_empty() {
+            outcome.differences.push((OWN_EXPORTS, difference));
+        }
+        commands.extend(exports::commands(plan));
         commands.push(format!("{EXPORTFS} -ra"));
-        outcome.state.extend(exports::effects(plan, &host));
-        outcome.warning = exports::warning(plan);
+        outcome.state.extend(exports::effects(plan, host));
+        warnings.extend(exports::warning(plan));
     }
+    outcome.warning = (!warnings.is_empty()).then(|| warnings.join(" "));
     outcome.command = Some(commands.join("\n"));
-    outcome.message = Some("The helper writes each file, loads it and compares the result with what the server offers. If they differ, it restores the former file.".into());
-    Ok(present(app, session, outcome, Pending::Shares(plan), notice).await)
 }
 
 pub(super) async fn present<R: Runner, V: Verifier>(
@@ -247,10 +281,11 @@ async fn run<R: Runner, V: Verifier>(
     let kind = match &pending {
         Pending::Account(..) => Kind::Accounts,
         Pending::People(_) => Kind::People,
+        Pending::RestartNfs(_) | Pending::NfsSettings(_) => Kind::Nfs,
         _ => Kind::Shares,
     };
     let result = |heading: String| match kind {
-        Kind::Shares => Outcome::shares(heading),
+        Kind::Shares | Kind::Nfs => Outcome::shares(heading),
         _ => Outcome::accounts(heading),
     };
     let password = match people::password(&pending, form.passphrase, form.repeat_passphrase) {
@@ -276,6 +311,8 @@ async fn run<R: Runner, V: Verifier>(
             (None, _) => ("change NFS exports", OWN_EXPORTS),
             (Some(_), Some(_)) => ("change shares", "SMB and NFS"),
         },
+        Pending::RestartNfs(_) => ("restart NFS server", "nfs-server"),
+        Pending::NfsSettings(_) => ("change NFS server", OWN_NFS_CONF),
         Pending::Directory(plan, _) => ("change permissions", plan.dataset.name.as_str()),
         Pending::People(plan) => (
             match plan.action {
@@ -287,7 +324,7 @@ async fn run<R: Runner, V: Verifier>(
             plan.name.as_str(),
         ),
     };
-    let operation = app.hub.begin(label, target, &app.account.name);
+    let operation = app.hub.begin(label, target, &app.account.name, None);
     let mut applied = workflow::apply(&pending, &app.runner, &session.socket, password).await;
     if let Pending::Shares(plan) = &pending {
         plan.applied(&app.draft, applied.completed);
@@ -321,6 +358,8 @@ async fn run<R: Runner, V: Verifier>(
     }
     outcome.message = Some(match &pending {
         Pending::Shares(_) => "The host offers exactly the reviewed shares.".into(),
+        Pending::NfsSettings(_) => "The NFS server runs with the new settings.".into(),
+        Pending::RestartNfs(_) => "The NFS server is running again.".into(),
         Pending::Account(plan, _) => match plan.after() {
             Some(true) => format!("{} can sign in over SMB.", plan.name),
             _ => format!("{} cannot sign in over SMB.", plan.name),

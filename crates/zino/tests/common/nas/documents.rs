@@ -88,6 +88,7 @@ impl State {
                     "createtxg": snapshot.txg.to_string(),
                     "properties": {
                         "guid": plain(snapshot.guid),
+                        "used": plain(snapshot.used),
                         "creation": plain(snapshot.created),
                         "clones": plain(clones),
                         "userrefs": plain(snapshot.holds),
@@ -336,26 +337,37 @@ impl State {
             }
             Query::AllProperties(name) => self.all(name),
             Query::Samba => self.samba.read(),
+            Query::NfsSetting(key) => self.exports.setting(key),
             Query::Connections => success(super::shares::CONNECTIONS.into()),
             Query::SmbAccounts => self.samba.listed(),
             Query::SmbMinimum => self.samba.minimum(),
             Query::Users => success(self.people.0.clone().into()),
             Query::Groups => success(self.people.1.clone().into()),
             Query::Sharing => {
-                let sharing = |name: &str, _: &Entry| {
+                let sharing = |name: &str, entry: &Entry| {
                     let nfs = if name == "demo-media/library/series" {
                         "ro=@10.20.0.0/24"
                     } else {
                         "off"
                     };
-                    json!({"canmount": plain("on"), "sharenfs": plain(nfs), "sharesmb": plain("off")})
+                    let own = |property| {
+                        let (value, source) = self.other(name, property, "on");
+                        field(value, &source)
+                    };
+                    json!({
+                        "canmount": plain(entry.other.get("canmount").map_or("on", String::as_str)),
+                        "sharenfs": plain(nfs),
+                        "sharesmb": plain("off"),
+                        "setuid": own("setuid"),
+                        "devices": own("devices"),
+                    })
                 };
                 let filesystem = |name: &str| self.datasets[name].volume.is_none();
                 document("zfs get", "datasets", self.records(filesystem, sharing))
             }
             Query::AclTypes(root) => {
                 let types = |name: &str, _: &Entry| {
-                    let (value, source) = self.acl_type(name);
+                    let (value, source) = self.other(name, "acltype", "off");
                     json!({"acltype": field(value, &source)})
                 };
                 let filesystem =
@@ -366,7 +378,9 @@ impl State {
             // Nothing in this NAS has files.
             Query::Diff { .. } => success(Vec::new()),
             Query::PoolFeatures => features(self.trouble.physical_rewrite, self.drives),
-            Query::Snapshots(name) => document("zfs list", "datasets", self.snapshots(name, false)),
+            Query::Snapshots(name) | Query::SnapshotSpace(name) => {
+                document("zfs list", "datasets", self.snapshots(name, false))
+            }
             Query::SnapshotTree(name) => {
                 document("zfs list", "datasets", self.snapshots(name, true))
             }

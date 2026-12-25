@@ -94,13 +94,13 @@ impl State {
         Some(entry.top.clone())
     }
 
-    /// `acltype`, which nothing else of this NAS depends on.
-    pub(super) fn acl_type(&self, name: &str) -> (String, Source) {
+    /// One that nothing else of this NAS depends on, such as `acltype`.
+    pub(super) fn other(&self, name: &str, property: &str, default: &str) -> (String, Source) {
         self.lineage(name)
             .find_map(|(from, entry)| {
-                Some((entry.other.get("acltype")?.clone(), inherited(name, from)))
+                Some((entry.other.get(property)?.clone(), inherited(name, from)))
             })
-            .unwrap_or(("off".into(), Source::Default))
+            .unwrap_or((default.into(), Source::Default))
     }
 
     pub(super) fn mountpoint(&self, name: &str) -> (String, Source) {
@@ -218,6 +218,12 @@ impl State {
                 entry.origin = Some((*snapshot).into());
                 true
             }
+            ("set", [setuid, devices, names @ ..]) if devices.starts_with("devices=") => {
+                names.iter().all(|name| {
+                    let entry = self.datasets.get_mut(*name);
+                    entry.is_some_and(|entry| entry.keep(setuid) && entry.keep(devices))
+                })
+            }
             ("set", [assignment, name]) => {
                 let Some((setting, value)) = parse(assignment) else {
                     let entry = self.datasets.get_mut(*name);
@@ -315,7 +321,9 @@ impl State {
                 _ => return false,
             }
         }
+        let top = self.trouble.top.clone();
         let entry = self.add(name, 96 << 10);
+        entry.top = top.unwrap_or_else(|| entry.top.clone());
         (entry.volume, entry.block_size, entry.key, entry.local) = (volume, block_size, key, local);
         // OpenZFS leaves it unmounted.
         entry.unmounted = others.contains(&"canmount=noauto");

@@ -52,7 +52,7 @@ use zino_core::change::Passphrase;
 use zino_core::dataset::{FileFacts, RestoreInput};
 use zino_core::query::{self, Query, Run, Runner};
 use zino_core::reason::Reason;
-use zino_core::share::{self, Files};
+use zino_core::share::{self, Files, NfsServer};
 use zino_core::zpool::ReadError;
 use zino_system::host::{self, OpenZfs};
 use zino_system::metrics::Device;
@@ -91,6 +91,10 @@ pub trait Root: Send + Sync + 'static {
     ) -> impl Future<Output = Result<Publication, Reason>> + Send {
         std::future::ready(Err(Reason::RestoreFailed))
     }
+    /// Whether a filesystem can be mounted at `path` without hiding or following anything.
+    fn check_mountpoint(&self, _path: String) -> impl Future<Output = Result<(), Reason>> + Send {
+        std::future::ready(Err(Reason::UnsafeMountpoint))
+    }
     /// A directory for the mount of the copy that a job with this ID makes.
     fn private_directory(&self, _job: u64) -> Result<String, Reason> {
         Err(Reason::CommandFailed)
@@ -110,6 +114,12 @@ pub trait Root: Send + Sync + 'static {
     fn replace_exports(&self, text: Option<String>) -> impl Future<Output = bool> + Send;
     /// Let the NFS server load every file with exports.
     fn load_exports(&self, lock: &Writing) -> impl Future<Output = bool> + Send;
+    /// Restart the NFS server.
+    fn restart_nfs(&self, lock: &Writing) -> impl Future<Output = bool> + Send;
+    /// The running NFS server and its clients.
+    fn nfs_server(&self) -> impl Future<Output = Result<NfsServer, ReadError>> + Send;
+    /// Replace Zino's settings of the NFS server, or remove the file.
+    fn replace_nfs_conf(&self, text: Option<String>) -> impl Future<Output = bool> + Send;
     /// Samba's whole configuration as it would be with `text` as Zino's file.
     fn try_shares(&self, text: String) -> impl Future<Output = Result<String, ReadError>> + Send;
     /// Replace Zino's Samba shares, or remove the file.
@@ -217,6 +227,12 @@ impl Root for System {
         Ok(Publication::new(move |connected| staged.publish(connected)))
     }
 
+    async fn check_mountpoint(&self, path: String) -> Result<(), Reason> {
+        tokio::task::spawn_blocking(move || files::mountpoint(&path))
+            .await
+            .map_err(|_| Reason::UnsafeMountpoint)?
+    }
+
     fn private_directory(&self, job: u64) -> Result<String, Reason> {
         jobs::private_directory(&Path::new(SOCKET_DIR).join("copy"), 0, job)
     }
@@ -241,6 +257,20 @@ impl Root for System {
     async fn load_exports(&self, lock: &Writing) -> bool {
         let args = ["-ra".to_owned()];
         host::write(Path::new(query::EXPORTFS), &args, None, lock.as_fd()).await
+    }
+
+    async fn restart_nfs(&self, lock: &Writing) -> bool {
+        let args = share::NfsRestart::ARGS.map(str::to_owned);
+        host::write(Path::new(query::SYSTEMCTL), &args, None, lock.as_fd()).await
+    }
+
+    async fn nfs_server(&self) -> Result<NfsServer, ReadError> {
+        let read = tokio::task::spawn_blocking(|| host::nfs_server(Path::new(share::NFSD_DIR)));
+        read.await.unwrap_or(Err(ReadError::Unavailable))
+    }
+
+    async fn replace_nfs_conf(&self, text: Option<String>) -> bool {
+        replace(share::OWN_NFS_CONF, text).await
     }
 
     async fn try_shares(&self, text: String) -> Result<String, ReadError> {
@@ -313,9 +343,7 @@ impl Root for System {
     }
 
     async fn max_recordsize(&self) -> Option<u64> {
-        // A sysfs read does not block.
-        let text = std::fs::read_to_string(host::MAX_RECORDSIZE).ok()?;
-        text.strip_suffix('\n')?.parse().ok()
+        OpenZfs.max_recordsize()
     }
 }
 

@@ -1,0 +1,20 @@
+{% for account in form.accounts %}
+<label
+  ><span>{{ account.label }}</span>
+  <select name="access:{{ account.who }}">
+    {% for choice in account.rights %} {% include "choice.html" %} {% endfor %}
+  </select></label
+>
+{% endfor %}
+<p class="hint">
+  The most an account gets from its own entry and its groups counts.
+</p>
+<label
+  ><span>Guests</span>
+  <select name="guests">
+    {% for choice in form.guests %} {% include "choice.html" %} {% endfor %}
+  </select>
+  <small
+    >Without a password. Every SMB account then gets in as well.</small
+  ></label
+>

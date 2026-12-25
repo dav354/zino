@@ -62,6 +62,21 @@ Zino SHALL check the complete configuration before replacing an owned file, veri
 - **WHEN** the share name exists in another Samba file
 - **THEN** the review refuses it
 
+### Requirement: Restart the NFS server on request
+
+Zino SHALL restart the NFS server only through an action of its own with a review, and never as part of another change.
+
+#### Scenario: A restart
+
+- **WHEN** the operator chooses **Restart NFS server…** and the server runs
+- **THEN** the review warns that every NFS client is interrupted and lists the exports that become active or end
+- **AND** the result says whether the server runs again
+
+#### Scenario: A stopped server
+
+- **WHEN** the NFS server does not run
+- **THEN** the action is not offered and the helper refuses it
+
 ### Requirement: Only mounted datasets are shared
 
 Every managed share SHALL refuse access while its filesystem is not mounted.
@@ -107,6 +122,25 @@ The export form SHALL explain each option, show the resulting line and warn abou
 
 - **WHEN** the shared filesystem has mounted descendants and the export does not include them
 - **THEN** the review says that clients see them as empty directories
+
+### Requirement: Programs of NFS clients
+
+Zino SHALL set `setuid=off` and `devices=off` on every filesystem that an export offers for writing, unless the operator allows both for this export.
+
+#### Scenario: Default
+
+- **WHEN** a client may write to an export and leaves a setuid program there
+- **THEN** another account on the host runs it without the rights of its owner, also in a mounted child that the export offers
+
+#### Scenario: Allowed on request
+
+- **WHEN** the operator allows setuid programs and device files
+- **THEN** the review warns, and both properties are on afterwards
+
+#### Scenario: Properties cannot change
+
+- **WHEN** setting them fails or a fresh reading does not show them
+- **THEN** the helper leaves the exports as they were
 
 ### Requirement: SMB passwords
 

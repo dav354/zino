@@ -93,24 +93,15 @@ main {
   overflow: auto;
   padding: 0.5rem 1rem 1.5rem;
 }
-.context {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0 1rem;
-  margin-bottom: 0.375rem;
-  color: var(--muted);
-}
-.context p {
-  margin: 0 0 0 auto;
-}
-.context ol {
+.path {
   display: flex;
   flex-wrap: wrap;
   margin: 0;
   padding: 0;
   list-style: none;
+  color: var(--muted);
 }
-.context li + li::before {
+.path li + li::before {
   content: "/";
   margin: 0 0.375rem;
 }

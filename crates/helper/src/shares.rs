@@ -9,16 +9,17 @@ use std::path::Path;
 use super::datasets::Caller;
 use super::grants::{covering, recheck};
 use super::{
-    Grants, Payload, Reason, Response, Root, ShareOp, ShareRequest, WithPassphrase,
+    Grants, Payload, Reason, Response, Root, ShareOp, ShareRequest, WithPassphrase, Writing,
     permissions::directory,
 };
 use zino_core::accounts::{Names, PeoplePlan, PeopleRefused};
 use zino_core::change::Target;
 use zino_core::dataset;
-use zino_core::query::{self, Query};
+use zino_core::query::{self, Query, Run};
 use zino_core::share::{
-    self, AccountPlan, AccountRefused, Connection, ExportPlan, OWN_EXPORTS, Reading, Refused,
-    SmbAccounts, SmbPlan, key, own_shares, password_fits, write_exports, write_shares,
+    self, AccountPlan, AccountRefused, Configured, Connection, ExportPlan, Files, NfsRestart,
+    NfsSettings, NfsSettingsPlan, OWN_EXPORTS, OWN_NFS_CONF, Reading, Refused, SmbAccounts,
+    SmbPlan, key, own_shares, password_fits, write_exports, write_shares,
 };
 use zino_core::zpool::ReadError;
 use zino_system::host;
@@ -70,6 +71,12 @@ pub(super) async fn shares(
             Response::of(directory(root, grants, &plan, caller).await.map(done))
         }
         ShareOp::Exports(plan) => shared(exports(root, grants, &plan, caller).await),
+        ShareOp::NfsServer => match root.nfs_server().await {
+            Ok(server) => Response::done(Payload::NfsServer(server)),
+            Err(_) => Response::refused(Reason::StatusFailed),
+        },
+        ShareOp::NfsSettings(plan) => shared(nfs_settings(root, &plan, caller).await),
+        ShareOp::RestartNfs(plan) => Response::of(restart_nfs(root, &plan, caller).await.map(done)),
         ShareOp::Samba(plan) => shared(samba(root, grants, &plan, caller).await),
     }
 }
@@ -125,12 +132,25 @@ async fn exports(
     }
     // An export with descendants offers them as well, wherever they come from.
     let changes = plan.changes();
-    let deep = changes.values().flatten().filter(|e| e.descendants);
+    let offers = changes.values().flatten().map(|offer| &offer.export);
+    let deep = offers.filter(|e| e.descendants);
     let mut below = deep.flat_map(|e| dataset::mounted_below(&datasets, &e.path));
     if below.any(|name| covering(grants.datasets(), name).is_none()) {
         return Err(Reason::NotGranted.into());
     }
     let lock = caller.ready()?;
+    for args in plan.commands() {
+        if !root.zfs(args, None, lock).await {
+            return Err(Reason::CommandFailed.into());
+        }
+    }
+    // Nobody may write before files of clients carry no rights here.
+    if !plan.settings.is_empty() {
+        let now = dataset::sharing(root.read(Query::Sharing).await.capture());
+        if !now.is_ok_and(|now| plan.settled(&now)) {
+            return Err(Reason::Unverified.into());
+        }
+    }
     let wanted = write_exports(&plan.after);
     let refused = if root.replace_exports(Some(wanted)).await {
         // Its status says little: it fails because of the entries of others and reports success
@@ -152,6 +172,116 @@ async fn exports(
     // The reading decides, not the two results.
     let reason = match plan.restored(&files, &root.share_files().await) {
         true => Reason::ExportRefused,
+        false => Reason::SharesNotRestored,
+    };
+    Err(Failure { reason, refused })
+}
+
+async fn restart_nfs(
+    root: &impl Root,
+    plan: &NfsRestart,
+    caller: Caller<'_>,
+) -> Result<(), Reason> {
+    match NfsRestart::inspect(&root.share_files().await) {
+        Ok(Some(current)) if current == *plan => {}
+        Ok(Some(_)) => return Err(Reason::Stale),
+        Ok(None) => return Err(Reason::NotAllowed),
+        Err(_) => return Err(Reason::StatusFailed),
+    }
+    if !root.restart_nfs(caller.ready()?).await {
+        return Err(Reason::CommandFailed);
+    }
+    match root.share_files().await.nfsd_runs {
+        true => Ok(()),
+        false => Err(Reason::Unverified),
+    }
+}
+
+/// The settings that `nfsconf` reads differently, or that none of its files has.
+async fn unlike(root: &impl Root, settings: &NfsSettings) -> Vec<String> {
+    let mut unlike = Vec::new();
+    for (key, wanted) in settings.values() {
+        let read = root.read(Query::NfsSetting(key)).await;
+        let same = matches!(&read, Run::Success { stdout, .. } if stdout.trim_ascii_end() == wanted.as_bytes());
+        if !same {
+            unlike.push(format!(
+                "{key}={wanted}, because nfsconf reads another value"
+            ));
+        }
+    }
+    unlike
+}
+
+/// Restart the server and list what it does not run with.
+async fn restarted(root: &impl Root, settings: &NfsSettings, lock: &Writing) -> Vec<String> {
+    if !root.restart_nfs(lock).await {
+        return vec!["all, because the server did not restart".into()];
+    }
+    let Ok(server) = root.nfs_server().await else {
+        return vec!["all, because the server does not say how it runs".into()];
+    };
+    let (wanted, running) = (settings.values(), server.settings.values());
+    let pairs = wanted.into_iter().zip(running);
+    let unlike = pairs.filter(|(wanted, running)| wanted != running);
+    unlike
+        .map(|((key, wanted), (_, now))| {
+            format!("{key}={wanted}, because the server runs with {now}")
+        })
+        .collect()
+}
+
+async fn nfs_settings(
+    root: &impl Root,
+    plan: &NfsSettingsPlan,
+    caller: Caller<'_>,
+) -> Result<(), Failure> {
+    let files = root.share_files().await;
+    if !files.nfsd_runs {
+        return Err(Reason::NotAllowed.into());
+    }
+    let running = root.nfs_server().await.map_err(|_| Reason::StatusFailed)?;
+    match NfsSettingsPlan::inspect(&files, &running.settings, plan.after.clone()) {
+        Ok(current) if current == *plan => {}
+        Err(Refused::Read(_)) => return Err(Reason::StatusFailed.into()),
+        _ => return Err(Reason::Stale.into()),
+    }
+    let lock = caller.ready()?;
+    let mut restarts = false;
+    let refused = if root.replace_nfs_conf(Some(plan.after.write())).await {
+        let refused = unlike(root, &plan.after).await;
+        restarts = refused.is_empty();
+        match restarts {
+            true => restarted(root, &plan.after, lock).await,
+            false => refused,
+        }
+    } else {
+        vec!["all, because the file could not be written".into()]
+    };
+    if refused.is_empty() {
+        return Ok(());
+    }
+    let former = |files: &Files| {
+        let files = files.nfs_conf.as_ref().ok()?;
+        let own = files.iter().find(|(path, _)| path == OWN_NFS_CONF);
+        Some(own.map(|(_, text)| text.clone()))
+    };
+    let saved = former(&files);
+    root.replace_nfs_conf(saved.clone().flatten()).await;
+    if restarts {
+        root.restart_nfs(lock).await;
+    }
+    // The readings decide, not the results. What waited in the files counts since the restart.
+    let now = root.share_files().await;
+    let configured = files.nfs_conf.as_deref().map(Configured::read);
+    let runs = root.nfs_server().await.is_ok_and(|now| {
+        let waited = running
+            .settings
+            .clone()
+            .with(&configured.unwrap_or_default());
+        now.settings == running.settings || now.settings == waited
+    });
+    let reason = match now.nfsd_runs && former(&now) == saved && runs {
+        true => Reason::SettingsRefused,
         false => Reason::SharesNotRestored,
     };
     Err(Failure { reason, refused })

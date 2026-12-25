@@ -3,6 +3,7 @@
 use axum::http::StatusCode;
 
 use super::{Site, lab};
+use crate::common::nas::Trouble;
 use crate::common::router::{plan_id, reason, session, text};
 use zino_core::query::Query;
 use zino_core::share::{EXPORTS, OWN_EXPORTS};
@@ -17,43 +18,56 @@ async fn shares_name_their_origin_access_and_state() {
     let site = Site::open().await;
     let (status, page) = site.get("/shares").await;
     assert_eq!(status, StatusCode::OK);
-    let table = page.split(r#"data-section="shares""#).nth(1).unwrap();
-    let table = table.split("</table>").next().unwrap();
-    let rows: Vec<_> = table.split("<tr>").skip(2).map(cells).collect();
+    let rows: Vec<_> = ["SMB", "NFS"]
+        .iter()
+        .flat_map(|kind| {
+            let table = page
+                .split(&format!(r#"data-section="shares{kind}""#))
+                .nth(1);
+            let table = table.unwrap().split("</table>").next().unwrap();
+            table.split("<tr>").skip(2).map(cells).collect::<Vec<_>>()
+        })
+        .collect();
     let row = |path: &str| rows.iter().find(|row| row[0] == path).unwrap();
     for (path, rest) in [
         (
             "/srv/media/exchange",
-            "NFS||demo-media/exchange|10.20.0.0/24 (write)|exportfs|Active until a restart",
+            "demo-media/exchange|10.20.0.0/24 (write)|exportfs|Active until a restart",
         ),
         (
             "/srv/media/library/films",
-            "NFS||demo-media/library/films|10.20.0.0/24 (read)|/etc/exports|Active",
+            "demo-media/library/films|10.20.0.0/24 (read)|/etc/exports|Active",
         ),
         (
             "/srv/media/library/music",
-            "SMB|music|demo-media/library/music|guests (read), all SMB accounts (read)|smb.conf|Active",
+            "music|demo-media/library/music|guests (read), all SMB accounts (read)|smb.conf|Active",
         ),
         (
             "/srv/media/library/series",
-            "NFS||demo-media/library/series|10.20.0.0/24 (read)|sharenfs|Active",
+            "demo-media/library/series|10.20.0.0/24 (read)|sharenfs|Active",
         ),
         (
             "/srv/media/photos",
-            "SMB|photos|demo-media/photos|alex (write), kim (read)|smb.conf|Active",
+            "photos|demo-media/photos|alex (write), kim (read)|smb.conf|Active",
         ),
         (
             "/srv/media/private",
-            "SMB|private|demo-media/private|kim (write)|smb.conf|Not mounted, directory exposed",
+            "private|demo-media/private|kim (write)|smb.conf|Not mounted, directory exposed",
         ),
         (
             "/srv/media/projects",
-            "NFS||demo-media/projects|10.20.0.15 (write)|/etc/exports|Not active",
+            "demo-media/projects|10.20.0.15 (write)|/etc/exports|Not active",
         ),
     ] {
         assert_eq!(row(path)[1..].join("|"), rest, "{path}");
     }
     assert_eq!(rows.len(), 7);
+    // What needs attention comes first.
+    let problem = page
+        .find("demo-media/private is shared but not mounted")
+        .unwrap();
+    assert!(problem < page.find("<table").unwrap());
+    assert_eq!(page.matches("data-problem").count(), 1);
     assert!(page.contains(r#"href="/shares" aria-current="page""#));
 }
 
@@ -89,7 +103,7 @@ async fn a_failed_source_hides_no_other_shares() {
     let (status, page) = site.get("/shares").await;
     assert_eq!(status, StatusCode::OK);
     assert!(page.contains("Could not read the Samba configuration"));
-    assert!(page.contains("<td>NFS</td>") && !page.contains("<td>SMB</td>"));
+    assert!(page.contains("sharesNFS") && !page.contains("sharesSMB"));
 }
 
 #[tokio::test]
@@ -231,6 +245,78 @@ async fn a_changed_and_a_removed_export_show_the_former_line() {
 }
 
 #[tokio::test]
+async fn programs_of_clients_work_here_only_on_request() {
+    const BOX: &str = r#"name="programs"
+      value="on"
+      checked"#;
+    let site = Site::open().await;
+    let form = async || {
+        site.get(&format!("/shares/export?{PHOTOS}"))
+            .await
+            .1
+            .contains(BOX)
+    };
+    let command = |value| {
+        let set = format!("zfs set -- setuid={value} devices={value} demo-media/photos");
+        move |page: &str| page.contains(&set)
+    };
+    let (off, on) = (command("off"), command("on"));
+    let risk = "Clients can leave programs that run on this host";
+    let first = "setuid and devices change first.";
+
+    // Nothing is exported yet, so the host's defaults are no choice of anyone.
+    assert!(!form().await);
+    site.save(&format!("{PHOTOS}&write=10.20.0.15")).await;
+    let review = site.review().await;
+    assert!(off(&review) && review.contains(first), "{review}");
+    assert!(!review.contains(risk));
+    assert_eq!(site.apply(&review).await.0, StatusCode::OK);
+    let ran = site.nas.ran();
+    assert!(off(&format!("zfs {}", ran.last().unwrap())), "{ran:?}");
+    assert!(!form().await);
+
+    // The same export again, but with programs: only the filesystem changes.
+    let open = format!("{PHOTOS}&write=10.20.0.15&programs=on");
+    site.save(&open).await;
+    assert!(form().await);
+    let review = site.review().await;
+    assert!(on(&review) && review.contains(risk), "{review}");
+    assert!(!review.contains("data-difference"));
+    assert_eq!(site.apply(&review).await.0, StatusCode::OK);
+    assert!(form().await);
+    assert!(site.save(&open).await.contains("so the draft is empty"));
+
+    // A change of the export itself warns again and leaves the filesystem alone.
+    site.save(&format!("{open}&read=*")).await;
+    let review = site.review().await;
+    assert!(!on(&review) && !off(&review) && review.contains(risk));
+    assert!(!review.contains(first));
+
+    // Who may only read leaves nothing behind.
+    site.save(&format!("{PHOTOS}&read=*&programs=on")).await;
+    let review = site.review().await;
+    assert!(!on(&review) && !off(&review) && !review.contains(risk));
+}
+
+#[tokio::test]
+async fn a_filesystem_that_keeps_its_programs_is_not_exported() {
+    let site = Site::open().await;
+    let before = site.exported();
+    site.nas.trouble(Trouble {
+        commands: vec!["set -- setuid=off".into()],
+        ..Trouble::default()
+    });
+    site.save(&format!("{PHOTOS}&write=*")).await;
+    let review = site.review().await;
+    let (status, page) = site.apply(&review).await;
+    assert_ne!(status, StatusCode::OK);
+    assert_eq!(reason(&page), "command_failed");
+    assert!(page.contains("no share changed"), "{page}");
+    assert_eq!(site.exported(), before);
+    assert!(site.drafts().await);
+}
+
+#[tokio::test]
 async fn a_discarded_draft_never_reaches_the_host() {
     let site = Site::open().await;
     let before = site.exported();
@@ -342,7 +428,7 @@ async fn risky_options_are_repeated_in_the_review() {
         ),
         (
             "&trust_root=on&asynchronous=on",
-            Some("change every file, and a crash"),
+            Some("change every file. A crash of this host can lose"),
         ),
     ] {
         let site = Site::open().await;
@@ -388,6 +474,48 @@ async fn a_stopped_server_is_named_in_the_review() {
     site.save(&format!("{PHOTOS}&read=*")).await;
     let review = site.review().await;
     assert!(review.contains("The NFS server is not running."));
+}
+
+#[tokio::test]
+async fn the_nfs_server_restarts_after_a_review() {
+    let site = Site::open().await;
+    let button = async || site.get("/shares").await.1.contains("Restart NFS server…");
+    assert!(button().await);
+    // It concerns the host, not one dataset.
+    let (_, page) = site.get("/datasets/demo-media/photos?tab=sharing").await;
+    assert!(!page.contains("Restart NFS server"));
+    let restart = async || site.post("/shares/restart-nfs", "").await;
+    let (status, review) = restart().await;
+    assert_eq!(status, StatusCode::OK, "{review}");
+    for text in [
+        "/usr/bin/systemctl restart nfs-server",
+        "This interrupts every NFS client.",
+        "Also becomes active: /srv/media/projects for 10.20.0.15, from /etc/exports",
+        "Ends, because no file defines it: /srv/media/exchange for 10.20.0.0/24",
+    ] {
+        assert!(review.contains(text), "{text}: {review}");
+    }
+
+    // Someone loads the files meanwhile, so the review is out of date.
+    site.nas.exports(|server| server.load());
+    let (status, page) = site.apply(&review).await;
+    assert_eq!((status, reason(&page)), (StatusCode::CONFLICT, "changed"));
+
+    let (_, review) = restart().await;
+    assert!(!review.contains("Also becomes active"));
+    let (status, done) = site.apply(&review).await;
+    assert_eq!(status, StatusCode::OK, "{done}");
+    assert!(done.contains("Done: restart NFS server"));
+    assert!(done.contains("The NFS server is running again."));
+
+    let (_, review) = restart().await;
+    site.nas.exports(|server| server.returns = false);
+    let (_, page) = site.apply(&review).await;
+    assert!(page.contains("the NFS server does not run"), "{page}");
+    assert!(!button().await);
+    let (status, page) = restart().await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(page.contains("The NFS server is not running."));
 }
 
 #[tokio::test]
@@ -474,4 +602,133 @@ async fn a_helper_without_the_grant_explains_how_to_get_it() {
     assert_eq!(reason(&page), "outside_grant");
     let (_, page) = site.get("/datasets/demo-backup/replica?tab=sharing").await;
     assert!(page.contains("only in demo-media") && !page.contains("Export over NFS"));
+}
+
+#[tokio::test]
+async fn an_export_of_another_file_is_taken_over_once_it_is_gone() {
+    let site = Site::open().await;
+    const FILMS: &str = "dataset=demo-media/library/films";
+    site.nas.exports(|server| {
+        let files = server.files.exports.as_mut().unwrap();
+        files[0].1 = files[0].1.replace("(ro,mountpoint)", "(ro,all_squash)");
+    });
+    let form = "/shares/export?dataset=demo-media/library/films";
+    let (_, page) = site
+        .get("/datasets/demo-media/library/films?tab=sharing")
+        .await;
+    assert!(page.contains("Take over…") && page.contains(form), "{page}");
+    // The overview cannot tell which datasets the helper may change.
+    assert!(!site.get("/shares").await.1.contains("Take over…"));
+
+    let (_, page) = site.get(form).await;
+    for part in [
+        "Remove from /etc/exports:",
+        "/srv/media/library/films 10.20.0.0/24(ro,all_squash)",
+        "<code>all_squash</code>",
+        "can let in more than this one",
+        "\n10.20.0.0/24</textarea",
+    ] {
+        assert!(page.contains(part), "{part}: {page}");
+    }
+    assert!(!page.contains("/srv/media/projects"));
+
+    let input = format!("{FILMS}&read=10.20.0.0/24%0A10.20.0.9");
+    let (status, page) = site.post("/shares/export", &input).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{page}");
+    assert!(page.contains("/etc/exports already exports /srv/media/library/films."));
+    assert!(page.contains("10.20.0.9") && page.contains("Remove from /etc/exports:"));
+    assert!(!site.drafts().await);
+
+    site.nas.exports(|server| {
+        let files = server.files.exports.as_mut().unwrap();
+        files.retain(|(path, _)| path != EXPORTS);
+    });
+    site.save(&input).await;
+    let review = site.review().await;
+    assert_eq!(site.apply(&review).await.0, StatusCode::OK);
+    assert!(site.exported().1.contains("films\t10.20.0.9(ro"));
+    let (_, page) = site.get(form).await;
+    assert!(!page.contains("data-section=\"foreign\""));
+}
+
+#[tokio::test]
+async fn what_openzfs_shares_names_its_command() {
+    let site = Site::open().await;
+    let (_, page) = site
+        .get("/shares/export?dataset=demo-media/library/series")
+        .await;
+    assert!(page.contains("zfs set sharenfs=off demo-media/library/series"));
+    assert!(page.contains("\n10.20.0.0/24</textarea"));
+    assert!(!page.contains("Not taken over"));
+    // What only the server knows has no line to remove, and a locked one is not mounted.
+    for name in ["exchange", "private"] {
+        let tab = format!("/datasets/demo-media/{name}?tab=sharing");
+        let (_, page) = site.get(&tab).await;
+        assert!(page.contains("data-section=\"shares\""));
+        assert!(!page.contains("Take over…"), "{name}");
+    }
+}
+
+#[tokio::test]
+async fn a_samba_share_of_another_file_is_taken_over_once_it_is_gone() {
+    let site = Site::open().await;
+    site.nas.samba(|samba| {
+        let (mine, more) = (
+            "write list = alex\n",
+            "\tcomment = Our photos\n\tpassword = geheim\n",
+        );
+        samba.main = samba.main.replace(mine, &format!("{mine}{more}"));
+    });
+    // Taking it over keeps the options for Mac clients of the other shares.
+    let mac = "dataset=demo-media/downloads&share=&name=downloads&access:kim=read&mac=on";
+    let (status, _) = site.post("/shares/smb", mac).await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, page) = site
+        .get("/shares/smb?dataset=demo-media/photos&share=photos")
+        .await;
+    let checkbox = page.split(r#"name="mac""#).nth(1).unwrap();
+    assert!(
+        checkbox.split_once('>').unwrap().0.contains("checked"),
+        "{page}"
+    );
+    site.post("/shares/discard", "").await;
+    let form = "/shares/smb?dataset=demo-media/photos&amp;share=photos";
+    let (_, page) = site.get("/datasets/demo-media/photos?tab=sharing").await;
+    assert!(page.contains("Take over…"), "{page}");
+    let (_, page) = site.get(&form.replace("&amp;", "&")).await;
+    for part in [
+        "from /etc/samba/smb.conf or a file it includes:",
+        "<code>[photos]</code>",
+        "comment = Our photos",
+        "<code>password</code>",
+        r#"name="share" value="photos""#,
+    ] {
+        assert!(page.contains(part), "{part}: {page}");
+    }
+    assert!(!page.contains("geheim"));
+    let write = r#"<option value="write" selected"#;
+    assert_eq!(page.matches(write).count(), 1);
+
+    // Another name would only add a second share.
+    let input =
+        |name| format!("{PHOTOS}&share=photos&name={name}&access:alex=write&access:kim=read");
+    for name in ["photos", "pictures"] {
+        let (status, page) = site.post("/shares/smb", &input(name)).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{page}");
+        assert!(page.contains("Zino does not define the share photos."));
+        assert!(page.contains(&format!(r#"value="{name}""#)), "{page}");
+    }
+    assert!(!site.drafts().await);
+
+    site.nas.samba(|samba| {
+        let (before, rest) = samba.main.split_once("[photos]").unwrap();
+        let after = rest.split_once("[music]").unwrap().1;
+        samba.main = format!("{before}[music]{after}");
+    });
+    let (status, page) = site.post("/shares/smb", &input("pictures")).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    let review = site.review().await;
+    let added = difference(&review);
+    assert_eq!(added[0], "+ [pictures]");
+    assert!(added.iter().all(|line| line.starts_with("+ ")), "{added:?}");
 }

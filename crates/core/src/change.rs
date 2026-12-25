@@ -16,6 +16,7 @@ mod destructive;
 mod directory;
 mod files;
 mod keys;
+mod mountpoint;
 mod property;
 #[cfg(test)]
 mod tests;
@@ -32,17 +33,22 @@ pub use files::{
 };
 pub use keys::{ENCRYPTION_FEATURE, KeyMount};
 pub use keys::{KeyAction, KeyPlan, KeyState, Passphrase};
+pub use mountpoint::{
+    MountBlocked, MountpointChange, Move, check_free, check_path, inherited_path, mountpoint_args,
+};
 pub use property::{
     DEFAULT_QUOTAS, PropertyAction, PropertyChange, Row, SETTINGS, Setting, all_settings,
-    property_rows,
+    largest_recordsize, property_rows,
 };
 
 /// OpenZFS rejects longer names, including the snapshot component.
 const MAX_NAME: usize = 255;
 /// Record sizes above this need the `large_blocks` pool feature.
 const LARGE_BLOCK: u64 = 128 << 10;
-/// The largest record size offered, regardless of the host limit.
-const MAX_RECORDSIZE: u64 = 1 << 20;
+/// The largest record size of OpenZFS. A host can allow less.
+const MAX_RECORDSIZE: u64 = 16 << 20;
+/// What every OpenZFS allows, for a host whose limit is unreadable.
+const USUAL_RECORDSIZE: u64 = 1 << 20;
 
 /// One dataset an operation will change, identified by name and GUID.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]

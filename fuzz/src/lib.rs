@@ -8,7 +8,7 @@ use zino_core::change::{Owner, Passphrase, in_subtree};
 use zino_core::dataset::{FileFacts, RestoreInput};
 use zino_core::query::{Query, Run, Runner};
 use zino_core::reason::Reason;
-use zino_core::share::{EXPORTS, Files};
+use zino_core::share::{EXPORTS, Files, NfsServer};
 use zino_core::zpool::{Capture, ReadError};
 use zino_helper::{Grant, Mounted, Peer, Publication, Root, Writing};
 
@@ -247,6 +247,8 @@ static DATASETS: Records = LazyLock::new(|| {
             ("origin", "-"),
             ("sharenfs", "off"),
             ("sharesmb", "off"),
+            ("setuid", "on"),
+            ("devices", "on"),
             ("acltype", "off"),
             ("encryption", key("aes-256-gcm", "off")),
             ("encryptionroot", key(name, "-")),
@@ -353,6 +355,18 @@ impl Root for Host {
     }
 
     // The targets fuzz no operation that needs these.
+    async fn restart_nfs(&self, _: &Writing) -> bool {
+        false
+    }
+
+    async fn nfs_server(&self) -> Result<NfsServer, ReadError> {
+        Err(ReadError::Unavailable)
+    }
+
+    async fn replace_nfs_conf(&self, _: Option<String>) -> bool {
+        false
+    }
+
     async fn try_shares(&self, _: String) -> Result<String, ReadError> {
         Err(ReadError::Unavailable)
     }
@@ -371,6 +385,10 @@ impl Root for Host {
 
     async fn change_people(&self, _: &'static str, _: Vec<String>, _: &Writing) -> bool {
         false
+    }
+
+    async fn check_mountpoint(&self, _: String) -> Result<(), Reason> {
+        Ok(())
     }
 
     async fn permissions(&self, _: Mounted) -> Result<Permissions, Reason> {

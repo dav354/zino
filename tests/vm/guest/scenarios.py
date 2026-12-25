@@ -37,6 +37,20 @@ from harness import (
 )
 
 SLOW = Path("/opt/slow")  # /run is noexec.
+# Ask the network for Time Machine targets, as a Mac does.
+TIME_MACHINES = """\
+import socket
+query = bytes([0, 1, 0, 0, 0, 1] + [0] * 6) + b"\\x06_adisk\\x04_tcp\\x05local\\0\\0\\x0c\\0\\1"
+asker = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+asker.bind(("10.99.0.2", 0))
+asker.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_IF, socket.inet_aton("10.99.0.2"))
+asker.settimeout(5)
+asker.sendto(query, ("224.0.0.251", 5353))
+try:
+    print(asker.recv(9000))
+except TimeoutError:
+    print("nobody answers")
+"""
 # A snapshot waits before it runs, until the harness releases it.
 HELD_SNAPSHOT = f"""\
 if [[ ${{1-}} == snapshot ]]; then
@@ -259,6 +273,41 @@ class Datasets(Granted):
         run("zfs create tank/media")
 
 
+class Mountpoint(Granted):
+    """Paths that Zino refuses, and a filesystem that moves with its child."""
+
+    SHARED = Path("/etc/exports.d/zino.exports")
+
+    def prepare(self):
+        super().prepare()
+        run("zfs create tank/media/move")
+        run("zfs create tank/media/move/child")
+        (MEDIA / "move/child/note").write_text("kept\n")
+        for name in ("full", "empty", "open", "owned", "mount"):
+            Path("/mnt", name).mkdir()
+        Path("/mnt/full/file").touch()
+        Path("/mnt/open").chmod(0o777)
+        shutil.chown("/mnt/owned", "alice", "alice")
+        Path("/mnt/link").symlink_to("/mnt/empty")
+        run("mount -t tmpfs tmpfs /mnt/mount")
+
+    def step_share(self):
+        self.SHARED.parent.mkdir(exist_ok=True)
+        self.SHARED.write_text(f"{MEDIA}/move/child 10.20.0.0/24(ro)\n")
+
+    def step_unshare(self):
+        self.SHARED.unlink()
+
+    def step_busy(self):
+        self.busy = spawn_in(MEDIA / "move/child")
+
+    def step_unbusy(self):
+        terminate(self.busy)
+
+    def step_where(self):
+        self.cli = [str(note) for note in Path("/mnt").glob("**/note")]
+
+
 class Lifecycle(Granted):
     """Comparison, file restore, destruction and rollback.
 
@@ -285,8 +334,9 @@ class Lifecycle(Granted):
         # Two snapshots share a deleted file: only both together free it.
         run("zfs create -o compression=off tank/media/many")
         (MEDIA / "many/data").write_bytes(os.urandom(8 << 20))
-        run("zfs snapshot tank/media/many@a")
+        # The page lists the newest first, and by name within a second.
         run("zfs snapshot tank/media/many@c")
+        run("zfs snapshot tank/media/many@a")
         (MEDIA / "many/data").unlink()
         run("zfs snapshot tank/media/many@kept")
         run("zfs create tank/media/busy")
@@ -686,12 +736,16 @@ class Nfs(Shares):
     """NFS exports from the form to the client."""
 
     OWN = Path("/etc/exports.d/zino.exports")
+    CONF = Path("/etc/nfs.conf.d/zino.conf")
+    OTHER = Path("/etc/nfs.conf.d/zz-other.conf")
     # OpenZFS rewrites its own file whenever it mounts or unmounts a shared filesystem.
     OWN_FILES = (
         "/etc/exports.d",
         str(OWN),
         "/etc/exports.d/zfs.exports",
         "/etc/exports.d/zfs.exports.lock",
+        "/etc/nfs.conf.d",
+        str(CONF),
     )
     NAMES = ("photos", "locked", "native")
     EXPORTS = Path("/etc/exports")
@@ -741,6 +795,76 @@ class Nfs(Shares):
         run(f"umount -f {at}")
         return written["exit"]
 
+    def step_programs(self):
+        """What a setuid program of alice from the network may do here, run by bob."""
+        at = "/mnt/client/photos"
+        run(f"{self.NAMESPACE} mount {self.MOUNT} {self.SERVER}:{MEDIA}/photos {at}")
+        for command in (f"cp /usr/bin/id {at}/id", f"chmod 4755 {at}/id"):
+            done = self.client(command, "alice")
+            if done["exit"] != 0:
+                raise RuntimeError(f"{command}: {done['err']}")
+        run(f"umount -f {at}")
+        program = MEDIA / "photos/id"
+        if not program.stat().st_mode & 0o4000:
+            raise RuntimeError("The client could not leave a setuid program.")
+        ran = output(as_user("bob", f"{program} -nu")).strip()
+        program.unlink()
+        self.cli = {"alice": ran == "alice"}
+        for name in ("photos", "photos/raw"):
+            options = output(f"findmnt -no OPTIONS {MEDIA}/{name}").strip().split(",")
+            self.cli[Path(name).name] = {"nosuid", "nodev"} <= set(options)
+
+    def connect(self, version):
+        """Mount with this version, which none of the other steps chooses."""
+        options = f"-o vers={version},nolock,soft,timeo=20,retrans=1"
+        source = f"{self.SERVER}:{MEDIA}/photos"
+        run(f"{self.NAMESPACE} mount -t nfs {options} {source} /mnt/client/photos")
+
+    def step_connect_3(self):
+        self.connect("3")
+
+    def step_connect_4_0(self):
+        self.connect("4.0")
+
+    def step_connect_4_2(self):
+        self.connect("4.2")
+
+    def step_disconnect(self):
+        run("umount /mnt/client/photos")
+
+    def step_server(self):
+        """How the kernel's server runs, and Zino's file."""
+        nfsd = Path("/proc/fs/nfsd")
+        self.cli = {
+            "threads": (nfsd / "threads").read_text().strip(),
+            "versions": (nfsd / "versions").read_text().strip(),
+            "own": self.CONF.read_text(),
+        }
+
+    def step_other_conf(self):
+        self.OTHER.write_text("[nfsd]\nthreads=9\n")
+
+    def step_no_other_conf(self):
+        self.OTHER.unlink()
+
+    # Later than every unit file, and it changes the number of threads after each start.
+    IGNORE = Path("/run/systemd/system/nfs-server.service.d/zz.conf")
+
+    def step_ignore_conf(self):
+        self.IGNORE.parent.mkdir(parents=True)
+        start = "/bin/sh -c 'echo 16 >/proc/fs/nfsd/threads'"
+        self.IGNORE.write_text(f"[Service]\nExecStartPost={start}\n")
+        run("systemctl daemon-reload")
+        self.forget_starts()
+
+    def step_obey_conf(self):
+        self.IGNORE.unlink()
+        run("systemctl daemon-reload")
+
+    def step_edit_conf(self):
+        with self.CONF.open("a") as file:
+            file.write("port=2049\n")
+
     def step_hold(self):
         """Keep one mounted while the export ends."""
         at = "/mnt/client/photos"
@@ -757,14 +881,34 @@ class Nfs(Shares):
         with self.EXPORTS.open("a") as file:
             file.write(f"{MEDIA} {self.CLIENT}(ro,no_subtree_check)\n")
 
+    def step_foreign(self):
+        """A loaded export of the administrator."""
+        with self.EXPORTS.open("a") as file:
+            file.write(f"{MEDIA}/photos {self.CLIENT}(ro,insecure,no_subtree_check)\n")
+        run("exportfs -ra")
+
+    def step_foreign_gone(self):
+        """Without its line, as the page says; the server still has it."""
+        lines = self.EXPORTS.read_text().splitlines(keepends=True)
+        kept = [line for line in lines if not line.startswith(f"{MEDIA}/photos ")]
+        self.EXPORTS.write_text("".join(kept))
+
     def step_lock_native(self):
         # On Linux 7.0 the server can keep a filesystem busy without any client.
-        run("systemctl restart nfs-server")
+        self.restart_nfs()
         run("zfs unmount tank/media/native")
         run("zfs unload-key tank/media/native")
 
-    def step_restart(self):
+    def forget_starts(self):
+        # systemd allows five in ten seconds, and the settings need as many.
+        run("systemctl reset-failed")
+
+    def restart_nfs(self):
+        self.forget_starts()
         run("systemctl restart nfs-server")
+
+    def step_restart(self):
+        self.restart_nfs()
 
     def step_edit(self):
         with self.OWN.open("a") as file:
@@ -810,8 +954,8 @@ class Smb(Shares):
     def login(user):
         return Path(f"/run/zino-smb-{user}")
 
-    def smb(self, user):
-        return f"smbclient //{self.SERVER}/photos -A {self.login(user)}"
+    def smb(self, user, share="photos"):
+        return f"smbclient //{self.SERVER}/{share} -A {self.login(user)}"
 
     def step_client(self):
         """Read and write as each account."""
@@ -832,6 +976,64 @@ class Smb(Shares):
     def write_there(self, user, name):
         put = f"put /etc/hostname {name}"
         return self.client([*words(self.smb(user)), "-c", put])["exit"]
+
+    def step_together(self):
+        """The share made with its filesystem, and the filesystem whose share was refused."""
+        (MEDIA / "inbox/file").write_text("inbox\n")
+        self.cli = {}
+        for user in self.USERS:
+            smb = words(self.smb(user, "inbox"))
+            read = self.client([*smb, "-c", "get file -"])
+            written = self.client([*smb, "-c", f"put /etc/hostname by-{user}"])
+            self.cli[user] = {
+                "read": read["exit"] == 0 and "inbox" in read["out"].splitlines(),
+                "write": written["exit"] == 0,
+            }
+        refused = MEDIA / "refused"
+        self.cli["refused"] = {
+            "mode": oct(refused.stat().st_mode & 0o7777),
+            "acl": output(f"getfacl -cp {refused}").split(),
+        }
+
+    def step_former(self):
+        """A changed and a deleted file, both in a snapshot named after its time."""
+        photos, public = MEDIA / "photos", MEDIA / "public"
+        for name in ("changed", "deleted"):
+            (photos / name).write_text("former\n")
+        now = time.gmtime()
+        run(
+            f"zfs snapshot tank/media/photos@auto-{time.strftime('%Y-%m-%d-%H%M', now)}"
+        )
+        run("zfs snapshot tank/media/photos@before-upgrade")
+        self.token = time.strftime("@GMT-%Y.%m.%d-%H.%M.00", now)
+        (photos / "changed").write_text("current\n")
+        (photos / "deleted").unlink()
+        # Only the share keeps a guest from writing here.
+        public.mkdir()
+        public.chmod(0o777)
+        (public / "file").write_text("public\n")
+
+    def step_start_avahi(self):
+        run("systemctl start avahi-daemon")
+
+    def step_options(self):
+        """Former versions as alice, both shares as a guest, and what Macs are told."""
+        photos = words(self.smb("alice"))
+        guest = {
+            share: [*words(f"smbclient //{self.SERVER}/{share} -N")]
+            for share in ("media", "photos")
+        }
+        asked = {
+            "current": [*photos, "-c", "get changed -"],
+            "changed": [*photos, "-c", f"get {self.token}\\changed -"],
+            "deleted": [*photos, "-c", f"get {self.token}\\deleted -"],
+            "written": [*photos, "-c", f"put /etc/hostname {self.token}\\changed"],
+            "guest_reads": [*guest["media"], "-c", "get public\\file -"],
+            "guest_writes": [*guest["media"], "-c", "put /etc/hostname public\\new"],
+            "guest_elsewhere": [*guest["photos"], "-c", "ls"],
+        }
+        self.cli = {name: self.client(command) for name, command in asked.items()}
+        self.cli["announced"] = self.client(["python3", "-c", TIME_MACHINES])["out"]
 
     def step_people(self):
         """The account that the browser created."""
@@ -881,6 +1083,20 @@ class Smb(Shares):
         text = out.decode(errors="replace")
         self.cli = {"reads": text.count("photos\n"), "answer": text[-600:]}
 
+    FOREIGN = (
+        "[photos]\npath = /mnt/media/photos\ncomment = by hand\n"
+        "valid users = alice\nread only = no\nforce user = bob\n"
+    )
+
+    def step_foreign(self):
+        """A share of the administrator; the line of Zino stays the last one."""
+        text = self.MAIN.read_text()
+        self.MAIN.write_text(text.replace(self.INCLUDE, self.FOREIGN + self.INCLUDE))
+        run("smbcontrol smbd reload-config")
+
+    def step_foreign_gone(self):
+        self.MAIN.write_text(self.MAIN.read_text().replace(self.FOREIGN, ""))
+
     def step_stop_smbd(self):
         run("systemctl stop smbd")
 
@@ -904,6 +1120,7 @@ SCENARIOS = {
     "explorer": Explorer,
     "maintenance": Maintenance,
     "datasets": Datasets,
+    "mountpoint": Mountpoint,
     "lifecycle": Lifecycle,
     "keys": Keys,
     "files": Files,

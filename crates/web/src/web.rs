@@ -4,6 +4,7 @@
 //! in `Host`, which blocks DNS rebinding; state-changing forms also need a
 //! same-origin `Origin` when the browser sends one (ADR 0013).
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::Duration;
@@ -24,6 +25,7 @@ use crate::messages::Kind;
 use crate::pam::{self, Account, LoginError, Password};
 use crate::session::{IDLE, LIFETIME, Sessions};
 use crate::view::dataset::Selection;
+use crate::view::pool::Heat;
 use crate::view::shares::PermissionRow;
 use crate::view::{self, Frame, Outcome, Panel, Shape, Site};
 use crate::workflow::accounts::Accounts;
@@ -31,15 +33,16 @@ use crate::workflow::datasets::Pending;
 use crate::workflow::maintenance::Plan;
 use crate::workflow::plans::Plans;
 use crate::workflow::shares::Draft;
+use crate::workflow::temperature::Temperatures;
 use crate::workflow::{self, Problem};
-use api::{api_history, api_inventory, api_pools, api_tasks};
+use api::{api_history, api_inventory, api_pools, api_tasks, api_temperatures};
 use pages::{
     accounts_page, dashboard, dataset_page, disk_page, history_page, pool_page, settings_page,
     shares_page, snapshot_page, tasks,
 };
 use zino_core::change::Job;
 use zino_core::dataset::{observe_dependencies, observe_snapshots};
-use zino_core::discovery::{Discovery, Memory, discover};
+use zino_core::discovery::{Discovery, Memory, Vdev, discover};
 use zino_core::query::Runner;
 use zino_core::reason::Reason;
 use zino_core::share::{self, Shares};
@@ -107,6 +110,7 @@ pub struct App<R, V> {
     hub: Arc<Hub>,
     metrics: Arc<Metrics>,
     reader: Arc<dyn Reader>,
+    temperatures: Temperatures,
     /// The helper socket; set only when `serve` runs without `--read-only`.
     writes: OnceLock<PathBuf>,
     plans: Plans<Plan>,
@@ -172,6 +176,7 @@ impl<R: Runner, V: Verifier> App<R, V> {
             hub: Arc::new(Hub::default()),
             metrics: Arc::new(Metrics::default()),
             reader,
+            temperatures: Temperatures::default(),
             writes: OnceLock::new(),
             plans: Plans::new(),
             changes: Plans::new(),
@@ -304,12 +309,35 @@ impl<R: Runner, V: Verifier> App<R, V> {
         Selection {
             snapshots,
             dependencies,
+            space: BTreeMap::new(),
             settable: None,
             shares: None,
             share_access: None,
             permissions: None,
             job: None,
         }
+    }
+
+    /// The known temperatures of the disks of some pools. What is missing is read in the
+    /// background, and `reading` says so.
+    fn heat<'a>(self: &Arc<Self>, pools: impl Iterator<Item = (&'a String, &'a Vdev)>) -> Heat {
+        let mut heat = Heat::default();
+        let mut missing = Vec::new();
+        for (pool, root) in pools {
+            for guid in root.readable() {
+                match self.temperatures.of(guid) {
+                    Some(celsius) => heat.celsius.extend(celsius.map(|n| (guid, n))),
+                    None => missing.push((pool.clone(), guid)),
+                }
+            }
+        }
+        if let Some(socket) = self.socket().filter(|_| !missing.is_empty()) {
+            let (app, socket) = (self.clone(), socket.to_owned());
+            self.temperatures.announce();
+            tokio::spawn(async move { app.temperatures.read(&socket, missing).await });
+            heat.reading = true;
+        }
+        heat
     }
 
     async fn shares(&self, found: &Discovery) -> Shares {
@@ -370,6 +398,7 @@ pub fn router<R: Runner, V: Verifier>(app: Arc<App<R, V>>) -> Router {
         .route("/history", get(history_page::<R, V>))
         .route("/tasks", get(tasks::<R, V>))
         .route("/api/v1/tasks", get(api_tasks::<R, V>))
+        .route("/api/v1/temperatures", get(api_temperatures::<R, V>))
         .route("/api/v1/events", get(stream::api_events::<R, V>))
         .route("/api/v1/history", get(api_history::<R, V>))
         .route("/api/v1/keepalive", post(auth::keepalive::<R, V>))
@@ -389,6 +418,14 @@ pub fn router<R: Runner, V: Verifier>(app: Arc<App<R, V>>) -> Router {
         .route(
             "/changes/property/commands",
             post(datasets::property_commands::<R, V>),
+        )
+        .route(
+            "/changes/mountpoint",
+            get(datasets::mountpoint_form::<R, V>).post(datasets::preview_mountpoint::<R, V>),
+        )
+        .route(
+            "/changes/mountpoint/commands",
+            post(datasets::mountpoint_commands),
         )
         .route(
             "/changes/create",
@@ -419,6 +456,15 @@ pub fn router<R: Runner, V: Verifier>(app: Arc<App<R, V>>) -> Router {
         .route(
             "/shares/export/line",
             post(shares::exports::export_line::<R, V>),
+        )
+        .route(
+            "/shares/restart-nfs",
+            post(shares::exports::restart::<R, V>),
+        )
+        .route("/shares/nfs", get(shares::nfsd::server::<R, V>))
+        .route(
+            "/shares/nfs-settings",
+            get(shares::nfsd::form::<R, V>).post(shares::nfsd::preview::<R, V>),
         )
         .route("/shares/remove", post(shares::exports::remove::<R, V>))
         .route(

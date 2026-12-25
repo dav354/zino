@@ -354,7 +354,6 @@ fn write_task(out: &mut impl Write, task: &Task) -> io::Result<()> {
     writeln!(out, "  kind       {kind}")?;
     writeln!(out, "  state      {}{stale}", task.state.name())?;
     writeln!(out, "  origin     {origin}")?;
-    writeln!(out, "  actor      unknown")?;
     writeln!(
         out,
         "  started    {}",

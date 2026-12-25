@@ -1,6 +1,7 @@
 //! The dataset page: header, toolbar and one tab per URL.
 
 use std::collections::BTreeMap;
+use std::time::SystemTime;
 
 use askama::Template;
 use axum::http::StatusCode;
@@ -8,7 +9,7 @@ use axum::response::Response;
 
 use super::icon::{self, Icon};
 use super::nav::{Branch, State, nav};
-use super::{Crumb, Frame, aria, href, missing, notice, page, reading, shares};
+use super::{Crumb, Frame, Moment, aria, href, missing, notice, page, reading, shares};
 use crate::messages::{at_work, describe, explain, source};
 use shares::PermissionRow;
 use zino_core::change::{Job, Setting, all_settings};
@@ -16,7 +17,7 @@ use zino_core::dataset::{
     Dataset, DatasetKind, DatasetProperties, Dependencies, Property, Settable, Snapshots,
 };
 use zino_core::discovery::Discovery;
-use zino_core::format::{iec, rfc3339};
+use zino_core::format::{ago, iec, unix};
 use zino_core::share::Shares;
 use zino_core::zpool::ReadError;
 
@@ -196,7 +197,10 @@ pub(super) struct SnapshotRow {
     /// The part after `@`.
     pub(super) component: String,
     pub(super) href: String,
-    pub(super) created: String,
+    pub(super) created: Moment,
+    pub(super) age: String,
+    /// What only this snapshot holds, if it is known.
+    pub(super) used: Option<(u64, String)>,
     /// Empty when dependencies could not be read.
     pub(super) holds: String,
     pub(super) clones: String,
@@ -231,6 +235,8 @@ pub(crate) struct Changes {
 pub(crate) struct Selection {
     pub(crate) snapshots: Result<Snapshots, ReadError>,
     pub(crate) dependencies: Result<Dependencies, ReadError>,
+    /// Read only for the Snapshots tab.
+    pub(crate) space: BTreeMap<String, u64>,
     /// Read only for the Overview tab.
     pub(crate) settable: Option<Result<BTreeMap<String, Settable>, ReadError>>,
     /// Read only for the Sharing tab.
@@ -431,29 +437,32 @@ pub(super) fn children(
 }
 
 /// What the shared reading says about space, mounting and origin.
-fn facts(dataset: &Dataset, dependencies: Option<&Dependencies>) -> Vec<Fact> {
+fn facts(
+    name: &str,
+    dataset: &Dataset,
+    dependencies: Option<&Dependencies>,
+    editable: bool,
+) -> Vec<Fact> {
     let mut facts = match &dataset.kind {
         DatasetKind::Filesystem {
             mounted,
             mountpoint,
         } => vec![
             text("mounted", if *mounted { "yes" } else { "no" }),
-            with_source("mountpoint", mountpoint),
+            Fact {
+                edit: (editable && *mounted).then(|| super::mountpoint::href(name)),
+                ..with_source("mountpoint", mountpoint)
+            },
         ],
         DatasetKind::Volume { size_bytes } => vec![Fact {
             source: Some(source(&size_bytes.source)),
             ..bytes("volsize", size_bytes.value)
         }],
     };
-    facts.extend([
-        bytes("used", dataset.used_bytes),
-        bytes("available", dataset.available_bytes),
-        bytes("referenced", dataset.referenced_bytes),
-    ]);
-    if let Some(deps) = dependencies {
-        facts.push(bytes("usedbysnapshots", deps.used_by_snapshots));
-        facts.extend(deps.origin.as_ref().map(|origin| text("origin", origin)));
-    }
+    // The bar above shows the other sizes.
+    facts.push(bytes("referenced", dataset.referenced_bytes));
+    let origin = dependencies.and_then(|deps| deps.origin.as_ref());
+    facts.extend(origin.map(|origin| text("origin", origin)));
     facts
 }
 
@@ -508,6 +517,8 @@ fn encryption(props: Option<&DatasetProperties>, key_root: Option<&str>, name: &
 fn snapshot_rows(
     snapshots: Result<Snapshots, ReadError>,
     dependencies: Option<&Dependencies>,
+    space: &BTreeMap<String, u64>,
+    now: SystemTime,
 ) -> Result<Vec<SnapshotRow>, String> {
     let rows = snapshots.map_err(|error| {
         format!(
@@ -525,7 +536,9 @@ fn snapshot_rows(
                 Some(Some(s)) => (s.holds.to_string(), s.clones.join(", ")),
             };
             SnapshotRow {
-                created: rfc3339(time),
+                created: time.into(),
+                age: ago(unix(now), unix(time)),
+                used: space.get(&name).map(|bytes| (*bytes, iec(*bytes))),
                 href: super::snapshot::href(&name),
                 component: name.split_once('@').map_or("", |(_, c)| c).into(),
                 name,
@@ -614,14 +627,19 @@ pub(crate) fn dataset(
     let key_root = dependencies.and_then(|d| d.encryption_root.as_deref());
     let state = state(dataset, props);
     let locked = is_locked(dataset, props);
-    let mut snapshots = snapshot_rows(selection.snapshots, dependencies);
+    let mut snapshots = snapshot_rows(
+        selection.snapshots,
+        dependencies,
+        &selection.space,
+        found.observed_at,
+    );
     if let Ok(rows) = &mut snapshots {
-        // The newest first; RFC 3339 times sort as text.
+        // The newest first.
         rows.sort_by(|a, b| b.created.cmp(&a.created));
     }
     let (kind, icon) = kind(dataset);
     let (actions, more) = actions(&changes, volume, locked, dependencies);
-    let mut facts = facts(dataset, dependencies);
+    let mut facts = facts(name, dataset, dependencies, changes.allowed);
     facts.extend(settings(props, settable).into_iter().map(|fact| {
         Fact {
             edit: (changes.allowed && settable.is_some())
@@ -688,7 +706,12 @@ pub(crate) fn snapshot(
     changes: Changes,
 ) -> Response {
     let note = dependencies_note(&selection.dependencies);
-    let rows = snapshot_rows(selection.snapshots, selection.dependencies.as_ref().ok());
+    let rows = snapshot_rows(
+        selection.snapshots,
+        selection.dependencies.as_ref().ok(),
+        &selection.space,
+        found.observed_at,
+    );
     let rows = match rows {
         Ok(rows) => rows,
         Err(message) => {

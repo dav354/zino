@@ -2,7 +2,7 @@
 
 ### Requirement: Grants for shares and SMB accounts
 
-The helper SHALL change shares only with `--shares` and SMB accounts only with `--smb-users`. Neither SHALL be implied by another option.
+The helper SHALL change shares only with `--shares` and SMB accounts only with `--smb-users`. Neither SHALL be implied by another option. `--shares` also allows a restart of the NFS server.
 
 #### Scenario: Existing helper command
 

@@ -17,7 +17,7 @@ use zino_core::change::{Owner, Passphrase};
 use zino_core::dataset::{FileFacts, RestoreInput};
 use zino_core::query::{Query, Run};
 use zino_core::reason::Reason;
-use zino_core::share::Files;
+use zino_core::share::{Files, NfsServer, OWN_NFS_CONF};
 use zino_core::zpool::ReadError;
 use zino_helper::{Before, Grant, Grants, Listen, Mounted, Peer, Publication, Root, Writing};
 
@@ -56,6 +56,8 @@ pub struct Fake {
     pub samba: Mutex<Samba>,
     /// The top directory of every dataset.
     pub top: Mutex<Permissions>,
+    /// What the directories at a new mountpoint allow.
+    pub mountpoint: Mutex<Result<(), Reason>>,
     /// What someone else makes of it right after the next reading.
     pub next_top: Mutex<Option<Permissions>>,
 }
@@ -89,6 +91,7 @@ impl Fake {
                 gid: 0,
                 mode: 0o755,
             })),
+            mountpoint: Mutex::new(Ok(())),
             next_top: Mutex::new(None),
         }
     }
@@ -207,6 +210,23 @@ impl Root for Fake {
         self.exports.lock().unwrap().load()
     }
 
+    async fn restart_nfs(&self, _: &Writing) -> bool {
+        self.commands.lock().unwrap().push(vec!["restart".into()]);
+        self.exports.lock().unwrap().restart()
+    }
+
+    async fn nfs_server(&self) -> Result<NfsServer, ReadError> {
+        match &self.exports.lock().unwrap() {
+            exports if exports.files.nfsd_runs => Ok(exports.server.clone()),
+            _ => Err(ReadError::InvalidOutput),
+        }
+    }
+
+    async fn replace_nfs_conf(&self, text: Option<String>) -> bool {
+        self.commands.lock().unwrap().push(vec!["configure".into()]);
+        self.exports.lock().unwrap().configure(OWN_NFS_CONF, text)
+    }
+
     async fn try_shares(&self, text: String) -> Result<String, ReadError> {
         self.commands.lock().unwrap().push(vec!["try".into()]);
         let tried = self.samba.lock().unwrap().with(&text);
@@ -244,6 +264,10 @@ impl Root for Fake {
         let after = std::mem::take(&mut *self.after_zfs.lock().unwrap());
         self.readings.lock().unwrap().extend(after);
         true
+    }
+
+    async fn check_mountpoint(&self, _: String) -> Result<(), Reason> {
+        *self.mountpoint.lock().unwrap()
     }
 
     async fn permissions(&self, _: Mounted) -> Result<Permissions, Reason> {
@@ -320,6 +344,9 @@ impl Root for Fake {
         }
         if query == Query::SmbMinimum {
             return self.samba.lock().unwrap().minimum();
+        }
+        if let Query::NfsSetting(key) = query {
+            return self.exports.lock().unwrap().setting(key);
         }
         let readings = self.readings.lock().unwrap();
         let one = match &query {

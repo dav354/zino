@@ -78,10 +78,12 @@ test("long device names stay short and lead to all of the name", async ({
 }) => {
   const full = "ata-WDC_WD40EFRX-68N32N0_WD-WCC7K4EF5GH6";
   await page.goto("/pools/ids");
-  const figure = page.locator(".groups");
-  await expect(figure.getByTitle(full)).toContainText("UNAVAIL");
-  await expect(figure).not.toContainText("ata-");
-  await figure.getByRole("link", { name: "…K4EF5GH6" }).click();
+  const table = page.locator('[data-section="topology"]');
+  await expect(table.locator(`tr[data-vdev="${full}"]`)).toContainText(
+    "UNAVAIL",
+  );
+  await expect(table).not.toContainText("ata-");
+  await table.getByRole("link", { name: "…K4EF5GH6" }).click();
   await expect(page.locator("h1")).toContainText("…K4EF5GH6");
   await expect(page.getByText(full, { exact: true })).toBeVisible();
 });

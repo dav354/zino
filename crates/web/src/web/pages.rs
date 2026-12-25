@@ -11,7 +11,10 @@ use crate::messages::problem;
 use crate::preview;
 use crate::view::dataset::Tab;
 use crate::view::{self, Frame};
+use crate::workflow;
+use zino_core::dataset::snapshot_space;
 use zino_core::query::{Query, Runner, read_history};
+use zino_system::host::About;
 
 /// Which page a request selected. The name is only a lookup key, never an argument.
 enum Target {
@@ -46,8 +49,16 @@ async fn live_page<R: Runner, V: Verifier>(
             let pools = found.status.iter().flat_map(|t| t.pools.values());
             let troubled = pools.filter(|root| root.state != "ONLINE");
             let disks = app.disks(troubled.flat_map(view::pool::paths).collect());
+            let heat = app.heat(found.status.iter().flat_map(|t| &t.pools));
             let frame = frame("Pools".into());
-            view::dashboard(&found, frame, &app.hub.facts(), &disks.await)
+            view::dashboard(
+                &found,
+                frame,
+                &app.hub.facts(),
+                &disks.await,
+                &heat,
+                About::read(),
+            )
         }
         Target::Settings => view::settings::settings(&found, frame("Settings".into())),
         Target::Shares => {
@@ -61,14 +72,16 @@ async fn live_page<R: Runner, V: Verifier>(
             let root = found.status.as_ref().ok().and_then(|t| t.pools.get(&name));
             let paths = root.map(view::pool::paths).unwrap_or_default();
             let disks = app.disks(paths).await;
-            let facts = app.hub.facts_of(&name);
+            let facts = app.hub.facts();
+            let heat = app.heat(root.map(|root| (&name, root)).into_iter());
             view::pool::pool(
                 &found,
                 frame(name.clone()),
                 &name,
                 &controls,
                 &disks,
-                &facts,
+                &heat,
+                facts.get(&name),
             )
         }
         Target::Disk(pool, guid) => {
@@ -80,9 +93,11 @@ async fn live_page<R: Runner, V: Verifier>(
             let disks = app.disks(paths).await;
             let smart = match (member, member.and_then(|disk| disk.open_path())) {
                 (Some(member), Some(_)) => {
-                    crate::workflow::disk::smart(app.socket(), &pool, member.guid)
-                        .await
-                        .map_err(|access| problem::no_smart(&access))
+                    let smart = workflow::disk::smart(app.socket(), &pool, member.guid).await;
+                    if let Ok(smart) = &smart {
+                        app.temperatures.keep(member.guid, smart);
+                    }
+                    smart.map_err(|access| problem::no_smart(&access))
                 }
                 _ => Err("ZFS does not use this disk now, so Zino does not read it.".into()),
             };
@@ -102,6 +117,11 @@ async fn live_page<R: Runner, V: Verifier>(
             if known && matches!(tab, Some(Tab::Overview)) {
                 let query = Query::SettableOf(name.clone());
                 selection.settable = Some(preview::readable(&app.runner, query, &name).await);
+            }
+            if known && matches!(tab, Some(Tab::Snapshots)) {
+                let run = app.runner.run(Query::SnapshotSpace(name.clone())).await;
+                // Without it the column says unknown.
+                selection.space = snapshot_space(run.capture(), &name).unwrap_or_default();
             }
             if known && matches!(tab, Some(Tab::Sharing)) {
                 selection.shares = Some(app.shares(&found).await);

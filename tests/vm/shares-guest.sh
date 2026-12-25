@@ -27,7 +27,7 @@ read_all() {
     probe "$1-zino-samba" alice /usr/bin/cat /etc/samba/zino.conf
     probe "$1-smbd" alice /usr/bin/test -e /run/samba/smbd.pid
     probe "$1-datasets" alice "$zfs" list -jp -t filesystem,volume -o name,guid,type,used,available,referenced,mounted,mountpoint,volsize
-    probe "$1-sharing" alice "$zfs" get -jp -t filesystem guid,canmount,sharenfs,sharesmb
+    probe "$1-sharing" alice "$zfs" get -jp -t filesystem guid,canmount,sharenfs,sharesmb,setuid,devices
 }
 
 probe programs alice /usr/bin/ls /usr/sbin/smbd /usr/sbin/exportfs

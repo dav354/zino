@@ -16,6 +16,7 @@ fn share(name: &str, path: &str, write: bool) -> SmbShare {
             who: "anna".into(),
             write,
         }],
+        ..SmbShare::default()
     }
 }
 

@@ -19,6 +19,7 @@ pub const RSYNC: &str = "/usr/bin/rsync";
 pub const SMBD: &str = "/usr/sbin/smbd";
 const GETENT: &str = "/usr/bin/getent";
 pub const EXPORTFS: &str = "/usr/sbin/exportfs";
+const NFSCONF: &str = "/usr/sbin/nfsconf";
 pub const SMBCONTROL: &str = "/usr/bin/smbcontrol";
 const SMBSTATUS: &str = "/usr/bin/smbstatus";
 pub const SMBPASSWD: &str = "/usr/bin/smbpasswd";
@@ -27,7 +28,7 @@ pub const GROUPADD: &str = "/usr/sbin/groupadd";
 pub const GPASSWD: &str = "/usr/bin/gpasswd";
 const PDBEDIT: &str = "/usr/bin/pdbedit";
 pub const TESTPARM: &str = "/usr/bin/testparm";
-const SYSTEMCTL: &str = "/usr/bin/systemctl";
+pub const SYSTEMCTL: &str = "/usr/bin/systemctl";
 const JOURNALCTL: &str = "/usr/bin/journalctl";
 pub const JOURNAL_FIELDS: &str = "--output-fields=MESSAGE,UNIT,MESSAGE_ID,_UID,_PID";
 const DATASET_COLUMNS: &str = "name,guid,type,used,available,referenced,mounted,mountpoint,volsize";
@@ -65,6 +66,8 @@ pub enum Query {
     Rsync,
     /// `sharenfs` and `sharesmb` of every filesystem.
     Sharing,
+    /// One setting of the NFS server as it reads its files. Fails if none of them has it.
+    NfsSetting(&'static str),
     /// Whether this filesystem and those below it apply ACLs.
     AclTypes(String),
     /// Samba's configuration as it reads it, with every included file.
@@ -84,6 +87,8 @@ pub enum Query {
     Snapshots(String),
     /// Snapshots of this dataset and every descendant.
     SnapshotTree(String),
+    /// The bytes that only one snapshot of this dataset holds, for each of them.
+    SnapshotSpace(String),
     /// Snapshot identities, ordering, holds, clones and deferred deletion.
     SnapshotState {
         anchor: String,
@@ -130,11 +135,13 @@ impl Query {
             | Self::Dependencies(_)
             | Self::Snapshots(_)
             | Self::SnapshotTree(_)
+            | Self::SnapshotSpace(_)
             | Self::SnapshotState { .. }
             | Self::Bookmarks(_)
             | Self::Diff { .. }
             | Self::DestroyPreview { .. } => ZFS,
             Self::Rsync => RSYNC,
+            Self::NfsSetting(_) => NFSCONF,
             Self::Samba => TESTPARM,
             Self::Connections => SMBSTATUS,
             Self::SmbAccounts | Self::SmbMinimum => PDBEDIT,
@@ -188,7 +195,7 @@ impl Query {
                 "-jp",
                 "-t",
                 "filesystem",
-                "guid,canmount,sharenfs,sharesmb",
+                "guid,canmount,sharenfs,sharesmb,setuid,devices",
             ],
             Self::AclTypes(name) => {
                 return vec![
@@ -202,6 +209,7 @@ impl Query {
                     name,
                 ];
             }
+            Self::NfsSetting(key) => return vec!["--get", "nfsd", key],
             Self::Samba => &["-s"],
             Self::Connections => &["--json", "--shares"],
             Self::SmbAccounts => &["-L", "-v"],
@@ -217,6 +225,20 @@ impl Query {
                     "-d",
                     "1",
                     DEPENDENCIES,
+                    "--",
+                    name,
+                ];
+            }
+            Self::SnapshotSpace(name) => {
+                return vec![
+                    "list",
+                    "-jp",
+                    "-t",
+                    "snapshot",
+                    "-o",
+                    "name,guid,used",
+                    "-d",
+                    "1",
                     "--",
                     name,
                 ];
@@ -335,6 +357,10 @@ pub trait Runner: Send + Sync + 'static {
     fn servers(&self) -> Servers {
         Servers::default()
     }
+    /// The largest record size that the module allows, if it says so.
+    fn max_recordsize(&self) -> Option<u64> {
+        None
+    }
     /// The files that define shares.
     fn share_files(&self) -> impl Future<Output = Files> + Send {
         std::future::ready(Files::default())
@@ -354,6 +380,9 @@ impl<T: Runner> Runner for std::sync::Arc<T> {
     }
     fn servers(&self) -> Servers {
         (**self).servers()
+    }
+    fn max_recordsize(&self) -> Option<u64> {
+        (**self).max_recordsize()
     }
     fn share_files(&self) -> impl Future<Output = Files> + Send {
         (**self).share_files()

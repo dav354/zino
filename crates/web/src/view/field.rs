@@ -55,8 +55,9 @@ pub(super) fn block_sizes(largest: u64, known: &[(u64, &str)]) -> Vec<(String, S
         .collect()
 }
 
-/// The values of a list with their labels; empty if the value is typed.
-pub(super) fn options(setting: Setting) -> Vec<(String, String)> {
+/// The values of a list with their labels; empty if the value is typed. Record sizes end at
+/// `largest`.
+pub(super) fn options(setting: Setting, largest: u64) -> Vec<(String, String)> {
     let same = |values: &[&str]| {
         let pairs = values.iter().map(|v| ((*v).to_owned(), (*v).to_owned()));
         pairs.collect()
@@ -72,7 +73,7 @@ pub(super) fn options(setting: Setting) -> Vec<(String, String)> {
         .map(|(value, label)| (value.to_owned(), label.to_owned()))
         .into(),
         Setting::Recordsize => block_sizes(
-            1 << 20,
+            largest,
             &[
                 (8 << 10, "PostgreSQL"),
                 (16 << 10, "MySQL"),
@@ -91,7 +92,9 @@ pub(super) fn hint(setting: Setting) -> &'static str {
     match setting {
         Setting::Compression => "Applies to data written later.",
         Setting::Atime => "Records each read as an access time.",
-        Setting::Recordsize => "Largest block of a file. Applies to new files.",
+        Setting::Recordsize => {
+            "Largest block of a file. Applies to new files. Changing a part of a block rewrites all of it."
+        }
         Setting::Sync => "When a write counts as safely stored.",
         Setting::Quota => "Limit including snapshots, for example 500G or 1.5T. none removes it.",
         Setting::Reservation => "Guaranteed space, for example 100G. none removes it.",
@@ -114,7 +117,7 @@ pub(super) fn choices(value: &str, first: String, options: Vec<(String, String)>
 pub(super) fn listed(value: &str, options: Vec<(String, String)>) -> Vec<Choice> {
     // Keep an unsupported submitted value visible instead of replacing it.
     let unknown = (!value.is_empty() && !options.iter().any(|(option, _)| option == value))
-        .then(|| (value.to_owned(), value.to_owned()));
+        .then(|| (value.to_owned(), size(value)));
     options
         .into_iter()
         .chain(unknown)

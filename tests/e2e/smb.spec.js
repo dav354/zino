@@ -1,6 +1,12 @@
 // Samba shares from the form to a client, and what happens past Zino.
 const { test, expect } = require("@playwright/test");
-const { applyToExisting, shareBetween, signIn, step } = require("./guest");
+const {
+  applyToExisting,
+  shareBetween,
+  signIn,
+  step,
+  takeOver,
+} = require("./guest");
 
 const photos = "tank/media/photos";
 const form = `/shares/smb?dataset=${photos}`;
@@ -20,7 +26,8 @@ async function save(page, access) {
   for (const [name, right] of Object.entries(access))
     await page.locator(`[name="access:${name}"]`).selectOption(right);
   await button(page, "Save in the draft").click();
-  await expect(heading(page)).toHaveText("Saved in the draft");
+  // The whole page, so that a refusal shows its reason.
+  await expect(main(page)).toContainText("Saved in the draft");
 }
 
 async function review(page) {
@@ -56,6 +63,86 @@ async function person(page, link, fill) {
   await expect(heading(page)).toContainText("Done:");
 }
 
+// A filesystem that alice may change and bob may read, with its share, in one review.
+async function together(page, name) {
+  await page.goto("/changes/create?dataset=tank/media");
+  await page.locator('[name="name"]').fill(name);
+  await page.getByText("Permissions and shares").click();
+  for (const [account, right] of [
+    ["alice", "write"],
+    ["bob", "read"],
+  ]) {
+    const labels = page
+      .locator("main label")
+      .filter({ hasText: `${account} (` });
+    await labels.locator('select[name^="user:"]').selectOption(right);
+    await page.locator(`[name="access:${account}"]`).selectOption(right);
+  }
+  await page.locator('[name="others_right"]').selectOption("none");
+  await button(page, "Preview creation").click();
+  for (const command of [
+    `zfs create -- tank/media/${name}`,
+    `zfs set -- acltype=posix tank/media/${name}`,
+    "smbcontrol smbd reload-config",
+  ])
+    await expect(page.locator("[data-command]")).toContainText(command);
+  await expect(main(page)).not.toContainText("do not allow it");
+  await button(page, "Apply").click();
+}
+
+// Former versions, Time Machine and guests, each from the second machine.
+async function options(page) {
+  const media = "/shares/smb?dataset=tank/media";
+  step("former");
+  await page.goto(`${form}&share=photos`);
+  const versions = page.locator('[name="versions"]');
+  await expect(versions).toContainText("auto-%Y-%m-%d-%H%M, 1 of 2 snapshots");
+  await versions.selectOption("utc:auto-%Y-%m-%d-%H%M");
+  await page.locator('[name="mac"]').check();
+  await page.locator('[name="time_machine"]').fill("100");
+  await save(page, {});
+  await page.goto(media);
+  await expect(page.locator('[name="mac"]')).toBeChecked();
+  await page.locator('[name="guests"]').selectOption("read");
+  await save(page, {});
+  await review(page);
+  await expect(main(page)).toContainText("avahi-daemon is not running");
+  await expect(main(page)).toContainText(
+    "Everyone in the network can read the files of media without a password.",
+  );
+  await expect(main(page)).not.toContainText("still refuses guests");
+  step("start-avahi");
+  await review(page);
+  await expect(main(page)).not.toContainText("avahi-daemon is not running");
+  await apply(page);
+  const seen = step("options").cli;
+  const said = JSON.stringify(seen);
+  expect(seen.current.out, said).toContain("current");
+  expect(seen.changed.out, said).toContain("former");
+  expect(seen.deleted.out, said).toContain("former");
+  expect(seen.written.exit, said).not.toBe(0);
+  expect(seen.guest_reads.out, said).toContain("public");
+  expect(seen.guest_writes.exit, said).not.toBe(0);
+  expect(seen.guest_elsewhere.exit, said).not.toBe(0);
+  console.log(`announced after a reload: ${seen.announced}`);
+  step("restart");
+  console.log(`announced after a restart: ${step("options").cli.announced}`);
+
+  // Back to the plain share, in the file that former versions of Zino wrote.
+  await page.goto("/shares");
+  await button(page, "Remove SMB share media").click();
+  await page.goto(`${form}&share=photos`);
+  await versions.selectOption("");
+  await page.locator('[name="mac"]').uncheck();
+  await page.locator('[name="time_machine"]').fill("");
+  await save(page, {});
+  await review(page);
+  await apply(page);
+  const plain = step("client").cli;
+  expect(plain.own).not.toMatch(/vfs|guest|fruit|shadow/);
+  expect(rights(plain)).toEqual([true, true, true, true]);
+}
+
 // Name the step that hangs before the whole test ends.
 test.use({ actionTimeout: 30_000 });
 
@@ -70,6 +157,12 @@ test("each account gets exactly what the review said", async ({ browser }) => {
     "echo 'include = /etc/samba/zino.conf' | sudo tee -a /etc/samba/smb.conf",
   );
   step("include-early");
+  // Samba refuses the share after the filesystem and its permissions are there.
+  await together(page, "refused");
+  await expect(page.getByRole("alert")).toContainText(
+    "Done: the filesystem and the permissions. The SMB share failed:",
+  );
+  await expect(main(page)).toContainText("[global]");
   await page.goto(form);
   await save(page, { alice: "write", bob: "read" });
   await review(page);
@@ -136,6 +229,7 @@ test("each account gets exactly what the review said", async ({ browser }) => {
   await apply(page);
   await shareBetween(page, photos, ["alice", "bob"]);
   await applyToExisting(page, photos);
+  await options(page);
 
   await person(page, "Create account…", (form) =>
     form.locator('[name="name"]').fill("carol"),
@@ -170,6 +264,47 @@ test("each account gets exactly what the review said", async ({ browser }) => {
   await apply(page);
   const held = step("held").cli;
   expect(held.reads, held.answer).toBe(1);
+
+  // A share of the administrator moves to Zino once its section is gone.
+  step("foreign");
+  await takeOver(page, photos, async () => {
+    for (const text of ["[photos]", "comment = by hand", "force user = bob"])
+      await expect(main(page)).toContainText(text);
+    await expect(page.locator('[name="access:alice"]')).toHaveValue("write");
+  });
+  await review(page);
+  await apply(page);
+  seen = step("client").cli;
+  expect(seen.own).toContain("[photos]");
+  expect(rights(seen), JSON.stringify(seen)).toEqual([
+    true,
+    true,
+    false,
+    false,
+  ]);
+  await page.goto("/shares");
+  await button(page, "Remove SMB share photos").click();
+  await button(page, "Review changes").click();
+  await apply(page);
+
+  await together(page, "inbox");
+  await expect(heading(page)).toHaveText(
+    "Done: create filesystem tank/media/inbox",
+  );
+  const { refused, ...inbox } = step("together").cli;
+  expect(inbox).toEqual({
+    alice: { write: true, read: true },
+    bob: { write: false, read: true },
+  });
+  // With an ACL the group bits show its mask.
+  expect(refused.mode).toBe("0o770");
+  expect(refused.acl).toEqual(
+    expect.arrayContaining(["user:alice:rwx", "user:bob:r-x", "other::---"]),
+  );
+  await page.goto("/shares");
+  await button(page, "Remove SMB share inbox").click();
+  await button(page, "Review changes").click();
+  await apply(page);
 
   // A stopped server offers the share once it starts, also without Zino.
   step("stop-smbd");

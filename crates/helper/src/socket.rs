@@ -306,6 +306,9 @@ fn describe(request: &Incoming) -> String {
             ShareOp::Exports(plan) => {
                 format!("op=share.exports changes={}", plan.changes().len())
             }
+            ShareOp::RestartNfs(_) => "op=share.restart_nfs".into(),
+            ShareOp::NfsServer => "op=share.nfs_server".into(),
+            ShareOp::NfsSettings(_) => "op=share.nfs_settings".into(),
             ShareOp::Samba(plan) => format!("op=share.samba changes={}", plan.changes().len()),
             ShareOp::Directory(plan) => {
                 format!("op=share.directory dataset={}", known(&plan.dataset.name))
@@ -334,6 +337,9 @@ fn describe(request: &Incoming) -> String {
                 let plan = &request.plan;
                 let name = known(&plan.name);
                 format!("op=dataset.{} dataset={name}", plan.action.command())
+            }
+            DatasetOp::Mountpoint(plan) => {
+                format!("op=dataset.mountpoint dataset={}", known(plan.dataset()))
             }
             DatasetOp::Clone(plan) => {
                 if plan.well_formed() {

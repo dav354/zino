@@ -166,6 +166,7 @@ test("the tree leads to pool and dataset details that match the API", async ({
       vdev.state,
     );
   }
+  await page.getByText("Properties and feature flags").click();
   await page.getByRole("link", { name: "Root dataset properties" }).click();
   const dataset = inventory.datasets.data[pool.name];
   await expect(page.locator("dl[data-dataset]")).toHaveAttribute(
@@ -288,7 +289,7 @@ test("an export made over SSH appears and disappears", async ({ page }) => {
   await signIn(page);
   await page.getByRole("link", { name: "Shares" }).click();
   const main = page.locator("main");
-  const rows = main.locator('table[data-section="shares"] tbody tr');
+  const rows = main.locator('table[data-section^="shares"] tbody tr');
   const row = rows.filter({ hasText: "/mnt/media" });
   await expect(main.locator("h1")).toHaveText("Shares");
   await expect(row).toHaveCount(0);
@@ -332,7 +333,8 @@ test("external property and snapshot changes appear on refresh", async ({
     await expect(row).toHaveCount(1);
     await expect(row.getByRole("link", { name, exact: true })).toBeVisible();
     const seconds = root.snapshots.datasets[name].properties.creation.value;
-    await expect(row.locator("time")).toHaveText(
+    await expect(row.locator("time")).toHaveAttribute(
+      "datetime",
       new Date(Number(seconds) * 1000).toISOString().replace(".000Z", "Z"),
     );
   }
@@ -439,15 +441,16 @@ async function checkHostLoad(page, other, reading) {
     const load = client.getByRole("region", { name: "Host load" });
     await expect(load).toHaveAttribute("data-stale", "false");
     await expect(load.locator("[data-metrics-status]")).toHaveText(
-      /^Line: average\. Shading: peak\. Measured since .+, \d\d:\d\d\.$/,
+      /^Measured since .+, \d\d:\d\d\.$/,
     );
     await expect(load.locator("[data-charts]")).not.toContainText(
       "unavailable",
     );
     for (const series of ["cpu", "arc", "other", "disk_read"]) {
-      await expect(
-        load.locator(`tr[data-series="${series}"] td`).first(),
-      ).not.toHaveText("no data", { timeout: 10000 });
+      await expect(load.locator(`[data-series="${series}"]`)).not.toHaveText(
+        "no data",
+        { timeout: 10000 },
+      );
     }
     await load.getByRole("button", { name: /interfaces?$/ }).click();
     const devices = load.locator("tr[data-device]");
@@ -519,7 +522,7 @@ async function checkScrub(page, id, state) {
   await expect(row).toHaveAttribute("data-task", id, { timeout: 15000 });
   await expect(row).toHaveAttribute("data-state", state, { timeout: 15000 });
   await expect(row.locator('[data-field="target"]')).toHaveText("tank");
-  await expect(row.locator('[data-field="actor"]')).toHaveText("unknown");
+  await expect(row.locator('[data-field="actor"]')).toHaveCount(0);
   return row;
 }
 

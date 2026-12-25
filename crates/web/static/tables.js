@@ -9,6 +9,8 @@
     const holder = cell?.matches("[data-bytes], [data-sort]")
       ? cell
       : cell?.querySelector("[data-bytes], [data-sort]");
+    const time = cell?.querySelector("time[datetime]");
+    if (time) return Date.parse(time.dateTime);
     if (holder) return Number(holder.dataset.sort ?? holder.dataset.bytes);
     const text = cell?.textContent.trim() ?? "";
     const size = /^(\d+(?:\.\d+)?) ?([KMGTPE]?i?B)?(?:\/s)?$/.exec(text);

@@ -20,7 +20,7 @@ test("the task panel follows a running scrub on every page", async ({
       "demo-media",
     );
     await expect(scrub.locator('[data-field="origin"]')).toHaveText("External");
-    await expect(scrub.locator('[data-field="actor"]')).toHaveText("unknown");
+    await expect(scrub.locator('[data-field="actor"]')).toHaveCount(0);
     await expect(scrub.locator('[data-field="progress"]')).toHaveText(
       /^6\d\.\d % \(3\.\d TiB of 5\.0 TiB\)$/,
     );
@@ -213,7 +213,7 @@ test("a failure stays on the folded bar and pushes no button off the screen", as
     const response = await route.fetch();
     const row = `<tr data-task="${id}" data-state="failed"><td data-field="started">2026-12-18T00:00:00Z
       <td data-field="kind">Create filesystem demo-media/${"long-name/".repeat(9)}
-      <td>demo-media<td>Zino, account alice
+      <td>demo-media<td>Zino (alice)
       <td><span data-field="state" class="bad">failed</span> ${"A reason in words. ".repeat(9)}<td></tr>`;
     const body = (await response.text()).replace("</tbody>", `${row}</tbody>`);
     await route.fulfill({ response, body });

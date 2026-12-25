@@ -7,10 +7,12 @@ use axum::http::StatusCode;
 use axum::response::Response;
 
 use super::field::{self, Field, Problem, block_sizes, choices, size};
+use super::mountpoint;
 use super::nav::{Branch, nav};
+use super::share_forms::Sharing;
 use super::{Frame, Step, page};
 use crate::preview::create::{PRESETS, Preset};
-use zino_core::change::{DEFAULT_VOLBLOCKSIZE, SETTINGS, Setting};
+use zino_core::change::{DEFAULT_VOLBLOCKSIZE, SETTINGS, Setting, largest_recordsize};
 use zino_core::dataset::Settable;
 use zino_core::discovery::Discovery;
 use zino_core::format;
@@ -28,6 +30,7 @@ pub(crate) struct Input {
     pub(crate) size: String,
     pub(crate) block_size: String,
     pub(crate) encrypted: bool,
+    pub(crate) mountpoint: String,
     pub(crate) values: BTreeMap<Setting, String>,
 }
 
@@ -54,15 +57,17 @@ struct CreatePage<'a> {
     advanced: Vec<Field>,
     /// Whether an advanced property already has a value the operator should see.
     open: bool,
+    /// Permissions and shares of the new filesystem.
+    sharing: Option<Sharing>,
     problem: Option<Problem>,
 }
 
-fn field(setting: Setting, input: &Input, parent: Option<&Settable>) -> Field {
+fn field(setting: Setting, input: &Input, parent: Option<&Settable>, largest: u64) -> Field {
     let value = input.values.get(&setting).cloned().unwrap_or_default();
     let inherited = parent
         .and_then(|p| p.values.get(&setting))
         .map_or("unknown", |p| p.value.as_str());
-    let options = field::options(setting);
+    let options = field::options(setting, largest);
     let (value, choices) = if options.is_empty() {
         (size(&value), Vec::new())
     } else {
@@ -113,6 +118,7 @@ pub(crate) fn create(
     status: StatusCode,
     input: &Input,
     parent: Option<&Settable>,
+    sharing: Option<Sharing>,
     problem: Option<Problem>,
 ) -> Response {
     let volume = input.preset.block_size.is_some();
@@ -120,13 +126,18 @@ pub(crate) fn create(
         .into_iter()
         .filter(|s| s.applies(volume))
         .partition::<Vec<_>, _>(|s| matches!(s, Setting::Compression | Setting::Quota));
-    let fields = |settings: Vec<Setting>| {
+    let largest = largest_recordsize(found, &input.dataset);
+    let fields = |settings: Vec<Setting>| -> Vec<Field> {
         settings
             .into_iter()
-            .map(|s| field(s, input, parent))
+            .map(|s| field(s, input, parent, largest))
             .collect()
     };
-    let (common, advanced) = (fields(common), fields(advanced));
+    let (common, mut advanced) = (fields(common), fields(advanced));
+    if !volume {
+        let name = format!("{}/{}", input.dataset, input.name);
+        advanced.push(mountpoint::field(found, &name, &input.mountpoint));
+    }
     let back_href = super::href("/datasets/", &input.dataset);
     frame.path = href(&input.dataset);
     let page_data = CreatePage {
@@ -154,6 +165,7 @@ pub(crate) fn create(
         common,
         open: advanced.iter().any(|f| !f.value.is_empty()),
         advanced,
+        sharing: sharing.filter(|_| !volume),
         input,
         problem,
         frame,

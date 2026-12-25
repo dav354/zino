@@ -1,7 +1,10 @@
 //! Creation presets propose form values; only the operator's final choices reach the helper.
 
-use super::{Refusal, Refused, Work, missing, read_failed, refuse, source, unsupported};
-use zino_core::change::{Create, DEFAULT_VOLBLOCKSIZE, Setting, Target, Volume};
+use super::files::shown;
+use super::{
+    Refusal, Refused, Work, missing, mountpoint, read_failed, refuse, source, unsupported,
+};
+use zino_core::change::{Create, DEFAULT_VOLBLOCKSIZE, Setting, Target, check_free, check_path};
 use zino_core::dataset::{self, DatasetKind};
 use zino_core::query::{Query, Runner};
 
@@ -47,23 +50,23 @@ pub(crate) const PRESETS: [Preset; 5] = [
     },
 ];
 
+/// Complete `draft`, which names its parent without a GUID and inherits nothing yet.
 pub(crate) async fn create(
     runner: &impl Runner,
-    parent: &str,
-    name: String,
+    draft: Create,
     preset: Preset,
-    volume: Option<Volume>,
-    properties: Vec<(Setting, String)>,
-    encrypted: bool,
 ) -> Result<Work, Refusal> {
     let listed = dataset::list(runner.run(Query::DatasetList).await.capture())
         .map_err(|e| read_failed("datasets", e))?;
+    let parent = draft.parent.name.as_str();
     let dataset = listed.get(parent).ok_or_else(|| missing(parent))?;
-    let properties = properties
-        .into_iter()
-        .map(|(setting, value)| match setting.canonical(&value) {
-            Some(value) => Ok((setting, value)),
-            None => Err(refuse(Refused::Invalid, unsupported(setting, &value))),
+    let (volume, encrypted) = (draft.volume, draft.encrypted);
+    let properties = draft
+        .properties
+        .iter()
+        .map(|(setting, value)| match setting.canonical(value) {
+            Some(value) => Ok((*setting, value)),
+            None => Err(refuse(Refused::Invalid, unsupported(*setting, value))),
         })
         .collect::<Result<_, _>>()?;
     let mut plan = Create {
@@ -71,17 +74,20 @@ pub(crate) async fn create(
             name: parent.into(),
             guid: dataset.guid.to_string(),
         },
-        name,
-        volume,
-        encrypted,
         properties,
         inherited: Vec::new(),
+        ..draft.clone()
     };
     if encrypted && volume.is_some() {
         return Err(refuse(
             Refused::Invalid,
             "Only new filesystems can have a new encryption key. Nothing was planned.".into(),
         ));
+    }
+    if let Some(path) = &plan.mountpoint {
+        check_path(path)
+            .and_then(|()| check_free(&listed, path, &[]))
+            .map_err(mountpoint::blocked)?;
     }
     if preset.block_size.is_some() != volume.is_some() || !plan.well_formed() {
         return Err(refuse(Refused::Invalid, "Use one valid child name and supported property values. Volume size must be a positive multiple of the block size (a power of two from 512 to 128K).".into()));
@@ -142,9 +148,12 @@ pub(super) fn effect(plan: &Create, preset: Preset) -> Vec<String> {
             "New encryption root: encryption=on, keyformat=passphrase, keylocation=prompt".into(),
         );
     }
+    if let Some(path) = &plan.mountpoint {
+        lines.push(format!("mountpoint={path} (Local)"));
+    }
     for (setting, value) in &plan.properties {
-        let value = match (setting, value.as_str()) {
-            (Setting::Recordsize, "1048576") => "1M (1048576 bytes)",
+        let value = match setting {
+            Setting::Recordsize => &format!("{} ({value} bytes)", shown(value)),
             _ => value,
         };
         lines.push(format!("{}={value} (Local)", setting.name()));

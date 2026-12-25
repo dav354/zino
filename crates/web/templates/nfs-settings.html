@@ -1,0 +1,35 @@
+{% extends "layout.html" %} {% block main %}
+<h1>NFS server settings</h1>
+{% include "steps.html" %} {% if let Some(problem) = form.problem %}
+<p role="alert" data-reason="{{ problem.code }}">{{ problem.text }}</p>
+{% endif %}
+<form method="post" action="/shares/nfs-settings" class="fields">
+  <label
+    ><span>Threads</span>
+    <input
+      type="number"
+      name="threads"
+      min="1"
+      max="{{ most }}"
+      value="{{ form.threads }}"
+      required
+    />
+    <small>{{ form.threads_hint }}</small></label
+  >
+  {% for version in form.versions %}
+  <label class="check"
+    ><span>{{ version.label }}</span> {% if version.on %}<input
+      type="checkbox"
+      name="{{ version.name }}"
+      value="on"
+      checked
+    />{% else %}<input type="checkbox" name="{{ version.name }}" value="on" />{%
+    endif %} <small>{{ version.hint }}</small></label
+  >
+  {% endfor %}
+  <div class="buttons">
+    <a class="button" data-close href="/shares">Cancel</a>
+    <button type="submit" class="primary">Preview change</button>
+  </div>
+</form>
+{% endblock %}

@@ -33,10 +33,10 @@ fuzz_target!(|input: &[u8]| -> Corpus {
             .collect();
         // One that is refused must not hide the others.
         let possible = wanted.into_iter().filter(|export| {
-            let alone = Changes::from([(export.path.clone(), Some(export.clone()))]);
+            let alone = Changes::from([(export.path.clone(), Some(export.clone().into()))]);
             plan(&Exports::new(&[]).files, &alone).is_some()
         });
-        changes.extend(possible.map(|export| (export.path.clone(), Some(export))));
+        changes.extend(possible.map(|export| (export.path.clone(), Some(export.into()))));
         let Some(planned) = plan(&former, &changes) else {
             continue;
         };
@@ -54,7 +54,9 @@ fuzz_target!(|input: &[u8]| -> Corpus {
             server.active()
         );
         assert!(planned.restored(&former, &former));
-        assert!(!planned.restored(&former, &server.files));
+        // A plan can also change only what files of clients may do.
+        let same = planned.before == planned.after;
+        assert_eq!(planned.restored(&former, &server.files), same);
     }
     Corpus::Keep
 });

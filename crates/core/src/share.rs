@@ -2,24 +2,37 @@
 
 mod accounts;
 mod nfs;
+mod nfsd;
+#[cfg(test)]
+mod nfsd_tests;
 mod plan;
 mod samba;
 #[cfg(test)]
 mod samba_tests;
 mod smb;
+mod takeover;
+mod versions;
 
 pub use accounts::{
     AccountAction, AccountPlan, AccountRefused, SmbAccounts, entries, minimum, own_database,
     password_fits,
 };
+pub use nfsd::{
+    Configured, MAX_CLIENTS, MAX_THREADS, NFS_CONF, NFS_CONF_DIR, NFSD_DIR, NfsClient, NfsServer,
+    NfsSettings, NfsSettingsPlan, NfsVersion, OWN_NFS_CONF, own_settings,
+};
+pub(crate) use plan::shareable;
 pub use plan::{
-    Changes, Export, ExportPlan, Reading, Refused, exported, own_exports, write_exports,
+    Changes, Export, ExportPlan, NfsRestart, Offer, Reading, Refused, exported, own_exports,
+    write_exports,
 };
 pub use samba::{
-    Connection, SmbChanges, SmbPlan, SmbShare, connections, effective, includes_own, own_shares,
-    with_own, write_shares,
+    Connection, SmbChanges, SmbPlan, SmbShare, connections, effective, global_modules,
+    includes_own, own_shares, takes_guests, with_own, without_mac, write_shares,
 };
 pub use smb::key;
+pub use takeover::{Lost, Removal, Takeover, foreign_export, foreign_smb};
+pub use versions::Versions;
 
 use std::collections::BTreeMap;
 
@@ -39,6 +52,8 @@ pub const SAMBA: &str = "/etc/samba/smb.conf";
 pub const OWN_SHARES: &str = "/etc/samba/zino.conf";
 /// Exists while Samba runs.
 pub const SMBD_PID: &str = "/run/samba/smbd.pid";
+/// Exists while `avahi-daemon` runs, which tells the network about Time Machine targets.
+pub const AVAHI_PID: &str = "/run/avahi-daemon/pid";
 /// The statistics of the NFS server.
 pub const NFSD: &str = "/proc/net/rpc/nfsd";
 /// Written by OpenZFS from `sharenfs`.
@@ -73,8 +88,11 @@ pub struct Files {
     /// Zino's own Samba file; empty if there is none.
     pub own_shares: Result<String, ReadError>,
     pub smbd_runs: bool,
+    pub avahi_runs: bool,
     /// The table of exports can be full while the server is stopped.
     pub nfsd_runs: bool,
+    /// `/etc/nfs.conf` and the files beside it, in the order in which their values count.
+    pub nfs_conf: Result<Vec<(String, String)>, ReadError>,
 }
 
 impl Default for Files {
@@ -85,7 +103,9 @@ impl Default for Files {
             active: Err(none),
             own_shares: Err(none),
             smbd_runs: false,
+            avahi_runs: false,
             nfsd_runs: false,
+            nfs_conf: Err(none),
         }
     }
 }
@@ -144,12 +164,15 @@ pub struct Share {
     pub guarded: bool,
     /// The filesystem that holds the path, and whether it is mounted.
     pub dataset: Option<(String, bool)>,
+    /// Whether the path is where that filesystem belongs, not a directory in it.
+    pub whole: bool,
 }
 
 /// Every share that could be read, and what could not.
 #[derive(Debug, Default)]
 pub struct Shares {
     pub shares: Vec<Share>,
+    pub nfsd_runs: bool,
     pub errors: Vec<(&'static str, ReadError)>,
 }
 
@@ -193,6 +216,7 @@ pub async fn observe(
         found.shares.extend(smb::native(&native));
     }
     if installed.nfs {
+        found.nfsd_runs = files.nfsd_runs;
         match (files.exports, files.active) {
             (Ok(saved), Ok(active)) => {
                 let active = if files.nfsd_runs { active.as_str() } else { "" };
@@ -213,6 +237,9 @@ pub async fn observe(
                 }
                 None => share.dataset = holder(datasets, &native, &share.path),
             }
+            let holder = share.dataset.as_ref();
+            let place = holder.and_then(|(name, _)| place(datasets.get(name)?));
+            share.whole = place.is_some_and(|(path, _)| path == share.path);
         }
     }
     found
@@ -248,6 +275,7 @@ fn add_unshared(
                 state: State::Inactive,
                 guarded: true,
                 dataset: None,
+                whole: true,
             });
         }
     }

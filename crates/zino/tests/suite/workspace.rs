@@ -1,9 +1,12 @@
 //! The workspace: page parts, dialogs without scripts, ended sessions and changes on an invented NAS.
 
 mod accounts;
+mod mountpoint;
+mod nfsd;
 mod permissions;
 mod samba;
 mod shares;
+mod together;
 
 use std::sync::Arc;
 
@@ -137,6 +140,7 @@ async fn pages_need_no_inline_styles_or_scripts() {
         "/snapshots/demo-media/photos@daily",
         "/changes/create?dataset=demo-media",
         "/changes/snapshot?dataset=demo-media",
+        "/changes/mountpoint?dataset=demo-media",
         "/changes/property?dataset=demo-media&property=quota",
     ] {
         let reply = htmx(&site.router, Method::GET, uri, Some(&site.cookie), &[], "").await;
@@ -250,7 +254,7 @@ async fn what_could_not_be_read_is_unknown_and_never_absent() {
     let cookie = session(&lab.router).await;
     for (uri, unknown, absent) in [
         ("/", r#"data-field="scan" class="">unknown<"#, "on record"),
-        ("/pools/tank", ">Scrub: unknown<", "on record"),
+        ("/pools/tank", r#"<dd class="">unknown</dd>"#, "on record"),
         ("/tasks", ">Status unknown<", "Nothing running"),
         (
             "/datasets/tank/media",
@@ -815,16 +819,18 @@ async fn the_pool_page_lists_every_device_with_its_role_and_kind() {
         }
     }
     // The symbols name the kind.
-    let symbols = between(&page, r#"class="groups"#, "<table");
-    assert!(symbols.contains("HDD 3.5 in") && symbols.contains("NVMe SSD"));
+    assert!(row("sda").contains("HDD 3.5 in") && row("nvme0n1").contains("NVMe SSD"));
+    assert!(row("mirror-0").contains("1 disk may fail"));
     // The group above already has the role.
     assert!(!row("sda").contains("Data"));
-    assert!(row("sda").contains("3.6 TiB") && row("sda").contains("none"));
+    assert!(row("sda").contains("3.6 TiB") && row("sda").contains("0 / 0 / 0"));
     // A spare counts no errors, so the page claims nothing about them.
-    assert!(!row("sdg").contains("none"));
+    assert!(!row("sdg").contains(" / "));
     let (_, backup) = site.get("/pools/demo-backup").await;
-    assert!(backup.contains("214 checksum"));
-    assert!(between(&backup, r#"class="groups"#, "</figure>").contains("FAULTED"));
+    assert!(backup.contains("0 / 0 / 214") && backup.contains("sdf is FAULTED."));
+    assert!(backup.contains("mirror-0 has no redundancy left"));
+    // A grid of symbols helps only with many disks.
+    assert!(!page.contains(r#"class="groups""#));
 }
 
 #[tokio::test]
@@ -875,6 +881,8 @@ async fn only_groups_with_trouble_start_open_in_a_large_pool() {
         assert_eq!(open(&page, healthy), "false", "{healthy}");
     }
     assert!(page.contains("6 disks"));
+    let groups = between(&page, r#"class="groups""#, "<table");
+    assert!(groups.contains("FAULTED") && groups.contains("Special"));
     let (_, small) = site.get("/pools/demo-media").await;
     assert_eq!(open(&small, "mirror-0"), "true");
 }
@@ -1083,4 +1091,170 @@ async fn a_pool_review_leads_back_to_its_pool() {
         review.contains(r#"data-close href="/pools/demo-backup""#),
         "{review}"
     );
+}
+
+#[tokio::test]
+async fn a_scrub_names_the_account_only_if_zino_started_it() {
+    let site = Site::open().await;
+    let (_, page) = site
+        .post("/pools/demo-backup/maintenance", "op=scrub.start")
+        .await;
+    let (status, page) = site
+        .post("/maintenance/apply", &format!("plan={}", plan_id(&page)))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    let (_, tasks) = site.get("/tasks").await;
+    let rows: Vec<_> = tasks.split("data-task=").skip(1).collect();
+    let row = |pool: &str| {
+        let target = format!(r#"<td data-field="target">{pool}</td>"#);
+        let native = |r: &&&str| r.starts_with("\"scrub-") && r.contains(&target);
+        *rows.iter().find(native).expect(pool)
+    };
+    let own = row("demo-backup");
+    assert!(
+        own.contains(r#"<span data-field="origin">Zino</span>"#),
+        "{own}"
+    );
+    assert!(
+        own.contains(r#"<span data-field="actor">alice</span>"#),
+        "{own}"
+    );
+    let foreign = row("demo-media");
+    assert!(foreign.contains(r#"<span data-field="origin">External</span>"#));
+    assert!(!foreign.contains("data-field=\"actor\""));
+}
+
+#[tokio::test]
+async fn record_sizes_end_where_the_host_does() {
+    let site = Site::open().await;
+    let offered = async |uri: &str| {
+        let (status, page) = site.get(uri).await;
+        assert_eq!(status, StatusCode::OK, "{uri}: {page}");
+        ["8388608", "16777216", "33554432"].map(|size| page.contains(&format!(r#"value="{size}""#)))
+    };
+    let edit = "/changes/property?property=recordsize&dataset=";
+    assert_eq!(
+        offered(&format!("{edit}demo-media/photos")).await,
+        [true, true, false]
+    );
+    assert_eq!(
+        offered("/changes/create?dataset=demo-media").await,
+        [true, true, false]
+    );
+}
+
+/// The value of a pool or disk in the temperatures of the API.
+async fn celsius(site: &Site) -> serde_json::Value {
+    let (status, body) = site.get("/api/v1/temperatures").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    serde_json::from_str::<serde_json::Value>(&body).unwrap()["celsius"].clone()
+}
+
+#[tokio::test]
+async fn temperatures_follow_the_page_and_ask_each_disk_once() {
+    let site = Site::open().await;
+    assert_eq!(site.nas.smart_reads(), 0);
+    let (_, first) = site.get("/").await;
+    assert!(first.contains(r#"data-temperatures="true""#) && !first.contains("°C"));
+    let known = celsius(&site).await;
+    assert_eq!(known["demo-media"]["3001"], 38);
+    // Asleep, and gone.
+    assert!(known["demo-media"].get("3002").is_none());
+    assert!(known["demo-backup"].get("3006").is_none());
+    let reads = site.nas.smart_reads();
+    // Seven disks and a spare of one pool, one of two in the other.
+    assert_eq!(reads, 8);
+    let row = |page: &str, name: &str| {
+        between(page, &format!(r#"<tr data-vdev="{name}">"#), "</tr>").to_owned()
+    };
+    let (_, pool) = site.get("/pools/demo-media").await;
+    assert!(pool.contains(r#"data-temperatures="false""#));
+    assert!(row(&pool, "sda").contains("38 °C") && !row(&pool, "sdb").contains("°C"));
+    assert!(pool.contains("36 to 44 °C"));
+    assert!(pool.contains("1 spare ready"));
+    assert!(pool.contains(r#"data-disks="nvme0n1 "#));
+    let (_, dashboard) = site.get("/").await;
+    assert!(dashboard.contains("36 to 44 °C"));
+    celsius(&site).await;
+    assert_eq!(site.nas.smart_reads(), reads);
+}
+
+#[tokio::test]
+async fn temperatures_need_a_session_and_a_helper() {
+    let site = Site::open().await;
+    let (status, _) = text(&site.router, "/api/v1/temperatures", None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    // Here the helper is not running.
+    let lab = lab();
+    let cookie = session(&lab.router).await;
+    for uri in ["/", "/pools/tank"] {
+        let (_, page) = text(&lab.router, uri, Some(&cookie)).await;
+        assert!(!page.contains("°C") && page.contains("data-celsius"));
+    }
+    let (_, body) = text(&lab.router, "/api/v1/temperatures", Some(&cookie)).await;
+    assert!(body.contains(r#""tank":{}"#), "{body}");
+}
+
+#[tokio::test]
+async fn a_disk_shows_the_temperatures_it_recorded() {
+    let site = Site::open().await;
+    let (_, disk) = site.get("/pools/demo-media/disks/3001").await;
+    let record = between(&disk, r#"data-record=""#, "\"");
+    assert_eq!(record.split(' ').count(), 144);
+    assert_eq!(record.split(' ').filter(|value| *value == "-").count(), 6);
+    assert!(disk.contains("33 to 40 °C in 3 days, recorded by the disk"));
+    // Only this disk, and the reading counts for the pool page.
+    assert!(disk.contains(r#"data-disks="sda""#));
+    assert!(site.get("/pools/demo-media").await.1.contains("38 °C"));
+    let (_, nvme) = site.get("/pools/demo-media/disks/3010").await;
+    assert!(!nvme.contains("data-record"));
+}
+
+#[tokio::test]
+async fn the_dashboard_says_how_many_disks_may_fail() {
+    let site = Site::open().await;
+    let (_, page) = site.get("/").await;
+    let field = |pool: &str, name: &str| {
+        let row = between(&page, &format!(r#"<tr data-pool="{pool}""#), "</tr>");
+        let cell = between(row, &format!(r#"data-field="{name}""#), "</td>");
+        cell.split_whitespace().collect::<Vec<_>>().join(" ")
+    };
+    assert!(field("demo-media", "redundancy").contains("1 disk per mirror"));
+    assert!(field("demo-media", "disks").contains("7 healthy"));
+    assert_eq!(
+        field("demo-backup", "redundancy"),
+        r#"class="warn"> none left"#
+    );
+    assert!(field("demo-backup", "disks").contains("1 of 2 faulted"));
+    let problem = between(&page, "data-problem", "</p>");
+    assert!(
+        problem.contains("mirror-0 has no redundancy left"),
+        "{problem}"
+    );
+    // System, kernel and uptime come from the host that runs the test.
+    let about = between(&page, "data-about>", "<");
+    assert!(about.contains("OpenZFS "));
+    let up = std::fs::read_to_string("/proc/uptime").unwrap();
+    let days = up.split('.').next().unwrap().parse::<u64>().unwrap() / 86400;
+    assert!(
+        days == 0 || about.contains(&format!("up {days} day")),
+        "{about}"
+    );
+}
+
+#[tokio::test]
+async fn snapshots_say_how_old_and_how_large_they_are() {
+    let site = Site::open().await;
+    let tab = "/datasets/demo-media/photos?tab=snapshots";
+    let (_, page) = site.get(tab).await;
+    let row = between(&page, r#"value="daily""#, "</tr>");
+    assert!(
+        row.contains(" ago</span>") && row.contains("data-bytes="),
+        "{row}"
+    );
+    site.nas
+        .silence(Query::SnapshotSpace("demo-media/photos".into()));
+    let (_, page) = site.get(tab).await;
+    let row = between(&page, r#"value="daily""#, "</tr>");
+    assert!(row.contains(r#"<td class="num">unknown</td>"#), "{row}");
 }

@@ -13,13 +13,14 @@ pub(crate) mod create;
 pub(crate) mod destructive;
 pub(crate) mod files;
 pub(crate) mod keys;
+pub(crate) mod mountpoint;
 use crate::messages::{describe, source};
 use files::FilesReview;
 use property::{property_effect, property_meaning};
 
 use zino_core::change::{
-    CloneSnapshot, Create, Destructive, FileAction, KeyAction, KeyPlan, PHYSICAL_REWRITE,
-    Passphrase, PropertyChange, Setting, Snapshot,
+    CloneSnapshot, Create, Destructive, FileAction, KeyAction, KeyPlan, MountpointChange,
+    PHYSICAL_REWRITE, Passphrase, PropertyChange, Setting, Snapshot,
 };
 
 use zino_core::dataset::{self, RestoreReview};
@@ -139,6 +140,7 @@ pub enum Work {
         preset: create::Preset,
     },
     Key(KeyPlan),
+    Mountpoint(MountpointChange),
     Snapshot(Snapshot),
     Clone(CloneSnapshot),
     Destructive(Destructive),
@@ -154,6 +156,7 @@ impl Work {
         match self {
             Self::Create { plan, .. } => &plan.parent.name,
             Self::Key(plan) => &plan.name,
+            Self::Mountpoint(plan) => plan.dataset(),
             Self::Snapshot(plan) => &plan.dataset,
             Self::Clone(plan) => &plan.source.name,
             Self::Destructive(plan) => &plan.dataset.name,
@@ -168,6 +171,7 @@ impl Work {
         match self {
             Self::Create { .. } => Kind::Create,
             Self::Key(_) => Kind::Key,
+            Self::Mountpoint(_) => Kind::Mountpoint,
             Self::Snapshot(_) => Kind::Snapshot,
             Self::Clone(_) => Kind::Clone,
             Self::Destructive(_) => Kind::Destructive,
@@ -191,6 +195,7 @@ impl Work {
                 plan.name
             ),
             Self::Key(plan) => format!("{} on {}", plan.action.label(), plan.name),
+            Self::Mountpoint(plan) => format!("move {} to {}", plan.dataset(), plan.target()),
             Self::Clone(plan) => format!("clone {} to {}", plan.snapshot.name, plan.name),
             Self::Destructive(plan) => plan.action.label(),
             Self::Restore(review) => format!(
@@ -231,6 +236,7 @@ impl Work {
         match self {
             Self::Create { .. }
             | Self::Key(_)
+            | Self::Mountpoint(_)
             | Self::Snapshot(_)
             | Self::Clone(_)
             | Self::Property(..)
@@ -267,6 +273,7 @@ impl Work {
                 plan: plan.clone(),
                 passphrase,
             }),
+            Self::Mountpoint(plan) => DatasetOp::Mountpoint(plan.clone()),
             Self::Snapshot(plan) => DatasetOp::Snapshot(plan.clone()),
             Self::Clone(plan) => DatasetOp::Clone(plan.clone()),
             Self::Destructive(plan) => DatasetOp::Destructive(plan.clone()),
@@ -313,6 +320,7 @@ impl Work {
             Self::Clone(plan) => shell(&plan.args()),
             Self::Destructive(plan) => shell(&plan.args()),
             Self::Key(plan) => keys::commands(plan),
+            Self::Mountpoint(plan) => shell(&plan.args()),
             Self::Files(review) => return review.commands(),
             Self::Property(plans, rewrite) => {
                 let mut lines: Vec<_> = plans.iter().map(|plan| shell(&plan.args())).collect();
@@ -395,7 +403,7 @@ async fn pool_notes(runner: &impl Runner, work: &Work) -> Result<Vec<String>, Re
     let required = match work {
         Work::Snapshot(_) | Work::Restore(_) => return Ok(Vec::new()),
         Work::Create { plan, .. } => plan.features(),
-        Work::Clone(_) | Work::Destructive(_) | Work::Key(_) => Vec::new(),
+        Work::Clone(_) | Work::Destructive(_) | Work::Key(_) | Work::Mountpoint(_) => Vec::new(),
         Work::Files(review) => match &review.work.action {
             FileAction::Recordsize(size) => Setting::Recordsize.feature(size).into_iter().collect(),
             FileAction::Rewrite => physical(review).collect(),
@@ -462,6 +470,7 @@ fn effect(work: &Work) -> Vec<String> {
     match work {
         Work::Create { plan, preset } => create::effect(plan, *preset),
         Work::Key(plan) => keys::effect(plan),
+        Work::Mountpoint(plan) => mountpoint::effect(plan),
         Work::Snapshot(plan) => plan.names(),
         Work::Destructive(plan) => destructive::effect(plan),
         Work::Restore(review) => {
@@ -513,6 +522,7 @@ fn explain(work: &Work) -> String {
         Work::Create { plan, .. } if plan.encrypted => "Enter the new passphrase at Apply. Losing the passphrase means losing access to the data. Inherited properties follow future changes on the parent.".into(),
         Work::Create { .. } => "Only explicit choices are set locally. Inherited properties follow future changes on the parent.".into(),
         Work::Key(plan) => keys::explain(plan).into(),
+        Work::Mountpoint(_) => "Programs that use the old path no longer find the files. If one still uses them, nothing moves.".into(),
         Work::Destructive(plan) => destructive::explain(plan),
         Work::Restore(_) => "The helper verifies the copy and only then creates the new name. An existing file is never replaced. Owner, group, mode and modification time are kept; extended attributes, ACLs and sparse regions are not preserved.".into(),
         Work::Clone(_) => "The clone is writable and shares blocks with its origin snapshot. The origin cannot be destroyed while the clone depends on it. If the pool already has feature@livelist enabled, cloning activates it; older OpenZFS may then refuse a read-write import.".into(),

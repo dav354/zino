@@ -10,12 +10,13 @@ use crate::locked;
 use crate::preview::{Refusal, Refused, read_failed, refuse};
 use zino_core::accounts::PeoplePlan;
 use zino_core::acl::Permissions;
-use zino_core::change::{Directory, Passphrase, Target};
-use zino_core::dataset::{self, Dataset, Sharing};
+use zino_core::change::{Create, Directory, Passphrase, Target};
+use zino_core::dataset::{self, Dataset, DatasetKind, Property, Sharing, Source};
 use zino_core::query::{Query, Runner};
 use zino_core::share::{
-    self, AccountPlan, Changes, Connection, Export, ExportPlan, Files, OWN_EXPORTS, OWN_SHARES,
-    Protocol, Reading, SAMBA, SmbChanges, SmbPlan, SmbShare, key, own_exports,
+    self, AccountPlan, Changes, Connection, Export, ExportPlan, Files, NFS_CONF_DIR, NfsRestart,
+    NfsServer, NfsSettings, NfsSettingsPlan, OWN_EXPORTS, OWN_NFS_CONF, OWN_SHARES, Offer,
+    Protocol, Reading, SAMBA, SmbChanges, SmbPlan, SmbShare, Takeover, key, own_exports,
 };
 use zino_core::zpool::ReadError;
 use zino_helper::{self as helper, Grant, Payload, ShareOp, ShareRequest, WithPassphrase};
@@ -72,6 +73,9 @@ pub(super) async fn ask(socket: Option<&Path>, op: ShareOp) -> Result<Payload, A
     super::ask(socket, &ShareRequest::new(op)).await
 }
 
+/// Stands for the GUID that OpenZFS has not chosen yet, with as many digits as one can have.
+pub(crate) const NEW: u64 = u64::MAX;
+
 /// Everything that decides about a share, read once.
 pub(crate) struct Host {
     pub(crate) files: Files,
@@ -124,6 +128,33 @@ impl Host {
         )
     }
 
+    /// The host as it will be once the filesystem of `plan` exists and is mounted at `path`.
+    pub(crate) fn with(mut self, plan: &Create, path: &str) -> Self {
+        let filesystem = Dataset {
+            guid: NEW,
+            used_bytes: 0,
+            available_bytes: 0,
+            referenced_bytes: 0,
+            kind: DatasetKind::Filesystem {
+                mounted: true,
+                mountpoint: Property {
+                    value: path.into(),
+                    source: Source::Local,
+                },
+            },
+        };
+        self.datasets.insert(plan.name.clone(), filesystem);
+        if let Some(parent) = self.native.get(&plan.parent.name) {
+            let sharing = Sharing {
+                mountable: true,
+                protected: false,
+                ..parent.clone()
+            };
+            self.native.insert(plan.name.clone(), sharing);
+        }
+        self
+    }
+
     /// Where `dataset` is mounted and which GUID it has.
     pub(crate) fn mounted(&self, dataset: &str) -> Result<(String, u64), Refusal> {
         let found = self.datasets.get(dataset).ok_or_else(|| {
@@ -149,16 +180,36 @@ impl Host {
         own_exports(files)?.into_iter().find(|e| e.path == path)
     }
 
+    /// Whether `setuid` programs and device files work in `dataset` now.
+    pub(crate) fn programs(&self, dataset: &str) -> bool {
+        self.native.get(dataset).is_some_and(|now| now.programs)
+    }
+
     /// Every Samba share of Zino, or none while its file cannot be used.
     pub(crate) fn saved_smb(&self) -> Vec<SmbShare> {
         let own = self.files.own_shares.as_deref().ok();
         own.and_then(share::own_shares).unwrap_or_default()
     }
 
+    /// The export of `path` in other files or by OpenZFS.
+    pub(crate) fn foreign_export(&self, path: &str) -> Option<Takeover<Export>> {
+        share::foreign_export(&self.reading(), path)
+    }
+
+    /// The Samba share `name` of `path` in other files or by OpenZFS.
+    pub(crate) fn foreign_smb(&self, name: &str, path: &str) -> Option<Takeover<SmbShare>> {
+        share::foreign_smb(&self.reading(), self.samba.as_deref().ok()?, name, path)
+    }
+
     /// Refuse a form that nothing could come of.
     pub(crate) fn smb_ready(&self) -> Result<(), Refusal> {
         // No change at all is refused for the same reasons as any other.
         self.samba(&SmbChanges::new()).map(|_| ())
+    }
+
+    /// Samba's configuration, which a planned share has read already.
+    pub(crate) fn configuration(&self) -> &str {
+        self.samba.as_deref().unwrap_or_default()
     }
 
     /// The mounted filesystems below `path`, which clients see as empty directories.
@@ -205,7 +256,7 @@ pub(crate) fn save(
     draft: &Draft,
     host: &Host,
     path: &str,
-    wanted: Option<Export>,
+    wanted: Option<Offer>,
 ) -> Result<(), Refusal> {
     let plan = host.exports(&Changes::from([(path.to_owned(), wanted.clone())]))?;
     let mut draft = locked(&draft.0);
@@ -235,8 +286,53 @@ pub(crate) fn free_name(
     Ok(())
 }
 
+/// Every Samba share of Zino as it would be with the draft.
+pub(crate) fn drafted_smb(draft: &Wanted, host: &Host) -> BTreeMap<String, SmbShare> {
+    let saved = host.saved_smb().into_iter();
+    let mut shares: BTreeMap<_, _> = saved.map(|s| (key(&s.name), s)).collect();
+    for (name, wanted) in &draft.samba {
+        match wanted {
+            Some(share) => shares.insert(name.clone(), share.clone()),
+            None => shares.remove(name),
+        };
+    }
+    shares
+}
+
+/// Give all shares of Zino the options for Mac clients of the one in `changes`.
+fn same_for_mac(draft: &Wanted, host: &Host, changes: &mut SmbChanges) {
+    let Some(mac) = changes.values().flatten().map(|share| share.mac).next() else {
+        return;
+    };
+    // The plan starts from the saved shares, so it also needs what the draft does to them.
+    let saved = host.saved_smb().into_iter();
+    let mut unlike: BTreeMap<_, _> = saved.map(|s| (key(&s.name), s)).collect();
+    unlike.retain(|_, share| share.mac != mac);
+    let others = drafted_smb(draft, host).into_iter();
+    let others = others.filter(|(name, share)| share.mac != mac || unlike.contains_key(name));
+    let mut wanted: SmbChanges = unlike.keys().map(|name| (name.clone(), None)).collect();
+    wanted.extend(others.map(|(name, share)| (name, Some(SmbShare { mac, ..share }))));
+    for (name, share) in wanted {
+        changes.entry(name).or_insert(share);
+    }
+}
+
+/// Refuse to take over a share that still exists elsewhere, also under a new name.
+pub(crate) fn gone(host: &Host, former: &str, path: &str) -> Result<(), Refusal> {
+    match host.foreign_smb(former, path) {
+        None => Ok(()),
+        Some(_) => Err(refuse(
+            Refused::Conflict,
+            format!(
+                "Zino does not define the share {former}. Remove it there first. Nothing was planned."
+            ),
+        )),
+    }
+}
+
 /// The same for Samba shares. A new name is the end of the old share and a new one.
-pub(crate) fn save_smb(draft: &Draft, host: &Host, changes: SmbChanges) -> Result<(), Refusal> {
+pub(crate) fn save_smb(draft: &Draft, host: &Host, mut changes: SmbChanges) -> Result<(), Refusal> {
+    same_for_mac(&draft.wanted(), host, &mut changes);
     host.samba(&changes)?;
     let saved = host.saved_smb();
     let mut draft = locked(&draft.0);
@@ -257,9 +353,12 @@ pub(crate) enum Pending {
     /// With the shortest password that is acceptable.
     Account(AccountPlan, usize),
     People(PeoplePlan),
+    RestartNfs(NfsRestart),
+    NfsSettings(NfsSettingsPlan),
 }
 
 /// What the draft changes on each server.
+#[derive(Clone, PartialEq)]
 pub(crate) struct Reviewed {
     pub(crate) samba: Option<SmbPlan>,
     pub(crate) exports: Option<ExportPlan>,
@@ -303,26 +402,32 @@ pub(crate) async fn review(
     draft: Wanted,
 ) -> Result<(Reviewed, Host), Refusal> {
     let host = Host::read(runner).await?;
-    let samba = match draft.samba.is_empty() {
-        true => None,
-        false => host.samba(&draft.samba)?,
-    };
-    let exports = match draft.exports.is_empty() {
-        true => None,
-        false => host.exports(&draft.exports)?,
-    };
-    if samba.is_none() && exports.is_none() {
-        return Err(refuse(
-            Refused::Conflict,
-            "The shares are already like this. Nothing was planned.".into(),
-        ));
+    Ok((host.review(draft)?, host))
+}
+
+impl Host {
+    /// Plan the whole draft.
+    pub(crate) fn review(&self, draft: Wanted) -> Result<Reviewed, Refusal> {
+        let samba = match draft.samba.is_empty() {
+            true => None,
+            false => self.samba(&draft.samba)?,
+        };
+        let exports = match draft.exports.is_empty() {
+            true => None,
+            false => self.exports(&draft.exports)?,
+        };
+        if samba.is_none() && exports.is_none() {
+            return Err(refuse(
+                Refused::Conflict,
+                "The shares are already like this. Nothing was planned.".into(),
+            ));
+        }
+        Ok(Reviewed {
+            samba,
+            exports,
+            draft,
+        })
     }
-    let reviewed = Reviewed {
-        samba,
-        exports,
-        draft,
-    };
-    Ok((reviewed, host))
 }
 
 /// Who uses Zino's Samba shares now, or `None` if nobody could tell.
@@ -332,6 +437,55 @@ pub(crate) async fn connections(socket: &Path) -> Option<BTreeSet<Connection>> {
         Payload::Connections(used) => Some(used),
         _ => None,
     }
+}
+
+/// How the NFS server runs and who is connected, also from a helper that changes nothing.
+pub(crate) async fn nfs_server(socket: Option<&Path>) -> Result<NfsServer, Access> {
+    let request = ShareRequest::new(ShareOp::NfsServer);
+    let reply = helper::call(socket.ok_or(Access::ServeReadOnly)?, &request).await?;
+    reply.result.map_err(Access::Refused)?;
+    match reply.evidence {
+        Payload::NfsServer(server) => Ok(server),
+        _ => Err(Access::NoAnswer),
+    }
+}
+
+/// New settings of the NFS server against its files and what it runs with.
+pub(crate) async fn nfs_settings(
+    runner: &impl Runner,
+    socket: &Path,
+    wanted: NfsSettings,
+) -> Result<(NfsSettingsPlan, NfsServer), Problem> {
+    let server = nfs_server(Some(socket)).await.map_err(Problem::Access)?;
+    let files = runner.share_files().await;
+    let refusal = match NfsSettingsPlan::inspect(&files, &server.settings, wanted) {
+        Ok(plan) => return Ok((plan, server)),
+        Err(share::Refused::Read(error)) => read_failed("the settings of the NFS server", error),
+        Err(share::Refused::Foreign) => refuse(
+            Refused::Conflict,
+            format!(
+                "{OWN_NFS_CONF} was changed by hand, so Zino leaves it alone. Move its lines to another file in {NFS_CONF_DIR} first. Nothing was planned."
+            ),
+        ),
+        Err(share::Refused::Wanted(why)) => {
+            refuse(Refused::Invalid, format!("{why} Nothing was planned."))
+        }
+        Err(share::Refused::Unchanged | share::Refused::NotIncluded) => refuse(
+            Refused::Invalid,
+            "The NFS server already runs like this. Nothing was planned.".into(),
+        ),
+    };
+    Err(Problem::Planning(refusal))
+}
+
+/// What a restart of the NFS server changes besides interrupting its clients.
+pub(crate) async fn restart_nfs(runner: &impl Runner) -> Result<NfsRestart, Refusal> {
+    let files = runner.share_files().await;
+    let plan = NfsRestart::inspect(&files).map_err(|e| read_failed("the NFS exports", e))?;
+    plan.ok_or_else(|| {
+        let text = "The NFS server is not running. Nothing was planned.";
+        refuse(Refused::Conflict, text.into())
+    })
 }
 
 /// The top directory of `dataset` as it is now.
@@ -410,9 +564,19 @@ impl Change for Pending {
                     Err(problem) => Err((problem, None)),
                 };
             }
+            Self::NfsSettings(plan) => {
+                let now = nfs_settings(runner, socket, plan.after.clone()).await;
+                return match now {
+                    Ok((now, _)) if now == *plan => Ok(()),
+                    Ok(_) => Err((Problem::Changed(None), None)),
+                    Err(Problem::Planning(refusal)) => Err((Problem::Changed(Some(refusal)), None)),
+                    Err(problem) => Err((problem, None)),
+                };
+            }
             Self::Shares(plan) => review(runner, plan.draft.clone())
                 .await
                 .map(|(now, _)| now.samba == plan.samba && now.exports == plan.exports),
+            Self::RestartNfs(plan) => restart_nfs(runner).await.map(|now| now == *plan),
             Self::Directory(plan, _) => directory(runner, &plan.dataset.name, plan.after.clone())
                 .await
                 .map(|now| now == *plan),
@@ -437,6 +601,8 @@ impl Change for Pending {
                 passphrase,
             })],
             Self::People(plan) => vec![ShareOp::People(plan.clone())],
+            Self::NfsSettings(plan) => vec![ShareOp::NfsSettings(plan.clone())],
+            Self::RestartNfs(plan) => vec![ShareOp::RestartNfs(plan.clone())],
         };
         ops.into_iter().map(ShareRequest::new).collect()
     }
@@ -445,8 +611,6 @@ impl Change for Pending {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use zino_core::dataset::DatasetKind;
-    use zino_core::dataset::{Property, Source};
 
     #[test]
     fn a_change_made_during_apply_stays_in_the_draft() {
@@ -464,15 +628,21 @@ mod tests {
             name: "Media".into(),
             path: "/srv".into(),
             accounts: export(write).clients,
+            ..SmbShare::default()
         };
         let draft = Draft::default();
         let reviewed = Wanted {
             samba: SmbChanges::from([("media".into(), Some(share(false))), ("old".into(), None)]),
-            exports: Changes::from([("/srv".into(), Some(export(false))), ("/opt".into(), None)]),
+            exports: Changes::from([
+                ("/srv".into(), Some(export(false).into())),
+                ("/opt".into(), None),
+            ]),
         };
         let mut wanted = reviewed.clone();
         wanted.samba.insert("media".into(), Some(share(true)));
-        wanted.exports.insert("/srv".into(), Some(export(true)));
+        wanted
+            .exports
+            .insert("/srv".into(), Some(export(true).into()));
         *locked(&draft.0) = wanted.clone();
         draft.applied(&reviewed);
         wanted.samba.remove("old");

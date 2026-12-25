@@ -13,6 +13,7 @@ mod shares;
 
 use std::collections::BTreeMap;
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -25,7 +26,7 @@ use zino_core::acl::{Acl, Permissions};
 use zino_core::change::{Passphrase, Setting};
 use zino_core::query::{Query, Run, Runner};
 use zino_core::reason::Reason;
-use zino_core::share::{Files, Servers};
+use zino_core::share::{Files, NfsServer, OWN_NFS_CONF, Servers};
 use zino_core::zpool::ReadError;
 use zino_helper::{
     self as helper, Before, FileCommand, Grants, Listen, Mounted, Root, Running, Writing,
@@ -43,6 +44,8 @@ const MIB: u64 = 1 << 20;
 
 pub struct Nas {
     state: Mutex<State>,
+    /// How often a disk was read.
+    smart: AtomicUsize,
     started: Instant,
 }
 
@@ -69,6 +72,10 @@ pub struct Trouble {
     pub commands: Vec<String>,
     /// How often a filesystem is still in use when it should be unmounted.
     pub busy: u32,
+    /// The top directory of a new filesystem, if it is not the usual one.
+    pub top: Option<Permissions>,
+    /// Why nothing can be mounted at a new path.
+    pub mountpoint: Option<Reason>,
     /// How work on files ends.
     pub files: Option<Reason>,
     /// How long each of them takes.
@@ -77,6 +84,8 @@ pub struct Trouble {
     pub physical_rewrite: bool,
     /// Queries without an answer.
     pub silent: Vec<Query>,
+    /// Neither Samba nor the NFS server is installed.
+    pub no_servers: bool,
 }
 
 /// The last scrub of a pool. A running one advances with real time.
@@ -128,10 +137,15 @@ impl Runner for Nas {
     }
 
     fn servers(&self) -> Servers {
+        let there = !self.state().trouble.no_servers;
         Servers {
-            smb: true,
-            nfs: true,
+            smb: there,
+            nfs: there,
         }
+    }
+
+    fn max_recordsize(&self) -> Option<u64> {
+        Some(16 << 20)
     }
 
     async fn share_files(&self) -> Files {
@@ -181,6 +195,18 @@ impl Root for Nas {
         self.state().exports.load()
     }
 
+    async fn restart_nfs(&self, _: &Writing) -> bool {
+        self.state().exports.restart()
+    }
+
+    async fn nfs_server(&self) -> Result<NfsServer, ReadError> {
+        Ok(self.state().exports.server.clone())
+    }
+
+    async fn replace_nfs_conf(&self, text: Option<String>) -> bool {
+        self.state().exports.configure(OWN_NFS_CONF, text)
+    }
+
     async fn try_shares(&self, text: String) -> Result<String, ReadError> {
         self.state()
             .samba
@@ -209,6 +235,10 @@ impl Root for Nas {
         let (users, groups) = &state.people;
         state.people = people::change(users, groups, program, &args);
         true
+    }
+
+    async fn check_mountpoint(&self, _: String) -> Result<(), Reason> {
+        self.state().trouble.mountpoint.map_or(Ok(()), Err)
     }
 
     async fn permissions(&self, place: Mounted) -> Result<Permissions, Reason> {
@@ -264,6 +294,7 @@ impl Root for Nas {
     }
 
     async fn smart(&self, path: String) -> Run {
+        self.smart.fetch_add(1, Ordering::Relaxed);
         smart(&path)
     }
 
@@ -318,6 +349,10 @@ impl Nas {
         let nas = Self::default();
         nas.state().drives = true;
         nas
+    }
+
+    pub fn smart_reads(&self) -> usize {
+        self.smart.load(Ordering::Relaxed)
     }
 
     pub fn trouble(&self, trouble: Trouble) {
@@ -419,6 +454,7 @@ impl Default for Nas {
         seed(&mut state);
         Self {
             state: Mutex::new(state),
+            smart: AtomicUsize::new(0),
             started: Instant::now(),
         }
     }

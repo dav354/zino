@@ -25,6 +25,8 @@ struct Row {
     origin: String,
     state: State,
     edit: Option<String>,
+    /// The form with what something else defines.
+    take: Option<String>,
     remove: Option<Remove>,
 }
 
@@ -35,11 +37,20 @@ struct Remove {
     value: String,
 }
 
+/// Clients see and fill the directory below the mountpoint.
+struct Exposed {
+    title: String,
+    href: String,
+}
+
 /// The table, whose column for the dataset is left out on its own page.
 #[derive(Template)]
 #[template(path = "shares-table.html")]
 pub(super) struct Table {
-    rows: Vec<Row>,
+    /// The name of the section and its shares.
+    groups: Vec<(&'static str, Vec<Row>)>,
+    /// Shares that need attention, first and in words.
+    problems: Vec<Exposed>,
     notes: Vec<String>,
     datasets: bool,
     /// Whether any row can change.
@@ -114,6 +125,22 @@ impl Table {
             dataset.is_none() || holder == dataset
         };
         let managed = |share: &Share| change.is_ok() && share.origin == Origin::Managed;
+        let form = |share: &Share, name: &str| match share.protocol {
+            Protocol::Nfs => href("/shares/export?dataset=", name),
+            Protocol::Smb => href("/shares/smb?dataset=", name) + &href("&share=", &share.name),
+        };
+        // Only the page of a dataset knows whether the helper may change it.
+        let foreign = |share: &Share| {
+            dataset.is_some()
+                && change.is_ok()
+                && matches!(share.origin, Origin::External | Origin::OpenZfs)
+                && share.state != share::State::Unsaved
+                && share.whole
+        };
+        let mounted = |share: &Share| {
+            let holder = share.dataset.as_ref().filter(|(_, mounted)| *mounted);
+            holder.map(|(name, _)| form(share, name))
+        };
         let rows = shares.shares.iter().filter(wanted).map(|share| Row {
             path: match (share.path.as_str(), share.name.as_str()) {
                 // Samba gives everyone their own.
@@ -135,17 +162,8 @@ impl Table {
             access: access(share),
             origin: origin(share),
             state: state(share),
-            edit: managed(share)
-                .then_some(share.dataset.as_ref())
-                .flatten()
-                .filter(|(_, mounted)| *mounted)
-                .map(|(name, _)| match share.protocol {
-                    Protocol::Nfs => href("/shares/export?dataset=", name),
-                    Protocol::Smb => {
-                        let form = href("/shares/smb?dataset=", name);
-                        form + &href("&share=", &share.name)
-                    }
-                }),
+            edit: managed(share).then(|| mounted(share)).flatten(),
+            take: foreign(share).then(|| mounted(share)).flatten(),
             remove: managed(share).then(|| match share.protocol {
                 Protocol::Nfs => Remove {
                     action: "/shares/remove",
@@ -168,8 +186,22 @@ impl Table {
                 .map(|name| href(form, name))
         };
         let notes = shares.errors.iter();
+        let bad = rows.iter().filter(|row| row.state.class == "bad");
+        let problems = bad.filter_map(|row| {
+            let (name, _) = row.dataset.as_ref()?;
+            Some(Exposed {
+                title: format!("{name} is shared but not mounted"),
+                href: href("/datasets/", name),
+            })
+        });
         Self {
-            changes: rows.iter().any(|row| row.remove.is_some()),
+            problems: match dataset {
+                Some(_) => Vec::new(),
+                None => problems.collect(),
+            },
+            changes: rows
+                .iter()
+                .any(|row| row.remove.is_some() || row.take.is_some()),
             smb: new(servers.smb, "SMB", "/shares/smb?dataset="),
             export: new(servers.nfs, "NFS", "/shares/export?dataset="),
             directory: dataset
@@ -179,7 +211,18 @@ impl Table {
                 .filter(|_| change.is_ok())
                 .map(|name| href("/changes/permissions?dataset=", name)),
             denied: change.as_ref().err().cloned(),
-            rows,
+            groups: match dataset {
+                _ if rows.is_empty() => Vec::new(),
+                Some(_) => vec![("", rows)],
+                None => {
+                    let (smb, nfs) = rows.into_iter().partition(|row| row.protocol == "SMB");
+                    let groups: [(_, Vec<_>); 2] = [("SMB", smb), ("NFS", nfs)];
+                    groups
+                        .into_iter()
+                        .filter(|(_, rows)| !rows.is_empty())
+                        .collect()
+                }
+            },
             notes: notes
                 .map(|(what, error)| unreadable(what, *error))
                 .collect(),
@@ -236,6 +279,9 @@ pub(crate) fn permissions(
 struct SharesPage<'a> {
     frame: Frame<'a>,
     nav: Vec<Branch>,
+    /// Whether the NFS server can be restarted and set up.
+    restart: bool,
+    nfsd_runs: bool,
     shares: Table,
 }
 
@@ -257,6 +303,8 @@ pub(crate) fn shares(
     }
     let page_data = SharesPage {
         nav: nav(found, None, false),
+        restart: shares.nfsd_runs && access.is_ok(),
+        nfsd_runs: shares.nfsd_runs,
         shares: Table::new(shares, None, found.servers, access),
         frame,
     };
@@ -280,6 +328,7 @@ mod tests {
                 state: saved,
                 guarded,
                 dataset: Some(("tank".into(), mounted)),
+                whole: true,
             })
             .text
         };

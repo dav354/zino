@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 use zino_core::dataset::{DatasetKind, Property, Source};
 use zino_core::discovery::discover;
 use zino_core::query::{Query, Run};
+use zino_core::redundancy::Redundancy;
 use zino_core::zpool::ReadError;
 
 const QUERIES: [Query; 5] = [
@@ -488,4 +489,53 @@ async fn a_spare_in_use_appears_in_both_places() {
     assert_eq!(root.vdevs["/var/tmp/classes/f"].state, "INUSE");
     let replaced = &root.vdevs["mirror-0"].vdevs["spare-0"];
     assert_eq!(replaced.vdevs["/var/tmp/classes/f"].state, "ONLINE");
+}
+
+#[tokio::test]
+async fn a_running_resilver_takes_its_disks_out_of_the_count() {
+    let left = async |edit: &dyn Fn(&mut Value)| {
+        let mut runner = with_device_classes();
+        let status = fixture("proxmox-9.3/openzfs-2.4.4/spare-in-use-status.json");
+        let mut doc: Value = serde_json::from_slice(&status).unwrap();
+        edit(&mut doc["pools"]["classes"]);
+        let status = serde_json::to_vec(&doc).unwrap();
+        runner.replies.insert(Query::PoolStatus, ok(&status));
+        let topology = discover(&runner).await.status.unwrap();
+        Redundancy::of_pool(&topology.pools["classes"]).map(|found| found.left)
+    };
+    let mark = |pool: &mut Value, field: &str| {
+        let mirror = &mut pool["vdevs"]["classes"]["vdevs"]["mirror-0"]["vdevs"];
+        mirror["/var/tmp/classes/b"][field] = "4096".into();
+    };
+    assert_eq!(left(&|_| {}).await, Some(1));
+    // The number stays after the end.
+    assert_eq!(left(&|pool| mark(pool, "scan_processed")).await, Some(1));
+    let running = |pool: &mut Value| pool["scan_stats"]["state"] = "SCANNING".into();
+    assert_eq!(left(&running).await, None);
+    let written = |pool: &mut Value| {
+        running(pool);
+        mark(pool, "scan_processed");
+    };
+    // The spare group still fills its place twice.
+    assert_eq!(left(&written).await, Some(1));
+    let first = |pool: &mut Value| {
+        written(pool);
+        let mirror = &mut pool["vdevs"]["classes"]["vdevs"]["mirror-0"]["vdevs"];
+        mirror["spare-0"]["vdevs"]["/var/tmp/classes/f"]["scan_processed"] = "4096".into();
+    };
+    assert_eq!(left(&first).await, Some(0));
+    let scrub = |pool: &mut Value| {
+        first(pool);
+        pool["scan_stats"]["function"] = "SCRUB".into();
+    };
+    assert_eq!(left(&scrub).await, Some(1), "a scrub that repairs");
+    let deferred = |pool: &mut Value| mark(pool, "resilver_deferred");
+    assert_eq!(left(&deferred).await, Some(1));
+    let rebuild = |state: &'static str| {
+        move |pool: &mut Value| {
+            pool["scan_stats"]["rebuild_stats"] = json!({"mirror-0": {"state": state}});
+        }
+    };
+    assert_eq!(left(&rebuild("ACTIVE")).await, None);
+    assert_eq!(left(&rebuild("COMPLETE")).await, Some(1));
 }

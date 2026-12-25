@@ -266,18 +266,18 @@ class Drift:
 
     WRITE = re.compile(
         r"> [0-9.:-]+ (zpool (scrub|trim)( -[psc])? -- tank|zpool scrub -e -- worn"
-        r"|zfs (snapshot|set|inherit( -r)?|create .*|clone|rename|destroy( -r)?|rollback( -r)?"
+        r"|zfs (snapshot|set|inherit( -r)?|create( .*)?|clone|rename|destroy( -r)?|rollback( -r)?"
         r"|change-key .*|load-key( -L file:///proc/[0-9]+/fd/[0-9]+)?|unload-key) -- .*)"
     )
     PROPERTY = re.compile(
         r"[<>] tank/media(/[^\t]+)?\t"
         r"(compression|atime|recordsize|sync|quota|reservation|volsize|refreservation"
-        r"|acltype|canmount|mountpoint)\t.*"
+        r"|acltype|canmount|mountpoint|setuid|devices)\t.*"
         r"|> tank/media/private\tkeylocation\t.*"
     )
     FEATURE = re.compile(
-        r"< tank\tfeature@(livelist|encryption|large_blocks)\tenabled\tlocal"
-        r"|> tank\tfeature@(livelist|encryption|large_blocks)\tactive\tlocal"
+        r"< tank\tfeature@(livelist|encryption|large_blocks|physical_rewrite)\tenabled\tlocal"
+        r"|> tank\tfeature@(livelist|encryption|large_blocks|physical_rewrite)\tactive\tlocal"
     )
     # The last one follows the intent log, not a command.
     ACCOUNTING = re.compile(

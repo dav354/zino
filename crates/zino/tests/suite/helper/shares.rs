@@ -8,7 +8,8 @@ use zino_core::acl::{Acl, Permissions};
 use zino_core::change::{Directory, Owner};
 use zino_core::dataset;
 use zino_core::share::{
-    Access, Changes, EXPORTS, Export, ExportPlan, OWN_EXPORTS, Reading, write_exports,
+    Access, Changes, EXPORTS, Export, ExportPlan, NfsRestart, OWN_EXPORTS, Offer, Reading,
+    write_exports,
 };
 use zino_helper::{ShareOp, ShareRequest};
 
@@ -37,9 +38,15 @@ pub(super) fn host(files: &[(&str, &str)]) -> Fake {
     let mut doc: serde_json::Value = serde_json::from_slice(&stdout).unwrap();
     doc["output_version"]["command"] = json!("zfs get");
     for record in doc["datasets"].as_object_mut().unwrap().values_mut() {
-        for (key, value) in [("sharenfs", "off"), ("sharesmb", "off"), ("canmount", "on")] {
+        for (key, value) in [
+            ("sharenfs", "off"),
+            ("sharesmb", "off"),
+            ("canmount", "on"),
+            ("setuid", "off"),
+            ("devices", "off"),
+        ] {
             record["properties"][key] =
-                json!({"value": value, "source": {"type": "DEFAULT", "data": "-"}});
+                json!({"value": value, "source": {"type": "LOCAL", "data": "-"}});
         }
     }
     root.set(
@@ -66,7 +73,13 @@ pub(super) fn datasets(root: &Fake) -> std::collections::BTreeMap<String, datase
 /// The plan for these exports by path, made from what `root` sees now.
 fn plan(root: &Fake, changes: &[(&str, Option<Export>)]) -> ExportPlan {
     let changes = changes.iter().cloned();
-    let changes: Changes = changes.map(|(path, e)| (path.to_owned(), e)).collect();
+    let changes: Changes = changes
+        .map(|(path, e)| (path.to_owned(), e.map(Into::into)))
+        .collect();
+    plan_offers(root, &changes)
+}
+
+fn plan_offers(root: &Fake, changes: &Changes) -> ExportPlan {
     let native = dataset::sharing(root.reading(&Query::Sharing).capture()).unwrap();
     let exports = root.exports.lock().unwrap();
     let reading = Reading {
@@ -74,7 +87,7 @@ fn plan(root: &Fake, changes: &[(&str, Option<Export>)]) -> ExportPlan {
         datasets: &datasets(root),
         native: &native,
     };
-    ExportPlan::inspect(&reading, &changes).unwrap()
+    ExportPlan::inspect(&reading, changes).unwrap()
 }
 
 pub(super) async fn send(root: &Fake, grants: &Grants, read_only: bool, op: ShareOp) -> Response {
@@ -110,6 +123,69 @@ async fn an_export_is_written_loaded_and_compared_with_the_server() {
     let removed = plan(&root, &[(MEDIA, None)]);
     assert!(apply(&root, &removed).await.ok());
     assert_eq!(root.exports.lock().unwrap().active(), "");
+}
+
+#[tokio::test]
+async fn the_nfs_server_restarts_only_as_reviewed() {
+    let saved = export(PHOTOS, "10.20.0.5", false);
+    let own = write_exports(std::slice::from_ref(&saved));
+    let root = host(&[(EXPORTS, "/opt 10.1.0.1(ro)\n"), (OWN_EXPORTS, &own)]);
+    let inspect = |root: &Fake| NfsRestart::inspect(&root.exports.lock().unwrap().files);
+    let quiet = inspect(&root).unwrap().unwrap();
+    let nothing = NfsRestart {
+        activated: Vec::new(),
+        ended: Vec::new(),
+    };
+    assert_eq!(quiet, nothing);
+    // It loads every file, those of Zino as well.
+    let by_hand = "/tmp\t10.1.0.2(rw)\n";
+    root.exports.lock().unwrap().files.active = Ok(by_hand.into());
+    let plan = inspect(&root).unwrap().unwrap();
+    assert_eq!(
+        plan.activated,
+        [
+            "/opt for 10.1.0.1, from /etc/exports".to_owned(),
+            format!("{PHOTOS} for 10.20.0.5, from {OWN_EXPORTS}"),
+        ]
+    );
+    assert_eq!(plan.ended, ["/tmp for 10.1.0.2"]);
+
+    let op = || ShareOp::RestartNfs(plan.clone());
+    let without = granted(Some(&media()));
+    for (grants, read_only, op, reason) in [
+        (&without, false, op(), Reason::SharesNotGranted),
+        (&grants(), true, op(), Reason::ReadOnly),
+        (&grants(), false, ShareOp::RestartNfs(quiet), Reason::Stale),
+    ] {
+        let answer = send(&root, grants, read_only, op).await;
+        assert_eq!(answer.reason, Some(reason));
+    }
+    root.exports.lock().unwrap().files.nfsd_runs = false;
+    let answer = send(&root, &grants(), false, op()).await;
+    assert_eq!(answer.reason, Some(Reason::NotAllowed));
+    let mut unreadable = root.exports.lock().unwrap().files.clone();
+    unreadable.nfsd_runs = true;
+    unreadable.active = Err(zino_core::zpool::ReadError::Denied);
+    let readable = std::mem::replace(&mut root.exports.lock().unwrap().files, unreadable);
+    let answer = send(&root, &grants(), false, op()).await;
+    assert_eq!(answer.reason, Some(Reason::StatusFailed));
+    assert!(root.commands().is_empty());
+
+    root.exports.lock().unwrap().files = readable;
+    root.exports.lock().unwrap().files.nfsd_runs = true;
+    assert!(send(&root, &grants(), false, op()).await.ok());
+    assert_eq!(ran(&root), ["restart"]);
+    assert!(root.exports.lock().unwrap().active().contains(PHOTOS));
+
+    // The command fails, or reports success although the server is gone.
+    let again = ShareOp::RestartNfs(nothing);
+    root.exports.lock().unwrap().loads = 0;
+    let answer = send(&root, &grants(), false, again.clone()).await;
+    assert_eq!(answer.reason, Some(Reason::CommandFailed));
+    root.exports.lock().unwrap().loads = 1;
+    root.exports.lock().unwrap().returns = false;
+    let answer = send(&root, &grants(), false, again).await;
+    assert_eq!(answer.reason, Some(Reason::Unverified));
 }
 
 #[tokio::test]
@@ -191,6 +267,113 @@ async fn an_export_never_offers_a_filesystem_outside_the_grant() {
     let outside = plan(&root, &[(MEDIA, Some(deep()))]);
     let refused = apply(&root, &outside).await.reason;
     assert_eq!(refused, Some(Reason::NotGranted));
+    assert!(root.commands().is_empty());
+}
+
+/// `setuid` and `devices` of tank/media as `(value, source, from)`.
+fn set_programs(doc: &mut serde_json::Value, (value, source, from): (&str, &str, &str)) {
+    for key in ["setuid", "devices"] {
+        set_source(doc, "tank/media", key, value, source, from);
+    }
+}
+
+#[test]
+fn only_what_is_off_on_the_filesystem_itself_protects_it() {
+    let root = host(&[]);
+    for (setuid, devices, programs, protected) in [
+        (("off", "LOCAL"), ("off", "LOCAL"), false, true),
+        (("on", "LOCAL"), ("off", "LOCAL"), true, false),
+        (("off", "LOCAL"), ("on", "LOCAL"), true, false),
+        (("on", "DEFAULT"), ("on", "DEFAULT"), true, false),
+        (("off", "RECEIVED"), ("off", "LOCAL"), false, false),
+        (("off", "LOCAL"), ("off", "RECEIVED"), false, false),
+        (("off", "TEMPORARY"), ("off", "TEMPORARY"), false, false),
+    ] {
+        root.edit(Query::Sharing, |doc| {
+            for (key, (value, source)) in [("setuid", setuid), ("devices", devices)] {
+                set_source(doc, "tank/media", key, value, source, "-");
+            }
+        });
+        let found = dataset::sharing(root.reading(&Query::Sharing).capture()).unwrap();
+        let found = &found["tank/media"];
+        assert_eq!(
+            (found.programs, found.protected),
+            (programs, protected),
+            "{setuid:?} {devices:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn files_of_clients_lose_their_rights_before_the_export_starts() {
+    let set = |value: &str| {
+        let pair = |key: &str| format!("{key}={value}");
+        let args = ["set".into(), "--".into(), pair("setuid"), pair("devices")];
+        [&args[..], &["tank/media".into()]].concat()
+    };
+    let open = ("on", "DEFAULT", "-");
+    let taken = ("off", "LOCAL", "-");
+    // Saying "off" is not enough: a child keeps its rights until it is mounted again.
+    let inherited = ("off", "INHERITED", "tank");
+    for (before, wanted, after, reason) in [
+        (open, false, taken, None),
+        (inherited, false, taken, None),
+        (taken, true, ("on", "LOCAL", "-"), None),
+        (open, false, open, Some(Reason::Unverified)),
+        (open, false, inherited, Some(Reason::Unverified)),
+    ] {
+        let root = host(&[]);
+        root.edit(Query::Sharing, |doc| set_programs(doc, before));
+        let offer = Offer {
+            export: export(MEDIA, "*", true),
+            programs: wanted,
+        };
+        let plan = plan_offers(&root, &Changes::from([(MEDIA.into(), Some(offer))]));
+        let now = {
+            let other = host(&[]);
+            other.edit(Query::Sharing, |doc| set_programs(doc, after));
+            other.reading(&Query::Sharing)
+        };
+        root.steps.lock().unwrap().push_back(Step {
+            ok: true,
+            readings: vec![(Query::Sharing, now)],
+            meanwhile: None,
+        });
+        let answer = apply(&root, &plan).await;
+        assert_eq!(answer.reason, reason, "{before:?} {after:?}");
+        let commands = root.commands();
+        assert_eq!(commands[0], set(if wanted { "on" } else { "off" }));
+        let exported = ["replace", "load"].map(|name| vec![name.to_owned()]);
+        assert_eq!(
+            commands[1..],
+            exported[..if reason.is_none() { 2 } else { 0 }]
+        );
+    }
+
+    // A command that fails exports nothing either, and neither does an unreadable result.
+    for (ok, now, reason) in [
+        (false, None, Reason::CommandFailed),
+        (true, Some(ReadError::Denied), Reason::Unverified),
+    ] {
+        let root = host(&[]);
+        root.edit(Query::Sharing, |doc| set_programs(doc, open));
+        let plan = plan(&root, &[(MEDIA, Some(export(MEDIA, "*", true)))]);
+        let readings = now.map(|error| (Query::Sharing, Run::Error(error)));
+        root.steps.lock().unwrap().push_back(Step {
+            ok,
+            readings: readings.into_iter().collect(),
+            meanwhile: None,
+        });
+        assert_eq!(apply(&root, &plan).await.reason, Some(reason));
+        assert_eq!(root.commands(), [set("off")]);
+    }
+
+    // What the review did not name is not changed.
+    let root = host(&[]);
+    let reviewed = plan(&root, &[(MEDIA, Some(export(MEDIA, "*", true)))]);
+    root.edit(Query::Sharing, |doc| set_programs(doc, open));
+    let answer = apply(&root, &reviewed).await;
+    assert_eq!(answer.reason, Some(Reason::Stale));
     assert!(root.commands().is_empty());
 }
 

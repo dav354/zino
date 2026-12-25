@@ -121,13 +121,18 @@ pub(super) fn smart(path: &str) -> Run {
             "raw": {"value": 0, "string": raw},
         })
     };
+    let celsius = match path {
+        "/dev/sda1" => 38,
+        path if path.starts_with("/dev/nvme") => 44,
+        _ => 36,
+    };
     let mut doc = json!({
         "smartctl": {"version": [7, 5], "exit_status": 0},
         "serial_number": "EXAMPLE1001",
         "smart_support": {"available": true, "enabled": true},
         "smart_status": {"passed": true},
         "logical_block_size": 512,
-        "temperature": {"current": 36},
+        "temperature": {"current": celsius},
         "power_on_time": {"hours": 31_240},
     });
     let pending = if path == "/dev/sda1" { "8" } else { "0" };
@@ -150,6 +155,13 @@ pub(super) fn smart(path: &str) -> Run {
         }
         _ => {
             doc["ata_smart_attributes"] = ata;
+            // Three days, with a pause of three hours.
+            let warm =
+                |i: i64| (!(60..66).contains(&i)).then(|| 36 + (i % 48 - 24).abs() / 6 - i % 5 % 4);
+            doc["ata_sct_temperature_history"] = json!({
+                "logging_interval_minutes": 30,
+                "table": (0..144).map(warm).collect::<Vec<_>>(),
+            });
             doc["ata_smart_self_test_log"] =
                 json!({"extended": {"table": [test(31_096, true), test(30_424, true)]}});
         }

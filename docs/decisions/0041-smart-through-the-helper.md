@@ -12,11 +12,12 @@ Extends the operations of [ADR 0022](0022-foreground-helper.md). Who may use the
 
 - The helper accepts a request with a pool and the GUID of a member, never a path or option. It finds the device in its own `zpool status` and runs `smartctl -n standby,3 -j -x` on the whole disk. This works with `--read-only` and with every grant, since it changes nothing.
 - The helper parses the output as root and answers with known fields of limited length, never with raw text.
-- The page reads when it is opened. Nothing polls disks in the background.
+- The page of a disk reads when it is opened. The dashboard and the page of a pool start a reading of the temperatures that are older than ten minutes, one disk after the other, and do not wait for it. Without an open page nothing reads disks.
 
 ## Alternatives
 
 - Adding the account to the group `disk` would allow it to read and write every block.
+- `/sys` has temperatures without root, but only for NVMe or with the module `drivetemp`.
 - The state files of `smartd` are readable without root, but exist only where it is configured.
 
 ## Consequences

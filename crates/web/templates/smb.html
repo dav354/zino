@@ -2,7 +2,7 @@
 <h1>Share {{ form.dataset }} over SMB</h1>
 {% include "steps.html" %} {% if let Some(problem) = form.problem %}
 <p role="alert" data-reason="{{ problem.code }}">{{ problem.text }}</p>
-{% endif %}
+{% endif %} {% include "foreign.html" %}
 <form method="post" action="/shares/smb" class="fields">
   <input type="hidden" name="dataset" value="{{ form.dataset }}" />
   <input type="hidden" name="share" value="{{ form.share }}" />
@@ -20,18 +20,39 @@
   /></label>
   {% if form.accounts.is_empty() %}
   <p role="alert">This host has no accounts for people yet.</p>
-  {% endif %} {% for account in form.accounts %}
+  {% endif %} {% include "smb-access.html" %}
   <label
-    ><span>{{ account.label }}</span>
-    <select name="access:{{ account.who }}">
-      {% for choice in account.rights %} {% include "choice.html" %} {% endfor
-      %}
-    </select></label
+    ><span>Previous Versions</span>
+    <select name="versions">
+      {% for choice in form.versions %} {% include "choice.html" %} {% endfor %}
+    </select>
+    <small>{{ form.versions_hint }}</small></label
   >
-  {% endfor %}
-  <p class="hint">
-    The most an account gets from its own entry and its groups counts.
-  </p>
+  <label class="check"
+    ><span>{{ form.mac.label }}</span> {% if form.mac.on %}<input
+      type="checkbox"
+      name="{{ form.mac.name }}"
+      value="on"
+      checked
+    />{% else %}<input
+      type="checkbox"
+      name="{{ form.mac.name }}"
+      value="on"
+    />{% endif %} <small>{{ form.mac.hint }}</small></label
+  >
+  <label
+    ><span>Time Machine</span>
+    <input
+      name="time_machine"
+      type="number"
+      min="1"
+      value="{{ form.time_machine }}"
+    />
+    <small
+      >Size limit in GiB, empty for none. Needs the options for Mac
+      clients.</small
+    ></label
+  >
   <pre
     data-live-command
     aria-label="Section of the file"

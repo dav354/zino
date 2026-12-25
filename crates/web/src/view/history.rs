@@ -7,15 +7,14 @@ use axum::http::StatusCode;
 use axum::response::Response;
 
 use super::nav::{Branch, nav};
-use super::{Frame, page};
+use super::{Frame, Moment, page};
 use crate::messages::describe;
 use zino_core::discovery::Discovery;
-use zino_core::format::rfc3339;
 use zino_core::task::Entry;
 use zino_core::zpool::ReadError;
 
 struct HistoryRow {
-    time: String,
+    time: Moment,
     source: &'static str,
     subject: String,
     message: String,
@@ -47,7 +46,7 @@ pub(crate) fn history(
                 .iter()
                 .rev()
                 .map(|e| HistoryRow {
-                    time: rfc3339(UNIX_EPOCH + Duration::from_micros(e.time)),
+                    time: (UNIX_EPOCH + Duration::from_micros(e.time)).into(),
                     source: e.source,
                     subject: e
                         .unit

@@ -1,11 +1,16 @@
-{% extends "layout.html" %} {% block main %}
+{% extends "layout.html" %} {% block main %} {% if frame.dialog() %}
 <h1>{{ row.name }}</h1>
-{% if let Some(note) = note %}
+{% else %}
+<div class="head">
+  <h1>{{ row.name }}</h1>
+  {% include "seen.html" %}
+</div>
+{% endif %} {% if let Some(note) = note %}
 <p role="alert">{{ note }}</p>
 {% endif %}
 <dl data-snapshot="{{ row.name }}">
   <dt>Created</dt>
-  <dd><time datetime="{{ row.created }}">{{ row.created }}</time></dd>
+  <dd>{{ row.created|safe }}</dd>
   <dt>Holds</dt>
   <dd>{{ row.holds }}</dd>
   <dt>Clones</dt>

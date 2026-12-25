@@ -79,7 +79,8 @@ A dataset page offers these actions, or says why one is unavailable. Select a sn
 - **Take snapshot:** **Include descendants** adds one per descendant in a single atomic command.
 - **Properties:** click `compression`, `atime`, `recordsize`, `sync`, `quota` or `reservation` in the table. Sizes accept units such as `1.5T`. `none` clears a limit and leaves a local `0`, not the default. From OpenZFS 2.4, filesystems also have default quotas for users and groups. Volumes offer only `compression`, `sync` and `reservation`. **Change more properties** adds changes to the same review; the commands run one by one and stop at the first failure. `sync=disabled` can lose writes that programs were told are safe. If descendants override a value, the form can drop those overrides. Zino refuses received or temporary values instead of guessing.
 - **Existing files:** new compression or a new record size applies only to new data. The form offers to rewrite existing files, or to copy them to the new record size with `rsync`. During a copy, programs cannot write to the dataset, and the original stays as `NAME-old`. The task panel shows the work and can stop it ([ADR 0043](decisions/0043-work-on-existing-files.md)).
-- **Create dataset:** enter one name, not a path. Presets propose values that **Advanced** lets you edit or clear; empty fields inherit. A volume needs a size and reserves pool space.
+- **Create dataset:** enter one name, not a path. Presets propose values that **Advanced** lets you edit or clear; empty fields inherit. A volume needs a size and reserves pool space. With `--shares`, **Permissions and shares** also sets who may use the files of a new filesystem, and shares it over SMB or NFS after the same review. Apply runs these steps in turn and stops at the first failure. What is done stays, and the result names it. Changes to shares that wait in the draft have to be applied or discarded first. Everything else about a share is in its own form.
+- **Mountpoint:** a filesystem inherits its path or gets one of its own, at creation or later from its properties. The path must be missing or an empty directory below directories that only root can change, and outside the directories of the system. Filesystems that inherit it move along. A program that still uses one of them, or a share by Zino, prevents the move.
 - **Encryption:** **Encrypt with a new passphrase** on the creation form makes a separate encryption root, which then has **Load key**, **Unload key** and **Change key**. Enter a new passphrase twice at Apply, an existing one once. A dataset with a local key file uses only that file, and its key is changed outside Zino ([ADR 0026](decisions/0026-encryption-key-input.md)). A busy filesystem stays unlocked. After a partial result check mount and key status first. Keep your own copy of the key; Zino cannot recover it.
 - **Compare** a snapshot with a second one or with the mounted live filesystem. OpenZFS uses a temporary snapshot for the live comparison. The result gives the total and shows at most 1,000 entries within 256 KiB.
 - **Restore a file:** enter its path in the snapshot and a new name for the same live directory. The helper verifies the copy before the name appears and never replaces an entry. It refuses symlinks, mount crossings, setuid or setgid files, files over 1 GiB and directories your account could not write to itself. Extended attributes, ACLs and sparse regions are not preserved.
@@ -96,11 +97,25 @@ sudo /usr/local/bin/zino helper --datasets tank/media --shares
 
 Write this command into sudoers as well. **Export over NFS** on the **Sharing** tab asks which hosts may write and which may only read. Saving puts the change into a draft for the host, and every page then offers its review. The review shows the lines that change and what else loading them does: exports that others saved become active, and unsaved ones end. After Apply, Zino compares what the server offers with the plan and restores the former file if they differ.
 
-Zino writes only `/etc/exports.d/zino.exports`. The exports work without it, and refuse access while their filesystem is not mounted. After a change by hand, Zino shows the file but leaves it alone. Exports from other files and from `sharenfs` stay view-only. An export with descendants needs a grant for every filesystem mounted below it. Other mounts there, such as a USB disk, and later ones are exported too. A filesystem cannot be destroyed while Zino exports it. The draft ends with `serve`.
+Zino writes only `/etc/exports.d/zino.exports`. The exports work without it, and refuse access while their filesystem is not mounted. After a change by hand, Zino shows the file but leaves it alone. Before clients may write, Zino sets `setuid=off` and `devices=off` on the filesystem and on those it offers below it, so that a program left there has no rights of another account on this host. A box in the form allows them, with a warning, for example for clients that boot from the export. An export with descendants needs a grant for every filesystem mounted below it. Other mounts there, such as a USB disk, and later ones are exported too, with their own values of both properties. A filesystem cannot be destroyed while Zino exports it. The draft ends with `serve`.
+
+**Restart NFS server…** on the **Shares** page restarts `nfs-server` after a review. That also releases a filesystem that the server keeps busy, for example when its key cannot be unloaded. It interrupts every NFS client: most go on within a second, those with NFS 4.0 can stand still for about two minutes. The review names those that are connected. No change to an export restarts the server.
+
+Below the shares, the page lists the clients with NFS 4 that are connected, with address, version and the name they give themselves. Only root can read that, so it needs the helper. The kernel keeps no list of clients with NFS 3.
+
+**NFS server settings…** changes the versions that the server offers and its number of threads, from 1 to 1024. At least one version stays on. Zino writes only `/etc/nfs.conf.d/zino.conf`, with all five values. They count only after a restart, so Apply restarts the server and then compares how it runs. If anything differs, it restores the former file and restarts again. If a file that is read later sets one of them to something else, Zino names it and refuses. After a change by hand, it leaves its file alone.
+
+Zino never changes exports from other files or from `sharenfs`. **Take over…** on the **Sharing** tab fills the form with such a share and shows which lines to remove or which command to run, and which options get lost. It saves only once the other definition is gone. The same works for SMB shares.
 
 ### SMB shares
 
 The same grant covers SMB shares. Samba reads them only after one line at the end of `smb.conf`, which Zino never writes itself; the page shows the command. **Share over SMB** on the **Sharing** tab asks for a name and what each account and group may do. The share joins the same draft. Before anything changes, the helper lets Samba check its whole configuration with the new shares. Apply disconnects the clients of changed and removed shares, and the review names them. Zino writes only `/etc/samba/zino.conf`.
+
+Three options are off until chosen:
+
+- **Previous Versions** shows snapshots to Windows. Samba reads the time from their names, with one pattern per share, so the form offers the patterns in use. Every reader then also sees deleted files.
+- **Mac clients** sets options for macOS that count for all shares of Zino together. A share can then be a Time Machine target with a size limit. Macs find it by themselves if `avahi-daemon` runs.
+- **Guests** come without a password and may read, or also write. Every SMB account then gets in as well.
 
 Samba keeps its own passwords, apart from those of Linux. `--smb-users` allows setting, disabling, enabling and removing them under **Accounts**:
 
@@ -139,7 +154,6 @@ scrub-5381206763181087289-1797626685
   kind       scrub
   state      running
   origin     external
-  actor      unknown
   ...
 2026-12-19T20:45:10Z  scrub-5381206763181087289-1797626685  running -> paused
 ```

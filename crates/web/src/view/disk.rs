@@ -1,16 +1,18 @@
 //! The page of one disk: a verdict, its SMART data, ZFS errors and activity.
 
+use std::fmt::Write;
+
 use askama::Template;
 use axum::http::StatusCode;
 use axum::response::Response;
 
 use super::icon::DiskIcon;
 use super::nav::{Branch, health, nav};
-use super::pool::{Disks, curve, device, look, names};
+use super::pool::{Disks, device, look, names};
 use super::{Crumb, Frame, href, missing, notice, page, reading};
 use zino_core::discovery::{Discovery, Vdev};
-use zino_core::format::{iec, plural};
-use zino_core::smart::{Attribute, Report, Smart};
+use zino_core::format::{iec, plural, rfc3339};
+use zino_core::smart::{Attribute, History, Report, Smart};
 use zino_system::metrics::Media;
 
 struct Fact {
@@ -41,12 +43,49 @@ struct DiskPage<'a> {
     about: String,
     verdict: Option<&'static str>,
     findings: Vec<String>,
-    activity: Option<String>,
+    /// Its name in the kernel, for the charts.
+    drive: Option<String>,
+    record: Option<Record>,
     smart_note: Option<String>,
     facts: Vec<Fact>,
     tests: Vec<Test>,
     attributes: Vec<Attribute>,
     errors: Vec<Fact>,
+}
+
+/// The temperatures that a disk recorded, for the script that draws them.
+struct Record {
+    minutes: u64,
+    /// In °C with `-` for a gap, the oldest first.
+    values: String,
+    /// The end of the record.
+    end: String,
+    summary: String,
+}
+
+impl Record {
+    fn new(history: &History, end: String) -> Option<Self> {
+        let known = history.celsius.iter().flatten();
+        let (low, high) = (known.clone().min()?, known.max()?);
+        let mut values = String::new();
+        for value in &history.celsius {
+            let _ = match value {
+                Some(celsius) => write!(values, " {celsius}"),
+                None => write!(values, " -"),
+            };
+        }
+        let hours = history.minutes * history.celsius.len() as u64 / 60;
+        let span = match hours {
+            0..48 => plural(hours.max(1), "hour"),
+            _ => plural(hours / 24, "day"),
+        };
+        Some(Self {
+            minutes: history.minutes,
+            values: values.trim_start().into(),
+            end,
+            summary: format!("{low} to {high} °C in {span}, recorded by the disk"),
+        })
+    }
 }
 
 /// Names the disk page of a member of `pool`.
@@ -99,7 +138,6 @@ pub(crate) fn disk(
             .or(report.serial.as_ref())
             .map(|s| format!("serial number {s}")),
     ];
-    let busy = disk.map(|d| d.busy.as_slice()).unwrap_or_default();
     frame.title.clone_from(&name);
     frame.crumbs = vec![Crumb {
         label: format!("Pool {pool}"),
@@ -119,7 +157,11 @@ pub(crate) fn disk(
             (true, Some(_)) => Some("ZFS reports no problems with this disk."),
         },
         findings,
-        activity: busy.iter().any(Option::is_some).then(|| curve(busy)),
+        drive: device.map(|d| d.name.clone()),
+        record: report
+            .history
+            .as_ref()
+            .and_then(|history| Record::new(history, rfc3339(found.observed_at))),
         facts: facts(&report, device.map(|d| d.media)),
         tests: tests(&report),
         errors: errors(vdev),
@@ -278,4 +320,26 @@ fn errors(vdev: &Vdev) -> Vec<Fact> {
         })
     });
     counts.collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_record_says_its_range_and_span() {
+        let record = |minutes, celsius: &[Option<i8>]| {
+            let celsius = celsius.to_vec();
+            Record::new(&History { minutes, celsius }, String::new())
+        };
+        let short = record(30, &[Some(-2), None, Some(31)]).unwrap();
+        assert_eq!(short.values, "-2 - 31");
+        let text = "-2 to 31 °C in 1 hour, recorded by the disk";
+        assert_eq!(short.summary, text);
+        let hours = record(60, &[Some(30); 47]).unwrap();
+        assert!(hours.summary.contains("in 47 hours,"));
+        let days = record(60, &[Some(30); 48]).unwrap();
+        assert!(days.summary.contains("in 2 days,"));
+        assert!(record(60, &[None]).is_none());
+    }
 }

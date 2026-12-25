@@ -90,12 +90,16 @@ impl Operation for ShareRequest {
         let ok = response.ok();
         let valid = match (&self.op, &response.payload) {
             (ShareOp::Scope, Payload::Scope(_)) => true,
+            (ShareOp::NfsServer, Payload::NfsServer(_)) => ok,
             (ShareOp::Connections, Payload::Connections(_)) => ok,
             (ShareOp::SmbUsers, Payload::Accounts(_)) => ok,
             (ShareOp::MayChangePeople, Payload::None) => true,
             (op, Payload::None) if !op.writes() => !ok,
             (_, Payload::None) => !ok || !response.read_only,
-            (ShareOp::Exports(_) | ShareOp::Samba(_), Payload::Refused(_)) => !ok,
+            (
+                ShareOp::Exports(_) | ShareOp::NfsSettings(_) | ShareOp::Samba(_),
+                Payload::Refused(_),
+            ) => !ok,
             _ => false,
         };
         valid.then_some(response.payload)
@@ -170,6 +174,7 @@ impl DatasetOp {
             self,
             Self::Create { .. }
                 | Self::Key { .. }
+                | Self::Mountpoint(_)
                 | Self::Clone(_)
                 | Self::Destructive(_)
                 | Self::StopJob(_)
@@ -255,6 +260,10 @@ mod tests {
         assert_eq!(scope.evidence(Response::done(Payload::None)), None);
         assert_eq!(change.evidence(refused()), Some(Payload::None));
         assert_eq!(change.evidence(read_only(refused())), Some(Payload::None));
+        // Only one that changes nothing may answer this one read-only.
+        let server = ShareRequest::new(ShareOp::NfsServer);
+        assert_eq!(server.evidence(refused()), Some(Payload::None));
+        assert_eq!(server.evidence(Response::done(Payload::None)), None);
         // A helper that refuses every change cannot have made one.
         let done = Response::done(Payload::None);
         assert_eq!(change.evidence(read_only(done)), None);

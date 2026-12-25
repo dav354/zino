@@ -490,3 +490,58 @@ proptest::proptest! {
         let _ = unescape(&text);
     }
 }
+
+#[test]
+fn a_mountpoint_is_missing_or_empty_below_directories_of_its_owner() {
+    use Reason::{MountpointInUse, UnsafeMountpoint};
+    let owner = Peer::current().uid;
+    let (base, _) = directory(0o755);
+    let make = |name: &str, mode| {
+        std::fs::create_dir_all(base.join(name)).unwrap();
+        std::fs::set_permissions(base.join(name), Permissions::from_mode(mode)).unwrap();
+    };
+    let check = |path: &str, owner| {
+        let dir = open(
+            CWD,
+            base.to_str().unwrap(),
+            DIRECTORY,
+            ResolveFlags::empty(),
+            0,
+        );
+        free_below(dir.unwrap(), path, owner)
+    };
+    make("empty", 0o755);
+    make("closed", 0o700);
+    make("full/sub", 0o755);
+    make("group", 0o775);
+    make("all", 0o777);
+    std::fs::write(base.join("file"), "x").unwrap();
+    std::os::unix::fs::symlink("empty", base.join("link")).unwrap();
+    std::os::unix::fs::symlink("nowhere", base.join("dangling")).unwrap();
+    for (path, expected) in [
+        ("/new", Ok(())),
+        ("/new/below", Ok(())),
+        ("/empty", Ok(())),
+        ("/empty/new", Ok(())),
+        ("/closed/new", Ok(())),
+        ("/full/new", Ok(())),
+        // Who may write there does not matter once it is covered.
+        ("/all", Ok(())),
+        ("/full", Err(MountpointInUse)),
+        ("/file", Err(UnsafeMountpoint)),
+        ("/file/new", Err(UnsafeMountpoint)),
+        ("/link", Err(UnsafeMountpoint)),
+        ("/link/new", Err(UnsafeMountpoint)),
+        ("/dangling", Err(UnsafeMountpoint)),
+        ("/group/new", Err(UnsafeMountpoint)),
+        ("/all/new", Err(UnsafeMountpoint)),
+        ("/all/new/deep", Err(UnsafeMountpoint)),
+    ] {
+        assert_eq!(check(path, owner), expected, "{path}");
+    }
+    assert_eq!(check("/new", owner + 1), Err(UnsafeMountpoint));
+    std::fs::remove_dir_all(&base).unwrap();
+    // `/proc` is a mount, and root's rules hold from `/` on.
+    assert_eq!(mountpoint("/proc"), Err(MountpointInUse));
+    assert_eq!(mountpoint("/tmp/zino-new"), Err(UnsafeMountpoint));
+}

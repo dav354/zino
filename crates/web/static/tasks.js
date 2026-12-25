@@ -101,6 +101,11 @@
   const note = historyView.querySelector('[role="status"]');
   const table = historyView.querySelector("table");
   const entries = table.querySelector("tbody");
+  const moment = (at) => {
+    const time = document.createElement("time");
+    time.dateTime = time.title = at;
+    return time;
+  };
   let request = 0;
   const loadHistory = async (id) => {
     entries.replaceChildren();
@@ -130,14 +135,17 @@
         message,
       } of history.data.reverse()) {
         const row = entries.insertRow();
-        for (const value of [time, source, unit ?? pool ?? "", message]) {
+        if (typeof time !== "string") throw new Error();
+        row.insertCell().append(moment(time));
+        for (const value of [source, unit ?? pool ?? "", message]) {
           if (typeof value !== "string") throw new Error();
           row.insertCell().textContent = value;
         }
       }
       table.hidden = !history.data.length;
-      const time = observed_at ? ` as of ${observed_at}` : "";
-      note.textContent = `Journal${time}. ${table.hidden ? "No entries." : "Newest first."}`;
+      note.textContent = table.hidden ? "No entries." : "Newest first.";
+      if (observed_at) note.append(" Read ", moment(observed_at), ".");
+      zino.localTimes(historyView);
     } catch {
       if (id !== request) return;
       entries.replaceChildren();
@@ -177,6 +185,7 @@
         for (const id of ["panel-summary", "task-list"]) {
           document.getElementById(id).replaceWith(news.getElementById(id));
         }
+        zino.localTimes(panel);
         window.htmx?.process(document.getElementById("task-list"));
         if (focused && document.activeElement === document.body)
           document.getElementById(focused)?.focus();

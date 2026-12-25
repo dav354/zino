@@ -21,6 +21,8 @@ class Expected:
     writes: list = field(default_factory=list)
     properties: list = field(default_factory=list)
     features: list = field(default_factory=list)
+    # Only where OpenZFS has them, from 2.4 on.
+    newer: list = field(default_factory=list)
     logged: list = field(default_factory=list)
     # Entries whose number matters.
     counted: dict = field(default_factory=dict)
@@ -69,6 +71,7 @@ zfs set -- quota=none tank/media
 zfs set -- atime=off tank/media/photos
 zfs set -- sync=disabled tank/media/photos
 zfs create -o atime=off -o recordsize=1048576 -- tank/media/films
+zfs set -- recordsize=8388608 tank/media/films
 zfs inherit -r -- atime tank/media
 zfs create -V 16777216 -b 16384 -- tank/media/vm-disk
 zfs clone -- tank/media@browser tank/media/check
@@ -81,6 +84,8 @@ zfs clone -- tank/media@browser tank/media/check
 > tank/media/photos\tsync\tdisabled\tlocal
 > tank/media/films\trecordsize\t1M\tlocal
 > tank/media/films\tatime\toff\tlocal
+< tank/media/films\trecordsize\t1M\tlocal
+> tank/media/films\trecordsize\t8M\tlocal
 < tank/media/films\tatime\toff\tlocal
 < tank/media/photos\tatime\toff\tlocal
 > tank/media/vm-disk\tvolsize\t16M\tlocal
@@ -95,12 +100,35 @@ op=dataset.set dataset=tank/media property=quota result=done
 op=dataset.set dataset=tank/media/photos property=atime result=done
 op=dataset.set dataset=tank/media/photos property=sync result=done
 op=dataset.create dataset=tank/media/films type=filesystem result=done
+op=dataset.set dataset=tank/media/films property=recordsize result=done
 op=dataset.reset dataset=tank/media property=atime result=done
 op=dataset.create dataset=tank/media/vm-disk type=volume result=done
 op=dataset.create dataset=tank/media/too-large type=volume result=command_failed
 op=dataset.clone snapshot=tank/media@browser target=tank/media/check result=done
 op=dataset.scope result=scope_changed
 """),
+    ),
+    "mountpoint": Expected(
+        writes=lines("""
+zfs set -- mountpoint=/mnt/new/deep tank/media/move
+zfs set -- mountpoint=/mnt/empty tank/media/move
+zfs inherit -- mountpoint tank/media/move
+zfs create -o mountpoint=/mnt/films -- tank/media/films
+"""),
+        properties=lines("""
+> tank/media/move\tmountpoint\t/mnt/new/deep\tlocal
+< tank/media/move\tmountpoint\t/mnt/new/deep\tlocal
+> tank/media/move\tmountpoint\t/mnt/empty\tlocal
+< tank/media/move\tmountpoint\t/mnt/empty\tlocal
+> tank/media/films\tmountpoint\t/mnt/films\tlocal
+"""),
+        logged=lines("""
+op=dataset.mountpoint dataset=tank/media/move result=mountpoint_in_use
+op=dataset.mountpoint dataset=tank/media/move result=unsafe_mountpoint
+op=dataset.mountpoint dataset=tank/media/move result=in_use
+op=dataset.create dataset=tank/media/films type=filesystem result=unsafe_mountpoint
+"""),
+        counted={"op=dataset.mountpoint dataset=tank/media/move result=done": 3},
     ),
     "lifecycle": Expected(
         writes=lines("""
@@ -193,6 +221,7 @@ zfs set -- compression=zstd tank/media/library
 > tank/media/library\tcompression\tzstd\tlocal
 """),
         features=activated("feature@large_blocks"),
+        newer=activated("feature@physical_rewrite"),
         logged=lines("""
 job dataset=tank/media/library result=in_use
 job dataset=tank/media/library result=stopped
@@ -211,12 +240,31 @@ op=dataset.set dataset=tank/media/library property=compression result=done
     ),
     "nfs": Expected(
         writes=lines("""
+zfs set -- setuid=off devices=off tank/media/photos
+zfs set -- setuid=on devices=on tank/media/photos tank/media/photos/raw
+zfs set -- setuid=off devices=off tank/media/photos tank/media/photos/raw
 zfs set -- acltype=posix tank/media/photos
 zfs unload-key -- tank/media/locked
 zfs load-key -L file://validated -- tank/media/locked
 zfs load-key -L file://validated -- tank/media/native
 """),
         properties=lines("""
+> tank/media/photos\tdevices\toff\tlocal
+> tank/media/photos\tsetuid\toff\tlocal
+< tank/media/photos\tdevices\toff\tlocal
+< tank/media/photos\tsetuid\toff\tlocal
+> tank/media/photos\tdevices\ton\tlocal
+> tank/media/photos\tsetuid\ton\tlocal
+> tank/media/photos/raw\tdevices\ton\tlocal
+> tank/media/photos/raw\tsetuid\ton\tlocal
+< tank/media/photos\tdevices\ton\tlocal
+< tank/media/photos\tsetuid\ton\tlocal
+< tank/media/photos/raw\tdevices\ton\tlocal
+< tank/media/photos/raw\tsetuid\ton\tlocal
+> tank/media/photos\tdevices\toff\tlocal
+> tank/media/photos\tsetuid\toff\tlocal
+> tank/media/photos/raw\tdevices\toff\tlocal
+> tank/media/photos/raw\tsetuid\toff\tlocal
 > tank/media/photos\tacltype\tposix\tlocal
 """),
         logged=lines("""
@@ -224,16 +272,29 @@ op=share.directory dataset=tank/media/photos result=done
 op=share.exports changes=1 result=export_refused
 op=share.exports changes=1 result=done
 op=share.exports changes=2 result=done
+op=share.nfs_server result=done
+op=share.nfs_settings result=settings_refused
 """),
+        counted={"op=share.nfs_settings result=done": 3},
     ),
     "smb": Expected(
         writes=lines("""
+zfs create -- tank/media/refused
+zfs set -- acltype=posix tank/media/refused
 zfs set -- acltype=posix tank/media/photos
+zfs create -- tank/media/inbox
+zfs set -- acltype=posix tank/media/inbox
 """),
         properties=lines("""
+> tank/media/refused\tacltype\tposix\tlocal
 > tank/media/photos\tacltype\tposix\tlocal
+> tank/media/inbox\tacltype\tposix\tlocal
 """),
         logged=lines("""
+op=dataset.create dataset=tank/media/refused type=filesystem result=done
+op=dataset.create dataset=tank/media/inbox type=filesystem result=done
+op=share.directory dataset=tank/media/refused result=done
+op=share.directory dataset=tank/media/inbox result=done
 op=share.connections result=done
 op=share.directory dataset=tank/media/photos result=done
 op=share.accounts result=done
@@ -246,6 +307,7 @@ op=share.people action=join result=done
 op=dataset.permissions dataset=tank/media/photos result=done
 op=share.samba changes=1 result=shares_refused
 op=share.samba changes=1 result=done
+op=share.samba changes=2 result=done
 """),
     ),
 }
@@ -299,7 +361,8 @@ def check_report(report, expected):
         equal([command(line) for line in report["allowed_writes"]], expected.writes)
         changed = [unnumbered(line) for line in report["allowed_properties"]]
         equal(changed, expected.properties)
-        equal(report["allowed_features"], expected.features)
+        features = [f for f in report["allowed_features"] if f not in expected.newer]
+        equal(features, expected.features)
 
     with expect("no watched file changed"):
         equal(report["changed_files"], [])

@@ -79,7 +79,7 @@ Per-pool compatibility settings constrain feature enablement; they do not prove 
 | ------------------------------------------- | ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
 | Pools, VDEVs, filesystems, zvols, snapshots | OpenZFS CLI and native history                                    | Validated operations on explicit targets, no mirrored configuration tree                    |
 | Samba                                       | Saved includes, `testparm -s`, active sessions and `sharesmb`     | A dedicated include such as `/etc/samba/zino.conf` after explicit bootstrap approval        |
-| NFS                                         | Saved exports, `/var/lib/nfs/etab`, mount identity and `sharenfs` | `/etc/exports.d/zino.exports`, optionally `/etc/nfs.conf.d/zino.conf`                       |
+| NFS                                         | Saved exports, `/var/lib/nfs/etab`, mount identity and `sharenfs` | `/etc/exports.d/zino.exports`, `/etc/nfs.conf.d/zino.conf`                                  |
 | Services and schedules                      | Installed units, timers and D-Bus state                           | Dedicated `*.d/zino.conf` overrides or clearly named native units                           |
 | Kernel and ZFS module settings              | Effective settings and ordered configuration                      | Only approved fragments such as `/etc/sysctl.d/90-zino.conf` or `/etc/modprobe.d/zino.conf` |
 | Users, groups and permissions               | OS identities, ACLs and protocol status                           | Native tools with explicit policy; never rewrite account databases directly                 |

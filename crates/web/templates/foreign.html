@@ -1,0 +1,31 @@
+{% if let Some(foreign) = form.foreign %}
+<section data-section="foreign">
+  <p>
+    Something else defines this share. Zino does not change that. Remove it
+    first, then save this form. It keeps its values until you close it.
+  </p>
+  {% for (label, text) in foreign.remove %}
+  <p>{{ label }}</p>
+  <pre><code>{{ text }}</code></pre>
+  {% endfor %} {% if foreign.protects %}
+  <p role="alert">Zino's share can let in more than this one.</p>
+  {% endif %} {% if !foreign.lost.is_empty() %}
+  <table>
+    <thead>
+      <tr>
+        <th>Not taken over</th>
+        <th>Effect</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for (setting, effect) in foreign.lost %}
+      <tr>
+        <td><code>{{ setting }}</code></td>
+        <td>{{ effect }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+</section>
+{% endif %}

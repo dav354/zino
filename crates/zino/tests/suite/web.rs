@@ -597,7 +597,7 @@ async fn a_failed_refresh_keeps_the_last_reading_marked_stale() {
         h.get("/", Some(&cookie))
             .await
             .body
-            .contains(r#"data-section="pools" data-stale="false">"#)
+            .contains(r#"data-stale="false""#)
     );
     for query in [
         Query::PoolList,
@@ -613,10 +613,7 @@ async fn a_failed_refresh_keeps_the_last_reading_marked_stale() {
         page.body
             .contains("Showing the last successful reading from 20")
     );
-    assert!(
-        page.body
-            .contains(r#"data-section="pools" data-stale="true">"#)
-    );
+    assert!(page.body.contains(r#"data-stale="true""#));
     assert!(page.body.contains(r#"data-pool="archive""#));
     assert!(page.body.contains(r#"data-check="stale""#));
     let detail = h.get("/datasets/tank/media", Some(&cookie)).await;

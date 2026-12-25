@@ -26,7 +26,7 @@ impl Site {
     async fn smb_row(&self, name: &str) -> Option<Vec<String>> {
         let (_, page) = self.get("/shares").await;
         let mut rows = page.split("<tr>").map(cells);
-        rows.find(|row| row.get(2).is_some_and(|cell| cell == name))
+        rows.find(|row| row.get(1).is_some_and(|cell| cell == name))
     }
 }
 
@@ -92,12 +92,11 @@ async fn a_new_share_goes_through_form_draft_and_review() {
     assert_eq!(status, StatusCode::OK, "{done}");
     assert!(!site.drafts().await);
     let row = site.smb_row("Files").await.unwrap();
-    assert_eq!(row[1], "SMB");
     let taken = taken.replace("films", "files");
     let (status, _) = site.post("/shares/smb", &taken).await;
     assert_eq!(status, StatusCode::CONFLICT);
     assert_eq!(
-        row[4..7],
+        row[3..6],
         ["@family (read), alex (write)", "Zino", "Active"]
     );
 }
@@ -210,13 +209,19 @@ async fn a_changed_share_names_who_loses_the_connection() {
 
 #[tokio::test]
 async fn both_servers_change_in_turn_and_the_first_failure_ends_it() {
-    let smb = format!("{DOWNLOADS}&share=&name=downloads&access:kim=read");
-    let nfs = format!("{DOWNLOADS}&read=10.20.0.0/24");
+    let smb = format!("{DOWNLOADS}&share=&name=downloads&access:kim=read&guests=read");
+    let nfs = format!("{DOWNLOADS}&read=10.20.0.0/24&trust_root=on");
     let site = Site::open().await;
     site.save_smb(&smb).await;
     site.save(&nfs).await;
     let review = site.review().await;
     assert_eq!(review.matches("<pre data-difference>").count(), 2);
+    for risk in [
+        "everyone in the network can read files.",
+        "Root on a client can",
+    ] {
+        assert!(review.contains(risk), "{risk}: {review}");
+    }
     site.nas.samba(|samba| samba.rejects = Some("[downloads]"));
     let (status, page) = site.apply(&review).await;
     assert_ne!(status, StatusCode::OK);
@@ -273,4 +278,174 @@ async fn a_share_that_cannot_work_is_refused_in_the_form() {
     assert!(page.contains("sudo tee -a /etc/samba/smb.conf"), "{page}");
     // Exports need nothing from Samba.
     site.save(&format!("{DOWNLOADS}&read=*")).await;
+}
+
+#[tokio::test]
+async fn guests_versions_and_mac_clients_come_with_their_consequences() {
+    const VAULT: &str = "dataset=demo-media/vault";
+    let site = Site::open().await;
+    site.save_smb(&format!("{DOWNLOADS}&share=&name=files&access:alex=write"))
+        .await;
+    let review = site.review().await;
+    for line in ["without a password", "deleted since", "refuses", "avahi"] {
+        assert!(!review.contains(line), "{line}");
+    }
+    assert_eq!(site.apply(&review).await.0, StatusCode::OK);
+
+    let (_, form) = site.get(&format!("/shares/smb?{VAULT}")).await;
+    let pattern = "utc:daily-%Y-%m-%d";
+    assert!(
+        form.contains(&format!(r#"<option value="{pattern}">"#)),
+        "{form}"
+    );
+    assert!(form.contains("daily-%Y-%m-%d, 7 of 7 snapshots"));
+    assert!(form.contains("Every reader then also sees deleted files."));
+    assert!(!form.contains("do not open"));
+    let (_, library) = site.get("/shares/smb?dataset=demo-media/library").await;
+    assert!(library.contains(" Files in ") && library.contains(" do not open."));
+    assert!(!form.contains("never appear"));
+    let (_, form) = site
+        .get("/shares/smb?dataset=demo-media/projects/zino")
+        .await;
+    assert!(form.contains("Without a time in their name, 2 never appear."));
+
+    let all = format!(
+        "{VAULT}&share=&name=vault&access:kim=write&access:alex=read&guests=read&versions=utc:daily-%25Y-%25m-%25d&mac=on&time_machine=500"
+    );
+    let (_, text) = site.post("/shares/smb/text", &all).await;
+    for line in [
+        "guest ok = yes",
+        "shadow:format = daily-%Y-%m-%d",
+        "max size = 500G",
+    ] {
+        assert!(text.contains(line), "{line}");
+    }
+    // The other share follows, because macOS does not take a mix.
+    assert!(site.save_smb(&all).await.contains("2 changes wait"));
+    let (_, form) = site.get(&format!("/shares/smb?{VAULT}")).await;
+    for shown in [
+        r#"<option value="read" selected>"#,
+        &format!(r#"<option value="{pattern}" selected>"#),
+        r#"value="500""#,
+        "checked",
+    ] {
+        assert!(form.contains(shown), "{shown}: {form}");
+    }
+    let review = site.review().await;
+    for line in [
+        "Without a password, everyone in the network can read files.",
+        "Everyone in the network can read the files of vault without a password.",
+        "Everyone who can read vault also sees former versions of its files, and files deleted since.",
+        "Samba still refuses guests: [global] in smb.conf needs map to guest = Bad User.",
+        "lack its options: photos, music, private.",
+        "because avahi-daemon is not running.",
+        "+    vfs objects = catia fruit streams_xattr",
+        "+    vfs objects = shadow_copy2 catia fruit streams_xattr",
+    ] {
+        assert!(review.contains(line), "{line}: {review}");
+    }
+    for line in ["modules of [global]", "Guests may", "do not open"] {
+        assert!(!review.contains(line), "{line}");
+    }
+    let (status, done) = site.apply(&review).await;
+    assert_eq!(status, StatusCode::OK, "{done}");
+    let row = site.smb_row("vault").await.unwrap();
+    assert_eq!(
+        row[3],
+        "guests (read), all SMB accounts (read), kim (write)"
+    );
+    // The pattern in use is among those found, so it is offered once.
+    let (_, form) = site.get(&format!("/shares/smb?{VAULT}&share=vault")).await;
+    assert_eq!(form.matches(" of 7 snapshots").count(), 1, "{form}");
+
+    // Without the options a Time Machine target would be left alone.
+    let off = format!("{DOWNLOADS}&share=files&name=files&access:alex=write");
+    let (status, page) = site.post("/shares/smb", &off).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(page.contains("vault is a Time Machine target"), "{page}");
+    // One that ends takes nothing with it.
+    let end = site.post("/shares/smb/remove", "share=vault").await;
+    assert_eq!(end.0, StatusCode::OK);
+    assert!(site.save_smb(&off).await.contains("2 changes wait"));
+    let review = site.review().await;
+    assert!(!review.contains("lack its options"));
+    assert_eq!(site.apply(&review).await.0, StatusCode::OK);
+    assert!(!site.own_shares().unwrap().contains("fruit"));
+}
+
+#[tokio::test]
+async fn wrong_options_are_explained_in_the_form() {
+    let site = Site::open().await;
+    site.nas.samba(|samba| {
+        let global = "\tmap to guest = Bad User\n\tvfs objects = full_audit\n";
+        samba.main = samba
+            .main
+            .replacen("[global]\n", &format!("[global]\n{global}"), 1);
+    });
+    site.nas.exports(|server| server.files.avahi_runs = true);
+    let base = format!("{DOWNLOADS}&share=&name=files&access:alex=write");
+    for (more, why) in [
+        ("&mac=on&time_machine=0", "whole number of GiB"),
+        ("&mac=on&time_machine=1.5", "whole number of GiB"),
+        ("&time_machine=5", "needs the options for Mac clients"),
+        (
+            "&versions=utc:auto",
+            "no pattern for the names of snapshots",
+        ),
+    ] {
+        let (status, page) = site.post("/shares/smb", &format!("{base}{more}")).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{more}");
+        assert!(page.contains(why), "{more}: {page}");
+    }
+    for unknown in ["&mac=yes", "&versions=auto", "&guests=all", "&other=1"] {
+        let (status, _) = site.post("/shares/smb", &format!("{base}{unknown}")).await;
+        assert!(status.is_client_error(), "{unknown}");
+    }
+    // Nobody has to be named if guests may come.
+    site.save_smb(&format!(
+        "{DOWNLOADS}&share=&name=open&guests=write&mac=on&time_machine="
+    ))
+    .await;
+    let review = site.review().await;
+    for line in [
+        "everyone in the network can change files.",
+        "read and change the files of open without a password",
+        "Guests may write to the share open, but the permissions of /srv/media/downloads",
+        "no longer use the modules of [global]: full_audit.",
+    ] {
+        assert!(review.contains(line), "{line}: {review}");
+    }
+    for line in ["still refuses guests", "avahi"] {
+        assert!(!review.contains(line), "{line}");
+    }
+}
+
+#[tokio::test]
+async fn a_share_joins_a_draft_that_switches_the_options_for_mac_clients() {
+    let site = Site::open().await;
+    let files = format!("{DOWNLOADS}&share=&name=files&access:alex=write");
+    site.save_smb(&files).await;
+    site.apply(&site.review().await).await;
+    let files = files.replace("share=&", "share=files&") + "&mac=on";
+    let new = "/shares/smb?dataset=demo-media/vault";
+    assert!(!site.get(new).await.1.contains("checked"));
+    assert!(site.save_smb(&files).await.contains("One change waits"));
+    assert!(site.get(new).await.1.contains("checked"));
+    let more = "dataset=demo-media/vault&share=&name=vault&access:kim=read&mac=on";
+    assert!(site.save_smb(more).await.contains("2 changes wait"));
+    let review = site.review().await;
+    assert_eq!(review.matches("+    vfs objects = catia fruit").count(), 2);
+    assert_eq!(site.apply(&review).await.0, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn former_versions_do_not_reach_into_other_filesystems() {
+    let site = Site::open().await;
+    let share = "dataset=demo-media/library&share=&name=books&access:kim=read";
+    site.save_smb(share).await;
+    let warns = |review: String| review.contains("Former versions of files in demo-media/library/");
+    assert!(!warns(site.review().await));
+    let share = share.replace("share=&", "share=books&") + "&versions=utc:daily-%25Y-%25m-%25d";
+    site.save_smb(&share).await;
+    assert!(warns(site.review().await));
 }
