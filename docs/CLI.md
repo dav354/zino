@@ -117,13 +117,18 @@ Three options are off until chosen:
 - **Mac clients** sets options for macOS that count for all shares of Zino together. A share can then be a Time Machine target with a size limit. Macs find it by themselves if `avahi-daemon` runs.
 - **Guests** come without a password and may read, or also write. Every SMB account then gets in as well.
 
-Samba keeps its own passwords, apart from those of Linux. `--smb-users` allows setting, disabling, enabling and removing them under **Accounts**:
+Samba keeps its own passwords. Zino changes only these, but Samba can carry a change over to Linux, see the warning below. `--smb-users` allows setting, disabling, enabling and removing them under **Accounts**:
 
 ```sh
 sudo /usr/local/bin/zino helper --datasets tank/media --shares --smb-users
 ```
 
 This applies to every account for people on the host, not only to those of one dataset, and never to root or system accounts. Zino asks for the password with Apply and keeps it nowhere. An open connection outlives a disabled account and a new password.
+
+> [!WARNING]
+> With `unix password sync = yes` and a `passwd chat` that fits, whoever knows an SMB password can use `smbpasswd -r` to set the Linux password of that account. If the account may use `sudo`, `--smb-users` then leads to root. `unix password sync = no` in `[global]` of `/etc/samba/smb.conf` prevents it.
+>
+> Debian 13, Ubuntu 26.04 and Proxmox VE 9 turn the sync on, but with their own `passwd chat` Samba refused the change. It went through once that line was corrected or removed.
 
 ### Access to files
 
