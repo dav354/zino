@@ -138,7 +138,18 @@ for (const appearance of ["light", "dark"]) {
       await expect(page.locator(".chart svg").first()).toBeVisible();
       if (path === "/")
         await page.evaluate(() => {
-          document.querySelector("h1").textContent = "nas";
+          // A mask is as wide as its text, which depends on the host and on earlier tests.
+          const fixed = {
+            h1: "nas",
+            "[data-about]": "Debian",
+            '[data-field="scan"]': "7 days ago",
+          };
+          for (const [part, text] of Object.entries(fixed))
+            for (const found of document.querySelectorAll(part))
+              found.textContent = text;
+          const oneLine = new CSSStyleSheet();
+          oneLine.replaceSync(".legend { height: 1lh; overflow: hidden }");
+          document.adoptedStyleSheets.push(oneLine);
         });
       await matches(page.locator("main"), name, moving);
     }
