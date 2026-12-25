@@ -11,6 +11,7 @@ Read-only JSON and server-sent events in `serve`, with the browser's session coo
 | `GET /api/v1/history`                 | Recent journal entries                                                                                      |
 | `GET /api/v1/metrics`                 | Host load as SSE                                                                                            |
 | `GET /api/v1/metrics/history/{range}` | Averages and peaks                                                                                          |
+| `GET /api/v1/temperatures`            | Known temperatures of disks                                                                                 |
 
 A section holds `data` or a sanitized `error` such as `denied`. No stream extends the session; the visible task panel does that with `POST /api/v1/keepalive`.
 
@@ -32,3 +33,5 @@ On `GET /api/v1/events`, replace the whole list on `snapshot`, upsert by `id` on
 - `now` holds one number per charted series: `cpu` in percent, `arc` and `other` in bytes of memory, `disk_read`, `disk_write`, `net_receive` and `net_send` in bytes per second, and `busy:<disk>` in percent. The four rates also exist per device, such as `disk_read:sda`. A series without a reading is missing.
 
 `GET /api/v1/metrics/history/{range}` with `hour`, `six_hours`, `day`, `week` or `month` returns 120 averages and peaks per series; add `?devices` for all disks and interfaces, or `?devices=sda,sdb` for some. They end at `end`, in seconds since the epoch, and are `step_seconds` apart; `null` marks a gap. `mean` covers all samples in the range, or is `null` without any. `since` is the time of the first reading ([ADR 0037](decisions/0037-metric-history.md)).
+
+`GET /api/v1/temperatures` returns `celsius` by pool and disk GUID, from readings of the last ten minutes. It starts none, but waits for the end of one that a page [started](decisions/0041-smart-through-the-helper.md). A disk that sleeps or reports nothing is left out.

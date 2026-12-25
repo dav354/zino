@@ -120,7 +120,7 @@ Sign in with that account's Linux password. The page and `GET /api/v1/pools` lis
 
 With Samba or an NFS server installed, **Shares** lists every share and export of the host with its access, its state and who defined it: Zino, OpenZFS or a file of yours. The **Sharing** tab shows those of one filesystem. With [`--shares`](docs/CLI.md#nfs-exports), the helper changes SMB shares, NFS exports and who may use their files. **Accounts** shows people, groups and SMB passwords.
 
-Open a filesystem or volume to see its **Snapshots** with full names and UTC creation times. **Refresh** reads them again without a helper, even in read-only mode. If the listing fails, the page shows an error instead of an empty list.
+Open a filesystem or volume to see its **Snapshots** with full names, creation times and the space each one holds alone. **Refresh** reads them again without a helper, even in read-only mode. If the listing fails, the page shows an error instead of an empty list.
 
 With JavaScript, the dashboard's **Host load** section shows ARC size and target, CPU busy, CPU, memory and I/O pressure, and throughput per network interface and disk. It updates every 2 seconds. Rates show as unknown until two readings exist. Loopback, partitions and removable drives are omitted, and zvols are marked. Each source reports its own error. `serve` samples for as long as it runs and keeps up to a month of averages and peaks in memory; a restart starts over ([ADR 0037](docs/decisions/0037-metric-history.md)).
 
