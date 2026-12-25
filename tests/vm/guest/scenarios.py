@@ -359,7 +359,7 @@ class Lifecycle(Granted):
 
     def prepare_docs(self):
         docs = MEDIA / "docs"
-        run("zfs create tank/media/docs")
+        run("zfs create -o acltype=posix tank/media/docs")
         # Restores need a directory that alice could write herself (ADR 0025).
         shutil.chown(docs, "alice", "alice")
         (docs / "closed").mkdir()
@@ -379,6 +379,10 @@ class Lifecycle(Granted):
             (docs / name).touch()
         (docs / "privileged").chmod(0o4755)
         (docs / "link").symlink_to("/etc/passwd")
+        shared = docs / "shared"
+        shared.write_text("for one account\n")
+        shared.chmod(0o604)
+        run(["setfacl", "-m", "u:1234:rw,g:1235:-", str(shared)])
         with (docs / "huge").open("wb") as file:
             file.truncate(1073741825)
         (docs / "project").mkdir()

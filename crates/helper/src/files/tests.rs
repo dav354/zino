@@ -1,6 +1,9 @@
 use super::*;
 use std::os::unix::net::UnixStream;
 
+use rustix::fs::XattrFlags;
+use zino_core::acl::{self, Acl};
+
 fn directory(mode: u32) -> (std::path::PathBuf, File) {
     static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -223,6 +226,37 @@ fn a_restore_copies_contents_and_metadata_and_appears_only_when_published() {
 }
 
 #[test]
+fn a_copy_without_the_acl_allows_nobody_more() {
+    // The mode of the source shows the mask as the rights of the group.
+    for (group, user, named_group, mask, source, copy) in [
+        (0, 6, 7, 6, 0o664, 0o604),
+        (6, 6, 7, 4, 0o644, 0o644),
+        (4, 6, 7, 7, 0o674, 0o644),
+        // The account may be one of the group or of the others, the named group of the others.
+        (6, 0, 7, 7, 0o674, 0o600),
+        (6, 6, 2, 7, 0o674, 0o620),
+    ] {
+        let tree = Tree::new();
+        let report = tree.snapshot(REPORT);
+        let acl = Acl {
+            group,
+            mask: Some(mask),
+            users: [(1234, user)].into(),
+            groups: [(1235, named_group)].into(),
+        };
+        let value = acl.encode(0o604);
+        rustix::fs::setxattr(&report, acl::ACCESS, &value, XattrFlags::empty()).unwrap();
+        assert_eq!(report.metadata().unwrap().mode() & 0o777, source);
+        assert_eq!(tree.check(REPORT).unwrap().mode, copy, "as reviewed");
+        tree.stage(soon()).unwrap().publish(&|| true).unwrap();
+        let restored = tree.live("dir/restored.txt");
+        assert_eq!(restored.metadata().unwrap().mode() & 0o7777, copy);
+        let left = rustix::fs::getxattr(&restored, acl::ACCESS, &mut [0; 64]);
+        assert_eq!(left, Err(Errno::NODATA));
+    }
+}
+
+#[test]
 fn a_copy_longer_than_one_buffer_is_complete() {
     let tree = Tree::new();
     let long: Vec<u8> = (0..300_000_u32).map(|n| (n % 251) as u8).collect();
@@ -352,7 +386,8 @@ fn a_copy_with_any_other_metadata_is_not_the_reviewed_file() {
     let tree = Tree::new();
     let meta = tree.snapshot(REPORT).metadata().unwrap();
     let facts = tree.check(REPORT).unwrap();
-    assert!(verify_metadata(&meta, &facts));
+    let mode = meta.mode() & 0o7777;
+    assert!(verify_metadata(&meta, mode, &facts));
     type Edit = fn(&mut FileFacts);
     let edits: [(&str, Edit); 6] = [
         ("size", |f| f.bytes += 1),
@@ -365,7 +400,7 @@ fn a_copy_with_any_other_metadata_is_not_the_reviewed_file() {
     for (field, edit) in edits {
         let mut other = facts.clone();
         edit(&mut other);
-        assert!(!verify_metadata(&meta, &other), "{field}");
+        assert!(!verify_metadata(&meta, mode, &other), "{field}");
     }
 }
 

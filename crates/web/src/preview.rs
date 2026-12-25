@@ -524,7 +524,7 @@ fn explain(work: &Work) -> String {
         Work::Key(plan) => keys::explain(plan).into(),
         Work::Mountpoint(_) => "Programs that use the old path no longer find the files. If one still uses them, nothing moves.".into(),
         Work::Destructive(plan) => destructive::explain(plan),
-        Work::Restore(_) => "The helper verifies the copy and only then creates the new name. An existing file is never replaced. Owner, group, mode and modification time are kept; extended attributes, ACLs and sparse regions are not preserved.".into(),
+        Work::Restore(_) => "The helper verifies the copy and only then creates the new name. An existing file is never replaced. Owner, group, mode and modification time are kept; extended attributes, ACLs and sparse regions are not preserved. If the file has an ACL, the mode above is reduced so that nobody gets more than the ACL allowed.".into(),
         Work::Clone(_) => "The clone is writable and shares blocks with its origin snapshot. The origin cannot be destroyed while the clone depends on it. If the pool already has feature@livelist enabled, cloning activates it; older OpenZFS may then refuse a read-write import.".into(),
         Work::Snapshot(_) => "Snapshots keep the blocks that later writes replace or delete, so their space grows as the data changes. One native command creates all of them or none.".into(),
         Work::Files(review) => review.explain().into(),

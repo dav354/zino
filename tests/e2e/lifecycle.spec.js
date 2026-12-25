@@ -89,10 +89,17 @@ async function restore(page) {
     "Done: restore remove-me as remove-me.restored",
   );
   await expect(page.locator("main")).toContainText("verified 13 bytes");
+
+  // Its mode shows the mask instead of the group, and an ACL denies a group what others get.
+  await previewRestore(page, "shared", "shared.restored");
+  await expect(page.locator("ul[data-state]")).toContainText("mode 0600");
+  await page.getByRole("button", { name: "Apply" }).click();
+  await done(page, "restore shared as shared.restored");
   const root = step("observe").restored;
   expect(root.copy).toBe("saved report\n");
   expect(root.race).toBe("not replaced\n");
   expect(root.copy_stat).toBe(root.snapshot_stat);
+  expect(root.shared).toEqual(["664", "600"]);
 }
 
 async function withoutHelper(page) {
