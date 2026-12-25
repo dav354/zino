@@ -1,0 +1,99 @@
+//! Temperatures of disks through the helper, read while somebody looks (ADR 0041).
+
+use std::collections::BTreeMap;
+use std::path::Path;
+use std::sync::Mutex;
+use std::time::Duration;
+
+use tokio::sync::watch;
+use tokio::time::Instant;
+
+use super::Access;
+use super::disk::smart;
+use crate::locked;
+use zino_core::smart::Smart;
+
+/// How long a reading counts, also one without a value.
+const FRESH: Duration = Duration::from_secs(600);
+
+#[derive(Default)]
+pub(crate) struct Temperatures {
+    /// In °C by the GUID of the disk; `None` if it sleeps or reports nothing.
+    known: Mutex<BTreeMap<u64, (Instant, Option<u64>)>>,
+    /// Held while disks are read, one after the other.
+    reading: tokio::sync::Mutex<()>,
+    /// Readings that started and did not end yet.
+    open: watch::Sender<usize>,
+}
+
+impl Temperatures {
+    pub(crate) fn keep(&self, guid: u64, smart: &Smart) {
+        let celsius = match smart {
+            Smart::Report(report) => report.celsius,
+            _ => None,
+        };
+        locked(&self.known).insert(guid, (Instant::now(), celsius));
+    }
+
+    /// Whether the disk was asked lately, and what it said.
+    pub(crate) fn of(&self, guid: u64) -> Option<Option<u64>> {
+        let known = locked(&self.known);
+        let (at, celsius) = known.get(&guid)?;
+        (at.elapsed() < FRESH).then_some(*celsius)
+    }
+
+    /// Announce a [`Self::read`], so that nobody finds [`Self::settled`] before it begins.
+    pub(crate) fn announce(&self) {
+        self.open.send_modify(|open| *open += 1);
+    }
+
+    /// Ask the disks that nobody asked lately.
+    pub(crate) async fn read(&self, socket: &Path, disks: Vec<(String, u64)>) {
+        self.ask(socket, disks).await;
+        self.open.send_modify(|open| *open -= 1);
+    }
+
+    async fn ask(&self, socket: &Path, disks: Vec<(String, u64)>) {
+        let _turn = self.reading.lock().await;
+        for (pool, guid) in disks {
+            if self.of(guid).is_some() {
+                continue;
+            }
+            match smart(Some(socket), &pool, guid).await {
+                Ok(smart) => self.keep(guid, &smart),
+                // This disk does not answer; the next one may.
+                Err(Access::Refused(_)) => self.keep(guid, &Smart::Unsupported),
+                // Without a helper no disk does.
+                Err(_) => return,
+            }
+        }
+    }
+
+    /// Wait for the readings in progress.
+    pub(crate) async fn settled(&self) {
+        let _ = self.open.subscribe().wait_for(|open| *open == 0).await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use zino_core::smart::Report;
+
+    #[tokio::test(start_paused = true)]
+    async fn a_reading_counts_for_ten_minutes() {
+        let known = Temperatures::default();
+        let report = Report {
+            celsius: Some(36),
+            ..Report::default()
+        };
+        known.keep(1, &Smart::Report(Box::new(report)));
+        known.keep(2, &Smart::Asleep);
+        tokio::time::advance(Duration::from_secs(599)).await;
+        assert_eq!(known.of(1), Some(Some(36)));
+        assert_eq!(known.of(2), Some(None));
+        assert_eq!(known.of(3), None);
+        tokio::time::advance(Duration::from_secs(1)).await;
+        assert_eq!((known.of(1), known.of(2)), (None, None));
+    }
+}

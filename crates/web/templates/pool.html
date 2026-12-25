@@ -1,50 +1,82 @@
 {% extends "layout.html" %} {% block main %}
-<div class="title">
-  {{ icon|safe }}
-  <h1>{{ name }}</h1>
-  {% if let Some(row) = summary %}
-  <span class="state {{ row.class }}">{{ row.health }}</span>
-  {% endif %}
+<div class="head">
+  <div class="title">
+    {{ icon|safe }}
+    <h1>{{ name }}</h1>
+    {% if let Some(row) = summary %}
+    <span class="state {{ row.class }}">{{ row.health }}</span>
+    {% endif %}
+  </div>
+  {% if !actions.is_empty() %}
+  <div data-controls>{% include "toolbar.html" %}</div>
+  {% endif %} {% include "seen.html" %}
 </div>
-{% if !actions.is_empty() %}
-<div data-controls>{% include "toolbar.html" %}</div>
-{% endif %}
-<ul class="hint" data-maintenance-state>
-  {% for (line, class) in state %}
-  <li class="{{ class }}">{{ line }}</li>
-  {% endfor %}
-</ul>
-{% if let Some(text) = checkpoint %}
+{% if let Some(row) = summary %} {% if !trouble.is_empty() %}
+<p class="problem" data-problem>
+  <strong>{{ row.name }} is {{ row.health }}</strong>
+  <span>{{ trouble }}</span>
+</p>
+{% endif %} {% endif %} {% if let Some(text) = checkpoint %}
 <p class="problem" data-checkpoint>
   <strong>Checkpoint</strong> <span>{{ text }}</span>
 </p>
 {% endif %} {% if let Some(note) = summary_note %}
 <p role="alert">{{ note }}</p>
-{% endif %} {% if let Some(row) = summary %}
-<figure class="space" data-pool="{{ row.name }}" data-guid="{{ row.guid }}">
-  <figcaption>
-    <strong data-bytes="{{ row.allocated_bytes }}">{{ row.allocated }}</strong>
-    of <span data-bytes="{{ row.size_bytes }}">{{ row.size }}</span> allocated,
-    {{ row.percent }} %,
-    <span data-bytes="{{ row.free_bytes }}">{{ row.free }}</span>
-    free
-  </figcaption>
-  <svg viewBox="0 0 1000 10" preserveAspectRatio="none" aria-hidden="true">
-    <rect class="available" width="1000" height="10" />
-    <rect
-      class="data"
-      data-full="{{ row.full }}"
-      width="{{ row.share }}"
-      height="10"
-    />
-  </svg>
-</figure>
 {% endif %}
-<h2>Devices</h2>
+<div class="pair">
+  <section>
+    <h2>Overview</h2>
+    <dl class="facts" data-maintenance-state>
+      {% if let Some(row) = summary %}
+      <dt>Allocated</dt>
+      <dd class="space" data-pool="{{ row.name }}" data-guid="{{ row.guid }}">
+        <span data-bytes="{{ row.allocated_bytes }}">{{ row.allocated }}</span>
+        of <span data-bytes="{{ row.size_bytes }}">{{ row.size }}</span>, {{
+        row.percent }} %,
+        <span data-bytes="{{ row.free_bytes }}">{{ row.free }}</span> free
+        <svg
+          viewBox="0 0 1000 10"
+          preserveAspectRatio="none"
+          aria-hidden="true"
+        >
+          <rect class="available" width="1000" height="10" />
+          <rect
+            class="data"
+            data-full="{{ row.full }}"
+            width="{{ row.share }}"
+            height="10"
+          />
+        </svg>
+      </dd>
+      {% endif %} {% for (label, text, class) in facts %}
+      <dt>{{ label }}</dt>
+      <dd class="{{ class }}">{{ text }}</dd>
+      {% endfor %}
+    </dl>
+  </section>
+  {% if let Some(drives) = drives %}
+  <section
+    aria-label="Load"
+    data-metrics="pool"
+    data-disks="{{ drives }}"
+    data-stale="true"
+  >
+    {% include "load.html" %}
+  </section>
+  {% endif %}
+</div>
+<div class="heading">
+  <h2>Devices</h2>
+  {% if !rows.is_empty() %}
+  <span class="muted"
+    >{{ count }}<span data-celsius="{{ name }}">{{ celsius }}</span></span
+  >
+  {% endif %}
+</div>
 {% if let Some(note) = topology_note %}
 <p role="alert">{{ note }}</p>
-{% endif %} {% if !rows.is_empty() %}
-<div class="groups {% if many %}many{% endif %}">
+{% endif %} {% if !rows.is_empty() %} {% if many %}
+<div class="groups">
   {% for group in groups %}
   <figure>
     <figcaption>
@@ -58,49 +90,66 @@
         {% if let Some(href) = disk.href %}<a href="{{ href }}"
           >{{ disk.shown }}</a
         >{% else %}<span>{{ disk.shown }}</span>{% endif %} {% if disk.class !=
-        "ok" %}<small>{{ disk.state }}</small> {% else if !many %}{% if let
-        Some((_, size)) = disk.size %}<small>{{ size }}</small>{% endif %}{%
-        endif %}
+        "ok" %}<small>{{ disk.state }}</small>{% endif %}
       </li>
       {% endfor %}
     </ul>
   </figure>
   {% endfor %}
 </div>
-<table data-sortable data-section="topology">
+{% endif %}
+<table data-sortable data-section="topology" data-temperatures="{{ reading }}">
   <thead>
     <tr>
       <th>Device</th>
-      <th class="model">Model</th>
-      <th>Serial number</th>
+      <th>Model, serial number</th>
       <th class="num">Size</th>
       <th>State</th>
-      <th class="activity">Activity, last hour</th>
-      <th class="num">Busy now</th>
-      <th>Errors</th>
+      <th class="num">Temp.</th>
+      <th class="activity">Busy, last hour</th>
+      <th class="num">Now</th>
+      <th class="num" title="Read, write and checksum errors">
+        Errors R / W / C
+      </th>
     </tr>
   </thead>
   <tbody>
     {% for vdev in rows %}
     <tr data-vdev="{{ vdev.name }}">
       <td data-depth="{{ vdev.depth }}" title="{{ vdev.name }}">
-        {% if let Some(open) = vdev.open %}<span data-fold="{{ open }}"
+        {% if let Some(icon) = vdev.icon %}<span class="{{ vdev.class }}"
+          >{{ icon|safe }}</span
+        >{% endif %} {% if let Some(open) = vdev.open %}<span
+          data-fold="{{ open }}"
           >{{ vdev.shown }}</span
         >{% else if let Some(href) = vdev.href %}<a href="{{ href }}"
           >{{ vdev.shown }}</a
         >{% else %}{{ vdev.shown }}{% endif %}
         <span class="muted">{{ vdev.role }}</span>
+        {% if vdev.icon.is_some() %}<span class="visually-hidden"
+          >{{ vdev.kind }}</span
+        >{% endif %}
       </td>
       <td class="model {% if vdev.icon.is_none() %}muted{% endif %}">
-        {{ vdev.model }}
+        {{ vdev.model }} <span class="muted">{{ vdev.serial }}</span>
       </td>
-      <td class="serial">{{ vdev.serial }}</td>
       {% if let Some((bytes, size)) = vdev.size %}
       <td class="num" data-bytes="{{ bytes }}">{{ size }}</td>
       {% else %}
       <td></td>
       {% endif %}
-      <td class="{{ vdev.class }}">{{ vdev.state }}</td>
+      <td>
+        <span class="{{ vdev.class }}">{{ vdev.state }}</span>{% if let
+        Some(state) = vdev.redundancy %},
+        <span
+          class="{% if state.class.is_empty() %}muted{% endif %} {{ state.class }}"
+          data-redundancy
+          >{{ state.text }}</span
+        >{% endif %}
+      </td>
+      <td class="num" data-celsius="{{ name }}/{{ vdev.guid }}">
+        {% if let Some(celsius) = vdev.celsius %}{{ celsius }} °C{% endif %}
+      </td>
       <td class="activity">
         {% if let Some(path) = vdev.activity %}
         <svg
@@ -113,37 +162,33 @@
         {% endif %}
       </td>
       <td class="num">{% if let Some(now) = vdev.now %}{{ now }}{% endif %}</td>
-      <td class="{% if vdev.failing %}bad{% endif %}">
+      <td class="num {% if vdev.failing %}bad{% endif %}">
         {% if let Some(errors) = vdev.errors %}{{ errors }}{% endif %}
       </td>
     </tr>
     {% endfor %}
   </tbody>
 </table>
-{% endif %} {% if let Some(href) = root_dataset %}
-<h2>Datasets</h2>
-{% if !children.is_empty() %} {% include "children.html" %} {% endif %}
-<p><a href="{{ href }}">Root dataset properties</a></p>
-{% endif %}
-<h2>Features</h2>
-{% if let Some(note) = features_note %}
+{% endif %} {% if let Some(note) = features_note %}
 <p role="alert">{{ note }}</p>
 {% endif %}
-<dl>
-  {% if let Some(row) = summary %}
-  <dt>GUID</dt>
-  <dd>{{ row.guid }}</dd>
-  {% endif %} {% if let Some(value) = compatibility %}
-  <dt>compatibility</dt>
-  <dd>{{ value }}</dd>
-  {% endif %} {% if let Some(value) = imported_readonly %}
-  <dt>readonly</dt>
-  <dd>{{ value }}</dd>
-  {% endif %}
-</dl>
-{% if !flags.is_empty() %}
-<details>
-  <summary>Feature flags</summary>
+<details class="fold">
+  <summary>Properties and feature flags</summary>
+  <dl>
+    {% if let Some(row) = summary %}
+    <dt>GUID</dt>
+    <dd>{{ row.guid }}</dd>
+    {% endif %} {% if let Some(value) = compatibility %}
+    <dt>compatibility</dt>
+    <dd>{{ value }}</dd>
+    {% endif %} {% if let Some(value) = imported_readonly %}
+    <dt>readonly</dt>
+    <dd>{{ value }}</dd>
+    {% endif %}
+  </dl>
+  {% if let Some(href) = root_dataset %}
+  <p><a href="{{ href }}">Root dataset properties</a></p>
+  {% endif %} {% if !flags.is_empty() %}
   <table data-sortable data-section="features">
     <thead>
       <tr>
@@ -166,5 +211,6 @@
       <em>active</em> means the feature affects the on-disk format.</small
     >
   </p>
+  {% endif %}
 </details>
-{% endif %} {% endblock %}
+{% endblock %}

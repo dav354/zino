@@ -1,5 +1,8 @@
 {% extends "layout.html" %} {% block main %}
-<h1>History</h1>
+<div class="head">
+  <h1>History</h1>
+  {% include "seen.html" %}
+</div>
 <p>
   ZED events and scrub or TRIM unit messages from the system journal, newest
   first. The journal does not name who started the work.
@@ -19,7 +22,7 @@
   <tbody>
     {% for row in rows %}
     <tr data-source="{{ row.source }}">
-      <td>{{ row.time }}</td>
+      <td>{{ row.time|safe }}</td>
       <td>{{ row.source }}</td>
       <td>{{ row.subject }}</td>
       <td>{{ row.message }}</td>

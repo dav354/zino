@@ -51,7 +51,7 @@ async fn the_pool_page_offers_only_what_the_state_allows() {
     }
     assert!(!page.contains("Start scrub"));
     assert!(page.contains(r#"action="/pools/tank/maintenance""#));
-    assert!(page.contains(">Scrub: running, "));
+    assert!(page.contains(r#"<dd class="">running, "#));
     let row = page
         .split_once("data-task=\"")
         .unwrap()
@@ -79,18 +79,19 @@ async fn a_finished_scrub_says_when_how_long_and_how_many_errors() {
             scan["errors"] = errors.into();
         });
         let cookie = session(&lab.router).await;
-        let ended = "2026-12-17T04:00:00Z, 5 h 33 min";
+        let now = std::time::UNIX_EPOCH.elapsed().unwrap().as_secs();
+        let ago = zino_core::format::ago(now, 1_797_480_000);
         for (uri, expected) in [
-            (
-                "/",
-                format!(r#"class="{class}">Scrub finished 2026-12-17, 5 h 33 min, {told}<"#),
-            ),
+            ("/", format!(r#"class="{class}">{ago}, {told}<"#)),
             (
                 "/pools/tank",
-                format!(r#"class="{class}">Scrub: finished {ended}, {told}<"#),
+                format!(r#"class="{class}">{ago}, 5 h 33 min, {told}<"#),
             ),
             ("/tasks", format!(">{state}<")),
-            ("/tasks", format!(">{ended}, {told}<")),
+            (
+                "/tasks",
+                format!(">2026-12-17 04:00:00 UTC</time>, 5 h 33 min, {told}<"),
+            ),
         ] {
             let (_, page) = text(&lab.router, uri, Some(&cookie)).await;
             assert!(page.contains(&expected), "{expected}: {page}");
@@ -451,9 +452,10 @@ async fn the_terminal_shows_the_same_maintenance_preview_and_refusal() {
 async fn data_errors_offer_a_scrub_of_the_damaged_files() {
     let lab = start("idle", Some(false));
     let cookie = session(&lab.router).await;
+    const FOUND: &str = r#"<dd class="bad">found</dd>"#;
     let button = r#"value="scrub.errors""#;
     let (_, page) = text(&lab.router, "/pools/tank", Some(&cookie)).await;
-    assert!(!page.contains(button) && !page.contains("Data errors"));
+    assert!(!page.contains(button) && !page.contains(FOUND));
 
     let lab = start("idle", Some(false));
     lab.recorder.edit(Query::TaskStatus, |doc| {
@@ -461,10 +463,7 @@ async fn data_errors_offer_a_scrub_of_the_damaged_files() {
     });
     let cookie = session(&lab.router).await;
     let (_, page) = text(&lab.router, "/pools/tank", Some(&cookie)).await;
-    assert!(
-        page.contains(button) && page.contains("Data errors: found"),
-        "{page}"
-    );
+    assert!(page.contains(button) && page.contains(FOUND), "{page}");
     // A second server reads at once; the first one keeps its sample for ten seconds.
     lab.recorder.edit(
         Query::TaskStatus,

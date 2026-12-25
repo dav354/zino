@@ -27,7 +27,7 @@
         data-state="{{ task.state }}"
         data-stale="{{ task.stale }}"
       >
-        <td data-field="started">{{ task.started }}</td>
+        <td data-field="started">{{ task.started|safe }}</td>
         <td data-field="kind">{{ task.kind }}</td>
         <td data-field="target">{{ task.target }}</td>
         <td>
@@ -41,7 +41,11 @@
             >{{ task.state }}{% if task.errors %} with errors{% endif %}{% if
             task.stale %} (stale){% endif %}</span
           >
-          <span data-field="progress">{{ task.progress }}</span>
+          <span data-field="progress"
+            >{% if let Some(ended) = task.ended %}{{ ended|safe }}{% if
+            !task.progress.is_empty() %}, {% endif %}{% endif %}{{ task.progress
+            }}</span
+          >
           {% if task.active %}<span class="muted"
             >rate <span data-field="rate">{{ task.rate }}</span>, time left
             <span data-field="remaining">{{ task.remaining }}</span></span

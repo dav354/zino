@@ -1,4 +1,4 @@
-// Load charts on the dashboard: averages, peaks and the current values.
+// Load charts of the host, a pool or a disk, and the temperatures of disks.
 "use strict";
 
 (() => {
@@ -8,76 +8,86 @@
   const unknown = "unknown";
   const rate = (v) => (v == null ? unknown : `${iec(v)}/s`);
   const percent = (v) => (v == null ? unknown : `${v.toFixed(1)} %`);
+  const celsius = (v) => `${v} °C`;
   const failed = (e) => `unavailable (${String(e).replaceAll("_", " ")})`;
   // Each source carries data or its own error.
   const part = (section, show) =>
     section.error ? failed(section.error) : show(section.data);
+  const errors = (section) => (section.error ? [failed(section.error)] : []);
   const pressure = (p) =>
-    `Pressure ${part(p, (d) => percent(d.some_avg10_percent))}`;
+    `pressure ${part(p, (d) => percent(d.some_avg10_percent))}`;
 
-  // `mirror` draws the second series downwards; `stack` puts it on the first.
-  const charts = [
-    {
-      name: "CPU",
-      series: [["cpu", "Busy"]],
-      format: percent,
-      top: () => 100,
-      notes: (s) => [
-        ...(s.cpu.error ? [failed(s.cpu.error)] : []),
-        pressure(s.pressure.cpu),
-      ],
-    },
-    {
-      name: "Memory",
-      series: [
-        ["arc", "ARC"],
-        ["other", "Other use"],
-      ],
-      stack: true,
-      format: iec,
-      top: (s) => s.memory.data?.total_bytes,
-      limit: (s) => s.arc.data?.max_bytes,
-      notes: (s) => [
-        part(
-          s.memory,
-          (d) => `${iec(d.available_bytes)} of ${iec(d.total_bytes)} free`,
-        ),
-        `ARC limit ${part(s.arc, (d) => iec(d.max_bytes))}`,
-        ...(s.arc.data?.hit_percent == null
-          ? []
-          : [`ARC hits ${percent(s.arc.data.hit_percent)}`]),
-        pressure(s.pressure.memory),
-      ],
-    },
-    {
-      name: "Disks",
-      series: [
-        ["disk_read", "Read"],
-        ["disk_write", "Write"],
-      ],
-      mirror: true,
-      format: rate,
-      devices: "disks",
-      noun: "disk",
-      extra: ["busy", "Busy", percent],
-      notes: (s) => [
-        ...(s.disks.error ? [failed(s.disks.error)] : []),
-        pressure(s.pressure.io),
-      ],
-    },
-    {
-      name: "Network",
-      series: [
-        ["net_receive", "Receive"],
-        ["net_send", "Send"],
-      ],
-      mirror: true,
-      format: rate,
-      devices: "network",
-      noun: "interface",
-      notes: (s) => (s.network.error ? [failed(s.network.error)] : []),
-    },
-  ];
+  const disks = {
+    series: [
+      ["disk_read", "Read"],
+      ["disk_write", "Write"],
+    ],
+    format: rate,
+    devices: "disks",
+    noun: "disk",
+    extra: ["busy", "Busy", percent],
+  };
+  // What each page shows. `stack` puts the second series on the first.
+  const pages = {
+    host: [
+      {
+        name: "CPU",
+        series: [["cpu", "Busy"]],
+        format: percent,
+        top: () => 100,
+        notes: (s) => [...errors(s.cpu), pressure(s.pressure.cpu)],
+      },
+      {
+        name: "Memory",
+        series: [
+          ["arc", "ARC"],
+          ["other", "Other"],
+        ],
+        stack: true,
+        format: iec,
+        top: (s) => s.memory.data?.total_bytes,
+        limit: (s) => s.arc.data?.max_bytes,
+        notes: (s) => [
+          part(s.memory, (d) => `${iec(d.available_bytes)} free`),
+          ...(s.arc.error ? [`ARC ${failed(s.arc.error)}`] : []),
+          ...(s.arc.data?.hit_percent == null
+            ? []
+            : [`ARC hits ${percent(s.arc.data.hit_percent)}`]),
+          // A host with enough memory has none.
+          ...(s.pressure.memory.data?.some_avg10_percent === 0
+            ? []
+            : [pressure(s.pressure.memory)]),
+        ],
+      },
+      {
+        ...disks,
+        name: "Disks",
+        notes: (s) => [...errors(s.disks), pressure(s.pressure.io)],
+      },
+      {
+        name: "Network",
+        series: [
+          ["net_receive", "Receive"],
+          ["net_send", "Send"],
+        ],
+        format: rate,
+        devices: "network",
+        noun: "interface",
+        notes: (s) => errors(s.network),
+      },
+    ],
+    pool: [{ ...disks, name: "Throughput", notes: (s) => errors(s.disks) }],
+    disk: [
+      {
+        name: "Busy",
+        series: [["busy", "Busy"]],
+        format: percent,
+        top: () => 100,
+        notes: (s) => errors(s.disks),
+      },
+      { ...disks, name: "Throughput", devices: null, notes: () => [] },
+    ],
+  };
 
   const svg = (name, attributes, text) => {
     const element = document.createElementNS(
@@ -90,7 +100,18 @@
     if (text != null) element.textContent = text;
     return element;
   };
+  const element = (name, className, text = "") => {
+    const made = document.createElement(name);
+    made.className = className;
+    made.textContent = text;
+    return made;
+  };
   const known = (values) => values.filter((v) => v != null);
+  // Devices without a reading are left out; without any the sum is unknown.
+  const sum = (values) => {
+    const all = known(values);
+    return all.length ? all.reduce((a, b) => a + b, 0) : null;
+  };
   // The next power of two leaves the scale still while a rate moves. The floor of 4 KiB/s
   // keeps an idle link flat.
   const scale = (value) => {
@@ -100,10 +121,12 @@
   };
 
   // Times follow the browser's clock and time zone.
-  const pad = (n) => String(n).padStart(2, "0");
-  const clock = (d) => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  const clock = (d) =>
+    [d.getHours(), d.getMinutes()]
+      .map((n) => String(n).padStart(2, "0"))
+      .join(":");
   const day = (d) =>
-    d.toLocaleDateString("en", { day: "numeric", month: "short" });
+    d.toLocaleDateString("en-GB", { day: "numeric", month: "short" });
   const every = {
     hour: 600,
     six_hours: 3600,
@@ -141,10 +164,69 @@
     return path;
   };
 
+  const LEFT = 68;
+  const ABOVE = 6;
+  const AXIS = 18;
+  // An empty chart of `count` values between `bottom` and `top`. `time` says when a value was
+  // measured, and `every` how many seconds lie between two marks.
+  const axes = ({ width, height, count, top, bottom, ...o }) => {
+    const x = (i) => (LEFT + (i / (count - 1)) * (width - LEFT - 1)).toFixed(1);
+    const y = (v) =>
+      (ABOVE + ((top - v) / (top - bottom)) * (height - AXIS - ABOVE)).toFixed(
+        1,
+      );
+    const picture = svg("svg", {
+      viewBox: `0 0 ${width} ${height}`,
+      height,
+      role: "img",
+      "aria-label": o.label,
+    });
+    let previous = null;
+    for (let i = 0; i < count; i += 1) {
+      const at = o.time(i);
+      const local = at.getTime() / 1000 - at.getTimezoneOffset() * 60;
+      const mark = Math.floor(local / o.every);
+      if (previous != null && mark !== previous) {
+        picture.append(
+          svg("line", { x1: x(i), x2: x(i), y1: ABOVE, y2: height - AXIS }),
+        );
+        if (x(i) < width - 16) {
+          picture.append(
+            svg(
+              "text",
+              { x: x(i), y: height - 3, "text-anchor": "middle" },
+              o.every >= 86400 ? day(at) : clock(at),
+            ),
+          );
+        }
+      }
+      previous = mark;
+    }
+    for (const v of [top, (top + bottom) / 2, bottom]) {
+      picture.append(
+        svg("line", {
+          x1: LEFT,
+          x2: width,
+          y1: y(v),
+          y2: y(v),
+          class: v === Math.max(bottom, 0) ? "zero" : "grid",
+        }),
+        svg(
+          "text",
+          { x: LEFT - 6, y: Number(y(v)) + 4, "text-anchor": "end" },
+          v === 0 ? "0" : o.format(Math.abs(v)).replace(".0", ""),
+        ),
+      );
+    }
+    return { picture, x, y };
+  };
+
+  // Each part of the page has its charts and, with `data-disks`, the disks they are about.
   const start = (box) => {
     const status = box.querySelector("[data-metrics-status]");
     const place = box.querySelector("[data-charts]");
     const ranges = box.querySelector(".segments");
+    const only = box.dataset.disks?.split(" ");
     const classes = ["first", "second"];
     let range = "hour";
     try {
@@ -159,11 +241,11 @@
     let shown = range;
     let failure = null;
     const describe = () => {
-      let text = "Line: average. Shading: peak.";
+      let text = "";
       // The empty part before the first reading is no outage.
       if (history?.since > history?.end - 120 * history?.step_seconds) {
         const first = new Date(history.since * 1000);
-        text += ` Measured since ${day(first)}, ${clock(first)}.`;
+        text = `Measured since ${day(first)}, ${clock(first)}.`;
       }
       status.textContent = failure ?? text;
     };
@@ -175,24 +257,37 @@
     } catch {
       // See above.
     }
-    const strips = charts.map((chart, i) => {
-      const strip = document.createElement("div");
-      strip.className = "strip";
+    const strips = pages[box.dataset.metrics].map((chart) => {
+      const strip = element("div", "strip");
       strip.dataset.chart = chart.name;
-      const side = document.createElement("div");
-      const label = document.createElement("div");
-      const plot = document.createElement("div");
-      plot.className = "chart";
+      const legend = element("div", "legend");
+      const stamp = element("span", "muted");
+      const values = chart.series.map(([name, title], k) => {
+        const value = document.createElement("b");
+        value.dataset.series = name;
+        const key = element("span", `key ${classes[k]}`, `${title} `);
+        key.append(value);
+        return [key, value];
+      });
+      const more = element("span", "more");
+      const notes = document.createElement("span");
+      more.append(notes);
+      legend.append(
+        element("strong", "", chart.name),
+        stamp,
+        ...values.map(([key]) => key),
+        more,
+      );
+      const plot = element("div", "chart");
       const table = document.createElement("table");
-      side.append(label);
-      strip.append(side, plot, table);
+      strip.append(legend, plot, table);
       place.append(strip);
-      const last = i === charts.length - 1;
-      const made = { chart, label, plot, table, last, chosen: new Map() };
-      if (chart.devices) {
-        const button = document.createElement("button");
+      const made = { chart, stamp, notes, plot, table, chosen: new Map() };
+      made.values = values.map(([, value]) => value);
+      // One disk needs no list of itself.
+      if (chart.devices && only?.length !== 1) {
+        const button = element("button", "disclose");
         button.type = "button";
-        button.className = "disclose";
         button.hidden = true;
         button.ariaExpanded = String(open.includes(chart.name));
         button.addEventListener("click", () => {
@@ -206,7 +301,7 @@
           draw(made);
           if (isOpen(made)) load();
         });
-        side.append(button);
+        more.append(button);
         made.button = button;
       }
       return made;
@@ -218,7 +313,9 @@
     const list = (strip) => {
       const { chart, chosen, button } = strip;
       if (!button) return [];
-      const rows = sample[chart.devices].data ?? [];
+      const rows = (sample[chart.devices].data ?? []).filter(
+        (d) => !only || only.includes(d.name),
+      );
       const real = rows.filter((d) => d.hardware);
       const all =
         chart.devices === "disks" && real.length
@@ -235,183 +332,121 @@
     };
 
     // Rows stay while their values change, so that a focused name keeps the focus.
-    const legend = (strip, devices, at, stamp, average) => {
+    const listDevices = (strip, devices, at, value) => {
       const { chart, chosen, table } = strip;
+      const columns = [
+        ...chart.series.map(([name, title], k) => [
+          name,
+          `${title} ${"↑↓"[k]}`,
+          chart.format,
+        ]),
+        ...(chart.extra ? [chart.extra] : []),
+      ];
       const names = devices.map((d) => d.name).join("\n");
       if (table.dataset.names !== names) {
         table.dataset.names = names;
         const head = document.createElement("tr");
         for (const text of [
-          "",
-          ...chart.series.map(([, title]) => title),
-          ...(chart.extra ? [chart.extra[1]] : []),
+          chart.noun[0].toUpperCase() + chart.noun.slice(1),
+          ...columns.map(([, title]) => title),
         ]) {
-          const th = document.createElement("th");
-          if (text) th.className = "num";
-          th.textContent = text;
-          head.append(th);
+          head.append(element("th", head.children.length ? "num" : "", text));
         }
-        const rows = ["", ...devices.map((d) => d.name)].map((name) => {
+        const rows = devices.map(({ name }) => {
           const row = document.createElement("tr");
+          row.dataset.device = name;
+          const button = document.createElement("button");
+          button.type = "button";
+          button.addEventListener("click", () => {
+            chosen.set(name, button.ariaPressed !== "true");
+            draw(strip);
+          });
+          const point = (to) => () => {
+            strip.focus = to;
+            draw(strip);
+          };
+          row.addEventListener("pointerenter", point(name));
+          row.addEventListener("pointerleave", point(null));
           const key = document.createElement("th");
-          if (name) {
-            row.dataset.device = name;
-            const button = document.createElement("button");
-            button.type = "button";
-            button.addEventListener("click", () => {
-              chosen.set(name, button.ariaPressed !== "true");
-              draw(strip);
-            });
-            const point = (to) => () => {
-              strip.focus = to;
-              draw(strip);
-            };
-            row.addEventListener("pointerenter", point(name));
-            row.addEventListener("pointerleave", point(null));
-            key.append(button);
-          } else key.textContent = "Total";
+          key.append(button);
           row.append(key);
-          for (let i = 1; i < head.children.length; i += 1) {
-            row.insertCell().className = "num";
-          }
+          for (const _ of columns) row.insertCell().className = "num";
           return row;
         });
         table.replaceChildren(head, ...rows);
       }
-      const [head, total, ...rows] = table.rows;
-      head.cells[0].textContent = stamp;
-      const value = (name) =>
-        at == null ? sample.now[name] : average(name)[at];
-      const put = (row, suffix) => {
-        const series = [
-          ...chart.series.map(([name]) => [name, chart.format]),
-          ...(chart.extra && suffix ? [[chart.extra[0], chart.extra[2]]] : []),
-        ];
-        series.forEach(([name, format], i) => {
-          const v = value(name + suffix);
-          row.cells[i + 1].textContent = v == null ? "no data" : format(v);
-        });
-      };
-      put(total, "");
+      const [, ...rows] = table.rows;
       devices.forEach((device, i) => {
         const button = rows[i].cells[0].firstChild;
         button.className = `key ${device.color}`;
         button.textContent = device.name;
         button.ariaPressed = String(device.shown);
-        put(rows[i], `:${device.name}`);
+        columns.forEach(([name, , format], k) => {
+          const v = value(`${name}:${device.name}`, at);
+          rows[i].cells[k + 1].textContent = v == null ? "no data" : format(v);
+        });
       });
     };
 
     const draw = (strip) => {
-      const { chart, label, plot, table, last } = strip;
+      const { chart, plot, table, stamp, notes, values } = strip;
       if (!sample || !history) return;
-      const title = document.createElement("strong");
-      title.textContent = chart.name;
-      label.replaceChildren(
-        title,
-        ...chart.notes(sample).map((text) => {
-          const small = document.createElement("small");
-          small.textContent = text;
-          return small;
-        }),
-      );
-
       const { end, step_seconds: step } = history;
       const count = 120;
       const empty = Array(count).fill(null);
       const devices = list(strip);
       const split = devices.length > 0;
       const averageOf = (name) => history.series[name]?.average ?? empty;
-      const average = chart.series.map(([name]) => averageOf(name));
-      const peak = chart.series.map(
-        ([name]) => history.series[name]?.peak ?? empty,
-      );
+      const sources = (name) => only?.map((disk) => `${name}:${disk}`);
+      const average = chart.series.map(([name]) => {
+        const all = sources(name)?.map(averageOf);
+        return all
+          ? empty.map((_, i) => sum(all.map((v) => v[i])))
+          : averageOf(name);
+      });
+      // The peaks of several disks need not fall together, so their sum has none.
+      const peak = chart.series.map(([name]) => {
+        const all = sources(name) ?? [name];
+        return (all.length === 1 && history.series[all[0]]?.peak) || empty;
+      });
+      const highest = Math.max(...known(peak.flat()));
+      notes.textContent = [
+        ...(Number.isFinite(highest) && !chart.stack
+          ? [`peak ${chart.format(highest)}`]
+          : []),
+        ...chart.notes(sample),
+      ].join(" · ");
+
       const parts = devices
         .filter((d) => d.shown)
         .flatMap((d) =>
           chart.series.map(([name], k) => ({
             class: `${d.color} average`,
             dim: strip.focus != null && strip.focus !== d.name,
+            // The second series runs downwards, as both have the color of the device.
             values: averageOf(`${name}:${d.name}`).map((v) =>
               v == null || k === 0 ? v : -v,
             ),
           })),
         );
-      const width = plot.clientWidth;
-      const axis = last ? 18 : 2;
-      const height = (split ? 208 : chart.mirror ? 136 : 104) + axis;
-      const left = 68;
-      const above = 6;
+      const all = split ? parts.map((p) => p.values) : [...average, ...peak];
       const top =
         chart.top?.(sample) ??
-        scale(
-          Math.max(
-            0,
-            ...known((split ? parts.map((p) => p.values) : peak).flat()).map(
-              Math.abs,
-            ),
-          ),
-        );
-      // Little traffic downwards needs little room; both halves keep one scale.
-      const below = Math.max(
-        top / 4,
-        scale(Math.max(0, ...known(peak.at(-1)))),
-      );
-      const bottom = !chart.mirror ? 0 : split ? -top : -below;
-      const x = (i) =>
-        (left + (i / (count - 1)) * (width - left - 1)).toFixed(1);
-      const y = (v) =>
-        (
-          above +
-          ((top - v) / (top - bottom)) * (height - axis - above)
-        ).toFixed(1);
+        scale(Math.max(0, ...known(all.flat()).map(Math.abs)));
       const time = (i) => new Date((end - (count - 1 - i) * step) * 1000);
-
-      const picture = svg("svg", {
-        viewBox: `0 0 ${width} ${height}`,
+      const width = plot.clientWidth;
+      const height = split ? 226 : 150;
+      const { picture, x, y } = axes({
+        width,
         height,
-        role: "img",
-        "aria-label": `${chart.name} load over time`,
+        count,
+        top,
+        bottom: split ? -top : 0,
+        time,
+        every: every[shown],
+        format: chart.format,
+        label: `${chart.name} load over time`,
       });
-      let previous = null;
-      for (let i = 0; i < count; i += 1) {
-        const at = time(i);
-        const local = at.getTime() / 1000 - at.getTimezoneOffset() * 60;
-        const mark = Math.floor(local / every[shown]);
-        if (previous != null && mark !== previous) {
-          picture.append(
-            svg("line", { x1: x(i), x2: x(i), y1: above, y2: height - axis }),
-          );
-          if (last && x(i) < width - 16) {
-            const text =
-              shown === "week" || shown === "month" ? day(at) : clock(at);
-            picture.append(
-              svg(
-                "text",
-                { x: x(i), y: height - 3, "text-anchor": "middle" },
-                text,
-              ),
-            );
-          }
-        }
-        previous = mark;
-      }
-      for (const v of chart.mirror ? [top, 0, bottom] : [top, top / 2, 0]) {
-        picture.append(
-          svg("line", {
-            x1: left,
-            x2: width,
-            y1: y(v),
-            y2: y(v),
-            class: v === 0 ? "zero" : "grid",
-          }),
-          svg(
-            "text",
-            { x: left - 6, y: Number(y(v)) + 4, "text-anchor": "end" },
-            v === 0 ? "0" : chart.format(Math.abs(v)).replace(".0", ""),
-          ),
-        );
-      }
       for (const part of parts) {
         const d = lines(part.values, x, y);
         picture.append(
@@ -420,17 +455,14 @@
       }
       let base = empty.map(() => 0);
       (split ? [] : average).forEach((values, k) => {
-        const sign = chart.mirror && k === 1 ? -1 : 1;
         const line = values.map((v, i) =>
-          v == null || base[i] == null ? null : base[i] + sign * v,
+          v == null || base[i] == null ? null : base[i] + v,
         );
         const from = base.map((v, i) => (line[i] == null ? null : v));
         const paths = [["area", band(from, line, x, y)]];
-        // Peaks of stacked series need not fall together, so only the table has them.
-        if (!chart.stack) {
-          const high = peak[k].map((v) => (v == null ? null : sign * v));
-          paths.push(["peak", band(line, high, x, y)]);
-        }
+        // Peaks of stacked series need not fall together either.
+        if (!chart.stack && known(peak[k]).length)
+          paths.push(["peak", band(line, peak[k], x, y)]);
         paths.push(["average", lines(line, x, y)]);
         for (const [name, d] of paths) {
           picture.append(svg("path", { class: `${classes[k]} ${name}`, d }));
@@ -439,24 +471,25 @@
       });
       const limit = chart.limit?.(sample);
       if (limit && limit < top) {
+        const at = Number(y(limit));
         picture.append(
-          svg("line", {
-            x1: left,
-            x2: width,
-            y1: y(limit),
-            y2: y(limit),
-            class: "limit",
-          }),
+          svg("line", { x1: LEFT, x2: width, y1: at, y2: at, class: "limit" }),
+          svg(
+            "text",
+            { x: width - 2, y: at - 4, "text-anchor": "end" },
+            `${chart.series[0][1]} limit ${chart.format(limit)}`,
+          ),
         );
       }
-      const cursor = svg("line", { y1: 0, y2: height - axis, class: "cursor" });
+      const cursor = svg("line", { y1: 0, y2: height - AXIS, class: "cursor" });
       plot.replaceChildren(picture);
 
-      const show = (v) => (v == null ? "no data" : chart.format(v));
-      const stamp = (d) =>
+      const when = (d) =>
         shown === "hour" || shown === "six_hours"
           ? clock(d)
           : `${day(d)} ${clock(d)}`;
+      const value = (name, at) =>
+        at == null ? sample.now[name] : averageOf(name)[at];
       // Moving the crosshair changes only the cursor and the selected readings.
       let previousPoint;
       strip.point = () => {
@@ -469,47 +502,18 @@
           cursor.setAttribute("x2", x(at));
           if (!cursor.isConnected) picture.append(cursor);
         }
-        const when = at == null ? "Now" : stamp(time(at));
-        if (split) return legend(strip, devices, at, when, averageOf);
-        table.rows[0].cells[1].textContent = when;
+        stamp.textContent = at == null ? "" : when(time(at));
         chart.series.forEach(([name], k) => {
-          table.rows[k + 1].cells[1].textContent = show(
-            at == null ? sample.now[name] : average[k][at],
-          );
+          const names = sources(name) ?? [name];
+          const v = sum(names.map((name) => value(name, at)));
+          values[k].textContent = v == null ? "no data" : chart.format(v);
         });
+        if (split) listDevices(strip, devices, at, value);
       };
-      if (split) return strip.point();
-      delete table.dataset.names;
-      const head = document.createElement("tr");
-      for (const text of ["", "Now", "Average", "Peak"]) {
-        const th = document.createElement(text ? "th" : "td");
-        if (text) th.className = "num";
-        th.textContent = text;
-        head.append(th);
+      if (!split) {
+        delete table.dataset.names;
+        table.replaceChildren();
       }
-      const rows = chart.series.map(([name, title], k) => {
-        const row = document.createElement("tr");
-        row.dataset.series = name;
-        const key = document.createElement("th");
-        const swatch = document.createElement("span");
-        swatch.className = `key ${classes[k]}`;
-        swatch.textContent = title;
-        key.append(swatch);
-        row.append(key);
-        const peaks = known(peak[k]);
-        for (const value of [
-          null,
-          history.series[name]?.mean,
-          peaks.length ? Math.max(...peaks) : null,
-        ]) {
-          const td = document.createElement("td");
-          td.className = "num";
-          td.textContent = show(value);
-          row.append(td);
-        }
-        return row;
-      });
-      table.replaceChildren(head, ...rows);
       strip.point();
     };
     const drawAll = () => strips.forEach(draw);
@@ -518,7 +522,8 @@
     const load = async () => {
       const current = ++request;
       const wanted = range;
-      const devices = strips.some(isOpen) ? "?devices" : "";
+      let devices = strips.some(isOpen) ? "?devices" : "";
+      if (only) devices = `?devices=${only.join()}`;
       try {
         const response = await fetch(
           `/api/v1/metrics/history/${wanted}${devices}`,
@@ -568,11 +573,9 @@
     place.addEventListener("pointermove", (event) => {
       const plot = event.target.closest(".chart");
       const area = plot?.getBoundingClientRect();
+      const inside = area?.width - LEFT - 1;
       hover = area
-        ? Math.max(
-            0,
-            Math.min(1, (event.clientX - area.left - 68) / (area.width - 69)),
-          )
+        ? Math.max(0, Math.min(1, (event.clientX - area.left - LEFT) / inside))
         : null;
       strips.forEach((s) => s.point?.());
     });
@@ -603,7 +606,9 @@
       });
       source.addEventListener("error", () => {
         box.dataset.stale = "true";
-        const stale = observed ? ` Values from ${observed} are stale.` : "";
+        const stale = observed
+          ? ` Values from ${zino.time(new Date(observed))} are stale.`
+          : "";
         status.textContent =
           source.readyState === EventSource.CLOSED
             ? `Updates stopped. Reload the page to sign in again.${stale}`
@@ -626,9 +631,66 @@
     };
   };
 
+  // Values that were missing when the page was made follow once they are read.
+  const temperatures = async () => {
+    const table = document.querySelector('[data-temperatures="true"]');
+    if (!table) return;
+    table.dataset.temperatures = "false";
+    try {
+      const response = await fetch("/api/v1/temperatures", {
+        headers: { Accept: "application/json" },
+      });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const pools = (await response.json()).celsius;
+      for (const place of document.querySelectorAll("[data-celsius]")) {
+        const [pool, disk] = place.dataset.celsius.split("/");
+        const all = Object.values(pools[pool] ?? {});
+        const values = disk ? known([pools[pool]?.[disk]]) : all;
+        const ends = new Set([Math.min(...values), Math.max(...values)]);
+        place.textContent = values.length ? `${[...ends].join(" to ")} °C` : "";
+      }
+    } catch (error) {
+      console.warn("Could not load the temperatures.", error);
+    }
+  };
+
+  // What a disk recorded itself.
+  const record = () => {
+    const plot = document.querySelector("[data-record]");
+    if (!plot) return;
+    const values = plot.dataset.record
+      .split(" ")
+      .map((v) => (v === "-" ? null : Number(v)));
+    const step = Number(plot.dataset.minutes) * 60;
+    const span = step * values.length;
+    const end = Date.parse(plot.dataset.end);
+    const draw = () => {
+      if (!plot.clientWidth) return;
+      const { picture, x, y } = axes({
+        width: plot.clientWidth,
+        height: 150,
+        count: values.length,
+        // Round tens around all values.
+        top: Math.ceil((Math.max(...known(values)) + 1) / 10) * 10,
+        bottom: Math.floor(Math.min(...known(values)) / 10) * 10,
+        time: (i) => new Date(end - (values.length - 1 - i) * step * 1000),
+        every: Object.values(every).find((s) => span / s < 9) ?? 30 * 86400,
+        format: celsius,
+        label: "Temperature over time",
+      });
+      picture.append(
+        svg("path", { class: "first average", d: lines(values, x, y) }),
+      );
+      plot.replaceChildren(picture);
+    };
+    const resized = new ResizeObserver(draw);
+    resized.observe(plot);
+  };
+
   // The dashboard may arrive with a swap and leave with the next one.
   let current = null;
   const attach = () => {
+    temperatures();
     const box = document.querySelector("[data-metrics]");
     if (box === current) return;
     stop?.();
@@ -637,4 +699,5 @@
   };
   document.addEventListener("htmx:afterSwap", attach);
   attach();
+  record();
 })();

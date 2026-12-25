@@ -13,6 +13,7 @@ mod shares;
 
 use std::collections::BTreeMap;
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -43,6 +44,8 @@ const MIB: u64 = 1 << 20;
 
 pub struct Nas {
     state: Mutex<State>,
+    /// How often a disk was read.
+    smart: AtomicUsize,
     started: Instant,
 }
 
@@ -278,6 +281,7 @@ impl Root for Nas {
     }
 
     async fn smart(&self, path: String) -> Run {
+        self.smart.fetch_add(1, Ordering::Relaxed);
         smart(&path)
     }
 
@@ -332,6 +336,10 @@ impl Nas {
         let nas = Self::default();
         nas.state().drives = true;
         nas
+    }
+
+    pub fn smart_reads(&self) -> usize {
+        self.smart.load(Ordering::Relaxed)
     }
 
     pub fn trouble(&self, trouble: Trouble) {
@@ -433,6 +441,7 @@ impl Default for Nas {
         seed(&mut state);
         Self {
             state: Mutex::new(state),
+            smart: AtomicUsize::new(0),
             started: Instant::now(),
         }
     }

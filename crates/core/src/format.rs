@@ -25,6 +25,23 @@ pub fn duration(secs: u64) -> String {
     }
 }
 
+/// Seconds since 1970; 0 for a clock that is set before.
+pub fn unix(time: SystemTime) -> u64 {
+    time.duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
+}
+
+/// How long before `now` something was, in its largest unit.
+pub fn ago(now: u64, then: u64) -> String {
+    match now.saturating_sub(then) {
+        0..60 => "just now".into(),
+        secs @ 60..3600 => format!("{} min ago", secs / 60),
+        secs @ 3600..86400 => format!("{} h ago", secs / 3600),
+        secs => format!("{} ago", plural(secs / 86400, "day")),
+    }
+}
+
 /// Binary units with one decimal, e.g. `960.0 MiB`.
 pub fn iec(bytes: u64) -> String {
     const UNITS: [&str; 6] = ["KiB", "MiB", "GiB", "TiB", "PiB", "EiB"];
@@ -126,6 +143,24 @@ pub(crate) fn decimal_string<S: Serializer>(value: &u64, serializer: S) -> Resul
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    #[test]
+    fn the_time_since_something_uses_its_largest_unit() {
+        for (secs, text) in [
+            (0, "just now"),
+            (59, "just now"),
+            (60, "1 min ago"),
+            (3599, "59 min ago"),
+            (3600, "1 h ago"),
+            (86399, "23 h ago"),
+            (86400, "1 day ago"),
+            (7 * 86400, "7 days ago"),
+        ] {
+            assert_eq!(ago(1_797_480_000, 1_797_480_000 - secs), text);
+        }
+        // A clock that was set back.
+        assert_eq!(ago(5, 9), "just now");
+    }
 
     #[test]
     fn binary_units() {

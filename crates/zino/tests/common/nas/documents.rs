@@ -88,6 +88,7 @@ impl State {
                     "createtxg": snapshot.txg.to_string(),
                     "properties": {
                         "guid": plain(snapshot.guid),
+                        "used": plain(snapshot.used),
                         "creation": plain(snapshot.created),
                         "clones": plain(clones),
                         "userrefs": plain(snapshot.holds),
@@ -376,7 +377,9 @@ impl State {
             // Nothing in this NAS has files.
             Query::Diff { .. } => success(Vec::new()),
             Query::PoolFeatures => features(self.trouble.physical_rewrite, self.drives),
-            Query::Snapshots(name) => document("zfs list", "datasets", self.snapshots(name, false)),
+            Query::Snapshots(name) | Query::SnapshotSpace(name) => {
+                document("zfs list", "datasets", self.snapshots(name, false))
+            }
             Query::SnapshotTree(name) => {
                 document("zfs list", "datasets", self.snapshots(name, true))
             }

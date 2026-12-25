@@ -82,12 +82,11 @@ test("tables sort by value and return to the original order", async ({
   expect(await names()).toEqual(["mirror-0", "sdf", "sde"]);
   await heading.click();
   expect(await names()).toEqual(original);
-  // 12.0 TiB is more than 8.0 TiB, although "8" sorts after "1".
   await page.goto("/");
-  await page.getByRole("button", { name: "Size" }).click();
+  await page.getByRole("button", { name: "Free" }).click();
   const pools = page.locator("main tr[data-pool]");
   await expect(pools.first()).toHaveAttribute("data-pool", "demo-media");
-  await page.getByRole("button", { name: "Size" }).click();
+  await page.getByRole("button", { name: "Free" }).click();
   await expect(pools.first()).toHaveAttribute("data-pool", "demo-backup");
 });
 
@@ -223,5 +222,23 @@ test("the tab icon is readable in light and dark tabs", async ({ page }) => {
       return drawn.reduce((sum, v) => sum + v, 0) / drawn.length;
     }, href);
     expect(brightness < 128, scheme).toBe(dark);
+  }
+});
+
+test("times are local, with the exact time at hand", async ({ browser }) => {
+  for (const javaScriptEnabled of [true, false]) {
+    const context = await browser.newContext({
+      javaScriptEnabled,
+      timezoneId: "Asia/Tokyo",
+    });
+    const page = await context.newPage();
+    await page.goto(`${photosPath}?tab=snapshots`);
+    const time = page.locator('[data-section="snapshots"] time').first();
+    await expect(time).toHaveAttribute("datetime", "2026-12-18T00:00:00Z");
+    await expect(time).toHaveAttribute("title", "2026-12-18 00:00:00 UTC");
+    await expect(time).toHaveText(
+      javaScriptEnabled ? /^18 Dec( 2026)? 09:00$/ : "2026-12-18 00:00:00 UTC",
+    );
+    await context.close();
   }
 });

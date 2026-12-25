@@ -1,29 +1,32 @@
 {% extends "layout.html" %} {% block main %}
-<h1>Accounts</h1>
-{% if changes %}
-<div class="toolbar" role="group" aria-label="New">
-  <a
-    class="button"
-    id="new-account"
-    href="/accounts/change?action=create_account"
-    aria-haspopup="dialog"
-    hx-boost="true"
-    hx-target="#dialog-body"
-    hx-push-url="false"
-    >Create account…</a
-  >
-  <a
-    class="button"
-    id="new-group"
-    href="/accounts/change?action=create_group"
-    aria-haspopup="dialog"
-    hx-boost="true"
-    hx-target="#dialog-body"
-    hx-push-url="false"
-    >Create group…</a
-  >
+<div class="head">
+  <h1>Accounts</h1>
+  {% if changes %}
+  <div class="toolbar" role="group" aria-label="New">
+    <a
+      class="button"
+      id="new-account"
+      href="/accounts/change?action=create_account"
+      aria-haspopup="dialog"
+      hx-boost="true"
+      hx-target="#dialog-body"
+      hx-push-url="false"
+      >Create account…</a
+    >
+    <a
+      class="button"
+      id="new-group"
+      href="/accounts/change?action=create_group"
+      aria-haspopup="dialog"
+      hx-boost="true"
+      hx-target="#dialog-body"
+      hx-push-url="false"
+      >Create group…</a
+    >
+  </div>
+  {% endif %} {% include "seen.html" %}
 </div>
-{% endif %} {% for note in notes %}
+{% for note in notes %}
 <p class="hint">{{ note }}</p>
 {% endfor %} {% if people.is_empty() %}
 <p>This host has no accounts for people.</p>
@@ -32,7 +35,7 @@
   <thead>
     <tr>
       <th>Account</th>
-      <th>Number</th>
+      <th>ID</th>
       <th>Groups</th>
       {% if smb %}
       <th>SMB</th>
@@ -45,7 +48,7 @@
     {% for row in people %}
     <tr>
       <td>{{ row.name }}</td>
-      <td>{{ row.uid }}</td>
+      <td class="muted">{{ row.uid }}</td>
       <td>{{ row.groups }}</td>
       {% if let Some(smb) = row.smb %}
       <td class="{{ smb.state.class }}">{{ smb.state.text }}</td>
@@ -102,7 +105,7 @@
   <thead>
     <tr>
       <th>Group</th>
-      <th>Number</th>
+      <th>ID</th>
       <th>Members</th>
       {% if changes %}
       <th data-unsorted><span class="visually-hidden">Actions</span></th>
@@ -113,7 +116,7 @@
     {% for row in groups %}
     <tr>
       <td>{{ row.name }}</td>
-      <td>{{ row.gid }}</td>
+      <td class="muted">{{ row.gid }}</td>
       <td>{{ row.members }}</td>
       {% if changes %}
       <td class="actions">

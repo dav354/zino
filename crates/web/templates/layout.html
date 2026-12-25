@@ -83,22 +83,14 @@
             <button type="submit">Discard</button>
           </form>
         </div>
-        {% endif %}
-        <div class="context">
-          {% if !frame.crumbs.is_empty() %}
-          <ol aria-label="Path">
-            {% for crumb in frame.crumbs %}
-            <li><a href="{{ crumb.href }}">{{ crumb.label }}</a></li>
-            {% endfor %}
-          </ol>
-          {% endif %}
-          <p>
-            Observed
-            <time datetime="{{ frame.observed }}">{{ frame.observed }}</time>
-            <a href="{{ frame.path }}">Refresh</a>
-          </p>
-        </div>
-        {% endif %} {% block main %}{% endblock %} {% if !frame.dialog() %}
+        {% endif %} {% if !frame.crumbs.is_empty() %}
+        <ol class="path" aria-label="Path">
+          {% for crumb in frame.crumbs %}
+          <li><a href="{{ crumb.href }}">{{ crumb.label }}</a></li>
+          {% endfor %}
+        </ol>
+        {% endif %} {% endif %} {% block main %}{% endblock %} {% if
+        !frame.dialog() %}
       </main>
       {% endif %} {% if frame.page() %}
     </div>

@@ -39,6 +39,40 @@ pub fn effective_uid() -> u32 {
     rustix::process::geteuid().as_raw()
 }
 
+/// What runs here, as far as the files of the system say it.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct About {
+    /// Such as `Debian GNU/Linux 13 (trixie)`.
+    pub system: Option<String>,
+    pub kernel: Option<String>,
+    /// Seconds since the start.
+    pub up: Option<u64>,
+}
+
+impl About {
+    /// These files are small and in memory or on the system disk.
+    pub fn read() -> Self {
+        let text = |path| std::fs::read_to_string(path).ok();
+        Self::parse(
+            text("/etc/os-release"),
+            text("/proc/sys/kernel/osrelease"),
+            text("/proc/uptime"),
+        )
+    }
+
+    fn parse(release: Option<String>, kernel: Option<String>, uptime: Option<String>) -> Self {
+        let system = release.and_then(|text| {
+            let name = text.lines().find_map(|l| l.strip_prefix("PRETTY_NAME="))?;
+            Some(name.trim_matches(['"', '\'']).to_owned())
+        });
+        Self {
+            system,
+            kernel: kernel.map(|text| text.trim().to_owned()),
+            up: uptime.and_then(|text| text.split('.').next()?.parse().ok()),
+        }
+    }
+}
+
 /// A crash must not write a password or passphrase to disk.
 pub fn keep_out_of_core_dumps() {
     let none = Rlimit {
@@ -419,6 +453,29 @@ mod tests {
         let shell = Path::new("/bin/sh");
         let ended = on_files(shell, &args, &dir, dir.as_fd(), true, stop).await;
         assert_eq!(ended.unwrap().code, Some(7));
+    }
+
+    #[test]
+    fn the_host_says_only_what_its_files_say() {
+        let text = |text: &str| Some(text.to_owned());
+        let release =
+            "ID=debian\nPRETTY_NAME=\"Debian GNU/Linux 13 (trixie)\"\nVERSION_ID=\"13\"\n";
+        assert_eq!(
+            About::parse(
+                text(release),
+                text("6.12.57+deb13\n"),
+                text("3542405.31 1.2\n")
+            ),
+            About {
+                system: text("Debian GNU/Linux 13 (trixie)"),
+                kernel: text("6.12.57+deb13"),
+                up: Some(3_542_405),
+            }
+        );
+        assert_eq!(
+            About::parse(text("ID=x\n"), None, text("soon")),
+            About::default()
+        );
     }
 
     #[test]

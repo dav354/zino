@@ -2,14 +2,14 @@
 
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
-use std::time::{Duration, UNIX_EPOCH};
+use std::time::SystemTime;
 
 use askama::Template;
 use axum::http::StatusCode;
 use axum::response::Response;
 
-use super::{Control, page, unreadable};
-use zino_core::format::{duration, iec, plural, rfc3339};
+use super::{Control, Moment, page, unreadable};
+use zino_core::format::{ago, duration, iec, plural, unix};
 use zino_core::maintenance::Op;
 use zino_core::task::{self, Kind, Operation, Origin, State, Task};
 use zino_core::zpool::ReadError;
@@ -38,6 +38,7 @@ pub(crate) fn tasks(panel: Panel) -> Response {
 
 pub(super) struct TaskRow {
     pub(super) id: String,
+    /// Markup, as a known time is an element.
     pub(super) started: String,
     pub(super) origin: String,
     /// Who did it, where Zino knows; empty otherwise.
@@ -45,10 +46,13 @@ pub(super) struct TaskRow {
     pub(super) target: String,
     pub(super) kind: String,
     pub(super) progress: String,
-    /// When finished work ended; empty for all other.
-    pub(super) ended: String,
-    /// How long finished work took and how many errors it found.
-    result: String,
+    /// When finished work ended.
+    pub(super) ended: Option<Moment>,
+    ended_at: Option<u64>,
+    /// How long finished work took; empty for all other.
+    took: String,
+    /// How many errors it found, as far as that is known.
+    found: String,
     /// The share done, and whether errors were found by now.
     percent: String,
     pub(super) errors: bool,
@@ -65,12 +69,8 @@ pub(super) struct TaskRow {
 
 pub(super) const UNKNOWN: &str = "unknown";
 
-fn time(secs: u64) -> String {
-    rfc3339(UNIX_EPOCH + Duration::from_secs(secs))
-}
-
 fn started(at: Option<u64>) -> String {
-    at.map_or(UNKNOWN.into(), time)
+    at.map_or(UNKNOWN.into(), |at| Moment::from(at).to_string())
 }
 
 /// The parts that are known, e.g. `5 h 33 min, no errors`.
@@ -97,7 +97,6 @@ impl TaskRow {
             0 => UNKNOWN.into(),
             total => format!("{percent} ({} of {})", iec(task.done_bytes), iec(total)),
         };
-        let ended = task.ended_at.map_or(String::new(), time);
         let took = task.ended_at.zip(task.started_at);
         let took = took.map_or(String::new(), |(end, start)| {
             duration(end.saturating_sub(start))
@@ -108,10 +107,9 @@ impl TaskRow {
             Some(count) => plural(count, "error"),
             None => String::new(),
         };
-        let result = joined([&took, &errors]);
         let progress = match task.state {
-            State::Completed => joined([&ended, &result]),
-            _ => joined([&done, &ended, &result]),
+            State::Completed => joined([&took, &errors]),
+            _ => joined([&done, &took, &errors]),
         };
         Self {
             id: task.id.clone(),
@@ -126,8 +124,10 @@ impl TaskRow {
             target: task.pool.clone(),
             kind: kind_name(task.kind).into(),
             progress,
-            ended,
-            result,
+            ended: task.ended_at.map(Moment::from),
+            ended_at: task.ended_at,
+            took,
+            found: errors,
             percent,
             errors: task.errors.is_some_and(|count| count > 0),
             guid: task.pool_guid.to_string(),
@@ -164,13 +164,25 @@ impl TaskRow {
         }
     }
 
-    /// What became of the work, e.g. `finished 2026-12-17, 5 h 33 min, no errors`.
-    /// `ended` says when, as exactly as there is room for.
-    pub(super) fn outcome(&self, ended: &str) -> String {
+    /// What became of the work, e.g. `7 days ago, no errors` or `running, 64.0 %, 2 h 3 min left`.
+    /// `detailed` adds how long finished work took.
+    pub(super) fn outcome(&self, now: SystemTime, detailed: bool) -> String {
+        let ended = self
+            .ended_at
+            .map(|at| ago(unix(now), at))
+            .unwrap_or_default();
+        let took = if detailed { self.took.as_str() } else { "" };
         match self.state {
-            "completed" => joined([&format!("finished {ended}"), &self.result]),
-            "cancelled" => joined([&format!("cancelled {ended}"), &self.result]),
-            state => joined([state, &self.percent, &self.result]),
+            "completed" => joined([&ended, took, &self.found]),
+            "cancelled" => joined([format!("cancelled {ended}").trim_end(), took, &self.found]),
+            state => joined([state, &self.percent, &self.left(), &self.found]),
+        }
+    }
+
+    fn left(&self) -> String {
+        match self.remaining.as_str() {
+            "" | UNKNOWN => String::new(),
+            time => format!("{time} left"),
         }
     }
 }
@@ -197,8 +209,10 @@ impl From<&Operation> for TaskRow {
             target: operation.target.clone(),
             kind: brief(&operation.label, &operation.target),
             progress: operation.note.clone(),
-            ended: String::new(),
-            result: String::new(),
+            ended: None,
+            ended_at: None,
+            took: String::new(),
+            found: String::new(),
             percent: String::new(),
             errors: false,
             guid: String::new(),

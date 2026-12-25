@@ -346,6 +346,19 @@ pub fn snapshots(
     })
 }
 
+/// The bytes that only one snapshot holds, by the full name of each.
+pub fn snapshot_space(
+    capture: Capture<'_>,
+    dataset: &str,
+) -> Result<BTreeMap<String, u64>, ReadError> {
+    decode(capture, "zfs list", |record, _| {
+        if record.snapshot_name()?.dataset.as_str() != dataset {
+            return Err(ReadError::InconsistentIdentity);
+        }
+        decimal(record.value("used")?)
+    })
+}
+
 pub fn snapshot_guids(
     capture: Capture<'_>,
     dataset: &str,

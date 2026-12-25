@@ -1,16 +1,19 @@
 {% extends "layout.html" %} {% block main %}
-<h1>Shares</h1>
-{% if restart %}
-<form
-  class="toolbar"
-  method="post"
-  action="/shares/restart-nfs"
-  hx-boost="true"
-  hx-target="#dialog-body"
-  hx-push-url="false"
->
-  <button type="submit" id="action-restart-nfs" aria-haspopup="dialog">
-    Restart NFS server…
-  </button>
-</form>
-{% endif %} {{ shares|safe }} {% endblock %}
+<div class="head">
+  <h1>Shares</h1>
+  {% if restart %}
+  <form
+    class="toolbar"
+    method="post"
+    action="/shares/restart-nfs"
+    hx-boost="true"
+    hx-target="#dialog-body"
+    hx-push-url="false"
+  >
+    <button type="submit" id="action-restart-nfs" aria-haspopup="dialog">
+      Restart NFS server…
+    </button>
+  </form>
+  {% endif %} {% include "seen.html" %}
+</div>
+{{ shares|safe }} {% endblock %}

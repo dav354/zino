@@ -84,6 +84,8 @@ pub enum Query {
     Snapshots(String),
     /// Snapshots of this dataset and every descendant.
     SnapshotTree(String),
+    /// The bytes that only one snapshot of this dataset holds, for each of them.
+    SnapshotSpace(String),
     /// Snapshot identities, ordering, holds, clones and deferred deletion.
     SnapshotState {
         anchor: String,
@@ -130,6 +132,7 @@ impl Query {
             | Self::Dependencies(_)
             | Self::Snapshots(_)
             | Self::SnapshotTree(_)
+            | Self::SnapshotSpace(_)
             | Self::SnapshotState { .. }
             | Self::Bookmarks(_)
             | Self::Diff { .. }
@@ -217,6 +220,20 @@ impl Query {
                     "-d",
                     "1",
                     DEPENDENCIES,
+                    "--",
+                    name,
+                ];
+            }
+            Self::SnapshotSpace(name) => {
+                return vec![
+                    "list",
+                    "-jp",
+                    "-t",
+                    "snapshot",
+                    "-o",
+                    "name,guid,used",
+                    "-d",
+                    "1",
                     "--",
                     name,
                 ];

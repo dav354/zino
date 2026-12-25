@@ -159,6 +159,11 @@ test("the disk pages show what smartctl reads as root", async ({ page }) => {
     .toContain("nvme0n1");
   const devices = page.locator('[data-section="topology"]');
   const health = page.locator('[data-section="health"]');
+  const sda = page.getByRole("link", { name: "sda", exact: true });
+  // The page shows it without a visit to the disk.
+  await expect(devices.locator("tr").filter({ has: sda })).toContainText(
+    `${read("sda").temperature.current} °C`,
+  );
   await devices.getByRole("link", { name: "sda", exact: true }).click();
   await expect(page.locator("h1")).toHaveText("sda");
   await expect(page.locator("main")).toContainText("serial number zino-ata");
@@ -186,7 +191,7 @@ test("a pool with data errors offers a scrub of the damaged files", async ({
       await page.goto("/pools/worn");
       return page.locator("[data-maintenance-state]").textContent();
     })
-    .toContain("Data errors: found");
+    .toMatch(/Data errors\s+found/);
   await page.getByRole("button", button).click();
   await expect(page.locator("[data-command]")).toHaveText(
     "/usr/sbin/zpool scrub -e -- worn",

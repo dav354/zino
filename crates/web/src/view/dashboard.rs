@@ -1,23 +1,22 @@
-//! The dashboard: what needs attention, the pools and the largest datasets.
+//! The dashboard: the host, what needs attention and the pools.
 
-use std::cmp::Reverse;
 use std::collections::BTreeMap;
-use std::time::{Duration, UNIX_EPOCH};
+use std::time::SystemTime;
 
 use askama::Template;
 use axum::http::StatusCode;
 use axum::response::Response;
 
-use super::nav::{Branch, health, nav};
+use super::nav::{Branch, State, health, nav};
 use super::panel::SCANS;
-use super::pool::{Disks, Names, names};
-use super::{Frame, href, page, reading};
+use super::pool::{Disks, Heat, Names, collect_leaves, names};
+use super::{Frame, href, page, reading, redundancy};
 use crate::messages::explain;
-use zino_core::dataset::Dataset;
 use zino_core::discovery::{Discovery, Topology, Vdev};
-use zino_core::format::{iec, rfc3339};
+use zino_core::format::{ago, duration, iec, plural, unix};
 use zino_core::task::{self};
 use zino_core::zpool::{PoolSummary, ReadError};
+use zino_system::host::About;
 
 pub(super) struct Check {
     pub(super) label: &'static str,
@@ -42,10 +41,9 @@ pub(super) struct Problem {
 }
 
 /// Why an existing checkpoint matters.
-pub(super) fn checkpoint_text(checkpoint: &task::Checkpoint) -> String {
-    let since = checkpoint.since.map_or(String::new(), |secs| {
-        let at = rfc3339(UNIX_EPOCH + Duration::from_secs(secs));
-        format!("Exists since {at}. ")
+pub(super) fn checkpoint_text(checkpoint: &task::Checkpoint, now: SystemTime) -> String {
+    let since = checkpoint.since.map_or(String::new(), |then| {
+        format!("Created {}. ", ago(unix(now), then))
     });
     format!(
         "{since}Holds {} and blocks changes to the devices until it is discarded.",
@@ -64,17 +62,10 @@ pub(super) fn problems(
     let mut problems = Vec::new();
     for row in rows {
         if row.health != "ONLINE" {
-            let mut members = Vec::new();
-            if let Some(root) = status.and_then(|s| s.pools.get(&row.name)) {
-                failed_members(root, &names(root, disks), &mut members);
-            }
+            let root = status.and_then(|s| s.pools.get(&row.name));
             problems.push(Problem {
                 title: format!("{} is {}", row.name, row.health),
-                text: if members.is_empty() {
-                    "Open the pool for details.".into()
-                } else {
-                    format!("{}.", members.join(", "))
-                },
+                text: root.map_or(String::new(), |root| trouble(root, &names(root, disks))),
                 href: row.href.clone(),
             });
         }
@@ -90,7 +81,7 @@ pub(super) fn problems(
         if let Some(checkpoint) = facts.and_then(|f| f.checkpoint.as_ref()) {
             problems.push(Problem {
                 title: format!("{} has a checkpoint", row.name),
-                text: checkpoint_text(checkpoint),
+                text: checkpoint_text(checkpoint, found.observed_at),
                 href: row.href.clone(),
             });
         }
@@ -105,6 +96,18 @@ pub(super) fn problems(
     problems
 }
 
+/// Which disks fail and what that means for their groups.
+pub(super) fn trouble(root: &Vdev, names: &Names) -> String {
+    let mut members = Vec::new();
+    failed_members(root, names, &mut members);
+    let failed = (!members.is_empty()).then(|| format!("{}.", members.join(", ")));
+    let lines: Vec<_> = failed
+        .into_iter()
+        .chain(redundancy::consequences(root))
+        .collect();
+    lines.join(" ")
+}
+
 /// Devices that explain an unhealthy pool, without the groups above them.
 pub(super) fn failed_members(vdev: &Vdev, names: &Names, members: &mut Vec<String>) {
     if vdev.vdevs.is_empty() && health(&vdev.state) != "ok" {
@@ -114,47 +117,6 @@ pub(super) fn failed_members(vdev: &Vdev, names: &Names, members: &mut Vec<Strin
     for child in vdev.vdevs.values() {
         failed_members(child, names, members);
     }
-}
-
-/// A dataset with the space it uses without its children, so that nothing is listed twice.
-pub(super) struct Largest {
-    name: String,
-    href: String,
-    used: String,
-    bytes: u64,
-    /// Width of the bar out of 1000, relative to the largest one.
-    share: u64,
-}
-
-const LARGEST: usize = 7;
-
-fn largest(datasets: Option<&BTreeMap<String, Dataset>>) -> Vec<Largest> {
-    let Some(datasets) = datasets else {
-        return Vec::new();
-    };
-    let mut own: BTreeMap<_, _> = datasets
-        .iter()
-        .map(|(name, dataset)| (name.as_str(), dataset.used_bytes))
-        .collect();
-    for (name, dataset) in datasets {
-        let parent = name.rsplit_once('/').map(|(parent, _)| parent);
-        if let Some(bytes) = parent.and_then(|parent| own.get_mut(parent)) {
-            *bytes = bytes.saturating_sub(dataset.used_bytes);
-        }
-    }
-    let mut own: Vec<_> = own.into_iter().collect();
-    own.sort_by_key(|(_, bytes)| Reverse(*bytes));
-    own.truncate(LARGEST);
-    let most = own.first().map_or(0, |(_, bytes)| *bytes);
-    own.into_iter()
-        .map(|(name, bytes)| Largest {
-            name: name.into(),
-            href: href("/datasets/", name),
-            used: iec(bytes),
-            bytes,
-            share: share(bytes, most, 1000),
-        })
-        .collect()
 }
 
 pub(crate) struct Row {
@@ -173,6 +135,11 @@ pub(crate) struct Row {
     pub(super) full: bool,
     /// Width of the bar out of 1000.
     pub(super) share: u64,
+    /// Which disks may still fail, and how the present ones are.
+    redundancy: Option<State>,
+    disks: Option<State>,
+    /// From the coldest to the warmest disk.
+    celsius: String,
     /// The latest scrub or resilver the pool remembers.
     scan: String,
     scan_class: &'static str,
@@ -196,6 +163,9 @@ impl From<&PoolSummary> for Row {
             percent,
             full: percent >= NEARLY_FULL,
             share: share(pool.allocated_bytes, pool.size_bytes, 1000),
+            redundancy: None,
+            disks: None,
+            celsius: String::new(),
             scan: String::new(),
             scan_class: "",
         }
@@ -214,18 +184,59 @@ pub(super) fn row(pool: &PoolSummary, topology: Option<&Topology>) -> Row {
     row
 }
 
+/// `7 healthy`, or how many of them are not.
+fn disks(root: &Vdev) -> State {
+    let mut leaves = BTreeMap::new();
+    collect_leaves(root, &mut leaves);
+    let total = leaves.len();
+    let mut bad: Vec<_> = leaves.values().map(|disk| disk.state.as_str()).collect();
+    bad.retain(|state| health(state) != "ok");
+    let Some(&first) = bad.first() else {
+        return State {
+            text: format!("{total} healthy"),
+            class: "",
+        };
+    };
+    let what = match bad.iter().all(|state| *state == first) {
+        true => first.to_lowercase(),
+        false => "not healthy".into(),
+    };
+    State {
+        text: format!("{} of {total} {what}", bad.len()),
+        class: health(first),
+    }
+}
+
+/// System, kernel, OpenZFS and time since the start, as far as they are known.
+fn about(host: About, found: &Discovery) -> String {
+    let zfs = found.versions.userland.as_ref().ok();
+    let zfs = zfs.and_then(|version| version.strip_prefix("zfs-")?.split('-').next());
+    let up = host.up.map(|secs| match secs / 86400 {
+        0 => duration(secs),
+        days => plural(days, "day"),
+    });
+    let parts = [
+        host.system,
+        host.kernel.map(|kernel| format!("kernel {kernel}")),
+        zfs.map(|version| format!("OpenZFS {version}")),
+        up.map(|time| format!("up {time}")),
+    ];
+    parts.into_iter().flatten().collect::<Vec<_>>().join(" · ")
+}
+
 #[derive(Template)]
 #[template(path = "dashboard.html")]
 struct Dashboard<'a> {
     frame: Frame<'a>,
     nav: Vec<Branch>,
+    about: String,
+    reading: bool,
     rows: Vec<Row>,
     note: Option<String>,
     stale: bool,
     checks: Vec<(String, Check)>,
     not_installed: bool,
     problems: Vec<Problem>,
-    largest: Vec<Largest>,
 }
 
 /// Neither tool is there, so every reading fails for the same reason.
@@ -307,7 +318,9 @@ pub(crate) fn dashboard(
     found: &Discovery,
     frame: Frame<'_>,
     facts: &BTreeMap<String, task::Facts>,
-    disks: &Disks,
+    disks_of: &Disks,
+    heat: &Heat,
+    host: About,
 ) -> Response {
     let pools = reading(&found.pools, &found.stale.pools);
     let topology = reading(&found.status, &found.stale.status).data;
@@ -318,10 +331,17 @@ pub(crate) fn dashboard(
         .map(|p| row(p, topology))
         .collect();
     for row in &mut rows {
+        let root = topology.and_then(|t| t.pools.get(&row.name));
+        row.redundancy = root.map(redundancy::brief);
+        row.disks = root.map(disks);
+        row.celsius = root.map(|root| heat.range(root)).unwrap_or_default();
         match frame.panel.latest((&row.name, &row.guid), SCANS) {
             Ok(scan) => {
-                let day = scan.ended.split('T').next().unwrap_or_default();
-                row.scan = format!("{} {}", scan.kind, scan.outcome(day));
+                let outcome = scan.outcome(found.observed_at, false);
+                row.scan = match scan.kind.as_str() {
+                    "Scrub" => outcome,
+                    other => format!("{other} {outcome}"),
+                };
                 row.scan_class = scan.class;
             }
             Err(none) => row.scan = none.into(),
@@ -329,8 +349,9 @@ pub(crate) fn dashboard(
     }
     let page_data = Dashboard {
         nav: nav(found, None, false),
-        problems: problems(found, &rows, facts, disks),
-        largest: largest(reading(&found.datasets, &found.stale.datasets).data),
+        about: about(host, found),
+        reading: heat.reading,
+        problems: problems(found, &rows, facts, disks_of),
         rows,
         note: pools.note("pools"),
         stale: pools.since.is_some(),
@@ -340,47 +361,4 @@ pub(crate) fn dashboard(
         frame,
     };
     page(StatusCode::OK, &page_data)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use zino_core::dataset::{DatasetKind, Property, Source};
-
-    #[test]
-    fn a_parent_counts_with_its_own_data_but_not_with_its_children() {
-        let dataset = |used_bytes| Dataset {
-            guid: 1,
-            kind: DatasetKind::Filesystem {
-                mounted: false,
-                mountpoint: Property {
-                    value: "none".into(),
-                    source: Source::Default,
-                },
-            },
-            used_bytes,
-            available_bytes: 0,
-            referenced_bytes: 0,
-        };
-        let datasets = [
-            ("tank", 100),
-            ("tank/a", 90),
-            ("tank/a/b", 20),
-            ("tank/a/b/c", 15),
-            ("tank/a-b", 9),
-        ];
-        let datasets = datasets.map(|(name, used)| (name.to_owned(), dataset(used)));
-        let rows = largest(Some(&BTreeMap::from(datasets)));
-        let own: Vec<_> = rows.iter().map(|r| (r.name.as_str(), r.bytes)).collect();
-        assert_eq!(
-            own,
-            [
-                ("tank/a", 70),
-                ("tank/a/b/c", 15),
-                ("tank/a-b", 9),
-                ("tank/a/b", 5),
-                ("tank", 1),
-            ]
-        );
-    }
 }

@@ -38,15 +38,25 @@ test("the tree resizes by keyboard and never widens a narrow page", async ({
 
 test("tables show every column beside the tree", async ({ page }) => {
   const excess = (e) => e.scrollWidth - e.clientWidth;
-  await page.setViewportSize({ width: 900, height: 800 });
-  for (const path of ["/", "/pools/demo-media", "/shares", "/accounts"]) {
-    await page.goto(path);
-    expect(await page.locator("main").evaluate(excess), path).toBe(0);
+  for (const width of [900, 1280]) {
+    await page.setViewportSize({ width, height: 800 });
+    for (const path of ["/", "/pools/demo-media", "/shares", "/accounts"]) {
+      await page.goto(path);
+      expect(
+        await page.locator("main").evaluate(excess),
+        `${path} at ${width}`,
+      ).toBe(0);
+    }
   }
   // On a phone the table scrolls, but no value covers the next one.
   await page.setViewportSize({ width: 400, height: 800 });
   await page.goto("/");
-  expect(await page.locator(".usage").last().evaluate(excess)).toBe(0);
+  expect(
+    await page
+      .locator("main tr[data-pool] td:nth-child(3)")
+      .last()
+      .evaluate(excess),
+  ).toBe(0);
 });
 
 // Every page and one dialog, in both appearances and on a narrow screen.
@@ -106,10 +116,29 @@ for (const appearance of ["light", "dark"]) {
       viewport: { width: 1280, height: 900 },
     });
     const page = await context.newPage();
-    const matches = (part, name) =>
+    const matches = (part, name, moving = []) =>
       expect.soft(part).toHaveScreenshot(`${name}-${appearance}.png`, {
-        mask: [page.locator("time")],
+        mask: [page.locator("time"), ...moving],
       });
+    // These say how long ago something was, and draw what was measured.
+    const moving = [
+      page.locator('[data-field="scan"], dd:nth-of-type(3)'),
+      page.locator("[data-about], .chart, .legend, .activity"),
+      page.locator("[data-metrics-status], [data-celsius], .activity + td"),
+    ];
+    for (const [path, name] of [
+      ["/", "dashboard"],
+      ["/pools/demo-media", "pool"],
+      ["/pools/demo-backup", "pool-degraded"],
+    ]) {
+      await page.goto(path);
+      await expect(page.locator(".chart svg").first()).toBeVisible();
+      if (path === "/")
+        await page.evaluate(() => {
+          document.querySelector("h1").textContent = "nas";
+        });
+      await matches(page.locator("main"), name, moving);
+    }
     await page.goto("/settings");
     await matches(page.locator("main"), "settings");
     await page.goto("/shares");

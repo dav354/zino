@@ -25,7 +25,7 @@ test("tree and tabs lead to devices, properties and snapshots", async ({
     "@monthly-2026-11",
   ]);
   await expect(snapshots.locator("time").first()).toHaveText(
-    "2026-12-18T00:00:00Z",
+    /^18 Dec( 2026)? \d\d:\d\d$/,
   );
 });
 

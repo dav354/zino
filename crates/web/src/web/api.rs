@@ -1,5 +1,6 @@
 //! The read-only JSON API.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::SystemTime;
 
@@ -10,7 +11,7 @@ use axum::response::{IntoResponse, Response};
 use serde::Serialize;
 use serde_json::{Value, json};
 
-use super::{App, Verifier, unauthenticated};
+use super::{App, Verifier, token, unauthenticated};
 use crate::locked;
 use zino_core::discovery::{Discovery, Kept};
 use zino_core::format::rfc3339;
@@ -73,6 +74,26 @@ pub(super) async fn api_tasks<R: Runner, V: Verifier>(
     }
     app.fresh_tasks().await;
     Json(app.hub.snapshot().data).into_response()
+}
+
+/// Known temperatures in °C by pool and disk, after the reading that a page started. Like the
+/// stream, this is not session activity (ADR 0018).
+pub(super) async fn api_temperatures<R: Runner, V: Verifier>(
+    State(app): State<Arc<App<R, V>>>,
+    headers: HeaderMap,
+) -> Response {
+    if !token(&headers, app.port).is_some_and(|token| app.session_valid(token)) {
+        return unauthenticated();
+    }
+    app.temperatures.settled().await;
+    let found = app.known().await;
+    let pools = found.status.iter().flat_map(|topology| &topology.pools);
+    let pools = pools.map(|(name, root)| {
+        let disks = root.readable().into_iter();
+        let known = disks.filter_map(|guid| Some((guid, app.temperatures.of(guid)??)));
+        (name, known.collect::<BTreeMap<_, _>>())
+    });
+    Json(json!({"celsius": pools.collect::<BTreeMap<_, _>>()})).into_response()
 }
 
 /// Each section carries data or its own error, so one failed probe hides nothing else.

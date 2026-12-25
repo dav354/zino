@@ -1,4 +1,4 @@
-// The live readings of the dashboard, on the invented NAS.
+// The live readings of the host, a pool and a disk, on the invented NAS.
 const { test, expect } = require("@playwright/test");
 
 const photosPath = "/datasets/demo-media/photos";
@@ -8,37 +8,30 @@ test("the dashboard shows the host load from one stream", async ({ page }) => {
   page.on("request", (r) => {
     if (r.url().endsWith("/api/v1/metrics")) streams.push(page.url());
   });
-  await page.goto("/pools/demo-media");
-  await expect(page.locator("[data-metrics]")).toHaveCount(0);
+  await page.goto(photosPath);
   await page.goto("/");
   const load = page.getByRole("region", { name: "Host load" });
   await expect(load.locator("[data-metrics-status]")).toHaveText(
-    /^Line: average\. Shading: peak\. Measured since .+, \d\d:\d\d\.$/,
+    /^Measured since .+, \d\d:\d\d\.$/,
   );
   await expect(load).toHaveAttribute("data-stale", "false");
   const memory = load.locator('[data-chart="Memory"]');
-  await expect(memory).toContainText("14.0 GiB of 32.0 GiB free");
+  await expect(memory).toContainText("14.0 GiB free");
   await expect(memory).toContainText("ARC limit 16.0 GiB");
   await expect(memory).toContainText("ARC hits 97.4 %");
-  const now = (series) =>
-    load.locator(`tr[data-series="${series}"] td`).first();
+  const now = (series) => load.locator(`[data-series="${series}"]`);
   await expect(now("arc")).toHaveText("12.0 GiB");
   await expect(now("other")).toHaveText("6.0 GiB");
   await expect(now("cpu")).toHaveText(/^2[23]\.\d %$/);
   await expect(now("disk_read")).toHaveText(/^4[23]\d\.\d MiB\/s$/);
   await expect(load.locator('[data-chart="Disks"]')).toContainText(
-    "Pressure 6.2 %",
+    "pressure 6.2 %",
   );
   await expect(load.locator(".chart svg")).toHaveCount(4);
-  // The lower half has its own extent, but both share one scale.
+  await expect(load).not.toContainText("Average");
   const axis = (chart) =>
     load.locator(`[data-chart="${chart}"] .chart text[text-anchor="end"]`);
-  await expect(axis("Network")).toHaveText(["64 MiB/s", "0", "16 MiB/s"]);
-  const heights = await axis("Network").evaluateAll((texts) =>
-    texts.map((text) => Number(text.getAttribute("y"))),
-  );
-  const [above, below] = [heights[1] - heights[0], heights[2] - heights[1]];
-  expect(above / below).toBeCloseTo(4, 1);
+  await expect(axis("Network")).toHaveText(["64 MiB/s", "32 MiB/s", "0"]);
   // Devices unfold inside the same chart, with one color each.
   const disks = load.locator('[data-chart="Disks"]');
   const lines = disks.locator("path.average");
@@ -48,7 +41,7 @@ test("the dashboard shows the host load from one stream", async ({ page }) => {
     /^4\d\.\d MiB\/s$/,
     /^[23]\.\d MiB\/s$/,
   ]);
-  // Unfolded devices are compared, so the halves are equal again.
+  // Each device has one color, so its second series runs downwards.
   await expect(axis("Network")).toHaveText(["64 MiB/s", "0", "64 MiB/s"]);
   const unfold = load.getByRole("button", { name: /^\d+ disks$/ });
   await unfold.click();
@@ -85,15 +78,14 @@ test("one range and one crosshair serve every chart", async ({ page }) => {
   await page.goto(photosPath);
   await page.getByRole("link", { name: "Dashboard" }).click();
   const load = page.getByRole("region", { name: "Host load" });
-  const heads = load.locator(".strip tr:first-child th:nth-child(2)");
-  await expect(heads).toHaveText(["Now", "Now", "Now", "Now"]);
+  const stamps = load.locator(".legend > .muted");
+  await expect(stamps).toHaveText(["", "", "", ""]);
   const plot = load.locator('[data-chart="Memory"] .chart');
   await plot.hover();
-  const times = await heads.allTextContents();
-  expect(new Set(times).size).toBe(1);
-  expect(times[0]).toMatch(/^\d\d:\d\d$/);
+  await expect(stamps.first()).toHaveText(/^\d\d:\d\d$/);
+  expect(new Set(await stamps.allTextContents()).size).toBe(1);
   await page.mouse.move(0, 0);
-  await expect(heads.first()).toHaveText("Now");
+  await expect(stamps.first()).toHaveText("");
   await load.getByRole("button", { name: "Week" }).press("Enter");
   await expect.poll(() => asked.at(-1)).toBe("week");
   await page.reload();
@@ -159,9 +151,7 @@ test("a range that cannot be loaded leaves the old one named", async ({
     `Could not load the history. Still showing ${shown}.`,
   );
   await range("day").click();
-  await expect(status).toHaveText(
-    /^Line: average\. Shading: peak\. Measured since .+, \d\d:\d\d\.$/,
-  );
+  await expect(status).toHaveText(/^Measured since .+, \d\d:\d\d\.$/);
 });
 
 test("a gap in the history is neither zero nor a line", async ({ page }) => {
@@ -180,9 +170,6 @@ test("a gap in the history is neither zero nor a line", async ({ page }) => {
   await page.goto("/");
   const line = page.locator('[data-chart="CPU"] path.average');
   await expect(line).toHaveAttribute("d", /^M[^M]+M[^M]+$/);
-  await expect(page.locator('tr[data-series="cpu"] td').nth(1)).toHaveText(
-    "37.5 %",
-  );
   // Moving across a gap must not recreate the curves. A new reading may, so find them here.
   const kept = await page.locator('[data-chart="CPU"]').evaluate((chart) => {
     const path = chart.querySelector("path.average");
@@ -198,11 +185,7 @@ test("a gap in the history is neither zero nor a line", async ({ page }) => {
   });
   expect(kept).toBe(true);
   // This reading does not say when it began, so the page does not either.
-  await expect(page.locator("[data-metrics-status]")).toHaveText(
-    "Line: average. Shading: peak.",
-  );
-  const network = page.locator('tr[data-series="net_send"] td');
-  await expect(network.nth(1)).toHaveText("no data");
+  await expect(page.locator("[data-metrics-status]")).toHaveText("");
 });
 
 test("the axis of rates follows the largest value shown", async ({ page }) => {
@@ -229,8 +212,8 @@ test("the axis of rates follows the largest value shown", async ({ page }) => {
   // An idle link stays flat, small rates are readable, and large ones fit.
   rates = { net_receive: 60, net_send: 10, disk_read: 9 * KiB };
   await page.goto("/");
-  await expect(axis("Network")).toHaveText(["4 KiB/s", "0", "4 KiB/s"]);
-  await expect(axis("Disks")).toHaveText(["16 KiB/s", "0", "4 KiB/s"]);
+  await expect(axis("Network")).toHaveText(["4 KiB/s", "2 KiB/s", "0"]);
+  await expect(axis("Disks")).toHaveText(["16 KiB/s", "8 KiB/s", "0"]);
   await expect(axis("CPU").first()).toHaveText("100 %");
   rates = {
     net_receive: 300 * KiB * KiB,
@@ -239,7 +222,7 @@ test("the axis of rates follows the largest value shown", async ({ page }) => {
     "net_send:eth0": 20 * KiB,
   };
   await load.getByRole("button", { name: "Week" }).click();
-  await expect(axis("Network")).toHaveText(["512 MiB/s", "0", "128 MiB/s"]);
+  await expect(axis("Network")).toHaveText(["512 MiB/s", "256 MiB/s", "0"]);
   // Only the devices that are switched on count.
   await load.getByRole("button", { name: /^\d+ interfaces?$/ }).click();
   await expect(axis("Network").first()).toHaveText("512 MiB/s");
@@ -253,9 +236,7 @@ test("the dashboard names what needs attention", async ({ page }) => {
   await expect(problems).toHaveCount(1);
   await expect(problems).toContainText("demo-backup is DEGRADED");
   await expect(problems).toContainText("sdf is FAULTED");
-  const largest = page.locator('table[data-section="largest"] tbody tr');
-  await expect(largest).toHaveCount(7);
-  await expect(largest.first()).toContainText("1.4 TiB");
+  await expect(problems).toContainText("mirror-0 has no redundancy left");
   await problems.getByRole("link", { name: "Open pool" }).click();
   await expect(page).toHaveURL(/\/pools\/demo-backup$/);
 });
@@ -270,9 +251,7 @@ test("without scripts the dashboard explains that host load is live only", async
     if (r.url().endsWith("/api/v1/metrics")) streams++;
   });
   await page.goto("/");
-  await expect(
-    page.getByText("The load charts need JavaScript."),
-  ).toBeVisible();
+  await expect(page.getByText("The charts need JavaScript.")).toBeVisible();
   await expect(page.locator("main tr[data-pool]")).toHaveCount(2);
   expect(streams).toBe(0);
   await context.close();
@@ -307,21 +286,81 @@ test("failed sources and a lost metrics stream leave tasks alone", async ({
   await page.goto("/");
   const load = page.getByRole("region", { name: "Host load" });
   const chart = (name) => load.locator(`[data-chart="${name}"]`);
-  await expect(chart("Memory")).toContainText("ARC limit unavailable (denied)");
+  await expect(chart("Memory")).toContainText("ARC unavailable (denied)");
   await expect(chart("Memory")).toContainText(
-    "Pressure unavailable (unavailable)",
+    "pressure unavailable (unavailable)",
   );
-  await expect(load.locator('tr[data-series="cpu"] td').first()).toHaveText(
-    "no data",
-  );
+  await expect(load.locator('[data-series="cpu"]')).toHaveText("no data");
   await expect(chart("Disks")).toContainText("unavailable (timed out)");
   await expect(
     load.getByRole("button", { name: /disk|interface/ }),
   ).toHaveCount(0);
   await expect(load).toHaveAttribute("data-stale", "true");
   await expect(load.locator("[data-metrics-status]")).toContainText(
-    "Values from 2026-12-19T12:00:00Z are stale.",
+    /Values from 19 Dec( 2026)? \d\d:\d\d are stale\./,
   );
-  await expect(chart("Disks")).toContainText("Pressure 1.0 %");
+  await expect(chart("Disks")).toContainText("pressure 1.0 %");
   await expect(page.locator("[data-tasks] [data-stream]")).toHaveText("Live.");
+});
+
+test("a pool and a disk show only their own load", async ({ page }) => {
+  const asked = [];
+  page.on("request", (r) => {
+    const url = new URL(r.url());
+    if (url.pathname.includes("/metrics/history/")) asked.push(url.search);
+  });
+  await page.goto("/pools/demo-media");
+  const load = page.getByRole("region", { name: "Load" });
+  const chart = load.locator('[data-chart="Throughput"]');
+  await expect(chart.locator("path.average")).toHaveCount(2);
+  // The four data disks read; the others have no load.
+  await expect(load.locator('[data-series="disk_read"]')).toHaveText(
+    /^4[23]\d\.\d MiB\/s$/,
+  );
+  await expect(chart).not.toContainText("peak");
+  expect(asked[0]).toMatch(/^\?devices=.*sda/);
+  expect(asked[0]).not.toContain("sde");
+  await load.getByRole("button", { name: "4 disks" }).click();
+  await expect(chart.locator("tr[data-device]")).toHaveCount(4);
+  await page.goto("/pools/demo-media/disks/3001");
+  await expect(load.locator(".chart svg")).toHaveCount(2);
+  await expect(load.locator('[data-series="busy"]')).toHaveText(/ %$/);
+  await expect(load.locator('[data-chart="Throughput"]')).toContainText("peak");
+  expect(asked.at(-1)).toBe("?devices=sda");
+  await expect(page.locator("[data-record] path")).toHaveAttribute(
+    "d",
+    /^M[^M]+M[^M]+$/,
+  );
+});
+
+test("temperatures follow without a reload", async ({ page }) => {
+  let answer;
+  const gate = new Promise((resolve) => (answer = resolve));
+  let asked = 0;
+  await page.route("**/api/v1/temperatures", async (route) => {
+    asked++;
+    await gate;
+    await route.fulfill({
+      json: { celsius: { "demo-media": { 3001: 38, 3003: 44 } } },
+    });
+  });
+  // As on the first visit, when the server knows none yet.
+  await page.route("/pools/demo-media", async (route) => {
+    const response = await route.fetch();
+    const body = (await response.text())
+      .replace('data-temperatures="false"', 'data-temperatures="true"')
+      .replaceAll(/\d+( to \d+)? °C/g, "");
+    await route.fulfill({ response, body });
+  });
+  await page.goto("/pools/demo-media");
+  const cell = page.locator('[data-celsius="demo-media/3001"]');
+  await expect(page.locator('tr[data-vdev="sda"]')).toBeVisible();
+  await expect(cell).toHaveText("");
+  answer();
+  await expect(cell).toHaveText("38 °C");
+  await expect(page.locator('[data-celsius="demo-media"]')).toHaveText(
+    "38 to 44 °C",
+  );
+  await expect(page.locator('[data-celsius="demo-media/3002"]')).toHaveText("");
+  expect(asked).toBe(1);
 });
