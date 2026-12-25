@@ -31,6 +31,14 @@ test("existing files are copied, compared, swapped and rewritten", async ({
     await expect(heading).toContainText("Started:");
     await dialog.getByRole("link", { name: "Close" }).click();
   };
+  const discard = async () => {
+    await page.goto(`/datasets/${name}-new`);
+    await page.locator("#more-actions summary").click();
+    await page.getByRole("button", { name: "Destroy" }).click();
+    await dialog.locator('[name="confirm"]').fill(`${name}-new`);
+    await dialog.getByRole("button", { name: "Apply" }).click();
+    await expect(heading).toContainText("Done:");
+  };
   const mountpoint = "/mnt/media/library";
   const original = ["131072", "yes", mountpoint];
   const copying = "Change the record size of";
@@ -49,12 +57,15 @@ test("existing files are copied, compared, swapped and rewritten", async ({
   await page.locator(".job").getByRole("button", { name: "Stop" }).click();
   await expect(status(copying)).toHaveText("cancelled", { timeout: 30_000 });
   expect(state(step("check"))).toEqual(original);
-  await page.goto(`/datasets/${name}-new`);
-  await page.locator("#more-actions summary").click();
-  await page.getByRole("button", { name: "Destroy" }).click();
-  await dialog.locator('[name="confirm"]').fill(`${name}-new`);
-  await dialog.getByRole("button", { name: "Apply" }).click();
-  await expect(heading).toContainText("Done:");
+  await discard();
+
+  // A rollback meanwhile is allowed, and an older copy never replaces its result.
+  await include("recordsize", "1048576");
+  await expect(running).toContainText("Waiting", { timeout: 60_000 });
+  step("rollback");
+  await expect(status(copying)).toHaveText("failed", { timeout: 30_000 });
+  expect(state(step("check"))).toEqual(original);
+  await discard();
 
   // The swap goes on once the reader has left.
   await include("recordsize", "1048576");

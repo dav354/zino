@@ -336,6 +336,25 @@ impl State {
                 document("zfs get", "datasets", self.records(|n| n == name, size))
             }
             Query::AllProperties(name) => self.all(name),
+            Query::Written {
+                dataset,
+                properties,
+            } => {
+                let key = properties.rsplit(',').next().unwrap();
+                let written = |_: &str, entry: &Entry| {
+                    let since = &entry.snapshots[key.strip_prefix("written@").unwrap()];
+                    let same = entry.rolled_back == Some(since.txg);
+                    json!({
+                        "referenced": plain(entry.referenced),
+                        key: plain(if same { 0 } else { 4096 }),
+                    })
+                };
+                document(
+                    "zfs get",
+                    "datasets",
+                    self.records(|n| n == dataset, written),
+                )
+            }
             Query::Samba => self.samba.read(),
             Query::NfsSetting(key) => self.exports.setting(key),
             Query::Connections => success(super::shares::CONNECTIONS.into()),

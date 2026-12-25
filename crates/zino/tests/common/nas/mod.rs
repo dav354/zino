@@ -119,6 +119,8 @@ struct Entry {
     origin: Option<String>,
     top: Permissions,
     snapshots: BTreeMap<String, Snapshot>,
+    /// The transaction of the snapshot whose files it has again.
+    rolled_back: Option<u64>,
 }
 
 struct Snapshot {

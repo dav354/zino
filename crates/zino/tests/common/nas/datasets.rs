@@ -33,6 +33,7 @@ impl State {
                 mode: 0o755,
             }),
             snapshots: BTreeMap::new(),
+            rolled_back: None,
         };
         // The planner refuses occupied names, so nothing is replaced here.
         self.datasets.entry(name.into()).or_insert(entry)
@@ -281,6 +282,7 @@ impl State {
                     return false;
                 };
                 entry.snapshots.retain(|_, s| s.txg <= kept);
+                entry.rolled_back = Some(kept);
                 true
             }
             (command, [name]) => {

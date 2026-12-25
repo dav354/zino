@@ -493,6 +493,53 @@ async fn a_property_changed_meanwhile_is_not_lost() {
 }
 
 #[tokio::test]
+async fn a_copy_from_before_a_rollback_replaces_nothing() {
+    let after_new = [
+        format!("rollback -r -- {PHOTOS}@b"),
+        format!("snapshot -- {PHOTOS}@d"),
+    ];
+    let pruned = [
+        format!("destroy -- {PHOTOS}@c"),
+        format!("snapshot -- {PHOTOS}@d"),
+    ];
+    for (meanwhile, result) in [
+        (
+            &[format!("rollback -- {PHOTOS}@c")][..],
+            JobResult::Failed(Reason::Stale),
+        ),
+        (
+            &[format!("rollback -r -- {PHOTOS}@a")],
+            JobResult::Failed(Reason::Stale),
+        ),
+        (&after_new, JobResult::Failed(Reason::Stale)),
+        (&[format!("snapshot -- {PHOTOS}@d")], JobResult::Done),
+        (&pruned, JobResult::Done),
+        (
+            &[format!("destroy -- {PHOTOS}@a,b,c")],
+            JobResult::Failed(Reason::Stale),
+        ),
+    ] {
+        let site = Site::open(Trouble {
+            time: Duration::from_millis(300),
+            ..Trouble::default()
+        })
+        .await;
+        for name in ["a", "b", "c"] {
+            assert!(site.nas.by_hand(&format!("snapshot -- {PHOTOS}@{name}")));
+        }
+        site.apply("/changes/property", &copying()).await;
+        site.job(|job| job.step == JobStep::Copying).await;
+        for command in meanwhile {
+            assert!(site.nas.by_hand(command), "{command}");
+        }
+        assert_eq!(site.ended().await, result, "{meanwhile:?}");
+        if result != JobResult::Done {
+            assert!(site.unchanged().await, "{meanwhile:?}");
+        }
+    }
+}
+
+#[tokio::test]
 async fn a_swap_that_cannot_be_undone_says_so() {
     let site = Site::open(Trouble {
         commands: vec!["inherit -- mountpoint".into()],

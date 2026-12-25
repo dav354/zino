@@ -189,6 +189,11 @@ The explorer SHALL copy a filesystem to a new one with the chosen record size, c
 - **WHEN** a property of the original changes before the swap
 - **THEN** the work fails, and the original keeps its name and the change
 
+#### Scenario: Rollback during the work
+
+- **WHEN** the original is rolled back before the swap, with the explorer or by hand
+- **THEN** the rollback succeeds, and the work fails without replacing the original
+
 #### Scenario: Copy fails or differs
 
 - **WHEN** a step fails, or the comparison finds a difference

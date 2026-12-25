@@ -502,6 +502,9 @@ class Files(Granted):
         os.chown(files / "many/2", 1234, 1235)
         (files / "many/2").chmod(0o4711)
         os.utime(files / "many/3", ns=(1, 1_234_567_890_123_456_789))
+        self.saved = manifest(files)
+        run("zfs snapshot tank/media/library@saved")
+        (files / "text").write_bytes(b"zino keeps another line.\n" * 400_000)
         run("zpool sync tank")
         self.before = manifest(files)
         self.size = self.used()
@@ -520,6 +523,13 @@ class Files(Granted):
         (self.LIBRARY / "probe").touch()
         (self.LIBRARY / "probe").unlink()
         self.reader = spawn_in(self.LIBRARY)
+
+    def step_rollback(self):
+        """By hand, while the copy waits. Programs keep their directory."""
+        self.check_files()
+        run("zfs snapshot tank/media/library@later")
+        run("zfs rollback -r tank/media/library@saved")
+        self.before = self.saved
 
     def step_leave(self):
         self.check_files()
