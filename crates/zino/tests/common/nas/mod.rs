@@ -26,7 +26,7 @@ use zino_core::acl::{Acl, Permissions};
 use zino_core::change::{Passphrase, Setting};
 use zino_core::query::{Query, Run, Runner};
 use zino_core::reason::Reason;
-use zino_core::share::{Files, Servers};
+use zino_core::share::{Files, NfsServer, OWN_NFS_CONF, Servers};
 use zino_core::zpool::ReadError;
 use zino_helper::{
     self as helper, Before, FileCommand, Grants, Listen, Mounted, Root, Running, Writing,
@@ -192,6 +192,14 @@ impl Root for Nas {
 
     async fn restart_nfs(&self, _: &Writing) -> bool {
         self.state().exports.restart()
+    }
+
+    async fn nfs_server(&self) -> Result<NfsServer, ReadError> {
+        Ok(self.state().exports.server.clone())
+    }
+
+    async fn replace_nfs_conf(&self, text: Option<String>) -> bool {
+        self.state().exports.configure(OWN_NFS_CONF, text)
     }
 
     async fn try_shares(&self, text: String) -> Result<String, ReadError> {

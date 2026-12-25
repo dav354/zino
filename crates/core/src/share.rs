@@ -2,6 +2,9 @@
 
 mod accounts;
 mod nfs;
+mod nfsd;
+#[cfg(test)]
+mod nfsd_tests;
 mod plan;
 mod samba;
 #[cfg(test)]
@@ -13,6 +16,10 @@ mod versions;
 pub use accounts::{
     AccountAction, AccountPlan, AccountRefused, SmbAccounts, entries, minimum, own_database,
     password_fits,
+};
+pub use nfsd::{
+    Configured, MAX_CLIENTS, MAX_THREADS, NFS_CONF, NFS_CONF_DIR, NFSD_DIR, NfsClient, NfsServer,
+    NfsSettings, NfsSettingsPlan, NfsVersion, OWN_NFS_CONF, own_settings,
 };
 pub(crate) use plan::shareable;
 pub use plan::{
@@ -84,6 +91,8 @@ pub struct Files {
     pub avahi_runs: bool,
     /// The table of exports can be full while the server is stopped.
     pub nfsd_runs: bool,
+    /// `/etc/nfs.conf` and the files beside it, in the order in which their values count.
+    pub nfs_conf: Result<Vec<(String, String)>, ReadError>,
 }
 
 impl Default for Files {
@@ -96,6 +105,7 @@ impl Default for Files {
             smbd_runs: false,
             avahi_runs: false,
             nfsd_runs: false,
+            nfs_conf: Err(none),
         }
     }
 }

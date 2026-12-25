@@ -1,0 +1,40 @@
+{% extends "layout.html" %} {% block main %}
+<section id="nfs-server">
+  <h2>NFS server</h2>
+  {% match server %} {% when Err(denied) %}
+  <p class="hint">{{ denied }}</p>
+  {% when Ok(server) %}
+  <dl>
+    <dt>Versions</dt>
+    <dd>{{ self.versions(server) }}</dd>
+    <dt>Threads</dt>
+    <dd>{{ server.settings.threads }}</dd>
+  </dl>
+  {% if !server.clients.is_empty() %}
+  <table data-sortable data-section="nfs-clients">
+    <thead>
+      <tr>
+        <th>Client</th>
+        <th>Version</th>
+        <th>Name</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for client in server.clients %}
+      <tr>
+        <td>{{ client.address }}</td>
+        <td>4.{{ client.minor }}</td>
+        <td>{{ client.name }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+  <p class="hint">
+    {% if server.clients.is_empty() %}No client with NFS 4 is connected. {%
+    endif %}{% if server.more %}There are more clients. {% endif %}Clients with
+    NFS 3 are not listed.
+  </p>
+  {% endmatch %}
+</section>
+{% endblock %}

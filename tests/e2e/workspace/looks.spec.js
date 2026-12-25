@@ -142,6 +142,8 @@ for (const appearance of ["light", "dark"]) {
     await page.goto("/settings");
     await matches(page.locator("main"), "settings");
     await page.goto("/shares");
+    // The clients arrive after the page.
+    await expect(page.locator("#nfs-server tbody tr")).toHaveCount(2);
     await matches(page.locator("main"), "shares");
     await page.goto("/datasets/demo-media/library");
     await matches(page.locator("main"), "dataset");

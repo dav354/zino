@@ -2,6 +2,7 @@
 
 mod accounts;
 mod mountpoint;
+mod nfsd;
 mod permissions;
 mod samba;
 mod shares;

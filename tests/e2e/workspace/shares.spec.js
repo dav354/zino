@@ -129,6 +129,46 @@ test("a share of another file says what has to go first", async ({ page }) => {
   await expect(page.getByRole("group", { name: "Draft" })).toHaveCount(0);
 });
 
+test("the NFS server shows its clients and changes its threads", async ({
+  page,
+}) => {
+  await page.goto("/shares");
+  const server = page.locator("#nfs-server");
+  const clients = server.locator('[data-section="nfs-clients"] tbody tr');
+  await expect(clients).toHaveCount(2);
+  await expect(clients.first()).toContainText("10.20.0.15");
+  await expect(server).toContainText("Clients with NFS 3 are not listed.");
+  const threads = server.locator("dd").nth(1);
+  await expect(threads).toHaveText("16");
+
+  const dialog = page.getByRole("dialog");
+  await page.getByRole("link", { name: "NFS server settings…" }).click();
+  for (const version of ["NFS 3", "NFS 4.0", "NFS 4.1", "NFS 4.2"])
+    await dialog.getByLabel(version).uncheck();
+  await dialog.getByRole("button", { name: "Preview change" }).click();
+  await expect(dialog.getByRole("alert")).toHaveText(
+    "Leave at least one version on.",
+  );
+  const change = async (count) => {
+    await dialog.getByLabel("Threads").fill(count);
+    for (const version of ["NFS 3", "NFS 4.0", "NFS 4.1", "NFS 4.2"])
+      await dialog.getByLabel(version).check();
+    await dialog.getByRole("button", { name: "Preview change" }).click();
+    await expect(dialog.locator("[data-difference]")).toContainText(
+      `+ threads=${count}`,
+    );
+    await expect(dialog).toContainText("two minutes: 10.20.0.16.");
+    await dialog.getByRole("button", { name: "Apply" }).click();
+    await expect(dialog.locator("h1")).toHaveText("Done: change NFS server");
+    await dialog.getByRole("link", { name: "Close" }).click();
+    await expect(threads).toHaveText(count);
+  };
+  await change("24");
+  // Other tests expect the server as it was.
+  await page.getByRole("link", { name: "NFS server settings…" }).click();
+  await change("16");
+});
+
 test("existing files get the permissions after a snapshot", async ({
   page,
 }) => {

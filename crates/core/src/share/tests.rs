@@ -370,6 +370,7 @@ impl Host {
                 smbd_runs: false,
                 avahi_runs: false,
                 nfsd_runs: true,
+                ..Files::default()
             },
             datasets: datasets.into(),
         }

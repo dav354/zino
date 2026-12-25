@@ -1,7 +1,9 @@
 //! What the NAS shares: a few of each origin, and one with a mistake.
 
 use super::{Exports, Samba};
-use zino_core::share::{EXPORTS, Files};
+use std::net::IpAddr;
+
+use zino_core::share::{EXPORTS, Files, NfsClient, NfsServer};
 
 /// Set up by hand. `private` is locked, so its unguarded share shows an empty directory.
 const SAMBA: &str = "\
@@ -72,6 +74,20 @@ pub(super) fn samba() -> Samba {
 }
 
 pub(super) fn exports() -> Exports {
+    let new = Exports::new(&[]);
+    let client = |host, minor, name: &str| NfsClient {
+        address: IpAddr::from([10, 20, 0, host]),
+        minor,
+        name: name.into(),
+    };
+    let server = NfsServer {
+        clients: [
+            client(15, 2, "Linux NFSv4.2 desk"),
+            client(16, 0, "Linux NFSv4.0 10.20.0.16/10.20.0.2"),
+        ]
+        .into(),
+        ..new.server.clone()
+    };
     let files = Files {
         exports: Ok(vec![
             (EXPORTS.into(), BY_HAND.into()),
@@ -82,9 +98,11 @@ pub(super) fn exports() -> Exports {
         smbd_runs: true,
         avahi_runs: false,
         nfsd_runs: true,
+        nfs_conf: new.files.nfs_conf.clone(),
     };
     Exports {
         files,
-        ..Exports::new(&[])
+        server,
+        ..new
     }
 }

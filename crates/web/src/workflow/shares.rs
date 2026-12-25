@@ -14,9 +14,9 @@ use zino_core::change::{Directory, Passphrase, Target};
 use zino_core::dataset::{self, Dataset, Sharing};
 use zino_core::query::{Query, Runner};
 use zino_core::share::{
-    self, AccountPlan, Changes, Connection, Export, ExportPlan, Files, NfsRestart, OWN_EXPORTS,
-    OWN_SHARES, Offer, Protocol, Reading, SAMBA, SmbChanges, SmbPlan, SmbShare, Takeover, key,
-    own_exports,
+    self, AccountPlan, Changes, Connection, Export, ExportPlan, Files, NFS_CONF_DIR, NfsRestart,
+    NfsServer, NfsSettings, NfsSettingsPlan, OWN_EXPORTS, OWN_NFS_CONF, OWN_SHARES, Offer,
+    Protocol, Reading, SAMBA, SmbChanges, SmbPlan, SmbShare, Takeover, key, own_exports,
 };
 use zino_core::zpool::ReadError;
 use zino_helper::{self as helper, Grant, Payload, ShareOp, ShareRequest, WithPassphrase};
@@ -324,6 +324,7 @@ pub(crate) enum Pending {
     Account(AccountPlan, usize),
     People(PeoplePlan),
     RestartNfs(NfsRestart),
+    NfsSettings(NfsSettingsPlan),
 }
 
 /// What the draft changes on each server.
@@ -399,6 +400,45 @@ pub(crate) async fn connections(socket: &Path) -> Option<BTreeSet<Connection>> {
         Payload::Connections(used) => Some(used),
         _ => None,
     }
+}
+
+/// How the NFS server runs and who is connected, also from a helper that changes nothing.
+pub(crate) async fn nfs_server(socket: Option<&Path>) -> Result<NfsServer, Access> {
+    let request = ShareRequest::new(ShareOp::NfsServer);
+    let reply = helper::call(socket.ok_or(Access::ServeReadOnly)?, &request).await?;
+    reply.result.map_err(Access::Refused)?;
+    match reply.evidence {
+        Payload::NfsServer(server) => Ok(server),
+        _ => Err(Access::NoAnswer),
+    }
+}
+
+/// New settings of the NFS server against its files and what it runs with.
+pub(crate) async fn nfs_settings(
+    runner: &impl Runner,
+    socket: &Path,
+    wanted: NfsSettings,
+) -> Result<(NfsSettingsPlan, NfsServer), Problem> {
+    let server = nfs_server(Some(socket)).await.map_err(Problem::Access)?;
+    let files = runner.share_files().await;
+    let refusal = match NfsSettingsPlan::inspect(&files, &server.settings, wanted) {
+        Ok(plan) => return Ok((plan, server)),
+        Err(share::Refused::Read(error)) => read_failed("the settings of the NFS server", error),
+        Err(share::Refused::Foreign) => refuse(
+            Refused::Conflict,
+            format!(
+                "{OWN_NFS_CONF} was changed by hand, so Zino leaves it alone. Move its lines to another file in {NFS_CONF_DIR} first. Nothing was planned."
+            ),
+        ),
+        Err(share::Refused::Wanted(why)) => {
+            refuse(Refused::Invalid, format!("{why} Nothing was planned."))
+        }
+        Err(share::Refused::Unchanged | share::Refused::NotIncluded) => refuse(
+            Refused::Invalid,
+            "The NFS server already runs like this. Nothing was planned.".into(),
+        ),
+    };
+    Err(Problem::Planning(refusal))
 }
 
 /// What a restart of the NFS server changes besides interrupting its clients.
@@ -487,6 +527,15 @@ impl Change for Pending {
                     Err(problem) => Err((problem, None)),
                 };
             }
+            Self::NfsSettings(plan) => {
+                let now = nfs_settings(runner, socket, plan.after.clone()).await;
+                return match now {
+                    Ok((now, _)) if now == *plan => Ok(()),
+                    Ok(_) => Err((Problem::Changed(None), None)),
+                    Err(Problem::Planning(refusal)) => Err((Problem::Changed(Some(refusal)), None)),
+                    Err(problem) => Err((problem, None)),
+                };
+            }
             Self::Shares(plan) => review(runner, plan.draft.clone())
                 .await
                 .map(|(now, _)| now.samba == plan.samba && now.exports == plan.exports),
@@ -515,6 +564,7 @@ impl Change for Pending {
                 passphrase,
             })],
             Self::People(plan) => vec![ShareOp::People(plan.clone())],
+            Self::NfsSettings(plan) => vec![ShareOp::NfsSettings(plan.clone())],
             Self::RestartNfs(plan) => vec![ShareOp::RestartNfs(plan.clone())],
         };
         ops.into_iter().map(ShareRequest::new).collect()

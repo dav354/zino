@@ -1,6 +1,7 @@
 //! Forms, review and Apply for shares. The draft is one per host, like the files it changes.
 
 pub(super) mod exports;
+pub(super) mod nfsd;
 pub(super) mod permissions;
 pub(super) mod samba;
 
@@ -25,7 +26,7 @@ use zino_core::accounts::PeopleAction;
 use zino_core::change::Passphrase;
 use zino_core::discovery::Discovery;
 use zino_core::query::{EXPORTFS, Runner};
-use zino_core::share::{AccountAction, OWN_EXPORTS, OWN_SHARES};
+use zino_core::share::{AccountAction, OWN_EXPORTS, OWN_NFS_CONF, OWN_SHARES};
 use zino_helper::{Payload, covering};
 
 impl<R: Runner, V: Verifier> App<R, V> {
@@ -252,7 +253,7 @@ async fn run<R: Runner, V: Verifier>(
     let kind = match &pending {
         Pending::Account(..) => Kind::Accounts,
         Pending::People(_) => Kind::People,
-        Pending::RestartNfs(_) => Kind::Nfs,
+        Pending::RestartNfs(_) | Pending::NfsSettings(_) => Kind::Nfs,
         _ => Kind::Shares,
     };
     let result = |heading: String| match kind {
@@ -283,6 +284,7 @@ async fn run<R: Runner, V: Verifier>(
             (Some(_), Some(_)) => ("change shares", "SMB and NFS"),
         },
         Pending::RestartNfs(_) => ("restart NFS server", "nfs-server"),
+        Pending::NfsSettings(_) => ("change NFS server", OWN_NFS_CONF),
         Pending::Directory(plan, _) => ("change permissions", plan.dataset.name.as_str()),
         Pending::People(plan) => (
             match plan.action {
@@ -328,6 +330,7 @@ async fn run<R: Runner, V: Verifier>(
     }
     outcome.message = Some(match &pending {
         Pending::Shares(_) => "The host offers exactly the reviewed shares.".into(),
+        Pending::NfsSettings(_) => "The NFS server runs with the new settings.".into(),
         Pending::RestartNfs(_) => "The NFS server is running again.".into(),
         Pending::Account(plan, _) => match plan.after() {
             Some(true) => format!("{} can sign in over SMB.", plan.name),

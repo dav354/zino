@@ -52,7 +52,7 @@ use zino_core::change::Passphrase;
 use zino_core::dataset::{FileFacts, RestoreInput};
 use zino_core::query::{self, Query, Run, Runner};
 use zino_core::reason::Reason;
-use zino_core::share::{self, Files};
+use zino_core::share::{self, Files, NfsServer};
 use zino_core::zpool::ReadError;
 use zino_system::host::{self, OpenZfs};
 use zino_system::metrics::Device;
@@ -116,6 +116,10 @@ pub trait Root: Send + Sync + 'static {
     fn load_exports(&self, lock: &Writing) -> impl Future<Output = bool> + Send;
     /// Restart the NFS server.
     fn restart_nfs(&self, lock: &Writing) -> impl Future<Output = bool> + Send;
+    /// The running NFS server and its clients.
+    fn nfs_server(&self) -> impl Future<Output = Result<NfsServer, ReadError>> + Send;
+    /// Replace Zino's settings of the NFS server, or remove the file.
+    fn replace_nfs_conf(&self, text: Option<String>) -> impl Future<Output = bool> + Send;
     /// Samba's whole configuration as it would be with `text` as Zino's file.
     fn try_shares(&self, text: String) -> impl Future<Output = Result<String, ReadError>> + Send;
     /// Replace Zino's Samba shares, or remove the file.
@@ -258,6 +262,15 @@ impl Root for System {
     async fn restart_nfs(&self, lock: &Writing) -> bool {
         let args = share::NfsRestart::ARGS.map(str::to_owned);
         host::write(Path::new(query::SYSTEMCTL), &args, None, lock.as_fd()).await
+    }
+
+    async fn nfs_server(&self) -> Result<NfsServer, ReadError> {
+        let read = tokio::task::spawn_blocking(|| host::nfs_server(Path::new(share::NFSD_DIR)));
+        read.await.unwrap_or(Err(ReadError::Unavailable))
+    }
+
+    async fn replace_nfs_conf(&self, text: Option<String>) -> bool {
+        replace(share::OWN_NFS_CONF, text).await
     }
 
     async fn try_shares(&self, text: String) -> Result<String, ReadError> {

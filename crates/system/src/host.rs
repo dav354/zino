@@ -2,6 +2,7 @@
 //!
 //! Failures stay distinct from empty results (ADR 0012).
 
+use std::collections::BTreeSet;
 use std::fs::{File, Metadata};
 use std::future::Future;
 use std::io;
@@ -19,7 +20,7 @@ use tokio::process::Command;
 use zino_core::acl::{self, Acl, Permissions};
 use zino_core::change::Owner;
 use zino_core::query::{self, JOURNAL_FIELDS, Query, Run, Runner};
-use zino_core::share::{self, Files, Servers};
+use zino_core::share::{self, Files, NfsClient, NfsServer, NfsSettings, Servers};
 use zino_core::zpool::ReadError;
 
 pub const TIMEOUT: Duration = Duration::from_secs(10);
@@ -113,12 +114,21 @@ impl Runner for OpenZfs {
 
     async fn share_files(&self) -> Files {
         let read = tokio::task::spawn_blocking(|| Files {
-            exports: exports(Path::new(share::EXPORTS), Path::new(share::EXPORTS_DIR)),
+            exports: with_drop_ins(
+                Path::new(share::EXPORTS),
+                Path::new(share::EXPORTS_DIR),
+                "exports",
+            ),
             active: text(Path::new(share::ACTIVE_EXPORTS)),
             own_shares: text(Path::new(share::OWN_SHARES)),
             smbd_runs: Path::new(share::SMBD_PID).exists(),
             avahi_runs: Path::new(share::AVAHI_PID).exists(),
             nfsd_runs: text(Path::new(share::NFSD)).is_ok_and(|text| share::nfsd_runs(&text)),
+            nfs_conf: with_drop_ins(
+                Path::new(share::NFS_CONF),
+                Path::new(share::NFS_CONF_DIR),
+                "conf",
+            ),
         });
         read.await.unwrap_or_default()
     }
@@ -192,8 +202,42 @@ fn text(path: &Path) -> Result<String, ReadError> {
     }
 }
 
-/// The files of `exportfs` in its order: `main`, then those in `dir` that end in `.exports`.
-fn exports(main: &Path, dir: &Path) -> Result<Vec<(String, String)>, ReadError> {
+/// The running NFS server from `dir`, which is `/proc/fs/nfsd` and for root only.
+pub fn nfs_server(dir: &Path) -> Result<NfsServer, ReadError> {
+    let settings =
+        NfsSettings::running(&text(&dir.join("versions"))?, &text(&dir.join("threads"))?);
+    let settings = settings.ok_or(ReadError::InvalidOutput)?;
+    let mut clients = BTreeSet::new();
+    let failed = |error: io::Error| match error.kind() {
+        io::ErrorKind::PermissionDenied => ReadError::Denied,
+        _ => ReadError::Unavailable,
+    };
+    for entry in std::fs::read_dir(dir.join("clients")).map_err(failed)? {
+        // One that leaves meanwhile has no file any more, which reads as empty.
+        let info = text(&entry.map_err(failed)?.path().join("info"));
+        clients.extend(info.ok().as_deref().and_then(NfsClient::parse));
+        if clients.len() > share::MAX_CLIENTS {
+            break;
+        }
+    }
+    let more = clients.len() > share::MAX_CLIENTS;
+    if more {
+        clients.pop_last();
+    }
+    Ok(NfsServer {
+        settings,
+        clients,
+        more,
+    })
+}
+
+/// `main`, then the files in `dir` that end in `extension`, in the order in which `exportfs` and
+/// the NFS server read them.
+fn with_drop_ins(
+    main: &Path,
+    dir: &Path,
+    extension: &str,
+) -> Result<Vec<(String, String)>, ReadError> {
     let mut paths = vec![main.to_owned()];
     match std::fs::read_dir(dir) {
         Ok(entries) => {
@@ -202,7 +246,7 @@ fn exports(main: &Path, dir: &Path) -> Result<Vec<(String, String)>, ReadError> 
                 let hidden = path
                     .file_name()
                     .is_some_and(|name| name.as_encoded_bytes()[0] == b'.');
-                if !hidden && path.extension().is_some_and(|end| end == "exports") {
+                if !hidden && path.extension().is_some_and(|end| end == extension) {
                     paths.push(path);
                 }
             }
@@ -479,6 +523,39 @@ mod tests {
     }
 
     #[test]
+    fn a_client_that_leaves_meanwhile_is_left_out() {
+        let dir = std::env::temp_dir().join(format!("zino-nfsd-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(nfs_server(&dir), Err(ReadError::InvalidOutput));
+        let clients = dir.join("clients");
+        std::fs::create_dir_all(&clients).unwrap();
+        std::fs::write(dir.join("threads"), "16\n").unwrap();
+        std::fs::write(dir.join("versions"), "-3 +4 +4.1 +4.2\n").unwrap();
+        std::fs::create_dir(clients.join("gone")).unwrap();
+        let connect = |id: usize| {
+            let at = clients.join(id.to_string());
+            std::fs::create_dir(&at).unwrap();
+            let [high, low] = (id as u16).to_be_bytes();
+            let info = format!("address: \"10.0.{high}.{low}:7\"\nminor version: 2\n");
+            std::fs::write(at.join("info"), info).unwrap();
+        };
+        connect(1);
+        let server = nfs_server(&dir).unwrap();
+        assert_eq!((server.settings.threads, server.more), (16, false));
+        assert_eq!(server.settings.versions.len(), 3);
+        assert_eq!(server.clients.len(), 1);
+        (2..=share::MAX_CLIENTS).for_each(connect);
+        assert!(!nfs_server(&dir).unwrap().more);
+        connect(share::MAX_CLIENTS + 1);
+        let server = nfs_server(&dir).unwrap();
+        assert_eq!(
+            (server.clients.len(), server.more),
+            (share::MAX_CLIENTS, true)
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn exports_come_from_the_files_that_exportfs_reads() {
         let dir = std::env::temp_dir().join(format!("zino-exports-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -493,12 +570,12 @@ mod tests {
         ] {
             std::fs::write(dir.join(name), name).unwrap();
         }
-        let read = exports(&main, &dir).unwrap();
+        let read = with_drop_ins(&main, &dir, "exports").unwrap();
         let read: Vec<_> = read.iter().map(|(_, text)| text.as_str()).collect();
         assert_eq!(read, ["exports", "a.exports", "b.exports"]);
         std::fs::remove_dir_all(&dir).unwrap();
         // Neither is there until someone writes one.
-        assert_eq!(exports(&main, &dir).unwrap()[0].1, "");
+        assert_eq!(with_drop_ins(&main, &dir, "exports").unwrap()[0].1, "");
     }
 
     #[tokio::test]
@@ -517,7 +594,7 @@ mod tests {
         assert_eq!(text(&file), Err(ReadError::Truncated));
         assert_eq!(text(&dir), Err(ReadError::InvalidOutput));
         assert_eq!(
-            exports(&dir.join("none"), &file),
+            with_drop_ins(&dir.join("none"), &file, "exports"),
             Err(ReadError::InvalidOutput)
         );
 
@@ -563,7 +640,10 @@ mod tests {
         if !rustix::process::geteuid().is_root() {
             mode(&closed, 0);
             assert_eq!(text(&closed.join("file")), Err(ReadError::Denied));
-            assert_eq!(exports(&file, &closed), Err(ReadError::Denied));
+            assert_eq!(
+                with_drop_ins(&file, &closed, "exports"),
+                Err(ReadError::Denied)
+            );
             assert_eq!(owner(&closed.join("inner")).await, Err(ReadError::Denied));
             mode(&closed, 0o700);
         }

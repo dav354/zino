@@ -31,6 +31,7 @@ mod history;
 mod icon;
 pub(crate) mod mountpoint;
 mod nav;
+pub(crate) mod nfsd;
 mod outcome;
 pub(crate) mod panel;
 pub(crate) mod pool;

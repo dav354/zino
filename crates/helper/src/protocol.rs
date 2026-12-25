@@ -13,7 +13,10 @@ use zino_core::change::{
 use zino_core::dataset::{Compare, Comparison, RestoreInput, RestorePlan, RestoreReview};
 use zino_core::maintenance::{Observed, Op};
 use zino_core::reason::Reason;
-use zino_core::share::{AccountPlan, Connection, ExportPlan, NfsRestart, SmbAccounts, SmbPlan};
+use zino_core::share::{
+    AccountPlan, Connection, ExportPlan, NfsRestart, NfsServer, NfsSettingsPlan, SmbAccounts,
+    SmbPlan,
+};
 use zino_core::smart::Smart;
 
 pub const VERSION: u32 = 1;
@@ -95,6 +98,10 @@ pub enum ShareOp {
     Exports(ExportPlan),
     /// Restart the NFS server, which interrupts its clients.
     RestartNfs(NfsRestart),
+    /// How the NFS server runs, and who is connected to it.
+    NfsServer,
+    /// Replace Zino's settings of the NFS server and restart it.
+    NfsSettings(NfsSettingsPlan),
     /// Replace Zino's Samba shares, load them and disconnect the clients of changed ones.
     Samba(SmbPlan),
     /// Who uses Zino's Samba shares now.
@@ -116,7 +123,11 @@ impl ShareOp {
     pub(super) fn writes(&self) -> bool {
         !matches!(
             self,
-            Self::Scope | Self::Connections | Self::SmbUsers | Self::MayChangePeople
+            Self::Scope
+                | Self::NfsServer
+                | Self::Connections
+                | Self::SmbUsers
+                | Self::MayChangePeople
         )
     }
 }
@@ -319,8 +330,9 @@ pub enum Payload {
     /// The verified size of a published restore.
     Restored(u64),
     Job(Option<Job>),
-    /// The exports or shares that the server did not take.
+    /// The exports, shares or settings that the server did not take.
     Refused(Vec<String>),
+    NfsServer(NfsServer),
     Connections(BTreeSet<Connection>),
     Accounts(SmbAccounts),
 }

@@ -337,6 +337,7 @@ impl State {
             }
             Query::AllProperties(name) => self.all(name),
             Query::Samba => self.samba.read(),
+            Query::NfsSetting(key) => self.exports.setting(key),
             Query::Connections => success(super::shares::CONNECTIONS.into()),
             Query::SmbAccounts => self.samba.listed(),
             Query::SmbMinimum => self.samba.minimum(),

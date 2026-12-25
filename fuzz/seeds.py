@@ -104,4 +104,15 @@ smart = {
 native(["smartctl"], json.dumps(smart))
 units = [{"unit": "zfs-scrub@tank.service", "active": "active"}]
 native(["systemctl"], json.dumps(units))
+client = """clientid: 0x3168e346b2d6c6b
+address: "10.20.0.133:770"
+status: confirmed
+name: "Linux NFSv4.2 client"
+minor version: 2
+"""
+seed("native", "nfsd\n16\n\0+3 +4 -4.0 +4.1 +4.2\n\0" + client)
+conf = "# Written by Zino. It does not touch this file after a change by hand.\n"
+conf += "[nfsd]\nthreads=8\nvers3=n\nvers4.0=n\nvers4.1=y\nvers4.2=y\n"
+later = '[ NFSD ]\nThreads = "9"\nvers4=no\n'
+seed("native", "\0".join(("nfs.conf\n[nfsd]\n# threads=16\n", conf, later)))
 native(["getent"], "root:x:0:0:root:/root:/bin/sh\nben:x:1001:100::/home/ben:/bin/sh\n")

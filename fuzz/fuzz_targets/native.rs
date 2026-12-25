@@ -9,10 +9,16 @@ use zino_core::change::{DestructiveAction, in_subtree};
 use zino_core::dataset::{self, Compare, compare};
 use zino_core::format::misleading;
 use zino_core::query::Query;
+use zino_core::share::{
+    Configured, MAX_CLIENTS, NFS_CONF, NfsClient, NfsServer, NfsSettings, OWN_NFS_CONF,
+    own_settings,
+};
 use zino_core::zpool::parse_pools;
 use zino_core::{accounts::Names, discovery, maintenance, smart, task};
 use zino_fuzz::{GRANT, Host, block_on, grant, success};
-use zino_helper::{DatasetOp, DatasetRequest, DiskRequest, Operation, Payload, Response};
+use zino_helper::{
+    DatasetOp, DatasetRequest, DiskRequest, Operation, Payload, Response, ShareOp, ShareRequest,
+};
 
 fuzz_target!(|input: &[u8]| -> Corpus {
     let Some(end) = input.iter().position(|b| *b == b'\n') else {
@@ -32,6 +38,8 @@ fuzz_target!(|input: &[u8]| -> Corpus {
         b"systemctl" => drop(task::units(success(output))),
         b"getent" => names(output),
         b"smartctl" => disk(output),
+        b"nfsd" => nfs_server(output),
+        b"nfs.conf" => nfs_conf(output),
         _ => return Corpus::Reject,
     }
     Corpus::Keep
@@ -176,6 +184,43 @@ fn diff(output: &[u8]) {
 fn disk(output: &[u8]) {
     if let Some(smart) = smart::parse(output) {
         deliverable(&DiskRequest::new("tank", 2), Payload::Smart(smart));
+    }
+}
+
+/// `threads`, `versions` and then `info` of each client, separated by NUL.
+fn nfs_server(output: &[u8]) {
+    let Ok(text) = std::str::from_utf8(output) else {
+        return;
+    };
+    let mut parts = text.split('\0');
+    let threads = parts.next().unwrap_or_default();
+    let settings = NfsSettings::running(parts.next().unwrap_or_default(), threads);
+    let clients = parts.filter_map(NfsClient::parse).take(MAX_CLIENTS);
+    if let Some(settings) = settings {
+        let server = NfsServer {
+            settings,
+            clients: clients.collect(),
+            more: false,
+        };
+        deliverable(
+            &ShareRequest::new(ShareOp::NfsServer),
+            Payload::NfsServer(server),
+        );
+    }
+}
+
+/// `/etc/nfs.conf`, Zino's file and one after it, separated by NUL.
+fn nfs_conf(output: &[u8]) {
+    let Ok(text) = std::str::from_utf8(output) else {
+        return;
+    };
+    let paths = [NFS_CONF, OWN_NFS_CONF, "/etc/nfs.conf.d/zz.conf"];
+    let files = paths.into_iter().zip(text.splitn(3, '\0'));
+    let files: Vec<_> = files.map(|(p, t)| (p.to_owned(), t.to_owned())).collect();
+    let configured = Configured::read(&files);
+    if let Some(Some(own)) = own_settings(&files) {
+        assert_eq!(own.write(), files[1].1);
+        assert!(files.len() == 3 || configured.file("threads") == Some(OWN_NFS_CONF));
     }
 }
 

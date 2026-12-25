@@ -29,3 +29,5 @@
 [{"version":4,"op":"may_change_people"},{"read_only":false}]
 [{"version":4,"op":{"people":{"action":"join","name":"anna","uid":1000,"group":["family",1100]}}},{"read_only":false}]
 [{"version":4,"op":{"people":{"action":"create_account","name":"eve","uid":null,"group":null}}},{"read_only":false,"reason":"system_group"}]
+[{"version":4,"op":"nfs_server"},{"read_only":true,"payload":{"nfs_server":{"settings":{"threads":16,"versions":["3","4.0","4.1","4.2"]},"clients":[{"address":"10.20.0.15","minor":2,"name":"desk"}],"more":false}}}]
+[{"version":4,"op":{"nfs_settings":{"before":{"threads":16,"versions":["3","4.0","4.1","4.2"]},"after":{"threads":8,"versions":["4.2"]},"restart":{"activated":[],"ended":[]}}}},{"read_only":false,"reason":"settings_refused","payload":{"refused":["threads=8"]}}]

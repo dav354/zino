@@ -19,6 +19,7 @@ pub const RSYNC: &str = "/usr/bin/rsync";
 pub const SMBD: &str = "/usr/sbin/smbd";
 const GETENT: &str = "/usr/bin/getent";
 pub const EXPORTFS: &str = "/usr/sbin/exportfs";
+const NFSCONF: &str = "/usr/sbin/nfsconf";
 pub const SMBCONTROL: &str = "/usr/bin/smbcontrol";
 const SMBSTATUS: &str = "/usr/bin/smbstatus";
 pub const SMBPASSWD: &str = "/usr/bin/smbpasswd";
@@ -65,6 +66,8 @@ pub enum Query {
     Rsync,
     /// `sharenfs` and `sharesmb` of every filesystem.
     Sharing,
+    /// One setting of the NFS server as it reads its files. Fails if none of them has it.
+    NfsSetting(&'static str),
     /// Whether this filesystem and those below it apply ACLs.
     AclTypes(String),
     /// Samba's configuration as it reads it, with every included file.
@@ -138,6 +141,7 @@ impl Query {
             | Self::Diff { .. }
             | Self::DestroyPreview { .. } => ZFS,
             Self::Rsync => RSYNC,
+            Self::NfsSetting(_) => NFSCONF,
             Self::Samba => TESTPARM,
             Self::Connections => SMBSTATUS,
             Self::SmbAccounts | Self::SmbMinimum => PDBEDIT,
@@ -205,6 +209,7 @@ impl Query {
                     name,
                 ];
             }
+            Self::NfsSetting(key) => return vec!["--get", "nfsd", key],
             Self::Samba => &["-s"],
             Self::Connections => &["--json", "--shares"],
             Self::SmbAccounts => &["-L", "-v"],

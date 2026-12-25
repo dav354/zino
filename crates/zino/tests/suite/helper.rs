@@ -4,6 +4,7 @@ mod accounts;
 mod create;
 mod keys;
 mod mountpoint;
+mod nfsd;
 mod people;
 mod property;
 mod reply;

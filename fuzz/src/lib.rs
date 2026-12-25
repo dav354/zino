@@ -8,7 +8,7 @@ use zino_core::change::{Owner, Passphrase, in_subtree};
 use zino_core::dataset::{FileFacts, RestoreInput};
 use zino_core::query::{Query, Run, Runner};
 use zino_core::reason::Reason;
-use zino_core::share::{EXPORTS, Files};
+use zino_core::share::{EXPORTS, Files, NfsServer};
 use zino_core::zpool::{Capture, ReadError};
 use zino_helper::{Grant, Mounted, Peer, Publication, Root, Writing};
 
@@ -356,6 +356,14 @@ impl Root for Host {
 
     // The targets fuzz no operation that needs these.
     async fn restart_nfs(&self, _: &Writing) -> bool {
+        false
+    }
+
+    async fn nfs_server(&self) -> Result<NfsServer, ReadError> {
+        Err(ReadError::Unavailable)
+    }
+
+    async fn replace_nfs_conf(&self, _: Option<String>) -> bool {
         false
     }
 

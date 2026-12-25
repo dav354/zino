@@ -7,7 +7,7 @@ use axum::http::StatusCode;
 use axum::response::Response;
 use serde::Deserialize;
 
-use super::{Ask, DatasetQuery, form_problem, present, saved};
+use super::{Ask, DatasetQuery, form_problem, nfsd, present, saved};
 use crate::view::field::Problem as FormProblem;
 use crate::view::share_forms::{self, ExportForm};
 use crate::view::{Outcome, Step, page};
@@ -172,7 +172,7 @@ pub(in crate::web) async fn remove<R: Runner, V: Verifier>(
     Ok(saved(&app, session.shape).await)
 }
 
-/// Review a restart of the NFS server. Zino never restarts it as part of another change.
+/// Review a restart of the NFS server. No change to an export brings one along.
 pub(in crate::web) async fn restart<R: Runner, V: Verifier>(
     State(app): State<Arc<App<R, V>>>,
     session: WriteSession,
@@ -189,10 +189,8 @@ pub(in crate::web) async fn restart<R: Runner, V: Verifier>(
     outcome.step = Some(Step::Review);
     outcome.command = Some(format!("{SYSTEMCTL} {}", NfsRestart::ARGS.join(" ")));
     outcome.state = others(&plan.activated, &plan.ended);
-    outcome.warning = Some(
-        "This interrupts every NFS client. Most go on within a second, those with NFS 4.0 can stand still for about two minutes."
-            .into(),
-    );
+    let server = flow::nfs_server(app.socket()).await.ok();
+    outcome.warning = Some(nfsd::interruption(server.as_ref()));
     Ok(present(&app, &session, outcome, Pending::RestartNfs(plan), None).await)
 }
 
@@ -234,7 +232,7 @@ pub(super) fn effects(plan: &ExportPlan, host: &Host) -> Vec<String> {
 }
 
 /// What changes because the server loads every file.
-fn others(activated: &[String], ended: &[String]) -> Vec<String> {
+pub(super) fn others(activated: &[String], ended: &[String]) -> Vec<String> {
     let activated = activated.iter();
     let activated = activated.map(|export| format!("Also becomes active: {export}"));
     let ended = ended.iter();

@@ -461,6 +461,11 @@ pub fn router<R: Runner, V: Verifier>(app: Arc<App<R, V>>) -> Router {
             "/shares/restart-nfs",
             post(shares::exports::restart::<R, V>),
         )
+        .route("/shares/nfs", get(shares::nfsd::server::<R, V>))
+        .route(
+            "/shares/nfs-settings",
+            get(shares::nfsd::form::<R, V>).post(shares::nfsd::preview::<R, V>),
+        )
         .route("/shares/remove", post(shares::exports::remove::<R, V>))
         .route(
             "/shares/smb",

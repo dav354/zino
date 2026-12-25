@@ -55,6 +55,12 @@ pub(crate) fn reason(reason: Reason, kind: Kind) -> &'static str {
             "The account changed after the preview. Nothing ran. Review it again."
         }
         (Reason::NotAllowed, Nfs) => "The NFS server is not running. Nothing ran.",
+        (Reason::SettingsRefused, _) => {
+            "The NFS server does not run with the new settings. The former ones are back."
+        }
+        (Reason::SharesNotRestored, Nfs) => {
+            "The NFS server does not run with the new settings, and the former ones did not come back completely. Check /etc/nfs.conf.d/zino.conf and its journal: journalctl -u nfs-server"
+        }
         (Reason::CommandFailed, Nfs) => {
             "The NFS server did not restart. Until it runs again, clients wait. Check its journal: journalctl -u nfs-server"
         }
