@@ -84,6 +84,8 @@ pub struct Trouble {
     pub physical_rewrite: bool,
     /// Queries without an answer.
     pub silent: Vec<Query>,
+    /// Neither Samba nor the NFS server is installed.
+    pub no_servers: bool,
 }
 
 /// The last scrub of a pool. A running one advances with real time.
@@ -135,9 +137,10 @@ impl Runner for Nas {
     }
 
     fn servers(&self) -> Servers {
+        let there = !self.state().trouble.no_servers;
         Servers {
-            smb: true,
-            nfs: true,
+            smb: there,
+            nfs: there,
         }
     }
 

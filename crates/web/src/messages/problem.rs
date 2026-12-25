@@ -239,6 +239,14 @@ mod tests {
         assert_eq!(state, Outcome::Unknown);
         assert!(note.starts_with("Changed: atime. The outcome of quota is unknown: "));
         assert!(note.ends_with("Not tried: sync.") && !note.contains("failed"));
+        let partial = Problem::Partial {
+            done: vec!["the filesystem"],
+            failed: "the permissions",
+            skipped: Vec::new(),
+            cause: Box::new(Problem::UnknownOutcome),
+        };
+        let (_, note) = outcome(Err(&partial), Kind::Create, "tank");
+        assert!(note.contains(" The outcome of the permissions is unknown: "));
     }
 
     #[test]

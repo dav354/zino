@@ -344,7 +344,7 @@ impl State {
             Query::Users => success(self.people.0.clone().into()),
             Query::Groups => success(self.people.1.clone().into()),
             Query::Sharing => {
-                let sharing = |name: &str, _: &Entry| {
+                let sharing = |name: &str, entry: &Entry| {
                     let nfs = if name == "demo-media/library/series" {
                         "ro=@10.20.0.0/24"
                     } else {
@@ -355,7 +355,7 @@ impl State {
                         field(value, &source)
                     };
                     json!({
-                        "canmount": plain("on"),
+                        "canmount": plain(entry.other.get("canmount").map_or("on", String::as_str)),
                         "sharenfs": plain(nfs),
                         "sharesmb": plain("off"),
                         "setuid": own("setuid"),

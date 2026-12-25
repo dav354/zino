@@ -131,6 +131,10 @@ async fn the_form_keeps_what_was_entered() {
     let usual = "owner=0&group=0&group_right=read&others_right=read&share=&write=&read=";
     let review = site.plan(&format!("{INBOX}&{usual}&guests=none")).await;
     assert!(!review.contains("chown") && !review.contains("planned again"));
+    let shared = format!("{INBOX}&owner=0&group=0&group_right=read&others_right=read&{SMB}&share=");
+    let review = site.plan(&shared).await;
+    assert!(review.contains("+ [inbox]") && !review.contains("setfacl"));
+    assert!(!review.contains("chown") && !review.contains("Top directory:"));
     // Without a file system there is nothing to share.
     let (_, form) = site
         .get("/changes/create?dataset=demo-media&preset=vm")
@@ -208,6 +212,16 @@ async fn what_differs_from_the_review_never_runs() {
     assert_eq!(reason(&page), "changed");
     assert!(page.contains("already defines the share inbox. Nothing ran."));
     assert!(!site.exists().await);
+
+    // So does one that leaves the share possible.
+    let site = Site::open().await;
+    let review = site.plan(&all()).await;
+    let other = "dataset=demo-media&name=second&preset=general&share=&access:kim=read";
+    let second = site.plan(other).await;
+    assert_eq!(site.create(&second).await.0, StatusCode::OK);
+    let (_, page) = site.create(&review).await;
+    assert_eq!(reason(&page), "changed");
+    assert!(!site.exists().await);
 }
 
 #[tokio::test]
@@ -274,4 +288,44 @@ async fn a_host_without_the_grant_for_shares_offers_none() {
     let (_, page) = post(&lab.router, "/changes/create", Some(&cookie), &form, None).await;
     assert!(page.contains("does not change shares"), "{page}");
     assert!(!page.contains(r#"name="plan""#));
+}
+
+#[tokio::test]
+async fn a_new_share_takes_the_options_of_the_form_and_of_the_others() {
+    let site = Site::open().await;
+    let files = "dataset=demo-media/downloads&share=&name=files&access:alex=write&mac=on";
+    assert_eq!(site.post("/shares/smb", files).await.0, StatusCode::OK);
+    assert_eq!(site.apply(&site.review().await).await.0, StatusCode::OK);
+    let review = site.plan(&format!("{INBOX}&share=&guests=read")).await;
+    assert!(review.contains("Everyone in the network can read the files of inbox"));
+    // Only the new share changes, and it has the options for Mac clients too.
+    assert_eq!(review.matches("+    vfs objects = catia fruit").count(), 1);
+    assert_eq!(site.create(&review).await.0, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn a_new_filesystem_does_not_inherit_what_only_its_parent_has() {
+    for own in ["canmount=off", "setuid=off devices=off"] {
+        let site = Site::open().await;
+        assert!(
+            site.nas.by_hand(&format!("set -- {own} demo-media")),
+            "{own}"
+        );
+        let review = site.plan(&all()).await;
+        let protects = "zfs set -- setuid=off devices=off demo-media/inbox";
+        assert!(review.contains(protects), "{own}: {review}");
+        let (status, page) = site.create(&review).await;
+        assert_eq!(status, StatusCode::OK, "{own}: {page}");
+    }
+}
+
+#[tokio::test]
+async fn a_host_without_servers_offers_no_shares() {
+    let site = Site::open().await;
+    site.nas.trouble(Trouble {
+        no_servers: true,
+        ..Trouble::default()
+    });
+    let (_, form) = site.get("/changes/create?dataset=demo-media").await;
+    assert!(form.contains("Preview creation") && !form.contains("Permissions and shares"));
 }
