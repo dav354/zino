@@ -287,7 +287,9 @@ async fn guests_versions_and_mac_clients_come_with_their_consequences() {
     site.save_smb(&format!("{DOWNLOADS}&share=&name=files&access:alex=write"))
         .await;
     let review = site.review().await;
-    assert!(!review.contains("without a password") && !review.contains("deleted since"));
+    for line in ["without a password", "deleted since", "refuses", "avahi"] {
+        assert!(!review.contains(line), "{line}");
+    }
     assert_eq!(site.apply(&review).await.0, StatusCode::OK);
 
     let (_, form) = site.get(&format!("/shares/smb?{VAULT}")).await;
@@ -342,7 +344,9 @@ async fn guests_versions_and_mac_clients_come_with_their_consequences() {
     ] {
         assert!(review.contains(line), "{line}: {review}");
     }
-    assert!(!review.contains("modules of [global]"));
+    for line in ["modules of [global]", "Guests may", "do not open"] {
+        assert!(!review.contains(line), "{line}");
+    }
     let (status, done) = site.apply(&review).await;
     assert_eq!(status, StatusCode::OK, "{done}");
     let row = site.smb_row("vault").await.unwrap();
@@ -423,10 +427,25 @@ async fn a_share_joins_a_draft_that_switches_the_options_for_mac_clients() {
     site.save_smb(&files).await;
     site.apply(&site.review().await).await;
     let files = files.replace("share=&", "share=files&") + "&mac=on";
+    let new = "/shares/smb?dataset=demo-media/vault";
+    assert!(!site.get(new).await.1.contains("checked"));
     assert!(site.save_smb(&files).await.contains("One change waits"));
+    assert!(site.get(new).await.1.contains("checked"));
     let more = "dataset=demo-media/vault&share=&name=vault&access:kim=read&mac=on";
     assert!(site.save_smb(more).await.contains("2 changes wait"));
     let review = site.review().await;
     assert_eq!(review.matches("+    vfs objects = catia fruit").count(), 2);
     assert_eq!(site.apply(&review).await.0, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn former_versions_do_not_reach_into_other_filesystems() {
+    let site = Site::open().await;
+    let share = "dataset=demo-media/library&share=&name=books&access:kim=read";
+    site.save_smb(share).await;
+    let warns = |review: String| review.contains("Former versions of files in demo-media/library/");
+    assert!(!warns(site.review().await));
+    let share = share.replace("share=&", "share=books&") + "&versions=utc:daily-%25Y-%25m-%25d";
+    site.save_smb(&share).await;
+    assert!(warns(site.review().await));
 }

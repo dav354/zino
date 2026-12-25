@@ -220,6 +220,9 @@ mod tests {
         assert_eq!(with("spare-0", &["a FAULTED", "s"]), Some((1, 1)));
         assert_eq!(with("spare-0", &["a FAULTED", "s FAULTED"]), Some((0, 1)));
         assert_eq!(with("replacing-0", &["a", "new"]), Some((1, 1)));
+        let place = group("replacing-0", "", &disks(&["a", "new"]));
+        let mirror = group("mirror-0", "", &[place, disk("b")]);
+        assert_eq!(pool(&[mirror]), Some((1, 1)));
         // A distributed spare lies on the other disks, each of which still counts once.
         let place = group("spare-0", "", &disks(&["a FAULTED", "draid2-0-0"]));
         let members = [place, disk("b"), disk("c"), disk("d")];
@@ -247,7 +250,8 @@ mod tests {
     fn an_unknown_layout_has_no_answer() {
         let good = group("mirror-0", "", &disks(&["a", "b"]));
         for (name, members) in [
-            ("future-0", &["a", "b", "c"][..]),
+            ("mirror-1", &[][..]),
+            ("future-0", &["a", "b", "c"]),
             ("raidz4-0", &["a", "b", "c", "d", "e", "f"]),
             ("raidz0-0", &["a", "b", "c"]),
             ("raidz-0", &["a", "b", "c"]),

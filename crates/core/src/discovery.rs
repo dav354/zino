@@ -486,3 +486,24 @@ pub fn pool_features(
 fn property_guid(props: &BTreeMap<String, Property>) -> Result<u64, ReadError> {
     decimal(&props.get("guid").ok_or(ReadError::InvalidOutput)?.value)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn only_open_disks_are_read() {
+        let leaf = |guid: &str, kind: &str, state: &str| json!({ "name": guid, "guid": guid, "vdev_type": kind, "state": state, "path": "/dev/x" });
+        let root: Vdev = serde_json::from_value(json!({
+            "name": "tank", "guid": "1", "vdev_type": "root", "state": "DEGRADED",
+            "vdevs": {
+                "2": leaf("2", "disk", "ONLINE"),
+                "3": leaf("3", "disk", "FAULTED"),
+                "4": leaf("4", "file", "ONLINE"),
+            },
+        }))
+        .unwrap();
+        assert_eq!(root.readable(), [2].into());
+    }
+}

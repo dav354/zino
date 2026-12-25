@@ -488,6 +488,13 @@ mod tests {
     use std::os::fd::AsFd;
     use std::os::unix::fs::PermissionsExt;
 
+    #[test]
+    fn the_running_host_names_its_kernel_and_the_time_since_its_start() {
+        let host = About::read();
+        assert!(host.kernel.is_some_and(|kernel| !kernel.is_empty()));
+        assert!(host.up.is_some());
+    }
+
     #[tokio::test]
     async fn a_stop_lets_the_command_end_itself() {
         let dir = std::fs::File::open("/").unwrap();

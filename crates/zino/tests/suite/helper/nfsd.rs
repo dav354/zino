@@ -177,6 +177,26 @@ async fn the_former_settings_return_if_the_new_ones_do_not_count() {
 }
 
 #[tokio::test]
+async fn a_server_with_neither_the_former_nor_the_waiting_settings_is_not_restored() {
+    let root = host(&[]);
+    let waits = "[nfsd]\nthreads=4\nvers3=n\n".to_owned();
+    root.exports
+        .lock()
+        .unwrap()
+        .configure(NFS_CONF, Some(waits));
+    let wanted = plan(&root, 8);
+    // Nothing restarted, so the waiting settings still wait.
+    root.exports.lock().unwrap().writable = false;
+    let (reason, _) = refused(apply(&root, &wanted).await);
+    assert_eq!(reason, Some(Reason::SettingsRefused));
+    root.exports.lock().unwrap().writable = true;
+    // It takes the waiting versions, but not the threads.
+    root.exports.lock().unwrap().ignores = vec!["threads"];
+    let (reason, _) = refused(apply(&root, &wanted).await);
+    assert_eq!(reason, Some(Reason::SharesNotRestored));
+}
+
+#[tokio::test]
 async fn a_failed_change_also_brings_what_waited_for_a_restart() {
     let root = host(&[]);
     let waits = "[nfsd]\nthreads=4\n".to_owned();
