@@ -37,6 +37,8 @@ pub(super) const MAX_REPLY: u64 = MAX_REQUEST as u64;
 pub(super) const CLIENT_TIMEOUT: Duration = Duration::from_secs(40);
 /// How long `serve` waits for a write before calling its outcome unknown (ADR 0030).
 pub(super) const WRITE_TIMEOUT: Duration = Duration::from_secs(120);
+/// How long running answers may take after the stop. systemd kills a service after 90 seconds.
+const LAST_ANSWERS: Duration = Duration::from_secs(60);
 
 /// The socket that serves `uid`.
 pub fn socket_path(uid: u32) -> PathBuf {
@@ -106,9 +108,10 @@ const MAX_CONNECTIONS: usize = 16;
 /// Answer requests until `stop`, then remove the socket.
 ///
 /// Connections are answered concurrently, but at most one native write runs at
-/// a time on this host (ADR 0030). Stopping drops unfinished answers; a native
-/// write they started keeps running and keeps the lock (ADR 0030), and its
-/// outcome is then unknown to `serve`.
+/// a time on this host (ADR 0030). Running answers may finish after the stop, so
+/// that a change is also checked and, if refused, undone. One that takes longer
+/// is dropped; a native write it started keeps running and keeps the lock, and
+/// its outcome is then unknown to `serve`.
 pub async fn serve(
     root: &impl Root,
     listen: &Listen,
@@ -144,7 +147,16 @@ pub async fn serve(
             }
         }
     }
+    drop(listener);
     let _ = fs::remove_file(&listen.socket);
+    let finish = async {
+        while let Some(entry) = answering.next().await {
+            if let Some(line) = entry {
+                log(line);
+            }
+        }
+    };
+    let _ = tokio::time::timeout(LAST_ANSWERS, finish).await;
 }
 
 fn connected(stream: &UnixStream) -> bool {

@@ -44,7 +44,7 @@ Check the account it prints. While it runs, **any process of that account** can 
 
 **Apply** works once, in the same session, for two minutes, and stops if the state changed after the review. A change over SSH can still race the final native command. If the reply is lost, check **Tasks** or the native state before you retry. Zino never retries.
 
-Ctrl-C stops the helper. Reading still works and native work continues, including a change that is still running. Until that ends, every helper on the host refuses further changes as busy.
+Ctrl-C stops the helper once the requests it is working on are answered, after at most 60 seconds. Reading still works and native work continues, including a change that is still running. Until that ends, every helper on the host refuses further changes as busy.
 
 `sudo zino helper --read-only` reads SMART values but refuses changes.
 

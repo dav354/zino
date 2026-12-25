@@ -21,7 +21,7 @@ use zino_core::share::{Files, NfsServer, OWN_NFS_CONF};
 use zino_core::zpool::ReadError;
 use zino_helper::{Before, Grant, Grants, Listen, Mounted, Peer, Publication, Root, Writing};
 
-type RestoreGate = (oneshot::Sender<()>, oneshot::Receiver<()>);
+type Gate = (oneshot::Sender<()>, oneshot::Receiver<()>);
 
 /// How one `zfs` command of a longer sequence ends.
 pub struct Step {
@@ -50,9 +50,11 @@ pub struct Fake {
     pub read_time: Duration,
     pub restore_facts: Mutex<Result<FileFacts, Reason>>,
     pub restore_error: Mutex<Option<Reason>>,
-    pub restore_gate: Mutex<Option<RestoreGate>>,
+    pub restore_gate: Mutex<Option<Gate>>,
     pub published: Arc<AtomicU32>,
     pub exports: Mutex<Exports>,
+    /// Holds the next loading of the exports until the sender sends.
+    pub exports_gate: Mutex<Option<Gate>>,
     pub samba: Mutex<Samba>,
     /// The top directory of every dataset.
     pub top: Mutex<Permissions>,
@@ -85,6 +87,7 @@ impl Fake {
             restore_gate: Mutex::new(None),
             published: Arc::new(AtomicU32::new(0)),
             exports: Mutex::new(Exports::new(&[])),
+            exports_gate: Mutex::new(None),
             samba: Mutex::new(Samba::new(INCLUDING)),
             top: Mutex::new(Permissions::plain(Owner {
                 uid: 0,
@@ -207,6 +210,11 @@ impl Root for Fake {
 
     async fn load_exports(&self, _: &Writing) -> bool {
         self.commands.lock().unwrap().push(vec!["load".into()]);
+        let gate = self.exports_gate.lock().unwrap().take();
+        if let Some((loading, resume)) = gate {
+            let _ = loading.send(());
+            let _ = resume.await;
+        }
         self.exports.lock().unwrap().load()
     }
 

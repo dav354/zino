@@ -9,6 +9,7 @@ A recursive destroy, a rollback over many snapshots or a pool import can take mi
 ## Decision
 
 - **No timeout and no kill.** A native write runs in its own process group. Ending the helper does not end it.
+- **Stopping finishes answers.** After a stop the helper accepts nothing new and removes its socket, but running answers have 60 seconds, so that a share change is also checked and, if refused, undone. This is shorter than the 90 seconds after which systemd kills a service, so a hanging command cannot hold it.
 - **No output pipes.** A lost helper must not break the write through a closed pipe. Its output is discarded and only the exit status counts.
 - **One write per host.** The helper takes an exclusive `flock` on the root-owned `/run/zino/write.lock`, and the native command inherits the descriptor. The kernel holds the lock until the last holder exits, so a restarted helper, or one for another account, refuses writes as busy.
 - **Refuse, never queue.** A write that arrives during another is refused at once, so no stale plan runs later.
