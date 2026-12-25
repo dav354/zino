@@ -1,6 +1,6 @@
 # Roadmap
 
-The unreleased [preview](README.md#try-the-preview) shows imported pools and native tasks after a PAM login with `serve`. The [Debian test lab](tests/vm/README.md) supplies fixtures and end-to-end checks. The [baseline specs](openspec/specs/) cover what is implemented and accepted, from the [0.1 explorer](openspec/specs/explorer-ui/spec.md) and the [first 0.2 change](openspec/specs/task-observation/spec.md) on; the [open changes](openspec/changes/) still need acceptance. No version has been released. Versions below order the work; they are not dates or promises of platform support. Keep the long tail here, not in hundreds of speculative issues.
+The [preview](README.md#try-the-preview) shows imported pools and native tasks after a PAM login with `serve`. The [Debian test lab](tests/vm/README.md) supplies fixtures and end-to-end checks. The [baseline specs](openspec/specs/) cover what is implemented and accepted, from the [0.1 explorer](openspec/specs/explorer-ui/spec.md) and the [first 0.2 change](openspec/specs/task-observation/spec.md) on; the [open changes](openspec/changes/) still need acceptance. No version has been released. Versions below order the work; they are not dates or promises of platform support. Keep the long tail here, not in hundreds of speculative issues.
 
 ## Release sequence
 
