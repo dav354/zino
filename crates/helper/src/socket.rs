@@ -120,7 +120,8 @@ pub async fn serve(
     mut log: impl FnMut(String),
 ) {
     let lock = WriteLock::beside(&listen.socket);
-    // A dropped job leaves its native command running, like a dropped answer.
+    // A dropped job leaves its native command running, like a dropped answer. After the stop it
+    // still finishes the step for which it holds the write lock.
     let (jobs, mut started) = Jobs::beside(&listen.socket);
     let mut working = FuturesUnordered::new();
     let mut answering = FuturesUnordered::new();
@@ -150,9 +151,17 @@ pub async fn serve(
     drop(listener);
     let _ = fs::remove_file(&listen.socket);
     let finish = async {
-        while let Some(entry) = answering.next().await {
-            if let Some(line) = entry {
-                log(line);
+        // A job holds the lock where it must not end, as between the two renames of a swap.
+        let idle = || !matches!(lock.acquire(), Err(Reason::Busy));
+        while !answering.is_empty() || !working.is_empty() && !idle() {
+            tokio::select! {
+                Some(entry) = answering.next(), if !answering.is_empty() => {
+                    if let Some(line) = entry {
+                        log(line);
+                    }
+                }
+                Some(line) = working.next(), if !working.is_empty() => log(line),
+                () = tokio::time::sleep(Duration::from_millis(100)) => {}
             }
         }
     };
