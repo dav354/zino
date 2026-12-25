@@ -1,6 +1,6 @@
 # 0033. Grant share changes explicitly and pass SMB passwords through Apply only
 
-**Status:** Accepted; used by the [share proposal](../../openspec/changes/share-datasets/proposal.md)
+**Status:** Accepted; the [spec](../../openspec/specs/network-shares/spec.md) has the requirements
 
 ## Context
 
@@ -22,8 +22,9 @@
 - Leaving `smbpasswd` to the terminal keeps the helper smaller, but the share wizard could not produce a share anyone can open.
 - Refusing writable exports of filesystems with `setuid=on` is as safe, but every default filesystem has it, so each first export would need a second form. Leaving it to a warning protects nobody who skips it.
 - Writing versions and threads without the restart would show settings that do not count yet, and a wrong value would only surface at the next boot.
+- Free Samba options in a text field would cover every wish, but `root preexec` and `include` make that a root shell.
 - Including shares in `--datasets` would silently extend existing sudoers rules.
 
 ## Consequences
 
-SMB and Linux passwords can differ, and the interface must say so. Domain members and other password backends stay view-only. The [Debian guest](../../openspec/changes/share-datasets/design.md#measured) confirmed input without a terminal, access from a second machine and an unchanged Linux password. As root, `smbpasswd` accepts an empty password and ignores the minimum length, so the helper checks both.
+SMB and Linux passwords can differ, and the interface must say so. Domain members and other password backends stay view-only. The [Debian guest](../../tests/vm/README.md#shares) confirmed input without a terminal, access from a second machine and an unchanged Linux password. As root, `smbpasswd` accepts an empty password and ignores the minimum length, so the helper checks both.

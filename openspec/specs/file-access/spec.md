@@ -1,4 +1,10 @@
-## ADDED Requirements
+# file-access Specification
+
+## Purpose
+
+Who may use the files of a filesystem, and the accounts and groups of the host behind that. [ADR 0047](../../../docs/decisions/0047-accounts-and-acls.md) has the grant and the reasons, the [guest lab](../../../tests/vm/README.md#permissions-and-accounts) what was measured.
+
+## Requirements
 
 ### Requirement: Effective permissions
 
@@ -35,7 +41,7 @@ Zino SHALL give accounts and groups read or write access to a filesystem so that
 
 ### Requirement: Existing files only on request
 
-Zino SHALL leave existing files unchanged unless the operator asks for them.
+Zino SHALL leave existing files unchanged unless the operator asks for them. The form SHALL then offer a snapshot first, because the former permissions are recorded nowhere else.
 
 #### Scenario: Stay in the filesystem
 

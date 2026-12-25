@@ -12,7 +12,7 @@ Read the effective configuration and its sources. Write only explicitly owned na
 
 ## Alternatives
 
-Rebuilding whole files loses unknown settings. Forcing all shares through ZFS properties risks duplicating existing exports. Automatic adoption obscures ownership.
+Rebuilding whole files loses unknown settings. Forcing all shares through ZFS properties risks duplicating existing exports. `sharenfs` and `sharesmb` also travel with a replicated pool to the next host and allow one set of options for all clients. Samba's registry hides the shares in a database that no editor sees. Automatic adoption obscures ownership.
 
 ## Consequences
 

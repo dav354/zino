@@ -10,7 +10,6 @@ Details of planned features that go beyond their entry in the [roadmap](../ROADM
 
 ## Sharing
 
-- Adopting an external share is a separate proposal that says what the administrator must move or remove.
 - For Previous Versions reuse an existing snapshot schedule or propose a dedicated one.
 
 ## Host and NAS Doctor

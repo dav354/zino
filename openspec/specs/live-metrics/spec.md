@@ -56,8 +56,13 @@ The collector SHALL read fixed, bounded sources without escalation, preserve ind
 
 #### Scenario: Load of single devices
 
-- **WHEN** the operator opens the disks or interfaces below their chart
-- **THEN** the same chart shows one line per physical disk or per interface in its own color, each of which can be hidden, and only then their history is requested
+- **WHEN** the operator opens the disks or interfaces of a chart
+- **THEN** the same chart shows one line per physical disk or per interface in its own color, each of which can be hidden, and only then the dashboard requests their history
+
+#### Scenario: Load of a pool
+
+- **WHEN** the operator opens a pool or one of its disks
+- **THEN** the chart adds up only the disks of that pool or shows that disk, and only their history is requested
 
 #### Scenario: Interrupted measurement
 
@@ -67,7 +72,7 @@ The collector SHALL read fixed, bounded sources without escalation, preserve ind
 #### Scenario: Short peak
 
 - **WHEN** a short peak falls into a long range
-- **THEN** the range still shows its height next to the average
+- **THEN** the range still shows its height above the line and names the highest one
 
 #### Scenario: Restart
 
@@ -77,7 +82,7 @@ The collector SHALL read fixed, bounded sources without escalation, preserve ind
 #### Scenario: Memory with a large ARC
 
 - **WHEN** the ARC holds most of the memory
-- **THEN** the memory chart shows the ARC apart from other used memory and names the free rest and the ARC limits
+- **THEN** the memory chart shows the ARC apart from other used memory, names the free rest and marks the ARC limit
 
 ### Requirement: One metrics stream for every dashboard
 

@@ -101,6 +101,11 @@ async function withoutHelper(page) {
   await page.goto("/datasets/tank/media/docs?tab=snapshots");
   await expect(row("@latest")).toHaveAttribute("data-holds", "1");
   await expect(row("@before")).toHaveAttribute("data-holds", "0");
+  // Each of them alone would free next to nothing, because they share a deleted file.
+  await page.goto("/datasets/tank/media/many?tab=snapshots");
+  const space = row("@a").locator("td[data-bytes]");
+  await expect(space).toHaveCount(1);
+  expect(Number(await space.getAttribute("data-bytes"))).toBeLessThan(1 << 20);
   await page.goto("/datasets/tank/media?tab=snapshots");
   await expect(row("@browser")).toContainText("tank/media/check");
   await page.goto("/datasets/tank/media/check");
