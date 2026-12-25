@@ -26,6 +26,8 @@ use zino_core::zpool::ReadError;
 pub const TIMEOUT: Duration = Duration::from_secs(10);
 pub const MAX_OUTPUT: usize = 4 << 20;
 const SMARTCTL: &str = "/usr/sbin/smartctl";
+/// `journalctl` fails with this if no unit has ever matched the pattern after `-u`.
+const NO_UNIT_YET: &[u8] = b"Failed to add filter for units: No data available\n";
 /// Read by the helper before a large record size; not a [`Query`].
 const MAX_RECORDSIZE: &str = "/sys/module/zfs/parameters/zfs_max_recordsize";
 
@@ -430,6 +432,18 @@ async fn run_if(
                 }) =>
         {
             Run::Error(ReadError::Denied)
+        }
+        // A damaged journal adds lines of its own and stays an error.
+        (Read::Done(stdout), Read::Done(stderr), Ok(status))
+            if status.code() == Some(1)
+                && stdout.is_empty()
+                && args.contains(&JOURNAL_FIELDS)
+                && stderr == NO_UNIT_YET =>
+        {
+            Run::Success {
+                stdout,
+                stderr: Vec::new(),
+            }
         }
         (Read::Done(stdout), Read::Done(stderr), Ok(status))
             if status.code().is_some_and(accept) =>

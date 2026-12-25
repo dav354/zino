@@ -329,7 +329,7 @@ dependencies = [
 
 [[package]]
 name = "zino-core"
-version = "0.0.1"
+version = "0.4.0"
 dependencies = [
  "futures-util",
  "serde",
@@ -349,7 +349,7 @@ dependencies = [
 
 [[package]]
 name = "zino-helper"
-version = "0.0.1"
+version = "0.4.0"
 dependencies = [
  "futures-util",
  "libc",
@@ -363,7 +363,7 @@ dependencies = [
 
 [[package]]
 name = "zino-system"
-version = "0.0.1"
+version = "0.4.0"
 dependencies = [
  "futures-util",
  "rustix",

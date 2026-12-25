@@ -12,7 +12,7 @@ sudo zino helper
 ```
 
 > [!WARNING]
-> **Design preview for v1.0 — nothing has been released.** The [working preview](#try-the-preview) has one loopback-only web command. `zino serve --read-only` shows imported pools and native work after a Linux PAM login. **Without `--read-only`, `serve` can control real scrubs and TRIM when you also run `sudo zino helper`, and create filesystems and volumes, take and clone snapshots, change or recursively reset properties, manage encryption keys, and review destructive operations before confirming them by name with `sudo zino helper --datasets DATASET`.** In a terminal, `zino status`, `zino tasks [follow]` and `zino plan` only read the host. Everything else below describes the intended experience. There is no installer or package yet. See the [baseline specs](openspec/specs/) and the [Debian test lab](tests/vm/README.md).
+> **Design preview for v1.0 — [0.4.0](CHANGELOG.md) is its first release.** The [working preview](#try-the-preview) has one loopback-only web command. `zino serve --read-only` shows imported pools and native work after a Linux PAM login. **Without `--read-only`, `serve` can control real scrubs and TRIM when you also run `sudo zino helper`, and create filesystems and volumes, take and clone snapshots, change or recursively reset properties, manage encryption keys, and review destructive operations before confirming them by name with `sudo zino helper --datasets DATASET`.** In a terminal, `zino status`, `zino tasks [follow]` and `zino plan` only read the host. Everything else below describes the intended experience. There is no installer or package yet. See the [baseline specs](openspec/specs/) and the [Debian test lab](tests/vm/README.md).
 
 Manage OpenZFS, SMB and NFS on the Debian server you already run. Keep your configuration files, automation and terminal. Add a single Rust binary when you want a web interface. Remove it when you don't.
 
@@ -149,7 +149,7 @@ They run as your account, refuse root and print journal limitations on stderr. `
 
 #### Tested environment and limits
 
-The preview has been tested on x86_64 Debian 13 with kernel 6.12, OpenZFS 2.3.9 from `contrib` and the default PAM stack. Other releases may work. Zino checks each query on its own and reports unsupported output instead of guessing. The [guest lab](tests/vm/README.md#browser-scenarios) lists what was tested.
+The preview has been tested on x86_64 Debian 13 with kernel 6.12, OpenZFS 2.3.9 from `contrib` and the default PAM stack, and on Ubuntu 26.04 and Proxmox VE 9. Other releases may work. Zino checks each query on its own and reports unsupported output instead of guessing. The [guest lab](tests/vm/README.md#browser-scenarios) lists what was tested.
 
 - **Sign-in:** only the account running Zino, through the existing `login` PAM service. Root is refused. Stacks that prompt for more than a password deny every attempt. Sessions live in memory and expire after 15 minutes idle or 8 hours total. With JavaScript, a visible task panel sends a keepalive every five minutes. Lock unattended screens.
 - **Network:** plain HTTP on `127.0.0.1` only. Use an SSH tunnel. There is no TLS, proxy or multi-user mode.

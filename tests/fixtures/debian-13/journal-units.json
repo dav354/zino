@@ -1,0 +1,105 @@
+[
+  {
+    "name": "no unit ever ran",
+    "argv": [
+      "/usr/bin/journalctl",
+      "--system",
+      "--no-pager",
+      "-o",
+      "json",
+      "-n",
+      "200",
+      "--output-fields=MESSAGE,UNIT,MESSAGE_ID,_UID,_PID",
+      "-u",
+      "zfs-scrub@*.service",
+      "-u",
+      "zfs-trim@*.service"
+    ],
+    "exit": 1,
+    "stdout": "",
+    "stderr": "Failed to add filter for units: No data available\n"
+  },
+  {
+    "name": "not in systemd-journal",
+    "argv": [
+      "/usr/bin/journalctl",
+      "--system",
+      "--no-pager",
+      "-o",
+      "json",
+      "-n",
+      "200",
+      "--output-fields=MESSAGE,UNIT,MESSAGE_ID,_UID,_PID",
+      "-u",
+      "zfs-scrub@*.service",
+      "-u",
+      "zfs-trim@*.service"
+    ],
+    "exit": 1,
+    "stdout": "",
+    "stderr": "No journal files were opened due to insufficient permissions.\n"
+  },
+  {
+    "name": "corrupted file",
+    "argv": [
+      "/usr/bin/journalctl",
+      "--no-pager",
+      "-o",
+      "json",
+      "-n",
+      "200",
+      "--output-fields=MESSAGE,UNIT,MESSAGE_ID,_UID,_PID",
+      "-D",
+      "/tmp/bad",
+      "-u",
+      "zfs-scrub@*.service",
+      "-u",
+      "zfs-trim@*.service"
+    ],
+    "exit": 1,
+    "stdout": "",
+    "stderr": "Journal file /tmp/bad/system.journal corrupted, ignoring file.\nFailed to add filter for units: No data available\n"
+  },
+  {
+    "name": "truncated file",
+    "argv": [
+      "/usr/bin/journalctl",
+      "--no-pager",
+      "-o",
+      "json",
+      "-n",
+      "200",
+      "--output-fields=MESSAGE,UNIT,MESSAGE_ID,_UID,_PID",
+      "-D",
+      "/tmp/cut",
+      "-u",
+      "zfs-scrub@*.service",
+      "-u",
+      "zfs-trim@*.service"
+    ],
+    "exit": 1,
+    "stdout": "",
+    "stderr": "Journal file /tmp/cut/system.journal is truncated, ignoring file.\nFailed to add filter for units: No data available\n"
+  },
+  {
+    "name": "missing directory",
+    "argv": [
+      "/usr/bin/journalctl",
+      "--no-pager",
+      "-o",
+      "json",
+      "-n",
+      "200",
+      "--output-fields=MESSAGE,UNIT,MESSAGE_ID,_UID,_PID",
+      "-D",
+      "/tmp/missing",
+      "-u",
+      "zfs-scrub@*.service",
+      "-u",
+      "zfs-trim@*.service"
+    ],
+    "exit": 1,
+    "stdout": "",
+    "stderr": "Failed to open /tmp/missing: No such file or directory\n"
+  }
+]

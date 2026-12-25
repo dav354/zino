@@ -59,6 +59,7 @@ release version='':
     fi
     sed -i "/^\[workspace.package\]/,/^\[/s/^version = .*/version = \"$version\"/" Cargo.toml
     cargo update --workspace --offline
+    cargo update --workspace --offline --manifest-path fuzz/Cargo.toml
     git cliff --unreleased --tag "v$version" --prepend CHANGELOG.md
     treefmt CHANGELOG.md
     echo "Review CHANGELOG.md, then commit: chore(release): prepare $version"
