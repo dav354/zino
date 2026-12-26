@@ -235,6 +235,7 @@ fn a_copy_without_the_acl_allows_nobody_more() {
         // The account may be one of the group or of the others, the named group of the others.
         (6, 0, 7, 7, 0o674, 0o600),
         (6, 6, 2, 7, 0o674, 0o620),
+        (6, 4, 4, 7, 0o674, 0o644),
     ] {
         let tree = Tree::new();
         let report = tree.snapshot(REPORT);
