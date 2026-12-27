@@ -13,8 +13,8 @@ const day = (seconds) => new Date(seconds * 1000).getUTCDate();
 const file = (time) =>
   `# Written by Zino. It does not touch this file after a change by hand.\n[Timer]\nOnCalendar=\nOnCalendar=${time}\n`;
 
-async function review(page, when) {
-  await page.goto(form);
+async function review(page, when, at = form) {
+  await page.goto(at);
   await page.getByLabel("When").fill(when);
   await button(page, "Review").click();
 }
@@ -100,7 +100,8 @@ test("a pool is always scrubbed by what the page says", async ({ browser }) => {
     "disable",
   ]);
   await page.goto(form);
-  await expect(page.getByLabel("When")).toHaveValue("off");
+  // Nothing scrubs the pool, so the form suggests a time.
+  await expect(page.getByLabel("When")).toHaveValue("*-*-01 02:30");
 
   // A date of the operator counts, and its change after the review stops the plan.
   step("drop-in");
@@ -128,12 +129,31 @@ test("a pool is always scrubbed by what the page says", async ({ browser }) => {
   step("unmask");
   expect(step("look").cli.monthly.on).toEqual(on);
 
+  // The unit of a paused or cancelled scrub ends well, but the page does not call it OK.
+  const row = page.locator('[data-schedule="zfs-scrub-monthly@tank.timer"]');
+  const shows = (state) =>
+    expect(async () => {
+      await page.goto("/schedules");
+      await expect(row).toContainText(state, { timeout: 1000 });
+    }).toPass({ timeout: 30_000 });
+  const ends = (name) => {
+    const { unit, scan } = step(name).cli;
+    expect(unit, scan).toEqual(["inactive", "success"]);
+  };
+  step("scrub");
+  await shows("running");
+  ends("scrub-pause");
+  await shows("paused");
+  ends("scrub-cancel");
+  await shows("cancelled");
+
   // A scrub that runs goes on without its timer.
   expect(step("scrub").cli.scanning).toBe(true);
   await review(page, "off");
   await apply(page);
   seen = step("look").cli;
   expect([seen.scanning, seen.monthly.on]).toEqual([true, off]);
+  ends("scrub-cancel");
   step("drop-in-gone");
 
   // A time of its own, given to a timer that is off, then to one that is on.
@@ -211,6 +231,23 @@ test("a pool is always scrubbed by what the page says", async ({ browser }) => {
   expect(seen.monthly.on).toEqual(off);
   expect(seen.time).toContain("Persistent=false");
   expect(step("by-hand-gone").cli.time).toBeNull();
+
+  // TRIM has timers, a file and a property of its own.
+  const trim = "/schedules/timer?pool=tank&work=trim";
+  for (const [when, state, property, time] of [
+    ["Sat 05:00", on, "disable", file("Sat *-*-* 05:00:00")],
+    ["cron", off, "enable", null],
+    ["off", off, "disable", null],
+  ]) {
+    await review(page, when, trim);
+    await apply(page, "Done: change TRIM schedule");
+    seen = step("look").cli.trim;
+    expect([seen.on, seen.property, seen.time]).toEqual([
+      state,
+      property,
+      time,
+    ]);
+  }
 
   // Without Zino the timer runs at its date.
   await review(page, "*:00");

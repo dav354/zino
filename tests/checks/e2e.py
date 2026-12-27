@@ -331,6 +331,9 @@ zfs inherit -- org.debian:periodic-scrub tank
 zfs set -- org.debian:periodic-scrub=disable tank
 zfs inherit -- org.debian:periodic-scrub tank
 zfs set -- org.debian:periodic-scrub=disable tank
+zfs set -- org.debian:periodic-trim=disable tank
+zfs set -- org.debian:periodic-trim=enable tank
+zfs set -- org.debian:periodic-trim=disable tank
 """),
         properties=lines("""
 > tank\torg.debian:periodic-scrub\tdisable\tlocal
@@ -338,6 +341,11 @@ zfs set -- org.debian:periodic-scrub=disable tank
 > tank\torg.debian:periodic-scrub\tdisable\tlocal
 < tank\torg.debian:periodic-scrub\tdisable\tlocal
 > tank\torg.debian:periodic-scrub\tdisable\tlocal
+> tank\torg.debian:periodic-trim\tdisable\tlocal
+< tank\torg.debian:periodic-trim\tdisable\tlocal
+> tank\torg.debian:periodic-trim\tenable\tlocal
+< tank\torg.debian:periodic-trim\tenable\tlocal
+> tank\torg.debian:periodic-trim\tdisable\tlocal
 """),
         logged=lines("""
 op=schedules.timer pool=tank job=scrub wanted=at:*-*-01\\x2000:00:00 result=done
@@ -346,6 +354,9 @@ op=schedules.timer pool=tank job=scrub wanted=at:Sat\\x20*-*-*\\x2003:00:00 resu
 op=schedules.timer pool=tank job=scrub wanted=at:Sun\\x20*-*-08..14\\x2000:24:00 result=done
 op=schedules.timer pool=tank job=scrub wanted=cron result=done
 op=schedules.timer pool=tank job=scrub wanted=off result=done
+op=schedules.timer pool=tank job=trim wanted=at:Sat\\x20*-*-*\\x2005:00:00 result=done
+op=schedules.timer pool=tank job=trim wanted=cron result=done
+op=schedules.timer pool=tank job=trim wanted=off result=done
 """),
         server_restarts=1,
         helper_stops=2,

@@ -1700,7 +1700,9 @@ class Schedules(Packaged):
     WANTS = UNITS_OF_HOST / "timers.target.wants"
     WEEKLY = "zfs-scrub-weekly@tank.timer"
     MONTHLY = "zfs-scrub-monthly@tank.timer"
+    TRIM = "zfs-trim-monthly@tank.timer"
     TIME = UNITS_OF_HOST / f"{MONTHLY}.d/zino.conf"
+    TRIM_TIME = UNITS_OF_HOST / f"{TRIM}.d/zino.conf"
     OWN_FILES = (
         str(UNITS_OF_HOST),
         str(WANTS),
@@ -1708,6 +1710,9 @@ class Schedules(Packaged):
         str(WANTS / MONTHLY),
         str(TIME.parent),
         str(TIME),
+        str(WANTS / TRIM),
+        str(TRIM_TIME.parent),
+        str(TRIM_TIME),
     )
     STAMPS = Path("/var/lib/systemd/timers")
     CHANGED = UNITS_OF_HOST / "zfs-scrub-monthly@.timer.d"
@@ -1747,11 +1752,15 @@ fi
             "time": self.TIME.read_text() if self.TIME.exists() else None,
             "scanning": "scrub in progress" in output("zpool status tank"),
         }
-        for name, timer in (("weekly", self.WEEKLY), ("monthly", self.MONTHLY)):
+        timers = {"weekly": self.WEEKLY, "monthly": self.MONTHLY, "trim": self.TRIM}
+        for name, timer in timers.items():
             self.cli[name] = {
                 "on": [ask(timer, "UnitFileState"), ask(timer, "ActiveState")],
                 "next": (nexts.get(timer) or 0) / 1_000_000,
             }
+        trim = output("zfs get -H -o value org.debian:periodic-trim tank").strip()
+        text = self.TRIM_TIME.read_text() if self.TRIM_TIME.exists() else None
+        self.cli["trim"] |= {"property": trim, "time": text}
 
     def step_look(self):
         self.look()
@@ -1827,6 +1836,28 @@ fi
         in_progress = "scrub in progress"
         wait_until("the scrub", lambda: in_progress in output("zpool status tank"))
         self.look()
+
+    def step_scrub_pause(self):
+        self.end_scrub("-p")
+
+    def step_scrub_cancel(self):
+        self.end_scrub("-s")
+
+    def end_scrub(self, how):
+        """`zpool scrub -w` ends well, although the scrub did not finish."""
+        said = output(f"zpool scrub {how} tank", False, subprocess.STDOUT)
+
+        def state():
+            unit = "zfs-scrub@tank.service"
+            keys = ("ActiveState", "Result")
+            return [output(f"systemctl show -P {key} {unit}").strip() for key in keys]
+
+        for _ in range(60):
+            if state()[0] == "inactive":
+                break
+            time.sleep(1)
+        scan = said + output("zpool status tank")
+        self.cli = {"unit": state(), "scan": scan}
 
     def step_without_zino(self):
         run("systemctl stop zino.socket")
