@@ -1267,6 +1267,22 @@ async fn a_disk_shows_the_temperatures_it_recorded() {
 }
 
 #[tokio::test]
+async fn a_pool_names_the_disks_that_smart_speaks_against() {
+    let site = Site::open().await;
+    let found = |page: &str, disk: &str| {
+        let place = format!(r#"data-findings="demo-media/{disk}""#);
+        !between(page, &place, ">").contains("hidden")
+    };
+    let (_, first) = site.get("/pools/demo-media").await;
+    assert!(!found(&first, "3001"), "nobody asked the disk yet");
+    let (_, body) = site.get("/api/v1/temperatures").await;
+    let known: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(known["findings"]["demo-media"], json!(["3001"]));
+    let (_, page) = site.get("/pools/demo-media").await;
+    assert!(found(&page, "3001") && !found(&page, "3003"), "{page}");
+}
+
+#[tokio::test]
 async fn the_dashboard_says_how_many_disks_may_fail() {
     let site = Site::open().await;
     let (_, page) = site.get("/").await;

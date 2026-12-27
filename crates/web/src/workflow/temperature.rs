@@ -1,4 +1,4 @@
-//! Temperatures of disks through the helper, read while somebody looks (ADR 0041).
+//! Temperatures of disks and what SMART says against them, through the helper, read while somebody looks (ADR 0041).
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -16,10 +16,19 @@ use zino_core::smart::Smart;
 /// How long a reading counts, also one without a value.
 const FRESH: Duration = Duration::from_secs(600);
 
+/// What a disk said. Empty if it sleeps or reports nothing.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Reading {
+    /// In °C.
+    pub(crate) celsius: Option<u64>,
+    /// Whether the page of the disk names a problem.
+    pub(crate) findings: bool,
+}
+
 #[derive(Default)]
 pub(crate) struct Temperatures {
-    /// In °C by the GUID of the disk; `None` if it sleeps or reports nothing.
-    known: Mutex<BTreeMap<u64, (Instant, Option<u64>)>>,
+    /// By the GUID of the disk.
+    known: Mutex<BTreeMap<u64, (Instant, Reading)>>,
     /// Held while disks are read, one after the other.
     reading: tokio::sync::Mutex<()>,
     /// Readings that started and did not end yet.
@@ -28,18 +37,21 @@ pub(crate) struct Temperatures {
 
 impl Temperatures {
     pub(crate) fn keep(&self, guid: u64, smart: &Smart) {
-        let celsius = match smart {
-            Smart::Report(report) => report.celsius,
-            _ => None,
+        let reading = match smart {
+            Smart::Report(report) => Reading {
+                celsius: report.celsius,
+                findings: !report.findings().is_empty(),
+            },
+            _ => Reading::default(),
         };
-        locked(&self.known).insert(guid, (Instant::now(), celsius));
+        locked(&self.known).insert(guid, (Instant::now(), reading));
     }
 
     /// Whether the disk was asked lately, and what it said.
-    pub(crate) fn of(&self, guid: u64) -> Option<Option<u64>> {
+    pub(crate) fn of(&self, guid: u64) -> Option<Reading> {
         let known = locked(&self.known);
-        let (at, celsius) = known.get(&guid)?;
-        (at.elapsed() < FRESH).then_some(*celsius)
+        let (at, reading) = known.get(&guid)?;
+        (at.elapsed() < FRESH).then_some(*reading)
     }
 
     /// Announce a [`Self::read`], so that nobody finds [`Self::settled`] before it begins.
@@ -85,13 +97,18 @@ mod tests {
         let known = Temperatures::default();
         let report = Report {
             celsius: Some(36),
+            pending: Some(8),
             ..Report::default()
         };
         known.keep(1, &Smart::Report(Box::new(report)));
         known.keep(2, &Smart::Asleep);
         tokio::time::advance(Duration::from_secs(599)).await;
-        assert_eq!(known.of(1), Some(Some(36)));
-        assert_eq!(known.of(2), Some(None));
+        let reading = Reading {
+            celsius: Some(36),
+            findings: true,
+        };
+        assert_eq!(known.of(1), Some(reading));
+        assert_eq!(known.of(2), Some(Reading::default()));
         assert_eq!(known.of(3), None);
         tokio::time::advance(Duration::from_secs(1)).await;
         assert_eq!((known.of(1), known.of(2)), (None, None));

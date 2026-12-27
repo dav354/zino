@@ -84,13 +84,15 @@
     </figcaption>
     <ul>
       {% for disk in group.disks() %}
-      <li class="{{ disk.class }}" title="{{ disk.name }}">
+      <li class="{{ disk.mark() }}" title="{{ disk.name }}">
         {% if let Some(icon) = disk.icon %}{{ icon|safe }}{% endif %}
         <span class="visually-hidden">{{ disk.kind }}</span>
         {% if let Some(href) = disk.href %}<a href="{{ href }}"
           >{{ disk.shown }}</a
         >{% else %}<span>{{ disk.shown }}</span>{% endif %} {% if disk.class !=
-        "ok" %}<small>{{ disk.state }}</small>{% endif %}
+        "ok" %}<small>{{ disk.state }}</small>{% else if disk.findings %}<small
+          >SMART findings</small
+        >{% endif %}
       </li>
       {% endfor %}
     </ul>
@@ -117,7 +119,7 @@
     {% for vdev in rows %}
     <tr data-vdev="{{ vdev.name }}">
       <td data-depth="{{ vdev.depth }}" title="{{ vdev.name }}">
-        {% if let Some(icon) = vdev.icon %}<span class="{{ vdev.class }}"
+        {% if let Some(icon) = vdev.icon %}<span class="{{ vdev.mark() }}"
           >{{ icon|safe }}</span
         >{% endif %} {% if let Some(open) = vdev.open %}<span
           data-fold="{{ open }}"
@@ -145,7 +147,15 @@
           class="{% if state.class.is_empty() %}muted{% endif %} {{ state.class }}"
           data-redundancy
           >{{ state.text }}</span
-        >{% endif %}
+        >{% endif %} {% if vdev.findings %}
+        <span class="warn" data-findings="{{ name }}/{{ vdev.guid }}"
+          >SMART findings</span
+        >
+        {% else %}
+        <span class="warn" data-findings="{{ name }}/{{ vdev.guid }}" hidden
+          >SMART findings</span
+        >
+        {% endif %}
       </td>
       <td class="num" data-celsius="{{ name }}/{{ vdev.guid }}">
         {% if let Some(celsius) = vdev.celsius %}{{ celsius }} °C{% endif %}

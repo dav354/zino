@@ -3,6 +3,8 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::format::plural;
+
 /// The answer for one disk.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
@@ -37,6 +39,37 @@ pub struct Report {
     /// The newest first.
     pub tests: Vec<SelfTest>,
     pub attributes: Vec<Attribute>,
+}
+
+impl Report {
+    /// What speaks against the disk, one sentence each. The only place that judges a report.
+    pub fn findings(&self) -> Vec<String> {
+        let mut found = Vec::new();
+        if self.passed == Some(false) {
+            found.push("The disk itself reports that it is failing. Replace it soon.".into());
+        }
+        for row in self.attributes.iter().filter(|a| a.failing) {
+            found.push(format!(
+                "{} is below the limit of the manufacturer.",
+                row.name
+            ));
+        }
+        if let Some(count) = self.pending.filter(|n| *n > 0) {
+            let sectors = plural(count, "sector");
+            found.push(format!("{sectors} could not be read. Plan a replacement."));
+        }
+        if let Some(count) = self.media_errors.filter(|n| *n > 0) {
+            let errors = plural(count, "media error");
+            found.push(format!("The disk counted {errors}. Plan a replacement."));
+        }
+        if self.wear.is_some_and(|percent| percent >= 100) {
+            found.push("The disk has reached its rated lifetime.".into());
+        }
+        if self.tests.first().is_some_and(|t| t.passed == Some(false)) {
+            found.push("The last self-test failed. Plan a replacement.".into());
+        }
+        found
+    }
 }
 
 /// Temperatures in °C that the disk recorded itself, the oldest first.

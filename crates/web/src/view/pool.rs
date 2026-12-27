@@ -30,10 +30,13 @@ pub(crate) struct Disk {
 /// Disks by the path `zpool` reports.
 pub(crate) type Disks = BTreeMap<String, Disk>;
 
-/// Temperatures in °C by the GUID of the disk, and whether missing ones are being read.
+/// What disks say by their GUID, and whether missing answers are being read.
 #[derive(Default)]
 pub(crate) struct Heat {
+    /// In °C.
     pub(crate) celsius: BTreeMap<u64, u64>,
+    /// Those with SMART findings.
+    pub(crate) findings: BTreeSet<u64>,
     pub(crate) reading: bool,
 }
 
@@ -189,6 +192,18 @@ struct VdevRow {
     /// Read, write and checksum errors; `None` if the pool does not count them here.
     errors: Option<String>,
     failing: bool,
+    /// Whether SMART speaks against the disk.
+    findings: bool,
+}
+
+impl VdevRow {
+    /// The class of the symbol. ZFS alone may still call such a disk healthy.
+    fn mark(&self) -> &'static str {
+        match self.class {
+            "ok" if self.findings => "warn",
+            class => class,
+        }
+    }
 }
 
 /// One top-level device or group with everything below it.
@@ -236,7 +251,7 @@ impl Devices<'_> {
             let role = order(vdev).map_or("Data", |i| ROLES[i].1);
             let mut rows = Vec::new();
             self.flatten(vdev, 0, &mut rows);
-            let healthy = rows.iter().all(|row| row.class == "ok" && !row.failing);
+            let healthy = rows.iter().all(|row| row.mark() == "ok" && !row.failing);
             let single = vdev.vdevs.is_empty();
             rows[0].role = role;
             rows[0].redundancy = (!single).then(|| redundancy::group(root, vdev));
@@ -309,6 +324,7 @@ impl Devices<'_> {
             activity: busy.iter().any(Option::is_some).then(|| curve(busy)),
             now: now.map(|percent| format!("{percent:.0} %")),
             failing: counts.iter().any(|count| !matches!(*count, "0" | "?")),
+            findings: self.heat.findings.contains(&vdev.guid),
             errors: counted.then(|| counts.join(" / ")),
         });
         for child in self.sorted(vdev) {
@@ -599,7 +615,7 @@ mod tests {
             let celsius = known.iter().copied().collect();
             let heat = Heat {
                 celsius,
-                reading: false,
+                ..Heat::default()
             };
             assert_eq!(heat.range(&root), text);
         }

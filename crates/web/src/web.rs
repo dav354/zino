@@ -429,7 +429,10 @@ impl<R: Runner, V: Verifier> App<R, V> {
         for (pool, root) in pools {
             for guid in root.readable() {
                 match self.temperatures.of(guid) {
-                    Some(celsius) => heat.celsius.extend(celsius.map(|n| (guid, n))),
+                    Some(reading) => {
+                        heat.celsius.extend(reading.celsius.map(|n| (guid, n)));
+                        heat.findings.extend(reading.findings.then_some(guid));
+                    }
                     None => missing.push((pool.clone(), guid)),
                 }
             }

@@ -670,7 +670,12 @@
         headers: { Accept: "application/json" },
       });
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      const pools = (await response.json()).celsius;
+      const { celsius: pools, findings } = await response.json();
+      for (const place of document.querySelectorAll("[data-findings]")) {
+        const [pool, disk] = place.dataset.findings.split("/");
+        // As text: a GUID can be too large for a number.
+        place.hidden = !findings[pool]?.includes(disk);
+      }
       for (const place of document.querySelectorAll("[data-celsius]")) {
         const [pool, disk] = place.dataset.celsius.split("/");
         const all = Object.values(pools[pool] ?? {});
