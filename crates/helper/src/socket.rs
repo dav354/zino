@@ -14,6 +14,7 @@ use rustix::net::RecvFlags;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::net::{UnixListener, UnixStream};
+use tokio::sync::Mutex;
 
 use zino_core::secret::Wiped;
 
@@ -23,7 +24,7 @@ use futures_util::stream::FuturesUnordered;
 use super::datasets::Caller;
 use super::{
     DatasetOp, Grants, Incoming, Jobs, Operation, Peer, Reason, Reply, Response, Root, ShareOp,
-    WriteLock, files, jobs, protocol::MAX_REQUEST, refusal,
+    WriteLock, files, jobs, protocol::MAX_REQUEST, refusal, sign_in,
 };
 use zino_core::change::{FileAction, PropertyAction};
 use zino_core::dataset::valid_name;
@@ -71,6 +72,8 @@ pub struct Listen {
     pub read_only: bool,
     /// What the helper may change, resolved at startup.
     pub grants: Grants,
+    /// Whether it verifies passwords for the operator, who is then a service.
+    pub sign_in: bool,
 }
 
 /// Create the socket for the operator only; refuse an unsafe directory.
@@ -123,6 +126,7 @@ pub async fn serve(
     // A dropped job leaves its native command running, like a dropped answer. After the stop it
     // still finishes the step for which it holds the write lock.
     let (jobs, mut started) = Jobs::beside(&listen.socket);
+    let checking = Mutex::new(());
     let mut working = FuturesUnordered::new();
     let mut answering = FuturesUnordered::new();
     let mut stop = std::pin::pin!(stop);
@@ -138,7 +142,7 @@ pub async fn serve(
             Some(line) = working.next(), if !working.is_empty() => log(line),
             accepted = listener.accept(), if answering.len() < MAX_CONNECTIONS => {
                 match accepted {
-                    Ok((stream, _)) => answering.push(respond(root, listen, &lock, Some(&jobs), stream)),
+                    Ok((stream, _)) => answering.push(respond(root, listen, &lock, &checking, Some(&jobs), stream)),
                     Err(error) => {
                         log(format!("cannot accept a connection: {error}"));
                         // A lasting error, such as too many open files, must not spin.
@@ -178,13 +182,22 @@ fn connected(stream: &UnixStream) -> bool {
 
 /// Check the peer, answer one request and return the log entry.
 pub async fn answer(root: &impl Root, listen: &Listen, stream: UnixStream) -> Option<String> {
-    respond(root, listen, &WriteLock::alone(), None, stream).await
+    respond(
+        root,
+        listen,
+        &WriteLock::alone(),
+        &Mutex::new(()),
+        None,
+        stream,
+    )
+    .await
 }
 
 async fn respond(
     root: &impl Root,
     listen: &Listen,
     lock: &WriteLock,
+    checking: &Mutex<()>,
     jobs: Option<&Jobs>,
     stream: UnixStream,
 ) -> Option<String> {
@@ -221,10 +234,25 @@ async fn respond(
     };
     // Anything after the newline means the client is not waiting quietly for one answer.
     let extra = line.0.len() > end;
+    let mut person = String::new();
     let (response, op, reply_limit) = match Incoming::decode(&line.0[..end]) {
+        Ok(Incoming::SignIn(request)) => {
+            drop(line);
+            let reply_limit = request.reply_limit();
+            let (response, op) = sign_in::check(root, listen, checking, request).await;
+            let read_only = listen.read_only;
+            let response = Response {
+                read_only,
+                ..response
+            };
+            (response, op, reply_limit)
+        }
         Ok(request) => {
             drop(line);
             let op = describe(&request);
+            if let Some(name) = request.person() {
+                person = format!(" person={}", printable(name));
+            }
             let reply_limit = request.reply_limit();
             let still_there = || !extra && connected(read.as_ref());
             let response = request
@@ -244,7 +272,7 @@ async fn respond(
         None => "done".to_owned(),
         Some(reason) => reason.code(),
     };
-    let entry = format!("uid={} {op} result={result}", listen.operator);
+    let entry = format!("uid={}{person} {op} result={result}", listen.operator);
     let entry = reply(write, &response, entry, reply_limit).await;
     // `serve` asks every few seconds while a job runs.
     entry.filter(|_| op != ASKS_FOR_JOB)
@@ -283,6 +311,11 @@ async fn reply(
     Some(entry)
 }
 
+/// The name of an account for the log, where a space would look like the next field.
+pub(super) fn printable(name: &str) -> String {
+    name.escape_default().to_string().replace(' ', "\\x20")
+}
+
 /// A name for the log, if it is one.
 fn known(name: &str) -> &str {
     if valid_name(name) { name } else { "?" }
@@ -309,6 +342,7 @@ fn describe(request: &Incoming) -> String {
             let pool = Some(r.pool.as_str()).filter(|name| valid_pool_name(name));
             format!("op=disk.smart pool={}", pool.unwrap_or("?"))
         }
+        Incoming::SignIn(_) => "op=sign_in".into(),
         Incoming::Share(r) => match &r.op {
             ShareOp::Scope => "op=share.scope".into(),
             ShareOp::Connections => "op=share.connections".into(),

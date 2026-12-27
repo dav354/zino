@@ -4,7 +4,6 @@
 
 pub mod live;
 pub mod messages;
-pub mod pam;
 pub mod preview;
 pub mod server;
 pub mod session;

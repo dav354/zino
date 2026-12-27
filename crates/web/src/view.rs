@@ -86,6 +86,8 @@ impl fmt::Display for Moment {
 pub(crate) struct Site<'a> {
     pub(crate) host: &'a str,
     pub(crate) user: &'a str,
+    /// May only look.
+    pub(crate) viewer: bool,
     pub(crate) shape: Shape,
     /// Changes to shares that nobody applied yet.
     pub(crate) draft: usize,

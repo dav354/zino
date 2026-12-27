@@ -19,7 +19,10 @@ use zino_core::query::{Query, Run};
 use zino_core::reason::Reason;
 use zino_core::share::{Files, NfsServer, OWN_NFS_CONF};
 use zino_core::zpool::ReadError;
-use zino_helper::{Before, Grant, Grants, Listen, Mounted, Peer, Publication, Root, Writing};
+use zino_helper::{
+    Before, Found, Grant, Grants, Listen, Mounted, Peer, Publication, Root, Writing,
+};
+use zino_system::pam::LoginError;
 
 type Gate = (oneshot::Sender<()>, oneshot::Receiver<()>);
 
@@ -62,6 +65,9 @@ pub struct Fake {
     pub mountpoint: Mutex<Result<(), Reason>>,
     /// What someone else makes of it right after the next reading.
     pub next_top: Mutex<Option<Permissions>>,
+    /// The accounts whose password PAM was asked about.
+    pub verified: Mutex<Vec<String>>,
+    pub verify_time: Duration,
 }
 
 impl Fake {
@@ -96,6 +102,8 @@ impl Fake {
             })),
             mountpoint: Mutex::new(Ok(())),
             next_top: Mutex::new(None),
+            verified: Mutex::default(),
+            verify_time: Duration::ZERO,
         }
     }
 
@@ -342,6 +350,16 @@ impl Root for Fake {
         self.max_recordsize
     }
 
+    async fn account(&self, name: String) -> Option<Found> {
+        super::people::account(&name)
+    }
+
+    async fn verify(&self, name: String, password: Passphrase) -> Result<(), LoginError> {
+        self.verified.lock().unwrap().push(name.clone());
+        tokio::time::sleep(self.verify_time).await;
+        super::people::verify(&name, &password)
+    }
+
     async fn read(&self, query: Query) -> Run {
         tokio::time::sleep(self.read_time).await;
         if query == Query::Samba {
@@ -449,6 +467,7 @@ impl Scratch {
             directory_owner: owner,
             read_only: false,
             grants: Grants::default(),
+            sign_in: false,
         }
     }
 }

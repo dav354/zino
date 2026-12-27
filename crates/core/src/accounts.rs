@@ -26,6 +26,32 @@ const LIKE_ROOT: [&str; 10] = [
     "wheel",
 ];
 
+/// What someone who signed in may do (ADR 0049).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Role {
+    /// Everything the helper was granted.
+    Administrator,
+    /// Only look.
+    Viewer,
+}
+
+/// Someone who signed in.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Person {
+    pub name: String,
+    pub role: Role,
+}
+
+/// Longer than any name of a Linux account, also with the domain of a directory service.
+pub const MAX_ACCOUNT_NAME: usize = 256;
+
+/// Whether `name` can be the name of an account at all.
+pub fn valid_account_name(name: &str) -> bool {
+    (1..=MAX_ACCOUNT_NAME).contains(&name.len()) && !name.chars().any(char::is_control)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Entry {
     id: u32,

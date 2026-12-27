@@ -225,7 +225,7 @@ pub(in crate::web) async fn save_smb<R: Runner, V: Verifier>(
         .and_then(|()| flow::gone(&host, &form.share, &path))
         .and_then(|()| flow::save_smb(&app.draft, &host, changes))
     {
-        Ok(()) => Ok(saved(&app, session.shape).await),
+        Ok(()) => Ok(saved(&app, &session.visit).await),
         Err(why) => Ok(show_smb(&ask, &host, &form.share, &share, Some(form_problem(why))).await),
     }
 }
@@ -269,7 +269,7 @@ pub(in crate::web) async fn remove_smb<R: Runner, V: Verifier>(
     let host = ask.planned(Host::read(&app.runner).await).await?;
     let end = SmbChanges::from([(key(&form.share), None)]);
     ask.planned(flow::save_smb(&app.draft, &host, end)).await?;
-    Ok(saved(&app, session.shape).await)
+    Ok(saved(&app, &session.visit).await)
 }
 
 /// Who loses the connection, and who gets less than the share promises.

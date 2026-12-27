@@ -98,6 +98,7 @@ pub(super) async fn offered<R: Runner, V: Verifier>(
 /// Plan what the form asks for beyond the dataset.
 pub(super) async fn plan<R: Runner, V: Verifier>(
     app: &Arc<App<R, V>>,
+    session: &WriteSession,
     work: &Work,
     submitted: &Submitted,
 ) -> Result<Option<Planned>, Refusal> {
@@ -109,7 +110,9 @@ pub(super) async fn plan<R: Runner, V: Verifier>(
     if !wishes.any() {
         return Ok(None);
     }
-    let access = app.share_note(Some(&plan.parent.name)).await;
+    let access = app
+        .share_note(&session.visit, Some(&plan.parent.name))
+        .await;
     access.map_err(|note| refuse(Refused::Conflict, format!("{note} Nothing was planned.")))?;
     if wishes.shares() {
         flow::waiting(&app.draft)?;

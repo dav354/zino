@@ -86,7 +86,10 @@ pub(crate) fn accounts(
     let shared = accounts.shared_groups();
     let mut notes = Vec::new();
     let smb_known = known.and_then(|known| known.map_err(|note| notes.push(note)).ok());
-    if smb_known.as_ref().is_some_and(|known| !known.changes) {
+    if smb_known
+        .as_ref()
+        .is_some_and(|known| !known.changes && !frame.site.viewer)
+    {
         let missing = Access::Refused(Reason::SmbUsersNotGranted);
         notes.push(problem::access(&missing, Kind::Accounts, ""));
     }
@@ -125,7 +128,7 @@ pub(crate) fn accounts(
         groups: shared.iter().filter_map(group).collect(),
         changes,
         smb: smb_known.is_some(),
-        smb_changes: smb_known.is_some_and(|known| known.changes),
+        smb_changes: !frame.site.viewer && smb_known.is_some_and(|known| known.changes),
         notes,
         frame,
     };

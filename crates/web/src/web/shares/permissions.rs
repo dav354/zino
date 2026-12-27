@@ -9,6 +9,7 @@ use axum::response::Response;
 use serde::Deserialize;
 
 use super::{Ask, DatasetQuery, form_problem, named, present};
+use crate::preview;
 use crate::view::field::Problem as FormProblem;
 use crate::view::share_forms::{self, DirectoryForm};
 use crate::view::{Frame, Outcome, Step};
@@ -159,6 +160,7 @@ pub(in crate::web) async fn preview_directory<R: Runner, V: Verifier>(
             .state
             .push("New files no longer inherit an ACL.".into());
     }
+    outcome.warning = preview::running_system(&app.runner, &form.dataset).await;
     outcome.command = Some(plan.commands());
     outcome.message = Some(
         match plan.after.acl {

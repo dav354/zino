@@ -1,6 +1,6 @@
 # Command line guide
 
-What the preview can do today. `setup`, `install`, `doctor` and other commands are [planned](FEATURES.md#commands-and-installation). Nothing reads a configuration file, and only the helper runs as root. An unknown command or option prints the usage and exits 2.
+What the preview can do today. `setup`, `doctor` and other commands are [planned](FEATURES.md#commands-and-installation). Nothing reads a configuration file, and only the helper runs as root. An unknown command or option prints the usage and exits 2.
 
 ```text
 zino serve [--read-only] [--port PORT]
@@ -11,7 +11,7 @@ zino plan trim start|suspend|cancel POOL
 zino plan snapshot DATASET@NAME [--recursive]
 zino plan set DATASET PROPERTY=VALUE
 zino plan inherit DATASET PROPERTY
-sudo zino helper [--read-only | --datasets DATASET [--shares [--smb-users] [--accounts]]]
+sudo zino helper [--user NAME] [--read-only | --datasets DATASET... [--shares [--smb-users] [--accounts]]]
 zino --version
 ```
 
@@ -44,6 +44,8 @@ Check the account it prints. While it runs, **any process of that account** can 
 
 **Apply** works once, in the same session, for two minutes, and stops if the state changed after the review. A change over SSH can still race the final native command. If the reply is lost, check **Tasks** or the native state before you retry. Zino never retries.
 
+`--user NAME`, before the other options, serves that account instead of the one that ran sudo, for a helper that root starts without sudo.
+
 Ctrl-C stops the helper once the requests it is working on are answered, after at most 60 seconds. Reading still works and native work continues, including a change that is still running. Until that ends, every helper on the host refuses further changes as busy.
 
 `sudo zino helper --read-only` reads SMART values but refuses changes.
@@ -72,7 +74,9 @@ sudo /usr/local/bin/zino helper --datasets tank/media
 alice ALL=(root) /usr/local/bin/zino helper --datasets tank/media
 ```
 
-Write each grant into sudoers literally, never with a wildcard ([ADR 0023](decisions/0023-dataset-write-scope.md)). A pool name grants its whole tree; `tank/media-old` is outside `tank/media`. A rename or a new dataset under the same name ends the grant until you restart the helper. The grant limits which datasets change, not space: snapshots and reservations still use pool capacity.
+Repeat `--datasets` for more than one. If one of them is missing, the helper serves nothing and names it.
+
+Write each grant into sudoers literally, never with a wildcard ([ADR 0023](decisions/0023-dataset-write-scope.md)). A pool name grants its whole tree; `tank/media-old` is outside `tank/media`. A rename or a new dataset under the same name ends the grant until you restart the helper. If the host itself runs from a dataset in the grant, the review of a change to it says so and nothing is refused. The grant limits which datasets change, not space: snapshots and reservations still use pool capacity.
 
 A dataset page offers these actions, or says why one is unavailable. Select a snapshot under **Snapshots** for everything that starts from one.
 

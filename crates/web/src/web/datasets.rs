@@ -6,10 +6,10 @@
 
 use std::sync::Arc;
 
-use super::{App, Verifier};
+use super::{App, Verifier, Visit};
 use crate::messages::{Kind, problem};
 use crate::preview::Refused;
-use crate::view::{Outcome, Shape};
+use crate::view::Outcome;
 use crate::workflow::{Problem, datasets::access};
 use axum::http::StatusCode;
 use axum::response::Response;
@@ -40,7 +40,7 @@ impl<R: Runner, V: Verifier> App<R, V> {
     /// The helper's grant for `dataset`, or the page that explains why there is none.
     async fn granted(
         self: &Arc<Self>,
-        shape: Shape,
+        visit: &Visit,
         dataset: &str,
         heading: impl Into<String>,
     ) -> Result<Grant, Response> {
@@ -50,14 +50,15 @@ impl<R: Runner, V: Verifier> App<R, V> {
                 let outcome = Outcome::dataset(dataset, heading);
                 let problem = Problem::Access(denied);
                 Err(self
-                    .refuse(shape, outcome, &problem, Kind::Dataset, dataset)
+                    .refuse(visit, outcome, &problem, Kind::Dataset, dataset)
                     .await)
             }
         }
     }
 
     /// The helper's grant for `dataset`, or a note for its page.
-    pub(super) async fn access_note(&self, dataset: &str) -> Result<Grant, String> {
+    pub(super) async fn access_note(&self, visit: &Visit, dataset: &str) -> Result<Grant, String> {
+        visit.may_change()?;
         access(self.socket(), dataset)
             .await
             .map_err(|denied| problem::access(&denied, Kind::Dataset, dataset))

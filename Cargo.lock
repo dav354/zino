@@ -711,6 +711,7 @@ name = "zino-system"
 version = "0.4.0"
 dependencies = [
  "futures-util",
+ "libc",
  "rustix",
  "serde",
  "serde_json",
@@ -727,7 +728,6 @@ dependencies = [
  "futures-util",
  "hyper",
  "hyper-util",
- "libc",
  "rustix",
  "serde",
  "serde_json",

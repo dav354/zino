@@ -28,9 +28,10 @@ impl<R: Runner, V: Verifier> App<R, V> {
     }
 
     pub(super) fn show(&self, job: &Job) {
-        let account = match job.uid == self.account.uid {
-            true => self.account.name.clone(),
-            false => format!("uid {}", job.uid),
+        let account = match &job.person {
+            Some(name) => name.clone(),
+            None if job.uid == self.account.uid => self.account.name.clone(),
+            None => format!("uid {}", job.uid),
         };
         self.hub.job(job, &files::label(&job.work), account);
         *locked(&self.job) = Some(job.clone());
@@ -81,8 +82,8 @@ pub(in crate::web) async fn stop<R: Runner, V: Verifier>(
     session: WriteSession,
     ValidForm(form): ValidForm<StopForm>,
 ) -> Response {
-    let (shape, dataset) = (session.shape, form.dataset.as_str());
-    let grant = match app.granted(shape, dataset, "Stop").await {
+    let (visit, dataset) = (&session.visit, form.dataset.as_str());
+    let grant = match app.granted(visit, dataset, "Stop").await {
         Ok(grant) => grant,
         Err(page) => return page,
     };
@@ -95,7 +96,8 @@ pub(in crate::web) async fn stop<R: Runner, V: Verifier>(
                 id: job.id,
                 dataset: job.work.dataset,
             });
-            match helper::call(&session.socket, &DatasetRequest::new(grant, op)).await {
+            let request = DatasetRequest::new(grant, op).by(visit.name());
+            match helper::call(&session.socket, &request).await {
                 Ok(reply) => reply.result.map_err(Problem::Helper),
                 Err(Unreachable::NotRunning) => Err(Problem::NotRunning),
                 Err(Unreachable::NoAnswer) => Err(Problem::UnknownOutcome),
@@ -104,10 +106,10 @@ pub(in crate::web) async fn stop<R: Runner, V: Verifier>(
     };
     if let Err(problem) = stopped {
         return app
-            .refuse(shape, outcome, &problem, Kind::Files, dataset)
+            .refuse(visit, outcome, &problem, Kind::Files, dataset)
             .await;
     }
     outcome.heading = "Stopping".into();
     outcome.message = Some("The task panel shows when the work has stopped.".into());
-    app.outcome(shape, StatusCode::OK, outcome).await
+    app.outcome(visit, StatusCode::OK, outcome).await
 }

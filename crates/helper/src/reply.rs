@@ -4,9 +4,10 @@ use std::time::Duration;
 
 use super::{
     DatasetOp, DatasetRequest, DiskRequest, Payload, Reason, Request, Response, ShareOp,
-    ShareRequest,
+    ShareRequest, SignInRequest,
 };
 use serde::Serialize;
+use zino_core::accounts::{Person, valid_account_name};
 use zino_core::dataset::compare::MAX_DIFF_REPLY;
 use zino_core::maintenance::Observed;
 use zino_core::smart::Smart;
@@ -70,6 +71,20 @@ impl Operation for DiskRequest {
     fn evidence(&self, response: Response) -> Option<Self::Evidence> {
         match (response.ok(), response.payload) {
             (true, Payload::Smart(smart)) => Some(Some(smart)),
+            (false, Payload::None) => Some(None),
+            _ => None,
+        }
+    }
+}
+
+impl Operation for SignInRequest {
+    type Evidence = Option<Person>;
+
+    fn evidence(&self, response: Response) -> Option<Self::Evidence> {
+        match (response.ok(), response.payload) {
+            (true, Payload::Person(person)) if valid_account_name(&person.name) => {
+                Some(Some(person))
+            }
             (false, Payload::None) => Some(None),
             _ => None,
         }
@@ -211,6 +226,7 @@ mod tests {
                 id: 1,
                 work: work(guid),
                 uid: 1000,
+                person: None,
                 step: JobStep::Preparing,
                 changed: 0,
                 failed: 0,

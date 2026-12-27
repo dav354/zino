@@ -15,7 +15,8 @@ use crate::common::{self, EMPTY, LIST, Recorder, change, guest, ok};
 use zino_core::query::Query;
 use zino_core::query::Run;
 use zino_core::zpool::ReadError;
-use zino_web::pam::{Account, LoginError, Password};
+use zino_system::accounts::Account;
+use zino_system::pam::{LoginError, Password};
 use zino_web::session::{IDLE, LIFETIME};
 use zino_web::web::{App, Verifier, router};
 

@@ -1,6 +1,6 @@
 //! `serve` with a recorded reader and, optionally, a real helper socket over a fake root.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use axum::Router;
@@ -11,14 +11,18 @@ use super::helper::{Fake, Scratch, own_uid};
 use super::router::{Pam, post};
 use zino_core::query::Query;
 use zino_helper::{self as helper, Listen};
-use zino_web::pam::Account;
+use zino_system::accounts::Account;
 use zino_web::session::{IDLE, LIFETIME};
 use zino_web::web::{App, router};
+
+type Log = Arc<Mutex<Vec<String>>>;
 
 pub struct Lab {
     pub router: Router,
     pub recorder: Arc<Recorder>,
     pub root: Arc<Fake>,
+    /// What the helper logged.
+    pub log: Log,
     scratch: Scratch,
     stop: Option<tokio::sync::oneshot::Sender<()>>,
 }
@@ -38,10 +42,14 @@ impl Lab {
         let app = App::with_timeouts(recorder.clone(), Pam, account, 8080, IDLE, LIFETIME);
         let scratch = Scratch::new();
         let root = Arc::new(root);
+        let log = Log::default();
         let stop = match helper(scratch.listen(own_uid())) {
             Some(listen) => {
+                if listen.sign_in {
+                    app.sign_in_through(listen.socket.clone());
+                }
                 app.enable_writes(listen.socket.clone());
-                Some(spawn(&root, listen))
+                Some(spawn(&root, &log, listen))
             }
             None => {
                 app.enable_writes(scratch.0.join("absent.sock"));
@@ -52,6 +60,7 @@ impl Lab {
             router: router(app),
             recorder,
             root,
+            log,
             scratch,
             stop,
         }
@@ -81,7 +90,11 @@ impl Lab {
     /// Stop the helper and start it again on the same socket with another listener.
     pub async fn restart(&mut self, listen: impl FnOnce(Listen) -> Listen) {
         self.stop_helper().await;
-        self.stop = Some(spawn(&self.root, listen(self.scratch.listen(own_uid()))));
+        self.stop = Some(spawn(
+            &self.root,
+            &self.log,
+            listen(self.scratch.listen(own_uid())),
+        ));
     }
 
     /// Change what both `serve` and the helper's root read from now on.
@@ -91,10 +104,10 @@ impl Lab {
     }
 }
 
-fn spawn(root: &Arc<Fake>, listen: Listen) -> tokio::sync::oneshot::Sender<()> {
+fn spawn(root: &Arc<Fake>, log: &Log, listen: Listen) -> tokio::sync::oneshot::Sender<()> {
     let listener = helper::bind(&listen).unwrap();
     let (tx, rx) = tokio::sync::oneshot::channel::<()>();
-    let serving = root.clone();
+    let (serving, log) = (root.clone(), log.clone());
     tokio::spawn(async move {
         helper::serve(
             &*serving,
@@ -103,7 +116,7 @@ fn spawn(root: &Arc<Fake>, listen: Listen) -> tokio::sync::oneshot::Sender<()> {
             async {
                 let _ = rx.await;
             },
-            |_| {},
+            |line| log.lock().unwrap().push(line),
         )
         .await;
     });

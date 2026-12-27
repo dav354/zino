@@ -1,4 +1,5 @@
 use super::*;
+use crate::Peer;
 use std::fs::Permissions;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use zino_core::change::Target;
@@ -37,7 +38,13 @@ fn begun(dir: &Dir) -> (Jobs, Running) {
         action: FileAction::Rewrite,
         physical: false,
     };
-    jobs.begin(work, grant, 1000).unwrap();
+    let peer = Peer {
+        uid: 1000,
+        gid: 1000,
+        groups: None,
+    };
+    let caller = Caller::new(None, &peer, &|| true);
+    jobs.begin(work, grant, &caller).unwrap();
     (jobs, started.try_recv().unwrap())
 }
 

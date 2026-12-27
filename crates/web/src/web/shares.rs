@@ -14,11 +14,11 @@ use axum::response::{IntoResponse, Redirect, Response};
 use serde::Deserialize;
 
 use super::auth::WriteSession;
-use super::{App, ValidForm, Verifier, problem_status};
+use super::{App, ValidForm, Verifier, Visit, problem_status};
 use crate::messages::{Kind, problem};
 use crate::preview::Refusal;
 use crate::view::field::Problem as FormProblem;
-use crate::view::{Frame, Outcome, Shape, Step};
+use crate::view::{Frame, Outcome, Step};
 use crate::workflow::accounts::{self as people};
 use crate::workflow::plans::Taken;
 use crate::workflow::shares::{self as flow, Host, Pending, Reviewed};
@@ -44,7 +44,12 @@ impl<R: Runner, V: Verifier> App<R, V> {
     }
 
     /// The same as text for a page.
-    pub(super) async fn share_note(&self, dataset: Option<&str>) -> Result<(), String> {
+    pub(super) async fn share_note(
+        &self,
+        visit: &Visit,
+        dataset: Option<&str>,
+    ) -> Result<(), String> {
+        visit.may_change()?;
         let access = self.share_access(dataset).await;
         access.map_err(|denied| problem::access(&denied, Kind::Shares, dataset.unwrap_or_default()))
     }
@@ -62,9 +67,9 @@ struct Ask<'a, R, V> {
 impl<R: Runner, V: Verifier> Ask<'_, R, V> {
     async fn refuse(&self, problem: Problem) -> Response {
         let outcome = Outcome::shares(&self.heading);
-        let shape = self.session.shape;
+        let visit = &self.session.visit;
         self.app
-            .refuse(shape, outcome, &problem, Kind::Shares, self.dataset)
+            .refuse(visit, outcome, &problem, Kind::Shares, self.dataset)
             .await
     }
 
@@ -89,8 +94,8 @@ impl<R: Runner, V: Verifier> Ask<'_, R, V> {
         problem: Option<(StatusCode, FormProblem)>,
         show: impl FnOnce(&Discovery, Frame<'_>, StatusCode, Option<FormProblem>) -> Response,
     ) -> Response {
-        let (found, panel) = self.app.around(self.session.shape).await;
-        let site = self.app.site(self.session.shape);
+        let (found, panel) = self.app.around(&self.session.visit).await;
+        let site = self.app.site(&self.session.visit);
         let frame = Frame::new(&found, site, "/shares".into(), self.heading.clone(), panel);
         let (status, problem) = problem.unzip();
         show(&found, frame, status.unwrap_or(StatusCode::OK), problem)
@@ -125,7 +130,7 @@ pub(super) struct DatasetQuery {
     dataset: String,
 }
 
-async fn saved<R: Runner, V: Verifier>(app: &Arc<App<R, V>>, shape: Shape) -> Response {
+async fn saved<R: Runner, V: Verifier>(app: &Arc<App<R, V>>, visit: &Visit) -> Response {
     let mut outcome = Outcome::shares("Saved in the draft");
     outcome.message = Some(match app.draft.len() {
         0 => "The shares are already like this, so the draft is empty.".into(),
@@ -133,7 +138,7 @@ async fn saved<R: Runner, V: Verifier>(app: &Arc<App<R, V>>, shape: Shape) -> Re
         count => format!("{count} changes wait for their review. The host is unchanged."),
     });
     outcome.draft = app.draft.len() > 0;
-    app.outcome(shape, StatusCode::OK, outcome).await
+    app.outcome(visit, StatusCode::OK, outcome).await
 }
 
 pub(super) async fn discard<R: Runner, V: Verifier>(
@@ -218,14 +223,14 @@ pub(super) async fn present<R: Runner, V: Verifier>(
         Some(id) => outcome.plan = Some(id),
         None => {
             return app
-                .refuse(session.shape, outcome, &Problem::NoPlan, Kind::Shares, "")
+                .refuse(&session.visit, outcome, &Problem::NoPlan, Kind::Shares, "")
                 .await;
         }
     }
     if let Some(notice) = notice {
         outcome.notice(&notice, Kind::Shares, "");
     }
-    app.outcome(session.shape, StatusCode::OK, outcome).await
+    app.outcome(&session.visit, StatusCode::OK, outcome).await
 }
 
 #[derive(Deserialize)]
@@ -252,7 +257,7 @@ async fn run<R: Runner, V: Verifier>(
     session: WriteSession,
     form: ApplyForm,
 ) -> Result<Response, Response> {
-    let shape = session.shape;
+    let visit = &session.visit;
     let ask = Ask {
         app: &app,
         session: &session,
@@ -293,7 +298,7 @@ async fn run<R: Runner, V: Verifier>(
         Err(wrong) => {
             let outcome = result("Not done".into());
             let problem = Problem::Passphrase(wrong);
-            return Err(app.refuse(shape, outcome, &problem, kind, "").await);
+            return Err(app.refuse(visit, outcome, &problem, kind, "").await);
         }
     };
     let (label, target) = match &pending {
@@ -324,8 +329,15 @@ async fn run<R: Runner, V: Verifier>(
             plan.name.as_str(),
         ),
     };
-    let operation = app.hub.begin(label, target, &app.account.name, None);
-    let mut applied = workflow::apply(&pending, &app.runner, &session.socket, password).await;
+    let operation = app.hub.begin(label, target, visit.name(), None);
+    let mut applied = workflow::apply(
+        &pending,
+        &app.runner,
+        &session.socket,
+        visit.name(),
+        password,
+    )
+    .await;
     if let Pending::Shares(plan) = &pending {
         plan.applied(&app.draft, applied.completed);
         applied.result = applied
@@ -354,7 +366,7 @@ async fn run<R: Runner, V: Verifier>(
             outcome.state_title = "Not accepted";
             outcome.state = refused;
         }
-        return Err(app.refuse(shape, outcome, &problem, kind, "").await);
+        return Err(app.refuse(visit, outcome, &problem, kind, "").await);
     }
     outcome.message = Some(match &pending {
         Pending::Shares(_) => "The host offers exactly the reviewed shares.".into(),
@@ -379,5 +391,5 @@ async fn run<R: Runner, V: Verifier>(
             )
         }
     });
-    Ok(app.outcome(shape, StatusCode::OK, outcome).await)
+    Ok(app.outcome(visit, StatusCode::OK, outcome).await)
 }

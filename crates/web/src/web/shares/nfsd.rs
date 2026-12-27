@@ -14,7 +14,7 @@ use crate::messages::{Kind, problem};
 use crate::view::nfsd::{self as view, SettingsForm};
 use crate::view::{Frame, Outcome, Shape, Step};
 use crate::web::auth::WriteSession;
-use crate::web::{App, ValidForm, Verifier, checkbox, shape, sign_in};
+use crate::web::{App, ValidForm, Verifier, checkbox, sign_in};
 use crate::workflow::Problem;
 use crate::workflow::shares::{self as flow, Pending};
 use zino_core::query::{Runner, SYSTEMCTL};
@@ -28,16 +28,18 @@ pub(in crate::web) async fn server<R: Runner, V: Verifier>(
     State(app): State<Arc<App<R, V>>>,
     headers: HeaderMap,
 ) -> Response {
-    if !app.signed_in(&headers) {
+    let Some(mut visit) = app.visit(&headers) else {
         return sign_in(&headers);
-    }
+    };
     let part = headers.get("hx-target").is_some_and(|id| id == view::PART);
-    let shape = if part { Shape::Dialog } else { shape(&headers) };
+    if part {
+        visit.shape = Shape::Dialog;
+    }
     let server = flow::nfs_server(app.socket()).await;
     let server = server.map_err(|denied| problem::access(&denied, Kind::Nfs, ""));
-    let (found, panel) = app.around(shape).await;
+    let (found, panel) = app.around(&visit).await;
     let path = "/shares/nfs".into();
-    let frame = Frame::new(&found, app.site(shape), path, "NFS server".into(), panel);
+    let frame = Frame::new(&found, app.site(&visit), path, "NFS server".into(), panel);
     view::server(&found, frame, server, part)
 }
 

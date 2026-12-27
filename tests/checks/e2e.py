@@ -282,6 +282,28 @@ op=share.nfs_settings result=settings_refused
 """),
         counted={"op=share.nfs_settings result=done": 3},
     ),
+    "sign-in": Expected(
+        writes=lines("""
+zfs snapshot -- tank/media@by-root
+zfs snapshot -- tank/second@by-carol
+zfs snapshot -- tank/media@still-carol
+"""),
+        logged=lines("""
+op=sign_in person=root role=administrator result=done
+op=sign_in person=carol role=administrator result=done
+op=sign_in person=vera role=viewer result=done
+op=sign_in person=alice result=sign_in_refused
+op=sign_in person=zino result=sign_in_refused
+op=sign_in person=locked result=sign_in_refused
+op=sign_in person=expired result=sign_in_refused
+op=sign_in person=renew result=sign_in_refused
+op=sign_in person=carol result=sign_in_refused
+person=root op=dataset.snapshot dataset=tank/media targets=1 result=done
+person=carol op=dataset.snapshot dataset=tank/second targets=1 result=done
+person=carol op=dataset.snapshot dataset=tank/media targets=1 result=done
+"""),
+        helper_stops=2,
+    ),
     "smb": Expected(
         writes=lines("""
 zfs create -- tank/media/refused

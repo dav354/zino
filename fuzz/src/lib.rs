@@ -3,6 +3,7 @@
 use std::sync::{LazyLock, Mutex};
 
 use serde_json::{Value, json};
+use zino_core::accounts::Role;
 use zino_core::acl::Permissions;
 use zino_core::change::{Owner, Passphrase, in_subtree};
 use zino_core::dataset::{FileFacts, RestoreInput};
@@ -10,7 +11,8 @@ use zino_core::query::{Query, Run, Runner};
 use zino_core::reason::Reason;
 use zino_core::share::{EXPORTS, Files, NfsServer};
 use zino_core::zpool::{Capture, ReadError};
-use zino_helper::{Grant, Mounted, Peer, Publication, Root, Writing};
+use zino_helper::{Found, Grant, Mounted, Peer, Publication, Root, Writing};
+use zino_system::pam::LoginError;
 
 #[path = "../../crates/zino/tests/common/exports.rs"]
 mod exports;
@@ -47,6 +49,8 @@ pub fn block_on<F: Future>(future: F) -> F::Output {
     thread_local! {
         static RUNTIME: tokio::runtime::Runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
+            // A refused sign-in waits; here nobody has to.
+            .start_paused(true)
             .build()
             .unwrap();
     }
@@ -57,7 +61,7 @@ pub fn block_on<F: Future>(future: F) -> F::Output {
 #[macro_export]
 macro_rules! with_request {
     ($line:expr, $request:ident => $check:expr) => {{
-        use zino_helper::{DatasetRequest, DiskRequest, Request, ShareRequest};
+        use zino_helper::{DatasetRequest, DiskRequest, Request, ShareRequest, SignInRequest};
         let line: &[u8] = $line;
         let version = serde_json::from_slice::<serde_json::Value>(line)
             .ok()
@@ -74,6 +78,7 @@ macro_rules! with_request {
             Some(2) => check!(DatasetRequest),
             Some(3) => check!(DiskRequest),
             Some(4) => check!(ShareRequest),
+            Some(5) => check!(SignInRequest),
             _ => {}
         }
     }};
@@ -411,5 +416,23 @@ impl Root for Host {
 
     async fn max_recordsize(&self) -> Option<u64> {
         Some(16 << 20)
+    }
+
+    async fn account(&self, name: String) -> Option<Found> {
+        // No administrator, and a name that a log line must not take as it is.
+        ["vera", "a b\n\u{e9}"]
+            .contains(&name.as_str())
+            .then_some(Found {
+                uid: 4_000_000_001,
+                name,
+                role: Some(Role::Viewer),
+            })
+    }
+
+    async fn verify(&self, _: String, password: Passphrase) -> Result<(), LoginError> {
+        match password.bytes() {
+            b"correct" => Ok(()),
+            _ => Err(LoginError::Denied(7)),
+        }
     }
 }

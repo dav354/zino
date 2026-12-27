@@ -363,6 +363,8 @@ class Lab:
     """
 
     SERVE = ""
+    # The account that runs `serve`.
+    USER = "alice"
     # Zino may change storage from the start. Exact changes are compared on the host.
     WRITES = True
     OWN_FILES = ()
@@ -415,7 +417,7 @@ class Lab:
     # setpriv execs Zino, so this process is the server itself and receives SIGTERM.
     # strace runs as root, attached from outside, to record Zino's network calls.
     def start_server(self):
-        command = as_user("alice", f"{ZINO} serve {self.SERVE} --port {self.port}")
+        command = as_user(self.USER, f"{ZINO} serve {self.SERVE} --port {self.port}")
         with self.SERVER_LOG.open("ab") as log:
             self.server = subprocess.Popen(
                 command, stdout=log, stderr=subprocess.STDOUT
@@ -445,11 +447,14 @@ class Lab:
 
     @property
     def socket(self):
-        return Path(f"/run/zino/{pwd.getpwnam('alice').pw_uid}.sock")
+        return Path(f"/run/zino/{pwd.getpwnam(self.USER).pw_uid}.sock")
 
-    # alice starts the helper through her narrow sudo rule, as an operator would.
+    # alice starts the helper through a narrow sudo rule, as an operator would.
+    def helper_command(self, options):
+        return as_user("alice", f"sudo -n {ZINO} helper {options}")
+
     def start_helper(self, options=""):
-        command = as_user("alice", f"sudo -n {ZINO} helper {options}")
+        command = self.helper_command(options)
         with self.HELPER_LOG.open("ab") as log:
             self.helper = subprocess.Popen(
                 command, stdout=log, stderr=subprocess.STDOUT

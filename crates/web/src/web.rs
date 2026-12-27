@@ -22,7 +22,6 @@ use tokio::time::Instant;
 use crate::live::{self, Hub};
 use crate::locked;
 use crate::messages::Kind;
-use crate::pam::{self, Account, LoginError, Password};
 use crate::server::read_body;
 use crate::session::{IDLE, LIFETIME, Sessions};
 use crate::view::dataset::Selection;
@@ -41,6 +40,7 @@ use pages::{
     accounts_page, dashboard, dataset_page, disk_page, history_page, pool_page, settings_page,
     shares_page, snapshot_page, tasks,
 };
+use zino_core::accounts::{Person, Role};
 use zino_core::change::Job;
 use zino_core::dataset::{observe_dependencies, observe_snapshots};
 use zino_core::discovery::{Discovery, Memory, Vdev, discover};
@@ -48,7 +48,9 @@ use zino_core::query::Runner;
 use zino_core::reason::Reason;
 use zino_core::share::{self, Shares};
 use zino_helper::MAX_REQUEST;
+use zino_system::accounts::Account;
 use zino_system::metrics::{Metrics, Proc, Range, Reader, unix_now};
+use zino_system::pam::{self, LoginError, Password};
 
 pub use zino_core::format::{iec, rfc3339};
 
@@ -82,7 +84,7 @@ pub struct Pam;
 
 impl Verifier for Pam {
     fn verify(&self, account: &Account, password: Password) -> Result<(), LoginError> {
-        pam::verify(account, password)
+        pam::verify(&account.name, password)
     }
 }
 
@@ -90,6 +92,28 @@ impl Verifier for Pam {
 const PATIENCE: Duration = Duration::from_secs(2);
 /// How old that may be. An older one says too little about the host.
 const RECENT: Duration = Duration::from_secs(60);
+
+/// Who asked, and for which part of a page.
+#[derive(Clone)]
+pub(crate) struct Visit {
+    person: Arc<Person>,
+    /// Presentation only.
+    shape: Shape,
+}
+
+impl Visit {
+    fn name(&self) -> &str {
+        &self.person.name
+    }
+
+    /// Whether this person may change anything, or a note that says why not.
+    fn may_change(&self) -> Result<(), String> {
+        match self.person.role {
+            Role::Administrator => Ok(()),
+            Role::Viewer => Err("Your account may only look.".into()),
+        }
+    }
+}
 
 type Completed = (Instant, Arc<Discovery>);
 
@@ -112,6 +136,8 @@ pub struct App<R, V> {
     metrics: Arc<Metrics>,
     reader: Arc<dyn Reader>,
     temperatures: Temperatures,
+    /// Asks for sign-ins there instead of `verifier`.
+    sign_in: OnceLock<PathBuf>,
     /// The helper socket; set only when `serve` runs without `--read-only`.
     writes: OnceLock<PathBuf>,
     plans: Plans<Plan>,
@@ -178,6 +204,7 @@ impl<R: Runner, V: Verifier> App<R, V> {
             metrics: Arc::new(Metrics::default()),
             reader,
             temperatures: Temperatures::default(),
+            sign_in: OnceLock::new(),
             writes: OnceLock::new(),
             plans: Plans::new(),
             changes: Plans::new(),
@@ -200,6 +227,11 @@ impl<R: Runner, V: Verifier> App<R, V> {
     /// Offer maintenance through the helper at `socket` (ADR 0022).
     pub fn enable_writes(&self, socket: PathBuf) {
         let _ = self.writes.set(socket);
+    }
+
+    /// Let the helper at `socket` verify Linux accounts instead of only the own one (ADR 0049).
+    pub fn sign_in_through(&self, socket: PathBuf) {
+        let _ = self.sign_in.set(socket);
     }
 
     /// The state of the host. A disk that does not answer delays a page only until [`PATIENCE`]
@@ -239,10 +271,10 @@ impl<R: Runner, V: Verifier> App<R, V> {
     }
 
     /// The state and the task panel around a form or an outcome. A dialog leaves both out.
-    async fn around(self: &Arc<Self>, shape: Shape) -> (Arc<Discovery>, Panel) {
-        match shape {
-            Shape::Dialog => (self.known().await, self.last_panel()),
-            Shape::Page | Shape::Workspace => (self.read().await, self.panel().await),
+    async fn around(self: &Arc<Self>, visit: &Visit) -> (Arc<Discovery>, Panel) {
+        match visit.shape {
+            Shape::Dialog => (self.known().await, self.last_panel(visit)),
+            Shape::Page | Shape::Workspace => (self.read().await, self.panel(visit).await),
         }
     }
 
@@ -283,14 +315,14 @@ impl<R: Runner, V: Verifier> App<R, V> {
         }
     }
 
-    async fn panel(self: &Arc<Self>) -> Panel {
+    async fn panel(self: &Arc<Self>, visit: &Visit) -> Panel {
         self.fresh_tasks().await;
-        self.last_panel()
+        self.last_panel(visit)
     }
 
-    fn last_panel(&self) -> Panel {
+    fn last_panel(&self, visit: &Visit) -> Panel {
         let (tasks, _, error) = self.hub.tasks();
-        let writes = self.writes.get().is_some();
+        let writes = self.writes.get().is_some() && visit.may_change().is_ok();
         Panel::new(
             &tasks,
             &self.hub.operations(),
@@ -368,14 +400,25 @@ impl<R: Runner, V: Verifier> App<R, V> {
         locked(&self.sessions)
     }
 
-    fn signed_in(&self, headers: &HeaderMap) -> bool {
-        token(headers, self.port)
-            .is_some_and(|token| self.sessions().touch(token, Instant::now().into_std()))
+    fn signed_in(&self, headers: &HeaderMap) -> Option<Arc<Person>> {
+        let token = token(headers, self.port)?;
+        self.sessions().touch(token, Instant::now().into_std())
+    }
+
+    fn visit(&self, headers: &HeaderMap) -> Option<Visit> {
+        Some(Visit {
+            person: self.signed_in(headers)?,
+            shape: shape(headers),
+        })
     }
 
     /// Like [`Self::signed_in`] but without counting as activity.
-    fn session_valid(&self, token: &str) -> bool {
+    fn session(&self, token: &str) -> Option<Arc<Person>> {
         self.sessions().valid(token, Instant::now().into_std())
+    }
+
+    fn session_valid(&self, token: &str) -> bool {
+        self.session(token).is_some()
     }
 }
 
@@ -611,26 +654,29 @@ impl<R: Runner, V: Verifier> App<R, V> {
         with_load.collect()
     }
 
-    fn site(&self, shape: Shape) -> Site<'_> {
+    fn site<'a>(&'a self, visit: &'a Visit) -> Site<'a> {
+        let viewer = visit.may_change().is_err();
         Site {
             host: &self.host,
-            user: &self.account.name,
-            shape,
-            draft: self.draft.len(),
+            user: visit.name(),
+            viewer,
+            shape: visit.shape,
+            // Whoever may only look can do nothing about it.
+            draft: if viewer { 0 } else { self.draft.len() },
         }
     }
 
     /// Render a preview, refusal or result inside the usual frame.
     async fn outcome(
         self: &Arc<Self>,
-        shape: Shape,
+        visit: &Visit,
         status: StatusCode,
         outcome: Outcome,
     ) -> Response {
-        let (found, panel) = self.around(shape).await;
+        let (found, panel) = self.around(visit).await;
         let frame = Frame::new(
             &found,
-            self.site(shape),
+            self.site(visit),
             "/maintenance".into(),
             outcome.heading.clone(),
             panel,
@@ -698,14 +744,14 @@ impl<R: Runner, V: Verifier> App<R, V> {
     /// Show `problem` with an operation of `kind` on `target` and answer with its status.
     async fn refuse(
         self: &Arc<Self>,
-        shape: Shape,
+        visit: &Visit,
         outcome: Outcome,
         problem: &Problem,
         kind: Kind,
         target: &str,
     ) -> Response {
         let outcome = refused(outcome, problem, kind, target);
-        self.outcome(shape, problem_status(problem), outcome).await
+        self.outcome(visit, problem_status(problem), outcome).await
     }
 }
 

@@ -248,6 +248,7 @@ pub(crate) fn reason(reason: Reason, kind: Kind) -> &'static str {
         (Reason::UnsafeMountpoint, _) => {
             "Every directory above the new mountpoint must belong to root, be writable only by root and be no symlink. Nothing ran."
         }
+        (Reason::SignInRefused, _) => "Sign-in failed.",
         (Reason::WrongPeer, _) => "The helper serves a different account.",
         (
             Reason::BadRequest

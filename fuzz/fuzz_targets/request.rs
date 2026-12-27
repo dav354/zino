@@ -29,6 +29,7 @@ async fn ask(input: &[u8], read_only: bool) {
         directory_owner: uid,
         read_only,
         grants: Grants::dataset(grant()).with_shares(true),
+        sign_in: true,
     };
     let host = Host::default();
     let (mut peer, stream) = UnixStream::pair().unwrap();

@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 use super::StopJob;
-use zino_core::accounts::PeoplePlan;
+use zino_core::accounts::{PeoplePlan, Person, valid_account_name};
 use zino_core::change::{
     CloneSnapshot, Create, Destructive, Directory, FileWork, Job, KeyPlan, MountpointChange,
     Passphrase, PropertyChange, Row, Snapshot,
@@ -23,6 +23,7 @@ pub const VERSION: u32 = 1;
 pub const DATASET_VERSION: u32 = 2;
 pub const DISK_VERSION: u32 = 3;
 pub const SHARE_VERSION: u32 = 4;
+pub const SIGN_IN_VERSION: u32 = 5;
 /// Room for a plan that names several hundred datasets.
 pub const MAX_REQUEST: usize = 64 * 1024;
 
@@ -37,6 +38,9 @@ pub struct Request {
     pub guid: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expect: Option<Observed>,
+    /// Who asked for it, as `serve` says. Only the log uses it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub person: Option<String>,
 }
 
 impl Request {
@@ -47,6 +51,7 @@ impl Request {
             pool: None,
             guid: None,
             expect: None,
+            person: None,
         }
     }
 
@@ -57,6 +62,15 @@ impl Request {
             pool: Some(pool.into()),
             guid: Some(expect.guid.clone()),
             expect: Some(expect),
+            person: None,
+        }
+    }
+
+    /// Name the person who asked for it.
+    pub fn by(self, person: &str) -> Self {
+        Self {
+            person: Some(person.to_owned()),
+            ..self
         }
     }
 }
@@ -87,6 +101,9 @@ impl DiskRequest {
 pub struct ShareRequest {
     pub version: u32,
     pub op: ShareOp,
+    /// Who asked for it, as `serve` says. Only the log uses it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub person: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -137,6 +154,15 @@ impl ShareRequest {
         Self {
             version: SHARE_VERSION,
             op,
+            person: None,
+        }
+    }
+
+    /// Name the person who asked for it.
+    pub fn by(self, person: &str) -> Self {
+        Self {
+            person: Some(person.to_owned()),
+            ..self
         }
     }
 }
@@ -149,6 +175,9 @@ pub struct DatasetRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub grant: Option<Grant>,
     pub op: DatasetOp,
+    /// Who asked for it, as `serve` says. Only the log uses it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub person: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -178,6 +207,34 @@ pub enum DatasetOp {
     /// The running or last job, if its dataset is granted.
     Job,
     StopJob(StopJob),
+}
+
+/// Verify the password of an account of this host.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SignInRequest {
+    pub version: u32,
+    pub user: String,
+    #[serde(rename = "password_hex", with = "passphrase_hex::required")]
+    pub password: Passphrase,
+}
+
+impl SignInRequest {
+    pub fn new(user: String, password: Passphrase) -> Self {
+        Self {
+            version: SIGN_IN_VERSION,
+            user,
+            password,
+        }
+    }
+
+    /// What PAM may see: no empty password, and nothing that ends a C string early.
+    pub fn well_formed(&self) -> bool {
+        let password = self.password.bytes();
+        valid_account_name(&self.user)
+            && (1..=Passphrase::MAX_BYTES).contains(&password.len())
+            && !password.contains(&0)
+    }
 }
 
 /// A plan and the passphrase that only Apply supplies (ADR 0026).
@@ -230,6 +287,24 @@ mod passphrase_hex {
 
         deserializer.deserialize_str(Hex).map(Some)
     }
+
+    /// The same for a field that is always there.
+    pub mod required {
+        use super::{Deserializer, Error, Passphrase, Serializer};
+
+        pub fn serialize<S: Serializer>(
+            secret: &Passphrase,
+            serializer: S,
+        ) -> Result<S::Ok, S::Error> {
+            serializer.collect_str(&secret.hex())
+        }
+
+        pub fn deserialize<'de, D: Deserializer<'de>>(
+            deserializer: D,
+        ) -> Result<Passphrase, D::Error> {
+            super::deserialize(deserializer)?.ok_or_else(|| D::Error::custom("no passphrase"))
+        }
+    }
 }
 
 impl DatasetOp {
@@ -258,6 +333,15 @@ impl DatasetRequest {
             version: DATASET_VERSION,
             grant: None,
             op: DatasetOp::Scope,
+            person: None,
+        }
+    }
+
+    /// Name the person who asked for it.
+    pub fn by(self, person: &str) -> Self {
+        Self {
+            person: Some(person.to_owned()),
+            ..self
         }
     }
 
@@ -275,6 +359,7 @@ impl DatasetRequest {
             version: DATASET_VERSION,
             grant: Some(grant),
             op,
+            person: None,
         }
     }
 
@@ -335,6 +420,8 @@ pub enum Payload {
     NfsServer(NfsServer),
     Connections(BTreeSet<Connection>),
     Accounts(SmbAccounts),
+    /// Who signed in, answered to the right password only.
+    Person(Person),
 }
 
 /// One answer: a refusal reason or success, and exactly one payload (ADR 0022).

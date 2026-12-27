@@ -6,7 +6,7 @@ use axum::extract::{Path, State};
 use axum::http::{HeaderMap, Uri};
 use axum::response::Response;
 
-use super::{App, Verifier, datasets, shape, sign_in, token, unauthenticated};
+use super::{App, Verifier, Visit, datasets, shape, sign_in, token, unauthenticated};
 use crate::messages::problem;
 use crate::preview;
 use crate::view::dataset::Tab;
@@ -36,12 +36,12 @@ async fn live_page<R: Runner, V: Verifier>(
     uri: &Uri,
     target: Target,
 ) -> Response {
-    if !app.signed_in(headers) {
+    let Some(visit) = app.visit(headers) else {
         return sign_in(headers);
-    }
+    };
     let found = app.read().await;
-    let panel = app.panel().await;
-    let site = app.site(shape(headers));
+    let panel = app.panel(&visit).await;
+    let site = app.site(&visit);
     let frame = |title| Frame::new(&found, site, uri.path().into(), title, panel);
     match target {
         Target::Dashboard => {
@@ -63,12 +63,12 @@ async fn live_page<R: Runner, V: Verifier>(
         Target::Settings => view::settings::settings(&found, frame("Settings".into())),
         Target::Shares => {
             let shares = app.shares(&found).await;
-            let access = app.share_note(None).await;
+            let access = app.share_note(&visit, None).await;
             view::shares::shares(&found, frame("Shares".into()), &shares, &access)
         }
-        Target::Accounts => app.accounts(&found, frame("Accounts".into())).await,
+        Target::Accounts => app.accounts(&visit, &found, frame("Accounts".into())).await,
         Target::Pool(name) => {
-            let controls = app.controls(&found, &name);
+            let controls = app.controls(&visit, &found, &name);
             let root = found.status.as_ref().ok().and_then(|t| t.pools.get(&name));
             let paths = root.map(view::pool::paths).unwrap_or_default();
             let disks = app.disks(paths).await;
@@ -105,7 +105,7 @@ async fn live_page<R: Runner, V: Verifier>(
         }
         Target::Dataset(name) => {
             let mut selection = app.selection(&found, &name).await;
-            let access = app.access_note(&name).await;
+            let access = app.access_note(&visit, &name).await;
             let dependencies = selection.dependencies.as_ref().ok();
             let changes = datasets::changes(&found, &name, dependencies, access);
             let tab = Tab::from_query(uri.query());
@@ -125,16 +125,16 @@ async fn live_page<R: Runner, V: Verifier>(
             }
             if known && matches!(tab, Some(Tab::Sharing)) {
                 selection.shares = Some(app.shares(&found).await);
-                selection.share_access = Some(app.share_note(Some(&name)).await);
+                selection.share_access = Some(app.share_note(&visit, Some(&name)).await);
                 selection.permissions = app.permissions(&found, &name).await;
             }
-            selection.job = app.job(&name);
+            selection.job = app.job(&name).filter(|_| visit.may_change().is_ok());
             view::dataset::dataset(&found, frame(name.clone()), &name, tab, selection, changes)
         }
         Target::Snapshot(name) => {
             let dataset = name.split('@').next().unwrap_or_default();
             let selection = app.selection(&found, dataset).await;
-            let access = app.access_note(dataset).await;
+            let access = app.access_note(&visit, dataset).await;
             let dependencies = selection.dependencies.as_ref().ok();
             let changes = datasets::changes(&found, dataset, dependencies, access);
             view::dataset::snapshot(&found, frame(name.clone()), &name, selection, changes)
@@ -215,13 +215,13 @@ pub(super) async fn history_page<R: Runner, V: Verifier>(
     headers: HeaderMap,
     uri: Uri,
 ) -> Response {
-    if !app.signed_in(&headers) {
+    let Some(visit) = app.visit(&headers) else {
         return sign_in(&headers);
-    }
+    };
     let found = app.read().await;
-    let panel = app.panel().await;
+    let panel = app.panel(&visit).await;
     let entries = read_history(&app.runner).await;
-    let site = app.site(shape(&headers));
+    let site = app.site(&visit);
     let frame = Frame::new(&found, site, uri.path().into(), "History".into(), panel);
     view::history(&found, frame, &entries)
 }
@@ -231,8 +231,12 @@ pub(super) async fn tasks<R: Runner, V: Verifier>(
     State(app): State<Arc<App<R, V>>>,
     headers: HeaderMap,
 ) -> Response {
-    if !token(&headers, app.port).is_some_and(|token| app.session_valid(token)) {
+    let Some(person) = token(&headers, app.port).and_then(|token| app.session(token)) else {
         return unauthenticated();
-    }
-    view::panel::tasks(app.panel().await)
+    };
+    let visit = Visit {
+        person,
+        shape: shape(&headers),
+    };
+    view::panel::tasks(app.panel(&visit).await)
 }

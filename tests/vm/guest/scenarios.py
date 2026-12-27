@@ -1130,6 +1130,74 @@ class Smb(Shares):
         super().finish()
 
 
+class SignIn(Granted):
+    """Accounts of the host sign in to a service that cannot check them itself.
+
+    Without the units of the package: `serve` runs as `zino`, and root starts its helper.
+    """
+
+    USER = "zino"
+    # All with the password of alice, who has no role either.
+    GROUPS = (
+        ("carol", "sudo"),
+        ("vera", "zino-viewer"),
+        ("locked", "sudo"),
+        ("expired", "sudo"),
+        ("renew", "sudo"),
+    )
+
+    def prepare(self):
+        super().prepare()
+        run("zfs create tank/second")
+        run("zfs create tank/outside")
+        run("useradd --system --shell /usr/sbin/nologin zino")
+        run("groupadd zino-viewer")
+        for user, group in self.GROUPS:
+            run(f"useradd --create-home --shell /bin/bash --groups {group} {user}")
+        password = (SEED / "password").read_text().strip()
+        users = ("root", "zino", *(user for user, _ in self.GROUPS))
+        lines = "".join(f"{user}:{password}\n" for user in users)
+        run("chpasswd", input=lines.encode())
+        run("usermod --lock locked")
+        run("chage --expiredate 1 expired")
+        run("chage --lastday 0 renew")
+
+    def helper_command(self, options):
+        return words(f"{ZINO} helper --user zino {options}")
+
+    def start(self):
+        self.start_server()
+        self.start_helper(f"{GRANT} --datasets tank/second")
+
+    def step_wrong_grants(self):
+        self.local_commands(self.wrong_grants)
+
+    # None of them gets as far as the socket of the running helper.
+    def wrong_grants(self):
+        helper = f"{ZINO} helper --user"
+        missing = f"{helper} zino {GRANT} --datasets tank/missing"
+        self.local("missing", "root", missing)
+        self.local("invalid", "root", f"{helper} zino --datasets tank//media")
+        self.local("unknown", "root", f"{helper} nobody-here")
+        self.local("root", "root", f"{helper} root")
+        # Her sudo rule names the plain helper only.
+        self.local("sudo", "alice", f"sudo -n {helper} zino")
+
+    def step_demote(self):
+        run("gpasswd --delete carol sudo")
+
+    def step_helper_stop(self):
+        self.stop_helper()
+
+    def step_helper_ro(self):
+        self.start_helper("--read-only")
+
+    def finish(self):
+        if self.secrets_in("password", output("journalctl --no-pager")):
+            sys.exit("Found a password in the journal.")
+        super().finish()
+
+
 SCENARIOS = {
     "explorer": Explorer,
     "maintenance": Maintenance,
@@ -1141,4 +1209,5 @@ SCENARIOS = {
     "interruption": Interruption,
     "nfs": Nfs,
     "smb": Smb,
+    "sign-in": SignIn,
 }

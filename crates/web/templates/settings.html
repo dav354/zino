@@ -44,7 +44,8 @@
     <dt>Changes</dt>
     <dd>
       {% if frame.panel.writes %}Possible while a helper runs, within the grant
-      it was started with{% else %}Off, because Zino was started read-only{%
+      it was started with{% else if frame.site.viewer %}Off, because your
+      account may only look{% else %}Off, because Zino was started read-only{%
       endif %}
     </dd>
   </dl>

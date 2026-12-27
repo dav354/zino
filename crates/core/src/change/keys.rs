@@ -23,6 +23,12 @@ impl fmt::Debug for Passphrase {
     }
 }
 
+impl From<String> for Passphrase {
+    fn from(text: String) -> Self {
+        Self(text)
+    }
+}
+
 impl Passphrase {
     pub const MIN_BYTES: usize = 8;
     pub const MAX_BYTES: usize = 512;

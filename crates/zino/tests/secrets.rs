@@ -13,7 +13,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use common::helper::{
     ENCRYPTED, Fake, Scratch, Step, key_query, key_reading, key_request, media, own_uid, set_source,
 };
-use zino_helper::{self as helper, DatasetOp, DatasetRequest, Grants, Listen};
+use zino_core::reason::Reason;
+use zino_helper::{self as helper, DatasetOp, DatasetRequest, Grants, Listen, SignInRequest};
 
 const PASSPHRASE: &[u8] = b"fixture-not-a-real-key";
 /// The same bytes as they cross the socket.
@@ -47,14 +48,20 @@ unsafe impl GlobalAlloc for Watching {
 #[global_allocator]
 static ALLOCATOR: Watching = Watching;
 
-/// Load a key with this passphrase and count the copies left in freed memory.
-async fn left_behind(passphrase: &str) -> usize {
+/// Only one test counts at a time.
+async fn counting() -> tokio::sync::MutexGuard<'static, ()> {
     static ONE_AT_A_TIME: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-    let _counting = ONE_AT_A_TIME.lock().await;
+    let turn = ONE_AT_A_TIME.lock().await;
     for copy in [PASSPHRASE, HEX] {
         drop(std::hint::black_box(copy.to_vec()));
         assert_eq!(LEFT.swap(0, Ordering::SeqCst), 1, "a forgotten copy counts");
     }
+    turn
+}
+
+/// Load a key with this passphrase and count the copies left in freed memory.
+async fn left_behind(passphrase: &str) -> usize {
+    let _counting = counting().await;
 
     let root = Fake::inventory(&["idle"]);
     let mut doc = key_reading(&root, "prompt", "off");
@@ -109,4 +116,35 @@ async fn no_side_of_the_socket_releases_a_readable_passphrase() {
 #[tokio::test]
 async fn a_passphrase_with_escaped_characters_leaves_no_copy_either() {
     assert_eq!(left_behind(r#"fixture-not-a-real-key"\"#).await, 0);
+}
+
+#[tokio::test]
+async fn a_password_for_signing_in_leaves_no_copy() {
+    let _counting = counting().await;
+    let root = Fake::inventory(&["idle"]);
+    let scratch = Scratch::new();
+    let listen = Listen {
+        sign_in: true,
+        ..scratch.listen(own_uid())
+    };
+    let listener = helper::bind(&listen).unwrap();
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let password = String::from_utf8(PASSPHRASE.to_vec()).unwrap();
+    let request = SignInRequest::new("ada".into(), password.into());
+    let client = async {
+        let reply = helper::call(&listen.socket, &request).await.unwrap();
+        stop.send(()).unwrap();
+        reply
+    };
+    let stopped = async {
+        let _ = stopped.await;
+    };
+    let (reply, ()) = tokio::join!(
+        client,
+        helper::serve(&root, &listen, listener, stopped, |_| ())
+    );
+    assert_eq!(reply.result, Err(Reason::SignInRefused));
+    assert_eq!(*root.verified.lock().unwrap(), ["ada"]);
+    drop(request);
+    assert_eq!(LEFT.swap(0, Ordering::SeqCst), 0);
 }

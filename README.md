@@ -45,10 +45,10 @@ Mix these choices freely. A storage-only server does not need Samba. Adding SMB 
 ```text
 zino serve --read-only   Inspect an existing server without provisioning it
 zino serve               Run in the foreground with your configuration
-zino install             Review a persistent systemd installation
+apt install ./zino.deb   Install the service, from a release
 zino doctor              Explain detected capabilities and problems
 zino tasks follow        Watch the same work from your terminal
-zino uninstall           Remove the management layer, not your NAS
+apt remove zino          Remove the management layer, not your NAS
 ```
 
 Prefer manual configuration? Supply your own TOML and native service definitions. Prefer a guided setup? Preview the generated files, service account, units and credential references before applying them. The service account runs the process; you sign in with your own identity. **Read-only is enforced in the backend**, not just by hiding buttons.

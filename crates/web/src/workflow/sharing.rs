@@ -192,6 +192,7 @@ impl Further {
         &self,
         runner: &impl Runner,
         socket: &Path,
+        person: &str,
         name: &str,
     ) -> Applied<Payload> {
         let mut all = Applied {
@@ -203,7 +204,7 @@ impl Further {
         for step in self.steps() {
             let result = match again(runner, name, step).await {
                 Ok(step) => {
-                    let applied = apply(&step, runner, socket, None).await;
+                    let applied = apply(&step, runner, socket, person, None).await;
                     all.completed += applied.completed;
                     all.evidence.extend(applied.evidence);
                     applied.result

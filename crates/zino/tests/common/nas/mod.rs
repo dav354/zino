@@ -29,9 +29,10 @@ use zino_core::reason::Reason;
 use zino_core::share::{Files, NfsServer, OWN_NFS_CONF, Servers};
 use zino_core::zpool::ReadError;
 use zino_helper::{
-    self as helper, Before, FileCommand, Grants, Listen, Mounted, Root, Running, Writing,
+    self as helper, Before, FileCommand, Found, Grants, Listen, Mounted, Root, Running, Writing,
 };
-use zino_web::pam::Account;
+use zino_system::accounts::Account;
+use zino_system::pam::LoginError;
 use zino_web::session::{IDLE, LIFETIME};
 use zino_web::web::{App, Verifier, router};
 
@@ -310,6 +311,14 @@ impl Root for Nas {
     async fn max_recordsize(&self) -> Option<u64> {
         Some(16 << 20)
     }
+
+    async fn account(&self, name: String) -> Option<Found> {
+        people::account(&name)
+    }
+
+    async fn verify(&self, name: String, password: Passphrase) -> Result<(), LoginError> {
+        people::verify(&name, &password)
+    }
 }
 
 /// `serve` on `port` with a helper for [`GRANT`], whose socket lies in the new directory `dir`.
@@ -324,6 +333,26 @@ pub async fn open_with(
     dir: &Path,
     port: u16,
 ) -> axum::Router {
+    start(nas, verifier, dir, port, false).await
+}
+
+/// Like the installed service, whose helper verifies the accounts of [`people`].
+pub async fn open_service(
+    nas: Arc<Nas>,
+    verifier: impl Verifier,
+    dir: &Path,
+    port: u16,
+) -> axum::Router {
+    start(nas, verifier, dir, port, true).await
+}
+
+async fn start(
+    nas: Arc<Nas>,
+    verifier: impl Verifier,
+    dir: &Path,
+    port: u16,
+    service: bool,
+) -> axum::Router {
     std::fs::create_dir(dir).unwrap();
     let (uid, _) = zino_system::host::ids();
     let grant = helper::resolve(&*nas, GRANT).await.unwrap();
@@ -336,6 +365,7 @@ pub async fn open_with(
             .with_shares(true)
             .with_smb_users(true)
             .with_people(true),
+        sign_in: service,
     };
     let account = Account {
         uid,
@@ -344,6 +374,9 @@ pub async fn open_with(
     let reader = nas.clone();
     let app = App::with_reader(nas.clone(), verifier, account, port, IDLE, LIFETIME, reader);
     app.enable_writes(listen.socket.clone());
+    if service {
+        app.sign_in_through(listen.socket.clone());
+    }
     tokio::spawn(app.clone().measure());
     let socket = helper::bind(&listen).unwrap();
     tokio::spawn(async move {

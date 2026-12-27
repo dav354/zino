@@ -1,6 +1,6 @@
 # 0009. Delegate interactive authentication
 
-**Status:** Proposed
+**Status:** Accepted for Linux accounts, decided in [ADR 0049](0049-service-account-and-grants.md); OIDC stays proposed
 
 ## Context
 
@@ -16,9 +16,9 @@ Built-in accounts, TOTP and password resets duplicate an identity provider. Trus
 
 ## Consequences
 
-Verify foreground login and service-mode PAM constraints independently in Debian. If verifying other accounts needs additional privileges, evaluate a narrowly scoped authentication broker separately from storage access. Do not grant the web process access to password hashes. If safe verification is unavailable, deny access. Review token validation, sessions, CSRF, trusted proxies, outage behavior and local recovery. Keep credential material out of Git and logs. A successful login never bypasses read-only or resource policy.
+Verify foreground login and service-mode PAM constraints independently. Do not grant the web process access to password hashes. If safe verification is unavailable, deny access. Review token validation, sessions, CSRF, trusted proxies, outage behavior and local recovery. Keep credential material out of Git and logs. A successful login never bypasses read-only or resource policy.
 
-The [isolated Keycloak trial](../../tests/oidc/README.md) (Keycloak 26.8, Chromium, loopback HTTP) supports the mapping rules: issuer, subject and an explicit group granted access, the same email without the group did not, and seven injected token and binding faults were rejected. A provider outage blocked new logins without any fallback. It also left questions that a managed deployment must answer before this decision is accepted:
+The [isolated Keycloak trial](../../tests/oidc/README.md) (Keycloak 26.8, Chromium, loopback HTTP) supports the mapping rules: issuer, subject and an explicit group granted access, the same email without the group did not, and seven injected token and binding faults were rejected. A provider outage blocked new logins without any fallback. It also left questions that a managed deployment must answer before OIDC is accepted:
 
 - A local session outlives a revocation at the provider until it expires. Choose short sessions, a check back with the provider or both.
 - The provider's redirect to the callback is a cross-site navigation when the provider runs elsewhere; the login binding cookie then needs `SameSite=Lax`, separate from the `Strict` session cookie.

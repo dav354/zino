@@ -9,7 +9,7 @@ use serde::Deserialize;
 
 use super::auth::WriteSession;
 use super::shares::present;
-use super::{App, ValidForm, Verifier, problem_status};
+use super::{App, ValidForm, Verifier, Visit, problem_status};
 use crate::messages::{Kind, problem};
 use crate::view::field::Problem as FormProblem;
 use crate::view::{self, Frame, Outcome, Step};
@@ -22,7 +22,12 @@ use zino_core::query::Runner;
 use zino_core::share::AccountAction;
 
 impl<R: Runner, V: Verifier> App<R, V> {
-    pub(super) async fn accounts(&self, found: &Discovery, frame: Frame<'_>) -> Response {
+    pub(super) async fn accounts(
+        &self,
+        visit: &Visit,
+        found: &Discovery,
+        frame: Frame<'_>,
+    ) -> Response {
         let socket = self.socket();
         let known = async {
             let known = flow::accounts(socket).await;
@@ -35,7 +40,10 @@ impl<R: Runner, V: Verifier> App<R, V> {
             flow::may_change_people(socket),
         )
         .await;
-        let may_change = may_change.map_err(|denied| problem::access(&denied, Kind::People, ""));
+        let may_change = match visit.may_change() {
+            Ok(()) => may_change.map_err(|denied| problem::access(&denied, Kind::People, "")),
+            Err(note) => Err(note),
+        };
         view::accounts::accounts(found, frame, &accounts, known, may_change)
     }
 }
@@ -68,7 +76,7 @@ async fn refuse<R: Runner, V: Verifier>(
 ) -> Response {
     let heading = view::accounts::heading(form.action, form.group.as_deref());
     let outcome = Outcome::accounts(heading);
-    app.refuse(session.shape, outcome, problem, Kind::People, "")
+    app.refuse(&session.visit, outcome, problem, Kind::People, "")
         .await
 }
 
@@ -78,8 +86,8 @@ async fn show<R: Runner, V: Verifier>(
     form: &PeopleForm,
     problem: Option<&Problem>,
 ) -> Response {
-    let (found, panel) = app.around(session.shape).await;
-    let site = app.site(session.shape);
+    let (found, panel) = app.around(&session.visit).await;
+    let site = app.site(&session.visit);
     let group = form.group.as_deref();
     let title = view::accounts::heading(form.action, group);
     let frame = Frame::new(&found, site, "/accounts".into(), title, panel);
@@ -156,7 +164,7 @@ pub(super) async fn preview_account<R: Runner, V: Verifier>(
         Ok(planned) => planned,
         Err(problem) => {
             return app
-                .refuse(session.shape, outcome, &problem, Kind::Accounts, "")
+                .refuse(&session.visit, outcome, &problem, Kind::Accounts, "")
                 .await;
         }
     };

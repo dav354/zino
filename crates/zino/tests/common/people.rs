@@ -1,4 +1,34 @@
-//! `/etc/passwd` and `/etc/group` in memory, with the native commands that change them.
+//! `/etc/passwd` and `/etc/group` in memory, with the native commands that change them, and the
+//! accounts that sign in to the installed service.
+
+use zino_core::accounts::Role;
+use zino_core::change::Passphrase;
+use zino_helper::Found;
+use zino_system::pam::LoginError;
+
+/// All have the password `correct`. PAM refuses `locked` and `expired` nevertheless.
+pub fn account(name: &str) -> Option<Found> {
+    let (uid, role) = match name {
+        "root" => (0, Some(Role::Administrator)),
+        "ada" | "locked" | "expired" => (4_000_000_001, Some(Role::Administrator)),
+        "vera" => (4_000_000_002, Some(Role::Viewer)),
+        "oscar" => (4_000_000_003, None),
+        // The service itself, whatever its groups are.
+        "zino" => (zino_system::host::ids().0, Some(Role::Administrator)),
+        _ => return None,
+    };
+    let name = name.to_owned();
+    Some(Found { uid, name, role })
+}
+
+pub fn verify(name: &str, password: &Passphrase) -> Result<(), LoginError> {
+    match (name, password.bytes()) {
+        ("ada", b"broken-pam") => Err(LoginError::Unavailable(19)),
+        ("locked" | "expired", _) => Err(LoginError::Denied(13)),
+        (_, b"correct") => Ok(()),
+        _ => Err(LoginError::Denied(7)),
+    }
+}
 
 /// The two files after a command.
 pub fn change(users: &str, groups: &str, program: &str, args: &[String]) -> (String, String) {

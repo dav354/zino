@@ -8,7 +8,7 @@
 //! Version 1 carries scrub and TRIM. Version 2 carries dataset operations,
 //! available only with an explicit `--datasets` subtree (ADR 0023). Version 3
 //! reads the SMART data of a pool member (ADR 0041). Version 4 changes shares and needs
-//! `--shares` as well (ADR 0033).
+//! `--shares` as well (ADR 0033). Version 5 verifies a sign-in for the installed service (ADR 0049).
 
 mod datasets;
 mod disk;
@@ -21,6 +21,7 @@ mod permissions;
 mod protocol;
 mod reply;
 mod shares;
+mod sign_in;
 mod socket;
 
 pub use reply::{Operation, Reply};
@@ -30,11 +31,12 @@ pub use jobs::{FileCommand, Jobs, Mounted, Running, StopJob};
 pub use lock::{WriteLock, Writing};
 pub use permissions::Before;
 pub use protocol::fits_apply;
-use protocol::{DATASET_VERSION, DISK_VERSION, SHARE_VERSION, VERSION};
+use protocol::{DATASET_VERSION, DISK_VERSION, SHARE_VERSION, SIGN_IN_VERSION, VERSION};
 pub use protocol::{
     DatasetOp, DatasetRequest, DiskRequest, Grant, MAX_REQUEST, Payload, Request, Response,
-    ShareOp, ShareRequest, WithPassphrase, fits,
+    ShareOp, ShareRequest, SignInRequest, WithPassphrase, fits,
 };
+pub use sign_in::Found;
 pub use socket::{
     Listen, SOCKET_DIR, StartError, Unreachable, answer, bind, call, serve, socket_path,
 };
@@ -47,6 +49,7 @@ use std::time::{Duration, Instant};
 use datasets::Caller;
 use serde::Deserialize;
 
+use zino_core::accounts::valid_account_name;
 use zino_core::acl::Permissions;
 use zino_core::change::Passphrase;
 use zino_core::dataset::{FileFacts, RestoreInput};
@@ -56,6 +59,7 @@ use zino_core::share::{self, Files, NfsServer};
 use zino_core::zpool::ReadError;
 use zino_system::host::{self, OpenZfs};
 use zino_system::metrics::Device;
+use zino_system::pam::LoginError;
 
 /// Native access as root. The live implementation is [`System`].
 pub trait Root: Send + Sync + 'static {
@@ -160,6 +164,18 @@ pub trait Root: Send + Sync + 'static {
     fn smart(&self, path: String) -> impl Future<Output = Run> + Send;
     /// The host's largest record size in bytes.
     fn max_recordsize(&self) -> impl Future<Output = Option<u64>> + Send;
+    /// The account `name` and what its groups allow now.
+    fn account(&self, _name: String) -> impl Future<Output = Option<Found>> + Send {
+        std::future::ready(None)
+    }
+    /// Whether this is its password and the account may be used.
+    fn verify(
+        &self,
+        _name: String,
+        _password: Passphrase,
+    ) -> impl Future<Output = Result<(), LoginError>> + Send {
+        std::future::ready(Err(LoginError::Rejected))
+    }
 }
 
 type Publish = dyn FnOnce(&dyn Fn() -> bool) -> Result<(), Reason> + Send;
@@ -345,6 +361,14 @@ impl Root for System {
     async fn max_recordsize(&self) -> Option<u64> {
         OpenZfs.max_recordsize()
     }
+
+    async fn account(&self, name: String) -> Option<Found> {
+        sign_in::account(name).await
+    }
+
+    async fn verify(&self, name: String, password: Passphrase) -> Result<(), LoginError> {
+        sign_in::verify(name, password).await
+    }
 }
 
 async fn replace(path: &'static str, text: Option<String>) -> bool {
@@ -365,6 +389,7 @@ enum Incoming {
     Dataset(DatasetRequest),
     Disk(DiskRequest),
     Share(ShareRequest),
+    SignIn(SignInRequest),
 }
 
 impl Incoming {
@@ -375,13 +400,25 @@ impl Incoming {
             DATASET_VERSION => serde_json::from_slice(line).map(Self::Dataset),
             DISK_VERSION => serde_json::from_slice(line).map(Self::Disk),
             SHARE_VERSION => serde_json::from_slice(line).map(Self::Share),
+            SIGN_IN_VERSION => serde_json::from_slice(line).map(Self::SignIn),
             _ => return Err(Reason::UnsupportedVersion),
         }
         .map_err(|_| Reason::BadRequest)
         .and_then(|incoming| match &incoming {
             Self::Dataset(request) if !request.well_formed() => Err(Reason::BadRequest),
+            _ if !incoming.person().is_none_or(valid_account_name) => Err(Reason::BadRequest),
             _ => Ok(incoming),
         })
+    }
+
+    /// Who asked for a change, as `serve` says.
+    fn person(&self) -> Option<&str> {
+        match self {
+            Self::Maintenance(request) => request.person.as_deref(),
+            Self::Dataset(request) => request.person.as_deref(),
+            Self::Share(request) => request.person.as_deref(),
+            Self::Disk(_) | Self::SignIn(_) => None,
+        }
     }
 
     fn reply_limit(&self) -> u64 {
@@ -390,6 +427,7 @@ impl Incoming {
             Self::Dataset(request) => request.reply_limit(),
             Self::Disk(request) => request.reply_limit(),
             Self::Share(request) => request.reply_limit(),
+            Self::SignIn(request) => request.reply_limit(),
         }
     }
 
@@ -398,7 +436,7 @@ impl Incoming {
         match self {
             Self::Maintenance(request) => request.op != "hello",
             Self::Dataset(request) => request.op.writes(),
-            Self::Disk(_) => false,
+            Self::Disk(_) | Self::SignIn(_) => false,
             Self::Share(request) => request.op.writes(),
         }
     }
@@ -444,7 +482,11 @@ impl Incoming {
                 return shares::shares(root, read_only, grants, request, caller).await;
             }
             Self::Dataset(request) => request,
+            // The socket answers these itself.
+            Self::SignIn(_) => return Response::refused(Reason::NotAllowed),
         };
+        let person = request.person.clone();
+        caller.person = person.as_deref();
         let apply = matches!(request.op, DatasetOp::Restore(_));
         let budget = match request.op {
             DatasetOp::Compare(_) | DatasetOp::RestorePreview(_) => Some(Duration::from_secs(30)),

@@ -31,3 +31,6 @@
 [{"version":4,"op":{"people":{"action":"create_account","name":"eve","uid":null,"group":null}}},{"read_only":false,"reason":"system_group"}]
 [{"version":4,"op":"nfs_server"},{"read_only":true,"payload":{"nfs_server":{"settings":{"threads":16,"versions":["3","4.0","4.1","4.2"]},"clients":[{"address":"10.20.0.15","minor":2,"name":"desk"}],"more":false}}}]
 [{"version":4,"op":{"nfs_settings":{"before":{"threads":16,"versions":["3","4.0","4.1","4.2"]},"after":{"threads":8,"versions":["4.2"]},"restart":{"activated":[],"ended":[]}}}},{"read_only":false,"reason":"settings_refused","payload":{"refused":["threads=8"]}}]
+[{"version":5,"user":"vera","password_hex":"636f7272656374"},{"read_only":true,"payload":{"person":{"name":"vera","role":"viewer"}}}]
+[{"version":5,"user":"vera","password_hex":"77726f6e67"},{"read_only":false,"reason":"sign_in_refused"}]
+[{"version":1,"op":"trim.start","pool":"tank","guid":"1","expect":{"guid":"1","scan":null,"trim":null,"damaged":false},"person":"vera"},{"read_only":true,"reason":"read_only"}]

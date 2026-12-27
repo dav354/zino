@@ -22,7 +22,7 @@ use crate::preview::Refusal;
 use zino_core::change::Passphrase;
 use zino_core::query::Runner;
 use zino_core::reason::Reason;
-use zino_helper::{self as helper, Operation, Unreachable};
+use zino_helper::{self as helper, DatasetRequest, Operation, Request, ShareRequest, Unreachable};
 
 /// How long a preview may be applied.
 pub const PLAN_LIFETIME: Duration = Duration::from_secs(120);
@@ -129,9 +129,32 @@ impl Problem {
 /// What the helper reads back for a change.
 pub(crate) type Evidence<C> = <<C as Change>::Request as Operation>::Evidence;
 
+/// A request that can name the person behind it.
+pub(crate) trait Write: Operation {
+    fn by(self, person: &str) -> Self;
+}
+
+impl Write for Request {
+    fn by(self, person: &str) -> Self {
+        self.by(person)
+    }
+}
+
+impl Write for DatasetRequest {
+    fn by(self, person: &str) -> Self {
+        self.by(person)
+    }
+}
+
+impl Write for ShareRequest {
+    fn by(self, person: &str) -> Self {
+        self.by(person)
+    }
+}
+
 /// A reviewed change that the helper can run.
 pub(crate) trait Change: Sync {
-    type Request: Operation + Send + Sync;
+    type Request: Write + Send + Sync;
 
     /// Plan again from fresh readings; an error means the review no longer holds.
     fn recheck(
@@ -156,11 +179,12 @@ pub(crate) struct Applied<E> {
 }
 
 /// Recheck a reviewed change and send each request to the helper once. The first failure
-/// ends it, so that later commands never build on an unknown state.
+/// ends it, so that later commands never build on an unknown state. The helper logs `person`.
 pub(crate) async fn apply<C: Change>(
     change: &C,
     runner: &impl Runner,
     socket: &Path,
+    person: &str,
     passphrase: Option<Passphrase>,
 ) -> Applied<Evidence<C>> {
     let mut applied = Applied {
@@ -174,7 +198,8 @@ pub(crate) async fn apply<C: Change>(
         applied.evidence.extend(evidence);
         return applied;
     }
-    let requests = change.requests(passphrase);
+    let requests = change.requests(passphrase).into_iter();
+    let requests: Vec<_> = requests.map(|request| request.by(person)).collect();
     if !requests.iter().all(helper::fits) {
         applied.result = Err(Problem::RequestTooLarge);
         return applied;

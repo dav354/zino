@@ -34,7 +34,9 @@ endblock %} {% block content %}
     </div>
     <div class="foot">
       <small id="account"
-        >Only the Linux account that runs Zino can sign in.</small
+        >{% if service %}Linux accounts of this host can sign in, if they are
+        root or in the group sudo or zino-viewer.{% else %}Only the Linux
+        account that runs Zino can sign in.{% endif %}</small
       >
       <button class="primary" type="submit">Sign in</button>
     </div>

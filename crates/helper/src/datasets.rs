@@ -49,6 +49,8 @@ pub(super) struct Caller<'a> {
     pub(super) deadline: Instant,
     /// Who asked; a restore publishes only where this account could write.
     pub(super) peer: &'a Peer,
+    /// The person behind the peer, as `serve` says.
+    pub(super) person: Option<&'a str>,
     pub(super) connected: &'a (dyn Fn() -> bool + Send + Sync),
 }
 
@@ -72,6 +74,7 @@ impl<'a> Caller<'a> {
             jobs,
             deadline: Instant::now(),
             peer,
+            person: None,
             connected,
         }
     }

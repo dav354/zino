@@ -62,6 +62,11 @@ impl DestructiveAction {
         }
     }
 
+    /// Whether the live dataset stays as it is.
+    pub fn only_snapshots(&self) -> bool {
+        matches!(self, Self::Snapshots { .. } | Self::Selection(_))
+    }
+
     fn tree(&self) -> bool {
         matches!(
             self,

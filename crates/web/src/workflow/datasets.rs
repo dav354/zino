@@ -159,6 +159,7 @@ pub(crate) async fn replan(
 pub(crate) fn store(
     plans: &Plans<Pending>,
     session: &str,
+    person: &str,
     work: Work,
     grant: Grant,
     further: Option<(Further, Wishes)>,
@@ -168,8 +169,8 @@ pub(crate) fn store(
     {
         return Err(Problem::OutsideGrant(grant.name));
     }
-    let fits = |request| helper::fits_apply(request, work.passphrase());
-    if !work.requests(&grant, None).iter().all(fits) {
+    let fits = |request: DatasetRequest| helper::fits_apply(&request.by(person), work.passphrase());
+    if !work.requests(&grant, None).into_iter().all(fits) {
         return Err(Problem::TooLarge);
     }
     let confirm = work.confirm();

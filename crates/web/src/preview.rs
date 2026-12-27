@@ -20,7 +20,7 @@ use property::{property_effect, property_meaning};
 
 use zino_core::change::{
     CloneSnapshot, Create, Destructive, FileAction, KeyAction, KeyPlan, MountpointChange,
-    PHYSICAL_REWRITE, Passphrase, PropertyChange, Setting, Snapshot,
+    PHYSICAL_REWRITE, Passphrase, PropertyChange, Setting, Snapshot, in_subtree,
 };
 
 use zino_core::dataset::{self, RestoreReview};
@@ -39,7 +39,7 @@ pub struct Preview {
     pub state: Vec<String>,
     pub message: String,
     /// A risk the operator accepts with Apply.
-    pub warning: Option<&'static str>,
+    pub warning: Option<String>,
     pub command: Option<String>,
 }
 
@@ -452,6 +452,10 @@ pub async fn change(runner: &impl Runner, work: &Work) -> Result<Preview, Refusa
         heading: heading.clone(),
         ..r
     })?;
+    let running = match touches_programs(work) {
+        true => running_system(runner, work.dataset()).await,
+        false => None,
+    };
     Ok(Preview {
         heading,
         state_title: "Effect",
@@ -460,7 +464,7 @@ pub async fn change(runner: &impl Runner, work: &Work) -> Result<Preview, Refusa
             .chain(notes)
             .collect::<Vec<_>>()
             .join(" "),
-        warning: warning(work),
+        warning: joined(warning(work).map(str::to_owned), running),
         command: work.commands(),
     })
 }
@@ -543,6 +547,34 @@ fn explain(work: &Work) -> String {
                 parts.join(" ")
             }
         },
+    }
+}
+
+/// Whether a change can take files or a setting away from programs that run now.
+fn touches_programs(work: &Work) -> bool {
+    match work {
+        Work::Key(_) | Work::Mountpoint(_) | Work::Property(..) | Work::Files(_) => true,
+        Work::Destructive(plan) => !plan.action.only_snapshots(),
+        Work::Create { .. } | Work::Snapshot(_) | Work::Clone(_) | Work::Restore(_) => false,
+    }
+}
+
+/// A plain word before a change of `target` if the host itself runs from it, from a dataset below
+/// it or from one above it. Nothing is refused because of that.
+pub(crate) async fn running_system(runner: &impl Runner, target: &str) -> Option<String> {
+    let listed = dataset::list(runner.run(Query::DatasetList).await.capture()).ok()?;
+    let mut datasets = listed.iter();
+    let (root, _) = datasets.find(|(_, dataset)| dataset.mounted_at() == Some("/"))?;
+    (in_subtree(root, target) || in_subtree(target, root)).then(|| {
+        format!("This host runs from {root}. The change can stop programs that run now or keep the host from starting.")
+    })
+}
+
+/// Two warnings as one.
+pub(crate) fn joined(first: Option<String>, second: Option<String>) -> Option<String> {
+    match (first, second) {
+        (Some(first), Some(second)) => Some(format!("{second} {first}")),
+        (first, second) => first.or(second),
     }
 }
 

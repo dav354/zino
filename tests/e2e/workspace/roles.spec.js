@@ -1,0 +1,76 @@
+// The sign-in of the installed service with its two roles, on an invented NAS of its own.
+const { test, expect } = require("@playwright/test");
+
+const port = Number(process.env.ZINO_NAS_PORT || "18082") + 2000;
+test.use({
+  baseURL: `http://127.0.0.1:${port}`,
+  storageState: { cookies: [], origins: [] },
+});
+
+async function signIn(page, user, password = "correct") {
+  await page.goto("/login");
+  await expect(page.locator("#account")).toContainText("sudo or zino-viewer");
+  await page.getByLabel("User name").fill(user);
+  await page.getByLabel("Password").fill(password);
+  await page.getByRole("button", { name: "Sign in" }).click();
+}
+
+const changes = (page) =>
+  page.locator(
+    'form[method="post"]:not([action="/logout"]), a[href^="/changes/"]',
+  );
+
+test("a viewer looks around without a way to change something", async ({
+  page,
+}) => {
+  await signIn(page, "vera");
+  await expect(page).toHaveURL(/\/$/);
+  await expect(page.locator("header .mode")).toHaveText("read-only");
+  for (const path of [
+    "/pools/demo-media",
+    "/datasets/demo-media/photos",
+    "/datasets/demo-media/photos?tab=snapshots",
+    "/shares",
+    "/accounts",
+  ]) {
+    await page.goto(path);
+    await expect(page.locator("h1")).toBeVisible();
+    // The live task list arrives later and brings none either.
+    await expect(page.locator("[data-stream]")).toHaveText("Live.");
+    await expect(changes(page)).toHaveCount(0);
+  }
+  // The same browser with a forged form.
+  const forged = await page.request.post("/changes/snapshot", {
+    form: { dataset: "demo-media/photos", name: "forged" },
+  });
+  expect(forged.status()).toBe(403);
+  expect(await forged.text()).toBe("Your account may only look.\n");
+});
+
+test("an administrator changes something under the own name", async ({
+  page,
+}) => {
+  await signIn(page, "ada");
+  await expect(page.locator("header .mode")).toHaveCount(0);
+  await page.goto("/changes/snapshot?dataset=demo-media/photos");
+  await page.locator('input[name="name"]').fill("by-ada");
+  await page.getByRole("button", { name: "Preview snapshot" }).click();
+  await page.getByRole("button", { name: "Apply" }).click();
+  await expect(page.locator("h1").last()).toContainText("Done:");
+  await page.goto("/");
+  const row = page.locator("#task-list tr").filter({ hasText: "@by-ada" });
+  await expect(row.locator('[data-field="actor"]')).toHaveText("ada");
+});
+
+test("every refusal reads the same", async ({ page }) => {
+  for (const [user, password] of [
+    ["ada", "wrong"],
+    ["oscar", "correct"],
+    ["locked", "correct"],
+    ["nobody-here", "correct"],
+  ]) {
+    await signIn(page, user, password);
+    await expect(page.getByRole("alert")).toHaveText("Sign-in failed.");
+    await expect(page).toHaveURL(/\/login$/);
+  }
+});

@@ -15,8 +15,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 use tokio::sync::{mpsc, watch};
 
-use super::datasets::{Context, DatasetOperation, Needs, PoolNeeds};
+use super::datasets::{Caller, Context, DatasetOperation, Needs, PoolNeeds};
 use super::grants::recheck;
+use super::socket::printable;
 use super::{
     Grant, Grants, Payload, Reason, Response, Root, WriteLock, Writing, files, permissions,
 };
@@ -141,14 +142,15 @@ impl Jobs {
         grants.datasets().iter().any(granted).then_some(job)
     }
 
-    fn begin(&self, work: FileWork, grant: Grant, uid: u32) -> Result<Job, Reason> {
+    fn begin(&self, work: FileWork, grant: Grant, caller: &Caller<'_>) -> Result<Job, Reason> {
         let file = open(&self.path).map_err(|_| Reason::LockFailed)?;
         take(&file)?;
         let now = SystemTime::now().duration_since(UNIX_EPOCH);
         let job = Job {
             id: now.map_or(0, |now| now.as_millis() as u64),
             work,
-            uid,
+            uid: caller.peer.uid,
+            person: caller.person.map(str::to_owned),
             step: JobStep::Preparing,
             changed: 0,
             failed: 0,
@@ -291,7 +293,7 @@ impl DatasetOperation for FileWork {
             if !cx.connected() {
                 return Err(Reason::NotAllowed);
             }
-            jobs.begin(self.clone(), cx.grant.clone(), cx.caller.peer.uid)
+            jobs.begin(self.clone(), cx.grant.clone(), &cx.caller)
         };
         Response::of(started.await.map(|job| Payload::Job(Some(job))))
     }
@@ -323,7 +325,9 @@ pub(super) async fn work(root: &impl Root, lock: &WriteLock, mut running: Runnin
     };
     running.end(result);
     let name = &running.job.work.dataset.name;
-    format!("job dataset={name} result={code}")
+    let person = running.job.person.as_deref().map(printable);
+    let person = person.map_or(String::new(), |name| format!(" person={name}"));
+    format!("job dataset={name} result={code}{person}")
 }
 
 /// What a long command does to the files of a mounted dataset.

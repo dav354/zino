@@ -406,8 +406,11 @@ pub struct Job {
     /// Milliseconds since the epoch at the start; only one job runs at a time.
     pub id: u64,
     pub work: FileWork,
-    /// The account that started it.
+    /// The account whose `serve` started it.
     pub uid: u32,
+    /// Who did, as that `serve` says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub person: Option<String>,
     pub step: JobStep,
     /// Files and directories with new permissions, and those that kept theirs after an error.
     #[serde(default)]

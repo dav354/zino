@@ -340,7 +340,7 @@ pub(in crate::web) async fn create_form<R: Runner, V: Verifier>(
     session: WriteSession,
     ValidForm(form): ValidForm<CreateInput>,
 ) -> Response {
-    let access = app.granted(session.shape, &form.dataset, "Create dataset");
+    let access = app.granted(&session.visit, &form.dataset, "Create dataset");
     if let Err(page) = access.await {
         return page;
     }
@@ -354,8 +354,8 @@ async fn creation<R: Runner, V: Verifier>(
     refusal: Option<Refusal>,
 ) -> Response {
     let found = app.read().await;
-    let panel = app.panel().await;
-    let site = app.site(session.shape);
+    let panel = app.panel(&session.visit).await;
+    let site = app.site(&session.visit);
     let frame = Frame::new(&found, site, String::new(), "Create dataset".into(), panel);
     let sharing = sharing::offered(app, &found, &form.dataset, &form.sharing).await;
     show_create(&app.runner, &found, frame, form, sharing, refusal).await
@@ -368,7 +368,7 @@ pub(in crate::web) async fn preview_create<R: Runner, V: Verifier>(
 ) -> Response {
     let planned = async {
         let planned = prepare(&app.runner, form.plan(&app.runner).await).await?;
-        let further = sharing::plan(&app, &planned.0, &form.sharing).await?;
+        let further = sharing::plan(&app, &session, &planned.0, &form.sharing).await?;
         Ok((planned, further))
     };
     match planned.await {
@@ -395,7 +395,7 @@ pub(in crate::web) async fn snapshot_form<R: Runner, V: Verifier>(
     session: WriteSession,
     ValidForm(form): ValidForm<SnapshotForm>,
 ) -> Response {
-    let access = app.granted(session.shape, &form.dataset, "Take snapshot");
+    let access = app.granted(&session.visit, &form.dataset, "Take snapshot");
     if let Err(page) = access.await {
         return page;
     }
@@ -409,8 +409,8 @@ async fn take<R: Runner, V: Verifier>(
     refusal: Option<Refusal>,
 ) -> Response {
     let found = app.read().await;
-    let panel = app.panel().await;
-    let site = app.site(session.shape);
+    let panel = app.panel(&session.visit).await;
+    let site = app.site(&session.visit);
     let frame = Frame::new(&found, site, String::new(), "Take snapshot".into(), panel);
     let status = refusal
         .as_ref()
@@ -451,7 +451,7 @@ pub(in crate::web) async fn mountpoint_form<R: Runner, V: Verifier>(
     session: WriteSession,
     ValidForm(form): ValidForm<MountpointForm>,
 ) -> Response {
-    let access = app.granted(session.shape, &form.dataset, "Change mountpoint");
+    let access = app.granted(&session.visit, &form.dataset, "Change mountpoint");
     if let Err(page) = access.await {
         return page;
     }
@@ -465,8 +465,8 @@ async fn relocate<R: Runner, V: Verifier>(
     refusal: Option<Refusal>,
 ) -> Response {
     let found = app.read().await;
-    let panel = app.panel().await;
-    let site = app.site(session.shape);
+    let panel = app.panel(&session.visit).await;
+    let site = app.site(&session.visit);
     let title = "Change mountpoint".into();
     let frame = Frame::new(&found, site, String::new(), title, panel);
     let status = refusal
@@ -659,7 +659,7 @@ pub(in crate::web) async fn preview_rewrite<R: Runner, V: Verifier>(
     session: WriteSession,
     ValidForm(form): ValidForm<RewriteForm>,
 ) -> Response {
-    let access = app.granted(session.shape, &form.dataset, "Rewrite files");
+    let access = app.granted(&session.visit, &form.dataset, "Rewrite files");
     let grant = match access.await {
         Ok(grant) => grant,
         Err(page) => return page,
@@ -675,13 +675,13 @@ pub(in crate::web) async fn permissions_form<R: Runner, V: Verifier>(
     session: WriteSession,
     ValidForm(form): ValidForm<RewriteForm>,
 ) -> Response {
-    let access = app.granted(session.shape, &form.dataset, "Apply permissions");
+    let access = app.granted(&session.visit, &form.dataset, "Apply permissions");
     if let Err(page) = access.await {
         return page;
     }
     let found = app.read().await;
-    let panel = app.panel().await;
-    let site = app.site(session.shape);
+    let panel = app.panel(&session.visit).await;
+    let site = app.site(&session.visit);
     let heading = "Apply permissions".into();
     let frame = Frame::new(&found, site, String::new(), heading, panel);
     view::share_forms::existing(&found, frame, &form.dataset)
@@ -700,7 +700,7 @@ pub(in crate::web) async fn preview_permissions<R: Runner, V: Verifier>(
     session: WriteSession,
     ValidForm(form): ValidForm<PermissionsForm>,
 ) -> Response {
-    let access = app.granted(session.shape, &form.dataset, "Apply permissions");
+    let access = app.granted(&session.visit, &form.dataset, "Apply permissions");
     let grant = match access.await {
         Ok(grant) => grant,
         Err(page) => return page,
@@ -721,7 +721,7 @@ pub(in crate::web) async fn property_form<R: Runner, V: Verifier>(
         Ok(input) => input,
         Err(invalid) => return invalid,
     };
-    let access = app.granted(session.shape, &input.dataset, "Change properties");
+    let access = app.granted(&session.visit, &input.dataset, "Change properties");
     if let Err(page) = access.await {
         return page;
     }
@@ -743,13 +743,13 @@ async fn change<R: Runner, V: Verifier>(
             let problem = Problem::Planning(refusal.unwrap_or(unreadable));
             let outcome = Outcome::dataset(dataset, "Change properties");
             return app
-                .refuse(session.shape, outcome, &problem, Kind::Property, dataset)
+                .refuse(&session.visit, outcome, &problem, Kind::Property, dataset)
                 .await;
         }
     };
     let found = app.read().await;
-    let panel = app.panel().await;
-    let site = app.site(session.shape);
+    let panel = app.panel(&session.visit).await;
+    let site = app.site(&session.visit);
     let title = "Change properties".into();
     let frame = Frame::new(&found, site, String::new(), title, panel);
     let status = refusal
@@ -791,7 +791,7 @@ pub(in crate::web) async fn preview_property<R: Runner, V: Verifier>(
     if let Some(refusal) = contradiction(&app.runner, &input).await {
         return change(&app, &session, &input, Some(refusal)).await;
     }
-    let access = app.granted(session.shape, &input.dataset, "Change properties");
+    let access = app.granted(&session.visit, &input.dataset, "Change properties");
     let grant = match access.await {
         Ok(grant) => grant,
         Err(page) => return page,

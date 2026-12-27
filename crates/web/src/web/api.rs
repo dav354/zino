@@ -22,7 +22,7 @@ pub(super) async fn api_pools<R: Runner, V: Verifier>(
     State(app): State<Arc<App<R, V>>>,
     headers: HeaderMap,
 ) -> Response {
-    if !app.signed_in(&headers) {
+    if app.signed_in(&headers).is_none() {
         return unauthenticated();
     }
     let now = SystemTime::now();
@@ -47,7 +47,7 @@ pub(super) async fn api_inventory<R: Runner, V: Verifier>(
     State(app): State<Arc<App<R, V>>>,
     headers: HeaderMap,
 ) -> Response {
-    if !app.signed_in(&headers) {
+    if app.signed_in(&headers).is_none() {
         return unauthenticated();
     }
     inventory(&*app.read().await)
@@ -57,7 +57,7 @@ pub(super) async fn api_history<R: Runner, V: Verifier>(
     State(app): State<Arc<App<R, V>>>,
     headers: HeaderMap,
 ) -> Response {
-    if !app.signed_in(&headers) {
+    if app.signed_in(&headers).is_none() {
         return unauthenticated();
     }
     let now = SystemTime::now();
@@ -69,7 +69,7 @@ pub(super) async fn api_tasks<R: Runner, V: Verifier>(
     State(app): State<Arc<App<R, V>>>,
     headers: HeaderMap,
 ) -> Response {
-    if !app.signed_in(&headers) {
+    if app.signed_in(&headers).is_none() {
         return unauthenticated();
     }
     app.fresh_tasks().await;

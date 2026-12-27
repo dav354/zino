@@ -7,6 +7,8 @@ use serde::{Deserialize, Serialize};
 #[serde(rename_all = "snake_case")]
 pub enum Reason {
     WrongPeer,
+    /// Whatever is wrong with the name, the password or the account.
+    SignInRefused,
     BadRequest,
     UnsupportedVersion,
     UnknownOperation,

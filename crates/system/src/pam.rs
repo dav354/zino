@@ -1,17 +1,17 @@
-//! Foreground login for the invoking account through Linux-PAM.
+//! Verify a password through Linux-PAM.
 //!
-//! See ADR 0013 for the policy and ADR 0014 for the binding. All PAM and NSS
-//! FFI lives in this module; C library declarations come from `libc` (ADR 0045).
+//! See ADR 0013 and ADR 0049 for the policy and ADR 0014 for the binding. All PAM FFI lives in
+//! this module; C library declarations come from `libc` (ADR 0045).
 
-use std::ffi::{CStr, CString, c_char, c_int, c_void};
-use std::mem::{MaybeUninit, size_of};
+use std::ffi::{CStr, CString, c_char, c_int, c_uint, c_void};
+use std::mem::size_of;
 use std::sync::Mutex;
 use std::{fmt, ptr};
 
+use zino_core::change::Passphrase;
 use zino_core::secret::Wiped;
-use zino_system::host::{effective_uid, ids};
 
-/// ADR 0013: an existing service; foreground mode never installs PAM configuration.
+/// ADR 0013: an existing service; Zino never installs PAM configuration.
 const SERVICE: &CStr = c"login";
 
 // Values from Linux-PAM's <security/_pam_types.h>.
@@ -30,6 +30,7 @@ const PAM_PROMPT_ECHO_OFF: c_int = 1;
 const PAM_ERROR_MSG: c_int = 3;
 const PAM_TEXT_INFO: c_int = 4;
 const PAM_MAX_NUM_MSG: usize = 32;
+const PAM_FAIL_DELAY: c_int = 10;
 
 #[repr(C)]
 struct PamMessage {
@@ -69,23 +70,10 @@ unsafe extern "C" {
         conv: *const PamConv,
         handle: *mut *mut PamHandle,
     ) -> c_int;
+    fn pam_set_item(handle: *mut PamHandle, item: c_int, value: *const c_void) -> c_int;
     fn pam_authenticate(handle: *mut PamHandle, flags: c_int) -> c_int;
     fn pam_acct_mgmt(handle: *mut PamHandle, flags: c_int) -> c_int;
     fn pam_end(handle: *mut PamHandle, status: c_int) -> c_int;
-}
-
-/// The only identity foreground mode accepts.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Account {
-    pub uid: u32,
-    pub name: String,
-}
-
-#[derive(Debug, PartialEq, Eq)]
-pub enum AccountError {
-    /// ADR 0004 keeps the web process unprivileged.
-    Root,
-    Unresolved,
 }
 
 /// Distinguish wrong credentials from an unusable PAM stack for diagnostics only.
@@ -113,69 +101,22 @@ impl fmt::Debug for Password {
     }
 }
 
+impl From<&Passphrase> for Password {
+    fn from(value: &Passphrase) -> Self {
+        Self(Wiped(value.bytes().to_vec()))
+    }
+}
+
 impl Password {
     pub fn as_bytes(&self) -> &[u8] {
         &self.0.0
     }
 
     /// Change every byte, so that PAM refuses it like any other wrong password.
-    pub(crate) fn spoil(&mut self) {
+    pub fn spoil(&mut self) {
         for byte in self.0.0.iter_mut().filter(|byte| **byte != 0) {
             *byte = *byte % 255 + 1;
         }
-    }
-}
-
-/// Check process privileges without consulting NSS or PAM.
-pub fn unprivileged_uid() -> Result<u32, AccountError> {
-    let (uid, _) = ids();
-    if uid == 0 || effective_uid() == 0 {
-        return Err(AccountError::Root);
-    }
-    Ok(uid)
-}
-
-/// Resolve the real UID through NSS, ignoring `$USER` and `$LOGNAME`.
-pub fn invoking_account() -> Result<Account, AccountError> {
-    account(unprivileged_uid()?)
-}
-
-/// Whether the process runs with root's real and effective UID, as under `sudo`.
-pub fn running_as_root() -> bool {
-    ids().0 == 0 && effective_uid() == 0
-}
-
-/// Look up a non-root account by UID through NSS.
-pub fn account(uid: u32) -> Result<Account, AccountError> {
-    if uid == 0 {
-        return Err(AccountError::Root);
-    }
-    let mut len = 1024;
-    loop {
-        let mut buf = vec![0 as c_char; len];
-        let mut pwd = MaybeUninit::<libc::passwd>::uninit();
-        let mut found = ptr::null_mut();
-        // SAFETY: every pointer refers to live, writable storage of the stated size.
-        let rc =
-            unsafe { libc::getpwuid_r(uid, pwd.as_mut_ptr(), buf.as_mut_ptr(), len, &mut found) };
-        if rc == libc::ERANGE && len < 1 << 20 {
-            len *= 2;
-            continue;
-        }
-        if rc != 0 || found.is_null() {
-            return Err(AccountError::Unresolved);
-        }
-        // SAFETY: on success `found` points to `pwd`, whose strings live in `buf`.
-        let entry = unsafe { &*found };
-        // SAFETY: pw_name is a NUL-terminated string in `buf`, still alive here.
-        let name = unsafe { CStr::from_ptr(entry.pw_name) };
-        return match name.to_str() {
-            Ok(name) if !name.is_empty() && entry.pw_uid == uid => Ok(Account {
-                uid,
-                name: name.to_owned(),
-            }),
-            _ => Err(AccountError::Unresolved),
-        };
     }
 }
 
@@ -183,11 +124,11 @@ static PAM: Mutex<()> = Mutex::new(());
 
 /// Grant access only if `pam_authenticate` and `pam_acct_mgmt` both succeed.
 /// Blocking; call it off the async runtime.
-pub fn verify(account: &Account, password: Password) -> Result<(), LoginError> {
+pub fn verify(name: &str, password: Password) -> Result<(), LoginError> {
     if password.as_bytes().is_empty() || password.as_bytes().contains(&0) {
         return Err(LoginError::Rejected);
     }
-    let user = CString::new(account.name.as_str()).map_err(|_| LoginError::Rejected)?;
+    let user = CString::new(name).map_err(|_| LoginError::Rejected)?;
     let _serial = PAM.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let mut answer = Answer {
         password: password.as_bytes(),
@@ -203,8 +144,16 @@ pub fn verify(account: &Account, password: Password) -> Result<(), LoginError> {
     if rc == PAM_SUCCESS {
         let flags = PAM_SILENT | PAM_DISALLOW_NULL_AUTHTOK;
         // SAFETY: `handle` came from a successful pam_start and is ended exactly once.
+        // The item is a function of the type that Linux-PAM documents for it.
         unsafe {
-            rc = pam_authenticate(handle, flags);
+            rc = pam_set_item(
+                handle,
+                PAM_FAIL_DELAY,
+                no_delay as FailDelay as *const c_void,
+            );
+            if rc == PAM_SUCCESS {
+                rc = pam_authenticate(handle, flags);
+            }
             if rc == PAM_SUCCESS {
                 rc = pam_acct_mgmt(handle, flags);
             }
@@ -216,6 +165,12 @@ pub fn verify(account: &Account, password: Password) -> Result<(), LoginError> {
         code => Err(classify(code)),
     }
 }
+
+type FailDelay = unsafe extern "C" fn(c_int, c_uint, *mut c_void);
+
+/// Every refusal takes the same time in Zino itself. The random delay of PAM would tell a wrong
+/// password from an expired account, and hold up whoever comes next.
+unsafe extern "C" fn no_delay(_: c_int, _: c_uint, _: *mut c_void) {}
 
 fn classify(code: c_int) -> LoginError {
     match code {
@@ -402,13 +357,9 @@ mod tests {
 
     #[test]
     fn invalid_passwords_never_reach_pam() {
-        let account = Account {
-            uid: 1000,
-            name: "alice".into(),
-        };
         for password in ["", "a\0b"] {
             assert_eq!(
-                verify(&account, String::from(password).into()),
+                verify("alice", String::from(password).into()),
                 Err(LoginError::Rejected)
             );
         }
@@ -430,13 +381,5 @@ mod tests {
         );
         assert_eq!(classify(7), LoginError::Denied(7));
         assert_eq!(classify(12), LoginError::Denied(12));
-    }
-
-    #[test]
-    fn the_invoking_account_matches_the_real_uid() {
-        match (ids().0, invoking_account()) {
-            (0, result) => assert_eq!(result, Err(AccountError::Root)),
-            (uid, result) => assert_eq!(result.unwrap().uid, uid),
-        }
     }
 }
