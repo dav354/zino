@@ -16,8 +16,13 @@ The helper SHALL change schedules only with `--schedules`, and a snapshot policy
 
 #### Scenario: No free arguments
 
-- **WHEN** a request names a unit, path, calendar or command
+- **WHEN** a request names a unit, path or command
 - **THEN** the protocol cannot express it and the helper refuses the message
+
+#### Scenario: The time is the only text
+
+- **WHEN** a request has a time with a line break, `%`, `=`, a backslash or another character that no calendar expression needs
+- **THEN** the helper refuses the message, and for any other text asks systemd itself before it writes
 
 #### Scenario: Grant withdrawn
 

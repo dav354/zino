@@ -26,6 +26,7 @@ use zino_helper::{
     Before, Found, Grant, Grants, Listen, Mounted, Payload, Peer, Places, Publication, Root, Scope,
     Writing,
 };
+use zino_system::own::TimerFiles;
 use zino_system::pam::LoginError;
 
 type Gate = (oneshot::Sender<()>, oneshot::Receiver<()>);
@@ -221,6 +222,11 @@ impl Root for Fake {
 
     async fn schedule_files(&self) -> zino_core::schedule::Files {
         Timers::files()
+    }
+
+    fn timer_files(&self) -> std::io::Result<TimerFiles> {
+        let timers = self.timers.lock().unwrap();
+        timers.as_ref().unwrap().units.files()
     }
 
     async fn systemctl(&self, args: Vec<String>, _: &Writing) -> bool {
@@ -430,6 +436,9 @@ impl Root for Fake {
             (&query, &*self.module.lock().unwrap())
         {
             return module.read(&query);
+        }
+        if let Some(run) = super::timers::calendar(&query) {
+            return run;
         }
         if let Some(run) = self
             .timers

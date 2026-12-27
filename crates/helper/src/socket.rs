@@ -29,6 +29,7 @@ use super::{
 use zino_core::change::{FileAction, PropertyAction};
 use zino_core::dataset::valid_name;
 use zino_core::maintenance::{Op, valid_pool_name};
+use zino_core::schedule::timer::Wanted;
 
 pub const SOCKET_DIR: &str = "/run/zino";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
@@ -357,13 +358,13 @@ fn describe(request: &Incoming) -> String {
             ScheduleOp::MayChange => "op=schedules.may_change".into(),
             ScheduleOp::Timer(plan) => {
                 let pool = Some(plan.pool.as_str()).filter(|name| valid_pool_name(name));
-                format!(
-                    "op=schedules.timer pool={} job={:?} wanted={:?}",
-                    pool.unwrap_or("?"),
-                    plan.job,
-                    plan.wanted
-                )
-                .to_ascii_lowercase()
+                let wanted = match &plan.wanted {
+                    Wanted::At(time) => format!("at:{}", printable(time.as_str())),
+                    Wanted::Off => "off".into(),
+                    Wanted::Cron => "cron".into(),
+                };
+                let (pool, job) = (pool.unwrap_or("?"), plan.job.name());
+                format!("op=schedules.timer pool={pool} job={job} wanted={wanted}")
             }
         },
         Incoming::Parameter(r) => match &r.op {

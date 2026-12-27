@@ -2,6 +2,7 @@
 
 pub mod accounts;
 pub mod acl;
+pub mod calendar;
 pub mod change;
 pub mod dataset;
 pub mod discovery;

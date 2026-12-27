@@ -22,8 +22,11 @@ use zino_core::change::Owner;
 use zino_core::parameter::{self, ModuleFiles, Value};
 use zino_core::query::{self, JOURNAL_FIELDS, Query, Run, Runner};
 use zino_core::schedule;
+use zino_core::schedule::timer::{self, Own};
 use zino_core::share::{self, Files, NfsClient, NfsServer, NfsSettings, Servers};
 use zino_core::zpool::ReadError;
+
+use crate::own::TimerFiles;
 
 pub const TIMEOUT: Duration = Duration::from_secs(10);
 pub const MAX_OUTPUT: usize = 4 << 20;
@@ -178,6 +181,15 @@ impl Runner for OpenZfs {
             }
         });
         read.await.unwrap_or(Err(ReadError::Unavailable))
+    }
+
+    async fn timer_file(&self, timer: String) -> Result<Own, ReadError> {
+        let read = tokio::task::spawn_blocking(move || {
+            let files = TimerFiles::open(Path::new(timer::DIRECTORY), 0);
+            files.and_then(|files| files.read(&timer))
+        });
+        let read = read.await.map_err(|_| ReadError::Unavailable)?;
+        read.map_err(unreadable)
     }
 
     async fn module_files(&self) -> ModuleFiles {

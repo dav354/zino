@@ -634,6 +634,17 @@ main > :is(.steps, .buttons, pre),
   flex: 1 1 12rem;
   margin-left: 0.25rem;
 }
+/* What only helps with scripts, and what replaces it. */
+@media (scripting: none) {
+  .fields .with-script {
+    display: none;
+  }
+}
+@media not (scripting: none) {
+  .without-script {
+    display: none;
+  }
+}
 fieldset {
   min-width: 0;
   margin: 0;

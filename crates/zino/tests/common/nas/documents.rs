@@ -331,10 +331,13 @@ impl State {
             Query::TaskUnits => success(b"[]".to_vec()),
             Query::ZedHistory => zed_history(),
             Query::UnitHistory => unit_history(),
-            Query::ScheduleUnits => super::schedules::units(&self.timers),
-            Query::PoolTimers(names) => super::schedules::pool_timers(&self.timers, names),
-            Query::ScheduleTimes => super::schedules::times(&self.timers),
+            Query::ScheduleUnits => super::schedules::units(self),
+            Query::PoolTimers(names) => super::schedules::pool_timers(self, names),
+            Query::ScheduleTimes => super::schedules::times(self),
             Query::ScheduleProperties => self.schedule_properties(),
+            Query::Calendar(_) | Query::CalendarSince { .. } => {
+                super::super::timers::calendar(query).unwrap()
+            }
             Query::VolumeBlockSize(name) => {
                 let size = |_: &str, entry: &Entry| json!({"volblocksize": plain(entry.block_size.unwrap_or(DEFAULT_VOLBLOCKSIZE))});
                 document("zfs get", "datasets", self.records(|n| n == name, size))

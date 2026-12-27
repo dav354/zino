@@ -25,6 +25,7 @@ use super::exports::Exports;
 use super::module::Module;
 use super::people;
 use super::samba::Samba;
+use super::timers::Units;
 use metrics::smart;
 use seed::seed;
 use zino_core::acl::{Acl, Permissions};
@@ -33,6 +34,7 @@ use zino_core::dataset::{FileFacts, RestoreInput};
 use zino_core::parameter::ModuleFiles;
 use zino_core::query::{Query, Run, Runner};
 use zino_core::reason::Reason;
+use zino_core::schedule::timer::Own;
 use zino_core::share::{Files, NfsServer, OWN_NFS_CONF, Servers};
 use zino_core::zpool::ReadError;
 use zino_helper::{
@@ -40,6 +42,7 @@ use zino_helper::{
     Root, Running, Writing,
 };
 use zino_system::accounts::Account;
+use zino_system::own::TimerFiles;
 use zino_system::pam::LoginError;
 use zino_web::session::{IDLE, LIFETIME};
 use zino_web::web::{App, Verifier, router};
@@ -73,6 +76,7 @@ struct State {
     drives: bool,
     /// Timers that `systemctl` switched on or off since the start.
     timers: BTreeMap<String, bool>,
+    units: Units,
     exports: Exports,
     samba: Samba,
     /// `/etc/passwd` and `/etc/group`.
@@ -163,6 +167,12 @@ impl Runner for Nas {
         schedules::files()
     }
 
+    async fn timer_file(&self, timer: String) -> Result<Own, ReadError> {
+        let files = self.state().units.files();
+        let own = files.and_then(|files| files.read(&timer));
+        own.map_err(|_| ReadError::Unavailable)
+    }
+
     async fn timer_used(&self, timer: String) -> Result<Option<u64>, ReadError> {
         Ok(schedules::used(&timer))
     }
@@ -230,13 +240,21 @@ impl Root for Nas {
         schedules::files()
     }
 
+    fn timer_files(&self) -> std::io::Result<TimerFiles> {
+        self.state().units.files()
+    }
+
     async fn systemctl(&self, args: Vec<String>, _: &Writing) -> bool {
         let mut state = self.state();
         let line = args.join(" ");
         let fails = state.trouble.commands.iter().any(|c| line.starts_with(c));
         state.ran.push(line);
-        if !fails {
-            state.timers.insert(args[3].clone(), args[0] == "enable");
+        match args[0].as_str() {
+            _ if fails => {}
+            "daemon-reload" => state.units.reload(),
+            verb => {
+                state.timers.insert(args[3].clone(), verb == "enable");
+            }
         }
         !fails
     }
@@ -561,6 +579,11 @@ impl Nas {
         state.people = people::change(users, groups, program, &args);
     }
 
+    /// Zino's drop-in for a timer.
+    pub fn own_timer(&self, timer: &str) -> std::path::PathBuf {
+        self.state().units.own(timer)
+    }
+
     /// Like [`Nas::exports`] for Samba.
     pub fn samba<T>(&self, with: impl FnOnce(&mut Samba) -> T) -> T {
         with(&mut self.state().samba)
@@ -583,6 +606,7 @@ impl Default for Nas {
             },
             drives: false,
             timers: BTreeMap::new(),
+            units: Units::new(),
             exports: shares::exports(),
             samba: shares::samba(),
             people: (shares::USERS.into(), shares::GROUPS.into()),

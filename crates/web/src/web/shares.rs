@@ -284,7 +284,7 @@ pub(super) async fn describe<R: Runner, V: Verifier>(
     let mut warnings: Vec<_> = outcome.warning.take().into_iter().collect();
     if let Some(plan) = &plan.samba {
         let difference = plan.difference().join("\n");
-        outcome.differences.push((OWN_SHARES, difference));
+        outcome.differences.push((OWN_SHARES.into(), difference));
         commands.extend(plan.commands());
         let effects = samba::effects(session, plan, host).await;
         outcome.state.extend(effects);
@@ -293,7 +293,7 @@ pub(super) async fn describe<R: Runner, V: Verifier>(
     if let Some(plan) = &plan.exports {
         let difference = plan.difference().join("\n");
         if !difference.is_empty() {
-            outcome.differences.push((OWN_EXPORTS, difference));
+            outcome.differences.push((OWN_EXPORTS.into(), difference));
         }
         commands.extend(exports::commands(plan));
         commands.push(format!("{EXPORTFS} -ra"));

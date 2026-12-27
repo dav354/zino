@@ -340,8 +340,10 @@ zfs set -- org.debian:periodic-scrub=disable tank
 > tank\torg.debian:periodic-scrub\tdisable\tlocal
 """),
         logged=lines("""
-op=schedules.timer pool=tank job=scrub wanted=every(monthly) result=done
-op=schedules.timer pool=tank job=scrub wanted=every(weekly) result=done
+op=schedules.timer pool=tank job=scrub wanted=at:*-*-01\\x2000:00:00 result=done
+op=schedules.timer pool=tank job=scrub wanted=at:Mon\\x20*-*-*\\x2000:00:00 result=done
+op=schedules.timer pool=tank job=scrub wanted=at:Sat\\x20*-*-*\\x2003:00:00 result=done
+op=schedules.timer pool=tank job=scrub wanted=at:Sun\\x20*-*-08..14\\x2000:24:00 result=done
 op=schedules.timer pool=tank job=scrub wanted=cron result=done
 op=schedules.timer pool=tank job=scrub wanted=off result=done
 """),

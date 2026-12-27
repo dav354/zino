@@ -10,20 +10,25 @@ use serde::Deserialize;
 
 use super::auth::WriteSession;
 use super::{App, ValidForm, Verifier};
-use crate::messages::{Kind, problem};
+use crate::messages::{self, Kind, problem};
 use crate::preview::Refusal;
+use crate::view::calendar::Runs;
 use crate::view::schedules::{self as view, TimerForm};
-use crate::view::{Outcome, Step as Stage};
+use crate::view::{Outcome, Step as Stage, difference};
 use crate::workflow::plans::Taken;
-use crate::workflow::schedules as flow;
+use crate::workflow::schedules::{self as flow, Chosen};
 use crate::workflow::{self, Problem};
-use zino_core::query::Runner;
+use zino_core::calendar::{Calendar, Dates};
+use zino_core::query::{Query, Runner};
 use zino_core::reason::Reason;
 use zino_core::schedule::timer::{
-    FirstRun, Interval, Job, Readings, Step, TimerPlan, Wanted, first_run,
+    self, INTERVALS, Interval, Job, Own, Readings, Step, TimerPlan, Wanted,
 };
-use zino_core::schedule::{Schedules, Source, Work};
+use zino_core::schedule::{DAY, Schedules, Source};
 use zino_helper::Payload;
+
+/// A scrub of a large pool takes about this long, in seconds.
+const OFTEN: u64 = 2 * DAY;
 
 fn outcome(job: Job, pool: &str) -> Outcome {
     Outcome::schedules(pool, view::heading(job))
@@ -55,7 +60,8 @@ impl<R: Runner, V: Verifier> Ask<'_, R, V> {
         }
     }
 
-    async fn form(&self, chosen: Option<Wanted>, refusal: Option<Refusal>) -> Response {
+    /// The form with what was `typed`, or with what the pool has now.
+    async fn form(&self, typed: Option<&str>, refusal: Option<Refusal>) -> Response {
         let readings = Readings::read(&self.app.runner, self.pool).await;
         let found = match readings.and_then(|all| all.about(self.job, self.pool)) {
             Ok(found) => found,
@@ -64,14 +70,30 @@ impl<R: Runner, V: Verifier> Ask<'_, R, V> {
                 return self.refuse(outcome(self.job, self.pool), &problem).await;
             }
         };
+        let current = found.current(self.job);
+        let runs = match typed.or(current.as_ref().map(flow::text)) {
+            // The refusal says what is wrong with the text.
+            Some(text) if refusal.is_none() => Some(self.runs(text).await),
+            _ => None,
+        };
         let place = ("/schedules", view::heading(self.job));
         let visit = &self.session.visit;
         self.app
             .form(visit, place, refusal, |all, frame, status, problem| {
-                let form = TimerForm::new(self.job, self.pool, &found, chosen, problem);
+                let form = TimerForm::new(self.job, self.pool, &found, typed, runs, problem);
                 view::timer(all, frame, status, form)
             })
             .await
+    }
+
+    /// The next runs of what someone typed.
+    async fn runs(&self, text: &str) -> Runs {
+        match flow::chosen(&self.app.runner, text).await {
+            Ok(Chosen::At(dates)) => runs(&dates),
+            Ok(Chosen::Off) => Runs::note("No timer and no cron job."),
+            Ok(Chosen::Cron) => Runs::note("Debian's cron job decides when."),
+            Err(refused) => Runs::problem(messages::calendar(refused)),
+        }
     }
 
     async fn which_pool(&self) -> Response {
@@ -86,70 +108,108 @@ impl<R: Runner, V: Verifier> Ask<'_, R, V> {
             .await
     }
 
-    /// When the timer that the plan switches on runs first.
-    async fn first(&self, plan: &TimerPlan, interval: Interval) -> &'static str {
+    /// When the timer runs first after the plan gave it this time or switched it on.
+    async fn first(&self, plan: &TimerPlan, interval: Interval, time: &Calendar) -> &'static str {
         let timer = plan.job.timer(interval, &plan.pool);
         let now = SystemTime::now().duration_since(UNIX_EPOCH);
-        let first = match self.app.runner.timer_used(timer).await {
-            Ok(used) => first_run(interval, used, now.unwrap_or_default().as_secs()),
-            Err(_) => FirstRun::PerhapsWithinAnHour,
+        let now = now.unwrap_or_default().as_secs();
+        let next = match self.app.runner.timer_used(timer).await {
+            Ok(None) => return "It first runs on the next date.",
+            Ok(Some(used)) => {
+                let query = Query::calendar_since(time.clone(), used);
+                let dates = Dates::read(&self.app.runner.run(query).await);
+                dates.ok().and_then(|dates| Some(dates.next.first()?.at))
+            }
+            Err(_) => None,
         };
-        match first {
-            _ if !plan.found.timer(interval).packaged(interval) => {
-                "If it was on before and a date has passed since, it may run soon after."
+        match next {
+            Some(next) if next > now => "It first runs on the next date.",
+            Some(_) => {
+                "A date has passed since it last ran or was last on, so its first run starts within an hour."
             }
-            FirstRun::NextDate => "It first runs on the next date.",
-            FirstRun::WithinAnHour => {
-                "It was on before and a date has passed since, so its first run starts within an hour."
-            }
-            FirstRun::PerhapsWithinAnHour => {
-                "If it was on before and a date has passed since, its first run starts within an hour."
+            None => {
+                "If a date has passed since it last ran or was last on, its first run starts within an hour."
             }
         }
     }
 
     /// What each step does, in the order of the commands.
     async fn effects(&self, plan: &TimerPlan) -> Vec<String> {
-        let mut effects = Vec::new();
-        for step in plan.steps() {
-            let timer = |interval| plan.job.timer(interval, &plan.pool);
-            effects.push(match step {
-                Step::Enable(interval) => {
-                    let date = view::date(plan.found.timer(interval), interval);
-                    let first = self.first(plan, interval).await;
-                    format!("{} runs {date}. {first}", timer(interval))
-                }
-                Step::Disable(interval) => format!("{} goes off.", timer(interval)),
-                Step::LeaveCron => format!(
-                    "Debian's cron job leaves this pool alone, through the pool property {}. Other pools stay with cron. The property goes with the pool: if another host imports it, cron leaves it alone there too, even without a timer.",
-                    plan.job.property()
-                ),
-                Step::ReturnToCron => format!(
-                    "Debian's cron job works on this pool again: {}.",
-                    plan.found.cron.as_deref().unwrap_or_default()
-                ),
-            });
-        }
-        effects
+        let first = match (&plan.wanted, plan.timer()) {
+            (Wanted::At(time), Some((interval, _))) => self.first(plan, interval, time).await,
+            _ => "",
+        };
+        let steps = plan.steps();
+        let enables = steps.iter().any(|step| matches!(step, Step::Enable(_)));
+        let carrier = plan.job.carrier(&plan.pool);
+        let effect = |step: &Step| match step {
+            Step::Time(Some(time)) => {
+                let first = if enables { "" } else { first };
+                format!("{carrier} gets the time {}. {first}", time.as_str())
+            }
+            Step::Time(None) => format!("{carrier} has the date of OpenZFS again."),
+            Step::Enable(interval) => {
+                format!("{} goes on. {first}", plan.job.timer(*interval, &plan.pool))
+            }
+            Step::Disable(interval) => {
+                format!("{} goes off.", plan.job.timer(*interval, &plan.pool))
+            }
+            Step::LeaveCron => format!(
+                "Debian's cron job leaves this pool alone, through the pool property {}. Other pools stay with cron. The property goes with the pool: if another host imports it, cron leaves it alone there too, even without a timer.",
+                plan.job.property()
+            ),
+            Step::ReturnToCron => format!(
+                "Debian's cron job works on this pool again: {}.",
+                plan.found.cron.as_deref().unwrap_or_default()
+            ),
+        };
+        steps
+            .iter()
+            .map(|step| effect(step).trim_end().into())
+            .collect()
     }
 
-    async fn review(&self, wanted: Wanted, notice: Option<Problem>) -> Response {
+    async fn review(&self, text: &str, notice: Option<Problem>) -> Response {
         if let Err(refused) = self.allowed().await {
             return refused;
         }
+        let chosen = match flow::chosen(&self.app.runner, text).await {
+            Ok(chosen) => chosen,
+            Err(refused) => return self.form(Some(text), Some(flow::no_time(refused))).await,
+        };
+        let wanted = chosen.wanted();
         let plan = match flow::plan(&self.app.runner, self.job, self.pool, wanted).await {
             Ok(plan) => plan,
-            Err(why) => return self.form(Some(wanted), Some(why)).await,
+            Err(why) => return self.form(Some(text), Some(why)).await,
         };
         let mut outcome = outcome(self.job, self.pool);
         outcome.step = Some(Stage::Review);
-        outcome.message = Some(match wanted {
+        outcome.message = Some(match plan.wanted {
             Wanted::Off => "Zino runs these commands one after the other.".into(),
             _ => "The new schedule starts before the former one ends. If a command fails, the pool keeps at least one of them.".into(),
         });
+        if let Chosen::At(dates) = &chosen {
+            outcome.runs = Some(runs(dates));
+        }
         outcome.state = self.effects(&plan).await;
-        let steps = plan.steps().into_iter().map(|step| plan.line(step));
-        outcome.command = Some(steps.collect::<Vec<_>>().join("\n"));
+        let steps = plan.steps();
+        let time = steps.iter().find_map(|step| match step {
+            Step::Time(time) => Some(time.as_ref()),
+            _ => None,
+        });
+        if let Some(time) = time {
+            let before = match &plan.found.own {
+                Own::Time(time) => timer::write(time),
+                _ => String::new(),
+            };
+            let changes = difference(&before, &time.map(timer::write).unwrap_or_default());
+            if !changes.is_empty() {
+                let file = plan.job.own_file(&plan.pool);
+                outcome.differences.push((file, changes));
+            }
+        }
+        let lines: Vec<_> = steps.iter().map(|step| plan.line(step)).collect();
+        outcome.command = Some(lines.join("\n"));
         let found = self.app.read_now().await;
         outcome.warning = warning(&plan, &self.app.schedules(&found).await);
         let token = &self.session.token;
@@ -165,19 +225,36 @@ impl<R: Runner, V: Verifier> Ask<'_, R, V> {
     }
 }
 
+/// The dates of a time, and what is unusual about them. Nothing here stops a change.
+fn runs(dates: &Dates) -> Runs {
+    let mut runs = Runs::new(dates);
+    runs.notes
+        .push("Each run starts up to an hour later: OpenZFS spreads its timers.".into());
+    if dates.closer_than(OFTEN) {
+        runs.notes.push(
+            "Warning: these runs are less than two days apart. Each one keeps every disk of the pool busy.".into(),
+        );
+    }
+    if let Some(left) = dates.ends_after() {
+        let left = match left {
+            1 => "This is its only date".into(),
+            left => format!("These {left} are its only dates"),
+        };
+        runs.notes
+            .push(format!("Warning: {left}. Nothing runs after that."));
+    }
+    runs
+}
+
 /// Schedules that stay beside the new one, or that nothing is left.
 fn warning(plan: &TimerPlan, all: &Schedules) -> Option<String> {
-    let work = match plan.job {
-        Job::Scrub => Work::Scrub,
-        Job::Trim => Work::Trim,
-    };
-    let own = [Interval::Weekly, Interval::Monthly].map(|i| plan.job.timer(i, &plan.pool));
+    let own = INTERVALS.map(|interval| plan.job.timer(interval, &plan.pool));
     let others = all.schedules.iter().filter_map(|other| {
         match &other.source {
             Source::Timer(name) if !own.contains(name) => Some(name.as_str()),
             _ => None,
         }
-        .filter(|_| other.work == work && other.maintains(&plan.pool))
+        .filter(|_| other.work == plan.job.work() && other.maintains(&plan.pool))
     });
     let others: Vec<_> = others.collect();
     let does = match plan.job {
@@ -224,22 +301,28 @@ pub(super) async fn form<R: Runner, V: Verifier>(
     })
 }
 
-/// The choices of the form.
-#[derive(Clone, Copy, Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum Choice {
-    Weekly,
-    Monthly,
-    Off,
-    Cron,
-}
-
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Submitted {
     pool: String,
     work: Job,
-    when: Choice,
+    /// A time, `off` or `cron`.
+    when: String,
+}
+
+impl Submitted {
+    fn ask<'a, R, V>(
+        &'a self,
+        app: &'a Arc<App<R, V>>,
+        session: &'a WriteSession,
+    ) -> Ask<'a, R, V> {
+        Ask {
+            app,
+            session,
+            job: self.work,
+            pool: &self.pool,
+        }
+    }
 }
 
 pub(super) async fn review<R: Runner, V: Verifier>(
@@ -247,19 +330,28 @@ pub(super) async fn review<R: Runner, V: Verifier>(
     session: WriteSession,
     ValidForm(form): ValidForm<Submitted>,
 ) -> Response {
-    let ask = Ask {
-        app: &app,
-        session: &session,
-        job: form.work,
-        pool: &form.pool,
-    };
-    let wanted = match form.when {
-        Choice::Weekly => Wanted::Every(Interval::Weekly),
-        Choice::Monthly => Wanted::Every(Interval::Monthly),
-        Choice::Off => Wanted::Off,
-        Choice::Cron => Wanted::Cron,
-    };
-    ask.review(wanted, None).await
+    form.ask(&app, &session).review(&form.when, None).await
+}
+
+/// The same form with the runs of its text, for browsers without scripts.
+pub(super) async fn check<R: Runner, V: Verifier>(
+    State(app): State<Arc<App<R, V>>>,
+    session: WriteSession,
+    ValidForm(form): ValidForm<Submitted>,
+) -> Result<Response, Response> {
+    let ask = form.ask(&app, &session);
+    ask.allowed().await?;
+    Ok(ask.form(Some(&form.when), None).await)
+}
+
+/// Only the runs, while someone types.
+pub(super) async fn live<R: Runner, V: Verifier>(
+    State(app): State<Arc<App<R, V>>>,
+    session: WriteSession,
+    ValidForm(form): ValidForm<Submitted>,
+) -> Response {
+    let ask = form.ask(&app, &session);
+    crate::view::calendar::runs(ask.runs(&form.when).await)
 }
 
 #[derive(Deserialize)]
@@ -300,7 +392,9 @@ async fn run<R: Runner, V: Verifier>(
         pool: &plan.pool,
     };
     if expired {
-        return ask.review(plan.wanted, Some(Problem::Expired)).await;
+        return ask
+            .review(flow::text(&plan.wanted), Some(Problem::Expired))
+            .await;
     }
     let person = session.visit.name();
     let label = match plan.job {
@@ -324,12 +418,13 @@ async fn run<R: Runner, V: Verifier>(
             app.outcome(&session.visit, StatusCode::OK, outcome).await
         }
         Err(Problem::Changed(None) | Problem::Helper(Reason::Stale)) => {
-            ask.review(plan.wanted, Some(Problem::Changed(None))).await
+            let notice = Some(Problem::Changed(None));
+            ask.review(flow::text(&plan.wanted), notice).await
         }
         Err(problem) => {
             outcome.heading = format!("Not done: {label}");
             if let Some(Payload::Refused(left)) = applied.evidence.pop() {
-                outcome.state_title = "Commands that are left";
+                outcome.state_title = "What is left";
                 outcome.state = left;
             }
             ask.refuse(outcome, &problem).await

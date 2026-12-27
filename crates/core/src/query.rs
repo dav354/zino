@@ -8,8 +8,10 @@ use std::future::Future;
 use futures_util::future::join;
 
 use crate::acl::Permissions;
+use crate::calendar::Calendar;
 use crate::parameter::ModuleFiles;
 use crate::schedule;
+use crate::schedule::timer::Own;
 use crate::share::{Files, Servers};
 use crate::task::{self, Entry};
 use crate::zpool::{Capture, PoolSummary, ReadError, parse_pools};
@@ -31,6 +33,7 @@ pub const GPASSWD: &str = "/usr/bin/gpasswd";
 const PDBEDIT: &str = "/usr/bin/pdbedit";
 pub const TESTPARM: &str = "/usr/bin/testparm";
 pub const SYSTEMCTL: &str = "/usr/bin/systemctl";
+const SYSTEMD_ANALYZE: &str = "/usr/bin/systemd-analyze";
 const JOURNALCTL: &str = "/usr/bin/journalctl";
 pub const JOURNAL_FIELDS: &str = "--output-fields=MESSAGE,UNIT,MESSAGE_ID,_UID,_PID";
 const MODINFO: &str = "/usr/sbin/modinfo";
@@ -126,6 +129,13 @@ pub enum Query {
     ScheduleTimes,
     /// The properties that control the cron jobs of Debian and `zfs-auto-snapshot`.
     ScheduleProperties,
+    /// What systemd makes of a calendar expression, with its next dates.
+    Calendar(Calendar),
+    /// The first date after a moment, such as `--base-time=@1802011`.
+    CalendarSince {
+        calendar: Calendar,
+        since: String,
+    },
     /// Active scrub and TRIM units, to attribute their work.
     TaskUnits,
     /// ZED's event lines in the system journal.
@@ -141,6 +151,14 @@ impl Query {
         Self::Written {
             dataset: dataset.into(),
             properties: format!("guid,referenced,written@{component}"),
+        }
+    }
+
+    /// The first date of `calendar` after `since`, in seconds since the epoch.
+    pub fn calendar_since(calendar: Calendar, since: u64) -> Self {
+        Self::CalendarSince {
+            calendar,
+            since: format!("--base-time=@{since}"),
         }
     }
 
@@ -180,6 +198,7 @@ impl Query {
             Self::TaskUnits | Self::ScheduleUnits | Self::PoolTimers(_) | Self::ScheduleTimes => {
                 SYSTEMCTL
             }
+            Self::Calendar(_) | Self::CalendarSince { .. } => SYSTEMD_ANALYZE,
             Self::ZedHistory | Self::UnitHistory => JOURNALCTL,
         }
     }
@@ -359,6 +378,12 @@ impl Query {
                 "filesystem,volume",
                 "org.debian:periodic-scrub,org.debian:periodic-trim,com.sun:auto-snapshot",
             ],
+            Self::Calendar(calendar) => {
+                return vec!["calendar", "--iterations=3", "--", calendar.as_str()];
+            }
+            Self::CalendarSince { calendar, since } => {
+                return vec!["calendar", since, "--", calendar.as_str()];
+            }
             Self::TaskUnits => &[
                 "list-units",
                 "--no-pager",
@@ -442,6 +467,10 @@ pub trait Runner: Send + Sync + 'static {
     ) -> impl Future<Output = Result<Option<u64>, ReadError>> + Send {
         std::future::ready(Err(ReadError::Unavailable))
     }
+    /// What Zino's own file sets for this timer.
+    fn timer_file(&self, _timer: String) -> impl Future<Output = Result<Own, ReadError>> + Send {
+        std::future::ready(Ok(Own::None))
+    }
     /// The files that hold the parameters of the ZFS module.
     fn module_files(&self) -> impl Future<Output = ModuleFiles> + Send {
         std::future::ready(ModuleFiles::default())
@@ -480,6 +509,9 @@ impl<T: Runner> Runner for std::sync::Arc<T> {
         timer: String,
     ) -> impl Future<Output = Result<Option<u64>, ReadError>> + Send {
         (**self).timer_used(timer)
+    }
+    fn timer_file(&self, timer: String) -> impl Future<Output = Result<Own, ReadError>> + Send {
+        (**self).timer_file(timer)
     }
     fn module_files(&self) -> impl Future<Output = ModuleFiles> + Send {
         (**self).module_files()

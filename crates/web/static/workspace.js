@@ -246,6 +246,22 @@
       form.elements.action.value = "set";
   });
 
+  // A preset fills the text that counts; other text is a custom one.
+  document.addEventListener("change", (event) => {
+    const list = event.target;
+    if (!list.matches?.("[data-prefill]") || !list.value) return;
+    const field = list.form.elements[list.dataset.prefill];
+    field.value = list.value;
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  document.addEventListener("input", (event) => {
+    const { form, name, value } = event.target;
+    const list = name && form?.querySelector(`[data-prefill="${name}"]`);
+    if (!list) return;
+    const known = [...list.options].some((option) => option.value === value);
+    list.value = known ? value : "";
+  });
+
   // The server takes a value beside another choice for a mistake.
   document.addEventListener("formdata", (event) => {
     if (!event.target.matches('[data-form="property"]')) return;

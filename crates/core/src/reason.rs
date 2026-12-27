@@ -116,7 +116,9 @@ pub enum Reason {
     TimerMasked,
     /// The timer of OpenZFS is missing or cannot be read.
     TimerMissing,
-    /// The first step did not work, and everything is as before.
+    /// systemd cannot read the time, or it never comes.
+    CalendarRefused,
+    /// A step did not work, and everything is as before.
     ScheduleRefused,
     /// A later step did not work, so the former schedule may still run beside the new one.
     ScheduleUnfinished,

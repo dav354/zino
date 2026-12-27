@@ -4,6 +4,7 @@ use askama::Template;
 use axum::http::StatusCode;
 use axum::response::Response;
 
+use super::calendar::Runs;
 use super::nav::{Branch, nav};
 use super::{Control, Frame, href, page};
 use crate::messages::{Kind, Start, problem};
@@ -30,13 +31,15 @@ pub(crate) struct Outcome {
     pub(crate) state: Vec<String>,
     pub(crate) command: Option<String>,
     /// Files and their removed and added lines.
-    pub(crate) differences: Vec<(&'static str, String)>,
+    pub(crate) differences: Vec<(String, String)>,
     /// Forms that help with the warning or the change.
     pub(crate) links: Vec<(String, String)>,
     /// What the reviewed draft holds, to take single changes out of it.
     pub(crate) entries: Vec<Entry>,
     /// Offer to discard the draft.
     pub(crate) discard: bool,
+    /// When a reviewed schedule runs.
+    pub(crate) runs: Option<Runs>,
     /// Offer the review of the draft that belongs to `home`.
     pub(crate) draft: bool,
     /// Where the page belongs if it names neither a pool nor a dataset.
@@ -114,6 +117,7 @@ impl Outcome {
             links: Vec::new(),
             entries: Vec::new(),
             discard: false,
+            runs: None,
             draft: false,
             home: "/",
             plan: None,
@@ -181,6 +185,18 @@ impl Outcome {
             ..Self::pool(dataset.split('/').next().unwrap_or(dataset), heading)
         }
     }
+}
+
+/// Removed and added lines of a file.
+pub(crate) fn difference(before: &str, after: &str) -> String {
+    let changed = |sign: &str, some: &str, others: &str| -> Vec<String> {
+        let changed = some
+            .lines()
+            .filter(|line| !others.lines().any(|other| other == *line));
+        changed.map(|line| format!("{sign} {line}")).collect()
+    };
+    let removed = changed("-", before, after);
+    [removed, changed("+", after, before)].concat().join("\n")
 }
 
 #[derive(Template)]

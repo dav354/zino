@@ -82,6 +82,23 @@ def wrap_zfs(script):
     run(f"mount --bind {wrapper} /usr/sbin/zfs")
 
 
+def wrap_reload():
+    """Hold the next `systemctl daemon-reload` on request, and then do nothing."""
+    shutil.copy2("/usr/bin/systemctl", SLOW / "systemctl")
+    wrapper = SLOW / "reload"
+    wrapper.write_text(f"""\
+#!/bin/bash
+if [[ "$*" == daemon-reload && -e {SLOW}/hold-reload ]]; then
+    touch {SLOW}/started
+    until [[ -e {SLOW}/release ]]; do sleep 0.1; done
+    exit 1
+fi
+exec {SLOW}/systemctl "$@"
+""")
+    wrapper.chmod(0o755)
+    run(f"mount --bind {wrapper} /usr/bin/systemctl")
+
+
 def fill_pool():
     """Enough data that the throttled disk keeps a scrub running for minutes."""
     run("zfs create -o mountpoint=/mnt/fill tank/fill")
@@ -1683,7 +1700,15 @@ class Schedules(Packaged):
     WANTS = UNITS_OF_HOST / "timers.target.wants"
     WEEKLY = "zfs-scrub-weekly@tank.timer"
     MONTHLY = "zfs-scrub-monthly@tank.timer"
-    OWN_FILES = (str(WANTS), str(WANTS / WEEKLY), str(WANTS / MONTHLY))
+    TIME = UNITS_OF_HOST / f"{MONTHLY}.d/zino.conf"
+    OWN_FILES = (
+        str(UNITS_OF_HOST),
+        str(WANTS),
+        str(WANTS / WEEKLY),
+        str(WANTS / MONTHLY),
+        str(TIME.parent),
+        str(TIME),
+    )
     STAMPS = Path("/var/lib/systemd/timers")
     CHANGED = UNITS_OF_HOST / "zfs-scrub-monthly@.timer.d"
     PROPERTY = "org.debian:periodic-scrub"
@@ -1703,6 +1728,7 @@ if [[ "$*" == *{self.PROPERTY}=* && -e {SLOW}/hold ]]; then
     exit 1
 fi
 """)
+        wrap_reload()
         self.start_server()
         self.start_helper("--schedules")
 
@@ -1718,6 +1744,7 @@ fi
             "scrub": output(
                 "systemctl is-active zfs-scrub@tank.service", False
             ).strip(),
+            "time": self.TIME.read_text() if self.TIME.exists() else None,
             "scanning": "scrub in progress" in output("zpool status tank"),
         }
         for name, timer in (("weekly", self.WEEKLY), ("monthly", self.MONTHLY)):
@@ -1733,11 +1760,18 @@ fi
         """As if the timer had last been on 40 days ago."""
         run(f"touch -d '-40 days' {self.STAMPS / f'stamp-{self.MONTHLY}'}")
 
+    def step_new_stamp(self):
+        """As if the timer had just run, so that it catches nothing up."""
+        run(f"touch {self.STAMPS / f'stamp-{self.MONTHLY}'}")
+
     def step_hold(self):
         (SLOW / "hold").touch()
 
+    def step_hold_reload(self):
+        (SLOW / "hold-reload").touch()
+
     def step_kill(self):
-        """Kill the helper between the timer and the property."""
+        """Kill the helper while the second command, or the first reload, waits."""
         started = SLOW / "started"
         wait_until("the second command", started.exists, tries=200)
         before = self.helper.pid
@@ -1749,7 +1783,18 @@ fi
             return self.helper.pid not in (0, before) and self.socket.is_socket()
 
         wait_until("the next helper", ready, tries=200)
-        (SLOW / "hold").unlink()
+        for name in ("hold", "hold-reload", "started", "release"):
+            (SLOW / name).unlink(missing_ok=True)
+        self.look()
+
+    def step_by_hand(self):
+        with self.TIME.open("a") as file:
+            file.write("Persistent=false\n")
+        run("systemctl daemon-reload")
+
+    def step_by_hand_gone(self):
+        shutil.rmtree(self.TIME.parent)
+        run("systemctl daemon-reload")
         self.look()
 
     def step_cron_stop(self):
@@ -1770,10 +1815,12 @@ fi
         run("systemctl daemon-reload")
 
     def step_mask(self):
-        run("systemctl mask zfs-scrub-weekly@.timer")
+        run("systemctl mask zfs-scrub-monthly@.timer")
 
     def step_unmask(self):
-        run("systemctl unmask zfs-scrub-weekly@.timer")
+        run("systemctl unmask zfs-scrub-monthly@.timer")
+        # systemd stopped the running timer when its template was gone.
+        run(f"systemctl restart {self.MONTHLY}")
 
     def step_scrub(self):
         run("systemctl start --no-block zfs-scrub@tank.service")
@@ -1786,12 +1833,47 @@ fi
         self.stop_server()
         self.stop_helper()
         self.look()
+        self.wait_for_date()
         self.start_server()
         self.start_helper(GRANT)
+
+    def wait_for_date(self):
+        """An hourly timer runs in the next two hours. The clock skips them.
+
+        systemd draws the delay of up to an hour again after each jump, so it goes for
+        this step. The date stays that of Zino's file.
+        """
+
+        def runs():
+            return output("systemctl show -P InvocationID zfs-scrub@tank.service")
+
+        # Neither puts the clock right nor starts work of its own meanwhile.
+        run("systemctl stop cron.service")
+        output("timedatectl set-ntp false", check=False)
+        if self.cli["scrub"] != "inactive":
+            run("systemctl stop zfs-scrub@tank.service")
+        prompt = Path(f"/run/systemd/system/{self.MONTHLY}.d/prompt.conf")
+        prompt.parent.mkdir(parents=True)
+        prompt.write_text("[Timer]\nRandomizedDelaySec=0\n")
+        run("systemctl daemon-reload")
+        before, skipped = runs(), 2 * 60 * 60
+        time.clock_settime(time.CLOCK_REALTIME, time.time() + skipped)
+        wait_until("the scrub at its date", lambda: runs() != before, tries=300)
+
+        def scrubs():
+            return "scrub in progress" in output("zpool status tank")
+
+        wait_until("the scrub of the pool", scrubs, tries=300)
+        self.cli["ran"] = True
+        time.clock_settime(time.CLOCK_REALTIME, time.time() - skipped)
+        shutil.rmtree(prompt.parent)
+        run("systemctl daemon-reload")
+        run("systemctl start cron.service")
 
     def finish(self):
         super().finish()
         run("umount /usr/sbin/zfs")
+        run("umount /usr/bin/systemctl")
 
 
 SCENARIOS = {

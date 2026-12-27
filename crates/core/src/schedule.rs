@@ -14,6 +14,7 @@ use crate::discovery::Discovery;
 use crate::query::{Query, Run, Runner, read_history};
 use crate::task::{Entry, Kind, Task};
 use crate::zpool::ReadError;
+use timer::{INTERVALS, JOBS, Job};
 
 mod sanoid;
 mod smartd;
@@ -31,10 +32,8 @@ const AUTO_SNAPSHOT: [(&str, &str); 5] = [
     ("/etc/cron.weekly/zfs-auto-snapshot", "weekly"),
     ("/etc/cron.monthly/zfs-auto-snapshot", "monthly"),
 ];
-pub const PERIODIC_SCRUB: &str = "org.debian:periodic-scrub";
-pub const PERIODIC_TRIM: &str = "org.debian:periodic-trim";
 const AUTO: &str = "com.sun:auto-snapshot";
-const DAY: u64 = 24 * 60 * 60;
+pub const DAY: u64 = 24 * 60 * 60;
 
 /// Every file that can hold a schedule.
 pub fn paths() -> impl Iterator<Item = &'static str> {
@@ -228,11 +227,8 @@ impl<'a> Unit<'a> {
         let when = specifications.filter_map(|text| {
             let first = text.strip_prefix('{')?.split(';').next()?.trim();
             let first = first.strip_prefix("OnCalendar=").unwrap_or(first);
-            Some(match first {
-                "Mon *-*-* 00:00:00" => "weekly",
-                "*-*-01 00:00:00" => "monthly",
-                other => other,
-            })
+            let packaged = INTERVALS.into_iter().find(|i| i.calendar() == first);
+            Some(packaged.map_or(first, |interval| interval.name()))
         });
         when.collect::<Vec<_>>().join(", ")
     }
@@ -265,18 +261,6 @@ fn times(run: &Run) -> Result<Times, ReadError> {
         Ok((unit.to_owned(), (seconds("last"), seconds("next"))))
     });
     times.collect()
-}
-
-/// `tank` for `zfs-scrub@tank.service`.
-fn maintained(service: &str) -> Option<(Work, &str)> {
-    let (kind, instance) = service.strip_suffix(".service")?.split_once('@')?;
-    let work = match kind {
-        "zfs-scrub" => Work::Scrub,
-        "zfs-trim" => Work::Trim,
-        _ => return None,
-    };
-    // The service gives the instance to `zpool` as it stands, so an escaped name is no pool.
-    Some((work, instance))
 }
 
 /// How the last run of a timer ended, with the time it began.
@@ -428,7 +412,7 @@ fn schedules(
     let list = &mut found.schedules;
 
     for (id, timer) in units.iter().filter(|(id, _)| id.ends_with(".timer")) {
-        let Some((work, pool)) = maintained(timer.get("Unit")) else {
+        let Some((job, pool)) = Job::of_service(timer.get("Unit")) else {
             continue;
         };
         if !timer.active() && timer.get("UnitFileState") != "enabled" {
@@ -438,7 +422,7 @@ fn schedules(
         let (triggered, next) = times.get(*id).copied().unwrap_or_default();
         let (last, state) = outcome(timer, triggered, service, history, now);
         list.push(Schedule {
-            work,
+            work: job.work(),
             target: Target::Pool(pool.into()),
             when: timer.when(),
             source: Source::Timer((*id).into()),
@@ -468,20 +452,18 @@ fn schedules(
         missing: false,
     };
     if let Some(text) = file(CRON).filter(|_| cron_runs) {
-        for (work, script, name) in [
-            (Work::Scrub, "/usr/lib/zfs-linux/scrub", PERIODIC_SCRUB),
-            (Work::Trim, "/usr/lib/zfs-linux/trim", PERIODIC_TRIM),
-        ] {
-            let Some(when) = cron(text, script) else {
+        for job in JOBS {
+            let Some(when) = cron(text, job.script()) else {
                 continue;
             };
             for pool in &present.healthy {
-                let when = match (work, property(pool, name)) {
-                    (_, "enable") | (Work::Scrub, "auto") => when.clone(),
+                let when = match (job, property(pool, job.property())) {
+                    (_, "enable") | (Job::Scrub, "auto") => when.clone(),
                     (_, "auto") => format!("{when}, if every disk is NVMe"),
                     _ => continue,
                 };
-                list.push(plain(work, Target::Pool(pool.clone()), when, CRON));
+                let target = Target::Pool(pool.clone());
+                list.push(plain(job.work(), target, when, CRON));
             }
         }
     }
@@ -645,7 +627,7 @@ mod tests {
     fn cron_lines_other_than_debians_stay_as_they_are() {
         let line = |time: &str, rest: &str| format!("{time} root {rest} /usr/lib/zfs-linux/scrub");
         let debian = r"if [ $(date +\%w) -eq 0 ] && [ -x";
-        let when = |text: &str| cron(text, "/usr/lib/zfs-linux/scrub");
+        let when = |text: &str| cron(text, Job::Scrub.script());
         assert_eq!(
             when(&line("24 0 8-14 * *", debian)).unwrap(),
             "second Sunday of the month at 00:24"

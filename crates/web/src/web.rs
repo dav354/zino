@@ -554,6 +554,8 @@ pub fn router<R: Runner, V: Verifier>(app: Arc<App<R, V>>) -> Router {
             "/schedules/timer",
             get(schedules::form::<R, V>).post(schedules::review::<R, V>),
         )
+        .route("/schedules/timer/check", post(schedules::check::<R, V>))
+        .route("/schedules/timer/runs", post(schedules::live::<R, V>))
         .route("/schedules/apply", post(schedules::apply::<R, V>))
         .route("/host", get(host_page::<R, V>))
         .route(

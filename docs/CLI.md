@@ -149,7 +149,9 @@ A new account has no password and no login shell, so it can only own files and u
 sudo /usr/local/bin/zino helper --schedules
 ```
 
-**Add schedule** on the pool page and under **Schedules**, or the row of an existing schedule, then switches the timers that OpenZFS installs, such as `zfs-scrub-monthly@tank.timer`, to weekly, monthly or off. If Debian's cron job covers the pool, the same step sets the pool property that takes it out, and can give it back later. The cron file stays as it is. The new schedule starts before the former one ends, so a failure leaves two schedules rather than none; choosing the same again finishes the rest.
+**Add schedule** on the pool page and under **Schedules**, or the row of an existing schedule, then switches the timers that OpenZFS installs, such as `zfs-scrub-monthly@tank.timer`, on or off and sets their time. If Debian's cron job covers the pool, the same step sets the pool property that takes it out, and can give it back later. The cron file stays as it is. The new schedule starts before the former one ends, so a failure leaves two schedules rather than none; choosing the same again finishes the rest.
+
+The time is a calendar expression of systemd, such as `Sat 03:00` or `*-*-01 02:30`; `man systemd.time` explains all of them. A list fills in common ones, `weekly` and `monthly` are the dates of OpenZFS, and `off` ends the schedule. The form shows the next runs, each up to an hour later as OpenZFS spreads them. Any other time goes into one file, `/etc/systemd/system/zfs-scrub-monthly@tank.timer.d/zino.conf`. Zino removes it when it is no longer needed, and leaves it alone once you change it by hand.
 
 A timer that was on before remembers it. If a date has passed since, the first run starts within an hour, and the review says so. The timers belong to systemd and go on without Zino.
 

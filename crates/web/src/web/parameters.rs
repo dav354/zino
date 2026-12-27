@@ -11,6 +11,7 @@ use super::auth::WriteSession;
 use super::{App, ValidForm, Verifier, Visit, checkbox};
 use crate::messages::{Kind, PARAMETER_RISK, problem};
 use crate::preview::{Refusal, Refused, refuse};
+use crate::view::difference;
 use crate::view::host::{self as view, ArcForm, ParameterForm, share};
 use crate::view::{Outcome, Step};
 use crate::workflow::parameters::{self as flow, Reviewed};
@@ -392,9 +393,10 @@ async fn review_draft<R: Runner, V: Verifier>(
         warnings.insert(0, PARAMETER_RISK.into());
     }
     outcome.warning = (!warnings.is_empty()).then(|| warnings.join(" "));
-    let difference = difference(plan);
+    let [before, after] = [&plan.before, &plan.after].map(|lines| write(lines).unwrap_or_default());
+    let difference = difference(&before, &after);
     if !difference.is_empty() {
-        outcome.differences.push((OWN, difference));
+        outcome.differences.push((OWN.into(), difference));
     }
     let memory = plan.limits.memory;
     outcome.state = plan.steps.iter().map(|step| effect(step, memory)).collect();
@@ -426,22 +428,6 @@ pub(super) async fn remove<R: Runner, V: Verifier>(
 
 fn is_limit(name: &str) -> bool {
     [ARC_MAX, ARC_MIN].contains(&name)
-}
-
-/// Removed and added lines of Zino's file.
-fn difference(plan: &ParameterPlan) -> String {
-    let [before, after] = [&plan.before, &plan.after].map(|lines| write(lines).unwrap_or_default());
-    let lines = |sign: &'static str, some: &str, others: &str| {
-        let others: Vec<_> = others.lines().map(str::to_owned).collect();
-        let changed = some
-            .lines()
-            .filter(|line| !others.iter().any(|o| o == line));
-        changed
-            .map(|line| format!("{sign} {line}"))
-            .collect::<Vec<_>>()
-    };
-    let removed = lines("-", &before, &after);
-    [removed, lines("+", &after, &before)].concat().join("\n")
 }
 
 /// A value, and for a limit of the ARC also its size.

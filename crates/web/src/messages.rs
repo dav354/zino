@@ -8,6 +8,7 @@
 
 pub(crate) mod problem;
 
+use zino_core::calendar;
 use zino_core::change::{FileAction, Job, JobResult, JobStep};
 use zino_core::dataset::Source;
 use zino_core::format::quote;
@@ -68,6 +69,8 @@ pub(crate) fn reason(reason: Reason, kind: Kind) -> &'static str {
         (Reason::Stale, Schedules) => {
             "The schedules of this pool changed after the preview. Nothing ran. Review it again."
         }
+        (Reason::UnknownPool, Schedules) => "The pool is not imported. Nothing ran.",
+        (Reason::Unsupported, Schedules) => "No disk of this pool supports TRIM. Nothing ran.",
         (Reason::StatusFailed, Schedules) => {
             "The helper could not read the schedules. Nothing ran."
         }
@@ -262,6 +265,12 @@ pub(crate) fn reason(reason: Reason, kind: Kind) -> &'static str {
         (Reason::ParametersNotGranted, _) => {
             "The running helper was started without --module-parameters. Nothing ran."
         }
+        (Reason::ForeignFile, Schedules) => {
+            "Zino's file for this timer was changed by hand, so Zino leaves it alone. Move its lines to another file beside it first, or choose a time that needs no file. Nothing ran."
+        }
+        (Reason::CalendarRefused, _) => {
+            "systemd on this host does not take this time, or it never comes. Nothing ran."
+        }
         (Reason::ForeignFile, _) => {
             "/etc/modprobe.d/zino.conf was changed by hand, so Zino leaves it alone. Move its lines to another file there first. Nothing ran."
         }
@@ -286,9 +295,7 @@ pub(crate) fn reason(reason: Reason, kind: Kind) -> &'static str {
         (Reason::TimerMissing, _) => {
             "OpenZFS did not install this timer, or systemd cannot read it. Nothing ran."
         }
-        (Reason::ScheduleRefused, _) => {
-            "The first command did not work. The schedule is as it was."
-        }
+        (Reason::ScheduleRefused, _) => "A step did not work. The schedule is as it was.",
         (Reason::ScheduleUnfinished, _) => {
             "Only a part of the change is done. The former schedule may still run beside the new one. Choose the same again to finish the rest."
         }
@@ -332,6 +339,29 @@ pub(crate) fn reason(reason: Reason, kind: Kind) -> &'static str {
             "The helper did not accept the request. Restart Zino and its helper, which must come from the same version."
         }
     }
+}
+
+/// Why a text gives no dates.
+pub(crate) fn calendar(refused: calendar::Refused) -> String {
+    use calendar::Refused;
+    let text = match refused {
+        Refused::Empty => "Enter a time, for example `Sat 03:00`.",
+        Refused::TooLong => "This time is too long.",
+        Refused::Character => {
+            "A time has only letters, digits, spaces and * - , . : / ~ _ +, for example `Sat 03:00`."
+        }
+        Refused::Cron => {
+            "This looks like a line for cron. systemd writes it as days, date and time, for example `Sat 03:00` or `*-*-01 02:30`."
+        }
+        Refused::Unknown => {
+            "systemd does not understand this time. Examples are `Sat 03:00` and `*-*-01 02:30`."
+        }
+        Refused::Never => "This time never comes.",
+        Refused::Read(error) => {
+            return format!("systemd could not check the time: {}.", describe(error));
+        }
+    };
+    text.into()
 }
 
 /// How the helper of this server is started.

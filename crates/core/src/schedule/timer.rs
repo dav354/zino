@@ -1,15 +1,25 @@
-//! The timer of OpenZFS for the scrub or TRIM of one pool, and its way from Debian's cron job and
-//! back (ADR 0006). `serve` and the helper build the same plan from their own readings.
+//! The timers of OpenZFS for the scrub or TRIM of one pool, the time that Zino may give to one of
+//! them, and the way from Debian's cron job and back (ADR 0006). `serve` and the helper build the
+//! same plan from their own readings.
 
 use serde::{Deserialize, Serialize};
 
-use super::{CRON, Files, PERIODIC_SCRUB, PERIODIC_TRIM, Unit, cron, properties, text, units};
+use super::{CRON, Files, Unit, Work, cron, properties, text, units};
+use crate::calendar::Calendar;
 use crate::maintenance::valid_pool_name;
 use crate::query::{Query, Run, Runner, SYSTEMCTL, ZFS};
+use crate::reason::Reason;
+use crate::share::plan::HEADER;
 use crate::task;
 use crate::zpool::ReadError;
 
-const DAY: u64 = 24 * 60 * 60;
+/// Where units and drop-ins of the host are.
+pub const DIRECTORY: &str = "/etc/systemd/system";
+/// Zino's drop-in for one timer.
+pub const OWN_NAME: &str = "zino.conf";
+/// The timer that carries a time of its own. If its file is lost, a pool is still scrubbed every
+/// month, as by Debian's cron job, and not every week.
+const CARRIER: Interval = Interval::Monthly;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -17,6 +27,8 @@ pub enum Job {
     Scrub,
     Trim,
 }
+
+pub const JOBS: [Job; 2] = [Job::Scrub, Job::Trim];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -42,25 +54,43 @@ impl Interval {
         }
     }
 
-    /// No date can lie further apart.
-    fn longest(self) -> u64 {
+    /// The packaged calendar as systemd shows it.
+    pub fn calendar(self) -> &'static str {
         match self {
-            Self::Weekly => 7 * DAY,
-            Self::Monthly => 31 * DAY,
+            Self::Weekly => "Mon *-*-* 00:00:00",
+            Self::Monthly => "*-*-01 00:00:00",
         }
     }
 }
 
 impl Job {
-    /// The property of Debian's cron job.
-    pub fn property(self) -> &'static str {
+    pub fn name(self) -> &'static str {
         match self {
-            Self::Scrub => PERIODIC_SCRUB,
-            Self::Trim => PERIODIC_TRIM,
+            Self::Scrub => "scrub",
+            Self::Trim => "trim",
         }
     }
 
-    fn script(self) -> &'static str {
+    pub fn work(self) -> Work {
+        match self {
+            Self::Scrub => Work::Scrub,
+            Self::Trim => Work::Trim,
+        }
+    }
+
+    pub fn of(work: Work) -> Option<Self> {
+        JOBS.into_iter().find(|job| job.work() == work)
+    }
+
+    /// The property of Debian's cron job.
+    pub fn property(self) -> &'static str {
+        match self {
+            Self::Scrub => "org.debian:periodic-scrub",
+            Self::Trim => "org.debian:periodic-trim",
+        }
+    }
+
+    pub(super) fn script(self) -> &'static str {
         match self {
             Self::Scrub => "/usr/lib/zfs-linux/scrub",
             Self::Trim => "/usr/lib/zfs-linux/trim",
@@ -68,12 +98,70 @@ impl Job {
     }
 
     pub fn timer(self, interval: Interval, pool: &str) -> String {
-        let work = match self {
-            Self::Scrub => "scrub",
-            Self::Trim => "trim",
-        };
-        format!("zfs-{work}-{}@{pool}.timer", interval.name())
+        format!("{}{pool}.timer", self.template(interval))
     }
+
+    /// The name of the pool stays as it is, also with a `-`: the service gives it to `zpool` as the
+    /// unit has it, and every character of [`valid_pool_name`] may stand in the name of a unit.
+    fn template(self, interval: Interval) -> String {
+        format!("zfs-{}-{}@", self.name(), interval.name())
+    }
+
+    /// The timer that Zino may give a time of its own.
+    pub fn carrier(self, pool: &str) -> String {
+        self.timer(CARRIER, pool)
+    }
+
+    /// Zino's drop-in for it.
+    pub fn own_file(self, pool: &str) -> String {
+        format!("{DIRECTORY}/{}.d/{OWN_NAME}", self.carrier(pool))
+    }
+
+    /// The work and the pool of `zfs-scrub@tank.service`.
+    pub(super) fn of_service(service: &str) -> Option<(Self, &str)> {
+        let (kind, pool) = service.strip_suffix(".service")?.split_once('@')?;
+        let name = kind.strip_prefix("zfs-")?;
+        let job = JOBS.into_iter().find(|job| job.name() == name)?;
+        Some((job, pool))
+    }
+}
+
+/// Whether OpenZFS installs the template of `timer`.
+pub fn of_openzfs(timer: &str) -> bool {
+    let of = |job: Job| INTERVALS.map(|interval| job.template(interval));
+    JOBS.into_iter().flat_map(of).any(|t| timer.starts_with(&t))
+}
+
+/// What Zino's file for a timer holds.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Own {
+    #[default]
+    None,
+    Time(Calendar),
+    /// Changed by hand, or no plain file of root.
+    Foreign,
+}
+
+impl Own {
+    pub fn of(text: &str) -> Self {
+        let time = text
+            .lines()
+            .last()
+            .and_then(|l| l.strip_prefix(ON_CALENDAR));
+        match time.and_then(|time| Calendar::parse(time).ok()) {
+            Some(time) if write(&time) == text => Self::Time(time),
+            _ => Self::Foreign,
+        }
+    }
+}
+
+const ON_CALENDAR: &str = "OnCalendar=";
+
+/// The text of Zino's file. The empty setting takes away the packaged date.
+pub fn write(time: &Calendar) -> String {
+    let time = time.as_str();
+    format!("{HEADER}[Timer]\n{ON_CALENDAR}\n{ON_CALENDAR}{time}\n")
 }
 
 /// Whether systemd can start a timer.
@@ -131,9 +219,14 @@ impl Timer {
         !self.enabled && !self.active
     }
 
-    /// It runs as OpenZFS ships it.
-    pub fn packaged(&self, interval: Interval) -> bool {
-        self.files.is_empty() && self.when == interval.name()
+    /// Its date in the form of systemd. Several ones are joined and equal no single one.
+    pub fn calendar(&self) -> &str {
+        let packaged = INTERVALS.into_iter().find(|i| i.name() == self.when);
+        packaged.map_or(&self.when, |interval| interval.calendar())
+    }
+
+    fn runs(&self, time: &Calendar) -> bool {
+        self.calendar() == time.as_str()
     }
 }
 
@@ -154,6 +247,8 @@ pub struct Found {
     pub guid: Option<String>,
     pub weekly: Timer,
     pub monthly: Timer,
+    /// Zino's file on disk. systemd may not have read it yet.
+    pub own: Own,
     /// The value of Debian's property on the pool, if it has one.
     pub property: Option<String>,
     /// When Debian's cron job does this work, if its file has one. Cron may be stopped.
@@ -194,18 +289,20 @@ impl Found {
 
     /// The choice that describes the pool as it is, if one does.
     pub fn current(&self, job: Job) -> Option<Wanted> {
-        let timers = [&self.weekly, &self.monthly];
+        let at = |timer: &Timer| Calendar::parse(timer.calendar()).ok().map(Wanted::At);
         match (self.by_cron(job), self.cron_runs) {
-            (ByCron::No, _) if timers[0].on() && timers[1].off() => {
-                Some(Wanted::Every(Interval::Weekly))
-            }
-            (ByCron::No, _) if timers[0].off() && timers[1].on() => {
-                Some(Wanted::Every(Interval::Monthly))
-            }
+            (ByCron::No, _) if self.weekly.on() && self.monthly.off() => at(&self.weekly),
+            (ByCron::No, _) if self.weekly.off() && self.monthly.on() => at(&self.monthly),
             (ByCron::No, _) if !self.timed() => Some(Wanted::Off),
             (ByCron::Yes, true) if !self.timed() => Some(Wanted::Cron),
             _ => None,
         }
+    }
+
+    /// Files of someone else that change the timer.
+    pub fn others(&self, interval: Interval, own: &str) -> Vec<&str> {
+        let files = self.timer(interval).files.iter().map(String::as_str);
+        files.filter(|file| *file != own).collect()
     }
 }
 
@@ -215,6 +312,8 @@ pub struct Readings {
     pub timers: Run,
     pub properties: Run,
     pub files: Files,
+    /// What Zino's files for scrub and TRIM hold, in the order of [`JOBS`].
+    pub own: [Result<Own, ReadError>; 2],
 }
 
 /// The timers of a pool, or a refusal of its name before anything uses it.
@@ -229,11 +328,13 @@ pub fn query(pool: &str) -> Result<Query, Refused> {
 
 impl Readings {
     pub async fn read(runner: &impl Runner, pool: &str) -> Result<Self, Refused> {
-        let (status, timers, properties, files) = futures_util::future::join4(
+        let [scrub, trim] = JOBS.map(|job| runner.timer_file(job.carrier(pool)));
+        let (status, timers, properties, files, (scrub, trim)) = futures_util::future::join5(
             runner.run(Query::TaskStatus),
             runner.run(query(pool)?),
             runner.run(Query::ScheduleProperties),
             runner.schedule_files(),
+            futures_util::future::join(scrub, trim),
         )
         .await;
         Ok(Self {
@@ -241,15 +342,17 @@ impl Readings {
             timers,
             properties,
             files,
+            own: [scrub, trim],
         })
     }
 
     /// What a form shows about a pool. A timer of one that is not imported can go off.
     pub fn about(&self, job: Job, pool: &str) -> Result<Found, Refused> {
         let (found, trims) = self.found(job, pool).map_err(Refused::Read)?;
-        match found.guid.is_some() || found.timed() {
+        let left = found.timed() || matches!(found.own, Own::Time(_));
+        match found.guid.is_some() || left {
             false => Err(Refused::NotImported),
-            true if job == Job::Trim && !trims && !found.timed() => Err(Refused::NoTrim),
+            true if job == Job::Trim && !trims && !left => Err(Refused::NoTrim),
             true => Ok(found),
         }
     }
@@ -268,7 +371,13 @@ impl Readings {
         let file = self.files.get(CRON).map(|file| file.as_deref());
         let file = file.transpose().map_err(|error| *error)?;
         let mut properties = properties(&self.properties)?;
+        let [scrub, trim] = &self.own;
+        let own = match job {
+            Job::Scrub => scrub,
+            Job::Trim => trim,
+        };
         let found = Found {
+            own: own.clone()?,
             guid: imported.map(|pool| pool.guid.to_string()),
             weekly: timer(Interval::Weekly)?,
             monthly: timer(Interval::Monthly)?,
@@ -283,19 +392,22 @@ impl Readings {
 }
 
 /// What the operator chose.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Wanted {
-    Every(Interval),
+    /// A timer at this time, in the full form of systemd.
+    At(Calendar),
     /// Neither a timer nor cron.
     Off,
     /// No timer, and Debian's cron job works on the pool again.
     Cron,
 }
 
-/// One command. Each is read back before the next one runs.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// One change. Each is read back before the next one starts.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Step {
+    /// Write Zino's file, or remove it, and let systemd read it.
+    Time(Option<Calendar>),
     Enable(Interval),
     Disable(Interval),
     LeaveCron,
@@ -325,7 +437,25 @@ pub enum Refused {
     Masked,
     /// OpenZFS did not install this timer, or systemd cannot read it.
     NoTimer,
+    /// Zino's file was changed by hand.
+    Foreign,
     Unchanged,
+}
+
+impl Refused {
+    /// The reason of the helper for the same.
+    pub fn reason(self) -> Reason {
+        match self {
+            Self::Read(_) => Reason::StatusFailed,
+            Self::Name => Reason::InvalidPool,
+            Self::NotImported => Reason::UnknownPool,
+            Self::NoTrim => Reason::Unsupported,
+            Self::Masked => Reason::TimerMasked,
+            Self::NoTimer => Reason::TimerMissing,
+            Self::Foreign => Reason::ForeignFile,
+            Self::NoCron | Self::Unchanged => Reason::Stale,
+        }
+    }
 }
 
 impl TimerPlan {
@@ -340,17 +470,10 @@ impl TimerPlan {
         }
         let (found, trims) = readings.found(job, pool).map_err(Refused::Read)?;
         match wanted {
-            Wanted::Every(_) if found.guid.is_none() => return Err(Refused::NotImported),
-            Wanted::Every(_) if job == Job::Trim && !trims => return Err(Refused::NoTrim),
+            Wanted::At(_) if found.guid.is_none() => return Err(Refused::NotImported),
+            Wanted::At(_) if job == Job::Trim && !trims => return Err(Refused::NoTrim),
             Wanted::Cron if !found.can_return(job) => return Err(Refused::NoCron),
             _ => {}
-        }
-        if let Wanted::Every(interval) = wanted {
-            match found.timer(interval).load {
-                Load::Loaded => {}
-                Load::Masked => return Err(Refused::Masked),
-                Load::Missing => return Err(Refused::NoTimer),
-            }
         }
         let plan = Self {
             job,
@@ -358,9 +481,63 @@ impl TimerPlan {
             wanted,
             found,
         };
+        if let Some((interval, own)) = plan.timer() {
+            match plan.found.timer(interval).load {
+                Load::Loaded => {}
+                Load::Masked => return Err(Refused::Masked),
+                Load::Missing => return Err(Refused::NoTimer),
+            }
+            if own.is_some() && plan.found.own == Own::Foreign {
+                return Err(Refused::Foreign);
+            }
+        }
         match plan.steps().is_empty() {
             true => Err(Refused::Unchanged),
             false => Ok(plan),
+        }
+    }
+
+    fn own_file(&self) -> String {
+        self.job.own_file(&self.pool)
+    }
+
+    /// Whether systemd has read Zino's file, which may be gone meanwhile.
+    fn carries(&self, now: &Found) -> bool {
+        now.timer(CARRIER).files.contains(&self.own_file())
+    }
+
+    /// The timer that is to run, and the time that Zino's file has to give it, if any.
+    pub fn timer(&self) -> Option<(Interval, Option<&Calendar>)> {
+        let Wanted::At(time) = &self.wanted else {
+            return None;
+        };
+        let found = &self.found;
+        // Without Zino's file the carrier would run at another time.
+        let own =
+            matches!(found.own, Own::Time(_)) || found.own == Own::None && self.carries(found);
+        let fits = |interval: &Interval| match own && *interval == CARRIER {
+            false => found.timer(*interval).runs(time),
+            true => {
+                let others = found.others(CARRIER, &self.own_file());
+                others.is_empty() && time.as_str() == CARRIER.calendar()
+            }
+        };
+        Some(match INTERVALS.into_iter().find(fits) {
+            Some(interval) => (interval, None),
+            None => (CARRIER, Some(time)),
+        })
+    }
+
+    /// Whether Zino's file has this time, or is not there, and systemd knows it.
+    fn holds(&self, time: Option<&Calendar>, now: &Found) -> bool {
+        match (time, &now.own) {
+            // Nobody else's file goes away.
+            (None, Own::Foreign) => true,
+            (None, own) => *own == Own::None && !self.carries(now),
+            (Some(time), Own::Time(own)) => {
+                own == time && self.carries(now) && now.timer(CARRIER).runs(time)
+            }
+            (Some(_), _) => false,
         }
     }
 
@@ -370,41 +547,46 @@ impl TimerPlan {
         let running = |interval: &Interval| !found.timer(*interval).off();
         // Even while cron is stopped: once it runs again, it would work on the pool.
         let by_cron = found.by_cron(self.job) != ByCron::No;
+        let timer = self.timer();
+        let own = timer.and_then(|(_, own)| own);
+        let time = (!self.holds(own, found)).then(|| Step::Time(own.cloned()));
         let mut steps = Vec::new();
-        match self.wanted {
-            Wanted::Every(interval) => {
-                if !found.timer(interval).on() {
-                    steps.push(Step::Enable(interval));
-                }
-                let other = Some(interval.other()).filter(running);
-                steps.extend(other.map(Step::Disable));
-                if by_cron {
-                    steps.push(Step::LeaveCron);
-                }
+        if let Some((interval, _)) = timer {
+            // The time of the other timer changes only once this one runs.
+            let (first, last) = match interval == CARRIER {
+                true => (time, None),
+                false => (None, time),
+            };
+            steps.extend(first);
+            if !found.timer(interval).on() {
+                steps.push(Step::Enable(interval));
             }
-            Wanted::Off | Wanted::Cron => {
-                if self.wanted == Wanted::Cron {
-                    steps.push(Step::ReturnToCron);
-                }
-                let timers = INTERVALS.into_iter().filter(running);
-                steps.extend(timers.map(Step::Disable));
-                if self.wanted == Wanted::Off && by_cron {
-                    steps.push(Step::LeaveCron);
-                }
+            let other = Some(interval.other()).filter(running);
+            steps.extend(other.map(Step::Disable));
+            steps.extend(last);
+        } else {
+            if self.wanted == Wanted::Cron {
+                steps.push(Step::ReturnToCron);
             }
+            steps.extend(INTERVALS.into_iter().filter(running).map(Step::Disable));
+            steps.extend(time);
+        }
+        if self.wanted != Wanted::Cron && by_cron {
+            steps.push(Step::LeaveCron);
         }
         steps
     }
 
     /// The program and its arguments.
-    pub fn command(&self, step: Step) -> (&'static str, Vec<String>) {
+    pub fn command(&self, step: &Step) -> (&'static str, Vec<String>) {
         let property = self.job.property();
         let set = |value: &str| vec!["set".into(), "--".into(), format!("{property}={value}")];
-        let timer = |verb: &str, interval| {
-            let timer = self.job.timer(interval, &self.pool);
+        let timer = |verb: &str, interval: &Interval| {
+            let timer = self.job.timer(*interval, &self.pool);
             vec![verb.into(), "--now".into(), "--".into(), timer]
         };
         let (program, mut args) = match (step, self.job) {
+            (Step::Time(_), _) => return (SYSTEMCTL, vec!["daemon-reload".into()]),
             (Step::Enable(interval), _) => return (SYSTEMCTL, timer("enable", interval)),
             (Step::Disable(interval), _) => return (SYSTEMCTL, timer("disable", interval)),
             (Step::LeaveCron, _) => (ZFS, set("disable")),
@@ -419,9 +601,21 @@ impl TimerPlan {
     }
 
     /// The command as a line to read.
-    pub fn line(&self, step: Step) -> String {
+    pub fn line(&self, step: &Step) -> String {
         let (program, args) = self.command(step);
         format!("{program} {}", args.join(" "))
+    }
+
+    /// The step for a list of what is left, where a file counts too.
+    pub fn left(&self, step: &Step) -> String {
+        let (file, line) = (self.own_file(), self.line(step));
+        match step {
+            Step::Time(Some(time)) => {
+                format!("{file} with {ON_CALENDAR}{}, then {line}", time.as_str())
+            }
+            Step::Time(None) => format!("Remove {file}, then {line}"),
+            _ => line,
+        }
     }
 
     /// What the host says now, if it is still about the same pool.
@@ -431,43 +625,40 @@ impl TimerPlan {
     }
 
     /// Whether `now` shows that `step` worked.
-    pub fn done(&self, step: Step, now: &Found) -> bool {
+    pub fn done(&self, step: &Step, now: &Found) -> bool {
         match step {
-            Step::Enable(interval) => now.timer(interval).on(),
-            Step::Disable(interval) => now.timer(interval).off(),
+            Step::Time(time) => {
+                let runs = match (&self.wanted, self.timer()) {
+                    (Wanted::At(time), Some((CARRIER, _))) => now.timer(CARRIER).runs(time),
+                    _ => true,
+                };
+                runs && self.holds(time.as_ref(), now)
+            }
+            Step::Enable(interval) => now.timer(*interval).on(),
+            Step::Disable(interval) => now.timer(*interval).off(),
             Step::LeaveCron => now.by_cron(self.job) == ByCron::No,
             Step::ReturnToCron => now.by_cron(self.job) == ByCron::Yes,
         }
     }
 
-    /// Ends what a failed first step began, if the timer was off before.
-    pub fn undo(&self, step: Step) -> Option<Step> {
-        match step {
-            Step::Enable(interval) if self.found.timer(interval).off() => {
-                Some(Step::Disable(interval))
+    /// What takes back these first steps, of which the last one failed. Once a former schedule was
+    /// touched, the change stays as far as it came.
+    pub fn undo(&self, tried: &[Step]) -> Vec<Step> {
+        let mut back = Vec::new();
+        for step in tried.iter().rev() {
+            match step {
+                Step::Time(_) => back.push(Step::Time(match &self.found.own {
+                    Own::Time(time) => Some(time.clone()),
+                    _ => None,
+                })),
+                Step::Enable(interval) if self.found.timer(*interval).off() => {
+                    back.push(Step::Disable(*interval));
+                }
+                Step::Enable(_) => {}
+                _ => return Vec::new(),
             }
-            _ => None,
         }
-    }
-}
-
-/// When a timer first starts its work after it is switched on.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum FirstRun {
-    /// It was never on, so it waits.
-    NextDate,
-    /// A date passed since it was last on, and systemd makes up for it.
-    WithinAnHour,
-    /// The same, if a date passed since then.
-    PerhapsWithinAnHour,
-}
-
-/// `used` is when the timer was last on, from the stamp that systemd keeps.
-pub fn first_run(interval: Interval, used: Option<u64>, now: u64) -> FirstRun {
-    match used {
-        None => FirstRun::NextDate,
-        Some(used) if used + interval.longest() < now => FirstRun::WithinAnHour,
-        Some(_) => FirstRun::PerhapsWithinAnHour,
+        back
     }
 }
 
@@ -477,6 +668,24 @@ mod tests {
 
     const ON: [bool; 2] = [true; 2];
     const OFF: [bool; 2] = [false; 2];
+    const SATURDAY: &str = "Sat *-*-* 03:00:00";
+
+    fn time(text: &str) -> Calendar {
+        Calendar::parse(text).unwrap()
+    }
+
+    fn every(interval: Interval) -> Wanted {
+        Wanted::At(time(interval.calendar()))
+    }
+
+    /// The host after systemd has read Zino's file with this time.
+    fn carrying(found: &Found, at: &str) -> Found {
+        let mut found = found.clone();
+        found.own = Own::Time(time(at));
+        found.monthly.when = at.into();
+        found.monthly.files = vec![Job::Scrub.own_file("tank")];
+        found
+    }
 
     fn plan(
         job: Job,
@@ -495,6 +704,7 @@ mod tests {
             guid: Some("7".into()),
             weekly: timer(weekly, "weekly"),
             monthly: timer(monthly, "monthly"),
+            own: Own::None,
             property: Some(property.to_owned()).filter(|value| !value.is_empty()),
             cron: Some("second Sunday".into()),
             cron_runs: true,
@@ -508,12 +718,12 @@ mod tests {
     }
 
     fn lines(plan: &TimerPlan) -> Vec<String> {
-        plan.steps().iter().map(|step| plan.line(*step)).collect()
+        plan.steps().iter().map(|step| plan.line(step)).collect()
     }
 
     #[test]
     fn the_new_schedule_starts_before_the_old_one_ends() {
-        let monthly = Wanted::Every(Interval::Monthly);
+        let monthly = every(Interval::Monthly);
         let taken = plan(Job::Scrub, monthly, [ON, OFF], "");
         assert_eq!(
             lines(&taken),
@@ -540,18 +750,18 @@ mod tests {
 
     #[test]
     fn a_half_finished_change_goes_on_where_it_stopped() {
-        let monthly = Wanted::Every(Interval::Monthly);
+        let monthly = every(Interval::Monthly);
         assert_eq!(
-            plan(Job::Scrub, monthly, [OFF, ON], "").steps(),
+            plan(Job::Scrub, monthly.clone(), [OFF, ON], "").steps(),
             [Step::LeaveCron]
         );
-        let both = plan(Job::Scrub, monthly, [ON, ON], "disable");
+        let both = plan(Job::Scrub, monthly.clone(), [ON, ON], "disable");
         assert_eq!(both.steps(), [Step::Disable(Interval::Weekly)]);
         // Enabled, but stopped by hand: neither on nor off.
         let stopped = [true, false];
-        let again = plan(Job::Scrub, monthly, [OFF, stopped], "disable");
+        let again = plan(Job::Scrub, monthly.clone(), [OFF, stopped], "disable");
         assert_eq!(again.steps(), [Step::Enable(Interval::Monthly)]);
-        assert_eq!(again.undo(again.steps()[0]), None);
+        assert_eq!(again.undo(&again.steps()), []);
         let off = plan(Job::Scrub, Wanted::Off, [OFF, stopped], "disable");
         assert_eq!(off.steps(), [Step::Disable(Interval::Monthly)]);
         // Off ends the work of cron too.
@@ -569,18 +779,18 @@ mod tests {
             property: Some(property.into()),
             ..back.found.clone()
         };
-        assert!(!back.done(Step::ReturnToCron, &back.found));
-        assert!(!back.done(Step::ReturnToCron, &with("auto")));
-        assert!(back.done(Step::ReturnToCron, &with("enable")));
-        assert!(back.done(Step::LeaveCron, &back.found));
-        assert!(!back.done(Step::LeaveCron, &with("enable")));
-        assert!(!back.done(Step::Disable(Interval::Monthly), &back.found));
-        assert!(back.done(Step::Enable(Interval::Monthly), &back.found));
+        assert!(!back.done(&Step::ReturnToCron, &back.found));
+        assert!(!back.done(&Step::ReturnToCron, &with("auto")));
+        assert!(back.done(&Step::ReturnToCron, &with("enable")));
+        assert!(back.done(&Step::LeaveCron, &back.found));
+        assert!(!back.done(&Step::LeaveCron, &with("enable")));
+        assert!(!back.done(&Step::Disable(Interval::Monthly), &back.found));
+        assert!(back.done(&Step::Enable(Interval::Monthly), &back.found));
     }
 
     #[test]
     fn a_stopped_cron_still_has_to_be_left() {
-        for wanted in [Wanted::Off, Wanted::Every(Interval::Weekly)] {
+        for wanted in [Wanted::Off, every(Interval::Weekly)] {
             let mut plan = plan(Job::Scrub, wanted, [OFF, OFF], "");
             plan.found.cron_runs = false;
             assert_eq!(plan.steps().last(), Some(&Step::LeaveCron));
@@ -616,8 +826,11 @@ mod tests {
             "Id=t\nLoadState=loaded\nActiveState=active\nUnitFileState=enabled\nFragmentPath=/usr/lib/systemd/system/t\nDropInPaths=\n{}",
             calendar("*-*-01 00:00:00")
         ));
-        assert!(packaged.packaged(Interval::Monthly) && packaged.on());
-        assert!(!packaged.packaged(Interval::Weekly));
+        assert!(packaged.files.is_empty() && packaged.on());
+        assert_eq!(
+            (packaged.when.as_str(), packaged.calendar()),
+            ("monthly", "*-*-01 00:00:00")
+        );
         let changed = read(&format!(
             "Id=t\nLoadState=loaded\nFragmentPath=/etc/systemd/system/t\nDropInPaths=/etc/a.conf /run/b.conf\n{}",
             calendar("*-*-15 04:00:00")
@@ -632,13 +845,134 @@ mod tests {
     }
 
     #[test]
-    fn the_first_run_depends_on_the_last_use() {
-        let now = 100 * DAY;
-        let first = |interval, days: u64| first_run(interval, Some(now - days * DAY), now);
-        assert_eq!(first_run(Interval::Weekly, None, now), FirstRun::NextDate);
-        assert_eq!(first(Interval::Weekly, 8), FirstRun::WithinAnHour);
-        assert_eq!(first(Interval::Weekly, 6), FirstRun::PerhapsWithinAnHour);
-        assert_eq!(first(Interval::Monthly, 31), FirstRun::PerhapsWithinAnHour);
-        assert_eq!(first(Interval::Monthly, 32), FirstRun::WithinAnHour);
+    fn a_time_of_its_own_goes_into_one_file() {
+        let at = |found: Found, wanted: &Wanted| TimerPlan {
+            wanted: wanted.clone(),
+            found,
+            ..plan(Job::Scrub, Wanted::Off, [OFF, OFF], "disable")
+        };
+        let saturday = Wanted::At(time(SATURDAY));
+        let own = Step::Time(Some(time(SATURDAY)));
+        let (monthly, weekly) = (Interval::Monthly, Interval::Weekly);
+        let none = plan(Job::Scrub, saturday.clone(), [OFF, OFF], "");
+        let steps = [own.clone(), Step::Enable(monthly), Step::LeaveCron];
+        assert_eq!(none.steps(), steps);
+        // Up to the timer everything goes back, later nothing.
+        assert_eq!(none.undo(&steps[..1]), [Step::Time(None)]);
+        let back = [Step::Disable(monthly), Step::Time(None)];
+        assert_eq!(none.undo(&steps[..2]), back);
+        assert_eq!(none.undo(&steps), []);
+        let from_weekly = plan(Job::Scrub, saturday.clone(), [ON, OFF], "disable");
+        let steps = [own.clone(), Step::Enable(monthly), Step::Disable(weekly)];
+        assert_eq!(from_weekly.steps(), steps);
+        // A timer that is on gets the time without a pause.
+        let on = plan(Job::Scrub, saturday.clone(), [OFF, ON], "disable");
+        assert_eq!(on.steps(), std::slice::from_ref(&own));
+        assert!(!on.done(&own, &on.found));
+        let set = carrying(&on.found, SATURDAY);
+        assert!(on.done(&own, &set));
+        assert_eq!(at(set.clone(), &saturday).steps(), []);
+        assert_eq!(set.current(Job::Scrub), Some(saturday.clone()));
+
+        // Another time replaces it, and taking it back brings the former one.
+        let sunday = at(set.clone(), &Wanted::At(time("Sun *-*-* 01:00:00")));
+        let step = Step::Time(Some(time("Sun *-*-* 01:00:00")));
+        assert_eq!(sunday.steps(), std::slice::from_ref(&step));
+        assert_eq!(sunday.undo(&[step]), std::slice::from_ref(&own));
+
+        // The packaged dates and Off need no file.
+        let steps = at(set.clone(), &every(monthly)).steps();
+        assert_eq!(steps, [Step::Time(None)]);
+        assert_eq!(
+            at(set.clone(), &every(weekly)).steps(),
+            [
+                Step::Enable(weekly),
+                Step::Disable(monthly),
+                Step::Time(None)
+            ]
+        );
+        assert_eq!(
+            at(set.clone(), &Wanted::Off).steps(),
+            [Step::Disable(monthly), Step::Time(None)]
+        );
+
+        // With a date of the operator, only a file brings the packaged one.
+        let mut operator = set.clone();
+        operator.monthly.files.insert(0, "/etc/later.conf".into());
+        let steps = at(operator, &every(monthly)).steps();
+        let packaged = Step::Time(Some(time(monthly.calendar())));
+        assert_eq!(steps, [packaged]);
+    }
+
+    #[test]
+    fn a_killed_helper_leaves_what_the_next_plan_finishes_or_removes() {
+        let saturday = Wanted::At(time(SATURDAY));
+        let own = Step::Time(Some(time(SATURDAY)));
+        // The file is there, but systemd has not read it.
+        let mut written = plan(Job::Scrub, saturday, [OFF, ON], "disable");
+        written.found.own = Own::Time(time(SATURDAY));
+        assert_eq!(written.steps(), [own]);
+        written.wanted = every(Interval::Monthly);
+        assert_eq!(written.steps(), [Step::Time(None)]);
+        // The file is gone, but systemd still has it.
+        written.found = carrying(&written.found, SATURDAY);
+        written.found.own = Own::None;
+        assert_eq!(written.steps(), [Step::Time(None)]);
+        written.wanted = Wanted::Off;
+        let steps = [Step::Disable(Interval::Monthly), Step::Time(None)];
+        assert_eq!(written.steps(), steps);
+    }
+
+    #[test]
+    fn a_file_changed_by_hand_stays() {
+        let mut plan = plan(Job::Scrub, Wanted::Off, [OFF, ON], "disable");
+        plan.found = carrying(&plan.found, SATURDAY);
+        plan.found.own = Own::Foreign;
+        assert_eq!(plan.steps(), [Step::Disable(Interval::Monthly)]);
+        plan.wanted = every(Interval::Weekly);
+        let steps = [
+            Step::Enable(Interval::Weekly),
+            Step::Disable(Interval::Monthly),
+        ];
+        assert_eq!(plan.steps(), steps);
+        // Its own date needs no change, another one would need the file.
+        plan.wanted = Wanted::At(time(SATURDAY));
+        assert_eq!(plan.steps(), []);
+        plan.wanted = every(Interval::Monthly);
+        assert!(plan.timer().unwrap().1.is_some());
+    }
+
+    #[test]
+    fn the_file_is_one_date_or_foreign() {
+        let text = write(&time(SATURDAY));
+        assert_eq!(
+            text,
+            "# Written by Zino. It does not touch this file after a change by hand.\n[Timer]\nOnCalendar=\nOnCalendar=Sat *-*-* 03:00:00\n"
+        );
+        assert_eq!(Own::of(&text), Own::Time(time(SATURDAY)));
+        for other in [
+            String::new(),
+            format!("{text}# mine\n"),
+            text.replace("Zino", "me"),
+            text.replace("[Timer]\n", "[Timer]\nPersistent=false\n"),
+            text.replace("Sat", "%i"),
+            text.trim_end().into(),
+            text.replace('\n', "\r\n"),
+        ] {
+            assert_eq!(Own::of(&other), Own::Foreign, "{other}");
+        }
+    }
+
+    #[test]
+    fn names_of_pools_stay_as_they_are_in_units_and_directories() {
+        for pool in ["my-pool", "a_b", "a:b", "v1.2", "x-", "a.timer"] {
+            let file = Job::Trim.own_file(pool);
+            let directory = format!("/etc/systemd/system/zfs-trim-monthly@{pool}.timer.d/");
+            assert_eq!(file, format!("{directory}zino.conf"));
+            let service = format!("zfs-trim@{pool}.service");
+            assert_eq!(Job::of_service(&service), Some((Job::Trim, pool)));
+        }
+        assert_eq!(Job::of_service("zfs-zed@x.service"), None);
+        assert!(of_openzfs("zfs-trim-weekly@a.timer") && !of_openzfs("usb.timer"));
     }
 }

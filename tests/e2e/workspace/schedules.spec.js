@@ -53,7 +53,7 @@ test("a pool goes from cron to a timer and back", async ({ page }) => {
       .locator("#add-schedule")
       .getByRole("link", { name: "Scrub" })
       .click();
-    await dialog.getByLabel("When").selectOption(when);
+    await dialog.getByLabel("When").fill(when);
     await button("Review").click();
   };
   const apply = async () => {
@@ -89,6 +89,41 @@ test("a pool goes from cron to a timer and back", async ({ page }) => {
   await page.goto("/schedules");
   await change.click();
   await expect(dialog.getByLabel("When")).toHaveValue("cron");
+});
+
+test("a preset fills the text, and the runs follow what is typed", async ({
+  page,
+}) => {
+  const dialog = page.getByRole("dialog");
+  const when = dialog.getByLabel("When");
+  const preset = dialog.getByLabel("Preset");
+  const runs = dialog.getByRole("region", { name: "Next runs" });
+  await page.goto("/pools/demo-backup");
+  await page.getByRole("link", { name: "Change Scrub of demo-backup" }).click();
+  await expect(when).toHaveValue("monthly");
+  await expect(preset).toHaveValue("");
+  await expect(runs.getByRole("listitem")).toHaveCount(3);
+
+  await preset.selectOption("Weekly");
+  await expect(when).toHaveValue("Sat 03:00");
+  await expect(runs).toContainText("Sat *-*-* 03:00:00");
+  await when.fill("Mon 04:30");
+  await expect(preset).toHaveValue("");
+  await expect(runs).toContainText("Mon *-*-* 04:30:00");
+  await when.fill("0 3 * * 6");
+  await expect(runs).toContainText("looks like a line for cron");
+  await when.press("Enter");
+  await expect(dialog.getByRole("alert")).toContainText("line for cron");
+  await expect(when).toHaveValue("0 3 * * 6");
+
+  await when.fill("daily");
+  await expect(runs).toContainText("less than two days apart");
+  await when.press("Enter");
+  await expect(dialog.locator("[data-dates] li")).toHaveCount(3);
+  await expect(dialog.locator("[data-difference]")).toContainText(
+    "+ OnCalendar=*-*-* 00:00:00",
+  );
+  await expect(dialog.getByRole("button", { name: "Apply" })).toBeVisible();
 });
 
 test("the menu works by keyboard, and says why a pool has no TRIM", async ({
@@ -136,5 +171,17 @@ test("the menu works without scripts and in a narrow window", async ({
   await page.getByLabel("Pool").selectOption("demo-backup");
   await page.getByRole("button", { name: "Continue" }).click();
   await expect(page.getByLabel("When")).toHaveValue("monthly");
+  // Without scripts the text decides, and a button shows its runs.
+  await expect(page.getByLabel("Preset")).toBeHidden();
+  await page.getByLabel("When").fill("Sat 03:00");
+  await page.getByRole("button", { name: "Show next runs" }).click();
+  await expect(page.locator("[data-dates]")).toContainText(
+    "Sat *-*-* 03:00:00",
+  );
+  await expect(page.getByLabel("When")).toHaveValue("Sat 03:00");
+  await page.getByRole("button", { name: "Review" }).click();
+  await expect(page.locator("[data-command]")).toHaveText(
+    "/usr/bin/systemctl daemon-reload",
+  );
   await context.close();
 });

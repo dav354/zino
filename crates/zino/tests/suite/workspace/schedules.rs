@@ -165,7 +165,10 @@ async fn the_review_names_every_step_and_the_first_run() {
         assert!(page.contains(part), "{part}: {page}");
     }
     let (_, page) = review(&site, "scrub", "demo-media", "weekly").await;
-    assert!(page.contains("It first runs on the next date."), "{page}");
+    assert!(
+        page.contains("goes on. It first runs on the next date."),
+        "{page}"
+    );
     // Someone else changes the pool meanwhile.
     site.nas
         .by_hand("set -- org.debian:periodic-scrub=disable demo-media");
@@ -196,6 +199,9 @@ async fn a_failed_step_names_what_is_left() {
         .get("/schedules/timer?pool=demo-media&work=scrub")
         .await;
     assert!(form.contains("More than one schedule is on"), "{form}");
+    // Nothing is chosen for the operator.
+    let field = form.split(r#"name="when""#).nth(1).unwrap();
+    assert!(field.trim_start().starts_with(r#"value="""#), "{field}");
 }
 
 /// The entry of the menu with this ID.
@@ -239,7 +245,7 @@ async fn one_menu_offers_what_a_pool_can_have() {
         .get("/schedules/timer?work=scrub&pool=demo-backup")
         .await;
     assert!(
-        form.contains(r#"<option value="monthly" selected>"#),
+        form.contains(r#"value="monthly""#) && form.contains("Next runs of"),
         "{form}"
     );
 }
@@ -281,6 +287,34 @@ async fn only_known_schedules_have_a_form_and_leftovers_can_go_off() {
         (
             "scrub",
             "demo-backup",
+            "0%203%20*%20*%206",
+            StatusCode::BAD_REQUEST,
+            "looks like a line for cron. systemd writes it as days, date and time, for example `Sat 03:00`",
+        ),
+        (
+            "scrub",
+            "demo-backup",
+            "someday",
+            StatusCode::BAD_REQUEST,
+            "systemd does not understand this time",
+        ),
+        (
+            "scrub",
+            "demo-backup",
+            "*-02-30%2003:00",
+            StatusCode::BAD_REQUEST,
+            "This time never comes.",
+        ),
+        (
+            "scrub",
+            "demo-backup",
+            "daily%0AUnit=x",
+            StatusCode::BAD_REQUEST,
+            "has only letters, digits, spaces",
+        ),
+        (
+            "scrub",
+            "demo-backup",
             "monthly",
             StatusCode::CONFLICT,
             "already has this schedule",
@@ -290,4 +324,59 @@ async fn only_known_schedules_have_a_form_and_leftovers_can_go_off() {
         assert_eq!(found, status, "{page}");
         assert!(page.contains(text), "{text}: {page}");
     }
+}
+
+#[tokio::test]
+async fn a_free_time_is_shown_with_its_runs_before_it_is_set() {
+    let site = Site::open().await;
+    let runs = async |when: &str| {
+        let form = format!("pool=demo-backup&work=scrub&when={when}");
+        site.post("/schedules/timer/runs", &form).await
+    };
+    let (status, part) = runs("Sat%2003:00").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!part.contains("<h1"), "{part}");
+    assert!(part.contains("<code>Sat *-*-* 03:00:00</code>"), "{part}");
+    assert_eq!(part.matches("03:00:00 UTC</li>").count(), 3, "{part}");
+    assert!(!part.contains("Warning"));
+    assert!(runs("daily").await.1.contains("less than two days apart"));
+    assert!(runs("0%203%20*%20*%206").await.1.contains("line for cron"));
+
+    // Without scripts a button shows the same in the whole form, with the text as typed.
+    let form = "pool=demo-backup&work=scrub&when=Sat%2003:00";
+    let (_, page) = site.post("/schedules/timer/check", form).await;
+    assert!(page.contains(r#"value="Sat 03:00""#) && page.contains("03:00:00 UTC</li>"));
+
+    let (_, page) = review(&site, "scrub", "demo-backup", "Sat%2003:00").await;
+    for part in [
+        "03:00:00 UTC</li>",
+        "/etc/systemd/system/zfs-scrub-monthly@demo-backup.timer.d/zino.conf",
+        "+ OnCalendar=Sat *-*-* 03:00:00",
+        "/usr/bin/systemctl daemon-reload</pre>",
+    ] {
+        assert!(page.contains(part), "{part}: {page}");
+    }
+    assert!(apply(&site, &page).await.1.contains("Done:"));
+    let (_, page) = site.get("/schedules").await;
+    let row = one(&page, "zfs-scrub-monthly@demo-backup.timer");
+    assert!(row.contains("Sat *-*-* 03:00:00") && !row.contains("External"));
+    // The form knows it by the text of its preset.
+    let form = "/schedules/timer?work=scrub&pool=demo-backup";
+    let (_, page) = site.get(form).await;
+    assert!(
+        page.contains(r#"<option value="Sat 03:00" selected>"#),
+        "{page}"
+    );
+
+    let path = site.nas.own_timer("zfs-scrub-monthly@demo-backup.timer");
+    let text = std::fs::read_to_string(&path).unwrap();
+    std::fs::write(&path, text + "# mine\n").unwrap();
+    let (_, page) = site.get(form).await;
+    assert!(page.contains("zino.conf was changed by hand"), "{page}");
+    let (status, page) = review(&site, "scrub", "demo-backup", "Sun%2003:00").await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(
+        page.contains("Zino&#39;s file for this timer was changed by hand"),
+        "{page}"
+    );
 }

@@ -10,9 +10,12 @@ const off = ["disabled", "inactive"];
 const form = "/schedules/timer?pool=tank&work=scrub";
 const day = (seconds) => new Date(seconds * 1000).getUTCDate();
 
+const file = (time) =>
+  `# Written by Zino. It does not touch this file after a change by hand.\n[Timer]\nOnCalendar=\nOnCalendar=${time}\n`;
+
 async function review(page, when) {
   await page.goto(form);
-  await page.getByLabel("When").selectOption(when);
+  await page.getByLabel("When").fill(when);
   await button(page, "Review").click();
 }
 
@@ -24,9 +27,10 @@ async function apply(page, result = "Done: change scrub schedule") {
 test.use({ actionTimeout: 40_000 });
 
 test("a pool is always scrubbed by what the page says", async ({ browser }) => {
-  test.setTimeout(400_000);
+  test.setTimeout(600_000);
   const page = await browser.newPage({ javaScriptEnabled: false });
   await signIn(page);
+  const commands = page.locator("[data-command]");
   await page.goto(form);
   await expect(page.getByLabel("When")).toHaveValue("cron");
 
@@ -101,26 +105,28 @@ test("a pool is always scrubbed by what the page says", async ({ browser }) => {
   // A date of the operator counts, and its change after the review stops the plan.
   step("drop-in");
   await page.goto(form);
-  await expect(page.getByLabel("When")).toContainText("*-*-15 04:00:00");
-  await review(page, "monthly");
   await expect(main(page)).toContainText(
-    "*-*-15 04:00:00, as /etc/systemd/system/zfs-scrub-monthly@.timer.d/later.conf sets it",
+    "The monthly timer runs at *-*-15 04:00:00. /etc/systemd/system/zfs-scrub-monthly@.timer.d/later.conf changes it.",
+  );
+  await review(page, "*-*-15 04:00");
+  await expect(commands).toHaveText(
+    "/usr/bin/systemctl enable --now -- zfs-scrub-monthly@tank.timer",
   );
   step("drop-in-gone");
   await button(page, "Apply").click();
   await expect(main(page)).toContainText("changed after the preview");
   expect(step("look").cli.monthly.on).toEqual(off);
   step("drop-in");
-  await review(page, "monthly");
+  await review(page, "*-*-15 04:00");
   await apply(page);
   seen = step("look").cli;
-  expect(seen.monthly.on).toEqual(on);
+  expect([seen.monthly.on, seen.time]).toEqual([on, null]);
 
   step("mask");
-  await review(page, "weekly");
+  await review(page, "Sun 03:00");
   await expect(page.getByRole("alert")).toContainText("has masked this timer");
-  expect(step("look").cli.monthly.on).toEqual(on);
   step("unmask");
+  expect(step("look").cli.monthly.on).toEqual(on);
 
   // A scrub that runs goes on without its timer.
   expect(step("scrub").cli.scanning).toBe(true);
@@ -128,9 +134,94 @@ test("a pool is always scrubbed by what the page says", async ({ browser }) => {
   await apply(page);
   seen = step("look").cli;
   expect([seen.scanning, seen.monthly.on]).toEqual([true, off]);
+  step("drop-in-gone");
+
+  // A time of its own, given to a timer that is off, then to one that is on.
+  step("new-stamp");
+  await review(page, "Sat 03:00");
+  await expect(main(page).locator("[data-dates] li")).toHaveCount(3);
+  await expect(main(page).locator("[data-dates] code")).toHaveText(
+    "Sat *-*-* 03:00:00",
+  );
+  await apply(page);
+  seen = step("look").cli;
+  expect([seen.monthly.on, seen.time]).toEqual([
+    on,
+    file("Sat *-*-* 03:00:00"),
+  ]);
+  let next = new Date(seen.monthly.next * 1000);
+  expect([next.getUTCDay(), next.getUTCHours()]).toEqual([6, 3]);
+  await review(page, "Sun *-*-08..14 00:24");
+  await expect(commands).toHaveText("/usr/bin/systemctl daemon-reload");
+  await apply(page);
+  seen = step("look").cli;
+  expect(seen.time).toBe(file("Sun *-*-08..14 00:24:00"));
+  next = new Date(seen.monthly.next * 1000);
+  expect(next.getUTCDay()).toBe(0);
+  expect(Math.ceil(next.getUTCDate() / 7)).toBe(2);
+
+  // Back to the packaged date, and off, without a file.
   await review(page, "monthly");
   await apply(page);
-  expect(step("without-zino").cli.monthly.on).toEqual(on);
+  seen = step("look").cli;
+  expect([seen.monthly.on, seen.time]).toEqual([on, null]);
+  expect(day(seen.monthly.next)).toBe(1);
+  await review(page, "Sat 03:00");
+  await apply(page);
+  await review(page, "off");
+  await apply(page);
+  seen = step("look").cli;
+  expect([seen.monthly.on, seen.time]).toEqual([off, null]);
+
+  // Refused before anything is planned.
+  for (const [text, why] of [
+    ["0 3 * * 6", "looks like a line for cron"],
+    ["someday", "systemd does not understand this time"],
+    ["*-02-30", "This time never comes."],
+  ]) {
+    await review(page, text);
+    await expect(page.getByRole("alert")).toContainText(why);
+  }
+
+  // Killed after the file was written, before systemd read it.
+  await review(page, "Sat 03:00");
+  step("hold-reload");
+  const cut = button(page, "Apply").click();
+  await page.waitForTimeout(1000);
+  seen = step("kill").cli;
+  await cut;
+  await expect(heading(page)).toHaveText("Not done: change scrub schedule");
+  expect([seen.monthly.on, seen.time]).toEqual([
+    off,
+    file("Sat *-*-* 03:00:00"),
+  ]);
+  await review(page, "Sat 03:00");
+  await apply(page);
+  expect(step("look").cli.monthly.on).toEqual(on);
+
+  // A file changed by hand is shown and stays.
+  step("by-hand");
+  await page.goto(form);
+  await expect(main(page)).toContainText("zino.conf was changed by hand");
+  await review(page, "Sun 03:00");
+  await expect(page.getByRole("alert")).toContainText("was changed by hand");
+  await review(page, "off");
+  await apply(page);
+  seen = step("look").cli;
+  expect(seen.monthly.on).toEqual(off);
+  expect(seen.time).toContain("Persistent=false");
+  expect(step("by-hand-gone").cli.time).toBeNull();
+
+  // Without Zino the timer runs at its date.
+  await review(page, "*:00");
+  await expect(main(page)).toContainText("less than two days apart");
+  await apply(page);
+  seen = step("without-zino").cli;
+  expect([seen.monthly.on, seen.time, seen.ran]).toEqual([
+    on,
+    file("*-*-* *:00:00"),
+    true,
+  ]);
 
   // The other grants change no schedule.
   await signIn(page);

@@ -16,7 +16,7 @@ Schedules set in Zino SHALL be native systemd timers that call native tools, kee
 
 ### Requirement: Scrub and TRIM per pool
 
-The explorer SHALL set scrub and TRIM of a pool to off, weekly or monthly through a reviewed plan that names the timer and the first run. It SHALL offer TRIM only where a device supports it.
+The explorer SHALL set scrub and TRIM of a pool to off or to a time in the calendar syntax of systemd, through a reviewed plan that names the timer, the first run and the next dates. It SHALL offer TRIM only where a device supports it.
 
 #### Scenario: Monthly scrub
 
@@ -57,6 +57,36 @@ The explorer SHALL set scrub and TRIM of a pool to off, weekly or monthly throug
 
 - **WHEN** no disk of a pool supports TRIM
 - **THEN** the menu **Add schedule** still names it, without a link and with that reason
+
+#### Scenario: Free time
+
+- **WHEN** an operator enters `Sat 03:00` for `tank`
+- **THEN** the page shows `Sat *-*-* 03:00:00` and the next dates before the review and in it, and Apply gives this time to `zfs-scrub-monthly@tank.timer` through one drop-in
+
+#### Scenario: Packaged time again
+
+- **WHEN** a pool with a free time gets a packaged one or Off
+- **THEN** Zino removes its own file and no other
+
+#### Scenario: Not a time
+
+- **WHEN** the text is a line for cron, a time that systemd cannot parse or one that never comes
+- **THEN** the form says which, keeps the text and nothing is planned
+
+#### Scenario: Unusual time
+
+- **WHEN** the dates of a time lie less than two days apart, or end
+- **THEN** the page warns, and the operator may continue
+
+#### Scenario: Killed between file and reload
+
+- **WHEN** the helper dies after it wrote the file and before systemd read it
+- **THEN** the same request again finishes the change, and any other removes the file
+
+#### Scenario: Drop-in changed by hand
+
+- **WHEN** someone edited Zino's drop-in for a pool
+- **THEN** the form shows that, the file stays, and a time that would need it is refused
 
 ### Requirement: Move a pool from cron
 

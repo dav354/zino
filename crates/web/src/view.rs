@@ -18,11 +18,12 @@ use zino_core::zpool::ReadError;
 
 pub(crate) use dashboard::dashboard;
 pub(crate) use history::history;
-pub(crate) use outcome::{Edit, Outcome, Step, outcome};
+pub(crate) use outcome::{Edit, Outcome, Step, difference, outcome};
 pub(crate) use panel::Panel;
 
 pub(crate) mod accounts;
 pub(crate) mod attention;
+pub(crate) mod calendar;
 pub(crate) mod create;
 mod dashboard;
 pub(crate) mod dataset;

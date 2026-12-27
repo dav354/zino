@@ -7,13 +7,15 @@ use axum::http::StatusCode;
 use axum::response::Response;
 
 use super::attention::Problem;
+use super::calendar::{Runs, TimeField};
 use super::dataset::Action;
-use super::field::{self, Choice};
+use super::field;
 use super::nav::{Branch, nav};
 use super::outcome::Step;
 use super::{Frame, Moment, href, icon, page, unreadable};
+use crate::workflow::schedules::{CRON as CRON_WORD, OFF, text};
 use zino_core::discovery::Discovery;
-use zino_core::schedule::timer::{ByCron, Found, INTERVALS, Interval, Job, Load, Timer, Wanted};
+use zino_core::schedule::timer::{self, ByCron, Found, INTERVALS, Interval, Job, Own, Wanted};
 use zino_core::schedule::{CRON, Schedule, Schedules, Source, State, Target, Work};
 use zino_core::task::Facts;
 
@@ -64,13 +66,6 @@ fn state(state: State) -> (&'static str, &'static str, &'static str) {
     }
 }
 
-/// The templates that OpenZFS installs.
-fn of_openzfs(timer: &str) -> bool {
-    let templates = ["zfs-scrub-weekly@", "zfs-scrub-monthly@"].into_iter();
-    let mut templates = templates.chain(["zfs-trim-weekly@", "zfs-trim-monthly@"]);
-    templates.any(|template| timer.starts_with(template))
-}
-
 impl Row {
     fn new(schedule: &Schedule, may_change: bool) -> Self {
         let (target, page, scope) = match &schedule.target {
@@ -110,7 +105,7 @@ impl Row {
             }
         }
         let (source, external) = match &schedule.source {
-            Source::Timer(name) => (name.clone(), !of_openzfs(name)),
+            Source::Timer(name) => (name.clone(), !timer::of_openzfs(name)),
             Source::File(path) => ((*path).into(), true),
         };
         Self {
@@ -222,7 +217,7 @@ fn form(job: Job, pool: &str) -> String {
     format!(
         "{}&work={}",
         href("/schedules/timer?pool=", pool),
-        work(job)
+        job.name()
     )
 }
 
@@ -233,20 +228,9 @@ pub(crate) fn heading(job: Job) -> &'static str {
     }
 }
 
-fn work(job: Job) -> &'static str {
-    match job {
-        Job::Scrub => "scrub",
-        Job::Trim => "trim",
-    }
-}
-
 /// The form for a schedule of OpenZFS or of Debian's cron job.
 fn change(schedule: &Schedule) -> Option<String> {
-    let job = match schedule.work {
-        Work::Scrub => Job::Scrub,
-        Work::Trim => Job::Trim,
-        _ => return None,
-    };
+    let job = Job::of(schedule.work)?;
     let Target::Pool(pool) = &schedule.target else {
         return None;
     };
@@ -293,7 +277,7 @@ fn add_anywhere(found: &Discovery, facts: &BTreeMap<String, Facts>) -> Vec<Actio
     let none = none.then_some("Zino sees no imported pool.");
     let trims = names(found).any(|pool| no_trim(facts.get(pool)).is_none());
     let trim = (!trims).then_some("Zino sees no pool with a disk that supports TRIM.");
-    let link = |job| format!("/schedules/timer?work={}", work(job));
+    let link = |job: Job| format!("/schedules/timer?work={}", job.name());
     kinds(link, none, none.or(trim))
 }
 
@@ -301,96 +285,112 @@ fn names(found: &Discovery) -> impl Iterator<Item = &str> {
     found.pools.iter().flatten().map(|pool| pool.name.as_str())
 }
 
-/// When a timer runs: with its delay of up to an hour as packaged, else as the host has set it.
-pub(crate) fn date(timer: &Timer, interval: Interval) -> String {
-    match (timer.packaged(interval), interval) {
-        (true, Interval::Weekly) => "every Monday between 00:00 and 01:00".into(),
-        (true, Interval::Monthly) => "on the first of every month between 00:00 and 01:00".into(),
-        (false, _) => changed(timer),
-    }
+/// Where the form asks for the runs of what is typed.
+const RUNS_AT: &str = "/schedules/timer/runs";
+
+/// Texts that fill the field, their labels and the full form that systemd gives them.
+fn presets(job: Job) -> [(&'static str, &'static str, &'static str); 3] {
+    let (cron, full) = match job {
+        Job::Scrub => ("Sun *-*-08..14 00:24", "Sun *-*-08..14 00:24:00"),
+        Job::Trim => ("Sun *-*-01..07 00:24", "Sun *-*-01..07 00:24:00"),
+    };
+    [
+        ("Sat 03:00", "Weekly", "Sat *-*-* 03:00:00"),
+        ("*-*-01 02:30", "Monthly", "*-*-01 02:30:00"),
+        (cron, "Like Debian's cron job", full),
+    ]
 }
 
-/// The calendar that counts instead of the packaged one, and where it comes from.
-fn changed(timer: &Timer) -> String {
-    let when = match timer.when.as_str() {
-        "" => "without a date",
-        when => when,
-    };
-    match timer.files.is_empty() {
-        true => when.into(),
-        false => format!("{when}, as {} sets it", timer.files.join(" and ")),
-    }
+/// The shortest text for what a pool has now.
+fn short(job: Job, wanted: &Wanted) -> String {
+    let full = text(wanted);
+    let packaged = INTERVALS.into_iter().find(|i| i.calendar() == full);
+    let preset = presets(job).into_iter().find(|(.., of)| *of == full);
+    let short = packaged
+        .map(Interval::name)
+        .or(preset.map(|(text, ..)| text));
+    short.unwrap_or(full).into()
 }
 
 pub(crate) struct TimerForm {
     job: Job,
     pool: String,
     work: &'static str,
-    choices: Vec<Choice>,
-    hint: &'static str,
+    time: TimeField,
+    /// What the field takes beside a time.
+    words: String,
+    notes: Vec<String>,
     problem: Option<field::Problem>,
 }
 
 impl TimerForm {
+    /// `typed` was submitted before; else the form has what the pool has now, with its `runs`.
     pub(crate) fn new(
         job: Job,
         pool: &str,
         found: &Found,
-        chosen: Option<Wanted>,
+        typed: Option<&str>,
+        runs: Option<Runs>,
         problem: Option<field::Problem>,
     ) -> Self {
         let current = found.current(job);
         let by_cron = found.by_cron(job);
-        let selected = chosen.or(current).unwrap_or(Wanted::Off);
-        let mut choices = Vec::new();
-        let mut add = |value: &str, label: String, wanted| {
-            let label = match current == Some(wanted) {
-                true => format!("{label}, as now"),
-                false => label,
-            };
-            choices.push(Choice {
-                value: value.into(),
-                label,
-                selected: selected == wanted,
-            });
-        };
+        let now = || current.as_ref().map(|wanted| short(job, wanted));
+        let value = typed.map(str::to_owned).or_else(now).unwrap_or_default();
+        let mut offered = Vec::new();
+        let mut words = "Zino's own words: `off` runs nothing".to_owned();
         if found.guid.is_some() {
-            for (interval, usual) in [
-                (Interval::Weekly, "Weekly, on Monday"),
-                (Interval::Monthly, "Monthly, on the first"),
-            ] {
-                let timer = found.timer(interval);
-                let label = match timer.packaged(interval) || timer.load != Load::Loaded {
-                    true => usual.into(),
-                    false => format!("The {} timer: {}", interval.name(), changed(timer)),
-                };
-                add(interval.name(), label, Wanted::Every(interval));
-            }
+            offered.extend(presets(job).map(|(text, label, _)| (text, label.to_owned())));
+            words += ", `weekly` and `monthly` are the dates of OpenZFS";
         }
         let there = found.can_return(job) || current == Some(Wanted::Cron);
         if let (Some(when), true) = (&found.cron, there) {
-            add("cron", format!("Debian's cron job, {when}"), Wanted::Cron);
+            offered.push((CRON_WORD, format!("Debian's cron job itself, {when}")));
+            words += ", `cron` leaves the pool to Debian's cron job";
         }
-        add("off", "Off".into(), Wanted::Off);
+        offered.push((OFF, "Off".into()));
+        words.push('.');
         let alone = current.is_none() && found.weekly.off() && found.monthly.off();
         let hint = match (alone, by_cron, found.cron_runs) {
             (_, ByCron::Yes | ByCron::OnlyNvme, false) => {
-                "Cron does not run now. Once it does, Debian's job works on this pool too, unless a choice here takes the pool out of it."
+                "Cron does not run now. Once it does, Debian's job works on this pool too, unless a time or `off` takes the pool out of it."
             }
             (true, ByCron::OnlyNvme, true) => {
-                "Debian's cron job trims this pool only if every disk is NVMe. The choice of cron makes it trim the pool in any case."
+                "Debian's cron job trims this pool only if every disk is NVMe. `cron` makes it trim the pool in any case."
             }
             _ if current.is_none() => {
-                "More than one schedule is on, or a timer is half on. Any choice cleans this up."
+                "More than one schedule is on, or a timer is half on. Any entry here cleans this up."
             }
             _ => "",
         };
+        let own = job.own_file(pool);
+        let mut notes: Vec<_> = Some(hint.to_owned())
+            .filter(|h| !h.is_empty())
+            .into_iter()
+            .collect();
+        if found.own == Own::Foreign {
+            notes.push(format!(
+                "{own} was changed by hand. Zino leaves it as it is, so only `off` and times that need no file are possible."
+            ));
+        }
+        for interval in INTERVALS {
+            let others = found.others(interval, &own);
+            if !others.is_empty() {
+                let when = &found.timer(interval).when;
+                let files = others.join(" and ");
+                notes.push(format!(
+                    "The {} timer runs at {when}. {files} changes it.",
+                    interval.name()
+                ));
+            }
+        }
         Self {
             job,
             pool: pool.into(),
-            work: work(job),
-            choices,
-            hint,
+            work: job.name(),
+            time: TimeField::new(&value, offered, RUNS_AT, runs),
+            words,
+            notes,
             problem,
         }
     }
@@ -453,7 +453,7 @@ pub(crate) fn pool(
         nav: nav(found, None, false),
         heading: heading(job),
         step: Some(Step::Configure),
-        work: work(job),
+        work: job.name(),
         pools: names(found).map(choice).collect(),
         frame,
     };

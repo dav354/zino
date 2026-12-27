@@ -51,6 +51,7 @@ pub use socket::{
 };
 
 use std::future::Future;
+use std::io;
 use std::os::fd::AsFd;
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -65,11 +66,12 @@ use zino_core::dataset::{FileFacts, RestoreInput};
 use zino_core::parameter::{self, ModuleFiles};
 use zino_core::query::{self, Query, Run, Runner};
 use zino_core::reason::Reason;
-use zino_core::schedule;
+use zino_core::schedule::{self, timer};
 use zino_core::share::{self, Files, NfsServer};
 use zino_core::zpool::ReadError;
 use zino_system::host::{self, OpenZfs};
 use zino_system::metrics::Device;
+use zino_system::own::TimerFiles;
 use zino_system::pam::LoginError;
 
 /// Native access as root. The live implementation is [`System`].
@@ -163,7 +165,11 @@ pub trait Root: Send + Sync + 'static {
     fn schedule_files(&self) -> impl Future<Output = schedule::Files> + Send {
         std::future::ready(schedule::Files::new())
     }
-    /// Switch a timer on or off with `systemctl`.
+    /// The directory of the units with Zino's files for timers.
+    fn timer_files(&self) -> io::Result<TimerFiles> {
+        Err(io::ErrorKind::NotFound.into())
+    }
+    /// Switch a timer on or off with `systemctl`, or let systemd read its files again.
     fn systemctl(&self, _args: Vec<String>, _lock: &Writing) -> impl Future<Output = bool> + Send {
         std::future::ready(false)
     }
@@ -314,6 +320,10 @@ impl Root for System {
 
     async fn schedule_files(&self) -> schedule::Files {
         OpenZfs.schedule_files().await
+    }
+
+    fn timer_files(&self) -> io::Result<TimerFiles> {
+        TimerFiles::open(Path::new(timer::DIRECTORY), 0)
     }
 
     async fn systemctl(&self, args: Vec<String>, lock: &Writing) -> bool {

@@ -32,12 +32,13 @@ The cron job and its scripts read and behaved the same on all of them.
 
 ## Files
 
-| Path                                                              | Content                                                                                                      | Written                                         |
-| ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ | ----------------------------------------------- |
-| None: `zfs-scrub-{weekly,monthly}@POOL.timer` and TRIM            | Templates of OpenZFS; Zino only enables and disables them                                                    | –                                               |
-| `/etc/sanoid/zino/sanoid.conf`                                    | One section per scheduled dataset, with every count spelled out                                              | with each change of a policy                    |
-| `/etc/systemd/system/zino-snapshots.{service,timer}`              | Runs `/usr/sbin/sanoid --configdir /etc/sanoid/zino` every 15 minutes, five minutes after the packaged timer | with the first policy, removed with the last    |
-| `/etc/systemd/system/zino-selftest-{short,long}@.{service,timer}` | Runs `/usr/sbin/smartctl -t short` or `long` on `/dev/disk/by-id/%I`                                         | with the first self-test, removed with the last |
+| Path                                                                  | Content                                                                                                      | Written                                                    |
+| --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------- |
+| None: `zfs-scrub-{weekly,monthly}@POOL.timer` and TRIM                | Templates of OpenZFS; Zino only enables and disables them                                                    | –                                                          |
+| `/etc/systemd/system/zfs-{scrub,trim}-monthly@POOL.timer.d/zino.conf` | The time of a pool that neither packaged timer has                                                           | with that time, removed with the next packaged time or Off |
+| `/etc/sanoid/zino/sanoid.conf`                                        | One section per scheduled dataset, with every count spelled out                                              | with each change of a policy                               |
+| `/etc/systemd/system/zino-snapshots.{service,timer}`                  | Runs `/usr/sbin/sanoid --configdir /etc/sanoid/zino` every 15 minutes, five minutes after the packaged timer | with the first policy, removed with the last               |
+| `/etc/systemd/system/zino-selftest-{short,long}@.{service,timer}`     | Runs `/usr/sbin/smartctl -t short` or `long` on `/dev/disk/by-id/%I`                                         | with the first self-test, removed with the last            |
 
 None of them calls Zino. They belong to the host, not to the package, so removal and purge leave them. Each file names its origin in the first line. The unit files have fixed contents: a file that differs from what Zino would write was changed by hand, and Zino then shows it and refuses to replace it, as with [shares](../../../docs/decisions/0005-native-configuration-dropins.md). A drop-in by the operator is respected, and its calendar is the one shown.
 
@@ -45,9 +46,9 @@ The snapshot service has its own cache and run directories and the environment `
 
 ## Writing
 
-The helper takes typed requests, never a unit name, path, calendar or command:
+The helper takes typed requests, never a unit name, path or command. The one free text is the time of a pool timer:
 
-- **Pool timer:** pool with GUID, scrub or TRIM, off, weekly or monthly. The new timer is enabled before the old one is disabled. The name of the pool may only have letters, digits, `_`, `-`, `.` and `:`, because the service of OpenZFS puts it into `sh -c` without quotes.
+- **Pool timer:** pool with GUID, scrub or TRIM, and off, cron or a [time](#free-times-for-scrub-and-trim). The new timer is enabled before the old one is disabled. The name of the pool may only have letters, digits, `_`, `-`, `.` and `:`, because the service of OpenZFS puts it into `sh -c` without quotes.
 - **Self-tests:** pool and the GUIDs of its disks. The helper finds the stable path itself, as for [SMART data](../../../docs/decisions/0041-smart-through-the-helper.md).
 - **Snapshots:** dataset with GUID, the five counts up to 1000 each, with or without everything below. Its name may only have characters that are shown to pass sanoid's parser and each of its shell calls. The helper writes the new file to a private directory, lets `sanoid --readonly` read it, replaces the real one, clears the cache of this instance with `systemctl clean --what=cache` and enables the timer.
 
@@ -62,6 +63,18 @@ Whether the cron file has the job and whether cron runs are two facts. The prope
 An operator may have replaced a template or changed its calendar. The review then shows the real calendar and its files, and a change of either makes the plan stale. A masked or missing timer is refused before anything runs.
 
 Without a value Debian's script trims a pool only if all its disks are NVMe. Zino says so instead of deciding it.
+
+## Free times for scrub and TRIM
+
+The form has one text field for a calendar expression of systemd. A list of presets only fills it, and `off` and `cron` are words of the same field, so that it also works without scripts. Cron syntax gets an error with an example and is not translated.
+
+**The timer.** The packaged timers stay the timers. If a time is what the weekly or the monthly one has, Zino switches that one on and writes nothing. Otherwise the monthly timer of the pool carries the time in one drop-in, whatever the time is. One fixed place means at most one file for each pool and job. If the file gets lost, the pool falls back to a scrub every month, as with Debian's cron job, and not to one every week. The packaged delay of up to an hour stays, and the page says so.
+
+**The file** has a first line with its origin, then `[Timer]`, an empty `OnCalendar=` that takes the packaged date away, and the new one in the full form of systemd. It counts as Zino's only if it is exactly what Zino would write for its date, in a regular file and a directory that only root can change. Everything else was changed by hand: the form shows it, Off and packaged times leave it alone, and a time that would need the file is refused. Names of units and directories hold the name of the pool as it is. The characters allowed above are all valid there, and an escaped name would reach `zpool` escaped.
+
+**The check.** Zino first allows only one line of up to 128 letters, digits, spaces and `* - , . : / ~ _ +`. That leaves out `%`, `\`, `=`, `#` and line breaks, so a text can neither become another setting nor a specifier. Then `systemd-analyze calendar` decides. `serve` shows its full form and the next three dates while someone types and in the review. The helper asks again as root, and refuses a time that is not in the full form or never comes. Runs less than two days apart and times that end get a warning only.
+
+**The steps.** Writing or removing the file and `systemctl daemon-reload` are one step, since systemd notices either only then. A running timer takes the new date without a restart. For the monthly timer the file comes before the switch, for the weekly one the old file goes last. Until the former schedule was touched, a failure takes everything back, including the file. If the helper is killed between file and reload, the page still shows what systemd does, and the next request reads the file, compares it with what systemd has loaded and finishes or removes it. An unfinished copy or an empty directory goes with the next change too.
 
 ## Grant
 
@@ -120,4 +133,5 @@ Schedules sit [where the interaction design puts them](../../../docs/UX.md): scr
 
 - **`smartd` for self-tests** knows its own schedule, but only in `smartd.conf`, which belongs to the operator, and it does not run in virtual machines on Debian.
 - **`sanoid --monitor-snapshots` as a last step** would make the unit fail natively, but it also reports every new child dataset until its first daily snapshot.
-- **Free times through a drop-in** for each timer adds a calendar form and one owned file per pool. `systemctl edit` does it today, and Zino shows the result.
+- **A timer of Zino's own** for a free time would add a unit that starts the service of OpenZFS, and with it a third place to look for the schedule of a pool.
+- **The weekly timer for weekly times** and the monthly one for the rest would move a file between two places with each change.

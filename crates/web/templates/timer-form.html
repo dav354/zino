@@ -4,20 +4,24 @@
 <p>Pool <a href="{{ pool_href }}">{{ form.pool }}</a></p>
 {% if let Some(problem) = form.problem %}
 <p role="alert" data-reason="{{ problem.code }}">{{ problem.text }}</p>
-{% endif %}
+{% endif %} {% for note in form.notes %}
+<p data-note>{{ note }}</p>
+{% endfor %}
 <form method="post" action="/schedules/timer" class="fields">
   <input type="hidden" name="pool" value="{{ form.pool }}" />
   <input type="hidden" name="work" value="{{ form.work }}" />
-  <label
-    ><span>When</span>
-    <select name="when">
-      {% for choice in form.choices %} {% include "choice.html" %} {% endfor %}
-    </select>
-    <small>{{ form.hint }}</small></label
-  >
+  {% let time = form.time %} {% include "time-field.html" %}
+  <p class="hint">{{ form.words }}</p>
   <div class="buttons">
     <a class="button" data-close href="{{ pool_href }}">Cancel</a>
     <button type="submit" class="primary">Review</button>
+    <button
+      type="submit"
+      class="without-script"
+      formaction="/schedules/timer/check"
+    >
+      Show next runs
+    </button>
   </div>
 </form>
 {% endblock %}

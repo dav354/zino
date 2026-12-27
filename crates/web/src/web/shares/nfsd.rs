@@ -131,7 +131,7 @@ pub(in crate::web) async fn preview<R: Runner, V: Verifier>(
     let saved = own_settings(&files).flatten();
     outcome
         .differences
-        .push((OWN_NFS_CONF, difference(saved.as_ref(), &plan.after)));
+        .push((OWN_NFS_CONF.into(), difference(saved.as_ref(), &plan.after)));
     outcome.state = effects(&plan, &server);
     outcome.command = Some(format!("{SYSTEMCTL} {}", NfsRestart::ARGS.join(" ")));
     outcome.warning = Some(interruption(Some(&server)));
