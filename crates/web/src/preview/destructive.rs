@@ -1,6 +1,6 @@
 //! Unprivileged destroy and rollback reviews.
 
-use super::{Refusal, Refused, Work, read_failed, refuse};
+use super::{Refusal, Refused, Work, in_subtree, read_failed, refuse};
 use zino_core::change::{Destructive, DestructiveAction, DestructiveBlocked};
 use zino_core::dataset;
 use zino_core::format::iec;
@@ -79,9 +79,36 @@ pub(super) fn effect(plan: &Destructive) -> Vec<String> {
     lines
 }
 
+/// What a rollback leaves alone, because clients of a tree may expect all of it to go back.
+pub(super) async fn children(runner: &impl Runner, plan: &Destructive) -> Option<String> {
+    if !matches!(plan.action, DestructiveAction::Rollback(_)) {
+        return None;
+    }
+    let name = &plan.dataset.name;
+    let listed = runner.run(Query::DatasetList).await;
+    let Ok(datasets) = dataset::list(listed.capture()) else {
+        return Some(format!("Datasets below {name} are not rolled back."));
+    };
+    let below = datasets
+        .keys()
+        .filter(|other| in_subtree(other, name) && *other != name);
+    let below: Vec<_> = below.map(String::as_str).collect();
+    let (shown, more) = below.split_at(below.len().min(5));
+    let shown = shown.join(", ");
+    match (below.is_empty(), more.len()) {
+        (true, _) => None,
+        (_, 0) => Some(format!(
+            "Not rolled back, because they are datasets of their own: {shown}."
+        )),
+        (_, more) => Some(format!(
+            "Not rolled back, because they are datasets of their own: {shown} and {more} more."
+        )),
+    }
+}
+
 pub(super) fn explain(plan: &Destructive) -> String {
     match plan.action {
-        DestructiveAction::Rollback(_) => "Data written after the selected snapshot will be lost. Open files may still see the old contents.".into(),
+        DestructiveAction::Rollback(_) => "Data written after the selected snapshot will be lost. Open files may still see the old contents. To keep the present data, restore single files or clone the snapshot instead.".into(),
         _ => "The listed data will be permanently removed. Review all affected names before applying.".into(),
     }
 }

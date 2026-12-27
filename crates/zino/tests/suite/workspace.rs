@@ -1340,6 +1340,19 @@ async fn the_dashboard_says_how_many_disks_may_fail() {
     );
 }
 
+#[tokio::test]
+async fn a_rollback_names_the_children_that_stay_and_the_safer_ways() {
+    let site = Site::open().await;
+    assert!(site.nas.by_hand("snapshot -- demo-media/library@kept"));
+    let form = "action=rollback&name=demo-media/library@kept";
+    let (status, page) = site.post("/changes/destructive", form).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    let children =
+        "Not rolled back, because they are datasets of their own: demo-media/library/audiobooks, ";
+    assert!(page.contains(children), "{page}");
+    assert!(page.contains("restore single files or clone the snapshot instead"));
+}
+
 /// Each line of the list, without its markup.
 fn attention(page: &str) -> Vec<String> {
     let lines = page.split("data-problem>").skip(1);
