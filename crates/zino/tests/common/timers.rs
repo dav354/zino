@@ -198,6 +198,8 @@ pub enum Outcome {
     Nothing,
     /// The timer is enabled, but does not start.
     Half,
+    /// It works, but takes 20 seconds.
+    Late,
 }
 
 pub struct Timers {
@@ -262,7 +264,7 @@ impl Timers {
         let args: Vec<_> = args.iter().map(String::as_str).collect();
         match args[..] {
             ["enable", "--now", "--", timer] => {
-                let active = outcome == Outcome::Works;
+                let active = outcome != Outcome::Half;
                 self.switches.insert(timer.into(), [true, active]);
                 active
             }

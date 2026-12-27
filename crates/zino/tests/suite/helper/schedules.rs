@@ -1,6 +1,7 @@
 //! Changes of timers through the real socket of the helper.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::UnixStream;
@@ -15,11 +16,26 @@ use zino_core::schedule::timer::{
 };
 use zino_helper::{Root, ScheduleOp, ScheduleRequest, Write};
 
-const WEEKLY: &str = "zfs-scrub-weekly@tank.timer";
 const MONTHLY: &str = "zfs-scrub-monthly@tank.timer";
-const PROPERTY: &str = "org.debian:periodic-scrub";
+
+fn weekly(job: Job) -> String {
+    job.timer(Weekly, "tank")
+}
+
+fn monthly(job: Job) -> String {
+    job.timer(Monthly, "tank")
+}
+
+/// Without a value the cron job scrubs every pool, but trims only some.
+fn to_cron(job: Job) -> &'static str {
+    match job {
+        Job::Scrub => "inherit",
+        Job::Trim => "set",
+    }
+}
 
 struct Served {
+    job: Job,
     root: Arc<Fake>,
     scratch: Scratch,
     log: Arc<Mutex<Vec<String>>>,
@@ -39,6 +55,15 @@ fn allowed() -> Grants {
 }
 
 fn serve(grants: Grants, read_only: bool, change: impl FnOnce(&mut Timers)) -> Served {
+    serve_for(Job::Scrub, grants, read_only, change)
+}
+
+fn serve_for(
+    job: Job,
+    grants: Grants,
+    read_only: bool,
+    change: impl FnOnce(&mut Timers),
+) -> Served {
     let root = Fake::new(&["idle"]);
     let mut timers = Timers::new("tank");
     change(&mut timers);
@@ -61,6 +86,7 @@ fn serve(grants: Grants, read_only: bool, change: impl FnOnce(&mut Timers)) -> S
         helper::serve(&*serving, &listen, listener, stopped, write).await;
     });
     Served {
+        job,
         root,
         scratch,
         log,
@@ -88,7 +114,7 @@ impl Served {
                 Ok(files.read(&job.carrier("tank")).unwrap())
             }),
         };
-        TimerPlan::inspect(&readings, Job::Scrub, "tank", wanted)
+        TimerPlan::inspect(&readings, self.job, "tank", wanted)
     }
 
     async fn apply(&self, plan: &TimerPlan) -> (Option<Reason>, Vec<String>) {
@@ -118,7 +144,7 @@ impl Served {
         self.with(|timers| {
             let on = timers.switches.iter().filter(|(_, switch)| **switch == ON);
             let on = on.map(|(name, _)| name.clone()).collect();
-            let disabled = timers.properties.get(PROPERTY);
+            let disabled = timers.properties.get(self.job.property());
             (on, disabled.is_none_or(|value| value != "disable"))
         })
     }
@@ -131,79 +157,95 @@ impl Served {
 
 #[tokio::test]
 async fn a_timer_takes_over_from_cron_and_gives_back() {
-    let served = serve(allowed(), false, |_| {});
-    let plan = served.plan(every(Monthly)).await;
-    assert_eq!(served.apply(&plan).await, (None, vec![]));
-    assert_eq!(served.state(), (vec![MONTHLY.into()], false));
-    // The first request again: the host is no longer as the review showed it.
-    assert_eq!(served.apply(&plan).await, (Some(Reason::Stale), vec![]));
+    for job in JOBS {
+        let served = serve_for(job, allowed(), false, |_| {});
+        let plan = served.plan(every(Monthly)).await;
+        assert_eq!(served.apply(&plan).await, (None, vec![]));
+        assert_eq!(served.state(), (vec![monthly(job)], false));
+        // The first request again: the host is no longer as the review showed it.
+        assert_eq!(served.apply(&plan).await, (Some(Reason::Stale), vec![]));
 
-    let weekly = served.plan(every(Weekly)).await;
-    assert_eq!(served.apply(&weekly).await, (None, vec![]));
-    assert_eq!(served.state(), (vec![WEEKLY.into()], false));
+        let plan = served.plan(every(Weekly)).await;
+        assert_eq!(served.apply(&plan).await, (None, vec![]));
+        assert_eq!(served.state(), (vec![weekly(job)], false));
 
-    let back = served.plan(Wanted::Cron).await;
-    assert_eq!(served.apply(&back).await, (None, vec![]));
-    assert_eq!(served.state(), (vec![], true));
-    assert_eq!(
-        served.verbs(),
-        ["enable", "set", "enable", "disable", "inherit", "disable"]
-    );
-    let log = served.log.lock().unwrap().join("\n");
-    let line = "person=ada op=schedules.timer pool=tank job=scrub wanted=at:*-*-01\\x2000:00:00 result=done";
-    assert!(log.contains(line), "{log}");
+        let back = served.plan(Wanted::Cron).await;
+        assert_eq!(served.apply(&back).await, (None, vec![]));
+        assert_eq!(served.state(), (vec![], true));
+        assert_eq!(
+            served.verbs(),
+            [
+                "enable",
+                "set",
+                "enable",
+                "disable",
+                to_cron(job),
+                "disable"
+            ]
+        );
+        let log = served.log.lock().unwrap().join("\n");
+        let line = format!(
+            "person=ada op=schedules.timer pool=tank job={} wanted=at:*-*-01\\x2000:00:00 result=done",
+            job.name()
+        );
+        assert!(log.contains(&line), "{log}");
+    }
 }
 
 /// Whichever step fails, the pool keeps at least the schedule that it had.
 #[tokio::test]
 async fn a_failure_never_leaves_a_pool_without_a_schedule() {
     use Outcome::{Half, Nothing, Works};
-    let set = format!("/usr/sbin/zfs set -- {PROPERTY}=disable tank");
-    let disable = format!("/usr/bin/systemctl disable --now -- {WEEKLY}");
-    let enable = format!("/usr/bin/systemctl enable --now -- {MONTHLY}");
-    let (refused, unfinished) = (Reason::ScheduleRefused, Reason::ScheduleUnfinished);
-    let (weekly, both) = (vec![WEEKLY.to_owned()], vec![MONTHLY.into(), WEEKLY.into()]);
-    for (outcomes, reason, left, on) in [
-        (
-            vec![Nothing],
-            refused,
-            vec![&enable, &disable, &set],
-            weekly.clone(),
-        ),
-        // The timer that is half on goes off again.
-        (vec![Half], refused, vec![&enable, &disable, &set], weekly),
-        (vec![Works, Nothing], unfinished, vec![&disable, &set], both),
-        (
-            vec![Works, Works, Nothing],
-            unfinished,
-            vec![&set],
-            vec![MONTHLY.into()],
-        ),
-    ] {
-        let served = serve(allowed(), false, |timers| {
-            timers.switches.insert(WEEKLY.into(), ON);
-            timers.outcomes = outcomes.clone().into();
-        });
-        let plan = served.plan(every(Monthly)).await;
-        let left: Vec<_> = left.into_iter().cloned().collect();
-        assert_eq!(served.apply(&plan).await, (Some(reason), left));
-        assert_eq!(served.state(), (on, true), "{outcomes:?}");
-        // The same choice finishes the rest.
-        let again = served.plan(every(Monthly)).await;
-        assert_eq!(served.apply(&again).await, (None, vec![]));
-        assert_eq!(served.state(), (vec![MONTHLY.into()], false));
-    }
+    for job in JOBS {
+        let set = format!("/usr/sbin/zfs set -- {}=disable tank", job.property());
+        let disable = format!("/usr/bin/systemctl disable --now -- {}", weekly(job));
+        let enable = format!("/usr/bin/systemctl enable --now -- {}", monthly(job));
+        let (refused, unfinished) = (Reason::ScheduleRefused, Reason::ScheduleUnfinished);
+        let (former, both) = (vec![weekly(job)], vec![monthly(job), weekly(job)]);
+        for (outcomes, reason, left, on) in [
+            (
+                vec![Nothing],
+                refused,
+                vec![&enable, &disable, &set],
+                former.clone(),
+            ),
+            // The timer that is half on goes off again.
+            (vec![Half], refused, vec![&enable, &disable, &set], former),
+            (vec![Works, Nothing], unfinished, vec![&disable, &set], both),
+            (
+                vec![Works, Works, Nothing],
+                unfinished,
+                vec![&set],
+                vec![monthly(job)],
+            ),
+        ] {
+            let served = serve_for(job, allowed(), false, |timers| {
+                timers.switches.insert(weekly(job), ON);
+                timers.outcomes = outcomes.clone().into();
+            });
+            let plan = served.plan(every(Monthly)).await;
+            let left: Vec<_> = left.into_iter().cloned().collect();
+            assert_eq!(served.apply(&plan).await, (Some(reason), left));
+            assert_eq!(served.state(), (on, true), "{outcomes:?}");
+            // The same choice finishes the rest.
+            let again = served.plan(every(Monthly)).await;
+            assert_eq!(served.apply(&again).await, (None, vec![]));
+            assert_eq!(served.state(), (vec![monthly(job)], false));
+        }
 
-    // Back to cron: if the property does not change, the timer stays.
-    let served = serve(allowed(), false, |timers| {
-        timers.switches.insert(MONTHLY.into(), ON);
-        timers.properties.insert(PROPERTY.into(), "disable".into());
-        timers.outcomes = vec![Nothing].into();
-    });
-    let plan = served.plan(Wanted::Cron).await;
-    assert_eq!(served.apply(&plan).await.0, Some(refused));
-    assert_eq!(served.state(), (vec![MONTHLY.into()], false));
-    assert_eq!(served.verbs(), ["inherit"]);
+        // Back to cron: if the property does not change, the timer stays.
+        let served = serve_for(job, allowed(), false, |timers| {
+            timers.switches.insert(monthly(job), ON);
+            timers
+                .properties
+                .insert(job.property().into(), "disable".into());
+            timers.outcomes = vec![Nothing].into();
+        });
+        let plan = served.plan(Wanted::Cron).await;
+        assert_eq!(served.apply(&plan).await.0, Some(refused));
+        assert_eq!(served.state(), (vec![monthly(job)], false));
+        assert_eq!(served.verbs(), [to_cron(job)]);
+    }
 }
 
 #[tokio::test]
@@ -283,18 +325,17 @@ async fn a_forged_request_changes_no_schedule() {
 /// Cron can start again at any time, so a stopped one counts.
 #[tokio::test]
 async fn a_stopped_cron_does_not_come_back_to_the_pool() {
-    for (wanted, on) in [
-        (Wanted::Off, vec![]),
-        (every(Monthly), vec![MONTHLY.to_owned()]),
-    ] {
-        let served = serve(allowed(), false, |timers| timers.cron_runs = false);
-        let plan = served.plan(wanted).await;
-        assert_eq!(served.apply(&plan).await, (None, vec![]));
-        served.with(|timers| timers.cron_runs = true);
-        assert_eq!(served.state(), (on, false));
-        // Without cron the pool cannot go to it.
-        served.with(|timers| timers.cron_runs = false);
-        assert_eq!(served.inspect(Wanted::Cron).await, Err(Refused::NoCron));
+    for job in JOBS {
+        for (wanted, on) in [(Wanted::Off, vec![]), (every(Monthly), vec![monthly(job)])] {
+            let served = serve_for(job, allowed(), false, |timers| timers.cron_runs = false);
+            let plan = served.plan(wanted).await;
+            assert_eq!(served.apply(&plan).await, (None, vec![]));
+            served.with(|timers| timers.cron_runs = true);
+            assert_eq!(served.state(), (on, false));
+            // Without cron the pool cannot go to it.
+            served.with(|timers| timers.cron_runs = false);
+            assert_eq!(served.inspect(Wanted::Cron).await, Err(Refused::NoCron));
+        }
     }
 }
 
@@ -335,7 +376,7 @@ const SUNDAY: &str = "Sun *-*-08..14 00:24:00";
 
 impl Served {
     fn own(&self) -> Option<String> {
-        std::fs::read_to_string(self.with(|timers| timers.units.own(MONTHLY))).ok()
+        std::fs::read_to_string(self.with(|timers| timers.units.own(&monthly(self.job)))).ok()
     }
 
     /// Everything that is there under `/etc/systemd/system`.
@@ -357,128 +398,134 @@ fn file(time: &str) -> String {
 
 #[tokio::test]
 async fn a_time_of_its_own_comes_changes_and_goes() {
-    let served = serve(allowed(), false, |_| {});
-    assert_eq!(served.set(at(SATURDAY)).await, (None, vec![]));
-    assert_eq!(served.own(), Some(file(SATURDAY)));
-    assert_eq!(served.state(), (vec![MONTHLY.into()], false));
-    assert_eq!(served.set(at(SUNDAY)).await, (None, vec![]));
-    assert_eq!(served.own(), Some(file(SUNDAY)));
-    assert_eq!(served.set(every(Weekly)).await, (None, vec![]));
-    assert_eq!(served.state().0, [WEEKLY]);
-    assert_eq!(served.leftovers(), 0);
-    assert_eq!(served.set(at(SATURDAY)).await, (None, vec![]));
-    assert_eq!(served.set(every(Monthly)).await, (None, vec![]));
-    assert_eq!(
-        (served.own(), served.state().0),
-        (None, vec![MONTHLY.into()])
-    );
-    assert_eq!(served.set(at(SATURDAY)).await, (None, vec![]));
-    assert_eq!(served.set(Wanted::Off).await, (None, vec![]));
-    assert_eq!((served.leftovers(), served.state()), (0, (vec![], false)));
-    let first = ["daemon-reload", "enable", "set", "daemon-reload"];
-    assert_eq!(served.verbs()[..4], first);
+    for job in JOBS {
+        let served = serve_for(job, allowed(), false, |_| {});
+        assert_eq!(served.set(at(SATURDAY)).await, (None, vec![]));
+        assert_eq!(served.own(), Some(file(SATURDAY)));
+        assert_eq!(served.state(), (vec![monthly(job)], false));
+        assert_eq!(served.set(at(SUNDAY)).await, (None, vec![]));
+        assert_eq!(served.own(), Some(file(SUNDAY)));
+        assert_eq!(served.set(every(Weekly)).await, (None, vec![]));
+        assert_eq!(served.state().0, [weekly(job)]);
+        assert_eq!(served.leftovers(), 0);
+        assert_eq!(served.set(at(SATURDAY)).await, (None, vec![]));
+        assert_eq!(served.set(every(Monthly)).await, (None, vec![]));
+        assert_eq!((served.own(), served.state().0), (None, vec![monthly(job)]));
+        assert_eq!(served.set(at(SATURDAY)).await, (None, vec![]));
+        assert_eq!(served.set(Wanted::Off).await, (None, vec![]));
+        assert_eq!((served.leftovers(), served.state()), (0, (vec![], false)));
+        let first = ["daemon-reload", "enable", "set", "daemon-reload"];
+        assert_eq!(served.verbs()[..4], first);
+    }
 }
 
 /// Whichever step does not work, the former schedule stays or is named as unfinished.
 #[tokio::test]
 async fn a_time_that_fails_goes_back() {
     use Outcome::{Half, Nothing, Works};
-    let (refused, unfinished) = (Reason::ScheduleRefused, Reason::ScheduleUnfinished);
-    for (outcomes, reason, own, on) in [
-        (vec![Nothing], refused, None, vec![WEEKLY.to_owned()]),
-        (vec![Works, Nothing], refused, None, vec![WEEKLY.into()]),
-        (vec![Works, Half], refused, None, vec![WEEKLY.into()]),
-        (
-            vec![Works, Works, Nothing],
-            unfinished,
-            Some(file(SATURDAY)),
-            vec![MONTHLY.into(), WEEKLY.into()],
-        ),
-    ] {
-        let served = serve(allowed(), false, |timers| {
-            timers.switches.insert(WEEKLY.into(), ON);
-            timers.outcomes = outcomes.clone().into();
-        });
-        let (why, left) = served.set(at(SATURDAY)).await;
-        assert_eq!(why, Some(reason), "{outcomes:?}");
-        assert!(!left.is_empty());
-        assert_eq!((served.own(), served.state().0), (own, on), "{outcomes:?}");
-        assert_eq!(served.set(at(SATURDAY)).await, (None, vec![]));
-        assert_eq!(served.state(), (vec![MONTHLY.into()], false));
+    for job in JOBS {
+        let (refused, unfinished) = (Reason::ScheduleRefused, Reason::ScheduleUnfinished);
+        for (outcomes, reason, own, on) in [
+            (vec![Nothing], refused, None, vec![weekly(job)]),
+            (vec![Works, Nothing], refused, None, vec![weekly(job)]),
+            (vec![Works, Half], refused, None, vec![weekly(job)]),
+            (
+                vec![Works, Works, Nothing],
+                unfinished,
+                Some(file(SATURDAY)),
+                vec![monthly(job), weekly(job)],
+            ),
+        ] {
+            let served = serve_for(job, allowed(), false, |timers| {
+                timers.switches.insert(weekly(job), ON);
+                timers.outcomes = outcomes.clone().into();
+            });
+            let (why, left) = served.set(at(SATURDAY)).await;
+            assert_eq!(why, Some(reason), "{outcomes:?}");
+            assert!(!left.is_empty());
+            assert_eq!((served.own(), served.state().0), (own, on), "{outcomes:?}");
+            assert_eq!(served.set(at(SATURDAY)).await, (None, vec![]));
+            assert_eq!(served.state(), (vec![monthly(job)], false));
+        }
+
+        // Another time that systemd does not read brings the former one back.
+        let served = serve_for(job, allowed(), false, |_| {});
+        served.set(at(SATURDAY)).await;
+        served.with(|timers| timers.outcomes = vec![Nothing].into());
+        let (why, left) = served.set(at(SUNDAY)).await;
+        assert_eq!(why, Some(refused));
+        let path = job.own_file("tank");
+        let line =
+            format!("{path} with OnCalendar={SUNDAY}, then /usr/bin/systemctl daemon-reload");
+        assert_eq!(left, [line]);
+        assert_eq!(served.own(), Some(file(SATURDAY)));
+
+        // Others can change the directory, so nothing starts.
+        let dir = served.with(|timers| timers.units.dir.clone());
+        let plan = served.plan(at(SUNDAY)).await;
+        let mode = std::os::unix::fs::PermissionsExt::from_mode;
+        std::fs::set_permissions(&dir, mode(0o777)).unwrap();
+        assert_eq!(served.apply(&plan).await.0, Some(Reason::StatusFailed));
+        assert_eq!(served.own(), Some(file(SATURDAY)));
     }
-
-    // Another time that systemd does not read brings the former one back.
-    let served = serve(allowed(), false, |_| {});
-    served.set(at(SATURDAY)).await;
-    served.with(|timers| timers.outcomes = vec![Nothing].into());
-    let (why, left) = served.set(at(SUNDAY)).await;
-    assert_eq!(why, Some(refused));
-    let path = Job::Scrub.own_file("tank");
-    let line = format!("{path} with OnCalendar={SUNDAY}, then /usr/bin/systemctl daemon-reload");
-    assert_eq!(left, [line]);
-    assert_eq!(served.own(), Some(file(SATURDAY)));
-
-    // Others can change the directory, so nothing starts.
-    let dir = served.with(|timers| timers.units.dir.clone());
-    let plan = served.plan(at(SUNDAY)).await;
-    let mode = std::os::unix::fs::PermissionsExt::from_mode;
-    std::fs::set_permissions(&dir, mode(0o777)).unwrap();
-    assert_eq!(served.apply(&plan).await.0, Some(Reason::StatusFailed));
-    assert_eq!(served.own(), Some(file(SATURDAY)));
 }
 
 #[tokio::test]
 async fn a_file_changed_by_hand_is_never_replaced() {
-    let served = serve(allowed(), false, |_| {});
-    served.set(at(SATURDAY)).await;
-    let plan = served.plan(at(SUNDAY)).await;
-    let mine = format!("{}Persistent=false\n", file(SATURDAY));
-    let path = served.with(|timers| timers.units.own(MONTHLY));
-    std::fs::write(&path, &mine).unwrap();
-    assert_eq!(served.apply(&plan).await.0, Some(Reason::ForeignFile));
-    assert_eq!(served.inspect(at(SUNDAY)).await, Err(Refused::Foreign));
-    assert_eq!(served.set(Wanted::Off).await, (None, vec![]));
-    assert_eq!(served.state().0, [""; 0]);
-    assert_eq!(served.set(every(Weekly)).await, (None, vec![]));
-    assert_eq!(served.own(), Some(mine));
+    for job in JOBS {
+        let served = serve_for(job, allowed(), false, |_| {});
+        served.set(at(SATURDAY)).await;
+        let plan = served.plan(at(SUNDAY)).await;
+        let mine = format!("{}Persistent=false\n", file(SATURDAY));
+        let path = served.with(|timers| timers.units.own(&monthly(job)));
+        std::fs::write(&path, &mine).unwrap();
+        assert_eq!(served.apply(&plan).await.0, Some(Reason::ForeignFile));
+        assert_eq!(served.inspect(at(SUNDAY)).await, Err(Refused::Foreign));
+        assert_eq!(served.set(Wanted::Off).await, (None, vec![]));
+        assert_eq!(served.state().0, [""; 0]);
+        assert_eq!(served.set(every(Weekly)).await, (None, vec![]));
+        assert_eq!(served.own(), Some(mine));
+    }
 }
 
 /// The state that a killed helper leaves after each part of its work.
 #[tokio::test]
 async fn the_next_request_finishes_or_removes_what_a_killed_helper_left() {
-    let left = |served: &Served, stage: usize| {
-        served.with(|timers| {
-            let own = timers.units.own(MONTHLY);
-            std::fs::create_dir(own.parent().unwrap()).unwrap();
-            if stage > 0 {
-                let name = if stage == 1 {
-                    ".zino.conf.new"
-                } else {
-                    "zino.conf"
+    for job in JOBS {
+        let left = |served: &Served, stage: usize| {
+            served.with(|timers| {
+                let own = timers.units.own(&monthly(job));
+                std::fs::create_dir(own.parent().unwrap()).unwrap();
+                if stage > 0 {
+                    let name = if stage == 1 {
+                        ".zino.conf.new"
+                    } else {
+                        "zino.conf"
+                    };
+                    std::fs::write(own.with_file_name(name), file(SATURDAY)).unwrap();
+                }
+                if stage > 2 {
+                    timers.units.reload();
+                }
+                if stage > 3 {
+                    timers.switches.insert(monthly(job), ON);
+                }
+            });
+        };
+        for stage in 0..=4 {
+            for wanted in [at(SATURDAY), Wanted::Off, every(Weekly)] {
+                let served = serve_for(job, allowed(), false, |_| {});
+                left(&served, stage);
+                assert_eq!(served.set(wanted.clone()).await, (None, vec![]), "{stage}");
+                let (on, own) = match wanted == at(SATURDAY) {
+                    true => (vec![monthly(job)], Some(file(SATURDAY))),
+                    false if wanted == Wanted::Off => (vec![], None),
+                    false => (vec![weekly(job)], None),
                 };
-                std::fs::write(own.with_file_name(name), file(SATURDAY)).unwrap();
+                assert_eq!(served.state().0, on, "{stage} {wanted:?}");
+                assert_eq!(served.leftovers(), usize::from(own.is_some()));
+                assert_eq!(served.own(), own);
             }
-            if stage > 2 {
-                timers.units.reload();
-            }
-            if stage > 3 {
-                timers.switches.insert(MONTHLY.into(), ON);
-            }
-        });
-    };
-    for stage in 0..=4 {
-        for wanted in [at(SATURDAY), Wanted::Off, every(Weekly)] {
-            let served = serve(allowed(), false, |_| {});
-            left(&served, stage);
-            assert_eq!(served.set(wanted.clone()).await, (None, vec![]), "{stage}");
-            let (on, own) = match wanted == at(SATURDAY) {
-                true => (vec![MONTHLY], Some(file(SATURDAY))),
-                false if wanted == Wanted::Off => (vec![], None),
-                false => (vec![WEEKLY], None),
-            };
-            assert_eq!(served.state().0, on, "{stage} {wanted:?}");
-            assert_eq!(served.leftovers(), usize::from(own.is_some()));
-            assert_eq!(served.own(), own);
         }
     }
 }
@@ -517,4 +564,52 @@ async fn a_hostile_time_never_reaches_a_unit() {
     assert_eq!((served.verbs(), served.leftovers()), (vec![], 0));
     assert_eq!(served.raw(&good).await, json!(null));
     assert_eq!(served.own(), Some(file(SATURDAY)));
+}
+
+/// After 20 seconds no further step starts, and the pool keeps a schedule.
+#[tokio::test]
+async fn a_slow_host_gets_no_further_step() {
+    use Outcome::{Late, Works};
+    for job in JOBS {
+        for (outcomes, reason, on) in [
+            // The second step has not begun, so the first one goes back.
+            (vec![Late], Reason::ScheduleRefused, vec![weekly(job)]),
+            // The former timer is off already.
+            (
+                vec![Works, Works, Late],
+                Reason::ScheduleUnfinished,
+                vec![monthly(job)],
+            ),
+        ] {
+            let served = serve_for(job, allowed(), false, |timers| {
+                timers.switches.insert(weekly(job), ON);
+                timers.outcomes = outcomes.into();
+            });
+            let (why, left) = served.set(at(SATURDAY)).await;
+            assert_eq!(why, Some(reason));
+            assert_eq!(served.state(), (on, true));
+            let last = format!("/usr/sbin/zfs set -- {}=disable tank", job.property());
+            assert_eq!(left.last(), Some(&last));
+        }
+    }
+}
+
+#[tokio::test]
+async fn nothing_starts_for_a_client_that_hung_up() {
+    for job in JOBS {
+        let served = serve_for(job, allowed(), false, |_| {});
+        let plan = served.plan(at(SATURDAY)).await;
+        let request = ScheduleRequest::new(ScheduleOp::Timer(Box::new(plan)));
+        let line = format!("{}\n", serde_json::to_string(&request).unwrap());
+        let socket = served.scratch.listen(own_uid()).socket;
+        let mut stream = UnixStream::connect(socket).await.unwrap();
+        stream.write_all(line.as_bytes()).await.unwrap();
+        drop(stream);
+        while served.log.lock().unwrap().is_empty() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        let log = served.log.lock().unwrap().join("\n");
+        assert!(log.contains("result=not_allowed"), "{log}");
+        assert_eq!((served.verbs(), served.leftovers()), (vec![], 0));
+    }
 }

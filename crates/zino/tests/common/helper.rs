@@ -12,7 +12,7 @@ use tokio::sync::oneshot;
 use super::exports::Exports;
 use super::module::Module;
 use super::samba::{INCLUDING, Samba};
-use super::timers::Timers;
+use super::timers::{Outcome, Timers};
 use super::{ok, stage};
 use zino_core::acl::Permissions;
 use zino_core::change::{Owner, Passphrase};
@@ -231,7 +231,18 @@ impl Root for Fake {
 
     async fn systemctl(&self, args: Vec<String>, _: &Writing) -> bool {
         self.commands.lock().unwrap().push(args.clone());
-        self.timers.lock().unwrap().as_mut().unwrap().run(&args)
+        let (late, worked) = {
+            let mut timers = self.timers.lock().unwrap();
+            let timers = timers.as_mut().unwrap();
+            let late = timers.outcomes.front() == Some(&Outcome::Late);
+            (late, timers.run(&args))
+        };
+        if late {
+            tokio::time::pause();
+            tokio::time::advance(Duration::from_secs(20)).await;
+            tokio::time::resume();
+        }
+        worked
     }
 
     async fn share_files(&self) -> Files {
