@@ -283,6 +283,40 @@ async fn one_menu_offers_what_a_pool_can_have() {
 }
 
 #[tokio::test]
+async fn the_result_and_the_task_name_the_old_and_the_new_schedule() {
+    let site = Site::open().await;
+    for (when, way, after) in [
+        (
+            "Sat%2003:00",
+            "from Debian&#39;s cron job to Sat 03:00",
+            "shows the next run",
+        ),
+        ("off", "from Sat 03:00 to off", "no cron job of Debian"),
+        (
+            "cron",
+            "from off to Debian&#39;s cron job",
+            "Cron does not say",
+        ),
+    ] {
+        let (_, page) = review(&site, "scrub", "demo-media", when).await;
+        let (_, page) = apply(&site, &page).await;
+        assert!(
+            page.contains(&format!("The schedule went {way}.")),
+            "{page}"
+        );
+        assert!(page.contains(after), "{when}: {page}");
+        let (_, page) = site.get("/").await;
+        let entry = format!("Change scrub schedule {way}");
+        assert!(page.contains(&entry), "{page}");
+    }
+    site.fail("enable --now");
+    let (_, page) = review(&site, "scrub", "demo-media", "weekly").await;
+    let (_, page) = apply(&site, &page).await;
+    let way = "The change was from Debian&#39;s cron job to weekly.";
+    assert!(page.contains(way), "{page}");
+}
+
+#[tokio::test]
 async fn a_new_pool_can_be_chosen_at_once() {
     let site = Site::open().await;
     site.get("/schedules").await;

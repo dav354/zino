@@ -402,7 +402,9 @@ async fn run<R: Runner, V: Verifier>(
         Job::Scrub => "change scrub schedule",
         Job::Trim => "change TRIM schedule",
     };
-    let operation = app.hub.begin(label, &plan.pool, person, None);
+    let way = view::way(&plan);
+    let entry = format!("{label} {way}");
+    let operation = app.hub.begin(&entry, &plan.pool, person, None);
     let mut applied = workflow::apply(&plan, &app.runner, &session.socket, person, None).await;
     app.forget_schedules().await;
     let result = applied.result.as_ref();
@@ -413,10 +415,14 @@ async fn run<R: Runner, V: Verifier>(
     match applied.result {
         Ok(()) => {
             outcome.heading = format!("Done: {label}");
-            outcome.message = Some(
-                "Zino read every step back from the host. The page of the pool shows the next run."
-                    .into(),
-            );
+            let after = match plan.wanted {
+                Wanted::At(_) => "The page of the pool shows the next run.",
+                Wanted::Cron => "Cron does not say when the next run is.",
+                Wanted::Off => "No timer of OpenZFS and no cron job of Debian does this now.",
+            };
+            outcome.message = Some(format!(
+                "The schedule went {way}. Zino read every step back from the host. {after}"
+            ));
             app.outcome(&session.visit, StatusCode::OK, outcome).await
         }
         Err(Problem::Changed(None) | Problem::Helper(Reason::Stale)) => {
@@ -425,6 +431,7 @@ async fn run<R: Runner, V: Verifier>(
         }
         Err(problem) => {
             outcome.heading = format!("Not done: {label}");
+            outcome.message = Some(format!("The change was {way}."));
             if let Some(Payload::Refused(left)) = applied.evidence.pop() {
                 outcome.state_title = "What is left";
                 outcome.state = left;

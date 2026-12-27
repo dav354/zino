@@ -16,7 +16,9 @@ use super::{Frame, Moment, href, icon, page, unreadable};
 use crate::workflow::schedules::{CRON as CRON_WORD, OFF, text};
 use zino_core::discovery::Discovery;
 use zino_core::maintenance::valid_pool_name;
-use zino_core::schedule::timer::{self, ByCron, Found, INTERVALS, Interval, Job, Own, Wanted};
+use zino_core::schedule::timer::{
+    self, ByCron, Found, INTERVALS, Interval, Job, Own, TimerPlan, Wanted,
+};
 use zino_core::schedule::{CRON, Schedule, Schedules, Source, State, Target, Work};
 use zino_core::task::Facts;
 
@@ -353,6 +355,17 @@ fn short(job: Job, wanted: &Wanted) -> String {
         .map(Interval::name)
         .or(preset.map(|(text, ..)| text));
     short.unwrap_or(full).into()
+}
+
+/// What a change does, e.g. `from off to Sat 03:00`.
+pub(crate) fn way(plan: &TimerPlan) -> String {
+    let name = |wanted: &Wanted| match wanted {
+        Wanted::Cron => "Debian's cron job".into(),
+        wanted => short(plan.job, wanted),
+    };
+    let before = plan.found.current(plan.job);
+    let before = before.map_or("an unclear state".into(), |wanted| name(&wanted));
+    format!("from {before} to {}", name(&plan.wanted))
 }
 
 pub(crate) struct TimerForm {
