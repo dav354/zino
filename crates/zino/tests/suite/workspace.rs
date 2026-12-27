@@ -189,6 +189,10 @@ async fn pages_need_no_inline_styles_or_scripts() {
     for uri in [
         "/",
         "/history",
+        "/host",
+        "/schedules",
+        "/shares",
+        "/shares/add",
         "/pools/demo-backup",
         "/datasets/demo-media/photos",
         "/datasets/demo-media/photos?tab=snapshots",

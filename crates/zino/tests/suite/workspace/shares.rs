@@ -2,7 +2,7 @@
 
 use axum::http::StatusCode;
 
-use super::{Site, lab};
+use super::{Site, between, lab};
 use crate::common::nas::Trouble;
 use crate::common::router::{plan_id, reason, session, text};
 use zino_core::query::Query;
@@ -59,7 +59,9 @@ async fn shares_name_their_origin_access_and_state() {
             "demo-media/projects|10.20.0.15 (write)|/etc/exports|Not active",
         ),
     ] {
-        assert_eq!(row(path)[1..].join("|"), rest, "{path}");
+        // The last cell has the buttons.
+        let row = row(path);
+        assert_eq!(row[1..row.len() - 1].join("|"), rest, "{path}");
     }
     assert_eq!(rows.len(), 7);
     // What needs attention comes first.
@@ -76,6 +78,8 @@ pub(super) fn cells(row: &str) -> Vec<String> {
     let cells = row.split("<td").skip(1).map(|cell| {
         let cell = cell.split_once('>').unwrap().1;
         let cell = cell.split("</td>").next().unwrap();
+        // The addresses have a test of their own.
+        let cell = cell.split(r#"<code class="address""#).next().unwrap();
         let text = cell.split('<').map(|part| part.rsplit('>').next().unwrap());
         text.collect::<String>().trim().to_owned()
     });
@@ -317,6 +321,31 @@ async fn a_filesystem_that_keeps_its_programs_is_not_exported() {
     assert!(page.contains("no share changed"), "{page}");
     assert_eq!(site.exported(), before);
     assert!(site.drafts().await);
+}
+
+#[tokio::test]
+async fn a_share_names_its_addresses_and_can_be_added_from_the_page_of_all() {
+    let site = Site::open().await;
+    let (_, page) = site.get("/shares").await;
+    let page = page.replace("<wbr />", "");
+    let host = between(&page, r#"<span class="host">"#, "</span>");
+    let address = |at: String| {
+        let found = page.split(r#"<code class="address""#).any(|part| {
+            let text = part.split('>').nth(1).unwrap_or_default();
+            text.split('<').next().unwrap().trim() == at
+        });
+        assert!(found, "{at}: {page}");
+    };
+    address(format!(r"\\{host}\photos"));
+    address(format!("smb://{host}/photos"));
+    address(format!("{host}:/srv/media/library/films"));
+    assert!(page.contains(r#"href="/shares/add""#));
+    let (status, form) = site.get("/shares/add").await;
+    assert_eq!(status, StatusCode::OK);
+    let downloads = r#"<option value="demo-media/downloads">"#;
+    assert!(form.contains(downloads) && form.contains(r#"formaction="/shares/export""#));
+    // Nobody can share what is not mounted.
+    assert!(!form.contains(r#"value="demo-media/private""#), "{form}");
 }
 
 #[tokio::test]
@@ -635,8 +664,8 @@ async fn an_export_of_another_file_is_taken_over_once_it_is_gone() {
         .get("/datasets/demo-media/library/films?tab=sharing")
         .await;
     assert!(page.contains("Take over") && page.contains(form), "{page}");
-    // The overview cannot tell which datasets the helper may change.
-    assert!(!site.get("/shares").await.1.contains("Take over"));
+    let (_, all) = site.get("/shares").await;
+    assert!(all.contains("Take over") && all.contains(form), "{all}");
 
     let (_, page) = site.get(form).await;
     for part in [

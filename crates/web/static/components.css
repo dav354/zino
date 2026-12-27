@@ -222,6 +222,11 @@ tbody tr:hover {
 [data-property] .num {
   text-align: left;
 }
+/* A table wider than the page scrolls alone, with the hidden texts in it. */
+.scroll {
+  position: relative;
+  overflow-x: auto;
+}
 table + table {
   margin-top: 1rem;
 }
@@ -1065,8 +1070,14 @@ dialog::backdrop {
   }
 }
 @media (max-width: 48rem) {
+  .draft {
+    margin-inline: -0.75rem;
+    padding-inline: 0.75rem;
+  }
   main table:not(.strip table) {
     display: block;
+    /* Holds its hidden texts, which would widen the page. */
+    position: relative;
     overflow-x: auto;
     white-space: nowrap;
   }
@@ -1116,11 +1127,20 @@ dialog::backdrop {
   padding: 0;
   list-style: none;
 }
+/* What a client opens, to copy with one click. */
+.address {
+  display: block;
+  max-width: 22rem;
+  color: var(--muted);
+  overflow-wrap: break-word;
+  user-select: all;
+}
 table:is([data-section="pools"], [data-section="topology"]) {
   white-space: nowrap;
 }
 /* The longest texts may take two lines. */
 .model,
+[data-findings],
 [data-field="disks"],
 [data-field="scan"] {
   white-space: normal;

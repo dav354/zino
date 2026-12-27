@@ -1,0 +1,23 @@
+{% extends "layout.html" %} {% block main %}
+<h1>Add share</h1>
+{% include "steps.html" %}
+<form method="get" action="/shares/smb" class="fields">
+  <label
+    ><span>Dataset</span>
+    <select name="dataset" required>
+      {% for name in datasets %}
+      <option value="{{ name }}">{{ name }}</option>
+      {% endfor %}
+    </select>
+    <small>Only mounted filesystems that the helper may change.</small></label
+  >
+  <div class="buttons">
+    <a class="button" data-close href="/shares">Cancel</a>
+    {% if servers.smb %}
+    <button type="submit">Share over SMB</button>
+    {% endif %} {% if servers.nfs %}
+    <button type="submit" formaction="/shares/export">Export over NFS</button>
+    {% endif %}
+  </div>
+</form>
+{% endblock %}

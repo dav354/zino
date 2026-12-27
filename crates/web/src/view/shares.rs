@@ -7,7 +7,7 @@ use axum::response::Response;
 use super::attention::Problem;
 use super::dataset::Tab;
 use super::nav::{Branch, State, nav};
-use super::{Frame, href, notice, page, unreadable};
+use super::{Frame, Step, href, notice, page, unreadable};
 use crate::workflow::accounts::access_name;
 use zino_core::accounts::Names;
 use zino_core::acl::{Acl, Permissions, bits};
@@ -20,6 +20,8 @@ struct Row {
     protocol: &'static str,
     /// Exports have none beside their path.
     name: String,
+    /// What a client opens, for Windows and for the others.
+    addresses: Vec<String>,
     /// The dataset and its tab with the shares.
     dataset: Option<(String, String)>,
     access: String,
@@ -59,6 +61,30 @@ pub(super) struct Table {
     existing: Option<String>,
     /// Why nothing can change here.
     denied: Option<String>,
+}
+
+/// What a table of shares needs to know besides them.
+pub(super) struct Around<'a> {
+    /// Only the shares of this dataset.
+    pub(super) dataset: Option<&'a str>,
+    pub(super) servers: Servers,
+    pub(super) change: &'a Result<(), String>,
+    /// Whether the helper may change the shares of a dataset.
+    pub(super) covers: &'a dyn Fn(&str) -> bool,
+    /// Whether the datasets could be read.
+    pub(super) known: bool,
+    pub(super) host: &'a str,
+}
+
+/// What a client opens. A name with a space needs quotes nowhere, but a URL needs its code.
+pub(crate) fn addresses(protocol: Protocol, host: &str, name: &str) -> Vec<String> {
+    match protocol {
+        Protocol::Smb => vec![
+            format!(r"\\{host}\{name}"),
+            href(&format!("smb://{host}/"), name),
+        ],
+        Protocol::Nfs => vec![format!("{host}:{name}")],
+    }
 }
 
 fn origin(share: &Share) -> String {
@@ -150,14 +176,15 @@ fn access(share: &Share) -> String {
 }
 
 impl Table {
-    /// Every share, or those of `dataset`.
-    pub(super) fn new(
-        shares: &Shares,
-        dataset: Option<&str>,
-        servers: Servers,
-        change: &Result<(), String>,
-        known: bool,
-    ) -> Self {
+    pub(super) fn new(shares: &Shares, around: Around<'_>) -> Self {
+        let Around {
+            dataset,
+            servers,
+            change,
+            covers,
+            known,
+            host,
+        } = around;
         let wanted = |share: &&Share| {
             let holder = share.dataset.as_ref().map(|(name, _)| name.as_str());
             dataset.is_none() || holder == dataset
@@ -167,10 +194,10 @@ impl Table {
             Protocol::Nfs => href("/shares/export?dataset=", name),
             Protocol::Smb => href("/shares/smb?dataset=", name) + &href("&share=", &share.name),
         };
-        // Only the page of a dataset knows whether the helper may change it.
         let foreign = |share: &Share| {
-            dataset.is_some()
-                && change.is_ok()
+            let holder = share.dataset.as_ref();
+            change.is_ok()
+                && holder.is_some_and(|(name, _)| covers(name))
                 && matches!(share.origin, Origin::External | Origin::OpenZfs)
                 && share.state != share::State::Unsaved
                 && share.whole
@@ -192,6 +219,11 @@ impl Table {
             name: match share.protocol {
                 Protocol::Smb => share.name.clone(),
                 Protocol::Nfs => String::new(),
+            },
+            addresses: match (share.name.as_str(), share.state) {
+                // Nobody can open these now, or each person has another one.
+                ("homes", _) | (_, share::State::Inactive) => Vec::new(),
+                (name, _) => addresses(share.protocol, host, name),
             },
             dataset: share
                 .dataset
@@ -312,6 +344,8 @@ struct SharesPage<'a> {
     /// Whether the NFS server can be restarted and set up.
     restart: bool,
     nfsd_runs: bool,
+    /// Whether a share can be added.
+    add: bool,
     shares: Table,
 }
 
@@ -320,6 +354,7 @@ pub(crate) fn shares(
     frame: Frame<'_>,
     shares: &Shares,
     access: &Result<(), String>,
+    covers: &dyn Fn(&str) -> bool,
 ) -> Response {
     if !found.servers.any() {
         let message = "Neither Samba nor an NFS server is installed.".into();
@@ -335,10 +370,55 @@ pub(crate) fn shares(
         nav: nav(found, None, false),
         restart: shares.nfsd_runs && access.is_ok(),
         nfsd_runs: shares.nfsd_runs,
-        shares: Table::new(shares, None, found.servers, access, found.datasets.is_ok()),
+        add: access.is_ok() && !places(found, covers).is_empty(),
+        shares: Table::new(
+            shares,
+            Around {
+                dataset: None,
+                servers: found.servers,
+                change: access,
+                covers,
+                known: found.datasets.is_ok(),
+                host: frame.site.host,
+            },
+        ),
         frame,
     };
     page(StatusCode::OK, &page_data)
+}
+
+/// The mounted filesystems that the helper may share.
+fn places(found: &Discovery, covers: &dyn Fn(&str) -> bool) -> Vec<String> {
+    let all = found.datasets.iter().flatten();
+    let mounted = all.filter(|(name, dataset)| dataset.mounted_at().is_some() && covers(name));
+    mounted.map(|(name, _)| name.clone()).collect()
+}
+
+#[derive(Template)]
+#[template(path = "share-add.html")]
+struct AddPage<'a> {
+    frame: Frame<'a>,
+    nav: Vec<Branch>,
+    step: Option<Step>,
+    datasets: Vec<String>,
+    servers: Servers,
+}
+
+/// Which dataset to share, and how. The form of the share follows.
+pub(crate) fn add(
+    found: &Discovery,
+    frame: Frame<'_>,
+    status: StatusCode,
+    covers: &dyn Fn(&str) -> bool,
+) -> Response {
+    let page_data = AddPage {
+        nav: nav(found, None, false),
+        step: Some(Step::Configure),
+        datasets: places(found, covers),
+        servers: found.servers,
+        frame,
+    };
+    page(status, &page_data)
 }
 
 #[cfg(test)]

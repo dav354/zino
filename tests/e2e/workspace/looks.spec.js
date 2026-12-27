@@ -29,10 +29,12 @@ test("the tree resizes by keyboard and never widens a narrow page", async ({
     "/",
     "/host",
     "/schedules",
+    "/shares",
     photosPath,
     `${photosPath}?tab=snapshots`,
   ]) {
     await page.goto(path);
+    expect(await page.locator("main").evaluate(excess), path).toBe(0);
     expect(
       await page.evaluate(() => document.documentElement.scrollWidth),
       path,
@@ -44,7 +46,7 @@ test("the tree resizes by keyboard and never widens a narrow page", async ({
 
 test("tables show every column beside the tree", async ({ page }) => {
   const excess = (e) => e.scrollWidth - e.clientWidth;
-  for (const width of [900, 1280]) {
+  for (const width of [768, 900, 1280]) {
     await page.setViewportSize({ width, height: 800 });
     for (const path of [
       "/",
@@ -90,6 +92,7 @@ for (const [appearance, width] of [
       "/",
       "/settings",
       "/shares",
+      "/shares/add",
       "/accounts",
       "/schedules",
       "/host",
@@ -182,6 +185,11 @@ for (const appearance of ["light", "dark"]) {
     await page.goto("/shares");
     // The clients arrive after the page.
     await expect(page.locator("#nfs-server tbody tr")).toHaveCount(2);
+    await page.evaluate(() => {
+      const host = document.querySelector(".host").textContent;
+      for (const address of document.querySelectorAll(".address"))
+        address.textContent = address.textContent.replace(host, "nas");
+    });
     await matches(page.locator("main"), "shares");
     await page.goto("/datasets/demo-media/library");
     await matches(page.locator("main"), "dataset");

@@ -18,7 +18,7 @@ use super::{App, ValidForm, Verifier, Visit};
 use crate::messages::{Kind, problem};
 use crate::preview::Refusal;
 use crate::view::field::Problem as FormProblem;
-use crate::view::{Frame, Outcome, Step};
+use crate::view::{self, Frame, Outcome, Step};
 use crate::workflow::accounts::{self as people};
 use crate::workflow::plans::Taken;
 use crate::workflow::shares::{self as flow, Host, Pending, Reviewed};
@@ -38,6 +38,15 @@ impl<R: Runner, V: Verifier> App<R, V> {
         match dataset {
             Some(name) => workflow::covering(&scope, name).map(drop),
             None => Ok(()),
+        }
+    }
+
+    /// Which datasets the helper may share, as a question.
+    pub(super) async fn shareable(&self) -> impl Fn(&str) -> bool + use<R, V> {
+        let scope = flow::access(self.socket()).await.ok();
+        move |name| {
+            let scope = scope.as_ref();
+            scope.is_some_and(|scope| workflow::covering(scope, name).is_ok())
         }
     }
 
@@ -119,6 +128,25 @@ fn named(fields: &mut BTreeMap<String, String>, kind: &str) -> Vec<(String, Stri
 #[serde(deny_unknown_fields)]
 pub(super) struct DatasetQuery {
     dataset: String,
+}
+
+/// Ask for the dataset first; its share has a form of its own.
+pub(super) async fn add<R: Runner, V: Verifier>(
+    State(app): State<Arc<App<R, V>>>,
+    session: WriteSession,
+) -> Result<Response, Response> {
+    let ask = Ask {
+        app: &app,
+        session: &session,
+        heading: "Add share".into(),
+        dataset: "",
+    };
+    ask.access().await?;
+    let covers = app.shareable().await;
+    let show = |found: &Discovery, frame: Frame<'_>, status, _| {
+        view::shares::add(found, frame, status, &covers)
+    };
+    Ok(ask.form(None, show).await)
 }
 
 async fn saved<R: Runner, V: Verifier>(app: &Arc<App<R, V>>, visit: &Visit) -> Response {

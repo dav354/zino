@@ -1,7 +1,18 @@
 {% extends "layout.html" %} {% block main %}
 <div class="head">
   <h1>Shares</h1>
-  {% if restart %}
+  {% if add %}
+  <a
+    class="button"
+    id="action-add-share"
+    href="/shares/add"
+    aria-haspopup="dialog"
+    hx-boost="true"
+    hx-target="#dialog-body"
+    hx-push-url="false"
+    >Add share</a
+  >
+  {% endif %} {% if restart %}
   <div class="toolbar" role="group" aria-label="NFS server">
     <a
       class="button"

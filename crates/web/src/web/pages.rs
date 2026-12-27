@@ -70,7 +70,8 @@ async fn live_page<R: Runner, V: Verifier>(
         Target::Shares => {
             let shares = app.shares(&found).await;
             let access = app.share_note(&visit, None).await;
-            view::shares::shares(&found, frame("Shares".into()), &shares, &access)
+            let covers = app.shareable().await;
+            view::shares::shares(&found, frame("Shares".into()), &shares, &access, &covers)
         }
         Target::Schedules => {
             let schedules = app.schedules(&found).await;

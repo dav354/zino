@@ -689,10 +689,15 @@ pub(crate) fn dataset(
         schedules: schedules::Table::of_dataset(&selection.schedules, name),
         shares: shares::Table::new(
             &selection.shares.unwrap_or_default(),
-            Some(name),
-            found.servers,
-            &selection.share_access.unwrap_or(Ok(())),
-            found.datasets.is_ok(),
+            shares::Around {
+                dataset: Some(name),
+                servers: found.servers,
+                change: &selection.share_access.unwrap_or(Ok(())),
+                // The access is that of this dataset.
+                covers: &|_| true,
+                known: found.datasets.is_ok(),
+                host: frame.site.host,
+            },
         ),
         changes,
         frame,

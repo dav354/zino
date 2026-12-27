@@ -65,99 +65,111 @@
 {% endif %} {% for (title, rows) in groups %} {% if !title.is_empty() %}
 <h2>{{ title }}</h2>
 {% endif %}
-<table data-sortable data-section="shares{{ title }}" hx-boost="true">
-  <thead>
-    <tr>
-      <th>Path</th>
-      {% if title.is_empty() %}
-      <th>Type</th>
-      {% endif %} {% if *title != "NFS" %}
-      <th>Name</th>
-      {% endif %} {% if datasets %}
-      <th>Dataset</th>
-      {% endif %}
-      <th>Access</th>
-      <th>Defined by</th>
-      <th>State</th>
-      {% if changes %}
-      <th data-unsorted><span class="visually-hidden">Actions</span></th>
-      {% endif %}
-    </tr>
-  </thead>
-  <tbody>
-    {% for row in rows %}
-    <tr>
-      <td>
-        {% for part in row.path.split_inclusive('/') %}{{ part }}<wbr />{%
-        endfor %}
-      </td>
-      {% if title.is_empty() %}
-      <td>{{ row.protocol }}</td>
-      {% endif %} {% if *title != "NFS" %}
-      <td>{{ row.name }}</td>
-      {% endif %} {% if datasets %}
-      <td>
-        {% if let Some((name, href)) = row.dataset %}<a href="{{ href }}"
-          >{% for part in name.split_inclusive('/') %}{{ part }}<wbr />{% endfor
-          %}</a
-        >{% endif %}
-      </td>
-      {% endif %}
-      <td>{{ row.access }}</td>
-      <td>{{ row.origin }}</td>
-      <td class="{{ row.state.class }}">{{ row.state.text }}</td>
-      {% if changes %}
-      <td class="actions">
-        {% if let Some(href) = row.edit %}
-        <a
-          class="button"
-          id="change:{{ row.protocol }}:{{ row.path }}:{{ row.name }}"
-          href="{{ href }}"
-          aria-haspopup="dialog"
-          aria-label="Change {{ row.protocol }} share of {{ row.path }}"
-          hx-target="#dialog-body"
-          hx-push-url="false"
-          >Change</a
-        >
-        {% endif %} {% if let Some(href) = row.take %}
-        <a
-          class="button"
-          id="take:{{ row.protocol }}:{{ row.path }}:{{ row.name }}"
-          href="{{ href }}"
-          aria-haspopup="dialog"
-          aria-label="Take over {{ row.protocol }} share of {{ row.path }}"
-          hx-target="#dialog-body"
-          hx-push-url="false"
-          >Take over</a
-        >
-        {% endif %} {% if let Some(remove) = row.remove %}
-        <form
-          method="post"
-          action="{{ remove.action }}"
-          hx-target="#dialog-body"
-          hx-push-url="false"
-        >
-          <input
-            type="hidden"
-            name="{{ remove.field }}"
-            value="{{ remove.value }}"
-          />
-          <button
-            type="submit"
-            id="remove:{{ row.protocol }}:{{ remove.value }}"
-            aria-haspopup="dialog"
-            aria-label="Remove {{ row.protocol }} share {{ remove.value }}"
-          >
-            Remove
-          </button>
-        </form>
+<div class="scroll">
+  <table data-sortable data-section="shares{{ title }}" hx-boost="true">
+    <thead>
+      <tr>
+        <th>Path</th>
+        {% if title.is_empty() %}
+        <th>Type</th>
+        {% endif %} {% if *title != "NFS" %}
+        <th>Name</th>
+        {% endif %} {% if datasets %}
+        <th>Dataset</th>
         {% endif %}
-      </td>
-      {% endif %}
-    </tr>
-    {% endfor %}
-  </tbody>
-</table>
+        <th>Access</th>
+        <th>Defined by</th>
+        <th>State</th>
+        {% if changes %}
+        <th data-unsorted><span class="visually-hidden">Actions</span></th>
+        {% endif %}
+      </tr>
+    </thead>
+    <tbody>
+      {% for row in rows %}
+      <tr>
+        <td>
+          {% for part in row.path.split_inclusive('/') %}{{ part }}<wbr />{%
+          endfor %} {% if row.name.is_empty() %} {% for address in row.addresses
+          %}<code class="address"
+            >{% for part in address.split_inclusive('/') %}{{ part }}<wbr />{%
+            endfor %}</code
+          >{% endfor %} {% endif %}
+        </td>
+        {% if title.is_empty() %}
+        <td>{{ row.protocol }}</td>
+        {% endif %} {% if *title != "NFS" %}
+        <td>
+          {{ row.name }} {% if !row.name.is_empty() %} {% for address in
+          row.addresses %}<code class="address"
+            >{% for part in address.split_inclusive('/') %}{{ part }}<wbr />{%
+            endfor %}</code
+          >{% endfor %} {% endif %}
+        </td>
+        {% endif %} {% if datasets %}
+        <td>
+          {% if let Some((name, href)) = row.dataset %}<a href="{{ href }}"
+            >{% for part in name.split_inclusive('/') %}{{ part }}<wbr />{%
+            endfor %}</a
+          >{% endif %}
+        </td>
+        {% endif %}
+        <td>{{ row.access }}</td>
+        <td>{{ row.origin }}</td>
+        <td class="{{ row.state.class }}">{{ row.state.text }}</td>
+        {% if changes %}
+        <td class="actions">
+          {% if let Some(href) = row.edit %}
+          <a
+            class="button"
+            id="change:{{ row.protocol }}:{{ row.path }}:{{ row.name }}"
+            href="{{ href }}"
+            aria-haspopup="dialog"
+            aria-label="Change {{ row.protocol }} share of {{ row.path }}"
+            hx-target="#dialog-body"
+            hx-push-url="false"
+            >Change</a
+          >
+          {% endif %} {% if let Some(href) = row.take %}
+          <a
+            class="button"
+            id="take:{{ row.protocol }}:{{ row.path }}:{{ row.name }}"
+            href="{{ href }}"
+            aria-haspopup="dialog"
+            aria-label="Take over {{ row.protocol }} share of {{ row.path }}"
+            hx-target="#dialog-body"
+            hx-push-url="false"
+            >Take over</a
+          >
+          {% endif %} {% if let Some(remove) = row.remove %}
+          <form
+            method="post"
+            action="{{ remove.action }}"
+            hx-target="#dialog-body"
+            hx-push-url="false"
+          >
+            <input
+              type="hidden"
+              name="{{ remove.field }}"
+              value="{{ remove.value }}"
+            />
+            <button
+              type="submit"
+              id="remove:{{ row.protocol }}:{{ remove.value }}"
+              aria-haspopup="dialog"
+              aria-label="Remove {{ row.protocol }} share {{ remove.value }}"
+            >
+              Remove
+            </button>
+          </form>
+          {% endif %}
+        </td>
+        {% endif %}
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
 {% endfor %} {% if let Some(denied) = denied %}
 <p class="hint">{{ denied }}</p>
 {% endif %}
