@@ -492,6 +492,10 @@ summary::before,
 .buttons form {
   margin-right: auto;
 }
+/* Enter uses the first submit button of a form, so this one comes later but is shown before it. */
+.buttons .before {
+  order: -1;
+}
 main > :is(.steps, .buttons, pre) {
   max-width: 46rem;
 }

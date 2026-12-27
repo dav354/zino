@@ -18,9 +18,9 @@ use crate::workflow::plans::Taken;
 use crate::workflow::{self, Problem};
 use zino_core::format::{gib_bytes, iec, percent_bytes, size, size_bytes};
 use zino_core::parameter::change::{
-    ARC_MAX, ARC_MIN, LEAST_ARC_MAX, OWN, ParameterPlan, Step as Changed, write,
+    ARC_MAX, ARC_MIN, Kind as Form, LEAST_ARC_MAX, OWN, ParameterPlan, Step as Changed, write,
 };
-use zino_core::parameter::{self, DIRECTORY, Module, Parameter, Source};
+use zino_core::parameter::{self, DIRECTORY, Module, Parameter, Source, number};
 use zino_core::query::Runner;
 use zino_helper::Payload;
 
@@ -91,7 +91,7 @@ impl<R: Runner, V: Verifier> Ask<'_, R, V> {
         let app = self.app;
         let mut outcome = Outcome::host("Saved in the draft");
         outcome.message = Some(match app.parameters.len() {
-            0 => "The host already has these values, so the draft is empty.".into(),
+            0 => "These values would change nothing, so the draft is empty.".into(),
             1 => "One change waits for its review. The host is unchanged.".into(),
             count => format!("{count} changes wait for their review. The host is unchanged."),
         });
@@ -121,7 +121,11 @@ pub(super) async fn form<R: Runner, V: Verifier>(
     let drafted = app.parameters.wanted().remove(&name).flatten();
     let saved = parameter.saved.as_ref().map(|saved| saved.value.clone());
     let running = parameter.current().unwrap_or_default();
-    let value = drafted.or(saved).unwrap_or_else(|| running.into());
+    let mut value = drafted.or(saved).unwrap_or_else(|| running.into());
+    // Another file may hold it as `0x10`, which no form accepts.
+    if let Form::Number { .. } = parameter.kind() {
+        value = number(&value).map_or(value, |number| number.to_string());
+    }
     Ok(show(&ask, &module, parameter, value, None).await)
 }
 
@@ -207,12 +211,23 @@ fn limit<R: Runner, V: Verifier>(app: &App<R, V>, module: &Module, name: &str) -
     let Some(value) = value else {
         return String::new();
     };
-    match value.parse().map(size) {
+    let Some(bytes) = number(&value).and_then(|bytes| u64::try_from(bytes).ok()) else {
+        return String::new();
+    };
+    match size(bytes) {
         // Without a unit it would count as GiB.
-        Ok(bytes) if value != "0" && bytes == value => format!("{bytes}B"),
-        Ok(size) => size,
-        Err(_) => String::new(),
+        plain if bytes != 0 && plain == bytes.to_string() => format!("{plain}B"),
+        size => size,
     }
+}
+
+/// Whether the limit that the form first shows is neither in the draft nor both running and saved.
+fn unsettled<R: Runner, V: Verifier>(app: &App<R, V>, module: &Module, name: &str) -> bool {
+    let settled = |parameter: &Parameter| match &parameter.saved {
+        Some(_) => parameter.pending().is_none(),
+        None => parameter.current() == Some("0"),
+    };
+    !app.parameters.wanted().contains_key(name) && !module.parameter(name).is_some_and(settled)
 }
 
 /// Bytes from `4`, `4G`, `512M` or `50%`, or what to enter instead.
@@ -307,10 +322,14 @@ pub(super) async fn save_arc<R: Runner, V: Verifier>(
     let module = ask.module().await?;
     let fields = [(ARC_MAX, form.max), (ARC_MIN, form.min)];
     let fields = fields.map(|(name, text)| (name, text.trim().to_owned()));
+    let shown = |(name, text): &(&str, String)| *text == limit(&app, &module, name);
+    // Whoever changes nothing wants the limits as they are shown, also after a restart.
+    let as_shown = fields.iter().all(shown);
     let mut wanted = Vec::new();
-    for (name, text) in &fields {
+    for field in &fields {
+        let (name, text) = field;
         // A percentage counted once, and an empty field may stand for another file.
-        if *text == limit(&app, &module, name) {
+        if shown(field) && !(as_shown && unsettled(&app, &module, name)) {
             continue;
         }
         match wanted_limit(&module, name, text) {

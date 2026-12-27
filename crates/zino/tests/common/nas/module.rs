@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use serde_json::Value as Json;
 
-use super::super::module::{Module, OWN};
+use super::super::module::Module;
 use super::documents::success;
 use zino_core::parameter::{ModuleFiles, in_order};
 use zino_core::query::Run;
@@ -74,12 +74,13 @@ pub fn files(module: &Module) -> ModuleFiles {
     }
 }
 
-/// `modprobe` reads the files in the order of their names, so Zino's lines come last.
+/// `modprobe` reads the files in the order of their names, so those added to the guest come last.
 pub fn options(module: &Module) -> Run {
-    let own = std::fs::read_to_string(module.configuration(OWN)).unwrap_or_default();
-    let own = own
-        .lines()
-        .filter_map(|line| line.strip_prefix("options zfs "));
-    let own = own.collect::<Vec<_>>().join(" ");
-    success(format!("{} {own}\n", output("effective").trim_end()).into())
+    let mut line = output("effective").trim_end().to_owned();
+    for (_, text) in module.sorted() {
+        for options in text.lines().filter_map(|l| l.strip_prefix("options zfs ")) {
+            line += &format!(" {options}");
+        }
+    }
+    success(format!("{line}\n").into())
 }

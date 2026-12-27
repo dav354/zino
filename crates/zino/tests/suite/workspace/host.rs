@@ -230,8 +230,21 @@ async fn limits_of_the_arc_are_fields_with_a_unit() {
     let (status, page) = site.post("/host/arc", "max=&min=").await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert!(page.contains("/etc/modprobe.d/zfs.conf sets zfs_arc_max"));
+    // Saved, but not in use: saving it as shown is a change.
     let (_, page) = site.post("/host/arc", "max=512M&min=").await;
-    assert!(page.contains("so the draft is empty"));
+    assert!(page.contains("One change waits"), "{page}");
+    // Whoever changes the other field leaves it alone.
+    site.post("/host/discard", "").await;
+    let (_, page) = site.post("/host/arc", "max=512M&min=0.25").await;
+    assert!(page.contains("One change waits"), "{page}");
+    let (_, page) = site.get("/host").await;
+    assert_eq!(
+        row(&page, "draft", "zfs_arc_min")
+            .matches("268435456")
+            .count(),
+        1
+    );
+    site.post("/host/discard", "").await;
     let (status, _) = site.post("/host/arc", "max=1e3&min=").await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
 
@@ -250,6 +263,40 @@ async fn limits_of_the_arc_are_fields_with_a_unit() {
     let (status, done) = site.applied().await;
     assert_eq!(status, StatusCode::OK, "{done}");
     assert!(done.contains("Maximum: 4.0 GiB") && done.contains("Minimum: 3.0 GiB"));
+    // Both run and are saved.
+    let (_, page) = site.post("/host/arc", "max=4G&min=3G").await;
+    assert!(page.contains("These values would change nothing, so the draft is empty."));
+    assert!(!page.contains("already has"));
+}
+
+#[tokio::test]
+async fn a_limit_that_only_runs_can_be_saved_and_a_hexadecimal_one_is_shown() {
+    let site = Site::open().await;
+    for (name, at, bytes) in [("zfs_arc_max", 1, 256 << 20), ("zfs_arc_min", 0, 128 << 20)] {
+        let mut module = site.nas.module();
+        module.limits[at] = bytes;
+        std::fs::write(module.parameter(name), format!("{bytes}\n")).unwrap();
+    }
+    for saved in ["0x10000000", "02000000000", "268435456"] {
+        let lines = format!("options zfs zfs_arc_max={saved} zfs_txg_timeout=0x10\n");
+        std::fs::write(site.nas.module().configuration("zz.conf"), lines).unwrap();
+        let (_, form) = site.get("/host/arc").await;
+        assert!(form.contains(r#"value="256M""#), "{saved}: {form}");
+        assert!(form.contains(r#"value="128M""#), "{form}");
+    }
+    let (_, form) = site.get("/host/change?name=zfs_txg_timeout").await;
+    assert!(form.contains(r#"value="16""#), "{form}");
+
+    // The maximum counts already, and the minimum only until the next start.
+    let (_, page) = site.post("/host/arc", "max=256M&min=128M").await;
+    assert!(page.contains("One change waits"), "{page}");
+    let (_, review) = site.post("/host/review", "").await;
+    assert!(review.contains("as it runs already"), "{review}");
+    let (status, done) = site.applied().await;
+    assert_eq!(status, StatusCode::OK, "{done}");
+    assert!(done.contains("zfs_arc_min: 134217728 (128.0 MiB, 2.1 % of memory), now saved"));
+    let own = site.nas.module().own().unwrap();
+    assert!(own.ends_with("options zfs zfs_arc_min=134217728\n"));
 }
 
 #[tokio::test]
@@ -294,6 +341,18 @@ async fn one_change_leaves_the_draft_and_the_task_names_the_others() {
         tasks.contains("zfs_txg_timeout: 5 → 1") || tasks.contains("1 more"),
         "{tasks}"
     );
+}
+
+#[tokio::test]
+async fn enter_in_the_form_saves_and_does_not_reset() {
+    let site = Site::open().await;
+    site.wanted("name=zfs_txg_timeout&value=15").await;
+    site.applied().await;
+    let (_, form) = site.get("/host/change?name=zfs_txg_timeout").await;
+    let form = form.split(r#"action="/host/change""#).nth(1).unwrap();
+    // A browser presses the first submit button of the form.
+    let first = form.split(r#"<button type="submit""#).nth(1).unwrap();
+    assert!(first.contains("Save in the draft") && form.contains(r#"name="reset""#));
 }
 
 #[tokio::test]

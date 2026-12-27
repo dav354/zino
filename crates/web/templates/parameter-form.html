@@ -28,11 +28,11 @@
   <p>{{ form.refused }}</p>
   {% endif %}
   <div class="buttons">
-    <a class="button" data-close href="/host">Cancel</a>
-    {% if form.own %}
-    <button type="submit" name="reset" value="on">Reset</button>
-    {% endif %}
+    <a class="button before" data-close href="/host">Cancel</a>
     <button type="submit" class="primary">Save in the draft</button>
+    {% if form.own %}
+    <button type="submit" name="reset" value="on" class="before">Reset</button>
+    {% endif %}
   </div>
 </form>
 {% endblock %}

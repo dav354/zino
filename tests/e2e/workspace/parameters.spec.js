@@ -35,10 +35,15 @@ test("a value goes through the form, the draft and the review", async ({
   await expect(row).toContainText("zino.conf");
   await expect(row.locator("td").nth(1)).toHaveText("50");
 
-  // Leave the NAS as it was for the other tests.
+  // Leave the NAS as it was for the other tests. Enter saves, although Reset stands first.
   await link.click();
+  const [reset, save] = await Promise.all(
+    ["Reset", "Save in the draft"].map((name) => button(name).boundingBox()),
+  );
+  expect(reset.x).toBeLessThan(save.x);
   await dialog.getByLabel("Value").fill(before);
-  await button("Save in the draft").click();
+  await dialog.getByLabel("Value").press("Enter");
+  await expect(dialog.locator("h1")).toHaveText("Saved in the draft");
   await close();
   // One change can leave the draft, and the others stay.
   const drafted = page.locator('[data-section="draft"] tbody tr');
