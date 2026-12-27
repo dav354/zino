@@ -136,6 +136,8 @@ pub struct App<R, V> {
     sessions: Mutex<Sessions>,
     /// Held while PAM checks a password; the next sign-in waits for its turn.
     signing_in: Arc<tokio::sync::Mutex<()>>,
+    /// The places to wait for that turn.
+    waiting: tokio::sync::Semaphore,
     memory: Mutex<Memory>,
     /// The latest inventory and its completion time.
     reading: tokio::sync::Mutex<Option<Completed>>,
@@ -210,6 +212,7 @@ impl<R: Runner, V: Verifier> App<R, V> {
             origin: OnceLock::new(),
             sessions: Mutex::new(Sessions::new(idle, lifetime)),
             signing_in: Arc::default(),
+            waiting: tokio::sync::Semaphore::new(auth::WAITING),
             memory: Mutex::new(Memory::default()),
             reading: tokio::sync::Mutex::new(None),
             last: Mutex::new(None),
