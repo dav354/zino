@@ -4,19 +4,18 @@ Disposable guests that run Zino and record how native commands behave. **Never r
 
 ## Run scenarios
 
-From the repository root on x86_64 Linux with KVM, as a regular user:
+From the repository on x86_64 Linux with KVM, as a regular user:
 
 ```sh
-nix develop .#lab -c tests/vm/capture.py all        # every scenario
-nix develop .#lab -c tests/vm/capture.py e2e        # Zino in a browser
-nix develop .#lab -c tests/vm/capture.py e2e-keys   # one browser scenario
-nix develop .#lab -c tests/vm/capture.py zfs pam    # native probes
-nix develop .#lab -c tests/vm/capture.py --system ubuntu e2e
+just test::guests                           # Zino in a browser, every scenario
+just test::guests e2e-keys                  # one browser scenario
+just test::guests zfs pam                   # native probes
+just test::guests --system ubuntu all       # everything on another system
 ```
 
 `--system` picks what the guests run: `debian` (Debian 13, the default), `ubuntu` (Ubuntu 26.04) or `pve`, which is Debian 13 with the kernel and OpenZFS of Proxmox VE 9. Only an installed Proxmox VE shows its own web interface, storage setup and boot tools. The fixtures come from Debian.
 
-Unexpected results make the runner exit nonzero after printing its report. `--help` lists the scenarios; lower `--jobs` on a small machine. `tests/fixtures/check.py` checks the saved reports without a guest.
+Unexpected results make the runner exit nonzero after printing its report. `tests/vm/capture.py --help` in the lab shell lists the scenarios; lower its `--jobs` on a small machine. `tests/fixtures/check.py` checks the saved reports without a guest.
 
 | Native probe | What it records                                                       |
 | ------------ | --------------------------------------------------------------------- |
