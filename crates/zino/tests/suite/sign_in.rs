@@ -18,7 +18,7 @@ use crate::common::router::{Pam, plan_id, post, session_of, text};
 use zino_core::accounts::{Person, Role};
 use zino_core::query::Query;
 use zino_core::reason::Reason;
-use zino_helper::{self as helper, Listen, Request, Response, SignInRequest};
+use zino_helper::{self as helper, Grants, Listen, Request, Response, SignInRequest};
 
 fn lab(root: Fake, listen: impl FnOnce(Listen) -> Listen) -> Lab {
     Lab::start(guest(), root, |default| {
@@ -133,6 +133,43 @@ async fn only_the_helper_of_a_service_verifies() {
         assert!(started.elapsed() < Duration::from_secs(1));
     }
     assert!(lab.root.verified.lock().unwrap().is_empty());
+}
+
+/// A failed pool must not keep people out of Zino.
+#[tokio::test(start_paused = true)]
+async fn a_missing_grant_keeps_nobody_out() {
+    let fake = root();
+    let complete = fake.reading(&Query::DatasetList);
+    fake.edit(Query::DatasetList, |doc| {
+        doc["datasets"]
+            .as_object_mut()
+            .unwrap()
+            .remove("tank/media");
+    });
+    let lab = lab(fake, |listen| Listen {
+        grants: Grants::new(&["tank/media".into()]),
+        ..listen
+    });
+    let cookie = session_of(&lab.router, "ada").await;
+    let page = async |name| text(&lab.router, name, Some(&cookie)).await.1;
+
+    let missing = page("/datasets/tank/media").await;
+    assert!(missing.contains("but it is missing"), "{missing}");
+    assert!(!missing.contains("/changes/snapshot"));
+    let outside = page("/datasets/tank").await;
+    assert!(outside.contains("changes only in tank/media"), "{outside}");
+
+    lab.root.set(Query::DatasetList, complete);
+    for _ in 0..2 {
+        assert!(
+            page("/datasets/tank/media")
+                .await
+                .contains("/changes/snapshot")
+        );
+    }
+    let log = lab.log.lock().unwrap().join("\n");
+    let bound = format!(" granted=tank/media guid={} result=done", media().guid);
+    assert_eq!(log.matches(&bound).count(), 1, "{log}");
 }
 
 async fn raw(lab: &Lab, body: &serde_json::Value) -> Response {

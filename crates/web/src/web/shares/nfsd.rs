@@ -4,13 +4,14 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use axum::extract::State;
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::HeaderMap;
 use axum::response::Response;
 use serde::Deserialize;
 
 use super::exports::others;
-use super::{Ask, form_problem, present};
+use super::{Ask, present};
 use crate::messages::{Kind, problem};
+use crate::preview::Refusal;
 use crate::view::nfsd::{self as view, SettingsForm};
 use crate::view::{Frame, Outcome, Shape, Step};
 use crate::web::auth::WriteSession;
@@ -97,9 +98,9 @@ async fn show<R: Runner, V: Verifier>(
     ask: &Ask<'_, R, V>,
     settings: NfsSettings,
     configured: &Configured,
-    problem: Option<(StatusCode, crate::view::field::Problem)>,
+    refusal: Option<Refusal>,
 ) -> Response {
-    ask.form(problem, |found, frame, status, problem| {
+    ask.form(refusal, |found, frame, status, problem| {
         let form = SettingsForm::new(&settings, configured, problem);
         view::settings(found, frame, status, form)
     })
@@ -120,7 +121,7 @@ pub(in crate::web) async fn preview<R: Runner, V: Verifier>(
         Err(Problem::Planning(why)) => {
             let files = app.runner.share_files().await.nfs_conf.unwrap_or_default();
             let configured = Configured::read(&files);
-            return Ok(show(&ask, wanted, &configured, Some(form_problem(why))).await);
+            return Ok(show(&ask, wanted, &configured, Some(why)).await);
         }
         Err(problem) => return Err(ask.refuse(problem).await),
     };

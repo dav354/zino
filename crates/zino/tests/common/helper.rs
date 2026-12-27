@@ -1,6 +1,6 @@
 //! A fake root for the write helper and scratch directories for its socket.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::os::unix::fs::MetadataExt;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -20,7 +20,7 @@ use zino_core::reason::Reason;
 use zino_core::share::{Files, NfsServer, OWN_NFS_CONF};
 use zino_core::zpool::ReadError;
 use zino_helper::{
-    Before, Found, Grant, Grants, Listen, Mounted, Peer, Publication, Root, Writing,
+    Before, Found, Grant, Grants, Listen, Mounted, Payload, Peer, Publication, Root, Scope, Writing,
 };
 use zino_system::pam::LoginError;
 
@@ -654,6 +654,14 @@ pub fn set_passphrase(request: &mut serde_json::Value, text: &str) {
 }
 
 /// The grant set a helper holds: none, or one dataset subtree.
+/// The answer to `scope` while every one of these can be used.
+pub fn usable(grants: &[Grant]) -> Payload {
+    Payload::Scope(Scope {
+        grants: grants.to_vec(),
+        unavailable: BTreeMap::new(),
+    })
+}
+
 pub fn granted(grant: Option<&Grant>) -> Grants {
     grant.map_or_else(Grants::default, |grant| Grants::dataset(grant.clone()))
 }

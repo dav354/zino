@@ -570,19 +570,19 @@ async fn a_disk_that_does_not_answer_delays_no_page_for_long() {
         Query::TaskStatus,
     ]);
     tokio::time::advance(zino_web::live::BUSY).await;
-    // The inventory and the tasks each wait two seconds, then the last state follows.
+    // The inventory and the tasks wait two seconds together, then the last state follows.
     let (seconds, page) = took().await;
-    assert_eq!(seconds, 4);
+    assert_eq!(seconds, 2);
     assert!(!page.contains("Could not read pools"), "{page}");
     // Both went on and ended ten seconds after their start, not after thirty.
-    tokio::time::sleep(Duration::from_millis(7500)).await;
+    tokio::time::sleep(Duration::from_millis(8500)).await;
     let (seconds, page) = took().await;
     assert_eq!(seconds, 0);
     assert!(page.contains("Could not read pools: timed out."), "{page}");
 
     // What was seen long ago is not shown as the present.
     tokio::time::advance(Duration::from_secs(61)).await;
-    assert_eq!(took().await.0, 12);
+    assert_eq!(took().await.0, 10);
     hang(&[]);
     tokio::time::sleep(Duration::from_secs(10)).await;
     let (seconds, page) = took().await;

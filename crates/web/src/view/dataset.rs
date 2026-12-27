@@ -14,7 +14,7 @@ use crate::messages::{at_work, describe, explain, source};
 use shares::PermissionRow;
 use zino_core::change::{Job, Setting, all_settings};
 use zino_core::dataset::{
-    Dataset, DatasetKind, DatasetProperties, Dependencies, Property, Settable, Snapshots,
+    Dataset, DatasetKind, DatasetProperties, Dependencies, Property, Settable, SizedSnapshots,
 };
 use zino_core::discovery::Discovery;
 use zino_core::format::{ago, iec, unix};
@@ -233,10 +233,8 @@ pub(crate) struct Changes {
 
 /// Readings of the selected dataset that are taken with each page.
 pub(crate) struct Selection {
-    pub(crate) snapshots: Result<Snapshots, ReadError>,
+    pub(crate) snapshots: Result<SizedSnapshots, ReadError>,
     pub(crate) dependencies: Result<Dependencies, ReadError>,
-    /// Read only for the Snapshots tab.
-    pub(crate) space: BTreeMap<String, u64>,
     /// Read only for the Overview tab.
     pub(crate) settable: Option<Result<BTreeMap<String, Settable>, ReadError>>,
     /// Read only for the Sharing tab.
@@ -515,9 +513,8 @@ fn encryption(props: Option<&DatasetProperties>, key_root: Option<&str>, name: &
 }
 
 fn snapshot_rows(
-    snapshots: Result<Snapshots, ReadError>,
+    snapshots: Result<SizedSnapshots, ReadError>,
     dependencies: Option<&Dependencies>,
-    space: &BTreeMap<String, u64>,
     now: SystemTime,
 ) -> Result<Vec<SnapshotRow>, String> {
     let rows = snapshots.map_err(|error| {
@@ -529,7 +526,7 @@ fn snapshot_rows(
     })?;
     Ok(rows
         .into_iter()
-        .map(|(name, time)| {
+        .map(|(name, (time, used))| {
             let (holds, clones) = match dependencies.map(|d| d.snapshots.get(&name)) {
                 None => ("unknown".into(), "unknown".into()),
                 Some(None) => ("0".into(), String::new()),
@@ -538,7 +535,7 @@ fn snapshot_rows(
             SnapshotRow {
                 created: time.into(),
                 age: ago(unix(now), unix(time)),
-                used: space.get(&name).map(|bytes| (*bytes, iec(*bytes))),
+                used: used.map(|bytes| (bytes, iec(bytes))),
                 href: super::snapshot::href(&name),
                 component: name.split_once('@').map_or("", |(_, c)| c).into(),
                 name,
@@ -627,12 +624,7 @@ pub(crate) fn dataset(
     let key_root = dependencies.and_then(|d| d.encryption_root.as_deref());
     let state = state(dataset, props);
     let locked = is_locked(dataset, props);
-    let mut snapshots = snapshot_rows(
-        selection.snapshots,
-        dependencies,
-        &selection.space,
-        found.observed_at,
-    );
+    let mut snapshots = snapshot_rows(selection.snapshots, dependencies, found.observed_at);
     if let Ok(rows) = &mut snapshots {
         // The newest first.
         rows.sort_by(|a, b| b.created.cmp(&a.created));
@@ -709,7 +701,6 @@ pub(crate) fn snapshot(
     let rows = snapshot_rows(
         selection.snapshots,
         selection.dependencies.as_ref().ok(),
-        &selection.space,
         found.observed_at,
     );
     let rows = match rows {

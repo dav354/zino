@@ -164,6 +164,9 @@ pub(crate) fn reason(reason: Reason, kind: Kind) -> &'static str {
         (Reason::Unsupported, _) => {
             "The pool, dataset type, a pool feature or a received or temporary value does not allow this change. Nothing ran."
         }
+        (Reason::GrantMissing, _) => {
+            "The helper may change this dataset, but it is missing. The helper takes it up once it is there. Nothing ran."
+        }
         (Reason::ScopeChanged, _) => {
             "The dataset granted to the helper was renamed, replaced or removed. Restart the helper. Nothing ran."
         }

@@ -46,6 +46,15 @@ impl Site {
         }
     }
 
+    /// Work on files waits for the test.
+    async fn held() -> Self {
+        let held = Trouble {
+            held: true,
+            ..Trouble::default()
+        };
+        Self::open(held).await
+    }
+
     async fn post(&self, uri: &str, body: &str) -> (StatusCode, String) {
         post(&self.router, uri, Some(&self.cookie), body, None).await
     }
@@ -204,11 +213,7 @@ async fn all_files_get_the_permissions_of_the_top_directory() {
 
 #[tokio::test]
 async fn the_snapshot_is_named_if_the_files_cannot_follow() {
-    let site = Site::open(Trouble {
-        time: Duration::from_secs(20),
-        ..Trouble::default()
-    })
-    .await;
+    let site = Site::held().await;
     let form = format!("dataset={PHOTOS}");
     site.apply("/changes/rewrite", &form).await;
     let wanted = format!("{form}&snapshot=on");
@@ -230,11 +235,7 @@ async fn the_snapshot_is_named_if_the_files_cannot_follow() {
 
 #[tokio::test]
 async fn a_change_of_permissions_can_be_stopped() {
-    let site = Site::open(Trouble {
-        time: Duration::from_secs(30),
-        ..Trouble::default()
-    })
-    .await;
+    let site = Site::held().await;
     let body = format!("dataset={PHOTOS}");
     site.apply("/changes/permissions", &body).await;
     let changing = |job: &Job| job.step == JobStep::ChangingPermissions;
@@ -256,16 +257,13 @@ async fn a_change_of_permissions_can_be_stopped() {
 
 #[tokio::test]
 async fn files_that_got_former_permissions_are_reported() {
-    let site = Site::open(Trouble {
-        time: Duration::from_secs(1),
-        ..Trouble::default()
-    })
-    .await;
+    let site = Site::held().await;
     site.apply("/changes/permissions", &format!("dataset={PHOTOS}"))
         .await;
     site.job(|job: &Job| job.step == JobStep::ChangingPermissions)
         .await;
     site.nas.set_acl(PHOTOS, Acl::default());
+    site.nas.finish().await;
     assert_eq!(site.ended().await, JobResult::Failed(Reason::Unverified));
     for _ in 0..200 {
         let tasks = site.get("/api/v1/tasks").await;
@@ -479,15 +477,13 @@ async fn a_shared_dataset_is_shared_again() {
 
 #[tokio::test]
 async fn a_property_changed_meanwhile_is_not_lost() {
-    let site = Site::open(Trouble {
-        time: Duration::from_millis(300),
-        ..Trouble::default()
-    })
-    .await;
+    let site = Site::held().await;
     site.apply("/changes/property", &copying()).await;
     site.job(|job| job.step == JobStep::Copying).await;
     let limited = format!("set -- quota=8796093022208 {PHOTOS}");
     assert!(site.nas.by_hand(&limited));
+    site.nas.finish().await;
+    site.nas.finish().await;
     assert_eq!(site.ended().await, JobResult::Failed(Reason::Stale));
     assert!(site.unchanged().await);
 }
@@ -593,19 +589,15 @@ fn other_change(site: &Site) -> std::fs::File {
 
 #[tokio::test]
 async fn a_copy_waits_for_another_change() {
-    let site = Site::open(Trouble {
-        time: Duration::from_millis(300),
-        ..Trouble::default()
-    })
-    .await;
+    let site = Site::held().await;
     let limited = format!("set -- defaultuserquota=1073741824 {PHOTOS}");
     assert!(site.nas.by_hand(&limited));
     site.apply("/changes/property", &copying()).await;
     site.job(|job| job.step == JobStep::Copying).await;
+    site.nas.finish().await;
     let other = other_change(&site);
-    site.job(|job| job.step == JobStep::Comparing).await;
-    // Long enough for the comparison to end meanwhile.
-    tokio::time::sleep(Duration::from_millis(600)).await;
+    // The comparison ends, and the next command finds the lock taken.
+    site.nas.finish().await;
     drop(other);
     assert_eq!(site.ended().await, JobResult::Done);
     let ran = site.nas.ran();
@@ -616,16 +608,12 @@ async fn a_copy_waits_for_another_change() {
 
 #[tokio::test]
 async fn a_copy_can_be_stopped_while_it_waits_for_another_change() {
-    let site = Site::open(Trouble {
-        time: Duration::from_millis(300),
-        ..Trouble::default()
-    })
-    .await;
+    let site = Site::held().await;
     site.apply("/changes/property", &copying()).await;
     let job = site.job(|job| job.step == JobStep::Copying).await;
+    site.nas.finish().await;
     let other = other_change(&site);
-    site.job(|job| job.step == JobStep::Comparing).await;
-    tokio::time::sleep(Duration::from_millis(600)).await;
+    site.nas.finish().await;
     let stop = format!("dataset={PHOTOS}&id={}", job.id);
     assert_eq!(site.post("/jobs/stop", &stop).await.0, StatusCode::OK);
     // It looks again every two seconds.
@@ -637,11 +625,7 @@ async fn a_copy_can_be_stopped_while_it_waits_for_another_change() {
 
 #[tokio::test]
 async fn a_rewrite_can_be_stopped() {
-    let site = Site::open(Trouble {
-        time: Duration::from_secs(30),
-        ..Trouble::default()
-    })
-    .await;
+    let site = Site::held().await;
     let body = format!("dataset={PHOTOS}");
     site.apply("/changes/rewrite", &body).await;
     let job = site.job(|job| job.step == JobStep::Rewriting).await;
@@ -705,28 +689,21 @@ async fn a_name_in_use_or_a_reservation_prevents_the_copy() {
 
 #[tokio::test]
 async fn an_original_that_became_writable_is_not_replaced() {
-    let site = Site::open(Trouble {
-        time: Duration::from_millis(300),
-        ..Trouble::default()
-    })
-    .await;
+    let site = Site::held().await;
     site.apply("/changes/property", &copying()).await;
-    site.job(|job| job.step == JobStep::Comparing).await;
+    site.nas.finish().await;
     assert!(
         site.nas
             .by_hand(&format!("mount -o remount,rw -- {PHOTOS}"))
     );
+    site.nas.finish().await;
     assert_eq!(site.ended().await, JobResult::Failed(Reason::Stale));
     assert!(site.unchanged().await);
 }
 
 #[tokio::test]
 async fn work_can_be_stopped_and_only_one_runs_at_a_time() {
-    let site = Site::open(Trouble {
-        time: Duration::from_secs(30),
-        ..Trouble::default()
-    })
-    .await;
+    let site = Site::held().await;
     site.apply("/changes/property", &copying()).await;
     let job = site.job(|job| job.step == JobStep::Copying).await;
     let (status, refused) = site

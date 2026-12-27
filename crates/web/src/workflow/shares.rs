@@ -19,7 +19,7 @@ use zino_core::share::{
     Protocol, Reading, SAMBA, SmbChanges, SmbPlan, SmbShare, Takeover, key, own_exports,
 };
 use zino_core::zpool::ReadError;
-use zino_helper::{self as helper, Grant, Payload, ShareOp, ShareRequest, WithPassphrase};
+use zino_helper::{self as helper, Payload, Scope, ShareOp, ShareRequest, WithPassphrase};
 
 /// Wanted shares of both servers.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -62,9 +62,9 @@ impl Draft {
 }
 
 /// The helper's grants if it changes shares. `socket` is `None` when `serve` is read-only.
-pub(crate) async fn access(socket: Option<&Path>) -> Result<Vec<Grant>, Access> {
+pub(crate) async fn access(socket: Option<&Path>) -> Result<Scope, Access> {
     match ask(socket, ShareOp::Scope).await? {
-        Payload::Scope(grants) => Ok(grants),
+        Payload::Scope(scope) => Ok(scope),
         _ => Err(Access::NoScope),
     }
 }
@@ -545,46 +545,38 @@ impl Change for Pending {
         runner: &impl Runner,
         socket: &Path,
     ) -> Result<(), (Problem, Option<Payload>)> {
+        let planning = Problem::Planning;
         let same = match self {
-            Self::Account(plan, _) => {
-                return match account(runner, Some(socket), &plan.name, plan.action).await {
-                    Ok((now, _)) if now == *plan => Ok(()),
-                    Ok(_) => Err((Problem::Changed(None), None)),
-                    Err(Problem::Planning(refusal)) => Err((Problem::Changed(Some(refusal)), None)),
-                    Err(problem) => Err((problem, None)),
-                };
-            }
+            Self::Account(plan, _) => account(runner, Some(socket), &plan.name, plan.action)
+                .await
+                .map(|(now, _)| now == *plan),
             Self::People(plan) => {
                 let group = plan.group.as_ref().map(|(name, _)| name.as_str());
                 let now = people(runner, Some(socket), plan.action, &plan.name, group).await;
-                return match now {
-                    Ok(now) if now == *plan => Ok(()),
-                    Ok(_) => Err((Problem::Changed(None), None)),
-                    Err(Problem::Planning(refusal)) => Err((Problem::Changed(Some(refusal)), None)),
-                    Err(problem) => Err((problem, None)),
-                };
+                now.map(|now| now == *plan)
             }
             Self::NfsSettings(plan) => {
                 let now = nfs_settings(runner, socket, plan.after.clone()).await;
-                return match now {
-                    Ok((now, _)) if now == *plan => Ok(()),
-                    Ok(_) => Err((Problem::Changed(None), None)),
-                    Err(Problem::Planning(refusal)) => Err((Problem::Changed(Some(refusal)), None)),
-                    Err(problem) => Err((problem, None)),
-                };
+                now.map(|(now, _)| now == *plan)
             }
-            Self::Shares(plan) => review(runner, plan.draft.clone())
-                .await
-                .map(|(now, _)| now.samba == plan.samba && now.exports == plan.exports),
-            Self::RestartNfs(plan) => restart_nfs(runner).await.map(|now| now == *plan),
-            Self::Directory(plan, _) => directory(runner, &plan.dataset.name, plan.after.clone())
-                .await
-                .map(|now| now == *plan),
+            Self::Shares(plan) => {
+                let now = review(runner, plan.draft.clone()).await.map_err(planning);
+                now.map(|(now, _)| now.samba == plan.samba && now.exports == plan.exports)
+            }
+            Self::RestartNfs(plan) => {
+                let now = restart_nfs(runner).await.map_err(planning);
+                now.map(|now| now == *plan)
+            }
+            Self::Directory(plan, _) => {
+                let now = directory(runner, &plan.dataset.name, plan.after.clone()).await;
+                now.map_err(planning).map(|now| now == *plan)
+            }
         };
         match same {
             Ok(true) => Ok(()),
             Ok(false) => Err((Problem::Changed(None), None)),
-            Err(refusal) => Err((Problem::Changed(Some(refusal)), None)),
+            Err(Problem::Planning(refusal)) => Err((Problem::Changed(Some(refusal)), None)),
+            Err(problem) => Err((problem, None)),
         }
     }
 

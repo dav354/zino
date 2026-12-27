@@ -137,14 +137,26 @@ fn fixed_queries_match_the_debian_guest() {
 
 #[test]
 fn snapshot_queries_match_the_guest_and_stop_at_the_selected_dataset() {
-    for (query, probe) in [
-        (Query::Snapshots("tank/media".into()), "depth-one"),
-        (Query::Snapshots("tank/media/volume".into()), "volume-list"),
-        (Query::SnapshotTree("tank/media".into()), "after-collision"),
+    // The guest ran these without the column that the first two have now.
+    let (tree, own) = ("name,guid,creation", "name,guid,creation,used");
+    for (query, columns, probe) in [
+        (Query::Snapshots("tank/media".into()), own, "depth-one"),
+        (
+            Query::Snapshots("tank/media/volume".into()),
+            own,
+            "volume-list",
+        ),
+        (
+            Query::SnapshotTree("tank/media".into()),
+            tree,
+            "after-collision",
+        ),
     ] {
-        let argv: Vec<_> = std::iter::once(query.program())
+        let mut argv: Vec<_> = std::iter::once(query.program())
             .chain(query.args())
             .collect();
+        let shown = argv.iter_mut().find(|arg| **arg == columns).unwrap();
+        *shown = tree;
         assert_eq!(
             serde_json::json!(argv),
             common::dataset_probe(probe)["argv"]

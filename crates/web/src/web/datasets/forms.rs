@@ -6,15 +6,13 @@ use std::time::SystemTime;
 
 use super::review::{prepare, present, review, review_granted};
 use super::sharing;
-use crate::messages::{Kind, problem};
+use crate::messages::Kind;
 use crate::preview::create::{PRESETS, Preset, create};
 use crate::preview::{self, Action, Refusal, Refused, Work};
 use crate::view::create::Input;
 use crate::view::dataset::Changes;
-use crate::view::field::Problem as FormProblem;
 use crate::view::property::{Commands, INHERIT, Input as PropertyInput};
-use crate::view::share_forms::Sharing;
-use crate::view::{self, Edit, Frame, Outcome};
+use crate::view::{self, Edit, Outcome};
 use crate::web::auth::WriteSession;
 use crate::web::{App, ValidForm, Verifier, checkbox};
 use crate::workflow::{Problem, datasets as flow};
@@ -290,62 +288,15 @@ fn creation_fields(plan: &Create, preset: &Preset) -> Vec<(&'static str, String)
     fields
 }
 
-fn form_problem(refusal: Refusal) -> FormProblem {
-    let text = refusal.problem.clone();
-    let problem = Problem::Planning(refusal);
-    FormProblem {
-        text,
-        code: problem::code(&problem),
-    }
-}
-
-/// Show the creation form with `refusal` as its problem, if given.
-pub(in crate::web) async fn show_create(
-    runner: &impl Runner,
-    found: &Discovery,
-    frame: Frame<'_>,
-    input: &CreateInput,
-    sharing: Option<Sharing>,
-    refusal: Option<Refusal>,
-) -> Response {
-    let shown = match input.shown() {
-        Ok(shown) => shown,
-        Err(invalid) => return invalid,
-    };
-    let parent = match found
-        .datasets
-        .as_ref()
-        .ok()
-        .and_then(|d| d.get_key_value(&input.dataset))
-    {
-        Some((name, dataset)) if dataset::valid_name(name) => {
-            let reading = runner.run(Query::SettableOf(name.clone())).await;
-            dataset::settable(reading.capture())
-                .ok()
-                .and_then(|mut values| values.remove(name))
-                .filter(|p| p.guid == dataset.guid)
-        }
-        _ => None,
-    };
-    let status = refusal
-        .as_ref()
-        .map_or(StatusCode::OK, |r| super::status(r.kind));
-    let problem = refusal.map(form_problem);
-    let parent = parent.as_ref();
-    view::create::create(found, frame, status, &shown, parent, sharing, problem)
-}
-
 /// The creation form, as a page or in the dialog. It needs the same access as the change.
 pub(in crate::web) async fn create_form<R: Runner, V: Verifier>(
     State(app): State<Arc<App<R, V>>>,
     session: WriteSession,
     ValidForm(form): ValidForm<CreateInput>,
-) -> Response {
-    let access = app.granted(&session.visit, &form.dataset, "Create dataset");
-    if let Err(page) = access.await {
-        return page;
-    }
-    creation(&app, &session, &form, None).await
+) -> Result<Response, Response> {
+    app.granted(&session.visit, &form.dataset, "Create dataset")
+        .await?;
+    Ok(creation(&app, &session, &form, None).await)
 }
 
 async fn creation<R: Runner, V: Verifier>(
@@ -354,12 +305,42 @@ async fn creation<R: Runner, V: Verifier>(
     form: &CreateInput,
     refusal: Option<Refusal>,
 ) -> Response {
+    let shown = match form.shown() {
+        Ok(shown) => shown,
+        Err(invalid) => return invalid,
+    };
+    // The form shows the mountpoint of the parent, so a dialog needs this reading as well.
     let found = app.read().await;
-    let panel = app.panel(&session.visit).await;
-    let site = app.site(&session.visit);
-    let frame = Frame::new(&found, site, String::new(), "Create dataset".into(), panel);
     let sharing = sharing::offered(app, &found, &form.dataset, &form.sharing).await;
-    show_create(&app.runner, &found, frame, form, sharing, refusal).await
+    let datasets = found.datasets.as_ref().ok();
+    let parent = match datasets.and_then(|d| d.get_key_value(&form.dataset)) {
+        Some((name, dataset)) if dataset::valid_name(name) => {
+            let reading = app.runner.run(Query::SettableOf(name.clone())).await;
+            dataset::settable(reading.capture())
+                .ok()
+                .and_then(|mut values| values.remove(name))
+                .filter(|p| p.guid == dataset.guid)
+        }
+        _ => None,
+    };
+    let place = ("", "Create dataset");
+    app.form(
+        &session.visit,
+        place,
+        refusal,
+        |found, frame, status, problem| {
+            view::create::create(
+                found,
+                frame,
+                status,
+                &shown,
+                parent.as_ref(),
+                sharing,
+                problem,
+            )
+        },
+    )
+    .await
 }
 
 pub(in crate::web) async fn preview_create<R: Runner, V: Verifier>(
@@ -395,12 +376,10 @@ pub(in crate::web) async fn snapshot_form<R: Runner, V: Verifier>(
     State(app): State<Arc<App<R, V>>>,
     session: WriteSession,
     ValidForm(form): ValidForm<SnapshotForm>,
-) -> Response {
-    let access = app.granted(&session.visit, &form.dataset, "Take snapshot");
-    if let Err(page) = access.await {
-        return page;
-    }
-    take(&app, &session, &form, None).await
+) -> Result<Response, Response> {
+    app.granted(&session.visit, &form.dataset, "Take snapshot")
+        .await?;
+    Ok(take(&app, &session, &form, None).await)
 }
 
 async fn take<R: Runner, V: Verifier>(
@@ -409,16 +388,15 @@ async fn take<R: Runner, V: Verifier>(
     form: &SnapshotForm,
     refusal: Option<Refusal>,
 ) -> Response {
-    let found = app.read().await;
-    let panel = app.panel(&session.visit).await;
-    let site = app.site(&session.visit);
-    let frame = Frame::new(&found, site, String::new(), "Take snapshot".into(), panel);
-    let status = refusal
-        .as_ref()
-        .map_or(StatusCode::OK, |r| super::status(r.kind));
-    let problem = refusal.map(form_problem);
+    let place = ("", "Take snapshot");
     let values = (form.dataset.as_str(), form.name.as_str(), form.recursive);
-    view::snapshot::take(&found, frame, status, values, problem)
+    app.form(
+        &session.visit,
+        place,
+        refusal,
+        |found, frame, status, problem| view::snapshot::take(found, frame, status, values, problem),
+    )
+    .await
 }
 
 pub(in crate::web) async fn preview_snapshot<R: Runner, V: Verifier>(
@@ -451,12 +429,10 @@ pub(in crate::web) async fn mountpoint_form<R: Runner, V: Verifier>(
     State(app): State<Arc<App<R, V>>>,
     session: WriteSession,
     ValidForm(form): ValidForm<MountpointForm>,
-) -> Response {
-    let access = app.granted(&session.visit, &form.dataset, "Change mountpoint");
-    if let Err(page) = access.await {
-        return page;
-    }
-    relocate(&app, &session, &form, None).await
+) -> Result<Response, Response> {
+    app.granted(&session.visit, &form.dataset, "Change mountpoint")
+        .await?;
+    Ok(relocate(&app, &session, &form, None).await)
 }
 
 async fn relocate<R: Runner, V: Verifier>(
@@ -465,17 +441,19 @@ async fn relocate<R: Runner, V: Verifier>(
     form: &MountpointForm,
     refusal: Option<Refusal>,
 ) -> Response {
-    let found = app.read().await;
-    let panel = app.panel(&session.visit).await;
-    let site = app.site(&session.visit);
-    let title = "Change mountpoint".into();
-    let frame = Frame::new(&found, site, String::new(), title, panel);
-    let status = refusal
-        .as_ref()
-        .map_or(StatusCode::OK, |r| super::status(r.kind));
-    let problem = refusal.map(form_problem);
+    // The form shows the current mountpoint, so a dialog needs this reading as well.
+    app.read().await;
+    let place = ("", "Change mountpoint");
     let values = (form.dataset.as_str(), form.mountpoint.as_deref());
-    view::mountpoint::mountpoint(&found, frame, status, values, problem)
+    app.form(
+        &session.visit,
+        place,
+        refusal,
+        |found, frame, status, problem| {
+            view::mountpoint::mountpoint(found, frame, status, values, problem)
+        },
+    )
+    .await
 }
 
 /// The command of the form as it stands, before its review checks it.
@@ -659,33 +637,28 @@ pub(in crate::web) async fn preview_rewrite<R: Runner, V: Verifier>(
     State(app): State<Arc<App<R, V>>>,
     session: WriteSession,
     ValidForm(form): ValidForm<RewriteForm>,
-) -> Response {
-    let access = app.granted(&session.visit, &form.dataset, "Rewrite files");
-    let grant = match access.await {
-        Ok(grant) => grant,
-        Err(page) => return page,
-    };
+) -> Result<Response, Response> {
+    let grant = app
+        .granted(&session.visit, &form.dataset, "Rewrite files")
+        .await?;
     let action = FileAction::Rewrite;
     let planned = preview::files::preview(&app.runner, &form.dataset, &action, &grant.name).await;
     let planned = planned.map(Work::Files);
-    review_granted(&app, &session, &form.dataset, planned, None, Some(grant)).await
+    Ok(review_granted(&app, &session, &form.dataset, planned, None, Some(grant)).await)
 }
 
 pub(in crate::web) async fn permissions_form<R: Runner, V: Verifier>(
     State(app): State<Arc<App<R, V>>>,
     session: WriteSession,
     ValidForm(form): ValidForm<RewriteForm>,
-) -> Response {
-    let access = app.granted(&session.visit, &form.dataset, "Apply permissions");
-    if let Err(page) = access.await {
-        return page;
-    }
-    let found = app.read().await;
-    let panel = app.panel(&session.visit).await;
-    let site = app.site(&session.visit);
-    let heading = "Apply permissions".into();
-    let frame = Frame::new(&found, site, String::new(), heading, panel);
-    view::share_forms::existing(&found, frame, &form.dataset)
+) -> Result<Response, Response> {
+    app.granted(&session.visit, &form.dataset, "Apply permissions")
+        .await?;
+    let place = ("", "Apply permissions");
+    let form = app.form(&session.visit, place, None, |found, frame, _, _| {
+        view::share_forms::existing(found, frame, &form.dataset)
+    });
+    Ok(form.await)
 }
 
 #[derive(Deserialize)]
@@ -700,33 +673,26 @@ pub(in crate::web) async fn preview_permissions<R: Runner, V: Verifier>(
     State(app): State<Arc<App<R, V>>>,
     session: WriteSession,
     ValidForm(form): ValidForm<PermissionsForm>,
-) -> Response {
-    let access = app.granted(&session.visit, &form.dataset, "Apply permissions");
-    let grant = match access.await {
-        Ok(grant) => grant,
-        Err(page) => return page,
-    };
+) -> Result<Response, Response> {
+    let grant = app
+        .granted(&session.visit, &form.dataset, "Apply permissions")
+        .await?;
     let name = form
         .snapshot
         .then(|| format!("before-permissions-{}", rfc3339(SystemTime::now())));
     let planned = flow::permissions(&app.runner, &form.dataset, name.as_deref(), &grant.name).await;
-    review_granted(&app, &session, &form.dataset, planned, None, Some(grant)).await
+    Ok(review_granted(&app, &session, &form.dataset, planned, None, Some(grant)).await)
 }
 
 pub(in crate::web) async fn property_form<R: Runner, V: Verifier>(
     State(app): State<Arc<App<R, V>>>,
     session: WriteSession,
     ValidForm(form): ValidForm<PropertyForm>,
-) -> Response {
-    let input = match form.input() {
-        Ok(input) => input,
-        Err(invalid) => return invalid,
-    };
-    let access = app.granted(&session.visit, &input.dataset, "Change properties");
-    if let Err(page) = access.await {
-        return page;
-    }
-    change(&app, &session, &input, None).await
+) -> Result<Response, Response> {
+    let input = form.input()?;
+    app.granted(&session.visit, &input.dataset, "Change properties")
+        .await?;
+    Ok(change(&app, &session, &input, None).await)
 }
 
 /// Show the property form with `refusal` as its problem, if given.
@@ -748,19 +714,19 @@ async fn change<R: Runner, V: Verifier>(
                 .await;
         }
     };
-    let found = app.read().await;
-    let panel = app.panel(&session.visit).await;
-    let site = app.site(&session.visit);
-    let title = "Change properties".into();
-    let frame = Frame::new(&found, site, String::new(), title, panel);
-    let status = refusal
-        .as_ref()
-        .map_or(StatusCode::OK, |r| super::status(r.kind));
-    let problem = refusal.map(form_problem);
     let Some(values) = settable.get(dataset) else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    view::property::property(&found, frame, status, input, &settable, values, problem)
+    let place = ("", "Change properties");
+    app.form(
+        &session.visit,
+        place,
+        refusal,
+        |found, frame, status, problem| {
+            view::property::property(found, frame, status, input, &settable, values, problem)
+        },
+    )
+    .await
 }
 
 /// The commands of the form as it stands, before its review checks them.
@@ -768,50 +734,33 @@ pub(in crate::web) async fn property_commands<R: Runner, V: Verifier>(
     State(app): State<Arc<App<R, V>>>,
     _: WriteSession,
     ValidForm(form): ValidForm<PropertyForm>,
-) -> Response {
-    let input = match form.input() {
-        Ok(input) => input,
-        Err(invalid) => return invalid,
-    };
+) -> Result<Response, Response> {
+    let input = form.input()?;
     let found = match input.existing {
-        true => Some(app.read().await),
+        true => Some(app.known().await),
         false => None,
     };
-    view::property::commands(&input, wanted(&input), found.as_deref())
+    let commands = view::property::commands(&input, wanted(&input), found.as_deref());
+    Ok(commands)
 }
 
 pub(in crate::web) async fn preview_property<R: Runner, V: Verifier>(
     State(app): State<Arc<App<R, V>>>,
     session: WriteSession,
     ValidForm(form): ValidForm<PropertyForm>,
-) -> Response {
-    let input = match form.input() {
-        Ok(input) => input,
-        Err(invalid) => return invalid,
-    };
+) -> Result<Response, Response> {
+    let input = form.input()?;
     if let Some(refusal) = contradiction(&app.runner, &input).await {
-        return change(&app, &session, &input, Some(refusal)).await;
+        return Ok(change(&app, &session, &input, Some(refusal)).await);
     }
-    let access = app.granted(&session.visit, &input.dataset, "Change properties");
-    let grant = match access.await {
-        Ok(grant) => grant,
-        Err(page) => return page,
-    };
+    let grant = app
+        .granted(&session.visit, &input.dataset, "Change properties")
+        .await?;
     let planned = plan(&app.runner, &input, &grant).await;
-    match prepare(&app.runner, planned).await {
-        Ok(planned) => {
-            present(
-                &app,
-                &session,
-                &input.dataset,
-                planned,
-                None,
-                Some(grant),
-                None,
-            )
-            .await
-        }
+    let (dataset, grant) = (&input.dataset, Some(grant));
+    Ok(match prepare(&app.runner, planned).await {
+        Ok(planned) => present(&app, &session, dataset, planned, None, grant, None).await,
         // Entered values stay in the form next to the reason.
         Err(refusal) => change(&app, &session, &input, Some(refusal)).await,
-    }
+    })
 }

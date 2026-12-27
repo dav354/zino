@@ -161,7 +161,7 @@ impl Further {
     }
 
     /// What each request changes, in order, beginning with the creation.
-    fn parts(&self) -> Vec<&'static str> {
+    pub(crate) fn parts(&self) -> Vec<&'static str> {
         let shares = self.shares.as_ref();
         let parts = [
             (true, "the filesystem"),
@@ -174,17 +174,6 @@ impl Further {
         ];
         let there = parts.into_iter().filter(|(there, _)| *there);
         there.map(|(_, name)| name).collect()
-    }
-
-    /// What happened to each part after the first `done` succeeded and the next one did not.
-    pub(crate) fn stopped(&self, done: usize, cause: Problem) -> Problem {
-        let parts = self.parts();
-        Problem::Partial {
-            done: parts[..done].to_vec(),
-            failed: parts[done],
-            skipped: parts[done + 1..].to_vec(),
-            cause: Box::new(cause),
-        }
     }
 
     /// Run each step on the new filesystem `name` until one fails or differs from the review.
@@ -212,7 +201,7 @@ impl Further {
                 Err(refusal) => Err(Problem::Changed(refusal)),
             };
             if let Err(cause) = result {
-                all.result = Err(self.stopped(all.completed, cause));
+                all.result = Err(cause.after(&self.parts(), all.completed));
                 break;
             }
         }

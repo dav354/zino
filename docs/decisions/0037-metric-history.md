@@ -24,4 +24,4 @@ The [task stream](../../openspec/specs/live-updates/spec.md) keeps 64 changes fo
 
 ## Consequences
 
-The dashboard holds a second connection. Browsers open about six per host, so hidden tabs close their streams; more than three visible dashboards in one browser still exceed the limit. The stream is not activity under [ADR 0018](0018-visible-panel-activity.md). `serve` reads a few files in `/proc` even without an open dashboard; that idle cost is not measured yet. Until 0.5 a restart loses the history.
+The dashboard holds a second connection. Browsers open about six per host, so hidden tabs close their streams; more than three visible dashboards in one browser still exceed the limit. The stream is not activity under [ADR 0018](0018-visible-panel-activity.md). `serve` reads a few files in `/proc` even without an open dashboard; that idle cost is not measured yet. A foreground run loses the history at its end, a crash of the service at most the last hour.

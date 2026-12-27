@@ -1,10 +1,9 @@
-//! Foreground explorer: login, session cookie, read API and dashboard.
+//! The explorer: login, session cookie, read API and pages.
 //!
 //! Writes require a reviewed plan. Every request must name the loopback listener
 //! in `Host`, which blocks DNS rebinding; state-changing forms also need a
 //! same-origin `Origin` when the browser sends one (ADR 0013).
 
-use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::Duration;
@@ -21,11 +20,13 @@ use tokio::time::Instant;
 
 use crate::live::{self, Hub};
 use crate::locked;
-use crate::messages::{Kind, Start};
+use crate::messages::{Kind, Start, problem};
 use crate::origin::Origin;
+use crate::preview::Refusal;
 use crate::server::read_body;
 use crate::session::{IDLE, LIFETIME, Sessions};
 use crate::view::dataset::Selection;
+use crate::view::field::Problem as FormProblem;
 use crate::view::pool::Heat;
 use crate::view::shares::PermissionRow;
 use crate::view::{self, Frame, Outcome, Panel, Shape, Site};
@@ -50,6 +51,7 @@ use zino_core::reason::Reason;
 use zino_core::share::{self, Shares};
 use zino_helper::MAX_REQUEST;
 use zino_system::accounts::Account;
+use zino_system::host;
 use zino_system::metrics::{Metrics, Proc, Range, Reader, unix_now};
 use zino_system::pam::{self, LoginError, Password};
 
@@ -195,8 +197,7 @@ impl<R: Runner, V: Verifier> App<R, V> {
             runner,
             verifier,
             account,
-            host: std::fs::read_to_string("/proc/sys/kernel/hostname")
-                .map_or_else(|_| "this host".into(), |name| name.trim().into()),
+            host: host::name().unwrap_or_else(|| "this host".into()),
             port,
             origin: OnceLock::new(),
             sessions: Mutex::new(Sessions::new(idle, lifetime)),
@@ -291,12 +292,36 @@ impl<R: Runner, V: Verifier> App<R, V> {
         dataset.mounted_at().map(str::to_owned)
     }
 
-    /// The state and the task panel around a form or an outcome. A dialog leaves both out.
+    /// The state and the task panel around a form or an outcome. A dialog shows neither, so what
+    /// it does show of the host must come from a reading of its own.
     async fn around(self: &Arc<Self>, visit: &Visit) -> (Arc<Discovery>, Panel) {
         match visit.shape {
             Shape::Dialog => (self.known().await, self.last_panel(visit)),
-            Shape::Page | Shape::Workspace => (self.read().await, self.panel(visit).await),
+            Shape::Page | Shape::Workspace => future::join(self.read(), self.panel(visit)).await,
         }
+    }
+
+    /// A form around the host as [`Self::around`] gives it, with why its values were refused.
+    async fn form(
+        self: &Arc<Self>,
+        visit: &Visit,
+        (path, title): (&str, &str),
+        refusal: Option<Refusal>,
+        show: impl FnOnce(&Discovery, Frame<'_>, StatusCode, Option<FormProblem>) -> Response,
+    ) -> Response {
+        let (found, panel) = self.around(visit).await;
+        let frame = Frame::new(&found, self.site(visit), path.into(), title.into(), panel);
+        let (status, problem) = match refusal {
+            None => (StatusCode::OK, None),
+            Some(refusal) => {
+                // The form itself is the plan here.
+                let text = refusal.problem.replace(" Nothing was planned.", "");
+                let problem = Problem::Planning(refusal);
+                let code = problem::code(&problem);
+                (problem_status(&problem), Some(FormProblem { text, code }))
+            }
+        };
+        show(&found, frame, status, problem)
     }
 
     /// The next page must not show the reading from before a change.
@@ -363,7 +388,6 @@ impl<R: Runner, V: Verifier> App<R, V> {
         Selection {
             snapshots,
             dependencies,
-            space: BTreeMap::new(),
             settable: None,
             shares: None,
             share_access: None,

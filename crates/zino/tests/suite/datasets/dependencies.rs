@@ -25,6 +25,8 @@ async fn clones_holds_and_snapshot_space_appear_without_a_helper() {
     assert_eq!(status, StatusCode::OK);
     assert!(page.contains(r#"<tr data-holds="1">"#), "{page}");
     assert!(page.contains("<td>tank/media/photos</td>"));
+    // The recording has no `used`.
+    assert!(page.contains(r#"<td class="num">unknown</td>"#), "{page}");
     let (_, summary) = text(&lab.router, "/datasets/tank/media", Some(&cookie)).await;
     // A child's reservation can cost the parent more than the child's own `used`.
     for part in [

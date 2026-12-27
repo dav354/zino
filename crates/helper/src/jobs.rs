@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::{mpsc, watch};
 
 use super::datasets::{Caller, Context, DatasetOperation, Needs, PoolNeeds};
-use super::grants::recheck;
+use super::grants::{Named, recheck};
 use super::socket::printable;
 use super::{
     Grant, Grants, Payload, Reason, Response, Root, WriteLock, Writing, files, permissions,
@@ -138,7 +138,7 @@ impl Jobs {
     pub(super) fn status(&self, grants: &Grants) -> Option<Job> {
         let job = self.last()?;
         let name = &job.work.dataset.name;
-        let granted = |grant: &Grant| in_subtree(name, &grant.name);
+        let granted = |named: &Named| in_subtree(name, named.name());
         grants.datasets().iter().any(granted).then_some(job)
     }
 

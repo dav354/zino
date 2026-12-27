@@ -397,9 +397,7 @@ impl State {
             // Nothing in this NAS has files.
             Query::Diff { .. } => success(Vec::new()),
             Query::PoolFeatures => features(self.trouble.physical_rewrite, self.drives),
-            Query::Snapshots(name) | Query::SnapshotSpace(name) => {
-                document("zfs list", "datasets", self.snapshots(name, false))
-            }
+            Query::Snapshots(name) => document("zfs list", "datasets", self.snapshots(name, false)),
             Query::SnapshotTree(name) => {
                 document("zfs list", "datasets", self.snapshots(name, true))
             }

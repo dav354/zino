@@ -168,13 +168,7 @@ pub(super) async fn datasets(
 
 /// Every grant, each checked against a fresh reading.
 pub(super) async fn scope(root: &impl Root, grants: &Grants) -> Response {
-    let mut reason = None;
-    for grant in grants.datasets() {
-        if let Err(changed) = recheck(root, grant).await {
-            reason.get_or_insert(changed);
-        }
-    }
-    Response::answer(reason, Payload::Scope(grants.datasets().to_vec()))
+    Response::done(Payload::Scope(grants.scope(root).await))
 }
 
 struct Checks<'a> {
@@ -198,9 +192,7 @@ impl Checks<'_> {
         if self.read_only {
             return Err(Reason::ReadOnly);
         }
-        if !self.grants.holds(cx.grant) {
-            return Err(Reason::NotGranted);
-        }
+        self.grants.holds(cx.grant)?;
         let needs = op.needs().ok_or(Reason::BadRequest)?;
         if needs.datasets.is_empty() {
             return Err(Reason::BadRequest);

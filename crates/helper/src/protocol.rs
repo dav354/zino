@@ -4,7 +4,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
-use super::StopJob;
+use super::grants::narrowest;
+use super::{Operation, StopJob};
 use zino_core::accounts::{PeoplePlan, Person, valid_account_name};
 use zino_core::change::{
     CloneSnapshot, Create, Destructive, Directory, FileWork, Job, KeyPlan, MountpointChange,
@@ -63,14 +64,6 @@ impl Request {
             guid: Some(expect.guid.clone()),
             expect: Some(expect),
             person: None,
-        }
-    }
-
-    /// Name the person who asked for it.
-    pub fn by(self, person: &str) -> Self {
-        Self {
-            person: Some(person.to_owned()),
-            ..self
         }
     }
 }
@@ -155,14 +148,6 @@ impl ShareRequest {
             version: SHARE_VERSION,
             op,
             person: None,
-        }
-    }
-
-    /// Name the person who asked for it.
-    pub fn by(self, person: &str) -> Self {
-        Self {
-            person: Some(person.to_owned()),
-            ..self
         }
     }
 }
@@ -337,14 +322,6 @@ impl DatasetRequest {
         }
     }
 
-    /// Name the person who asked for it.
-    pub fn by(self, person: &str) -> Self {
-        Self {
-            person: Some(person.to_owned()),
-            ..self
-        }
-    }
-
     /// Ask for the running or last job.
     pub fn job() -> Self {
         Self {
@@ -369,6 +346,34 @@ impl DatasetRequest {
     }
 }
 
+/// A request that can name the person behind it.
+pub trait Write: Operation + Sized {
+    fn person(&mut self) -> &mut Option<String>;
+
+    fn by(mut self, person: &str) -> Self {
+        *self.person() = Some(person.to_owned());
+        self
+    }
+}
+
+impl Write for Request {
+    fn person(&mut self) -> &mut Option<String> {
+        &mut self.person
+    }
+}
+
+impl Write for DatasetRequest {
+    fn person(&mut self) -> &mut Option<String> {
+        &mut self.person
+    }
+}
+
+impl Write for ShareRequest {
+    fn person(&mut self) -> &mut Option<String> {
+        &mut self.person
+    }
+}
+
 /// Whether `request` fits the helper's request limit, including the newline.
 pub fn fits(request: &impl Serialize) -> bool {
     fits_apply(request, false)
@@ -386,13 +391,36 @@ pub fn fits_apply(request: &impl Serialize, needs_passphrase: bool) -> bool {
     serde_json::to_writer(&mut size, request).is_ok() && size.0 + extra < MAX_REQUEST
 }
 
-/// The subtree `--datasets` grants, bound to the identities read at startup.
+/// The subtree `--datasets` grants, bound to the identities of the dataset.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Grant {
     pub name: String,
     pub pool_guid: String,
     pub guid: String,
+}
+
+/// Every dataset grant as it is now.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Scope {
+    pub grants: Vec<Grant>,
+    /// Granted names without a usable dataset, and why.
+    pub unavailable: BTreeMap<String, Reason>,
+}
+
+impl Scope {
+    pub fn names(&self) -> impl Iterator<Item = &str> {
+        let usable = self.grants.iter().map(|grant| &grant.name);
+        usable.chain(self.unavailable.keys()).map(String::as_str)
+    }
+
+    /// The narrowest grant for `dataset`, or why it cannot be used now.
+    pub fn covering(&self, dataset: &str) -> Option<Result<&Grant, Reason>> {
+        let name = narrowest(self.names(), dataset)?;
+        let grant = self.grants.iter().find(|grant| grant.name == name);
+        Some(grant.ok_or_else(|| self.unavailable[name]))
+    }
 }
 
 /// What a response carries besides its result; one kind per operation.
@@ -403,8 +431,8 @@ pub enum Payload {
     None,
     /// The pool state after a maintenance command, or the one that refused it.
     Observed(Observed),
-    /// Every dataset grant, answered to `scope` only.
-    Scope(Vec<Grant>),
+    /// Answered to `scope` only.
+    Scope(Scope),
     /// Planned snapshots found afterwards, with native creation time in Unix seconds.
     Created(BTreeMap<String, u64>),
     /// The property's rows after a change, as the helper read them.

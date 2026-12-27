@@ -1,8 +1,8 @@
 //! The mountpoint of a filesystem, from the form to Apply.
 
-use axum::http::StatusCode;
+use axum::http::{Method, StatusCode};
 
-use super::{Site, Trouble};
+use super::{DIALOG, Site, Trouble, htmx};
 use crate::common::router::{plan_id, reason};
 use zino_core::reason::Reason;
 
@@ -66,6 +66,35 @@ async fn a_filesystem_moves_and_inherits_again() {
     assert_eq!(site.confirm(&review).await.0, StatusCode::OK);
     let (_, page) = site.get(&form).await;
     assert!(page.contains("/srv/media/library (Inherited from demo-media)"));
+}
+
+/// The page behind a dialog keeps an old reading, which a form must not repeat.
+#[tokio::test]
+async fn a_dialog_shows_what_another_terminal_changed_meanwhile() {
+    let site = Site::open().await;
+    site.get("/datasets/demo-media/library").await;
+    // `serve` answers from one reading for a moment.
+    tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+    for command in [
+        "set -- mountpoint=/srv/moved demo-media/library",
+        "set -- atime=off demo-media/library",
+    ] {
+        assert!(site.nas.by_hand(command));
+    }
+    let dialog = async |form: &str, more: &str| {
+        let uri = format!("/changes/{form}?{LIBRARY}{more}");
+        let cookie = Some(site.cookie.as_str());
+        htmx(&site.router, Method::GET, &uri, cookie, DIALOG, "")
+            .await
+            .body
+    };
+    let form = dialog("mountpoint", "").await;
+    assert!(form.contains("/srv/moved (Local)"), "{form}");
+    assert!(form.contains(r#"value="/srv/moved""#), "{form}");
+    let form = dialog("create", "").await;
+    assert!(form.contains("/srv/moved/"), "{form}");
+    let form = dialog("property", "&property=atime").await;
+    assert!(form.contains("off (Local)"), "{form}");
 }
 
 #[tokio::test]
@@ -138,7 +167,8 @@ async fn a_new_filesystem_can_have_a_path_of_its_own() {
         |path: &str| format!("dataset=demo-media&name=books&preset=general&mountpoint={path}");
     for path in ["/etc/books", "/srv/media/photos"] {
         let (_, page) = site.post("/changes/create", &create(path)).await;
-        assert!(page.contains("Nothing was planned."), "{path}");
+        assert!(!page.contains("Nothing was planned."), "{path}");
+        assert!(page.contains(r#"role="alert""#), "{path}");
         assert!(page.contains(&format!(r#"value="{path}""#)), "{path}");
         assert!(page.contains("<details open>"));
     }

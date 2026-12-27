@@ -17,7 +17,9 @@ use crate::web::{App, ValidForm, Verifier};
 use crate::workflow::Problem;
 use zino_core::change::Job;
 use zino_core::query::Runner;
-use zino_helper::{self as helper, DatasetOp, DatasetRequest, Payload, StopJob, Unreachable};
+use zino_helper::{
+    self as helper, DatasetOp, DatasetRequest, Payload, StopJob, Unreachable, Write,
+};
 
 impl<R: Runner, V: Verifier> App<R, V> {
     /// The job at work on `dataset`, as last seen.

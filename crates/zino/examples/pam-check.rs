@@ -4,12 +4,12 @@
 use std::io::stdin;
 use std::process::ExitCode;
 
-use zino_system::accounts::invoking_account;
+use zino_system::accounts::invoking_entry;
 use zino_system::pam::{Password, verify};
 
 fn main() -> ExitCode {
-    let account = match invoking_account() {
-        Ok(account) => account,
+    let account = match invoking_entry() {
+        Ok(entry) => entry.account,
         Err(error) => {
             println!("account:{error:?}");
             return ExitCode::FAILURE;

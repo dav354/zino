@@ -1252,9 +1252,4 @@ async fn snapshots_say_how_old_and_how_large_they_are() {
         row.contains(" ago</span>") && row.contains("data-bytes="),
         "{row}"
     );
-    site.nas
-        .silence(Query::SnapshotSpace("demo-media/photos".into()));
-    let (_, page) = site.get(tab).await;
-    let row = between(&page, r#"value="daily""#, "</tr>");
-    assert!(row.contains(r#"<td class="num">unknown</td>"#), "{row}");
 }

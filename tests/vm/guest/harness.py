@@ -521,6 +521,7 @@ class Lab:
         "mount-photos",
         "stop-smbd",
         "edit",
+        "late",
     )
 
     def answer_steps(self):

@@ -255,6 +255,8 @@ pub fn without_acls(capture: Capture<'_>, dataset: &str) -> Result<Vec<String>, 
 }
 
 pub type Snapshots = BTreeMap<String, SystemTime>;
+/// The same with the bytes that only each one holds, if they are known.
+pub type SizedSnapshots = BTreeMap<String, (SystemTime, Option<u64>)>;
 
 pub fn valid_name(name: &str) -> bool {
     let mut parts = name.split('/');
@@ -334,6 +336,16 @@ pub fn snapshots(
     root: &str,
     recursive: bool,
 ) -> Result<Snapshots, ReadError> {
+    let sized = sized_snapshots(capture, root, recursive)?;
+    let times = sized.into_iter().map(|(name, (time, _))| (name, time));
+    Ok(times.collect())
+}
+
+fn sized_snapshots(
+    capture: Capture<'_>,
+    root: &str,
+    recursive: bool,
+) -> Result<SizedSnapshots, ReadError> {
     decode(capture, "zfs list", |record, _| {
         let parent = record.snapshot_name()?.dataset;
         if !(parent.0 == root || recursive && parent.within(root)) {
@@ -344,20 +356,8 @@ pub fn snapshots(
         if seconds > 253_402_300_799 {
             return Err(ReadError::InvalidOutput);
         }
-        Ok(UNIX_EPOCH + Duration::from_secs(seconds))
-    })
-}
-
-/// The bytes that only one snapshot holds, by the full name of each.
-pub fn snapshot_space(
-    capture: Capture<'_>,
-    dataset: &str,
-) -> Result<BTreeMap<String, u64>, ReadError> {
-    decode(capture, "zfs list", |record, _| {
-        if record.snapshot_name()?.dataset.as_str() != dataset {
-            return Err(ReadError::InconsistentIdentity);
-        }
-        decimal(record.value("used")?)
+        let used = record.value("used").and_then(decimal).ok();
+        Ok((UNIX_EPOCH + Duration::from_secs(seconds), used))
     })
 }
 
@@ -393,7 +393,7 @@ pub async fn observe_snapshots(
     runner: &impl Runner,
     listed: &Result<BTreeMap<String, Dataset>, ReadError>,
     selection: &str,
-) -> Result<Snapshots, ReadError> {
+) -> Result<SizedSnapshots, ReadError> {
     let (name, dataset) = listed
         .as_ref()
         .map_err(|e| *e)?
@@ -401,7 +401,7 @@ pub async fn observe_snapshots(
         .filter(|(name, _)| valid_name(name))
         .ok_or(ReadError::InconsistentIdentity)?;
     let result = runner.run(Query::Snapshots(name.clone())).await;
-    let rows = snapshots(result.capture(), name, false)?;
+    let rows = sized_snapshots(result.capture(), name, false)?;
     // A snapshot GUID does not identify its parent, which may have been replaced.
     let current = find(|query| runner.run(query), name).await?;
     if current.map(|d| d.guid) != Some(dataset.guid) {

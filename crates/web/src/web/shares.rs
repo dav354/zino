@@ -14,7 +14,7 @@ use axum::response::{IntoResponse, Redirect, Response};
 use serde::Deserialize;
 
 use super::auth::WriteSession;
-use super::{App, ValidForm, Verifier, Visit, problem_status};
+use super::{App, ValidForm, Verifier, Visit};
 use crate::messages::{Kind, problem};
 use crate::preview::Refusal;
 use crate::view::field::Problem as FormProblem;
@@ -29,17 +29,15 @@ use zino_core::change::Passphrase;
 use zino_core::discovery::Discovery;
 use zino_core::query::{EXPORTFS, Runner};
 use zino_core::share::{AccountAction, OWN_EXPORTS, OWN_NFS_CONF, OWN_SHARES};
-use zino_helper::{Payload, covering};
+use zino_helper::Payload;
 
 impl<R: Runner, V: Verifier> App<R, V> {
     /// Why shares cannot change, of `dataset` or at all.
     pub(super) async fn share_access(&self, dataset: Option<&str>) -> Result<(), workflow::Access> {
-        let grants = flow::access(self.socket()).await?;
+        let scope = flow::access(self.socket()).await?;
         match dataset {
-            Some(name) if covering(&grants, name).is_none() => Err(workflow::Access::Outside(
-                grants.into_iter().map(|grant| grant.name).collect(),
-            )),
-            _ => Ok(()),
+            Some(name) => workflow::covering(&scope, name).map(drop),
+            None => Ok(()),
         }
     }
 
@@ -95,17 +93,14 @@ impl<R: Runner, V: Verifier> Ask<'_, R, V> {
         }
     }
 
-    /// The parts around a form, with the status for its problem.
     async fn form(
         &self,
-        problem: Option<(StatusCode, FormProblem)>,
+        refusal: Option<Refusal>,
         show: impl FnOnce(&Discovery, Frame<'_>, StatusCode, Option<FormProblem>) -> Response,
     ) -> Response {
-        let (found, panel) = self.app.around(&self.session.visit).await;
-        let site = self.app.site(&self.session.visit);
-        let frame = Frame::new(&found, site, "/shares".into(), self.heading.clone(), panel);
-        let (status, problem) = problem.unzip();
-        show(&found, frame, status.unwrap_or(StatusCode::OK), problem)
+        let place = ("/shares", self.heading.as_str());
+        let visit = &self.session.visit;
+        self.app.form(visit, place, refusal, show).await
     }
 }
 
@@ -118,17 +113,6 @@ fn named(fields: &mut BTreeMap<String, String>, kind: &str) -> Vec<(String, Stri
         name.is_none()
     });
     found
-}
-
-fn form_problem(refusal: Refusal) -> (StatusCode, FormProblem) {
-    // The form itself is the plan here.
-    let text = refusal.problem.replace(" Nothing was planned.", "");
-    let problem = Problem::Planning(refusal);
-    let form = FormProblem {
-        text,
-        code: problem::code(&problem),
-    };
-    (problem_status(&problem), form)
 }
 
 #[derive(Deserialize)]
@@ -349,13 +333,8 @@ async fn run<R: Runner, V: Verifier>(
         plan.applied(&app.draft, applied.completed);
         applied.result = applied
             .result
-            .map_err(|cause| match (applied.sent, &plan.parts()[..]) {
-                (true, parts @ [_, _]) => Problem::Partial {
-                    done: parts[..applied.completed].to_vec(),
-                    failed: parts[applied.completed],
-                    skipped: parts[applied.completed + 1..].to_vec(),
-                    cause: Box::new(cause),
-                },
+            .map_err(|cause| match (applied.sent, plan.parts()) {
+                (true, parts) if parts.len() > 1 => cause.after(&parts, applied.completed),
                 _ => cause,
             });
     }

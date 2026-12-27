@@ -70,7 +70,7 @@ pub struct Listen {
     /// Who must own the socket directory: root in production.
     pub directory_owner: u32,
     pub read_only: bool,
-    /// What the helper may change, resolved at startup.
+    /// What the helper may change.
     pub grants: Grants,
     /// Whether it verifies passwords for the operator, who is then a service.
     pub sign_in: bool,
@@ -235,6 +235,7 @@ async fn respond(
     // Anything after the newline means the client is not waiting quietly for one answer.
     let extra = line.0.len() > end;
     let mut person = String::new();
+    let mut appeared = String::new();
     let (response, op, reply_limit) = match Incoming::decode(&line.0[..end]) {
         Ok(Incoming::SignIn(request)) => {
             drop(line);
@@ -255,6 +256,8 @@ async fn respond(
             }
             let reply_limit = request.reply_limit();
             let still_there = || !extra && connected(read.as_ref());
+            let datasets = listen.grants.datasets().iter();
+            let missing: Vec<_> = datasets.filter(|named| named.bound().is_none()).collect();
             let response = request
                 .run(
                     root,
@@ -264,6 +267,10 @@ async fn respond(
                     Caller::new(jobs, &peer, &still_there),
                 )
                 .await;
+            for grant in missing.iter().filter_map(|named| named.bound()) {
+                let name = printable(&grant.name);
+                appeared += &format!(" granted={name} guid={}", grant.guid);
+            }
             (response, op, reply_limit)
         }
         Err(reason) => (refusal(listen.read_only, reason), "op=?".into(), MAX_REPLY),
@@ -272,7 +279,10 @@ async fn respond(
         None => "done".to_owned(),
         Some(reason) => reason.code(),
     };
-    let entry = format!("uid={}{person} {op} result={result}", listen.operator);
+    let entry = format!(
+        "uid={}{person} {op}{appeared} result={result}",
+        listen.operator
+    );
     let entry = reply(write, &response, entry, reply_limit).await;
     // `serve` asks every few seconds while a job runs.
     entry.filter(|_| op != ASKS_FOR_JOB)

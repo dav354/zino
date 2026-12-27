@@ -11,6 +11,8 @@ use tokio::net::TcpListener;
 use tokio::runtime::{Builder, Runtime};
 use tokio::signal::unix::{SignalKind, signal};
 use zino::cli;
+use zino_core::dataset::valid_name;
+use zino_core::reason::Reason;
 use zino_helper as helper;
 use zino_system::accounts::{self, AccountError, Entry, invoking_entry, unprivileged_uid};
 use zino_system::host::OpenZfs;
@@ -366,6 +368,11 @@ fn helper(options: &HelperOptions) -> ExitCode {
         (true, false) => helper::Restore::Refused,
         (true, true) => helper::Restore::Granted,
     };
+    // Trying again never helps.
+    if let Some(name) = options.datasets.iter().find(|name| !valid_name(name)) {
+        eprintln!("zino: --datasets {name} is not a filesystem or volume name. Nothing is served.");
+        return ExitCode::from(2);
+    }
     let (account, read_only) = (entry.account, options.read_only);
     let uid = account.uid;
     let runtime = match runtime() {
@@ -373,35 +380,12 @@ fn helper(options: &HelperOptions) -> ExitCode {
         Err(code) => return code,
     };
     runtime.block_on(async {
-        // Resolve before binding, so a refused grant never serves anything.
-        let mut granted = Vec::new();
-        for name in &options.datasets {
-            match helper::resolve(&helper::System, name).await {
-                Ok(grant) => granted.push(grant),
-                Err(error) => {
-                    let (why, code) = match error {
-                        // Trying again never helps.
-                        helper::GrantError::InvalidName => {
-                            ("is not a filesystem or volume name", ExitCode::from(2))
-                        }
-                        helper::GrantError::Missing => {
-                            ("is not an imported filesystem or volume", ExitCode::FAILURE)
-                        }
-                        helper::GrantError::Unreadable => {
-                            ("could not be read from native state", ExitCode::FAILURE)
-                        }
-                    };
-                    eprintln!("zino: --datasets {name} {why}. Nothing is served.");
-                    return code;
-                }
-            }
-        }
         let listen = helper::Listen {
             socket: helper::socket_path(uid),
             operator: uid,
             directory_owner: 0,
             read_only,
-            grants: helper::Grants::new(granted)
+            grants: helper::Grants::new(&options.datasets)
                 .with_restore(restore)
                 .with_shares(options.shares)
                 .with_smb_users(options.smb_users)
@@ -426,22 +410,18 @@ fn helper(options: &HelperOptions) -> ExitCode {
                 return ExitCode::FAILURE;
             }
         };
-        let datasets = listen.grants.datasets();
-        let mode = match (datasets, read_only) {
+        let scope = listen.grants.scope(&helper::System).await;
+        let mode = match (&options.datasets[..], read_only) {
             (_, true) => "read-only, changes nothing".to_owned(),
             ([], false) => "scrub and TRIM".to_owned(),
-            (grants, false) => format!(
+            (names, false) => format!(
                 "scrub and TRIM, datasets{} in {}{}{}",
                 if listen.grants.shares() {
                     " and their shares"
                 } else {
                     ""
                 },
-                grants
-                    .iter()
-                    .map(|grant| grant.name.as_str())
-                    .collect::<Vec<_>>()
-                    .join(", "),
+                names.join(", "),
                 if listen.grants.smb_users() {
                     ", SMB accounts"
                 } else {
@@ -455,10 +435,20 @@ fn helper(options: &HelperOptions) -> ExitCode {
             ),
         };
         println!("Helper     serving {} (uid {uid}) · {mode}", account.name);
-        for grant in datasets {
+        for grant in &scope.grants {
             println!(
                 "Datasets   {} and descendants · dataset GUID {} · pool GUID {}",
                 grant.name, grant.guid, grant.pool_guid
+            );
+        }
+        // On standard error, so that it stands out in the journal.
+        for (name, reason) in &scope.unavailable {
+            let why = match reason {
+                Reason::GrantMissing => "is not an imported filesystem or volume",
+                _ => "could not be read from native state",
+            };
+            eprintln!(
+                "zino: --datasets {name} {why}. Everything else is served, and this too once it is there."
             );
         }
         if sign_in {

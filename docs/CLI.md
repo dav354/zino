@@ -76,7 +76,7 @@ sudo /usr/local/bin/zino helper --datasets tank/media
 alice ALL=(root) /usr/local/bin/zino helper --datasets tank/media
 ```
 
-Repeat `--datasets` for more than one. If one of them is missing, the helper serves nothing and names it.
+Repeat `--datasets` for more than one. If one of them is missing or cannot be read, the helper names it at its start, serves everything else and takes it up once it is there, without a restart. An invalid name ends the helper with exit status 2.
 
 Write each grant into sudoers literally, never with a wildcard ([ADR 0023](decisions/0023-dataset-write-scope.md)). A pool name grants its whole tree; `tank/media-old` is outside `tank/media`. A rename or a new dataset under the same name ends the grant until you restart the helper. If the host itself runs from a dataset in the grant, the review of a change to it says so and nothing is refused. The grant limits which datasets change, not space: snapshots and reservations still use pool capacity.
 

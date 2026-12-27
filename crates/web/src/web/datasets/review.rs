@@ -251,22 +251,12 @@ async fn run<R: Runner, V: Verifier>(
         {
             let properties = plans.iter().map(|plan| plan.setting.name());
             let files = rewrite.iter().map(|_| "the rewrite of the files");
-            let mut names = properties.chain(files);
-            Problem::Partial {
-                done: names.by_ref().take(applied.completed).collect(),
-                failed: names.next().unwrap_or_default(),
-                skipped: names.collect(),
-                cause: Box::new(problem),
-            }
+            let steps: Vec<_> = properties.chain(files).collect();
+            problem.after(&steps, applied.completed)
         }
         // The snapshot is there, but the work on the files did not start.
         Work::Files(review) if review.snapshot.is_some() && applied.completed == 1 => {
-            Problem::Partial {
-                done: vec!["the snapshot"],
-                failed: "the permissions of the files",
-                skipped: Vec::new(),
-                cause: Box::new(problem),
-            }
+            problem.after(&["the snapshot", "the permissions of the files"], 1)
         }
         _ => problem,
     });
@@ -285,7 +275,7 @@ async fn run<R: Runner, V: Verifier>(
                 }
                 ran.result
             }
-            Err(problem) if applied.sent => Err(further.stopped(0, problem)),
+            Err(problem) if applied.sent => Err(problem.after(&further.parts(), 0)),
             Err(problem) => Err(problem),
         };
     }

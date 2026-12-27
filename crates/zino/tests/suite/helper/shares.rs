@@ -239,10 +239,7 @@ async fn shares_need_their_own_grant_and_a_dataset_inside_it() {
     let scope = send(&root, &without, false, ShareOp::Scope).await;
     assert_eq!(scope.reason, Some(Reason::SharesNotGranted));
     let scope = send(&root, &grants(), false, ShareOp::Scope).await;
-    assert_eq!(
-        (scope.reason, scope.payload),
-        (None, Payload::Scope(vec![media()]))
-    );
+    assert_eq!((scope.reason, scope.payload), (None, usable(&[media()])));
 }
 
 #[tokio::test]

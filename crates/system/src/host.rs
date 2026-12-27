@@ -76,6 +76,12 @@ impl About {
     }
 }
 
+/// The name that the host gives itself.
+pub fn name() -> Option<String> {
+    let name = std::fs::read_to_string("/proc/sys/kernel/hostname").ok()?;
+    Some(name.trim().to_owned())
+}
+
 /// A crash must not write a password or passphrase to disk.
 pub fn keep_out_of_core_dumps() {
     let none = Rlimit {

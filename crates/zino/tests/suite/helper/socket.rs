@@ -91,8 +91,11 @@ async fn an_answer_above_the_limit_is_not_sent() {
             let grant = Grant { name, ..media() };
             let response = Response {
                 read_only: false,
-                reason: Some(Reason::StatusFailed),
-                payload: Payload::Scope(vec![grant.clone()]),
+                reason: None,
+                payload: Payload::Scope(Scope {
+                    unavailable: [(grant.name.clone(), Reason::StatusFailed)].into(),
+                    ..Scope::default()
+                }),
             };
             (grant, serde_json::to_vec(&response).unwrap().len() + 1)
         };
@@ -105,7 +108,7 @@ async fn an_answer_above_the_limit_is_not_sent() {
         );
         let root = Fake::inventory(&["idle"]);
         let log = send(&root, Grants::dataset(grant), body.as_bytes()).await;
-        assert!(log.contains("result=status_failed"), "{log}");
+        assert!(log.contains("result=done"), "{log}");
         assert_eq!(!log.ends_with("reply=undelivered"), delivered, "{log}");
     }
 }

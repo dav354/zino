@@ -302,12 +302,12 @@ fn holder(
     let holds = |name: &String| native.get(name).is_none_or(|sharing| sharing.mountable);
     datasets
         .iter()
-        .filter(|(name, _)| holds(name))
         .filter_map(|(name, dataset)| Some((name, place(dataset)?)))
         .filter(|(_, (at, _))| {
             path.strip_prefix(at.trim_end_matches('/'))
                 .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
         })
+        .filter(|(name, _)| holds(name))
         .max_by_key(|(_, (at, mounted))| (at.len(), *mounted))
         .map(|(name, (_, mounted))| (name.clone(), mounted))
 }

@@ -32,6 +32,8 @@ pub enum Reason {
     KeyPartlyApplied,
     /// The granted root was renamed, replaced or removed.
     ScopeChanged,
+    /// No dataset had the granted name since the helper started.
+    GrantMissing,
     /// This helper has no grant, another grant, or the target is outside it.
     NotGranted,
     /// A dataset or snapshot with this name already exists.

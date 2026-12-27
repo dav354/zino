@@ -12,7 +12,6 @@ use crate::preview;
 use crate::view::dataset::Tab;
 use crate::view::{self, Frame};
 use crate::workflow;
-use zino_core::dataset::snapshot_space;
 use zino_core::query::{Query, Runner, read_history};
 use zino_system::host::About;
 
@@ -39,8 +38,7 @@ async fn live_page<R: Runner, V: Verifier>(
     let Some(visit) = app.visit(headers) else {
         return sign_in(headers);
     };
-    let found = app.read().await;
-    let panel = app.panel(&visit).await;
+    let (found, panel) = app.around(&visit).await;
     let site = app.site(&visit);
     let frame = |title| Frame::new(&found, site, uri.path().into(), title, panel);
     match target {
@@ -117,11 +115,6 @@ async fn live_page<R: Runner, V: Verifier>(
             if known && matches!(tab, Some(Tab::Overview)) {
                 let query = Query::SettableOf(name.clone());
                 selection.settable = Some(preview::readable(&app.runner, query, &name).await);
-            }
-            if known && matches!(tab, Some(Tab::Snapshots)) {
-                let run = app.runner.run(Query::SnapshotSpace(name.clone())).await;
-                // Without it the column says unknown.
-                selection.space = snapshot_space(run.capture(), &name).unwrap_or_default();
             }
             if known && matches!(tab, Some(Tab::Sharing)) {
                 selection.shares = Some(app.shares(&found).await);
@@ -218,8 +211,7 @@ pub(super) async fn history_page<R: Runner, V: Verifier>(
     let Some(visit) = app.visit(&headers) else {
         return sign_in(&headers);
     };
-    let found = app.read().await;
-    let panel = app.panel(&visit).await;
+    let (found, panel) = app.around(&visit).await;
     let entries = read_history(&app.runner).await;
     let site = app.site(&visit);
     let frame = Frame::new(&found, site, uri.path().into(), "History".into(), panel);

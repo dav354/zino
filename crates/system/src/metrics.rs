@@ -28,7 +28,7 @@ pub use history::{History, Range};
 /// Time between samples.
 pub const INTERVAL: Duration = Duration::from_secs(2);
 /// How much history a crash may cost.
-const SAVE: Duration = Duration::from_secs(600);
+const SAVE: Duration = Duration::from_secs(3600);
 /// The guest's largest source, arcstats, was about 6 KiB.
 const LIMIT: usize = 256 << 10;
 const TIMEOUT: Duration = Duration::from_secs(1);

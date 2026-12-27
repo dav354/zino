@@ -22,7 +22,7 @@ use crate::preview::Refusal;
 use zino_core::change::Passphrase;
 use zino_core::query::Runner;
 use zino_core::reason::Reason;
-use zino_helper::{self as helper, DatasetRequest, Operation, Request, ShareRequest, Unreachable};
+use zino_helper::{self as helper, Grant, Operation, Scope, Unreachable, Write};
 
 /// How long a preview may be applied.
 pub const PLAN_LIFETIME: Duration = Duration::from_secs(120);
@@ -66,6 +66,14 @@ async fn ask<T: Operation>(socket: Option<&Path>, request: &T) -> Result<T::Evid
     }
     reply.result.map_err(Access::Refused)?;
     Ok(reply.evidence)
+}
+
+/// The grant for `dataset`, if the helper can use it now.
+pub(crate) fn covering(scope: &Scope, dataset: &str) -> Result<Grant, Access> {
+    match scope.covering(dataset) {
+        Some(grant) => grant.cloned().map_err(Access::Refused),
+        None => Err(Access::Outside(scope.names().map(Into::into).collect())),
+    }
 }
 
 /// What a passphrase in the Apply form got wrong.
@@ -117,6 +125,16 @@ pub(crate) enum Problem {
 }
 
 impl Problem {
+    /// This problem of the step after the first `done` ones.
+    pub(crate) fn after(self, steps: &[&'static str], done: usize) -> Self {
+        Self::Partial {
+            done: steps[..done].to_vec(),
+            failed: steps[done],
+            skipped: steps[done + 1..].to_vec(),
+            cause: Box::new(self),
+        }
+    }
+
     /// The observed state that explains a refusal, if it carries one.
     pub(crate) fn state(&self) -> &[String] {
         match self {
@@ -128,29 +146,6 @@ impl Problem {
 
 /// What the helper reads back for a change.
 pub(crate) type Evidence<C> = <<C as Change>::Request as Operation>::Evidence;
-
-/// A request that can name the person behind it.
-pub(crate) trait Write: Operation {
-    fn by(self, person: &str) -> Self;
-}
-
-impl Write for Request {
-    fn by(self, person: &str) -> Self {
-        self.by(person)
-    }
-}
-
-impl Write for DatasetRequest {
-    fn by(self, person: &str) -> Self {
-        self.by(person)
-    }
-}
-
-impl Write for ShareRequest {
-    fn by(self, person: &str) -> Self {
-        self.by(person)
-    }
-}
 
 /// A reviewed change that the helper can run.
 pub(crate) trait Change: Sync {

@@ -88,12 +88,10 @@ pub enum Query {
     Groups,
     /// Origin, encryption root and snapshot space of a dataset; clones and holds of its snapshots.
     Dependencies(String),
-    /// Snapshots of exactly this dataset.
+    /// Snapshots of exactly this dataset, with the bytes that only each of them holds.
     Snapshots(String),
     /// Snapshots of this dataset and every descendant.
     SnapshotTree(String),
-    /// The bytes that only one snapshot of this dataset holds, for each of them.
-    SnapshotSpace(String),
     /// Snapshot identities, ordering, holds, clones and deferred deletion.
     SnapshotState {
         anchor: String,
@@ -150,7 +148,6 @@ impl Query {
             | Self::Dependencies(_)
             | Self::Snapshots(_)
             | Self::SnapshotTree(_)
-            | Self::SnapshotSpace(_)
             | Self::SnapshotState { .. }
             | Self::Bookmarks(_)
             | Self::Diff { .. }
@@ -248,26 +245,12 @@ impl Query {
                     name,
                 ];
             }
-            Self::SnapshotSpace(name) => {
-                return vec![
-                    "list",
-                    "-jp",
-                    "-t",
-                    "snapshot",
-                    "-o",
-                    "name,guid,used",
-                    "-d",
-                    "1",
-                    "--",
-                    name,
-                ];
-            }
             Self::Snapshots(name) | Self::SnapshotTree(name) => {
-                let depth: &[&str] = match self {
-                    Self::Snapshots(_) => &["-d", "1"],
-                    _ => &["-r"],
+                let (columns, depth): (_, &[_]) = match self {
+                    Self::Snapshots(_) => ("name,guid,creation,used", &["-d", "1"]),
+                    _ => ("name,guid,creation", &["-r"]),
                 };
-                let mut args = vec!["list", "-jp", "-t", "snapshot", "-o", "name,guid,creation"];
+                let mut args = vec!["list", "-jp", "-t", "snapshot", "-o", columns];
                 args.extend(depth);
                 args.extend(["--", name]);
                 return args;

@@ -105,7 +105,7 @@ op=dataset.reset dataset=tank/media property=atime result=done
 op=dataset.create dataset=tank/media/vm-disk type=volume result=done
 op=dataset.create dataset=tank/media/too-large type=volume result=command_failed
 op=dataset.clone snapshot=tank/media@browser target=tank/media/check result=done
-op=dataset.scope result=scope_changed
+op=dataset.scope result=done
 """),
     ),
     "mountpoint": Expected(

@@ -1269,7 +1269,10 @@ class SignIn(Packaged):
 
     def start(self):
         self.start_server()
-        self.start_helper(f"{GRANT} --datasets tank/second")
+        self.start_helper(f"{GRANT} --datasets tank/second --datasets tank/late")
+
+    def step_late(self):
+        run("zfs create tank/late")
 
     def step_wrong_grants(self):
         self.local_commands(self.wrong_grants)
@@ -1277,8 +1280,6 @@ class SignIn(Packaged):
     # None of them gets as far as the socket of the running helper.
     def wrong_grants(self):
         helper = f"{ZINO} helper --user"
-        missing = f"{helper} zino {GRANT} --datasets tank/missing"
-        self.local("missing", "root", missing)
         self.local("invalid", "root", f"{helper} zino --datasets tank//media")
         self.local("unknown", "root", f"{helper} nobody-here")
         self.local("root", "root", f"{helper} root")

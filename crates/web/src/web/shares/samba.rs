@@ -8,8 +8,8 @@ use axum::http::StatusCode;
 use axum::response::Response;
 use serde::Deserialize;
 
-use super::{Ask, form_problem, named, saved};
-use crate::view::field::Problem as FormProblem;
+use super::{Ask, named, saved};
+use crate::preview::Refusal;
 use crate::view::page;
 use crate::view::share_forms::{self, SmbForm};
 use crate::web::auth::WriteSession;
@@ -184,7 +184,7 @@ async fn show_smb<R: Runner, V: Verifier>(
     host: &Host,
     former: &str,
     share: &SmbShare,
-    problem: Option<(StatusCode, FormProblem)>,
+    refusal: Option<Refusal>,
 ) -> Response {
     let snapshots = Query::Snapshots(ask.dataset.into());
     let (accounts, snapshots) = futures_util::future::join(
@@ -195,7 +195,7 @@ async fn show_smb<R: Runner, V: Verifier>(
     // A form without them still offers everything else.
     let snapshots = dataset::snapshots(snapshots.capture(), ask.dataset, false).unwrap_or_default();
     let below = host.below(&share.path);
-    ask.form(problem, |found, frame, status, problem| {
+    ask.form(refusal, |found, frame, status, problem| {
         let foreign = host.foreign_smb(former, &share.path);
         let form = SmbForm::new(ask.dataset, former, share, &accounts, foreign, problem)
             .with_versions(share, &snapshots, &below);
@@ -226,7 +226,7 @@ pub(in crate::web) async fn save_smb<R: Runner, V: Verifier>(
         .and_then(|()| flow::save_smb(&app.draft, &host, changes))
     {
         Ok(()) => Ok(saved(&app, &session.visit).await),
-        Err(why) => Ok(show_smb(&ask, &host, &form.share, &share, Some(form_problem(why))).await),
+        Err(why) => Ok(show_smb(&ask, &host, &form.share, &share, Some(why)).await),
     }
 }
 

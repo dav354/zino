@@ -26,15 +26,15 @@ mod socket;
 
 pub use reply::{Operation, Reply};
 
-pub use grants::{GrantError, Grants, Restore, covering, resolve};
+pub use grants::{GrantError, Grants, Restore, resolve};
 pub use jobs::{FileCommand, Jobs, Mounted, Running, StopJob};
 pub use lock::{WriteLock, Writing};
 pub use permissions::Before;
 pub use protocol::fits_apply;
 use protocol::{DATASET_VERSION, DISK_VERSION, SHARE_VERSION, SIGN_IN_VERSION, VERSION};
 pub use protocol::{
-    DatasetOp, DatasetRequest, DiskRequest, Grant, MAX_REQUEST, Payload, Request, Response,
-    ShareOp, ShareRequest, SignInRequest, WithPassphrase, fits,
+    DatasetOp, DatasetRequest, DiskRequest, Grant, MAX_REQUEST, Payload, Request, Response, Scope,
+    ShareOp, ShareRequest, SignInRequest, WithPassphrase, Write, fits,
 };
 pub use sign_in::Found;
 pub use socket::{

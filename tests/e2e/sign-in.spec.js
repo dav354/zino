@@ -39,13 +39,11 @@ async function snapshot(page, name, dataset = "tank/media") {
 
 let carol;
 
-test("two grants count, and a wrong one starts nothing", async ({
+test("a missing grant holds up nothing, and a wrong one starts nothing", async ({
   browser,
 }) => {
   const { cli } = step("wrong-grants");
   expect(cli.unchanged).toBe(true);
-  expect(cli.missing.exit).toBe(1);
-  expect(cli.missing.err).toContain("--datasets tank/missing is not an");
   expect(cli.invalid.exit).toBe(2);
   expect(cli.unknown.exit).toBe(1);
   expect(cli.unknown.err).toContain("there is no account nobody-here");
@@ -54,7 +52,9 @@ test("two grants count, and a wrong one starts nothing", async ({
   expect(cli.sudo.err).toContain("sudo: ");
   expect(cli.sudo.out).toBe("");
   const root = await enter(browser, "root");
+  step("late");
   for (const [dataset, allowed] of [
+    ["tank/late", true],
     ["tank/media", true],
     ["tank/second", true],
     ["tank/outside", false],

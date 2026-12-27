@@ -17,6 +17,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
+use tokio::sync::Semaphore;
+
 use super::exports::Exports;
 use super::people;
 use super::samba::Samba;
@@ -48,6 +50,9 @@ pub struct Nas {
     /// How often a disk was read.
     smart: AtomicUsize,
     started: Instant,
+    /// Held work on files that may end, and that has ended.
+    may_end: Semaphore,
+    has_ended: Semaphore,
 }
 
 struct State {
@@ -83,6 +88,8 @@ pub struct Trouble {
     pub time: Duration,
     /// How long it takes to rename a dataset.
     pub rename: Duration,
+    /// Each of them ends only with [`Nas::finish`] or when it is stopped.
+    pub held: bool,
     /// The pools know the feature for it and have not used it yet.
     pub physical_rewrite: bool,
     /// Queries without an answer.
@@ -281,7 +288,7 @@ impl Root for Nas {
         source: &Mounted,
         job: &Running,
     ) -> Result<(), Reason> {
-        let (time, result) = {
+        let (time, held, result) = {
             let mut state = self.state();
             state.ran.push(match &command {
                 FileCommand::Rewrite { physical: true } => format!("rewrite -P {}", source.at),
@@ -294,12 +301,19 @@ impl Root for Nas {
                 let bytes = state.datasets[&source.dataset].referenced;
                 state.datasets.get_mut(&to.dataset).unwrap().referenced = bytes;
             }
-            (state.trouble.time, state.trouble.files.map_or(Ok(()), Err))
+            let trouble = &state.trouble;
+            (
+                trouble.time,
+                trouble.held,
+                trouble.files.map_or(Ok(()), Err),
+            )
         };
         let end = Instant::now() + time;
-        while Instant::now() < end && !job.stopped() {
+        let taken = |semaphore: &Semaphore| semaphore.try_acquire().map(|one| one.forget()).is_ok();
+        while !job.stopped() && (Instant::now() < end || held && !taken(&self.may_end)) {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
+        self.has_ended.add_permits(1);
         result
     }
 
@@ -401,6 +415,12 @@ impl Nas {
         self.state().trouble = trouble;
     }
 
+    /// Let held work on files end, and wait until the job has gone on.
+    pub async fn finish(&self) {
+        self.may_end.add_permits(1);
+        self.has_ended.acquire().await.unwrap().forget();
+    }
+
     /// Let this query fail from now on.
     pub fn silence(&self, query: Query) {
         self.state().trouble.silent.push(query);
@@ -498,6 +518,8 @@ impl Default for Nas {
             state: Mutex::new(state),
             smart: AtomicUsize::new(0),
             started: Instant::now(),
+            may_end: Semaphore::new(0),
+            has_ended: Semaphore::new(0),
         }
     }
 }

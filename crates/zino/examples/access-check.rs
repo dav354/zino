@@ -7,7 +7,7 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
 use tower::ServiceExt;
 use zino_core::query::{Query, Run, Runner};
-use zino_system::accounts::invoking_account;
+use zino_system::accounts::invoking_entry;
 use zino_web::session::{IDLE, LIFETIME};
 use zino_web::web::{App, Pam, router};
 
@@ -29,7 +29,7 @@ async fn main() {
         "logout" | "denied" | "unavailable" => (IDLE, LIFETIME),
         _ => panic!("unknown access scenario"),
     };
-    let account = invoking_account().unwrap();
+    let account = invoking_entry().unwrap().account;
     let mut form = format!("user={}&password=", account.name);
     let app = router(App::with_timeouts(
         NoStorage, Pam, account, 8080, idle, lifetime,

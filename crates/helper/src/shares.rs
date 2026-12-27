@@ -7,14 +7,14 @@ use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::Path;
 
 use super::datasets::Caller;
-use super::grants::{covering, recheck};
+use super::grants::Named;
 use super::{
     Grants, Payload, Reason, Response, Root, ShareOp, ShareRequest, WithPassphrase, Writing,
     permissions::directory,
 };
 use zino_core::accounts::{Names, PeoplePlan, PeopleRefused};
 use zino_core::change::Target;
-use zino_core::dataset;
+use zino_core::dataset::{self, Dataset, Sharing};
 use zino_core::query::{self, Query, Run};
 use zino_core::share::{
     self, AccountPlan, AccountRefused, Configured, Connection, ExportPlan, Files, NfsRestart,
@@ -81,14 +81,14 @@ pub(super) async fn shares(
     }
 }
 
-/// The grant that holds `dataset` is still the one from the start of this helper.
+/// The grant that holds `dataset` still names the same dataset.
 pub(super) async fn granted(
     root: &impl Root,
     grants: &Grants,
     dataset: &Target,
 ) -> Result<(), Reason> {
-    let grant = covering(grants.datasets(), &dataset.name).ok_or(Reason::NotGranted)?;
-    recheck(root, grant).await
+    let named = grants.covering(&dataset.name).ok_or(Reason::NotGranted)?;
+    named.check(root).await.map(drop)
 }
 
 struct Failure {
@@ -106,17 +106,24 @@ impl From<Reason> for Failure {
     }
 }
 
+/// The files that define shares, every dataset and how OpenZFS shares it itself.
+async fn shared_now(
+    root: &impl Root,
+) -> Result<(Files, BTreeMap<String, Dataset>, BTreeMap<String, Sharing>), Reason> {
+    let failed = |_| Reason::StatusFailed;
+    let files = root.share_files().await;
+    let datasets = dataset::list(root.read(Query::DatasetList).await.capture()).map_err(failed)?;
+    let native = dataset::sharing(root.read(Query::Sharing).await.capture()).map_err(failed)?;
+    Ok((files, datasets, native))
+}
+
 async fn exports(
     root: &impl Root,
     grants: &Grants,
     plan: &ExportPlan,
     caller: Caller<'_>,
 ) -> Result<(), Failure> {
-    let files = root.share_files().await;
-    let datasets = dataset::list(root.read(Query::DatasetList).await.capture())
-        .map_err(|_| Reason::StatusFailed)?;
-    let native = dataset::sharing(root.read(Query::Sharing).await.capture())
-        .map_err(|_| Reason::StatusFailed)?;
+    let (files, datasets, native) = shared_now(root).await?;
     let reading = Reading {
         files: &files,
         datasets: &datasets,
@@ -135,7 +142,7 @@ async fn exports(
     let offers = changes.values().flatten().map(|offer| &offer.export);
     let deep = offers.filter(|e| e.descendants);
     let mut below = deep.flat_map(|e| dataset::mounted_below(&datasets, &e.path));
-    if below.any(|name| covering(grants.datasets(), name).is_none()) {
+    if below.any(|name| grants.covering(name).and_then(Named::bound).is_none()) {
         return Err(Reason::NotGranted.into());
     }
     let lock = caller.ready()?;
@@ -304,11 +311,7 @@ async fn samba(
     plan: &SmbPlan,
     caller: Caller<'_>,
 ) -> Result<(), Failure> {
-    let files = root.share_files().await;
-    let datasets = dataset::list(root.read(Query::DatasetList).await.capture())
-        .map_err(|_| Reason::StatusFailed)?;
-    let native = dataset::sharing(root.read(Query::Sharing).await.capture())
-        .map_err(|_| Reason::StatusFailed)?;
+    let (files, datasets, native) = shared_now(root).await?;
     let reading = Reading {
         files: &files,
         datasets: &datasets,

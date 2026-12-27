@@ -3,15 +3,14 @@
 use std::sync::Arc;
 
 use axum::extract::State;
-use axum::http::StatusCode;
 use axum::response::Response;
 use serde::Deserialize;
 
 use super::auth::WriteSession;
 use super::shares::present;
-use super::{App, ValidForm, Verifier, Visit, problem_status};
+use super::{App, ValidForm, Verifier, Visit};
 use crate::messages::{Kind, problem};
-use crate::view::field::Problem as FormProblem;
+use crate::preview::Refusal;
 use crate::view::{self, Frame, Outcome, Step};
 use crate::workflow::Problem;
 use crate::workflow::accounts::{self as flow, Accounts};
@@ -86,23 +85,21 @@ async fn show<R: Runner, V: Verifier>(
     app: &Arc<App<R, V>>,
     session: &WriteSession,
     form: &PeopleForm,
-    problem: Option<&Problem>,
+    refusal: Option<Refusal>,
 ) -> Response {
-    let (found, panel) = app.around(&session.visit).await;
-    let site = app.site(&session.visit);
     let group = form.group.as_deref();
     let title = view::accounts::heading(form.action, group);
-    let frame = Frame::new(&found, site, "/accounts".into(), title, panel);
     let accounts = Accounts::read(&app.runner).await;
-    let status = problem.map_or(StatusCode::OK, problem_status);
-    let problem = problem.map(|problem| FormProblem {
-        // The form itself is the plan here.
-        text: problem::text(problem, Kind::People, "", app.start())
-            .replace(" Nothing was planned.", ""),
-        code: problem::code(problem),
-    });
     let wanted = (form.action, form.name.as_str(), group);
-    view::accounts::person(&found, frame, status, &accounts, wanted, problem)
+    app.form(
+        &session.visit,
+        ("/accounts", &title),
+        refusal,
+        |found, frame, status, problem| {
+            view::accounts::person(found, frame, status, &accounts, wanted, problem)
+        },
+    )
+    .await
 }
 
 pub(super) async fn preview<R: Runner, V: Verifier>(
@@ -115,8 +112,8 @@ pub(super) async fn preview<R: Runner, V: Verifier>(
     let plan = match planned {
         Ok(plan) => plan,
         // Leaving a group has no form.
-        Err(problem @ Problem::Planning(_)) if form.action != PeopleAction::Leave => {
-            return show(&app, &session, &form, Some(&problem)).await;
+        Err(Problem::Planning(refusal)) if form.action != PeopleAction::Leave => {
+            return show(&app, &session, &form, Some(refusal)).await;
         }
         Err(problem) => return refuse(&app, &session, &form, &problem).await,
     };

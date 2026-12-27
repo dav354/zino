@@ -125,7 +125,7 @@ async fn a_scope_answer_names_its_grants_unless_it_is_refused() {
         &[
             (
                 "no grants",
-                json!({"read_only": true, "payload": {"scope": []}}),
+                json!({"read_only": true, "payload": {"scope": {"grants": [], "unavailable": {}}}}),
                 true,
             ),
             ("success without grants", json!({"read_only": false}), false),

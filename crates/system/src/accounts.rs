@@ -53,11 +53,6 @@ pub fn invoking_entry() -> Result<Entry, AccountError> {
     entry(unprivileged_uid()?)
 }
 
-/// Like [`invoking_entry`] without what only decides about the service.
-pub fn invoking_account() -> Result<Account, AccountError> {
-    invoking_entry().map(|entry| entry.account)
-}
-
 /// Whether the process runs with root's real and effective UID, as under `sudo`.
 pub fn running_as_root() -> bool {
     ids().0 == 0 && effective_uid() == 0
@@ -193,9 +188,9 @@ mod tests {
 
     #[test]
     fn the_invoking_account_matches_the_real_uid() {
-        match (ids().0, invoking_account()) {
+        match (ids().0, invoking_entry()) {
             (0, result) => assert_eq!(result, Err(AccountError::Root)),
-            (uid, result) => assert_eq!(result.unwrap().uid, uid),
+            (uid, result) => assert_eq!(result.unwrap().account.uid, uid),
         }
     }
 
