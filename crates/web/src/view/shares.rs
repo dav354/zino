@@ -4,6 +4,7 @@ use askama::Template;
 use axum::http::StatusCode;
 use axum::response::Response;
 
+use super::attention::Problem;
 use super::dataset::Tab;
 use super::nav::{Branch, State, nav};
 use super::{Frame, href, notice, page, unreadable};
@@ -37,12 +38,6 @@ struct Remove {
     value: String,
 }
 
-/// Clients see and fill the directory below the mountpoint.
-struct Exposed {
-    title: String,
-    href: String,
-}
-
 /// The table, whose column for the dataset is left out on its own page.
 #[derive(Template)]
 #[template(path = "shares-table.html")]
@@ -50,7 +45,7 @@ pub(super) struct Table {
     /// The name of the section and its shares.
     groups: Vec<(&'static str, Vec<Row>)>,
     /// Shares that need attention, first and in words.
-    problems: Vec<Exposed>,
+    problems: Vec<Problem>,
     notes: Vec<String>,
     datasets: bool,
     /// Whether any row can change.
@@ -97,6 +92,48 @@ fn state(share: &Share) -> State {
     }
 }
 
+/// Shares that clients cannot use as intended. Without the datasets (`known`) nobody can tell
+/// whether one is gone.
+pub(super) fn problems(shares: &Shares, known: bool) -> Vec<Problem> {
+    let mut problems: Vec<Problem> = Vec::new();
+    for share in &shares.shares {
+        let of = match share.protocol {
+            Protocol::Smb => format!("The SMB share {}", share.name),
+            Protocol::Nfs => format!("The NFS export {}", share.path),
+        };
+        let class = state(share).class;
+        let problem = match &share.dataset {
+            _ if share.state == share::State::Inactive => continue,
+            Some((name, false)) if matches!(class, "bad" | "warn") => Problem {
+                title: format!("{name} is shared but not mounted"),
+                text: match class {
+                    "bad" => "Clients can see and fill the directory where the dataset belongs.",
+                    _ => "Clients cannot reach its files until it is mounted.",
+                }
+                .into(),
+                href: href("/datasets/", name),
+                page: "dataset",
+            },
+            // Zino shares whole filesystems only.
+            _ if known && share.origin == Origin::Managed && !share.whole => Problem {
+                title: format!("{of} has lost its dataset"),
+                text: format!(
+                    "No dataset belongs at {} now. Remove the share.",
+                    share.path
+                ),
+                href: "/shares".into(),
+                page: "shares",
+            },
+            _ => continue,
+        };
+        // Both servers can share the same dataset.
+        if problems.iter().all(|other| other.title != problem.title) {
+            problems.push(problem);
+        }
+    }
+    problems
+}
+
 fn access(share: &Share) -> String {
     if share.access.is_empty() {
         return "unknown".into();
@@ -119,6 +156,7 @@ impl Table {
         dataset: Option<&str>,
         servers: Servers,
         change: &Result<(), String>,
+        known: bool,
     ) -> Self {
         let wanted = |share: &&Share| {
             let holder = share.dataset.as_ref().map(|(name, _)| name.as_str());
@@ -186,18 +224,10 @@ impl Table {
                 .map(|name| href(form, name))
         };
         let notes = shares.errors.iter();
-        let bad = rows.iter().filter(|row| row.state.class == "bad");
-        let problems = bad.filter_map(|row| {
-            let (name, _) = row.dataset.as_ref()?;
-            Some(Exposed {
-                title: format!("{name} is shared but not mounted"),
-                href: href("/datasets/", name),
-            })
-        });
         Self {
             problems: match dataset {
                 Some(_) => Vec::new(),
-                None => problems.collect(),
+                None => problems(shares, known),
             },
             changes: rows
                 .iter()
@@ -305,7 +335,7 @@ pub(crate) fn shares(
         nav: nav(found, None, false),
         restart: shares.nfsd_runs && access.is_ok(),
         nfsd_runs: shares.nfsd_runs,
-        shares: Table::new(shares, None, found.servers, access),
+        shares: Table::new(shares, None, found.servers, access, found.datasets.is_ok()),
         frame,
     };
     page(StatusCode::OK, &page_data)
@@ -315,23 +345,24 @@ pub(crate) fn shares(
 mod tests {
     use super::*;
 
+    fn share(state: share::State, guarded: bool, dataset: Option<bool>) -> Share {
+        Share {
+            protocol: Protocol::Nfs,
+            name: "/srv".into(),
+            path: "/srv".into(),
+            access: Vec::new(),
+            origin: Origin::Managed,
+            file: None,
+            state,
+            guarded,
+            whole: dataset.is_some(),
+            dataset: dataset.map(|mounted| ("tank".into(), mounted)),
+        }
+    }
+
     #[test]
     fn a_share_without_its_filesystem_never_looks_active() {
-        let shown = |saved, guarded, mounted| {
-            state(&Share {
-                protocol: Protocol::Nfs,
-                name: "/srv".into(),
-                path: "/srv".into(),
-                access: Vec::new(),
-                origin: Origin::Managed,
-                file: None,
-                state: saved,
-                guarded,
-                dataset: Some(("tank".into(), mounted)),
-                whole: true,
-            })
-            .text
-        };
+        let shown = |saved, guarded, mounted| state(&share(saved, guarded, Some(mounted))).text;
         use share::State::{Active, Inactive};
         assert_eq!(shown(Active, true, true), "Active");
         assert_eq!(shown(Active, true, false), "Not mounted");
@@ -340,5 +371,35 @@ mod tests {
             "Not mounted, directory exposed"
         );
         assert_eq!(shown(Inactive, false, false), "Not active");
+    }
+
+    #[test]
+    fn a_problem_says_whether_a_share_is_open_closed_or_lost() {
+        use share::State::{Active, Inactive};
+        let found = |list: Vec<Share>, known| {
+            let shares = Shares {
+                shares: list,
+                ..Shares::default()
+            };
+            let texts = problems(&shares, known).into_iter();
+            texts
+                .map(|p| format!("{}: {}", p.title, p.text))
+                .collect::<Vec<_>>()
+        };
+        let one = |share: Share| found(vec![share], true).join("\n");
+        assert!(one(share(Active, false, Some(false))).contains("fill the directory"));
+        assert!(one(share(Active, true, Some(false))).contains("until it is mounted"));
+        let lost = one(share(Active, true, None));
+        assert!(
+            lost.starts_with("The NFS export /srv has lost its dataset"),
+            "{lost}"
+        );
+        for fine in [share(Active, true, Some(true)), share(Inactive, true, None)] {
+            assert_eq!(one(fine), "");
+        }
+        // Without the datasets nobody can tell, and one line is enough for two servers.
+        assert!(found(vec![share(Active, true, None)], false).is_empty());
+        let twice = || share(Active, true, Some(false));
+        assert_eq!(found(vec![twice(), twice()], true).len(), 1);
     }
 }

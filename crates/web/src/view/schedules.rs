@@ -6,8 +6,9 @@ use askama::Template;
 use axum::http::StatusCode;
 use axum::response::Response;
 
+use super::attention::Problem;
 use super::dataset::Action;
-use super::field::{Choice, Problem};
+use super::field::{self, Choice};
 use super::nav::{Branch, nav};
 use super::outcome::Step;
 use super::{Frame, Moment, href, icon, page, unreadable};
@@ -136,6 +137,32 @@ impl Row {
             reason,
         }
     }
+}
+
+/// Schedules that did not do their work, with what that means.
+pub(super) fn problems(found: &Schedules) -> Vec<Problem> {
+    let rows = found.schedules.iter().map(|s| (s, Row::new(s, false)));
+    let bad = rows.filter(|(_, row)| matches!(row.class, "bad" | "warn"));
+    let problem = |(schedule, row): (&Schedule, Row)| {
+        let effect = match schedule.work {
+            Work::Scrub => "Damaged data stays unnoticed.",
+            Work::Trim => "SSDs can become slower.",
+            Work::Snapshots => "New snapshots may be missing.",
+            Work::Pruning => "Old snapshots may keep their space.",
+            Work::SelfTests => "Failing disks stay unnoticed.",
+        };
+        let reason = match row.reason {
+            "" => String::new(),
+            reason => format!(" ({reason})"),
+        };
+        Problem {
+            title: format!("{} of {}: {}{reason}", row.work, row.target, row.state),
+            text: effect.into(),
+            href: "/schedules".into(),
+            page: "schedules",
+        }
+    };
+    bad.map(problem).collect()
 }
 
 impl Table {
@@ -301,7 +328,7 @@ pub(crate) struct TimerForm {
     work: &'static str,
     choices: Vec<Choice>,
     hint: &'static str,
-    problem: Option<Problem>,
+    problem: Option<field::Problem>,
 }
 
 impl TimerForm {
@@ -310,7 +337,7 @@ impl TimerForm {
         pool: &str,
         found: &Found,
         chosen: Option<Wanted>,
-        problem: Option<Problem>,
+        problem: Option<field::Problem>,
     ) -> Self {
         let current = found.current(job);
         let by_cron = found.by_cron(job);

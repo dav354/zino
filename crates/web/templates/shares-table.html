@@ -55,8 +55,10 @@
 {% endfor %} {% for problem in problems %}
 <p class="problem" data-problem>
   <strong>{{ problem.title }}</strong>
-  <span>Clients can see and fill the directory where the dataset belongs.</span>
-  <a href="{{ problem.href }}">Open dataset</a>
+  <span>{{ problem.text }}</span>
+  {% if problem.page != "shares" %}
+  <a href="{{ problem.href }}">Open {{ problem.page }}</a>
+  {% endif %}
 </p>
 {% endfor %} {% if groups.is_empty() %}
 <p>{{ empty }}</p>

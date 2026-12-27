@@ -246,7 +246,7 @@ test("the charts fill the window without hiding anything", async ({ page }) => {
     page.locator("main").evaluate((e) => e.scrollHeight - e.clientHeight);
   const [low] = await heights(1634, 600);
   expect(await free()).toBeGreaterThan(0);
-  const [high] = await heights(1634, 1200);
+  const [high] = await heights(1634, 1400);
   expect(await free()).toBe(0);
   expect(high).toBeGreaterThan(low + 50);
   // Shrinking works as well, and a very tall window does not stretch them further.
@@ -305,12 +305,24 @@ test("the axis of rates follows the largest value shown", async ({ page }) => {
 
 test("the dashboard names what needs attention", async ({ page }) => {
   await page.goto("/");
-  const problems = page.locator("[data-problem]");
-  await expect(problems).toHaveCount(1);
-  await expect(problems).toContainText("demo-backup is DEGRADED");
-  await expect(problems).toContainText("sdf is FAULTED");
-  await expect(problems).toContainText("mirror-0 has no redundancy left");
-  await problems.getByRole("link", { name: "Open pool" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Needs attention" }),
+  ).toBeVisible();
+  const problem = (text) =>
+    page.locator("[data-problem]").filter({ hasText: text });
+  const pool = problem("demo-backup is DEGRADED");
+  await expect(pool).toContainText("sdf is FAULTED");
+  await expect(pool).toContainText("mirror-0 has no redundancy left");
+  // The first page asks the disks and shows their answer without a reload.
+  const disk = problem("sda in demo-media has SMART findings");
+  await expect(disk).toContainText("Check the backups and plan to replace it.");
+  const cell = page.locator('[data-pool="demo-media"] [data-field="disks"]');
+  await expect(cell).toContainText("7 online, 1 with SMART findings");
+  await disk.getByRole("link", { name: "Open disk" }).click();
+  await expect(page).toHaveURL("/pools/demo-media/disks/3001");
+  await expect(page.locator("main")).toContainText("Plan a replacement.");
+  await page.goto("/");
+  await pool.getByRole("link", { name: "Open pool" }).click();
   await expect(page).toHaveURL(/\/pools\/demo-backup$/);
 });
 
@@ -414,7 +426,10 @@ test("temperatures follow without a reload", async ({ page }) => {
     asked++;
     await gate;
     await route.fulfill({
-      json: { celsius: { "demo-media": { 3001: 38, 3003: 44 } } },
+      json: {
+        celsius: { "demo-media": { 3001: 38, 3003: 44 } },
+        findings: { "demo-media": [] },
+      },
     });
   });
   // As on the first visit, when the server knows none yet.

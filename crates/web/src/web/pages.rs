@@ -5,6 +5,7 @@ use std::sync::Arc;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, Uri};
 use axum::response::Response;
+use futures_util::future;
 
 use super::{App, ValidForm, Verifier, Visit, datasets, shape, sign_in, token, unauthenticated};
 use crate::messages::problem;
@@ -48,18 +49,20 @@ async fn live_page<R: Runner, V: Verifier>(
     let frame = |title| Frame::new(&found, site, uri.path().into(), title, panel);
     match target {
         Target::Dashboard => {
+            let heat = app.heat(found.status.iter().flat_map(|t| &t.pools));
             // Only the members of a pool in trouble are named.
             let pools = found.status.iter().flat_map(|t| t.pools.values());
-            let troubled = pools.filter(|root| root.state != "ONLINE");
+            let troubled = pools.filter(|root| root.state != "ONLINE" || heat.names(root));
             let disks = app.disks(troubled.flat_map(view::pool::paths).collect());
-            let heat = app.heat(found.status.iter().flat_map(|t| &t.pools));
+            let (disks, sources) = future::join(disks, app.sources(&found)).await;
             let frame = frame("Pools".into());
             view::dashboard(
                 &found,
                 frame,
                 &app.hub.facts(),
-                &disks.await,
+                &disks,
                 &heat,
+                sources.as_ref(),
                 About::read(),
             )
         }

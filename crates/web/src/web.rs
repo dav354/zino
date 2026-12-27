@@ -25,6 +25,7 @@ use crate::origin::Origin;
 use crate::preview::Refusal;
 use crate::server::read_body;
 use crate::session::{IDLE, LIFETIME, Sessions};
+use crate::view::attention::Sources;
 use crate::view::dataset::Selection;
 use crate::view::field::Problem as FormProblem;
 use crate::view::pool::Heat;
@@ -46,6 +47,7 @@ use zino_core::accounts::{Person, Role};
 use zino_core::change::Job;
 use zino_core::dataset::{observe_dependencies, observe_snapshots};
 use zino_core::discovery::{Discovery, Memory, Vdev, discover};
+use zino_core::parameter;
 use zino_core::query::Runner;
 use zino_core::reason::Reason;
 use zino_core::schedule::timer::TimerPlan;
@@ -97,6 +99,8 @@ impl Verifier for Pam {
 
 /// How long a page waits for a reading before it shows the last one.
 const PATIENCE: Duration = Duration::from_secs(2);
+/// The same for what the dashboard says beside the pools.
+const BRIEFLY: Duration = Duration::from_millis(500);
 /// How old that may be. An older one says too little about the host.
 const RECENT: Duration = Duration::from_secs(60);
 
@@ -143,6 +147,9 @@ pub struct App<R, V> {
     reading: tokio::sync::Mutex<Option<Completed>>,
     /// The same without waiting for the reading in progress.
     last: Mutex<Option<Completed>>,
+    /// What the dashboard asked last, when that began, and the turn to ask.
+    sources: Mutex<Option<(Instant, Arc<Sources>)>>,
+    asking: tokio::sync::Mutex<()>,
     hub: Arc<Hub>,
     metrics: Arc<Metrics>,
     reader: Arc<dyn Reader>,
@@ -216,6 +223,8 @@ impl<R: Runner, V: Verifier> App<R, V> {
             memory: Mutex::new(Memory::default()),
             reading: tokio::sync::Mutex::new(None),
             last: Mutex::new(None),
+            sources: Mutex::default(),
+            asking: tokio::sync::Mutex::default(),
             hub: Arc::new(Hub::default()),
             metrics: Arc::new(Metrics::default()),
             reader,
@@ -432,6 +441,7 @@ impl<R: Runner, V: Verifier> App<R, V> {
                     Some(reading) => {
                         heat.celsius.extend(reading.celsius.map(|n| (guid, n)));
                         heat.findings.extend(reading.findings.then_some(guid));
+                        heat.unread.extend(reading.unread.then_some(guid));
                     }
                     None => missing.push((pool.clone(), guid)),
                 }
@@ -442,8 +452,46 @@ impl<R: Runner, V: Verifier> App<R, V> {
             self.temperatures.announce();
             tokio::spawn(async move { app.temperatures.read(&socket, missing).await });
             heat.reading = true;
+            heat.silent = self.temperatures.silent();
         }
         heat
+    }
+
+    /// What the dashboard asks the host beside its inventory, or nothing yet. A slow source
+    /// delays the page only until [`BRIEFLY`] ends; its reading goes on for the next one.
+    async fn sources(self: &Arc<Self>, found: &Arc<Discovery>) -> Option<Arc<Sources>> {
+        let (app, found) = (self.clone(), found.clone());
+        let reading = tokio::spawn(async move { app.read_sources(&found).await });
+        if let Ok(Ok(sources)) = tokio::time::timeout(BRIEFLY, reading).await {
+            return Some(sources);
+        }
+        let last = locked(&self.sources).clone();
+        let last = last.filter(|(began, _)| began.elapsed() < RECENT);
+        last.map(|(_, sources)| sources)
+    }
+
+    async fn read_sources(self: &Arc<Self>, found: &Discovery) -> Arc<Sources> {
+        let asked = Instant::now();
+        let _turn = self.asking.lock().await;
+        let last = locked(&self.sources).clone();
+        // Someone else read all of it after this page asked.
+        if let Some((_, sources)) = last.filter(|(began, _)| *began >= asked) {
+            return sources;
+        }
+        let began = Instant::now();
+        let (shares, schedules, module) = future::join3(
+            self.shares(found),
+            self.schedules(found),
+            parameter::observe(&self.runner),
+        )
+        .await;
+        let sources = Arc::new(Sources {
+            shares,
+            schedules,
+            module,
+        });
+        *locked(&self.sources) = Some((began, sources.clone()));
+        sources
     }
 
     async fn shares(&self, found: &Discovery) -> Shares {

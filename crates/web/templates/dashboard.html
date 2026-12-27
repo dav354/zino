@@ -12,88 +12,113 @@
     module with the package manager of this system, then refresh.
   </p>
 </section>
-{% else %} {% for (labels, check) in checks %}
-<p role="alert" data-check="{{ check.state }}">
-  <strong>{{ labels }}:</strong> {{ check.text }}
-</p>
-{% endfor %} {% for problem in problems %}
-<p class="problem" data-problem>
-  <strong>{{ problem.title }}</strong> <span>{{ problem.text }}</span>
-  <a href="{{ problem.href }}">Open pool</a>
-</p>
-{% endfor %}
-<h2>Pools</h2>
-{% if let Some(note) = note %}
-<p role="alert">{{ note }}</p>
-{% endif %} {% if rows.is_empty() %} {% if note.is_none() %}
-<p data-empty>No imported pools.</p>
-{% endif %} {% else %}
-<table
-  data-sortable
-  data-section="pools"
-  data-stale="{{ stale }}"
-  data-temperatures="{{ reading }}"
+{% else %}
+<div
+  id="overview"
+  data-smart="{{ findings }}"
+  hx-get="/"
+  hx-trigger="{{ again }}"
+  hx-target="this"
+  hx-select="#overview"
+  hx-swap="outerHTML"
 >
-  <thead>
-    <tr>
-      <th>Pool</th>
-      <th>State</th>
-      <th>Allocated</th>
-      <th class="num">Free</th>
-      <th>Redundancy</th>
-      <th>Disks</th>
-      <th>Last scrub</th>
-    </tr>
-  </thead>
-  <tbody>
-    {% for row in rows %}
-    <tr data-pool="{{ row.name }}" data-guid="{{ row.guid }}">
-      <td data-field="name"><a href="{{ row.href }}">{{ row.name }}</a></td>
-      <td data-field="health" class="{{ row.class }}">{{ row.health }}</td>
-      <td>
-        <svg
-          class="bar"
-          data-full="{{ row.full }}"
-          viewBox="0 0 1000 1"
-          preserveAspectRatio="none"
-          aria-hidden="true"
+  {% if !self.quiet() %}
+  <section aria-labelledby="attention">
+    <h2 id="attention">Needs attention</h2>
+    <ul class="problems">
+      {% for (labels, check) in checks %}
+      <li class="problem" data-check="{{ check.state }}">
+        <strong>{{ labels }}</strong> <span>{{ check.text }}</span>
+      </li>
+      {% endfor %} {% for problem in problems %}
+      <li class="problem" data-problem>
+        <strong>{{ problem.title }}</strong> <span>{{ problem.text }}</span>
+        <a href="{{ problem.href }}">Open {{ problem.page }}</a>
+      </li>
+      {% endfor %} {% for text in unread %}
+      <li class="problem" data-unread>{{ text }}</li>
+      {% endfor %}
+    </ul>
+  </section>
+  {% endif %}
+  <h2>Pools</h2>
+  {% if let Some(note) = note %}
+  <p role="alert">{{ note }}</p>
+  {% endif %} {% if rows.is_empty() %} {% if note.is_none() %}
+  <p data-empty>No imported pools.</p>
+  {% endif %} {% else %}
+  <table
+    data-sortable
+    data-section="pools"
+    data-stale="{{ stale }}"
+    data-temperatures="{{ reading }}"
+  >
+    <thead>
+      <tr>
+        <th>Pool</th>
+        <th>State</th>
+        <th>Allocated</th>
+        <th class="num">Free</th>
+        <th>Redundancy</th>
+        <th>Disks</th>
+        <th>Last scrub</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for row in rows %}
+      <tr data-pool="{{ row.name }}" data-guid="{{ row.guid }}">
+        <td data-field="name"><a href="{{ row.href }}">{{ row.name }}</a></td>
+        <td data-field="health" class="{{ row.class }}">{{ row.health }}</td>
+        <td>
+          <svg
+            class="bar"
+            data-full="{{ row.full }}"
+            viewBox="0 0 1000 1"
+            preserveAspectRatio="none"
+            aria-hidden="true"
+          >
+            <rect width="{{ row.share }}" height="1" />
+          </svg>
+          <span
+            data-field="allocated_bytes"
+            data-bytes="{{ row.allocated_bytes }}"
+            >{{ row.allocated }}</span
+          >
+          of
+          <span data-field="size_bytes" data-bytes="{{ row.size_bytes }}"
+            >{{ row.size }}</span
+          >
+          <span class="muted">{{ row.percent }} %</span>
+        </td>
+        <td
+          class="num"
+          data-field="free_bytes"
+          data-bytes="{{ row.free_bytes }}"
         >
-          <rect width="{{ row.share }}" height="1" />
-        </svg>
-        <span
-          data-field="allocated_bytes"
-          data-bytes="{{ row.allocated_bytes }}"
-          >{{ row.allocated }}</span
-        >
-        of
-        <span data-field="size_bytes" data-bytes="{{ row.size_bytes }}"
-          >{{ row.size }}</span
-        >
-        <span class="muted">{{ row.percent }} %</span>
-      </td>
-      <td class="num" data-field="free_bytes" data-bytes="{{ row.free_bytes }}">
-        {{ row.free }}
-      </td>
-      {% if let Some(state) = row.redundancy %}
-      <td data-field="redundancy" class="{{ state.class }}">
-        {{ state.text }}
-      </td>
-      {% else %}
-      <td data-field="redundancy">unknown</td>
-      {% endif %}
-      <td data-field="disks">
-        {% if let Some(state) = row.disks %}<span class="{{ state.class }}"
-          >{{ state.text }}</span
-        >{% endif %}<span class="muted" data-celsius="{{ row.name }}"
-          >{{ row.celsius }}</span
-        >
-      </td>
-      <td data-field="scan" class="{{ row.scan_class }}">{{ row.scan }}</td>
-    </tr>
-    {% endfor %}
-  </tbody>
-</table>
-{% endif %} {% endif %}
+          {{ row.free }}
+        </td>
+        {% if let Some(state) = row.redundancy %}
+        <td data-field="redundancy" class="{{ state.class }}">
+          {{ state.text }}
+        </td>
+        {% else %}
+        <td data-field="redundancy">unknown</td>
+        {% endif %}
+        <td data-field="disks">
+          {% if let Some(state) = row.disks %}<span class="{{ state.class }}"
+            >{{ state.text }}</span
+          >{% endif %}<span class="muted" data-celsius="{{ row.name }}"
+            >{{ row.celsius }}</span
+          >
+        </td>
+        <td data-field="scan" class="{{ row.scan_class }}">{{ row.scan }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+</div>
+{% endif %}
 <section aria-label="Host load" data-metrics="host" data-stale="true">
   {% include "load.html" %}
 </section>

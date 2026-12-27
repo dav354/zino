@@ -118,7 +118,9 @@ main h2,
   min-height: 1.5rem;
 }
 .head + h2,
-.head + section > h2 {
+.head + section > h2,
+.head + div > section:first-child > h2,
+.head + div > h2:first-child {
   margin-top: 0;
 }
 
@@ -1101,6 +1103,18 @@ dialog::backdrop {
 }
 .problem a {
   margin-left: auto;
+}
+.problem[data-check="error"] {
+  background: color-mix(in srgb, var(--error) 12%, var(--surface));
+}
+.problem[data-unread] {
+  background: none;
+  color: var(--muted);
+}
+.problems {
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
 table:is([data-section="pools"], [data-section="topology"]) {
   white-space: nowrap;

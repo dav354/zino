@@ -1298,7 +1298,7 @@ async fn the_dashboard_says_how_many_disks_may_fail() {
         r#"class="warn"> none left"#
     );
     assert!(field("demo-backup", "disks").contains("1 of 2 faulted"));
-    let problem = between(&page, "data-problem", "</p>");
+    let problem = between(&page, "data-problem", "</li>");
     assert!(
         problem.contains("mirror-0 has no redundancy left"),
         "{problem}"
@@ -1312,6 +1312,61 @@ async fn the_dashboard_says_how_many_disks_may_fail() {
         days == 0 || about.contains(&format!("up {days} day")),
         "{about}"
     );
+}
+
+/// Each line of the list, without its markup.
+fn attention(page: &str) -> Vec<String> {
+    let lines = page.split("data-problem>").skip(1);
+    let text = |line: &str| {
+        let line = line
+            .split("</li>")
+            .next()
+            .unwrap()
+            .replace("</strong>", ":");
+        let parts = line.split('<').map(|part| part.rsplit('>').next().unwrap());
+        let text = parts.collect::<String>();
+        text.split_whitespace().collect::<Vec<_>>().join(" ")
+    };
+    lines.map(text).collect()
+}
+
+#[tokio::test]
+async fn the_dashboard_lists_what_needs_attention_with_a_link() {
+    let site = Site::open().await;
+    let (_, page) = site.get("/").await;
+    assert_eq!(
+        attention(&page),
+        [
+            "demo-backup is DEGRADED: sdf is FAULTED. mirror-0 has no redundancy left: one more failed disk loses the pool. Open pool",
+            "demo-media/private is shared but not mounted: Clients can see and fill the directory where the dataset belongs. Open dataset",
+            "Scrub of demo-usb: failed (Pool not imported): Damaged data stays unnoticed. Open schedules",
+            "Snapshots of demo-media/old: Dataset missing: New snapshots may be missing. Open schedules",
+            "5 parameters wait for a restart: Until then ZFS runs with other values than the saved ones: zfs_arc_max, zfs_prefetch_disable, zfs_txg_timeout, zio_taskq_read, zio_taskq_write. Open host",
+        ]
+    );
+    // The page of a disk reads its SMART values; the dashboard knows them from there.
+    site.get("/pools/demo-media/disks/3001").await;
+    let (_, page) = site.get("/").await;
+    let disk = "sda in demo-media has SMART findings";
+    assert!(
+        attention(&page).iter().any(|line| line.starts_with(disk)),
+        "{page}"
+    );
+    assert!(page.contains("7 online, 1 with SMART findings"), "{page}");
+    assert!(page.contains(r#"href="/pools/demo-media/disks/3001""#));
+}
+
+#[tokio::test]
+async fn the_dashboard_says_what_it_could_not_read() {
+    let site = Site::open().await;
+    site.nas.silence(Query::Samba);
+    let (_, page) = site.get("/").await;
+    assert!(
+        page.contains("Could not read the Samba configuration"),
+        "{page}"
+    );
+    // The rest is still there.
+    assert!(page.contains("demo-backup is DEGRADED"));
 }
 
 #[tokio::test]

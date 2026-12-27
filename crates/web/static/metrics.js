@@ -683,6 +683,12 @@
         const ends = new Set([Math.min(...values), Math.max(...values)]);
         place.textContent = values.length ? `${[...ends].join(" to ")} °C` : "";
       }
+      // The server names these disks and what to do. It knows them by now, so this ends.
+      const overview = document.querySelector("[data-smart]");
+      const bad = Object.values(findings).flat().length;
+      if (bad > Number(overview?.dataset.smart ?? bad)) {
+        window.htmx?.trigger(overview, "refresh");
+      }
     } catch (error) {
       console.warn("Could not load the temperatures.", error);
     }

@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use tokio::sync::watch;
@@ -23,6 +24,8 @@ pub(crate) struct Reading {
     pub(crate) celsius: Option<u64>,
     /// Whether the page of the disk names a problem.
     pub(crate) findings: bool,
+    /// Whether the helper could not read it.
+    pub(crate) unread: bool,
 }
 
 #[derive(Default)]
@@ -33,6 +36,7 @@ pub(crate) struct Temperatures {
     reading: tokio::sync::Mutex<()>,
     /// Readings that started and did not end yet.
     open: watch::Sender<usize>,
+    silent: AtomicBool,
 }
 
 impl Temperatures {
@@ -41,10 +45,20 @@ impl Temperatures {
             Smart::Report(report) => Reading {
                 celsius: report.celsius,
                 findings: !report.findings().is_empty(),
+                unread: false,
             },
             _ => Reading::default(),
         };
+        self.insert(guid, reading);
+    }
+
+    fn insert(&self, guid: u64, reading: Reading) {
         locked(&self.known).insert(guid, (Instant::now(), reading));
+    }
+
+    /// Whether the last reading found no helper.
+    pub(crate) fn silent(&self) -> bool {
+        self.silent.load(Ordering::Relaxed)
     }
 
     /// Whether the disk was asked lately, and what it said.
@@ -71,10 +85,19 @@ impl Temperatures {
             if self.of(guid).is_some() {
                 continue;
             }
-            match smart(Some(socket), &pool, guid).await {
+            let answer = smart(Some(socket), &pool, guid).await;
+            let silent = !matches!(answer, Ok(_) | Err(Access::Refused(_)));
+            self.silent.store(silent, Ordering::Relaxed);
+            match answer {
                 Ok(smart) => self.keep(guid, &smart),
                 // This disk does not answer; the next one may.
-                Err(Access::Refused(_)) => self.keep(guid, &Smart::Unsupported),
+                Err(Access::Refused(_)) => self.insert(
+                    guid,
+                    Reading {
+                        unread: true,
+                        ..Reading::default()
+                    },
+                ),
                 // Without a helper no disk does.
                 Err(_) => return,
             }
@@ -106,6 +129,7 @@ mod tests {
         let reading = Reading {
             celsius: Some(36),
             findings: true,
+            unread: false,
         };
         assert_eq!(known.of(1), Some(reading));
         assert_eq!(known.of(2), Some(Reading::default()));

@@ -37,10 +37,20 @@ pub(crate) struct Heat {
     pub(crate) celsius: BTreeMap<u64, u64>,
     /// Those with SMART findings.
     pub(crate) findings: BTreeSet<u64>,
+    /// Those whose values could not be read.
+    pub(crate) unread: BTreeSet<u64>,
+    /// The helper answered for no disk.
+    pub(crate) silent: bool,
     pub(crate) reading: bool,
 }
 
 impl Heat {
+    /// Whether the dashboard names a disk of this pool.
+    pub(crate) fn names(&self, root: &Vdev) -> bool {
+        let named = |guid| self.findings.contains(guid) || self.unread.contains(guid);
+        root.readable().iter().any(named)
+    }
+
     /// `36 °C`, or `31 to 44 °C`. Empty without a value.
     pub(super) fn range(&self, root: &Vdev) -> String {
         let disks = root.readable();

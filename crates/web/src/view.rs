@@ -22,6 +22,7 @@ pub(crate) use outcome::{Edit, Outcome, Step, outcome};
 pub(crate) use panel::Panel;
 
 pub(crate) mod accounts;
+pub(crate) mod attention;
 pub(crate) mod create;
 mod dashboard;
 pub(crate) mod dataset;

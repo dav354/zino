@@ -692,6 +692,7 @@ pub(crate) fn dataset(
             Some(name),
             found.servers,
             &selection.share_access.unwrap_or(Ok(())),
+            found.datasets.is_ok(),
         ),
         changes,
         frame,

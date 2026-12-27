@@ -1,12 +1,14 @@
 //! The dashboard: the host, what needs attention and the pools.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 use std::time::SystemTime;
 
 use askama::Template;
 use axum::http::StatusCode;
 use axum::response::Response;
 
+use super::attention::{self, Problem, Sources};
 use super::nav::{Branch, State, health, nav};
 use super::panel::SCANS;
 use super::pool::{Disks, Heat, Names, collect_leaves, names};
@@ -32,13 +34,6 @@ pub(super) fn share(part: u64, total: u64, scale: u64) -> u64 {
 
 /// From here on ZFS has less room to place data well.
 const NEARLY_FULL: u64 = 80;
-
-/// Something the operator should look at, with the page that shows it.
-pub(super) struct Problem {
-    title: String,
-    text: String,
-    href: String,
-}
 
 /// Why an existing checkpoint matters.
 pub(super) fn checkpoint_text(checkpoint: &task::Checkpoint, now: SystemTime) -> String {
@@ -67,6 +62,7 @@ pub(super) fn problems(
                 title: format!("{} is {}", row.name, row.health),
                 text: root.map_or(String::new(), |root| trouble(root, &names(root, disks))),
                 href: row.href.clone(),
+                page: "pool",
             });
         }
         let facts = facts.get(&row.name);
@@ -76,6 +72,7 @@ pub(super) fn problems(
                 text: "Some files or metadata could not be read. zpool status -v lists them."
                     .into(),
                 href: row.href.clone(),
+                page: "pool",
             });
         }
         if let Some(checkpoint) = facts.and_then(|f| f.checkpoint.as_ref()) {
@@ -83,6 +80,7 @@ pub(super) fn problems(
                 title: format!("{} has a checkpoint", row.name),
                 text: checkpoint_text(checkpoint, found.observed_at),
                 href: row.href.clone(),
+                page: "pool",
             });
         }
         if row.full {
@@ -90,6 +88,7 @@ pub(super) fn problems(
                 title: format!("{} is {} % full", row.name, row.percent),
                 text: format!("{} free. Writes get slower as the pool fills up.", row.free),
                 href: row.href.clone(),
+                page: "pool",
             });
         }
     }
@@ -184,27 +183,30 @@ pub(super) fn row(pool: &PoolSummary, topology: Option<&Topology>) -> Row {
     row
 }
 
-/// `7 healthy`, or how many of them are not.
-fn disks(root: &Vdev) -> State {
+/// `7 healthy`, or how many of them are not. ZFS alone does not call a disk healthy that SMART
+/// speaks against.
+fn disks(root: &Vdev, findings: &BTreeSet<u64>) -> State {
     let mut leaves = BTreeMap::new();
     collect_leaves(root, &mut leaves);
     let total = leaves.len();
     let mut bad: Vec<_> = leaves.values().map(|disk| disk.state.as_str()).collect();
     bad.retain(|state| health(state) != "ok");
-    let Some(&first) = bad.first() else {
-        return State {
-            text: format!("{total} healthy"),
-            class: "",
+    let warned = leaves.keys().filter(|guid| findings.contains(guid)).count();
+    let warned = (warned > 0).then(|| format!("{warned} with SMART findings"));
+    let failed = bad.first().map(|&first| {
+        let what = match bad.iter().all(|state| *state == first) {
+            true => first.to_lowercase(),
+            false => "not healthy".into(),
         };
+        (format!("{} of {total} {what}", bad.len()), health(first))
+    });
+    let (text, class) = match (failed, warned) {
+        (None, None) => (format!("{total} healthy"), ""),
+        (None, Some(warned)) => (format!("{total} online, {warned}"), "warn"),
+        (Some(failed), None) => failed,
+        (Some((text, class)), Some(warned)) => (format!("{text}, {warned}"), class),
     };
-    let what = match bad.iter().all(|state| *state == first) {
-        true => first.to_lowercase(),
-        false => "not healthy".into(),
-    };
-    State {
-        text: format!("{} of {total} {what}", bad.len()),
-        class: health(first),
-    }
+    State { text, class }
 }
 
 /// System, kernel, OpenZFS and time since the start, as far as they are known.
@@ -237,6 +239,18 @@ struct Dashboard<'a> {
     checks: Vec<(String, Check)>,
     not_installed: bool,
     problems: Vec<Problem>,
+    /// What could not be read, so that nobody takes its silence for health.
+    unread: Vec<String>,
+    /// How many disks SMART speaks against, as this page knows it.
+    findings: usize,
+    /// When the page asks for itself again.
+    again: &'static str,
+}
+
+impl Dashboard<'_> {
+    fn quiet(&self) -> bool {
+        self.checks.is_empty() && self.problems.is_empty() && self.unread.is_empty()
+    }
 }
 
 /// Neither tool is there, so every reading fails for the same reason.
@@ -320,6 +334,7 @@ pub(crate) fn dashboard(
     facts: &BTreeMap<String, task::Facts>,
     disks_of: &Disks,
     heat: &Heat,
+    sources: Option<&Arc<Sources>>,
     host: About,
 ) -> Response {
     let pools = reading(&found.pools, &found.stale.pools);
@@ -333,7 +348,7 @@ pub(crate) fn dashboard(
     for row in &mut rows {
         let root = topology.and_then(|t| t.pools.get(&row.name));
         row.redundancy = root.map(redundancy::brief);
-        row.disks = root.map(disks);
+        row.disks = root.map(|root| disks(root, &heat.findings));
         row.celsius = root.map(|root| heat.range(root)).unwrap_or_default();
         match frame.panel.latest((&row.name, &row.guid), SCANS) {
             Ok(scan) => {
@@ -347,17 +362,40 @@ pub(crate) fn dashboard(
             Err(none) => row.scan = none.into(),
         }
     }
+    let mut problems = problems(found, &rows, facts, disks_of);
+    let mut unread = Vec::new();
+    for (pool, root) in topology.into_iter().flat_map(|t| &t.pools) {
+        problems.extend(attention::disks(pool, root, disks_of, heat));
+        unread.extend(attention::unread(pool, root, disks_of, heat));
+    }
+    if heat.silent {
+        unread.push(
+            "Could not read the SMART values of the disks: the helper does not answer.".into(),
+        );
+    }
+    let not_installed = not_installed(found);
+    if !not_installed {
+        let (more, notes) = attention::problems(found, sources);
+        problems.extend(more);
+        unread.extend(notes);
+    }
     let page_data = Dashboard {
         nav: nav(found, None, false),
         about: about(host, found),
         reading: heat.reading,
-        problems: problems(found, &rows, facts, disks_of),
+        problems,
+        unread,
+        findings: heat.findings.len(),
+        again: match sources {
+            Some(_) => "refresh",
+            None => "refresh, load delay:2s",
+        },
         rows,
         note: pools.note("pools"),
         stale: pools.since.is_some(),
         // The pool list has its own note above the table.
         checks: failures(checks(found)),
-        not_installed: not_installed(found),
+        not_installed,
         frame,
     };
     page(StatusCode::OK, &page_data)
