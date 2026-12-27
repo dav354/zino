@@ -121,6 +121,8 @@ pub enum Query {
     TaskStatus,
     /// Every timer, with the services that maintain pools.
     ScheduleUnits,
+    /// Four timers of a pool and `cron.service`, by name, so that a missing one shows too.
+    PoolTimers([String; 4]),
     /// The last and next run of every timer. `systemctl show` prints these only as text.
     ScheduleTimes,
     /// The properties that control the cron jobs of Debian and `zfs-auto-snapshot`.
@@ -176,7 +178,9 @@ impl Query {
             Self::Users | Self::Groups => GETENT,
             Self::ParameterMeanings => MODINFO,
             Self::ParameterOptions => MODPROBE,
-            Self::TaskUnits | Self::ScheduleUnits | Self::ScheduleTimes => SYSTEMCTL,
+            Self::TaskUnits | Self::ScheduleUnits | Self::PoolTimers(_) | Self::ScheduleTimes => {
+                SYSTEMCTL
+            }
             Self::ZedHistory | Self::UnitHistory => JOURNALCTL,
         }
     }
@@ -335,6 +339,19 @@ impl Query {
                 "cron.service",
                 "smartmontools.service",
             ],
+            Self::PoolTimers(names) => {
+                let fixed = [
+                    "show",
+                    "--no-pager",
+                    "--property=Id,LoadState,ActiveState,UnitFileState,FragmentPath,DropInPaths,TimersCalendar,TimersMonotonic",
+                    "--",
+                    "cron.service",
+                ];
+                return fixed
+                    .into_iter()
+                    .chain(names.iter().map(String::as_str))
+                    .collect();
+            }
             Self::ScheduleTimes => &["list-timers", "--all", "--no-pager", "--output=json"],
             Self::ScheduleProperties => &[
                 "get",
@@ -419,6 +436,13 @@ pub trait Runner: Send + Sync + 'static {
     fn schedule_files(&self) -> impl Future<Output = schedule::Files> + Send {
         std::future::ready(schedule::Files::new())
     }
+    /// When systemd last had this timer on, from the stamp that it keeps; `None` without one.
+    fn timer_used(
+        &self,
+        _timer: String,
+    ) -> impl Future<Output = Result<Option<u64>, ReadError>> + Send {
+        std::future::ready(Err(ReadError::Unavailable))
+    }
     /// The files that hold the parameters of the ZFS module.
     fn module_files(&self) -> impl Future<Output = ModuleFiles> + Send {
         std::future::ready(ModuleFiles::default())
@@ -451,6 +475,12 @@ impl<T: Runner> Runner for std::sync::Arc<T> {
     }
     fn schedule_files(&self) -> impl Future<Output = schedule::Files> + Send {
         (**self).schedule_files()
+    }
+    fn timer_used(
+        &self,
+        timer: String,
+    ) -> impl Future<Output = Result<Option<u64>, ReadError>> + Send {
+        (**self).timer_used(timer)
     }
     fn module_files(&self) -> impl Future<Output = ModuleFiles> + Send {
         (**self).module_files()

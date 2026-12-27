@@ -12,6 +12,7 @@ use tokio::sync::oneshot;
 use super::exports::Exports;
 use super::module::Module;
 use super::samba::{INCLUDING, Samba};
+use super::timers::Timers;
 use super::{ok, stage};
 use zino_core::acl::Permissions;
 use zino_core::change::{Owner, Passphrase};
@@ -74,6 +75,7 @@ pub struct Fake {
     pub verified: Mutex<Vec<String>>,
     pub verify_time: Duration,
     pub module: Mutex<Option<Module>>,
+    pub timers: Mutex<Option<Timers>>,
 }
 
 impl Fake {
@@ -112,6 +114,7 @@ impl Fake {
             verified: Mutex::default(),
             verify_time: Duration::ZERO,
             module: Mutex::default(),
+            timers: Mutex::default(),
         }
     }
 
@@ -201,6 +204,9 @@ impl Root for Fake {
     async fn zfs(&self, args: Vec<String>, secret: Option<&Passphrase>, _: &Writing) -> bool {
         self.commands.lock().unwrap().push(args);
         self.secrets.lock().unwrap().push(secret.cloned());
+        if let Some(timers) = &mut *self.timers.lock().unwrap() {
+            return timers.run(self.commands.lock().unwrap().last().unwrap());
+        }
         let after = std::mem::take(&mut *self.after_zfs.lock().unwrap());
         self.readings.lock().unwrap().extend(after);
         if let Some(step) = self.steps.lock().unwrap().pop_front() {
@@ -211,6 +217,15 @@ impl Root for Fake {
             return step.ok;
         }
         matches!(self.command, Run::Success { .. })
+    }
+
+    async fn schedule_files(&self) -> zino_core::schedule::Files {
+        Timers::files()
+    }
+
+    async fn systemctl(&self, args: Vec<String>, _: &Writing) -> bool {
+        self.commands.lock().unwrap().push(args.clone());
+        self.timers.lock().unwrap().as_mut().unwrap().run(&args)
     }
 
     async fn share_files(&self) -> Files {
@@ -415,6 +430,15 @@ impl Root for Fake {
             (&query, &*self.module.lock().unwrap())
         {
             return module.read(&query);
+        }
+        if let Some(run) = self
+            .timers
+            .lock()
+            .unwrap()
+            .as_ref()
+            .and_then(|t| t.read(&query))
+        {
+            return ok(run.as_bytes());
         }
         if query == Query::Samba {
             return self.samba.lock().unwrap().read();

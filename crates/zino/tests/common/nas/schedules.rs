@@ -1,11 +1,17 @@
 //! Timers, a cron job and foreign tools of the invented NAS, relative to today.
 
+use std::collections::BTreeMap;
+
 use serde_json::json;
 
+use super::super::timers::{cron, timer};
+use super::State;
 use super::documents::success;
 use super::pools::now;
 use zino_core::query::Run;
-use zino_core::schedule::{CRON, Files, SANOID, SANOID_DEFAULTS, SMARTD};
+use zino_core::schedule::{
+    CRON, Files, PERIODIC_SCRUB, PERIODIC_TRIM, SANOID, SANOID_DEFAULTS, SMARTD,
+};
 
 const HOUR: u64 = 60 * 60;
 
@@ -35,13 +41,48 @@ const TIMERS: [(&str, &str, &str, u64, u64); 4] = [
     ("sanoid.timer", "sanoid.service", "*-*-* *:00:00", 1, 1),
 ];
 
-pub(super) fn times() -> Run {
-    let now = now();
-    let times = TIMERS.map(|(unit, service, _, last, next)| {
-        let last = (now - last * HOUR) * 1_000_000;
-        let next = (now + next * HOUR) * 1_000_000;
-        json!({"next": next, "last": last, "unit": unit, "activates": service})
+type Switched = BTreeMap<String, bool>;
+
+/// The timers of the start that are still on, and those switched on since, without a run.
+fn on(switched: &Switched) -> Vec<(String, String, &'static str, Option<u64>, u64)> {
+    let first = TIMERS.iter().filter(|(id, ..)| !switched.contains_key(*id));
+    let first = first.map(|(id, service, calendar, last, next)| {
+        let last = Some(now() - last * HOUR);
+        let next = now() + next * HOUR;
+        (
+            (*id).to_owned(),
+            (*service).to_owned(),
+            *calendar,
+            last,
+            next,
+        )
     });
+    let since = switched.iter().filter(|(_, on)| **on).map(|(id, _)| {
+        let instance = id.trim_end_matches(".timer");
+        let service = instance.replace("-weekly", "").replace("-monthly", "");
+        let calendar = match instance.contains("-weekly") {
+            true => "Mon *-*-* 00:00:00",
+            false => "*-*-01 00:00:00",
+        };
+        let service = format!("{service}.service");
+        (id.clone(), service, calendar, None, now() + 5 * 24 * HOUR)
+    });
+    first.chain(since).collect()
+}
+
+/// The monthly scrub of `demo-media` was on long ago.
+pub(super) fn used(timer: &str) -> Option<u64> {
+    (timer == "zfs-scrub-monthly@demo-media.timer").then(|| now() - 40 * 24 * HOUR)
+}
+
+pub(super) fn times(switched: &Switched) -> Run {
+    let times = on(switched)
+        .into_iter()
+        .map(|(unit, service, _, last, next)| {
+            let last = last.map(|at| at * 1_000_000);
+            json!({"next": next * 1_000_000, "last": last, "unit": unit, "activates": service})
+        });
+    let times: Vec<_> = times.collect();
     success(json!(times).to_string().into_bytes())
 }
 
@@ -53,9 +94,9 @@ fn service(id: &str, state: &str, result: &str, began: Option<u64>) -> String {
     )
 }
 
-pub(super) fn units() -> Run {
+pub(super) fn units(switched: &Switched) -> Run {
     let ago = |days: u64| Some(now() - days * 24 * HOUR);
-    let timers = TIMERS.map(|(id, service, calendar, ..)| {
+    let timers = on(switched).into_iter().map(|(id, service, calendar, ..)| {
         format!(
             "Id={id}\nLoadState=loaded\nActiveState=active\nUnitFileState=enabled\n\
              Unit={service}\nTimersCalendar={{ OnCalendar={calendar} ; next_elapse=@9 }}\n"
@@ -70,18 +111,31 @@ pub(super) fn units() -> Run {
         service("cron.service", "active", "success", ago(9)),
         service("smartmontools.service", "active", "success", ago(9)),
     ];
-    let units: Vec<_> = timers.into_iter().chain(services).collect();
+    let units: Vec<_> = timers.chain(services).collect();
     success(units.join("\n").into_bytes())
 }
 
-pub(super) fn properties() -> Run {
-    let unset = json!({"value": "-", "source": {"type": "NONE", "data": "-"}});
-    let datasets = ["demo-media", "demo-backup"].map(|pool| {
-        let properties = json!({"org.debian:periodic-trim": unset, "com.sun:auto-snapshot": unset});
-        (pool.to_owned(), json!({"properties": properties}))
-    });
-    let datasets: serde_json::Map<_, _> = datasets.into_iter().collect();
-    success(json!({ "datasets": datasets }).to_string().into_bytes())
+pub(super) fn pool_timers(switched: &Switched, names: &[String]) -> Run {
+    let on: Vec<_> = on(switched).into_iter().map(|(id, ..)| id).collect();
+    let timers = names.iter().map(|id| timer(id, [on.contains(id); 2], ""));
+    let units: Vec<_> = timers.chain([cron(true)]).collect();
+    success(units.join("\n").into_bytes())
+}
+
+impl State {
+    pub(super) fn schedule_properties(&self) -> Run {
+        let names = [PERIODIC_SCRUB, PERIODIC_TRIM, "com.sun:auto-snapshot"];
+        let datasets = self.datasets.iter().map(|(name, entry)| {
+            let properties = names.map(|name| {
+                let value = entry.other.get(name).map_or("-", String::as_str);
+                (name.to_owned(), json!({ "value": value }))
+            });
+            let properties: serde_json::Map<_, _> = properties.into_iter().collect();
+            (name.clone(), json!({ "properties": properties }))
+        });
+        let datasets: serde_json::Map<_, _> = datasets.collect();
+        success(json!({ "datasets": datasets }).to_string().into_bytes())
+    }
 }
 
 pub(super) fn files() -> Files {

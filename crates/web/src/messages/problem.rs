@@ -31,6 +31,7 @@ pub(crate) fn access(access: &Access, kind: Kind, target: &str, start: Start) ->
                 Kind::Accounts => "SMB accounts",
                 Kind::People => "accounts and groups",
                 Kind::Parameters => "module parameters",
+                Kind::Schedules => "schedules",
                 _ => "this dataset",
             };
             format!(
@@ -66,6 +67,10 @@ fn not_granted(refused: Reason, start: Start) -> Option<String> {
             "--accounts",
             "`--shares` and any `--smb-users`",
         ),
+        Reason::SchedulesNotGranted => {
+            let place = " after all options about datasets";
+            return Some(missing("schedules", "--schedules", place, start));
+        }
         Reason::ParametersNotGranted => {
             let last = " after all other options";
             return Some(missing(

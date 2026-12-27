@@ -15,6 +15,7 @@ use zino_core::dataset::{Compare, Comparison, RestoreInput, RestorePlan, Restore
 use zino_core::maintenance::{Observed, Op};
 use zino_core::parameter::change::ParameterPlan;
 use zino_core::reason::Reason;
+use zino_core::schedule::timer::TimerPlan;
 use zino_core::share::{
     AccountPlan, Connection, ExportPlan, NfsRestart, NfsServer, NfsSettingsPlan, SmbAccounts,
     SmbPlan,
@@ -27,6 +28,7 @@ pub const DISK_VERSION: u32 = 3;
 pub const SHARE_VERSION: u32 = 4;
 pub const SIGN_IN_VERSION: u32 = 5;
 pub const PARAMETER_VERSION: u32 = 6;
+pub const SCHEDULE_VERSION: u32 = 7;
 /// Room for a plan that names several hundred datasets.
 pub const MAX_REQUEST: usize = 64 * 1024;
 
@@ -185,6 +187,41 @@ impl ParameterRequest {
 
     pub(super) fn writes(&self) -> bool {
         matches!(self.op, ParameterOp::Change(_))
+    }
+}
+
+/// A change of schedules, which no dataset limits.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ScheduleRequest {
+    pub version: u32,
+    pub op: ScheduleOp,
+    /// Who asked for it, as `serve` says. Only the log uses it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub person: Option<String>,
+}
+
+/// None of them can name a unit, a path, a date or a command.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum ScheduleOp {
+    /// Whether this helper may change schedules.
+    MayChange,
+    /// Set the timer for the scrub or TRIM of a pool.
+    Timer(Box<TimerPlan>),
+}
+
+impl ScheduleRequest {
+    pub fn new(op: ScheduleOp) -> Self {
+        Self {
+            version: SCHEDULE_VERSION,
+            op,
+            person: None,
+        }
+    }
+
+    pub(super) fn writes(&self) -> bool {
+        matches!(self.op, ScheduleOp::Timer(_))
     }
 }
 
@@ -416,6 +453,12 @@ impl Write for ParameterRequest {
     }
 }
 
+impl Write for ScheduleRequest {
+    fn person(&mut self) -> &mut Option<String> {
+        &mut self.person
+    }
+}
+
 /// Whether `request` fits the helper's request limit, including the newline.
 pub fn fits(request: &impl Serialize) -> bool {
     fits_apply(request, false)
@@ -485,8 +528,8 @@ pub enum Payload {
     /// The verified size of a published restore.
     Restored(u64),
     Job(Option<Job>),
-    /// The exports, shares or settings that a server did not take, or values that the module did
-    /// not.
+    /// The exports, shares or settings that a server did not take, values that the module did
+    /// not, or commands for a schedule that did not work or were left out.
     Refused(Vec<String>),
     NfsServer(NfsServer),
     Connections(BTreeSet<Connection>),

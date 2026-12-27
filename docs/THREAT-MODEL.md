@@ -21,6 +21,7 @@ To whoever takes over `serve`:
 - **`--shares`:** read and change every file of these datasets, by changing its owner and permissions or by offering it to any machine or to guests. With `setuid` allowed on an export, a client can also leave programs there that run with the rights of any account except root. Together with a local account that can lead to root. It interrupts clients by restarting the NFS server.
 - **`--restore`:** put an old file with its former owner and mode next to the original, in every directory of the datasets. An `authorized_keys2` or a file for `sudoers.d` that was removed can so return. Grant it only for datasets that hold no home directories and no system.
 - **`--accounts`:** create accounts and groups, and add accounts to every group from GID 1000 on, with access to the files of that group. Groups that mean root, such as `sudo` and `docker`, are refused. Other groups to which you gave such rights are not known to Zino.
+- **`--schedules`:** switch the scrub and TRIM timers of every pool on and off, and take pools out of Debian's cron job. An attacker can so load all disks at chosen dates and, worse, end the maintenance unnoticed: damage is then found late or never. It cannot name another unit, a date or a command. It deletes nothing.
 - **`--module-parameters`:** make the host slow, unstable or unable to start, and weaken the protection of the data, for example through parameters for recovery and verification. This holds for every pool. It gives no shell: names come from the running module, values cannot add a line or an option, and `spa_config_path`, which names a file that the kernel writes, is refused.
 - **`--smb-users`:** set the SMB password of every account for people and so open each share that this account may use. With Samba's `unix password sync` and a `passwd chat` that fits, the same password then sets the Linux password. While the sync is on, Zino therefore neither sets nor enables the SMB password of an account in a group whose members can become root. This does not cover:
   - accounts that sudoers or polkit name directly, or through a group of your own;
@@ -37,5 +38,5 @@ A grant of the dataset that the host runs from, or of one above it, gives away t
 
 - Grant only datasets that you want to manage in the browser, and `--shares` only if you share them.
 - Reach Zino through a tunnel, or through a proxy with HTTPS and a rate limit.
-- Run without `--restore`, `--smb-users`, `--accounts` and `--module-parameters` until you need them.
+- Run without `--restore`, `--smb-users`, `--accounts`, `--schedules` and `--module-parameters` until you need them.
 - For the strictest boundary, start `serve` and the helper [by hand](CLI.md#allow-changes) only while you use them.

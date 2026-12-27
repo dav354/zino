@@ -9,7 +9,8 @@
 //! available only with an explicit `--datasets` subtree (ADR 0023). Version 3
 //! reads the SMART data of a pool member (ADR 0041). Version 4 changes shares and needs
 //! `--shares` as well (ADR 0033). Version 5 verifies a sign-in for the installed service (ADR 0049).
-//! Version 6 changes module parameters and needs `--module-parameters` (ADR 0051).
+//! Version 6 changes module parameters and needs `--module-parameters` (ADR 0051). Version 7
+//! changes timers and needs `--schedules` (ADR 0006).
 
 mod datasets;
 mod disk;
@@ -22,6 +23,7 @@ mod parameters;
 mod permissions;
 mod protocol;
 mod reply;
+mod schedules;
 mod shares;
 mod sign_in;
 mod socket;
@@ -35,12 +37,13 @@ pub use parameters::Places;
 pub use permissions::Before;
 pub use protocol::fits_apply;
 use protocol::{
-    DATASET_VERSION, DISK_VERSION, PARAMETER_VERSION, SHARE_VERSION, SIGN_IN_VERSION, VERSION,
+    DATASET_VERSION, DISK_VERSION, PARAMETER_VERSION, SCHEDULE_VERSION, SHARE_VERSION,
+    SIGN_IN_VERSION, VERSION,
 };
 pub use protocol::{
     DatasetOp, DatasetRequest, DiskRequest, Grant, MAX_REQUEST, ParameterOp, ParameterRequest,
-    Payload, Request, Response, Scope, ShareOp, ShareRequest, SignInRequest, WithPassphrase, Write,
-    fits,
+    Payload, Request, Response, ScheduleOp, ScheduleRequest, Scope, ShareOp, ShareRequest,
+    SignInRequest, WithPassphrase, Write, fits,
 };
 pub use sign_in::Found;
 pub use socket::{
@@ -62,6 +65,7 @@ use zino_core::dataset::{FileFacts, RestoreInput};
 use zino_core::parameter::{self, ModuleFiles};
 use zino_core::query::{self, Query, Run, Runner};
 use zino_core::reason::Reason;
+use zino_core::schedule;
 use zino_core::share::{self, Files, NfsServer};
 use zino_core::zpool::ReadError;
 use zino_system::host::{self, OpenZfs};
@@ -155,6 +159,14 @@ pub trait Root: Send + Sync + 'static {
         args: Vec<String>,
         lock: &Writing,
     ) -> impl Future<Output = bool> + Send;
+    /// The files that schedule maintenance.
+    fn schedule_files(&self) -> impl Future<Output = schedule::Files> + Send {
+        std::future::ready(schedule::Files::new())
+    }
+    /// Switch a timer on or off with `systemctl`.
+    fn systemctl(&self, _args: Vec<String>, _lock: &Writing) -> impl Future<Output = bool> + Send {
+        std::future::ready(false)
+    }
     /// The directories of the running module and of Zino's file with parameters.
     fn module_places(&self) -> Result<Places, Reason> {
         Err(Reason::StatusFailed)
@@ -300,9 +312,17 @@ impl Root for System {
         host::write(Path::new(query::EXPORTFS), &args, None, lock.as_fd()).await
     }
 
+    async fn schedule_files(&self) -> schedule::Files {
+        OpenZfs.schedule_files().await
+    }
+
+    async fn systemctl(&self, args: Vec<String>, lock: &Writing) -> bool {
+        host::write(Path::new(query::SYSTEMCTL), &args, None, lock.as_fd()).await
+    }
+
     async fn restart_nfs(&self, lock: &Writing) -> bool {
         let args = share::NfsRestart::ARGS.map(str::to_owned);
-        host::write(Path::new(query::SYSTEMCTL), &args, None, lock.as_fd()).await
+        self.systemctl(args.to_vec(), lock).await
     }
 
     async fn nfs_server(&self) -> Result<NfsServer, ReadError> {
@@ -425,6 +445,7 @@ enum Incoming {
     Share(ShareRequest),
     SignIn(SignInRequest),
     Parameter(ParameterRequest),
+    Schedule(ScheduleRequest),
 }
 
 impl Incoming {
@@ -437,6 +458,7 @@ impl Incoming {
             SHARE_VERSION => serde_json::from_slice(line).map(Self::Share),
             SIGN_IN_VERSION => serde_json::from_slice(line).map(Self::SignIn),
             PARAMETER_VERSION => serde_json::from_slice(line).map(Self::Parameter),
+            SCHEDULE_VERSION => serde_json::from_slice(line).map(Self::Schedule),
             _ => return Err(Reason::UnsupportedVersion),
         }
         .map_err(|_| Reason::BadRequest)
@@ -454,6 +476,7 @@ impl Incoming {
             Self::Dataset(request) => request.person.as_deref(),
             Self::Share(request) => request.person.as_deref(),
             Self::Parameter(request) => request.person.as_deref(),
+            Self::Schedule(request) => request.person.as_deref(),
             Self::Disk(_) | Self::SignIn(_) => None,
         }
     }
@@ -466,6 +489,7 @@ impl Incoming {
             Self::Share(request) => request.reply_limit(),
             Self::SignIn(request) => request.reply_limit(),
             Self::Parameter(request) => request.reply_limit(),
+            Self::Schedule(request) => request.reply_limit(),
         }
     }
 
@@ -477,6 +501,7 @@ impl Incoming {
             Self::Disk(_) | Self::SignIn(_) => false,
             Self::Share(request) => request.op.writes(),
             Self::Parameter(request) => request.writes(),
+            Self::Schedule(request) => request.writes(),
         }
     }
 
@@ -522,6 +547,9 @@ impl Incoming {
             }
             Self::Parameter(request) => {
                 return parameters::parameters(root, read_only, grants, request, caller).await;
+            }
+            Self::Schedule(request) => {
+                return schedules::schedules(root, read_only, grants, request, caller).await;
             }
             Self::Dataset(request) => request,
             // The socket answers these itself.

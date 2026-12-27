@@ -246,7 +246,8 @@ impl State {
             }
             ("inherit", [setting, name]) => {
                 let Some(setting) = Setting::parse(setting) else {
-                    return false;
+                    let entry = self.datasets.get_mut(*name);
+                    return entry.is_some_and(|entry| entry.other.remove(*setting).is_some());
                 };
                 for target in self.selected(name, recursive) {
                     if let Some(entry) = self.datasets.get_mut(&target) {

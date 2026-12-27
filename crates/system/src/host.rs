@@ -166,6 +166,18 @@ impl Runner for OpenZfs {
         read.await.unwrap_or_default()
     }
 
+    async fn timer_used(&self, timer: String) -> Result<Option<u64>, ReadError> {
+        let read = tokio::task::spawn_blocking(move || {
+            let stamp = Path::new("/var/lib/systemd/timers").join(format!("stamp-{timer}"));
+            match std::fs::metadata(stamp) {
+                Ok(found) => Ok(u64::try_from(found.mtime()).ok()),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+                Err(error) => Err(unreadable(error)),
+            }
+        });
+        read.await.unwrap_or(Err(ReadError::Unavailable))
+    }
+
     async fn module_files(&self) -> ModuleFiles {
         let read = tokio::task::spawn_blocking(|| ModuleFiles {
             values: parameters(Path::new(parameter::DIRECTORY)),

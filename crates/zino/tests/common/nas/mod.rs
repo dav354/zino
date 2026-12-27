@@ -70,6 +70,8 @@ struct State {
     trouble: Trouble,
     /// Whether the pools of [`drives`] are there too.
     drives: bool,
+    /// Timers that `systemctl` switched on or off since the start.
+    timers: BTreeMap<String, bool>,
     exports: Exports,
     samba: Samba,
     /// `/etc/passwd` and `/etc/group`.
@@ -160,6 +162,10 @@ impl Runner for Nas {
         schedules::files()
     }
 
+    async fn timer_used(&self, timer: String) -> Result<Option<u64>, ReadError> {
+        Ok(schedules::used(&timer))
+    }
+
     async fn module_files(&self) -> ModuleFiles {
         module::files(&self.module())
     }
@@ -217,6 +223,21 @@ impl Root for Nas {
             Query::ParameterOptions => module::options(&self.module()),
             query => self.state().answer(&query),
         }
+    }
+
+    async fn schedule_files(&self) -> zino_core::schedule::Files {
+        schedules::files()
+    }
+
+    async fn systemctl(&self, args: Vec<String>, _: &Writing) -> bool {
+        let mut state = self.state();
+        let line = args.join(" ");
+        let fails = state.trouble.commands.iter().any(|c| line.starts_with(c));
+        state.ran.push(line);
+        if !fails {
+            state.timers.insert(args[3].clone(), args[0] == "enable");
+        }
+        !fails
     }
 
     async fn share_files(&self) -> Files {
@@ -416,6 +437,7 @@ async fn start(
             .with_shares(true)
             .with_smb_users(true)
             .with_people(true)
+            .with_schedules(true)
             .with_parameters(true),
         sign_in: service,
     };
@@ -527,6 +549,7 @@ impl Default for Nas {
                 ..Trouble::default()
             },
             drives: false,
+            timers: BTreeMap::new(),
             exports: shares::exports(),
             samba: shares::samba(),
             people: (shares::USERS.into(), shares::GROUPS.into()),

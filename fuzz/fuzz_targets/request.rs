@@ -31,6 +31,7 @@ async fn ask(input: &[u8], read_only: bool) {
         read_only,
         grants: Grants::dataset(grant())
             .with_shares(true)
+            .with_schedules(true)
             .with_parameters(true),
         sign_in: true,
     };

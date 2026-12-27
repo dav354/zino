@@ -40,6 +40,8 @@ pub enum Kind {
     People,
     /// Parameters of the ZFS module.
     Parameters,
+    /// When pools are maintained.
+    Schedules,
 }
 
 /// What a helper refusal or failure means for the operator.
@@ -58,6 +60,12 @@ pub(crate) fn reason(reason: Reason, kind: Kind) -> &'static str {
         }
         (Reason::Stale, Parameters) => {
             "The parameters or the files that set them changed after the preview. Nothing ran. Review it again."
+        }
+        (Reason::Stale, Schedules) => {
+            "The schedules of this pool changed after the preview. Nothing ran. Review it again."
+        }
+        (Reason::StatusFailed, Schedules) => {
+            "The helper could not read the schedules. Nothing ran."
         }
         (Reason::NotAllowed, Parameters) => {
             "The helper does not accept one of these values. Nothing ran."
@@ -258,6 +266,21 @@ pub(crate) fn reason(reason: Reason, kind: Kind) -> &'static str {
         (Reason::ParametersNotRestored, _) => {
             "ZFS did not take the change, and the former values did not come back completely. Compare the running and saved values on the page Host before you restart the host."
         }
+        (Reason::SchedulesNotGranted, _) => {
+            "The running helper was started without --schedules. Nothing ran."
+        }
+        (Reason::TimerMasked, _) => {
+            "Someone has masked this timer, so systemd does not start it. Nothing ran. `systemctl unmask` as root allows it again."
+        }
+        (Reason::TimerMissing, _) => {
+            "OpenZFS did not install this timer, or systemd cannot read it. Nothing ran."
+        }
+        (Reason::ScheduleRefused, _) => {
+            "The first command did not work. The schedule is as it was."
+        }
+        (Reason::ScheduleUnfinished, _) => {
+            "Only a part of the change is done. The former schedule may still run beside the new one. Choose the same again to finish the rest."
+        }
         (Reason::SystemGroup, _) => {
             "Zino leaves groups of the system alone, and names that can stand for root. Nothing ran."
         }
@@ -320,6 +343,7 @@ pub fn helper_command(kind: Kind, target: &str) -> String {
         Kind::Accounts => "sudo zino helper --datasets DATASET --shares --smb-users".into(),
         Kind::People => "sudo zino helper --datasets DATASET --shares --accounts".into(),
         Kind::Parameters => "sudo zino helper --module-parameters".into(),
+        Kind::Schedules => "sudo zino helper --schedules".into(),
         _ => format!("sudo zino helper --datasets {}", quote(target)),
     }
 }

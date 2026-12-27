@@ -79,6 +79,7 @@ pub(crate) fn run(options: &HelperOptions) -> ExitCode {
                 .with_shares(options.shares)
                 .with_smb_users(options.smb_users)
                 .with_people(options.accounts)
+                .with_schedules(options.schedules)
                 .with_parameters(options.module_parameters),
             sign_in,
         };
@@ -114,6 +115,7 @@ pub(crate) fn run(options: &HelperOptions) -> ExitCode {
                 (options.shares, "shares".into()),
                 (options.smb_users, "SMB accounts".into()),
                 (options.accounts, "Linux accounts and groups".into()),
+                (options.schedules, "schedules".into()),
                 (options.module_parameters, "module parameters".into()),
             ]
             .into_iter()

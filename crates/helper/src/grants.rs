@@ -73,6 +73,8 @@ pub struct Grants {
     people: bool,
     /// Whether the parameters of the ZFS module may change (ADR 0051).
     parameters: bool,
+    /// Whether the timers of every pool may change (ADR 0006).
+    schedules: bool,
 }
 
 impl Grants {
@@ -110,6 +112,14 @@ impl Grants {
 
     pub fn with_parameters(self, parameters: bool) -> Self {
         Self { parameters, ..self }
+    }
+
+    pub fn with_schedules(self, schedules: bool) -> Self {
+        Self { schedules, ..self }
+    }
+
+    pub fn schedules(&self) -> bool {
+        self.schedules
     }
 
     pub fn parameters(&self) -> bool {

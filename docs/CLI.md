@@ -11,7 +11,7 @@ zino plan trim start|suspend|cancel POOL
 zino plan snapshot DATASET@NAME [--recursive]
 zino plan set DATASET PROPERTY=VALUE
 zino plan inherit DATASET PROPERTY
-sudo zino helper [--user NAME] [--read-only | [--datasets DATASET... [--restore] [--shares [--smb-users] [--accounts]]] [--module-parameters]]
+sudo zino helper [--user NAME] [--read-only | [--datasets DATASET... [--restore] [--shares [--smb-users] [--accounts]]] [--schedules] [--module-parameters]]
 zino --version
 zino --help
 ```
@@ -140,6 +140,18 @@ Such entries are POSIX ACLs. OpenZFS applies them only with `acltype=posix`, so 
 **Accounts** below **Shares** lists the accounts for people, their groups and who can sign in over SMB. `--accounts` also allows creating accounts and groups and changing who is in a group.
 
 A new account has no password and no login shell, so it can only own files and use shares. Zino never deletes an account or a group, because its number would go to the next one together with its files. It refuses everything below UID or GID 1000, the private group of another account, and group names such as `admin` or `docker` that other software trusts like root. It cannot know which other groups you gave such rights yourself.
+
+### Scrub and TRIM schedules
+
+`--schedules`, after all options about datasets, allows changing when any pool is scrubbed and trimmed. It needs no dataset:
+
+```sh
+sudo /usr/local/bin/zino helper --schedules
+```
+
+The pool page and **Schedules** then switch the timers that OpenZFS installs, such as `zfs-scrub-monthly@tank.timer`, to weekly, monthly or off. If Debian's cron job covers the pool, the same step sets the pool property that takes it out, and can give it back later. The cron file stays as it is. The new schedule starts before the former one ends, so a failure leaves two schedules rather than none; choosing the same again finishes the rest.
+
+A timer that was on before remembers it. If a date has passed since, the first run starts within an hour, and the review says so. The timers belong to systemd and go on without Zino.
 
 ### Parameters of the ZFS module
 

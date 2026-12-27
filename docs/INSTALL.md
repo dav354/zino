@@ -84,6 +84,8 @@ Install a newer or older package the same way. Settings stay, and a native comma
 
 `apt remove zino` keeps the settings and the metric history, `apt purge zino` deletes both. Pools, datasets, shares and accounts stay as they are in either case, and so does the account `zino`, so that nobody else gets its number.
 
+Timers for scrub and TRIM go on, because they belong to OpenZFS and systemd. `systemctl disable --now zfs-scrub-monthly@tank.timer` ends one. A pool that Zino took out of Debian's cron job stays out of it, also after an import on another host, until `zfs inherit org.debian:periodic-scrub tank`. For TRIM the property is `org.debian:periodic-trim`.
+
 ## After a run started by hand
 
 Stop `serve` and the helper, delete `/usr/local/bin/zino` and its sudoers rule, install the package and copy the options of the helper to `/etc/default/zino`. If the old `serve` still holds the port, `systemctl status zino.socket` says so, and Zino starts by itself once the port is free.

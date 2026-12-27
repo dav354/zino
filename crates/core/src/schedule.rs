@@ -17,6 +17,7 @@ use crate::zpool::ReadError;
 
 mod sanoid;
 mod smartd;
+pub mod timer;
 
 pub const CRON: &str = "/etc/cron.d/zfsutils-linux";
 pub const SANOID: &str = "/etc/sanoid/sanoid.conf";

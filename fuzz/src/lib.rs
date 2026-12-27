@@ -67,7 +67,8 @@ pub fn block_on<F: Future>(future: F) -> F::Output {
 macro_rules! with_request {
     ($line:expr, $request:ident => $check:expr) => {{
         use zino_helper::{
-            DatasetRequest, DiskRequest, ParameterRequest, Request, ShareRequest, SignInRequest,
+            DatasetRequest, DiskRequest, ParameterRequest, Request, ScheduleRequest, ShareRequest,
+            SignInRequest,
         };
         let line: &[u8] = $line;
         let version = serde_json::from_slice::<serde_json::Value>(line)
@@ -87,6 +88,7 @@ macro_rules! with_request {
             Some(4) => check!(ShareRequest),
             Some(5) => check!(SignInRequest),
             Some(6) => check!(ParameterRequest),
+            Some(7) => check!(ScheduleRequest),
             _ => {}
         }
     }};

@@ -24,6 +24,9 @@ mod people;
 #[allow(dead_code)]
 #[path = "../tests/common/samba.rs"]
 mod samba;
+#[allow(dead_code, reason = "Only the socket tests change them.")]
+#[path = "../tests/common/timers.rs"]
+mod timers;
 
 struct Known;
 

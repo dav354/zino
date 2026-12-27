@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use super::{
     DatasetOp, DatasetRequest, DiskRequest, ParameterRequest, Payload, Reason, Request, Response,
-    ShareOp, ShareRequest, SignInRequest,
+    ScheduleRequest, ShareOp, ShareRequest, SignInRequest,
 };
 use serde::Serialize;
 use zino_core::accounts::{Person, valid_account_name};
@@ -122,6 +122,27 @@ impl Operation for ShareRequest {
 }
 
 impl Operation for ParameterRequest {
+    type Evidence = Payload;
+
+    fn client_timeout(&self) -> Duration {
+        match self.writes() {
+            false => super::socket::CLIENT_TIMEOUT,
+            true => super::socket::WRITE_TIMEOUT,
+        }
+    }
+
+    fn evidence(&self, response: Response) -> Option<Self::Evidence> {
+        let ok = response.ok();
+        let valid = match &response.payload {
+            Payload::None => !ok || !response.read_only,
+            Payload::Refused(_) => !ok && self.writes(),
+            _ => false,
+        };
+        valid.then_some(response.payload)
+    }
+}
+
+impl Operation for ScheduleRequest {
     type Evidence = Payload;
 
     fn client_timeout(&self) -> Duration {

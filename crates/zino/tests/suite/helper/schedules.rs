@@ -1,0 +1,319 @@
+//! Changes of timers through the real socket of the helper.
+
+use std::sync::Arc;
+
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::UnixStream;
+use tokio::sync::oneshot;
+
+use super::*;
+use crate::common::timers::{ON, Outcome, Timers};
+use zino_core::schedule::timer::{
+    Interval::{Monthly, Weekly},
+    Job, Readings, Refused, TimerPlan, Wanted, query,
+};
+use zino_helper::{Root, ScheduleOp, ScheduleRequest, Write};
+
+const WEEKLY: &str = "zfs-scrub-weekly@tank.timer";
+const MONTHLY: &str = "zfs-scrub-monthly@tank.timer";
+const PROPERTY: &str = "org.debian:periodic-scrub";
+
+struct Served {
+    root: Arc<Fake>,
+    scratch: Scratch,
+    log: Arc<Mutex<Vec<String>>>,
+    _stop: oneshot::Sender<()>,
+}
+
+fn allowed() -> Grants {
+    Grants::default().with_schedules(true)
+}
+
+fn serve(grants: Grants, read_only: bool, change: impl FnOnce(&mut Timers)) -> Served {
+    let root = Fake::new(&["idle"]);
+    let mut timers = Timers::new("tank");
+    change(&mut timers);
+    *root.timers.lock().unwrap() = Some(timers);
+    let scratch = Scratch::new();
+    let listen = Listen {
+        grants,
+        read_only,
+        ..scratch.listen(own_uid())
+    };
+    let listener = helper::bind(&listen).unwrap();
+    let (root, log) = (Arc::new(root), Arc::new(Mutex::new(Vec::new())));
+    let (stop, stopped) = oneshot::channel::<()>();
+    let (serving, lines) = (root.clone(), log.clone());
+    tokio::spawn(async move {
+        let stopped = async {
+            let _ = stopped.await;
+        };
+        let write = |line| lines.lock().unwrap().push(line);
+        helper::serve(&*serving, &listen, listener, stopped, write).await;
+    });
+    Served {
+        root,
+        scratch,
+        log,
+        _stop: stop,
+    }
+}
+
+impl Served {
+    fn with<T>(&self, work: impl FnOnce(&mut Timers) -> T) -> T {
+        work(self.root.timers.lock().unwrap().as_mut().unwrap())
+    }
+
+    async fn plan(&self, wanted: Wanted) -> TimerPlan {
+        self.inspect(wanted).await.unwrap()
+    }
+
+    async fn inspect(&self, wanted: Wanted) -> Result<TimerPlan, Refused> {
+        let readings = Readings {
+            status: self.root.status().await,
+            timers: self.root.read(query("tank").unwrap()).await,
+            properties: self.root.read(Query::ScheduleProperties).await,
+            files: self.root.schedule_files().await,
+        };
+        TimerPlan::inspect(&readings, Job::Scrub, "tank", wanted)
+    }
+
+    async fn apply(&self, plan: &TimerPlan) -> (Option<Reason>, Vec<String>) {
+        let socket = self.scratch.listen(own_uid()).socket;
+        let request = ScheduleRequest::new(ScheduleOp::Timer(Box::new(plan.clone()))).by("ada");
+        let reply = helper::call(&socket, &request).await.unwrap();
+        let left = match reply.evidence {
+            Payload::None => Vec::new(),
+            Payload::Refused(left) => left,
+            other => panic!("{other:?}"),
+        };
+        (reply.result.err(), left)
+    }
+
+    async fn raw(&self, body: &serde_json::Value) -> serde_json::Value {
+        let socket = self.scratch.listen(own_uid()).socket;
+        let mut stream = UnixStream::connect(socket).await.unwrap();
+        let line = format!("{body}\n");
+        stream.write_all(line.as_bytes()).await.unwrap();
+        let mut answer = String::new();
+        stream.read_to_string(&mut answer).await.unwrap();
+        serde_json::from_str::<serde_json::Value>(&answer).unwrap()["reason"].clone()
+    }
+
+    /// The timers that are on, and whether cron works on the pool.
+    fn state(&self) -> (Vec<String>, bool) {
+        self.with(|timers| {
+            let on = timers.switches.iter().filter(|(_, switch)| **switch == ON);
+            let on = on.map(|(name, _)| name.clone()).collect();
+            let disabled = timers.properties.get(PROPERTY);
+            (on, disabled.is_none_or(|value| value != "disable"))
+        })
+    }
+
+    fn verbs(&self) -> Vec<String> {
+        let commands = self.root.commands().into_iter();
+        commands.map(|command| command[0].clone()).collect()
+    }
+}
+
+#[tokio::test]
+async fn a_timer_takes_over_from_cron_and_gives_back() {
+    let served = serve(allowed(), false, |_| {});
+    let plan = served.plan(Wanted::Every(Monthly)).await;
+    assert_eq!(served.apply(&plan).await, (None, vec![]));
+    assert_eq!(served.state(), (vec![MONTHLY.into()], false));
+    // The first request again: the host is no longer as the review showed it.
+    assert_eq!(served.apply(&plan).await, (Some(Reason::Stale), vec![]));
+
+    let weekly = served.plan(Wanted::Every(Weekly)).await;
+    assert_eq!(served.apply(&weekly).await, (None, vec![]));
+    assert_eq!(served.state(), (vec![WEEKLY.into()], false));
+
+    let back = served.plan(Wanted::Cron).await;
+    assert_eq!(served.apply(&back).await, (None, vec![]));
+    assert_eq!(served.state(), (vec![], true));
+    assert_eq!(
+        served.verbs(),
+        ["enable", "set", "enable", "disable", "inherit", "disable"]
+    );
+    let log = served.log.lock().unwrap().join("\n");
+    let line =
+        "person=ada op=schedules.timer pool=tank job=scrub wanted=every(monthly) result=done";
+    assert!(log.contains(line), "{log}");
+}
+
+/// Whichever step fails, the pool keeps at least the schedule that it had.
+#[tokio::test]
+async fn a_failure_never_leaves_a_pool_without_a_schedule() {
+    use Outcome::{Half, Nothing, Works};
+    let set = format!("/usr/sbin/zfs set -- {PROPERTY}=disable tank");
+    let disable = format!("/usr/bin/systemctl disable --now -- {WEEKLY}");
+    let enable = format!("/usr/bin/systemctl enable --now -- {MONTHLY}");
+    let (refused, unfinished) = (Reason::ScheduleRefused, Reason::ScheduleUnfinished);
+    let (weekly, both) = (vec![WEEKLY.to_owned()], vec![MONTHLY.into(), WEEKLY.into()]);
+    for (outcomes, reason, left, on) in [
+        (
+            vec![Nothing],
+            refused,
+            vec![&enable, &disable, &set],
+            weekly.clone(),
+        ),
+        // The timer that is half on goes off again.
+        (vec![Half], refused, vec![&enable, &disable, &set], weekly),
+        (vec![Works, Nothing], unfinished, vec![&disable, &set], both),
+        (
+            vec![Works, Works, Nothing],
+            unfinished,
+            vec![&set],
+            vec![MONTHLY.into()],
+        ),
+    ] {
+        let served = serve(allowed(), false, |timers| {
+            timers.switches.insert(WEEKLY.into(), ON);
+            timers.outcomes = outcomes.clone().into();
+        });
+        let plan = served.plan(Wanted::Every(Monthly)).await;
+        let left: Vec<_> = left.into_iter().cloned().collect();
+        assert_eq!(served.apply(&plan).await, (Some(reason), left));
+        assert_eq!(served.state(), (on, true), "{outcomes:?}");
+        // The same choice finishes the rest.
+        let again = served.plan(Wanted::Every(Monthly)).await;
+        assert_eq!(served.apply(&again).await, (None, vec![]));
+        assert_eq!(served.state(), (vec![MONTHLY.into()], false));
+    }
+
+    // Back to cron: if the property does not change, the timer stays.
+    let served = serve(allowed(), false, |timers| {
+        timers.switches.insert(MONTHLY.into(), ON);
+        timers.properties.insert(PROPERTY.into(), "disable".into());
+        timers.outcomes = vec![Nothing].into();
+    });
+    let plan = served.plan(Wanted::Cron).await;
+    assert_eq!(served.apply(&plan).await.0, Some(refused));
+    assert_eq!(served.state(), (vec![MONTHLY.into()], false));
+    assert_eq!(served.verbs(), ["inherit"]);
+}
+
+#[tokio::test]
+async fn only_a_granted_helper_that_may_write_changes_schedules() {
+    let others = Grants::dataset(media())
+        .with_shares(true)
+        .with_parameters(true);
+    for (grants, read_only, reason) in [
+        (others, false, Some(Reason::SchedulesNotGranted)),
+        (allowed(), true, Some(Reason::ReadOnly)),
+        (allowed(), false, None),
+    ] {
+        let served = serve(grants, read_only, |_| {});
+        let ask = json!({"version": 7, "op": "may_change"});
+        assert_eq!(served.raw(&ask).await, json!(reason));
+        let plan = served.plan(Wanted::Every(Monthly)).await;
+        assert_eq!(served.apply(&plan).await.0, reason);
+        assert_eq!(served.verbs().is_empty(), reason.is_some());
+    }
+    // The grant gives nothing else.
+    let served = serve(allowed(), false, |_| {});
+    for (body, reason) in [
+        (
+            json!({"version": 4, "op": "nfs_server"}),
+            "shares_not_granted",
+        ),
+        (
+            json!({"version": 6, "op": "may_change"}),
+            "parameters_not_granted",
+        ),
+    ] {
+        assert_eq!(served.raw(&body).await, reason);
+    }
+}
+
+/// Whoever took over `serve` sends what no page would.
+#[tokio::test]
+async fn a_forged_request_changes_no_schedule() {
+    let served = serve(allowed(), false, |_| {});
+    let plan = served.plan(Wanted::Every(Monthly)).await;
+    let good =
+        serde_json::to_value(ScheduleRequest::new(ScheduleOp::Timer(Box::new(plan)))).unwrap();
+    let with = |part: &str, value: serde_json::Value| {
+        let mut request = good.clone();
+        request["op"]["timer"][part] = value;
+        request
+    };
+    for name in [
+        "",
+        "-a",
+        "../x",
+        "tank;reboot",
+        "$(reboot)",
+        "a b",
+        "tank/x",
+        "tank\n",
+        "tank.timer x",
+    ] {
+        let reason = served.raw(&with("pool", json!(name))).await;
+        assert_eq!(reason, "invalid_pool", "{name:?}");
+    }
+    let mut other = good["op"]["timer"]["found"].clone();
+    other["guid"] = json!("1");
+    for (part, value, reason) in [
+        ("pool", json!("other"), "unknown_pool"),
+        ("found", other, "stale"),
+        ("wanted", json!("cron"), "stale"),
+        ("wanted", json!({"every": "minutely"}), "bad_request"),
+        ("job", json!("reboot"), "bad_request"),
+        ("unit", json!("ssh.service"), "bad_request"),
+    ] {
+        assert_eq!(served.raw(&with(part, value)).await, reason, "{part}");
+    }
+    assert!(served.verbs().is_empty());
+}
+
+/// Cron can start again at any time, so a stopped one counts.
+#[tokio::test]
+async fn a_stopped_cron_does_not_come_back_to_the_pool() {
+    for (wanted, on) in [
+        (Wanted::Off, vec![]),
+        (Wanted::Every(Monthly), vec![MONTHLY.to_owned()]),
+    ] {
+        let served = serve(allowed(), false, |timers| timers.cron_runs = false);
+        let plan = served.plan(wanted).await;
+        assert_eq!(served.apply(&plan).await, (None, vec![]));
+        served.with(|timers| timers.cron_runs = true);
+        assert_eq!(served.state(), (on, false));
+        // Without cron the pool cannot go to it.
+        served.with(|timers| timers.cron_runs = false);
+        assert_eq!(served.inspect(Wanted::Cron).await, Err(Refused::NoCron));
+    }
+}
+
+#[tokio::test]
+async fn a_timer_that_someone_changed_needs_a_new_review() {
+    let served = serve(allowed(), false, |_| {});
+    let plan = served.plan(Wanted::Every(Monthly)).await;
+    let change = |lines: &str| {
+        served.with(|timers| timers.changed.insert(MONTHLY.into(), lines.into()));
+    };
+    change(
+        "LoadState=loaded\nFragmentPath=/usr/lib/systemd/system/x\nDropInPaths=/etc/systemd/system/x.d/a.conf\nTimersCalendar={ OnCalendar=*-*-15 04:00:00 ; next_elapse=@9 }\n",
+    );
+    assert_eq!(served.apply(&plan).await, (Some(Reason::Stale), vec![]));
+    // It is no reason to refuse it.
+    let again = served.plan(Wanted::Every(Monthly)).await;
+    assert_eq!(again.found.monthly.when, "*-*-15 04:00:00");
+    for (lines, refused, reason) in [
+        ("LoadState=masked\n", Refused::Masked, Reason::TimerMasked),
+        (
+            "LoadState=not-found\n",
+            Refused::NoTimer,
+            Reason::TimerMissing,
+        ),
+    ] {
+        change(lines);
+        let inspected = served.inspect(Wanted::Every(Monthly)).await;
+        assert_eq!(inspected, Err(refused));
+        assert_eq!(served.apply(&again).await, (Some(reason), vec![]));
+        assert!(served.verbs().is_empty());
+    }
+    served.with(|timers| timers.changed.clear());
+    assert_eq!(served.apply(&plan).await, (None, vec![]));
+}

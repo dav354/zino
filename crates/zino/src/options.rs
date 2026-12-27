@@ -14,7 +14,7 @@ Usage: zino serve [--read-only] [--port PORT] [--origin https://NAME]
        zino plan snapshot DATASET@NAME [--recursive]
        zino plan set DATASET PROPERTY=VALUE
        zino plan inherit DATASET PROPERTY
-       sudo zino helper [--user NAME] [--read-only | [--datasets DATASET... [--restore] [--shares [--smb-users] [--accounts]]] [--module-parameters]]
+       sudo zino helper [--user NAME] [--read-only | [--datasets DATASET... [--restore] [--shares [--smb-users] [--accounts]]] [--schedules] [--module-parameters]]
        zino --version
        zino --help
 
@@ -33,6 +33,7 @@ Without --datasets it allows only scrub and TRIM.
 --shares also allows sharing them over the network and changing who owns their top directories.
 --smb-users also allows changing which accounts can sign in over SMB and their SMB passwords.
 --accounts also allows creating Linux accounts without a login and groups, and changing members.
+--schedules, after everything about datasets, allows changing when pools are scrubbed and trimmed.
 --module-parameters, always last, allows changing the parameters of the ZFS module. A wrong one can keep the host from starting.";
 
 #[derive(Debug, PartialEq, Eq)]
@@ -75,13 +76,14 @@ pub(crate) struct HelperOptions {
     pub(crate) shares: bool,
     pub(crate) smb_users: bool,
     pub(crate) accounts: bool,
+    pub(crate) schedules: bool,
     pub(crate) module_parameters: bool,
 }
 
 impl HelperOptions {
     /// Each option needs the one before it, so their order is fixed.
     pub(crate) fn parse(args: &[&str]) -> Result<Self, &'static str> {
-        const USAGE: &str = "helper takes [--user NAME] and then either --read-only or [--datasets DATASET... [--restore] [--shares [--smb-users] [--accounts]]] [--module-parameters].";
+        const USAGE: &str = "helper takes [--user NAME] and then either --read-only or [--datasets DATASET... [--restore] [--shares [--smb-users] [--accounts]]] [--schedules] [--module-parameters].";
         let value = |text: &str| !text.is_empty() && !text.starts_with('-');
         let mut options = Self::default();
         let mut rest = args;
@@ -116,7 +118,8 @@ impl HelperOptions {
         options.shares = !options.datasets.is_empty() && next("--shares");
         options.smb_users = options.shares && next("--smb-users");
         options.accounts = options.shares && next("--accounts");
-        // It belongs to the host, so it needs none of the others.
+        // These belong to the host, so they need none of the others.
+        options.schedules = next("--schedules");
         options.module_parameters = next("--module-parameters");
         rest.is_empty().then_some(options).ok_or(USAGE)
     }
@@ -248,6 +251,9 @@ mod tests {
             "helper --module-parameters --read-only",
             "helper --module-parameters --datasets tank",
             "helper --module-parameters --module-parameters",
+            "helper --read-only --schedules",
+            "helper --schedules --datasets tank",
+            "helper --module-parameters --schedules",
             "serve --datasets tank",
             "status --datasets tank",
             "plan",
@@ -319,8 +325,9 @@ mod tests {
                 },
             ),
             (
-                "--datasets tank --shares --module-parameters",
+                "--datasets tank --shares --schedules --module-parameters",
                 HelperOptions {
+                    schedules: true,
                     module_parameters: true,
                     ..one()
                 },

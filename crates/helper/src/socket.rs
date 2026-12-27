@@ -24,7 +24,7 @@ use futures_util::stream::FuturesUnordered;
 use super::datasets::Caller;
 use super::{
     DatasetOp, Grants, Incoming, Jobs, Operation, ParameterOp, Peer, Reason, Reply, Response, Root,
-    ShareOp, WriteLock, files, jobs, protocol::MAX_REQUEST, refusal, sign_in,
+    ScheduleOp, ShareOp, WriteLock, files, jobs, protocol::MAX_REQUEST, refusal, sign_in,
 };
 use zino_core::change::{FileAction, PropertyAction};
 use zino_core::dataset::valid_name;
@@ -353,6 +353,19 @@ fn describe(request: &Incoming) -> String {
             format!("op=disk.smart pool={}", pool.unwrap_or("?"))
         }
         Incoming::SignIn(_) => "op=sign_in".into(),
+        Incoming::Schedule(r) => match &r.op {
+            ScheduleOp::MayChange => "op=schedules.may_change".into(),
+            ScheduleOp::Timer(plan) => {
+                let pool = Some(plan.pool.as_str()).filter(|name| valid_pool_name(name));
+                format!(
+                    "op=schedules.timer pool={} job={:?} wanted={:?}",
+                    pool.unwrap_or("?"),
+                    plan.job,
+                    plan.wanted
+                )
+                .to_ascii_lowercase()
+            }
+        },
         Incoming::Parameter(r) => match &r.op {
             ParameterOp::MayChange => "op=parameters.may_change".into(),
             ParameterOp::Change(plan) => {

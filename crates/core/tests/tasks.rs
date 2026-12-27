@@ -483,7 +483,11 @@ fn a_checkpoint_is_a_fact_of_the_pool() {
         (Some(1_798_052_753), 89_088)
     );
     let without = task::parse(ok(pool_status("expanding"))).unwrap();
-    assert_eq!(without.facts["classes"], task::Facts::default());
+    let expected = task::Facts {
+        trims: true,
+        ..task::Facts::default()
+    };
+    assert_eq!(without.facts["classes"], expected);
 }
 
 #[test]

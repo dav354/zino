@@ -104,6 +104,16 @@ pub enum Reason {
     ParametersRefused,
     /// The same, but the former state did not come back completely.
     ParametersNotRestored,
+    /// The helper runs without `--schedules`.
+    SchedulesNotGranted,
+    /// Someone has masked the timer.
+    TimerMasked,
+    /// The timer of OpenZFS is missing or cannot be read.
+    TimerMissing,
+    /// The first step did not work, and everything is as before.
+    ScheduleRefused,
+    /// A later step did not work, so the former schedule may still run beside the new one.
+    ScheduleUnfinished,
     /// Zino exports the filesystem.
     Shared,
     /// The new mountpoint has contents, is one already or belongs to another dataset.

@@ -248,6 +248,8 @@ pub fn parse(capture: Capture<'_>) -> Result<Reading, ReadError> {
 pub struct Facts {
     /// Whether the pool lists data errors.
     pub damaged: bool,
+    /// Whether a disk of the pool supports TRIM.
+    pub trims: bool,
     pub checkpoint: Option<Checkpoint>,
 }
 
@@ -300,11 +302,12 @@ fn pool_tasks(
         tasks.extend(expansion_task(name, guid, expand)?);
     }
     let mut leaves = Vec::new();
-    trim_leaves(name, root, root, guids, &mut leaves)?;
+    let mut trims = false;
+    trim_leaves(name, root, root, guids, &mut leaves, &mut trims)?;
     // Spares hold no data and are never trimmed.
     let beside = pool.beside.classes();
     for (device, node) in beside.iter().flat_map(|(_, group)| group) {
-        trim_leaves(device, node, root, guids, &mut leaves)?;
+        trim_leaves(device, node, root, guids, &mut leaves, &mut trims)?;
     }
     tasks.extend(trim_task(name, guid, &leaves)?);
     let damaged = match pool.error_count.as_deref() {
@@ -315,6 +318,7 @@ fn pool_tasks(
         guid,
         facts: Facts {
             damaged,
+            trims,
             checkpoint: checkpoint(pool.checkpoint_stats)?,
         },
         tasks,
@@ -454,6 +458,7 @@ fn trim_leaves<'a>(
     root: &Node,
     guids: &mut BTreeSet<u64>,
     leaves: &mut Vec<(&'a str, &'a Node)>,
+    trims: &mut bool,
 ) -> Result<(), ReadError> {
     // `zpool` describes a device named like its pool with the root's identity.
     let repeats_root = !std::ptr::eq(node, root)
@@ -466,6 +471,7 @@ fn trim_leaves<'a>(
         if !repeats_root && matches!(node.vdev_type.as_str(), "root" | "mirror" | "replacing") {
             return Err(ReadError::InvalidOutput);
         }
+        *trims |= node.trim_state.is_some() && node.trim_notsup.as_deref() != Some("1");
         if let Some(state) = node.trim_state.as_deref()
             && state != "UNTRIMMED"
             && node.trim_notsup.as_deref() != Some("1")
@@ -474,7 +480,7 @@ fn trim_leaves<'a>(
         }
     }
     for (child_name, child) in &node.vdevs {
-        trim_leaves(child_name, child, root, guids, leaves)?;
+        trim_leaves(child_name, child, root, guids, leaves, trims)?;
     }
     Ok(())
 }
