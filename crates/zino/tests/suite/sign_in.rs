@@ -336,6 +336,8 @@ const PAGES: &[&str] = &[
     "/shares",
     "/shares/nfs",
     "/accounts",
+    "/schedules",
+    "/host",
     "/history",
     "/tasks",
     "/pools/demo-media",
@@ -355,6 +357,8 @@ fn controls(page: &str) -> Vec<&str> {
         r#"href="/shares/nfs-settings"#,
         r#"href="/shares/export"#,
         r#"href="/shares/smb"#,
+        r#"href="/shares/add"#,
+        r#"href="/host/change"#,
         r#"href="/shares/directory"#,
         r#"href="/accounts/change"#,
         r#"href="/schedules/timer"#,
@@ -363,6 +367,7 @@ fn controls(page: &str) -> Vec<&str> {
     found
         .map(|(at, _)| page[at..].split('>').next().unwrap())
         .filter(|control| !control.starts_with(r#" action="/logout""#))
+        .filter(|control| !control.contains(r#"role="search""#))
         .collect()
 }
 
