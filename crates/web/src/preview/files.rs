@@ -15,7 +15,6 @@ pub struct FilesReview {
     pub(crate) snapshot: Option<Snapshot>,
     /// Who gets which access, for new permissions.
     pub(crate) access: String,
-    record_size: u64,
     referenced: u64,
     available: u64,
     snapshots: u64,
@@ -33,7 +32,6 @@ pub(crate) async fn preview(
         .map(|planned| {
             let bytes = |name| planned.source.bytes(name).unwrap_or_default();
             FilesReview {
-                record_size: bytes("recordsize"),
                 referenced: bytes("referenced"),
                 available: bytes("available"),
                 snapshots: bytes("usedbysnapshots"),
@@ -122,7 +120,11 @@ impl FilesReview {
                 let name = &self.work.dataset.name;
                 lines.insert(
                     0,
-                    format!("Record size: {} → {}", size(self.record_size), shown(bytes)),
+                    format!(
+                        "Record size: {} → {}",
+                        self.work.copy_from.map_or_else(|| "unknown".into(), size),
+                        shown(bytes)
+                    ),
                 );
                 lines.push(format!("New files: {name}, first as {}", self.work.copy()));
                 lines.push(format!(

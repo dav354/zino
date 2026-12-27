@@ -303,7 +303,7 @@ impl Work {
     pub(crate) fn same_plan(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::Restore(a), Self::Restore(b)) => a.plan == b.plan,
-            // Sizes keep changing; the work does not depend on them.
+            // Space usage can change. The reviewed record size is part of the work.
             (Self::Files(a), Self::Files(b)) => a.work == b.work && a.snapshot == b.snapshot,
             (Self::Property(a, then), Self::Property(b, now)) => {
                 a == b && then.as_ref().map(|r| &r.work) == now.as_ref().map(|r| &r.work)

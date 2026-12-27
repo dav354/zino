@@ -261,6 +261,7 @@ mod tests {
                 guid: guid.into(),
             },
             action: FileAction::Rewrite,
+            copy_from: None,
             physical: false,
         };
         let job = |guid: &str| {

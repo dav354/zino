@@ -35,6 +35,9 @@ pub enum FileAction {
 pub struct FileWork {
     pub dataset: Target,
     pub action: FileAction,
+    /// The reviewed record size of the original, in bytes, for a copy only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copy_from: Option<u64>,
     /// Whether a rewrite keeps the birth times of blocks.
     pub physical: bool,
 }
@@ -129,6 +132,7 @@ fn args(command: &[&str]) -> Vec<String> {
 impl FileWork {
     pub fn well_formed(&self) -> bool {
         valid_name(&self.dataset.name)
+            && self.copy_from.is_some() == matches!(self.action, FileAction::Recordsize(_))
             && match &self.action {
                 FileAction::Rewrite => true,
                 FileAction::Recordsize(size) => {
@@ -182,6 +186,7 @@ impl FileWork {
                 guid: source.guid.to_string(),
             },
             action: action.clone(),
+            copy_from: None,
             physical: false,
         };
         let size = match action {
@@ -205,6 +210,11 @@ impl FileWork {
             }
             FileAction::Recordsize(size) => size,
         };
+        work.copy_from = Some(
+            source
+                .bytes("recordsize")
+                .ok_or(Read("record size", ReadError::InvalidOutput))?,
+        );
         if !work.well_formed() {
             return Err(State(
                 "The record size is not supported or the dataset name is too long for its copy.",
@@ -475,11 +485,11 @@ mod tests {
                 name: name.into(),
                 guid: "7".into(),
             };
-            let physical = false;
             FileWork {
                 dataset,
+                copy_from: matches!(action, FileAction::Recordsize(_)).then_some(131072),
                 action,
-                physical,
+                physical: false,
             }
             .well_formed()
         };

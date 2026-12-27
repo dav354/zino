@@ -513,6 +513,7 @@ mod tests {
                     guid: "1".into(),
                 },
                 action: FileAction::Recordsize("1M".into()),
+                copy_from: Some(131072),
                 physical: false,
             },
             uid: 1000,

@@ -291,6 +291,7 @@ async fn permissions_of_files_need_shares_and_the_current_state() {
                 guid: raw.guid.clone(),
             },
             action: FileAction::Permissions(Box::new(top)),
+            copy_from: None,
             physical: false,
         };
         DatasetRequest::new(raw.clone(), DatasetOp::Files(work))
@@ -354,6 +355,19 @@ async fn new_compression_can_be_applied_to_existing_files() {
         "rewrite /srv/media/photos/raw",
     ];
     assert_eq!(site.nas.ran(), expected);
+}
+
+#[tokio::test]
+async fn a_different_starting_record_size_needs_another_review() {
+    let site = Site::open(Trouble::default()).await;
+    let (_, review) = site.post("/changes/property", &copying()).await;
+    let change = format!("set -- recordsize=262144 {PHOTOS}");
+    assert!(site.nas.by_hand(&change));
+    let (_, page) = site
+        .post("/changes/apply", &format!("plan={}", plan_id(&review)))
+        .await;
+    assert_eq!(reason(&page), "changed");
+    assert_eq!(site.nas.ran(), [change]);
 }
 
 #[tokio::test]
@@ -845,6 +859,7 @@ async fn a_job_is_told_and_stopped_only_inside_the_grant() {
             guid: raw.guid.clone(),
         },
         action: FileAction::Rewrite,
+        copy_from: None,
         physical: false,
     };
     let (socket, _) = limited(&nas, &scratch, PHOTOS, pending()).await;
@@ -888,6 +903,7 @@ async fn a_job_whose_helper_is_gone_has_an_unknown_outcome() {
             guid: raw.guid.clone(),
         },
         action: FileAction::Rewrite,
+        copy_from: None,
         physical: false,
     };
     let (socket, served) = limited(&nas, &scratch, PHOTOS, pending()).await;
@@ -947,9 +963,19 @@ async fn a_helper_that_stops_finishes_a_swap_but_no_copy() {
                 guid: raw.guid,
             },
             action: FileAction::Recordsize("1048576".into()),
+            copy_from: Some(131072),
             physical: false,
         };
         let grant = helper::resolve(&*nas, PARENT).await.unwrap();
+        let outdated = FileWork {
+            copy_from: Some(262144),
+            ..work.clone()
+        };
+        let stale = DatasetRequest::new(grant.clone(), DatasetOp::Files(outdated));
+        assert_eq!(
+            helper::call(&socket, &stale).await.unwrap().result,
+            Err(Reason::Stale)
+        );
         let start = DatasetRequest::new(grant, DatasetOp::Files(work));
         assert_eq!(helper::call(&socket, &start).await.unwrap().result, Ok(()));
         let job = async |socket: &std::path::Path| {

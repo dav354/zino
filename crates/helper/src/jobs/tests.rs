@@ -36,6 +36,7 @@ fn begun(dir: &Dir) -> (Jobs, Running) {
     let work = FileWork {
         dataset,
         action: FileAction::Rewrite,
+        copy_from: None,
         physical: false,
     };
     let peer = Peer {
