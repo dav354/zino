@@ -379,7 +379,9 @@ fn forgotten(service: &str, history: &Result<Vec<Entry>, ReadError>) -> State {
 fn cron(text: &str, script: &str) -> Option<String> {
     let mut lines = text.lines().map(str::trim);
     let line = lines.find(|line| !line.starts_with('#') && line.contains(script))?;
-    let fields: Vec<_> = line.split_whitespace().take(5).collect();
+    // A name such as `@monthly` stands for all five fields.
+    let count = if line.starts_with('@') { 1 } else { 5 };
+    let fields: Vec<_> = line.split_whitespace().take(count).collect();
     let sunday = line.contains(r"[ $(date +\%w) -eq 0 ]");
     Some(match fields[..] {
         [minute, hour, days, "*", "*"] if sunday => {
@@ -831,5 +833,7 @@ mod tests {
         assert_eq!(when(&line("5 1 * * 6", "")).unwrap(), "5 1 * * 6");
         assert_eq!(when(&line("24 0 2-9 * *", debian)).unwrap(), "24 0 2-9 * *");
         assert_eq!(when(&format!("#{}", line("24 0 8-14 * *", debian))), None);
+        assert_eq!(when(&line("@monthly", "")).unwrap(), "@monthly");
+        assert_eq!(when(&line("@monthly", debian)).unwrap(), "@monthly");
     }
 }
