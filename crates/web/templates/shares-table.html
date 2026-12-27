@@ -60,6 +60,19 @@
   <a href="{{ problem.href }}">Open {{ problem.page }}</a>
   {% endif %}
 </p>
+{% endfor %} {% for warning in warnings %}
+<p class="warning" role="note">
+  <strong>Warning:</strong> {{ warning }} {% if let Some(href) = directory %}
+  <a
+    href="{{ href }}"
+    aria-haspopup="dialog"
+    hx-boost="true"
+    hx-target="#dialog-body"
+    hx-push-url="false"
+    >Owner and permissions</a
+  >
+  {% endif %}
+</p>
 {% endfor %} {% if groups.is_empty() %}
 <p>{{ empty }}</p>
 {% endif %} {% for (title, rows) in groups %} {% if !title.is_empty() %}

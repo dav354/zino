@@ -244,6 +244,8 @@ pub(crate) struct Selection {
     pub(crate) shares: Option<Shares>,
     /// Who may use its files, read with them, unless it is not mounted.
     pub(crate) permissions: Option<Result<Vec<PermissionRow>, String>>,
+    /// Whom they keep out of a share, read with them.
+    pub(crate) lacking: Vec<String>,
     /// Why they cannot change, read with them.
     pub(crate) share_access: Option<Result<(), String>>,
     /// Read only for the Schedules tab.
@@ -698,6 +700,7 @@ pub(crate) fn dataset(
                 known: found.datasets.is_ok(),
                 host: frame.site.host,
             },
+            selection.lacking,
         ),
         changes,
         frame,

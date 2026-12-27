@@ -172,7 +172,7 @@ test("a client sees exactly the reviewed exports", async ({ browser }) => {
   await key("Unload", locked);
   await page.goto("/shares");
   await expect(
-    page.locator("tr").filter({ hasText: "/mnt/media/locked" }),
+    page.locator("main tr").filter({ hasText: "/mnt/media/locked" }),
   ).toContainText("Not mounted");
   seen = step("client").cli;
   expect(seen.locked.file ?? "").not.toBe("locked");
@@ -304,7 +304,7 @@ test("a client sees exactly the reviewed exports", async ({ browser }) => {
   step("edit");
   await page.goto("/shares");
   await expect(
-    page.locator("tr").filter({ hasText: "/mnt/media/locked" }),
+    page.locator("main tr").filter({ hasText: "/mnt/media/locked" }),
   ).toContainText("Zino, changed by hand");
   await page.goto(`/shares/export?dataset=${photos}`);
   await page.locator('[name="read"]').fill(client);

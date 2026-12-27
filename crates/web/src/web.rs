@@ -424,6 +424,7 @@ impl<R: Runner, V: Verifier> App<R, V> {
             settable: None,
             shares: None,
             share_access: None,
+            lacking: Vec::new(),
             permissions: None,
             schedules: Schedules::default(),
             job: None,

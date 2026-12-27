@@ -7,6 +7,7 @@ use axum::http::{HeaderMap, Uri};
 use axum::response::Response;
 use futures_util::future;
 
+use super::shares::samba::lacking;
 use super::{App, ValidForm, Verifier, Visit, datasets, shape, sign_in, token, unauthenticated};
 use crate::messages::problem;
 use crate::preview;
@@ -161,7 +162,9 @@ async fn live_page<R: Runner, V: Verifier>(
                 selection.settable = Some(preview::readable(&app.runner, query, &name).await);
             }
             if known && matches!(tab, Some(Tab::Sharing)) {
-                selection.shares = Some(app.shares(&found).await);
+                let shares = app.shares(&found).await;
+                selection.lacking = lacking(app, &shares, &name).await;
+                selection.shares = Some(shares);
                 selection.share_access = Some(app.share_note(&visit, Some(&name)).await);
                 selection.permissions = app.permissions(&found, &name).await;
             }

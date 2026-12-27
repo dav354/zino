@@ -19,7 +19,9 @@ use crate::workflow::shares::{self as flow, Host};
 use zino_core::acl::Permissions;
 use zino_core::dataset;
 use zino_core::query::{Query, Runner};
-use zino_core::share::{self, Access, SmbChanges, SmbPlan, SmbShare, Versions, key};
+use zino_core::share::{
+    self, Access, Protocol, Share, Shares, SmbChanges, SmbPlan, SmbShare, Versions, key,
+};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -42,6 +44,8 @@ pub(in crate::web) struct SubmittedShare {
     versions: Option<Versions>,
     mac: bool,
     time_machine: Option<u32>,
+    /// Whether the directory lets in whom the share names.
+    grant: bool,
 }
 
 /// Whether someone may write, or `None` without any access.
@@ -80,6 +84,7 @@ impl TryFrom<BTreeMap<String, String>> for SubmittedShare {
             // The check of the share explains what is wrong with 0.
             limit => Some(limit.parse().unwrap_or(0)),
         };
+        let grant = grant(&mut fields)?;
         let (accounts, guests) = access(&mut fields)?;
         if !fields.is_empty() {
             return Err("unknown field");
@@ -93,7 +98,17 @@ impl TryFrom<BTreeMap<String, String>> for SubmittedShare {
             versions,
             mac,
             time_machine,
+            grant,
         })
+    }
+}
+
+/// Take out of a form whether the directory lets in whom the share names.
+pub(in crate::web) fn grant(fields: &mut BTreeMap<String, String>) -> Result<bool, &'static str> {
+    match fields.remove("grant").as_deref() {
+        None => Ok(false),
+        Some("on") => Ok(true),
+        Some(_) => Err("not a checkbox"),
     }
 }
 
@@ -176,14 +191,14 @@ pub(in crate::web) async fn smb_form<R: Runner, V: Verifier>(
         ..SmbShare::default()
     });
     let former = former.unwrap_or(form.share);
-    Ok(show_smb(&ask, &host, &former, &share, None).await)
+    Ok(show_smb(&ask, &host, &former, (&share, true), None).await)
 }
 
 async fn show_smb<R: Runner, V: Verifier>(
     ask: &Ask<'_, R, V>,
     host: &Host,
     former: &str,
-    share: &SmbShare,
+    (share, grant): (&SmbShare, bool),
     refusal: Option<Refusal>,
 ) -> Response {
     let snapshots = Query::Snapshots(ask.dataset.into());
@@ -198,7 +213,8 @@ async fn show_smb<R: Runner, V: Verifier>(
     ask.form(refusal, |found, frame, status, problem| {
         let foreign = host.foreign_smb(former, &share.path);
         let form = SmbForm::new(ask.dataset, former, share, &accounts, foreign, problem)
-            .with_versions(share, &snapshots, &below);
+            .with_versions(share, &snapshots, &below)
+            .with_grant(grant);
         share_forms::smb(found, frame, status, form)
     })
     .await
@@ -225,12 +241,21 @@ pub(in crate::web) async fn save_smb<R: Runner, V: Verifier>(
         .and_then(|()| flow::gone(&host, &form.share, &path))
         .and_then(|()| flow::save_smb(&app.draft, &host, changes))
     {
-        Ok(()) => Ok(saved(&app, &session.visit).await),
-        Err(why) => Ok(show_smb(&ask, &host, &form.share, &share, Some(why)).await),
+        Ok(()) => {
+            let accounts = Accounts::read(&app.runner).await;
+            let draft = app.draft.wanted();
+            let plan = host.letting_in(&app.runner, &accounts, &draft, &path);
+            app.draft.let_in(&path, form.grant && plan.await.is_some());
+            Ok(saved(&app, &session.visit).await)
+        }
+        Err(why) => {
+            let share = (&share, form.grant);
+            Ok(show_smb(&ask, &host, &form.share, share, Some(why)).await)
+        }
     }
 }
 
-/// The section that the form would write, unchecked.
+/// The section that the form would write, and the commands for its directory, unchecked.
 pub(in crate::web) async fn smb_text<R: Runner, V: Verifier>(
     State(app): State<Arc<App<R, V>>>,
     _session: WriteSession,
@@ -238,7 +263,13 @@ pub(in crate::web) async fn smb_text<R: Runner, V: Verifier>(
 ) -> Response {
     let commands = match app.mounted_at(&form.dataset).await {
         Some(path) if !form.accounts.is_empty() || form.guests.is_some() => {
-            form.share(&path).text()
+            let share = form.share(&path);
+            let directory = match form.grant {
+                true => flow::directory_for(&app.runner, &form.dataset, &share).await,
+                false => None,
+            };
+            let commands = directory.map(|plan| format!("\n{}\n", plan.commands()));
+            share.text() + &commands.unwrap_or_default()
         }
         _ => String::new(),
     };
@@ -272,14 +303,71 @@ pub(in crate::web) async fn remove_smb<R: Runner, V: Verifier>(
     Ok(saved(&app, &session.visit).await)
 }
 
-/// Who loses the connection, and who gets less than the share promises.
-pub(super) async fn effects<R: Runner, V: Verifier>(
-    app: &Arc<App<R, V>>,
-    session: &WriteSession,
-    plan: &SmbPlan,
-    host: &Host,
-    top: Option<&Permissions>,
+/// Who gets less from the directory of `dataset` than its SMB shares promise.
+pub(in crate::web) async fn lacking<R: Runner, V: Verifier>(
+    app: &App<R, V>,
+    shares: &Shares,
+    dataset: &str,
 ) -> Vec<String> {
+    let of = |share: &&Share| {
+        let holder = share.dataset.as_ref();
+        share.protocol == Protocol::Smb && holder.is_some_and(|(name, on)| name == dataset && *on)
+    };
+    let shares = shares.shares.iter().filter(of).map(|share| {
+        let guests = share.access.iter().find(|access| access.who == "guests");
+        SmbShare {
+            name: share.name.clone(),
+            path: share.path.clone(),
+            guests: guests.map(|access| access.write),
+            accounts: share.access.clone(),
+            ..SmbShare::default()
+        }
+    });
+    let shares: Vec<_> = shares.collect();
+    let lines = lacking_in(app, &shares, &BTreeMap::new()).await;
+    lines.into_iter().map(|(line, _)| line).collect()
+}
+
+/// Who gets less from a directory than its share promises, each with the path. `tops` are the
+/// permissions that directories will have, if they are not those of now.
+pub(super) async fn lacking_in<R: Runner, V: Verifier>(
+    app: &App<R, V>,
+    shares: &[SmbShare],
+    tops: &BTreeMap<String, Permissions>,
+) -> Vec<(String, String)> {
+    let accounts = Accounts::read(&app.runner).await;
+    let mut lines = Vec::new();
+    for share in shares {
+        let (name, path) = (&share.name, &share.path);
+        let directory = match tops.get(path) {
+            Some(top) => Ok(top.clone()),
+            None => app.runner.permissions(path.clone()).await,
+        };
+        let Ok(directory) = directory else {
+            continue;
+        };
+        let mut lack = |who: &str, write| {
+            let may = if write { "write to" } else { "read" };
+            let line = format!(
+                "{who} may {may} the share {name}, but the permissions of {path} do not allow it."
+            );
+            lines.push((line, path.clone()));
+        };
+        if let (Some(write), Some((readable, writable))) =
+            (share.guests, accounts.guests(&directory))
+            && (!readable || write && !writable)
+        {
+            lack("Guests", write);
+        }
+        for access in accounts.hindered(share, &directory) {
+            lack(&access.who, access.write);
+        }
+    }
+    lines
+}
+
+/// Who loses the connection, and what else the shares bring along.
+pub(super) async fn effects(session: &WriteSession, plan: &SmbPlan, host: &Host) -> Vec<String> {
     let mut lines = Vec::new();
     let closing = plan.closing();
     if !host.files.smbd_runs {
@@ -301,7 +389,6 @@ pub(super) async fn effects<R: Runner, V: Verifier>(
         }
     }
     options(plan, host, &mut lines);
-    let accounts = Accounts::read(&app.runner).await;
     let known = people::accounts(Some(&session.socket)).await;
     for share in plan.changes().values().flatten() {
         if let Ok(known) = &known {
@@ -310,33 +397,6 @@ pub(super) async fn effects<R: Runner, V: Verifier>(
             lines.extend(without.map(|access| {
                 format!("{} cannot use {} yet: the account has no SMB password or is disabled. Change that under Accounts.", access.who, share.name)
             }));
-        }
-        let directory = match top {
-            Some(top) => Ok(top.clone()),
-            None => app.runner.permissions(share.path.clone()).await,
-        };
-        let Ok(directory) = directory else {
-            continue;
-        };
-        let guests = accounts.guests(&directory);
-        if let (Some(write), Some((readable, writable))) = (share.guests, guests)
-            && (!readable || write && !writable)
-        {
-            lines.push(format!(
-                "Guests may {} the share {}, but the permissions of {} do not allow it. Change them with Owner and permissions.",
-                if write { "write to" } else { "read" },
-                share.name,
-                share.path
-            ));
-        }
-        for access in accounts.hindered(share, &directory) {
-            lines.push(format!(
-                "{} may {} the share {}, but the permissions of {} do not allow it. Change them with Owner and permissions.",
-                access.who,
-                if access.write { "write to" } else { "read" },
-                share.name,
-                share.path
-            ));
         }
     }
     lines

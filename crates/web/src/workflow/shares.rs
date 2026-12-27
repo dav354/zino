@@ -27,11 +27,27 @@ use zino_helper::{self as helper, Payload, Scope, ShareOp, ShareRequest, WithPas
 pub(crate) struct Wanted {
     pub(crate) samba: SmbChanges,
     pub(crate) exports: Changes,
+    /// Shared directories that let in whom their Samba shares name.
+    pub(crate) directories: BTreeSet<String>,
 }
 
 impl Wanted {
+    /// The permissions belong to their share, if that changes too.
     pub(crate) fn len(&self) -> usize {
-        self.samba.len() + self.exports.len()
+        self.samba.len() + self.exports.len() + self.alone().count()
+    }
+
+    fn alone(&self) -> impl Iterator<Item = &String> {
+        let shared = |path: &&String| self.samba.values().flatten().any(|s| s.path == **path);
+        self.directories.iter().filter(move |path| !shared(path))
+    }
+}
+
+fn past(before: bool, after: bool) -> &'static str {
+    match (before, after) {
+        (_, false) => "removed",
+        (true, true) => "changed",
+        (false, true) => "added",
     }
 }
 
@@ -52,6 +68,15 @@ impl Draft {
         *locked(&self.0) = Wanted::default();
     }
 
+    /// Whether the directory at `path` lets in whom its shares name.
+    pub(crate) fn let_in(&self, path: &str, wanted: bool) {
+        let mut draft = locked(&self.0);
+        match wanted {
+            true => drop(draft.directories.insert(path.into())),
+            false => drop(draft.directories.remove(path)),
+        }
+    }
+
     /// Forget what was applied, but not what someone changed again meanwhile.
     fn applied(&self, done: &Wanted) {
         let mut draft = locked(&self.0);
@@ -59,6 +84,9 @@ impl Draft {
         draft.samba.retain(|name, wanted| !same(name, wanted));
         let same = |path: &String, wanted: &_| done.exports.get(path) == Some(wanted);
         draft.exports.retain(|path, wanted| !same(path, wanted));
+        draft
+            .directories
+            .retain(|path| !done.directories.contains(path));
     }
 }
 
@@ -154,6 +182,18 @@ impl Host {
             self.native.insert(plan.name.clone(), sharing);
         }
         self
+    }
+
+    /// The filesystem that belongs at `path`, mounted or not, with its GUID.
+    pub(crate) fn dataset_at(&self, path: &str) -> Option<(&str, u64)> {
+        let at = |dataset: &Dataset| match &dataset.kind {
+            DatasetKind::Filesystem { mountpoint, .. } => mountpoint.value == path,
+            _ => false,
+        };
+        let mut found = self.datasets.iter().filter(|(_, dataset)| at(dataset));
+        found
+            .next()
+            .map(|(name, dataset)| (name.as_str(), dataset.guid))
     }
 
     /// Where `dataset` is mounted and which GUID it has.
@@ -364,6 +404,8 @@ pub(crate) enum Pending {
 pub(crate) struct Reviewed {
     pub(crate) samba: Option<SmbPlan>,
     pub(crate) exports: Option<ExportPlan>,
+    /// The permissions of shared directories. They follow the shares, which work without them.
+    pub(crate) directories: Vec<Directory>,
     /// The draft it was planned from.
     pub(crate) draft: Wanted,
 }
@@ -372,10 +414,82 @@ impl Reviewed {
     /// What each request changes, in the order of the requests.
     pub(crate) fn parts(&self) -> Vec<&'static str> {
         let samba = self.samba.as_ref().map(|_| "SMB shares");
+        let directories = self.directories.iter().map(|_| "directory permissions");
         samba
             .into_iter()
             .chain(self.exports.as_ref().map(|_| "NFS exports"))
+            .chain(directories)
             .collect()
+    }
+
+    /// The names of what changes, for the list of tasks.
+    pub(crate) fn names(&self) -> String {
+        let samba = self.samba.iter().flat_map(|plan| {
+            let shares = plan.after.iter().chain(&plan.before);
+            let shown = move |name: &String| {
+                let mut shares = shares.clone();
+                shares
+                    .find(|s| key(&s.name) == *name)
+                    .map(|s| s.name.clone())
+            };
+            let names: Vec<_> = plan.changes().keys().filter_map(shown).collect();
+            names
+        });
+        let exports = self
+            .exports
+            .iter()
+            .flat_map(|plan| plan.changes().into_keys());
+        let names: BTreeSet<_> = samba.chain(exports).collect();
+        let directories = self.directories.iter().map(|plan| plan.mountpoint.clone());
+        let mut names: Vec<_> = match names.is_empty() {
+            true => directories.collect(),
+            false => names.into_iter().collect(),
+        };
+        let more = names.len().saturating_sub(3);
+        names.truncate(3);
+        match more {
+            0 => names.join(", "),
+            more => format!("{} and {more} more", names.join(", ")),
+        }
+    }
+
+    /// The SMB shares that are new or changed.
+    pub(crate) fn offered(&self) -> Vec<SmbShare> {
+        let Some(plan) = &self.samba else {
+            return Vec::new();
+        };
+        plan.changes().into_values().flatten().collect()
+    }
+
+    /// What was done, one line for each share.
+    pub(crate) fn lines(&self) -> Vec<String> {
+        let samba = self.samba.iter().flat_map(|plan| {
+            let line = |(name, wanted): (String, Option<SmbShare>)| {
+                let before = plan.before.iter().find(|share| key(&share.name) == name);
+                let shown = wanted
+                    .as_ref()
+                    .or(before)
+                    .map_or(&name, |share| &share.name);
+                let what = past(before.is_some(), wanted.is_some());
+                format!("SMB share {shown} {what}.")
+            };
+            plan.changes().into_iter().map(line).collect::<Vec<_>>()
+        });
+        let exports = self.exports.iter().flat_map(|plan| {
+            let line = |(path, wanted): (String, Option<Offer>)| {
+                let before = plan.before.iter().any(|export| export.path == path);
+                format!("NFS export {path} {}.", past(before, wanted.is_some()))
+            };
+            plan.changes().into_iter().map(line).collect::<Vec<_>>()
+        });
+        let directories = self.directories.iter();
+        let directories = directories.map(|plan| {
+            format!(
+                "Permissions of {} changed. Files that were there keep theirs.",
+                plan.mountpoint
+            )
+        });
+        samba.chain(exports).chain(directories).collect()
     }
 
     /// Take the changes of the first `completed` requests out of the draft.
@@ -394,6 +508,10 @@ impl Reviewed {
         if self.exports.is_some() && !done("NFS exports") {
             applied.exports.clear();
         }
+        // After a refusal the result says what is missing; the shares wait for nothing more.
+        if completed + self.directories.len() < self.parts().len() {
+            applied.directories.clear();
+        }
         draft.applied(&applied);
     }
 }
@@ -404,12 +522,67 @@ pub(crate) async fn review(
     draft: Wanted,
 ) -> Result<(Reviewed, Host), Refusal> {
     let host = Host::read(runner).await?;
-    Ok((host.review(draft)?, host))
+    Ok((host.plan(runner, draft).await?, host))
+}
+
+/// The permissions that let in whom `shares` name, if someone is missing and nothing is odd.
+fn proposal<'a>(
+    accounts: &Accounts,
+    now: &Permissions,
+    shares: impl IntoIterator<Item = &'a SmbShare>,
+) -> Option<Permissions> {
+    let mut after = now.clone();
+    for share in shares {
+        after = accounts.letting_in(share, &after).unwrap_or(after);
+    }
+    (after != *now).then_some(after)
 }
 
 impl Host {
+    /// Plan the whole draft with the permissions that its shares need.
+    pub(crate) async fn plan(
+        &self,
+        runner: &impl Runner,
+        draft: Wanted,
+    ) -> Result<Reviewed, Refusal> {
+        let mut directories = Vec::new();
+        if !draft.directories.is_empty() {
+            let accounts = Accounts::read(runner).await;
+            for path in &draft.directories {
+                directories.extend(self.letting_in(runner, &accounts, &draft, path).await);
+            }
+        }
+        self.review(draft, directories)
+    }
+
+    /// The change of the directory at `path` that lets in whom its Samba shares name, or `None`
+    /// if nobody is missing or Zino cannot tell.
+    pub(crate) async fn letting_in(
+        &self,
+        runner: &impl Runner,
+        accounts: &Accounts,
+        draft: &Wanted,
+        path: &str,
+    ) -> Option<Directory> {
+        let (name, _) = self.dataset_at(path)?;
+        let (mountpoint, guid) = self.mounted(name).ok()?;
+        let now = runner.permissions(mountpoint.clone()).await.ok()?;
+        let shares = drafted_smb(draft, self);
+        let shares = shares.values().filter(|share| share.path == path);
+        let after = proposal(accounts, &now, shares)?;
+        let target = Target {
+            name: name.into(),
+            guid: guid.to_string(),
+        };
+        change(runner, (target, mountpoint, now), after).await.ok()
+    }
+
     /// Plan the whole draft.
-    pub(crate) fn review(&self, draft: Wanted) -> Result<Reviewed, Refusal> {
+    pub(crate) fn review(
+        &self,
+        draft: Wanted,
+        directories: Vec<Directory>,
+    ) -> Result<Reviewed, Refusal> {
         let samba = match draft.samba.is_empty() {
             true => None,
             false => self.samba(&draft.samba)?,
@@ -418,7 +591,7 @@ impl Host {
             true => None,
             false => self.exports(&draft.exports)?,
         };
-        if samba.is_none() && exports.is_none() {
+        if samba.is_none() && exports.is_none() && directories.is_empty() {
             return Err(refuse(
                 Refused::Conflict,
                 "The shares are already like this. Nothing was planned.".into(),
@@ -427,6 +600,7 @@ impl Host {
         Ok(Reviewed {
             samba,
             exports,
+            directories,
             draft,
         })
     }
@@ -506,19 +680,39 @@ pub(crate) async fn top(
     Ok((target, mountpoint, found))
 }
 
+/// The change of the top directory of `dataset` that lets in whom `share` names, apart from
+/// the draft.
+pub(crate) async fn directory_for(
+    runner: &impl Runner,
+    dataset: &str,
+    share: &SmbShare,
+) -> Option<Directory> {
+    let accounts = Accounts::read(runner).await;
+    let top = top(runner, dataset).await.ok()?;
+    let after = proposal(&accounts, &top.2, [share])?;
+    change(runner, top, after).await.ok()
+}
+
 pub(crate) async fn directory(
     runner: &impl Runner,
     dataset: &str,
+    after: Permissions,
+) -> Result<Directory, Refusal> {
+    change(runner, top(runner, dataset).await?, after).await
+}
+
+async fn change(
+    runner: &impl Runner,
+    (target, mountpoint, before): (Target, String, Permissions),
     mut after: Permissions,
 ) -> Result<Directory, Refusal> {
-    let (target, mountpoint, before) = top(runner, dataset).await?;
     // The form does not show the sticky bit, so it stays.
     after.owner.mode |= before.owner.mode & 0o1000;
     let enable = match after.acl {
         None => Vec::new(),
         Some(_) => {
-            let types = runner.run(Query::AclTypes(dataset.into())).await;
-            dataset::without_acls(types.capture(), dataset)
+            let types = runner.run(Query::AclTypes(target.name.clone())).await;
+            dataset::without_acls(types.capture(), &target.name)
                 .map_err(|e| read_failed("the property acltype", e))?
         }
     };
@@ -563,7 +757,7 @@ impl Change for Pending {
             }
             Self::Shares(plan) => {
                 let now = review(runner, plan.draft.clone()).await.map_err(planning);
-                now.map(|(now, _)| now.samba == plan.samba && now.exports == plan.exports)
+                now.map(|(now, _)| now == *plan)
             }
             Self::RestartNfs(plan) => {
                 let now = restart_nfs(runner).await.map_err(planning);
@@ -587,7 +781,13 @@ impl Change for Pending {
             Self::Shares(plan) => {
                 let samba = plan.samba.clone().map(ShareOp::Samba);
                 let exports = plan.exports.clone().map(ShareOp::Exports);
-                samba.into_iter().chain(exports).collect()
+                let directories = plan.directories.iter().cloned();
+                let directories = directories.map(|plan| ShareOp::Directory(Box::new(plan)));
+                samba
+                    .into_iter()
+                    .chain(exports)
+                    .chain(directories)
+                    .collect()
             }
             Self::Directory(plan, _) => vec![ShareOp::Directory(Box::new(plan.clone()))],
             Self::Account(plan, _) => vec![ShareOp::SmbUser(WithPassphrase {
@@ -631,6 +831,7 @@ mod tests {
                 ("/srv".into(), Some(export(false).into())),
                 ("/opt".into(), None),
             ]),
+            directories: BTreeSet::from(["/srv".into()]),
         };
         let mut wanted = reviewed.clone();
         wanted.samba.insert("media".into(), Some(share(true)));
@@ -641,6 +842,7 @@ mod tests {
         draft.applied(&reviewed);
         wanted.samba.remove("old");
         wanted.exports.remove("/opt");
+        wanted.directories.clear();
         assert_eq!((draft.len(), draft.wanted()), (2, wanted));
         draft.clear();
         assert_eq!(draft.len(), 0);

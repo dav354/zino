@@ -61,6 +61,8 @@ pub(super) struct Table {
     existing: Option<String>,
     /// Why nothing can change here.
     denied: Option<String>,
+    /// Whom the permissions keep out of a share.
+    warnings: Vec<String>,
 }
 
 /// What a table of shares needs to know besides them.
@@ -176,7 +178,7 @@ fn access(share: &Share) -> String {
 }
 
 impl Table {
-    pub(super) fn new(shares: &Shares, around: Around<'_>) -> Self {
+    pub(super) fn new(shares: &Shares, around: Around<'_>, warnings: Vec<String>) -> Self {
         let Around {
             dataset,
             servers,
@@ -273,6 +275,7 @@ impl Table {
                 .filter(|_| change.is_ok())
                 .map(|name| href("/changes/permissions?dataset=", name)),
             denied: change.as_ref().err().cloned(),
+            warnings,
             groups: match dataset {
                 _ if rows.is_empty() => Vec::new(),
                 Some(_) => vec![("", rows)],
@@ -381,6 +384,7 @@ pub(crate) fn shares(
                 known: found.datasets.is_ok(),
                 host: frame.site.host,
             },
+            Vec::new(),
         ),
         frame,
     };

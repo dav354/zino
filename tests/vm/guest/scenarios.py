@@ -1056,6 +1056,23 @@ class Smb(Shares):
             "acl": output(f"getfacl -cp {refused}").split(),
         }
 
+    def step_given(self):
+        """A filesystem of root with a file that is there before its share."""
+        run("zfs create tank/media/given")
+        (MEDIA / "given/file").write_text("given\n")
+        (MEDIA / "given/file").chmod(0o644)
+
+    def step_give(self):
+        smb = words(self.smb("alice", "given"))
+        read = self.client([*smb, "-c", "get file -"])
+        put = "put /etc/hostname"
+        self.cli = {
+            "reads": "given" in read["out"].splitlines(),
+            "writes": self.client([*smb, "-c", f"{put} new"])["exit"] == 0,
+            "overwrites": self.client([*smb, "-c", f"{put} file"])["exit"] == 0,
+            "mode": oct((MEDIA / "given/file").stat().st_mode & 0o7777),
+        }
+
     def step_former(self):
         """A changed and a deleted file, both in a snapshot named after its time."""
         photos, public = MEDIA / "photos", MEDIA / "public"

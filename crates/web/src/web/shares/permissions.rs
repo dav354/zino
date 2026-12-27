@@ -7,14 +7,14 @@ use axum::extract::State;
 use axum::response::Response;
 use serde::Deserialize;
 
-use super::{Ask, DatasetQuery, named, present};
+use super::{Ask, named, present};
 use crate::preview::{self, Refusal};
 use crate::view::share_forms::{self, DirectoryForm};
 use crate::view::{Frame, Outcome, Step};
 use crate::web::auth::WriteSession;
-use crate::web::{App, ValidForm, Verifier};
+use crate::web::{App, ValidForm, Verifier, checkbox};
 use crate::workflow::accounts::Accounts;
-use crate::workflow::shares::{self as flow, Pending};
+use crate::workflow::shares::{self as flow, Host, Pending};
 use zino_core::acl::Permissions;
 use zino_core::change::Owner;
 use zino_core::discovery::Discovery;
@@ -23,11 +23,28 @@ use zino_core::query::Runner;
 pub(in crate::web) async fn directory_form<R: Runner, V: Verifier>(
     State(app): State<Arc<App<R, V>>>,
     session: WriteSession,
-    ValidForm(form): ValidForm<DatasetQuery>,
+    ValidForm(form): ValidForm<DirectoryQuery>,
 ) -> Result<Response, Response> {
     let ask = ask_owner(&app, &session, &form.dataset);
     ask.access().await?;
-    show_directory(&ask, None, None).await
+    let mut wanted = None;
+    if form.proposed {
+        let host = ask.planned(Host::read(&app.runner).await).await?;
+        let (path, _) = ask.planned(host.mounted(&form.dataset)).await?;
+        let (accounts, draft) = (Accounts::read(&app.runner).await, app.draft.wanted());
+        let plan = host.letting_in(&app.runner, &accounts, &draft, &path).await;
+        wanted = plan.map(|plan| plan.after);
+    }
+    show_directory(&ask, wanted, None).await
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(in crate::web) struct DirectoryQuery {
+    dataset: String,
+    /// Start from what the shares in the draft need.
+    #[serde(default, deserialize_with = "checkbox")]
+    proposed: bool,
 }
 
 fn ask_owner<'a, R, V>(

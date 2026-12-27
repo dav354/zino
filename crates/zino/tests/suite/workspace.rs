@@ -1266,6 +1266,22 @@ async fn temperatures_follow_the_page_and_ask_each_disk_once() {
 }
 
 #[tokio::test]
+async fn a_pool_names_the_disks_that_smart_speaks_against() {
+    let site = Site::open().await;
+    let found = |page: &str, disk: &str| {
+        let place = format!(r#"data-findings="demo-media/{disk}""#);
+        !between(page, &place, ">").contains("hidden")
+    };
+    let (_, first) = site.get("/pools/demo-media").await;
+    assert!(!found(&first, "3001"), "nobody asked the disk yet");
+    let (_, body) = site.get("/api/v1/temperatures").await;
+    let known: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(known["findings"]["demo-media"], json!(["3001"]));
+    let (_, page) = site.get("/pools/demo-media").await;
+    assert!(found(&page, "3001") && !found(&page, "3003"), "{page}");
+}
+
+#[tokio::test]
 async fn temperatures_need_a_session_and_a_helper() {
     let site = Site::open().await;
     let (status, _) = text(&site.router, "/api/v1/temperatures", None).await;
@@ -1294,22 +1310,6 @@ async fn a_disk_shows_the_temperatures_it_recorded() {
     assert!(site.get("/pools/demo-media").await.1.contains("38 °C"));
     let (_, nvme) = site.get("/pools/demo-media/disks/3010").await;
     assert!(!nvme.contains("data-record"));
-}
-
-#[tokio::test]
-async fn a_pool_names_the_disks_that_smart_speaks_against() {
-    let site = Site::open().await;
-    let found = |page: &str, disk: &str| {
-        let place = format!(r#"data-findings="demo-media/{disk}""#);
-        !between(page, &place, ">").contains("hidden")
-    };
-    let (_, first) = site.get("/pools/demo-media").await;
-    assert!(!found(&first, "3001"), "nobody asked the disk yet");
-    let (_, body) = site.get("/api/v1/temperatures").await;
-    let known: serde_json::Value = serde_json::from_str(&body).unwrap();
-    assert_eq!(known["findings"]["demo-media"], json!(["3001"]));
-    let (_, page) = site.get("/pools/demo-media").await;
-    assert!(found(&page, "3001") && !found(&page, "3003"), "{page}");
 }
 
 #[tokio::test]

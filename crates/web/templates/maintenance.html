@@ -13,6 +13,20 @@
 <p>{{ message }}</p>
 {% endif %} {% if let Some(warning) = outcome.warning %}
 <p class="warning" role="note"><strong>Warning:</strong> {{ warning }}</p>
+{% endif %} {% if !outcome.links.is_empty() %}
+<ul class="links">
+  {% for (label, href) in outcome.links %}
+  <li>
+    <a
+      href="{{ href }}"
+      hx-boost="true"
+      hx-target="#dialog-body"
+      hx-push-url="false"
+      >{{ label }}</a
+    >
+  </li>
+  {% endfor %}
+</ul>
 {% endif %} {% for (file, lines) in outcome.differences %}
 <p>Changes of <code>{{ file }}</code>:</p>
 <pre data-difference>{{ lines }}</pre>

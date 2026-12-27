@@ -30,6 +30,8 @@ pub(crate) struct Outcome {
     pub(crate) command: Option<String>,
     /// Files and their removed and added lines.
     pub(crate) differences: Vec<(&'static str, String)>,
+    /// Forms that help with the warning or the change.
+    pub(crate) links: Vec<(String, String)>,
     /// Offer the review of the draft that belongs to `home`.
     pub(crate) draft: bool,
     /// Where the page belongs if it names neither a pool nor a dataset.
@@ -104,6 +106,7 @@ impl Outcome {
             state: Vec::new(),
             command: None,
             differences: Vec::new(),
+            links: Vec::new(),
             draft: false,
             home: "/",
             plan: None,

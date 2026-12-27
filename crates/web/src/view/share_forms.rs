@@ -151,6 +151,7 @@ pub(crate) struct SmbForm {
     versions_hint: String,
     mac: Check,
     time_machine: String,
+    pub(super) grant: bool,
     foreign: Option<Foreign>,
     problem: Option<Problem>,
 }
@@ -215,9 +216,15 @@ impl SmbForm {
                 None | Some(0) => String::new(),
                 Some(limit) => limit.to_string(),
             },
+            grant: true,
             foreign: foreign.map(Foreign::from),
             problem,
         }
+    }
+
+    pub(crate) fn with_grant(mut self, grant: bool) -> Self {
+        self.grant = grant;
+        self
     }
 
     /// Offer the patterns among these snapshots, and the one in use.
@@ -477,7 +484,7 @@ impl Sharing {
         let wanted = wishes.permissions.as_ref().unwrap_or(&now);
         let permissions = DirectoryForm::new("", String::new(), &now, wanted, accounts, None);
         let share = wishes.smb.clone().unwrap_or_default();
-        let smb = SmbForm::new("", "", &share, accounts, None, None);
+        let smb = SmbForm::new("", "", &share, accounts, None, None).with_grant(wishes.grant);
         let export = wishes.nfs.clone().unwrap_or_else(|| Export {
             path: String::new(),
             clients: Vec::new(),
