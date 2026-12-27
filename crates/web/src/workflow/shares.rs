@@ -41,6 +41,45 @@ impl Wanted {
         let shared = |path: &&String| self.samba.values().flatten().any(|s| s.path == **path);
         self.directories.iter().filter(move |path| !shared(path))
     }
+
+    /// Each change in words, with the name that takes it out of the draft.
+    pub(crate) fn entries(&self, host: Option<&Host>) -> Vec<Entry> {
+        let saved = host.map(Host::saved_smb).unwrap_or_default();
+        let smb = self.samba.iter().map(|(name, wanted)| {
+            let before = saved.iter().find(|share| key(&share.name) == *name);
+            let shown = wanted.as_ref().or(before).map_or(name, |share| &share.name);
+            Entry {
+                what: verb(before.is_some(), wanted.is_some()),
+                title: format!("SMB share {shown}"),
+                kind: EntryKind::Smb,
+                name: name.clone(),
+            }
+        });
+        let nfs = self.exports.iter().map(|(path, wanted)| {
+            let before = host.is_some_and(|host| host.saved(path).is_some());
+            Entry {
+                what: verb(before, wanted.is_some()),
+                title: format!("NFS export {path}"),
+                kind: EntryKind::Nfs,
+                name: path.clone(),
+            }
+        });
+        let directories = self.alone().map(|path| Entry {
+            what: "Change",
+            title: format!("permissions of {path}"),
+            kind: EntryKind::Directory,
+            name: path.clone(),
+        });
+        smb.chain(nfs).chain(directories).collect()
+    }
+}
+
+fn verb(before: bool, after: bool) -> &'static str {
+    match (before, after) {
+        (_, false) => "Remove",
+        (true, true) => "Change",
+        (false, true) => "Add",
+    }
 }
 
 fn past(before: bool, after: bool) -> &'static str {
@@ -51,9 +90,37 @@ fn past(before: bool, after: bool) -> &'static str {
     }
 }
 
-/// Wanted changes that nobody applied yet. They end with `serve`.
+/// One change of a draft.
+pub(crate) struct Entry {
+    pub(crate) what: &'static str,
+    pub(crate) title: String,
+    pub(crate) kind: EntryKind,
+    /// How the draft finds it.
+    pub(crate) name: String,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum EntryKind {
+    Smb,
+    Nfs,
+    /// The permissions of a directory whose share does not change.
+    Directory,
+}
+
+impl EntryKind {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Smb => "smb",
+            Self::Nfs => "nfs",
+            Self::Directory => "directory",
+        }
+    }
+}
+
+/// Wanted changes that nobody applied yet, and who made them. They end with `serve`.
 #[derive(Default)]
-pub(crate) struct Draft(Mutex<Wanted>);
+pub(crate) struct Draft(Mutex<Wanted>, Mutex<BTreeSet<String>>);
 
 impl Draft {
     pub(crate) fn len(&self) -> usize {
@@ -66,6 +133,36 @@ impl Draft {
 
     pub(crate) fn clear(&self) {
         *locked(&self.0) = Wanted::default();
+        locked(&self.1).clear();
+    }
+
+    /// Everyone who changed it. It belongs to the host, not to a session.
+    pub(crate) fn people(&self) -> Vec<String> {
+        locked(&self.1).iter().cloned().collect()
+    }
+
+    pub(crate) fn touched(&self, person: &str) {
+        let empty = self.len() == 0;
+        let mut people = locked(&self.1);
+        if empty {
+            people.clear();
+        } else {
+            people.insert(person.into());
+        }
+    }
+
+    /// Take one change out again, with the permissions that belong to it.
+    pub(crate) fn forget(&self, kind: EntryKind, name: &str) {
+        let mut draft = locked(&self.0);
+        match kind {
+            EntryKind::Smb => {
+                if let Some(Some(share)) = draft.samba.remove(name) {
+                    draft.directories.remove(&share.path);
+                }
+            }
+            EntryKind::Nfs => drop(draft.exports.remove(name)),
+            EntryKind::Directory => drop(draft.directories.remove(name)),
+        }
     }
 
     /// Whether the directory at `path` lets in whom its shares name.
@@ -75,6 +172,26 @@ impl Draft {
             true => drop(draft.directories.insert(path.into())),
             false => drop(draft.directories.remove(path)),
         }
+    }
+
+    /// Take out the shares whose dataset is gone, because nobody could ever apply them, and
+    /// name them. One that is only not mounted stays.
+    pub(crate) fn without_gone(&self, host: &Host) -> Vec<String> {
+        let gone = |path: &str| host.dataset_at(path).is_none();
+        let mut lost = Vec::new();
+        let mut draft = locked(&self.0);
+        draft.samba.retain(|_, wanted| {
+            let share = wanted.as_ref().filter(|share| gone(&share.path));
+            lost.extend(share.map(|share| format!("SMB share {}", share.name)));
+            share.is_none()
+        });
+        draft.exports.retain(|path, wanted| {
+            let lose = wanted.is_some() && gone(path);
+            lost.extend(lose.then(|| format!("NFS export {path}")));
+            !lose
+        });
+        draft.directories.retain(|path| !gone(path));
+        lost
     }
 
     /// Forget what was applied, but not what someone changed again meanwhile.
@@ -890,6 +1007,26 @@ mod tests {
             ]),
             native: BTreeMap::new(),
         };
+        // Only a share whose dataset is gone leaves the draft.
+        let share = |path: &str| {
+            let path = path.to_owned();
+            Some(SmbShare {
+                name: path.clone(),
+                path,
+                ..SmbShare::default()
+            })
+        };
+        let draft = Draft::default();
+        locked(&draft.0).samba = ["/srv/off", "/srv/gone"]
+            .map(|p| (p.into(), share(p)))
+            .into();
+        assert_eq!(draft.without_gone(&host), ["SMB share /srv/gone"]);
+        assert_eq!(draft.len(), 1);
+        draft.touched("alex");
+        assert_eq!(draft.people(), ["alex"]);
+        draft.forget(EntryKind::Smb, "/srv/off");
+        draft.touched("alex");
+        assert_eq!((draft.len(), draft.people().len()), (0, 0));
         assert_eq!(host.mounted("b").ok(), Some(("/srv".into(), 7)));
         for name in ["b/off", "d", "none"] {
             assert!(host.mounted(name).is_err(), "{name}");

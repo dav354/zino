@@ -1123,7 +1123,8 @@ dialog::backdrop {
   color: var(--muted);
 }
 .problems,
-.links {
+.links,
+.entries {
   margin: 0;
   padding: 0;
   list-style: none;
@@ -1138,6 +1139,21 @@ dialog::backdrop {
   color: var(--muted);
   overflow-wrap: break-word;
   user-select: all;
+}
+.entries {
+  margin-bottom: 0.75rem;
+}
+.entries li {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.1875rem 0;
+  border-bottom: 1px solid var(--line);
+}
+.entries span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 table:is([data-section="pools"], [data-section="topology"]) {
   white-space: nowrap;

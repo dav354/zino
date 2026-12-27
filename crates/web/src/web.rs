@@ -665,8 +665,12 @@ pub fn router<R: Runner, V: Verifier>(app: Arc<App<R, V>>) -> Router {
             "/shares/smb/remove",
             post(shares::samba::remove_smb::<R, V>),
         )
-        .route("/shares/discard", post(shares::discard::<R, V>))
+        .route(
+            "/shares/discard",
+            get(shares::ask_discard::<R, V>).post(shares::discard::<R, V>),
+        )
         .route("/shares/add", get(shares::add::<R, V>))
+        .route("/shares/forget", post(shares::forget::<R, V>))
         .route("/shares/review", post(shares::review::<R, V>))
         .route(
             "/shares/directory",

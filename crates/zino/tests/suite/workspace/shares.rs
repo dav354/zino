@@ -349,6 +349,72 @@ async fn a_share_names_its_addresses_and_can_be_added_from_the_page_of_all() {
 }
 
 #[tokio::test]
+async fn one_change_leaves_the_draft_and_the_others_stay() {
+    let site = Site::open().await;
+    site.save(&format!("{PHOTOS}&read=*")).await;
+    site.save("dataset=demo-media/downloads&read=*").await;
+    let review = site.review().await;
+    assert!(
+        review.contains("Add NFS export /srv/media/downloads"),
+        "{review}"
+    );
+    let (status, rest) = site
+        .post("/shares/forget", "kind=nfs&name=/srv/media/downloads")
+        .await;
+    assert_eq!(status, StatusCode::OK, "{rest}");
+    assert!(rest.contains("Review shares") && !rest.contains("/srv/media/downloads"));
+    let (_, done) = site.apply(&rest).await;
+    assert!(
+        done.contains("NFS export /srv/media/photos added."),
+        "{done}"
+    );
+    // The list of tasks says for which share.
+    let (_, page) = site.get("/").await;
+    let tasks = page.split("data-tasks").nth(1).unwrap();
+    assert!(tasks.contains("/srv/media/photos"), "{tasks}");
+}
+
+#[tokio::test]
+async fn a_destroyed_dataset_does_not_block_the_draft() {
+    let site = Site::open().await;
+    site.save("dataset=demo-media/downloads&read=*").await;
+    site.save(&format!("{PHOTOS}&read=*")).await;
+    assert!(site.nas.by_hand("destroy -- demo-media/downloads"));
+    let review = site.review().await;
+    assert!(
+        review.contains(
+            "The dataset of NFS export /srv/media/downloads is gone, so the draft no longer has it."
+        ),
+        "{review}"
+    );
+    assert_eq!(site.apply(&review).await.0, StatusCode::OK);
+    assert!(!site.drafts().await);
+}
+
+#[tokio::test]
+async fn a_draft_is_discarded_only_after_a_question_that_names_its_people() {
+    let site = Site::open().await;
+    site.save(&format!("{PHOTOS}&read=*")).await;
+    let (_, page) = site.get("/shares").await;
+    assert!(page.contains(r#"href="/shares/discard""#));
+    assert!(!page.contains(r#"action="/shares/discard""#));
+    let (status, question) = site.get("/shares/discard").await;
+    assert_eq!(status, StatusCode::OK);
+    let person = between(
+        &page,
+        r#"<details class="menu" id="user-menu">"#,
+        "</summary>",
+    );
+    let person = person.split('>').nth(1).unwrap();
+    assert!(
+        question.contains(&format!("So far {person} worked on it.")),
+        "{question}"
+    );
+    assert!(question.contains("Add NFS export /srv/media/photos"));
+    assert!(question.contains(r#"action="/shares/discard""#) && site.drafts().await);
+}
+
+#[tokio::test]
 async fn a_discarded_draft_never_reaches_the_host() {
     let site = Site::open().await;
     let before = site.exported();

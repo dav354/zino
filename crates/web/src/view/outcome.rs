@@ -8,6 +8,7 @@ use super::nav::{Branch, nav};
 use super::{Control, Frame, href, page};
 use crate::messages::{Kind, Start, problem};
 use crate::workflow::Problem;
+use crate::workflow::shares::Entry;
 use zino_core::change::Passphrase;
 use zino_core::discovery::Discovery;
 
@@ -32,6 +33,10 @@ pub(crate) struct Outcome {
     pub(crate) differences: Vec<(&'static str, String)>,
     /// Forms that help with the warning or the change.
     pub(crate) links: Vec<(String, String)>,
+    /// What the reviewed draft holds, to take single changes out of it.
+    pub(crate) entries: Vec<Entry>,
+    /// Offer to discard the draft.
+    pub(crate) discard: bool,
     /// Offer the review of the draft that belongs to `home`.
     pub(crate) draft: bool,
     /// Where the page belongs if it names neither a pool nor a dataset.
@@ -107,6 +112,8 @@ impl Outcome {
             command: None,
             differences: Vec::new(),
             links: Vec::new(),
+            entries: Vec::new(),
+            discard: false,
             draft: false,
             home: "/",
             plan: None,

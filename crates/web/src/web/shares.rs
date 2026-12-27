@@ -18,7 +18,7 @@ use super::{App, ValidForm, Verifier, Visit};
 use crate::messages::{Kind, problem};
 use crate::preview::{self, Refusal};
 use crate::view::field::Problem as FormProblem;
-use crate::view::{self, Frame, Outcome, Step, href};
+use crate::view::{self, Frame, Outcome, Shape, Step, href};
 use crate::workflow::accounts::{self as people, Accounts};
 use crate::workflow::plans::Taken;
 use crate::workflow::shares::{self as flow, Host, Pending, Reviewed};
@@ -150,6 +150,7 @@ pub(super) async fn add<R: Runner, V: Verifier>(
 }
 
 async fn saved<R: Runner, V: Verifier>(app: &Arc<App<R, V>>, visit: &Visit) -> Response {
+    app.draft.touched(visit.name());
     let mut outcome = Outcome::shares("Saved in the draft");
     outcome.message = Some(match app.draft.len() {
         0 => "The shares are already like this, so the draft is empty.".into(),
@@ -160,12 +161,63 @@ async fn saved<R: Runner, V: Verifier>(app: &Arc<App<R, V>>, visit: &Visit) -> R
     app.outcome(visit, StatusCode::OK, outcome).await
 }
 
+/// Ask before the draft is lost, because others may have worked on it.
+pub(super) async fn ask_discard<R: Runner, V: Verifier>(
+    State(app): State<Arc<App<R, V>>>,
+    session: WriteSession,
+) -> Response {
+    let draft = app.draft.wanted();
+    let mut outcome = Outcome::shares("Discard the draft of the shares");
+    if draft.len() == 0 {
+        outcome.message = Some("The draft is empty.".into());
+        return app.outcome(&session.visit, StatusCode::OK, outcome).await;
+    }
+    let host = Host::read(&app.runner).await.ok();
+    outcome.message = Some(format!(
+        "The draft belongs to everyone who may change this host. So far {} worked on it. The host stays as it is.",
+        app.draft.people().join(", ")
+    ));
+    outcome.state_title = "These changes are lost";
+    let entries = draft.entries(host.as_ref());
+    let lines = entries.iter().map(|e| format!("{} {}", e.what, e.title));
+    outcome.state = lines.collect();
+    outcome.discard = true;
+    app.outcome(&session.visit, StatusCode::OK, outcome).await
+}
+
 pub(super) async fn discard<R: Runner, V: Verifier>(
     State(app): State<Arc<App<R, V>>>,
-    _session: WriteSession,
+    session: WriteSession,
 ) -> Response {
     app.draft.clear();
-    Redirect::to("/shares").into_response()
+    if session.visit.shape != Shape::Dialog {
+        return Redirect::to("/shares").into_response();
+    }
+    let mut outcome = Outcome::shares("Draft discarded");
+    outcome.message = Some("The host is unchanged.".into());
+    app.outcome(&session.visit, StatusCode::OK, outcome).await
+}
+
+/// One change of the draft, as its review names it.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct EntryForm {
+    kind: flow::EntryKind,
+    name: String,
+}
+
+/// Take one change out of the draft and review the rest.
+pub(super) async fn forget<R: Runner, V: Verifier>(
+    State(app): State<Arc<App<R, V>>>,
+    session: WriteSession,
+    ValidForm(form): ValidForm<EntryForm>,
+) -> Result<Response, Response> {
+    app.draft.forget(form.kind, &form.name);
+    app.draft.touched(session.visit.name());
+    if app.draft.len() == 0 {
+        return Ok(saved(&app, &session.visit).await);
+    }
+    review_draft(&app, &session, None).await
 }
 
 /// Review the whole draft against the host as it is now.
@@ -188,11 +240,32 @@ async fn review_draft<R: Runner, V: Verifier>(
         dataset: "",
     };
     ask.access().await?;
-    let planned = flow::review(&app.runner, app.draft.wanted()).await;
-    let (plan, host) = ask.planned(planned).await?;
+    let host = ask.planned(Host::read(&app.runner).await).await?;
+    let gone = app.draft.without_gone(&host);
+    let gone = (!gone.is_empty()).then(|| {
+        let names = gone.join(", ");
+        format!("The dataset of {names} is gone, so the draft no longer has it.")
+    });
+    let draft = app.draft.wanted();
     let mut outcome = Outcome::shares(ask.heading);
+    if let (0, Some(gone)) = (draft.len(), &gone) {
+        outcome.message = Some(gone.clone());
+        return Ok(app.outcome(&session.visit, StatusCode::OK, outcome).await);
+    }
+    outcome.entries = draft.entries(Some(&host));
+    let plan = match host.plan(&app.runner, draft).await {
+        Ok(plan) => plan,
+        Err(why) => {
+            // One of the changes can be the reason; without it the others can go on.
+            let problem = Problem::Planning(why);
+            return Err(app
+                .refuse(&session.visit, outcome, &problem, Kind::Shares, "")
+                .await);
+        }
+    };
     outcome.step = Some(Step::Review);
     describe(app, session, &mut outcome, &plan, &host, BTreeMap::new()).await;
+    outcome.state.splice(0..0, gone);
     outcome.message = Some("The helper writes each file, loads it and compares the result with what the server offers. If they differ, it restores the former file.".into());
     Ok(present(app, session, outcome, Pending::Shares(plan), notice).await)
 }

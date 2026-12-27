@@ -270,6 +270,8 @@
   };
   // These change what the page shows without an Apply: the draft or a running job.
   const direct = [
+    "/shares/discard",
+    "/shares/forget",
     "/shares/export",
     "/shares/remove",
     "/shares/smb",

@@ -92,9 +92,22 @@
               Review
             </button>
           </form>
+          {% if draft.what == "shares" %}
+          <a
+            class="button"
+            id="discard-shares"
+            href="/shares/discard"
+            aria-haspopup="dialog"
+            hx-boost="true"
+            hx-target="#dialog-body"
+            hx-push-url="false"
+            >Discard</a
+          >
+          {% else %}
           <form method="post" action="{{ draft.place }}/discard">
             <button type="submit">Discard</button>
           </form>
+          {% endif %}
         </div>
         {% endif %} {% endfor %} {% if !frame.crumbs.is_empty() %}
         <ol class="path" aria-label="Path">

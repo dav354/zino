@@ -74,10 +74,19 @@ test("an export goes through the form, the draft and the review", async ({
     .locator('[data-section^="shares"] tbody tr')
     .filter({ hasText: path });
   await expect(row).toContainText("Zino");
+  await expect(row).toContainText(/\S+:\/srv\/media\/vault/);
   const remove = row.getByRole("button", { name: `Remove NFS share ${path}` });
   await remove.click();
   await close();
-  await draft.getByRole("button", { name: "Discard" }).click();
+  // Discard asks first, and says whose changes would be lost.
+  const discard = draft.getByRole("link", { name: "Discard" });
+  await discard.click();
+  await expect(dialog).toContainText("alice");
+  await dialog.getByRole("link", { name: "Keep" }).click();
+  await expect(discard).toBeFocused();
+  await discard.click();
+  await dialog.getByRole("button", { name: "Discard" }).click();
+  await close();
   await expect(draft).toHaveCount(0);
   await remove.click();
   await dialog.getByRole("button", { name: "Review changes" }).click();
@@ -252,7 +261,7 @@ test("a Samba share names its accounts, and a new name ends the old share", asyn
     "+ [downloads]",
   );
   await expect(dialog.locator("[data-state]")).toContainText(
-    "alex may write to the share downloads",
+    "Files that are there keep their permissions.",
   );
   await apply("Done: change SMB shares");
 
@@ -304,7 +313,9 @@ test("a share for guests and Macs says what follows", async ({ page }) => {
   await expect(dialog.locator("[data-state]")).toContainText("deleted since");
   await dialog.getByRole("link", { name: /Close|Cancel/ }).click();
   await page.goto("/shares");
-  await page.getByRole("button", { name: "Discard" }).click();
+  await page.getByRole("link", { name: "Discard" }).click();
+  await dialog.getByRole("button", { name: "Discard" }).click();
+  await dialog.getByRole("link", { name: "Close" }).click();
   await expect(page.locator("#review-shares")).toHaveCount(0);
   expect(problems).toEqual([]);
 });
@@ -363,4 +374,55 @@ test("an account is created and joins a group", async ({ page }) => {
   await expect(dialog.locator("h1")).toHaveText("Done: remove group member");
   await dialog.getByRole("link", { name: "Close" }).click();
   await expect(family).not.toContainText("eve");
+});
+
+test("a new share brings the permission that it needs", async ({ page }) => {
+  const dialog = page.getByRole("dialog");
+  await page.goto("/shares");
+  await page.getByRole("link", { name: "Add share" }).click();
+  await dialog.getByLabel("Dataset").selectOption("demo-media/downloads");
+  await dialog.getByRole("button", { name: "Share over SMB" }).click();
+  await dialog.getByLabel("kim").selectOption("write");
+  const grant = dialog.getByLabel("Adjust permissions");
+  await expect(grant).toBeChecked();
+  const command = dialog.locator("[data-live-command]");
+  await expect(command).toContainText("/srv/media/downloads");
+  await expect(command).toContainText(/setfacl|chown|chmod/);
+  await grant.uncheck();
+  await expect(command).not.toContainText(/setfacl|chown|chmod/);
+  await grant.check();
+  await dialog.getByRole("button", { name: "Save in the draft" }).click();
+  await dialog.getByRole("button", { name: "Review changes" }).click();
+  await expect(dialog.locator("[data-command]")).toContainText(
+    /setfacl|chown|chmod/,
+  );
+  await expect(dialog).toContainText(
+    "Files that are there keep their permissions.",
+  );
+  await expect(dialog.getByText("Warning:")).toHaveCount(0);
+
+  // Without it the review warns and leads to the page that changes it.
+  await dialog.getByRole("link", { name: "Cancel" }).click();
+  await page.goto("/shares/smb?dataset=demo-media/downloads&share=downloads");
+  await page.getByLabel("Adjust permissions").uncheck();
+  await page.getByRole("button", { name: "Save in the draft" }).click();
+  await page.goto("/shares");
+  const draft = page.getByRole("group", { name: "Draft of shares" });
+  await draft.getByRole("button", { name: "Review" }).click();
+  await expect(dialog.locator(".warning").first()).toContainText("Warning:");
+  await dialog
+    .getByRole("link", { name: /^Edit the permissions of|^Owner and/ })
+    .first()
+    .click();
+  await expect(dialog.locator('[name="owner"]')).toBeVisible();
+  await dialog.getByRole("link", { name: "Cancel" }).click();
+
+  // One change leaves the draft on its own.
+  await draft.getByRole("button", { name: "Review" }).click();
+  await dialog
+    .getByRole("button", { name: /^Take out: / })
+    .first()
+    .click();
+  await dialog.getByRole("link", { name: "Close" }).click();
+  await expect(draft).toHaveCount(0);
 });
