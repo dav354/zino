@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Pack target/release/zino with all licences as target/zino_VERSION_ARCH.deb, without root.
-# Needs debhelper and libpam0g-dev, for the licences also the Rust component rust-src.
+# Needs build-essential, debhelper and libpam0g-dev, for the licences also the Rust component rust-src.
 set -euo pipefail
 export LC_ALL=C
 cd "$(dirname "$0")/.."
