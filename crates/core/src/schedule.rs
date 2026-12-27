@@ -148,10 +148,11 @@ pub struct Schedules {
     pub gaps: Vec<Gap>,
 }
 
-/// The names on the host now; `None` if they could not be read.
-#[derive(Debug, Clone, Default)]
+/// The names on the host now.
+#[derive(Debug, Clone)]
 pub struct Present {
-    pub pools: Option<BTreeSet<String>>,
+    pub pools: Result<BTreeSet<String>, ReadError>,
+    /// `None` if they could not be read.
     pub datasets: Option<BTreeSet<String>>,
     /// Pools that cron works on: only healthy ones.
     pub healthy: BTreeSet<String>,
@@ -159,11 +160,14 @@ pub struct Present {
 
 impl Present {
     pub fn new(found: &Discovery) -> Self {
-        let pools = found.pools.as_ref().ok();
+        let pools = found.pools.as_ref();
         let healthy = pools.into_iter().flatten().filter(|p| p.health == "ONLINE");
         let datasets = found.datasets.as_ref().ok();
         Self {
-            pools: pools.map(|all| all.iter().map(|pool| pool.name.clone()).collect()),
+            pools: match pools {
+                Ok(all) => Ok(all.iter().map(|pool| pool.name.clone()).collect()),
+                Err(error) => Err(*error),
+            },
             datasets: datasets.map(|all| all.keys().cloned().collect()),
             healthy: healthy.map(|pool| pool.name.clone()).collect(),
         }
@@ -447,6 +451,14 @@ fn schedules(
         readable("the properties that control cron jobs", error);
         Properties::new()
     });
+    let active = |unit: &str| units.get(unit).is_some_and(Unit::active);
+    let cron_runs = active("cron.service");
+    // It works on every pool, so without their names nobody knows on which.
+    if let (Err(error), Some(Ok(text)), true) = (&present.pools, files.get(CRON), cron_runs)
+        && JOBS.iter().any(|job| cron(text, job.script()).is_some())
+    {
+        readable("the pools that Debian's cron job maintains", *error);
+    }
     let mut file = |path: &'static str| match files.get(path)? {
         Ok(text) => Some(text.as_str()),
         Err(error) => {
@@ -454,7 +466,6 @@ fn schedules(
             None
         }
     };
-    let active = |unit: &str| units.get(unit).is_some_and(Unit::active);
     let list = &mut found.schedules;
 
     for (id, timer) in units.iter().filter(|(id, _)| id.ends_with(".timer")) {
@@ -479,7 +490,7 @@ fn schedules(
             missing: present
                 .pools
                 .as_ref()
-                .is_some_and(|pools| !pools.contains(pool)),
+                .is_ok_and(|pools| !pools.contains(pool)),
         });
     }
 
@@ -487,7 +498,6 @@ fn schedules(
         let value = properties.get(dataset).and_then(|values| values.get(name));
         value.map_or("auto", String::as_str)
     };
-    let cron_runs = active("cron.service");
     let plain = |work, target, when, source| Schedule {
         work,
         target,
@@ -603,8 +613,9 @@ mod tests {
              Id=zfs-scrub@tank.service\n{service}\n"
         );
         let present = Present {
-            pools: Some(BTreeSet::from(["tank".into()])),
-            ..Present::default()
+            pools: Ok(BTreeSet::from(["tank".into()])),
+            datasets: None,
+            healthy: BTreeSet::new(),
         };
         let last = days.map_or(0, |days| (NOW - days * DAY) * 1_000_000);
         let times = json!([{"unit": "zfs-scrub-monthly@tank.timer", "last": last, "next": null}]);
@@ -719,6 +730,24 @@ mod tests {
         assert_eq!(state(Ok(ended)), State::Succeeded);
         assert_eq!(state(Ok(vec![entry("Started", ours)])), State::Forgotten);
         assert_eq!(state(Err(ReadError::Denied)), State::NoJournal);
+    }
+
+    #[test]
+    fn a_cron_job_for_unknown_pools_is_a_gap() {
+        let cron = "Id=cron.service\nActiveState=active\n";
+        let runs = [cron, "[]", r#"{"datasets":{}}"#].map(success);
+        let line = "24 0 8-14 * * root /usr/lib/zfs-linux/scrub";
+        let files = Files::from([(CRON, Ok(line.to_owned()))]);
+        let present = Present {
+            pools: Err(ReadError::TimedOut),
+            datasets: None,
+            healthy: BTreeSet::new(),
+        };
+        let gaps = |files| schedules(runs.each_ref(), files, &Ok(Vec::new()), &present, NOW).gaps;
+        let [gap] = gaps(&files).try_into().unwrap();
+        assert_eq!(gap.error, ReadError::TimedOut);
+        // Without such a job nothing is missing.
+        assert_eq!(gaps(&Files::new()), []);
     }
 
     #[test]

@@ -58,7 +58,7 @@ fn three_systems_tell_what_maintains_their_pools() {
         let guest = Guest(serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap());
         let now = guest.0["at"].as_u64().unwrap();
         let present = Present {
-            pools: Some(names(&["tank", "big b"])),
+            pools: Ok(names(&["tank", "big b"])),
             datasets: Some(names(&["tank", "tank/media", "tank/with space", "big b"])),
             healthy: names(&["tank", "big b"]),
         };
