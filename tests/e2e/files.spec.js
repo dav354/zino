@@ -67,6 +67,14 @@ test("existing files are copied, compared, swapped and rewritten", async ({
   expect(state(step("check"))).toEqual(original);
   await discard();
 
+  // The verified copy must also stay read-only while the original is busy.
+  await include("recordsize", "1048576");
+  await expect(running).toContainText("Waiting", { timeout: 60_000 });
+  step("unprotect-copy");
+  await expect(status(copying)).toHaveText("failed", { timeout: 30_000 });
+  expect(state(step("check"))).toEqual(original);
+  await discard();
+
   // The swap goes on once the reader has left.
   await include("recordsize", "1048576");
   await expect(running).toContainText("Waiting", { timeout: 60_000 });

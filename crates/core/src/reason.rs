@@ -56,6 +56,8 @@ pub enum Reason {
     JobRunning,
     /// The job belongs to a helper that is gone.
     EarlierHelper,
+    /// The swap must finish once it has started.
+    Swapping,
     /// A program has a file of the dataset open for writing.
     InUse,
     CopyFailed,
@@ -63,7 +65,7 @@ pub enum Reason {
     CopyDiffers,
     /// The swap of the names stopped halfway.
     PartlySwapped,
-    /// The original is still read-only or not mounted.
+    /// The original or the unfinished copy could not be put back safely.
     NotRestored,
     /// OpenZFS could not share the dataset again.
     NotShared,

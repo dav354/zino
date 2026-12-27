@@ -276,11 +276,6 @@ impl PlannedFiles {
         self.source.value("mountpoint").unwrap_or_default()
     }
 
-    /// Whether the original still has the properties that the copy was created with.
-    pub fn same_settings(&self, now: &AllProperties) -> bool {
-        self.source.settings().eq(now.settings())
-    }
-
     /// Whether OpenZFS shares the dataset. Unmounting ends that, and mounting does not bring it
     /// back.
     pub fn shared(&self) -> bool {
@@ -387,6 +382,13 @@ impl AllProperties {
         self.values().filter(|(name, value)| {
             name.starts_with("default") && name.ends_with("quota") && *value != "0"
         })
+    }
+
+    /// Inherited paths and record sizes can also change without a local override.
+    pub fn same_settings(&self, now: &Self) -> bool {
+        self.value("mountpoint") == now.value("mountpoint")
+            && self.value("recordsize") == now.value("recordsize")
+            && self.settings().eq(now.settings())
     }
 
     /// What an operator set here. The remount hides the source of `readonly`.

@@ -543,12 +543,24 @@ class Files(Granted):
         run("zfs rollback -r tank/media/library@saved")
         self.before = self.saved
 
+    def step_unprotect_copy(self):
+        if (
+            output("zfs get -H -o value readonly tank/media/library-new").strip()
+            != "on"
+        ):
+            raise RuntimeError("the verified copy is writable")
+        run("zfs mount -o remount,rw tank/media/library-new")
+
     def step_leave(self):
         self.check_files()
         terminate(self.reader)
 
     def step_check(self):
         self.check_files()
+        if output("zfs get -H -o value mounted tank/media/library-new").strip() != "no":
+            raise RuntimeError("the unfinished copy is still mounted")
+        (self.LIBRARY / "probe").touch()
+        (self.LIBRARY / "probe").unlink()
 
     def step_smaller(self):
         self.check_files()

@@ -66,6 +66,7 @@ fn commands(planned: &PlannedFiles) -> Option<String> {
         shell(&["mount", "-o", "remount,ro", "--", name]),
         shell(&planned.create("<private directory>")),
         command(RSYNC, &rsync_args(false, &from, "<private directory>/")),
+        shell(&["mount", "-o", "remount,ro", "--", &copy]),
         command(RSYNC, &rsync_args(true, &from, "<private directory>/")),
         shell(&["rename", "--", name, &original]),
         shell(&["rename", "--", &copy, name]),

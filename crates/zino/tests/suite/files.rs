@@ -424,6 +424,7 @@ async fn a_new_record_size_copies_compares_and_swaps() {
     let rest = [
         "mount -- demo-media/photos/raw-new",
         "copy /srv/media/photos/raw demo-media/photos/raw-new",
+        "mount -o remount,ro -- demo-media/photos/raw-new",
         "compare /srv/media/photos/raw demo-media/photos/raw-new",
         "unmount -- demo-media/photos/raw",
         "unmount -- demo-media/photos/raw",
@@ -454,6 +455,10 @@ async fn a_failed_copy_leaves_the_original_writable_in_its_place() {
         (failing("mount -o remount,ro"), Reason::InUse),
         (failing("create"), Reason::CommandFailed),
         (
+            failing("mount -o remount,ro -- demo-media/photos/raw-new"),
+            Reason::CopyFailed,
+        ),
+        (
             Trouble {
                 files: Some(Reason::CopyDiffers),
                 ..Trouble::default()
@@ -475,6 +480,98 @@ async fn a_failed_copy_leaves_the_original_writable_in_its_place() {
         site.nas.trouble(Trouble::default());
         assert!(site.unchanged().await, "{reason:?}: {:?}", site.nas.ran());
     }
+}
+
+#[tokio::test]
+async fn a_failed_create_never_unmounts_the_name_it_did_not_create() {
+    let site = Site::open(Trouble {
+        commands: vec!["create".into()],
+        ..Trouble::default()
+    })
+    .await;
+    site.apply("/changes/property", &copying()).await;
+    assert_eq!(site.ended().await, JobResult::Failed(Reason::CommandFailed));
+    assert!(!site.nas.ran().contains(&format!("unmount -- {PHOTOS}-new")));
+    assert!(site.unchanged().await);
+}
+
+#[tokio::test]
+async fn a_replacement_at_the_copy_name_is_never_unmounted_or_swapped() {
+    let site = Site::open(Trouble {
+        busy: 1,
+        ..Trouble::default()
+    })
+    .await;
+    site.apply("/changes/property", &copying()).await;
+    site.job(|job| job.step == JobStep::Waiting).await;
+    assert!(
+        site.nas
+            .by_hand(&format!("rename -- {PHOTOS}-new {PHOTOS}-away"))
+    );
+    assert!(site.nas.by_hand(&format!("create -- {PHOTOS}-new")));
+    assert_eq!(site.ended().await, JobResult::Failed(Reason::Stale));
+    assert!(!site.nas.ran().contains(&format!("unmount -- {PHOTOS}-new")));
+    assert!(site.unchanged().await);
+}
+
+#[tokio::test]
+async fn cleanup_does_not_remount_a_replacement_original() {
+    let site = Site::held().await;
+    site.apply("/changes/property", &copying()).await;
+    site.nas.finish().await;
+    site.job(|job| job.step == JobStep::Comparing).await;
+    assert!(
+        site.nas
+            .by_hand(&format!("rename -- {PHOTOS} {PHOTOS}-away"))
+    );
+    assert!(site.nas.by_hand(&format!("create -- {PHOTOS}")));
+    site.nas.finish().await;
+    assert_eq!(site.ended().await, JobResult::Failed(Reason::NotRestored));
+    assert_eq!(
+        site.nas.ran().last(),
+        Some(&format!("unmount -- {PHOTOS}-new"))
+    );
+}
+
+#[tokio::test]
+async fn a_changed_copy_or_new_child_prevents_the_swap() {
+    for change in [
+        "rollback -- demo-media/photos/raw-new@early",
+        "set -- recordsize=262144 demo-media/photos/raw-new",
+        "create -- demo-media/photos/raw/child",
+        "create -- demo-media/photos/raw-new/child",
+    ] {
+        let site = Site::held().await;
+        site.apply("/changes/property", &copying()).await;
+        site.job(|job| job.step == JobStep::Copying).await;
+        assert!(site.nas.by_hand(&format!("snapshot -- {PHOTOS}-new@early")));
+        site.nas.finish().await;
+        site.job(|job| job.step == JobStep::Comparing).await;
+        assert!(site.nas.by_hand(change));
+        site.nas.finish().await;
+        assert_eq!(
+            site.ended().await,
+            JobResult::Failed(Reason::Stale),
+            "{change}"
+        );
+        assert!(site.unchanged().await);
+    }
+}
+
+#[tokio::test]
+async fn a_stop_during_the_swap_is_refused() {
+    let site = Site::open(Trouble {
+        rename: Duration::from_millis(300),
+        ..Trouble::default()
+    })
+    .await;
+    site.apply("/changes/property", &copying()).await;
+    let job = site.job(|job| job.step == JobStep::Swapping).await;
+    let stop = format!("dataset={PHOTOS}&id={}", job.id);
+    let (status, page) = site.post("/jobs/stop", &stop).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(reason(&page), "swapping");
+    assert_eq!(site.ended().await, JobResult::Done);
 }
 
 #[tokio::test]
@@ -655,6 +752,7 @@ async fn a_copy_waits_for_another_change() {
     site.apply("/changes/property", &copying()).await;
     site.job(|job| job.step == JobStep::Copying).await;
     site.nas.finish().await;
+    site.job(|job| job.step == JobStep::Comparing).await;
     let other = other_change(&site);
     // The comparison ends, and the next command finds the lock taken.
     site.nas.finish().await;
@@ -672,6 +770,7 @@ async fn a_copy_can_be_stopped_while_it_waits_for_another_change() {
     site.apply("/changes/property", &copying()).await;
     let job = site.job(|job| job.step == JobStep::Copying).await;
     site.nas.finish().await;
+    site.job(|job| job.step == JobStep::Comparing).await;
     let other = other_change(&site);
     site.nas.finish().await;
     let stop = format!("dataset={PHOTOS}&id={}", job.id);

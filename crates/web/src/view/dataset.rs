@@ -12,7 +12,7 @@ use super::nav::{Branch, State, nav};
 use super::{Crumb, Frame, Moment, aria, href, missing, notice, page, reading, schedules, shares};
 use crate::messages::{at_work, describe, explain, source};
 use shares::PermissionRow;
-use zino_core::change::{Job, Setting, all_settings};
+use zino_core::change::{Job, JobStep, Setting, all_settings};
 use zino_core::dataset::{
     Dataset, DatasetKind, DatasetProperties, Dependencies, Property, Settable, SizedSnapshots,
 };
@@ -676,7 +676,10 @@ pub(crate) fn dataset(
             .data
             .map(|all| children(all, properties.data, name))
             .unwrap_or_default(),
-        job: selection.job.map(|job| (job.id, at_work(&job.work.action))),
+        job: selection
+            .job
+            .filter(|job| job.step != JobStep::Swapping)
+            .map(|job| (job.id, at_work(&job.work.action))),
         note: datasets.note("datasets"),
         properties_note,
         settable_note,

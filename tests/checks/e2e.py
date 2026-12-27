@@ -183,9 +183,11 @@ op=dataset.load-key dataset=tank/media/private result=key_partly_applied
             "op=dataset.load-key dataset=tank/media/private result=key_unchanged": 2
         },
     ),
-    # A refused, a stopped, an outdated and a completed copy, then a new compression.
+    # A refusal, a stop, two stale copies and a completed swap, then a new compression.
     "files": Expected(
         writes=lines("""
+zfs create -o canmount=noauto -o mountpoint=/run/zino/copy/JOB -o recordsize=1048576 -o casesensitivity=sensitive -o normalization=none -o utf8only=off -o acltype=posix -o compression=off -o quota=104857600 -- tank/media/library-new
+zfs destroy -r -- tank/media/library-new
 zfs create -o canmount=noauto -o mountpoint=/run/zino/copy/JOB -o recordsize=1048576 -o casesensitivity=sensitive -o normalization=none -o utf8only=off -o acltype=posix -o compression=off -o quota=104857600 -- tank/media/library-new
 zfs destroy -r -- tank/media/library-new
 zfs create -o canmount=noauto -o mountpoint=/run/zino/copy/JOB -o recordsize=1048576 -o casesensitivity=sensitive -o normalization=none -o utf8only=off -o acltype=posix -o compression=off -o quota=104857600 -- tank/media/library-new
@@ -205,6 +207,8 @@ zfs set -- compression=zstd tank/media/library
 > tank/media/library-new\tcompression\toff\tlocal
 > tank/media/library-new\tcanmount\tnoauto\tlocal
 > tank/media/library-new\tacltype\tposix\tlocal
+< tank/media/library-new\tmountpoint\t/run/zino/copy/JOB\tlocal
+> tank/media/library-new\tmountpoint\t/run/zino/copy/JOB\tlocal
 < tank/media/library-new\tmountpoint\t/run/zino/copy/JOB\tlocal
 > tank/media/library-new\tmountpoint\t/run/zino/copy/JOB\tlocal
 < tank/media/library-new\tmountpoint\t/run/zino/copy/JOB\tlocal
@@ -234,7 +238,10 @@ job dataset=tank/media/library result=done
 op=dataset.stop_job dataset=tank/media/library result=done
 op=dataset.set dataset=tank/media/library property=compression result=done
 """),
-        counted={"op=dataset.copy dataset=tank/media/library result=done": 4},
+        counted={
+            "op=dataset.copy dataset=tank/media/library result=done": 5,
+            "job dataset=tank/media/library result=stale": 2,
+        },
     ),
     # The three interrupted snapshots end inside a harness step; the browser checks them.
     "interruption": Expected(

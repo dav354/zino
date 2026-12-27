@@ -214,6 +214,7 @@ pub(crate) fn reason(reason: Reason, kind: Kind) -> &'static str {
         (Reason::JobRunning, _) => {
             "Work on files is still running. Wait for it or stop it first. Nothing ran."
         }
+        (Reason::Swapping, _) => "The swap has started and can no longer be stopped.",
         (Reason::EarlierHelper, _) => {
             "An earlier helper started this work, so this one cannot stop it. It ends on its own."
         }
@@ -221,16 +222,16 @@ pub(crate) fn reason(reason: Reason, kind: Kind) -> &'static str {
             "A program has a file open for writing. Stop it and try again. Nothing changed."
         }
         (Reason::CopyFailed, _) => {
-            "rsync reported a failure. The original is unchanged. Destroy the unfinished copy before trying again."
+            "The copy could not be completed or verified. Check the unfinished copy before trying again."
         }
         (Reason::CopyDiffers, _) => {
-            "The copy is not the same as the original, which is unchanged. Destroy the copy before trying again."
+            "The copy differs from the original. Check both datasets before trying again."
         }
         (Reason::PartlySwapped, _) => {
             "The swap stopped halfway. The original still exists. Check the names ending in -old and -new and what is mounted."
         }
         (Reason::NotRestored, _) => {
-            "The original is unchanged but may still be read-only or not mounted."
+            "Cleanup could not be verified. Check the original and the copy, their mountpoints and read-only state."
         }
         (Reason::NotShared, Key) => {
             "The filesystem is unlocked and mounted, but OpenZFS could not share it. Run zfs share for it."
@@ -387,7 +388,7 @@ pub(crate) fn job(job: &Job) -> (Outcome, String) {
         JobResult::Done => (Outcome::Completed, String::new()),
         JobResult::Stopped if copying => (
             Outcome::Cancelled,
-            format!("{name} is unchanged. Destroy {copy} before trying again."),
+            format!("{name} is unchanged. Check {copy} before trying again."),
         ),
         JobResult::Stopped => (
             Outcome::Cancelled,
@@ -396,7 +397,7 @@ pub(crate) fn job(job: &Job) -> (Outcome, String) {
         JobResult::Failed(Reason::Stale) if copying => (
             Outcome::Failed,
             format!(
-                "{name} changed during the work, so it was not replaced. Destroy {copy}, if it exists, before trying again."
+                "{name} or {copy} changed during the work. The names were not swapped. Check both datasets before trying again."
             ),
         ),
         JobResult::Failed(why) => (Outcome::Failed, reason(why, Kind::Files).into()),
