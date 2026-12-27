@@ -13,6 +13,7 @@ use zino_core::change::{
 };
 use zino_core::dataset::{Compare, Comparison, RestoreInput, RestorePlan, RestoreReview};
 use zino_core::maintenance::{Observed, Op};
+use zino_core::parameter::change::ParameterPlan;
 use zino_core::reason::Reason;
 use zino_core::share::{
     AccountPlan, Connection, ExportPlan, NfsRestart, NfsServer, NfsSettingsPlan, SmbAccounts,
@@ -25,6 +26,7 @@ pub const DATASET_VERSION: u32 = 2;
 pub const DISK_VERSION: u32 = 3;
 pub const SHARE_VERSION: u32 = 4;
 pub const SIGN_IN_VERSION: u32 = 5;
+pub const PARAMETER_VERSION: u32 = 6;
 /// Room for a plan that names several hundred datasets.
 pub const MAX_REQUEST: usize = 64 * 1024;
 
@@ -149,6 +151,40 @@ impl ShareRequest {
             op,
             person: None,
         }
+    }
+}
+
+/// A change of module parameters, which no dataset limits.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ParameterRequest {
+    pub version: u32,
+    pub op: ParameterOp,
+    /// Who asked for it, as `serve` says. Only the log uses it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub person: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum ParameterOp {
+    /// Whether this helper may change parameters.
+    MayChange,
+    /// Try the values on the running module and save them.
+    Change(ParameterPlan),
+}
+
+impl ParameterRequest {
+    pub fn new(op: ParameterOp) -> Self {
+        Self {
+            version: PARAMETER_VERSION,
+            op,
+            person: None,
+        }
+    }
+
+    pub(super) fn writes(&self) -> bool {
+        matches!(self.op, ParameterOp::Change(_))
     }
 }
 
@@ -374,6 +410,12 @@ impl Write for ShareRequest {
     }
 }
 
+impl Write for ParameterRequest {
+    fn person(&mut self) -> &mut Option<String> {
+        &mut self.person
+    }
+}
+
 /// Whether `request` fits the helper's request limit, including the newline.
 pub fn fits(request: &impl Serialize) -> bool {
     fits_apply(request, false)
@@ -443,7 +485,8 @@ pub enum Payload {
     /// The verified size of a published restore.
     Restored(u64),
     Job(Option<Job>),
-    /// The exports, shares or settings that the server did not take.
+    /// The exports, shares or settings that a server did not take, or values that the module did
+    /// not.
     Refused(Vec<String>),
     NfsServer(NfsServer),
     Connections(BTreeSet<Connection>),

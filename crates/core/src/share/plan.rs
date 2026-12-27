@@ -13,7 +13,7 @@ use crate::change::Target;
 use crate::dataset::{Dataset, Sharing, mounted_below};
 use crate::zpool::ReadError;
 
-pub(super) const HEADER: &str =
+pub(crate) const HEADER: &str =
     "# Written by Zino. It does not touch this file after a change by hand.\n";
 
 /// One filesystem for one or more clients.

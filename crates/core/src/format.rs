@@ -69,6 +69,20 @@ pub fn size(bytes: u64) -> String {
     }
 }
 
+/// A size in GiB with at most three decimals, for a field.
+pub fn gib(bytes: u64) -> String {
+    let text = format!("{:.3}", bytes as f64 / f64::from(1 << 30));
+    text.trim_end_matches('0').trim_end_matches('.').into()
+}
+
+/// The nearest whole number of bytes to `8` or `0.5` GiB.
+pub fn gib_bytes(text: &str) -> Option<u64> {
+    let digits = text.bytes().all(|b| b == b'.' || b.is_ascii_digit());
+    let gib: f64 = text.parse().ok().filter(|_| digits)?;
+    // Every host has less, and the number below stays exact.
+    (gib <= f64::from(1 << 20)).then(|| (gib * f64::from(1 << 30)).round() as u64)
+}
+
 /// Bytes from `1024`, `500G`, `1.5 TiB` or `16k`. Units are binary, as in OpenZFS.
 /// A fraction that is not a whole number of bytes is refused, never rounded.
 pub fn size_bytes(text: &str) -> Option<u64> {

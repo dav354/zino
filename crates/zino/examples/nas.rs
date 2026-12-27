@@ -12,6 +12,9 @@ use zino_web::web::Verifier;
 #[allow(dead_code)]
 #[path = "../tests/common/exports.rs"]
 mod exports;
+#[allow(dead_code)]
+#[path = "../tests/common/module.rs"]
+mod module;
 // Only the tests cause trouble on it.
 #[allow(dead_code)]
 #[path = "../tests/common/nas/mod.rs"]

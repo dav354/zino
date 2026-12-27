@@ -30,6 +30,7 @@ pub(crate) fn access(access: &Access, kind: Kind, target: &str, start: Start) ->
                 Kind::Shares => "shares",
                 Kind::Accounts => "SMB accounts",
                 Kind::People => "accounts and groups",
+                Kind::Parameters => "module parameters",
                 _ => "this dataset",
             };
             format!(
@@ -65,6 +66,15 @@ fn not_granted(refused: Reason, start: Start) -> Option<String> {
             "--accounts",
             "`--shares` and any `--smb-users`",
         ),
+        Reason::ParametersNotGranted => {
+            let last = " after all other options";
+            return Some(missing(
+                "module parameters",
+                "--module-parameters",
+                last,
+                start,
+            ));
+        }
         _ => return None,
     };
     Some(missing(what, option, &format!(" after {place}"), start))
@@ -374,9 +384,14 @@ mod tests {
                 Kind::People,
                 "--accounts` after `--shares` and any `--smb-users",
             ),
+            (
+                Access::Refused(Reason::ParametersNotGranted),
+                Kind::Parameters,
+                "--module-parameters` after all other options",
+            ),
         ] {
             let text = told(denied, kind, "tank/media");
-            let set = format!("HELPER_OPTIONS in /etc/default/zino needs `{options}`.");
+            let set = format!("HELPER_OPTIONS in /etc/default/zino needs `{options}");
             assert!(text.contains(&set), "{text}");
         }
         for denied in [Access::NotRunning, Access::Outdated] {

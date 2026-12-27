@@ -4,9 +4,12 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use futures_util::future::join3;
+use serde::{Deserialize, Serialize};
 
 use crate::query::{Query, Run, Runner};
 use crate::zpool::ReadError;
+
+pub mod change;
 
 pub const DIRECTORY: &str = "/sys/module/zfs/parameters";
 /// Where `modprobe` looks for configuration. A file hides those of the same name further down.
@@ -19,10 +22,26 @@ pub const CONFIGURATION: [&str; 5] = [
 ];
 pub const COMMAND_LINE: &str = "/proc/cmdline";
 pub const ARC: &str = "/proc/spl/kstat/zfs/arcstats";
+pub const MOUNTS: &str = "/proc/self/mounts";
 const TYPES: [&str; 14] = [
     "bool", "invbool", "charp", "string", "byte", "hexint", "short", "ushort", "int", "uint",
     "long", "ulong", "ullong", "s64",
 ];
+
+/// The numbers of a type that `modinfo` names.
+fn range(kind: &str) -> Option<(i128, i128)> {
+    let (min, max) = match kind {
+        "byte" => (0, u8::MAX.into()),
+        "short" => (i16::MIN.into(), i16::MAX.into()),
+        "ushort" => (0, u16::MAX.into()),
+        "int" => (i32::MIN.into(), i32::MAX.into()),
+        "uint" | "hexint" => (0, u32::MAX.into()),
+        "long" | "s64" => (i64::MIN.into(), i64::MAX.into()),
+        "ulong" | "ullong" => (0, u64::MAX.into()),
+        _ => return None,
+    };
+    Some((min, max))
+}
 
 /// One file in [`DIRECTORY`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -42,6 +61,7 @@ pub struct ModuleFiles {
     pub configuration: Result<Vec<(String, String)>, ReadError>,
     pub command_line: Result<String, ReadError>,
     pub arc: Result<String, ReadError>,
+    pub mounts: Result<String, ReadError>,
 }
 
 impl Default for ModuleFiles {
@@ -51,18 +71,21 @@ impl Default for ModuleFiles {
             configuration: Err(ReadError::Unavailable),
             command_line: Err(ReadError::Unavailable),
             arc: Err(ReadError::Unavailable),
+            mounts: Err(ReadError::Unavailable),
         }
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Source {
     File(String),
     CommandLine,
 }
 
 /// A value for the next start of the module.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Saved {
     pub value: String,
     /// `None` if Zino finds no place that explains what `modprobe` says.
@@ -75,15 +98,20 @@ pub struct Parameter {
     /// As the module shows it, such as `cycle [fastest] scalar` for a selection.
     pub running: Option<String>,
     pub changeable: bool,
+    /// The least and the greatest number of its type. The kernel names the type only for some.
+    pub range: Option<(i128, i128)>,
     pub meaning: Option<String>,
     pub saved: Option<Saved>,
 }
 
 /// The limits of the ARC that ZFS uses, in bytes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Limits {
     pub min: u64,
     pub max: u64,
+    /// The memory that ZFS sees.
+    pub memory: Option<u64>,
 }
 
 /// Every parameter, with an error for each part that is missing.
@@ -94,16 +122,17 @@ pub struct Module {
     /// Why no meaning or no saved value is known.
     pub meanings: Option<ReadError>,
     pub saved: Option<ReadError>,
+    /// The files and the kernel command line, for a change.
+    pub configuration: Result<Vec<(String, String)>, ReadError>,
+    pub command_line: Result<String, ReadError>,
+    /// Whether `/` is on ZFS, so that the module starts from a boot image.
+    pub boots_from_zfs: Result<bool, ReadError>,
 }
 
 impl Parameter {
     /// The value in use; of a selection the marked word, the only part that can be written.
     pub fn current(&self) -> Option<&str> {
-        let text = self.running.as_deref()?;
-        let marked = text
-            .split_once('[')
-            .and_then(|(_, rest)| rest.split_once(']'));
-        Some(marked.map_or(text, |(word, _)| word))
+        self.running.as_deref().map(marked)
     }
 
     /// The other words of a selection.
@@ -126,6 +155,13 @@ impl Parameter {
     }
 }
 
+/// The marked word of a selection, or the whole text.
+pub fn marked(text: &str) -> &str {
+    let rest = text.split_once('[').map(|(_, rest)| rest);
+    let marked = rest.and_then(|rest| rest.split_once(']'));
+    marked.map_or(text, |(word, _)| word)
+}
+
 impl Limits {
     fn parse(arcstats: &str) -> Option<Self> {
         let value = |key: &str| {
@@ -138,6 +174,7 @@ impl Limits {
         Some(Self {
             min: value("c_min")?,
             max: value("c_max")?,
+            memory: value("memory_all_bytes"),
         })
     }
 }
@@ -211,15 +248,18 @@ fn effective(output: &str) -> Option<Vec<(String, String)>> {
     file.starts_with("zfs.ko").then(|| arguments(options))
 }
 
-fn meanings(output: &str) -> BTreeMap<&str, &str> {
+/// What `modinfo` says about a parameter: its meaning and the numbers of its type.
+type About<'a> = (&'a str, Option<(i128, i128)>);
+
+fn meanings(output: &str) -> BTreeMap<&str, About<'_>> {
     let lines = output.lines().filter_map(|line| line.split_once(':'));
     let plain = lines.map(|(name, text)| {
         let end = text
             .strip_suffix(')')
             .and_then(|text| text.rsplit_once('('));
         match end {
-            Some((text, kind)) if TYPES.contains(&kind) => (name, text.trim()),
-            _ => (name, text.trim()),
+            Some((text, kind)) if TYPES.contains(&kind) => (name, (text.trim(), range(kind))),
+            _ => (name, (text.trim(), None)),
         }
     });
     plain.collect()
@@ -252,27 +292,28 @@ pub fn in_order(paths: impl IntoIterator<Item = PathBuf>) -> Vec<PathBuf> {
 }
 
 /// The last value for each name, with the place that sets it.
-fn sources(files: &ModuleFiles) -> Result<BTreeMap<String, (String, Source)>, ReadError> {
+fn sources(files: &[(String, String)], line: &str) -> BTreeMap<String, (String, Source)> {
     let mut sources = BTreeMap::new();
-    for (path, text) in files.configuration.as_ref().map_err(|error| *error)? {
+    for (path, text) in files {
         for (name, value) in options(text) {
             sources.insert(name, (value, Source::File(path.clone())));
         }
     }
-    let line = files.command_line.as_ref().map_err(|error| *error)?;
     for (name, value) in arguments(line) {
         if let Some(name) = name.strip_prefix("zfs.") {
             sources.insert(name.to_owned(), (value, Source::CommandLine));
         }
     }
-    Ok(sources)
+    sources
 }
 
 /// `modprobe` decides which value counts; the files only explain it.
 fn saved(files: &ModuleFiles, effective_run: &Run) -> Result<BTreeMap<String, Saved>, ReadError> {
     let counting = effective(text(effective_run)?).ok_or(ReadError::InvalidOutput)?;
     let counting: BTreeMap<_, _> = counting.into_iter().collect();
-    let mut sources = sources(files)?;
+    let configuration = files.configuration.as_ref().map_err(|error| *error)?;
+    let line = files.command_line.as_ref().map_err(|error| *error)?;
+    let mut sources = sources(configuration, line);
     let saved = counting.into_iter().map(|(name, value)| {
         let source = sources.remove(&name).filter(|(found, _)| *found == value);
         let source = source.map(|(_, source)| source);
@@ -292,21 +333,20 @@ pub async fn observe(runner: &impl Runner) -> Module {
     module(files, &meaning, &counting)
 }
 
-fn module(files: ModuleFiles, meaning: &Run, counting: &Run) -> Module {
+/// The same from what somebody else read.
+pub fn module(files: ModuleFiles, meaning: &Run, counting: &Run) -> Module {
     let meaning = text(meaning).map(meanings);
     let saved = saved(&files, counting);
     let limits = files
         .arc
         .and_then(|text| Limits::parse(&text).ok_or(ReadError::InvalidOutput));
+    let about = |name: &str| meaning.as_ref().ok()?.get(name).copied();
     let parameters = files.values.map(|values| {
         let parameters = values.into_iter().map(|value| Parameter {
             running: value.text.map(|text| text.trim().to_owned()),
             changeable: value.changeable,
-            meaning: meaning
-                .as_ref()
-                .ok()
-                .and_then(|all| all.get(value.name.as_str()))
-                .map(|text| (*text).to_owned()),
+            range: about(&value.name).and_then(|(_, range)| range),
+            meaning: about(&value.name).map(|(text, _)| text.to_owned()),
             saved: saved
                 .as_ref()
                 .ok()
@@ -323,6 +363,11 @@ fn module(files: ModuleFiles, meaning: &Run, counting: &Run) -> Module {
         limits,
         meanings: meaning.err(),
         saved: saved.err(),
+        configuration: files.configuration,
+        command_line: files.command_line,
+        boots_from_zfs: files
+            .mounts
+            .and_then(|mounts| change::boots_from_zfs(&mounts).ok_or(ReadError::InvalidOutput)),
     }
 }
 
@@ -394,14 +439,22 @@ mod tests {
                 "options zfs a=1 b=2 c=3".into(),
             )]),
             command_line: Ok("root=/dev/sda zfs.a=9 quiet\n".into()),
-            arc: Ok("c_min 4 1\nc_max 4 2\n".into()),
+            arc: Ok("c_min 4 1\nc_max 4 2\nmemory_all_bytes 4 3\n".into()),
+            mounts: Ok("/dev/sda1 / ext4 rw 0 0\n".into()),
         };
         let found = module(
             files.clone(),
             &success("a:First (uint)\nb:Second (in seconds)\n"),
             &success("insmod /x/zfs.ko a=1 b=2 c=4 a=9"),
         );
-        assert_eq!(found.limits, Ok(Limits { min: 1, max: 2 }));
+        assert_eq!(
+            found.limits,
+            Ok(Limits {
+                min: 1,
+                max: 2,
+                memory: Some(3),
+            })
+        );
         let all = found.parameters.unwrap();
         let brief: Vec<_> = all
             .iter()

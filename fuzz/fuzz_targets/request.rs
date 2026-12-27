@@ -7,6 +7,7 @@ use libfuzzer_sys::{Corpus, fuzz_target};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::UnixStream;
 use zino_core::change::in_subtree;
+use zino_core::parameter::change::{FIXED, read};
 use zino_fuzz::{GRANT, Host, block_on, grant, with_request};
 use zino_helper::{Grants, Listen, MAX_REQUEST, Operation, Peer, Response, answer};
 
@@ -28,7 +29,9 @@ async fn ask(input: &[u8], read_only: bool) {
         operator: uid,
         directory_owner: uid,
         read_only,
-        grants: Grants::dataset(grant()).with_shares(true),
+        grants: Grants::dataset(grant())
+            .with_shares(true)
+            .with_parameters(true),
         sign_in: true,
     };
     let host = Host::default();
@@ -57,9 +60,17 @@ async fn ask(input: &[u8], read_only: bool) {
         );
         assert!(!log.contains("undelivered"), "{log}");
     }
+    let module = host.module.into_inner().unwrap();
+    if let Some(own) = module.and_then(|module| module.own()) {
+        assert!(!read_only && read(&own).is_some(), "{own}");
+    }
     for command in host.commands.into_inner().unwrap() {
         assert!(!read_only, "{command:?}");
         if command == ["replace"] {
+            continue;
+        }
+        if command[0] == "parameter" {
+            assert_ne!(command[1], FIXED);
             continue;
         }
         let end = command.iter().position(|arg| arg == "--");

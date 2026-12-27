@@ -113,6 +113,12 @@ minor version: 2
 seed("native", "nfsd\n16\n\0+3 +4 -4.0 +4.1 +4.2\n\0" + client)
 conf = "# Written by Zino. It does not touch this file after a change by hand.\n"
 conf += "[nfsd]\nthreads=8\nvers3=n\nvers4.0=n\nvers4.1=y\nvers4.2=y\n"
+lines = "# Written by Zino. It does not touch this file after a change by hand.\n"
+lines += 'options zfs zfs_txg_timeout=9\noptions zfs zio_taskq_read="b c"\n'
+other = "options zfs zfs_txg_timeout=8 \\\n  zfs_arc_max=1\ninstall zfs /bin/true\n"
+answer = 'insmod /lib/zfs.ko zfs_txg_timeout=8 zfs_txg_timeout=9 zio_taskq_read="b c"\n'
+command_line = 'quiet zfs.zfs_txg_timeout=3 zfs.zio_taskq_read="d e"'
+seed("native", "modprobe.d\n" + "\0".join((other, lines, other, command_line, answer)))
 later = '[ NFSD ]\nThreads = "9"\nvers4=no\n'
 seed("native", "\0".join(("nfs.conf\n[nfsd]\n# threads=16\n", conf, later)))
 native(["getent"], "root:x:0:0:root:/root:/bin/sh\nben:x:1001:100::/home/ben:/bin/sh\n")

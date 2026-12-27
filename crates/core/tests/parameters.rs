@@ -55,6 +55,7 @@ impl Runner for Guest {
             configuration: Ok(configuration.collect()),
             command_line: Ok(text(&self.0["cmdline"])),
             arc: Ok(self.output("limits")),
+            mounts: Ok(String::new()),
         }
     }
 }

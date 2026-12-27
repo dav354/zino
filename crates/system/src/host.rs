@@ -163,6 +163,7 @@ impl Runner for OpenZfs {
             configuration: configuration(&parameter::CONFIGURATION.map(Path::new)),
             command_line: present(Path::new(parameter::COMMAND_LINE)),
             arc: present(Path::new(parameter::ARC)),
+            mounts: present(Path::new(parameter::MOUNTS)),
         });
         read.await.unwrap_or_default()
     }

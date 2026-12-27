@@ -10,17 +10,20 @@ use std::time::{Duration, Instant};
 use tokio::sync::oneshot;
 
 use super::exports::Exports;
+use super::module::Module;
 use super::samba::{INCLUDING, Samba};
 use super::{ok, stage};
 use zino_core::acl::Permissions;
 use zino_core::change::{Owner, Passphrase};
 use zino_core::dataset::{FileFacts, RestoreInput};
+use zino_core::parameter::ModuleFiles;
 use zino_core::query::{Query, Run};
 use zino_core::reason::Reason;
 use zino_core::share::{Files, NfsServer, OWN_NFS_CONF};
 use zino_core::zpool::ReadError;
 use zino_helper::{
-    Before, Found, Grant, Grants, Listen, Mounted, Payload, Peer, Publication, Root, Scope, Writing,
+    Before, Found, Grant, Grants, Listen, Mounted, Payload, Peer, Places, Publication, Root, Scope,
+    Writing,
 };
 use zino_system::pam::LoginError;
 
@@ -70,6 +73,7 @@ pub struct Fake {
     /// The accounts whose password PAM was asked about.
     pub verified: Mutex<Vec<String>>,
     pub verify_time: Duration,
+    pub module: Mutex<Option<Module>>,
 }
 
 impl Fake {
@@ -107,6 +111,7 @@ impl Fake {
             next_top: Mutex::new(None),
             verified: Mutex::default(),
             verify_time: Duration::ZERO,
+            module: Mutex::default(),
         }
     }
 
@@ -285,6 +290,40 @@ impl Root for Fake {
         true
     }
 
+    fn module_places(&self) -> Result<Places, Reason> {
+        match &*self.module.lock().unwrap() {
+            Some(module) => module.places(),
+            None => Err(Reason::StatusFailed),
+        }
+    }
+
+    async fn module_files(&self) -> ModuleFiles {
+        let module = self.module.lock().unwrap();
+        module.as_ref().map(Module::files).unwrap_or_default()
+    }
+
+    async fn write_parameter(
+        &self,
+        places: &Places,
+        name: String,
+        value: String,
+        _: &Writing,
+    ) -> bool {
+        let command = vec!["set".into(), name.clone(), value.clone()];
+        self.commands.lock().unwrap().push(command);
+        let wait = self
+            .module
+            .lock()
+            .unwrap()
+            .as_mut()
+            .unwrap()
+            .late
+            .remove(&name);
+        tokio::time::sleep(wait.unwrap_or_default()).await;
+        let mut module = self.module.lock().unwrap();
+        module.as_mut().unwrap().set(places, &name, &value)
+    }
+
     async fn check_mountpoint(&self, _: String) -> Result<(), Reason> {
         *self.mountpoint.lock().unwrap()
     }
@@ -372,6 +411,11 @@ impl Root for Fake {
 
     async fn read(&self, query: Query) -> Run {
         tokio::time::sleep(self.read_time).await;
+        if let (Query::ParameterMeanings | Query::ParameterOptions, Some(module)) =
+            (&query, &*self.module.lock().unwrap())
+        {
+            return module.read(&query);
+        }
         if query == Query::Samba {
             return self.samba.lock().unwrap().read();
         }

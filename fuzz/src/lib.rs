@@ -7,16 +7,21 @@ use zino_core::accounts::Role;
 use zino_core::acl::Permissions;
 use zino_core::change::{Owner, Passphrase, in_subtree};
 use zino_core::dataset::{FileFacts, RestoreInput};
+use zino_core::parameter::ModuleFiles;
+use zino_core::parameter::change::{ARC_MAX, ARC_MIN, FIXED};
 use zino_core::query::{Query, Run, Runner};
 use zino_core::reason::Reason;
 use zino_core::share::{EXPORTS, Files, NfsServer};
 use zino_core::zpool::{Capture, ReadError};
-use zino_helper::{Found, Grant, Mounted, Peer, Publication, Root, Writing};
+use zino_helper::{Found, Grant, Mounted, Peer, Places, Publication, Root, Writing};
 use zino_system::pam::LoginError;
 
 #[path = "../../crates/zino/tests/common/exports.rs"]
 mod exports;
 pub use exports::Exports;
+#[path = "../../crates/zino/tests/common/module.rs"]
+mod module;
+pub use module::Module;
 
 /// The subtree that the helper may change.
 pub const GRANT: &str = "tank/media";
@@ -61,7 +66,9 @@ pub fn block_on<F: Future>(future: F) -> F::Output {
 #[macro_export]
 macro_rules! with_request {
     ($line:expr, $request:ident => $check:expr) => {{
-        use zino_helper::{DatasetRequest, DiskRequest, Request, ShareRequest, SignInRequest};
+        use zino_helper::{
+            DatasetRequest, DiskRequest, ParameterRequest, Request, ShareRequest, SignInRequest,
+        };
         let line: &[u8] = $line;
         let version = serde_json::from_slice::<serde_json::Value>(line)
             .ok()
@@ -79,6 +86,7 @@ macro_rules! with_request {
             Some(3) => check!(DiskRequest),
             Some(4) => check!(ShareRequest),
             Some(5) => check!(SignInRequest),
+            Some(6) => check!(ParameterRequest),
             _ => {}
         }
     }};
@@ -91,6 +99,8 @@ pub struct Host {
     input: Run,
     pub commands: Mutex<Vec<Vec<String>>>,
     exports: Mutex<Exports>,
+    /// Made when a request first needs it, because it lives in real files.
+    pub module: Mutex<Option<Module>>,
 }
 
 impl Default for Host {
@@ -100,6 +110,7 @@ impl Default for Host {
             input: ok(b""),
             commands: Mutex::default(),
             exports: Mutex::new(Exports::new(&[(EXPORTS, "/srv/other *(ro)\n")])),
+            module: Mutex::default(),
         }
     }
 }
@@ -129,7 +140,11 @@ impl Host {
         // Only the granted filesystem has any.
         let snapshots =
             |of: &dyn Fn(&str) -> bool| document("zfs list", "datasets", &SNAPSHOTS, |_| of(GRANT));
+        let module = self.module.lock().unwrap();
         match query {
+            Query::ParameterMeanings | Query::ParameterOptions if module.is_some() => {
+                module.as_ref().unwrap().read(query)
+            }
             Query::PoolList => pools("zpool list"),
             Query::PoolFeatures => pools("zpool get"),
             Query::PoolStatus | Query::TaskStatus => pools("zpool status"),
@@ -362,6 +377,38 @@ impl Root for Host {
 
     async fn load_exports(&self, _: &Writing) -> bool {
         self.exports.lock().unwrap().load()
+    }
+
+    fn module_places(&self) -> Result<Places, Reason> {
+        let parameters = [
+            ("zfs_txg_timeout", "5", 0o644),
+            ("zfs_sha256_impl", "cycle [fastest] generic", 0o644),
+            ("zio_taskq_read", "fixed,1,8 null scale null", 0o644),
+            ("zfs_arc_average_blocksize", "9", 0o444),
+            (FIXED, "/etc/zfs/zpool.cache", 0o644),
+            (ARC_MAX, "0", 0o644),
+            (ARC_MIN, "0", 0o644),
+        ];
+        let module = Module::new(&parameters);
+        let places = module.places();
+        *self.module.lock().unwrap() = Some(module);
+        places
+    }
+
+    async fn module_files(&self) -> ModuleFiles {
+        self.module.lock().unwrap().as_ref().unwrap().files()
+    }
+
+    async fn write_parameter(
+        &self,
+        places: &Places,
+        name: String,
+        value: String,
+        _: &Writing,
+    ) -> bool {
+        self.command(vec!["parameter".into(), name.clone(), value.clone()]);
+        let mut module = self.module.lock().unwrap();
+        module.as_mut().unwrap().set(places, &name, &value)
     }
 
     // The targets fuzz no operation that needs these.

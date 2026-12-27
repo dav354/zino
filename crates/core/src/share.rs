@@ -5,7 +5,7 @@ mod nfs;
 mod nfsd;
 #[cfg(test)]
 mod nfsd_tests;
-mod plan;
+pub(crate) mod plan;
 mod samba;
 #[cfg(test)]
 mod samba_tests;

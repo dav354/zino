@@ -38,6 +38,8 @@ pub enum Kind {
     Accounts,
     /// Linux accounts and groups.
     People,
+    /// Parameters of the ZFS module.
+    Parameters,
 }
 
 /// What a helper refusal or failure means for the operator.
@@ -53,6 +55,15 @@ pub(crate) fn reason(reason: Reason, kind: Kind) -> &'static str {
         }
         (Reason::Stale, Accounts | People) => {
             "The account changed after the preview. Nothing ran. Review it again."
+        }
+        (Reason::Stale, Parameters) => {
+            "The parameters or the files that set them changed after the preview. Nothing ran. Review it again."
+        }
+        (Reason::NotAllowed, Parameters) => {
+            "The helper does not accept one of these values. Nothing ran."
+        }
+        (Reason::StatusFailed, Parameters) => {
+            "The helper could not read the parameters. Nothing ran."
         }
         (Reason::NotAllowed, Nfs) => "The NFS server is not running. Nothing ran.",
         (Reason::SettingsRefused, _) => {
@@ -229,6 +240,24 @@ pub(crate) fn reason(reason: Reason, kind: Kind) -> &'static str {
         (Reason::PeopleNotGranted, _) => {
             "The running helper was started without --accounts. Nothing ran."
         }
+        (Reason::ParametersNotGranted, _) => {
+            "The running helper was started without --module-parameters. Nothing ran."
+        }
+        (Reason::ForeignFile, _) => {
+            "/etc/modprobe.d/zino.conf was changed by hand, so Zino leaves it alone. Move its lines to another file there first. Nothing ran."
+        }
+        (Reason::UnsafeConfiguration, _) => {
+            "/etc/modprobe.d is missing, or others than root can change it. Nothing ran."
+        }
+        (Reason::BootsFromZfs, _) => {
+            "This host starts from ZFS, so a change also needs a new boot image, which Zino cannot build yet. Nothing ran."
+        }
+        (Reason::ParametersRefused, _) => {
+            "ZFS did not take the change. The former values are back, and nothing is saved."
+        }
+        (Reason::ParametersNotRestored, _) => {
+            "ZFS did not take the change, and the former values did not come back completely. Compare the running and saved values on the page Host before you restart the host."
+        }
         (Reason::SystemGroup, _) => {
             "Zino leaves groups of the system alone, and names that can stand for root. Nothing ran."
         }
@@ -290,6 +319,7 @@ pub fn helper_command(kind: Kind, target: &str) -> String {
         // They belong to the host, not to a dataset.
         Kind::Accounts => "sudo zino helper --datasets DATASET --shares --smb-users".into(),
         Kind::People => "sudo zino helper --datasets DATASET --shares --accounts".into(),
+        Kind::Parameters => "sudo zino helper --module-parameters".into(),
         _ => format!("sudo zino helper --datasets {}", quote(target)),
     }
 }

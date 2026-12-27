@@ -162,15 +162,20 @@ mod tests {
                     name: "zfs_arc_max".into(),
                     running: Some(running.into()),
                     changeable: true,
+                    range: None,
                     meaning: None,
                     saved: None,
                 }]),
                 limits: Ok(Limits {
                     min: 0,
                     max: 2 << 20,
+                    memory: None,
                 }),
                 meanings: None,
                 saved: None,
+                configuration: Ok(Vec::new()),
+                command_line: Ok(String::new()),
+                boots_from_zfs: Ok(false),
             };
             let found = limit(&module, "zfs_arc_max", "Maximum", |limits| limits.max).unwrap();
             assert_eq!(found.row.ignored, ignored, "{running}");

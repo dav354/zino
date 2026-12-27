@@ -92,6 +92,18 @@ pub enum Reason {
     SettingsRefused,
     /// The same as one of these three, but the former state did not come back completely.
     SharesNotRestored,
+    /// The helper runs without `--module-parameters`.
+    ParametersNotGranted,
+    /// Zino's own file was changed by hand or is not a plain file of root.
+    ForeignFile,
+    /// Others can change the directory of Zino's own file, or it is missing.
+    UnsafeConfiguration,
+    /// `/` is on ZFS, so the change would also need a new boot image.
+    BootsFromZfs,
+    /// The module or `modprobe` does not take a value; everything is as before.
+    ParametersRefused,
+    /// The same, but the former state did not come back completely.
+    ParametersNotRestored,
     /// Zino exports the filesystem.
     Shared,
     /// The new mountpoint has contents, is one already or belongs to another dataset.

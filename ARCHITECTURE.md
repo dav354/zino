@@ -1,6 +1,6 @@
 # Architecture
 
-This document describes the intended system. The [working preview](README.md#try-the-preview) has the web server `serve`, local monitoring commands and a [foreground helper](docs/decisions/0022-foreground-helper.md) for scrub, TRIM and, within a grant, datasets, shares and accounts. The [Debian test lab](tests/vm/README.md) supplies fixtures for the inventory readers. Accepted ADRs set design constraints; proposed ADRs still need review. Candidate libraries, command names and paths below illustrate the boundaries, not a shipping API.
+This document describes the intended system. The [working preview](README.md#try-the-preview) has the web server `serve`, local monitoring commands and a [foreground helper](docs/decisions/0022-foreground-helper.md) for scrub, TRIM and, within a grant, datasets, shares and accounts, and for module parameters. The [Debian test lab](tests/vm/README.md) supplies fixtures for the inventory readers. Accepted ADRs set design constraints; proposed ADRs still need review. Candidate libraries, command names and paths below illustrate the boundaries, not a shipping API.
 
 ## One executable, distinct trust boundaries
 

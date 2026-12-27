@@ -23,8 +23,8 @@ use futures_util::stream::FuturesUnordered;
 
 use super::datasets::Caller;
 use super::{
-    DatasetOp, Grants, Incoming, Jobs, Operation, Peer, Reason, Reply, Response, Root, ShareOp,
-    WriteLock, files, jobs, protocol::MAX_REQUEST, refusal, sign_in,
+    DatasetOp, Grants, Incoming, Jobs, Operation, ParameterOp, Peer, Reason, Reply, Response, Root,
+    ShareOp, WriteLock, files, jobs, protocol::MAX_REQUEST, refusal, sign_in,
 };
 use zino_core::change::{FileAction, PropertyAction};
 use zino_core::dataset::valid_name;
@@ -353,6 +353,25 @@ fn describe(request: &Incoming) -> String {
             format!("op=disk.smart pool={}", pool.unwrap_or("?"))
         }
         Incoming::SignIn(_) => "op=sign_in".into(),
+        Incoming::Parameter(r) => match &r.op {
+            ParameterOp::MayChange => "op=parameters.may_change".into(),
+            ParameterOp::Change(plan) => {
+                let mut line = "op=parameters.change".to_owned();
+                for step in &plan.steps {
+                    // A reset takes a saved value away and leaves the running one.
+                    let (old, new) = match &step.value {
+                        Some(value) => (Some(step.current()), printable(value)),
+                        None => (
+                            plan.before.get(&step.name).map(String::as_str),
+                            "reset".into(),
+                        ),
+                    };
+                    let old = old.map(printable).unwrap_or_default();
+                    line += &format!(" {}={old}->{new}", printable(&step.name));
+                }
+                line
+            }
+        },
         Incoming::Share(r) => match &r.op {
             ShareOp::Scope => "op=share.scope".into(),
             ShareOp::Connections => "op=share.connections".into(),

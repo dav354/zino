@@ -78,7 +78,8 @@ pub(crate) fn run(options: &HelperOptions) -> ExitCode {
                 .with_restore(restore)
                 .with_shares(options.shares)
                 .with_smb_users(options.smb_users)
-                .with_people(options.accounts),
+                .with_people(options.accounts)
+                .with_parameters(options.module_parameters),
             sign_in,
         };
         let listener = match helper::bind(&listen) {
@@ -113,6 +114,7 @@ pub(crate) fn run(options: &HelperOptions) -> ExitCode {
                 (options.shares, "shares".into()),
                 (options.smb_users, "SMB accounts".into()),
                 (options.accounts, "Linux accounts and groups".into()),
+                (options.module_parameters, "module parameters".into()),
             ]
             .into_iter()
             .filter_map(|(granted, what)| granted.then_some(what))

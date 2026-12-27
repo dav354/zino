@@ -412,7 +412,7 @@ impl State {
                 document("zfs get", "datasets", self.records(|n| n == name, origin))
             }
             Query::ParameterMeanings => success(super::module::output("meaning").into()),
-            Query::ParameterOptions => success(super::module::output("effective").into()),
+            Query::ParameterOptions => unreachable!("the module answers it"),
             Query::DestroyPreview { target, recursive } => self.destroy_preview(target, *recursive),
         }
     }

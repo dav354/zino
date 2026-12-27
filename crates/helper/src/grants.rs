@@ -71,6 +71,8 @@ pub struct Grants {
     smb_users: bool,
     /// Whether accounts and groups may be created and members changed (ADR 0047).
     people: bool,
+    /// Whether the parameters of the ZFS module may change (ADR 0051).
+    parameters: bool,
 }
 
 impl Grants {
@@ -104,6 +106,14 @@ impl Grants {
 
     pub fn with_people(self, people: bool) -> Self {
         Self { people, ..self }
+    }
+
+    pub fn with_parameters(self, parameters: bool) -> Self {
+        Self { parameters, ..self }
+    }
+
+    pub fn parameters(&self) -> bool {
+        self.parameters
     }
 
     pub fn people(&self) -> bool {

@@ -9,6 +9,7 @@
 //! available only with an explicit `--datasets` subtree (ADR 0023). Version 3
 //! reads the SMART data of a pool member (ADR 0041). Version 4 changes shares and needs
 //! `--shares` as well (ADR 0033). Version 5 verifies a sign-in for the installed service (ADR 0049).
+//! Version 6 changes module parameters and needs `--module-parameters` (ADR 0051).
 
 mod datasets;
 mod disk;
@@ -17,6 +18,7 @@ mod grants;
 mod jobs;
 mod lock;
 mod maintenance;
+mod parameters;
 mod permissions;
 mod protocol;
 mod reply;
@@ -29,12 +31,16 @@ pub use reply::{Operation, Reply};
 pub use grants::{GrantError, Grants, Restore, resolve};
 pub use jobs::{FileCommand, Jobs, Mounted, Running, StopJob};
 pub use lock::{WriteLock, Writing};
+pub use parameters::Places;
 pub use permissions::Before;
 pub use protocol::fits_apply;
-use protocol::{DATASET_VERSION, DISK_VERSION, SHARE_VERSION, SIGN_IN_VERSION, VERSION};
+use protocol::{
+    DATASET_VERSION, DISK_VERSION, PARAMETER_VERSION, SHARE_VERSION, SIGN_IN_VERSION, VERSION,
+};
 pub use protocol::{
-    DatasetOp, DatasetRequest, DiskRequest, Grant, MAX_REQUEST, Payload, Request, Response, Scope,
-    ShareOp, ShareRequest, SignInRequest, WithPassphrase, Write, fits,
+    DatasetOp, DatasetRequest, DiskRequest, Grant, MAX_REQUEST, ParameterOp, ParameterRequest,
+    Payload, Request, Response, Scope, ShareOp, ShareRequest, SignInRequest, WithPassphrase, Write,
+    fits,
 };
 pub use sign_in::Found;
 pub use socket::{
@@ -53,6 +59,7 @@ use zino_core::accounts::valid_account_name;
 use zino_core::acl::Permissions;
 use zino_core::change::Passphrase;
 use zino_core::dataset::{FileFacts, RestoreInput};
+use zino_core::parameter::{self, ModuleFiles};
 use zino_core::query::{self, Query, Run, Runner};
 use zino_core::reason::Reason;
 use zino_core::share::{self, Files, NfsServer};
@@ -148,6 +155,24 @@ pub trait Root: Send + Sync + 'static {
         args: Vec<String>,
         lock: &Writing,
     ) -> impl Future<Output = bool> + Send;
+    /// The directories of the running module and of Zino's file with parameters.
+    fn module_places(&self) -> Result<Places, Reason> {
+        Err(Reason::StatusFailed)
+    }
+    /// The files that tell and set the parameters of the ZFS module.
+    fn module_files(&self) -> impl Future<Output = ModuleFiles> + Send {
+        std::future::ready(ModuleFiles::default())
+    }
+    /// Give the running module one value. Only reading it back tells whether it took it.
+    fn write_parameter(
+        &self,
+        places: &Places,
+        name: String,
+        value: String,
+        lock: &Writing,
+    ) -> impl Future<Output = bool> + Send {
+        parameters::write(places, name, value, lock)
+    }
     /// Who may use the top directory of a mounted dataset.
     fn permissions(
         &self,
@@ -333,6 +358,15 @@ impl Root for System {
         host::write(Path::new(program), &args, None, lock.as_fd()).await
     }
 
+    fn module_places(&self) -> Result<Places, Reason> {
+        let configuration = Path::new(parameter::CONFIGURATION[0]);
+        Places::open(Path::new(parameter::DIRECTORY), configuration, 0)
+    }
+
+    async fn module_files(&self) -> ModuleFiles {
+        OpenZfs.module_files().await
+    }
+
     async fn permissions(&self, place: Mounted) -> Result<Permissions, Reason> {
         tokio::task::spawn_blocking(move || permissions::read(&place))
             .await
@@ -390,6 +424,7 @@ enum Incoming {
     Disk(DiskRequest),
     Share(ShareRequest),
     SignIn(SignInRequest),
+    Parameter(ParameterRequest),
 }
 
 impl Incoming {
@@ -401,6 +436,7 @@ impl Incoming {
             DISK_VERSION => serde_json::from_slice(line).map(Self::Disk),
             SHARE_VERSION => serde_json::from_slice(line).map(Self::Share),
             SIGN_IN_VERSION => serde_json::from_slice(line).map(Self::SignIn),
+            PARAMETER_VERSION => serde_json::from_slice(line).map(Self::Parameter),
             _ => return Err(Reason::UnsupportedVersion),
         }
         .map_err(|_| Reason::BadRequest)
@@ -417,6 +453,7 @@ impl Incoming {
             Self::Maintenance(request) => request.person.as_deref(),
             Self::Dataset(request) => request.person.as_deref(),
             Self::Share(request) => request.person.as_deref(),
+            Self::Parameter(request) => request.person.as_deref(),
             Self::Disk(_) | Self::SignIn(_) => None,
         }
     }
@@ -428,6 +465,7 @@ impl Incoming {
             Self::Disk(request) => request.reply_limit(),
             Self::Share(request) => request.reply_limit(),
             Self::SignIn(request) => request.reply_limit(),
+            Self::Parameter(request) => request.reply_limit(),
         }
     }
 
@@ -438,6 +476,7 @@ impl Incoming {
             Self::Dataset(request) => request.op.writes(),
             Self::Disk(_) | Self::SignIn(_) => false,
             Self::Share(request) => request.op.writes(),
+            Self::Parameter(request) => request.writes(),
         }
     }
 
@@ -480,6 +519,9 @@ impl Incoming {
             Self::Disk(request) => return disk::read(root, request).await,
             Self::Share(request) => {
                 return shares::shares(root, read_only, grants, request, caller).await;
+            }
+            Self::Parameter(request) => {
+                return parameters::parameters(root, read_only, grants, request, caller).await;
             }
             Self::Dataset(request) => request,
             // The socket answers these itself.

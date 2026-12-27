@@ -15,12 +15,13 @@ mod shares;
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
 use tokio::sync::Semaphore;
 
 use super::exports::Exports;
+use super::module::Module;
 use super::people;
 use super::samba::Samba;
 use metrics::smart;
@@ -33,7 +34,8 @@ use zino_core::reason::Reason;
 use zino_core::share::{Files, NfsServer, OWN_NFS_CONF, Servers};
 use zino_core::zpool::ReadError;
 use zino_helper::{
-    self as helper, Before, FileCommand, Found, Grants, Listen, Mounted, Root, Running, Writing,
+    self as helper, Before, FileCommand, Found, Grants, Listen, Mounted, Places, Root, Running,
+    Writing,
 };
 use zino_system::accounts::Account;
 use zino_system::pam::LoginError;
@@ -55,6 +57,8 @@ pub struct Nas {
     /// Held work on files that may end, and that has ended.
     may_end: Semaphore,
     has_ended: Semaphore,
+    /// In real files, made when something first reads them.
+    module: OnceLock<Mutex<Module>>,
 }
 
 struct State {
@@ -146,12 +150,13 @@ impl Runner for Nas {
         let state = self.state();
         match state.trouble.silent.contains(&query) {
             true => Run::Error(ReadError::CommandFailed),
+            false if query == Query::ParameterOptions => module::options(&self.module()),
             false => state.answer(&query),
         }
     }
 
     async fn module_files(&self) -> ModuleFiles {
-        module::files()
+        module::files(&self.module())
     }
 
     fn servers(&self) -> Servers {
@@ -203,7 +208,10 @@ impl Root for Nas {
     }
 
     async fn read(&self, query: Query) -> Run {
-        self.state().answer(&query)
+        match query {
+            Query::ParameterOptions => module::options(&self.module()),
+            query => self.state().answer(&query),
+        }
     }
 
     async fn share_files(&self) -> Files {
@@ -328,6 +336,24 @@ impl Root for Nas {
         smart(&path)
     }
 
+    fn module_places(&self) -> Result<Places, Reason> {
+        self.module().places()
+    }
+
+    async fn module_files(&self) -> ModuleFiles {
+        module::files(&self.module())
+    }
+
+    async fn write_parameter(
+        &self,
+        places: &Places,
+        name: String,
+        value: String,
+        _: &Writing,
+    ) -> bool {
+        self.module().set(places, &name, &value)
+    }
+
     async fn max_recordsize(&self) -> Option<u64> {
         Some(16 << 20)
     }
@@ -384,7 +410,8 @@ async fn start(
         grants: Grants::dataset(grant)
             .with_shares(true)
             .with_smb_users(true)
-            .with_people(true),
+            .with_people(true)
+            .with_parameters(true),
         sign_in: service,
     };
     let account = Account {
@@ -406,6 +433,11 @@ async fn start(
 }
 
 impl Nas {
+    pub fn module(&self) -> MutexGuard<'_, Module> {
+        let module = self.module.get_or_init(|| Mutex::new(module::module()));
+        module.lock().unwrap()
+    }
+
     /// With two more pools: `ids` and `rack`.
     pub fn with_drives() -> Self {
         let nas = Self::default();
@@ -526,6 +558,7 @@ impl Default for Nas {
             started: Instant::now(),
             may_end: Semaphore::new(0),
             has_ended: Semaphore::new(0),
+            module: OnceLock::new(),
         }
     }
 }

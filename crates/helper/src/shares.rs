@@ -91,10 +91,11 @@ pub(super) async fn granted(
     named.check(root).await.map(drop)
 }
 
-struct Failure {
-    reason: Reason,
-    /// The shares or clients that a server did not take.
-    refused: Vec<String>,
+/// Why a change did not happen, with every part that was not taken.
+pub(super) struct Failure {
+    pub(super) reason: Reason,
+    /// What a server or the module did not take.
+    pub(super) refused: Vec<String>,
 }
 
 impl From<Reason> for Failure {

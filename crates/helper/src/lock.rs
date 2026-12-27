@@ -1,6 +1,7 @@
 //! One native write at a time, across every helper on the host (ADR 0030).
 
 use std::fs::{File, OpenOptions, TryLockError};
+use std::io;
 use std::os::fd::{AsFd, BorrowedFd};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
@@ -47,6 +48,13 @@ impl WriteLock {
             Err(TryLockError::WouldBlock) => Err(Reason::Busy),
             Err(TryLockError::Error(_)) => Err(Reason::LockFailed),
         }
+    }
+}
+
+impl Writing {
+    /// The same lock for work that nobody may wait for any more.
+    pub(super) fn keep(&self) -> io::Result<Self> {
+        self.0.try_clone().map(Self)
     }
 }
 

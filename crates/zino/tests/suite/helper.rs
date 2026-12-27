@@ -5,6 +5,7 @@ mod create;
 mod keys;
 mod mountpoint;
 mod nfsd;
+mod parameters;
 mod people;
 mod property;
 mod reply;
@@ -257,7 +258,7 @@ async fn dataset_requests_never_fall_back_to_another_version_or_shape() {
             Reason::UnknownOperation,
         ),
         (
-            json!({"version": 6, "op": "scope"}),
+            json!({"version": 7, "op": "scope"}),
             Reason::UnsupportedVersion,
         ),
     ] {
@@ -292,7 +293,7 @@ async fn malformed_and_unknown_requests_run_nothing() {
     let mut hello_with_state = Request::hello();
     hello_with_state.expect = Some(running.clone());
     let mut future = Request::apply(Op::ScrubPause, "tank", running.clone());
-    future.version = 6;
+    future.version = 7;
     let mut unknown = Request::apply(Op::ScrubPause, "tank", running.clone());
     unknown.op = "zfs.destroy".into();
     let mut option = Request::apply(Op::ScrubPause, "-h", running.clone());

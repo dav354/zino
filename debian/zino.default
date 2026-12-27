@@ -8,4 +8,6 @@ SERVE_OPTIONS=
 # HELPER_OPTIONS=--datasets tank/media --datasets "backup/my data" --shares --smb-users
 # --restore, right after the datasets, copies files back from their snapshots. It is off by
 # default, because it reads and writes in every directory of these datasets as root.
+# --module-parameters, after all others, changes the parameters of the ZFS module. A wrong one can
+# keep the host from starting.
 HELPER_OPTIONS=

@@ -62,6 +62,16 @@ The helper SHALL write a changeable parameter to the running module first and SH
 - **WHEN** the module refuses one of several values
 - **THEN** the former running values return, no file changes and the result names the parameter
 
+#### Scenario: Works only while the module runs
+
+- **WHEN** the running module takes a word, such as `sse2` for `zfs_vdev_raidz_impl`, with which ZFS does not load
+- **THEN** the form names it without offering it, the helper refuses it, and if it runs already, undo brings it back
+
+#### Scenario: Nobody has tried it
+
+- **WHEN** Zino does not know whether ZFS loads with a word or text
+- **THEN** the review says so, and the change can be applied
+
 #### Scenario: Value with spaces
 
 - **WHEN** the operator saves a value of several words, such as that of `zio_taskq_read`

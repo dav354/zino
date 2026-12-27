@@ -3,6 +3,7 @@
 pub mod exports;
 pub mod helper;
 pub mod lab;
+pub mod module;
 pub mod nas;
 pub mod people;
 pub mod router;
