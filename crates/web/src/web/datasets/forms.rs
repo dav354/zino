@@ -366,8 +366,8 @@ pub(in crate::web) async fn preview_create<R: Runner, V: Verifier>(
 #[serde(deny_unknown_fields)]
 pub(in crate::web) struct SnapshotForm {
     dataset: String,
-    #[serde(default)]
-    name: String,
+    /// Without one the form proposes a name.
+    name: Option<String>,
     #[serde(default, deserialize_with = "checkbox")]
     recursive: bool,
 }
@@ -389,7 +389,11 @@ async fn take<R: Runner, V: Verifier>(
     refusal: Option<Refusal>,
 ) -> Response {
     let place = ("", "Take snapshot");
-    let values = (form.dataset.as_str(), form.name.as_str(), form.recursive);
+    let name = match &form.name {
+        Some(name) => name.clone(),
+        None => preview::snapshot_name(&app.runner, &form.dataset).await,
+    };
+    let values = (form.dataset.as_str(), name.as_str(), form.recursive);
     app.form(
         &session.visit,
         place,
@@ -404,7 +408,8 @@ pub(in crate::web) async fn preview_snapshot<R: Runner, V: Verifier>(
     session: WriteSession,
     ValidForm(form): ValidForm<SnapshotForm>,
 ) -> Response {
-    let planned = preview::snapshot(&app.runner, &form.dataset, form.recursive, &form.name).await;
+    let name = form.name.as_deref().unwrap_or_default();
+    let planned = preview::snapshot(&app.runner, &form.dataset, form.recursive, name).await;
     match prepare(&app.runner, planned.map(Work::Snapshot)).await {
         Ok(planned) => present(&app, &session, &form.dataset, planned, None, None, None).await,
         Err(refusal) => take(&app, &session, &form, Some(refusal)).await,

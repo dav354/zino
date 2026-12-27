@@ -3,6 +3,8 @@
 //! Native changes use fresh unprivileged readings. File restore uses a scoped
 //! helper reading because `serve` cannot see the snapshot's files.
 
+use std::time::SystemTime;
+
 pub use property::properties;
 pub(crate) use property::{display, readable, settable, shown, unsupported};
 
@@ -31,6 +33,7 @@ use zino_core::query::{Query, Runner, ZFS, ZPOOL};
 use zino_core::reason::Reason;
 use zino_core::zpool::ReadError;
 use zino_helper::{DatasetOp, DatasetRequest, Grant, WithPassphrase};
+use zino_system::clock;
 
 /// What a preview shows before anything runs.
 pub struct Preview {
@@ -393,6 +396,32 @@ pub async fn snapshot(
         ));
     }
     Ok(plan)
+}
+
+/// A new name for a snapshot of `dataset`, after the clock of the host. A name with a time also
+/// becomes a former version on Windows.
+pub(crate) async fn snapshot_name(runner: &impl Runner, dataset: &str) -> String {
+    let Some(now) = clock::local(SystemTime::now()) else {
+        return String::new();
+    };
+    let clock::Local {
+        year,
+        month,
+        day,
+        hour,
+        minute,
+    } = now;
+    let name = format!("manual-{year}-{month:02}-{day:02}-{hour:02}{minute:02}");
+    let query = Query::Snapshots(dataset.into());
+    // The review checks the name again, so an unreadable list hides nothing here.
+    let existing = dataset::snapshots(runner.run(query).await.capture(), dataset, false);
+    let existing = existing.unwrap_or_default();
+    let more = (2..).map(|n| format!("{name}-{n}"));
+    let free = |name: &String| !existing.contains_key(&format!("{dataset}@{name}"));
+    std::iter::once(name.clone())
+        .chain(more)
+        .find(free)
+        .unwrap_or_default()
 }
 
 pub use zino_core::change::PropertyAction as Action;

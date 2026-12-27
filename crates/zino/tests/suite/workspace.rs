@@ -131,6 +131,32 @@ impl Site {
 }
 
 #[tokio::test]
+async fn a_snapshot_starts_with_a_free_name_from_the_clock() {
+    let site = Site::open().await;
+    let address = "/changes/snapshot?dataset=demo-media/downloads";
+    let proposed = async || {
+        let (_, form) = site.get(address).await;
+        let name = form.split(r#"name="name""#).nth(1).unwrap();
+        name.split('"').nth(1).unwrap().to_owned()
+    };
+    // The minute may end while the test runs.
+    for _ in 0..3 {
+        let name = proposed().await;
+        let time = name.strip_prefix("manual-").unwrap();
+        let digits = |part: &str| part.bytes().all(|b| b.is_ascii_digit());
+        assert!(time.split('-').take(4).all(digits), "{name}");
+        let taken = format!("snapshot -- demo-media/downloads@{name}");
+        assert!(site.nas.by_hand(&taken), "{taken}");
+        let next = proposed().await;
+        assert_ne!(next, name);
+        if next == format!("{name}-2") {
+            return;
+        }
+    }
+    panic!("no name got a number");
+}
+
+#[tokio::test]
 async fn a_clone_that_loses_the_protection_of_its_source_is_reviewed_with_a_warning() {
     let site = Site::open().await;
     for command in [
