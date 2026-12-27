@@ -529,7 +529,8 @@ pub enum Payload {
     Restored(u64),
     Job(Option<Job>),
     /// The exports, shares or settings that a server did not take, values that the module did
-    /// not, or commands for a schedule that did not work or were left out.
+    /// not, commands for a schedule that did not work or were left out, or what a loaded key left
+    /// unmounted or unshared.
     Refused(Vec<String>),
     NfsServer(NfsServer),
     Connections(BTreeSet<Connection>),

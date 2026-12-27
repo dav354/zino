@@ -196,7 +196,7 @@ pub(crate) fn reason(reason: Reason, kind: Kind) -> &'static str {
             "OpenZFS refused the operation. The key and mount state did not change. Check the passphrase or whether the filesystem is busy."
         }
         (Reason::KeyPartlyApplied, _) => {
-            "Only part of the key operation completed. Check whether the filesystem is mounted and whether its key is loaded before retrying."
+            "Only part of the key operation completed. Check whether the key is loaded and what is mounted. While the key is loaded, `zfs mount NAME` as root mounts a filesystem."
         }
         (Reason::Busy, _) => {
             "An earlier native command is still running, perhaps from before the helper was restarted. Nothing ran. Check that change's result before trying again."
@@ -234,7 +234,7 @@ pub(crate) fn reason(reason: Reason, kind: Kind) -> &'static str {
             "Cleanup could not be verified. Check the original and the copy, their mountpoints and read-only state."
         }
         (Reason::NotShared, Key) => {
-            "The filesystem is unlocked and mounted, but OpenZFS could not share it. Run zfs share for it."
+            "Everything is unlocked and mounted, but OpenZFS could not share it all. `zfs share NAME` as root shares a filesystem."
         }
         (Reason::NotShared, _) => {
             "The dataset is in its place, but OpenZFS could not share it again. Run zfs share for it."

@@ -165,6 +165,8 @@ zfs load-key -- tank/media/private
 zfs change-key -o keyformat=passphrase -o keylocation=prompt -- tank/media/private
 zfs unload-key -- tank/media/private
 zfs load-key -- tank/media/private
+zfs unload-key -- tank/media/private
+zfs load-key -- tank/media/private
 zfs load-key -L file://validated -- tank/media/key-file
 zfs unload-key -- tank/media/private
 zfs load-key -- tank/media/private

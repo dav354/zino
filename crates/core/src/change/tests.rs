@@ -349,3 +349,81 @@ fn a_key_stays_loaded_while_another_mounted_filesystem_needs_it() {
         assert_eq!(plan.is_ok(), planned, "{case}");
     }
 }
+
+#[test]
+fn a_loaded_key_mounts_what_it_can_and_says_why_not() {
+    let place = |guid, mountpoint: &str, canmount: &str| {
+        let mut key = keyed(PHOTOS, "unavailable", false);
+        key.guid = guid;
+        let mount = key.mount.as_mut().unwrap();
+        (mount.mountpoint, mount.canmount) = (mountpoint.into(), canmount.into());
+        key
+    };
+    let volume = KeyState {
+        mount: None,
+        ..place(9, "", "")
+    };
+    let states = BTreeMap::from([
+        (PHOTOS.to_owned(), place(1, "/mnt/photos", "noauto")),
+        ("tank/media/a".into(), place(2, "/mnt/photos/z/in", "on")),
+        (
+            "tank/media/photos/z".into(),
+            place(3, "/mnt/photos/z", "on"),
+        ),
+        (
+            "tank/media/photos/late".into(),
+            place(4, "/mnt/l", "noauto"),
+        ),
+        ("tank/media/photos/old".into(), place(5, "legacy", "on")),
+        ("tank/media/photos/etc".into(), place(6, "/etc", "on")),
+        ("tank/media/0".into(), place(7, "/mnt/photos", "on")),
+        ("tank/media/photos/vm".into(), volume),
+    ]);
+    let plan = KeyPlan::inspect(&states, PHOTOS, KeyAction::Load, "tank").unwrap();
+    let names: Vec<_> = plan.mounts().into_iter().map(|(name, _)| name).collect();
+    assert_eq!(names, [PHOTOS, "tank/media/photos/z", "tank/media/a"]);
+    let stays: BTreeMap<_, _> = plan
+        .unlocked()
+        .into_iter()
+        .filter_map(|(name, mount)| Some((name, mount.err()?)))
+        .collect();
+    let expected = BTreeMap::from([
+        ("tank/media/photos/late", Unmounted::Canmount("noauto")),
+        ("tank/media/photos/old", Unmounted::NoPath("legacy")),
+        ("tank/media/photos/etc", Unmounted::System("/etc")),
+        ("tank/media/0", Unmounted::Hidden(PHOTOS)),
+        ("tank/media/photos/vm", Unmounted::Volume),
+    ]);
+    assert_eq!(stays, expected);
+    // Nothing is mounted for the other two.
+    let mut open = states.clone();
+    for key in open.values_mut() {
+        key.status = "available".into();
+    }
+    for action in [KeyAction::Unload, KeyAction::Change] {
+        let plan = KeyPlan::inspect(&open, PHOTOS, action, "tank").unwrap();
+        assert!(plan.mounts().is_empty() && plan.unlocked().is_empty());
+    }
+}
+
+#[test]
+fn a_key_in_use_names_the_commands_that_free_it() {
+    let at = |root: &str, path: &str, shared| {
+        let mut key = keyed(root, "available", true);
+        let mount = key.mount.as_mut().unwrap();
+        (mount.mountpoint, mount.shared) = (path.into(), shared);
+        key
+    };
+    let states = BTreeMap::from([
+        (PHOTOS.to_owned(), at(PHOTOS, "/mnt/photos", true)),
+        ("tank/my clone".into(), at(PHOTOS, "/mnt/photos/a", false)),
+        (
+            "tank/media/photos/b".into(),
+            at(PHOTOS, "/mnt/photos/a/b", false),
+        ),
+        ("tank/media/photos/old".into(), at(PHOTOS, "legacy", false)),
+    ]);
+    let why = KeyPlan::inspect(&states, PHOTOS, KeyAction::Unload, "tank").unwrap_err();
+    let commands = "`umount tank/media/photos/old`, `zfs unmount tank/media/photos/b`, `zfs unmount 'tank/my clone'`, `zfs unmount tank/media/photos`.";
+    assert!(why.ends_with(commands), "{why}");
+}

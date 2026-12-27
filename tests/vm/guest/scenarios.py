@@ -465,6 +465,24 @@ class Keys(Granted):
         run("zfs snapshot tank/media/key-file@shared")
         run("zfs clone tank/media/key-file@shared tank/outside")
 
+    # A clone that is mounted inside the filesystem it comes from, and one that stays unmounted.
+    def step_family(self):
+        inner = "tank/media/private/inner"
+        run(f"zfs create {inner}")
+        run("zfs create -u -o canmount=noauto tank/media/private/late")
+        run(f"zfs snapshot {inner}@clone")
+        place = f"-o mountpoint={MEDIA}/private/inner/clone"
+        run(f"zfs clone {place} {inner}@clone tank/media/clone")
+
+    def step_unmount_family(self):
+        run("zfs unmount tank/media/clone")
+        run("zfs unmount tank/media/private/inner")
+
+    def step_family_gone(self):
+        run("zfs destroy tank/media/clone")
+        run("zfs destroy tank/media/private/late")
+        run("zfs destroy -r tank/media/private/inner")
+
     def step_no_mount(self):
         run("zfs set canmount=off tank/media/private")
 

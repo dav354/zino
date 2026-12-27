@@ -1,7 +1,9 @@
 //! Key changes run up to two commands; each can fail, and the state can change in between.
 
 use super::*;
-use crate::common::helper::{ENCRYPTED, Step, key_query, key_reading, key_request, set_passphrase};
+use crate::common::helper::{
+    ENCRYPTED, Step, key_member, key_query, key_reading, key_request, set_passphrase,
+};
 use serde_json::Value;
 
 const PASSPHRASE: &str = "fixture-not-a-real-key";
@@ -214,6 +216,9 @@ async fn an_unlocked_filesystem_is_shared_again() {
         let body = serde_json::to_vec(&request).unwrap();
         let response = helper::handle(&root, false, &granted(Some(&media())), &body).await;
         assert_eq!(response.reason, reason);
+        let left = Payload::Refused(vec![ENCRYPTED.into()]);
+        let payload = reason.map_or(Payload::None, |_| left);
+        assert_eq!(response.payload, payload);
         assert_eq!(ran(&root), ["load-key", "mount", "share"]);
     }
 }
@@ -281,4 +286,198 @@ async fn a_client_that_leaves_stops_the_next_key_step() {
         assert!(log.contains(&expected), "{log}");
         assert_eq!(ran(&root), commands, "{log}");
     }
+}
+
+const INNER: &str = "tank/media/photos/2026";
+const DEEP: &str = "tank/media/photos/2026/raw";
+const CLONE: &str = "tank/media/clone";
+
+/// A locked root with filesystems that use its key, one of them mounted inside the clone although
+/// its name sorts first, and three that stay unmounted.
+fn family() -> (Fake, Value) {
+    let root = Fake::inventory(&["idle"]);
+    let mut doc = key_reading(&root, "prompt", "on");
+    for (name, guid, place) in [
+        (CLONE, "9001", ["/srv/a", "on", "off"]),
+        (INNER, "9002", ["/srv/a/2026", "on", "on"]),
+        (DEEP, "9003", ["/srv/a/2026/raw", "on", "off"]),
+        ("tank/media/photos/off", "9004", ["/srv/off", "off", "off"]),
+        ("tank/media/photos/etc", "9005", ["/etc/x", "on", "off"]),
+        ("tank/media/photos/none", "9006", ["none", "on", "off"]),
+    ] {
+        key_member(&mut doc, name, guid, place);
+    }
+    root.set(key_query(), reading(&doc));
+    (root, doc)
+}
+
+/// The key of everything is there.
+fn unlock(doc: &mut Value) {
+    let datasets = doc["datasets"].as_object_mut().unwrap();
+    for record in datasets.values_mut() {
+        let props = &mut record["properties"];
+        if props["encryptionroot"]["value"] == ENCRYPTED {
+            props["keystatus"]["value"] = json!("available");
+        }
+    }
+}
+
+fn mount(doc: &mut Value, name: &str) {
+    set_source(doc, name, "mounted", "yes", "NONE", "-");
+}
+
+/// Whether a command succeeds, and what the host looks like after it.
+type After<'a> = (bool, &'a dyn Fn(&mut Value));
+
+/// Load the key over the socket, while the reading changes with each command as `edits` say.
+async fn load(edits: &[After<'_>]) -> (Response, Vec<Vec<String>>) {
+    let (root, mut doc) = family();
+    let mut request = key_request(&doc, "load");
+    set_passphrase(&mut request, PASSPHRASE);
+    for (ok, edit) in edits {
+        edit(&mut doc);
+        root.steps.lock().unwrap().push_back(Step {
+            ok: *ok,
+            readings: vec![(key_query(), reading(&doc))],
+            meanwhile: None,
+        });
+    }
+    let (mut client, server) = tokio::net::UnixStream::pair().unwrap();
+    let line = format!("{request}\n");
+    tokio::io::AsyncWriteExt::write_all(&mut client, line.as_bytes())
+        .await
+        .unwrap();
+    let scratch = Scratch::new();
+    let listen = Listen {
+        grants: Grants::dataset(media()),
+        ..scratch.listen(own_uid())
+    };
+    helper::answer(&root, &listen, server).await.unwrap();
+    let mut answer = Vec::new();
+    tokio::io::AsyncReadExt::read_to_end(&mut client, &mut answer)
+        .await
+        .unwrap();
+    (serde_json::from_slice(&answer).unwrap(), root.commands())
+}
+
+#[tokio::test]
+async fn a_loaded_key_mounts_everything_that_it_unlocks() {
+    let steps: [After<'_>; 6] = [
+        (true, &unlock),
+        (true, &|doc| mount(doc, ENCRYPTED)),
+        (true, &|doc| mount(doc, CLONE)),
+        (true, &|doc| mount(doc, INNER)),
+        (true, &|doc| mount(doc, DEEP)),
+        (true, &|_| {}),
+    ];
+    let (response, ran) = load(&steps).await;
+    assert_eq!(response.reason, None);
+    let expected = [
+        ["load-key", "--", ENCRYPTED],
+        ["mount", "--", ENCRYPTED],
+        ["mount", "--", CLONE],
+        ["mount", "--", INNER],
+        ["mount", "--", DEEP],
+        ["share", "--", INNER],
+    ];
+    assert_eq!(ran, expected);
+}
+
+#[tokio::test]
+async fn a_mount_that_fails_ends_it_and_names_what_is_left() {
+    type Edit = fn(&mut Value);
+    let left = [CLONE, INNER, DEEP];
+    let replaced: Edit = |doc| {
+        mount(doc, ENCRYPTED);
+        set_source(doc, CLONE, "guid", "77", "NONE", "-");
+    };
+    let moved: Edit = |doc| {
+        mount(doc, ENCRYPTED);
+        set_source(doc, CLONE, "mountpoint", "/srv/b", "LOCAL", "-");
+    };
+    let rekeyed: Edit = |doc| {
+        mount(doc, ENCRYPTED);
+        set_source(doc, CLONE, "encryptionroot", CLONE, "NONE", "-");
+    };
+    let regranted: Edit = |doc| {
+        mount(doc, ENCRYPTED);
+        replace_grant(doc);
+    };
+    let both = ["load-key", "mount"];
+    for (case, second, third, reason, ran) in [
+        (
+            "another filesystem",
+            replaced,
+            None,
+            Reason::KeyPartlyApplied,
+            &both[..],
+        ),
+        (
+            "another place",
+            moved,
+            None,
+            Reason::KeyPartlyApplied,
+            &both,
+        ),
+        (
+            "another key",
+            rekeyed,
+            None,
+            Reason::KeyPartlyApplied,
+            &both,
+        ),
+        (
+            "another grant",
+            regranted,
+            None,
+            Reason::KeyPartlyApplied,
+            &both,
+        ),
+        (
+            "a failure",
+            (|doc| mount(doc, ENCRYPTED)) as Edit,
+            Some((false, unchanged as Edit)),
+            Reason::KeyPartlyApplied,
+            &["load-key", "mount", "mount"],
+        ),
+        (
+            "a mount that nobody sees",
+            |doc| mount(doc, ENCRYPTED),
+            Some((true, unchanged as Edit)),
+            Reason::Unverified,
+            &["load-key", "mount", "mount"],
+        ),
+    ] {
+        let mut steps: Vec<After<'_>> = vec![(true, &unlock), (true, &second)];
+        if let Some((ok, edit)) = &third {
+            steps.push((*ok, edit));
+        }
+        let (response, commands) = load(&steps).await;
+        assert_eq!(response.reason, Some(reason), "{case}");
+        let names = left.map(str::to_owned).to_vec();
+        assert_eq!(response.payload, Payload::Refused(names), "{case}");
+        let commands: Vec<_> = commands.iter().map(|command| command[0].as_str()).collect();
+        assert_eq!(commands, ran, "{case}");
+    }
+}
+
+#[test]
+fn what_a_load_leaves_is_believed_only_for_the_reviewed_mounts() {
+    let (_, doc) = family();
+    let request: DatasetRequest = serde_json::from_value(key_request(&doc, "load")).unwrap();
+    let evidence = |reason, name: &str| {
+        let left = Payload::Refused(vec![name.into()]);
+        helper::Operation::evidence(
+            &request,
+            Response {
+                read_only: false,
+                reason,
+                payload: left,
+            },
+        )
+    };
+    let failed = Some(Reason::KeyPartlyApplied);
+    assert!(evidence(failed, INNER).is_some());
+    assert!(evidence(failed, "tank/media/photos/off").is_none());
+    assert!(evidence(None, INNER).is_none());
 }

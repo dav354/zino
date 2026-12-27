@@ -216,6 +216,11 @@ impl Operation for DatasetRequest {
                     && review.plan.file.supported()
                     && review.available_bytes >= review.plan.file.bytes
             }
+            (DatasetOp::Key(op), Payload::Refused(left)) => {
+                let mounts = op.plan.mounts();
+                let known = |name: &String| mounts.iter().any(|(mounted, _)| mounted == name);
+                !ok && left.iter().all(known)
+            }
             (DatasetOp::Files(work), Payload::Job(Some(job))) => ok && &job.work == work,
             (DatasetOp::Restore(plan), Payload::Restored(bytes)) => ok && plan.file.bytes == *bytes,
             _ => false,

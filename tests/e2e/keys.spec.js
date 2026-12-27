@@ -119,6 +119,42 @@ test("passphrases and key files unlock, change and stay out of the page", async 
   await apply(page, changed);
   await expect(page.locator("h1")).toHaveText(`Done: load key on ${name}`);
 
+  // One key for several filesystems, one of them mounted inside another.
+  const [inner, clone, late] = [
+    `${name}/inner`,
+    "tank/media/clone",
+    `${name}/late`,
+  ];
+  const family = step("family");
+  expect(state(family, clone).root).toBe(name);
+  await previewKey(page, name, "unload");
+  await expect(page.getByRole("alert")).toContainText(
+    `in this order: \`zfs unmount ${clone}\`, \`zfs unmount ${inner}\`.`,
+  );
+  step("unmount-family");
+  await previewKey(page, name, "unload");
+  await apply(page);
+  await expect(page.locator("h1")).toHaveText(`Done: unload key on ${name}`);
+  await previewKey(page, name, "load");
+  await expect(page.locator("[data-command]")).toHaveText(
+    new RegExp(`mount -- ${name}\\n.*mount -- ${inner}\\n.*mount -- ${clone}$`),
+  );
+  await expect(page.locator("ul[data-state]")).toContainText(
+    `${late}: stays unmounted, because canmount is noauto`,
+  );
+  await apply(page, changed);
+  await expect(page.locator("h1")).toHaveText(`Done: load key on ${name}`);
+  const open = step("observe");
+  for (const each of [name, inner, clone])
+    expect(state(open, each).mounted).toBe("yes");
+  expect(state(open, clone).key).toBe("available");
+  expect(state(open, late)).toEqual({
+    ...state(family, late),
+    key: "available",
+    mounted: "no",
+  });
+  step("family-gone");
+
   const file = "tank/media/key-file";
   const fileState = {
     ...loaded,

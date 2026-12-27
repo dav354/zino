@@ -689,8 +689,26 @@ pub fn key_reading(root: &Fake, location: &str, canmount: &str) -> serde_json::V
 
 /// A request to change the key of [`ENCRYPTED`] as `reading` shows it, without a passphrase.
 pub fn key_request(reading: &serde_json::Value, action: &str) -> serde_json::Value {
-    let props = &reading["datasets"][ENCRYPTED]["properties"];
-    let value = |key: &str| props[key]["value"].as_str().unwrap();
+    let datasets = reading["datasets"].as_object().unwrap();
+    let of = |name: &str, key: &str| {
+        let value = &datasets[name]["properties"][key]["value"];
+        value.as_str().unwrap().to_owned()
+    };
+    let mount = |name: &str| {
+        serde_json::json!({
+            "mounted": of(name, "mounted") == "yes",
+            "mountpoint": of(name, "mountpoint"),
+            "canmount": of(name, "canmount"),
+            "shared": of(name, "sharenfs") != "off",
+        })
+    };
+    let member = |name: &&String| *name != ENCRYPTED && of(name, "encryptionroot") == ENCRYPTED;
+    let members = datasets.keys().filter(member).map(|name| {
+        let guid: u64 = of(name, "guid").parse().unwrap();
+        serde_json::json!({"name": name, "guid": guid, "mount": mount(name)})
+    });
+    let members: Vec<_> = members.collect();
+    let value = |key: &str| of(ENCRYPTED, key);
     serde_json::json!({
         "version": 2,
         "grant": media(),
@@ -703,16 +721,32 @@ pub fn key_request(reading: &serde_json::Value, action: &str) -> serde_json::Val
                 "format": value("keyformat"),
                 "location": value("keylocation"),
                 "status": value("keystatus"),
-                "mount": {
-                    "mounted": value("mounted") == "yes",
-                    "mountpoint": value("mountpoint"),
-                    "canmount": value("canmount"),
-                    "shared": false,
-                },
+                "mount": mount(ENCRYPTED),
             },
-            "members": [],
+            "members": members,
         }}},
     })
+}
+
+/// Another filesystem that uses the key of [`ENCRYPTED`].
+pub fn key_member(
+    reading: &mut serde_json::Value,
+    name: &str,
+    guid: &str,
+    [mountpoint, canmount, sharenfs]: [&str; 3],
+) {
+    let mut record = reading["datasets"][ENCRYPTED].clone();
+    record["name"] = name.into();
+    for (key, value) in [
+        ("guid", guid),
+        ("mountpoint", mountpoint),
+        ("canmount", canmount),
+        ("sharenfs", sharenfs),
+        ("mounted", "no"),
+    ] {
+        record["properties"][key]["value"] = value.into();
+    }
+    reading["datasets"][name] = record;
 }
 
 /// Add a passphrase to a [`key_request`] the way `serve` sends it.

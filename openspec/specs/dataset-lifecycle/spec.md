@@ -187,6 +187,21 @@ The explorer SHALL create passphrase-encrypted filesystems and load, unload and 
 - **WHEN** the operator unloads the key of an unused encryption root and later loads it with the passphrase
 - **THEN** the filesystem is unmounted and locked in between, and mounted again afterwards
 
+#### Scenario: Load a key that several filesystems use
+
+- **WHEN** the operator loads the key of an encryption root whose descendants or clones use it too
+- **THEN** the review lists what is mounted where and what stays unmounted and why, and the helper mounts those with `canmount=on` and a mountpoint outside the directories of the system, each checked again before its mount and a filesystem before those inside it
+
+#### Scenario: A mount fails after the key is loaded
+
+- **WHEN** one of these filesystems cannot be mounted, was replaced meanwhile or the grant changed
+- **THEN** nothing further is mounted, and the result names every filesystem that is left
+
+#### Scenario: Unload a key in use
+
+- **WHEN** other mounted filesystems use the key or lie inside the filesystem that would be unmounted
+- **THEN** no plan is issued, and the refusal names the command that unmounts each of them, innermost first
+
 #### Scenario: Filesystem that does not mount
 
 - **WHEN** the operator loads the key of an encryption root with `canmount=off`

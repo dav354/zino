@@ -1,5 +1,5 @@
 use crate::common::helper::{
-    ENCRYPTED as ROOT, key_query, key_reading, key_request, set_passphrase,
+    ENCRYPTED as ROOT, Step, key_member, key_query, key_reading, key_request, set_passphrase,
 };
 
 use super::*;
@@ -43,6 +43,7 @@ async fn encrypted_creation_accepts_a_passphrase_only_at_apply() {
         let (status, page) = lab.post("/changes/create", Some(&cookie), form).await;
         assert_eq!(status, StatusCode::OK, "{page}");
         assert!(page.contains(r#"name="repeat_passphrase""#));
+        assert!(page.contains("After every restart of the host the filesystem stays locked"));
         assert!(!page.contains("current-password"));
         let body = format!("plan={}{suffix}", plan_id(&page));
         let (status, page) = lab.post("/changes/apply", Some(&cookie), &body).await;
@@ -70,7 +71,7 @@ async fn helper_refuses_changed_key_location_and_checks_loaded_key() {
     set_keys(&lab, &reading);
     let (status, review) = load_preview(&lab, &cookie).await;
     assert_eq!(status, StatusCode::OK, "{review}");
-    assert!(review.contains("key loaded (no mount)"));
+    assert!(review.contains("key loaded, no mount, because canmount is off"));
     assert!(review.contains("Review: load key on tank/media/photos"));
     assert!(review.contains(r#"autocomplete="current-password""#));
     assert!(!review.contains("minlength"));
@@ -110,7 +111,7 @@ async fn a_replaced_grant_after_loading_does_not_mount_the_root() {
     set_keys(&lab, &reading);
     let (status, review) = load_preview(&lab, &cookie).await;
     assert_eq!(status, StatusCode::OK, "{review}");
-    assert!(review.contains("key loaded and filesystem mounted"));
+    assert!(review.contains("key loaded, mounted at /mnt/media/photos"));
     set_source(&mut reading, ROOT, "keystatus", "available", "NONE", "-");
     set_source(&mut reading, "tank/media", "guid", "424242", "NONE", "-");
     lab.root.after(
@@ -158,6 +159,8 @@ async fn key_changes_refuse_members_outside_the_grant_and_path_overrides() {
     assert!(page.contains("outside the helper&#39;s grant"), "{page}");
     assert!(!page.contains(r#"name="plan""#));
     let mut request = key_request(&reading, "load");
+    // As if nobody had seen the clone.
+    request["op"]["key"]["plan"]["members"] = json!([]);
     let answer = zino_helper::handle(
         &*lab.root,
         false,
@@ -215,18 +218,23 @@ async fn a_key_review_shows_every_command_and_its_effect() {
     let lab = start(Helper::Granting(Some(media())));
     let cookie = session(&lab.router).await;
     for (canmount, shared, commands, effect) in [
-        ("off", "off", "load-key -- NAME", "key loaded (no mount)"),
+        (
+            "off",
+            "off",
+            "load-key -- NAME",
+            "key loaded, no mount, because canmount is off",
+        ),
         (
             "on",
             "off",
             "load-key -- NAME\nmount -- NAME",
-            "key loaded and filesystem mounted",
+            "key loaded, mounted at /mnt/media/photos",
         ),
         (
             "on",
             "on",
             "load-key -- NAME\nmount -- NAME\nshare -- NAME",
-            "key loaded, filesystem mounted and shared",
+            "key loaded, mounted at /mnt/media/photos and shared",
         ),
     ] {
         let mut reading = key_reading(&lab.root, "prompt", canmount);
@@ -239,4 +247,55 @@ async fn a_key_review_shows_every_command_and_its_effect() {
         assert_eq!(shown.trim().replace("/usr/sbin/zfs ", ""), commands);
         assert!(review.contains(effect), "{review}");
     }
+}
+
+#[tokio::test]
+async fn a_load_mounts_what_uses_the_key_and_the_page_says_what_is_left() {
+    let lab = start(Helper::Granting(Some(media())));
+    let cookie = session(&lab.router).await;
+    let mut reading = key_reading(&lab.root, "prompt", "on");
+    let (inner, off) = ("tank/media/photos/2026", "tank/media/photos/off");
+    key_member(
+        &mut reading,
+        inner,
+        "9002",
+        ["/tank/photos/2026", "on", "off"],
+    );
+    key_member(&mut reading, off, "9004", ["/tank/off", "noauto", "off"]);
+    set_keys(&lab, &reading);
+    let (_, review) = load_preview(&lab, &cookie).await;
+    let shown = review.split("<pre data-command>").nth(1).unwrap();
+    let shown = shown.split("</pre>").next().unwrap();
+    let commands = format!("load-key -- {ROOT}\nmount -- {ROOT}\nmount -- {inner}");
+    assert_eq!(shown.trim().replace("/usr/sbin/zfs ", ""), commands);
+    for line in [
+        format!("{inner}: mounted at /tank/photos/2026"),
+        format!("{off}: stays unmounted, because canmount is noauto"),
+    ] {
+        assert!(review.contains(&line), "{line}: {review}");
+    }
+    let all = [ROOT, inner, off];
+    let steps = [
+        (&all[..], "keystatus", "available", true),
+        (&[ROOT], "mounted", "yes", true),
+        (&[], "mounted", "yes", false),
+    ];
+    for (names, property, value, ok) in steps {
+        for name in names {
+            set_source(&mut reading, name, property, value, "NONE", "-");
+        }
+        let now = common::ok(&serde_json::to_vec(&reading).unwrap());
+        lab.root.steps.lock().unwrap().push_back(Step {
+            ok,
+            readings: vec![(key_query(), now)],
+            meanwhile: None,
+        });
+    }
+    let form = format!("plan={}&passphrase={FIXTURE_PASSPHRASE}", plan_id(&review));
+    let (status, page) = lab.post("/changes/apply", Some(&cookie), &form).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(reason(&page), "key_partly_applied");
+    assert!(page.contains("`zfs mount NAME` as root"), "{page}");
+    assert!(page.contains(&format!("<li>{inner}</li>")), "{page}");
+    assert!(!page.contains(&format!("<li>{ROOT}</li>")) && !page.contains(off));
 }
