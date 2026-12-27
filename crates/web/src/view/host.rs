@@ -7,10 +7,10 @@ use axum::response::Response;
 use super::field::{Choice, Problem, listed};
 use super::nav::{Branch, nav};
 use super::{Frame, Step, href, page, unreadable};
-use crate::web::parameters::RISK;
+use crate::messages::PARAMETER_RISK;
 use zino_core::discovery::Discovery;
 use zino_core::format::{iec, percent};
-use zino_core::parameter::change::{ARC_MAX, ARC_MIN, NO_START};
+use zino_core::parameter::change::{ARC_MAX, ARC_MIN, Changes, NO_START};
 use zino_core::parameter::{Limits, Module, Parameter, Source, number};
 
 #[derive(Template)]
@@ -19,6 +19,7 @@ struct Host<'a> {
     frame: Frame<'a>,
     nav: Vec<Branch>,
     notes: Vec<String>,
+    draft: Vec<Drafted>,
     limits: Vec<Limit>,
     rows: Vec<Row>,
     search: &'a str,
@@ -34,6 +35,26 @@ struct Limit {
     size: String,
     share: Option<String>,
     row: Row,
+}
+
+/// A change that nobody applied yet.
+pub(crate) struct Drafted {
+    name: String,
+    running: String,
+    wanted: String,
+}
+
+pub(crate) fn drafted(module: &Module, changes: Changes) -> Vec<Drafted> {
+    let drafted = |(name, value): (String, Option<String>)| Drafted {
+        running: module
+            .parameter(&name)
+            .and_then(Parameter::current)
+            .unwrap_or("unknown")
+            .into(),
+        wanted: value.unwrap_or("Reset".into()),
+        name,
+    };
+    changes.into_iter().map(drafted).collect()
 }
 
 struct Row {
@@ -119,8 +140,7 @@ fn limit(
     label: &'static str,
     of: fn(&Limits) -> u64,
 ) -> Option<Limit> {
-    let all = module.parameters.as_ref().ok()?;
-    let parameter = all.iter().find(|parameter| parameter.name == name)?;
+    let parameter = module.parameter(name)?;
     let used = module.limits.as_ref().ok().map(of);
     let memory = module.memory();
     let asked = parameter.current().and_then(number);
@@ -150,6 +170,7 @@ pub(crate) fn host(
     frame: Frame<'_>,
     module: &Module,
     search: &str,
+    draft: Vec<Drafted>,
     change: Result<(), String>,
 ) -> Response {
     let notes = [
@@ -182,6 +203,7 @@ pub(crate) fn host(
         &Host {
             nav: nav(found, None, false),
             notes: notes.collect(),
+            draft,
             limits: limits.into_iter().flatten().collect(),
             count: format!("{matching} of {}", rows.len()),
             rows,
@@ -276,7 +298,7 @@ pub(crate) fn change(
         nav: nav(found, None, false),
         step: Some(Step::Configure),
         form,
-        risk: RISK,
+        risk: PARAMETER_RISK,
         frame,
     };
     page(status, &page_data)

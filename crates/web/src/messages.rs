@@ -15,6 +15,10 @@ use zino_core::reason::Reason;
 use zino_core::task::Outcome;
 use zino_core::zpool::ReadError;
 
+/// For every parameter except the limits of the ARC.
+pub(crate) const PARAMETER_RISK: &str =
+    "A wrong value can slow the host down or keep it from starting.";
+
 /// Which kind of operation a message is about; some reasons read differently per kind.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {

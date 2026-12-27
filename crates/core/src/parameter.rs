@@ -130,6 +130,11 @@ pub struct Module {
 }
 
 impl Module {
+    pub fn parameter(&self, name: &str) -> Option<&Parameter> {
+        let mut all = self.parameters.iter().flatten();
+        all.find(|parameter| parameter.name == name)
+    }
+
     /// The memory that ZFS sees, if it says so.
     pub fn memory(&self) -> Option<u64> {
         self.limits.as_ref().ok()?.memory

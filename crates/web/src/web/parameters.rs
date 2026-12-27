@@ -9,7 +9,7 @@ use serde::Deserialize;
 
 use super::auth::WriteSession;
 use super::{App, ValidForm, Verifier, Visit, checkbox};
-use crate::messages::{Kind, problem};
+use crate::messages::{Kind, PARAMETER_RISK, problem};
 use crate::preview::{Refusal, Refused, refuse};
 use crate::view::host::{self as view, ArcForm, ParameterForm, share};
 use crate::view::{Outcome, Step};
@@ -23,9 +23,6 @@ use zino_core::parameter::change::{
 use zino_core::parameter::{self, DIRECTORY, Module, Parameter, Source};
 use zino_core::query::Runner;
 use zino_helper::Payload;
-
-/// For every parameter except the limits of the ARC.
-pub(crate) const RISK: &str = "A wrong value can slow the host down or keep it from starting.";
 
 impl<R: Runner, V: Verifier> App<R, V> {
     /// Why no parameter of `module` can change, as text for a page.
@@ -77,8 +74,7 @@ impl<R: Runner, V: Verifier> Ask<'_, R, V> {
         module: &'m Module,
         name: &str,
     ) -> Result<&'m Parameter, Response> {
-        let all = module.parameters.iter().flatten();
-        let refusal = match all.into_iter().find(|parameter| parameter.name == name) {
+        let refusal = match module.parameter(name) {
             None => refuse(
                 Refused::NotFound,
                 "The module has no such parameter. Nothing was planned.".into(),
@@ -110,14 +106,14 @@ impl<R: Runner, V: Verifier> Ask<'_, R, V> {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct NameQuery {
+pub(super) struct Name {
     name: String,
 }
 
 pub(super) async fn form<R: Runner, V: Verifier>(
     State(app): State<Arc<App<R, V>>>,
     session: WriteSession,
-    ValidForm(NameQuery { name }): ValidForm<NameQuery>,
+    ValidForm(Name { name }): ValidForm<Name>,
 ) -> Result<Response, Response> {
     let ask = asking(&app, &session, &name);
     let module = ask.module().await?;
@@ -189,8 +185,7 @@ pub(super) async fn save<R: Runner, V: Verifier>(
 
 /// The limit as the form first shows it, exact and with its unit. Empty is up to ZFS.
 fn limit<R: Runner, V: Verifier>(app: &App<R, V>, module: &Module, name: &str) -> String {
-    let mut all = module.parameters.iter().flatten();
-    let Some(parameter) = all.find(|parameter| parameter.name == name) else {
+    let Some(parameter) = module.parameter(name) else {
         return String::new();
     };
     let value = match app.parameters.wanted().remove(name) {
@@ -289,8 +284,7 @@ fn wanted_limit(module: &Module, name: &str, text: &str) -> Result<Option<String
         };
     }
     let own = module.own().unwrap_or_default();
-    let mut all = module.parameters.iter().flatten();
-    let saved = all.find(|p| p.name == name).and_then(|p| p.saved.as_ref());
+    let saved = module.parameter(name).and_then(|p| p.saved.as_ref());
     match saved.and_then(|saved| saved.source.as_ref()) {
         Some(source) if !own.contains_key(name) => refused(format!(
             "{} sets {name}, which Zino leaves alone. Enter 0 to let ZFS choose after a restart.",
@@ -376,7 +370,7 @@ async fn review_draft<R: Runner, V: Verifier>(
     outcome.message = Some("The helper first gives the values to the running module. It saves them only if the module takes all of them, otherwise the former values return.".into());
     let mut warnings = doubtful(plan);
     if plan.steps.iter().any(|step| !is_limit(&step.name)) {
-        warnings.insert(0, RISK.into());
+        warnings.insert(0, PARAMETER_RISK.into());
     }
     outcome.warning = (!warnings.is_empty()).then(|| warnings.join(" "));
     let difference = difference(plan);
@@ -401,6 +395,16 @@ async fn review_draft<R: Runner, V: Verifier>(
     Ok(app.outcome(&session.visit, StatusCode::OK, outcome).await)
 }
 
+/// Take one change out of the draft, whatever became of its parameter.
+pub(super) async fn remove<R: Runner, V: Verifier>(
+    State(app): State<Arc<App<R, V>>>,
+    _session: WriteSession,
+    ValidForm(Name { name }): ValidForm<Name>,
+) -> Response {
+    app.parameters.remove(&name);
+    Redirect::to("/host").into_response()
+}
+
 fn is_limit(name: &str) -> bool {
     [ARC_MAX, ARC_MIN].contains(&name)
 }
@@ -421,6 +425,56 @@ fn difference(plan: &ParameterPlan) -> String {
     [removed, lines("+", &after, &before)].concat().join("\n")
 }
 
+/// A value, and for a limit of the ARC also its size.
+fn sized(name: &str, value: &str, memory: Option<u64>) -> String {
+    let size = value.parse().ok().filter(|bytes| *bytes > 0);
+    let size = size.filter(|_| is_limit(name)).map(|bytes| {
+        let share = share(bytes, memory).map(|share| format!(", {share}"));
+        format!(" ({}{})", iec(bytes), share.unwrap_or_default())
+    });
+    format!("{value}{}", size.unwrap_or_default())
+}
+
+/// The old and the new value of one parameter, for its result and its task.
+fn replaced(step: &Changed, memory: Option<u64>) -> String {
+    let (name, current) = (&step.name, step.current());
+    let sized = |value: &str| sized(name, value, memory);
+    let next = step.next.as_ref().map(|next| sized(&next.value));
+    match &step.value {
+        Some(value) if value == current => format!("{name}: {}, now saved", sized(value)),
+        Some(value) => {
+            let later = if step.changeable {
+                ""
+            } else {
+                " after a restart"
+            };
+            format!("{name}: {} → {}{later}", sized(current), sized(value))
+        }
+        None => format!(
+            "{name}: {} → {} after a restart",
+            sized(current),
+            next.unwrap_or("the default of ZFS".into())
+        ),
+    }
+}
+
+/// What the task is called: the first changes, each shortened, and how many follow.
+fn task(plan: &ParameterPlan) -> String {
+    const SHOWN: usize = 3;
+    let short = |step| {
+        let text = replaced(step, None);
+        match text.char_indices().nth(100) {
+            Some((end, _)) => format!("{}…", &text[..end]),
+            None => text,
+        }
+    };
+    let mut names: Vec<_> = plan.steps.iter().take(SHOWN).map(short).collect();
+    if let Some(more) = plan.steps.len().checked_sub(SHOWN).filter(|more| *more > 0) {
+        names.push(format!("{more} more"));
+    }
+    names.join(", ")
+}
+
 /// What happens to one parameter, now and at the next start.
 fn effect(step: &Changed, memory: Option<u64>) -> String {
     let (name, current) = (&step.name, step.current());
@@ -431,12 +485,7 @@ fn effect(step: &Changed, memory: Option<u64>) -> String {
         };
         return format!("{name}: {current} stays until a restart. After that, {next} counts.");
     };
-    let size = value.parse().ok().filter(|bytes| *bytes > 0);
-    let size = size.filter(|_| is_limit(name)).map(|bytes| {
-        let share = share(bytes, memory).map(|share| format!(", {share}"));
-        format!(" ({}{})", iec(bytes), share.unwrap_or_default())
-    });
-    let new = format!("{value}{}", size.unwrap_or_default());
+    let new = sized(name, value, memory);
     let mut text = match (step.changeable, value == current) {
         (true, true) => format!("{name}: {new}, as it runs already"),
         (true, false) => format!("{name}: {new} instead of {current}, at once"),
@@ -543,7 +592,8 @@ async fn run<R: Runner, V: Verifier>(
         return review_draft(&app, &session, Some(Problem::Changed(None))).await;
     }
     let (label, target) = ("change parameters", "ZFS module");
-    let operation = app.hub.begin(label, target, visit.name(), None);
+    let task = format!("{label}: {}", task(&reviewed.plan));
+    let operation = app.hub.begin(&task, target, visit.name(), None);
     let mut applied =
         workflow::apply(&reviewed, &app.runner, &session.socket, visit.name(), None).await;
     let result = applied.result.as_ref();
@@ -572,14 +622,16 @@ async fn run<R: Runner, V: Verifier>(
     });
     let warnings = doubtful(&reviewed.plan);
     outcome.warning = (!warnings.is_empty()).then(|| warnings.join(" "));
-    if steps.iter().any(|step| is_limit(&step.name)) {
-        outcome.state_title = "ARC limits in use";
-        if let Ok(limits) = parameter::observe(&app.runner).await.limits {
-            outcome.state = vec![
-                format!("Maximum: {}", iec(limits.max)),
-                format!("Minimum: {}", iec(limits.min)),
-            ];
-        }
+    let memory = reviewed.plan.limits.memory;
+    outcome.state_title = "Changed";
+    outcome.state = steps.iter().map(|step| replaced(step, memory)).collect();
+    if steps.iter().any(|step| is_limit(&step.name))
+        && let Ok(limits) = parameter::observe(&app.runner).await.limits
+    {
+        outcome.state.extend([
+            format!("Maximum: {} in use", iec(limits.max)),
+            format!("Minimum: {} in use", iec(limits.min)),
+        ]);
     }
     Ok(app.outcome(visit, StatusCode::OK, outcome).await)
 }

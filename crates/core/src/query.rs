@@ -58,8 +58,7 @@ pub enum Query {
     VolumeBlockSize(String),
     /// A clone's origin, bound to its GUID.
     Origin(String),
-    /// The properties a reviewed change may set, with their sources.
-    /// The settable properties of every dataset.
+    /// The properties of every dataset that a reviewed change may set, with their sources.
     Settable,
     /// Those of one dataset, which stays fast on a host with thousands of them.
     SettableOf(String),

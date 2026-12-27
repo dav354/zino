@@ -12,7 +12,7 @@ use crate::preview;
 use crate::view::dataset::Tab;
 use crate::view::{self, Frame};
 use crate::workflow;
-use zino_core::parameter;
+use zino_core::parameter::{self, change::Changes};
 use zino_core::query::{Query, Runner, read_history};
 use zino_core::schedule::Schedules;
 use zino_system::host::About;
@@ -79,7 +79,19 @@ async fn live_page<R: Runner, V: Verifier>(
         Target::Host(search) => {
             let module = parameter::observe(&app.runner).await;
             let change = app.parameter_note(&visit, &module).await;
-            view::host::host(&found, frame("Host".into()), &module, &search, change)
+            let draft = match visit.may_change() {
+                Ok(()) => app.parameters.wanted(),
+                Err(_) => Changes::new(),
+            };
+            let draft = view::host::drafted(&module, draft);
+            view::host::host(
+                &found,
+                frame("Host".into()),
+                &module,
+                &search,
+                draft,
+                change,
+            )
         }
         Target::Accounts => app.accounts(&visit, &found, frame("Accounts".into())).await,
         Target::Pool(name) => {

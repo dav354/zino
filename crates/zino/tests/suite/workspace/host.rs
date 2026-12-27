@@ -253,6 +253,50 @@ async fn limits_of_the_arc_are_fields_with_a_unit() {
 }
 
 #[tokio::test]
+async fn one_change_leaves_the_draft_and_the_task_names_the_others() {
+    let site = Site::open().await;
+    site.wanted("name=zfs_txg_timeout&value=15").await;
+    site.wanted("name=zfs_txg_history&value=50").await;
+    let (_, page) = site.get("/host").await;
+    let drafted = row(&page, "draft", "zfs_txg_history");
+    assert!(drafted.contains("50") && drafted.contains(r#"action="/host/remove""#));
+    let (status, _) = site.post("/host/remove", "name=zfs_txg_history").await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    let (_, page) = site.get("/host").await;
+    assert_eq!(
+        row(&page, "draft", "zfs_txg_timeout").matches("15").count(),
+        1
+    );
+    // A parameter that a new module lacks can leave it as well.
+    let path = site.nas.module().parameter("zfs_txg_timeout");
+    std::fs::remove_file(&path).unwrap();
+    let (_, page) = site.get("/host").await;
+    assert!(row(&page, "draft", "zfs_txg_timeout").contains("unknown"));
+    site.post("/host/remove", "name=zfs_txg_timeout").await;
+    assert!(!site.waiting().await);
+    std::fs::write(path, "5\n").unwrap();
+
+    let names = [
+        "zfs_txg_timeout",
+        "zfs_txg_history",
+        "metaslab_aliquot",
+        "zfs_scrub_after_expand",
+    ];
+    for name in names {
+        let (_, page) = site.wanted(&format!("name={name}&value=1")).await;
+        assert!(page.contains("draft"), "{page}");
+    }
+    let (status, done) = site.applied().await;
+    assert_eq!(status, StatusCode::OK, "{done}");
+    assert!(done.contains("<li>zfs_txg_timeout: 5 → 1</li>"), "{done}");
+    let (_, tasks) = site.get("/tasks").await;
+    assert!(
+        tasks.contains("zfs_txg_timeout: 5 → 1") || tasks.contains("1 more"),
+        "{tasks}"
+    );
+}
+
+#[tokio::test]
 async fn a_share_of_the_memory_is_saved_in_bytes() {
     let site = Site::open().await;
     let (_, form) = site.get("/host/arc").await;

@@ -513,6 +513,7 @@ pub fn router<R: Runner, V: Verifier>(app: Arc<App<R, V>>) -> Router {
             get(parameters::arc_form::<R, V>).post(parameters::save_arc::<R, V>),
         )
         .route("/host/review", post(parameters::review::<R, V>))
+        .route("/host/remove", post(parameters::remove::<R, V>))
         .route("/host/discard", post(parameters::discard::<R, V>))
         .route("/host/apply", post(parameters::apply::<R, V>))
         .route("/shares", get(shares_page::<R, V>))

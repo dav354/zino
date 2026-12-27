@@ -18,7 +18,39 @@
 </div>
 {% for note in notes %}
 <p role="alert">{{ note }}</p>
-{% endfor %} {% if !limits.is_empty() %}
+{% endfor %} {% if !draft.is_empty() %}
+<h2>Draft</h2>
+<table data-section="draft">
+  <thead>
+    <tr>
+      <th>Parameter</th>
+      <th>Running value</th>
+      <th>In the draft</th>
+      <th></th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for change in draft %}
+    <tr data-parameter="{{ change.name }}">
+      <td>{{ change.name }}</td>
+      <td>{{ change.running }}</td>
+      <td>{{ change.wanted }}</td>
+      <td>
+        <form method="post" action="/host/remove">
+          <input type="hidden" name="name" value="{{ change.name }}" />
+          <button
+            type="submit"
+            aria-label="Remove {{ change.name }} from the draft"
+          >
+            Remove
+          </button>
+        </form>
+      </td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endif %} {% if !limits.is_empty() %}
 <h2>ARC limits</h2>
 <table data-sortable data-section="arc">
   <thead>

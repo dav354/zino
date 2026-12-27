@@ -39,7 +39,26 @@ test("a value goes through the form, the draft and the review", async ({
   await link.click();
   await dialog.getByLabel("Value").fill(before);
   await button("Save in the draft").click();
-  await applied();
+  await close();
+  // One change can leave the draft, and the others stay.
+  const drafted = page.locator('[data-section="draft"] tbody tr');
+  await page.goto("/host/change?name=zfs_txg_timeout");
+  await page.getByLabel("Value").fill("7");
+  await page.getByRole("button", { name: "Save in the draft" }).click();
+  await page.goto("/host");
+  await expect(drafted).toHaveCount(2);
+  await page
+    .getByRole("button", { name: "Remove zfs_txg_timeout from the draft" })
+    .click();
+  await expect(drafted).toHaveCount(1);
+  await expect(drafted).toContainText("zfs_txg_history");
+  await draft.getByRole("button", { name: "Review" }).click();
+  await button("Apply").click();
+  await expect(dialog.locator("ul[data-state]")).toContainText(
+    `zfs_txg_history: 50 → ${before}`,
+  );
+  await close();
+  await expect(draft).toHaveCount(0);
   await link.click();
   await button("Reset").click();
   await applied();
