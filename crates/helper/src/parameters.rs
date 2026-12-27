@@ -24,7 +24,7 @@ use zino_core::zpool::ReadError;
 
 /// After this time nothing new starts and the way back begins. It leaves the rest of the 60 seconds
 /// that a stopped helper waits for running answers.
-const BUDGET: Duration = Duration::from_secs(20);
+pub(super) const BUDGET: Duration = Duration::from_secs(20);
 /// `modprobe` skips it: it is hidden and does not end in `.conf`.
 const NEW: &CStr = c".zino.conf.new";
 /// Longer than any parameter that the kernel shows.
@@ -287,12 +287,6 @@ pub(super) async fn parameters(
     }
     match request.op {
         ParameterOp::MayChange => Response::done(Payload::None),
-        ParameterOp::Change(plan) => match change(root, &plan, caller).await {
-            Ok(()) => Response::done(Payload::None),
-            Err(Failure { reason, refused }) if refused.is_empty() => Response::refused(reason),
-            Err(Failure { reason, refused }) => {
-                Response::answer(Some(reason), Payload::Refused(refused))
-            }
-        },
+        ParameterOp::Change(plan) => change(root, &plan, caller).await.into(),
     }
 }

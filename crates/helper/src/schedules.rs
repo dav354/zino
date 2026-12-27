@@ -1,18 +1,13 @@
 //! Timers for scrub and TRIM, version 7 of the protocol (ADR 0006).
 
-use std::time::Duration;
-
 use tokio::time::Instant;
 
 use super::datasets::Caller;
+use super::parameters::BUDGET;
 use super::shares::Failure;
 use super::{Grants, Payload, Reason, Response, Root, ScheduleOp, ScheduleRequest, Writing};
 use zino_core::query::{Query, SYSTEMCTL};
 use zino_core::schedule::timer::{Found, Readings, Refused, Step, TimerPlan, query};
-
-/// After this time no further step starts. It leaves the rest of the 60 seconds that a stopped
-/// helper waits for running answers.
-const BUDGET: Duration = Duration::from_secs(20);
 
 /// Everything a plan is built from, as root sees it.
 async fn read(root: &impl Root, pool: &str) -> Result<Readings, Refused> {
@@ -96,12 +91,6 @@ pub(super) async fn schedules(
     }
     match request.op {
         ScheduleOp::MayChange => Response::done(Payload::None),
-        ScheduleOp::Timer(plan) => match timer(root, &plan, caller).await {
-            Ok(()) => Response::done(Payload::None),
-            Err(Failure { reason, refused }) if refused.is_empty() => Response::refused(reason),
-            Err(Failure { reason, refused }) => {
-                Response::answer(Some(reason), Payload::Refused(refused))
-            }
-        },
+        ScheduleOp::Timer(plan) => timer(root, &plan, caller).await.into(),
     }
 }

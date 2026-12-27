@@ -51,12 +51,6 @@ pub(super) async fn shares(
         return Response::refused(Reason::ReadOnly);
     }
     let done = |()| Payload::None;
-    let shared = |result: Result<(), Failure>| match result {
-        Ok(()) => Response::done(Payload::None),
-        Err(Failure { reason, refused }) => {
-            Response::answer(Some(reason), Payload::Refused(refused))
-        }
-    };
     match request.op {
         ShareOp::Scope => super::datasets::scope(root, grants).await,
         ShareOp::Connections => Response::of(connections(root).await.map(Payload::Connections)),
@@ -70,14 +64,14 @@ pub(super) async fn shares(
         ShareOp::Directory(plan) => {
             Response::of(directory(root, grants, &plan, caller).await.map(done))
         }
-        ShareOp::Exports(plan) => shared(exports(root, grants, &plan, caller).await),
+        ShareOp::Exports(plan) => exports(root, grants, &plan, caller).await.into(),
         ShareOp::NfsServer => match root.nfs_server().await {
             Ok(server) => Response::done(Payload::NfsServer(server)),
             Err(_) => Response::refused(Reason::StatusFailed),
         },
-        ShareOp::NfsSettings(plan) => shared(nfs_settings(root, &plan, caller).await),
+        ShareOp::NfsSettings(plan) => nfs_settings(root, &plan, caller).await.into(),
         ShareOp::RestartNfs(plan) => Response::of(restart_nfs(root, &plan, caller).await.map(done)),
-        ShareOp::Samba(plan) => shared(samba(root, grants, &plan, caller).await),
+        ShareOp::Samba(plan) => samba(root, grants, &plan, caller).await.into(),
     }
 }
 
@@ -94,7 +88,7 @@ pub(super) async fn granted(
 /// Why a change did not happen, with every part that was not taken.
 pub(super) struct Failure {
     pub(super) reason: Reason,
-    /// What a server or the module did not take.
+    /// What a server or the module did not take, or what a loaded key left unmounted.
     pub(super) refused: Vec<String>,
 }
 
@@ -103,6 +97,18 @@ impl From<Reason> for Failure {
         Self {
             reason,
             refused: Vec::new(),
+        }
+    }
+}
+
+impl From<Result<(), Failure>> for Response {
+    fn from(result: Result<(), Failure>) -> Self {
+        match result {
+            Ok(()) => Self::done(Payload::None),
+            Err(Failure { reason, refused }) if refused.is_empty() => Self::refused(reason),
+            Err(Failure { reason, refused }) => {
+                Self::answer(Some(reason), Payload::Refused(refused))
+            }
         }
     }
 }
