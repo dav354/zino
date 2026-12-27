@@ -394,7 +394,11 @@ async fn a_free_time_is_shown_with_its_runs_before_it_is_set() {
     let (_, page) = site.post("/schedules/timer/check", form).await;
     assert!(page.contains(r#"value="Sat 03:00""#) && page.contains("03:00:00 UTC</li>"));
 
+    let back = r#"data-close href="/schedules">Cancel"#;
+    assert!(page.contains(back), "{page}");
+
     let (_, page) = review(&site, "scrub", "demo-backup", "Sat%2003:00").await;
+    assert!(page.contains(back), "{page}");
     for part in [
         "03:00:00 UTC</li>",
         "/etc/systemd/system/zfs-scrub-monthly@demo-backup.timer.d/zino.conf",

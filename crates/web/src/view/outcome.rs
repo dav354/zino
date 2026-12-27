@@ -219,7 +219,10 @@ pub(crate) fn outcome(
 ) -> Response {
     let (selected, back_href) = match &outcome.dataset {
         Some(dataset) => (dataset.as_str(), href("/datasets/", dataset)),
-        None if outcome.pool.is_empty() => ("", outcome.home.into()),
+        // A page of its own leads back there, for a pool as well.
+        None if outcome.pool.is_empty() || outcome.home != "/" => {
+            (outcome.pool.as_str(), outcome.home.into())
+        }
         None => (outcome.pool.as_str(), href("/pools/", &outcome.pool)),
     };
     frame.path = back_href.clone();
