@@ -508,6 +508,7 @@ pub fn explain(error: ReadError) -> &'static str {
             "The JSON output version is not one Zino has been tested with."
         }
         ReadError::TimedOut => "The query took longer than 10 seconds and was stopped.",
+        ReadError::Pending => "It still runs. Load the page again to see it.",
         ReadError::Truncated => "The output exceeded the 4 MiB limit.",
         ReadError::InvalidOutput => "The output could not be decoded.",
         ReadError::InconsistentIdentity => {

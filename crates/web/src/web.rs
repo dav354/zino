@@ -51,8 +51,9 @@ use zino_core::parameter;
 use zino_core::query::Runner;
 use zino_core::reason::Reason;
 use zino_core::schedule::timer::TimerPlan;
-use zino_core::schedule::{self, Present, Schedules};
+use zino_core::schedule::{self, Gap, Present, Schedules};
 use zino_core::share::{self, Shares};
+use zino_core::zpool::ReadError;
 use zino_helper::MAX_REQUEST;
 use zino_system::accounts::Account;
 use zino_system::host;
@@ -150,6 +151,9 @@ pub struct App<R, V> {
     /// What the dashboard asked last, when that began, and the turn to ask.
     sources: Mutex<Option<(Instant, Arc<Sources>)>>,
     asking: tokio::sync::Mutex<()>,
+    /// The same two for what maintains the host.
+    schedules: tokio::sync::Mutex<Option<(Instant, Schedules)>>,
+    last_schedules: Mutex<Option<(Instant, Schedules)>>,
     hub: Arc<Hub>,
     metrics: Arc<Metrics>,
     reader: Arc<dyn Reader>,
@@ -225,6 +229,8 @@ impl<R: Runner, V: Verifier> App<R, V> {
             last: Mutex::new(None),
             sources: Mutex::default(),
             asking: tokio::sync::Mutex::default(),
+            schedules: tokio::sync::Mutex::new(None),
+            last_schedules: Mutex::new(None),
             hub: Arc::new(Hub::default()),
             metrics: Arc::new(Metrics::default()),
             reader,
@@ -401,17 +407,52 @@ impl<R: Runner, V: Verifier> App<R, V> {
         )
     }
 
-    /// The snapshots of a dataset and what depends on them.
+    /// What maintains the host by itself. Like [`Self::read`] it waits only until [`PATIENCE`]
+    /// ends; then the last reading counts, with a gap that says so.
     async fn schedules(self: &Arc<Self>, found: &Discovery) -> Schedules {
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default();
-        let mut found = schedule::observe(&self.runner, &Present::new(found), now.as_secs()).await;
-        self.fresh_tasks().await;
+        let (app, present) = (self.clone(), Present::new(found));
+        let reading = tokio::spawn(async move { app.schedules_now(&present).await });
+        let reading = tokio::time::timeout(PATIENCE, reading);
+        let mut found = match future::join(reading, self.fresh_tasks()).await.0 {
+            Ok(Ok(found)) => found,
+            _ => {
+                let last = locked(&self.last_schedules).clone();
+                let last = last.filter(|(completed, _)| completed.elapsed() < RECENT);
+                let mut found = last.map(|(_, found)| found).unwrap_or_default();
+                found.gaps.push(Gap {
+                    what: "the current schedules",
+                    error: ReadError::Pending,
+                });
+                found
+            }
+        };
         found.compare(&self.hub.tasks().0);
         found
     }
 
+    /// One round of every query about schedules, shared by all who ask meanwhile.
+    async fn schedules_now(&self, present: &Present) -> Schedules {
+        let mut last = self.schedules.lock().await;
+        if let Some((completed, found)) = last.as_ref()
+            && completed.elapsed() < live::BUSY
+        {
+            return found.clone();
+        }
+        let now = SystemTime::now().duration_since(UNIX_EPOCH);
+        let now = now.unwrap_or_default().as_secs();
+        let found = schedule::observe(&self.runner, present, now).await;
+        *last = Some((Instant::now(), found.clone()));
+        locked(&self.last_schedules).clone_from(&last);
+        found
+    }
+
+    /// The next page must not show the schedules from before a change.
+    async fn forget_schedules(&self) {
+        *self.schedules.lock().await = None;
+        *locked(&self.last_schedules) = None;
+    }
+
+    /// The snapshots of a dataset and what depends on them.
     async fn selection(&self, found: &Discovery, dataset: &str) -> Selection {
         let (snapshots, dependencies) = future::join(
             observe_snapshots(&self.runner, &found.datasets, dataset),

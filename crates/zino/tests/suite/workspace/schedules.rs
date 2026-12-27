@@ -1,5 +1,7 @@
 //! What maintains the invented NAS by itself.
 
+use std::time::{Duration, Instant};
+
 use axum::http::StatusCode;
 
 use super::Site;
@@ -139,6 +141,36 @@ async fn a_failed_reading_claims_nothing() {
         );
         assert!(!page.contains("data-lacking"), "{path}");
     }
+}
+
+#[tokio::test]
+async fn a_host_that_hangs_is_asked_once_and_delays_no_page() {
+    let site = Site::open().await;
+    let (_, page) = site.get("/schedules").await;
+    one(&page, "usb-disk.timer");
+    tokio::time::sleep(Duration::from_millis(2100)).await;
+    site.nas.trouble(Trouble {
+        slow: Some((Query::ScheduleTimes, Duration::from_secs(8))),
+        ..Trouble::default()
+    });
+    let started = Instant::now();
+    let pages = ["/schedules", "/pools/demo-backup", "/api/v1/schedules"];
+    let [list, pool, api] = futures_util::future::join_all(pages.map(|path| site.get(path)))
+        .await
+        .try_into()
+        .unwrap();
+    assert!(started.elapsed() < Duration::from_secs(6));
+    assert_eq!(site.nas.slow_asked(), 1);
+    // The last reading stays, and every page says that it is one.
+    one(&list.1, "usb-disk.timer");
+    for page in [&list.1, &pool.1] {
+        assert!(
+            page.contains("Could not read the current schedules: pending."),
+            "{page}"
+        );
+    }
+    assert!(!pool.1.contains("data-lacking"));
+    assert!(api.1.contains(r#""error":"pending""#), "{}", api.1);
 }
 
 /// Review `when` for the scrub or TRIM of a pool.

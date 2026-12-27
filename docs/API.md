@@ -31,7 +31,7 @@ On `GET /api/v1/events`, replace the whole list on `snapshot`, upsert by `id` on
 - `work` is `scrub`, `trim`, `snapshots`, `pruning` or `self_tests`. `target` names a pool, a dataset with `recursive`, which is `null` if unclear, all `datasets` `without` some, or `disks`. `source` is a systemd `timer` or a `file`.
 - `last` and `next` are `null` where nothing tells them. For a job of cron, `last` is what the pool records, whoever started it. `missing` marks a pool or dataset that is not there.
 - `state` is `running`, `succeeded`, `failed`, `paused`, `cancelled`, `found_errors` with their number in `errors`, `late`, `skipped`, `waiting` for one that has never run, or `stopped` for an enabled timer that does not run. Without evidence it says why: `forgotten` after a restart, `unproven` if a later scan replaced the result in the pool, `no_journal`, `no_record` for cron, `no_proof` for sanoid and `in_disk_log` for self-tests.
-- `gaps` names what could not be read. Then schedules may be missing.
+- `gaps` names what could not be read. Then schedules may be missing. The error `pending` means that the host took too long and the last reading is shown.
 
 ## Metrics
 

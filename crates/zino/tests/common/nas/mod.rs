@@ -56,6 +56,8 @@ const MIB: u64 = 1 << 20;
 
 pub struct Nas {
     state: Mutex<State>,
+    /// How often the slow query was asked.
+    slow: AtomicUsize,
     /// How often a disk was read.
     smart: AtomicUsize,
     started: Instant,
@@ -108,6 +110,8 @@ pub struct Trouble {
     pub physical_rewrite: bool,
     /// Queries without an answer.
     pub silent: Vec<Query>,
+    /// One that takes this long.
+    pub slow: Option<(Query, Duration)>,
     /// Neither Samba nor the NFS server is installed.
     pub no_servers: bool,
 }
@@ -155,6 +159,11 @@ struct Snapshot {
 
 impl Runner for Nas {
     async fn run(&self, query: Query) -> Run {
+        let slow = self.state().trouble.slow.clone();
+        if let Some((_, time)) = slow.filter(|(slow, _)| *slow == query) {
+            self.slow.fetch_add(1, Ordering::Relaxed);
+            tokio::time::sleep(time).await;
+        }
         let state = self.state();
         match state.trouble.silent.contains(&query) {
             true => Run::Error(ReadError::CommandFailed),
@@ -579,6 +588,10 @@ impl Nas {
         state.people = people::change(users, groups, program, &args);
     }
 
+    pub fn slow_asked(&self) -> usize {
+        self.slow.load(Ordering::Relaxed)
+    }
+
     /// Zino's drop-in for a timer.
     pub fn own_timer(&self, timer: &str) -> std::path::PathBuf {
         self.state().units.own(timer)
@@ -639,6 +652,7 @@ impl Default for Nas {
         seed(&mut state);
         Self {
             state: Mutex::new(state),
+            slow: AtomicUsize::new(0),
             smart: AtomicUsize::new(0),
             started: Instant::now(),
             may_end: Semaphore::new(0),

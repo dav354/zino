@@ -403,6 +403,7 @@ async fn run<R: Runner, V: Verifier>(
     };
     let operation = app.hub.begin(label, &plan.pool, person, None);
     let mut applied = workflow::apply(&plan, &app.runner, &session.socket, person, None).await;
+    app.forget_schedules().await;
     let result = applied.result.as_ref();
     let (state, note) = problem::outcome(result, Kind::Schedules, &plan.pool, app.start());
     operation.finish(state, note);
