@@ -2,9 +2,9 @@
 
 use std::time::{Duration, Instant};
 
-use axum::http::StatusCode;
+use axum::http::{Method, StatusCode};
 
-use super::Site;
+use super::{DIALOG, Site, htmx};
 use crate::common::nas::Trouble;
 use zino_core::query::Query;
 
@@ -279,6 +279,21 @@ async fn one_menu_offers_what_a_pool_can_have() {
     assert!(
         form.contains(r#"value="monthly""#) && form.contains("Next runs of"),
         "{form}"
+    );
+}
+
+#[tokio::test]
+async fn a_new_pool_can_be_chosen_at_once() {
+    let site = Site::open().await;
+    site.get("/schedules").await;
+    site.nas.plug_in_drives();
+    tokio::time::sleep(Duration::from_millis(2100)).await;
+    let (uri, cookie) = ("/schedules/timer?work=scrub", Some(&site.cookie[..]));
+    let dialog = htmx(&site.router, Method::GET, uri, cookie, DIALOG, "").await;
+    assert!(
+        dialog.body.contains(r#"<option value="rack">"#),
+        "{}",
+        dialog.body
     );
 }
 

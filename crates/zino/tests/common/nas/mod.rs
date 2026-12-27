@@ -532,6 +532,11 @@ impl Nas {
         nas
     }
 
+    /// The same two arrive while Zino runs.
+    pub fn plug_in_drives(&self) {
+        self.state().drives = true;
+    }
+
     pub fn smart_reads(&self) -> usize {
         self.smart.load(Ordering::Relaxed)
     }

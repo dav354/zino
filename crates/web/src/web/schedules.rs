@@ -97,7 +97,8 @@ impl<R: Runner, V: Verifier> Ask<'_, R, V> {
     }
 
     async fn which_pool(&self) -> Response {
-        self.app.fresh_tasks().await;
+        // A dialog shows the last reading, but a new pool can be chosen at once.
+        futures_util::future::join(self.app.read(), self.app.fresh_tasks()).await;
         let facts = self.app.hub.facts();
         let place = ("/schedules", view::heading(self.job));
         let visit = &self.session.visit;
