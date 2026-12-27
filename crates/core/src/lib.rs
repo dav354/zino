@@ -7,6 +7,7 @@ pub mod dataset;
 pub mod discovery;
 pub mod format;
 pub mod maintenance;
+pub mod parameter;
 #[cfg(test)]
 mod proptests;
 pub mod query;

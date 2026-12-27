@@ -8,6 +8,7 @@ use std::future::Future;
 use futures_util::future::join;
 
 use crate::acl::Permissions;
+use crate::parameter::ModuleFiles;
 use crate::share::{Files, Servers};
 use crate::task::{self, Entry};
 use crate::zpool::{Capture, PoolSummary, ReadError, parse_pools};
@@ -31,6 +32,8 @@ pub const TESTPARM: &str = "/usr/bin/testparm";
 pub const SYSTEMCTL: &str = "/usr/bin/systemctl";
 const JOURNALCTL: &str = "/usr/bin/journalctl";
 pub const JOURNAL_FIELDS: &str = "--output-fields=MESSAGE,UNIT,MESSAGE_ID,_UID,_PID";
+const MODINFO: &str = "/usr/sbin/modinfo";
+const MODPROBE: &str = "/usr/sbin/modprobe";
 const DATASET_COLUMNS: &str = "name,guid,type,used,available,referenced,mounted,mountpoint,volsize";
 const DATASET_PROPERTIES: &str = "guid,compression,quota,encryption,keystatus";
 const DEPENDENCIES: &str = "guid,origin,clones,userrefs,usedbysnapshots,usedbydataset,usedbychildren,usedbyrefreservation,encryptionroot";
@@ -108,6 +111,10 @@ pub enum Query {
         target: String,
         recursive: bool,
     },
+    /// What the parameters of the ZFS module mean.
+    ParameterMeanings,
+    /// The options that `modprobe` would load the ZFS module with. It loads nothing.
+    ParameterOptions,
     /// Scan and TRIM progress with exact byte counts (ADR 0016).
     TaskStatus,
     /// Active scrub and TRIM units, to attribute their work.
@@ -158,6 +165,8 @@ impl Query {
             Self::Connections => SMBSTATUS,
             Self::SmbAccounts | Self::SmbMinimum => PDBEDIT,
             Self::Users | Self::Groups => GETENT,
+            Self::ParameterMeanings => MODINFO,
+            Self::ParameterOptions => MODPROBE,
             Self::TaskUnits => SYSTEMCTL,
             Self::ZedHistory | Self::UnitHistory => JOURNALCTL,
         }
@@ -299,6 +308,8 @@ impl Query {
                 args.extend(["--", target]);
                 return args;
             }
+            Self::ParameterMeanings => &["-p", "zfs"],
+            Self::ParameterOptions => &["-D", "zfs"],
             Self::TaskStatus => &["status", "-jpt"],
             Self::TaskUnits => &[
                 "list-units",
@@ -372,6 +383,10 @@ pub trait Runner: Send + Sync + 'static {
     fn share_files(&self) -> impl Future<Output = Files> + Send {
         std::future::ready(Files::default())
     }
+    /// The files that hold the parameters of the ZFS module.
+    fn module_files(&self) -> impl Future<Output = ModuleFiles> + Send {
+        std::future::ready(ModuleFiles::default())
+    }
     /// Who may use this directory.
     fn permissions(
         &self,
@@ -397,6 +412,9 @@ impl<T: Runner> Runner for std::sync::Arc<T> {
     }
     fn share_files(&self) -> impl Future<Output = Files> + Send {
         (**self).share_files()
+    }
+    fn module_files(&self) -> impl Future<Output = ModuleFiles> + Send {
+        (**self).module_files()
     }
     fn permissions(
         &self,

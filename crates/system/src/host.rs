@@ -19,6 +19,7 @@ use tokio::process::Command;
 
 use zino_core::acl::{self, Acl, Permissions};
 use zino_core::change::Owner;
+use zino_core::parameter::{self, ModuleFiles, Value};
 use zino_core::query::{self, JOURNAL_FIELDS, Query, Run, Runner};
 use zino_core::share::{self, Files, NfsClient, NfsServer, NfsSettings, Servers};
 use zino_core::zpool::ReadError;
@@ -156,6 +157,16 @@ impl Runner for OpenZfs {
         read.await.unwrap_or_default()
     }
 
+    async fn module_files(&self) -> ModuleFiles {
+        let read = tokio::task::spawn_blocking(|| ModuleFiles {
+            values: parameters(Path::new(parameter::DIRECTORY)),
+            configuration: configuration(&parameter::CONFIGURATION.map(Path::new)),
+            command_line: present(Path::new(parameter::COMMAND_LINE)),
+            arc: present(Path::new(parameter::ARC)),
+        });
+        read.await.unwrap_or_default()
+    }
+
     async fn permissions(&self, path: String) -> Result<Permissions, ReadError> {
         let read = tokio::task::spawn_blocking(move || {
             let attribute =
@@ -183,11 +194,7 @@ pub fn permissions(
     meta: io::Result<Metadata>,
     attribute: impl Fn(&str, &mut [u8]) -> rustix::io::Result<usize>,
 ) -> Result<Permissions, ReadError> {
-    let failed = |error: io::Error| match error.kind() {
-        io::ErrorKind::PermissionDenied => ReadError::Denied,
-        _ => ReadError::Unavailable,
-    };
-    let meta = meta.map_err(failed)?;
+    let meta = meta.map_err(unreadable)?;
     let owner = owner(&meta);
     // The kernel allows no attribute to be larger.
     let mut bytes = vec![0; 1 << 16];
@@ -197,7 +204,7 @@ pub fn permissions(
             decoded.map(Some).ok_or(ReadError::InvalidOutput)
         }
         Err(Errno::NODATA | Errno::OPNOTSUPP) => Ok(None),
-        Err(error) => Err(failed(error.into())),
+        Err(error) => Err(unreadable(error.into())),
     };
     let acl = match read(acl::ACCESS)? {
         Some((mode, _)) if mode != owner.mode & 0o777 => return Err(ReadError::InvalidOutput),
@@ -225,19 +232,63 @@ fn text(path: &Path) -> Result<String, ReadError> {
     }
 }
 
+/// Like [`text`], but a missing file is an error.
+fn present(path: &Path) -> Result<String, ReadError> {
+    match path.exists() {
+        true => text(path),
+        false => Err(ReadError::Unavailable),
+    }
+}
+
+/// Every parameter of a module from its directory in `/sys`.
+fn parameters(dir: &Path) -> Result<Vec<Value>, ReadError> {
+    let mut values = Vec::new();
+    for entry in std::fs::read_dir(dir).map_err(unreadable)? {
+        let entry = entry.map_err(unreadable)?;
+        let mode = entry.metadata().map_err(unreadable)?.mode();
+        values.push(Value {
+            name: entry.file_name().to_string_lossy().into_owned(),
+            text: text(&entry.path()).ok(),
+            changeable: mode & 0o200 != 0,
+        });
+    }
+    Ok(values)
+}
+
+/// The files of `modprobe` in these directories that count, in its order.
+fn configuration(dirs: &[&Path]) -> Result<Vec<(String, String)>, ReadError> {
+    let mut paths = Vec::new();
+    for dir in dirs {
+        let entries = match std::fs::read_dir(dir) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            entries => entries.map_err(unreadable)?,
+        };
+        for entry in entries {
+            paths.push(entry.map_err(unreadable)?.path());
+        }
+    }
+    let files = parameter::in_order(paths).into_iter();
+    files
+        .map(|path| Ok((path.to_string_lossy().into_owned(), text(&path)?)))
+        .collect()
+}
+
+fn unreadable(error: io::Error) -> ReadError {
+    match error.kind() {
+        io::ErrorKind::PermissionDenied => ReadError::Denied,
+        _ => ReadError::Unavailable,
+    }
+}
+
 /// The running NFS server from `dir`, which is `/proc/fs/nfsd` and for root only.
 pub fn nfs_server(dir: &Path) -> Result<NfsServer, ReadError> {
     let settings =
         NfsSettings::running(&text(&dir.join("versions"))?, &text(&dir.join("threads"))?);
     let settings = settings.ok_or(ReadError::InvalidOutput)?;
     let mut clients = BTreeSet::new();
-    let failed = |error: io::Error| match error.kind() {
-        io::ErrorKind::PermissionDenied => ReadError::Denied,
-        _ => ReadError::Unavailable,
-    };
-    for entry in std::fs::read_dir(dir.join("clients")).map_err(failed)? {
+    for entry in std::fs::read_dir(dir.join("clients")).map_err(unreadable)? {
         // One that leaves meanwhile has no file any more, which reads as empty.
-        let info = text(&entry.map_err(failed)?.path().join("info"));
+        let info = text(&entry.map_err(unreadable)?.path().join("info"));
         clients.extend(info.ok().as_deref().and_then(NfsClient::parse));
         if clients.len() > share::MAX_CLIENTS {
             break;
@@ -638,6 +689,49 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
         // Neither is there until someone writes one.
         assert_eq!(with_drop_ins(&main, &dir, "exports").unwrap()[0].1, "");
+    }
+
+    #[test]
+    fn modprobe_files_count_by_name_and_hide_each_other() {
+        let dir = std::env::temp_dir().join(format!("zino-modprobe-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let [first, second] = ["first", "second"].map(|name| dir.join(name));
+        for (at, names) in [
+            (
+                &first,
+                ["b.conf", "zfs.conf", "zfs.conf.bak", ".x.conf"].as_slice(),
+            ),
+            (&second, &["a.conf", "zfs.conf", "zz.conf"]),
+        ] {
+            std::fs::create_dir_all(at).unwrap();
+            for name in names {
+                std::fs::write(at.join(name), "").unwrap();
+            }
+        }
+        let found = configuration(&[&first, &dir.join("none"), &second]).unwrap();
+        let paths = [
+            "second/a.conf",
+            "first/b.conf",
+            "first/zfs.conf",
+            "second/zz.conf",
+        ];
+        let paths = paths.map(|path| dir.join(path).to_string_lossy().into_owned());
+        assert_eq!(
+            found.into_iter().map(|(path, _)| path).collect::<Vec<_>>(),
+            paths
+        );
+
+        std::fs::set_permissions(first.join("b.conf"), Permissions::from_mode(0o444)).unwrap();
+        let mut found = parameters(&first).unwrap();
+        found.sort_by(|a, b| a.name.cmp(&b.name));
+        assert_eq!(
+            (found[1].name.as_str(), found[1].changeable),
+            ("b.conf", false)
+        );
+        assert!(found[2].changeable);
+        assert_eq!(parameters(&dir.join("none")), Err(ReadError::Unavailable));
+        assert_eq!(present(&dir.join("none")), Err(ReadError::Unavailable));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[tokio::test]

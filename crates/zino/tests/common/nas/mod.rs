@@ -7,6 +7,7 @@ mod datasets;
 pub mod documents;
 mod drives;
 mod metrics;
+mod module;
 mod pools;
 mod seed;
 mod shares;
@@ -26,6 +27,7 @@ use metrics::smart;
 use seed::seed;
 use zino_core::acl::{Acl, Permissions};
 use zino_core::change::{Passphrase, Setting};
+use zino_core::parameter::ModuleFiles;
 use zino_core::query::{Query, Run, Runner};
 use zino_core::reason::Reason;
 use zino_core::share::{Files, NfsServer, OWN_NFS_CONF, Servers};
@@ -146,6 +148,10 @@ impl Runner for Nas {
             true => Run::Error(ReadError::CommandFailed),
             false => state.answer(&query),
         }
+    }
+
+    async fn module_files(&self) -> ModuleFiles {
+        module::files()
     }
 
     fn servers(&self) -> Servers {

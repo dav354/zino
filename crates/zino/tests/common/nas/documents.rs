@@ -411,6 +411,8 @@ impl State {
                 let origin = |_: &str, entry: &Entry| json!({"origin": plain(entry.origin.as_deref().unwrap_or("-"))});
                 document("zfs get", "datasets", self.records(|n| n == name, origin))
             }
+            Query::ParameterMeanings => success(super::module::output("meaning").into()),
+            Query::ParameterOptions => success(super::module::output("effective").into()),
             Query::DestroyPreview { target, recursive } => self.destroy_preview(target, *recursive),
         }
     }

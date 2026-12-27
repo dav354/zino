@@ -183,3 +183,4 @@ A missing number was merged into another record: 0020 into 0037, 0027 into 0045,
 | [0048](docs/decisions/0048-debian-package.md)                  | Accepted | One Debian package with each release                    |
 | [0049](docs/decisions/0049-service-account-and-grants.md)      | Accepted | Helper verifies Linux accounts, grants in one file      |
 | [0050](docs/decisions/0050-loopback-listener.md)               | Accepted | Loopback port from systemd, HTTPS by a proxy            |
+| [0051](docs/decisions/0051-module-parameters.md)               | Accepted | Module parameters and the boot image                    |
