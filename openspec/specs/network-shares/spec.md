@@ -285,7 +285,7 @@ Zino SHALL restart the NFS server only after a review that warns about it: as an
 
 #### Scenario: A restart
 
-- **WHEN** the operator chooses **Restart NFS server…** and the server runs
+- **WHEN** the operator chooses **Restart NFS server** and the server runs
 - **THEN** the review warns that every NFS client is interrupted, names the connected clients with NFS 4.0 and lists the exports that become active or end
 - **AND** the result says whether the server runs again
 

@@ -129,6 +129,33 @@ impl Site {
 }
 
 #[tokio::test]
+async fn a_clone_that_loses_the_protection_of_its_source_is_reviewed_with_a_warning() {
+    let site = Site::open().await;
+    for command in [
+        "set -- setuid=off demo-media/library",
+        "set -- devices=off demo-media/library",
+        "set -- devices=off demo-media/photos",
+        "snapshot -- demo-media/library@kept",
+    ] {
+        assert!(site.nas.by_hand(command), "{command}");
+    }
+    for (target, lost) in [
+        ("demo-media/copy", Some("setuid=off and devices=off")),
+        ("demo-media/photos/copy", Some("setuid=off")),
+        ("demo-media/library/copy", None),
+    ] {
+        let form = format!("snapshot=demo-media/library@kept&target={target}");
+        let (status, page) = site.post("/changes/clone", &form).await;
+        assert_eq!(status, StatusCode::OK, "{page}");
+        let warning = |lost| format!("demo-media/library has {lost}, but the clone inherits");
+        match lost {
+            Some(lost) => assert!(page.contains(&warning(lost)), "{target}: {page}"),
+            None => assert!(!page.contains("but the clone inherits"), "{target}"),
+        }
+    }
+}
+
+#[tokio::test]
 async fn pages_need_no_inline_styles_or_scripts() {
     let site = Site::open().await;
     for uri in [

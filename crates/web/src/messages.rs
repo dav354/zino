@@ -113,7 +113,7 @@ pub(crate) fn reason(reason: Reason, kind: Kind) -> &'static str {
             "OpenZFS could not unmount the filesystem or one that moves with it, usually because a program still uses it. Nothing moved."
         }
         (Reason::CommandFailed, Key) => {
-            "OpenZFS reported a failure. A program or the NFS server may still use the filesystem. “Restart NFS server…” on the Shares page releases it. Check the key and mount state before trying again."
+            "OpenZFS reported a failure. A program or the NFS server may still use the filesystem. “Restart NFS server” on the Shares page releases it. Check the key and mount state before trying again."
         }
         (Reason::CommandFailed, Destructive) => {
             "zfs reported a failure. Some data may already have changed. Check the dataset before trying again."
@@ -263,7 +263,7 @@ pub(crate) fn reason(reason: Reason, kind: Kind) -> &'static str {
             | Reason::InvalidPool,
             _,
         ) => {
-            "The helper did not accept the request. Restart serve and the helper from the same Zino build."
+            "The helper did not accept the request. Restart Zino and its helper, which must come from the same version."
         }
     }
 }

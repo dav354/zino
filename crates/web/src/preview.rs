@@ -348,7 +348,11 @@ fn names(plans: &[PropertyChange]) -> String {
 
 /// Display argv as a shell line that can be pasted.
 pub(crate) fn shell(args: &[impl AsRef<str>]) -> String {
-    std::iter::once(ZFS)
+    command(ZFS, args)
+}
+
+fn command(program: &str, args: &[impl AsRef<str>]) -> String {
+    std::iter::once(program)
         .chain(args.iter().map(AsRef::as_ref))
         .map(quote)
         .collect::<Vec<_>>()
@@ -452,10 +456,13 @@ pub async fn change(runner: &impl Runner, work: &Work) -> Result<Preview, Refusa
         heading: heading.clone(),
         ..r
     })?;
-    let running = match touches_programs(work) {
-        true => running_system(runner, work.dataset()).await,
-        false => None,
+    let lost = match work {
+        Work::Clone(plan) => clone::warning(runner, plan).await?,
+        _ => None,
     };
+    let running = touches_programs(work).then(|| running_system(runner, work.dataset()));
+    let warnings = [running.flatten(), lost, warning(work).map(str::to_owned)];
+    let warnings: Vec<_> = warnings.into_iter().flatten().collect();
     Ok(Preview {
         heading,
         state_title: "Effect",
@@ -464,7 +471,7 @@ pub async fn change(runner: &impl Runner, work: &Work) -> Result<Preview, Refusa
             .chain(notes)
             .collect::<Vec<_>>()
             .join(" "),
-        warning: joined(warning(work).map(str::to_owned), running),
+        warning: (!warnings.is_empty()).then(|| warnings.join(" ")),
         command: work.commands(),
     })
 }
@@ -561,21 +568,11 @@ fn touches_programs(work: &Work) -> bool {
 
 /// A plain word before a change of `target` if the host itself runs from it, from a dataset below
 /// it or from one above it. Nothing is refused because of that.
-pub(crate) async fn running_system(runner: &impl Runner, target: &str) -> Option<String> {
-    let listed = dataset::list(runner.run(Query::DatasetList).await.capture()).ok()?;
-    let mut datasets = listed.iter();
-    let (root, _) = datasets.find(|(_, dataset)| dataset.mounted_at() == Some("/"))?;
-    (in_subtree(root, target) || in_subtree(target, root)).then(|| {
+pub(crate) fn running_system(runner: &impl Runner, target: &str) -> Option<String> {
+    let root = runner.root_dataset()?;
+    (in_subtree(&root, target) || in_subtree(target, &root)).then(|| {
         format!("This host runs from {root}. The change can stop programs that run now or keep the host from starting.")
     })
-}
-
-/// Two warnings as one.
-pub(crate) fn joined(first: Option<String>, second: Option<String>) -> Option<String> {
-    match (first, second) {
-        (Some(first), Some(second)) => Some(format!("{second} {first}")),
-        (first, second) => first.or(second),
-    }
 }
 
 /// `sync=disabled`, chosen or inherited, breaks a promise to programs.

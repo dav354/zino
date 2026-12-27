@@ -21,7 +21,7 @@ use zino_core::task::{self, Facts, Kind, Operation, Outcome, Reading, State, Tas
 use zino_core::zpool::ReadError;
 use zino_system::metrics::unix_now;
 
-/// Sampling interval while work is running or paused, and otherwise.
+/// Sampling interval while work is running, and otherwise.
 pub const BUSY: Duration = Duration::from_secs(2);
 pub const IDLE: Duration = Duration::from_secs(10);
 /// Events a reconnecting client can replay before it needs a snapshot.
@@ -245,9 +245,12 @@ impl Hub {
         inner.sampling
     }
 
-    /// Whether running or paused work calls for the short interval.
+    /// Whether running work calls for the short interval.
     pub fn busy(&self) -> bool {
-        self.lock().tasks.values().any(|t| t.state.is_active())
+        self.lock()
+            .tasks
+            .values()
+            .any(|t| t.state == State::Running)
     }
 
     pub async fn sample(&self, runner: &impl Runner) {

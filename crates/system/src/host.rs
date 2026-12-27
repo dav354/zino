@@ -82,6 +82,16 @@ pub fn name() -> Option<String> {
     Some(name.trim().to_owned())
 }
 
+fn mounted_at_root(mounts: &str) -> Option<String> {
+    let fields = mounts
+        .lines()
+        .map(|line| line.split(' ').collect::<Vec<_>>());
+    // The last one hides the others.
+    let last = fields.rev().find(|fields| fields.get(1) == Some(&"/"))?;
+    // Of the characters that the kernel escapes, a dataset name can only have the space.
+    (last.get(2) == Some(&"zfs")).then(|| last[0].replace("\\040", " "))
+}
+
 /// A crash must not write a password or passphrase to disk.
 pub fn keep_out_of_core_dumps() {
     let none = Rlimit {
@@ -118,6 +128,11 @@ impl Runner for OpenZfs {
         // A sysfs read does not block.
         let text = std::fs::read_to_string(MAX_RECORDSIZE).ok()?;
         text.strip_suffix('\n')?.parse().ok()
+    }
+
+    fn root_dataset(&self) -> Option<String> {
+        // Procfs does not block.
+        mounted_at_root(&std::fs::read_to_string("/proc/self/mounts").ok()?)
     }
 
     async fn share_files(&self) -> Files {
@@ -507,6 +522,17 @@ mod tests {
     use std::fs::Permissions;
     use std::os::fd::AsFd;
     use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn the_dataset_at_the_root_is_found_whatever_its_mountpoint_says() {
+        let system = "rpool/ROOT/my\\040system / zfs rw,relatime,xattr,posixacl 0 0\n";
+        let others = "tank /tank zfs rw 0 0\nproc /proc proc rw 0 0\n";
+        let found = |mounts: &[&str]| mounted_at_root(&mounts.concat());
+        let system_found = found(&["rootfs / rootfs rw 0 0\n", system, others]);
+        assert_eq!(system_found.as_deref(), Some("rpool/ROOT/my system"));
+        assert_eq!(found(&[system, "overlay / overlay rw 0 0\n"]), None);
+        assert_eq!(found(&[others]), None);
+    }
 
     #[test]
     fn the_running_host_names_its_kernel_and_the_time_since_its_start() {

@@ -231,10 +231,10 @@ test("each account gets exactly what the review said", async ({ browser }) => {
   await applyToExisting(page, photos);
   await options(page);
 
-  await person(page, "Create account…", (form) =>
+  await person(page, "Create account", (form) =>
     form.locator('[name="name"]').fill("carol"),
   );
-  await person(page, "Create group…", (form) =>
+  await person(page, "Create group", (form) =>
     form.locator('[name="name"]').fill("team"),
   );
   await person(page, "Add a member to team", (form) =>

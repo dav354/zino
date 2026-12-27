@@ -519,6 +519,19 @@ async fn writes_report_success_and_take_a_secret_on_standard_input() {
 }
 
 #[test]
+fn help_goes_to_standard_output_and_wrong_options_keep_systemd_from_retrying() {
+    let run = |args: &[&str]| {
+        let mut zino = std::process::Command::new(env!("CARGO_BIN_EXE_zino"));
+        zino.args(args).output().unwrap()
+    };
+    let help = run(&["--help"]);
+    assert!(help.status.success() && help.stderr.is_empty());
+    assert!(help.stdout.starts_with(b"Usage: zino serve"));
+    let wrong = run(&["serve", "--help"]);
+    assert_eq!((wrong.status.code(), wrong.stdout.len()), (Some(2), 0));
+}
+
+#[test]
 fn the_version_is_that_of_the_package() {
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_zino"))
         .arg("--version")

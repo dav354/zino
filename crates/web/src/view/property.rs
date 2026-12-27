@@ -140,7 +140,10 @@ fn focused(
         reset: overrides.map(|count| {
             way(
                 "reset",
-                format!("Inherit here and drop {count} override(s) below"),
+                match count {
+                    1 => "Inherit here and drop the override below".into(),
+                    _ => format!("Inherit here and drop {count} overrides below"),
+                },
             )
         }),
         field: Field {

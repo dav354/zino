@@ -24,7 +24,7 @@ use super::{
 use zino_core::acl::Permissions;
 use zino_core::change::{
     FileAction, FileWork, FilesBlocked, Job, JobResult, JobStep, PlannedFiles, Setting, in_subtree,
-    rewrite_args,
+    rewrite_args, rsync_args,
 };
 use zino_core::dataset::{self, Contents};
 use zino_core::query::{self, Query};
@@ -691,14 +691,8 @@ pub(super) async fn run(
         FileCommand::Copy(copy) | FileCommand::Compare(copy) => {
             files::mounted(copy)?;
             target = format!("{}/", copy.at);
-            // Archive with hard links, ACLs, extended attributes and holes, and without the
-            // snapshots that `snapdir=visible` shows.
-            let mut args = vec!["-aHAXSx", "--numeric-ids", "--delete", "--exclude=/.zfs"];
-            if let FileCommand::Compare(_) = command {
-                args.extend(["--dry-run", "--checksum", "--itemize-changes"]);
-            }
-            args.extend(["./", &target]);
-            (query::RSYNC, args)
+            let compare = matches!(command, FileCommand::Compare(_));
+            (query::RSYNC, rsync_args(compare, "./", &target))
         }
     };
     let listen = matches!(command, FileCommand::Compare(_));

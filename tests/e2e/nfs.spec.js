@@ -158,7 +158,7 @@ test("a client sees exactly the reviewed exports", async ({ browser }) => {
   };
   // Without it the server can keep the filesystem busy, see step_lock_native.
   await page.goto("/shares");
-  await button(page, "Restart NFS server…").click();
+  await button(page, "Restart NFS server").click();
   await expect(page.locator("[data-command]")).toHaveText(
     "/usr/bin/systemctl restart nfs-server",
   );
@@ -206,7 +206,7 @@ test("a client sees exactly the reviewed exports", async ({ browser }) => {
     if (listed) await expect(row.locator("td").nth(1)).toHaveText(version);
     if (version === "4.0") {
       await page.goto("/shares");
-      await button(page, "Restart NFS server…").click();
+      await button(page, "Restart NFS server").click();
       await expect(page.locator("main")).toContainText(
         `for about two minutes: ${client}.`,
       );

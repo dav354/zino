@@ -1,6 +1,6 @@
-//! The foreground write helper (ADR 0022).
+//! The write helper (ADR 0022).
 //!
-//! Started with `sudo`, it serves one account over `/run/zino/<uid>.sock`.
+//! Started by systemd or with `sudo`, it serves one account over `/run/zino/<uid>.sock`.
 //! Every connection carries one JSON request and gets one JSON response. The
 //! helper validates the pool and the expected state against its own root
 //! reading and runs a fixed `zpool` or `zfs` argument vector.

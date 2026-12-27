@@ -230,7 +230,6 @@
   let applied = false;
   // The request whose answer belongs into the dialog.
   let pending = null;
-  const applies = ["/changes/apply", "/maintenance/apply", "/shares/apply"];
   // These change what the page shows without an Apply: the draft or a running job.
   const direct = [
     "/shares/export",
@@ -239,11 +238,19 @@
     "/shares/smb/remove",
     "/jobs/stop",
   ];
-  const applying = () => applies.includes(pending?.path);
+  const changes = (path) => path.endsWith("/apply") || direct.includes(path);
   const say = (text) => {
+    if (!dialog.open) dialog.showModal();
     const alert = document.createElement("p");
     alert.setAttribute("role", "alert");
     alert.textContent = text;
+    if (!body.hasChildNodes()) {
+      const close = document.createElement("button");
+      close.type = "button";
+      close.dataset.close = "";
+      close.textContent = "Close";
+      body.append(close);
+    }
     body.prepend(alert);
   };
   // The pressed button and what it will change; the style shows them after a moment.
@@ -294,7 +301,7 @@
     wait(xhr, submitter ?? elt.closest("a, button"));
     if (target !== body) return;
     pending = { xhr, path: requestConfig.path };
-    if (applying() || direct.includes(pending.path)) applied = true;
+    if (changes(pending.path)) applied = true;
   });
   document.body.addEventListener("htmx:afterRequest", (event) => {
     if (event.detail.xhr === pending?.xhr) pending = null;
@@ -319,18 +326,17 @@
     location.reload(),
   );
   document.body.addEventListener("htmx:sendError", (event) => {
-    const { elt, requestConfig } = event.detail;
-    // Without its live commands a form still works.
-    if (elt.matches("[data-live-command]")) return;
-    const apply = applies.includes(requestConfig.path);
-    if (dialog.open || apply) {
-      if (!dialog.open) dialog.showModal();
+    const { elt, requestConfig, target } = event.detail;
+    if (changes(requestConfig.path)) {
       say(
-        apply
-          ? "Cannot reach the server. The outcome is unknown. Check the current state before trying again."
-          : "Cannot reach the server. Nothing ran.",
+        "Cannot reach the server. The outcome is unknown. Check the current state before trying again.",
       );
-    } else if (elt.href) location.assign(elt.href);
+    } else if (elt.href && !dialog.open) {
+      location.assign(elt.href);
+    } else if (target === body) {
+      // Without its live commands a form still works.
+      say("Cannot reach the server. Nothing ran.");
+    }
   });
 
   // Captured, so that HTMX does not also follow the link.
@@ -346,8 +352,8 @@
   );
   // The browser returns focus to the opener; HTMX keeps it there by ID after the swap.
   dialog.addEventListener("close", () => {
-    if (applying()) {
-      // Apply cannot be taken back; its answer opens the dialog again.
+    if (pending && changes(pending.path)) {
+      // It cannot be taken back; its answer opens the dialog again.
       for (const input of body.querySelectorAll("[type=password]")) {
         input.value = "";
       }

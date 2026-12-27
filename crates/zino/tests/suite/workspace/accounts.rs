@@ -306,7 +306,7 @@ async fn the_page_says_what_the_helper_does_not_do() {
     let site = Site::open().await;
     let (_, page) = site.get("/accounts").await;
     assert!(page.contains(r#"href="/accounts" aria-current="page""#));
-    assert!(page.contains("Create account…"));
+    assert!(page.contains("Create account"));
     assert!(!page.contains("--accounts") && !page.contains("--smb-users"));
     let (_, page) = site.get("/shares").await;
     assert!(page.contains(r#"href="/accounts" aria-current="false""#));
@@ -315,8 +315,11 @@ async fn the_page_says_what_the_helper_does_not_do() {
     let lab = lab();
     let cookie = session(&lab.router).await;
     let (_, page) = text(&lab.router, "/accounts", Some(&cookie)).await;
-    assert!(page.contains("Add --accounts to its command"), "{page}");
-    assert!(!page.contains("Create account…"));
+    assert!(
+        page.contains("Start it again with `--accounts` after `--shares`"),
+        "{page}"
+    );
+    assert!(!page.contains("Create account"));
     let form = "/accounts/change?action=create_group";
     let (_, page) = text(&lab.router, form, Some(&cookie)).await;
     assert_eq!(reason(&page), "people_not_granted");

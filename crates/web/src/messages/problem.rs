@@ -3,13 +3,19 @@
 use super::{Kind, Start, helper_command, reason};
 use crate::preview::{Refused, listed};
 use crate::workflow::{Access, PassphraseProblem, Problem};
+use zino_core::format::quote;
 use zino_core::reason::Reason;
 use zino_core::task::Outcome;
 
-/// Why the helper cannot take changes of `kind` on `target`, and which command would.
+/// Why the helper cannot take changes of `kind` on `target`, and what would let it.
 pub(crate) fn access(access: &Access, kind: Kind, target: &str, start: Start) -> String {
+    if let Access::Refused(refused) = access
+        && let Some(text) = not_granted(*refused, start)
+    {
+        return text;
+    }
     if start == Start::Service
-        && let Some(text) = service(access, kind, target)
+        && let Some(text) = service(access, target)
     {
         return text;
     }
@@ -19,28 +25,17 @@ pub(crate) fn access(access: &Access, kind: Kind, target: &str, start: Start) ->
         Access::NotRunning if kind == Kind::Maintenance => format!(
             "No helper is running for your account. Start it in a second terminal with `{start}`, then preview again."
         ),
-        Access::NotRunning if kind == Kind::Shares => format!(
-            "No helper is running for your account. To change shares, start `{start}` in a second terminal."
-        ),
-        Access::NotRunning if kind == Kind::Accounts => format!(
-            "No helper is running for your account. To change SMB accounts, start `{start}` in a second terminal."
-        ),
-        Access::NotRunning if kind == Kind::People => format!(
-            "No helper is running for your account. To change accounts and groups, start `{start}` in a second terminal."
-        ),
-        Access::Refused(Reason::PeopleNotGranted) => {
-            "The running helper does not change accounts and groups. Add --accounts to its command to allow that."
-                .into()
+        Access::NotRunning => {
+            let what = match kind {
+                Kind::Shares => "shares",
+                Kind::Accounts => "SMB accounts",
+                Kind::People => "accounts and groups",
+                _ => "this dataset",
+            };
+            format!(
+                "No helper is running for your account. To change {what}, start `{start}` in a second terminal."
+            )
         }
-        Access::Refused(Reason::SmbUsersNotGranted) => {
-            format!("The running helper does not change SMB accounts. Restart it with `{start}`.")
-        }
-        Access::Refused(Reason::SharesNotGranted) => {
-            format!("The running helper does not change shares. Restart it with `{start}`.")
-        }
-        Access::NotRunning => format!(
-            "No helper is running for your account. To change this dataset, start `{start}` in a second terminal."
-        ),
         Access::NoAnswer => "The helper did not answer.".into(),
         Access::Outdated => format!(
             "The running helper is too old for this. Restart it from the same Zino build with `{start}`."
@@ -59,32 +54,42 @@ pub(crate) fn access(access: &Access, kind: Kind, target: &str, start: Start) ->
     }
 }
 
-/// What differs when systemd runs the helper: a unit to start and a file with its options.
-fn service(access: &Access, kind: Kind, target: &str) -> Option<String> {
-    let missing = match access {
-        Access::NotRunning => {
-            return Some(
-                "The helper is not running. Start it as root with `systemctl start zino-helper`. `systemctl status zino-helper` shows why it stopped."
-                    .into(),
-            );
-        }
-        Access::Outdated => {
-            return Some(
-                "The running helper is too old for this. Restart it as root with `systemctl restart zino-helper`."
-                    .into(),
-            );
-        }
-        Access::Refused(Reason::PeopleNotGranted) => "accounts and groups",
-        Access::Refused(Reason::SmbUsersNotGranted) => "SMB accounts",
-        Access::Refused(Reason::SharesNotGranted) => "shares",
-        Access::MaintenanceOnly => "datasets",
+/// Which option is missing and where it belongs. The others of the helper are not known here,
+/// and a whole command would drop them.
+fn not_granted(refused: Reason, start: Start) -> Option<String> {
+    let (what, option, place) = match refused {
+        Reason::SharesNotGranted => ("shares", "--shares", "the datasets and any `--restore`"),
+        Reason::SmbUsersNotGranted => ("SMB accounts", "--smb-users", "`--shares`"),
+        Reason::PeopleNotGranted => (
+            "accounts and groups",
+            "--accounts",
+            "`--shares` and any `--smb-users`",
+        ),
         _ => return None,
     };
-    let command = helper_command(kind, target);
-    let options = command.trim_start_matches("sudo zino helper ");
-    Some(format!(
-        "The helper does not change {missing}. HELPER_OPTIONS in /etc/default/zino needs `{options}`. Run `systemctl restart zino-helper` as root afterwards."
-    ))
+    Some(missing(what, option, &format!(" after {place}"), start))
+}
+
+fn missing(what: &str, option: &str, place: &str, start: Start) -> String {
+    let needs = match start {
+        Start::Terminal => format!("Start it again with `{option}`{place}."),
+        Start::Service => format!(
+            "HELPER_OPTIONS in /etc/default/zino needs `{option}`{place}. Run `systemctl restart zino-helper` as root afterwards."
+        ),
+    };
+    format!("The helper does not change {what}. {needs}")
+}
+
+/// What differs when systemd runs the helper: a unit to start and a file with its options.
+fn service(access: &Access, target: &str) -> Option<String> {
+    Some(match access {
+        Access::NotRunning => "The helper is not running. Start it as root with `systemctl start zino-helper`. `systemctl status zino-helper` shows why it stopped.".into(),
+        Access::Outdated => "The running helper is too old for this. Restart it as root with `systemctl restart zino-helper`.".into(),
+        Access::MaintenanceOnly => {
+            missing("datasets", &format!("--datasets {}", quote(target)), "", Start::Service)
+        }
+        _ => return None,
+    })
 }
 
 fn access_code(access: &Access) -> String {
@@ -245,7 +250,7 @@ pub(crate) fn code(problem: &Problem) -> String {
 /// Why there are no SMART values, for the page of a disk.
 pub(crate) fn no_smart(access: &Access, start: Start) -> String {
     if start == Start::Service
-        && let Some(text) = service(access, Kind::Maintenance, "")
+        && let Some(text) = service(access, "")
     {
         return text;
     }
@@ -357,17 +362,17 @@ mod tests {
             (
                 Access::Refused(Reason::SharesNotGranted),
                 Kind::Shares,
-                "--datasets tank/media --shares",
+                "--shares` after the datasets and any `--restore",
             ),
             (
                 Access::Refused(Reason::SmbUsersNotGranted),
                 Kind::Accounts,
-                "--datasets DATASET --shares --smb-users",
+                "--smb-users` after `--shares",
             ),
             (
                 Access::Refused(Reason::PeopleNotGranted),
                 Kind::People,
-                "--datasets DATASET --shares --accounts",
+                "--accounts` after `--shares` and any `--smb-users",
             ),
         ] {
             let text = told(denied, kind, "tank/media");

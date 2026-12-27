@@ -363,6 +363,11 @@ pub trait Runner: Send + Sync + 'static {
     fn max_recordsize(&self) -> Option<u64> {
         None
     }
+
+    /// The dataset that is mounted at `/`, whatever its `mountpoint` says.
+    fn root_dataset(&self) -> Option<String> {
+        None
+    }
     /// The files that define shares.
     fn share_files(&self) -> impl Future<Output = Files> + Send {
         std::future::ready(Files::default())
@@ -385,6 +390,10 @@ impl<T: Runner> Runner for std::sync::Arc<T> {
     }
     fn max_recordsize(&self) -> Option<u64> {
         (**self).max_recordsize()
+    }
+
+    fn root_dataset(&self) -> Option<String> {
+        (**self).root_dataset()
     }
     fn share_files(&self) -> impl Future<Output = Files> + Send {
         (**self).share_files()

@@ -13,12 +13,13 @@ use serde::Deserialize;
 use tokio::sync::OwnedMutexGuard;
 
 use super::{App, Verifier, Visit, cookie_name, shape, token, unauthenticated};
+use crate::messages::Start;
 use crate::view::{expired, page};
 use zino_core::accounts::{Person, Role};
 use zino_core::change::Passphrase;
 use zino_core::query::Runner;
 use zino_core::reason::Reason;
-use zino_helper::{self as helper, SignInRequest};
+use zino_helper::{self as helper, SignInRequest, Unreachable};
 use zino_system::pam::{LoginError, Password};
 
 #[derive(Template)]
@@ -83,9 +84,15 @@ pub(super) async fn login<R: Runner, V: Verifier>(
     let person = match verdict(&app, form).await {
         Ok(person) => person,
         Err(Denied::Busy) => {
-            let error =
-                "Another sign-in is still being checked. Try again, or restart Zino if this stays.";
-            return show(&app, StatusCode::TOO_MANY_REQUESTS, Some(error));
+            // The helper has the check that hangs, if it is not this process.
+            let restart = match app.start() {
+                Start::Service => "restart the helper as root with `systemctl restart zino-helper`",
+                Start::Terminal => "restart Zino",
+            };
+            let error = format!(
+                "Another sign-in is still being checked. Try again, or {restart} if this stays."
+            );
+            return show(&app, StatusCode::TOO_MANY_REQUESTS, Some(&error));
         }
         Err(Denied::Unavailable(why)) => {
             eprintln!("login: {why}");
@@ -98,9 +105,13 @@ pub(super) async fn login<R: Runner, V: Verifier>(
         }
     };
     let now = tokio::time::Instant::now().into_std();
-    let Ok(token) = app.sessions().create(now, person) else {
-        eprintln!("login: cannot read /dev/urandom");
-        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    let created = app.sessions().create(now, person);
+    let token = match created {
+        Ok(token) => token,
+        Err(error) => {
+            eprintln!("login: cannot read /dev/urandom: {error}");
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        }
     };
     let cookie = format!(
         "{}={token}; Path=/; HttpOnly; SameSite=Strict",
@@ -139,7 +150,13 @@ type Turn = OwnedMutexGuard<()>;
 async fn ask(_turn: Turn, socket: PathBuf, form: LoginForm) -> Result<Person, Denied> {
     let request = SignInRequest::new(form.user, form.password);
     let reply = helper::call(&socket, &request).await;
-    let reply = reply.map_err(|_| Denied::Unavailable("the helper does not answer".into()))?;
+    let reply = reply.map_err(|error| {
+        let why = match error {
+            Unreachable::NotRunning => "the helper is not running",
+            Unreachable::NoAnswer => "the helper does not answer",
+        };
+        Denied::Unavailable(why.into())
+    })?;
     match (reply.result, reply.evidence) {
         (Ok(()), Some(person)) => Ok(person),
         (Err(Reason::Busy), _) => Err(Denied::Busy),

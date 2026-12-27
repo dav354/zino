@@ -35,7 +35,7 @@ test("an export goes through the form, the draft and the review", async ({
   const lines = dialog.locator("[data-difference]");
   const close = () => dialog.getByRole("link", { name: "Close" }).click();
   await page.goto(vault);
-  await page.getByRole("link", { name: "Export over NFS…" }).click();
+  await page.getByRole("link", { name: "Export over NFS" }).click();
   const write = dialog.getByLabel("May read and write");
   await write.fill("10.20.0.300");
   await expect(dialog.locator("[data-live-command]")).toHaveText(
@@ -91,7 +91,7 @@ test("an export goes through the form, the draft and the review", async ({
 
 test("the NFS server restarts from its button", async ({ page }) => {
   await page.goto("/shares");
-  const button = page.getByRole("button", { name: "Restart NFS server…" });
+  const button = page.getByRole("button", { name: "Restart NFS server" });
   await button.click();
   const dialog = page.getByRole("dialog");
   await expect(dialog.locator("[data-command]")).toHaveText(
@@ -142,7 +142,7 @@ test("the NFS server shows its clients and changes its threads", async ({
   await expect(threads).toHaveText("16");
 
   const dialog = page.getByRole("dialog");
-  await page.getByRole("link", { name: "NFS server settings…" }).click();
+  await page.getByRole("link", { name: "NFS server settings" }).click();
   for (const version of ["NFS 3", "NFS 4.0", "NFS 4.1", "NFS 4.2"])
     await dialog.getByLabel(version).uncheck();
   await dialog.getByRole("button", { name: "Preview change" }).click();
@@ -165,7 +165,7 @@ test("the NFS server shows its clients and changes its threads", async ({
   };
   await change("24");
   // Other tests expect the server as it was.
-  await page.getByRole("link", { name: "NFS server settings…" }).click();
+  await page.getByRole("link", { name: "NFS server settings" }).click();
   await change("16");
 });
 
@@ -197,7 +197,7 @@ test("the owner of a top directory is chosen by name", async ({ page }) => {
   const dialog = page.getByRole("dialog");
   await page.goto(vault);
   await page.locator("#more-sharing summary").click();
-  await page.getByRole("link", { name: "Owner and permissions…" }).click();
+  await page.getByRole("link", { name: "Owner and permissions" }).click();
   await dialog.locator('[name="owner"]').selectOption("alex (1000)");
   await dialog.locator('[name="group"]').selectOption("family (1100)");
   await dialog.getByLabel("Group may").selectOption("read and write");
@@ -211,7 +211,7 @@ test("the owner of a top directory is chosen by name", async ({ page }) => {
   await expect(dialog.locator("h1")).toHaveText("Done: change permissions");
   await page.goto(vault);
   await page.locator("#more-sharing summary").click();
-  await page.getByRole("link", { name: "Owner and permissions…" }).click();
+  await page.getByRole("link", { name: "Owner and permissions" }).click();
   await expect(dialog).toContainText(
     "Now: owner alex (1000), group family (1100), mode 2770",
   );
@@ -229,7 +229,7 @@ test("a Samba share names its accounts, and a new name ends the old share", asyn
     await dialog.getByRole("link", { name: "Close" }).click();
   };
   await page.goto("/datasets/demo-media/downloads?tab=sharing");
-  await page.getByRole("link", { name: "Share over SMB…" }).click();
+  await page.getByRole("link", { name: "Share over SMB" }).click();
   await expect(dialog.getByLabel("Name")).toHaveValue("downloads");
   await dialog.getByLabel("Name").fill("photos");
   await dialog.getByLabel("alex").selectOption("read and write");
@@ -283,7 +283,7 @@ test("a share for guests and Macs says what follows", async ({ page }) => {
   page.on("pageerror", (error) => problems.push(String(error)));
   const dialog = page.getByRole("dialog");
   await page.goto("/datasets/demo-media/vault?tab=sharing");
-  await page.getByRole("link", { name: "Share over SMB…" }).click();
+  await page.getByRole("link", { name: "Share over SMB" }).click();
   await dialog.getByLabel("alex").selectOption("read and write");
   await dialog.getByLabel("Guests").selectOption("read");
   await dialog
@@ -339,7 +339,7 @@ test("an account is created and joins a group", async ({ page }) => {
     await dialog.getByRole("link", { name: "Close" }).click();
   };
   await page.goto("/accounts");
-  await page.getByRole("link", { name: "Create account…" }).click();
+  await page.getByRole("link", { name: "Create account" }).click();
   await dialog.getByLabel("Name").fill("Eve");
   await dialog.getByRole("button", { name: "Preview change" }).click();
   await expect(dialog.getByRole("alert")).toContainText("lowercase");

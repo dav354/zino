@@ -30,6 +30,7 @@ pub use directory::{Directory, Owner};
 pub use files::{FileAction, FileWork, Job, JobResult, JobStep};
 pub use files::{
     FilesBlocked, PHYSICAL_REWRITE, PlannedFiles, can_rewrite, keeps_birth_times, rewrite_args,
+    rsync_args,
 };
 pub use keys::{ENCRYPTION_FEATURE, KeyMount};
 pub use keys::{KeyAction, KeyPlan, KeyState, Passphrase};

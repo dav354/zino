@@ -157,7 +157,7 @@ pub(in crate::web) async fn preview_directory<R: Runner, V: Verifier>(
             .state
             .push("New files no longer inherit an ACL.".into());
     }
-    outcome.warning = preview::running_system(&app.runner, &form.dataset).await;
+    outcome.warning = preview::running_system(&app.runner, &form.dataset);
     outcome.command = Some(plan.commands());
     outcome.message = Some(
         match plan.after.acl {

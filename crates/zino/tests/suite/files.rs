@@ -375,8 +375,18 @@ async fn a_new_record_size_copies_compares_and_swaps() {
     assert!(site.nas.by_hand(&format!("set -- readonly=off {PHOTOS}")));
     let (status, review) = site.post("/changes/property", &copying()).await;
     assert_eq!(status, StatusCode::OK, "{review}");
-    for told in ["raw-new", "raw-old", "read-only", "128K", "1M", "rsync"] {
+    for told in ["raw-new", "raw-old", "read-only", "128K", "1M", "chattr"] {
         assert!(review.contains(told), "{told}: {review}");
+    }
+    // As the helper runs it, first to copy and then to compare.
+    let rsync = "/usr/bin/rsync -aHAXSx --numeric-ids --delete --exclude=/.zfs";
+    let (from, to) = (
+        "/srv/media/photos/raw/",
+        "&#39;&#60;private directory&#62;/&#39;",
+    );
+    for options in ["", " --dry-run --checksum --itemize-changes"] {
+        let line = format!("{rsync}{options} {from} {to}");
+        assert!(review.contains(&line), "{line}: {review}");
     }
     let plan = format!("plan={}", plan_id(&review));
     assert_eq!(site.post("/changes/apply", &plan).await.0, StatusCode::OK);
@@ -577,6 +587,42 @@ async fn a_page_after_the_end_of_a_job_is_not_from_before() {
     assert!(site.nas.by_hand("create -- demo-media/later"));
     app.follow().await;
     assert!(page().await.contains("demo-media/later"));
+}
+
+/// After a boot `serve` can be up before the helper that carries on with the work.
+#[tokio::test]
+async fn a_job_of_a_helper_that_starts_later_is_followed() {
+    let site = Site::open(Trouble {
+        time: Duration::from_secs(30),
+        ..Trouble::default()
+    })
+    .await;
+    let account = Account {
+        uid: zino_system::host::ids().0,
+        name: "alice".into(),
+    };
+    let nas = site.nas.clone();
+    let app = App::with_reader(nas.clone(), Pam, account, 8080, IDLE, LIFETIME, nas);
+    let later = site.scratch.0.join("later.sock");
+    app.enable_writes(later.clone());
+    let router = router(app.clone());
+    let cookie = session(&router).await;
+    let following = tokio::spawn(app.follow());
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(!following.is_finished());
+
+    site.apply("/changes/rewrite", &format!("dataset={PHOTOS}"))
+        .await;
+    std::os::unix::fs::symlink(site.socket(), &later).unwrap();
+    for _ in 0..500 {
+        let (_, tasks) = text(&router, "/api/v1/tasks", Some(&cookie)).await;
+        if tasks.contains("Rewrite the files of demo-media/photos/raw") {
+            following.abort();
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("serve never asked the helper again")
 }
 
 /// Hold the write lock as another change does.

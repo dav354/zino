@@ -1,7 +1,6 @@
 //! Changes of the dataset that the host runs from get a plain warning and are never refused.
 
 use axum::http::StatusCode;
-use serde_json::json;
 
 use crate::common::guest;
 use crate::common::helper::{Fake, granted, listing, whole_tank};
@@ -29,16 +28,13 @@ fn lab() -> Lab {
             root.set(query, listing(&[]));
         }
     }
-    let lab = Lab::start(recorder, root, |listen| {
+    recorder.root = Some("tank/media".into());
+    Lab::start(recorder, root, |listen| {
         Some(Listen {
             grants: granted(Some(&whole_tank())),
             ..listen
         })
-    });
-    lab.edit(Query::DatasetList, |doc| {
-        doc["datasets"]["tank/media"]["properties"]["mountpoint"]["value"] = json!("/");
-    });
-    lab
+    })
 }
 
 #[tokio::test]

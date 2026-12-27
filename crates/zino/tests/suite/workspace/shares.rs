@@ -445,7 +445,7 @@ async fn risky_options_are_repeated_in_the_review() {
 async fn what_others_define_is_not_offered_for_change() {
     let site = Site::open().await;
     let (_, page) = site.get("/shares").await;
-    assert!(!page.contains("/shares/remove") && !page.contains("Change…"));
+    assert!(!page.contains("/shares/remove") && !page.contains(">Change</a"));
     // Another file already exports it.
     let films = "dataset=demo-media/library/films&read=*";
     let (status, page) = site.post("/shares/export", films).await;
@@ -479,7 +479,12 @@ async fn a_stopped_server_is_named_in_the_review() {
 #[tokio::test]
 async fn the_nfs_server_restarts_after_a_review() {
     let site = Site::open().await;
-    let button = async || site.get("/shares").await.1.contains("Restart NFS server…");
+    let button = async || {
+        site.get("/shares")
+            .await
+            .1
+            .contains(r#"action="/shares/restart-nfs""#)
+    };
     assert!(button().await);
     // It concerns the host, not one dataset.
     let (_, page) = site.get("/datasets/demo-media/photos?tab=sharing").await;
@@ -593,7 +598,7 @@ async fn a_helper_without_the_grant_explains_how_to_get_it() {
     .await;
     assert_eq!(reason(&page), "shares_not_granted");
     assert!(
-        page.contains("sudo zino helper --datasets tank/media --shares"),
+        page.contains("Start it again with `--shares` after the datasets"),
         "{page}"
     );
 
@@ -616,9 +621,9 @@ async fn an_export_of_another_file_is_taken_over_once_it_is_gone() {
     let (_, page) = site
         .get("/datasets/demo-media/library/films?tab=sharing")
         .await;
-    assert!(page.contains("Take over…") && page.contains(form), "{page}");
+    assert!(page.contains("Take over") && page.contains(form), "{page}");
     // The overview cannot tell which datasets the helper may change.
-    assert!(!site.get("/shares").await.1.contains("Take over…"));
+    assert!(!site.get("/shares").await.1.contains("Take over"));
 
     let (_, page) = site.get(form).await;
     for part in [
@@ -665,7 +670,7 @@ async fn what_openzfs_shares_names_its_command() {
         let tab = format!("/datasets/demo-media/{name}?tab=sharing");
         let (_, page) = site.get(&tab).await;
         assert!(page.contains("data-section=\"shares\""));
-        assert!(!page.contains("Take over…"), "{name}");
+        assert!(!page.contains("Take over"), "{name}");
     }
 }
 
@@ -694,7 +699,7 @@ async fn a_samba_share_of_another_file_is_taken_over_once_it_is_gone() {
     site.post("/shares/discard", "").await;
     let form = "/shares/smb?dataset=demo-media/photos&amp;share=photos";
     let (_, page) = site.get("/datasets/demo-media/photos?tab=sharing").await;
-    assert!(page.contains("Take over…"), "{page}");
+    assert!(page.contains("Take over"), "{page}");
     let (_, page) = site.get(&form.replace("&amp;", "&")).await;
     for part in [
         "from /etc/samba/smb.conf or a file it includes:",

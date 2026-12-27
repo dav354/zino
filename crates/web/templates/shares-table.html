@@ -9,7 +9,7 @@
     hx-boost="true"
     hx-target="#dialog-body"
     hx-push-url="false"
-    >Share over SMB…</a
+    >Share over SMB</a
   >
   {% endif %} {% if let Some(href) = export %}
   <a
@@ -20,7 +20,7 @@
     hx-boost="true"
     hx-target="#dialog-body"
     hx-push-url="false"
-    >Export over NFS…</a
+    >Export over NFS</a
   >
   {% endif %} {% if let Some(href) = directory %}
   <details class="menu" id="more-sharing">
@@ -33,7 +33,7 @@
         hx-boost="true"
         hx-target="#dialog-body"
         hx-push-url="false"
-        >Owner and permissions…</a
+        >Owner and permissions</a
       >
       {% if let Some(href) = existing %}
       <a
@@ -43,7 +43,7 @@
         hx-boost="true"
         hx-target="#dialog-body"
         hx-push-url="false"
-        >Apply to existing files…</a
+        >Apply to existing files</a
       >
       {% endif %}
     </div>
@@ -115,7 +115,7 @@
           aria-label="Change {{ row.protocol }} share of {{ row.path }}"
           hx-target="#dialog-body"
           hx-push-url="false"
-          >Change…</a
+          >Change</a
         >
         {% endif %} {% if let Some(href) = row.take %}
         <a
@@ -126,7 +126,7 @@
           aria-label="Take over {{ row.protocol }} share of {{ row.path }}"
           hx-target="#dialog-body"
           hx-push-url="false"
-          >Take over…</a
+          >Take over</a
         >
         {% endif %} {% if let Some(remove) = row.remove %}
         <form

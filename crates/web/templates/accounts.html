@@ -11,7 +11,7 @@
       hx-boost="true"
       hx-target="#dialog-body"
       hx-push-url="false"
-      >Create account…</a
+      >Create account</a
     >
     <a
       class="button"
@@ -21,7 +21,7 @@
       hx-boost="true"
       hx-target="#dialog-body"
       hx-push-url="false"
-      >Create group…</a
+      >Create group</a
     >
   </div>
   {% endif %} {% include "seen.html" %}
@@ -70,7 +70,7 @@
             aria-haspopup="dialog"
             aria-label="Set SMB password of {{ row.name }}"
           >
-            Set SMB password…
+            Set SMB password
           </button>
           {% if !smb.more.is_empty() %}
           <details class="menu" id="more:{{ row.name }}">
@@ -135,7 +135,7 @@
             href="{{ row.add_href }}"
             aria-haspopup="dialog"
             aria-label="Add a member to {{ row.name }}"
-            >Add member…</a
+            >Add member</a
           >
           {% if !row.listed.is_empty() %}
           <details class="menu" id="members:{{ row.name }}">

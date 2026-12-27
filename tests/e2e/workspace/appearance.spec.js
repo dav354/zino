@@ -19,7 +19,8 @@ test("system appearance follows the OS until a fixed choice is made", async ({
   await page.emulateMedia({ colorScheme: "light" });
   expect(await background(page)).toBe("rgb(27, 28, 30)");
   await page.getByRole("link", { name: "demo-backup" }).first().click();
-  await expect(page).toHaveURL(/demo-backup$/);
+  // The address changes before the new page has a body.
+  await expect(page.locator("main h1")).toContainText("demo-backup");
   expect(await background(page)).toBe("rgb(27, 28, 30)");
   await page.getByRole("link", { name: "Settings" }).click();
   await expect(theme).toHaveValue("dark");
@@ -201,14 +202,22 @@ test("the sign-in page starts in an empty name", async ({ browser }) => {
   await context.close();
 });
 
-test("the tab icon is readable in light and dark tabs", async ({ page }) => {
-  await page.goto("/login");
-  const href = await page.locator('link[rel="icon"]').getAttribute("href");
+test("the tab icon is readable in light and dark tabs", async ({
+  playwright,
+  browserName,
+  baseURL,
+}) => {
   for (const [scheme, dark] of [
     ["light", true],
     ["dark", false],
   ]) {
-    await page.emulateMedia({ colorScheme: scheme });
+    // Images in Firefox follow the system, which an emulated color scheme does not change.
+    const browser = await playwright[browserName].launch({
+      firefoxUserPrefs: { "ui.systemUsesDarkTheme": dark ? 0 : 1 },
+    });
+    const page = await browser.newPage({ baseURL, colorScheme: scheme });
+    await page.goto("/login");
+    const href = await page.locator('link[rel="icon"]').getAttribute("href");
     const brightness = await page.evaluate(async (src) => {
       const image = new Image();
       image.src = `${src}?${Math.random()}`;
@@ -221,6 +230,7 @@ test("the tab icon is readable in light and dark tabs", async ({ page }) => {
         if (data[i + 3] > 250) drawn.push(data[i]);
       return drawn.reduce((sum, v) => sum + v, 0) / drawn.length;
     }, href);
+    await browser.close();
     expect(brightness < 128, scheme).toBe(dark);
   }
 });

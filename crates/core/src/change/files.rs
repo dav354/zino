@@ -99,6 +99,17 @@ pub fn rewrite_args(physical: bool, at: &str) -> Vec<&str> {
     args
 }
 
+/// The arguments that copy every file, or only compare both sides. Archive with hard links, ACLs,
+/// extended attributes and holes, and without the snapshots that `snapdir=visible` shows.
+pub fn rsync_args<'a>(compare: bool, from: &'a str, to: &'a str) -> Vec<&'a str> {
+    let mut args = vec!["-aHAXSx", "--numeric-ids", "--delete", "--exclude=/.zfs"];
+    if compare {
+        args.extend(["--dry-run", "--checksum", "--itemize-changes"]);
+    }
+    args.extend([from, to]);
+    args
+}
+
 /// The three leading numbers of a version such as `2.4.4-pve1`.
 fn numbers(version: &str) -> Option<[u64; 3]> {
     let mut parts = version

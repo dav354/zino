@@ -36,7 +36,9 @@ test("the first stop of the keyboard leads past the tree", async ({ page }) => {
   await expect(skip).toBeFocused();
   await expect(skip).toBeInViewport({ ratio: 1 });
   await page.keyboard.press("Enter");
-  await expect(skip).not.toBeInViewport();
+  await expect(page.locator("#main")).toBeFocused();
+  // Hidden by clipping, which Firefox does not count as outside of the viewport.
+  await expect(skip).toHaveCSS("clip-path", "inset(50%)");
   await page.keyboard.press("Tab");
   await expect(
     page.locator("main").getByRole("link", { name: "Pool demo-media" }),
@@ -219,6 +221,38 @@ test("a dialog explains an ended session and a lost connection", async ({
   await apply();
   await expect(dialog.locator("h1")).toHaveText("Sign in again");
   await expect(dialog).toHaveCount(1);
+});
+
+test("a change without a review never claims that nothing ran", async ({
+  page,
+}) => {
+  const dialog = page.getByRole("dialog");
+  await page.goto("/datasets/demo-media/vault?tab=sharing");
+  await page.getByRole("link", { name: "Export over NFS" }).click();
+  await dialog.getByLabel("May only read").fill("10.20.0.7");
+  let release;
+  const held = new Promise((resolve) => {
+    release = resolve;
+  });
+  await page.route("**/shares/export", async (route) => {
+    await held;
+    await route.abort();
+  });
+  await dialog.getByRole("button", { name: "Save in the draft" }).click();
+  // The loss is told although nobody waits at the dialog any more.
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  release();
+  const alert = dialog.getByRole("alert");
+  await expect(alert).toContainText("The outcome is unknown.");
+
+  // A review alone changes nothing. Its button is on the page, so no dialog was open.
+  await page.goto("/shares");
+  await page.route("**/shares/restart-nfs", (route) => route.abort());
+  await page.getByRole("button", { name: "Restart NFS server" }).click();
+  await expect(alert).toContainText("Nothing ran.");
+  await dialog.getByRole("button", { name: "Close" }).click();
+  await expect(dialog).toBeHidden();
 });
 
 test("properties change together in one dialog with a live command", async ({

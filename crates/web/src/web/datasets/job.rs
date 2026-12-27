@@ -45,7 +45,8 @@ impl<R: Runner, V: Verifier> App<R, V> {
             return;
         };
         let _one = self.following.lock().await;
-        let mut running = false;
+        // A helper that starts later may still have one.
+        let mut running = true;
         loop {
             match helper::call(socket, &DatasetRequest::job())
                 .await
@@ -83,12 +84,9 @@ pub(in crate::web) async fn stop<R: Runner, V: Verifier>(
     State(app): State<Arc<App<R, V>>>,
     session: WriteSession,
     ValidForm(form): ValidForm<StopForm>,
-) -> Response {
+) -> Result<Response, Response> {
     let (visit, dataset) = (&session.visit, form.dataset.as_str());
-    let grant = match app.granted(visit, dataset, "Stop").await {
-        Ok(grant) => grant,
-        Err(page) => return page,
-    };
+    let grant = app.granted(visit, dataset, "Stop").await?;
     let mut outcome = Outcome::dataset(dataset, "Stop");
     outcome.step = None;
     let stopped = match app.job(dataset).filter(|job| job.id == form.id) {
@@ -107,11 +105,10 @@ pub(in crate::web) async fn stop<R: Runner, V: Verifier>(
         }
     };
     if let Err(problem) = stopped {
-        return app
-            .refuse(visit, outcome, &problem, Kind::Files, dataset)
-            .await;
+        let refused = app.refuse(visit, outcome, &problem, Kind::Files, dataset);
+        return Err(refused.await);
     }
     outcome.heading = "Stopping".into();
     outcome.message = Some("The task panel shows when the work has stopped.".into());
-    app.outcome(visit, StatusCode::OK, outcome).await
+    Ok(app.outcome(visit, StatusCode::OK, outcome).await)
 }
