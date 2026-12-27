@@ -255,6 +255,15 @@ body.plain {
   #tree-fold:not([open]) ~ * {
     display: none;
   }
+  /* The folded tree hides its target and is short to pass. */
+  #skip-foot {
+    display: none;
+  }
+  /* Without its script the panel cannot fold, so it must not cover the page. */
+  .tasks:has(#panel-toggle[hidden]) {
+    position: static;
+    max-height: none;
+  }
   main {
     padding: 0.5rem 0.75rem 1.5rem;
   }

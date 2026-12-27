@@ -130,6 +130,29 @@ test("resize and collapse stay local to the tab across navigation", async ({
   expect((await panel.boundingBox()).height).toBeLessThan(chosen);
 });
 
+test("a small window starts with the task panel folded", async ({
+  browser,
+}) => {
+  // As large as a phone, and as a laptop at 200 percent zoom.
+  for (const [width, height] of [
+    [390, 844],
+    [720, 450],
+  ]) {
+    const context = await browser.newContext({ viewport: { width, height } });
+    const page = await context.newPage();
+    await page.goto("/");
+    await expect(toggle(page)).toHaveAttribute("aria-expanded", "false");
+    await expect(page.locator("#panel-body")).toBeHidden();
+    const main = await page.locator("#workspace").boundingBox();
+    expect(main.height, `${width}`).toBeGreaterThan(height / 2);
+    // The choice of the operator counts from then on.
+    await toggle(page).click();
+    await page.reload();
+    await expect(page.locator("#panel-body")).toBeVisible();
+    await context.close();
+  }
+});
+
 for (const mode of ["invalid", "blocked"]) {
   test(`panel still works with ${mode} tab storage`, async ({ page }) => {
     await page.addInitScript((mode) => {

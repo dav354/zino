@@ -10,6 +10,10 @@
   const key = "zino.panel";
   const failed = panel.querySelector("#panel-failed");
   let height = 160;
+  // Without room for panes the page comes first, until someone opens the panel.
+  content.hidden = matchMedia(
+    "(max-width: 48rem), (max-height: 30rem)",
+  ).matches;
   // The failed tasks that were on the screen in this tab.
   let seen = [];
 
