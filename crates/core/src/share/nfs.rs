@@ -8,6 +8,31 @@ pub(super) struct Client {
     pub(super) options: Options,
 }
 
+impl Client {
+    /// Effective access, without comments or unrelated text from the file.
+    pub(super) fn review(&self) -> String {
+        let o = &self.options;
+        let mut options = vec![if o.write { "rw" } else { "ro" }];
+        for (enabled, option) in [
+            (!o.root_squash, "no_root_squash"),
+            (o.all_squash, "all_squash"),
+            (!o.sync, "async"),
+            (o.descendants, "crossmnt"),
+            (o.guarded, "mountpoint"),
+        ] {
+            if enabled {
+                options.push(option);
+            }
+        }
+        let security;
+        if o.security != ["sys"] {
+            security = format!("sec={}", o.security.join(":"));
+            options.push(&security);
+        }
+        format!("{} ({})", self.host, options.join(","))
+    }
+}
+
 /// The options that decide who may do what. Others do not make an export another one.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Options {
@@ -184,6 +209,19 @@ pub(super) fn offered(
 
 /// The saved exports with their state, then those that only the server knows.
 pub(super) fn shares(saved: &[(String, String)], active: &str) -> Vec<Share> {
+    let mut shares = Vec::new();
+    visit(saved, active, |path, clients, origin, file, state| {
+        shares.push(share(path, clients, origin, file, state));
+    });
+    shares
+}
+
+/// Classify exports before the inventory reduces client options to read or write access.
+pub(super) fn visit(
+    saved: &[(String, String)],
+    active: &str,
+    mut found: impl FnMut(&str, &[Client], Origin, Option<&str>, State),
+) {
     let active = flat(parse(active));
     let edited = own_exports(saved).is_none();
     let files: Vec<_> = saved
@@ -191,7 +229,6 @@ pub(super) fn shares(saved: &[(String, String)], active: &str) -> Vec<Share> {
         .flat_map(|(file, text)| parse(text).into_iter().map(move |e| (file.as_str(), e)))
         .collect();
     let mut saved = vec![false; active.len()];
-    let mut shares = Vec::new();
     for (file, (path, clients)) in &files {
         // Of two entries for the same client `exportfs` uses one and ignores the other.
         let twice = files.iter().any(|(other, (at, others))| {
@@ -211,7 +248,7 @@ pub(super) fn shares(saved: &[(String, String)], active: &str) -> Vec<Share> {
                 None => all_active = false,
             }
         }
-        shares.push(share(
+        found(
             path,
             clients,
             match *file {
@@ -227,15 +264,12 @@ pub(super) fn shares(saved: &[(String, String)], active: &str) -> Vec<Share> {
             } else {
                 State::Inactive
             },
-        ));
+        );
     }
-    let unsaved = active.iter().zip(saved).filter(|(_, saved)| !saved);
-    let unsaved = unsaved.map(|((path, client), _)| {
+    for ((path, client), _) in active.iter().zip(saved).filter(|(_, saved)| !saved) {
         let client = std::slice::from_ref(client);
-        share(path, client, Origin::External, None, State::Unsaved)
-    });
-    shares.extend(unsaved);
-    shares
+        found(path, client, Origin::External, None, State::Unsaved);
+    }
 }
 
 fn share(

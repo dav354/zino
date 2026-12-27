@@ -351,12 +351,22 @@ async fn a_file_that_changed_meanwhile_leads_to_a_new_review() {
         "{again}"
     );
     assert!(site.exported().0.is_none() && site.drafts().await);
-    let (status, page) = site.apply(&again).await;
+    // Same path and client, but the pending export now permits writes.
+    site.nas.exports(|server| {
+        let files = server.files.exports.as_mut().unwrap();
+        let by_hand = files.iter_mut().find(|(path, _)| path == EXPORTS).unwrap();
+        by_hand.1 = by_hand.1.replace("10.20.0.9(ro)", "10.20.0.9(rw)");
+    });
+    let (_, changed) = site.apply(&again).await;
+    assert_eq!(reason(&changed), "changed");
+    assert!(changed.contains("/srv/media/downloads for 10.20.0.9 (rw)"));
+    assert!(site.exported().0.is_none() && site.drafts().await);
+    let (status, page) = site.apply(&changed).await;
     assert_eq!(status, StatusCode::OK, "{page}");
     assert!(
         site.exported()
             .1
-            .contains("/srv/media/downloads\t10.20.0.9")
+            .contains("/srv/media/downloads\t10.20.0.9(rw")
     );
 }
 
@@ -498,7 +508,7 @@ async fn the_nfs_server_restarts_after_a_review() {
     for text in [
         "/usr/bin/systemctl restart nfs-server",
         "This interrupts every NFS client.",
-        "Also becomes active: /srv/media/projects for 10.20.0.15, from /etc/exports",
+        "Also becomes active: /srv/media/projects for 10.20.0.15 (rw), from /etc/exports",
         "Ends, because no file defines it: /srv/media/exchange for 10.20.0.0/24",
     ] {
         assert!(review.contains(text), "{text}: {review}");

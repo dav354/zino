@@ -456,8 +456,11 @@ fn a_plan_holds_the_whole_difference() {
             ("/srv/media", "tank/media", "1")
         ]
     );
-    assert_eq!(plan.activated, ["/opt for 10.1.0.1, from /etc/exports"]);
-    assert_eq!(plan.ended, ["/tmp for 10.1.0.2"]);
+    assert_eq!(
+        plan.activated,
+        ["/opt for 10.1.0.1 (rw), from /etc/exports"]
+    );
+    assert_eq!(plan.ended, ["/tmp for 10.1.0.2 (rw)"]);
     assert_eq!(
         plan.difference(),
         [

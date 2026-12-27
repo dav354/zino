@@ -136,7 +136,12 @@ test("a client sees exactly the reviewed exports", async ({ browser }) => {
   step("by-hand");
   await button(page, "Apply").click();
   await expect(page.locator("main")).toContainText(
-    `Also becomes active: /mnt/media for ${client}`,
+    `Also becomes active: /mnt/media for ${client} (rw)`,
+  );
+  step("read-only-export");
+  await button(page, "Apply").click();
+  await expect(page.locator("main")).toContainText(
+    `Also becomes active: /mnt/media for ${client} (ro)`,
   );
   await apply(page);
   seen = step("client").cli;

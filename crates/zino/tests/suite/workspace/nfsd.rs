@@ -109,7 +109,7 @@ async fn versions_and_threads_change_with_a_restart_after_a_review() {
         "No longer offered: NFS 4.0",
         "Uses a version that ends: 10.20.0.16",
         "for about two minutes: 10.20.0.16.",
-        "Also becomes active: /srv/media/projects for 10.20.0.15, from /etc/exports",
+        "Also becomes active: /srv/media/projects for 10.20.0.15 (rw), from /etc/exports",
     ] {
         assert!(review.contains(text), "{text}: {review}");
     }

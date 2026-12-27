@@ -2,6 +2,7 @@
 //! filesystems. The helper plans again as root and compares (ADR 0033).
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::net::IpAddr;
 
 use serde::{Deserialize, Serialize};
@@ -212,6 +213,7 @@ pub type Changes = BTreeMap<String, Option<Offer>>;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ExportPlan {
+    revision: u64,
     /// Every export of Zino's file, sorted by path.
     pub before: Vec<Export>,
     pub after: Vec<Export>,
@@ -318,6 +320,7 @@ impl ExportPlan {
             false => Default::default(),
         };
         Ok(Self {
+            revision: revision(saved, active),
             before,
             after,
             datasets,
@@ -476,6 +479,7 @@ fn settled(native: &BTreeMap<String, Sharing>, dataset: &str, programs: bool) ->
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct NfsRestart {
+    revision: u64,
     /// Exports that become active, and those that end because no file defines them.
     pub activated: Vec<String>,
     pub ended: Vec<String>,
@@ -493,7 +497,11 @@ impl NfsRestart {
         let saved = files.exports.as_deref().map_err(|error| *error)?;
         let active = files.active.as_deref().map_err(|error| *error)?;
         let (activated, ended) = loaded(saved, active, true);
-        Ok(Some(Self { activated, ended }))
+        Ok(Some(Self {
+            revision: revision(saved, active),
+            activated,
+            ended,
+        }))
     }
 }
 
@@ -538,22 +546,31 @@ fn free(
     }
 }
 
+/// Detect edits even to options Zino does not interpret, without forwarding file contents.
+fn revision(saved: &[(String, String)], active: &str) -> u64 {
+    let mut hash = DefaultHasher::new();
+    (saved, active).hash(&mut hash);
+    hash.finish()
+}
+
 /// Exports that loading every file activates, and those that it ends. Without `own` only those
 /// of others.
 fn loaded(saved: &[(String, String)], active: &str, own: bool) -> (Vec<String>, Vec<String>) {
     let (mut activated, mut ended) = (Vec::new(), Vec::new());
-    for share in nfs::shares(saved, active) {
-        let clients: Vec<_> = share.access.iter().map(|a| a.who.as_str()).collect();
-        let clients = clients.join(", ");
-        match (share.origin, share.state, &share.file) {
+    nfs::visit(saved, active, |path, clients, origin, file, state| {
+        let description = || {
+            let clients = clients.iter().map(nfs::Client::review).collect::<Vec<_>>();
+            format!("{path} for {}", clients.join(", "))
+        };
+        match (origin, state, file) {
             (Origin::Managed | Origin::Edited, ..) if !own => {}
             (_, State::Inactive, Some(file)) => {
-                activated.push(format!("{} for {clients}, from {file}", share.path));
+                activated.push(format!("{}, from {file}", description()));
             }
-            (_, State::Unsaved, _) => ended.push(format!("{} for {clients}", share.path)),
+            (_, State::Unsaved, _) => ended.push(description()),
             _ => {}
         }
-    }
+    });
     (activated, ended)
 }
 

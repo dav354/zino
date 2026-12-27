@@ -905,7 +905,12 @@ class Nfs(Shares):
     def step_by_hand(self):
         """An export that the running server has not loaded."""
         with self.EXPORTS.open("a") as file:
-            file.write(f"{MEDIA} {self.CLIENT}(ro,no_subtree_check)\n")
+            file.write(f"{MEDIA} {self.CLIENT}(rw,no_subtree_check)\n")
+
+    def step_read_only_export(self):
+        line = f"{MEDIA} {self.CLIENT}(rw,no_subtree_check)"
+        text = self.EXPORTS.read_text()
+        self.EXPORTS.write_text(text.replace(line, line.replace("(rw,", "(ro,")))
 
     def step_foreign(self):
         """A loaded export of the administrator."""
