@@ -1,0 +1,39 @@
+# Tasks
+
+One pull request per section.
+
+## 1. Read
+
+- [x] 1.1 Measure the native schedules on Ubuntu 26.04 and with the packages of Proxmox VE 9.
+- [ ] 1.2 Read timers, cron job, properties, both sanoid files, `zfs-auto-snapshot` and `smartd`, with fixtures from all three systems.
+- [ ] 1.3 The entry **Schedules**, the section on the pool page and the tab on datasets, view-only, also in the API.
+
+## 2. Scrub and TRIM
+
+- [ ] 2.1 The grant `--schedules`: it allows no other operation, and a viewer reaches none of it. Its cost for every pool in the threat model.
+- [ ] 2.2 Pool timers, and moving a pool from cron and back, with a failure and a kill after each step.
+- [ ] 2.3 What a stamp of earlier use does when a timer is switched on, in a guest and in the review.
+
+## 3. Self-tests
+
+- [ ] 3.1 The four units, hardened as far as `smartctl` tolerates it, reviewed before the first commit that writes them.
+- [ ] 3.2 A missing disk, and results from the disk's log.
+
+## 4. Snapshots
+
+- [ ] 4.1 Read the calls with names in sanoid's source. Settle which names a policy allows, and what a child with another name does that somebody creates later.
+- [ ] 4.2 Measure whether `sanoid --readonly` works for an account without rights, and what sanoid does after a rename or with another pool of the same name.
+- [ ] 4.3 Write, check and replace the configuration, units and timer. Name sanoid as `Suggests`: a recommended package could leave together with Zino through `apt autoremove`.
+- [ ] 4.4 Preview from `sanoid --readonly`, with every existing snapshot that falls under the policy, and confirmation of a lowered count.
+- [ ] 4.5 Overdue snapshots, missing datasets, a changed GUID, and the policy in the review for destroying a dataset.
+
+## 5. Proof
+
+Sections 2 to 4 each bring their part of the scenario `e2e-schedules` on all three systems, with the failure paths, a purged package, a restart and a moved clock.
+
+- [ ] 5.1 Run `tests/vm/schedules-probe.sh` on an installed Proxmox VE, then delete it.
+
+## 6. Finish
+
+- [ ] 6.1 Document the grant in the CLI guide, and the files, what goes on after removal and how to end it in the installation guide.
+- [ ] 6.2 Record the evidence, reconcile the baseline specs and archive the change.

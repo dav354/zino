@@ -11,10 +11,12 @@ export DEBIAN_FRONTEND=noninteractive LC_ALL=C
 printf 'deb https://deb.debian.org/debian trixie contrib\n' >/etc/apt/sources.list.d/zfs.list
 apt-get update -o APT::Update::Error-Mode=any
 apt-get install -y --no-install-recommends "linux-headers-$(uname -r)" zfs-dkms zfsutils-linux zfs-zed smartmontools \
-    jq python3 socat strace sudo dmsetup openssh-client openssh-server pamtester rsync acl samba smbclient avahi-daemon nfs-kernel-server cargo-web rustc-web libpam0g-dev
+    jq python3 socat strace sudo dmsetup openssh-client openssh-server pamtester rsync acl samba smbclient avahi-daemon nfs-kernel-server cron sanoid cargo-web rustc-web libpam0g-dev
 apt-get clean
 # Only the scenarios about shares start them.
 systemctl disable smbd nmbd nfs-server avahi-daemon.service avahi-daemon.socket
+# Only the scenario about schedules starts them.
+systemctl disable cron.service sanoid.timer
 # Scenarios load the module themselves, with their own parameters.
 modinfo zfs >/dev/null
 systemctl mask zfs-load-module.service

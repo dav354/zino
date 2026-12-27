@@ -22,6 +22,7 @@ from checks import (
     lifecycle,
     metrics,
     parameters,
+    schedules,
     shares,
     tasks,
 )
@@ -154,6 +155,7 @@ def main():
         datasets.check_report(load("datasets.json", guest))
         lifecycle.check_report(load("lifecycle.json", guest))
         parameters.check_report(load("parameters.json", guest))
+        schedules.check_report(load("schedules.json", guest))
 
 
 if __name__ == "__main__":

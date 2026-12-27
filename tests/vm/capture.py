@@ -38,6 +38,7 @@ from checks import (
     metrics,
     pam,
     parameters,
+    schedules,
     shares,
     tasks,
 )
@@ -104,6 +105,7 @@ SCENARIOS = {
     "parameters": Scenario(
         "parameters-guest.sh", parameters.check_report, mirrors=False
     ),
+    "schedules": Scenario("schedules-guest.sh", schedules.check_report, mirrors=False),
     "shares": Scenario("shares-guest.sh", shares.check_report, mirrors=False),
     **{f"e2e-{name}": browser(name) for name in e2e.EXPECTED},
 }

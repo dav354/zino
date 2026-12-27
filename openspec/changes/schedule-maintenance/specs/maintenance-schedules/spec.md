@@ -1,0 +1,202 @@
+## ADDED Requirements
+
+### Requirement: Schedules without Zino
+
+Schedules set in Zino SHALL be native systemd timers that call native tools, keep running while Zino is stopped and stay after its removal.
+
+#### Scenario: Package purged
+
+- **WHEN** the package is purged, the host reboots and the next date passes
+- **THEN** scrub, TRIM, snapshots with retention and self-tests run as scheduled
+
+#### Scenario: Host was off
+
+- **WHEN** a date passes while the host is off
+- **THEN** the run is made up for after the next start
+
+### Requirement: Scrub and TRIM per pool
+
+The explorer SHALL set scrub and TRIM of a pool to off, weekly or monthly through a reviewed plan that names the timer and the first run. It SHALL offer TRIM only where a device supports it.
+
+#### Scenario: Monthly scrub
+
+- **WHEN** an operator chooses monthly for `tank` and applies the plan
+- **THEN** `zfs-scrub-monthly@tank.timer` is enabled, no scrub timer of another interval is, and the page shows the next run
+
+#### Scenario: First run is overdue
+
+- **WHEN** the timer was off for longer than its interval
+- **THEN** the review says that the first run starts within an hour
+
+#### Scenario: Pool name with a space
+
+- **WHEN** the native template cannot name the pool
+- **THEN** the page says why it offers no timer
+
+#### Scenario: Pool name with another character
+
+- **WHEN** the name of the pool has anything but letters, digits, `_`, `-`, `.` and `:`
+- **THEN** the helper refuses a timer for it
+
+### Requirement: Move a pool from cron
+
+The explorer SHALL show Debian's cron job as the schedule of each pool it covers and offer to replace it with a timer, without editing the cron file.
+
+#### Scenario: Taken over
+
+- **WHEN** the operator chooses a scrub timer for a pool that cron scrubs
+- **THEN** the plan enables the timer first and then sets `org.debian:periodic-scrub=disable` on that pool, and other pools stay with cron
+
+#### Scenario: Second step fails
+
+- **WHEN** the property cannot be set
+- **THEN** the timer stays enabled and the result says that cron still scrubs the pool as well
+
+#### Scenario: Timer turned off later
+
+- **WHEN** the operator turns off the timer of a pool that cron skips
+- **THEN** the review says that nothing scrubs it any more and offers to return it to cron
+
+### Requirement: Snapshots with retention
+
+With sanoid installed, the explorer SHALL set for a dataset, optionally with everything below it, how many hourly, daily, weekly, monthly and yearly snapshots to keep.
+
+#### Scenario: New policy
+
+- **WHEN** an operator keeps 24 hourly and 30 daily snapshots of `tank/media` with everything below
+- **THEN** both kinds appear on all its datasets at the next run, and a dataset created later is included
+
+#### Scenario: Time in the names
+
+- **WHEN** the host uses another time zone than UTC
+- **THEN** the names of the snapshots hold the time in UTC, and the page shows local time
+
+#### Scenario: Older snapshots expire
+
+- **WHEN** more snapshots of a kind exist than the policy keeps and they are older than it covers
+- **THEN** the excess ones are deleted, oldest first
+
+#### Scenario: Refused configuration
+
+- **WHEN** sanoid does not accept the new file
+- **THEN** the former file and timer stay in force and the result says so
+
+#### Scenario: sanoid missing
+
+- **WHEN** sanoid is not installed and no policy exists
+- **THEN** no page offers scheduled snapshots
+
+### Requirement: Retention spares other snapshots
+
+A policy SHALL delete only snapshots with the names that sanoid gives, and the review SHALL list existing ones of that name before they fall under it.
+
+#### Scenario: Manual snapshot
+
+- **WHEN** a dataset with a policy has the snapshots `before-upgrade`, `backup_daily` and one by `zfs-auto-snapshot`, all older than the policy keeps
+- **THEN** all three stay
+
+#### Scenario: Earlier sanoid snapshots
+
+- **WHEN** a dataset already has snapshots named like those of sanoid
+- **THEN** the review lists them, and names those that the next run would delete
+
+#### Scenario: A kind set to zero
+
+- **WHEN** the operator lowers daily from 30 to 0
+- **THEN** the review lists every daily snapshot as deleted at the next run
+
+#### Scenario: Held or cloned
+
+- **WHEN** a snapshot due for deletion has a hold or a clone
+- **THEN** it stays, and the others are still deleted
+
+#### Scenario: A count is lowered
+
+- **WHEN** the operator lowers a count
+- **THEN** the change needs the same confirmation as deleting snapshots
+
+#### Scenario: Policy removed
+
+- **WHEN** the operator removes a policy
+- **THEN** its snapshots stay, and the review says how many
+
+### Requirement: Self-tests
+
+With `smartmontools` installed, the explorer SHALL schedule a short self-test every week and a long one every month for the disks of a pool, and show the result that the disk itself recorded.
+
+#### Scenario: Failed test
+
+- **WHEN** the unit ended without an error but the disk's log reports a failed test
+- **THEN** the schedule shows failed
+
+#### Scenario: Disk without self-tests
+
+- **WHEN** a disk does not support them
+- **THEN** the review leaves it out and names it
+
+#### Scenario: Replaced disk
+
+- **WHEN** a scheduled disk is replaced
+- **THEN** the page marks the old one as missing and the new one as without a self-test
+
+### Requirement: Honest results
+
+The explorer SHALL show the last run, next run and state of each schedule and SHALL NOT show success without evidence.
+
+#### Scenario: Snapshot failed silently
+
+- **WHEN** sanoid could not take a due snapshot but its unit succeeded
+- **THEN** the schedule shows as failed one hour after the snapshot was due
+
+#### Scenario: Pool not imported
+
+- **WHEN** a scrub is due for a pool that is not imported
+- **THEN** the schedule shows as failed with that reason, and is kept
+
+#### Scenario: Result lost in a reboot
+
+- **WHEN** systemd no longer knows the result and the journal cannot be read
+- **THEN** the state is unknown, although systemd reports success for the unit
+
+### Requirement: Schedules of others stay
+
+The explorer SHALL show schedules it did not write as external, with their source and without controls, and SHALL never change their files.
+
+#### Scenario: Foreign sanoid policy
+
+- **WHEN** `/etc/sanoid/sanoid.conf` covers a dataset and the operator adds a policy in Zino
+- **THEN** the review warns that each instance deletes the other's snapshots, the operator may continue, and the foreign file stays unchanged
+
+#### Scenario: Another snapshot tool
+
+- **WHEN** `zfs-auto-snapshot` covers a dataset and the operator adds a policy in Zino
+- **THEN** the review names it and warns that both take snapshots, and the operator may continue
+
+#### Scenario: smartd
+
+- **WHEN** `smartd` runs with a test schedule and the operator adds self-tests
+- **THEN** the review warns and shows the line from its configuration
+
+#### Scenario: Own file changed by hand
+
+- **WHEN** a unit or the configuration that Zino wrote was edited
+- **THEN** the page shows it as changed by hand, and the helper refuses to replace it
+
+### Requirement: Leftovers stay visible
+
+A schedule whose dataset, pool or disk is gone SHALL stay listed with that reason and a way to remove it, and SHALL never be removed silently.
+
+#### Scenario: Dataset destroyed over SSH
+
+- **WHEN** a dataset with a policy is destroyed outside Zino
+- **THEN** the policy shows **Dataset missing**, and the other policies keep running
+
+#### Scenario: Another dataset under the name
+
+- **WHEN** a dataset with a policy is renamed or its pool replaced, and another one has its name now
+- **THEN** the policy shows that it belongs to another dataset
+
+#### Scenario: Dataset destroyed in Zino
+
+- **WHEN** an operator reviews the destruction of a dataset with a policy
+- **THEN** the review names the policy that would be left

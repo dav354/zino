@@ -1,0 +1,115 @@
+# Design
+
+## Measured
+
+On 2026-12-25 and 26 in disposable guests, by moving their clocks forward: Debian 13 (systemd 257, OpenZFS 2.3.9, sanoid 2.2.0, smartmontools 7.4), the same with the kernel and packages of Proxmox VE 9 (OpenZFS 2.4.4, smartmontools 7.5) and Ubuntu 26.04 (systemd 259, OpenZFS 2.4.1, sanoid 2.3.0, smartmontools 7.5). Unless a row names a system, all of them agree:
+
+| Finding                                                                                                                                                                                                                     | Consequence                                                                                                                   |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| sanoid exits 0 when a snapshot or a deletion fails, for example on a missing dataset. Only an unreadable configuration makes it fail.                                                                                       | The unit's result proves nothing. Zino looks at the newest snapshot.                                                          |
+| `smartctl -t` exits 0 on an NVMe drive without self-tests, and with an error on such a SCSI disk and on a missing disk.                                                                                                     | The result comes from the disk's own log, which the page of a disk already reads.                                             |
+| sanoid deletes by name alone: every snapshot that starts with `autosnap_` and ends in a kind such as `_daily`, no matter who made it. `by-hand`, `backup_daily` and `zfs-auto-snap_daily-2026` stayed for 40 days.          | The review lists the snapshots with such a name that already exist.                                                           |
+| A count of 0 deletes all snapshots of that kind at the next run. With sanoid 2.3.0 the newest one stayed on two child datasets; the cause is not clear.                                                                     | The review says so.                                                                                                           |
+| Any snapshot with such a name counts as taken: beside a fresh `autosnap_by-hand_daily` the first daily one was left out.                                                                                                    | The review lists these names anyway.                                                                                          |
+| sanoid trusts its cache of snapshots. After a dataset was destroyed and created again, 2.2.0 took none of the due snapshots, even with `--force-update`, and 2.3.0 took the hourly one only with it.                        | Zino clears the cache of its instance with every change of a policy. Otherwise the check for overdue snapshots shows the gap. |
+| Names are in UTC also on a host in another time zone.                                                                                                                                                                       | As decided.                                                                                                                   |
+| `sanoid --readonly` with its own directories prints what it would take and delete, and changes nothing.                                                                                                                     | sanoid itself answers the preview and checks the file.                                                                        |
+| Held and cloned snapshots stay, and the rest is still pruned. A new child dataset is included without a change.                                                                                                             | Nothing to add.                                                                                                               |
+| The package enables `sanoid.timer`. Without `/etc/sanoid/sanoid.conf` its service is skipped. A second instance with its own directories runs beside it.                                                                    | The package's units stay as they are.                                                                                         |
+| If both run in the same second for one dataset, they choose the same name. One reports a critical error although the snapshot exists. The packaged instance with a shorter retention deleted what ours should keep.         | Zino's timer runs five minutes after the packaged one. The warning names the shorter retention.                               |
+| `zfs-auto-snapshot` is packaged only for Ubuntu. It includes every dataset by default, and neither tool touches the snapshots of the other.                                                                                 | The warning says that both take snapshots.                                                                                    |
+| `recursive = zfs` takes the snapshots of a whole subtree with one command. Dataset names with spaces work.                                                                                                                  | One moment for a dataset and its children.                                                                                    |
+| A timer that is enabled for the first time waits for its next date. One that was off for longer than its interval, or whose date passed while the host was off, starts within the hour. Each restart draws that delay anew. | The review shows the first run, and the page the time that systemd currently names.                                           |
+| After a restart systemd reports `Result=success` for a unit that failed before it. A unit that succeeded and that no timer holds is forgotten as soon as it ends, and then also reads `ConditionResult=no`.                 | A result counts only with a start time, and a skipped run only with `ConditionTimestamp`.                                     |
+| The scrub template does not find a pool with a space in its name, and fails for one that is not imported.                                                                                                                   | No timer for such a name; a missing pool shows as failed.                                                                     |
+| `org.debian:periodic-scrub=disable` stops Debian's cron job for that pool.                                                                                                                                                  | As ADR 0006 expects.                                                                                                          |
+| An account without extra groups reads calendar, last and next run and result with `systemctl show`.                                                                                                                         | `serve` reads schedules without the helper.                                                                                   |
+
+The cron job and its scripts read and behaved the same on all of them.
+
+**Open:** a long self-test and one on an NVMe drive that supports it need a fixture from real hardware. An installed Proxmox VE was not available; the kernel, ZFS and sanoid packages are the same there, so [`schedules-probe.sh`](../../../tests/vm/schedules-probe.sh) only has to confirm it.
+
+## Files
+
+| Path                                                              | Content                                                                                                      | Written                                         |
+| ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ | ----------------------------------------------- |
+| None: `zfs-scrub-{weekly,monthly}@POOL.timer` and TRIM            | Templates of OpenZFS; Zino only enables and disables them                                                    | –                                               |
+| `/etc/sanoid/zino/sanoid.conf`                                    | One section per scheduled dataset, with every count spelled out                                              | with each change of a policy                    |
+| `/etc/systemd/system/zino-snapshots.{service,timer}`              | Runs `/usr/sbin/sanoid --configdir /etc/sanoid/zino` every 15 minutes, five minutes after the packaged timer | with the first policy, removed with the last    |
+| `/etc/systemd/system/zino-selftest-{short,long}@.{service,timer}` | Runs `/usr/sbin/smartctl -t short` or `long` on `/dev/disk/by-id/%I`                                         | with the first self-test, removed with the last |
+
+None of them calls Zino. They belong to the host, not to the package, so removal and purge leave them. Each file names its origin in the first line. The unit files have fixed contents: a file that differs from what Zino would write was changed by hand, and Zino then shows it and refuses to replace it, as with [shares](../../../docs/decisions/0005-native-configuration-dropins.md). A drop-in by the operator is respected, and its calendar is the one shown.
+
+The snapshot service has its own cache and run directories and the environment `TZ=UTC`, like the packaged one.
+
+## Writing
+
+The helper takes typed requests, never a unit name, path, calendar or command:
+
+- **Pool timer:** pool with GUID, scrub or TRIM, off, weekly or monthly. The new timer is enabled before the old one is disabled. The name of the pool may only have letters, digits, `_`, `-`, `.` and `:`, because the service of OpenZFS puts it into `sh -c` without quotes.
+- **Self-tests:** pool and the GUIDs of its disks. The helper finds the stable path itself, as for [SMART data](../../../docs/decisions/0041-smart-through-the-helper.md).
+- **Snapshots:** dataset with GUID, the five counts up to 1000 each, with or without everything below. Its name may only have characters that are shown to pass sanoid's parser and each of its shell calls. The helper writes the new file to a private directory, lets `sanoid --readonly` read it, replaces the real one, clears the cache of this instance with `systemctl clean --what=cache` and enables the timer.
+
+As elsewhere the helper builds the plan again from its own reading and refuses a stale one. It then reads back what systemd and the file say. If that differs, it restores the file and reports it.
+
+The unit files run as root without Zino: absolute paths, no shell, no text from a request, and as much hardening as their program tolerates in a guest. `systemctl daemon-reload` follows each written or removed unit file, also after an undo. If the helper is killed in between, the next reading shows what is there, and the same request finishes or removes it.
+
+**Leaving cron:** first enable the timer and read it back, then set `org.debian:periodic-scrub=disable` on the root dataset of the pool. If the second step fails the pool is scrubbed twice, never not at all. Going back works in the reverse order. A timer that was used before leaves a stamp in `/var/lib/systemd/timers`. If its date has passed, switching it on starts a run within the hour. The review says so, also after a return from cron. Turning off a timer while cron is disabled for the pool leaves it without scrubs, which the review says.
+
+## Grant
+
+`--schedules` is one more option in `HELPER_OPTIONS`. It stands after all options for datasets. It allows timers and self-tests for every pool, since scrub and TRIM need no grant either, and the two `org.debian:periodic-*` properties on root datasets. A snapshot policy also needs a `--datasets` grant that covers the dataset, because retention destroys snapshots. A grant counts when a schedule is changed: a schedule keeps running after it is withdrawn.
+
+## What a run shows
+
+| State       | When                                                                                                                                            |
+| ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| **OK**      | Scrub and TRIM: the unit succeeded and has a start time. Self-test: the disk's log says so. Snapshots: the newest of each kind is young enough. |
+| **Failed**  | The unit failed, the disk's log names an error, or a snapshot is overdue. The reason comes from the journal.                                    |
+| **Late**    | The host was off or the pool not imported. The timer catches up at the next start; until then the page shows the date missed.                   |
+| **Skipped** | systemd did not start the unit, for example a scrub on battery power.                                                                           |
+| **Unknown** | After a reboot systemd forgets results and calls every unit successful. Without journal access Zino says so instead of assuming success.        |
+
+A snapshot is overdue one hour after its kind was due. A dataset created since then is not.
+
+## Times
+
+Scrub, TRIM and self-tests follow the time zone of the host, as the templates do: Mondays or the first of the month, at midnight plus up to an hour. Long self-tests run on the 15th, so that they do not meet a monthly scrub, and spread over six hours. All timers are persistent.
+
+Snapshots use UTC, in their names and for when a day ends. Names then stay unique when the clock is set back, and match the packaged sanoid and what Samba expects for Previous Versions. Pages show local time. One share can show only one kind, such as daily, because Samba takes one name pattern per share.
+
+## Schedules of others
+
+- Debian's cron job, for each pool that its property and state do not exclude, as long as cron runs.
+- Any timer that starts `zfs-scrub@POOL` or `zfs-trim@POOL`, whatever its name.
+- `/etc/sanoid/sanoid.conf`, by its sections and `recursive`.
+- `zfs-auto-snapshot`, by its cron files and `com.sun:auto-snapshot`.
+- `smartd`, if it runs and a line of `/etc/smartd.conf` has `-s`. Zino shows the line and does not match it to disks.
+
+They appear as **External** with their source and without controls. A second schedule for the same work is allowed after a warning that names both. For two instances of sanoid the warning is stronger, as measured: both delete each other's snapshots, so the shorter retention wins. Jobs in other scripts stay invisible, and the page does not claim otherwise.
+
+Two policies of Zino cannot overlap, because the file could not express it: a dataset below a recursive policy shows where its schedule comes from and links there.
+
+## When something disappears
+
+- **Another dataset under the name:** a policy counts by name. If the GUID differs after a rename or an import, Zino shows that and does not call the policy fine.
+- **Dataset destroyed or renamed elsewhere:** its policy stays, marked **Dataset missing**, with a button to remove it. Until then sanoid logs an error every 15 minutes and carries on with the others. The review for destroying a dataset names its policy.
+- **Pool exported or destroyed:** its timers stay, because a pool may return, and show **Pool not imported**.
+- **Disk replaced:** the old self-test is marked **Disk missing**, the new disk **No self-test**. Nothing is transferred silently.
+- **sanoid or `smartmontools` removed:** the units fail natively, and Zino keeps showing them.
+- **Policy removed:** its snapshots stay and nothing deletes them any more. The review gives their number.
+- **Zino removed:** every schedule goes on, and sanoid also goes on deleting old `autosnap_*` snapshots. The review of a policy and the installation guide say so and name the commands that end each schedule.
+
+## Deletion
+
+Retention deletes again and again without anybody confirming it. The review of a policy names the existing `autosnap_*` snapshots that its first run would delete, with their holds and clones. A change that lowers a count is destructive and needs the same confirmation as deleting snapshots elsewhere.
+
+## Interface
+
+Schedules sit [where the interaction design puts them](../../../docs/UX.md): scrub, TRIM and self-tests on the pool page, snapshots in the tab **Schedules** of a dataset, and all of them in the tree entry **Schedules**. Each row has what, interval, source, last run, next run and state. Snapshots appear only with sanoid installed, self-tests only with `smartmontools`. A new policy starts with 24 hourly, 30 daily and 3 monthly snapshots in the form.
+
+## Alternatives
+
+- **`smartd` for self-tests** knows its own schedule, but only in `smartd.conf`, which belongs to the operator, and it does not run in virtual machines on Debian.
+- **`sanoid --monitor-snapshots` as a last step** would make the unit fail natively, but it also reports every new child dataset until its first daily snapshot.
+- **Free times through a drop-in** for each timer adds a calendar form and one owned file per pool. `systemctl edit` does it today, and Zino shows the result.

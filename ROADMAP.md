@@ -69,7 +69,8 @@ An [internal checkpoint inside 0.1](tests/vm/README.md#pool-queries), not a requ
 - Show the native error text of a failed command. It goes nowhere today, because a write has no output pipe and so survives a [helper restart](docs/decisions/0030-native-writes-run-to-completion.md). Writing it to a private file, bounded and escaped, would keep that. Needs a decision.
 - Add a filter to the tree. Open task details on double click, with a visible equivalent, and sort the devices of the charts by load.
 - Offer a JSON write API on the same plan service as the browser, once automation tokens exist.
-- [Native scheduling](docs/decisions/0006-systemd-task-management.md) for scrub, TRIM, snapshot, retention and SMART jobs; long tests, disk temperatures and health. Reuse existing timers and detect duplicates, including Debian's `/etc/cron.d/zfsutils-linux`, and offer to move a pool from there to a timer. Narrow host controls: relevant services, logs, hostname, clock, power actions and backend-aware network status. Keep DNS, firewall and kernel or package updates external.
+- Approved: [schedule maintenance](openspec/changes/schedule-maintenance/proposal.md) with native timers for scrub, TRIM, snapshots with retention and SMART self-tests. Freely chosen times wait for a request: `systemctl edit` sets them, and Zino shows the result.
+- Narrow host controls: relevant services, logs, hostname, clock, power actions and backend-aware network status. Keep DNS, firewall and kernel or package updates external.
 - Show SMART findings on the dashboard and the pool page, as the first item of disk health. The background reading of the [temperatures](docs/decisions/0041-smart-through-the-helper.md) already gets them.
 - Show fragmentation and the compression ratio in the overview of a pool, and add **Replace disk** to its problem line together with the [change in 0.6](openspec/changes/add-pool-management/proposal.md).
 - Name a faulted disk by the path, devid and VDEV GUID that ZFS recorded. By then its kernel name may belong to another disk.
@@ -159,7 +160,7 @@ The [technology choices](ARCHITECTURE.md#technology-choices) name libraries the 
 - `tower-sessions`: 0.5, when the managed service serves several identities and sessions may need to survive restarts. Keep the in-memory store while one foreground account signs in.
 - `secrecy`: 0.5, with systemd credentials and stored automation tokens. Until then `Passphrase` and the PAM binding overwrite their own buffers.
 - `tracing`: 0.5, when systemd units need structured journald fields. Until then the foreground processes write plain lines to standard error.
-- `zbus`: 0.5, for native scheduling and service state over D-Bus ([ADR 0006](docs/decisions/0006-systemd-task-management.md)).
+- `zbus`: only if `systemctl` no longer covers what schedules and host controls need ([ADR 0006](docs/decisions/0006-systemd-task-management.md)).
 - `rust-embed`: only if embedded assets outgrow `include_str!`, for example icons in 0.4 or operator themes in 0.7.
 
 ## Platform strategy
