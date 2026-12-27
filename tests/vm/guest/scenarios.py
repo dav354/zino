@@ -1357,6 +1357,7 @@ class Service(Packaged):
         (closed / "report").write_text("saved\n")
         run("zfs snapshot tank/media@saved")
         Path("/etc/modprobe.d/zfs.conf").write_text("options zfs zfs_txg_timeout=9\n")
+        run("systemctl enable --now cron.service zfs-scrub-monthly@tank.timer")
 
     def step_grant_restore(self):
         self.stop_helper()

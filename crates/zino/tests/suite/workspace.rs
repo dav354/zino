@@ -6,6 +6,7 @@ mod mountpoint;
 mod nfsd;
 mod permissions;
 mod samba;
+mod schedules;
 mod shares;
 mod together;
 

@@ -7,6 +7,7 @@ Read-only JSON and server-sent events in `serve`, with the browser's session coo
 | `GET /api/v1/pools`                   | Pool summary                                                                                                |
 | `GET /api/v1/inventory`               | Versions, pools and datasets ([contract](../openspec/specs/explorer-ui/spec.md#scenario-partial-inventory)) |
 | `GET /api/v1/tasks`                   | Current tasks and recent changes                                                                            |
+| `GET /api/v1/schedules`               | What maintains pools by itself                                                                              |
 | `GET /api/v1/events`                  | Task changes as SSE                                                                                         |
 | `GET /api/v1/history`                 | Recent journal entries                                                                                      |
 | `GET /api/v1/metrics`                 | Host load as SSE                                                                                            |
@@ -22,6 +23,15 @@ A section holds `data` or a sanitized `error` such as `denied`. No stream extend
 `GET /api/v1/history` returns `history.data` or `history.error`, from up to 200 recent journal records per source in time order.
 
 On `GET /api/v1/events`, replace the whole list on `snapshot`, upsert by `id` on `task` and `operation`, delete by `id` on `removed`, and update `error` and `pool_errors` on `status`. Send the last SSE ID as `Last-Event-ID` when reconnecting. The server keeps 64 changes in memory; an unknown position, a restart or a slow client gets a new snapshot. The stream is for display, not a durable queue for automation.
+
+## Schedules
+
+`GET /api/v1/schedules` returns `schedules`, `gaps` and `observed_at`: the timers, cron jobs and tools that maintain pools by themselves, whoever set them up.
+
+- `work` is `scrub`, `trim`, `snapshots`, `pruning` or `self_tests`. `target` names a pool, a dataset with `recursive`, which is `null` if unclear, all `datasets` `without` some, or `disks`. `source` is a systemd `timer` or a `file`.
+- `last` and `next` are `null` where nothing tells them. For a job of cron, `last` is what the pool records, whoever started it. `missing` marks a pool or dataset that is not there.
+- `state` is `running`, `succeeded`, `failed`, `late`, `skipped`, `waiting` for one that has never run, or `stopped` for an enabled timer that does not run. Without evidence it says why: `forgotten` after a restart, `no_journal`, `no_record` for cron, `no_proof` for sanoid and `in_disk_log` for self-tests.
+- `gaps` names what could not be read. Then schedules may be missing.
 
 ## Metrics
 

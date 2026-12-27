@@ -37,7 +37,7 @@ cat >/etc/sanoid/sanoid.conf <<-'EOF'
 	# [tank/commented]
 	[tank/media]
 	  use_template = production
-	  recursive = yes ; and everything below
+	  recursive = yes
 	[tank/with space]
 	hourly=1
 	[template_production]
@@ -65,7 +65,7 @@ probe properties alice zfs get -jp -t filesystem,volume \
 : >files
 # shellcheck disable=SC2016 # jq expands them
 for path in /etc/cron.d/zfsutils-linux /etc/cron.d/zfs-auto-snapshot /etc/cron.{hourly,daily,weekly,monthly}/zfs-auto-snapshot \
-    /etc/sanoid/sanoid.conf /etc/smartd.conf; do
+    /etc/sanoid/sanoid.conf /usr/share/sanoid/sanoid.defaults.conf /etc/smartd.conf; do
     [[ ! -e $path ]] || setpriv --reuid=alice --regid=alice --init-groups jq -nc --arg path "$path" --rawfile text "$path" \
         '{path: $path, text: $text}' >>files
 done

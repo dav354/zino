@@ -169,7 +169,9 @@
     {% endfor %}
   </tbody>
 </table>
-{% endif %} {% if let Some(note) = features_note %}
+{% endif %}
+<h2>Schedules</h2>
+{{ schedules|safe }} {% if let Some(note) = features_note %}
 <p role="alert">{{ note }}</p>
 {% endif %}
 <details class="fold">

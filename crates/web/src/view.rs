@@ -38,6 +38,7 @@ pub(crate) mod panel;
 pub(crate) mod pool;
 pub(crate) mod property;
 mod redundancy;
+pub(crate) mod schedules;
 pub(crate) mod settings;
 pub(crate) mod share_forms;
 pub(crate) mod shares;
@@ -248,6 +249,10 @@ impl<'a> Frame<'a> {
         aria(self.path == "/accounts")
     }
 
+    fn at_schedules(&self) -> &'static str {
+        aria(self.path == "/schedules")
+    }
+
     fn at_host(&self) -> &'static str {
         aria(self.path == "/host")
     }
@@ -266,6 +271,10 @@ impl<'a> Frame<'a> {
 
     fn accounts_icon(&self) -> Icon {
         icon::PEOPLE
+    }
+
+    fn schedules_icon(&self) -> Icon {
+        icon::CLOCK
     }
 
     fn host_icon(&self) -> Icon {

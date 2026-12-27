@@ -56,5 +56,6 @@ def check_report(report):
             "/etc/cron.d/zfsutils-linux",
             "/etc/cron.daily/zfs-auto-snapshot",
             "/etc/sanoid/sanoid.conf",
+            "/usr/share/sanoid/sanoid.defaults.conf",
             "/etc/smartd.conf",
         } <= files, files

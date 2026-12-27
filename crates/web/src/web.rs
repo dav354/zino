@@ -6,7 +6,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use axum::extract::{DefaultBodyLimit, Request, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
@@ -37,10 +37,10 @@ use crate::workflow::plans::Plans;
 use crate::workflow::shares::Draft;
 use crate::workflow::temperature::Temperatures;
 use crate::workflow::{self, Problem};
-use api::{api_history, api_inventory, api_pools, api_tasks, api_temperatures};
+use api::{api_history, api_inventory, api_pools, api_schedules, api_tasks, api_temperatures};
 use pages::{
     accounts_page, dashboard, dataset_page, disk_page, history_page, host_page, pool_page,
-    settings_page, shares_page, snapshot_page, tasks,
+    schedules_page, settings_page, shares_page, snapshot_page, tasks,
 };
 use zino_core::accounts::{Person, Role};
 use zino_core::change::Job;
@@ -48,6 +48,7 @@ use zino_core::dataset::{observe_dependencies, observe_snapshots};
 use zino_core::discovery::{Discovery, Memory, Vdev, discover};
 use zino_core::query::Runner;
 use zino_core::reason::Reason;
+use zino_core::schedule::{self, Present, Schedules};
 use zino_core::share::{self, Shares};
 use zino_helper::MAX_REQUEST;
 use zino_system::accounts::Account;
@@ -385,6 +386,16 @@ impl<R: Runner, V: Verifier> App<R, V> {
     }
 
     /// The snapshots of a dataset and what depends on them.
+    async fn schedules(self: &Arc<Self>, found: &Discovery) -> Schedules {
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default();
+        let mut found = schedule::observe(&self.runner, &Present::new(found), now.as_secs()).await;
+        self.fresh_tasks().await;
+        found.add_last_runs(&self.hub.tasks().0);
+        found
+    }
+
     async fn selection(&self, found: &Discovery, dataset: &str) -> Selection {
         let (snapshots, dependencies) = future::join(
             observe_snapshots(&self.runner, &found.datasets, dataset),
@@ -398,6 +409,7 @@ impl<R: Runner, V: Verifier> App<R, V> {
             shares: None,
             share_access: None,
             permissions: None,
+            schedules: Schedules::default(),
             job: None,
         }
     }
@@ -478,6 +490,7 @@ pub fn router<R: Runner, V: Verifier>(app: Arc<App<R, V>>) -> Router {
     let routes = Router::new()
         .route("/", get(dashboard::<R, V>))
         .route("/settings", get(settings_page::<R, V>))
+        .route("/schedules", get(schedules_page::<R, V>))
         .route("/host", get(host_page::<R, V>))
         .route(
             "/host/change",
@@ -505,6 +518,7 @@ pub fn router<R: Runner, V: Verifier>(app: Arc<App<R, V>>) -> Router {
         .route("/history", get(history_page::<R, V>))
         .route("/tasks", get(tasks::<R, V>))
         .route("/api/v1/tasks", get(api_tasks::<R, V>))
+        .route("/api/v1/schedules", get(api_schedules::<R, V>))
         .route("/api/v1/temperatures", get(api_temperatures::<R, V>))
         .route("/api/v1/events", get(stream::api_events::<R, V>))
         .route("/api/v1/history", get(api_history::<R, V>))

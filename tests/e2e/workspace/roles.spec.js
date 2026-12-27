@@ -33,6 +33,8 @@ test("a viewer looks around without a way to change something", async ({
     "/shares",
     "/accounts",
     "/host",
+    "/schedules",
+    "/datasets/demo-media/homes?tab=schedules",
   ]) {
     await page.goto(path);
     await expect(page.locator("h1")).toBeVisible();

@@ -9,6 +9,7 @@ mod drives;
 mod metrics;
 mod module;
 mod pools;
+mod schedules;
 mod seed;
 mod shares;
 
@@ -153,6 +154,10 @@ impl Runner for Nas {
             false if query == Query::ParameterOptions => module::options(&self.module()),
             false => state.answer(&query),
         }
+    }
+
+    async fn schedule_files(&self) -> zino_core::schedule::Files {
+        schedules::files()
     }
 
     async fn module_files(&self) -> ModuleFiles {

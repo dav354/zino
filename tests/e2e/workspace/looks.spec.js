@@ -28,6 +28,7 @@ test("the tree resizes by keyboard and never widens a narrow page", async ({
   for (const path of [
     "/",
     "/host",
+    "/schedules",
     photosPath,
     `${photosPath}?tab=snapshots`,
   ]) {
@@ -51,6 +52,7 @@ test("tables show every column beside the tree", async ({ page }) => {
       "/shares",
       "/accounts",
       "/host",
+      "/schedules",
     ]) {
       await page.goto(path);
       expect(
@@ -89,6 +91,7 @@ for (const [appearance, width] of [
       "/settings",
       "/shares",
       "/accounts",
+      "/schedules",
       "/host",
       "/host/arc",
       "/host/change?name=zfs_txg_timeout",
@@ -99,6 +102,7 @@ for (const [appearance, width] of [
       photosPath,
       `${photosPath}?tab=snapshots`,
       `${photosPath}?tab=sharing`,
+      "/datasets/demo-media/homes?tab=schedules",
       "/shares/export?dataset=demo-media/photos",
       "/shares/directory?dataset=demo-media/photos",
       "/shares/smb?dataset=demo-media/photos",
@@ -167,6 +171,10 @@ for (const appearance of ["light", "dark"]) {
           );
           document.adoptedStyleSheets.push(oneLine);
         });
+      // The columns are as wide as these texts.
+      await page.locator("[data-schedule] time").evaluateAll((times) => {
+        for (const time of times) time.textContent = "today, 12:00";
+      });
       await matches(page.locator("main"), name, moving);
     }
     await page.goto("/settings");

@@ -76,6 +76,23 @@ pub(super) async fn api_tasks<R: Runner, V: Verifier>(
     Json(app.hub.snapshot().data).into_response()
 }
 
+pub(super) async fn api_schedules<R: Runner, V: Verifier>(
+    State(app): State<Arc<App<R, V>>>,
+    headers: HeaderMap,
+) -> Response {
+    if app.signed_in(&headers).is_none() {
+        return unauthenticated();
+    }
+    let found = app.read().await;
+    let schedules = app.schedules(&found).await;
+    Json(json!({
+        "observed_at": rfc3339(found.observed_at),
+        "schedules": schedules.schedules,
+        "gaps": schedules.gaps,
+    }))
+    .into_response()
+}
+
 /// Known temperatures in °C by pool and disk, after the reading that a page started. Like the
 /// stream, this is not session activity (ADR 0018).
 pub(super) async fn api_temperatures<R: Runner, V: Verifier>(

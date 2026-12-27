@@ -244,11 +244,18 @@ async fn without_either_listing_the_inventory_is_an_error() {
 #[tokio::test]
 async fn detail_pages_require_a_session_before_any_query() {
     let h = Harness::with_recorder(guest(), IDLE);
-    for path in ["/pools/tank", "/datasets/tank/media", "/datasets/--help"] {
+    for path in [
+        "/pools/tank",
+        "/datasets/tank/media",
+        "/datasets/--help",
+        "/schedules",
+    ] {
         let reply = h.get(path, None).await;
         assert_eq!(reply.status, StatusCode::SEE_OTHER, "{path}");
         assert_eq!(reply.headers[header::LOCATION], "/login");
     }
+    let reply = h.get("/api/v1/schedules", None).await;
+    assert_eq!(reply.status, StatusCode::UNAUTHORIZED);
     assert!(h.recorder.calls().is_empty());
 }
 

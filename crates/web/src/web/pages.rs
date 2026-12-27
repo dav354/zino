@@ -14,6 +14,7 @@ use crate::view::{self, Frame};
 use crate::workflow;
 use zino_core::parameter;
 use zino_core::query::{Query, Runner, read_history};
+use zino_core::schedule::Schedules;
 use zino_system::host::About;
 
 /// Which page a request selected. The name is only a lookup key, never an argument.
@@ -22,6 +23,7 @@ enum Target {
     Settings,
     Shares,
     Accounts,
+    Schedules,
     /// What to search for in the parameters.
     Host(String),
     Pool(String),
@@ -67,6 +69,10 @@ async fn live_page<R: Runner, V: Verifier>(
             let access = app.share_note(&visit, None).await;
             view::shares::shares(&found, frame("Shares".into()), &shares, &access)
         }
+        Target::Schedules => {
+            let schedules = app.schedules(&found).await;
+            view::schedules::schedules(&found, frame("Schedules".into()), &schedules)
+        }
         Target::Host(search) => {
             let module = parameter::observe(&app.runner).await;
             let change = app.parameter_note(&visit, &module).await;
@@ -79,15 +85,24 @@ async fn live_page<R: Runner, V: Verifier>(
             let paths = root.map(view::pool::paths).unwrap_or_default();
             let disks = app.disks(paths).await;
             let facts = app.hub.facts();
+            let listed = found.pools.iter().flatten().any(|pool| pool.name == name);
+            // No command runs for a pool that is not there.
+            let schedules = match listed || root.is_some() {
+                true => app.schedules(&found).await,
+                false => Schedules::default(),
+            };
             let heat = app.heat(root.map(|root| (&name, root)).into_iter());
             view::pool::pool(
                 &found,
                 frame(name.clone()),
                 &name,
                 &controls,
-                &disks,
-                &heat,
-                facts.get(&name),
+                &view::pool::Known {
+                    disks: &disks,
+                    heat: &heat,
+                    facts: facts.get(&name),
+                    schedules: &schedules,
+                },
             )
         }
         Target::Disk(pool, guid) => {
@@ -128,6 +143,9 @@ async fn live_page<R: Runner, V: Verifier>(
                 selection.shares = Some(app.shares(&found).await);
                 selection.share_access = Some(app.share_note(&visit, Some(&name)).await);
                 selection.permissions = app.permissions(&found, &name).await;
+            }
+            if known && matches!(tab, Some(Tab::Schedules)) {
+                selection.schedules = app.schedules(&found).await;
             }
             selection.job = app.job(&name).filter(|_| visit.may_change().is_ok());
             view::dataset::dataset(&found, frame(name.clone()), &name, tab, selection, changes)
@@ -173,6 +191,14 @@ pub(super) async fn accounts_page<R: Runner, V: Verifier>(
     uri: Uri,
 ) -> Response {
     live_page(&app, &headers, &uri, Target::Accounts).await
+}
+
+pub(super) async fn schedules_page<R: Runner, V: Verifier>(
+    State(app): State<Arc<App<R, V>>>,
+    headers: HeaderMap,
+    uri: Uri,
+) -> Response {
+    live_page(&app, &headers, &uri, Target::Schedules).await
 }
 
 #[derive(serde::Deserialize)]

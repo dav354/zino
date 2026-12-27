@@ -27,6 +27,17 @@ test("the sandbox hides nothing about the module", async () => {
   await expect(page.locator("main").getByRole("alert")).toHaveCount(0);
 });
 
+test("the sandbox hides no schedule", async () => {
+  await page.goto("/schedules");
+  await expect(page.locator("h1")).toHaveText("Schedules");
+  const row = (source) => page.locator(`[data-schedule="${source}"]`).first();
+  await expect(row("/etc/cron.d/zfsutils-linux")).toContainText("tank");
+  const timer = row("zfs-scrub-monthly@tank.timer");
+  await expect(timer).toContainText("not run yet");
+  await expect(timer.locator("time")).toHaveCount(1);
+  await expect(page.locator("main").getByRole("alert")).toHaveCount(0);
+});
+
 test("a file is restored only with a grant for it", async () => {
   const preview = async () => {
     await page.goto("/snapshots/tank/media@saved");

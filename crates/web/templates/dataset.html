@@ -193,4 +193,5 @@ properties_note %}
     {% endfor %}
   </tbody>
 </table>
-{% endmatch %} {% endif %} {% endmatch %} {% endblock %}
+{% endmatch %} {% endif %} {% when Tab::Schedules %} {{ schedules|safe }} {%
+endmatch %} {% endblock %}

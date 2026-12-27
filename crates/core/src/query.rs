@@ -9,6 +9,7 @@ use futures_util::future::join;
 
 use crate::acl::Permissions;
 use crate::parameter::ModuleFiles;
+use crate::schedule;
 use crate::share::{Files, Servers};
 use crate::task::{self, Entry};
 use crate::zpool::{Capture, PoolSummary, ReadError, parse_pools};
@@ -38,6 +39,7 @@ const DATASET_COLUMNS: &str = "name,guid,type,used,available,referenced,mounted,
 const DATASET_PROPERTIES: &str = "guid,compression,quota,encryption,keystatus";
 const DEPENDENCIES: &str = "guid,origin,clones,userrefs,usedbysnapshots,usedbydataset,usedbychildren,usedbyrefreservation,encryptionroot";
 const SETTABLE: &str = "guid,compression,atime,recordsize,sync,quota,reservation";
+const UNIT_PROPERTIES: &str = "--property=Id,LoadState,ActiveState,UnitFileState,Unit,TimersCalendar,TimersMonotonic,Result,ExecMainStartTimestamp,ConditionResult,ConditionTimestamp";
 const DEFAULT_QUOTAS: &str = "guid,defaultuserquota,defaultgroupquota";
 
 /// The complete set of host queries the explorer may run.
@@ -117,6 +119,12 @@ pub enum Query {
     ParameterOptions,
     /// Scan and TRIM progress with exact byte counts (ADR 0016).
     TaskStatus,
+    /// Every timer, with the services that maintain pools.
+    ScheduleUnits,
+    /// The last and next run of every timer. `systemctl show` prints these only as text.
+    ScheduleTimes,
+    /// The properties that control the cron jobs of Debian and `zfs-auto-snapshot`.
+    ScheduleProperties,
     /// Active scrub and TRIM units, to attribute their work.
     TaskUnits,
     /// ZED's event lines in the system journal.
@@ -151,6 +159,7 @@ impl Query {
             | Self::AllProperties(_)
             | Self::Written { .. }
             | Self::Sharing
+            | Self::ScheduleProperties
             | Self::AclTypes(_)
             | Self::Dependencies(_)
             | Self::Snapshots(_)
@@ -167,7 +176,7 @@ impl Query {
             Self::Users | Self::Groups => GETENT,
             Self::ParameterMeanings => MODINFO,
             Self::ParameterOptions => MODPROBE,
-            Self::TaskUnits => SYSTEMCTL,
+            Self::TaskUnits | Self::ScheduleUnits | Self::ScheduleTimes => SYSTEMCTL,
             Self::ZedHistory | Self::UnitHistory => JOURNALCTL,
         }
     }
@@ -311,6 +320,29 @@ impl Query {
             Self::ParameterMeanings => &["-p", "zfs"],
             Self::ParameterOptions => &["-D", "zfs"],
             Self::TaskStatus => &["status", "-jpt"],
+            Self::ScheduleUnits => &[
+                "show",
+                // Otherwise a pattern leaves out what does not run now.
+                "--all",
+                "--no-pager",
+                "--timestamp=unix",
+                UNIT_PROPERTIES,
+                "--",
+                "*.timer",
+                "zfs-scrub@*.service",
+                "zfs-trim@*.service",
+                "sanoid.service",
+                "cron.service",
+                "smartmontools.service",
+            ],
+            Self::ScheduleTimes => &["list-timers", "--all", "--no-pager", "--output=json"],
+            Self::ScheduleProperties => &[
+                "get",
+                "-jp",
+                "-t",
+                "filesystem,volume",
+                "org.debian:periodic-scrub,org.debian:periodic-trim,com.sun:auto-snapshot",
+            ],
             Self::TaskUnits => &[
                 "list-units",
                 "--no-pager",
@@ -383,6 +415,10 @@ pub trait Runner: Send + Sync + 'static {
     fn share_files(&self) -> impl Future<Output = Files> + Send {
         std::future::ready(Files::default())
     }
+    /// The files that schedule maintenance. A missing one is left out.
+    fn schedule_files(&self) -> impl Future<Output = schedule::Files> + Send {
+        std::future::ready(schedule::Files::new())
+    }
     /// The files that hold the parameters of the ZFS module.
     fn module_files(&self) -> impl Future<Output = ModuleFiles> + Send {
         std::future::ready(ModuleFiles::default())
@@ -412,6 +448,9 @@ impl<T: Runner> Runner for std::sync::Arc<T> {
     }
     fn share_files(&self) -> impl Future<Output = Files> + Send {
         (**self).share_files()
+    }
+    fn schedule_files(&self) -> impl Future<Output = schedule::Files> + Send {
+        (**self).schedule_files()
     }
     fn module_files(&self) -> impl Future<Output = ModuleFiles> + Send {
         (**self).module_files()

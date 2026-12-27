@@ -12,10 +12,12 @@ use super::dataset::Action;
 use super::icon::{self, DiskIcon, Icon};
 use super::nav::{Branch, State, health, nav};
 use super::panel::SCANS;
+use super::schedules::Table;
 use super::{Control, Frame, href, missing, notice, page, reading, redundancy, unreadable};
 use zino_core::discovery::{Discovery, Vdev};
 use zino_core::format::{iec, plural};
 use zino_core::maintenance::Op;
+use zino_core::schedule::Schedules;
 use zino_core::task::Facts;
 use zino_system::metrics::{Device, Media};
 
@@ -404,6 +406,15 @@ struct PoolPage<'a> {
     flags: Vec<(String, String)>,
     features_note: Option<String>,
     root_dataset: Option<String>,
+    schedules: Table,
+}
+
+/// What is known about a pool besides its inventory.
+pub(crate) struct Known<'a> {
+    pub(crate) disks: &'a Disks,
+    pub(crate) heat: &'a Heat,
+    pub(crate) facts: Option<&'a Facts>,
+    pub(crate) schedules: &'a Schedules,
 }
 
 pub(crate) fn pool(
@@ -411,10 +422,14 @@ pub(crate) fn pool(
     frame: Frame<'_>,
     name: &str,
     controls: &[Control],
-    disks: &Disks,
-    heat: &Heat,
-    facts: Option<&Facts>,
+    known: &Known<'_>,
 ) -> Response {
+    let Known {
+        disks,
+        heat,
+        facts,
+        schedules,
+    } = *known;
     let stale = &found.stale;
     let pools = reading(&found.pools, &stale.pools);
     let topology = reading(&found.status, &stale.status);
@@ -534,6 +549,7 @@ pub(crate) fn pool(
             .unwrap_or_default(),
         features_note: features.note("pool features"),
         root_dataset,
+        schedules: Table::of_pool(schedules, name),
         facts: lines,
         frame,
     };

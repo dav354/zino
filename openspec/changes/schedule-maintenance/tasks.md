@@ -5,8 +5,8 @@ One pull request per section.
 ## 1. Read
 
 - [x] 1.1 Measure the native schedules on Ubuntu 26.04 and with the packages of Proxmox VE 9.
-- [ ] 1.2 Read timers, cron job, properties, both sanoid files, `zfs-auto-snapshot` and `smartd`, with fixtures from all three systems.
-- [ ] 1.3 The entry **Schedules**, the section on the pool page and the tab on datasets, view-only, also in the API.
+- [x] 1.2 Read timers, cron job, properties, the packaged sanoid file, `zfs-auto-snapshot` and `smartd`, with fixtures from all three systems.
+- [x] 1.3 The entry **Schedules**, the section on the pool page and the tab on datasets, view-only, also in the API.
 
 ## 2. Scrub and TRIM
 
@@ -25,7 +25,7 @@ One pull request per section.
 - [ ] 4.2 Measure whether `sanoid --readonly` works for an account without rights, and what sanoid does after a rename or with another pool of the same name.
 - [ ] 4.3 Write, check and replace the configuration, units and timer. Name sanoid as `Suggests`: a recommended package could leave together with Zino through `apt autoremove`.
 - [ ] 4.4 Preview from `sanoid --readonly`, with every existing snapshot that falls under the policy, and confirmation of a lowered count.
-- [ ] 4.5 Overdue snapshots, missing datasets, a changed GUID, and the policy in the review for destroying a dataset.
+- [ ] 4.5 Read Zino's own sanoid file. Overdue snapshots, missing datasets, a changed GUID, and the policy in the review for destroying a dataset.
 
 ## 5. Proof
 

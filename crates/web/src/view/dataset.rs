@@ -9,7 +9,7 @@ use axum::response::Response;
 
 use super::icon::{self, Icon};
 use super::nav::{Branch, State, nav};
-use super::{Crumb, Frame, Moment, aria, href, missing, notice, page, reading, shares};
+use super::{Crumb, Frame, Moment, aria, href, missing, notice, page, reading, schedules, shares};
 use crate::messages::{at_work, describe, explain, source};
 use shares::PermissionRow;
 use zino_core::change::{Job, Setting, all_settings};
@@ -18,6 +18,7 @@ use zino_core::dataset::{
 };
 use zino_core::discovery::Discovery;
 use zino_core::format::{ago, iec, unix};
+use zino_core::schedule::Schedules;
 use zino_core::share::Shares;
 use zino_core::zpool::ReadError;
 
@@ -28,12 +29,14 @@ pub(crate) enum Tab {
     Snapshots,
     /// Only where the host can share a filesystem.
     Sharing,
+    Schedules,
 }
 
-const TABS: [(Tab, &str, &str); 3] = [
+const TABS: [(Tab, &str, &str); 4] = [
     (Tab::Overview, "overview", "Overview"),
     (Tab::Snapshots, "snapshots", "Snapshots"),
     (Tab::Sharing, "sharing", "Sharing"),
+    (Tab::Schedules, "schedules", "Schedules"),
 ];
 
 impl Tab {
@@ -243,6 +246,8 @@ pub(crate) struct Selection {
     pub(crate) permissions: Option<Result<Vec<PermissionRow>, String>>,
     /// Why they cannot change, read with them.
     pub(crate) share_access: Option<Result<(), String>>,
+    /// Read only for the Schedules tab.
+    pub(crate) schedules: Schedules,
     /// Work on its files that runs now.
     pub(crate) job: Option<Job>,
 }
@@ -274,6 +279,7 @@ struct DatasetPage<'a> {
     snapshots: Result<Vec<SnapshotRow>, String>,
     dependencies_note: Option<String>,
     shares: shares::Table,
+    schedules: schedules::Table,
     permissions: Option<Result<Vec<PermissionRow>, String>>,
     changes: Changes,
 }
@@ -677,6 +683,7 @@ pub(crate) fn dataset(
         snapshots,
         dependencies_note: dependencies_note(&selection.dependencies),
         permissions: selection.permissions,
+        schedules: schedules::Table::of_dataset(&selection.schedules, name),
         shares: shares::Table::new(
             &selection.shares.unwrap_or_default(),
             Some(name),

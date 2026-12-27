@@ -1,0 +1,656 @@
+//! What runs maintenance on this host by itself, whoever set it up (ADR 0006).
+//!
+//! Everything here is read without rights. A success needs evidence: systemd calls a unit
+//! successful that has never run, and sanoid ends well although a snapshot failed.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use futures_util::future::join5;
+use serde::{Serialize, Serializer};
+use serde_json::Value as Json;
+
+use crate::change::in_subtree;
+use crate::discovery::Discovery;
+use crate::query::{Query, Run, Runner, read_history};
+use crate::task::{Entry, Kind, Task};
+use crate::zpool::ReadError;
+
+mod sanoid;
+mod smartd;
+
+pub const CRON: &str = "/etc/cron.d/zfsutils-linux";
+pub const SANOID: &str = "/etc/sanoid/sanoid.conf";
+/// The settings that count where the other file has none.
+pub const SANOID_DEFAULTS: &str = "/usr/share/sanoid/sanoid.defaults.conf";
+pub const SMARTD: &str = "/etc/smartd.conf";
+const AUTO_SNAPSHOT: [(&str, &str); 5] = [
+    ("/etc/cron.d/zfs-auto-snapshot", "every 15 minutes"),
+    ("/etc/cron.hourly/zfs-auto-snapshot", "hourly"),
+    ("/etc/cron.daily/zfs-auto-snapshot", "daily"),
+    ("/etc/cron.weekly/zfs-auto-snapshot", "weekly"),
+    ("/etc/cron.monthly/zfs-auto-snapshot", "monthly"),
+];
+pub const PERIODIC_SCRUB: &str = "org.debian:periodic-scrub";
+pub const PERIODIC_TRIM: &str = "org.debian:periodic-trim";
+const AUTO: &str = "com.sun:auto-snapshot";
+const DAY: u64 = 24 * 60 * 60;
+
+/// Every file that can hold a schedule.
+pub fn paths() -> impl Iterator<Item = &'static str> {
+    let fixed = [CRON, SANOID, SANOID_DEFAULTS, SMARTD];
+    fixed.into_iter().chain(AUTO_SNAPSHOT.map(|(path, _)| path))
+}
+
+/// The files of [`paths`] that exist.
+pub type Files = BTreeMap<&'static str, Result<String, ReadError>>;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Work {
+    Scrub,
+    Trim,
+    Snapshots,
+    /// sanoid takes none here, but deletes old ones.
+    Pruning,
+    SelfTests,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Target {
+    Pool(String),
+    Dataset {
+        name: String,
+        /// With everything below it; `None` if that is not certain.
+        recursive: Option<bool>,
+    },
+    /// Every dataset that no property leaves out.
+    Datasets {
+        without: BTreeSet<String>,
+    },
+    /// The disks that the configuration of `smartd` selects.
+    Disks,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "type", content = "name", rename_all = "snake_case")]
+pub enum Source {
+    Timer(String),
+    File(&'static str),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum State {
+    Running,
+    Succeeded,
+    Failed,
+    /// The last date passed without a run, for example while the host was off.
+    Late,
+    /// systemd did not start it, for example on battery power.
+    Skipped,
+    /// It has never run.
+    Waiting,
+    /// The timer is enabled but does not run.
+    Stopped,
+    /// Since the last start of the host nothing tells how the last run ended.
+    Forgotten,
+    /// The same, because the journal cannot be read.
+    NoJournal,
+    /// Cron keeps no result. A last run is what the pool records, whoever started it.
+    NoRecord,
+    /// sanoid reports success even if a snapshot fails.
+    NoProof,
+    /// Only the log of each disk tells.
+    InDiskLog,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Schedule {
+    pub work: Work,
+    pub target: Target,
+    pub when: String,
+    pub source: Source,
+    #[serde(serialize_with = "seconds")]
+    pub last: Option<u64>,
+    #[serde(serialize_with = "seconds")]
+    pub next: Option<u64>,
+    pub state: State,
+    /// Its pool or dataset is not there.
+    pub missing: bool,
+}
+
+fn seconds<S: Serializer>(at: &Option<u64>, serializer: S) -> Result<S::Ok, S::Error> {
+    let at = at.map(|at| std::time::UNIX_EPOCH + std::time::Duration::from_secs(at));
+    at.map(crate::format::rfc3339).serialize(serializer)
+}
+
+/// What could not be read, so that some schedules may be missing.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Gap {
+    pub what: &'static str,
+    pub error: ReadError,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct Schedules {
+    pub schedules: Vec<Schedule>,
+    pub gaps: Vec<Gap>,
+}
+
+/// The names on the host now; `None` if they could not be read.
+#[derive(Debug, Clone, Default)]
+pub struct Present {
+    pub pools: Option<BTreeSet<String>>,
+    pub datasets: Option<BTreeSet<String>>,
+    /// Pools that cron works on: only healthy ones.
+    pub healthy: BTreeSet<String>,
+}
+
+impl Present {
+    pub fn new(found: &Discovery) -> Self {
+        let pools = found.pools.as_ref().ok();
+        let healthy = pools.into_iter().flatten().filter(|p| p.health == "ONLINE");
+        let datasets = found.datasets.as_ref().ok();
+        Self {
+            pools: pools.map(|all| all.iter().map(|pool| pool.name.clone()).collect()),
+            datasets: datasets.map(|all| all.keys().cloned().collect()),
+            healthy: healthy.map(|pool| pool.name.clone()).collect(),
+        }
+    }
+}
+
+impl Schedules {
+    /// Cron keeps no result, but the pool records its last scrub or TRIM, whoever started it.
+    pub fn add_last_runs(&mut self, tasks: &[Task]) {
+        for schedule in &mut self.schedules {
+            let kind = match schedule.work {
+                Work::Scrub => Kind::Scrub,
+                Work::Trim => Kind::Trim,
+                _ => continue,
+            };
+            let (Target::Pool(pool), State::NoRecord) = (&schedule.target, schedule.state) else {
+                continue;
+            };
+            let task = tasks.iter().find(|t| t.kind == kind && t.pool == *pool);
+            schedule.last = task.and_then(|task| task.started_at.or(task.ended_at));
+        }
+    }
+}
+
+impl Schedule {
+    /// Whether it concerns `dataset`.
+    pub fn covers(&self, dataset: &str) -> bool {
+        match &self.target {
+            Target::Dataset { name, recursive } => {
+                name == dataset || *recursive != Some(false) && in_subtree(dataset, name)
+            }
+            Target::Datasets { without } => !without.contains(dataset),
+            Target::Pool(_) | Target::Disks => false,
+        }
+    }
+
+    /// Whether it concerns `pool` as a whole or its disks.
+    pub fn maintains(&self, pool: &str) -> bool {
+        matches!(&self.target, Target::Pool(name) if name == pool) || self.target == Target::Disks
+    }
+}
+
+/// One unit of `systemctl show`. A property can appear several times.
+struct Unit<'a>(Vec<(&'a str, &'a str)>);
+
+impl<'a> Unit<'a> {
+    fn all(&self, key: &str) -> impl Iterator<Item = &'a str> {
+        let values = self.0.iter().filter(move |(name, _)| *name == key);
+        values.map(|(_, value)| *value)
+    }
+
+    fn get(&self, key: &str) -> &'a str {
+        self.all(key).next().unwrap_or_default()
+    }
+
+    /// A time that `--timestamp=unix` prints, such as `@1802011`.
+    fn time(&self, key: &str) -> Option<u64> {
+        let seconds = self.get(key).strip_prefix('@')?.parse().ok()?;
+        (seconds != 0).then_some(seconds)
+    }
+
+    fn active(&self) -> bool {
+        self.get("ActiveState") == "active"
+    }
+
+    /// The calendar of a timer as the templates of OpenZFS name it, or as systemd reads it.
+    fn when(&self) -> String {
+        let specifications = self
+            .all("TimersCalendar")
+            .chain(self.all("TimersMonotonic"));
+        let when = specifications.filter_map(|text| {
+            let first = text.strip_prefix('{')?.split(';').next()?.trim();
+            let first = first.strip_prefix("OnCalendar=").unwrap_or(first);
+            Some(match first {
+                "Mon *-*-* 00:00:00" => "weekly",
+                "*-*-01 00:00:00" => "monthly",
+                other => other,
+            })
+        });
+        when.collect::<Vec<_>>().join(", ")
+    }
+}
+
+fn units(text: &str) -> BTreeMap<&str, Unit<'_>> {
+    let blocks = text.split("\n\n").map(|block| {
+        let lines = block.lines().filter_map(|line| line.split_once('='));
+        Unit(lines.collect())
+    });
+    let named = blocks.map(|unit| (unit.get("Id"), unit));
+    named.filter(|(id, _)| !id.is_empty()).collect()
+}
+
+/// The last and next start by each timer.
+type Times = BTreeMap<String, (Option<u64>, Option<u64>)>;
+
+fn times(run: &Run) -> Result<Times, ReadError> {
+    let timers: Vec<Json> =
+        serde_json::from_str(text(run)?).map_err(|_| ReadError::InvalidOutput)?;
+    let times = timers.iter().map(|timer| {
+        // In microseconds. Zero, `null` and the largest number mean never.
+        let time = |key: &str| {
+            timer[key]
+                .as_u64()
+                .filter(|at| !matches!(at, 0 | &u64::MAX))
+        };
+        let seconds = |key: &str| time(key).map(|at| at / 1_000_000);
+        let unit = timer["unit"].as_str().ok_or(ReadError::InvalidOutput)?;
+        Ok((unit.to_owned(), (seconds("last"), seconds("next"))))
+    });
+    times.collect()
+}
+
+/// `tank` for `zfs-scrub@tank.service`.
+fn maintained(service: &str) -> Option<(Work, &str)> {
+    let (kind, instance) = service.strip_suffix(".service")?.split_once('@')?;
+    let work = match kind {
+        "zfs-scrub" => Work::Scrub,
+        "zfs-trim" => Work::Trim,
+        _ => return None,
+    };
+    // The service gives the instance to `zpool` as it stands, so an escaped name is no pool.
+    Some((work, instance))
+}
+
+/// How the last run of a timer ended, with the time it began.
+fn outcome(
+    timer: &Unit<'_>,
+    triggered: Option<u64>,
+    service: Option<&Unit<'_>>,
+    history: &Result<Vec<Entry>, ReadError>,
+    now: u64,
+) -> (Option<u64>, State) {
+    let get = |key: &str| service.map_or("", |unit| unit.get(key));
+    let time = |key: &str| service.and_then(|unit| unit.time(key));
+    let began = time("ExecMainStartTimestamp");
+    let last = began.or(triggered);
+    let skipped = time("ConditionTimestamp").filter(|_| get("ConditionResult") == "no");
+    let state = match get("ActiveState") {
+        "active" | "activating" => State::Running,
+        _ if skipped.is_some_and(|at| began.is_none_or(|began| at > began)) => State::Skipped,
+        _ if !matches!(get("Result"), "success" | "") => State::Failed,
+        _ if !timer.active() => State::Stopped,
+        _ => {
+            // Beyond the longest interval of the template and its delay of an hour.
+            let interval = match timer.when().as_str() {
+                "weekly" => Some(8 * DAY),
+                "monthly" => Some(32 * DAY),
+                _ => None,
+            };
+            let late = interval.zip(last);
+            match (last, began) {
+                _ if late.is_some_and(|(interval, last)| last + interval < now) => State::Late,
+                (None, _) => State::Waiting,
+                (_, Some(_)) => State::Succeeded,
+                (Some(_), None) => forgotten(timer.get("Unit"), history),
+            }
+        }
+    };
+    (last, state)
+}
+
+/// After a restart systemd knows no result any more, but the journal may.
+fn forgotten(service: &str, history: &Result<Vec<Entry>, ReadError>) -> State {
+    let Ok(entries) = history else {
+        return State::NoJournal;
+    };
+    let mut entries = entries.iter().rev();
+    let last = entries.find(|entry| entry.unit.as_deref() == Some(service));
+    match last.map(|entry| entry.message.as_str()) {
+        Some("Failed") => State::Failed,
+        Some("Deactivated") => State::Succeeded,
+        _ => State::Forgotten,
+    }
+}
+
+/// When Debian's cron job runs `script`, or `None` if no line does.
+fn cron(text: &str, script: &str) -> Option<String> {
+    let mut lines = text.lines().map(str::trim);
+    let line = lines.find(|line| !line.starts_with('#') && line.contains(script))?;
+    let fields: Vec<_> = line.split_whitespace().take(5).collect();
+    let sunday = line.contains(r"[ $(date +\%w) -eq 0 ]");
+    Some(match fields[..] {
+        [minute, hour, days, "*", "*"] if sunday => {
+            let which = match days {
+                "1-7" => "first",
+                "8-14" => "second",
+                _ => return Some(fields.join(" ")),
+            };
+            format!("{which} Sunday of the month at {hour:0>2}:{minute:0>2}")
+        }
+        _ => fields.join(" "),
+    })
+}
+
+/// The values of one user property by dataset, only where it is set.
+type Properties = BTreeMap<String, BTreeMap<String, String>>;
+
+fn properties(run: &Run) -> Result<Properties, ReadError> {
+    let document: Json = serde_json::from_str(text(run)?).map_err(|_| ReadError::InvalidOutput)?;
+    let datasets = document["datasets"].as_object();
+    let datasets = datasets.ok_or(ReadError::InvalidOutput)?;
+    let mut found = Properties::new();
+    for (dataset, content) in datasets {
+        let properties = content["properties"].as_object();
+        for (name, property) in properties.ok_or(ReadError::InvalidOutput)? {
+            let value = property["value"].as_str().ok_or(ReadError::InvalidOutput)?;
+            if value != "-" {
+                let values = found.entry(dataset.clone()).or_default();
+                values.insert(name.clone(), value.to_owned());
+            }
+        }
+    }
+    Ok(found)
+}
+
+fn text(run: &Run) -> Result<&str, ReadError> {
+    let (stdout, _) = run.capture().complete()?;
+    std::str::from_utf8(stdout).map_err(|_| ReadError::InvalidOutput)
+}
+
+/// Read every schedule on the host. Needs no rights.
+pub async fn observe(runner: &impl Runner, present: &Present, now: u64) -> Schedules {
+    let (units, times, properties, files, history) = join5(
+        runner.run(Query::ScheduleUnits),
+        runner.run(Query::ScheduleTimes),
+        runner.run(Query::ScheduleProperties),
+        runner.schedule_files(),
+        read_history(runner),
+    )
+    .await;
+    schedules(
+        [&units, &times, &properties],
+        &files,
+        &history,
+        present,
+        now,
+    )
+}
+
+fn schedules(
+    [units_run, times_run, properties_run]: [&Run; 3],
+    files: &Files,
+    history: &Result<Vec<Entry>, ReadError>,
+    present: &Present,
+    now: u64,
+) -> Schedules {
+    let mut found = Schedules::default();
+    let gaps = &mut found.gaps;
+    let mut readable = |what: &'static str, error: ReadError| gaps.push(Gap { what, error });
+    let units = text(units_run).map(units);
+    let units = units.unwrap_or_else(|error| {
+        readable("the units of systemd", error);
+        BTreeMap::new()
+    });
+    let times = times(times_run).unwrap_or_else(|error| {
+        readable("the times of the timers", error);
+        Times::new()
+    });
+    let properties = properties(properties_run).unwrap_or_else(|error| {
+        readable("the properties that control cron jobs", error);
+        Properties::new()
+    });
+    let mut file = |path: &'static str| match files.get(path)? {
+        Ok(text) => Some(text.as_str()),
+        Err(error) => {
+            readable(path, *error);
+            None
+        }
+    };
+    let active = |unit: &str| units.get(unit).is_some_and(Unit::active);
+    let list = &mut found.schedules;
+
+    for (id, timer) in units.iter().filter(|(id, _)| id.ends_with(".timer")) {
+        let Some((work, pool)) = maintained(timer.get("Unit")) else {
+            continue;
+        };
+        if !timer.active() && timer.get("UnitFileState") != "enabled" {
+            continue;
+        }
+        let service = units.get(timer.get("Unit"));
+        let (triggered, next) = times.get(*id).copied().unwrap_or_default();
+        let (last, state) = outcome(timer, triggered, service, history, now);
+        list.push(Schedule {
+            work,
+            target: Target::Pool(pool.into()),
+            when: timer.when(),
+            source: Source::Timer((*id).into()),
+            last,
+            next,
+            state,
+            missing: present
+                .pools
+                .as_ref()
+                .is_some_and(|pools| !pools.contains(pool)),
+        });
+    }
+
+    let property = |dataset: &str, name: &str| {
+        let value = properties.get(dataset).and_then(|values| values.get(name));
+        value.map_or("auto", String::as_str)
+    };
+    let cron_runs = active("cron.service");
+    let plain = |work, target, when, source| Schedule {
+        work,
+        target,
+        when,
+        source: Source::File(source),
+        last: None,
+        next: None,
+        state: State::NoRecord,
+        missing: false,
+    };
+    if let Some(text) = file(CRON).filter(|_| cron_runs) {
+        for (work, script, name) in [
+            (Work::Scrub, "/usr/lib/zfs-linux/scrub", PERIODIC_SCRUB),
+            (Work::Trim, "/usr/lib/zfs-linux/trim", PERIODIC_TRIM),
+        ] {
+            let Some(when) = cron(text, script) else {
+                continue;
+            };
+            for pool in &present.healthy {
+                let when = match (work, property(pool, name)) {
+                    (_, "enable") | (Work::Scrub, "auto") => when.clone(),
+                    (_, "auto") => format!("{when}, if every disk is NVMe"),
+                    _ => continue,
+                };
+                list.push(plain(work, Target::Pool(pool.clone()), when, CRON));
+            }
+        }
+    }
+
+    for (path, when) in AUTO_SNAPSHOT {
+        if file(path).filter(|_| cron_runs).is_some() {
+            let off = |values: &BTreeMap<_, _>| values.get(AUTO).is_some_and(|v| v == "false");
+            let without = properties.iter().filter(|(_, values)| off(values));
+            let without = without.map(|(name, _)| name.clone()).collect();
+            let target = Target::Datasets { without };
+            list.push(plain(Work::Snapshots, target, when.into(), path));
+        }
+    }
+
+    if let (Some(text), Some(timer)) = (
+        file(SANOID),
+        units.get("sanoid.timer").filter(|timer| timer.active()),
+    ) {
+        let (triggered, next) = times.get("sanoid.timer").copied().unwrap_or_default();
+        let service = units.get("sanoid.service");
+        let (last, ended) = outcome(timer, triggered, service, history, now);
+        let defaults = file(SANOID_DEFAULTS);
+        for policy in sanoid::policies(text, defaults) {
+            let work = match &policy.rule {
+                Some(rule) if rule.takes => Work::Snapshots,
+                Some(rule) if rule.prunes => Work::Pruning,
+                Some(_) => continue,
+                None => Work::Snapshots,
+            };
+            let when = policy.rule.as_ref().map(sanoid::Rule::describe);
+            let datasets = present.datasets.as_ref();
+            list.push(Schedule {
+                work,
+                missing: datasets.is_some_and(|all| !all.contains(&policy.dataset)),
+                target: Target::Dataset {
+                    name: policy.dataset,
+                    recursive: policy.recursive,
+                },
+                when: when.unwrap_or_else(|| format!("as {SANOID} says")),
+                source: Source::File(SANOID),
+                last,
+                next,
+                state: match ended {
+                    State::Failed | State::Skipped | State::Running => ended,
+                    _ => State::NoProof,
+                },
+            });
+        }
+    }
+
+    if let Some(text) = file(SMARTD).filter(|_| active("smartmontools.service")) {
+        for when in smartd::self_tests(text) {
+            list.push(Schedule {
+                state: State::InDiskLog,
+                ..plain(Work::SelfTests, Target::Disks, when, SMARTD)
+            });
+        }
+    }
+    list.sort_by(|a, b| (&a.target, a.work).cmp(&(&b.target, b.work)));
+    found
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    fn success(text: &str) -> Run {
+        Run::Success {
+            stdout: text.into(),
+            stderr: Vec::new(),
+        }
+    }
+
+    const NOW: u64 = 100 * DAY;
+
+    /// The only schedule that a monthly timer for `tank` gives, started `days` ago.
+    fn timer(
+        timer: &str,
+        days: Option<u64>,
+        service: &str,
+        history: &Result<Vec<Entry>, ReadError>,
+    ) -> Schedule {
+        let text = format!(
+            "Id=zfs-scrub-monthly@tank.timer\nUnit=zfs-scrub@tank.service\n\
+             TimersCalendar={{ OnCalendar=*-*-01 00:00:00 ; next_elapse=@9 }}\n{timer}\n\n\
+             Id=zfs-scrub@tank.service\n{service}\n"
+        );
+        let present = Present {
+            pools: Some(BTreeSet::from(["tank".into()])),
+            ..Present::default()
+        };
+        let last = days.map_or(0, |days| (NOW - days * DAY) * 1_000_000);
+        let times = json!([{"unit": "zfs-scrub-monthly@tank.timer", "last": last, "next": null}]);
+        let runs = [&text, &times.to_string(), r#"{"datasets":{}}"#].map(success);
+        let found = schedules(runs.each_ref(), &Files::new(), history, &present, NOW);
+        assert_eq!(found.gaps, []);
+        let [schedule] = found.schedules.try_into().unwrap();
+        schedule
+    }
+
+    fn state(days: Option<u64>, service: &str) -> State {
+        timer("ActiveState=active", days, service, &Ok(Vec::new())).state
+    }
+
+    #[test]
+    fn a_success_needs_evidence() {
+        let began = format!("ExecMainStartTimestamp=@{}", NOW - DAY);
+        // systemd says so about every unit that has not run since the host started.
+        let idle = "ActiveState=inactive\nResult=success\nConditionResult=no\n";
+        assert_eq!(state(None, idle), State::Waiting);
+        assert_eq!(state(Some(1), idle), State::Forgotten);
+        assert_eq!(state(Some(40), idle), State::Late);
+        let ran = format!("ActiveState=inactive\nConditionResult=yes\n{began}\n");
+        let ended = |result: &str| state(Some(1), &format!("{ran}Result={result}"));
+        assert_eq!(ended("success"), State::Succeeded);
+        assert_eq!(ended("exit-code"), State::Failed);
+        assert_eq!(state(Some(1), "ActiveState=active"), State::Running);
+        let skipped = format!("{idle}ConditionTimestamp=@{NOW}");
+        assert_eq!(state(Some(1), &skipped), State::Skipped);
+    }
+
+    #[test]
+    fn after_a_restart_only_the_journal_knows() {
+        let entry = |message: &str, unit: &str| Entry {
+            time: 1,
+            source: "systemd",
+            message: message.into(),
+            unit: Some(unit.into()),
+            class: None,
+            pool: None,
+        };
+        let (active, ended) = ("ActiveState=active", "Result=success");
+        let state = |history| timer(active, Some(1), ended, &history).state;
+        let ours = "zfs-scrub@tank.service";
+        let other = entry("Deactivated", "zfs-scrub@b.service");
+        assert_eq!(state(Ok(vec![entry("Failed", ours), other])), State::Failed);
+        let ended = vec![entry("Deactivated", ours)];
+        assert_eq!(state(Ok(ended)), State::Succeeded);
+        assert_eq!(state(Ok(vec![entry("Started", ours)])), State::Forgotten);
+        assert_eq!(state(Err(ReadError::Denied)), State::NoJournal);
+    }
+
+    #[test]
+    fn an_enabled_timer_that_does_not_run_is_shown() {
+        let stopped = "ActiveState=inactive\nUnitFileState=enabled";
+        let found = timer(
+            stopped,
+            None,
+            "ActiveState=inactive\nResult=success",
+            &Ok(Vec::new()),
+        );
+        assert_eq!(
+            (found.state, found.when.as_str()),
+            (State::Stopped, "monthly")
+        );
+    }
+
+    #[test]
+    fn cron_lines_other_than_debians_stay_as_they_are() {
+        let line = |time: &str, rest: &str| format!("{time} root {rest} /usr/lib/zfs-linux/scrub");
+        let debian = r"if [ $(date +\%w) -eq 0 ] && [ -x";
+        let when = |text: &str| cron(text, "/usr/lib/zfs-linux/scrub");
+        assert_eq!(
+            when(&line("24 0 8-14 * *", debian)).unwrap(),
+            "second Sunday of the month at 00:24"
+        );
+        assert_eq!(when(&line("5 1 * * 6", "")).unwrap(), "5 1 * * 6");
+        assert_eq!(when(&line("24 0 2-9 * *", debian)).unwrap(), "24 0 2-9 * *");
+        assert_eq!(when(&format!("#{}", line("24 0 8-14 * *", debian))), None);
+    }
+}

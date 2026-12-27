@@ -21,6 +21,7 @@ use zino_core::acl::{self, Acl, Permissions};
 use zino_core::change::Owner;
 use zino_core::parameter::{self, ModuleFiles, Value};
 use zino_core::query::{self, JOURNAL_FIELDS, Query, Run, Runner};
+use zino_core::schedule;
 use zino_core::share::{self, Files, NfsClient, NfsServer, NfsSettings, Servers};
 use zino_core::zpool::ReadError;
 
@@ -153,6 +154,14 @@ impl Runner for OpenZfs {
                 Path::new(share::NFS_CONF_DIR),
                 "conf",
             ),
+        });
+        read.await.unwrap_or_default()
+    }
+
+    async fn schedule_files(&self) -> schedule::Files {
+        let read = tokio::task::spawn_blocking(|| {
+            let there = schedule::paths().filter(|path| Path::new(path).exists());
+            there.map(|path| (path, text(Path::new(path)))).collect()
         });
         read.await.unwrap_or_default()
     }

@@ -267,6 +267,14 @@ tr[data-found="false"] {
     white-space: nowrap;
   }
 }
+[data-schedule] td:not(:first-child) {
+  overflow-wrap: anywhere;
+}
+@media (max-width: 90rem) {
+  [data-schedule] time {
+    white-space: normal;
+  }
+}
 /* There the table scrolls sideways, and its rows stay low. */
 @media (max-width: 48rem) {
   [data-parameter] wbr {
@@ -773,6 +781,12 @@ details legend {
 }
 .tabs a:hover {
   background: var(--hover);
+}
+/* All of them fit in one row on a phone. */
+@media (max-width: 48rem) {
+  .tabs a {
+    padding-inline: 0.5rem;
+  }
 }
 .tabs [aria-current="page"] {
   border-bottom-color: var(--text);

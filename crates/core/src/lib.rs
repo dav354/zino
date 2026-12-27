@@ -13,6 +13,7 @@ mod proptests;
 pub mod query;
 pub mod reason;
 pub mod redundancy;
+pub mod schedule;
 pub mod secret;
 pub mod share;
 pub mod smart;

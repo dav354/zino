@@ -24,6 +24,7 @@ On 2026-12-25 and 26 in disposable guests, by moving their clocks forward: Debia
 | The scrub template does not find a pool with a space in its name, and fails for one that is not imported.                                                                                                                   | No timer for such a name; a missing pool shows as failed.                                                                     |
 | `org.debian:periodic-scrub=disable` stops Debian's cron job for that pool.                                                                                                                                                  | As ADR 0006 expects.                                                                                                          |
 | An account without extra groups reads calendar, last and next run and result with `systemctl show`.                                                                                                                         | `serve` reads schedules without the helper.                                                                                   |
+| `systemctl show` prints the last and next run of a timer as local time even with `--timestamp=unix`, and with a pattern it leaves out inactive units unless told `--all`.                                                   | The two times come from `systemctl list-timers --output=json`, in microseconds.                                               |
 
 The cron job and its scripts read and behaved the same on all of them.
 
@@ -82,9 +83,10 @@ Snapshots use UTC, in their names and for when a day ends. Names then stay uniqu
 
 - Debian's cron job, for each pool that its property and state do not exclude, as long as cron runs.
 - Any timer that starts `zfs-scrub@POOL` or `zfs-trim@POOL`, whatever its name.
-- `/etc/sanoid/sanoid.conf`, by its sections and `recursive`.
+- `/etc/sanoid/sanoid.conf`, by its sections and `recursive`, with the counts resolved in the order of sanoid's own `init`: packaged defaults, `template_default`, the templates in their order, the section. `recursive` in a template and a comment after a value do not count as one would expect. If anything in the file is unusual, Zino names the file instead of the counts.
+- For a scrub or TRIM by cron the last run is the one that the pool records, whoever started it.
 - `zfs-auto-snapshot`, by its cron files and `com.sun:auto-snapshot`.
-- `smartd`, if it runs and a line of `/etc/smartd.conf` has `-s`. Zino shows the line and does not match it to disks.
+- `smartd`, if it runs and a line of `/etc/smartd.conf` up to the first `DEVICESCAN` has `-s`; it ignores the rest. Zino shows the line and does not match it to disks.
 
 They appear as **External** with their source and without controls. A second schedule for the same work is allowed after a warning that names both. For two instances of sanoid the warning is stronger, as measured: both delete each other's snapshots, so the shorter retention wins. Jobs in other scripts stay invisible, and the page does not claim otherwise.
 

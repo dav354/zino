@@ -331,6 +331,9 @@ impl State {
             Query::TaskUnits => success(b"[]".to_vec()),
             Query::ZedHistory => zed_history(),
             Query::UnitHistory => unit_history(),
+            Query::ScheduleUnits => super::schedules::units(),
+            Query::ScheduleTimes => super::schedules::times(),
+            Query::ScheduleProperties => super::schedules::properties(),
             Query::VolumeBlockSize(name) => {
                 let size = |_: &str, entry: &Entry| json!({"volblocksize": plain(entry.block_size.unwrap_or(DEFAULT_VOLBLOCKSIZE))});
                 document("zfs get", "datasets", self.records(|n| n == name, size))
