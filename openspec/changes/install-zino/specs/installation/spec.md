@@ -16,7 +16,7 @@ Zino SHALL install on Debian 13, Ubuntu 26.04 and Proxmox VE 9 with one `apt ins
 
 #### Scenario: Account name in use
 
-- **WHEN** a person's account named `zino` already exists
+- **WHEN** a person's account named `zino`, or one with a login shell, already exists
 - **THEN** the installation stops before it changes anything and names the conflict
 
 ### Requirement: Closed until the operator opens it
@@ -50,12 +50,12 @@ The helper service SHALL take its grants from `HELPER_OPTIONS` in `/etc/default/
 #### Scenario: Wrong option
 
 - **WHEN** the file contains an unknown option
-- **THEN** the helper stays stopped with the reason in its status, and the interface still shows the inventory
+- **THEN** the helper stays stopped with the reason in its status, an open session still shows the inventory, and nobody can sign in until the file is corrected
 
 #### Scenario: Pool imported later
 
 - **WHEN** a granted pool is not imported yet at boot
-- **THEN** the helper serves the grant soon after the import, without a manual restart
+- **THEN** the helper serves the grant and signs people in soon after the import, without a manual restart
 
 ### Requirement: Updates keep settings and running work
 
@@ -75,6 +75,11 @@ An update or downgrade SHALL keep `/etc/default/zino` and all native files, and 
 
 - **WHEN** root installs an older package that has these services
 - **THEN** both start with the same settings, and at most the metric history is lost
+
+#### Scenario: Port during an update
+
+- **WHEN** another account tries to take the port while the package is updated
+- **THEN** it never gets it
 
 ### Requirement: Removal leaves the storage as it is
 

@@ -10,7 +10,7 @@ The [task stream](../../openspec/specs/live-updates/spec.md) keeps 64 changes fo
 
 - Metrics have their own authenticated event stream. Each event is a complete sample without replay, because a slow or reconnecting client needs the latest reading, not every one. All dashboards share one collector.
 - Sample every two seconds for as long as `serve` runs. Keep five ranges from an hour to a month in ring buffers of fixed length. A slot holds the average and the peak of its interval, or nothing if no reading succeeded. The number of device series is limited.
-- Keep the buffers in memory; a foreground run writes no files. Once 0.5 installs a service with a state directory, save them to one file there and load them at start.
+- Keep the buffers in memory; a foreground run writes no files. Once 0.5 installs a service with a state directory, save them to one file there every hour and at each stop, and load them at start. Shorter intervals would wake idle disks more often.
 - The chart of a pool adds up its disks from these series. A mirror therefore writes twice, and another use of the same disk counts too.
 
 ## Alternatives

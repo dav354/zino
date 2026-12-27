@@ -349,7 +349,7 @@ pub(crate) fn job(job: &Job) -> (Outcome, String) {
         JobResult::Unknown if copying => (
             Outcome::Unknown,
             format!(
-                "The helper stopped before the end. No data was removed, but {name} can still be read-only. `sudo zfs mount -o remount,rw {}` changes that.",
+                "The helper stopped before the end. No data was removed, but {name} can still be read-only. Run `zfs mount -o remount,rw {}` as root to change that.",
                 quote(name)
             ),
         ),
@@ -432,11 +432,43 @@ pub(crate) fn source(source: &Source) -> String {
 
 #[cfg(test)]
 mod tests {
+    use zino_core::change::{FileWork, Target};
+
     use super::*;
 
     #[test]
     fn the_nfs_server_needs_the_grant_for_shares() {
         let command = "sudo zino helper --datasets DATASET --shares";
         assert_eq!(helper_command(Kind::Nfs, "tank"), command);
+    }
+
+    // A host such as Proxmox VE has no sudo.
+    #[test]
+    fn a_copy_that_stopped_halfway_names_a_command_for_root() {
+        let job = Job {
+            id: 1,
+            work: FileWork {
+                dataset: Target {
+                    name: "tank/my data".into(),
+                    guid: "1".into(),
+                },
+                action: FileAction::Recordsize("1M".into()),
+                physical: false,
+            },
+            uid: 1000,
+            person: None,
+            step: JobStep::Copying,
+            changed: 0,
+            failed: 0,
+            result: Some(JobResult::Unknown),
+            ended_at: None,
+        };
+        let (outcome, text) = super::job(&job);
+        assert_eq!(outcome, Outcome::Unknown);
+        assert!(
+            text.contains("Run `zfs mount -o remount,rw 'tank/my data'` as root"),
+            "{text}"
+        );
+        assert!(!text.contains("sudo"), "{text}");
     }
 }

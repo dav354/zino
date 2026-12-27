@@ -303,6 +303,8 @@ def browser_files(work, name):
     """Guest code, throwaway secrets shared with Playwright, and the forwarded port."""
     # main.py is the user data.
     paths = [path for path in (HERE / "guest").glob("*.py") if path.name != "main.py"]
+    units = ("zino.socket", "zino.service", "zino.zino-helper.service", "zino.sysusers")
+    paths += [REPO / "debian" / unit for unit in units]
     for path in paths:
         shutil.copy(path, work)
     contents = {

@@ -9,7 +9,7 @@ All three supported systems use `apt`. A copied binary leaves the account, the s
 ## Decision
 
 - Build a `.deb` for amd64 and arm64 in the release workflow and attach it to the GitHub release, covered by the same checksums and attestation. Keep the archive for other systems.
-- Build it with `debhelper` from the runner's Ubuntu archive. It generates the dependency on glibc and the scripts that create the account and start, restart and stop services. Our own scripts only add what is special to Zino: a check for a running long job and for a person named `zino`.
+- Build it with `debhelper` from the runner's Ubuntu archive. It generates the dependency on glibc and the scripts that create the account and start, restart and stop services. Our own scripts only add what is special to Zino: a check for a running long job, for an account `zino` that a person uses, and the removal of the metric history.
 - The operator downloads a release and runs `apt install ./FILE`. Zino never checks for updates itself.
 - Do not build `zino install` and `zino uninstall`. `apt` does that work, and the interface already shows the command for the Samba include.
 - The [configurator](../FEATURES.md#configurator) prints the `apt` command and `/etc/default/zino`. It builds no packages.

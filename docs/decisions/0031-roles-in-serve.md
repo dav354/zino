@@ -20,4 +20,4 @@ In the foreground deployment the helper's peer is the person who signed in. In t
 
 ## Consequences
 
-A compromised `serve` can use every grant given to the service. With `--restore` that includes putting an old file with its former owner and mode next to the original, anywhere in the granted datasets, for example an `authorized_keys2` that was removed. Document this in the threat model and keep the default grants narrow. Tests must cover each role against each operation in `serve`, and direct socket requests outside the grants. Operators who want the stricter boundary keep the foreground deployment.
+A compromised `serve` can use every grant given to the service. With `--restore` that includes putting an old file with its former owner and mode next to the original, anywhere in the granted datasets, for example an `authorized_keys2` that was removed. The [threat model](../THREAT-MODEL.md) says what each grant gives away; keep the default grants narrow. Tests must cover each role against each operation in `serve`, and direct socket requests outside the grants. Operators who want the stricter boundary keep the foreground deployment.

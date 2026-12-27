@@ -111,7 +111,7 @@ The preview implements this path for [scrubs and TRIM](openspec/specs/maintenanc
 
 [ADR 0049](docs/decisions/0049-service-account-and-grants.md) gives Linux accounts the roles Viewer and Administrator. Apply [ADR 0009](docs/decisions/0009-oidc-authentication.md) before granting one to an OIDC identity. For OIDC use authorization code flow with PKCE and validate issuer, audience and callback flow. See the [provider configuration](docs/FEATURES.md#authentication-and-credentials) for group mapping.
 
-For Caddy, Traefik or nginx, configure the external URL, trusted proxy addresses, TLS termination and unbuffered SSE. Ignore untrusted forwarded headers. Review session expiry, secure cookies, CSRF, origin checks, token revocation and log redaction before any write API. Leave certificate issuance to the operator.
+Behind Caddy, Traefik or nginx, `--origin` names the external URL; the proxy ends TLS. Zino ignores all forwarded headers ([ADR 0050](docs/decisions/0050-loopback-listener.md)). Review session expiry, secure cookies, CSRF, origin checks, token revocation and log redaction before any write API. Leave certificate issuance to the operator.
 
 Resolve [credential references](docs/FEATURES.md#authentication-and-credentials) only in the consuming service. Return **configured**, **missing** or **invalid**, never the value.
 

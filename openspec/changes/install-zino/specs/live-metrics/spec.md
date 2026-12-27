@@ -12,7 +12,7 @@ The installed service SHALL save the metric history to one file of limited size 
 #### Scenario: Crash
 
 - **WHEN** the service is killed
-- **THEN** at most the last ten minutes are missing, and the file is never half written
+- **THEN** at most the last hour is missing, and the file is never half written
 
 #### Scenario: Unreadable file
 

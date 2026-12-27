@@ -1,0 +1,9 @@
+[Unit]
+Description=Zino web interface, listener on loopback
+Documentation=https://github.com/dav354/zino
+
+[Socket]
+ListenStream=127.0.0.1:8080
+
+[Install]
+WantedBy=sockets.target

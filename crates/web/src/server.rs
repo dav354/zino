@@ -2,7 +2,7 @@
 
 use std::future::Future;
 use std::io;
-use std::os::fd::{BorrowedFd, FromRawFd, OwnedFd, RawFd};
+use std::os::fd::{FromRawFd, OwnedFd, RawFd};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -32,20 +32,23 @@ const DRAIN: Duration = Duration::from_secs(2);
 /// The first descriptor that systemd passes, see `sd_listen_fds(3)`.
 const PASSED: RawFd = 3;
 
-/// The listener that systemd passed to this process, if it did. Call this once, before anything
-/// else opens a file.
-pub fn passed() -> io::Result<Option<std::net::TcpListener>> {
+/// The listener that systemd passed to this process, if it did.
+///
+/// # Safety
+/// Nothing else in this process may own descriptor 3. So call this once, before anything opens a
+/// file.
+pub unsafe fn passed() -> io::Result<Option<std::net::TcpListener>> {
     let variable = |name| std::env::var(name).ok();
     let (pid, count) = (variable("LISTEN_PID"), variable("LISTEN_FDS"));
     if !is_passed(pid.as_deref(), count.as_deref(), std::process::id())? {
         return Ok(None);
     }
     // Keeps the socket from native commands, and fails if there is none.
-    // SAFETY: nothing else in this process uses the number, and a closed one is only an error.
-    let socket = unsafe { BorrowedFd::borrow_raw(PASSED) };
-    rustix::io::fcntl_setfd(socket, rustix::io::FdFlags::CLOEXEC)?;
-    // SAFETY: the descriptor is open, and systemd passed it to this process, whose only owner of
-    // it is this call.
+    // SAFETY: the call takes a number and no memory; a closed descriptor is only an error.
+    if unsafe { libc::fcntl(PASSED, libc::F_SETFD, libc::FD_CLOEXEC) } == -1 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: the descriptor is open, and the caller promises that nothing else owns it.
     usable(unsafe { OwnedFd::from_raw_fd(PASSED) }).map(Some)
 }
 

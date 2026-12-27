@@ -22,4 +22,8 @@
 
 ## Consequences
 
-Opening the interface from another computer needs a tunnel or a proxy, which is one step more than Cockpit or Proxmox VE. Other accounts on the host can still connect and guess passwords, one every two seconds. Stopping Zino means stopping `zino.socket` too, or the next request starts it again. The port changes with `systemctl edit zino.socket`.
+Opening the interface from another computer needs a tunnel or a proxy, which is one step more than Cockpit or Proxmox VE. Other accounts on the host can still connect and guess passwords, and while they do, hardly anybody else gets to sign in ([design](../../openspec/changes/install-zino/design.md#sign-in)).
+
+They can also steal a session: browsers send a cookie to every port of a host name. If the tunnel or a link leads the browser to another port of `127.0.0.1` or `localhost` where such an account listens, it receives the cookie of Zino. On a host with accounts you do not trust, use a proxy with `--origin` and open only that address: its cookie is marked as secure and belongs to another name.
+
+Stopping Zino means stopping `zino.socket` too, or the next request starts it again. The port changes with `systemctl edit zino.socket`.

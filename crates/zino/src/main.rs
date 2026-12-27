@@ -183,8 +183,8 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    // Before the runtime opens files of its own.
-    let passed = match server::passed() {
+    // SAFETY: the only call, before the runtime or anything else opens a file.
+    let passed = match unsafe { server::passed() } {
         Ok(Some(_)) if options.port.is_some() => {
             eprintln!("zino: systemd passes the socket, so --port has no effect. Remove it.");
             return ExitCode::FAILURE;

@@ -1131,13 +1131,119 @@ class Smb(Shares):
         super().finish()
 
 
-class SignIn(Granted):
-    """Accounts of the host sign in to a service that cannot check them itself.
+# The units of the package, except for path, port and options, with their logs where the harness
+# reads them.
+SOCKET = """\
+[Socket]
+ListenStream=
+ListenStream={address}
+"""
+UNIT = """\
+[Service]
+EnvironmentFile=
+EnvironmentFile=/run/zino.options
+ExecStart=
+ExecStart={command}
+StandardOutput=append:{log}
+StandardError=append:{log}
+"""
 
-    Without the units of the package: `serve` runs as `zino`, and root starts its helper.
-    """
+
+class Unit:
+    """A service with the methods the harness uses on a process."""
+
+    def __init__(self, name):
+        self.name = name
+
+    def show(self, name):
+        return int(output(f"systemctl show -P {name} {self.name}"))
+
+    @property
+    def pid(self):
+        return self.show("MainPID")
+
+    def poll(self):
+        return None if self.pid else self.wait()
+
+    def send_signal(self, _):
+        run(f"systemctl stop {self.name}")
+
+    def wait(self):
+        return self.show("ExecMainStatus")
+
+
+class Packaged(Granted):
+    """`serve` and its helper as the package runs them: its account, its units, their sandbox."""
 
     USER = "zino"
+    SERVE_OPTIONS = ""
+    OPTIONS = Path("/run/zino.options")
+    UNITS = Path("/run/systemd/system")
+
+    def prepare(self):
+        super().prepare()
+        run(f"systemd-sysusers {SEED}/zino.sysusers")
+        self.UNITS.mkdir(exist_ok=True)
+        for unit in ("zino.socket", "zino.service", "zino-helper.service"):
+            file = unit if unit.startswith("zino.") else f"zino.{unit}"
+            shutil.copy(SEED / file, self.UNITS / unit)
+        serve = f"{ZINO} serve $SERVE_OPTIONS"
+        helper = f"{ZINO} helper --user zino $HELPER_OPTIONS"
+        self.change("zino.service", UNIT.format(command=serve, log=self.SERVER_LOG))
+        self.change(
+            "zino-helper.service", UNIT.format(command=helper, log=self.HELPER_LOG)
+        )
+        self.listen(f"127.0.0.1:{self.port}")
+        self.allow("")
+
+    def change(self, unit, text):
+        directory = self.UNITS / f"{unit}.d"
+        directory.mkdir(exist_ok=True)
+        (directory / "lab.conf").write_text(text)
+        run("systemctl daemon-reload")
+
+    def listen(self, address):
+        self.change("zino.socket", SOCKET.format(address=address))
+
+    def allow(self, options):
+        self.OPTIONS.write_text(
+            f"SERVE_OPTIONS={self.SERVE_OPTIONS}\nHELPER_OPTIONS={options}\n"
+        )
+
+    def start_server(self):
+        # Fast restarts would run into the limit of systemd.
+        run("systemctl reset-failed")
+        run("systemctl start zino.socket zino.service")
+        self.watch()
+
+    def watch(self):
+        """Wait for an answer of the new process and trace it."""
+        url = f"http://127.0.0.1:{self.port}/login"
+        wait_until("an answer", lambda: self.curl(url) == ("200", 0), delay=0.2)
+        self.server = Unit("zino.service")
+        pid = self.server.pid
+        calls = "-s 0 -e trace=accept4,connect,sendto,sendmsg"
+        self.tracer = trace(pid, calls, f"/run/strace.{pid}")
+
+    def start_helper(self, options=""):
+        self.allow(options)
+        run("systemctl start zino-helper.service")
+        self.helper = Unit("zino-helper.service")
+        wait_until("the helper socket", self.socket.is_socket, delay=0.2)
+
+    @staticmethod
+    def curl(*arguments, into="/dev/null"):
+        """The status of the answer, or 000, and the exit code of curl."""
+        command = ["curl", "-s", "-o", into, "-w", "%{http_code}", "-m", "10"]
+        result = subprocess.run(
+            [*command, *arguments], stdout=subprocess.PIPE, check=False
+        )
+        return result.stdout.decode(), result.returncode
+
+
+class SignIn(Packaged):
+    """Accounts of the host sign in to a service that cannot check them itself."""
+
     # All with the password of alice, who has no role either.
     GROUPS = (
         ("carol", "sudo"),
@@ -1151,8 +1257,6 @@ class SignIn(Granted):
         super().prepare()
         run("zfs create tank/second")
         run("zfs create tank/outside")
-        run("useradd --system --shell /usr/sbin/nologin zino")
-        run("groupadd zino-viewer")
         for user, group in self.GROUPS:
             run(f"useradd --create-home --shell /bin/bash --groups {group} {user}")
         password = (SEED / "password").read_text().strip()
@@ -1162,9 +1266,6 @@ class SignIn(Granted):
         run("usermod --lock locked")
         run("chage --expiredate 1 expired")
         run("chage --lastday 0 renew")
-
-    def helper_command(self, options):
-        return words(f"{ZINO} helper --user zino {options}")
 
     def start(self):
         self.start_server()
@@ -1199,23 +1300,6 @@ class SignIn(Granted):
         super().finish()
 
 
-# The units a package would install, with the log where the harness reads it.
-SOCKET = """\
-[Socket]
-ListenStream={address}
-"""
-UNIT = f"""\
-[Unit]
-Requires=zino.socket
-After=zino.socket
-[Service]
-User=zino
-ExecStart={ZINO} serve --origin https://nas.example
-StateDirectory=zino
-Restart=on-failure
-StandardOutput=append:{Lab.SERVER_LOG}
-StandardError=append:{Lab.SERVER_LOG}
-"""
 # Another account tries to take the port until its input ends.
 THIEF = """\
 import errno, os, select, socket, sys
@@ -1234,54 +1318,21 @@ print(tries, taken)
 """
 
 
-class Unit:
-    """`zino.service` with the methods the harness uses on a process."""
-
-    @staticmethod
-    def show(name):
-        return int(output(f"systemctl show -P {name} zino.service"))
-
-    @property
-    def pid(self):
-        return self.show("MainPID")
-
-    def poll(self):
-        return None if self.pid else self.wait()
-
-    def send_signal(self, _):
-        run("systemctl stop zino.service")
-
-    def wait(self):
-        return self.show("ExecMainStatus")
-
-
-class Service(Granted):
+class Service(Packaged):
     """`serve` run by systemd: its socket, its state directory and an external address."""
 
-    USER = "zino"
+    SERVE_OPTIONS = "--origin https://nas.example"
     STATE = Path("/var/lib/zino")
     HISTORY = STATE / "history.json"
 
-    def listen(self, address):
-        units = Path("/run/systemd/system")
-        units.mkdir(exist_ok=True)
-        (units / "zino.socket").write_text(SOCKET.format(address=address))
-        (units / "zino.service").write_text(UNIT)
-        run("systemctl daemon-reload")
-
     def prepare(self):
         super().prepare()
-        run("useradd --system --shell /usr/sbin/nologin zino")
         run("usermod --append --groups sudo alice")
         # Neither zino nor alice could write here.
         closed = MEDIA / "closed"
         closed.mkdir(mode=0o700)
         (closed / "report").write_text("saved\n")
         run("zfs snapshot tank/media@saved")
-        self.listen(f"127.0.0.1:{self.port}")
-
-    def helper_command(self, options):
-        return words(f"{ZINO} helper --user zino {options}")
 
     def step_grant_restore(self):
         self.stop_helper()
@@ -1295,29 +1346,6 @@ class Service(Granted):
 
     def step_helper_stop(self):
         self.stop_helper()
-
-    def curl(self, *arguments, into="/dev/null"):
-        """The status of the answer, or 000, and the exit code of curl."""
-        command = ["curl", "-s", "-o", into, "-w", "%{http_code}", "-m", "10"]
-        result = subprocess.run(
-            [*command, *arguments], stdout=subprocess.PIPE, check=False
-        )
-        return result.stdout.decode(), result.returncode
-
-    def start_server(self):
-        # Fast restarts would run into the limit of systemd.
-        run("systemctl reset-failed")
-        run("systemctl start zino.socket zino.service")
-        self.watch()
-
-    def watch(self):
-        """Wait for an answer of the new process and trace it."""
-        url = f"http://127.0.0.1:{self.port}/login"
-        wait_until("an answer", lambda: self.curl(url) == ("200", 0), delay=0.2)
-        self.server = Unit()
-        pid = self.server.pid
-        calls = "-s 0 -e trace=accept4,connect,sendto,sendmsg"
-        self.tracer = trace(pid, calls, f"/run/strace.{pid}")
 
     def stop_all(self):
         """With the socket, or a waiting browser would start the service again."""

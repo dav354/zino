@@ -19,6 +19,7 @@ axum.workspace = true
 futures-util.workspace = true
 hyper.workspace = true
 hyper-util.workspace = true
+libc.workspace = true
 rustix.workspace = true
 serde.workspace = true
 serde_json.workspace = true

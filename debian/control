@@ -1,0 +1,19 @@
+Source: zino
+Section: admin
+Priority: optional
+Maintainer: dav354 <dav354@users.noreply.github.com>
+Build-Depends: debhelper-compat (= 13), libpam0g-dev
+Standards-Version: 4.7.2
+Homepage: https://github.com/dav354/zino
+Rules-Requires-Root: no
+
+Package: zino
+Architecture: amd64 arm64
+Depends: ${misc:Depends}, ${shlibs:Depends}
+Suggests: nfs-kernel-server, rsync, samba, smartmontools, zfsutils-linux
+Description: web interface for OpenZFS, NFS and Samba on one host
+ Zino shows the pools, datasets, snapshots and tasks of this host and changes
+ them with the native commands. The native state stays the only source of truth,
+ and everything keeps working after Zino is removed.
+ .
+ It listens on 127.0.0.1:8080. What it may change is set in /etc/default/zino.

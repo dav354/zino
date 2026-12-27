@@ -1,6 +1,6 @@
 # Command line guide
 
-What the preview can do today. `setup`, `doctor` and other commands are [planned](FEATURES.md#commands-and-installation). Nothing reads a configuration file, and only the helper runs as root. An unknown command or option prints the usage and exits 2.
+Zino started by hand in a terminal; the [installation](INSTALL.md) runs it as services. `setup`, `doctor` and other commands are [planned](FEATURES.md#commands-and-installation). Nothing reads a configuration file, and only the helper runs as root. An unknown command or option prints the usage and exits 2.
 
 ```text
 zino serve [--read-only] [--port PORT] [--origin https://NAME]

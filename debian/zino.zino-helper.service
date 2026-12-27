@@ -1,0 +1,33 @@
+[Unit]
+Description=Zino helper, which checks passwords and makes granted changes
+Documentation=https://github.com/dav354/zino
+After=zfs.target
+# A granted pool may be imported long after the boot.
+StartLimitIntervalSec=0
+
+[Service]
+EnvironmentFile=-/etc/default/zino
+ExecStart=/usr/bin/zino helper --user zino $HELPER_OPTIONS
+Restart=on-failure
+RestartSec=5
+# Wrong options.
+RestartPreventExitStatus=2
+# A native write runs to its end.
+KillMode=process
+
+# No option that needs a mount namespace: the host would never see a mounted dataset.
+NoNewPrivileges=yes
+CapabilityBoundingSet=~CAP_BLOCK_SUSPEND CAP_BPF CAP_MAC_ADMIN CAP_MAC_OVERRIDE CAP_NET_BROADCAST CAP_NET_RAW
+CapabilityBoundingSet=~CAP_PERFMON CAP_SYSLOG CAP_SYS_BOOT CAP_SYS_PACCT CAP_SYS_TIME CAP_SYS_TTY_CONFIG CAP_WAKE_ALARM
+ProtectHostname=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+RestrictNamespaces=yes
+RestrictRealtime=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service @mount
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=multi-user.target
