@@ -50,6 +50,57 @@ test("the first stop of the keyboard leads past the tree", async ({ page }) => {
   await expect(page.locator("main h1")).toHaveText("demo-media/photos");
 });
 
+test("the second stop leads to the pages of the host", async ({ page }) => {
+  await page.goto(photosPath);
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Tab");
+  const skip = page.getByRole("link", { name: "Skip to the end of the tree" });
+  await expect(skip).toBeFocused();
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Tab");
+  await expect(
+    page.locator("#host-pages a, #host-pages summary").first(),
+  ).toBeFocused();
+});
+
+test("Escape closes a menu, and the focus stays where the work was", async ({
+  page,
+}) => {
+  await page.goto(photosPath);
+  const more = page.locator("#more-actions > summary");
+  const destroy = page.getByRole("button", { name: "Destroy" });
+  await more.press("Enter");
+  await expect(destroy).toBeVisible();
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Escape");
+  await expect(destroy).toBeHidden();
+  await expect(more).toBeFocused();
+  // The entry is gone with its menu when the dialog closes.
+  await more.press("Enter");
+  await destroy.click();
+  const dialog = page.getByRole("dialog", { name: /^Review: / });
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await expect(destroy).toBeHidden();
+  await expect(more).toBeFocused();
+});
+
+test("the selected dataset stays above the foot of the tree", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 540 });
+  await page.goto("/datasets/demo-media/vm");
+  const bottom = async (part) => {
+    const box = await page.locator(part).boundingBox();
+    return box.y + box.height;
+  };
+  const foot = await page.locator("#host-pages").boundingBox();
+  await expect
+    .poll(() => bottom('#tree a[aria-current="page"]'))
+    .toBeLessThanOrEqual(foot.y + 1);
+});
+
 function watch(page) {
   const problems = [];
   page.on("pageerror", (error) => problems.push(String(error)));
@@ -172,7 +223,7 @@ test("a dataset is created in one dialog that returns to its button", async ({
   await expect(name).toHaveValue(child);
   await name.fill("bad/name");
   await dialog.getByRole("button", { name: "Preview creation" }).click();
-  await expect(dialog.getByRole("alert")).toContainText("valid child name");
+  await expect(dialog.getByRole("alert")).toContainText("without a slash");
   await expect(name).toHaveValue("bad/name");
   await name.fill(child);
   await dialog.getByRole("button", { name: "Preview creation" }).click();

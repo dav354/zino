@@ -178,6 +178,14 @@
       if (!open.contains(event.target)) open.open = false;
     }
   });
+  document.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape") return;
+    for (const open of document.querySelectorAll("details.menu[open]")) {
+      const inside = open.contains(document.activeElement);
+      open.open = false;
+      if (inside) open.querySelector("summary").focus();
+    }
+  });
   // Left folds the selected entry, Right unfolds it.
   workspace.addEventListener("keydown", (event) => {
     const node = event.target.closest?.(".node a")?.closest(".node");
@@ -248,6 +256,18 @@
   let applied = false;
   // The request whose answer belongs into the dialog.
   let pending = null;
+  // What opened the dialog, by its ID, and the menu around it, which is closed by then.
+  let opener = null;
+  const refocus = () => {
+    const lost = [null, document.body].includes(document.activeElement);
+    if (!opener || !lost) return;
+    const menu = opener.menu && document.getElementById(opener.menu);
+    const target =
+      menu?.querySelector("summary") ||
+      (opener.id && document.getElementById(opener.id)) ||
+      document.getElementById("main");
+    target.focus({ preventScroll: true });
+  };
   // These change what the page shows without an Apply: the draft or a running job.
   const direct = [
     "/shares/export",
@@ -320,6 +340,12 @@
     const { submitter } = requestConfig.triggeringEvent ?? {};
     wait(xhr, submitter ?? elt.closest("a, button"));
     if (target !== body) return;
+    if (!dialog.open) {
+      const from = submitter ?? elt.closest("a, button");
+      opener = { id: from?.id, menu: from?.closest("details.menu")?.id };
+      const menu = document.getElementById(opener.menu ?? "");
+      if (menu) menu.open = false;
+    }
     pending = { xhr, path: requestConfig.path };
     if (changes(pending.path)) applied = true;
   });
@@ -329,11 +355,16 @@
   document.body.addEventListener("htmx:afterSwap", (event) => {
     if (event.detail.target === workspace) {
       restore();
+      refocus();
     } else if (event.detail.target === body) {
+      const heading = body.querySelector("h1");
+      // Before it opens, so that a screen reader begins with this name.
+      if (heading) {
+        heading.id = "dialog-title";
+        dialog.setAttribute("aria-labelledby", heading.id);
+      } else dialog.removeAttribute("aria-labelledby");
       if (!dialog.open) dialog.showModal();
       dialog.scrollTo(0, 0);
-      const heading = body.querySelector("h1");
-      if (heading) dialog.setAttribute("aria-label", heading.textContent);
       // A review starts at its text, so Enter never applies it by accident.
       const first = body.querySelector("[autofocus], [role=alert]") ?? heading;
       if (first && !first.matches("input")) first.tabIndex = -1;
@@ -383,6 +414,7 @@
     pending = null;
     // A passphrase or an old plan must not stay in the page.
     body.replaceChildren();
+    refocus();
     if (!applied) return;
     applied = false;
     htmx.ajax("GET", location.pathname + location.search, {

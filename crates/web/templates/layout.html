@@ -11,6 +11,9 @@
   </head>
   <body>
     <a class="skip" href="#main">Skip to content</a>
+    <a class="skip" id="skip-foot" href="#host-pages"
+      >Skip to the end of the tree</a
+    >
     <header>
       <strong class="brand">Zino</strong>
       <span class="host">{{ frame.site.host }}</span>
@@ -38,7 +41,7 @@
         <ul>
           {% for item in nav %} {{ item|safe }} {% endfor %}
         </ul>
-        <div class="foot">
+        <div class="foot" id="host-pages" tabindex="-1">
           {% if frame.shares %}
           <a href="/shares" aria-current="{{ frame.at_shares() }}"
             >{{ frame.shares_icon()|safe }} Shares</a

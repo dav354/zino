@@ -56,6 +56,8 @@ header .menu {
   /* Its own stacking context, so that the selection stays above the background. */
   isolation: isolate;
   overflow: auto;
+  /* A row that scrolls into view must not end behind the foot. */
+  scroll-padding-bottom: 7.625rem;
   display: flex;
   flex-direction: column;
   padding: 0.25rem 0 0;
