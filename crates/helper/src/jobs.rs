@@ -25,7 +25,7 @@ use zino_core::change::{
     FileAction, FileWork, FilesBlocked, Job, JobResult, JobStep, PlannedFiles, Setting, in_subtree,
     rewrite_args,
 };
-use zino_core::dataset;
+use zino_core::dataset::{self, Contents};
 use zino_core::query::{self, Query};
 use zino_system::host::{self, Ended};
 use zino_system::metrics::unix_now;
@@ -448,11 +448,13 @@ async fn copy(root: &impl Root, lock: &WriteLock, running: &mut Running) -> Resu
     }
     let copied = async {
         let target = create(root, lock, running, &planned).await?;
+        let contents = Contents::read(|query| root.read(query), name).await;
+        let contents = contents.map_err(|_| Reason::StatusFailed)?;
         running.step(JobStep::Copying);
         on_files(root, running, &source, FileCommand::Copy(target.clone())).await?;
         running.step(JobStep::Comparing);
         on_files(root, running, &source, FileCommand::Compare(target)).await?;
-        release(root, lock, running, &planned).await
+        release(root, lock, running, &planned, &contents).await
     };
     let result = match copied.await {
         Ok(writing) => {
@@ -503,6 +505,7 @@ async fn release(
     lock: &WriteLock,
     running: &mut Running,
     planned: &PlannedFiles,
+    contents: &Contents,
 ) -> Result<Writing, Halt> {
     let name = planned.work.dataset.name.as_str();
     loop {
@@ -516,6 +519,10 @@ async fn release(
         if now.guid != planned.source.guid
             || now.value("readonly") != Some("on")
             || !planned.same_settings(&now)
+            || !contents
+                .unchanged(|query| root.read(query), name)
+                .await
+                .map_err(|_| Reason::StatusFailed)?
         {
             return Err(Reason::Stale.into());
         }

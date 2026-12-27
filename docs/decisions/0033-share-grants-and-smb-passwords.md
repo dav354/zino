@@ -28,3 +28,5 @@
 ## Consequences
 
 SMB and Linux passwords can differ, and the interface must say so. Domain members and other password backends stay view-only. The [Debian guest](../../tests/vm/README.md#shares) confirmed input without a terminal, access from a second machine and an unchanged Linux password. As root, `smbpasswd` accepts an empty password and ignores the minimum length, so the helper checks both.
+
+The limit of `--smb-users` depends on the configuration of Samba. With `unix password sync = yes` and a `passwd chat` that fits, whoever knows the SMB password of an account can set its Linux password with `smbpasswd -r`, because `smbd` does that as root. For an account that may use `sudo`, the grant then leads to root. `unix password sync = no` in `[global]` prevents it, also from a file included at the end. Measured in guests with Debian 13 (Samba 4.22.11), Ubuntu 26.04 (4.23.6) and Proxmox VE 9 (4.22.11): all three turn the sync on, and their default configuration refused the change. With a `passwd chat` that fits, or without that line, it went through.

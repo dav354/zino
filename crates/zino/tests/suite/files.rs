@@ -1,6 +1,7 @@
 //! Rewriting files and changing their record size, through the real `serve` and helper
 //! socket over an invented NAS (ADR 0043).
 
+use std::future::pending;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -297,7 +298,7 @@ async fn permissions_of_files_need_shares_and_the_current_state() {
         DatasetRequest::new(raw.clone(), DatasetOp::Files(work))
     };
     let scratch = Scratch::new();
-    let (socket, _) = limited(&nas, &scratch, PHOTOS).await;
+    let (socket, _) = limited(&nas, &scratch, PHOTOS, pending()).await;
     let reply = helper::call(&socket, &start(0o755)).await.unwrap();
     assert_eq!(reply.result, Err(Reason::SharesNotGranted));
 
@@ -489,6 +490,53 @@ async fn a_property_changed_meanwhile_is_not_lost() {
     assert!(site.nas.by_hand(&limited));
     assert_eq!(site.ended().await, JobResult::Failed(Reason::Stale));
     assert!(site.unchanged().await);
+}
+
+#[tokio::test]
+async fn a_copy_from_before_a_rollback_replaces_nothing() {
+    let after_new = [
+        format!("rollback -r -- {PHOTOS}@b"),
+        format!("snapshot -- {PHOTOS}@d"),
+    ];
+    let pruned = [
+        format!("destroy -- {PHOTOS}@c"),
+        format!("snapshot -- {PHOTOS}@d"),
+    ];
+    for (meanwhile, result) in [
+        (
+            &[format!("rollback -- {PHOTOS}@c")][..],
+            JobResult::Failed(Reason::Stale),
+        ),
+        (
+            &[format!("rollback -r -- {PHOTOS}@a")],
+            JobResult::Failed(Reason::Stale),
+        ),
+        (&after_new, JobResult::Failed(Reason::Stale)),
+        (&[format!("snapshot -- {PHOTOS}@d")], JobResult::Done),
+        (&pruned, JobResult::Done),
+        (
+            &[format!("destroy -- {PHOTOS}@a,b,c")],
+            JobResult::Failed(Reason::Stale),
+        ),
+    ] {
+        let site = Site::open(Trouble {
+            time: Duration::from_millis(300),
+            ..Trouble::default()
+        })
+        .await;
+        for name in ["a", "b", "c"] {
+            assert!(site.nas.by_hand(&format!("snapshot -- {PHOTOS}@{name}")));
+        }
+        site.apply("/changes/property", &copying()).await;
+        site.job(|job| job.step == JobStep::Copying).await;
+        for command in meanwhile {
+            assert!(site.nas.by_hand(command), "{command}");
+        }
+        assert_eq!(site.ended().await, result, "{meanwhile:?}");
+        if result != JobResult::Done {
+            assert!(site.unchanged().await, "{meanwhile:?}");
+        }
+    }
 }
 
 #[tokio::test]
@@ -747,6 +795,7 @@ async fn limited(
     nas: &Arc<Nas>,
     scratch: &Scratch,
     dataset: &str,
+    stop: impl Future<Output = ()> + Send + 'static,
 ) -> (std::path::PathBuf, tokio::task::JoinHandle<()>) {
     let grant = helper::resolve(&**nas, dataset).await.unwrap();
     let listen = Listen {
@@ -757,7 +806,7 @@ async fn limited(
     let listener = helper::bind(&listen).unwrap();
     let nas = nas.clone();
     let served = tokio::spawn(async move {
-        helper::serve(&*nas, &listen, listener, std::future::pending(), |_| {}).await;
+        helper::serve(&*nas, &listen, listener, stop, |_| {}).await;
     });
     (socket, served)
 }
@@ -775,7 +824,7 @@ async fn a_job_is_told_and_stopped_only_inside_the_grant() {
         action: FileAction::Rewrite,
         physical: false,
     };
-    let (socket, _) = limited(&nas, &scratch, PHOTOS).await;
+    let (socket, _) = limited(&nas, &scratch, PHOTOS, pending()).await;
     // The pool cannot keep birth times, so this was planned from another state.
     let outdated = FileWork {
         physical: true,
@@ -791,7 +840,7 @@ async fn a_job_is_told_and_stopped_only_inside_the_grant() {
     };
     std::fs::remove_file(&socket).unwrap();
     // Another helper with the same job file, but for another dataset.
-    let (other, _) = limited(&nas, &scratch, "demo-media/downloads").await;
+    let (other, _) = limited(&nas, &scratch, "demo-media/downloads", pending()).await;
     let told = helper::call(&other, &DatasetRequest::job()).await.unwrap();
     assert_eq!(told.evidence, Payload::Job(None));
     let grant = helper::resolve(&*nas, "demo-media/downloads")
@@ -818,13 +867,13 @@ async fn a_job_whose_helper_is_gone_has_an_unknown_outcome() {
         action: FileAction::Rewrite,
         physical: false,
     };
-    let (socket, served) = limited(&nas, &scratch, PHOTOS).await;
+    let (socket, served) = limited(&nas, &scratch, PHOTOS, pending()).await;
     let start = DatasetRequest::new(raw, DatasetOp::Files(work));
     assert_eq!(helper::call(&socket, &start).await.unwrap().result, Ok(()));
     served.abort();
     assert!(served.await.unwrap_err().is_cancelled());
     std::fs::remove_file(&socket).unwrap();
-    let (next, _) = limited(&nas, &scratch, PHOTOS).await;
+    let (next, _) = limited(&nas, &scratch, PHOTOS, pending()).await;
     let told = helper::call(&next, &DatasetRequest::job()).await.unwrap();
     let Payload::Job(Some(job)) = told.evidence else {
         panic!("{:?}", told.result)
@@ -845,4 +894,57 @@ async fn a_job_whose_helper_is_gone_has_an_unknown_outcome() {
     drop(left);
     // Nothing keeps the next one from starting.
     assert_eq!(helper::call(&next, &start).await.unwrap().result, Ok(()));
+}
+
+#[tokio::test]
+async fn a_helper_that_stops_finishes_a_swap_but_no_copy() {
+    // The copy lies next to the dataset, so the grant has to cover both.
+    const PARENT: &str = "demo-media/photos";
+    let trouble = || Trouble {
+        time: Duration::from_millis(300),
+        rename: Duration::from_millis(300),
+        ..Trouble::default()
+    };
+    for (step, result) in [
+        (JobStep::Swapping, JobResult::Done),
+        (JobStep::Copying, JobResult::Unknown),
+    ] {
+        let nas = Arc::new(Nas::default());
+        nas.trouble(trouble());
+        let scratch = Scratch::new();
+        let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+        let stopped = async {
+            let _ = stopped.await;
+        };
+        let (socket, served) = limited(&nas, &scratch, PARENT, stopped).await;
+        let raw = helper::resolve(&*nas, PHOTOS).await.unwrap();
+        let work = FileWork {
+            dataset: Target {
+                name: raw.name,
+                guid: raw.guid,
+            },
+            action: FileAction::Recordsize("1048576".into()),
+            physical: false,
+        };
+        let grant = helper::resolve(&*nas, PARENT).await.unwrap();
+        let start = DatasetRequest::new(grant, DatasetOp::Files(work));
+        assert_eq!(helper::call(&socket, &start).await.unwrap().result, Ok(()));
+        let job = async |socket: &std::path::Path| {
+            let told = helper::call(socket, &DatasetRequest::job()).await.unwrap();
+            let Payload::Job(Some(job)) = told.evidence else {
+                panic!("{:?}", told.result)
+            };
+            job
+        };
+        while job(&socket).await.step != step {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        stop.send(()).unwrap();
+        served.await.unwrap();
+        let (next, _) = limited(&nas, &scratch, PARENT, pending()).await;
+        assert_eq!(job(&next).await.result, Some(result));
+        let ran = nas.ran();
+        let swapped = ran.last().unwrap() == &format!("mount -- {PHOTOS}");
+        assert_eq!(swapped, step == JobStep::Swapping, "{ran:?}");
+    }
 }

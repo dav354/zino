@@ -153,6 +153,11 @@ The explorer SHALL show the changes between two snapshots of a dataset or betwee
 - **WHEN** a test file was deleted after `tank/media/docs@daily` and the operator restores it as `report.restored`
 - **THEN** the new file has the same contents, owner, group, mode and modification time as in the snapshot, and the result reports the verified size
 
+#### Scenario: Restore a file with an ACL
+
+- **WHEN** a file in a snapshot has an access ACL
+- **THEN** the restored file has none, the review shows its new mode, and that mode allows the group and others only what the mask and every named entry allow as well, so that nobody gets more than before
+
 #### Scenario: Unsafe restore
 
 - **WHEN** the source is a symlink, a directory, crosses a mount, exceeds the size limit, has setuid or setgid bits, or the target name exists

@@ -44,7 +44,7 @@ Check the account it prints. While it runs, **any process of that account** can 
 
 **Apply** works once, in the same session, for two minutes, and stops if the state changed after the review. A change over SSH can still race the final native command. If the reply is lost, check **Tasks** or the native state before you retry. Zino never retries.
 
-Ctrl-C stops the helper. Reading still works and native work continues, including a change that is still running. Until that ends, every helper on the host refuses further changes as busy.
+Ctrl-C stops the helper once the requests it is working on are answered, after at most 60 seconds. Reading still works and native work continues, including a change that is still running. Until that ends, every helper on the host refuses further changes as busy.
 
 `sudo zino helper --read-only` reads SMART values but refuses changes.
 
@@ -83,7 +83,7 @@ A dataset page offers these actions, or says why one is unavailable. Select a sn
 - **Mountpoint:** a filesystem inherits its path or gets one of its own, at creation or later from its properties. The path must be missing or an empty directory below directories that only root can change, and outside the directories of the system. Filesystems that inherit it move along. A program that still uses one of them, or a share by Zino, prevents the move.
 - **Encryption:** **Encrypt with a new passphrase** on the creation form makes a separate encryption root, which then has **Load key**, **Unload key** and **Change key**. Enter a new passphrase twice at Apply, an existing one once. A dataset with a local key file uses only that file, and its key is changed outside Zino ([ADR 0026](decisions/0026-encryption-key-input.md)). A busy filesystem stays unlocked. After a partial result check mount and key status first. Keep your own copy of the key; Zino cannot recover it.
 - **Compare** a snapshot with a second one or with the mounted live filesystem. OpenZFS uses a temporary snapshot for the live comparison. The result gives the total and shows at most 1,000 entries within 256 KiB.
-- **Restore a file:** enter its path in the snapshot and a new name for the same live directory. The helper verifies the copy before the name appears and never replaces an entry. It refuses symlinks, mount crossings, setuid or setgid files, files over 1 GiB and directories your account could not write to itself. Extended attributes, ACLs and sparse regions are not preserved.
+- **Restore a file:** enter its path in the snapshot and a new name for the same live directory. The helper verifies the copy before the name appears and never replaces an entry. It refuses symlinks, mount crossings, setuid or setgid files, files over 1 GiB and directories your account could not write to itself. Extended attributes, ACLs and sparse regions are not preserved. The mode of a file with an ACL is reduced so that nobody gets more than the ACL allowed.
 - **Clone:** enter the full name of a new dataset in the same grant. The clone keeps its origin snapshot from being removed. If `feature@livelist` is enabled on the pool, cloning activates it, which can prevent older OpenZFS versions from importing the pool for writing.
 - **Destroy** and **Roll back:** type the full name before Apply. Only datasets without children can be destroyed, together with their snapshots. Several snapshots ticked in the list can be destroyed together after one review. Rollback discards later writes and lists the newer snapshots it removes, never clones. The grant root is exempt from both. Holds, dependent clones, deferred clone origins and replication bookmarks at risk block the operation. Avoid changes over SSH to the same datasets meanwhile.
 
@@ -117,13 +117,18 @@ Three options are off until chosen:
 - **Mac clients** sets options for macOS that count for all shares of Zino together. A share can then be a Time Machine target with a size limit. Macs find it by themselves if `avahi-daemon` runs.
 - **Guests** come without a password and may read, or also write. Every SMB account then gets in as well.
 
-Samba keeps its own passwords, apart from those of Linux. `--smb-users` allows setting, disabling, enabling and removing them under **Accounts**:
+Samba keeps its own passwords. Zino changes only these, but Samba can carry a change over to Linux, see the warning below. `--smb-users` allows setting, disabling, enabling and removing them under **Accounts**:
 
 ```sh
 sudo /usr/local/bin/zino helper --datasets tank/media --shares --smb-users
 ```
 
 This applies to every account for people on the host, not only to those of one dataset, and never to root or system accounts. Zino asks for the password with Apply and keeps it nowhere. An open connection outlives a disabled account and a new password.
+
+> [!WARNING]
+> With `unix password sync = yes` and a `passwd chat` that fits, whoever knows an SMB password can use `smbpasswd -r` to set the Linux password of that account. If the account may use `sudo`, `--smb-users` then leads to root. `unix password sync = no` in `[global]` of `/etc/samba/smb.conf` prevents it.
+>
+> Debian 13, Ubuntu 26.04 and Proxmox VE 9 turn the sync on, but with their own `passwd chat` Samba refused the change. It went through once that line was corrected or removed.
 
 ### Access to files
 

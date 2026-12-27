@@ -1,6 +1,11 @@
 //! Changes to Zino's exports and to top directories.
 
+use std::path::PathBuf;
 use std::sync::Arc;
+
+use tokio::sync::oneshot;
+use tokio::task::JoinHandle;
+use tokio::time::Instant;
 
 use super::*;
 use crate::common::helper::Step;
@@ -11,7 +16,7 @@ use zino_core::share::{
     Access, Changes, EXPORTS, Export, ExportPlan, NfsRestart, OWN_EXPORTS, Offer, Reading,
     write_exports,
 };
-use zino_helper::{ShareOp, ShareRequest};
+use zino_helper::{Reply, ShareOp, ShareRequest};
 
 pub(super) const MEDIA: &str = "/mnt/media";
 const PHOTOS: &str = "/mnt/media/photos";
@@ -460,6 +465,80 @@ async fn a_refused_export_brings_the_former_file_back() {
         assert_eq!(exports.own(), text.as_deref());
         assert_eq!(exports.active(), active);
     }
+}
+
+/// The helper that stops, and the client whose change it works on.
+type Changing = (
+    JoinHandle<()>,
+    JoinHandle<Result<Reply<Payload>, Unreachable>>,
+);
+
+/// Start a change that the server refuses and stop the helper while it loads.
+async fn stopped_while_loading() -> (Arc<Fake>, PathBuf, Changing, oneshot::Sender<()>) {
+    let root = Arc::new(host(&[]));
+    root.exports
+        .lock()
+        .unwrap()
+        .skips
+        .push("unknown.lan".into());
+    let wanted = plan(&root, &[(MEDIA, Some(export(MEDIA, "unknown.lan", true)))]);
+    let (loading, loads) = oneshot::channel();
+    let (resume, resumed) = oneshot::channel();
+    *root.exports_gate.lock().unwrap() = Some((loading, resumed));
+    let scratch = Scratch::new();
+    let listen = Listen {
+        grants: grants(),
+        ..scratch.listen(own_uid())
+    };
+    let socket = listen.socket.clone();
+    let listener = helper::bind(&listen).unwrap();
+    let (stop, stopped) = oneshot::channel::<()>();
+    let serving = root.clone();
+    let server = tokio::spawn(async move {
+        let _scratch = scratch;
+        let stopped = async {
+            let _ = stopped.await;
+        };
+        helper::serve(&*serving, &listen, listener, stopped, |_| {}).await;
+    });
+    let to = socket.clone();
+    let client = tokio::spawn(async move {
+        let request = ShareRequest::new(ShareOp::Exports(wanted));
+        helper::call(&to, &request).await
+    });
+    loads.await.unwrap();
+    stop.send(()).unwrap();
+    while socket.exists() {
+        tokio::task::yield_now().await;
+    }
+    (root, socket, (server, client), resume)
+}
+
+#[tokio::test]
+async fn a_helper_that_stops_still_undoes_a_refused_change() {
+    let (root, socket, (server, client), resume) = stopped_while_loading().await;
+    assert_eq!(ran(&root), ["replace", "load"]);
+    let next = helper::call(&socket, &Request::hello()).await;
+    assert_eq!(next, Err(Unreachable::NotRunning));
+    resume.send(()).unwrap();
+    server.await.unwrap();
+    assert_eq!(
+        client.await.unwrap().unwrap().result,
+        Err(Reason::ExportRefused)
+    );
+    assert_eq!(ran(&root), ["replace", "load", "replace", "load"]);
+    assert_eq!(root.exports.lock().unwrap().own(), None);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_command_that_hangs_does_not_keep_the_helper() {
+    let begin = Instant::now();
+    let (_, _, (server, client), _resume) = stopped_while_loading().await;
+    server.await.unwrap();
+    // systemd would kill it after 90 seconds.
+    let waited = begin.elapsed().as_secs();
+    assert!((60..80).contains(&waited), "{waited} s");
+    assert!(client.await.unwrap().is_err());
 }
 
 #[tokio::test]

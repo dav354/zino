@@ -1,9 +1,11 @@
 //! Decode filesystem, volume and snapshot observations keyed by full native name.
 
 pub mod compare;
+mod contents;
 mod lifecycle;
 pub mod restore;
 pub use compare::{Compare, Comparison, Entry as ComparisonEntry};
+pub use contents::Contents;
 pub(crate) use lifecycle::{bookmarks, snapshot_state};
 pub use restore::{FileFacts, RestoreInput, RestoreNames, RestorePlan, RestoreReview};
 

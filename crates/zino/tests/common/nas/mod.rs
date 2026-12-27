@@ -80,6 +80,8 @@ pub struct Trouble {
     pub files: Option<Reason>,
     /// How long each of them takes.
     pub time: Duration,
+    /// How long it takes to rename a dataset.
+    pub rename: Duration,
     /// The pools know the feature for it and have not used it yet.
     pub physical_rewrite: bool,
     /// Queries without an answer.
@@ -117,6 +119,8 @@ struct Entry {
     origin: Option<String>,
     top: Permissions,
     snapshots: BTreeMap<String, Snapshot>,
+    /// The transaction of the snapshot whose files it has again.
+    rolled_back: Option<u64>,
 }
 
 struct Snapshot {
@@ -176,7 +180,12 @@ impl Root for Nas {
 
     async fn zfs(&self, args: Vec<String>, _: Option<&Passphrase>, _: &Writing) -> bool {
         let args: Vec<_> = args.iter().map(String::as_str).collect();
-        self.state().zfs(&args)
+        let done = self.state().zfs(&args);
+        if args[0] == "rename" {
+            let time = self.state().trouble.rename;
+            tokio::time::sleep(time).await;
+        }
+        done
     }
 
     async fn read(&self, query: Query) -> Run {

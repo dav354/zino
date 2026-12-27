@@ -217,6 +217,9 @@ def restored_file():
         "copy": copy.read_text(),
         "race": (docs / "race").read_text(),
         "copy_stat": facts(copy),
+        "shared": [
+            facts(docs / name).split(":")[2] for name in ("shared", "shared.restored")
+        ],
         "snapshot_stat": facts(docs / ".zfs/snapshot/recovery/remove-me"),
     }
 

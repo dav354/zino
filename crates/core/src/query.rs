@@ -62,6 +62,11 @@ pub enum Query {
     DefaultQuotas(String),
     /// Every property of one dataset.
     AllProperties(String),
+    /// What was written to a dataset since one of its snapshots, see [`Query::written`].
+    Written {
+        dataset: String,
+        properties: String,
+    },
     /// Whether `rsync` is installed.
     Rsync,
     /// `sharenfs` and `sharesmb` of every filesystem.
@@ -116,6 +121,15 @@ pub enum Query {
 }
 
 impl Query {
+    /// The space of a dataset and what was written to it since `snapshot`, one of its own.
+    pub fn written(dataset: &str, snapshot: &str) -> Self {
+        let component = snapshot.split('@').next_back().unwrap_or_default();
+        Self::Written {
+            dataset: dataset.into(),
+            properties: format!("guid,referenced,written@{component}"),
+        }
+    }
+
     pub fn program(&self) -> &'static str {
         match self {
             Self::PoolList | Self::PoolStatus | Self::PoolFeatures | Self::TaskStatus => ZPOOL,
@@ -130,6 +144,7 @@ impl Query {
             | Self::SettableOf(_)
             | Self::DefaultQuotas(_)
             | Self::AllProperties(_)
+            | Self::Written { .. }
             | Self::Sharing
             | Self::AclTypes(_)
             | Self::Dependencies(_)
@@ -189,6 +204,10 @@ impl Query {
             Self::SettableOf(name) => return vec!["get", "-jp", SETTABLE, "--", name],
             Self::DefaultQuotas(name) => return vec!["get", "-jp", DEFAULT_QUOTAS, "--", name],
             Self::AllProperties(name) => return vec!["get", "-jp", "all", "--", name],
+            Self::Written {
+                dataset,
+                properties,
+            } => return vec!["get", "-jp", properties, "--", dataset],
             Self::Rsync => &["--version"],
             Self::Sharing => &[
                 "get",

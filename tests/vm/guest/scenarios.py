@@ -359,7 +359,7 @@ class Lifecycle(Granted):
 
     def prepare_docs(self):
         docs = MEDIA / "docs"
-        run("zfs create tank/media/docs")
+        run("zfs create -o acltype=posix tank/media/docs")
         # Restores need a directory that alice could write herself (ADR 0025).
         shutil.chown(docs, "alice", "alice")
         (docs / "closed").mkdir()
@@ -379,6 +379,10 @@ class Lifecycle(Granted):
             (docs / name).touch()
         (docs / "privileged").chmod(0o4755)
         (docs / "link").symlink_to("/etc/passwd")
+        shared = docs / "shared"
+        shared.write_text("for one account\n")
+        shared.chmod(0o604)
+        run(["setfacl", "-m", "u:1234:rw,g:1235:-", str(shared)])
         with (docs / "huge").open("wb") as file:
             file.truncate(1073741825)
         (docs / "project").mkdir()
@@ -498,6 +502,9 @@ class Files(Granted):
         os.chown(files / "many/2", 1234, 1235)
         (files / "many/2").chmod(0o4711)
         os.utime(files / "many/3", ns=(1, 1_234_567_890_123_456_789))
+        self.saved = manifest(files)
+        run("zfs snapshot tank/media/library@saved")
+        (files / "text").write_bytes(b"zino keeps another line.\n" * 400_000)
         run("zpool sync tank")
         self.before = manifest(files)
         self.size = self.used()
@@ -516,6 +523,13 @@ class Files(Granted):
         (self.LIBRARY / "probe").touch()
         (self.LIBRARY / "probe").unlink()
         self.reader = spawn_in(self.LIBRARY)
+
+    def step_rollback(self):
+        """By hand, while the copy waits. Programs keep their directory."""
+        self.check_files()
+        run("zfs snapshot tank/media/library@later")
+        run("zfs rollback -r tank/media/library@saved")
+        self.before = self.saved
 
     def step_leave(self):
         self.check_files()

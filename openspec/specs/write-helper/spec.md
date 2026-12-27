@@ -125,6 +125,11 @@ The helper SHALL never terminate a native write it started, SHALL run at most on
 - **WHEN** the helper is stopped with Ctrl-C, SIGTERM or SIGKILL during a write and started again
 - **THEN** the native command completes, and further writes are refused as busy until it ends
 
+#### Scenario: Helper stops during a change with several steps
+
+- **WHEN** the helper is stopped with Ctrl-C or SIGTERM after it replaced a file and before the server took it
+- **THEN** it accepts no further request, finishes the change or brings the former file back, and ends after at most 60 seconds
+
 #### Scenario: Second write during a write
 
 - **WHEN** a write request arrives while another write runs

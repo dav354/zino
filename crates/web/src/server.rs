@@ -5,6 +5,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::Router;
+use axum::body::Bytes;
+use axum::extract::{FromRequest, Request};
+use axum::http::{StatusCode, header};
+use axum::middleware::Next;
+use axum::response::{IntoResponse, Response};
 use hyper::server::conn::http1;
 use hyper_util::rt::{TokioIo, TokioTimer};
 use hyper_util::server::graceful::GracefulShutdown;
@@ -14,7 +19,8 @@ use tokio::sync::Semaphore;
 
 /// Leaves file descriptors for native commands, whose usual limit is 1024.
 pub const CONNECTIONS: usize = 256;
-/// How long a client may take to send the head of its next request.
+/// How long a client may take to send the head of its next request, then to send its body, and
+/// how long it may leave an answer unread.
 pub const HEAD: Duration = Duration::from_secs(30);
 /// An event stream can outlive every other response.
 const DRAIN: Duration = Duration::from_secs(2);
@@ -23,6 +29,12 @@ const DRAIN: Duration = Duration::from_secs(2);
 pub async fn serve(listener: TcpListener, router: Router, stop: impl Future<Output = ()>) {
     let places = Arc::new(Semaphore::new(CONNECTIONS));
     let running = GracefulShutdown::new();
+    // Accepted connections inherit it. hyper has no limit for writing.
+    if let Err(error) =
+        rustix::net::sockopt::set_tcp_user_timeout(&listener, HEAD.as_millis() as u32)
+    {
+        eprintln!("zino: cannot limit clients that read nothing: {error}");
+    }
     let mut http = http1::Builder::new();
     http.timer(TokioTimer::new()).header_read_timeout(HEAD);
     let mut stop = std::pin::pin!(stop);
@@ -54,4 +66,22 @@ pub async fn serve(listener: TcpListener, router: Router, stop: impl Future<Outp
     }
     drop(listener);
     let _ = tokio::time::timeout(DRAIN, running.shutdown()).await;
+}
+
+/// Read the whole body before the request goes on. hyper limits only the time for the head.
+pub async fn read_body(request: Request, next: Next) -> Response {
+    let (head, body) = request.into_parts();
+    let whole = Bytes::from_request(Request::from_parts(head.clone(), body), &());
+    let refused = match tokio::time::timeout(HEAD, whole).await {
+        Ok(Ok(body)) => return next.run(Request::from_parts(head, body.into())).await,
+        Ok(Err(error)) => error.status(),
+        Err(_) => StatusCode::REQUEST_TIMEOUT,
+    };
+    let close = [(header::CONNECTION, "close")];
+    (
+        refused,
+        close,
+        "The request is incomplete or too large. Nothing ran.\n",
+    )
+        .into_response()
 }

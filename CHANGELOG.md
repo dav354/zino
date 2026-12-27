@@ -2,7 +2,7 @@
 
 What changes for users, newest version first. Versions follow [SemVer](https://semver.org).
 
-## 0.4.0 (2026-12-25)
+## 0.4.0 (2026-12-26)
 
 The first release, a preview. Zino shows and manages OpenZFS, SMB and NFS on a Linux server you already run. Your pools, shares and files keep working without it.
 

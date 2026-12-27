@@ -14,6 +14,7 @@ use rustix::process::{Gid, Uid};
 use super::{Mounted, Peer, Reason};
 use zino_core::change::Passphrase;
 use zino_core::dataset::{FileFacts, RestoreInput, RestoreNames, restore::MAX_RESTORE_BYTES};
+use zino_system::host;
 
 const DIRECTORY: OFlags = OFlags::PATH.union(OFlags::DIRECTORY);
 const INSIDE: ResolveFlags = ResolveFlags::BENEATH
@@ -318,7 +319,7 @@ fn inspect(
     }
     may_create(&dir, &target_path(loc, &names), peer)?;
     let parent = dir.metadata().map_err(|_| Reason::UnsafeFile)?;
-    let facts = facts(&meta, &parent);
+    let facts = facts(&meta, plain_mode(&source)?, &parent);
     Ok(Opened {
         source_dir,
         dir,
@@ -326,12 +327,29 @@ fn inspect(
     })
 }
 
-fn facts(meta: &Metadata, dir: &Metadata) -> FileFacts {
+/// The mode of a copy without the ACL, which allows nobody more than the ACL did. Whoever it
+/// names becomes one of the group or of the others, so these get only what every entry allows.
+fn plain_mode(file: &File) -> Result<u32, Reason> {
+    // A descriptor with O_PATH gives no attributes itself.
+    let path = format!("/proc/self/fd/{}", file.as_raw_fd());
+    let attribute = |name: &str, bytes: &mut [u8]| rustix::fs::getxattr(&path, name, bytes);
+    let found = host::permissions(file.metadata(), attribute).map_err(|_| Reason::UnsafeFile)?;
+    let mode = found.owner.mode;
+    Ok(found.acl.map_or(mode, |acl| {
+        // The group bits of the source show the mask.
+        let named = acl.users.values().chain(acl.groups.values());
+        let all = named.fold(7, |all, entry| all & acl.effective(*entry));
+        let group = acl.effective(acl.group) & all;
+        mode & !0o077 | u32::from(group) << 3 | mode & u32::from(all)
+    }))
+}
+
+fn facts(meta: &Metadata, mode: u32, dir: &Metadata) -> FileFacts {
     FileFacts {
         bytes: meta.size(),
         uid: meta.uid(),
         gid: meta.gid(),
-        mode: meta.mode() & 0o7777,
+        mode,
         mtime: meta.mtime(),
         mtime_ns: meta.mtime_nsec(),
         inode: meta.ino(),
@@ -348,11 +366,11 @@ pub(super) fn check(
     Ok(inspect(input, location, peer, zfs_mount)?.facts)
 }
 
-fn verify_metadata(meta: &Metadata, expected: &FileFacts) -> bool {
+fn verify_metadata(meta: &Metadata, mode: u32, expected: &FileFacts) -> bool {
     meta.size() == expected.bytes
         && meta.uid() == expected.uid
         && meta.gid() == expected.gid
-        && meta.mode() & 0o7777 == expected.mode
+        && mode == expected.mode
         && meta.mtime() == expected.mtime
         && meta.mtime_nsec() == expected.mtime_ns
 }
@@ -443,7 +461,8 @@ fn stage_on(
     )
     .map_err(failed)?;
     let meta = source.metadata().map_err(failed)?;
-    if !meta.is_file() || meta.ino() != expected.inode || !verify_metadata(&meta, expected) {
+    let same = verify_metadata(&meta, plain_mode(&source)?, expected);
+    if !meta.is_file() || meta.ino() != expected.inode || !same {
         return Err(Reason::Stale);
     }
     let mut copy = open(
@@ -472,7 +491,8 @@ fn stage_on(
             return Err(Reason::RestoreFailed);
         }
     }
-    if !verify_metadata(&copy.metadata().map_err(failed)?, expected) {
+    let copied = copy.metadata().map_err(failed)?;
+    if !verify_metadata(&copied, copied.mode() & 0o7777, expected) {
         return Err(Reason::RestoreFailed);
     }
     deadline_ok(deadline)?;

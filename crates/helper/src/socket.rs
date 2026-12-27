@@ -37,6 +37,8 @@ pub(super) const MAX_REPLY: u64 = MAX_REQUEST as u64;
 pub(super) const CLIENT_TIMEOUT: Duration = Duration::from_secs(40);
 /// How long `serve` waits for a write before calling its outcome unknown (ADR 0030).
 pub(super) const WRITE_TIMEOUT: Duration = Duration::from_secs(120);
+/// How long running answers may take after the stop. systemd kills a service after 90 seconds.
+const LAST_ANSWERS: Duration = Duration::from_secs(60);
 
 /// The socket that serves `uid`.
 pub fn socket_path(uid: u32) -> PathBuf {
@@ -106,9 +108,10 @@ const MAX_CONNECTIONS: usize = 16;
 /// Answer requests until `stop`, then remove the socket.
 ///
 /// Connections are answered concurrently, but at most one native write runs at
-/// a time on this host (ADR 0030). Stopping drops unfinished answers; a native
-/// write they started keeps running and keeps the lock (ADR 0030), and its
-/// outcome is then unknown to `serve`.
+/// a time on this host (ADR 0030). Running answers may finish after the stop, so
+/// that a change is also checked and, if refused, undone. One that takes longer
+/// is dropped; a native write it started keeps running and keeps the lock, and
+/// its outcome is then unknown to `serve`.
 pub async fn serve(
     root: &impl Root,
     listen: &Listen,
@@ -117,7 +120,8 @@ pub async fn serve(
     mut log: impl FnMut(String),
 ) {
     let lock = WriteLock::beside(&listen.socket);
-    // A dropped job leaves its native command running, like a dropped answer.
+    // A dropped job leaves its native command running, like a dropped answer. After the stop it
+    // still finishes the step for which it holds the write lock.
     let (jobs, mut started) = Jobs::beside(&listen.socket);
     let mut working = FuturesUnordered::new();
     let mut answering = FuturesUnordered::new();
@@ -144,7 +148,24 @@ pub async fn serve(
             }
         }
     }
+    drop(listener);
     let _ = fs::remove_file(&listen.socket);
+    let finish = async {
+        // A job holds the lock where it must not end, as between the two renames of a swap.
+        let idle = || !matches!(lock.acquire(), Err(Reason::Busy));
+        while !answering.is_empty() || !working.is_empty() && !idle() {
+            tokio::select! {
+                Some(entry) = answering.next(), if !answering.is_empty() => {
+                    if let Some(line) = entry {
+                        log(line);
+                    }
+                }
+                Some(line) = working.next(), if !working.is_empty() => log(line),
+                () = tokio::time::sleep(Duration::from_millis(100)) => {}
+            }
+        }
+    };
+    let _ = tokio::time::timeout(LAST_ANSWERS, finish).await;
 }
 
 fn connected(stream: &UnixStream) -> bool {
