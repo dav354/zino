@@ -71,7 +71,9 @@ An [internal checkpoint inside 0.1](tests/vm/README.md#pool-queries), not a requ
 - Offer a JSON write API on the same plan service as the browser, once automation tokens exist.
 - Approved: [schedule maintenance](openspec/changes/schedule-maintenance/proposal.md) with native timers for scrub, TRIM, snapshots with retention and SMART self-tests. Freely chosen times wait for a request: `systemctl edit` sets them, and Zino shows the result.
 - Narrow host controls: relevant services, logs, hostname, clock, power actions and backend-aware network status. Keep DNS, firewall and kernel or package updates external.
-- Show SMART findings on the dashboard and the pool page, as the first item of disk health. The background reading of the [temperatures](docs/decisions/0041-smart-through-the-helper.md) already gets them.
+- Approved: [improve daily use](openspec/changes/improve-daily-use/proposal.md) with one list of what needs attention, shares that bring their permission along, and the findings of a usability review.
+- Left over from that review: keep the page and the user name when a session expires. Ask before a draft of parameters is discarded, and let one entry leave it, as for shares. Ask before Escape drops a filled form. Give each step of a change one name everywhere, and let one share go to its review without the detour over the draft. Offer **Mount** and **Unmount** on a dataset, and name the native command wherever a page says to mount something first.
+- Left over from the design review: titles of dialogs and destructive buttons that name the act, a path above a snapshot and the history, lower rows for schedules, and one scale for every distance.
 - Show fragmentation and the compression ratio in the overview of a pool, and add **Replace disk** to its problem line together with the [change in 0.6](openspec/changes/add-pool-management/proposal.md).
 - Name a faulted disk by the path, devid and VDEV GUID that ZFS recorded. By then its kernel name may belong to another disk.
 - Show the average latency per disk from `/proc/diskstats`, before the histograms of the later candidates.
