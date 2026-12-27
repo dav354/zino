@@ -18,6 +18,15 @@ async function history() {
   return { since, arc: series.arc?.average ?? [] };
 }
 
+test("the sandbox hides nothing about the module", async () => {
+  await page.goto("/host");
+  const row = page.locator('[data-parameter="zfs_txg_timeout"]').last();
+  await expect(row).toContainText("9");
+  await expect(row).toContainText("zfs.conf");
+  await expect(row).toContainText("seconds worth of delta per txg");
+  await expect(page.locator("main").getByRole("alert")).toHaveCount(0);
+});
+
 test("a file is restored only with a grant for it", async () => {
   const preview = async () => {
     await page.goto("/snapshots/tank/media@saved");

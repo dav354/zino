@@ -6,12 +6,13 @@ use axum::extract::{Path, State};
 use axum::http::{HeaderMap, Uri};
 use axum::response::Response;
 
-use super::{App, Verifier, Visit, datasets, shape, sign_in, token, unauthenticated};
+use super::{App, ValidForm, Verifier, Visit, datasets, shape, sign_in, token, unauthenticated};
 use crate::messages::problem;
 use crate::preview;
 use crate::view::dataset::Tab;
 use crate::view::{self, Frame};
 use crate::workflow;
+use zino_core::parameter;
 use zino_core::query::{Query, Runner, read_history};
 use zino_system::host::About;
 
@@ -21,6 +22,8 @@ enum Target {
     Settings,
     Shares,
     Accounts,
+    /// What to search for in the parameters.
+    Host(String),
     Pool(String),
     /// A pool and the GUID of one of its disks.
     Disk(String, String),
@@ -63,6 +66,10 @@ async fn live_page<R: Runner, V: Verifier>(
             let shares = app.shares(&found).await;
             let access = app.share_note(&visit, None).await;
             view::shares::shares(&found, frame("Shares".into()), &shares, &access)
+        }
+        Target::Host(search) => {
+            let module = parameter::observe(&app.runner).await;
+            view::host::host(&found, frame("Host".into()), &module, &search)
         }
         Target::Accounts => app.accounts(&visit, &found, frame("Accounts".into())).await,
         Target::Pool(name) => {
@@ -165,6 +172,21 @@ pub(super) async fn accounts_page<R: Runner, V: Verifier>(
     uri: Uri,
 ) -> Response {
     live_page(&app, &headers, &uri, Target::Accounts).await
+}
+
+#[derive(serde::Deserialize)]
+pub(super) struct Search {
+    #[serde(default)]
+    search: String,
+}
+
+pub(super) async fn host_page<R: Runner, V: Verifier>(
+    State(app): State<Arc<App<R, V>>>,
+    headers: HeaderMap,
+    uri: Uri,
+    ValidForm(Search { search }): ValidForm<Search>,
+) -> Response {
+    live_page(&app, &headers, &uri, Target::Host(search)).await
 }
 
 pub(super) async fn pool_page<R: Runner, V: Verifier>(

@@ -1,0 +1,19 @@
+<td>
+  {{ row.running }}{% if !row.others.is_empty() %}
+  <span class="muted">{{ row.others }}</span>{% endif %} {% if row.ignored %}
+  <span class="warn">ignored by ZFS</span>{% endif %}
+</td>
+{% if row.saved.is_empty() %}
+<td></td>
+{% else %}
+<td data-saved>
+  {{ row.saved }}{% if row.pending %}
+  <span class="warn">after a restart</span>{% endif %}
+</td>
+{% endif %} {% if row.unclear %}
+<td class="warn">{{ row.source }}</td>
+{% else %}
+<td data-source>
+  {% for part in row.source.split_inclusive('/') %}{{ part }}<wbr />{% endfor %}
+</td>
+{% endif %}

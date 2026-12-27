@@ -1,0 +1,73 @@
+{% extends "layout.html" %} {% block main %}
+<div class="head">
+  <h1>Host</h1>
+  {% include "seen.html" %}
+</div>
+{% for note in notes %}
+<p role="alert">{{ note }}</p>
+{% endfor %} {% if !limits.is_empty() %}
+<h2>ARC limits</h2>
+<table data-sortable data-section="arc">
+  <thead>
+    <tr>
+      <th>Limit</th>
+      <th class="num">In use</th>
+      <th>Parameter</th>
+      <th>Running value</th>
+      <th>Saved value</th>
+      <th>Set by</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for limit in limits %} {% let row = &limit.row %}
+    <tr data-parameter="{{ row.name }}">
+      <td>{{ limit.label }}</td>
+      <td class="num">{{ limit.size }}</td>
+      <td>{{ row.name }}</td>
+      {% include "parameter.html" %}
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endif %} {% if !rows.is_empty() %}
+<h2>Module parameters</h2>
+<form method="get" action="/host" role="search" class="search">
+  <label
+    ><span>Search</span>
+    <input
+      type="search"
+      name="search"
+      value="{{ search }}"
+      autocomplete="off"
+      spellcheck="false"
+      data-search="parameters"
+  /></label>
+  <noscript><button type="submit">Search</button></noscript>
+  <output class="muted">{{ count }}</output>
+</form>
+<table data-sortable data-section="parameters">
+  <thead>
+    <tr>
+      <th>Parameter</th>
+      <th>Running value</th>
+      <th>Saved value</th>
+      <th>Set by</th>
+      <th>In effect</th>
+      <th>Meaning</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for row in rows %}
+    <tr data-parameter="{{ row.name }}" data-found="{{ row.found }}">
+      <td>
+        {% for part in row.name.split_inclusive('_') %}{{ part }}<wbr />{%
+        endfor %}
+      </td>
+      {% include "parameter.html" %}
+      <td class="muted">{{ row.effect }}</td>
+      <td class="muted">{{ row.meaning }}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endif %} {% endblock %}

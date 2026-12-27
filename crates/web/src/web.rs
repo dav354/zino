@@ -39,8 +39,8 @@ use crate::workflow::temperature::Temperatures;
 use crate::workflow::{self, Problem};
 use api::{api_history, api_inventory, api_pools, api_tasks, api_temperatures};
 use pages::{
-    accounts_page, dashboard, dataset_page, disk_page, history_page, pool_page, settings_page,
-    shares_page, snapshot_page, tasks,
+    accounts_page, dashboard, dataset_page, disk_page, history_page, host_page, pool_page,
+    settings_page, shares_page, snapshot_page, tasks,
 };
 use zino_core::accounts::{Person, Role};
 use zino_core::change::Job;
@@ -472,6 +472,7 @@ pub fn router<R: Runner, V: Verifier>(app: Arc<App<R, V>>) -> Router {
     let routes = Router::new()
         .route("/", get(dashboard::<R, V>))
         .route("/settings", get(settings_page::<R, V>))
+        .route("/host", get(host_page::<R, V>))
         .route("/shares", get(shares_page::<R, V>))
         .route("/pools/{name}", get(pool_page::<R, V>))
         .route("/pools/{name}/disks/{guid}", get(disk_page::<R, V>))

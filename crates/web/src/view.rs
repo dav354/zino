@@ -28,6 +28,7 @@ pub(crate) mod dataset;
 pub(crate) mod disk;
 pub(crate) mod field;
 mod history;
+pub(crate) mod host;
 mod icon;
 pub(crate) mod mountpoint;
 mod nav;
@@ -238,6 +239,10 @@ impl<'a> Frame<'a> {
         aria(self.path == "/accounts")
     }
 
+    fn at_host(&self) -> &'static str {
+        aria(self.path == "/host")
+    }
+
     fn at_settings(&self) -> &'static str {
         aria(self.path == "/settings")
     }
@@ -252,6 +257,10 @@ impl<'a> Frame<'a> {
 
     fn accounts_icon(&self) -> Icon {
         icon::PEOPLE
+    }
+
+    fn host_icon(&self) -> Icon {
+        icon::HOST
     }
 
     fn settings_icon(&self) -> Icon {

@@ -31,7 +31,6 @@ ProtectClock=yes
 ProtectControlGroups=yes
 ProtectHostname=yes
 ProtectKernelLogs=yes
-ProtectKernelModules=yes
 ProtectKernelTunables=yes
 LockPersonality=yes
 MemoryDenyWriteExecute=yes
@@ -39,6 +38,8 @@ RemoveIPC=yes
 RestrictNamespaces=yes
 RestrictRealtime=yes
 RestrictSUIDSGID=yes
+# No ProtectKernelModules: without a capability nothing can load a module, so it would only hide
+# from modinfo and modprobe -D the files that every account may read.
 # The socket unit opens the only network socket.
 RestrictAddressFamilies=AF_UNIX AF_NETLINK
 IPAddressDeny=any

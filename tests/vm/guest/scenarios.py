@@ -1356,6 +1356,7 @@ class Service(Packaged):
         closed.mkdir(mode=0o700)
         (closed / "report").write_text("saved\n")
         run("zfs snapshot tank/media@saved")
+        Path("/etc/modprobe.d/zfs.conf").write_text("options zfs zfs_txg_timeout=9\n")
 
     def step_grant_restore(self):
         self.stop_helper()

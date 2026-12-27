@@ -25,7 +25,12 @@ test("the tree resizes by keyboard and never widens a narrow page", async ({
   const excess = (main) => main.scrollWidth - main.clientWidth;
   expect(await page.locator("main").evaluate(excess)).toBe(0);
   await page.setViewportSize({ width: 400, height: 800 });
-  for (const path of ["/", photosPath, `${photosPath}?tab=snapshots`]) {
+  for (const path of [
+    "/",
+    "/host",
+    photosPath,
+    `${photosPath}?tab=snapshots`,
+  ]) {
     await page.goto(path);
     expect(
       await page.evaluate(() => document.documentElement.scrollWidth),
@@ -40,7 +45,13 @@ test("tables show every column beside the tree", async ({ page }) => {
   const excess = (e) => e.scrollWidth - e.clientWidth;
   for (const width of [900, 1280]) {
     await page.setViewportSize({ width, height: 800 });
-    for (const path of ["/", "/pools/demo-media", "/shares", "/accounts"]) {
+    for (const path of [
+      "/",
+      "/pools/demo-media",
+      "/shares",
+      "/accounts",
+      "/host",
+    ]) {
       await page.goto(path);
       expect(
         await page.locator("main").evaluate(excess),
@@ -78,6 +89,7 @@ for (const [appearance, width] of [
       "/settings",
       "/shares",
       "/accounts",
+      "/host",
       "/accounts/change?action=join&group=family",
       "/history",
       "/pools/demo-media",

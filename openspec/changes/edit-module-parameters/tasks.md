@@ -5,8 +5,8 @@ One pull request per section.
 ## 1. Read
 
 - [x] 1.1 Measure loading, running values and images on Ubuntu 26.04 and with the Proxmox VE kernel.
-- [ ] 1.2 Read parameters, their sources and the limits in use in the core, with fixtures of all three systems.
-- [ ] 1.3 The Host page with ARC limits, search and sources, also without a helper.
+- [x] 1.2 Read parameters, their sources and the limits in use in the core, with fixtures of all three systems.
+- [x] 1.3 The Host page with ARC limits, search and sources, also without a helper.
 
 ## 2. Change
 

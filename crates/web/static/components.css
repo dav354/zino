@@ -232,6 +232,59 @@ tbody td:has(> [type="checkbox"]) {
 table + form {
   margin-top: 0.5rem;
 }
+tr[data-found="false"] {
+  display: none;
+}
+.search {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  margin: 0.375rem var(--cell-x);
+  white-space: nowrap;
+}
+.search label {
+  display: flex;
+  flex: 0 1 22rem;
+  align-items: center;
+  gap: 0.75rem;
+  min-width: 0;
+}
+.search input {
+  flex: 1;
+  min-width: 0;
+}
+[data-parameter] td {
+  overflow-wrap: anywhere;
+}
+@media (min-width: 64rem) {
+  [data-parameter] td {
+    overflow-wrap: break-word;
+  }
+  [data-parameter] .warn {
+    white-space: nowrap;
+  }
+}
+/* There the table scrolls sideways, and its rows stay low. */
+@media (max-width: 48rem) {
+  [data-parameter] wbr {
+    display: none;
+  }
+}
+@media (min-width: 100rem) {
+  /* Only the longest names break. */
+  [data-section="parameters"] td:first-child {
+    min-width: 13rem;
+  }
+  [data-saved] {
+    min-width: 18.5rem;
+  }
+  [data-source] wbr {
+    display: none;
+  }
+  [data-source] {
+    white-space: nowrap;
+  }
+}
 ul[data-state] {
   margin: 0.375rem 0;
   padding-left: 1.25rem;

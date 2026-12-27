@@ -47,6 +47,9 @@
             >{{ frame.accounts_icon()|safe }} Accounts</a
           >
           {% endif %}
+          <a href="/host" aria-current="{{ frame.at_host() }}"
+            >{{ frame.host_icon()|safe }} Host</a
+          >
           <a href="/settings" aria-current="{{ frame.at_settings() }}"
             >{{ frame.settings_icon()|safe }} Settings</a
           >
