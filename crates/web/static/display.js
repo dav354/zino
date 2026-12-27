@@ -1,4 +1,4 @@
-// Appearance for this browser tab. Without scripts or storage it follows the system.
+// Appearance for this browser. Without scripts or storage it follows the system.
 "use strict";
 
 (() => {
@@ -27,7 +27,7 @@
   const root = document.documentElement;
   const choice = { theme: "system" };
   try {
-    const saved = JSON.parse(sessionStorage.getItem(key));
+    const saved = JSON.parse(localStorage.getItem(key));
     for (const name of Object.keys(allowed)) {
       if (allowed[name].includes(saved?.[name])) choice[name] = saved[name];
     }
@@ -59,9 +59,9 @@
     choice[name] = target.value;
     apply();
     try {
-      sessionStorage.setItem(key, JSON.stringify(choice));
+      localStorage.setItem(key, JSON.stringify(choice));
     } catch {
-      console.warn("Cannot save display preferences in this tab.");
+      console.warn("Cannot save display preferences.");
     }
   });
 })();

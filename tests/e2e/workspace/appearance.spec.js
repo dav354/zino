@@ -148,7 +148,7 @@ test("keyboard focus and health labels stay readable at 200 percent zoom", async
 });
 
 for (const mode of ["invalid", "blocked"]) {
-  test(`display defaults survive ${mode} tab storage`, async ({
+  test(`display defaults survive ${mode} storage`, async ({
     page,
     baseURL,
   }) => {
@@ -158,9 +158,9 @@ for (const mode of ["invalid", "blocked"]) {
     });
     await page.addInitScript((mode) => {
       if (mode === "invalid")
-        sessionStorage.setItem("zino.display", '{"theme":"url(x)"}');
+        localStorage.setItem("zino.display", '{"theme":"url(x)"}');
       else
-        Object.defineProperty(window, "sessionStorage", {
+        Object.defineProperty(window, "localStorage", {
           get() {
             throw new DOMException("Blocked", "SecurityError");
           },
@@ -170,6 +170,12 @@ for (const mode of ["invalid", "blocked"]) {
     await expect(page.locator("html")).not.toHaveAttribute("data-theme");
     await page.getByRole("combobox", { name: "Theme" }).selectOption("nord");
     await expect(page.locator("html")).toHaveAttribute("data-theme", "nord");
+    if (mode === "invalid") {
+      // Another tab starts with the same theme.
+      const other = await page.context().newPage();
+      await other.goto("/");
+      await expect(other.locator("html")).toHaveAttribute("data-theme", "nord");
+    }
     expect(external).toEqual([]);
   });
 }
