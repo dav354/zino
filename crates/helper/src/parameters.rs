@@ -8,25 +8,26 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use rustix::fs::{AtFlags, Dir, FileType, Mode, OFlags};
-use rustix::io::Errno;
+use rustix::fs::{AtFlags, Dir, Mode, OFlags};
 use tokio::time::Instant;
 
 use super::datasets::Caller;
+use super::lock::blocking;
 use super::{
     Grants, ParameterOp, ParameterRequest, Payload, Reason, Response, Root, Writing,
     shares::Failure,
 };
-use zino_core::parameter::change::{self, MAX_CHANGES, OWN_NAME, ParameterPlan, Refused};
+use zino_core::parameter::change::{self, MAX_CHANGES, ParameterPlan, Refused};
 use zino_core::parameter::{Module, Value, marked, module};
 use zino_core::query::Query;
 use zino_core::zpool::ReadError;
+use zino_system::own::{Content, Directory};
 
 /// After this time nothing new starts and the way back begins. It leaves the rest of the 60 seconds
 /// that a stopped helper waits for running answers.
 pub(super) const BUDGET: Duration = Duration::from_secs(20);
-/// `modprobe` skips it: it is hidden and does not end in `.conf`.
-const NEW: &CStr = c".zino.conf.new";
+/// The name in `parameter::change::OWN`.
+const OWN_FILE: &CStr = c"zino.conf";
 /// Longer than any parameter that the kernel shows.
 const MAX_SHOWN: u64 = 64 * 1024;
 
@@ -36,33 +37,25 @@ pub struct Places(Arc<Directories>);
 
 struct Directories {
     parameters: OwnedFd,
-    configuration: OwnedFd,
-    /// Who must own the configuration: root in production.
-    owner: u32,
+    configuration: Directory,
 }
 
-fn open(at: &OwnedFd, name: &CStr, flags: OFlags, mode: u32) -> rustix::io::Result<File> {
+fn open(at: &OwnedFd, name: &CStr, flags: OFlags) -> rustix::io::Result<File> {
     // Neither a link nor a pipe leads anywhere else.
     let flags = flags | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
-    rustix::fs::openat(at, name, flags, Mode::from_raw_mode(mode)).map(File::from)
+    rustix::fs::openat(at, name, flags, Mode::empty()).map(File::from)
 }
 
 impl Places {
     pub fn open(parameters: &Path, configuration: &Path, owner: u32) -> Result<Self, Reason> {
-        let directory = |path: &Path| {
-            let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-            rustix::fs::open(path, flags, Mode::empty())
-        };
-        let parameters = directory(parameters).map_err(|_| Reason::StatusFailed)?;
-        let configuration = directory(configuration).map_err(|_| Reason::UnsafeConfiguration)?;
-        let stat = rustix::fs::fstat(&configuration).map_err(|_| Reason::UnsafeConfiguration)?;
-        if stat.st_uid != owner || stat.st_mode & 0o022 != 0 {
-            return Err(Reason::UnsafeConfiguration);
-        }
+        let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+        let parameters = rustix::fs::open(parameters, flags, Mode::empty());
+        let parameters = parameters.map_err(|_| Reason::StatusFailed)?;
+        let configuration = Directory::open(configuration, owner);
+        let configuration = configuration.map_err(|_| Reason::UnsafeConfiguration)?;
         Ok(Self(Arc::new(Directories {
             parameters,
             configuration,
-            owner,
         })))
     }
 
@@ -82,7 +75,7 @@ impl Places {
         let place = &self.0.parameters;
         let stat = rustix::fs::statat(place, name, AtFlags::SYMLINK_NOFOLLOW)?;
         let mut text = String::new();
-        let read = open(place, name, OFlags::RDONLY, 0)
+        let read = open(place, name, OFlags::RDONLY)
             .map_err(io::Error::from)
             .and_then(|file| file.take(MAX_SHOWN).read_to_string(&mut text));
         Ok(Value {
@@ -104,7 +97,7 @@ impl Places {
         let mut known = names.filter(|known| known.as_bytes() == name.as_bytes());
         let name = known.next().ok_or(io::ErrorKind::NotFound)?;
         let flags = OFlags::WRONLY | OFlags::TRUNC;
-        let mut file = open(&self.0.parameters, &name, flags, 0)?;
+        let mut file = open(&self.0.parameters, &name, flags)?;
         match file.write(value.as_bytes())? {
             all if all == value.len() => Ok(()),
             _ => Err(io::ErrorKind::WriteZero.into()),
@@ -113,60 +106,11 @@ impl Places {
 
     /// Zino's file is missing, or a regular file that only its owner can change.
     fn check(&self) -> Result<(), Reason> {
-        let own = CString::new(OWN_NAME).map_err(|_| Reason::UnsafeConfiguration)?;
-        let found = rustix::fs::statat(&self.0.configuration, &own, AtFlags::SYMLINK_NOFOLLOW);
-        match found {
-            Err(Errno::NOENT) => Ok(()),
-            Ok(stat)
-                if FileType::from_raw_mode(stat.st_mode) == FileType::RegularFile
-                    && stat.st_uid == self.0.owner
-                    && stat.st_mode & 0o022 == 0 =>
-            {
-                Ok(())
-            }
+        match self.0.configuration.read(OWN_FILE) {
+            Ok(Content::Missing | Content::Text(_)) => Ok(()),
             _ => Err(Reason::ForeignFile),
         }
     }
-
-    /// Replace Zino's file in one step, or remove it.
-    fn replace(&self, text: Option<&str>) -> io::Result<()> {
-        let place = &self.0.configuration;
-        let own = CString::new(OWN_NAME)?;
-        let remove = |name: &CStr| match rustix::fs::unlinkat(place, name, AtFlags::empty()) {
-            Err(Errno::NOENT) => Ok(()),
-            other => other,
-        };
-        match text {
-            None => remove(&own)?,
-            Some(text) => {
-                // Left behind by a helper that was killed.
-                remove(NEW)?;
-                let flags = OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL;
-                let mut file = open(place, NEW, flags, 0o600)?;
-                file.write_all(text.as_bytes())?;
-                rustix::fs::fchmod(&file, Mode::from_raw_mode(0o644))?;
-                file.sync_all()?;
-                rustix::fs::renameat(place, NEW, place, &own)?;
-            }
-        }
-        rustix::fs::fsync(place)?;
-        Ok(())
-    }
-}
-
-/// Work on files away from the other answers. `lock` stays held until it ends, even if nobody
-/// waits for it any more.
-async fn blocking<T: Send + 'static>(
-    lock: Option<&Writing>,
-    work: impl FnOnce() -> io::Result<T> + Send + 'static,
-) -> io::Result<T> {
-    let held = lock.map(Writing::keep).transpose()?;
-    let work = tokio::task::spawn_blocking(move || {
-        let done = work();
-        drop(held);
-        done
-    });
-    work.await.map_err(io::Error::other)?
 }
 
 /// Everything about the module as root sees it.
@@ -189,7 +133,7 @@ pub(super) async fn write(places: &Places, name: String, value: String, lock: &W
 
 async fn replace(places: &Places, text: Option<String>, lock: &Writing) -> bool {
     let places = places.clone();
-    let replace = move || places.replace(text.as_deref());
+    let replace = move || places.0.configuration.replace(OWN_FILE, text.as_deref());
     blocking(Some(lock), replace).await.is_ok()
 }
 
@@ -354,7 +298,7 @@ mod tests {
         rustix::fs::mknodat(CWD, &pipe, FileType::Fifo, Mode::RUSR | Mode::WUSR, 0).unwrap();
         assert_eq!(places.shown(c"pipe").unwrap().text, Some(String::new()));
         assert!(places.set("pipe", "5").is_err(), "nobody reads it");
-        let _reader = open(&places.0.parameters, c"pipe", OFlags::RDONLY, 0).unwrap();
+        let _reader = open(&places.0.parameters, c"pipe", OFlags::RDONLY).unwrap();
         let error = places.set("pipe", &"x".repeat(2 << 20)).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::WriteZero);
         std::fs::remove_dir_all(&base).unwrap();
