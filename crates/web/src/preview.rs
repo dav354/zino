@@ -530,7 +530,7 @@ fn effect(work: &Work) -> Vec<String> {
 fn explain(work: &Work) -> String {
     match work {
         Work::Create { plan, .. } if plan.volume.is_some() => "OpenZFS reserves space for the volume. The block size cannot be changed after writing data.".into(),
-        Work::Create { plan, .. } if plan.encrypted => "Enter the new passphrase at Apply. Losing the passphrase means losing access to the data. Inherited properties follow future changes on the parent.".into(),
+        Work::Create { plan, .. } if plan.encrypted => "Enter the new passphrase at Apply. After every restart of the host the filesystem stays locked until you load its key again. Losing the passphrase means losing access to the data. Inherited properties follow future changes on the parent.".into(),
         Work::Create { .. } => "Only explicit choices are set locally. Inherited properties follow future changes on the parent.".into(),
         Work::Key(plan) => keys::explain(plan).into(),
         Work::Mountpoint(_) => "Programs that use the old path no longer find the files. If one still uses them, nothing moves.".into(),
