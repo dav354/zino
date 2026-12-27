@@ -28,6 +28,25 @@ The helper SHALL NOT refuse a grant or an operation because it contains the runn
 - **WHEN** the change concerns `rpool/data` on the same host, or `/` is not on ZFS
 - **THEN** the review has no such warning
 
+### Requirement: Restore a file through the service
+
+A helper of the service SHALL restore a single file only if root started it with `--restore`, and then without asking whether the service account could write the target. Every other check of a restore SHALL stay. A helper for a person SHALL keep restoring only where that person could write, and SHALL NOT start with `--restore`.
+
+#### Scenario: Without the grant
+
+- **WHEN** an administrator reviews the restore of a file and the helper runs without `--restore`
+- **THEN** no plan is made, and the page names the option and the file it belongs in
+
+#### Scenario: With the grant
+
+- **WHEN** the same helper runs with `--restore` and the target directory belongs to root
+- **THEN** the verified copy appears there with its former owner and mode
+
+#### Scenario: Foreground helper
+
+- **WHEN** root adds `--restore` to a helper for an account with a login shell
+- **THEN** it does not start
+
 ### Requirement: Verify a sign-in
 
 A helper that root started with `--user NAME` for an account without a login shell SHALL verify the password of a Linux account through PAM and answer only with a refusal or with the name and role of the account. Every other helper SHALL refuse the request.

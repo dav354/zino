@@ -55,6 +55,8 @@ pub struct Fake {
     pub restore_error: Mutex<Option<Reason>>,
     pub restore_gate: Mutex<Option<Gate>>,
     pub published: Arc<AtomicU32>,
+    /// For each look at a file, whether the peer has to be able to write there.
+    pub restorers: Mutex<Vec<bool>>,
     pub exports: Mutex<Exports>,
     /// Holds the next loading of the exports until the sender sends.
     pub exports_gate: Mutex<Option<Gate>>,
@@ -92,6 +94,7 @@ impl Fake {
             restore_error: Mutex::new(None),
             restore_gate: Mutex::new(None),
             published: Arc::new(AtomicU32::new(0)),
+            restorers: Mutex::default(),
             exports: Mutex::new(Exports::new(&[])),
             exports_gate: Mutex::new(None),
             samba: Mutex::new(Samba::new(INCLUDING)),
@@ -313,7 +316,13 @@ impl Root for Fake {
         Run::Error(zino_core::zpool::ReadError::Unavailable)
     }
 
-    async fn inspect_file(&self, _: RestoreInput, _: String, _: Peer) -> Result<FileFacts, Reason> {
+    async fn inspect_file(
+        &self,
+        _: RestoreInput,
+        _: String,
+        peer: Option<Peer>,
+    ) -> Result<FileFacts, Reason> {
+        self.restorers.lock().unwrap().push(peer.is_some());
         self.restore_facts.lock().unwrap().clone()
     }
 
@@ -323,8 +332,9 @@ impl Root for Fake {
         _: String,
         expected: FileFacts,
         deadline: Instant,
-        _: Peer,
+        peer: Option<Peer>,
     ) -> Result<Publication, Reason> {
+        self.restorers.lock().unwrap().push(peer.is_some());
         if let Some(reason) = *self.restore_error.lock().unwrap() {
             return Err(reason);
         }

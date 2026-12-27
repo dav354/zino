@@ -275,7 +275,10 @@ async fn a_share_that_cannot_work_is_refused_in_the_form() {
     site.nas.samba(|samba| samba.main = "[global]\n".into());
     let (status, page) = site.get(&format!("/shares/smb?{DOWNLOADS}")).await;
     assert_eq!(status, StatusCode::CONFLICT);
-    assert!(page.contains("sudo tee -a /etc/samba/smb.conf"), "{page}");
+    assert!(
+        page.contains("as root: echo") && !page.contains("sudo"),
+        "{page}"
+    );
     // Exports need nothing from Samba.
     site.save(&format!("{DOWNLOADS}&read=*")).await;
 }

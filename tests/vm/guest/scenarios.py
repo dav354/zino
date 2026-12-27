@@ -32,6 +32,7 @@ from harness import (
     spawn_in,
     start_scrub,
     terminate,
+    trace,
     wait_until,
     words,
 )
@@ -1198,6 +1199,253 @@ class SignIn(Granted):
         super().finish()
 
 
+# The units a package would install, with the log where the harness reads it.
+SOCKET = """\
+[Socket]
+ListenStream={address}
+"""
+UNIT = f"""\
+[Unit]
+Requires=zino.socket
+After=zino.socket
+[Service]
+User=zino
+ExecStart={ZINO} serve --origin https://nas.example
+StateDirectory=zino
+Restart=on-failure
+StandardOutput=append:{Lab.SERVER_LOG}
+StandardError=append:{Lab.SERVER_LOG}
+"""
+# Another account tries to take the port until its input ends.
+THIEF = """\
+import errno, os, select, socket, sys
+taken = tries = 0
+while not select.select([0], [], [], 0.005)[0]:
+    with socket.socket() as thief:
+        thief.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            thief.bind(("127.0.0.1", int(sys.argv[1])))
+            thief.listen()
+            taken += 1
+        except OSError as error:
+            assert error.errno == errno.EADDRINUSE, error
+    tries += 1
+print(tries, taken)
+"""
+
+
+class Unit:
+    """`zino.service` with the methods the harness uses on a process."""
+
+    @staticmethod
+    def show(name):
+        return int(output(f"systemctl show -P {name} zino.service"))
+
+    @property
+    def pid(self):
+        return self.show("MainPID")
+
+    def poll(self):
+        return None if self.pid else self.wait()
+
+    def send_signal(self, _):
+        run("systemctl stop zino.service")
+
+    def wait(self):
+        return self.show("ExecMainStatus")
+
+
+class Service(Granted):
+    """`serve` run by systemd: its socket, its state directory and an external address."""
+
+    USER = "zino"
+    STATE = Path("/var/lib/zino")
+    HISTORY = STATE / "history.json"
+
+    def listen(self, address):
+        units = Path("/run/systemd/system")
+        units.mkdir(exist_ok=True)
+        (units / "zino.socket").write_text(SOCKET.format(address=address))
+        (units / "zino.service").write_text(UNIT)
+        run("systemctl daemon-reload")
+
+    def prepare(self):
+        super().prepare()
+        run("useradd --system --shell /usr/sbin/nologin zino")
+        run("usermod --append --groups sudo alice")
+        # Neither zino nor alice could write here.
+        closed = MEDIA / "closed"
+        closed.mkdir(mode=0o700)
+        (closed / "report").write_text("saved\n")
+        run("zfs snapshot tank/media@saved")
+        self.listen(f"127.0.0.1:{self.port}")
+
+    def helper_command(self, options):
+        return words(f"{ZINO} helper --user zino {options}")
+
+    def step_grant_restore(self):
+        self.stop_helper()
+        self.start_helper(f"{GRANT} --restore")
+
+    def step_restored(self):
+        copy = MEDIA / "closed/restored"
+        self.cli = {"text": copy.read_text(), "mode": copy.stat().st_mode & 0o7777}
+        # Only root names the service whose restores need no right of the person.
+        self.local("sudo", "root", f"{ZINO} helper --user alice {GRANT} --restore")
+
+    def step_helper_stop(self):
+        self.stop_helper()
+
+    def curl(self, *arguments, into="/dev/null"):
+        """The status of the answer, or 000, and the exit code of curl."""
+        command = ["curl", "-s", "-o", into, "-w", "%{http_code}", "-m", "10"]
+        result = subprocess.run(
+            [*command, *arguments], stdout=subprocess.PIPE, check=False
+        )
+        return result.stdout.decode(), result.returncode
+
+    def start_server(self):
+        # Fast restarts would run into the limit of systemd.
+        run("systemctl reset-failed")
+        run("systemctl start zino.socket zino.service")
+        self.watch()
+
+    def watch(self):
+        """Wait for an answer of the new process and trace it."""
+        url = f"http://127.0.0.1:{self.port}/login"
+        wait_until("an answer", lambda: self.curl(url) == ("200", 0), delay=0.2)
+        self.server = Unit()
+        pid = self.server.pid
+        calls = "-s 0 -e trace=accept4,connect,sendto,sendmsg"
+        self.tracer = trace(pid, calls, f"/run/strace.{pid}")
+
+    def stop_all(self):
+        """With the socket, or a waiting browser would start the service again."""
+        run("systemctl stop zino.socket")
+        self.stop_server()
+
+    def step_restart(self):
+        """Restarts under load: every request is answered and nobody gets the port."""
+        url = f"http://127.0.0.1:{self.port}/login"
+        thief = subprocess.Popen(
+            [*as_user("bob", "python3 -c"), THIEF, self.port],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+        )
+        answers = []
+        for _ in range(3):
+            before = self.server.pid
+            restart = subprocess.Popen(words("systemctl restart zino.service"))
+            while restart.poll() is None:
+                answers.append(self.curl(url))
+            answers.append(self.curl(url))
+            self.finish_trace(self.tracer)
+            if self.server.pid == before:
+                raise RuntimeError("the service did not restart")
+            self.watch()
+        tries, taken = map(int, thief.communicate()[0].split())
+        self.cli = {
+            "requests": len(answers),
+            "lost": [answer for answer in answers if answer != ("200", 0)],
+            "tries": tries,
+            "taken": taken,
+        }
+
+    def step_pause(self):
+        """Longer than two points of the shortest range."""
+        self.stop_all()
+        time.sleep(65)
+        self.start_server()
+
+    def step_kill(self):
+        saved = self.HISTORY.stat().st_mtime_ns
+        run("systemctl kill -s KILL zino.service")
+        self.tracer.wait()
+        self.watch()
+        self.cli = {"same_file": self.HISTORY.stat().st_mtime_ns == saved}
+
+    def step_full(self):
+        """The directory has no room for the history."""
+        self.stop_all()
+        run(f"mount -t tmpfs -o size=4k,mode=0777 tmpfs {self.STATE}")
+        (self.STATE / "other").write_bytes(bytes(4096))
+        self.start_server()
+        self.stop_all()
+        left = [path.name for path in self.STATE.iterdir()]
+        run(f"umount {self.STATE}")
+        self.start_server()
+        self.cli = {"left": left, "log": self.SERVER_LOG.read_text()}
+
+    def step_damage(self):
+        self.stop_all()
+        text = self.HISTORY.read_text()
+        self.HISTORY.write_text(text[: len(text) // 2])
+        self.start_server()
+        self.cli = {"log": self.SERVER_LOG.read_text()}
+
+    def step_proxy(self):
+        """HTTPS in front of the same port. curl keeps the rules for secure cookies."""
+        work = Path("/run/proxy")
+        work.mkdir(mode=0o700)
+        pem, jar, form = work / "pem", work / "jar", work / "form"
+        subject = "-subj /CN=nas.example -addext subjectAltName=DNS:nas.example"
+        run(
+            f"openssl req -x509 -newkey rsa:2048 -nodes -days 2 {subject} -keyout {work}/key -out {work}/cert",
+            stderr=subprocess.DEVNULL,
+        )
+        pem.write_text((work / "key").read_text() + (work / "cert").read_text())
+        password = (SEED / "password").read_text().strip()
+        form.write_text(f"user=alice&password={password}")
+        tls = f"OPENSSL-LISTEN:443,bind=127.0.0.1,reuseaddr,fork,cert={pem},verify=0"
+        proxy = subprocess.Popen(words(f"socat {tls} TCP:127.0.0.1:{self.port}"))
+        wait_until("the proxy", lambda: "443" in output("ss -ltnH 'sport = :443'"))
+        hosts = ("nas.example:443", "other.example:443", f"nas.example:{self.port}")
+        names = " ".join(f"--resolve {host}:127.0.0.1" for host in hosts)
+        common = words(f"{names} --cacert {work}/cert -b {jar} -c {jar}")
+        nas, other = "https://nas.example", "https://other.example"
+
+        def ask(*arguments, **options):
+            return self.curl(*common, *arguments, **options)[0]
+
+        def login(origin):
+            return ask("-H", f"Origin: {origin}", "-d", f"@{form}", f"{nas}/login")
+
+        events = work / "events"
+        self.cli = {
+            "refused": login(other),
+            "login": login(nas),
+            "page": ask(f"{nas}/"),
+            # The stream stays open, so curl ends it after the first events.
+            "events": ask("-m", "3", f"{nas}/api/v1/metrics", into=events),
+            "event": "event: metrics" in events.read_text(),
+            "other": ask("-k", f"{other}/login"),
+            "forwarded": ask(
+                "-k", "-H", "X-Forwarded-Host: nas.example", f"{other}/login"
+            ),
+            "plain": ask(f"http://nas.example:{self.port}/"),
+            # curl notes the attribute in the fourth column.
+            "secure": "\tTRUE\t0\tzino_session" in jar.read_text(),
+            "logout": ask("-H", f"Origin: {nas}", "-d", "", f"{nas}/logout"),
+            "after": ask(f"{nas}/"),
+        }
+        terminate(proxy)
+        shutil.rmtree(work)
+
+    def step_outside(self):
+        """A socket unit for the whole network."""
+        self.stop_all()
+        self.listen(f"0.0.0.0:{self.port}")
+        run("systemctl reset-failed")
+        run("systemctl start zino.socket")
+        answer = self.curl(f"http://127.0.0.1:{self.port}/login")
+        state = "systemctl show -P ActiveState zino.service"
+        wait_until("the refusal", lambda: "failed" in output(state), delay=0.2)
+        run("systemctl stop zino.socket zino.service")
+        self.cli = {"answer": answer[0], "log": self.SERVER_LOG.read_text()}
+        self.listen(f"127.0.0.1:{self.port}")
+        self.start_server()
+
+
 SCENARIOS = {
     "explorer": Explorer,
     "maintenance": Maintenance,
@@ -1210,4 +1458,5 @@ SCENARIOS = {
     "nfs": Nfs,
     "smb": Smb,
     "sign-in": SignIn,
+    "service": Service,
 }

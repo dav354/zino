@@ -51,7 +51,14 @@ impl<R: Runner, V: Verifier> App<R, V> {
     ) -> Result<(), String> {
         visit.may_change()?;
         let access = self.share_access(dataset).await;
-        access.map_err(|denied| problem::access(&denied, Kind::Shares, dataset.unwrap_or_default()))
+        access.map_err(|denied| {
+            problem::access(
+                &denied,
+                Kind::Shares,
+                dataset.unwrap_or_default(),
+                self.start(),
+            )
+        })
     }
 }
 
@@ -114,11 +121,11 @@ fn named(fields: &mut BTreeMap<String, String>, kind: &str) -> Vec<(String, Stri
 }
 
 fn form_problem(refusal: Refusal) -> (StatusCode, FormProblem) {
+    // The form itself is the plan here.
+    let text = refusal.problem.replace(" Nothing was planned.", "");
     let problem = Problem::Planning(refusal);
-    let text = problem::text(&problem, Kind::Shares, "");
     let form = FormProblem {
-        // The form itself is the plan here.
-        text: text.replace(" Nothing was planned.", ""),
+        text,
         code: problem::code(&problem),
     };
     (problem_status(&problem), form)
@@ -228,7 +235,7 @@ pub(super) async fn present<R: Runner, V: Verifier>(
         }
     }
     if let Some(notice) = notice {
-        outcome.notice(&notice, Kind::Shares, "");
+        outcome.notice(&notice, Kind::Shares, "", app.start());
     }
     app.outcome(&session.visit, StatusCode::OK, outcome).await
 }
@@ -352,7 +359,7 @@ async fn run<R: Runner, V: Verifier>(
                 _ => cause,
             });
     }
-    let (state, note) = problem::outcome(applied.result.as_ref(), kind, target);
+    let (state, note) = problem::outcome(applied.result.as_ref(), kind, target, app.start());
     operation.finish(state, note);
     if let (Err(Problem::Changed(None)), Pending::Shares(_)) = (&applied.result, &pending) {
         // The new difference belongs to the same draft.

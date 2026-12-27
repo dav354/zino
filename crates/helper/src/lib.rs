@@ -26,7 +26,7 @@ mod socket;
 
 pub use reply::{Operation, Reply};
 
-pub use grants::{GrantError, Grants, covering, resolve};
+pub use grants::{GrantError, Grants, Restore, covering, resolve};
 pub use jobs::{FileCommand, Jobs, Mounted, Running, StopJob};
 pub use lock::{WriteLock, Writing};
 pub use permissions::Before;
@@ -76,12 +76,12 @@ pub trait Root: Send + Sync + 'static {
     ) -> impl Future<Output = bool> + Send;
     /// One of the fixed read queries, as root.
     fn read(&self, query: Query) -> impl Future<Output = Run> + Send;
-    /// Check a restore source and its target directory, which `peer` must be able to write.
+    /// Check a restore source and its target directory, which `peer`, if any, must be able to write.
     fn inspect_file(
         &self,
         _input: RestoreInput,
         _mountpoint: String,
-        _peer: Peer,
+        _peer: Option<Peer>,
     ) -> impl Future<Output = Result<FileFacts, Reason>> + Send {
         std::future::ready(Err(Reason::UnsafeFile))
     }
@@ -91,7 +91,7 @@ pub trait Root: Send + Sync + 'static {
         _mountpoint: String,
         _expected: FileFacts,
         _deadline: Instant,
-        _peer: Peer,
+        _peer: Option<Peer>,
     ) -> impl Future<Output = Result<Publication, Reason>> + Send {
         std::future::ready(Err(Reason::RestoreFailed))
     }
@@ -220,9 +220,9 @@ impl Root for System {
         &self,
         input: RestoreInput,
         mountpoint: String,
-        peer: Peer,
+        peer: Option<Peer>,
     ) -> Result<FileFacts, Reason> {
-        tokio::task::spawn_blocking(move || files::check(&input, &mountpoint, &peer))
+        tokio::task::spawn_blocking(move || files::check(&input, &mountpoint, peer.as_ref()))
             .await
             .map_err(|_| Reason::RestoreFailed)?
     }
@@ -233,7 +233,7 @@ impl Root for System {
         mountpoint: String,
         expected: FileFacts,
         deadline: Instant,
-        peer: Peer,
+        peer: Option<Peer>,
     ) -> Result<Publication, Reason> {
         let staged = tokio::task::spawn_blocking(move || {
             files::stage(&input, &mountpoint, &expected, deadline, peer)

@@ -21,7 +21,8 @@ use tokio::time::Instant;
 
 use crate::live::{self, Hub};
 use crate::locked;
-use crate::messages::Kind;
+use crate::messages::{Kind, Start};
+use crate::origin::Origin;
 use crate::server::read_body;
 use crate::session::{IDLE, LIFETIME, Sessions};
 use crate::view::dataset::Selection;
@@ -124,6 +125,8 @@ pub struct App<R, V> {
     /// Shown in the header, so that two open hosts are never confused.
     host: String,
     port: u16,
+    /// The address of a reverse proxy, besides the local ones.
+    origin: OnceLock<Origin>,
     sessions: Mutex<Sessions>,
     /// Held while PAM checks a password; the next sign-in waits for its turn.
     signing_in: Arc<tokio::sync::Mutex<()>>,
@@ -195,6 +198,7 @@ impl<R: Runner, V: Verifier> App<R, V> {
             host: std::fs::read_to_string("/proc/sys/kernel/hostname")
                 .map_or_else(|_| "this host".into(), |name| name.trim().into()),
             port,
+            origin: OnceLock::new(),
             sessions: Mutex::new(Sessions::new(idle, lifetime)),
             signing_in: Arc::default(),
             memory: Mutex::new(Memory::default()),
@@ -222,6 +226,23 @@ impl<R: Runner, V: Verifier> App<R, V> {
     /// Measure the host load until the process ends (ADR 0037).
     pub async fn measure(self: Arc<Self>) {
         self.metrics.collect(self.reader.clone()).await;
+    }
+
+    pub fn metrics(&self) -> &Arc<Metrics> {
+        &self.metrics
+    }
+
+    /// Accept requests for `origin` too, where a proxy adds HTTPS.
+    pub fn accept_origin(&self, origin: Origin) {
+        let _ = self.origin.set(origin);
+    }
+
+    /// Only the installed service signs in through its helper (ADR 0049).
+    fn start(&self) -> Start {
+        match self.sign_in.get() {
+            Some(_) => Start::Service,
+            None => Start::Terminal,
+        }
     }
 
     /// Offer maintenance through the helper at `socket` (ADR 0022).
@@ -423,7 +444,7 @@ impl<R: Runner, V: Verifier> App<R, V> {
 }
 
 pub fn router<R: Runner, V: Verifier>(app: Arc<App<R, V>>) -> Router {
-    let port = app.port;
+    let known = Arc::new((app.port, app.origin.get().cloned()));
     let routes = Router::new()
         .route("/", get(dashboard::<R, V>))
         .route("/settings", get(settings_page::<R, V>))
@@ -546,36 +567,54 @@ pub fn router<R: Runner, V: Verifier>(app: Arc<App<R, V>>) -> Router {
         .layer(middleware::from_fn(read_body))
         // A selection of snapshots may fill a helper request.
         .layer(DefaultBodyLimit::max(MAX_REQUEST))
-        .layer(middleware::from_fn_with_state(port, guard))
+        .layer(middleware::from_fn_with_state(known, guard))
 }
 
-async fn guard(State(port): State<u16>, request: Request, next: Next) -> Response {
+/// Forwarded headers are never read: only `Host` decides which of the known addresses was meant.
+async fn guard(
+    State(known): State<Arc<(u16, Option<Origin>)>>,
+    request: Request,
+    next: Next,
+) -> Response {
+    let (port, external) = &*known;
     let host = request
         .headers()
         .get(header::HOST)
         .and_then(|v| v.to_str().ok());
     // Browsers leave out the default port.
-    let suffix = if port == 80 {
+    let suffix = if *port == 80 {
         String::new()
     } else {
         format!(":{port}")
     };
     let allowed = [format!("127.0.0.1{suffix}"), format!("localhost{suffix}")];
-    let mut response = match host {
-        Some(host) if allowed.iter().any(|a| a == host) => {
+    let external = external.as_ref().filter(|o| host == Some(o.host()));
+    let origin = match host {
+        Some(host) if allowed.iter().any(|a| a == host) => Some(format!("http://{host}")),
+        _ => external.map(|o| format!("https://{}", o.host())),
+    };
+    let mut response = match origin {
+        Some(own) => {
             let safe = matches!(*request.method(), Method::GET | Method::HEAD);
             let origin = request.headers().get(header::ORIGIN);
-            let same_origin =
-                origin.is_none_or(|o| o.as_bytes() == format!("http://{host}").as_bytes());
+            let same_origin = origin.is_none_or(|o| o.as_bytes() == own.as_bytes());
             if safe || same_origin {
                 next.run(request).await
             } else {
                 (StatusCode::FORBIDDEN, "Cross-origin request refused.\n").into_response()
             }
         }
-        _ => (StatusCode::MISDIRECTED_REQUEST, "Unexpected Host header.\n").into_response(),
+        None => (StatusCode::MISDIRECTED_REQUEST, "Unexpected Host header.\n").into_response(),
     };
     let headers = response.headers_mut();
+    if external.is_some() {
+        for (name, cookie) in headers.iter_mut() {
+            if name == header::SET_COOKIE {
+                *cookie = HeaderValue::from_bytes(&[cookie.as_bytes(), b"; Secure"].concat())
+                    .expect("a valid value and ASCII");
+            }
+        }
+    }
     // Only the embedded styles and scripts say otherwise.
     headers
         .entry(header::CACHE_CONTROL)
@@ -750,14 +789,20 @@ impl<R: Runner, V: Verifier> App<R, V> {
         kind: Kind,
         target: &str,
     ) -> Response {
-        let outcome = refused(outcome, problem, kind, target);
+        let outcome = refused(outcome, problem, kind, target, self.start());
         self.outcome(visit, problem_status(problem), outcome).await
     }
 }
 
 /// `outcome` with `problem` and the state that explains it.
-fn refused(mut outcome: Outcome, problem: &Problem, kind: Kind, target: &str) -> Outcome {
-    outcome.notice(problem, kind, target);
+fn refused(
+    mut outcome: Outcome,
+    problem: &Problem,
+    kind: Kind,
+    target: &str,
+    start: Start,
+) -> Outcome {
+    outcome.notice(problem, kind, target, start);
     if outcome.state.is_empty() {
         outcome.state = problem.state().to_vec();
     }

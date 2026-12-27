@@ -16,7 +16,7 @@ use zino_core::query::{Query, Run, Runner};
 use zino_core::task::{self, State};
 use zino_core::zpool::ReadError;
 use zino_system::accounts::Account;
-use zino_system::metrics::{INTERVAL, Source};
+use zino_system::metrics::{INTERVAL, Range, Source, unix_now};
 use zino_web::live::{self, Hub, Resume};
 use zino_web::session::{IDLE, LIFETIME};
 use zino_web::web::{App, HEARTBEAT, router};
@@ -716,6 +716,35 @@ async fn metrics_need_a_session_but_are_measured_without_one() {
         let (status, _) = text(&router, &path, Some(&cookie)).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{path}");
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn charts_show_what_an_earlier_process_saved() {
+    let files = || Arc::new(Files::new(guest_metrics("idle", "before")));
+    let file = std::env::temp_dir().join(format!("zino-charts-{}.json", std::process::id()));
+    let before = metered(files(), IDLE);
+    let saving = tokio::spawn({
+        let (metrics, file) = (before.metrics().clone(), file.clone());
+        async move { metrics.save_regularly(&file).await }
+    });
+    tokio::time::sleep(Duration::from_secs(599)).await;
+    assert!(!file.exists());
+    // Writing takes real time, which the paused clock skips.
+    while !file.exists() {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+    saving.abort();
+    before.metrics().save(&file).await;
+
+    let after = metered(files(), IDLE);
+    after.metrics().restore(&file);
+    std::fs::remove_file(&file).unwrap();
+    let points = |app: &Live<Arc<Recorder>>| {
+        let report = app.metrics().history();
+        report.read("arc", Range::Month, unix_now())[119]
+    };
+    assert!(points(&after).is_some());
+    assert_eq!(points(&after), points(&before));
 }
 
 #[tokio::test(start_paused = true)]

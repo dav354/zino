@@ -243,6 +243,8 @@ op=dataset.set dataset=tank/media/library property=compression result=done
         },
         helper_stops=0,
     ),
+    # Restarts by systemd itself are not counted.
+    "service": Expected(server_restarts=5, helper_stops=2),
     "nfs": Expected(
         writes=lines("""
 zfs set -- setuid=off devices=off tank/media/photos

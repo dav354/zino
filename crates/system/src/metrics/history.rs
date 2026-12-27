@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 /// Points per range. Together with a month this bounds the memory of one series.
@@ -10,6 +10,8 @@ const SLOTS: usize = 120;
 /// Device series beyond this number are not kept, so that they cannot use unbounded memory.
 /// The few series of the host always have a place.
 const MAX_SERIES: usize = 256;
+/// Counts changes to the saved form, to [`SLOTS`] and to the steps of a [`Range`].
+const FORMAT: u32 = 1;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -60,12 +62,70 @@ pub struct History {
     series: BTreeMap<String, Box<Series>>,
 }
 
+/// Index, count, average and peak of a [`Slot`].
+type Reading = (u32, u32, f32, f32);
+
+/// The history in a file: per series and range the slots with a reading.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Saved {
+    format: u32,
+    since: Option<u64>,
+    series: BTreeMap<String, [Vec<Reading>; Range::ALL.len()]>,
+}
+
 fn index(at: u64, range: Range) -> u32 {
     // Steps of at least 30 seconds fit into 32 bits for thousands of years.
     u32::try_from(at / range.step()).unwrap_or(u32::MAX)
 }
 
 impl History {
+    pub(super) fn saved(&self) -> Saved {
+        let used = |slots: &[Slot; SLOTS]| {
+            let used = slots.iter().filter(|slot| slot.count > 0);
+            used.map(|s| (s.index, s.count, s.average, s.peak))
+                .collect()
+        };
+        let series = self.series.iter();
+        Saved {
+            format: FORMAT,
+            since: self.since,
+            series: series
+                .map(|(name, series)| (name.clone(), series.each_ref().map(used)))
+                .collect(),
+        }
+    }
+
+    /// `None` for a file that this version did not write.
+    pub(super) fn restored(saved: Saved) -> Option<Self> {
+        // The host has far fewer series of its own than there are places for devices.
+        if saved.format != FORMAT || saved.series.len() > 2 * MAX_SERIES {
+            return None;
+        }
+        let mut history = Self {
+            since: saved.since,
+            ..Self::default()
+        };
+        for (name, ranges) in saved.series {
+            let mut series = Box::new([[Slot::default(); SLOTS]; Range::ALL.len()]);
+            for (slots, saved) in series.iter_mut().zip(ranges) {
+                for (index, count, average, peak) in saved {
+                    if count == 0 || !average.is_finite() || !peak.is_finite() {
+                        return None;
+                    }
+                    slots[index as usize % SLOTS] = Slot {
+                        index,
+                        count,
+                        average,
+                        peak,
+                    };
+                }
+            }
+            history.series.insert(name, series);
+        }
+        Some(history)
+    }
+
     /// Add one value per series at `at`, in seconds since the epoch.
     pub fn record(&mut self, at: u64, values: impl IntoIterator<Item = (String, f64)>) {
         self.since.get_or_insert(at);
@@ -91,7 +151,7 @@ impl History {
                         ..Slot::default()
                     };
                 }
-                slot.count += 1;
+                slot.count = slot.count.saturating_add(1);
                 slot.average += (value - slot.average) / slot.count as f32;
                 slot.peak = slot.peak.max(value);
             }
@@ -254,6 +314,44 @@ mod tests {
             history.series.contains_key("cpu"),
             "devices never displace the host"
         );
+    }
+
+    #[test]
+    fn a_saved_history_continues_where_it_stopped() {
+        let mut before = History::default();
+        let sda = ("busy:sda".to_owned(), 0.1);
+        before.record(START, [("cpu".into(), 10.0), sda]);
+        let text = serde_json::to_string(&before.saved()).unwrap();
+        let read = |text: &str| History::restored(serde_json::from_str(text).ok()?);
+        let mut after = read(&text).unwrap();
+        let report = |history: &History, at| history.report(Range::Hour, at, |_| true);
+        assert_eq!(report(&after, START), report(&before, START));
+        one(&mut after, START + 2, 20.0);
+        one(&mut after, START + 90, 40.0);
+        let hour = after.read("cpu", Range::Hour, START + 90);
+        assert_eq!(
+            hour[SLOTS - 4..],
+            [Some((15.0, 20.0)), None, None, Some((40.0, 40.0))]
+        );
+        assert_eq!(report(&after, START)["since"], START);
+        for (from, to) in [
+            ("\"format\":1", "\"format\":2"),
+            ("\"since\"", "\"other\""),
+            (",10.0,", ",1e99,"),
+            (",1,10.0,", ",0,10.0,"),
+            ("[[", "["),
+        ] {
+            assert!(text.contains(from), "{from} in {text}");
+            assert!(read(&text.replace(from, to)).is_none(), "{from}");
+        }
+    }
+
+    #[test]
+    fn a_file_with_too_many_series_is_refused() {
+        let mut saved = History::default().saved();
+        let names = (0..=2 * MAX_SERIES).map(|i| (format!("busy:{i}"), Default::default()));
+        saved.series.extend(names);
+        assert!(History::restored(saved).is_none());
     }
 
     #[test]

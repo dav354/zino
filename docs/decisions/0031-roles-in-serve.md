@@ -11,7 +11,7 @@ In the foreground deployment the helper's peer is the person who signed in. In t
 - `serve` keeps the role of the signed-in person with the session and authorizes every operation before it builds or applies a plan. [ADR 0049](0049-service-account-and-grants.md) maps Linux accounts to Administrator and Viewer. An Operator between them, with scrubs and snapshots, waits for somebody who needs it.
 - The helper enforces the configured grants as the maximum for the whole service, independent of the role. It never exceeds them, even if `serve` is compromised.
 - `serve` sends the name of the person with each write for the audit record. Only administrators write, so the role is not sent. The helper logs the name as claimed by `serve` and never uses it to widen access.
-- File restore in the managed service requires the Administrator role and an explicit restore grant in the helper's configuration, off by default. The peer write check stays for the foreground helper.
+- File restore in the managed service requires the Administrator role and an explicit restore grant in the helper's configuration, `--restore`, off by default. The peer write check stays for the foreground helper.
 
 ## Alternatives
 
@@ -20,4 +20,4 @@ In the foreground deployment the helper's peer is the person who signed in. In t
 
 ## Consequences
 
-A compromised `serve` can use every grant given to the service. Document this in the threat model and keep the default grants narrow. Tests must cover each role against each operation in `serve`, and direct socket requests outside the grants. Operators who want the stricter boundary keep the foreground deployment.
+A compromised `serve` can use every grant given to the service. With `--restore` that includes putting an old file with its former owner and mode next to the original, anywhere in the granted datasets, for example an `authorized_keys2` that was removed. Document this in the threat model and keep the default grants narrow. Tests must cover each role against each operation in `serve`, and direct socket requests outside the grants. Operators who want the stricter boundary keep the foreground deployment.

@@ -48,6 +48,8 @@ pub enum Reason {
     TimedOut,
     /// The requesting account could not create a file in the restore's target directory.
     TargetNotWritable,
+    /// The helper of the service runs without `--restore`.
+    RestoreNotGranted,
     /// Work on files is still running; only one such job runs at a time.
     JobRunning,
     /// The job belongs to a helper that is gone.

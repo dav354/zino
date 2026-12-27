@@ -18,7 +18,8 @@ use std::time::Instant;
 
 use super::grants::recheck;
 use super::{
-    DatasetOp, DatasetRequest, Grant, Grants, Jobs, Payload, Peer, Reason, Response, Root, Writing,
+    DatasetOp, DatasetRequest, Grant, Grants, Jobs, Payload, Peer, Reason, Response, Restore, Root,
+    Writing,
 };
 use zino_core::change::{FileAction, Passphrase, Setting};
 use zino_core::dataset::DatasetName;
@@ -85,9 +86,19 @@ pub(super) struct Context<'a, R> {
     pub(super) root: &'a R,
     pub(super) grant: &'a Grant,
     pub(super) caller: Caller<'a>,
+    pub(super) restore: Restore,
 }
 
 impl<R: Root> Context<'_, R> {
+    /// Who has to be able to create a restored file, or `None` if root granted it everywhere.
+    pub(super) fn restorer(&self) -> Result<Option<Peer>, Reason> {
+        match self.restore {
+            Restore::AsPeer => Ok(Some(self.caller.peer.clone())),
+            Restore::Refused => Err(Reason::RestoreNotGranted),
+            Restore::Granted => Ok(None),
+        }
+    }
+
     /// Run one native write; without the write lock nothing runs.
     pub(super) async fn zfs(&self, args: Vec<String>, secret: Option<&Passphrase>) -> bool {
         match self.caller.writing {
@@ -128,6 +139,7 @@ pub(super) async fn datasets(
         root,
         grant,
         caller,
+        restore: grants.restore(),
     };
     let checks = Checks { read_only, grants };
     match &request.op {

@@ -1124,3 +1124,79 @@ async fn browsers_keep_styles_and_scripts_but_never_pages() {
     let old = ask(header::HeaderValue::from_static("\"old\"")).await;
     assert_eq!((old.status, old.body), (StatusCode::OK, style.body));
 }
+
+/// Requests as a proxy for `https://nas.example` passes them on.
+fn proxied(method: Method, uri: &str, cookie: Option<&str>, origin: &str) -> Request<Body> {
+    let form = (method == Method::POST).then_some("user=alice&password=correct");
+    let mut request = request(method, uri, cookie, form);
+    let headers = request.headers_mut();
+    headers.insert(header::HOST, "nas.example".parse().unwrap());
+    headers.insert(header::ORIGIN, origin.parse().unwrap());
+    request
+}
+
+#[tokio::test]
+async fn an_external_address_is_accepted_only_when_named_and_with_a_secure_cookie() {
+    const NAS: &str = "https://nas.example";
+    let h = Harness::new(ok(LIST));
+    let refused = h.send(proxied(Method::GET, "/login", None, NAS)).await;
+    assert_eq!(refused.status, StatusCode::MISDIRECTED_REQUEST);
+
+    h.app.accept_origin(NAS.parse().unwrap());
+    let reply = h.send(proxied(Method::POST, "/login", None, NAS)).await;
+    assert_eq!(reply.status, StatusCode::SEE_OTHER);
+    let cookie = reply.headers[header::SET_COOKIE].to_str().unwrap();
+    assert!(cookie.ends_with("; HttpOnly; SameSite=Strict; Secure"));
+    let pair = cookie.split(';').next().unwrap();
+    let page = h.send(proxied(Method::GET, "/", Some(pair), NAS)).await;
+    assert_eq!(page.status, StatusCode::OK);
+    let left = h.send(proxied(Method::POST, "/logout", Some(pair), NAS));
+    let left = left.await.headers[header::SET_COOKIE].clone();
+    assert!(left.to_str().unwrap().ends_with("; Max-Age=0; Secure"));
+
+    // The same name without HTTPS, another port and the local address are other origins.
+    for origin in [
+        "http://nas.example",
+        "https://nas.example:8443",
+        "http://127.0.0.1:8080",
+        "null",
+    ] {
+        let reply = h.send(proxied(Method::POST, "/login", None, origin)).await;
+        assert_eq!(reply.status, StatusCode::FORBIDDEN, "{origin}");
+    }
+    // A tunnel still works, where the browser would drop a secure cookie.
+    let local = h.login("correct").await;
+    assert_eq!(local.status, StatusCode::SEE_OTHER);
+    let cookie = local.headers[header::SET_COOKIE].to_str().unwrap();
+    assert!(!cookie.contains("Secure"));
+}
+
+#[tokio::test]
+async fn forwarded_headers_change_nothing() {
+    let h = Harness::new(ok(LIST));
+    h.app.accept_origin("https://nas.example".parse().unwrap());
+    let forwarded = |host: &str| {
+        let mut request = request(Method::GET, "/login", None, None);
+        let headers = request.headers_mut();
+        headers.insert(header::HOST, host.parse().unwrap());
+        headers.insert("x-forwarded-host", "nas.example".parse().unwrap());
+        headers.insert("x-forwarded-proto", "https".parse().unwrap());
+        headers.insert("forwarded", "host=nas.example;proto=https".parse().unwrap());
+        request
+    };
+    let other = h.send(forwarded("evil.example")).await;
+    assert_eq!(other.status, StatusCode::MISDIRECTED_REQUEST);
+    let mut login = request(
+        Method::POST,
+        "/login",
+        None,
+        Some("user=alice&password=correct"),
+    );
+    login
+        .headers_mut()
+        .insert("x-forwarded-proto", "https".parse().unwrap());
+    let local = h.send(login).await;
+    let cookie = local.headers[header::SET_COOKIE].to_str().unwrap();
+    assert!(!cookie.contains("Secure"));
+    assert_eq!(h.send(forwarded(HOST)).await.status, StatusCode::OK);
+}

@@ -280,7 +280,7 @@ fn target_path(loc: &str, names: &RestoreNames<'_>) -> String {
 fn inspect(
     input: &RestoreInput,
     loc: &str,
-    peer: &Peer,
+    peer: Option<&Peer>,
     mount: MountCheck,
 ) -> Result<Opened, Reason> {
     let names = input.names().ok_or(Reason::BadRequest)?;
@@ -317,7 +317,9 @@ fn inspect(
         Err(e) if e.kind() == io::ErrorKind::NotFound => (),
         Err(_) => return Err(Reason::UnsafeFile),
     }
-    may_create(&dir, &target_path(loc, &names), peer)?;
+    if let Some(peer) = peer {
+        may_create(&dir, &target_path(loc, &names), peer)?;
+    }
     let parent = dir.metadata().map_err(|_| Reason::UnsafeFile)?;
     let facts = facts(&meta, plain_mode(&source)?, &parent);
     Ok(Opened {
@@ -361,7 +363,7 @@ fn facts(meta: &Metadata, mode: u32, dir: &Metadata) -> FileFacts {
 pub(super) fn check(
     input: &RestoreInput,
     location: &str,
-    peer: &Peer,
+    peer: Option<&Peer>,
 ) -> Result<FileFacts, Reason> {
     Ok(inspect(input, location, peer, zfs_mount)?.facts)
 }
@@ -400,7 +402,7 @@ pub(super) struct Staged {
     location: String,
     parent: (u64, u64),
     deadline: Instant,
-    peer: Peer,
+    peer: Option<Peer>,
     mount: MountCheck,
 }
 
@@ -413,7 +415,9 @@ impl Staged {
         if (current.dev(), current.ino()) != self.parent {
             return Err(Reason::Stale);
         }
-        may_create(&dir, &target_path(&self.location, &names), &self.peer)?;
+        if let Some(peer) = &self.peer {
+            may_create(&dir, &target_path(&self.location, &names), peer)?;
+        }
         deadline_ok(self.deadline)?;
         if !connected() {
             return Err(Reason::RestoreTimeout);
@@ -431,7 +435,7 @@ pub(super) fn stage(
     location: &str,
     expected: &FileFacts,
     deadline: Instant,
-    peer: Peer,
+    peer: Option<Peer>,
 ) -> Result<Staged, Reason> {
     stage_on(input, location, expected, deadline, peer, zfs_mount)
 }
@@ -441,12 +445,12 @@ fn stage_on(
     location: &str,
     expected: &FileFacts,
     deadline: Instant,
-    peer: Peer,
+    peer: Option<Peer>,
     mount: MountCheck,
 ) -> Result<Staged, Reason> {
     deadline_ok(deadline)?;
     let names = input.names().ok_or(Reason::BadRequest)?;
-    let opened = inspect(input, location, &peer, mount)?;
+    let opened = inspect(input, location, peer.as_ref(), mount)?;
     if &opened.facts != expected {
         return Err(Reason::Stale);
     }

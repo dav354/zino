@@ -1,13 +1,18 @@
 //! What a refused review or a failed Apply means for the operator.
 
-use super::{Kind, helper_command, reason};
+use super::{Kind, Start, helper_command, reason};
 use crate::preview::{Refused, listed};
 use crate::workflow::{Access, PassphraseProblem, Problem};
 use zino_core::reason::Reason;
 use zino_core::task::Outcome;
 
 /// Why the helper cannot take changes of `kind` on `target`, and which command would.
-pub(crate) fn access(access: &Access, kind: Kind, target: &str) -> String {
+pub(crate) fn access(access: &Access, kind: Kind, target: &str, start: Start) -> String {
+    if start == Start::Service
+        && let Some(text) = service(access, kind, target)
+    {
+        return text;
+    }
     let start = helper_command(kind, target);
     match access {
         Access::ServeReadOnly => "Zino was started read-only.".into(),
@@ -54,6 +59,34 @@ pub(crate) fn access(access: &Access, kind: Kind, target: &str) -> String {
     }
 }
 
+/// What differs when systemd runs the helper: a unit to start and a file with its options.
+fn service(access: &Access, kind: Kind, target: &str) -> Option<String> {
+    let missing = match access {
+        Access::NotRunning => {
+            return Some(
+                "The helper is not running. Start it as root with `systemctl start zino-helper`. `systemctl status zino-helper` shows why it stopped."
+                    .into(),
+            );
+        }
+        Access::Outdated => {
+            return Some(
+                "The running helper is too old for this. Restart it as root with `systemctl restart zino-helper`."
+                    .into(),
+            );
+        }
+        Access::Refused(Reason::PeopleNotGranted) => "accounts and groups",
+        Access::Refused(Reason::SmbUsersNotGranted) => "SMB accounts",
+        Access::Refused(Reason::SharesNotGranted) => "shares",
+        Access::MaintenanceOnly => "datasets",
+        _ => return None,
+    };
+    let command = helper_command(kind, target);
+    let options = command.trim_start_matches("sudo zino helper ");
+    Some(format!(
+        "The helper does not change {missing}. HELPER_OPTIONS in /etc/default/zino needs `{options}`. Run `systemctl restart zino-helper` as root afterwards."
+    ))
+}
+
 fn access_code(access: &Access) -> String {
     match access {
         Access::ServeReadOnly => "serve_read_only",
@@ -83,6 +116,7 @@ pub(crate) fn outcome(
     result: Result<&(), &Problem>,
     kind: Kind,
     target: &str,
+    start: Start,
 ) -> (Outcome, String) {
     match result {
         Ok(()) => (Outcome::Completed, String::new()),
@@ -91,7 +125,7 @@ pub(crate) fn outcome(
                 true => Outcome::Unknown,
                 false => Outcome::Failed,
             },
-            text(failure, kind, target),
+            text(failure, kind, target, start),
         ),
     }
 }
@@ -106,9 +140,9 @@ fn unanswered(problem: &Problem) -> bool {
 }
 
 /// The text of a problem with an operation of `kind` on `target`.
-pub(crate) fn text(problem: &Problem, kind: Kind, target: &str) -> String {
+pub(crate) fn text(problem: &Problem, kind: Kind, target: &str, start: Start) -> String {
     match problem {
-        Problem::Access(denied) => access(denied, kind, target),
+        Problem::Access(denied) => access(denied, kind, target, start),
         Problem::Planning(refusal) => refusal.problem.clone(),
         Problem::OutsideGrant(grant) => {
             format!("The target must be inside {grant}. Nothing was planned.")
@@ -142,6 +176,9 @@ pub(crate) fn text(problem: &Problem, kind: Kind, target: &str) -> String {
             .replace("Nothing was planned.", "Nothing ran."),
         Problem::Changed(None) => reason(Reason::Stale, kind).into(),
         Problem::Helper(refused) => reason(*refused, kind).into(),
+        Problem::NotRunning if start == Start::Service => {
+            format!("{} Nothing ran.", access(&Access::NotRunning, kind, target, start))
+        }
         Problem::NotRunning => "No helper is running for your account. Nothing ran.".into(),
         Problem::UnknownOutcome if kind == Kind::Maintenance => "The helper stopped or did not answer within two minutes; the outcome is unknown. Check the pool and the task panel before trying again.".into(),
         Problem::Partial { done, failed, skipped, cause } => {
@@ -151,7 +188,7 @@ pub(crate) fn text(problem: &Problem, kind: Kind, target: &str) -> String {
                 Kind::Create if !done.is_empty() => ("Done", Kind::Shares),
                 _ => ("Changed", kind),
             };
-            let cause = text(cause, kind, target).replace(" Nothing ran.", "");
+            let cause = text(cause, kind, target, start).replace(" Nothing ran.", "");
             let before = match done.as_slice() {
                 [] => String::new(),
                 done => format!("{verb}: {}. ", listed(done)),
@@ -206,7 +243,12 @@ pub(crate) fn code(problem: &Problem) -> String {
 }
 
 /// Why there are no SMART values, for the page of a disk.
-pub(crate) fn no_smart(access: &Access) -> String {
+pub(crate) fn no_smart(access: &Access, start: Start) -> String {
+    if start == Start::Service
+        && let Some(text) = service(access, Kind::Maintenance, "")
+    {
+        return text;
+    }
     let start = "sudo zino helper";
     match access {
         Access::ServeReadOnly => {
@@ -235,7 +277,7 @@ mod tests {
             skipped: vec!["sync"],
             cause: Box::new(Problem::UnknownOutcome),
         };
-        let (state, note) = outcome(Err(&partial), Kind::Property, "tank");
+        let (state, note) = outcome(Err(&partial), Kind::Property, "tank", Start::Terminal);
         assert_eq!(state, Outcome::Unknown);
         assert!(note.starts_with("Changed: atime. The outcome of quota is unknown: "));
         assert!(note.ends_with("Not tried: sync.") && !note.contains("failed"));
@@ -245,27 +287,27 @@ mod tests {
             skipped: Vec::new(),
             cause: Box::new(Problem::UnknownOutcome),
         };
-        let (_, note) = outcome(Err(&partial), Kind::Create, "tank");
+        let (_, note) = outcome(Err(&partial), Kind::Create, "tank", Start::Terminal);
         assert!(note.contains(" The outcome of the permissions is unknown: "));
     }
 
     #[test]
     fn smb_accounts_have_their_own_words() {
-        let start = access(&Access::NotRunning, Kind::Accounts, "");
+        let start = access(&Access::NotRunning, Kind::Accounts, "", Start::Terminal);
         assert!(start.contains("SMB accounts") && start.contains("--smb-users"));
         for (wrong, words) in [
             (PassphraseProblem::Mismatch, "The passwords did not match"),
             (PassphraseProblem::Invalid, "The password is too short"),
         ] {
             let problem = Problem::Passphrase(wrong);
-            assert!(text(&problem, Kind::Accounts, "").starts_with(words));
-            assert!(!text(&problem, Kind::Key, "tank").contains("password"));
+            assert!(text(&problem, Kind::Accounts, "", Start::Terminal).starts_with(words));
+            assert!(!text(&problem, Kind::Key, "tank", Start::Terminal).contains("password"));
         }
     }
 
     #[test]
     fn a_change_nobody_confirmed_is_unknown_and_not_failed() {
-        let told = |problem| outcome(Err(&problem), Kind::Snapshot, "tank").0;
+        let told = |problem| outcome(Err(&problem), Kind::Snapshot, "tank", Start::Terminal).0;
         assert_eq!(told(Problem::UnknownOutcome), Outcome::Unknown);
         assert_eq!(told(Problem::Helper(Reason::Unverified)), Outcome::Unknown);
         assert_eq!(
@@ -276,7 +318,7 @@ mod tests {
 
     #[test]
     fn a_missing_helper_names_the_command_for_the_kind_of_change() {
-        let told = |kind, target| access(&Access::NotRunning, kind, target);
+        let told = |kind, target| access(&Access::NotRunning, kind, target, Start::Terminal);
         assert!(told(Kind::Maintenance, "").contains("`sudo zino helper`"));
         let shares = told(Kind::Shares, "tank/media");
         assert!(
@@ -294,8 +336,51 @@ mod tests {
 
     #[test]
     fn accounts_need_a_helper_that_was_allowed_to_change_them() {
-        let text = access(&Access::NotRunning, Kind::People, "");
+        let text = access(&Access::NotRunning, Kind::People, "", Start::Terminal);
         assert!(text.contains("`sudo zino helper --datasets DATASET --shares --accounts`"));
         assert!(text.contains("change accounts and groups"));
+    }
+
+    #[test]
+    fn a_service_is_named_with_the_file_of_its_options() {
+        let told = |denied, kind, target| access(&denied, kind, target, Start::Service);
+        let missing = told(Access::NotRunning, Kind::Shares, "tank");
+        assert!(missing.contains("`systemctl start zino-helper`"));
+        let failed = text(&Problem::NotRunning, Kind::Key, "tank", Start::Service);
+        assert!(failed.starts_with(&missing) && failed.ends_with(" Nothing ran."));
+        for (denied, kind, options) in [
+            (
+                Access::MaintenanceOnly,
+                Kind::Snapshot,
+                "--datasets tank/media",
+            ),
+            (
+                Access::Refused(Reason::SharesNotGranted),
+                Kind::Shares,
+                "--datasets tank/media --shares",
+            ),
+            (
+                Access::Refused(Reason::SmbUsersNotGranted),
+                Kind::Accounts,
+                "--datasets DATASET --shares --smb-users",
+            ),
+            (
+                Access::Refused(Reason::PeopleNotGranted),
+                Kind::People,
+                "--datasets DATASET --shares --accounts",
+            ),
+        ] {
+            let text = told(denied, kind, "tank/media");
+            let set = format!("HELPER_OPTIONS in /etc/default/zino needs `{options}`.");
+            assert!(text.contains(&set), "{text}");
+        }
+        for denied in [Access::NotRunning, Access::Outdated] {
+            assert!(!no_smart(&denied, Start::Service).contains("sudo"));
+        }
+        // Everything else has nothing to do with the start.
+        assert_eq!(
+            told(Access::NoAnswer, Kind::Shares, ""),
+            "The helper did not answer."
+        );
     }
 }

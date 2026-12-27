@@ -6,10 +6,23 @@ use zino_core::dataset::{self, valid_name};
 use zino_core::query::Query;
 use zino_core::zpool::parse_pools;
 
+/// Where a single file may be restored (ADR 0025, ADR 0031).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Restore {
+    /// Where the peer could create the file itself.
+    #[default]
+    AsPeer,
+    /// Nowhere: the peer is a service, and its own rights say nothing about the person.
+    Refused,
+    /// Everywhere in the granted datasets, because root said so.
+    Granted,
+}
+
 /// Every grant this helper serves. Scrub and TRIM need none.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Grants {
     datasets: Vec<Grant>,
+    restore: Restore,
     /// Whether shares of these datasets may change too (ADR 0033).
     shares: bool,
     /// Whether accounts may get, lose or change their SMB password.
@@ -22,10 +35,19 @@ impl Grants {
     pub fn new(datasets: Vec<Grant>) -> Self {
         Self {
             datasets,
+            restore: Restore::default(),
             shares: false,
             smb_users: false,
             people: false,
         }
+    }
+
+    pub fn with_restore(self, restore: Restore) -> Self {
+        Self { restore, ..self }
+    }
+
+    pub fn restore(&self) -> Restore {
+        self.restore
     }
 
     pub fn with_shares(self, shares: bool) -> Self {

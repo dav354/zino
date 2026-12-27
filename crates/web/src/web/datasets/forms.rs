@@ -290,10 +290,11 @@ fn creation_fields(plan: &Create, preset: &Preset) -> Vec<(&'static str, String)
     fields
 }
 
-fn form_problem(refusal: Refusal, kind: Kind, dataset: &str) -> FormProblem {
+fn form_problem(refusal: Refusal) -> FormProblem {
+    let text = refusal.problem.clone();
     let problem = Problem::Planning(refusal);
     FormProblem {
-        text: problem::text(&problem, kind, dataset),
+        text,
         code: problem::code(&problem),
     }
 }
@@ -329,7 +330,7 @@ pub(in crate::web) async fn show_create(
     let status = refusal
         .as_ref()
         .map_or(StatusCode::OK, |r| super::status(r.kind));
-    let problem = refusal.map(|refusal| form_problem(refusal, Kind::Create, &input.dataset));
+    let problem = refusal.map(form_problem);
     let parent = parent.as_ref();
     view::create::create(found, frame, status, &shown, parent, sharing, problem)
 }
@@ -415,7 +416,7 @@ async fn take<R: Runner, V: Verifier>(
     let status = refusal
         .as_ref()
         .map_or(StatusCode::OK, |r| super::status(r.kind));
-    let problem = refusal.map(|r| form_problem(r, Kind::Snapshot, &form.dataset));
+    let problem = refusal.map(form_problem);
     let values = (form.dataset.as_str(), form.name.as_str(), form.recursive);
     view::snapshot::take(&found, frame, status, values, problem)
 }
@@ -472,7 +473,7 @@ async fn relocate<R: Runner, V: Verifier>(
     let status = refusal
         .as_ref()
         .map_or(StatusCode::OK, |r| super::status(r.kind));
-    let problem = refusal.map(|r| form_problem(r, Kind::Mountpoint, &form.dataset));
+    let problem = refusal.map(form_problem);
     let values = (form.dataset.as_str(), form.mountpoint.as_deref());
     view::mountpoint::mountpoint(&found, frame, status, values, problem)
 }
@@ -755,7 +756,7 @@ async fn change<R: Runner, V: Verifier>(
     let status = refusal
         .as_ref()
         .map_or(StatusCode::OK, |r| super::status(r.kind));
-    let problem = refusal.map(|r| form_problem(r, Kind::Property, dataset));
+    let problem = refusal.map(form_problem);
     let Some(values) = settable.get(dataset) else {
         return StatusCode::NOT_FOUND.into_response();
     };

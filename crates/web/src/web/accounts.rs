@@ -31,7 +31,8 @@ impl<R: Runner, V: Verifier> App<R, V> {
         let socket = self.socket();
         let known = async {
             let known = flow::accounts(socket).await;
-            let known = known.map_err(|denied| problem::access(&denied, Kind::Accounts, ""));
+            let known =
+                known.map_err(|denied| problem::access(&denied, Kind::Accounts, "", self.start()));
             found.servers.smb.then_some(known)
         };
         let (accounts, known, may_change) = futures_util::future::join3(
@@ -41,10 +42,11 @@ impl<R: Runner, V: Verifier> App<R, V> {
         )
         .await;
         let may_change = match visit.may_change() {
-            Ok(()) => may_change.map_err(|denied| problem::access(&denied, Kind::People, "")),
+            Ok(()) => may_change
+                .map_err(|denied| problem::access(&denied, Kind::People, "", self.start())),
             Err(note) => Err(note),
         };
-        view::accounts::accounts(found, frame, &accounts, known, may_change)
+        view::accounts::accounts(found, frame, &accounts, known, may_change, self.start())
     }
 }
 
@@ -95,7 +97,8 @@ async fn show<R: Runner, V: Verifier>(
     let status = problem.map_or(StatusCode::OK, problem_status);
     let problem = problem.map(|problem| FormProblem {
         // The form itself is the plan here.
-        text: problem::text(problem, Kind::People, "").replace(" Nothing was planned.", ""),
+        text: problem::text(problem, Kind::People, "", app.start())
+            .replace(" Nothing was planned.", ""),
         code: problem::code(problem),
     });
     let wanted = (form.action, form.name.as_str(), group);

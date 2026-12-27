@@ -1,6 +1,8 @@
 //! The accept loop. `axum::serve` limits neither connections nor waiting (ADR 0042).
 
 use std::future::Future;
+use std::io;
+use std::os::fd::{BorrowedFd, FromRawFd, OwnedFd, RawFd};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -22,8 +24,59 @@ pub const CONNECTIONS: usize = 256;
 /// How long a client may take to send the head of its next request, then to send its body, and
 /// how long it may leave an answer unread.
 pub const HEAD: Duration = Duration::from_secs(30);
+/// How long a client that connected just before the stop may take to send its request.
+const LAST: Duration = Duration::from_millis(200);
 /// An event stream can outlive every other response.
 const DRAIN: Duration = Duration::from_secs(2);
+
+/// The first descriptor that systemd passes, see `sd_listen_fds(3)`.
+const PASSED: RawFd = 3;
+
+/// The listener that systemd passed to this process, if it did. Call this once, before anything
+/// else opens a file.
+pub fn passed() -> io::Result<Option<std::net::TcpListener>> {
+    let variable = |name| std::env::var(name).ok();
+    let (pid, count) = (variable("LISTEN_PID"), variable("LISTEN_FDS"));
+    if !is_passed(pid.as_deref(), count.as_deref(), std::process::id())? {
+        return Ok(None);
+    }
+    // Keeps the socket from native commands, and fails if there is none.
+    // SAFETY: nothing else in this process uses the number, and a closed one is only an error.
+    let socket = unsafe { BorrowedFd::borrow_raw(PASSED) };
+    rustix::io::fcntl_setfd(socket, rustix::io::FdFlags::CLOEXEC)?;
+    // SAFETY: the descriptor is open, and systemd passed it to this process, whose only owner of
+    // it is this call.
+    usable(unsafe { OwnedFd::from_raw_fd(PASSED) }).map(Some)
+}
+
+/// Whether the variables mean this process and not one that started it.
+fn is_passed(pid: Option<&str>, count: Option<&str>, own: u32) -> io::Result<bool> {
+    if pid.and_then(|pid| pid.parse().ok()) != Some(own) {
+        return Ok(false);
+    }
+    match count {
+        None | Some("0") => Ok(false),
+        Some("1") => Ok(true),
+        Some(_) => Err(io::Error::other("systemd passed more than one socket")),
+    }
+}
+
+fn usable(socket: OwnedFd) -> io::Result<std::net::TcpListener> {
+    let listening = rustix::net::sockopt::socket_acceptconn(&socket)?;
+    let listener = std::net::TcpListener::from(socket);
+    // Fails for a Unix socket.
+    let address = listener.local_addr()?;
+    if !listening {
+        return Err(io::Error::other(format!("{address} does not listen")));
+    }
+    if !address.ip().is_loopback() {
+        return Err(io::Error::other(format!(
+            "{address} is reachable from the network. Zino listens only on loopback"
+        )));
+    }
+    listener.set_nonblocking(true)?;
+    Ok(listener)
+}
 
 /// Serve until `stop` ends, then let running responses finish for a moment.
 pub async fn serve(listener: TcpListener, router: Router, stop: impl Future<Output = ()>) {
@@ -65,6 +118,8 @@ pub async fn serve(listener: TcpListener, router: Router, stop: impl Future<Outp
         });
     }
     drop(listener);
+    // The shutdown closes every connection without a request, even one accepted just now.
+    tokio::time::sleep(LAST).await;
     let _ = tokio::time::timeout(DRAIN, running.shutdown()).await;
 }
 
@@ -84,4 +139,49 @@ pub async fn read_body(request: Request, next: Next) -> Response {
         "The request is incomplete or too large. Nothing ran.\n",
     )
         .into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::net::{TcpListener, TcpStream, UdpSocket};
+    use std::os::unix::net::UnixListener;
+
+    use super::*;
+
+    #[test]
+    fn only_a_socket_for_this_process_is_taken() {
+        let own = |count| is_passed(Some("7"), count, 7);
+        assert!(own(Some("1")).unwrap());
+        assert!(!own(Some("0")).unwrap());
+        assert!(!own(None).unwrap());
+        for count in ["2", "-1", "x", ""] {
+            assert!(own(Some(count)).is_err(), "{count}");
+        }
+        // Inherited from a parent that systemd started.
+        for pid in [None, Some("8"), Some("")] {
+            assert!(!is_passed(pid, Some("1"), 7).unwrap());
+        }
+    }
+
+    #[test]
+    fn a_listener_outside_loopback_is_refused() {
+        let local = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = local.local_addr().unwrap();
+        assert_eq!(usable(local.into()).unwrap().local_addr().unwrap(), address);
+        let open = TcpListener::bind("0.0.0.0:0").unwrap();
+        let refused = usable(open.into()).unwrap_err().to_string();
+        assert!(refused.contains("0.0.0.0:") && refused.contains("only on loopback"));
+    }
+
+    #[test]
+    fn other_sockets_are_refused() {
+        let local = TcpListener::bind("127.0.0.1:0").unwrap();
+        let client = TcpStream::connect(local.local_addr().unwrap()).unwrap();
+        assert!(usable(client.into()).is_err());
+        assert!(usable(UdpSocket::bind("127.0.0.1:0").unwrap().into()).is_err());
+        let path = std::env::temp_dir().join(format!("zino-unix-{}", std::process::id()));
+        let unix = UnixListener::bind(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert!(usable(unix.into()).is_err());
+    }
 }

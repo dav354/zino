@@ -61,7 +61,7 @@ impl<R: Runner, V: Verifier> App<R, V> {
         visit.may_change()?;
         access(self.socket(), dataset)
             .await
-            .map_err(|denied| problem::access(&denied, Kind::Dataset, dataset))
+            .map_err(|denied| problem::access(&denied, Kind::Dataset, dataset, self.start()))
     }
 }
 

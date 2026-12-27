@@ -186,6 +186,9 @@ pub(crate) fn reason(reason: Reason, kind: Kind) -> &'static str {
         (Reason::TargetNotWritable, _) => {
             "Your account cannot create files in the target directory. The helper restores only where you could write yourself. Nothing was written."
         }
+        (Reason::RestoreNotGranted, _) => {
+            "The helper does not restore files. HELPER_OPTIONS in /etc/default/zino needs `--restore` after the datasets. Run `systemctl restart zino-helper` as root afterwards. Nothing ran."
+        }
         (Reason::JobRunning, _) => {
             "Work on files is still running. Wait for it or stop it first. Nothing ran."
         }
@@ -260,6 +263,15 @@ pub(crate) fn reason(reason: Reason, kind: Kind) -> &'static str {
             "The helper did not accept the request. Restart serve and the helper from the same Zino build."
         }
     }
+}
+
+/// How the helper of this server is started.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Start {
+    /// By the operator, with `sudo` in a terminal.
+    Terminal,
+    /// By systemd, with its options in a file (ADR 0049).
+    Service,
 }
 
 /// The helper command that grants an operation of `kind` on `target`.

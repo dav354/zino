@@ -53,9 +53,10 @@ impl DatasetOperation for RestoreInput {
     async fn run<R: Root>(&self, cx: &Context<'_, R>) -> Response {
         let (root, input) = (cx.root, self);
         let result = async {
+            let restorer = cx.restorer()?;
             let (identity, available_bytes) = reading(root, input).await?;
             let file = root
-                .inspect_file(input.clone(), identity.mountpoint, cx.caller.peer.clone())
+                .inspect_file(input.clone(), identity.mountpoint, restorer)
                 .await?;
             if file.bytes > available_bytes {
                 return Err(Reason::NoSpace);
@@ -84,6 +85,7 @@ impl DatasetOperation for RestorePlan {
     async fn run<R: Root>(&self, cx: &Context<'_, R>) -> Response {
         let (root, plan) = (cx.root, self);
         let result = async {
+            let restorer = cx.restorer()?;
             if !cx.connected() {
                 return Err(Reason::RestoreTimeout);
             }
@@ -100,7 +102,7 @@ impl DatasetOperation for RestorePlan {
                     before.mountpoint.clone(),
                     plan.file.clone(),
                     cx.caller.deadline,
-                    cx.caller.peer.clone(),
+                    restorer,
                 )
                 .await?;
             recheck(root, cx.grant).await?;

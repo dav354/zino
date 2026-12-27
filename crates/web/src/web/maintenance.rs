@@ -185,7 +185,7 @@ async fn run<R: Runner, V: Verifier>(
     )
     .await;
     let result = applied.result.as_ref();
-    let (state, note) = problem::outcome(result, Kind::Maintenance, &plan.pool);
+    let (state, note) = problem::outcome(result, Kind::Maintenance, &plan.pool, app.start());
     operation.finish(state, note);
     // Let the task panel show the result without waiting for the next sample.
     app.hub.sample(&app.runner).await;

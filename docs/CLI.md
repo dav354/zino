@@ -3,7 +3,7 @@
 What the preview can do today. `setup`, `doctor` and other commands are [planned](FEATURES.md#commands-and-installation). Nothing reads a configuration file, and only the helper runs as root. An unknown command or option prints the usage and exits 2.
 
 ```text
-zino serve [--read-only] [--port PORT]
+zino serve [--read-only] [--port PORT] [--origin https://NAME]
 zino status
 zino tasks [follow]
 zino plan scrub start|errors|pause|stop POOL
@@ -11,7 +11,7 @@ zino plan trim start|suspend|cancel POOL
 zino plan snapshot DATASET@NAME [--recursive]
 zino plan set DATASET PROPERTY=VALUE
 zino plan inherit DATASET PROPERTY
-sudo zino helper [--user NAME] [--read-only | --datasets DATASET... [--shares [--smb-users] [--accounts]]]
+sudo zino helper [--user NAME] [--read-only | --datasets DATASET... [--restore] [--shares [--smb-users] [--accounts]]]
 zino --version
 ```
 
@@ -28,6 +28,8 @@ Install    none
 Run it as an existing unprivileged account and sign in with that account's name and Linux password. `--port` accepts 1 to 65535. Open the address locally or through an SSH tunnel; never expose the plain HTTP form on the LAN. Ctrl-C ends the interface and its sessions. Close the tunnel as well: another account on the host could now take the port and show a copied sign-in page.
 
 With `--read-only`, the server rejects every change, even while a helper runs.
+
+To open Zino over HTTPS, run a reverse proxy on the same host and name its address with `--origin https://nas.example`, without a path. The proxy has to pass on the `Host` header unchanged. Zino then accepts that address besides the local ones and marks its cookie as secure there. It ignores forwarded headers.
 
 Live tasks need no extra rights. Their history needs permission to read the system journal, for example through the group `systemd-journal` on Debian. That group grants broad log access. After a change of groups, log in again and restart `serve`.
 
@@ -87,7 +89,7 @@ A dataset page offers these actions, or says why one is unavailable. Select a sn
 - **Mountpoint:** a filesystem inherits its path or gets one of its own, at creation or later from its properties. The path must be missing or an empty directory below directories that only root can change, and outside the directories of the system. Filesystems that inherit it move along. A program that still uses one of them, or a share by Zino, prevents the move.
 - **Encryption:** **Encrypt with a new passphrase** on the creation form makes a separate encryption root, which then has **Load key**, **Unload key** and **Change key**. Enter a new passphrase twice at Apply, an existing one once. A dataset with a local key file uses only that file, and its key is changed outside Zino ([ADR 0026](decisions/0026-encryption-key-input.md)). A busy filesystem stays unlocked. After a partial result check mount and key status first. Keep your own copy of the key; Zino cannot recover it.
 - **Compare** a snapshot with a second one or with the mounted live filesystem. OpenZFS uses a temporary snapshot for the live comparison. The result gives the total and shows at most 1,000 entries within 256 KiB.
-- **Restore a file:** enter its path in the snapshot and a new name for the same live directory. The helper verifies the copy before the name appears and never replaces an entry. It refuses symlinks, mount crossings, setuid or setgid files, files over 1 GiB and directories your account could not write to itself. Extended attributes, ACLs and sparse regions are not preserved. The mode of a file with an ACL is reduced so that nobody gets more than the ACL allowed.
+- **Restore a file:** enter its path in the snapshot and a new name for the same live directory. The helper verifies the copy before the name appears and never replaces an entry. It refuses symlinks, mount crossings, setuid or setgid files, files over 1 GiB and directories your account could not write to itself. A helper of the [service](decisions/0031-roles-in-serve.md) restores only with `--restore` after the datasets, and then in every directory of them. Extended attributes, ACLs and sparse regions are not preserved. The mode of a file with an ACL is reduced so that nobody gets more than the ACL allowed.
 - **Clone:** enter the full name of a new dataset in the same grant. The clone keeps its origin snapshot from being removed. If `feature@livelist` is enabled on the pool, cloning activates it, which can prevent older OpenZFS versions from importing the pool for writing.
 - **Destroy** and **Roll back:** type the full name before Apply. Only datasets without children can be destroyed, together with their snapshots. Several snapshots ticked in the list can be destroyed together after one review. Rollback discards later writes and lists the newer snapshots it removes, never clones. The grant root is exempt from both. Holds, dependent clones, deferred clone origins and replication bookmarks at risk block the operation. Avoid changes over SSH to the same datasets meanwhile.
 

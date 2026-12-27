@@ -149,7 +149,7 @@ pub(super) async fn present<R: Runner, V: Verifier>(
         }
     }
     if let Some(notice) = notice {
-        outcome.notice(&notice, kind, dataset);
+        outcome.notice(&notice, kind, dataset, app.start());
     }
     app.outcome(&session.visit, StatusCode::OK, outcome).await
 }
@@ -289,7 +289,8 @@ async fn run<R: Runner, V: Verifier>(
             Err(problem) => Err(problem),
         };
     }
-    let (state, note) = problem::outcome(applied.result.as_ref(), work.kind(), &dataset);
+    let (state, note) =
+        problem::outcome(applied.result.as_ref(), work.kind(), &dataset, app.start());
     if let Some(job) = applied.evidence.iter().find_map(started) {
         app.show(job);
         tokio::spawn(app.clone().follow());

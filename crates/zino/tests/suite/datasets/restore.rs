@@ -3,7 +3,7 @@ use std::sync::atomic::Ordering;
 use super::*;
 use zino_core::dataset::{FileFacts, RestoreInput, RestorePlan};
 use zino_core::reason::Reason;
-use zino_helper::{self as helper, DatasetOp, DatasetRequest};
+use zino_helper::{self as helper, DatasetOp, DatasetRequest, Restore};
 
 const SNAPSHOT: &str = "tank/media/photos@daily";
 const FORM: &str = "snapshot=tank/media/photos@daily&path=dir/report.txt&name=recovered.txt";
@@ -271,4 +271,40 @@ async fn a_restore_is_stale_once_its_dataset_or_snapshot_was_replaced() {
         assert_eq!(response.reason, Some(Reason::Stale));
     }
     assert_eq!(lab.root.published.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn a_service_restores_only_with_a_grant_of_its_own() {
+    for (restore, refused) in [
+        (Restore::AsPeer, None),
+        (Restore::Refused, Some(Reason::RestoreNotGranted)),
+        (Restore::Granted, None),
+    ] {
+        let lab = fixture();
+        let plan = reviewed(&lab).await;
+        let grants = granted(Some(&media())).with_restore(restore);
+        for op in [DatasetOp::RestorePreview(input()), DatasetOp::Restore(plan)] {
+            let request = DatasetRequest::new(media(), op);
+            let body = serde_json::to_vec(&request).unwrap();
+            let answer = helper::handle(lab.root.as_ref(), false, &grants, &body).await;
+            assert_eq!(answer.reason, refused, "{restore:?}");
+        }
+        // Its own right counts only where the peer is the person.
+        let asked: Vec<_> = lab
+            .root
+            .restorers
+            .lock()
+            .unwrap()
+            .drain(..)
+            .skip(1)
+            .collect();
+        let expected = match restore {
+            Restore::AsPeer => vec![true, true],
+            Restore::Refused => vec![],
+            Restore::Granted => vec![false, false],
+        };
+        assert_eq!(asked, expected, "{restore:?}");
+        let published = lab.root.published.load(Ordering::SeqCst);
+        assert_eq!(published, u32::from(refused.is_none()));
+    }
 }

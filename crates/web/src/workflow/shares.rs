@@ -242,7 +242,7 @@ fn planned<T>(plan: Result<T, share::Refused>, protocol: Protocol) -> Result<Opt
         Err(share::Refused::NotIncluded) => (
             Refused::Conflict,
             format!(
-                "Samba does not read Zino's shares yet. Run this once: echo 'include = {OWN_SHARES}' | sudo tee -a {SAMBA}"
+                "Samba does not read Zino's shares yet. Run this once as root: echo 'include = {OWN_SHARES}' >> {SAMBA}"
             ),
         ),
         Err(share::Refused::Wanted(why)) => (Refused::Invalid, why),

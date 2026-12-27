@@ -36,7 +36,7 @@ pub(in crate::web) async fn server<R: Runner, V: Verifier>(
         visit.shape = Shape::Dialog;
     }
     let server = flow::nfs_server(app.socket()).await;
-    let server = server.map_err(|denied| problem::access(&denied, Kind::Nfs, ""));
+    let server = server.map_err(|denied| problem::access(&denied, Kind::Nfs, "", app.start()));
     let (found, panel) = app.around(&visit).await;
     let path = "/shares/nfs".into();
     let frame = Frame::new(&found, app.site(&visit), path, "NFS server".into(), panel);

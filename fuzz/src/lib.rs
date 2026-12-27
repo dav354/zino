@@ -321,7 +321,12 @@ impl Root for Host {
         self.command(args)
     }
 
-    async fn inspect_file(&self, _: RestoreInput, _: String, _: Peer) -> Result<FileFacts, Reason> {
+    async fn inspect_file(
+        &self,
+        _: RestoreInput,
+        _: String,
+        _: Option<Peer>,
+    ) -> Result<FileFacts, Reason> {
         Ok(FileFacts {
             bytes: 7,
             uid: 1000,
@@ -341,7 +346,7 @@ impl Root for Host {
         _: String,
         _: FileFacts,
         _: std::time::Instant,
-        _: Peer,
+        _: Option<Peer>,
     ) -> Result<Publication, Reason> {
         self.command(vec!["restore".into(), "--".into(), input.snapshot]);
         Ok(Publication::new(|_| Ok(())))

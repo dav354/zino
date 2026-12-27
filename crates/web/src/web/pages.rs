@@ -97,7 +97,7 @@ async fn live_page<R: Runner, V: Verifier>(
                     if let Ok(smart) = &smart {
                         app.temperatures.keep(member.guid, smart);
                     }
-                    smart.map_err(|access| problem::no_smart(&access))
+                    smart.map_err(|access| problem::no_smart(&access, app.start()))
                 }
                 _ => Err("ZFS does not use this disk now, so Zino does not read it.".into()),
             };

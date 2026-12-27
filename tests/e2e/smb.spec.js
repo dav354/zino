@@ -154,7 +154,7 @@ test("each account gets exactly what the review said", async ({ browser }) => {
   // Samba has to read the file first, and from the right place.
   await page.goto(form);
   await expect(page.getByRole("alert")).toContainText(
-    "echo 'include = /etc/samba/zino.conf' | sudo tee -a /etc/samba/smb.conf",
+    "echo 'include = /etc/samba/zino.conf' >> /etc/samba/smb.conf",
   );
   step("include-early");
   // Samba refuses the share after the filesystem and its permissions are there.

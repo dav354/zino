@@ -3,7 +3,9 @@
 use std::io::Write;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::num::NonZeroU16;
+use std::path::PathBuf;
 use std::process::ExitCode;
+use std::sync::Arc;
 
 use tokio::net::TcpListener;
 use tokio::runtime::{Builder, Runtime};
@@ -12,11 +14,12 @@ use zino::cli;
 use zino_helper as helper;
 use zino_system::accounts::{self, AccountError, Entry, invoking_entry, unprivileged_uid};
 use zino_system::host::OpenZfs;
+use zino_web::origin::Origin;
 use zino_web::server;
 use zino_web::web::{App, Pam, router};
 
 const USAGE: &str = "\
-Usage: zino serve [--read-only] [--port PORT]
+Usage: zino serve [--read-only] [--port PORT] [--origin https://NAME]
        zino status
        zino tasks [follow]
        zino plan scrub start|errors|pause|stop POOL
@@ -24,10 +27,11 @@ Usage: zino serve [--read-only] [--port PORT]
        zino plan snapshot DATASET@NAME [--recursive]
        zino plan set DATASET PROPERTY=VALUE
        zino plan inherit DATASET PROPERTY
-       sudo zino helper [--user NAME] [--read-only | --datasets DATASET... [--shares [--smb-users] [--accounts]]]
+       sudo zino helper [--user NAME] [--read-only | --datasets DATASET... [--restore] [--shares [--smb-users] [--accounts]]]
        zino --version
 
 serve listens on 127.0.0.1 (default port 8080).
+--origin also accepts requests that a reverse proxy passes on for that address.
 serve requires the Linux password of the account running Zino.
 Use serve --read-only to refuse every change.
 status, tasks and plan read the host as the calling user, without a listener.
@@ -36,6 +40,7 @@ helper carries out changes from your own serve as root; start it with sudo.
 --user serves the account NAME instead of the one that ran sudo.
 Without --datasets it allows only scrub and TRIM.
 --datasets also allows dataset and snapshot changes, including destruction and rollback, under DATASET. Repeat it for more than one.
+--restore also allows restoring files in the service, anywhere in these datasets.
 --shares also allows sharing them over the network and changing who owns their top directories.
 --smb-users also allows changing which accounts can sign in over SMB and their SMB passwords.
 --accounts also allows creating Linux accounts without a login and groups, and changing members.";
@@ -75,6 +80,7 @@ struct HelperOptions {
     user: Option<String>,
     read_only: bool,
     datasets: Vec<String>,
+    restore: bool,
     shares: bool,
     smb_users: bool,
     accounts: bool,
@@ -83,7 +89,7 @@ struct HelperOptions {
 impl HelperOptions {
     /// Each option needs the one before it, so their order is fixed.
     fn parse(args: &[&str]) -> Result<Self, &'static str> {
-        const USAGE: &str = "helper takes [--user NAME] and then either --read-only or --datasets DATASET... [--shares [--smb-users] [--accounts]].";
+        const USAGE: &str = "helper takes [--user NAME] and then either --read-only or --datasets DATASET... [--restore] [--shares [--smb-users] [--accounts]].";
         let value = |text: &str| !text.is_empty() && !text.starts_with('-');
         let mut options = Self::default();
         let mut rest = args;
@@ -114,6 +120,7 @@ impl HelperOptions {
             }
             _ => false,
         };
+        options.restore = !options.datasets.is_empty() && next("--restore");
         options.shares = !options.datasets.is_empty() && next("--shares");
         options.smb_users = options.shares && next("--smb-users");
         options.accounts = options.shares && next("--accounts");
@@ -123,14 +130,16 @@ impl HelperOptions {
 
 #[derive(Debug, PartialEq, Eq)]
 struct Options {
-    port: NonZeroU16,
+    port: Option<NonZeroU16>,
     read_only: bool,
+    origin: Option<Origin>,
 }
 
 impl Options {
     fn parse<'a>(mut args: impl Iterator<Item = &'a str>) -> Result<Self, &'static str> {
         let mut port = None;
         let mut read_only = false;
+        let mut origin = None;
         while let Some(option) = args.next() {
             match option {
                 "--read-only" if !read_only => read_only = true,
@@ -142,12 +151,18 @@ impl Options {
                             .ok_or("--port needs a number from 1 to 65535.")?,
                     );
                 }
+                "--origin" if origin.is_none() => {
+                    origin = Some(args.next().and_then(|s| s.parse().ok()).ok_or(
+                        "--origin needs an address such as https://nas.example, without a path.",
+                    )?);
+                }
                 _ => return Err("Unknown or repeated option."),
             }
         }
         Ok(Self {
-            port: port.unwrap_or(NonZeroU16::new(8080).unwrap()),
+            port,
             read_only,
+            origin,
         })
     }
 }
@@ -168,6 +183,18 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    // Before the runtime opens files of its own.
+    let passed = match server::passed() {
+        Ok(Some(_)) if options.port.is_some() => {
+            eprintln!("zino: systemd passes the socket, so --port has no effect. Remove it.");
+            return ExitCode::FAILURE;
+        }
+        Ok(passed) => passed,
+        Err(error) => {
+            eprintln!("zino: cannot use the socket from systemd: {error}.");
+            return ExitCode::FAILURE;
+        }
+    };
     zino_system::host::keep_out_of_core_dumps();
     let entry = match invoking_entry() {
         Ok(entry) => entry,
@@ -185,9 +212,16 @@ fn main() -> ExitCode {
         Err(code) => return code,
     };
     let code = runtime.block_on(async {
-        let address = SocketAddr::from((Ipv4Addr::LOCALHOST, options.port.get()));
-        let listener = match TcpListener::bind(address).await {
-            Ok(listener) => listener,
+        let (service, account) = (entry.is_service(), entry.account);
+        let port = options.port.map_or(8080, NonZeroU16::get);
+        let address = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
+        let listener = match passed {
+            Some(listener) => TcpListener::from_std(listener),
+            None => TcpListener::bind(address).await,
+        };
+        let listening = listener.and_then(|l| l.local_addr().map(|address| (l, address)));
+        let (listener, address) = match listening {
+            Ok(listening) => listening,
             Err(error) => {
                 eprintln!("zino: cannot listen on {address}: {error}");
                 return ExitCode::FAILURE;
@@ -195,22 +229,35 @@ fn main() -> ExitCode {
         };
         let access = if options.read_only {
             "read-only"
+        } else if service {
+            "changes through zino-helper.service"
         } else {
             "changes through `sudo zino helper`"
         };
-        println!("Mode       foreground · {access}");
+        let mode = if service { "service" } else { "foreground" };
+        println!("Mode       {mode} · {access}");
         println!("Listen     http://{address}");
-        let (service, account) = (entry.is_service(), entry.account);
         if service {
             println!("Login      Linux accounts through the helper");
         } else {
             println!("Login      {} via PAM (service login)", account.name);
+            println!("Install    none");
         }
-        println!("Install    none");
         let socket = helper::socket_path(account.uid);
-        let app = App::new(OpenZfs, Pam, account, options.port.get());
+        let app = App::new(OpenZfs, Pam, account, address.port());
+        if let Some(origin) = options.origin {
+            app.accept_origin(origin);
+        }
         if service {
             app.sign_in_through(socket.clone());
+        }
+        // systemd names the directory; a run in a terminal writes no files (ADR 0037).
+        let history = std::env::var_os("STATE_DIRECTORY")
+            .map(|directory| Arc::new(PathBuf::from(directory).join("history.json")));
+        if let Some(file) = history.clone() {
+            let metrics = app.metrics().clone();
+            metrics.restore(&file);
+            tokio::spawn(async move { metrics.save_regularly(&file).await });
         }
         // Writes go only through the helper; --read-only asks it for sign-ins at most.
         if !options.read_only {
@@ -218,7 +265,10 @@ fn main() -> ExitCode {
             tokio::spawn(app.clone().follow());
         }
         tokio::spawn(app.clone().measure());
-        server::serve(listener, router(app), stop()).await;
+        server::serve(listener, router(app.clone()), stop()).await;
+        if let Some(file) = history {
+            app.metrics().save(&file).await;
+        }
         ExitCode::SUCCESS
     });
     // A PAM module may still hang in its own thread.
@@ -305,6 +355,17 @@ fn helper(options: &HelperOptions) -> ExitCode {
     };
     // Somebody who runs `serve` themselves must not get a way to test other passwords.
     let sign_in = options.user.is_some() && entry.is_service();
+    if options.restore && !sign_in {
+        eprintln!(
+            "zino: --restore needs --user with an account without a login shell. For every other account the helper restores files where that account could write."
+        );
+        return ExitCode::from(2);
+    }
+    let restore = match (sign_in, options.restore) {
+        (false, _) => helper::Restore::AsPeer,
+        (true, false) => helper::Restore::Refused,
+        (true, true) => helper::Restore::Granted,
+    };
     let (account, read_only) = (entry.account, options.read_only);
     let uid = account.uid;
     let runtime = match runtime() {
@@ -341,6 +402,7 @@ fn helper(options: &HelperOptions) -> ExitCode {
             directory_owner: 0,
             read_only,
             grants: helper::Grants::new(granted)
+                .with_restore(restore)
                 .with_shares(options.shares)
                 .with_smb_users(options.smb_users)
                 .with_people(options.accounts),
@@ -439,13 +501,16 @@ mod tests {
     #[test]
     fn the_port_is_selected_only_at_startup() {
         let serve = Options::parse([].into_iter()).unwrap();
-        assert_eq!(serve.port.get(), 8080);
+        assert_eq!(serve.port, None);
+        assert_eq!(serve.origin, None);
         assert!(!serve.read_only, "writes need the helper but are offered");
         let read_only = Options::parse(["--read-only"].into_iter()).unwrap();
         assert!(read_only.read_only);
         assert_eq!(read_only.port, serve.port);
         let last = Options::parse(["--port", "65535"].into_iter()).unwrap();
-        assert_eq!(last.port.get(), 65535);
+        assert_eq!(last.port, NonZeroU16::new(65535));
+        let origin = Options::parse(["--origin", "https://nas.example"].into_iter()).unwrap();
+        assert_eq!(origin.origin, "https://nas.example".parse().ok());
     }
 
     #[test]
@@ -463,6 +528,12 @@ mod tests {
             "serve --port +80",
             "serve --port 80 --port 81",
             "serve --listen 0.0.0.0",
+            "serve --origin",
+            "serve --origin http://nas.example",
+            "serve --origin https://nas.example/zino",
+            "serve --origin https://",
+            "serve --origin https://a --origin https://a",
+            "status --origin https://nas.example",
             "serve --config file",
             "serve --version",
             "--version extra",
@@ -495,6 +566,10 @@ mod tests {
             "helper --read-only --shares",
             "helper --datasets tank --shares --shares",
             "helper --smb-users",
+            "helper --restore",
+            "helper --read-only --restore",
+            "helper --datasets tank --shares --restore",
+            "helper --datasets tank --restore --restore",
             "helper --datasets tank --smb-users",
             "helper --datasets tank --smb-users --shares",
             "helper --datasets tank --shares --smb-users --smb-users",
@@ -564,6 +639,14 @@ mod tests {
                 },
             ),
             ("--datasets tank --shares", one()),
+            (
+                "--user zino --datasets tank --restore --shares",
+                HelperOptions {
+                    user: Some("zino".into()),
+                    restore: true,
+                    ..one()
+                },
+            ),
             (
                 "--datasets tank --shares --smb-users",
                 HelperOptions {

@@ -7,7 +7,7 @@ use axum::response::Response;
 use super::field::{Choice, Problem, listed};
 use super::nav::{Branch, State, nav};
 use super::{Frame, Step, page};
-use crate::messages::{Kind, problem};
+use crate::messages::{Kind, Start, problem};
 use crate::workflow::Access;
 use crate::workflow::accounts::Accounts;
 use zino_core::accounts::PeopleAction;
@@ -80,6 +80,7 @@ pub(crate) fn accounts(
     accounts: &Accounts,
     known: Option<Result<SmbAccounts, String>>,
     may_change: Result<(), String>,
+    start: Start,
 ) -> Response {
     let (users, groups) = (&accounts.users, &accounts.groups);
     let people = accounts.people();
@@ -91,7 +92,7 @@ pub(crate) fn accounts(
         .is_some_and(|known| !known.changes && !frame.site.viewer)
     {
         let missing = Access::Refused(Reason::SmbUsersNotGranted);
-        notes.push(problem::access(&missing, Kind::Accounts, ""));
+        notes.push(problem::access(&missing, Kind::Accounts, "", start));
     }
     let changes = may_change.map_err(|note| notes.push(note)).is_ok();
     // Without a helper the reason is the same for both.

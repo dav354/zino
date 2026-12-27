@@ -6,13 +6,13 @@ One pull request per section.
 
 - [x] 1.1 Helper: `--user NAME` and repeated `--datasets`.
 - [x] 1.2 Warn in the review when a change concerns the dataset the host runs from.
-- [ ] 1.3 Serve: take the listener from systemd and refuse one that is not on loopback.
-- [ ] 1.4 Serve: `--origin` with a secure cookie.
-- [ ] 1.5 Save and load the metric history.
-- [ ] 1.6 Name the service, not only `sudo zino helper`, where the interface says that the helper is missing, and show the Samba command without `sudo`, which Proxmox VE lacks.
+- [x] 1.3 Serve: take the listener from systemd and refuse one that is not on loopback.
+- [x] 1.4 Serve: `--origin` with a secure cookie.
+- [x] 1.5 Save and load the metric history.
+- [x] 1.6 Name the service, not only `sudo zino helper`, where the interface says that the helper is missing, and show the Samba command without `sudo`, which Proxmox VE lacks.
 - [x] 1.7 Sign-in of Linux accounts through the helper, with the roles Administrator and Viewer.
 - [x] 1.8 Name the person in the task history and the journal.
-- [ ] 1.9 Restore of a single file in the service: today the helper asks whether its peer may write the target, which says nothing about `zino`.
+- [x] 1.9 Restore of a single file in the service only with `--restore`, because the rights of `zino` say nothing about the person.
 
 ## 2. Package
 

@@ -6,7 +6,7 @@ use axum::response::Response;
 
 use super::nav::{Branch, nav};
 use super::{Control, Frame, href, page};
-use crate::messages::{Kind, problem};
+use crate::messages::{Kind, Start, problem};
 use crate::workflow::Problem;
 use zino_core::change::Passphrase;
 use zino_core::discovery::Discovery;
@@ -137,8 +137,8 @@ impl Outcome {
     }
 
     /// Show `problem` about an operation of `kind` on `target`.
-    pub(crate) fn notice(&mut self, problem: &Problem, kind: Kind, target: &str) {
-        self.problem = Some(problem::text(problem, kind, target));
+    pub(crate) fn notice(&mut self, problem: &Problem, kind: Kind, target: &str, start: Start) {
+        self.problem = Some(problem::text(problem, kind, target, start));
         self.reason = problem::code(problem);
     }
 

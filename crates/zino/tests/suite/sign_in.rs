@@ -426,3 +426,15 @@ async fn a_forged_name_of_a_person_changes_only_its_own_field() {
     assert!(log.contains(r"person=eve\x20result=done op=hello"), "{log}");
     assert!(!log.contains("uid=0"), "{log}");
 }
+
+/// A person cannot start the helper of a service in a terminal.
+#[tokio::test]
+async fn a_service_names_its_unit_and_the_file_of_its_options() {
+    let lab = lab(root(), |listen| listen);
+    let cookie = session_of(&lab.router, "ada").await;
+    let (_, page) = text(&lab.router, "/datasets/tank/media", Some(&cookie)).await;
+    assert!(page.contains("HELPER_OPTIONS in /etc/default/zino needs `--datasets tank/media`"));
+    assert!(page.contains("systemctl restart zino-helper"));
+    let (_, accounts) = text(&lab.router, "/accounts", Some(&cookie)).await;
+    assert!(!page.contains("sudo zino") && !accounts.contains("sudo zino"));
+}

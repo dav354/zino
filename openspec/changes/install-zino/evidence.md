@@ -22,13 +22,31 @@ In the guest `serve` ran as a system account `zino` without a login shell, and r
 | Wrong peer or no sudo        | Guest `e2e-sign-in` with `--user root` and an unknown account, `helper_requires_a_non_root_sudo_uid`                                                                                  |
 | Host without sudo            | Guest `e2e-sign-in`                                                                                                                                                                   |
 | Existing sudo rule           | Guest `e2e-sign-in`                                                                                                                                                                   |
+| Restore without the grant    | Guest `e2e-service`, `a_service_restores_only_with_a_grant_of_its_own`                                                                                                                |
+| Restore with the grant       | Guest `e2e-service` into a directory of root, `a_restore_that_root_granted_needs_no_right_of_the_peer`                                                                                |
+| `--restore` for a person     | Guest `e2e-service`, `helper_options_say_whom_it_serves_and_what_it_may_change`                                                                                                       |
 | Invalid dataset grant syntax | Guest `e2e-sign-in` for an invalid name, `helper_options_say_whom_it_serves_and_what_it_may_change`                                                                                   |
 
 ## Explorer
 
 | Scenario                       | Test                                                                                                                                                           |
 | ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Restart of the service         | Guest `e2e-service`: three restarts under load, `a_client_accepted_just_before_the_stop_is_answered`                                                           |
+| Address in the network         | Guest `e2e-service`, `a_listener_outside_loopback_is_refused`                                                                                                  |
+| Through a reverse proxy        | Guest `e2e-service` with curl and a TLS proxy, not a browser; `an_external_address_is_accepted_only_when_named_and_with_a_secure_cookie`                       |
+| Other name                     | Guest `e2e-service`, `forwarded_headers_change_nothing`                                                                                                        |
+| Address without HTTPS          | `anything_but_one_https_address_is_refused`, `invalid_options_never_fall_back_to_another_command_or_port`                                                      |
+| Unit named instead of `sudo`   | Guest `e2e-service`, `a_service_names_its_unit_and_the_file_of_its_options`                                                                                    |
 | Helper missing                 | Guest `e2e-sign-in`, `a_read_only_helper_still_verifies_and_none_at_all_is_no_wrong_password`                                                                  |
 | Groups change during a session | Guest `e2e-sign-in`                                                                                                                                            |
 | Pages of a viewer              | Guest `e2e-sign-in`, `a_viewer_sees_every_page_and_no_way_to_change_something`, browser `roles.spec.js`                                                        |
 | Forged request                 | Guest `e2e-sign-in`, `every_route_that_changes_something_refuses_a_viewer` with every form of the router, `a_viewer_cannot_apply_the_plan_of_an_administrator` |
+
+## Saved history
+
+| Scenario        | Test                                                                                                                            |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| Reboot          | Guest `e2e-service` with restarts and a downtime of 65 seconds instead of a reboot, `charts_show_what_an_earlier_process_saved` |
+| Crash           | Guest `e2e-service` with SIGKILL, `a_failed_save_keeps_the_former_file`                                                         |
+| Unreadable file | Guest `e2e-service`, `a_damaged_or_foreign_file_is_an_error_and_can_be_replaced`                                                |
+| Disk full       | Guest `e2e-service`                                                                                                             |
