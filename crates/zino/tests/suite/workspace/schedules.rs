@@ -267,7 +267,7 @@ async fn one_menu_offers_what_a_pool_can_have() {
     assert_eq!(status, StatusCode::OK);
     assert!(form.contains(r#"<option value="demo-media">demo-media</option>"#));
     assert!(
-        form.contains("demo-backup: no disk supports TRIM</option>"),
+        form.contains("demo-backup: No disk of this pool supports TRIM.</option>"),
         "{form}"
     );
     let (_, form) = site.get("/schedules/timer?work=scrub").await;

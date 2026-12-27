@@ -15,6 +15,7 @@ use super::outcome::Step;
 use super::{Frame, Moment, href, icon, page, unreadable};
 use crate::workflow::schedules::{CRON as CRON_WORD, OFF, text};
 use zino_core::discovery::Discovery;
+use zino_core::maintenance::valid_pool_name;
 use zino_core::schedule::timer::{self, ByCron, Found, INTERVALS, Interval, Job, Own, Wanted};
 use zino_core::schedule::{CRON, Schedule, Schedules, Source, State, Target, Work};
 use zino_core::task::Facts;
@@ -266,47 +267,61 @@ fn change(schedule: &Schedule) -> Option<String> {
         Source::Timer(name) => INTERVALS.iter().any(|i| job.timer(*i, pool) == *name),
         Source::File(path) => *path == CRON,
     };
-    known.then(|| form(job, pool))
+    (known && valid_pool_name(pool)).then(|| form(job, pool))
 }
 
-/// Why a pool cannot be trimmed, if so.
-fn no_trim(facts: Option<&Facts>) -> Option<&'static str> {
-    match facts {
-        Some(facts) if facts.trims => None,
-        Some(_) => Some("No disk of this pool supports TRIM."),
-        None => Some("Zino could not read whether a disk of this pool supports TRIM."),
+/// Why a pool cannot have such a schedule, if so.
+fn refusal(job: Job, pool: &str, facts: Option<&Facts>) -> Option<&'static str> {
+    if !valid_pool_name(pool) {
+        return Some("The timers of OpenZFS cannot name a pool with a space.");
+    }
+    match (job, facts) {
+        (Job::Scrub, _) => None,
+        (Job::Trim, Some(facts)) if facts.trims => None,
+        (Job::Trim, Some(_)) => Some("No disk of this pool supports TRIM."),
+        (Job::Trim, None) => Some("Zino could not read whether a disk of this pool supports TRIM."),
     }
 }
 
 /// The menu of kinds, each with the link to its form or the reason why there is none.
-fn kinds(link: impl Fn(Job) -> String, scrub: Option<&str>, trim: Option<&str>) -> Vec<Action> {
-    let action = |id, label, job, reason: Option<&str>| Action {
+fn kinds(
+    link: impl Fn(Job) -> String,
+    refusal: impl Fn(Job) -> Option<&'static str>,
+) -> Vec<Action> {
+    let action = |id, label, job| Action {
         id,
         label,
         icon: icon::CLOCK,
         href: link(job),
         fields: Vec::new(),
-        reason: reason.map(Into::into),
+        reason: refusal(job).map(Into::into),
     };
     vec![
-        action("add-scrub", "Scrub", Job::Scrub, scrub),
-        action("add-trim", "TRIM", Job::Trim, trim),
+        action("add-scrub", "Scrub", Job::Scrub),
+        action("add-trim", "TRIM", Job::Trim),
     ]
 }
 
 /// What can be scheduled for a pool.
 pub(super) fn add(pool: &str, facts: Option<&Facts>) -> Vec<Action> {
-    kinds(|job| form(job, pool), None, no_trim(facts))
+    kinds(|job| form(job, pool), |job| refusal(job, pool, facts))
 }
 
 /// What can be scheduled for some pool, which the form asks for.
 fn add_anywhere(found: &Discovery, facts: &BTreeMap<String, Facts>) -> Vec<Action> {
-    let none = names(found).next().is_none();
-    let none = none.then_some("Zino sees no imported pool.");
-    let trims = names(found).any(|pool| no_trim(facts.get(pool)).is_none());
-    let trim = (!trims).then_some("Zino sees no pool with a disk that supports TRIM.");
+    let none = |job| {
+        let mut refusals = names(found).map(|pool| refusal(job, pool, facts.get(pool)));
+        match (refusals.any(|refusal| refusal.is_none()), job) {
+            (true, _) => None,
+            _ if names(found).next().is_none() => Some("Zino sees no imported pool."),
+            (false, Job::Scrub) => Some(
+                "The timers of OpenZFS cannot name a pool with a space, and there is no other.",
+            ),
+            (false, Job::Trim) => Some("Zino sees no pool with a disk that supports TRIM."),
+        }
+    };
     let link = |job: Job| format!("/schedules/timer?work={}", job.name());
-    kinds(link, none, none.or(trim))
+    kinds(link, none)
 }
 
 fn names(found: &Discovery) -> impl Iterator<Item = &str> {
@@ -472,11 +487,7 @@ pub(crate) fn pool(
     job: Job,
     facts: &BTreeMap<String, Facts>,
 ) -> Response {
-    let choice = |name| match (job, facts.get(name)) {
-        (Job::Trim, Some(facts)) if !facts.trims => (name, Some("no disk supports TRIM")),
-        (Job::Trim, None) => (name, Some("TRIM support unknown")),
-        _ => (name, None),
-    };
+    let choice = |name| (name, refusal(job, name, facts.get(name)));
     let page_data = PoolPage {
         nav: nav(found, None, false),
         heading: heading(job),
@@ -510,4 +521,35 @@ pub(crate) fn schedules(
         frame,
     };
     page(StatusCode::OK, &page_data)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_pool_that_no_timer_can_name_has_no_form() {
+        let facts = Facts {
+            trims: true,
+            ..Facts::default()
+        };
+        for (pool, refused) in [("my pool", true), ("tank", false)] {
+            for action in add(pool, Some(&facts)) {
+                assert_eq!(action.reason.is_some(), refused, "{pool} {}", action.id);
+            }
+            // Debian's cron job works on both.
+            let schedule = Schedule {
+                work: Work::Scrub,
+                target: Target::Pool(pool.into()),
+                when: "@monthly".into(),
+                source: Source::File(CRON),
+                last: None,
+                next: None,
+                state: State::NoRecord,
+                errors: None,
+                missing: false,
+            };
+            assert_eq!(change(&schedule).is_none(), refused, "{pool}");
+        }
+    }
 }

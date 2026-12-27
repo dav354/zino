@@ -143,7 +143,7 @@ test("the menu works by keyboard, and says why a pool has no TRIM", async ({
   await page.keyboard.press("Tab");
   await page.keyboard.press("Enter");
   await expect(dialog.locator("option:disabled")).toHaveText(
-    "demo-backup: no disk supports TRIM",
+    "demo-backup: No disk of this pool supports TRIM.",
   );
   await dialog.getByLabel("Pool").selectOption("demo-media");
   await dialog.getByRole("button", { name: "Continue" }).click();
