@@ -87,6 +87,8 @@ pub const ARC_MAX: &str = "zfs_arc_max";
 pub const ARC_MIN: &str = "zfs_arc_min";
 /// The running module ignores a smaller maximum.
 pub const LEAST_ARC_MAX: u64 = 64 << 20;
+/// And a smaller minimum.
+const LEAST_ARC_MIN: u64 = 32 << 20;
 
 /// Names and values in Zino's file.
 pub type Lines = BTreeMap<String, String>;
@@ -468,23 +470,41 @@ impl ParameterPlan {
         }
     }
 
+    /// The limits of the ARC in use after [`Self::running`]. With each write of either parameter
+    /// ZFS looks at both, at the minimum first (`arc_tuning_update` of OpenZFS 2.3 and 2.4).
+    fn settled(&self) -> Limits {
+        let mut limits = self.limits;
+        let number = |value: &str| value.parse().unwrap_or(0);
+        let shown = |name| self.step(name).map_or(0, |step| number(step.current()));
+        let (mut min, mut max) = (shown(ARC_MIN), shown(ARC_MAX));
+        for step in self.running() {
+            let value = number(step.value.as_deref().unwrap_or_default());
+            match step.name.as_str() {
+                ARC_MIN => min = value,
+                ARC_MAX => max = value,
+                _ => continue,
+            }
+            if (LEAST_ARC_MIN..=limits.max).contains(&min) {
+                limits.min = min;
+            }
+            let fits = limits.memory.is_none_or(|memory| max < memory);
+            if max >= LEAST_ARC_MAX && max > limits.min && fits {
+                limits.max = max;
+            }
+        }
+        limits
+    }
+
     /// Whether the running module would ignore the value of `step` as a limit of the ARC. Some of
     /// these values count after a restart.
     pub fn ignored(&self, step: &Step) -> bool {
-        let value = step.value.as_deref().and_then(|value| value.parse().ok());
-        let Some(value) = value.filter(|value: &u64| *value != 0) else {
-            return false;
+        let used = match step.name.as_str() {
+            ARC_MAX => self.settled().max,
+            ARC_MIN => self.settled().min,
+            _ => return false,
         };
-        let asked = self.asked();
-        match step.name.as_str() {
-            ARC_MAX => {
-                value < LEAST_ARC_MAX
-                    || value < asked.min
-                    || asked.memory.is_some_and(|memory| value >= memory)
-            }
-            ARC_MIN => value > asked.max,
-            _ => false,
-        }
+        let value = step.value.as_deref().and_then(|value| value.parse().ok());
+        value.is_some_and(|value: u64| value != 0 && value != used)
     }
 
     /// Whether everything is as it was before.
@@ -641,6 +661,12 @@ mod tests {
         };
         assert!(signed.accepts("-10").is_ok() && signed.accepts("11").is_err());
         assert!(parameter("a", "-1", true).accepts("-2").is_ok());
+        let counter = Parameter {
+            range: Some((0, 10)),
+            ..parameter("a", "0", true)
+        };
+        assert_eq!(counter.kind(), Kind::Number { signed: false });
+        assert_eq!(parameter("a", "0", true).kind(), counter.kind());
     }
 
     #[test]
@@ -777,12 +803,28 @@ mod tests {
             let plan = plan(&changes).unwrap();
             plan.steps.iter().any(|step| plan.ignored(step))
         };
-        for max in [1, 63, 99, 2000, 9000] {
+        // Equal limits work only if the maximum was written first.
+        for max in [1, 63, 99, 100, 2000, 9000] {
             assert!(ignored(&[(ARC_MAX, max)]), "{max}");
         }
+        assert!(ignored(&[(ARC_MAX, 90), (ARC_MIN, 90)]));
+        assert!(!ignored(&[(ARC_MAX, 500), (ARC_MIN, 500)]));
+        assert!(!ignored(&[(ARC_MAX, 101)]) && !ignored(&[(ARC_MAX, 1999)]));
+        assert!(ignored(&[(ARC_MAX, 63), (ARC_MIN, 40)]));
+        assert!(!ignored(&[(ARC_MAX, 64), (ARC_MIN, 40)]));
+        assert!(ignored(&[(ARC_MIN, 31)]) && !ignored(&[(ARC_MIN, 32)]));
         assert!(!ignored(&[(ARC_MAX, 500)]) && !ignored(&[(ARC_MAX, 90), (ARC_MIN, 80)]));
         assert!(ignored(&[(ARC_MIN, 1001)]) && !ignored(&[(ARC_MIN, 1000)]));
         assert!(!ignored(&[("a", 1)]));
+
+        // It asks for a limit that ZFS did not take, and saving it changes nothing about that.
+        let mut module = module(None);
+        let max = &mut module.parameters.as_mut().unwrap()[7];
+        assert_eq!(max.name, ARC_MAX);
+        max.running = Some(size(9000));
+        let changes = Changes::from([(ARC_MAX.into(), Some(size(9000)))]);
+        let plan = ParameterPlan::inspect(&module, &changes).unwrap();
+        assert!(plan.running().is_empty() && plan.ignored(&plan.steps[0]));
     }
 
     #[test]

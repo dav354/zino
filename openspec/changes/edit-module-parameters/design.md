@@ -51,11 +51,11 @@ Only the section [Boot image](tasks.md) depends on these. ZFS as the root of Deb
 
 ## Changing a value
 
-The ARC limits are two fields for a size such as `4G`, in GiB without a unit, or a share of the memory that ZFS sees, such as `50%`; an empty one takes Zino's line away. ZFS knows only bytes, so Zino converts a percentage once, rounded down to whole MiB, when it goes into the draft, and nothing follows a later change of the memory. Every other parameter opens a dialog with one field and the sentence "A wrong value can slow the host down or keep it from starting." Changes collect in a draft on the page, so that several need one build. **Reset** removes Zino's line; the value of another file or the default then counts after a restart.
+The ARC limits are two fields for a size such as `4G`, in GiB without a unit, or a share of the memory that ZFS sees, such as `50%`; an empty one takes Zino's line away. ZFS knows only bytes, so Zino converts a percentage once, rounded down to whole MiB, when it goes into the draft, and nothing follows a later change of the memory. Every other parameter opens a dialog with one field and the sentence "A wrong value can slow the host down or keep it from starting." Changes collect in a draft on the page, so that several need one build. The page lists the draft, and each change can leave it alone. **Reset** removes Zino's line; the value of another file or the default then counts after a restart. Saving the ARC limits exactly as the form shows them saves those that only run, or that are only saved.
 
 Zino warns in the form and again in the review, and the operator may continue:
 
-- An ARC maximum below 64 MiB, below the minimum or above the host's memory: ZFS ignores it while it runs. Only for 64 MiB does the warning also say what follows a restart, because only that was measured.
+- An ARC maximum below 64 MiB, not above the minimum in use or not below the host's memory, or an ARC minimum below 32 MiB or above the maximum in use: ZFS ignores it while it runs. These are the rules of `arc_tuning_update`, which is the same in the sources of OpenZFS 2.3 and 2.4. Only for 64 MiB does the warning also say what follows a restart, because only that was measured.
 - A later file or the kernel command line sets the parameter: the saved value will not count after a restart. The warning names that source.
 - Zino cannot tell which source wins.
 

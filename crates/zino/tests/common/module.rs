@@ -165,15 +165,22 @@ impl Module {
                 words.map(mark).collect::<Vec<_>>().join(" ")
             }
         };
-        let [min, max, memory] = &mut self.limits;
-        // As the guests showed: zero changes nothing, and neither does a limit out of place.
-        match (name, value.parse().unwrap_or(0)) {
-            (_, 0) => {}
-            (ARC_MAX, new) if new >= 64 << 20 && new >= *min && new < *memory => *max = new,
-            (ARC_MIN, new) if new >= 32 << 20 && new <= *max => *min = new,
-            _ => {}
+        let taken = places.set(name, &shown).is_ok();
+        if [ARC_MIN, ARC_MAX].contains(&name) {
+            // As `arc_tuning_update` of OpenZFS: each write looks at both, at the minimum first.
+            let asked = |name| fs::read_to_string(self.parameter(name)).ok();
+            let asked = [ARC_MIN, ARC_MAX].map(asked);
+            let asked = asked.map(|text| text.and_then(|text| text.trim().parse().ok()));
+            let [min, max, memory] = &mut self.limits;
+            if let Some(new) = asked[0].filter(|new| (32 << 20..=*max).contains(new)) {
+                *min = new;
+            }
+            let fits = |new: &u64| (64 << 20..*memory).contains(new) && new > min;
+            if let Some(new) = asked[1].filter(fits) {
+                *max = new;
+            }
         }
-        places.set(name, &shown).is_ok()
+        taken
     }
 }
 

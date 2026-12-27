@@ -478,9 +478,11 @@ fn doubtful(plan: &ParameterPlan) -> Vec<String> {
             let memory = memory.map_or_else(String::new, |size| format!(" ({size})"));
             let mut warning = match name.as_str() {
                 ARC_MAX => format!(
-                    "ZFS ignores this {name} while it runs: it must have at least 64 MiB, not less than the minimum, and less than the memory of the host{memory}."
+                    "ZFS ignores this {name} while it runs: it must have at least 64 MiB, more than the minimum in use, and less than the memory of the host{memory}."
                 ),
-                _ => format!("ZFS ignores this {name} while it runs: it is above the maximum."),
+                _ => format!(
+                    "ZFS ignores this {name} while it runs: it must have at least 32 MiB and not more than the maximum in use."
+                ),
             };
             // Measured. What ZFS does with the other ones at its start is not known.
             if name == ARC_MAX && step.value == Some(LEAST_ARC_MAX.to_string()) {
