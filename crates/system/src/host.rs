@@ -13,7 +13,7 @@ use std::process::Stdio;
 use std::time::Duration;
 
 use rustix::io::Errno;
-use rustix::process::{Pid, Resource, Rlimit, Signal};
+use rustix::process::{DumpableBehavior, Pid, Resource, Rlimit, Signal};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command;
 
@@ -102,6 +102,8 @@ pub fn keep_out_of_core_dumps() {
     };
     // Lowering a limit is always allowed.
     let _ = rustix::process::setrlimit(Resource::Core, none);
+    // The limit does not hold for a program in `core_pattern`, such as systemd-coredump.
+    let _ = rustix::process::set_dumpable_behavior(DumpableBehavior::NotDumpable);
 }
 
 /// Runs the verified CLI queries as the current, unprivileged user (ADR 0004).
@@ -595,6 +597,23 @@ mod tests {
     use std::fs::Permissions;
     use std::os::fd::AsFd;
     use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn a_crash_leaves_no_memory_behind() {
+        keep_out_of_core_dumps();
+        assert_eq!(
+            rustix::process::getrlimit(Resource::Core).maximum,
+            Some(0),
+            "for a file"
+        );
+        let dumpable = rustix::process::dumpable_behavior().unwrap();
+        assert_eq!(dumpable, DumpableBehavior::NotDumpable, "for a program");
+        // The kernel gives these files to root now, but the process may still follow its own.
+        let here = File::open("/").unwrap();
+        let path = format!("/proc/self/fd/{}", here.as_raw_fd());
+        assert!(std::fs::read_dir(path).is_ok());
+        assert!(std::fs::read_to_string("/proc/self/mounts").is_ok());
+    }
 
     #[test]
     fn the_dataset_at_the_root_is_found_whatever_its_mountpoint_says() {
