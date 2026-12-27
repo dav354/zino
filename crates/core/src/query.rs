@@ -376,7 +376,9 @@ impl Query {
                 "-jp",
                 "-t",
                 "filesystem,volume",
-                "org.debian:periodic-scrub,org.debian:periodic-trim,com.sun:auto-snapshot",
+                "org.debian:periodic-scrub,org.debian:periodic-trim,com.sun:auto-snapshot,\
+                 com.sun:auto-snapshot:frequent,com.sun:auto-snapshot:hourly,com.sun:auto-snapshot:daily,\
+                 com.sun:auto-snapshot:weekly,com.sun:auto-snapshot:monthly",
             ],
             Self::Calendar(calendar) => {
                 return vec!["calendar", "--iterations=3", "--", calendar.as_str()];

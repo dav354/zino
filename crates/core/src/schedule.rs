@@ -25,12 +25,17 @@ pub const SANOID: &str = "/etc/sanoid/sanoid.conf";
 /// The settings that count where the other file has none.
 pub const SANOID_DEFAULTS: &str = "/usr/share/sanoid/sanoid.defaults.conf";
 pub const SMARTD: &str = "/etc/smartd.conf";
-const AUTO_SNAPSHOT: [(&str, &str); 5] = [
-    ("/etc/cron.d/zfs-auto-snapshot", "every 15 minutes"),
-    ("/etc/cron.hourly/zfs-auto-snapshot", "hourly"),
-    ("/etc/cron.daily/zfs-auto-snapshot", "daily"),
-    ("/etc/cron.weekly/zfs-auto-snapshot", "weekly"),
-    ("/etc/cron.monthly/zfs-auto-snapshot", "monthly"),
+/// The files of `zfs-auto-snapshot`, when each runs, and the label that it gives.
+const AUTO_SNAPSHOT: [(&str, &str, &str); 5] = [
+    (
+        "/etc/cron.d/zfs-auto-snapshot",
+        "every 15 minutes",
+        "frequent",
+    ),
+    ("/etc/cron.hourly/zfs-auto-snapshot", "hourly", "hourly"),
+    ("/etc/cron.daily/zfs-auto-snapshot", "daily", "daily"),
+    ("/etc/cron.weekly/zfs-auto-snapshot", "weekly", "weekly"),
+    ("/etc/cron.monthly/zfs-auto-snapshot", "monthly", "monthly"),
 ];
 const AUTO: &str = "com.sun:auto-snapshot";
 pub const DAY: u64 = 24 * 60 * 60;
@@ -38,7 +43,9 @@ pub const DAY: u64 = 24 * 60 * 60;
 /// Every file that can hold a schedule.
 pub fn paths() -> impl Iterator<Item = &'static str> {
     let fixed = [CRON, SANOID, SANOID_DEFAULTS, SMARTD];
-    fixed.into_iter().chain(AUTO_SNAPSHOT.map(|(path, _)| path))
+    fixed
+        .into_iter()
+        .chain(AUTO_SNAPSHOT.map(|(path, ..)| path))
 }
 
 /// The files of [`paths`] that exist.
@@ -548,9 +555,14 @@ fn schedules(
         }
     }
 
-    for (path, when) in AUTO_SNAPSHOT {
+    for (path, when, label) in AUTO_SNAPSHOT {
         if file(path).filter(|_| cron_runs).is_some() {
-            let off = |values: &BTreeMap<_, _>| values.get(AUTO).is_some_and(|v| v == "false");
+            // One of the two is enough to leave a dataset out, in any case of letters.
+            let names = [AUTO.to_owned(), format!("{AUTO}:{label}")];
+            let off = |values: &BTreeMap<String, String>| {
+                let mut values = names.iter().filter_map(|name| values.get(name));
+                values.any(|value| value.to_ascii_lowercase().contains("false"))
+            };
             let without = properties.iter().filter(|(_, values)| off(values));
             let without = without.map(|(name, _)| name.clone()).collect();
             let target = Target::Datasets { without };
@@ -819,6 +831,37 @@ mod tests {
             (found.state, found.when.as_str()),
             (State::Stopped, "monthly")
         );
+    }
+
+    #[test]
+    fn a_label_leaves_a_dataset_out_of_its_own_job_only() {
+        let auto = |name: &str, value: &str| json!({ "properties": { name: { "value": value }, "x": { "value": "-" } } });
+        let properties = json!({ "datasets": {
+            "a": auto("com.sun:auto-snapshot:daily", "False"),
+            "b": auto("com.sun:auto-snapshot", "false"),
+            "c": auto("com.sun:auto-snapshot:daily", "true"),
+        } });
+        let cron = "Id=cron.service\nActiveState=active\n";
+        let runs = [cron, "[]", &properties.to_string()].map(success);
+        let files = ["/etc/cron.hourly", "/etc/cron.daily"].map(|dir| {
+            AUTO_SNAPSHOT
+                .iter()
+                .find(|(path, ..)| path.starts_with(dir))
+        });
+        let files = files.map(|file| (file.unwrap().0, Ok(String::new())));
+        let present = Present {
+            pools: Ok(BTreeSet::new()),
+            datasets: None,
+            healthy: BTreeSet::new(),
+        };
+        let none = Ok(Vec::new());
+        let found = schedules(runs.each_ref(), &files.into(), &none, &present, NOW);
+        let covered = |when: &str| {
+            let one = found.schedules.iter().find(|s| s.when == when).unwrap();
+            ["a", "b", "c"].map(|dataset| one.covers(dataset))
+        };
+        assert_eq!(covered("hourly"), [true, false, true]);
+        assert_eq!(covered("daily"), [false, false, true]);
     }
 
     #[test]

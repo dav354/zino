@@ -61,7 +61,7 @@ probe units alice systemctl show --all --no-pager --timestamp=unix "--property=$
     '*.timer' 'zfs-scrub@*.service' 'zfs-trim@*.service' sanoid.service cron.service smartmontools.service
 probe times alice systemctl list-timers --all --no-pager --output=json
 probe properties alice zfs get -jp -t filesystem,volume \
-    org.debian:periodic-scrub,org.debian:periodic-trim,com.sun:auto-snapshot
+    org.debian:periodic-scrub,org.debian:periodic-trim,com.sun:auto-snapshot,com.sun:auto-snapshot:frequent,com.sun:auto-snapshot:hourly,com.sun:auto-snapshot:daily,com.sun:auto-snapshot:weekly,com.sun:auto-snapshot:monthly
 : >files
 # shellcheck disable=SC2016 # jq expands them
 for path in /etc/cron.d/zfsutils-linux /etc/cron.d/zfs-auto-snapshot /etc/cron.{hourly,daily,weekly,monthly}/zfs-auto-snapshot \

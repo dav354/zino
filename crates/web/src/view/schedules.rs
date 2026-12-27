@@ -64,11 +64,7 @@ pub(crate) fn verdict(schedule: &Schedule) -> Verdict {
         State::Paused => ("paused", "warn", "the last run has not finished"),
         State::Cancelled => ("cancelled", "warn", "the last run has not finished"),
         State::FoundErrors => ("", "bad", ""),
-        State::Unproven => (
-            "unknown",
-            "muted",
-            "nothing tells how the last run ended",
-        ),
+        State::Unproven => ("unknown", "muted", "nothing tells how the last run ended"),
         State::Late => ("late", "warn", "the last date passed without a run"),
         State::Skipped => ("skipped", "warn", "systemd did not start it"),
         State::Waiting => ("not run yet", "muted", ""),
