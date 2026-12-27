@@ -317,6 +317,33 @@ async fn the_result_and_the_task_name_the_old_and_the_new_schedule() {
 }
 
 #[tokio::test]
+async fn a_pool_that_nothing_scrubs_gets_a_suggestion() {
+    let site = Site::open().await;
+    let field = async |work: &str, pool: &str| {
+        let form = format!("/schedules/timer?work={work}&pool={pool}");
+        let (_, page) = site.get(&form).await;
+        let field = page.split(r#"name="when""#).nth(1).unwrap();
+        let value = field.split('"').nth(1).unwrap().to_owned();
+        (value, page.contains("The time below is a suggestion."))
+    };
+    let (_, page) = review(&site, "scrub", "demo-backup", "off").await;
+    apply(&site, &page).await;
+    let monthly = "*-*-01 02:30".to_owned();
+    assert_eq!(field("scrub", "demo-backup").await, (monthly, true));
+    // Neither TRIM nor a pool that something scrubs gets one.
+    let cron = field("scrub", "demo-media").await;
+    assert_eq!(cron, ("cron".into(), false));
+    let (_, page) = review(&site, "trim", "demo-media", "off").await;
+    apply(&site, &page).await;
+    assert_eq!(field("trim", "demo-media").await, ("off".into(), false));
+    // Nor one whose schedules could not all be read.
+    tokio::time::sleep(Duration::from_millis(2100)).await;
+    site.nas.silence(Query::ScheduleTimes);
+    let unsure = field("scrub", "demo-backup").await;
+    assert_eq!(unsure, ("off".into(), false));
+}
+
+#[tokio::test]
 async fn a_new_pool_can_be_chosen_at_once() {
     let site = Site::open().await;
     site.get("/schedules").await;

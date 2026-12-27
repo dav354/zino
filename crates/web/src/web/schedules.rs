@@ -22,7 +22,7 @@ use zino_core::calendar::{Calendar, Dates};
 use zino_core::query::{Query, Runner};
 use zino_core::reason::Reason;
 use zino_core::schedule::timer::{
-    self, INTERVALS, Interval, Job, Own, Readings, Step, TimerPlan, Wanted,
+    self, Found, INTERVALS, Interval, Job, Own, Readings, Step, TimerPlan, Wanted,
 };
 use zino_core::schedule::{DAY, Schedules, Source};
 use zino_helper::Payload;
@@ -70,6 +70,8 @@ impl<R: Runner, V: Verifier> Ask<'_, R, V> {
                 return self.refuse(outcome(self.job, self.pool), &problem).await;
             }
         };
+        let suggested = typed.is_none() && self.unscrubbed(&found).await;
+        let typed = typed.or(suggested.then_some(view::MONTHLY));
         let current = found.current(self.job);
         let runs = match typed.or(current.as_ref().map(flow::text)) {
             // The refusal says what is wrong with the text.
@@ -80,10 +82,27 @@ impl<R: Runner, V: Verifier> Ask<'_, R, V> {
         let visit = &self.session.visit;
         self.app
             .form(visit, place, refusal, |all, frame, status, problem| {
-                let form = TimerForm::new(self.job, self.pool, &found, typed, runs, problem);
+                let mut form = TimerForm::new(self.job, self.pool, &found, typed, runs, problem);
+                if suggested {
+                    let note = "Nothing scrubs this pool yet. The time below is a suggestion.";
+                    form.notes.push(note.into());
+                }
                 view::timer(all, frame, status, form)
             })
             .await
+    }
+
+    /// Whether this is about scrubs and certainly nothing scrubs the pool, so that the form can
+    /// suggest a time.
+    async fn unscrubbed(&self, found: &Found) -> bool {
+        let off = found.current(self.job) == Some(Wanted::Off) && found.own != Own::Foreign;
+        if self.job != Job::Scrub || found.guid.is_none() || !off {
+            return false;
+        }
+        let all = self.app.schedules(&*self.app.read().await).await;
+        let work = self.job.work();
+        let mut others = all.schedules.iter();
+        all.gaps.is_empty() && !others.any(|s| s.work == work && s.maintains(self.pool))
     }
 
     /// The next runs of what someone typed.

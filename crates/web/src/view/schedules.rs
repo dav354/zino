@@ -333,6 +333,8 @@ fn names(found: &Discovery) -> impl Iterator<Item = &str> {
 /// Where the form asks for the runs of what is typed.
 const RUNS_AT: &str = "/schedules/timer/runs";
 
+pub(crate) const MONTHLY: &str = "*-*-01 02:30";
+
 /// Texts that fill the field, their labels and the full form that systemd gives them.
 fn presets(job: Job) -> [(&'static str, &'static str, &'static str); 3] {
     let (cron, full) = match job {
@@ -341,7 +343,7 @@ fn presets(job: Job) -> [(&'static str, &'static str, &'static str); 3] {
     };
     [
         ("Sat 03:00", "Weekly", "Sat *-*-* 03:00:00"),
-        ("*-*-01 02:30", "Monthly", "*-*-01 02:30:00"),
+        (MONTHLY, "Monthly", "*-*-01 02:30:00"),
         (cron, "Like Debian's cron job", full),
     ]
 }
@@ -375,7 +377,7 @@ pub(crate) struct TimerForm {
     time: TimeField,
     /// What the field takes beside a time.
     words: String,
-    notes: Vec<String>,
+    pub(crate) notes: Vec<String>,
     problem: Option<field::Problem>,
 }
 
