@@ -58,6 +58,16 @@ The explorer SHALL set scrub and TRIM of a pool to off or to a time in the calen
 - **WHEN** no disk of a pool supports TRIM
 - **THEN** the menu **Add schedule** still names it, without a link and with that reason
 
+#### Scenario: Nothing scrubs the pool
+
+- **WHEN** an operator adds a scrub for a pool without any
+- **THEN** the form starts with the monthly time and says that it is a suggestion
+
+#### Scenario: Unclear state
+
+- **WHEN** two schedules work on the pool, or a timer is half on
+- **THEN** the form says so and chooses nothing
+
 #### Scenario: Free time
 
 - **WHEN** an operator enters `Sat 03:00` for `tank`
@@ -202,6 +212,16 @@ The explorer SHALL show the last run, next run and state of each schedule and SH
 
 - **WHEN** sanoid could not take a due snapshot but its unit succeeded
 - **THEN** the schedule shows as failed one hour after the snapshot was due
+
+#### Scenario: Scrub not finished
+
+- **WHEN** a scheduled scrub is paused or cancelled, or finds errors, and its unit ends well
+- **THEN** the schedule shows paused, cancelled or the number of errors, and unknown once a later scan replaced it in the pool
+
+#### Scenario: Host does not answer
+
+- **WHEN** a reading of the schedules takes longer than two seconds
+- **THEN** the page shows the last one and says so
 
 #### Scenario: Pool not imported
 

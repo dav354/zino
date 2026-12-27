@@ -82,13 +82,14 @@ The form has one text field for a calendar expression of systemd. A list of pres
 
 ## What a run shows
 
-| State       | When                                                                                                                                            |
-| ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| **OK**      | Scrub and TRIM: the unit succeeded and has a start time. Self-test: the disk's log says so. Snapshots: the newest of each kind is young enough. |
-| **Failed**  | The unit failed, the disk's log names an error, or a snapshot is overdue. The reason comes from the journal.                                    |
-| **Late**    | The host was off or the pool not imported. The timer catches up at the next start; until then the page shows the date missed.                   |
-| **Skipped** | systemd did not start the unit, for example a scrub on battery power.                                                                           |
-| **Unknown** | After a reboot systemd forgets results and calls every unit successful. Without journal access Zino says so instead of assuming success.        |
+| State                                   | When                                                                                                                                                                                                                                           |
+| --------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **OK**                                  | Scrub and TRIM: the unit succeeded, has a start time, and the pool records the same scan as finished without errors. Self-test: the disk's log says so. Snapshots: the newest of each kind is young enough.                                    |
+| **Failed**                              | The unit failed, the disk's log names an error, or a snapshot is overdue. The reason comes from the journal.                                                                                                                                   |
+| **Paused**, **cancelled**, **N errors** | `zpool scrub -w` ends well in all three cases, so the last scan of the pool decides.                                                                                                                                                           |
+| **Late**                                | The host was off or the pool not imported. The timer catches up at the next start; until then the page shows the date missed.                                                                                                                  |
+| **Skipped**                             | systemd did not start the unit, for example a scrub on battery power.                                                                                                                                                                          |
+| **Unknown**                             | After a reboot systemd forgets results and calls every unit successful. Without journal access Zino says so instead of assuming success. The same if a later scan replaced the result in the pool, or if the other timer of the pool ran last. |
 
 A snapshot is overdue one hour after its kind was due. A dataset created since then is not.
 
@@ -104,7 +105,7 @@ Snapshots use UTC, in their names and for when a day ends. Names then stay uniqu
 - Any timer that starts `zfs-scrub@POOL` or `zfs-trim@POOL`, whatever its name.
 - `/etc/sanoid/sanoid.conf`, by its sections and `recursive`, with the counts resolved in the order of sanoid's own `init`: packaged defaults, `template_default`, the templates in their order, the section. `recursive` in a template and a comment after a value do not count as one would expect. If anything in the file is unusual, Zino names the file instead of the counts.
 - For a scrub or TRIM by cron the last run is the one that the pool records, whoever started it.
-- `zfs-auto-snapshot`, by its cron files and `com.sun:auto-snapshot`.
+- `zfs-auto-snapshot`, by its cron files and `com.sun:auto-snapshot`, also with the label of a job.
 - `smartd`, if it runs and a line of `/etc/smartd.conf` up to the first `DEVICESCAN` has `-s`; it ignores the rest. Zino shows the line and does not match it to disks.
 
 They appear as **External** with their source and without controls. A second schedule for the same work is allowed after a warning that names both. For two instances of sanoid the warning is stronger, as measured: both delete each other's snapshots, so the shorter retention wins. Jobs in other scripts stay invisible, and the page does not claim otherwise.
