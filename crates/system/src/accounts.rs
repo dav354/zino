@@ -94,10 +94,15 @@ impl Entry {
         }
         let groups = self.groups()?;
         let member = |name| group(name).is_some_and(|gid| groups.contains(&gid));
-        if member(ADMINISTRATORS) {
+        self.role_of_member(member(ADMINISTRATORS), member(VIEWERS))
+    }
+
+    /// Without a login shell, `sudo` is of no use on the host, so it is none here either.
+    fn role_of_member(&self, administrator: bool, viewer: bool) -> Option<Role> {
+        if administrator && !self.is_service() {
             Some(Role::Administrator)
         } else {
-            member(VIEWERS).then_some(Role::Viewer)
+            viewer.then_some(Role::Viewer)
         }
     }
 
@@ -207,6 +212,34 @@ mod tests {
         }
     }
 
+    fn with_shell(shell: &str) -> Entry {
+        Entry {
+            account: Account {
+                uid: 7,
+                name: "zino".into(),
+            },
+            group: 7,
+            shell: shell.into(),
+        }
+    }
+
+    #[test]
+    fn an_account_without_a_login_shell_never_administers() {
+        let (administrator, viewer) = (Some(Role::Administrator), Some(Role::Viewer));
+        for (shell, sudo, viewers, role) in [
+            ("/bin/bash", true, false, administrator),
+            ("/bin/bash", true, true, administrator),
+            ("/bin/bash", false, true, viewer),
+            ("/bin/bash", false, false, None),
+            ("/usr/sbin/nologin", true, false, None),
+            ("/bin/false", true, true, viewer),
+            ("/usr/sbin/nologin", false, true, viewer),
+        ] {
+            let found = with_shell(shell).role_of_member(sudo, viewers);
+            assert_eq!(found, role, "{shell} {sudo} {viewers}");
+        }
+    }
+
     #[test]
     fn an_account_without_a_login_shell_runs_a_service() {
         for (shell, service) in [
@@ -217,15 +250,7 @@ mod tests {
             // An empty shell means /bin/sh.
             ("", false),
         ] {
-            let entry = Entry {
-                account: Account {
-                    uid: 7,
-                    name: "zino".into(),
-                },
-                group: 7,
-                shell: shell.into(),
-            };
-            assert_eq!(entry.is_service(), service, "{shell:?}");
+            assert_eq!(with_shell(shell).is_service(), service, "{shell:?}");
         }
     }
 

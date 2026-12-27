@@ -56,6 +56,11 @@ A helper that root started with `--user NAME` for an account without a login she
 - **WHEN** `root`, a member of `sudo` or a member of `zino-viewer` gives the right password
 - **THEN** the answer names an administrator for the first two and a viewer for the third, by the groups at that moment
 
+#### Scenario: No login shell
+
+- **WHEN** a member of `sudo` with the shell `nologin` or `false` gives the right password
+- **THEN** it is refused, unless the account is also in `zino-viewer`, which makes it a viewer
+
 #### Scenario: Refusals look alike
 
 - **WHEN** the password is wrong, the account is unknown, locked, expired or without a role, or it is the service account

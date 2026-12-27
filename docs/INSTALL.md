@@ -18,7 +18,7 @@ Zino listens on `127.0.0.1:8080` only. From another computer, open a tunnel and 
 ssh -L 8080:127.0.0.1:8080 HOST
 ```
 
-Sign in with a Linux account of the host and its password. `root` and members of `sudo` may do everything the helper may. Members of `zino-viewer` only look: `usermod -aG zino-viewer NAME`. Everybody else is refused.
+Sign in with a Linux account of the host and its password. `root` and members of `sudo` may do everything the helper may. Members of `zino-viewer` only look: `usermod -aG zino-viewer NAME`. Everybody else is refused. An account without a login shell, such as `nologin`, never gets the rights of `sudo` here.
 
 ## Allow changes
 
