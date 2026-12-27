@@ -570,4 +570,16 @@ mod tests {
         );
         fs::remove_dir_all(&base).unwrap();
     }
+
+    #[test]
+    fn only_a_failure_with_parts_names_them() {
+        let payload = |failure| Response::from(Err(failure)).payload;
+        assert_eq!(payload(Reason::Stale.into()), Payload::None);
+        let refused = vec!["a".to_owned()];
+        let failure = Failure {
+            reason: Reason::Stale,
+            refused: refused.clone(),
+        };
+        assert_eq!(payload(failure), Payload::Refused(refused));
+    }
 }

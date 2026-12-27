@@ -427,3 +427,19 @@ fn a_key_in_use_names_the_commands_that_free_it() {
     let commands = "`umount tank/media/photos/old`, `zfs unmount tank/media/photos/b`, `zfs unmount 'tank/my clone'`, `zfs unmount tank/media/photos`.";
     assert!(why.ends_with(commands), "{why}");
 }
+
+#[test]
+fn only_changes_of_snapshots_leave_the_live_dataset_alone() {
+    let snapshots = DestructiveAction::Snapshots {
+        name: "tank/a@b".into(),
+        recursive: true,
+    };
+    let selection = DestructiveAction::Selection("tank/a@b,c".into());
+    assert!(snapshots.only_snapshots() && selection.only_snapshots());
+    for live in [
+        DestructiveAction::Dataset("tank/a".into()),
+        DestructiveAction::Rollback("tank/a@b".into()),
+    ] {
+        assert!(!live.only_snapshots(), "{live:?}");
+    }
+}

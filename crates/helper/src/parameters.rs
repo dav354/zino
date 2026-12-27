@@ -290,3 +290,73 @@ pub(super) async fn parameters(
         ParameterOp::Change(plan) => change(root, &plan, caller).await.into(),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::fs::symlink;
+    use std::path::PathBuf;
+
+    use rustix::fs::{CWD, FileType};
+
+    use super::*;
+    use crate::WriteLock;
+
+    /// An empty directory for the parameters and one for the configuration.
+    fn directories(name: &str) -> (PathBuf, [PathBuf; 2]) {
+        let base = std::env::temp_dir().join(format!("zino-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let parts = ["parameters", "modprobe.d"].map(|part| base.join(part));
+        for part in &parts {
+            std::fs::create_dir_all(part).unwrap();
+            let mode = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+            std::fs::set_permissions(part, mode).unwrap();
+        }
+        (base, parts)
+    }
+
+    fn open_as_owner(parameters: &Path, configuration: &Path) -> Result<Places, Reason> {
+        let owner = rustix::process::geteuid().as_raw();
+        Places::open(parameters, configuration, owner)
+    }
+
+    #[test]
+    fn only_real_directories_are_opened() {
+        let (base, [parameters, configuration]) = directories("places");
+        assert!(open_as_owner(&parameters, &configuration).is_ok());
+        let (link, file) = (base.join("link"), base.join("file"));
+        symlink(&configuration, &link).unwrap();
+        std::fs::write(&file, "").unwrap();
+        for other in [&link, &file] {
+            let result = open_as_owner(&parameters, other).err();
+            assert_eq!(result, Some(Reason::UnsafeConfiguration), "{other:?}");
+            let result = open_as_owner(other, &configuration).err();
+            assert_eq!(result, Some(Reason::StatusFailed), "{other:?}");
+        }
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_value_is_written_whole_or_not_at_all() {
+        let (base, [parameters, configuration]) = directories("values");
+        let places = open_as_owner(&parameters, &configuration).unwrap();
+        // The kernel shows up to a page.
+        let longest = "x".repeat(4096);
+        std::fs::write(parameters.join("a"), &longest).unwrap();
+        assert_eq!(places.shown(c"a").unwrap().text, Some(longest));
+
+        let lock = WriteLock::alone().acquire().ok().unwrap();
+        assert!(write(&places, "a".into(), "5".into(), &lock).await);
+        assert_eq!(std::fs::read_to_string(parameters.join("a")).unwrap(), "5");
+        assert!(!write(&places, "b".into(), "5".into(), &lock).await);
+
+        // A pipe does not hold up the helper, and one that is full takes only a part.
+        let pipe = parameters.join("pipe");
+        rustix::fs::mknodat(CWD, &pipe, FileType::Fifo, Mode::RUSR | Mode::WUSR, 0).unwrap();
+        assert_eq!(places.shown(c"pipe").unwrap().text, Some(String::new()));
+        assert!(places.set("pipe", "5").is_err(), "nobody reads it");
+        let _reader = open(&places.0.parameters, c"pipe", OFlags::RDONLY, 0).unwrap();
+        let error = places.set("pipe", &"x".repeat(2 << 20)).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::WriteZero);
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+}

@@ -398,6 +398,22 @@ async fn a_refused_value_brings_everything_back() {
 }
 
 #[tokio::test]
+async fn only_a_value_that_the_module_shows_counts_as_taken() {
+    let served = serve(host(), allowed(), false);
+    served.with(|host| host.deaf = vec![TIMEOUT]);
+    let plan = served.plan(&[(TIMEOUT, Some("10"))]);
+    let refused = vec!["zfs_txg_timeout=10".to_owned()];
+    let answer = served.apply(&plan).await;
+    assert_eq!(answer, (Some(Reason::ParametersRefused), refused.clone()));
+    assert_eq!(served.with(|host| host.own()), None);
+
+    // Its file is not touched on the way, so `modprobe` answers only before and at the end.
+    served.with(|host| *host.fails.borrow_mut() = [false, true].into());
+    let answer = served.apply(&plan).await;
+    assert_eq!(answer, (Some(Reason::ParametersNotRestored), refused));
+}
+
+#[tokio::test]
 async fn a_running_word_that_cannot_be_saved_still_returns() {
     let served = serve(host(), allowed(), false);
     served.with(|host| host.refused = vec![(TASKQ, "nonsense")]);

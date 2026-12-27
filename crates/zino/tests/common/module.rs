@@ -20,6 +20,8 @@ pub struct Module {
     dir: PathBuf,
     /// Names with a value that the module refuses.
     pub refused: Vec<(&'static str, &'static str)>,
+    /// Names whose value the module takes without using it.
+    pub deaf: Vec<&'static str>,
     /// Names whose next value takes this long.
     pub late: BTreeMap<String, Duration>,
     /// Limits of the ARC in use and the memory.
@@ -53,6 +55,7 @@ impl Module {
         Self {
             dir,
             refused: Vec::new(),
+            deaf: Vec::new(),
             late: BTreeMap::new(),
             limits: [100 << 20, 1000 << 20, 4000 << 20],
             mounts: Ok("/dev/sda1 / ext4 rw 0 0\n".into()),
@@ -152,6 +155,9 @@ impl Module {
     pub fn set(&mut self, places: &Places, name: &str, value: &str) -> bool {
         if self.refused.contains(&(name, value)) {
             return false;
+        }
+        if self.deaf.contains(&name) {
+            return true;
         }
         let shown = self.running(name);
         let shown = match shown.contains('[') {

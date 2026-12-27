@@ -599,4 +599,17 @@ mod tests {
         }
         assert!(outcomes.contains(&true) && outcomes.contains(&false));
     }
+
+    #[test]
+    fn a_question_writes_nothing_and_every_request_names_its_person() {
+        let parameters = ParameterRequest::new(ParameterOp::MayChange);
+        let schedules = ScheduleRequest::new(ScheduleOp::MayChange);
+        assert!(!parameters.writes() && !schedules.writes());
+        let ada = Some("ada".to_owned());
+        assert_eq!(parameters.by("ada").person, ada);
+        assert_eq!(schedules.by("ada").person, ada);
+        assert_eq!(ShareRequest::new(ShareOp::Scope).by("ada").person, ada);
+        assert_eq!(DatasetRequest::scope().by("ada").person, ada);
+        assert_eq!(Request::hello().by("ada").person, ada);
+    }
 }

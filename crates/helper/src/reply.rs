@@ -334,4 +334,19 @@ mod tests {
         assert_eq!(scope.client_timeout(), super::super::socket::CLIENT_TIMEOUT);
         assert_eq!(change.client_timeout(), super::super::socket::WRITE_TIMEOUT);
     }
+
+    #[test]
+    fn a_person_without_a_valid_name_does_not_sign_in() {
+        let request = SignInRequest::new("ada".into(), "secret".to_owned().into());
+        let person = |name: &str| {
+            Response::done(Payload::Person(Person {
+                name: name.into(),
+                role: zino_core::accounts::Role::Viewer,
+            }))
+        };
+        assert!(matches!(request.evidence(person("ada")), Some(Some(_))));
+        for name in ["", "a\nb"] {
+            assert_eq!(request.evidence(person(name)), None, "{name:?}");
+        }
+    }
 }
