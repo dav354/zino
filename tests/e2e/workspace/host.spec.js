@@ -28,6 +28,29 @@ test("the search narrows every parameter while typing", async ({ page }) => {
   await expect(page.locator(rows)).toHaveCount(362);
 });
 
+test("the server finds the rows that the script finds", async ({ page }) => {
+  const names = () =>
+    page
+      .locator('[data-section="parameters"] [data-found="true"]')
+      .evaluateAll((rows) => rows.map((row) => row.dataset.parameter));
+  for (const text of [
+    "after a restart",
+    "restart arc",
+    "zfs_arc_max",
+    "zfs.conf 10",
+    "fastest scalar",
+    "MAXIMUM size",
+    "ignored",
+    "change",
+  ]) {
+    await page.goto(`/host?search=${encodeURIComponent(text)}`);
+    const server = await names();
+    await page.goto("/host");
+    await page.getByRole("searchbox").fill(text);
+    expect(await names(), text).toEqual(server);
+  }
+});
+
 test("typing a letter filters the whole list without a noticeable wait", async ({
   page,
 }) => {

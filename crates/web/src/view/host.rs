@@ -102,8 +102,9 @@ impl Row {
         let text = [&row.name, &row.running, &row.others, &row.saved];
         let text = text.into_iter().chain([&row.source, &row.meaning]);
         let text = text.map(|part| part.to_lowercase());
+        let later = if row.pending { "after a restart" } else { "" };
         let text = text
-            .chain([row.effect.into()])
+            .chain([row.effect.into(), later.into()])
             .collect::<Vec<_>>()
             .join(" ");
         let search = search.to_lowercase();
@@ -362,6 +363,29 @@ pub(crate) fn arc(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use zino_core::parameter::Saved;
+
+    #[test]
+    fn the_search_finds_what_the_page_shows() {
+        let parameter = Parameter {
+            name: "zfs_arc_max".into(),
+            running: Some("0".into()),
+            changeable: true,
+            range: None,
+            meaning: Some("Maximum ARC size".into()),
+            saved: Some(Saved {
+                value: "5".into(),
+                source: None,
+            }),
+        };
+        let found = |search| Row::new(&parameter, search).found;
+        assert!(found("after a restart") && found("unclear maximum") && !found("ignored"));
+        let settled = Parameter {
+            running: Some("5".into()),
+            ..parameter.clone()
+        };
+        assert!(!Row::new(&settled, "after a restart").found);
+    }
 
     #[test]
     fn a_limit_that_zfs_does_not_use_is_marked() {
