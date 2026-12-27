@@ -231,6 +231,15 @@ pub(super) fn edit(work: &Work) -> Option<Edit> {
                 ("/changes/property", fields)
             }
         },
+        Work::Restore(review) => {
+            let input = &review.plan.input;
+            let fields = vec![
+                ("snapshot", input.snapshot.clone()),
+                ("path", input.path.clone()),
+                ("name", input.name.clone()),
+            ];
+            ("/changes/restore", fields)
+        }
         _ => return None,
     };
     Some(Edit {

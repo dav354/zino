@@ -21,6 +21,10 @@ pub enum Reason {
     StatusFailed,
     OutputLimit,
     UnsafeFile,
+    /// The snapshot has no file at this path.
+    SourceMissing,
+    /// The directory of the file is gone from the live filesystem.
+    DirectoryMissing,
     FileTooLarge,
     NoSpace,
     DestinationExists,

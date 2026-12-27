@@ -213,7 +213,25 @@
     if (state.width) setWidth(state.width);
   });
 
+  // The same name as the server gives a restored file without one.
+  const restored = (path, date) => {
+    const name = path.split("/").pop();
+    const dot = name.lastIndexOf(".");
+    const [stem, end] =
+      dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, ""];
+    return name && `${stem} (${date || "restored"})${end}`;
+  };
+  const propose = (target) => {
+    const { path, name } = target.form.elements;
+    if (target === name) name.dataset.typed = name.value;
+    // A name typed by hand stays, also in a form that came back with a refusal.
+    const first = restored(path.defaultValue, name.dataset.date);
+    const own = name.defaultValue === first ? "" : name.defaultValue;
+    if (target !== path || (name.dataset.typed ?? own)) return;
+    name.value = restored(path.value, name.dataset.date);
+  };
   document.addEventListener("input", (event) => {
+    if (event.target.matches('[data-form="restore"] *')) propose(event.target);
     const form = event.target.closest?.('[data-form="property"]');
     // Choosing a value means setting it.
     if (form && event.target.name === "value")

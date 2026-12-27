@@ -308,3 +308,56 @@ async fn a_service_restores_only_with_a_grant_of_its_own() {
         assert_eq!(published, u32::from(refused.is_none()));
     }
 }
+
+#[tokio::test]
+async fn a_refused_restore_returns_to_its_filled_form() {
+    let lab = fixture();
+    let cookie = session(&lab.router).await;
+    let address = format!("/changes/restore?snapshot={SNAPSHOT}");
+    let (status, form) = text(&lab.router, &address, Some(&cookie)).await;
+    assert_eq!(status, StatusCode::OK, "{form}");
+    let form = |path: &str| format!("snapshot={SNAPSHOT}&path={path}&name=old.txt");
+    let entered = |page: &str, path: &str| {
+        for value in [path, "old.txt"] {
+            assert!(page.contains(&format!(r#"value="{value}""#)), "{page}");
+        }
+        assert!(!page.contains(r#"name="plan""#));
+    };
+    for (path, why) in [
+        ("/etc/passwd", "This path is not in the dataset"),
+        ("dir/../x", "the path of one file"),
+    ] {
+        let (status, page) = lab
+            .post("/changes/restore", Some(&cookie), &form(path))
+            .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert!(page.contains(why), "{page}");
+        entered(&page, path);
+    }
+    *lab.root.restore_facts.lock().unwrap() = Err(Reason::SourceMissing);
+    let (status, page) = lab
+        .post("/changes/restore", Some(&cookie), &form("dir/none"))
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(reason(&page), "source_missing");
+    assert!(page.contains("has no file at this path"), "{page}");
+    entered(&page, "dir/none");
+}
+
+#[tokio::test]
+async fn a_full_path_and_no_name_are_enough() {
+    let lab = fixture();
+    let cookie = session(&lab.router).await;
+    let form = format!("snapshot={SNAPSHOT}&path=/mnt/media/photos/dir/report.txt&name=");
+    let (status, page) = lab.post("/changes/restore", Some(&cookie), &form).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(
+        page.contains("Target in the live filesystem: dir/report ("),
+        "{page}"
+    );
+    // The way back shows what the helper got.
+    assert!(
+        page.contains(r#"name="path" value="dir/report.txt""#),
+        "{page}"
+    );
+}

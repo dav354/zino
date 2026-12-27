@@ -154,7 +154,7 @@ op=dataset.destroy target=tank/media/scripted result=done
         counted={
             "op=dataset.compare dataset=tank/media/docs result=done": 2,
             "op=dataset.compare dataset=tank/media/scripted result=done": 2,
-            "op=dataset.restore result=done": 3,
+            "op=dataset.restore result=done": 4,
         },
     ),
     "keys": Expected(

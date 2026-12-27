@@ -52,17 +52,7 @@
     data-form="restore"
     class="fields"
   >
-    <input type="hidden" name="snapshot" value="{{ row.name }}" />
-    <label
-      ><span>File path</span>
-      <input name="path" required maxlength="4095" autocomplete="off" />
-      <small>Relative to the root of the snapshot.</small></label
-    >
-    <label
-      ><span>New filename</span>
-      <input name="name" required maxlength="255" autocomplete="off" />
-      <small>In the same directory.</small></label
-    >
+    {% include "restore-fields.html" %}
     <div class="buttons">
       <button type="submit">Preview file restore</button>
     </div>

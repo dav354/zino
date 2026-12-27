@@ -29,14 +29,15 @@ use metrics::smart;
 use seed::seed;
 use zino_core::acl::{Acl, Permissions};
 use zino_core::change::{Passphrase, Setting};
+use zino_core::dataset::{FileFacts, RestoreInput};
 use zino_core::parameter::ModuleFiles;
 use zino_core::query::{Query, Run, Runner};
 use zino_core::reason::Reason;
 use zino_core::share::{Files, NfsServer, OWN_NFS_CONF, Servers};
 use zino_core::zpool::ReadError;
 use zino_helper::{
-    self as helper, Before, FileCommand, Found, Grants, Listen, Mounted, Places, Root, Running,
-    Writing,
+    self as helper, Before, FileCommand, Found, Grants, Listen, Mounted, Peer, Places, Publication,
+    Root, Running, Writing,
 };
 use zino_system::accounts::Account;
 use zino_system::pam::LoginError;
@@ -292,6 +293,38 @@ impl Root for Nas {
         let (users, groups) = &state.people;
         state.people = people::change(users, groups, program, &args);
         true
+    }
+
+    /// Every snapshot holds one file, `taxes.ods`, at its top.
+    async fn inspect_file(
+        &self,
+        input: RestoreInput,
+        _: String,
+        _: Option<Peer>,
+    ) -> Result<FileFacts, Reason> {
+        let found = (input.path == "taxes.ods").then_some(FileFacts {
+            bytes: 48_213,
+            uid: 1000,
+            gid: 1000,
+            mode: 0o644,
+            mtime: 1_797_500_000,
+            mtime_ns: 0,
+            inode: 9,
+            directory_dev: 44,
+            directory_inode: 12,
+        });
+        found.ok_or(Reason::SourceMissing)
+    }
+
+    async fn stage_file(
+        &self,
+        _: RestoreInput,
+        _: String,
+        _: FileFacts,
+        _: Instant,
+        _: Option<Peer>,
+    ) -> Result<Publication, Reason> {
+        Ok(Publication::new(|_| Ok(())))
     }
 
     async fn check_mountpoint(&self, _: String) -> Result<(), Reason> {

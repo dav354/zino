@@ -163,6 +163,12 @@ pub(crate) fn reason(reason: Reason, kind: Kind) -> &'static str {
         (Reason::UnsafeFile, _) => {
             "Could not safely open a regular file and its destination directory. Symlinks, mount crossings, and setuid or setgid files are refused."
         }
+        (Reason::SourceMissing, _) => {
+            "The snapshot has no file at this path. Check its spelling. Files of a child dataset are in the snapshots of that dataset."
+        }
+        (Reason::DirectoryMissing, _) => {
+            "The directory of this file no longer exists in the dataset. Create it again, or clone the snapshot to reach the file."
+        }
         (Reason::FileTooLarge, _) => "The source exceeds the 1 GiB restore limit.",
         (Reason::NoSpace, _) => {
             "The filesystem does not have enough available space to restore the file."

@@ -276,10 +276,16 @@ fn a_copy_longer_than_one_buffer_is_complete() {
 fn unsafe_sources_and_targets_are_refused_before_staging() {
     use std::os::unix::fs::symlink;
     type Change = fn(&Tree);
-    let cases: [(&str, &str, Change, Reason); 13] = [
+    let cases: [(&str, &str, Change, Reason); 14] = [
         ("parent component", "../x", |_| (), Reason::BadRequest),
         ("absolute path", "/etc/passwd", |_| (), Reason::BadRequest),
-        ("missing source", "dir/none", |_| (), Reason::UnsafeFile),
+        ("missing source", "dir/none", |_| (), Reason::SourceMissing),
+        (
+            "missing directories",
+            "none/file",
+            |_| (),
+            Reason::SourceMissing,
+        ),
         ("directory source", "dir", |_| (), Reason::UnsafeFile),
         (
             "symlinked source",
@@ -346,7 +352,7 @@ fn unsafe_sources_and_targets_are_refused_before_staging() {
             "missing live directory",
             REPORT,
             |t| std::fs::remove_dir(t.live("dir")).unwrap(),
-            Reason::UnsafeFile,
+            Reason::DirectoryMissing,
         ),
         (
             "missing snapshot",

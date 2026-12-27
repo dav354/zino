@@ -196,6 +196,7 @@ async fn pages_need_no_inline_styles_or_scripts() {
         "/changes/create?dataset=demo-media",
         "/changes/snapshot?dataset=demo-media",
         "/changes/mountpoint?dataset=demo-media",
+        "/changes/restore?snapshot=demo-media/photos@daily",
         "/changes/property?dataset=demo-media&property=quota",
     ] {
         let reply = htmx(&site.router, Method::GET, uri, Some(&site.cookie), &[], "").await;

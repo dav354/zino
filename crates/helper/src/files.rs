@@ -263,14 +263,23 @@ struct Opened {
     facts: FileFacts,
 }
 
-fn live_directory(loc: &str, names: &RestoreNames<'_>) -> Result<(File, File), Reason> {
+fn live_root(loc: &str) -> Result<File, Reason> {
     if !loc.starts_with('/') {
         return Err(Reason::UnsafeFile);
     }
-    let live =
-        open(CWD, loc, DIRECTORY, ResolveFlags::NO_SYMLINKS, 0).map_err(|_| Reason::UnsafeFile)?;
-    let dir = open(&live, names.directory, DIRECTORY, INSIDE, 0).map_err(|_| Reason::UnsafeFile)?;
-    Ok((live, dir))
+    open(CWD, loc, DIRECTORY, ResolveFlags::NO_SYMLINKS, 0).map_err(|_| Reason::UnsafeFile)
+}
+
+/// Open `name` below `dir`. Only what is surely not there is `missing`.
+fn inside(dir: &File, name: &str, flags: OFlags, missing: Reason) -> Result<File, Reason> {
+    open(dir, name, flags, INSIDE, 0).map_err(|e| match e.kind() {
+        io::ErrorKind::NotFound => missing,
+        _ => Reason::UnsafeFile,
+    })
+}
+
+fn live_directory(live: &File, names: &RestoreNames<'_>) -> Result<File, Reason> {
+    inside(live, names.directory, DIRECTORY, Reason::DirectoryMissing)
 }
 
 fn target_path(loc: &str, names: &RestoreNames<'_>) -> String {
@@ -284,7 +293,7 @@ fn inspect(
     mount: MountCheck,
 ) -> Result<Opened, Reason> {
     let names = input.names().ok_or(Reason::BadRequest)?;
-    let (live, dir) = live_directory(loc, &names)?;
+    let live = live_root(loc)?;
     let mounted = format!(".zfs/snapshot/{}", names.snapshot);
     // O_PATH may return the automount trigger instead of entering the snapshot mount.
     let snap_dir = open(
@@ -301,10 +310,10 @@ fn inspect(
         return Err(Reason::UnsafeFile);
     }
 
-    let source_dir =
-        open(&snap_dir, names.directory, DIRECTORY, INSIDE, 0).map_err(|_| Reason::UnsafeFile)?;
-    let source =
-        open(&source_dir, names.source, OFlags::PATH, INSIDE, 0).map_err(|_| Reason::UnsafeFile)?;
+    let missing = Reason::SourceMissing;
+    let source_dir = inside(&snap_dir, names.directory, DIRECTORY, missing)?;
+    let source = inside(&source_dir, names.source, OFlags::PATH, missing)?;
+    let dir = live_directory(&live, &names)?;
     let meta = source.metadata().map_err(|_| Reason::UnsafeFile)?;
     if !meta.is_file() || meta.mode() & 0o6000 != 0 {
         return Err(Reason::UnsafeFile);
@@ -409,7 +418,8 @@ pub(super) struct Staged {
 impl Staged {
     pub(super) fn publish(self, connected: &dyn Fn() -> bool) -> Result<(), Reason> {
         let names = self.input.names().ok_or(Reason::BadRequest)?;
-        let (live, dir) = live_directory(&self.location, &names)?;
+        let live = live_root(&self.location)?;
+        let dir = live_directory(&live, &names)?;
         (self.mount)(&live, &self.location, names.dataset)?;
         let current = dir.metadata().map_err(|_| Reason::RestoreFailed)?;
         if (current.dev(), current.ino()) != self.parent {

@@ -33,7 +33,7 @@ pub(super) use forms::{
 };
 pub(super) use job::stop;
 pub(super) use keys::preview_key;
-pub(super) use restore::preview_restore;
+pub(super) use restore::{preview_restore, restore_form};
 pub(super) use review::apply;
 
 impl<R: Runner, V: Verifier> App<R, V> {

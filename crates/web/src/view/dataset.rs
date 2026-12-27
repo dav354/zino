@@ -708,6 +708,8 @@ pub(crate) fn snapshot(
     changes: Changes,
 ) -> Response {
     let note = dependencies_note(&selection.dependencies);
+    let known = selection.snapshots.as_ref().ok();
+    let taken = known.and_then(|all| all.get(name)).map(|(taken, _)| *taken);
     let rows = snapshot_rows(
         selection.snapshots,
         selection.dependencies.as_ref().ok(),
@@ -721,12 +723,12 @@ pub(crate) fn snapshot(
         }
     };
     let (mut this, others): (Vec<_>, Vec<_>) = rows.into_iter().partition(|row| row.name == name);
-    match this.pop() {
-        Some(row) => {
+    match this.pop().zip(taken) {
+        Some((row, taken)) => {
             // `zfs diff` compares an earlier snapshot with a later one.
             let later = others.into_iter().filter(|o| o.created >= row.created);
             let later = later.collect();
-            super::snapshot::snapshot(found, frame, row, later, note, changes)
+            super::snapshot::snapshot(found, frame, (row, taken), later, note, changes)
         }
         None => missing(found, frame, "Snapshot", name),
     }

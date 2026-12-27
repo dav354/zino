@@ -217,6 +217,7 @@ def restored_file():
     return {
         "copy": copy.read_text(),
         "race": (docs / "race").read_text(),
+        "dated": [path.name for path in docs.glob("remove-me (*)")],
         "copy_stat": facts(copy),
         "shared": [
             facts(docs / name).split(":")[2] for name in ("shared", "shared.restored")

@@ -574,7 +574,10 @@ pub fn router<R: Runner, V: Verifier>(app: Arc<App<R, V>>) -> Router {
         .route("/changes/key", post(datasets::preview_key::<R, V>))
         .route("/changes/clone", post(datasets::preview_clone::<R, V>))
         .route("/changes/compare", post(datasets::compare::<R, V>))
-        .route("/changes/restore", post(datasets::preview_restore::<R, V>))
+        .route(
+            "/changes/restore",
+            get(datasets::restore_form::<R, V>).post(datasets::preview_restore::<R, V>),
+        )
         .route(
             "/changes/destructive",
             post(datasets::preview_destructive::<R, V>),
