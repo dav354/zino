@@ -1,4 +1,4 @@
-# Debian 13 guest lab
+# Guest lab
 
 Disposable guests that run Zino and record how native commands behave. **Never run a guest script on the host.**
 
@@ -11,7 +11,10 @@ nix develop .#lab -c tests/vm/capture.py all        # every scenario
 nix develop .#lab -c tests/vm/capture.py e2e        # Zino in a browser
 nix develop .#lab -c tests/vm/capture.py e2e-keys   # one browser scenario
 nix develop .#lab -c tests/vm/capture.py zfs pam    # native probes
+nix develop .#lab -c tests/vm/capture.py --system ubuntu e2e
 ```
+
+`--system` picks what the guests run: `debian` (Debian 13, the default), `ubuntu` (Ubuntu 26.04) or `pve`, which is Debian 13 with the kernel and OpenZFS of Proxmox VE 9. Only an installed Proxmox VE shows its own web interface, storage setup and boot tools. The fixtures come from Debian.
 
 Unexpected results make the runner exit nonzero after printing its report. `--help` lists the scenarios; lower `--jobs` on a small machine. `tests/fixtures/check.py` checks the saved reports without a guest.
 
@@ -30,11 +33,11 @@ Unexpected results make the runner exit nonzero after printing its report. `--he
 
 ## Pitfalls
 
-- The first run needs network access. It pins a Debian image by checksum, [prepares](prepare-image.sh) it with kernel headers, OpenZFS and build tools, and keeps about 3 GB in `~/.cache/zino-lab`. A second image holds [Zino built](build-zino.sh) from the working tree. A changed script or crate builds a new image; delete old ones yourself.
-- Debian's repositories are live. Use `--rebuild-image` to take newer packages on purpose. If the kernel headers disappear, review a newer image together with its checksum.
+- The first run needs network access. It pins a cloud image by checksum, [prepares](prepare-image.sh) it with kernel headers, OpenZFS and build tools, and keeps about 3 GB for each system in `.cache` of the main checkout, which all its worktrees share. A second image holds [Zino built](build-zino.sh) from the working tree. A changed script or crate builds a new image; delete old ones yourself.
+- The package repositories are live. Use `--rebuild-image` to take newer packages on purpose. If the kernel headers disappear, review a newer image together with its checksum.
 - Each run uses a fresh overlay and shares no host paths or disks. Only browser scenarios forward a port, from a free one on `127.0.0.1`.
 - Every `*-guest.sh` first loads [lab.sh](lab.sh) and names the disks it erases. The library refuses any other machine or disk. `prepare-image.sh` and `build-zino.sh` repeat that guard, because their contents name the cached images.
-- The ZFS module does not load at boot, because some probes set its parameters.
+- On Debian the ZFS module does not load at boot, on Ubuntu and Proxmox VE it does. The probes therefore set its parameters while it runs.
 - Chromium crashes in a container without `fontconfig` and a font.
 - The lab is written in Python, so that it does not check Zino with Zino's own parsers.
 

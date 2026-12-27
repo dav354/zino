@@ -5,6 +5,7 @@
 /debian/files
 /debian/*.substvars
 /debian/zino/
+/.cache/
 /.direnv/
 /fuzz/artifacts/
 /fuzz/corpus/

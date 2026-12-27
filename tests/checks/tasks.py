@@ -99,9 +99,10 @@ def check_report(report):
             "zfs-trim@.service",
         ):
             assert unit in schedules[0]["stdout"], unit
-        assert (
-            "ExecStop=-/bin/sh -c '/usr/sbin/zpool scrub -p %i"
-            in schedules[1]["stdout"]
+        # Ubuntu names both programs without their paths.
+        assert re.search(
+            r"ExecStop=-(/bin/)?sh -c '(/usr/sbin/)?zpool scrub -p %i",
+            schedules[1]["stdout"],
         )
         assert "/usr/lib/zfs-linux/scrub" in schedules[3]["stdout"]
         assert "/usr/lib/zfs-linux/trim" in schedules[3]["stdout"]
