@@ -91,13 +91,13 @@
     layout();
     save();
     tellFailures();
+    loadHistory();
   };
   // The whole bar folds the panel; its heading is the button for the keyboard.
   panel.querySelector(".panel-bar").addEventListener("click", togglePanel);
 
-  // Journal entries load below the tasks, and only when asked for.
+  // Journal entries follow below the tasks, once per page load.
   const historyView = panel.querySelector("#panel-history");
-  const more = historyView.querySelector("button");
   const note = historyView.querySelector('[role="status"]');
   const table = historyView.querySelector("table");
   const entries = table.querySelector("tbody");
@@ -106,21 +106,20 @@
     time.dateTime = time.title = at;
     return time;
   };
-  let request = 0;
-  const loadHistory = async (id) => {
-    entries.replaceChildren();
-    table.hidden = true;
-    note.textContent = "Loading history…";
+  let asked = false;
+  // Reading starts journalctl, so nobody asks for entries that are out of view.
+  const loadHistory = async () => {
+    if (asked || content.hidden || document.hidden) return;
+    asked = true;
+    note.textContent = "Loading earlier events…";
     try {
       const response = await fetch("/api/v1/history");
-      if (id !== request) return;
       if (response.status === 401) {
         note.textContent = "Signed out. Reload the page to sign in again.";
         return;
       }
       if (!response.ok) throw new Error();
       const { history, observed_at } = await response.json();
-      if (id !== request) return;
       if (history.error === "denied") {
         note.textContent =
           "The account running Zino cannot read the system journal. Live tasks remain available.";
@@ -143,20 +142,19 @@
         }
       }
       table.hidden = !history.data.length;
-      note.textContent = table.hidden ? "No entries." : "Newest first.";
+      note.textContent = table.hidden
+        ? "No earlier events."
+        : "Earlier events, newest first.";
       if (observed_at) note.append(" Read ", moment(observed_at), ".");
       zino.localTimes(historyView);
     } catch {
-      if (id !== request) return;
       entries.replaceChildren();
-      note.textContent = "Could not load history. Try again.";
+      note.textContent =
+        "Could not load earlier events. Reload the page to try again.";
     }
   };
-  more.addEventListener("click", () => {
-    more.textContent = "Reload earlier events";
-    loadHistory(++request);
-  });
-  more.hidden = false;
+  window.addEventListener("load", loadHistory);
+  document.addEventListener("visibilitychange", loadHistory);
   toggle.hidden = false;
   toggle.nextElementSibling.hidden = true;
   layout();

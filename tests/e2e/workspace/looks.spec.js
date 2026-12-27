@@ -148,7 +148,9 @@ for (const appearance of ["light", "dark"]) {
             for (const found of document.querySelectorAll(part))
               found.textContent = text;
           const oneLine = new CSSStyleSheet();
-          oneLine.replaceSync(".legend { height: 1lh; overflow: hidden }");
+          oneLine.replaceSync(
+            ".legend { height: 1lh; overflow: hidden } .more { visibility: hidden }",
+          );
           document.adoptedStyleSheets.push(oneLine);
         });
       await matches(page.locator("main"), name, moving);

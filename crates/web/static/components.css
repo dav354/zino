@@ -97,13 +97,13 @@ main h2,
   gap: 0 1rem;
   min-height: 1.75rem;
   margin: 1rem 0 0;
-  padding: 0 var(--cell-x);
+  padding: 0.0625rem var(--cell-x);
   background: var(--raised);
   border: solid var(--line);
   border-width: 1px 0;
 }
 .heading + .chart {
-  padding: 0.5rem var(--cell-x) 0;
+  margin: 0 var(--cell-x) 0 0;
 }
 .heading h2,
 .missing h2 {
@@ -112,6 +112,10 @@ main h2,
   padding: 0;
   border: 0;
   background: none;
+}
+/* As high as the buttons beside it, so that a second line leaves the same space. */
+.heading h2 {
+  min-height: 1.5rem;
 }
 .head + h2,
 .head + section > h2 {
@@ -814,10 +818,10 @@ td .ok .disk-icon {
 .activity path {
   fill: var(--chart-read);
 }
-/* Two halves beside each other */
+/* Two halves beside each other. The second one keeps the heading of the load on one line. */
 .pair {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 1fr) minmax(34rem, 1fr);
   gap: 0 1.5rem;
 }
 .problem + .pair {

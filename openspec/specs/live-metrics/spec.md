@@ -77,7 +77,17 @@ The collector SHALL read fixed, bounded sources without escalation, preserve ind
 #### Scenario: Restart
 
 - **WHEN** `serve` restarts
-- **THEN** the history starts empty and says since when it measures
+- **THEN** the history starts empty, says since when it measures and covers the time before, so that it does not look like zero
+
+#### Scenario: Read a moment
+
+- **WHEN** the operator points at a chart
+- **THEN** one line crosses all charts and names the time and the values there, while the legends keep the current values
+
+#### Scenario: Size of the window
+
+- **WHEN** the dashboard opens in a small, a large and a very tall window
+- **THEN** the charts keep a smallest height and scroll, fill the free height, and stop growing at a limit
 
 #### Scenario: Memory with a large ARC
 

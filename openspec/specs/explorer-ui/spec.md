@@ -259,17 +259,22 @@ The pressed button and the dialog or workspace that waits for an answer SHALL sh
 
 ### Requirement: Journal entries in the task list
 
-The task list SHALL load journal entries below the tasks only when the operator asks for them, without leaving the selected resource. It SHALL keep live task updates independent of that reading and retain the full-page fallback.
+The task list SHALL load journal entries below the tasks once after the page, and only while the panel is open in a visible tab, because each reading starts `journalctl`. It SHALL keep live task updates independent of that reading and retain the full-page fallback.
 
 #### Scenario: Check history while inspecting a dataset
 
-- **WHEN** the operator chooses to show earlier events on a dataset page
+- **WHEN** a dataset page has loaded with the panel open
 - **THEN** the dataset and URL stay selected and one request adds the same entries as the full page, newest first, with time, source, unit or pool, and message rendered as text
 
-#### Scenario: No automatic journal reads
+#### Scenario: One journal read
 
-- **WHEN** the operator folds and unfolds the panel, navigates or reloads the page
-- **THEN** no journal request runs until the operator asks again
+- **WHEN** the operator folds and unfolds the panel or moves between resources, or a task changes
+- **THEN** the events stay and no further journal request runs until the page is reloaded
+
+#### Scenario: Events out of view
+
+- **WHEN** a page loads with the panel folded or in a hidden tab
+- **THEN** the journal request waits until the panel is open and visible
 
 #### Scenario: Updates while tasks are out of view
 
@@ -281,15 +286,15 @@ The task list SHALL load journal entries below the tasks only when the operator 
 - **WHEN** the request for earlier events returns HTTP 401
 - **THEN** the panel prompts the operator to sign in again and shows no entries
 
-#### Scenario: Late history response
+#### Scenario: Slow journal
 
-- **WHEN** the operator asks again before an earlier request finishes
-- **THEN** only the latest request can fill the list
+- **WHEN** reading the journal takes long
+- **THEN** the page and the tasks are usable meanwhile and the panel says that the events are loading
 
 #### Scenario: History is empty or unavailable
 
 - **WHEN** history returns no entries, access is denied, the session ended or a read fails
-- **THEN** the list says which of these happened, shows no old entries as current and leaves task progress available
+- **THEN** the list says which of these happened and leaves task progress available
 
 #### Scenario: History without scripts
 
