@@ -261,7 +261,7 @@ impl SmbPlan {
                     share.check().map_err(Refused::Wanted)?;
                     let (dataset, _) = filesystem(reading, &share.path)
                         .filter(|(_, mounted)| *mounted)
-                        .ok_or_else(|| Refused::Wanted(unmounted(&share.path)))?;
+                        .ok_or_else(|| Refused::Wanted(unmounted(reading, &share.path)))?;
                     if reading.native.get(dataset).is_some_and(|s| s.smb != "off") {
                         return Err(Refused::Wanted(format!(
                             "OpenZFS already shares {dataset} through sharesmb. Turn that off first: zfs set sharesmb=off {dataset}"

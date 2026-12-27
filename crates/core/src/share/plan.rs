@@ -12,6 +12,7 @@ use super::smb::sections;
 use super::{Access, Files, OWN_EXPORTS, Origin, State, place};
 use crate::change::Target;
 use crate::dataset::{Dataset, Sharing, mounted_below};
+use crate::format::quote;
 use crate::zpool::ReadError;
 
 pub(crate) const HEADER: &str =
@@ -290,7 +291,7 @@ impl ExportPlan {
                     export.check().map_err(Refused::Wanted)?;
                     let (name, _) = at
                         .filter(|(_, mounted)| *mounted)
-                        .ok_or_else(|| Refused::Wanted(unmounted(path)))?;
+                        .ok_or_else(|| Refused::Wanted(unmounted(reading, path)))?;
                     free(reading, saved, name, path)?;
                     after.insert(path.clone(), export.clone());
                     if export.writable() {
@@ -511,8 +512,15 @@ fn clients(exports: &[Export]) -> Vec<(String, Client)> {
     nfs::flat(lines.collect())
 }
 
-pub(super) fn unmounted(path: &str) -> String {
-    format!("No filesystem is mounted at {path}. Mount it first.")
+pub(super) fn unmounted(reading: &Reading<'_>, path: &str) -> String {
+    let why = format!("No filesystem is mounted at {path}.");
+    match filesystem(reading, path) {
+        Some((name, _)) => format!(
+            "{why} Mount {name} there first with `zfs mount {}` as root.",
+            quote(name)
+        ),
+        None => why,
+    }
 }
 
 /// The filesystem that OpenZFS mounts exactly there. Of several the mounted one counts.

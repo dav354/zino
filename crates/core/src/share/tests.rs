@@ -495,12 +495,14 @@ fn only_a_mounted_filesystem_without_another_export_can_be_shared() {
     let mut host = Host::new(&[(EXPORTS, "/srv/docs 10.1.0.1(rw)\n")], "");
     let any = &[("*", false)][..];
     let refusal = |host: &Host, path| host.refusal(&wanted(&[export(path, any)]));
-    for path in ["/srv/locked", "/srv/media/films", "/nowhere"] {
-        assert_eq!(
-            refusal(&host, path),
-            format!("No filesystem is mounted at {path}. Mount it first.")
-        );
+    for path in ["/srv/media/films", "/nowhere"] {
+        let why = format!("No filesystem is mounted at {path}.");
+        assert_eq!(refusal(&host, path), why);
     }
+    assert_eq!(
+        refusal(&host, "/srv/locked"),
+        "No filesystem is mounted at /srv/locked. Mount tank/locked there first with `zfs mount tank/locked` as root."
+    );
     assert_eq!(
         refusal(&host, "/srv/docs"),
         "/etc/exports already exports /srv/docs."

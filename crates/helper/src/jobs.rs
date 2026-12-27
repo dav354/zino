@@ -268,7 +268,7 @@ async fn inspect(root: &impl Root, work: &FileWork, grant: &Grant) -> Result<Pla
             _ => Ok(planned),
         },
         Ok(_) | Err(FilesBlocked::Missing) => Err(Reason::Stale),
-        Err(FilesBlocked::State(_)) => Err(Reason::NotAllowed),
+        Err(FilesBlocked::State(_) | FilesBlocked::Unmounted) => Err(Reason::NotAllowed),
         Err(FilesBlocked::Read(..)) => Err(Reason::StatusFailed),
     }
 }

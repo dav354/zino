@@ -923,7 +923,12 @@ async fn work_that_cannot_succeed_is_refused_before_it_starts() {
     let (_, page) = site
         .post("/changes/rewrite", &format!("dataset={PHOTOS}"))
         .await;
-    assert!(page.contains("Mount the filesystem first."), "{page}");
+    assert!(
+        page.contains(&format!(
+            "Mount it first with `zfs mount {PHOTOS}` as root."
+        )),
+        "{page}"
+    );
 }
 
 /// A helper on its own socket, with the grant for `dataset` and nothing else.

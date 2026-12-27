@@ -4,7 +4,7 @@ use super::{Refusal, Refused, command, missing, read_failed, refuse, shell};
 use zino_core::change::{
     FileAction, FileWork, FilesBlocked, PlannedFiles, Snapshot, rewrite_args, rsync_args,
 };
-use zino_core::format::{iec, size};
+use zino_core::format::{iec, quote, size};
 use zino_core::query::{RSYNC, Runner};
 
 /// Planned work and the state the operator should know about.
@@ -44,6 +44,13 @@ pub(crate) async fn preview(
         .map_err(|why| match why {
             FilesBlocked::Read(what, error) => read_failed(what, error),
             FilesBlocked::Missing => missing(name),
+            FilesBlocked::Unmounted => refuse(
+                Refused::Conflict,
+                format!(
+                    "The filesystem is not mounted. Mount it first with `zfs mount {}` as root. Nothing was planned.",
+                    quote(name)
+                ),
+            ),
             FilesBlocked::State(why) => {
                 refuse(Refused::Conflict, format!("{why} Nothing was planned."))
             }

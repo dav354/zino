@@ -52,6 +52,7 @@ pub struct PlannedFiles {
 pub enum FilesBlocked {
     Read(&'static str, ReadError),
     Missing,
+    Unmounted,
     /// The state does not allow it, for this reason.
     State(&'static str),
 }
@@ -159,7 +160,7 @@ impl FileWork {
         action: &FileAction,
         grant: &str,
     ) -> Result<PlannedFiles, FilesBlocked> {
-        use FilesBlocked::{Missing, Read, State};
+        use FilesBlocked::{Missing, Read, State, Unmounted};
         let listed = dataset::list(read(Query::DatasetList).await.capture())
             .map_err(|e| Read("datasets", e))?;
         let dataset = listed.get(name).ok_or(Missing)?;
@@ -175,7 +176,7 @@ impl FileWork {
             return Err(State("A volume has no files."));
         }
         if source.value("mounted") != Some("yes") {
-            return Err(State("Mount the filesystem first."));
+            return Err(Unmounted);
         }
         if source.value("readonly") != Some("off") {
             return Err(State("The filesystem is read-only."));

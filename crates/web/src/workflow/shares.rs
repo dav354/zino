@@ -12,6 +12,7 @@ use zino_core::accounts::PeoplePlan;
 use zino_core::acl::Permissions;
 use zino_core::change::{Create, Directory, Passphrase, Target};
 use zino_core::dataset::{self, Dataset, DatasetKind, Property, Sharing, Source};
+use zino_core::format::quote;
 use zino_core::query::{Query, Runner};
 use zino_core::share::{
     self, AccountPlan, Changes, Connection, Export, ExportPlan, Files, NFS_CONF_DIR, NfsRestart,
@@ -167,7 +168,8 @@ impl Host {
             refuse(
                 Refused::Conflict,
                 format!(
-                    "{dataset} is not mounted by OpenZFS. Mount it first. Nothing was planned."
+                    "{dataset} is not mounted by OpenZFS. Mount it first with `zfs mount {}` as root. Nothing was planned.",
+                    quote(dataset)
                 ),
             )
         })?;
