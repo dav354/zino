@@ -79,6 +79,11 @@ fn index(at: u64, range: Range) -> u32 {
     u32::try_from(at / range.step()).unwrap_or(u32::MAX)
 }
 
+/// A series of one device, not of the host.
+fn is_device(name: &str) -> bool {
+    name.contains(':')
+}
+
 impl History {
     pub(super) fn saved(&self) -> Saved {
         let used = |slots: &[Slot; SLOTS]| {
@@ -129,13 +134,13 @@ impl History {
     /// Add one value per series at `at`, in seconds since the epoch.
     pub fn record(&mut self, at: u64, values: impl IntoIterator<Item = (String, f64)>) {
         self.since.get_or_insert(at);
+        let mut values: Vec<_> = values.into_iter().collect();
+        // Known ones first, so that a new one displaces none that is about to be read.
+        values.sort_by_key(|(name, _)| !self.series.contains_key(name));
         for (name, value) in values {
-            let device = name.contains(':');
-            if device && !self.series.contains_key(&name) && self.series.len() >= MAX_SERIES {
-                self.forget_unused(at);
-                if self.series.len() >= MAX_SERIES {
-                    continue;
-                }
+            let new = is_device(&name) && !self.series.contains_key(&name);
+            if new && self.series.len() >= MAX_SERIES && !self.make_room(at) {
+                continue;
             }
             let series = self
                 .series
@@ -158,14 +163,19 @@ impl History {
         }
     }
 
-    /// Drop series of devices that were gone for the whole longest range.
-    fn forget_unused(&mut self, at: u64) {
-        let oldest = index(at, Range::Month).saturating_sub(SLOTS as u32);
-        self.series.retain(|_, series| {
-            series[Range::Month as usize]
-                .iter()
-                .any(|slot| slot.index > oldest)
-        });
+    /// Drop the device whose last reading is the oldest, unless all of them were read just now.
+    fn make_room(&mut self, at: u64) -> bool {
+        let last = |series: &Series| {
+            let slots = series[Range::Hour as usize].iter();
+            slots.map(|slot| slot.index).max().unwrap_or_default()
+        };
+        let devices = self.series.iter().filter(|(name, _)| is_device(name));
+        let oldest = devices.map(|(name, series)| (last(series), name)).min();
+        let oldest = oldest.filter(|(last, _)| *last < index(at, Range::Hour));
+        let Some(name) = oldest.map(|(_, name)| name.clone()) else {
+            return false;
+        };
+        self.series.remove(&name).is_some()
     }
 
     /// Only slots in the current window, oldest first. Missing readings stay gaps.
@@ -304,12 +314,22 @@ mod tests {
         };
         history.record(START, names("a"));
         assert_eq!(history.series.len(), MAX_SERIES);
-        history.record(START + 60, names("b"));
+        // All of them were read just now.
+        history.record(START, names("b"));
         assert!(!history.series.contains_key("b:0"));
-        history.record(START + 40 * 86400, names("b"));
+        // One was not read again, so it gives way to one of the new ones.
+        let kept: Vec<_> = history.series.keys().cloned().collect();
+        let read = |name: &String| (name.clone(), 1.0);
+        let next = kept.iter().filter(|name| *name != "a:7").map(read);
+        history.record(START + 60, names("b").chain(next));
         assert_eq!(history.series.len(), MAX_SERIES);
-        assert!(history.series.contains_key("b:0") && !history.series.contains_key("a:0"));
-        history.record(START + 40 * 86400, [("cpu".to_owned(), 1.0)]);
+        assert!(history.series.contains_key("b:0") && !history.series.contains_key("a:7"));
+        assert!(!history.series.contains_key("b:1") && history.series.contains_key("a:0"));
+        // After an hour, not only after a month, new devices have replaced the old ones.
+        history.record(START + 3600, names("c"));
+        assert_eq!(history.series.len(), MAX_SERIES);
+        assert!(history.series.keys().all(|name| name.starts_with("c:")));
+        history.record(START + 3600, [("cpu".to_owned(), 1.0)]);
         assert!(
             history.series.contains_key("cpu"),
             "devices never displace the host"
