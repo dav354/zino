@@ -277,6 +277,7 @@ class Drift:
         r"(compression|atime|recordsize|sync|quota|reservation|volsize|refreservation"
         r"|acltype|canmount|mountpoint|setuid|devices)\t.*"
         r"|> tank/media/private\tkeylocation\t.*"
+        r"|[<>] tank\torg.debian:periodic-scrub\t.*"
     )
     FEATURE = re.compile(
         r"< tank\tfeature@(livelist|encryption|large_blocks|physical_rewrite)\tenabled\tlocal"

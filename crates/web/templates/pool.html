@@ -170,7 +170,10 @@
   </tbody>
 </table>
 {% endif %}
-<h2>Schedules</h2>
+<div class="heading">
+  <h2>Schedules</h2>
+  {% if !add.is_empty() %} {% include "add-schedule.html" %} {% endif %}
+</div>
 {{ schedules|safe }} {% if let Some(note) = features_note %}
 <p role="alert">{{ note }}</p>
 {% endif %}

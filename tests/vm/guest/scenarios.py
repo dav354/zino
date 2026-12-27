@@ -3,6 +3,7 @@
 The Playwright file with the same name drives the steps.
 """
 
+import json
 import os
 import secrets
 import shutil
@@ -1623,6 +1624,124 @@ class Module(Packaged):
         self.start_helper(GRANT)
 
 
+class Schedules(Packaged):
+    """Timers of OpenZFS instead of Debian's cron job, and what systemd makes of them."""
+
+    UNITS_OF_HOST = Path("/etc/systemd/system")
+    WANTS = UNITS_OF_HOST / "timers.target.wants"
+    WEEKLY = "zfs-scrub-weekly@tank.timer"
+    MONTHLY = "zfs-scrub-monthly@tank.timer"
+    OWN_FILES = (str(WANTS), str(WANTS / WEEKLY), str(WANTS / MONTHLY))
+    STAMPS = Path("/var/lib/systemd/timers")
+    CHANGED = UNITS_OF_HOST / "zfs-scrub-monthly@.timer.d"
+    PROPERTY = "org.debian:periodic-scrub"
+
+    def prepare(self):
+        super().prepare()
+        run("usermod --append --groups sudo alice")
+        run("systemctl enable --now cron.service")
+        fill_pool()
+
+    def start(self):
+        # Setting the property waits and then fails while the harness holds it.
+        wrap_zfs(f"""\
+if [[ "$*" == *{self.PROPERTY}=* && -e {SLOW}/hold ]]; then
+    echo $$ >{SLOW}/started
+    until [[ -e {SLOW}/release ]]; do sleep 0.1; done
+    exit 1
+fi
+""")
+        self.start_server()
+        self.start_helper("--schedules")
+
+    def look(self):
+        def ask(timer, key):
+            return output(f"systemctl show -P {key} {timer}").strip()
+
+        listed = json.loads(output("systemctl list-timers --all --output=json"))
+        nexts = {timer["unit"]: timer["next"] for timer in listed}
+        self.cli = {
+            "now": time.time(),
+            "property": output(f"zfs get -H -o value {self.PROPERTY} tank").strip(),
+            "scrub": output(
+                "systemctl is-active zfs-scrub@tank.service", False
+            ).strip(),
+            "scanning": "scrub in progress" in output("zpool status tank"),
+        }
+        for name, timer in (("weekly", self.WEEKLY), ("monthly", self.MONTHLY)):
+            self.cli[name] = {
+                "on": [ask(timer, "UnitFileState"), ask(timer, "ActiveState")],
+                "next": (nexts.get(timer) or 0) / 1_000_000,
+            }
+
+    def step_look(self):
+        self.look()
+
+    def step_old_stamp(self):
+        """As if the timer had last been on 40 days ago."""
+        run(f"touch -d '-40 days' {self.STAMPS / f'stamp-{self.MONTHLY}'}")
+
+    def step_hold(self):
+        (SLOW / "hold").touch()
+
+    def step_kill(self):
+        """Kill the helper between the timer and the property."""
+        started = SLOW / "started"
+        wait_until("the second command", started.exists, tries=200)
+        before = self.helper.pid
+        run("systemctl kill -s KILL --kill-whom=main zino-helper.service")
+        (SLOW / "release").touch()
+
+        # systemd starts it again after a wrong end.
+        def ready():
+            return self.helper.pid not in (0, before) and self.socket.is_socket()
+
+        wait_until("the next helper", ready, tries=200)
+        (SLOW / "hold").unlink()
+        self.look()
+
+    def step_cron_stop(self):
+        run("systemctl stop cron.service")
+
+    def step_cron_start(self):
+        run("systemctl start cron.service")
+        self.look()
+
+    def step_drop_in(self):
+        self.CHANGED.mkdir(exist_ok=True)
+        text = "[Timer]\nOnCalendar=\nOnCalendar=*-*-15 04:00:00\n"
+        (self.CHANGED / "later.conf").write_text(text)
+        run("systemctl daemon-reload")
+
+    def step_drop_in_gone(self):
+        shutil.rmtree(self.CHANGED)
+        run("systemctl daemon-reload")
+
+    def step_mask(self):
+        run("systemctl mask zfs-scrub-weekly@.timer")
+
+    def step_unmask(self):
+        run("systemctl unmask zfs-scrub-weekly@.timer")
+
+    def step_scrub(self):
+        run("systemctl start --no-block zfs-scrub@tank.service")
+        in_progress = "scrub in progress"
+        wait_until("the scrub", lambda: in_progress in output("zpool status tank"))
+        self.look()
+
+    def step_without_zino(self):
+        run("systemctl stop zino.socket")
+        self.stop_server()
+        self.stop_helper()
+        self.look()
+        self.start_server()
+        self.start_helper(GRANT)
+
+    def finish(self):
+        super().finish()
+        run("umount /usr/sbin/zfs")
+
+
 SCENARIOS = {
     "explorer": Explorer,
     "maintenance": Maintenance,
@@ -1637,4 +1756,5 @@ SCENARIOS = {
     "sign-in": SignIn,
     "service": Service,
     "module": Module,
+    "schedules": Schedules,
 }

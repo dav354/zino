@@ -18,7 +18,18 @@
   <tbody>
     {% for row in rows %}
     <tr data-schedule="{{ row.source }}">
-      <td>{{ row.work }}</td>
+      <td>
+        {% if let Some(href) = row.change %}<a
+          id="change:{{ row.work }}:{{ row.target }}:{{ row.source }}"
+          href="{{ href }}"
+          aria-label="Change {{ row.work }} of {{ row.target }}"
+          aria-haspopup="dialog"
+          hx-boost="true"
+          hx-target="#dialog-body"
+          hx-push-url="false"
+          >{{ row.work }}</a
+        >{% else %}{{ row.work }}{% endif %}
+      </td>
       <td>
         {% if let Some(href) = row.href %}<a href="{{ href }}"
           >{{ row.target }}</a

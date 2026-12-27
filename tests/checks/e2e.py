@@ -315,6 +315,30 @@ op=parameters.change zfs_txg_timeout=21->reset result=done
         server_restarts=1,
         helper_stops=2,
     ),
+    "schedules": Expected(
+        writes=lines("""
+zfs set -- org.debian:periodic-scrub=disable tank
+zfs inherit -- org.debian:periodic-scrub tank
+zfs set -- org.debian:periodic-scrub=disable tank
+zfs inherit -- org.debian:periodic-scrub tank
+zfs set -- org.debian:periodic-scrub=disable tank
+"""),
+        properties=lines("""
+> tank\torg.debian:periodic-scrub\tdisable\tlocal
+< tank\torg.debian:periodic-scrub\tdisable\tlocal
+> tank\torg.debian:periodic-scrub\tdisable\tlocal
+< tank\torg.debian:periodic-scrub\tdisable\tlocal
+> tank\torg.debian:periodic-scrub\tdisable\tlocal
+"""),
+        logged=lines("""
+op=schedules.timer pool=tank job=scrub wanted=every(monthly) result=done
+op=schedules.timer pool=tank job=scrub wanted=every(weekly) result=done
+op=schedules.timer pool=tank job=scrub wanted=cron result=done
+op=schedules.timer pool=tank job=scrub wanted=off result=done
+"""),
+        server_restarts=1,
+        helper_stops=2,
+    ),
     "smb": Expected(
         writes=lines("""
 zfs create -- tank/media/refused

@@ -140,3 +140,154 @@ async fn a_failed_reading_claims_nothing() {
         assert!(!page.contains("data-lacking"), "{path}");
     }
 }
+
+/// Review `when` for the scrub or TRIM of a pool.
+async fn review(site: &Site, work: &str, pool: &str, when: &str) -> (StatusCode, String) {
+    let form = format!("pool={pool}&work={work}&when={when}");
+    site.post("/schedules/timer", &form).await
+}
+
+async fn apply(site: &Site, page: &str) -> (StatusCode, String) {
+    let plan = page.split(r#"name="plan" value=""#).nth(1).unwrap();
+    let plan = plan.split('"').next().unwrap();
+    site.post("/schedules/apply", &format!("plan={plan}")).await
+}
+
+#[tokio::test]
+async fn the_review_names_every_step_and_the_first_run() {
+    let site = Site::open().await;
+    let (_, page) = review(&site, "scrub", "demo-media", "monthly").await;
+    for part in [
+        "/usr/bin/systemctl enable --now -- zfs-scrub-monthly@demo-media.timer\n/usr/sbin/zfs set -- org.debian:periodic-scrub=disable demo-media",
+        "its first run starts within an hour",
+        "leaves this pool alone",
+    ] {
+        assert!(page.contains(part), "{part}: {page}");
+    }
+    let (_, page) = review(&site, "scrub", "demo-media", "weekly").await;
+    assert!(page.contains("It first runs on the next date."), "{page}");
+    // Someone else changes the pool meanwhile.
+    site.nas
+        .by_hand("set -- org.debian:periodic-scrub=disable demo-media");
+    let (_, page) = apply(&site, &page).await;
+    assert!(page.contains("changed after the preview"), "{page}");
+    assert!(site.nas.ran().iter().all(|line| !line.contains("enable")));
+    assert_eq!(apply(&site, &page).await.0, StatusCode::OK);
+    let (_, page) = site.get("/schedules").await;
+    one(&page, "zfs-scrub-weekly@demo-media.timer");
+    assert!(rows(&page, "/etc/cron.d/zfsutils-linux").is_empty());
+}
+
+#[tokio::test]
+async fn a_failed_step_names_what_is_left() {
+    let site = Site::open().await;
+    let (_, page) = review(&site, "scrub", "demo-media", "monthly").await;
+    site.fail("set -- org.debian");
+    let (_, page) = apply(&site, &page).await;
+    assert!(page.contains("Only a part of the change is done"), "{page}");
+    assert!(
+        page.contains("<li>/usr/sbin/zfs set -- org.debian:periodic-scrub=disable demo-media</li>")
+    );
+    // Both work on the pool until someone finishes it.
+    let (_, page) = site.get("/schedules").await;
+    one(&page, "zfs-scrub-monthly@demo-media.timer");
+    one(&page, "/etc/cron.d/zfsutils-linux");
+    let (_, form) = site
+        .get("/schedules/timer?pool=demo-media&work=scrub")
+        .await;
+    assert!(form.contains("More than one schedule is on"), "{form}");
+}
+
+/// The entry of the menu with this ID.
+fn entry<'a>(page: &'a str, id: &str) -> &'a str {
+    let at = page.find(&format!(r#"data-action="{id}""#)).unwrap();
+    let start = page[..at].rfind(['<']).unwrap();
+    let end = page[at..]
+        .find("\n      <")
+        .map_or(page.len(), |end| at + end);
+    &page[start..end]
+}
+
+#[tokio::test]
+async fn one_menu_offers_what_a_pool_can_have() {
+    let site = Site::open().await;
+    let (_, pool) = site.get("/pools/demo-media").await;
+    assert!(entry(&pool, "add-scrub").contains("pool=demo-media&#38;work=scrub"));
+    assert!(entry(&pool, "add-trim").contains("pool=demo-media&#38;work=trim"));
+    let (_, pool) = site.get("/pools/demo-backup").await;
+    let trim = entry(&pool, "add-trim");
+    assert!(trim.contains(r#"data-available="false""#), "{trim}");
+    assert!(
+        trim.contains("No disk of this pool supports TRIM."),
+        "{trim}"
+    );
+
+    // The page of all schedules asks for the pool first.
+    let (_, page) = site.get("/schedules").await;
+    assert!(entry(&page, "add-trim").contains(r#"href="/schedules/timer?work=trim""#));
+    let (status, form) = site.get("/schedules/timer?work=trim").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(form.contains(r#"<option value="demo-media">demo-media</option>"#));
+    assert!(
+        form.contains("demo-backup: no disk supports TRIM</option>"),
+        "{form}"
+    );
+    let (_, form) = site.get("/schedules/timer?work=scrub").await;
+    assert!(form.contains(r#"<option value="demo-backup">demo-backup</option>"#));
+    // A kind that the pool has already opens with the present choice.
+    let (_, form) = site
+        .get("/schedules/timer?work=scrub&pool=demo-backup")
+        .await;
+    assert!(
+        form.contains(r#"<option value="monthly" selected>"#),
+        "{form}"
+    );
+}
+
+#[tokio::test]
+async fn only_known_schedules_have_a_form_and_leftovers_can_go_off() {
+    let site = Site::open().await;
+    let (_, page) = site.get("/schedules").await;
+    for (source, changes) in [
+        ("zfs-trim-weekly@demo-media.timer", true),
+        ("/etc/cron.d/zfsutils-linux", true),
+        ("usb-disk.timer", false),
+        ("/etc/smartd.conf", false),
+    ] {
+        let row = page.split(&format!(r#"data-schedule="{source}""#)).nth(1);
+        let row = row.unwrap().split("</tr>").next().unwrap();
+        assert_eq!(row.contains("/schedules/timer?pool="), changes, "{source}");
+    }
+    let (_, page) = review(&site, "scrub", "demo-backup", "off").await;
+    assert!(
+        page.contains("nothing scrubs this pool after that"),
+        "{page}"
+    );
+    for (work, pool, when, status, text) in [
+        (
+            "scrub",
+            "gone",
+            "monthly",
+            StatusCode::NOT_FOUND,
+            "not imported",
+        ),
+        (
+            "scrub",
+            "my%20pool",
+            "off",
+            StatusCode::BAD_REQUEST,
+            "cannot name this pool",
+        ),
+        (
+            "scrub",
+            "demo-backup",
+            "monthly",
+            StatusCode::CONFLICT,
+            "already has this schedule",
+        ),
+    ] {
+        let (found, page) = review(&site, work, pool, when).await;
+        assert_eq!(found, status, "{page}");
+        assert!(page.contains(text), "{text}: {page}");
+    }
+}

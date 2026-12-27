@@ -10,9 +10,9 @@ One pull request per section.
 
 ## 2. Scrub and TRIM
 
-- [ ] 2.1 The grant `--schedules`: it allows no other operation, and a viewer reaches none of it. Its cost for every pool in the threat model.
-- [ ] 2.2 Pool timers, and moving a pool from cron and back, with a failure and a kill after each step.
-- [ ] 2.3 What a stamp of earlier use does when a timer is switched on, in a guest and in the review.
+- [x] 2.1 The grant `--schedules`: it allows no other operation, and a viewer reaches none of it. Its cost for every pool in the threat model.
+- [x] 2.2 Pool timers, and moving a pool from cron and back, with a failure and a kill after each step.
+- [x] 2.3 What a stamp of earlier use does when a timer is switched on, in a guest and in the review.
 
 ## 3. Self-tests
 

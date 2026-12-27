@@ -407,6 +407,8 @@ struct PoolPage<'a> {
     features_note: Option<String>,
     root_dataset: Option<String>,
     schedules: Table,
+    /// The kinds of schedule that it can have.
+    add: Vec<Action>,
 }
 
 /// What is known about a pool besides its inventory.
@@ -415,6 +417,7 @@ pub(crate) struct Known<'a> {
     pub(crate) heat: &'a Heat,
     pub(crate) facts: Option<&'a Facts>,
     pub(crate) schedules: &'a Schedules,
+    pub(crate) may_change: bool,
 }
 
 pub(crate) fn pool(
@@ -429,6 +432,7 @@ pub(crate) fn pool(
         heat,
         facts,
         schedules,
+        may_change,
     } = *known;
     let stale = &found.stale;
     let pools = reading(&found.pools, &stale.pools);
@@ -549,7 +553,11 @@ pub(crate) fn pool(
             .unwrap_or_default(),
         features_note: features.note("pool features"),
         root_dataset,
-        schedules: Table::of_pool(schedules, name),
+        schedules: Table::of_pool(schedules, name, may_change),
+        add: match may_change {
+            true => super::schedules::add(name, facts),
+            false => Vec::new(),
+        },
         facts: lines,
         frame,
     };

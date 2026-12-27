@@ -24,7 +24,7 @@ module.exports = defineConfig({
   testDir: __dirname,
   // Files run by name on one NAS. Only workflow.spec.js changes its pools, so it comes last.
   testMatch: guest
-    ? `${process.env.ZINO_SCENARIO}.spec.js`
+    ? path.join(__dirname, `${process.env.ZINO_SCENARIO}.spec.js`)
     : "workspace/*.spec.js",
   outputDir,
   globalSetup: guest ? undefined : "./sign-in.js",

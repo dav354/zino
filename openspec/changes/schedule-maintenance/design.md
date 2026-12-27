@@ -57,6 +57,12 @@ The unit files run as root without Zino: absolute paths, no shell, no text from 
 
 **Leaving cron:** first enable the timer and read it back, then set `org.debian:periodic-scrub=disable` on the root dataset of the pool. If the second step fails the pool is scrubbed twice, never not at all. Going back works in the reverse order. A timer that was used before leaves a stamp in `/var/lib/systemd/timers`. If its date has passed, switching it on starts a run within the hour. The review says so, also after a return from cron. Turning off a timer while cron is disabled for the pool leaves it without scrubs, which the review says.
 
+Whether the cron file has the job and whether cron runs are two facts. The property is set whenever the file has the job and the property allows it, so that a stopped cron does not come back to the pool. Only the return to cron needs the running service.
+
+An operator may have replaced a template or changed its calendar. The review then shows the real calendar and its files, and a change of either makes the plan stale. A masked or missing timer is refused before anything runs.
+
+Without a value Debian's script trims a pool only if all its disks are NVMe. Zino says so instead of deciding it.
+
 ## Grant
 
 `--schedules` is one more option in `HELPER_OPTIONS`. It stands after all options for datasets. It allows timers and self-tests for every pool, since scrub and TRIM need no grant either, and the two `org.debian:periodic-*` properties on root datasets. A snapshot policy also needs a `--datasets` grant that covers the dataset, because retention destroys snapshots. A grant counts when a schedule is changed: a schedule keeps running after it is withdrawn.
@@ -108,7 +114,7 @@ Retention deletes again and again without anybody confirming it. The review of a
 
 ## Interface
 
-Schedules sit [where the interaction design puts them](../../../docs/UX.md): scrub, TRIM and self-tests on the pool page, snapshots in the tab **Schedules** of a dataset, and all of them in the tree entry **Schedules**. Each row has what, interval, source, last run, next run and state. Snapshots appear only with sanoid installed, self-tests only with `smartmontools`. A new policy starts with 24 hourly, 30 daily and 3 monthly snapshots in the form.
+Schedules sit [where the interaction design puts them](../../../docs/UX.md): scrub, TRIM and self-tests on the pool page, snapshots in the tab **Schedules** of a dataset, and all of them in the tree entry **Schedules**. Each row has what, interval, source, last run, next run and state. One menu, **Add schedule**, holds the kinds that work, and the page of all schedules asks for the pool first, since the choices depend on it. An existing schedule changes from its row. Snapshots appear only with sanoid installed, self-tests only with `smartmontools`. A new policy starts with 24 hourly, 30 daily and 3 monthly snapshots in the form.
 
 ## Alternatives
 

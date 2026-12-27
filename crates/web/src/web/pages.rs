@@ -71,7 +71,10 @@ async fn live_page<R: Runner, V: Verifier>(
         }
         Target::Schedules => {
             let schedules = app.schedules(&found).await;
-            view::schedules::schedules(&found, frame("Schedules".into()), &schedules)
+            let may_change = visit.may_change().is_ok() && app.socket().is_some();
+            let facts = app.hub.facts();
+            let frame = frame("Schedules".into());
+            view::schedules::schedules(&found, frame, &schedules, &facts, may_change)
         }
         Target::Host(search) => {
             let module = parameter::observe(&app.runner).await;
@@ -84,13 +87,14 @@ async fn live_page<R: Runner, V: Verifier>(
             let root = found.status.as_ref().ok().and_then(|t| t.pools.get(&name));
             let paths = root.map(view::pool::paths).unwrap_or_default();
             let disks = app.disks(paths).await;
-            let facts = app.hub.facts();
             let listed = found.pools.iter().flatten().any(|pool| pool.name == name);
             // No command runs for a pool that is not there.
             let schedules = match listed || root.is_some() {
                 true => app.schedules(&found).await,
                 false => Schedules::default(),
             };
+            // The schedules wait for them.
+            let facts = app.hub.facts();
             let heat = app.heat(root.map(|root| (&name, root)).into_iter());
             view::pool::pool(
                 &found,
@@ -102,6 +106,7 @@ async fn live_page<R: Runner, V: Verifier>(
                     heat: &heat,
                     facts: facts.get(&name),
                     schedules: &schedules,
+                    may_change: visit.may_change().is_ok() && app.socket().is_some(),
                 },
             )
         }

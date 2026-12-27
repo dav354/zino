@@ -1198,6 +1198,10 @@ div.way {
   left: 0;
   right: auto;
 }
+/* Its button stands beside a heading, also in a narrow window. */
+#add-schedule > div {
+  max-width: 14rem;
+}
 
 /* What can be done with a snapshot */
 details.action-form {

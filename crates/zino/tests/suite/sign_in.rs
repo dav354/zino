@@ -302,6 +302,7 @@ fn controls(page: &str) -> Vec<&str> {
         r#"href="/shares/smb"#,
         r#"href="/shares/directory"#,
         r#"href="/accounts/change"#,
+        r#"href="/schedules/timer"#,
     ];
     let found = starts.iter().flat_map(|start| page.match_indices(start));
     found
@@ -379,6 +380,7 @@ async fn every_route_that_changes_something_refuses_a_viewer() {
     for uri in [
         "/host/change?name=zfs_txg_timeout",
         "/host/arc",
+        "/schedules/timer?pool=demo-media&work=scrub",
         "/changes/create?dataset=demo-media",
         "/changes/property?dataset=demo-media&property=atime",
         "/shares/nfs-settings",

@@ -18,3 +18,22 @@
 | A part that cannot be read claims nothing | `a_failed_reading_claims_nothing`                                                                                                                                                                                      |
 
 Under the sandbox of the installed units: `e2e-service` finds the cron job and a timer with its next run on the page and no failed reading.
+
+## 2. Scrub and TRIM
+
+"Guest" is `e2e-schedules` on Debian 13, before the menu "Add schedule" was added. Ubuntu 26.04 and the Proxmox packages have not run yet. "Socket" is `crates/zino/tests/suite/helper/schedules.rs`. TRIM takes the same path with other names; only socket and browser tests cover it.
+
+| Scenario                                           | Proof                                                                                                                                                                              |
+| -------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Monthly scrub, taken over from cron and given back | Guest, socket, Browser                                                                                                                                                             |
+| Second step fails, helper killed in between        | Guest: SIGKILL while the property is set, then the same choice again; socket: a failure at each step                                                                               |
+| First run is overdue                               | Guest: a stamp 40 days old, compared with the next run that systemd names                                                                                                          |
+| Pool name with a space or another character        | Unit and workspace tests, socket                                                                                                                                                   |
+| Changed template, masked timer                     | Guest, also a change after the review; socket                                                                                                                                      |
+| Stopped cron                                       | Guest, socket                                                                                                                                                                      |
+| Running scrub                                      | Guest                                                                                                                                                                              |
+| Timer turned off later                             | Guest, Browser                                                                                                                                                                     |
+| Without the grant, no free arguments               | Socket, `roles.spec.js` for a viewer                                                                                                                                               |
+| Grant withdrawn                                    | Guest: the timer stays on, the form names the option                                                                                                                               |
+| One menu for every kind, changes from the row      | Workspace test `one_menu_offers_what_a_pool_can_have`; Browser, by keyboard, without scripts and at 390 px; `roles.spec.js` for a viewer                                           |
+| Package purged, restart, next date                 | By hand on Debian 13 only, with the package of 0.4.0 around the new binary: a timer set through the web interface, purge, restart, and the clock moved over the first of the month |

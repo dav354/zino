@@ -48,6 +48,7 @@ use zino_core::dataset::{observe_dependencies, observe_snapshots};
 use zino_core::discovery::{Discovery, Memory, Vdev, discover};
 use zino_core::query::Runner;
 use zino_core::reason::Reason;
+use zino_core::schedule::timer::TimerPlan;
 use zino_core::schedule::{self, Present, Schedules};
 use zino_core::share::{self, Shares};
 use zino_helper::MAX_REQUEST;
@@ -66,6 +67,7 @@ mod datasets;
 mod maintenance;
 mod pages;
 pub(crate) mod parameters;
+mod schedules;
 mod shares;
 mod stream;
 
@@ -156,6 +158,7 @@ pub struct App<R, V> {
     /// The same for the parameters of the ZFS module.
     parameter_plans: Plans<workflow::parameters::Reviewed>,
     parameters: workflow::parameters::Draft,
+    timer_plans: Plans<TimerPlan>,
     /// The helper's last known work on files.
     job: Mutex<Option<Job>>,
     /// Held while the job is followed, so that one task does it.
@@ -222,6 +225,7 @@ impl<R: Runner, V: Verifier> App<R, V> {
             draft: Draft::default(),
             parameter_plans: Plans::new(),
             parameters: workflow::parameters::Draft::default(),
+            timer_plans: Plans::new(),
             job: Mutex::default(),
             following: tokio::sync::Mutex::default(),
         })
@@ -491,6 +495,11 @@ pub fn router<R: Runner, V: Verifier>(app: Arc<App<R, V>>) -> Router {
         .route("/", get(dashboard::<R, V>))
         .route("/settings", get(settings_page::<R, V>))
         .route("/schedules", get(schedules_page::<R, V>))
+        .route(
+            "/schedules/timer",
+            get(schedules::form::<R, V>).post(schedules::review::<R, V>),
+        )
+        .route("/schedules/apply", post(schedules::apply::<R, V>))
         .route("/host", get(host_page::<R, V>))
         .route(
             "/host/change",

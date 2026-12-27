@@ -80,7 +80,9 @@ impl State {
                     let part = if name.starts_with("nvme") { "p1" } else { "1" };
                     node["path"] = json!(format!("/dev/{name}{part}"));
                     node["trim_state"] = json!("UNTRIMMED");
-                    node["trim_notsup"] = json!("0");
+                    // The hard disks of demo-backup.
+                    let hard = matches!(name, "sde" | "sdf");
+                    node["trim_notsup"] = json!(if hard { "1" } else { "0" });
                 } else {
                     node["vdevs"] = children.into();
                 }

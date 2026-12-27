@@ -17,7 +17,7 @@ async function signIn(page, user, password = "correct") {
 
 const changes = (page) =>
   page.locator(
-    'form[method="post"]:not([action="/logout"]), a[href^="/changes/"], a[href^="/host/"]',
+    'form[method="post"]:not([action="/logout"]), a[href^="/changes/"], a[href^="/host/"], a[href^="/schedules/"]',
   );
 
 test("a viewer looks around without a way to change something", async ({

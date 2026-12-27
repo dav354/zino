@@ -145,6 +145,16 @@ impl Outcome {
         }
     }
 
+    /// A change to the timers of `pool`, or of none that is known.
+    pub(crate) fn schedules(pool: &str, heading: impl Into<String>) -> Self {
+        Self {
+            apply: "/schedules/apply",
+            state_title: "Effect",
+            home: "/schedules",
+            ..Self::pool(pool, heading)
+        }
+    }
+
     /// Show `problem` about an operation of `kind` on `target`.
     pub(crate) fn notice(&mut self, problem: &Problem, kind: Kind, target: &str, start: Start) {
         self.problem = Some(problem::text(problem, kind, target, start));

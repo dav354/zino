@@ -38,6 +38,26 @@ The explorer SHALL set scrub and TRIM of a pool to off, weekly or monthly throug
 - **WHEN** the name of the pool has anything but letters, digits, `_`, `-`, `.` and `:`
 - **THEN** the helper refuses a timer for it
 
+#### Scenario: Changed template
+
+- **WHEN** a drop-in or a file in `/etc` changes the calendar of the chosen timer
+- **THEN** the review shows that calendar and the file, and a change of it after the review makes the plan stale
+
+#### Scenario: Masked timer
+
+- **WHEN** the chosen timer is masked or OpenZFS did not install it
+- **THEN** the review is refused with that reason and nothing runs
+
+#### Scenario: Running scrub
+
+- **WHEN** the timer is turned off while its scrub runs
+- **THEN** the scrub goes on
+
+#### Scenario: Pool without TRIM
+
+- **WHEN** no disk of a pool supports TRIM
+- **THEN** the menu **Add schedule** still names it, without a link and with that reason
+
 ### Requirement: Move a pool from cron
 
 The explorer SHALL show Debian's cron job as the schedule of each pool it covers and offer to replace it with a timer, without editing the cron file.
@@ -56,6 +76,11 @@ The explorer SHALL show Debian's cron job as the schedule of each pool it covers
 
 - **WHEN** the operator turns off the timer of a pool that cron skips
 - **THEN** the review says that nothing scrubs it any more and offers to return it to cron
+
+#### Scenario: Stopped cron
+
+- **WHEN** scrubs of a pool are turned off while cron is stopped, and cron starts again
+- **THEN** cron leaves the pool alone
 
 ### Requirement: Snapshots with retention
 
