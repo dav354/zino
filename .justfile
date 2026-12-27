@@ -4,6 +4,9 @@ set script-interpreter := ['bash', '-euo', 'pipefail']
 [doc('Test suites')]
 mod test 'just/test.just'
 
+[doc('Lasting test machine to try Zino by hand')]
+mod vm 'just/vm.just'
+
 [doc('Format and lint everything')]
 [group('develop')]
 fmt:

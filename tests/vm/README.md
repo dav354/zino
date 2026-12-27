@@ -30,6 +30,17 @@ Unexpected results make the runner exit nonzero after printing its report. `test
 | `schedules`  | Timers, cron jobs, sanoid, `smartd` and properties that schedule work |
 | `shares`     | What Samba, the NFS server and OpenZFS list without root              |
 
+## Try Zino by hand
+
+```sh
+just vm::up       # create or start the machine and install the working tree
+just vm::reset    # throw away every change, then the same
+just vm::ssh      # a shell in it, or `just vm::ssh COMMAND`
+just vm::stop
+```
+
+A lasting Debian machine with four pools, a year of snapshots, encryption, accounts and shares, all invented. One disk of `backup` is offline on purpose. `admin` may change everything, `user` only looks. Every password is the name of its account, also for the SMB accounts `anna`, `ben` and `clara`; `tank-vault` opens the locked dataset. It builds a package inside the machine from the working tree, also from changes that are not committed, so its licence files are only placeholders. Only `127.0.0.1` reaches the machine. From another computer, use `ssh -L 18080:127.0.0.1:18080 HOST`.
+
 ## Pitfalls
 
 - The first run needs network access. It pins a cloud image by checksum, [prepares](prepare-image.sh) it with kernel headers, OpenZFS and build tools, and keeps about 3 GB for each system in `.cache` of the main checkout, which all its worktrees share. A second image holds [Zino built](build-zino.sh) from the working tree. A changed script or crate builds a new image; delete old ones yourself.
