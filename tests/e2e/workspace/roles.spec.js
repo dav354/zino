@@ -17,7 +17,7 @@ async function signIn(page, user, password = "correct") {
 
 const changes = (page) =>
   page.locator(
-    'form[method="post"]:not([action="/logout"]), a[href^="/changes/"]',
+    'form[method="post"]:not([action="/logout"]), a[href^="/changes/"], a[href^="/host/"]',
   );
 
 test("a viewer looks around without a way to change something", async ({
@@ -32,6 +32,7 @@ test("a viewer looks around without a way to change something", async ({
     "/datasets/demo-media/photos?tab=snapshots",
     "/shares",
     "/accounts",
+    "/host",
   ]) {
     await page.goto(path);
     await expect(page.locator("h1")).toBeVisible();

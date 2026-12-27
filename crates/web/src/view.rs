@@ -90,8 +90,17 @@ pub(crate) struct Site<'a> {
     /// May only look.
     pub(crate) viewer: bool,
     pub(crate) shape: Shape,
-    /// Changes to shares that nobody applied yet.
-    pub(crate) draft: usize,
+    /// Changes that nobody applied yet.
+    pub(crate) drafts: [Draft; 2],
+}
+
+/// Waiting changes of one kind, or none.
+#[derive(Clone, Copy)]
+pub(crate) struct Draft {
+    pub(crate) count: usize,
+    pub(crate) what: &'static str,
+    /// The page they belong to.
+    pub(crate) place: &'static str,
 }
 
 pub(crate) fn page(status: StatusCode, template: &impl Template) -> Response {

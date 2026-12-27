@@ -1498,6 +1498,130 @@ class Service(Packaged):
         self.start_server()
 
 
+class Module(Packaged):
+    """Parameters of the ZFS module: tried, saved, taken back and read again by the module."""
+
+    PARAMETERS = Path("/sys/module/zfs/parameters")
+    CONFIGURATION = Path("/etc/modprobe.d")
+    OWN = CONFIGURATION / "zino.conf"
+    LATER = CONFIGURATION / "zz.conf"
+    LEFT = CONFIGURATION / ".zino.conf.new"
+    TARGET = Path("/run/target")
+    OWN_FILES = (str(CONFIGURATION), str(OWN))
+    WATCHED = (
+        "zfs_txg_timeout",
+        "zfs_sha256_impl",
+        "zfs_vdev_raidz_impl",
+        "zio_taskq_read",
+        "zfs_arc_max",
+        "zfs_arc_min",
+        "zfs_arc_average_blocksize",
+    )
+    slow = None
+
+    def prepare(self):
+        super().prepare()
+        run("usermod --append --groups sudo alice")
+
+    def start(self):
+        self.start_server()
+        self.start_helper("--module-parameters")
+
+    def look(self):
+        limits = Path("/proc/spl/kstat/zfs/arcstats").read_text().split("\n")
+        limits = {line.split()[0]: line.split()[2] for line in limits[2:] if line}
+        self.cli = {
+            **{n: (self.PARAMETERS / n).read_text().strip() for n in self.WATCHED},
+            "c_max": limits["c_max"],
+            "c_min": limits["c_min"],
+            "own": self.OWN.read_text() if self.OWN.exists() else None,
+            "mode": output(f"stat -c %U:%a {self.OWN}", check=False).strip(),
+            "left": self.LEFT.is_symlink(),
+        }
+
+    def step_look(self):
+        self.look()
+
+    def reload(self):
+        """What a restart does to a module that no boot image holds."""
+        run("systemctl stop zfs-zed.service")
+        run("zpool export tank")
+
+        # A reading of Zino may hold the module for a moment.
+        def unloaded():
+            command = words("modprobe -r zfs")
+            return subprocess.run(command, check=False).returncode == 0
+
+        wait_until("the module to unload", unloaded, delay=0.2)
+        run("modprobe zfs")
+        run("udevadm settle")
+        run("zpool import -d /dev/mapper tank")
+        run("systemctl start zfs-zed.service")
+
+    def step_reload(self):
+        self.reload()
+        self.look()
+
+    def step_word(self):
+        """A word that the running module takes and its start does not."""
+        (self.PARAMETERS / "zfs_vdev_raidz_impl").write_text("sse2")
+
+    def step_later(self):
+        self.LATER.write_text("options zfs zfs_txg_timeout=7\n")
+
+    def step_later_gone(self):
+        self.LATER.unlink()
+
+    def step_by_hand(self):
+        self.saved = self.OWN.read_text()
+        self.OWN.write_text(f"{self.saved}# mine\n")
+
+    def step_by_hand_gone(self):
+        self.OWN.write_text(self.saved)
+
+    def step_left_over(self):
+        """As if a killed helper left its file, and someone put a link there."""
+        self.TARGET.write_text("untouched\n")
+        self.LEFT.symlink_to(self.TARGET)
+
+    def step_target(self):
+        self.look()
+        self.cli["target"] = self.TARGET.read_text()
+
+    def step_slow(self):
+        """The module takes its time with one parameter."""
+        path = self.PARAMETERS / "zio_taskq_read"
+        inject = f"-f -qq -P {path} -e trace=write -e inject=write:delay_enter=30000000"
+        self.slow = subprocess.Popen(
+            words(f"strace {inject} -o /run/slow -p {self.helper.pid}")
+        )
+        time.sleep(1)
+
+    def step_kill(self):
+        """Kill the helper while it waits for that parameter."""
+        timeout = self.PARAMETERS / "zfs_txg_timeout"
+        wait_until("the first value", lambda: timeout.read_text() == "21\n", tries=200)
+        before = self.helper.pid
+        run("systemctl kill -s KILL zino-helper.service")
+        exit_code(self.slow)
+
+        # systemd starts it again after a wrong end.
+        def ready():
+            return self.helper.pid not in (0, before) and self.socket.is_socket()
+
+        wait_until("the next helper", ready, delay=0.2)
+        self.look()
+
+    def step_without_zino(self):
+        run("systemctl stop zino.socket")
+        self.stop_server()
+        self.stop_helper()
+        self.reload()
+        self.look()
+        self.start_server()
+        self.start_helper(GRANT)
+
+
 SCENARIOS = {
     "explorer": Explorer,
     "maintenance": Maintenance,
@@ -1511,4 +1635,5 @@ SCENARIOS = {
     "smb": Smb,
     "sign-in": SignIn,
     "service": Service,
+    "module": Module,
 }

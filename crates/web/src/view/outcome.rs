@@ -30,7 +30,7 @@ pub(crate) struct Outcome {
     pub(crate) command: Option<String>,
     /// Files and their removed and added lines.
     pub(crate) differences: Vec<(&'static str, String)>,
-    /// Offer the review of the draft for shares.
+    /// Offer the review of the draft that belongs to `home`.
     pub(crate) draft: bool,
     /// Where the page belongs if it names neither a pool nor a dataset.
     home: &'static str,
@@ -132,6 +132,15 @@ impl Outcome {
     pub(crate) fn accounts(heading: impl Into<String>) -> Self {
         Self {
             home: "/accounts",
+            ..Self::shares(heading)
+        }
+    }
+
+    /// A change to the parameters of the ZFS module.
+    pub(crate) fn host(heading: impl Into<String>) -> Self {
+        Self {
+            apply: "/host/apply",
+            home: "/host",
             ..Self::shares(heading)
         }
     }

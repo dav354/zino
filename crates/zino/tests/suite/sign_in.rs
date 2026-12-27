@@ -377,6 +377,8 @@ async fn every_route_that_changes_something_refuses_a_viewer() {
     assert!(refused > 25, "found only {refused} routes");
     // The forms before them too.
     for uri in [
+        "/host/change?name=zfs_txg_timeout",
+        "/host/arc",
         "/changes/create?dataset=demo-media",
         "/changes/property?dataset=demo-media&property=atime",
         "/shares/nfs-settings",

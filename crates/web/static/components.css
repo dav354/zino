@@ -213,6 +213,9 @@ tbody tr:hover {
   text-align: right;
   white-space: nowrap;
 }
+[data-section="arc"] .num .muted {
+  white-space: normal;
+}
 /* Words and sizes share this column, so sizes align with the words. */
 [data-property] .num {
   text-align: left;

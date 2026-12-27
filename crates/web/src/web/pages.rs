@@ -69,7 +69,8 @@ async fn live_page<R: Runner, V: Verifier>(
         }
         Target::Host(search) => {
             let module = parameter::observe(&app.runner).await;
-            view::host::host(&found, frame("Host".into()), &module, &search)
+            let change = app.parameter_note(&visit, &module).await;
+            view::host::host(&found, frame("Host".into()), &module, &search, change)
         }
         Target::Accounts => app.accounts(&visit, &found, frame("Accounts".into())).await,
         Target::Pool(name) => {

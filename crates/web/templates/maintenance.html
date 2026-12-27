@@ -107,7 +107,7 @@ created_href.is_some() || outcome.draft || frame.dialog() %}
   {% endif %}
 </div>
 {% endif %} {% if outcome.draft %}
-<form method="post" action="/shares/review" id="review-draft"></form>
+<form method="post" action="{{ back_href }}/review" id="review-draft"></form>
 {% endif %} {% if let Some(retry) = outcome.retry %}
 <form method="post" action="{{ retry.action }}">
   <input type="hidden" name="op" value="{{ retry.op }}" />

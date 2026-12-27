@@ -33,15 +33,20 @@ Zino SHALL collect changes of parameters in a draft and apply them after one rev
 - **WHEN** the operator changes an ARC limit and another parameter
 - **THEN** one review shows both lines, what they override, which counts only after a restart and the build of the boot image if there is one
 
+#### Scenario: Limit as a share of the memory
+
+- **WHEN** the operator enters `50%` as an ARC limit
+- **THEN** the draft holds that share in bytes, rounded down to whole MiB, the review shows size and share, and warnings apply to the bytes
+
 #### Scenario: Another file has the last word
 
 - **WHEN** a later file or the kernel command line sets the parameter
 - **THEN** the review names it, warns that the saved value will not count after a restart, and can be applied
 
-#### Scenario: A limit that ZFS will ignore
+#### Scenario: A limit that the running module ignores
 
 - **WHEN** the ARC maximum is below 64 MiB, below the minimum or above the memory of the host
-- **THEN** the form and the review warn that ZFS will ignore it, and it can be applied
+- **THEN** the form and the review warn that ZFS ignores it while it runs, claim nothing about a restart that was not measured, and it can be applied
 
 #### Scenario: Reset
 

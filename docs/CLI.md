@@ -11,7 +11,7 @@ zino plan trim start|suspend|cancel POOL
 zino plan snapshot DATASET@NAME [--recursive]
 zino plan set DATASET PROPERTY=VALUE
 zino plan inherit DATASET PROPERTY
-sudo zino helper [--user NAME] [--read-only | --datasets DATASET... [--restore] [--shares [--smb-users] [--accounts]]]
+sudo zino helper [--user NAME] [--read-only | [--datasets DATASET... [--restore] [--shares [--smb-users] [--accounts]]] [--module-parameters]]
 zino --version
 zino --help
 ```
@@ -140,6 +140,21 @@ Such entries are POSIX ACLs. OpenZFS applies them only with `acltype=posix`, so 
 **Accounts** below **Shares** lists the accounts for people, their groups and who can sign in over SMB. `--accounts` also allows creating accounts and groups and changing who is in a group.
 
 A new account has no password and no login shell, so it can only own files and use shares. Zino never deletes an account or a group, because its number would go to the next one together with its files. It refuses everything below UID or GID 1000, the private group of another account, and group names such as `admin` or `docker` that other software trusts like root. It cannot know which other groups you gave such rights yourself.
+
+### Parameters of the ZFS module
+
+**Host** shows every parameter of the ZFS module, also without a helper. `--module-parameters`, after all other options, allows changing them:
+
+```sh
+sudo /usr/local/bin/zino helper --datasets tank/media --module-parameters
+```
+
+> [!WARNING]
+> A wrong value can slow the host down or keep it from starting. The [threat model](THREAT-MODEL.md#what-each-grant-gives-away) says what this option gives away.
+
+The running module gets each value first. Only if it takes all of them, Zino saves them in `/etc/modprobe.d/zino.conf`; otherwise the former values return. **Reset** takes Zino's line away, and what counts without it returns with the next restart. A parameter that cannot change while the module is loaded is only saved, so a mistake shows at the next start. `spa_config_path` is never changed. A word such as `sse2` for `zfs_vdev_raidz_impl`, which works now but would keep ZFS from loading at the next start, is named but not offered.
+
+On a host that starts from ZFS, Zino only shows the parameters for now, because a change there also needs a new boot image.
 
 Zino never enables a pool feature. `zino plan` covers scrub, TRIM, snapshots, `set` and `inherit`; everything else is browser-only.
 

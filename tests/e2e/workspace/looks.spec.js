@@ -90,6 +90,8 @@ for (const [appearance, width] of [
       "/shares",
       "/accounts",
       "/host",
+      "/host/arc",
+      "/host/change?name=zfs_txg_timeout",
       "/accounts/change?action=join&group=family",
       "/history",
       "/pools/demo-media",

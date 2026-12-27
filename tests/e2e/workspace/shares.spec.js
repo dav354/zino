@@ -31,7 +31,7 @@ test("an export goes through the form, the draft and the review", async ({
   const problems = [];
   page.on("pageerror", (error) => problems.push(String(error)));
   const dialog = page.getByRole("dialog");
-  const draft = page.getByRole("group", { name: "Draft" });
+  const draft = page.getByRole("group", { name: "Draft of shares" });
   const lines = dialog.locator("[data-difference]");
   const close = () => dialog.getByRole("link", { name: "Close" }).click();
   await page.goto(vault);
@@ -126,7 +126,9 @@ test("a share of another file says what has to go first", async ({ page }) => {
   await expect(dialog.getByLabel("Name")).toHaveValue("music");
   await dialog.getByRole("button", { name: "Save in the draft" }).click();
   await expect(dialog.getByRole("alert")).toBeVisible();
-  await expect(page.getByRole("group", { name: "Draft" })).toHaveCount(0);
+  await expect(
+    page.getByRole("group", { name: "Draft of shares" }),
+  ).toHaveCount(0);
 });
 
 test("the NFS server shows its clients and changes its threads", async ({
@@ -270,7 +272,7 @@ test("a Samba share names its accounts, and a new name ends the old share", asyn
   await row.getByRole("button", { name: "Remove SMB share Files" }).click();
   await dialog.getByRole("link", { name: "Close" }).click();
   // The page behind the dialog already knows about the draft.
-  await page.locator("#draft-review").click();
+  await page.locator("#review-shares").click();
   await apply("Done: change SMB shares");
   await expect(page.locator("main")).toContainText(
     "This dataset is not shared.",
@@ -303,7 +305,7 @@ test("a share for guests and Macs says what follows", async ({ page }) => {
   await dialog.getByRole("link", { name: /Close|Cancel/ }).click();
   await page.goto("/shares");
   await page.getByRole("button", { name: "Discard" }).click();
-  await expect(page.locator("#draft-review")).toHaveCount(0);
+  await expect(page.locator("#review-shares")).toHaveCount(0);
   expect(problems).toEqual([]);
 });
 

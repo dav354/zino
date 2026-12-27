@@ -306,6 +306,15 @@ person=carol op=dataset.snapshot dataset=tank/media targets=1 result=done
 """),
         helper_stops=2,
     ),
+    "module": Expected(
+        logged=lines("""
+zfs_sha256_impl=fastest->generic zfs_txg_timeout=5->15 zio_taskq_read=
+op=parameters.change zfs_txg_timeout=21->reset result=done
+"""),
+        counted={"result=parameters_refused": 4},
+        server_restarts=1,
+        helper_stops=2,
+    ),
     "smb": Expected(
         writes=lines("""
 zfs create -- tank/media/refused

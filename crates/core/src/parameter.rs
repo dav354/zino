@@ -129,6 +129,13 @@ pub struct Module {
     pub boots_from_zfs: Result<bool, ReadError>,
 }
 
+impl Module {
+    /// The memory that ZFS sees, if it says so.
+    pub fn memory(&self) -> Option<u64> {
+        self.limits.as_ref().ok()?.memory
+    }
+}
+
 impl Parameter {
     /// The value in use; of a selection the marked word, the only part that can be written.
     pub fn current(&self) -> Option<&str> {

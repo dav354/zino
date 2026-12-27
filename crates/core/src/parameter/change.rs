@@ -85,8 +85,8 @@ pub const MAX_CHANGES: usize = 64;
 pub const MAX_VALUE: usize = 1024;
 pub const ARC_MAX: &str = "zfs_arc_max";
 pub const ARC_MIN: &str = "zfs_arc_min";
-/// ZFS ignores a smaller maximum.
-const LEAST_ARC_MAX: u64 = 64 << 20;
+/// The running module ignores a smaller maximum.
+pub const LEAST_ARC_MAX: u64 = 64 << 20;
 
 /// Names and values in Zino's file.
 pub type Lines = BTreeMap<String, String>;
@@ -468,7 +468,8 @@ impl ParameterPlan {
         }
     }
 
-    /// Whether ZFS would ignore the value of `step` as a limit of the ARC.
+    /// Whether the running module would ignore the value of `step` as a limit of the ARC. Some of
+    /// these values count after a restart.
     pub fn ignored(&self, step: &Step) -> bool {
         let value = step.value.as_deref().and_then(|value| value.parse().ok());
         let Some(value) = value.filter(|value: &u64| *value != 0) else {

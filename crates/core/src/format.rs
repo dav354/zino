@@ -69,10 +69,26 @@ pub fn size(bytes: u64) -> String {
     }
 }
 
-/// A size in GiB with at most three decimals, for a field.
-pub fn gib(bytes: u64) -> String {
-    let text = format!("{:.3}", bytes as f64 / f64::from(1 << 30));
-    text.trim_end_matches('0').trim_end_matches('.').into()
+/// How many percent of `whole` a size is, with one decimal if it is not 0.
+pub fn percent(bytes: u64, whole: u64) -> String {
+    let text = format!("{:.1}", bytes as f64 * 100.0 / whole as f64);
+    text.strip_suffix(".0").unwrap_or(&text).into()
+}
+
+/// `50` or `12.5` percent of `whole`, rounded down to whole MiB. Only above 0 and at most 100,
+/// and only if a MiB is left.
+pub fn percent_bytes(text: &str, whole: u64) -> Option<u64> {
+    let (number, fraction) = text.split_once('.').unwrap_or((text, "0"));
+    let digits = |part: &str| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit());
+    if !digits(number) || !digits(fraction) || fraction.len() > 9 {
+        return None;
+    }
+    // Exact, where a float could lose a MiB.
+    let hundred = 100 * 10_u128.pow(fraction.len() as u32);
+    let part: u128 = format!("{number}{fraction}").parse().ok()?;
+    let part = Some(part).filter(|part| *part <= hundred)?;
+    let bytes = u64::try_from(u128::from(whole) * part / hundred).ok()?;
+    Some(bytes >> 20 << 20).filter(|bytes| *bytes > 0)
 }
 
 /// The nearest whole number of bytes to `8` or `0.5` GiB.
@@ -184,6 +200,34 @@ mod tests {
         assert_eq!(iec(125_952), "123.0 KiB");
         assert_eq!(iec(1_006_632_960), "960.0 MiB");
         assert_eq!(iec(u64::MAX), "16.0 EiB");
+    }
+
+    #[test]
+    fn a_share_becomes_whole_mebibytes() {
+        let whole = (6 << 30) + 4096;
+        for (text, mib) in [
+            ("100", Some(6144)),
+            ("50", Some(3072)),
+            ("12.5", Some(768)),
+            ("33.3", Some(2045)),
+            ("050.0", Some(3072)),
+            ("0.017", Some(1)),
+            ("0.016", None),
+            ("0", None),
+            ("100.1", None),
+            ("-5", None),
+            ("1e1", None),
+            (".5", None),
+            ("50%", None),
+            ("", None),
+        ] {
+            let bytes = mib.map(|mib: u64| mib << 20);
+            assert_eq!(percent_bytes(text, whole), bytes, "{text}");
+        }
+        assert_eq!(percent_bytes("100", u64::MAX), Some(u64::MAX >> 20 << 20));
+        assert_eq!(percent(3 << 30, 6 << 30), "50");
+        assert_eq!(percent(2045 << 20, 6 << 30), "33.3");
+        assert_eq!(percent(8 << 30, 6 << 30), "133.3");
     }
 
     #[test]

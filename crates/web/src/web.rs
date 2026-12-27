@@ -64,6 +64,7 @@ pub(crate) mod auth;
 mod datasets;
 mod maintenance;
 mod pages;
+pub(crate) mod parameters;
 mod shares;
 mod stream;
 
@@ -151,6 +152,9 @@ pub struct App<R, V> {
     /// Reviewed changes to shares, and those that nobody reviewed yet.
     share_plans: Plans<workflow::shares::Pending>,
     draft: Draft,
+    /// The same for the parameters of the ZFS module.
+    parameter_plans: Plans<workflow::parameters::Reviewed>,
+    parameters: workflow::parameters::Draft,
     /// The helper's last known work on files.
     job: Mutex<Option<Job>>,
     /// Held while the job is followed, so that one task does it.
@@ -215,6 +219,8 @@ impl<R: Runner, V: Verifier> App<R, V> {
             changes: Plans::new(),
             share_plans: Plans::new(),
             draft: Draft::default(),
+            parameter_plans: Plans::new(),
+            parameters: workflow::parameters::Draft::default(),
             job: Mutex::default(),
             following: tokio::sync::Mutex::default(),
         })
@@ -473,6 +479,17 @@ pub fn router<R: Runner, V: Verifier>(app: Arc<App<R, V>>) -> Router {
         .route("/", get(dashboard::<R, V>))
         .route("/settings", get(settings_page::<R, V>))
         .route("/host", get(host_page::<R, V>))
+        .route(
+            "/host/change",
+            get(parameters::form::<R, V>).post(parameters::save::<R, V>),
+        )
+        .route(
+            "/host/arc",
+            get(parameters::arc_form::<R, V>).post(parameters::save_arc::<R, V>),
+        )
+        .route("/host/review", post(parameters::review::<R, V>))
+        .route("/host/discard", post(parameters::discard::<R, V>))
+        .route("/host/apply", post(parameters::apply::<R, V>))
         .route("/shares", get(shares_page::<R, V>))
         .route("/pools/{name}", get(pool_page::<R, V>))
         .route("/pools/{name}/disks/{guid}", get(disk_page::<R, V>))
@@ -725,8 +742,16 @@ impl<R: Runner, V: Verifier> App<R, V> {
             user: visit.name(),
             viewer,
             shape: visit.shape,
-            // Whoever may only look can do nothing about it.
-            draft: if viewer { 0 } else { self.draft.len() },
+            drafts: [
+                (self.draft.len(), "shares", "/shares"),
+                (self.parameters.len(), "parameters", "/host"),
+            ]
+            .map(|(count, what, place)| view::Draft {
+                // Whoever may only look can do nothing about it.
+                count: if viewer { 0 } else { count },
+                what,
+                place,
+            }),
         }
     }
 

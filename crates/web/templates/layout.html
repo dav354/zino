@@ -65,28 +65,32 @@
         hidden
       ></div>
       <main id="main" tabindex="-1">
-        {% if frame.site.draft > 0 %}
-        <div class="draft" role="group" aria-label="Draft">
+        {% for draft in frame.site.drafts %} {% if draft.count > 0 %}
+        <div class="draft" role="group" aria-label="Draft of {{ draft.what }}">
           <p>
-            {% if frame.site.draft == 1 %}1 change{% else %}{{ frame.site.draft
-            }} changes{% endif %} to shares not applied yet
+            {% if draft.count == 1 %}1 change{% else %}{{ draft.count }}
+            changes{% endif %} to {{ draft.what }} not applied yet
           </p>
           <form
             method="post"
-            action="/shares/review"
+            action="{{ draft.place }}/review"
             hx-boost="true"
             hx-target="#dialog-body"
             hx-push-url="false"
           >
-            <button type="submit" id="draft-review" aria-haspopup="dialog">
+            <button
+              type="submit"
+              id="review-{{ draft.what }}"
+              aria-haspopup="dialog"
+            >
               Review
             </button>
           </form>
-          <form method="post" action="/shares/discard">
+          <form method="post" action="{{ draft.place }}/discard">
             <button type="submit">Discard</button>
           </form>
         </div>
-        {% endif %} {% if !frame.crumbs.is_empty() %}
+        {% endif %} {% endfor %} {% if !frame.crumbs.is_empty() %}
         <ol class="path" aria-label="Path">
           {% for crumb in frame.crumbs %}
           <li><a href="{{ crumb.href }}">{{ crumb.label }}</a></li>

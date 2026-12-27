@@ -60,3 +60,39 @@ for (const width of [1634, 1600, 400])
     const excess = (main) => main.scrollWidth - main.clientWidth;
     expect(await page.locator("main").evaluate(excess)).toBe(0);
   });
+
+test("the limits of the ARC are two fields with a unit", async ({ page }) => {
+  const dialog = page.getByRole("dialog");
+  await page.goto("/host");
+  await page.getByRole("link", { name: "Change ARC limits" }).click();
+  await expect(dialog.getByLabel("Maximum")).toHaveValue("512M");
+  await dialog.getByLabel("Maximum").fill("8");
+  await dialog.getByRole("button", { name: "Save in the draft" }).click();
+  await expect(dialog.getByRole("note")).toContainText("while it runs");
+  await dialog.getByRole("link", { name: "Close" }).click();
+  await page.getByRole("button", { name: "Discard" }).click();
+  await expect(page).toHaveURL("/host");
+  await expect(page.getByRole("button", { name: "Discard" })).toHaveCount(0);
+});
+
+for (const javaScriptEnabled of [true, false])
+  test(`an ARC limit is a share of the memory ${javaScriptEnabled ? "with" : "without"} scripts`, async ({
+    browser,
+  }) => {
+    const context = await browser.newContext({ javaScriptEnabled });
+    const page = await context.newPage();
+    await page.goto("/host/arc");
+    await page.getByLabel("Maximum").fill("50%");
+    await page.getByRole("button", { name: "Save in the draft" }).click();
+    await expect(page.locator("h1")).toHaveText("Saved in the draft");
+    await page.goto("/host/arc");
+    await expect(page.getByLabel("Maximum")).toHaveValue("50%");
+    await page.getByRole("button", { name: "Review" }).click();
+    await expect(page.locator("ul[data-state]")).toContainText(
+      "(3.0 GiB, 50 % of memory)",
+    );
+    await page.goto("/host");
+    await page.getByRole("button", { name: "Discard" }).click();
+    await expect(page.getByRole("button", { name: "Discard" })).toHaveCount(0);
+    await context.close();
+  });

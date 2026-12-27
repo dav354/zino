@@ -10,7 +10,7 @@ ZFS module parameters belong to the host, not to a pool or dataset. They are sav
 
 - Add the helper option `--module-parameters`. It stands alone, because no dataset limits what a parameter affects.
 - The helper tries each changeable value on the running module first. The module refuses there most of what it would refuse at the start. The file changes only after every trial has passed.
-- Zino warns and never blocks a choice: a risky value, an ARC limit that ZFS will ignore or a later source that wins is named in the review, and the operator may continue. It refuses only what cannot work or was not reviewed: a value that the module rejects, a boot image that does not fit, a file changed by hand and a stale review.
+- Zino warns and never blocks a choice: a risky value, an ARC limit that the running module ignores or a later source that wins is named in the review, and the operator may continue. It refuses only what cannot work or was not reviewed: a value that the module rejects, a boot image that does not fit, a file changed by hand and a stale review.
 - It writes only `/etc/modprobe.d/zino.conf` ([ADR 0005](0005-native-configuration-dropins.md)), as a whole.
 - If `/` is ZFS, it first checks the free space of `/boot`, of every boot partition and of `/var/tmp`, where the image is put together. Too little stops the change before anything is written, because a full boot partition can also make the way back fail.
 - It then runs `update-initramfs -u` for the newest and the running kernel only. Proxmox VE hooks its boot partitions into that command, and Ubuntu puts dracut behind it, so there is no code per system.

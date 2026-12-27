@@ -145,7 +145,10 @@ impl Site {
 
     /// Whether every page still asks to review the draft.
     pub(super) async fn drafts(&self) -> bool {
-        self.get("/").await.1.contains(r#"aria-label="Draft""#)
+        self.get("/")
+            .await
+            .1
+            .contains(r#"aria-label="Draft of shares""#)
     }
 }
 

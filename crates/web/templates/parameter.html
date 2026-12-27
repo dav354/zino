@@ -7,7 +7,8 @@
 <td></td>
 {% else %}
 <td data-saved>
-  {{ row.saved }}{% if row.pending %}
+  {{ row.saved }}{% if let Some(share) = row.share %}
+  <span class="muted">{{ share }}</span>{% endif %}{% if row.pending %}
   <span class="warn">after a restart</span>{% endif %}
 </td>
 {% endif %} {% if row.unclear %}

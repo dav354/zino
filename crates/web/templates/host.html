@@ -1,7 +1,20 @@
 {% extends "layout.html" %} {% block main %}
 <div class="head">
   <h1>Host</h1>
-  {% include "seen.html" %}
+  {% if denied.is_none() %}
+  <div class="toolbar" role="group" aria-label="ZFS module">
+    <a
+      class="button"
+      id="action-arc"
+      href="/host/arc"
+      aria-haspopup="dialog"
+      hx-boost="true"
+      hx-target="#dialog-body"
+      hx-push-url="false"
+      >Change ARC limits</a
+    >
+  </div>
+  {% endif %} {% include "seen.html" %}
 </div>
 {% for note in notes %}
 <p role="alert">{{ note }}</p>
@@ -22,7 +35,12 @@
     {% for limit in limits %} {% let row = &limit.row %}
     <tr data-parameter="{{ row.name }}">
       <td>{{ limit.label }}</td>
-      <td class="num">{{ limit.size }}</td>
+      <td class="num">
+        {{ limit.size }} {% if let Some(share) = limit.share %}<span
+          class="muted"
+          >{{ share }}</span
+        >{% endif %}
+      </td>
       <td>{{ row.name }}</td>
       {% include "parameter.html" %}
     </tr>
@@ -45,7 +63,16 @@
   <noscript><button type="submit">Search</button></noscript>
   <output class="muted">{{ count }}</output>
 </form>
-<table data-sortable data-section="parameters">
+{% if let Some(denied) = denied %}
+<p class="hint">{{ denied }}</p>
+{% endif %}
+<table
+  data-sortable
+  data-section="parameters"
+  hx-boost="true"
+  hx-target="#dialog-body"
+  hx-push-url="false"
+>
   <thead>
     <tr>
       <th>Parameter</th>
@@ -60,8 +87,14 @@
     {% for row in rows %}
     <tr data-parameter="{{ row.name }}" data-found="{{ row.found }}">
       <td>
-        {% for part in row.name.split_inclusive('_') %}{{ part }}<wbr />{%
-        endfor %}
+        {% if let Some(href) = row.change %}<a
+          href="{{ href }}"
+          id="change:{{ row.name }}"
+          aria-haspopup="dialog"
+          >{% for part in row.name.split_inclusive('_') %}{{ part }}<wbr />{%
+          endfor %}</a
+        >{% else %}{% for part in row.name.split_inclusive('_') %}{{ part }}<wbr />{%
+        endfor %}{% endif %}
       </td>
       {% include "parameter.html" %}
       <td class="muted">{{ row.effect }}</td>

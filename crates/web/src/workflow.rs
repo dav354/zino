@@ -9,6 +9,7 @@ pub(crate) mod accounts;
 pub(crate) mod datasets;
 pub(crate) mod disk;
 pub(crate) mod maintenance;
+pub(crate) mod parameters;
 pub(crate) mod plans;
 pub(crate) mod shares;
 pub(crate) mod sharing;

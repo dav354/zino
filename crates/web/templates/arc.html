@@ -1,0 +1,26 @@
+{% extends "layout.html" %} {% block main %}
+<h1>ARC limits</h1>
+{% include "steps.html" %} {% if let Some(problem) = form.problem %}
+<p role="alert" data-reason="{{ problem.code }}">{{ problem.text }}</p>
+{% endif %}
+<p>The ARC is the read cache of ZFS in memory.</p>
+<form method="post" action="/host/arc" class="fields">
+  {% for field in form.fields %}
+  <label
+    ><span>{{ field.label }}</span>
+    <input
+      name="{{ field.name }}"
+      value="{{ field.value }}"
+      autocomplete="off"
+    />
+    <small>{{ field.hint }}</small></label
+  >
+  {% endfor %}
+  <p class="hint">{{ form.hint }}</p>
+  <p class="hint">Without a value, ZFS chooses the limit at the next start.</p>
+  <div class="buttons">
+    <a class="button" data-close href="/host">Cancel</a>
+    <button type="submit" class="primary">Save in the draft</button>
+  </div>
+</form>
+{% endblock %}

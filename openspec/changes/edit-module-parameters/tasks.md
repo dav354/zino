@@ -10,15 +10,15 @@ One pull request per section.
 
 ## 2. Change
 
-- [ ] 2.1 The grant `--module-parameters`, the checks as root and the trial on the running module.
-- [ ] 2.2 Zino's file, with undo.
-- [ ] 2.3 Draft, forms and review, with browser tests.
+- [x] 2.1 The grant `--module-parameters`, the checks as root and the trial on the running module.
+- [x] 2.2 Zino's file, with undo.
+- [x] 2.3 Draft, forms and review, with browser tests. A host with ZFS as `/` only shows the parameters until section 3.
+- [x] 2.4 Fuzz the parser of the files and add both helper requests to the fuzz target.
 
 ## 3. Boot image
 
 - [ ] 3.1 Answer what the design leaves open on an installed Proxmox VE, then delete `tests/vm/parameters-probe.sh`. Add a guest that boots from ZFS to the lab: Debian 13 on a disk of its own, made inside the prepared guest.
 - [ ] 3.2 The check of the free space, the build as a job, its undo and the state of the image on the page.
-- [ ] 3.3 Fuzz the parser of the files and add both helper requests to the fuzz target.
 
 ## 4. Proof
 

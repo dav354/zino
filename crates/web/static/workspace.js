@@ -236,6 +236,8 @@
     "/shares/remove",
     "/shares/smb",
     "/shares/smb/remove",
+    "/host/change",
+    "/host/arc",
     "/jobs/stop",
   ];
   const changes = (path) => path.endsWith("/apply") || direct.includes(path);
