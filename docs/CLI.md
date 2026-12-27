@@ -164,7 +164,7 @@ sudo /usr/local/bin/zino helper --datasets tank/media --module-parameters
 > [!WARNING]
 > A wrong value can slow the host down or keep it from starting. The [threat model](THREAT-MODEL.md#what-each-grant-gives-away) says what this option gives away.
 
-The running module gets each value first. Only if it takes all of them, Zino saves them in `/etc/modprobe.d/zino.conf`; otherwise the former values return. **Reset** takes Zino's line away, and what counts without it returns with the next restart. A parameter that cannot change while the module is loaded is only saved, so a mistake shows at the next start. `spa_config_path` is never changed. A word such as `sse2` for `zfs_vdev_raidz_impl`, which works now but would keep ZFS from loading at the next start, is named but not offered.
+The running module gets each value first. Only if it takes all of them, Zino saves them in `/etc/modprobe.d/zino.conf`; otherwise the former values return. **Reset** takes Zino's line away, and what counts without it returns with the next restart. A parameter that cannot change while the module is loaded is only saved, so a mistake shows at the next start. If ZFS does not load with a saved value, see [when ZFS does not start](INSTALL.md#when-zfs-does-not-start). `spa_config_path` is never changed. A word such as `sse2` for `zfs_vdev_raidz_impl`, which works now but would keep ZFS from loading at the next start, is named but not offered.
 
 On a host that starts from ZFS, Zino only shows the parameters for now, because a change there also needs a new boot image.
 
