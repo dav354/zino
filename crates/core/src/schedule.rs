@@ -12,7 +12,7 @@ use serde_json::Value as Json;
 use crate::change::in_subtree;
 use crate::discovery::Discovery;
 use crate::query::{Query, Run, Runner, read_history};
-use crate::task::{Entry, Kind, Task};
+use crate::task::{self, Entry, Kind, Task};
 use crate::zpool::ReadError;
 use timer::{INTERVALS, JOBS, Job};
 
@@ -85,6 +85,14 @@ pub enum State {
     Running,
     Succeeded,
     Failed,
+    /// The scan that it started is paused, by hand or because its unit was stopped.
+    Paused,
+    /// Someone cancelled the scan.
+    Cancelled,
+    /// The scrub ended and found errors, as many as [`Schedule::errors`] says.
+    FoundErrors,
+    /// The pool no longer tells: a later run took its place, or its status cannot be read.
+    Unproven,
     /// The last date passed without a run, for example while the host was off.
     Late,
     /// systemd did not start it, for example on battery power.
@@ -116,6 +124,8 @@ pub struct Schedule {
     #[serde(serialize_with = "seconds")]
     pub next: Option<u64>,
     pub state: State,
+    /// What a scrub found, with [`State::FoundErrors`].
+    pub errors: Option<u64>,
     /// Its pool or dataset is not there.
     pub missing: bool,
 }
@@ -160,20 +170,56 @@ impl Present {
     }
 }
 
+/// How long after its unit a scan starts at most, in seconds.
+const START: u64 = 60;
+
+/// How the scrub or TRIM ended that a unit began at `began`. `zpool scrub -w` also ends well when
+/// someone pauses or cancels the scan, and when it found errors.
+fn proven(task: Option<&Task>, began: u64) -> State {
+    let Some(task) = task else {
+        return State::Unproven;
+    };
+    // The unit waits for a scan that runs already, and resumes a paused one.
+    let earlier = task.started_at.is_none_or(|at| at <= began + START);
+    let ended = task.ended_at.is_none_or(|at| at >= began);
+    match task.state {
+        _ if task.stale || !earlier || !ended => State::Unproven,
+        task::State::Running => State::Running,
+        task::State::Paused => State::Paused,
+        task::State::Cancelled => State::Cancelled,
+        task::State::Completed if task.errors.is_some_and(|n| n > 0) => State::FoundErrors,
+        task::State::Completed => State::Succeeded,
+        task::State::Unknown => State::Unproven,
+    }
+}
+
 impl Schedules {
-    /// Cron keeps no result, but the pool records its last scrub or TRIM, whoever started it.
-    pub fn add_last_runs(&mut self, tasks: &[Task]) {
+    /// Compare with what the pools record of their last scrub and TRIM. That is also the last run
+    /// of a job of cron, whoever started it.
+    pub fn compare(&mut self, tasks: &[Task]) {
         for schedule in &mut self.schedules {
             let kind = match schedule.work {
                 Work::Scrub => Kind::Scrub,
                 Work::Trim => Kind::Trim,
                 _ => continue,
             };
-            let (Target::Pool(pool), State::NoRecord) = (&schedule.target, schedule.state) else {
+            let Target::Pool(pool) = &schedule.target else {
                 continue;
             };
             let task = tasks.iter().find(|t| t.kind == kind && t.pool == *pool);
-            schedule.last = task.and_then(|task| task.started_at.or(task.ended_at));
+            match (schedule.state, schedule.last) {
+                (State::NoRecord, _) => {
+                    schedule.last = task.and_then(|task| task.started_at.or(task.ended_at));
+                }
+                // A pool always records its last scrub, but not every TRIM.
+                (State::Succeeded, _) if kind == Kind::Trim && task.is_none() => {}
+                (State::Succeeded, Some(began)) => {
+                    schedule.state = proven(task, began);
+                    let errors = task.and_then(|task| task.errors);
+                    schedule.errors = errors.filter(|_| schedule.state == State::FoundErrors);
+                }
+                _ => {}
+            }
         }
     }
 }
@@ -429,6 +475,7 @@ fn schedules(
             last,
             next,
             state,
+            errors: None,
             missing: present
                 .pools
                 .as_ref()
@@ -449,6 +496,7 @@ fn schedules(
         last: None,
         next: None,
         state: State::NoRecord,
+        errors: None,
         missing: false,
     };
     if let Some(text) = file(CRON).filter(|_| cron_runs) {
@@ -510,6 +558,7 @@ fn schedules(
                     State::Failed | State::Skipped | State::Running => ended,
                     _ => State::NoProof,
                 },
+                errors: None,
             });
         }
     }
@@ -585,6 +634,70 @@ mod tests {
         assert_eq!(state(Some(1), "ActiveState=active"), State::Running);
         let skipped = format!("{idle}ConditionTimestamp=@{NOW}");
         assert_eq!(state(Some(1), &skipped), State::Skipped);
+    }
+
+    #[test]
+    fn the_pool_says_how_a_scrub_ended() {
+        let began = NOW - DAY;
+        let ran = format!("Result=success\nExecMainStartTimestamp=@{began}");
+        let judged = |change: &dyn Fn(&mut Task)| {
+            let schedule = timer("ActiveState=active", Some(1), &ran, &Ok(Vec::new()));
+            let mut found = Schedules {
+                schedules: vec![schedule],
+                gaps: Vec::new(),
+            };
+            let mut scan = Task {
+                id: "scrub-1".into(),
+                kind: Kind::Scrub,
+                pool: "tank".into(),
+                pool_guid: 1,
+                state: task::State::Completed,
+                origin: task::Origin::External,
+                actor: None,
+                started_at: Some(began + 2),
+                paused_at: None,
+                ended_at: Some(began + 900),
+                done_bytes: 1,
+                total_bytes: 1,
+                errors: Some(0),
+                rate_bytes_per_second: None,
+                eta_seconds: None,
+                stale: false,
+            };
+            change(&mut scan);
+            found.compare(&[scan]);
+            (found.schedules[0].state, found.schedules[0].errors)
+        };
+        let of = |state| judged(&|scan| scan.state = state).0;
+        assert_eq!(judged(&|_| {}), (State::Succeeded, None));
+        assert_eq!(
+            judged(&|scan| scan.errors = Some(3)),
+            (State::FoundErrors, Some(3))
+        );
+        assert_eq!(of(task::State::Cancelled), State::Cancelled);
+        assert_eq!(of(task::State::Unknown), State::Unproven);
+        let paused = |scan: &mut Task| {
+            scan.state = task::State::Paused;
+            scan.ended_at = None;
+        };
+        assert_eq!(judged(&paused).0, State::Paused);
+        // It waited for a scan that ran already, or resumed a paused one.
+        let waited = judged(&|scan| scan.started_at = Some(began - 9 * DAY));
+        assert_eq!(waited.0, State::Succeeded);
+        // Another scan, before or after it, and one of another pool, prove nothing.
+        for change in [
+            &|scan: &mut Task| scan.started_at = Some(began + 1000),
+            &|scan: &mut Task| {
+                scan.started_at = Some(began - 1000);
+                scan.ended_at = Some(began - 1);
+            },
+            &|scan: &mut Task| scan.pool = "other".into(),
+            &|scan: &mut Task| scan.kind = Kind::Resilver,
+            &|scan: &mut Task| scan.stale = true,
+        ] as [&dyn Fn(&mut Task); 5]
+        {
+            assert_eq!(judged(change), (State::Unproven, None));
+        }
     }
 
     #[test]

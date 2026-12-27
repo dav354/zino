@@ -408,7 +408,7 @@ impl<R: Runner, V: Verifier> App<R, V> {
             .unwrap_or_default();
         let mut found = schedule::observe(&self.runner, &Present::new(found), now.as_secs()).await;
         self.fresh_tasks().await;
-        found.add_last_runs(&self.hub.tasks().0);
+        found.compare(&self.hub.tasks().0);
         found
     }
 

@@ -40,19 +40,35 @@ struct Row {
     external: bool,
     last: Option<Moment>,
     next: Option<Moment>,
-    state: &'static str,
+    state: String,
     class: &'static str,
-    /// Why the state is not known, or what is missing.
     reason: &'static str,
     /// The form that changes it.
     change: Option<String>,
 }
 
-fn state(state: State) -> (&'static str, &'static str, &'static str) {
-    match state {
+/// How a schedule is doing. The class is `bad` or `warn` if something is wrong with it.
+pub(crate) struct Verdict {
+    pub(crate) word: String,
+    pub(crate) class: &'static str,
+    /// Why the state is not known, or what is missing.
+    pub(crate) reason: &'static str,
+}
+
+/// What is wrong with a schedule, if anything, in one place for every page.
+pub(crate) fn verdict(schedule: &Schedule) -> Verdict {
+    let (word, mut class, mut reason) = match schedule.state {
         State::Running => ("running", "ok", ""),
         State::Succeeded => ("OK", "ok", ""),
         State::Failed => ("failed", "bad", ""),
+        State::Paused => ("paused", "warn", "the last run has not finished"),
+        State::Cancelled => ("cancelled", "warn", "the last run has not finished"),
+        State::FoundErrors => ("", "bad", ""),
+        State::Unproven => (
+            "unknown",
+            "muted",
+            "the pool does not tell how the last run ended",
+        ),
         State::Late => ("late", "warn", "the last date passed without a run"),
         State::Skipped => ("skipped", "warn", "systemd did not start it"),
         State::Waiting => ("not run yet", "muted", ""),
@@ -60,9 +76,36 @@ fn state(state: State) -> (&'static str, &'static str, &'static str) {
         State::Forgotten => ("unknown", "muted", "the host restarted since the last run"),
         State::NoJournal => ("unknown", "muted", "the journal cannot be read"),
         // Nothing is wrong here, so no word stands before the reason.
+        State::NoRecord if schedule.last.is_some() => (
+            "",
+            "muted",
+            "cron keeps no result; the pool records its last run, whoever started it",
+        ),
         State::NoRecord => ("", "muted", "cron keeps no result"),
         State::NoProof => ("", "muted", "sanoid does not report a failed snapshot"),
         State::InDiskLog => ("", "muted", "the page of each disk shows its tests"),
+    };
+    let mut word = match schedule.errors {
+        Some(1) => "1 error".into(),
+        Some(count) => format!("{count} errors"),
+        None => word.to_owned(),
+    };
+    if schedule.missing {
+        reason = match schedule.target {
+            Target::Pool(_) => "Pool not imported",
+            _ => "Dataset missing",
+        };
+        if word.is_empty() {
+            word = std::mem::take(&mut reason).into();
+        }
+        if class == "muted" {
+            class = "warn";
+        }
+    }
+    Verdict {
+        word,
+        class,
+        reason,
     }
 }
 
@@ -88,22 +131,11 @@ impl Row {
             }
             Target::Disks => ("Disks".into(), None, "that the file selects".into()),
         };
-        let (mut state, mut class, mut reason) = state(schedule.state);
-        if schedule.state == State::NoRecord && schedule.last.is_some() {
-            reason = "cron keeps no result; the pool records its last run, whoever started it";
-        }
-        if schedule.missing {
-            reason = match schedule.target {
-                Target::Pool(_) => "Pool not imported",
-                _ => "Dataset missing",
-            };
-            if state.is_empty() {
-                (state, reason) = (reason, "");
-            }
-            if class == "muted" {
-                class = "warn";
-            }
-        }
+        let Verdict {
+            word: state,
+            class,
+            reason,
+        } = verdict(schedule);
         let (source, external) = match &schedule.source {
             Source::Timer(name) => (name.clone(), !timer::of_openzfs(name)),
             Source::File(path) => ((*path).into(), true),
