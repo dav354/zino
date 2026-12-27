@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Install, update, remove and purge a package on a disposable machine with systemd: tests/package.sh FILE.deb
-set -euo pipefail
+# With E the trap below also reports what fails in a function.
+set -Eeuo pipefail
 export LC_ALL=C DEBIAN_FRONTEND=noninteractive
 deb=$(realpath "$1")
 [[ $EUID == 0 ]] || exec sudo --preserve-env=CI "$0" "$deb"
@@ -12,7 +13,7 @@ if dpkg --status zino &>/dev/null || getent passwd zino; then
     echo "Zino or its account is already here." >&2
     exit 1
 fi
-trap 'echo "Failed at line $LINENO." >&2; journalctl --no-pager -n 40 -u "zino*"; systemctl --no-pager status "zino*"' ERR
+trap '{ echo "Failed at line $LINENO."; journalctl --no-pager -n 40 -u "zino*"; systemctl --no-pager status "zino*"; } >&2' ERR
 
 units=(zino.socket zino.service zino-helper.service)
 settings=/etc/default/zino
@@ -46,7 +47,7 @@ with socket.socket(socket.AF_UNIX) as helper:
     helper.sendall(b"{\"version\":1,\"op\":\"hello\"}\n")
     print(helper.recv(4096).decode().strip())
 ' | tee "$work/hello"
-    grep --quiet --fixed-strings '"version"' "$work/hello"
+    grep --quiet --line-regexp --fixed-strings '{"read_only":false,"payload":"none"}' "$work/hello"
 }
 
 # Another account tries to take the port until the file `stop` is there, then says how often it could.
@@ -119,7 +120,7 @@ options "--datasets tank/missing"
 runs
 options "--nonsense"
 sleep 7
-test "$(systemctl is-active zino-helper)" = failed
+test "$(systemctl show --property ActiveState --value zino-helper)" = failed
 test "$(systemctl show --property NRestarts --value zino-helper)" = 0
 curl --fail --silent --show-error --output /dev/null http://127.0.0.1:8080/
 options ""
@@ -140,9 +141,16 @@ step "Update"
 echo "# kept" >>"$settings"
 chmod 755 "$work"
 thief "$work/stop" &
-put
+thief=$!
+# A native change that outlives the helper holds this lock.
+[[ -e /run/zino/write.lock ]] || install -D /dev/null /run/zino/write.lock
+exec 9<>/run/zino/write.lock
+flock 9
+put | tee "$work/log"
+exec 9>&-
+grep "a change is still running" "$work/log"
 touch "$work/stop"
-wait $!
+wait "$thief"
 runs
 test "$(pids)" != "$before"
 grep '^# kept' "$settings"

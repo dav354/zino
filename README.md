@@ -157,17 +157,17 @@ The preview has been tested on x86_64 Debian 13 with kernel 6.12, OpenZFS 2.3.9 
 
 ## Read the plan
 
-| Question                                              | Document                                                                                |
-| ----------------------------------------------------- | --------------------------------------------------------------------------------------- |
-| Who is this for, and what stays outside the product?  | [Vision](VISION.md)                                                                     |
-| What belongs in each release, including later ideas?  | [Roadmap](ROADMAP.md)                                                                   |
-| What should an administrator be able to do?           | [Feature catalogue](docs/FEATURES.md)                                                   |
-| How should the interface behave?                      | [UX and design](docs/UX.md)                                                             |
-| What would a manual run or systemd install look like? | [CLI guide](docs/CLI.md), [planned install](docs/FEATURES.md#commands-and-installation) |
-| What runs with privileges, and who owns state?        | [Architecture and decision index](ARCHITECTURE.md)                                      |
-| Which libraries and native interfaces are planned?    | [Technology choices](ARCHITECTURE.md#technology-choices)                                |
-| How do clients and alerts fit together?               | [Integrations](docs/FEATURES.md#integrations)                                           |
-| How do we work, commit and version changes?           | [Contributor and agent rules](AGENTS.md)                                                |
+| Question                                              | Document                                                                                 |
+| ----------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| Who is this for, and what stays outside the product?  | [Vision](VISION.md)                                                                      |
+| What belongs in each release, including later ideas?  | [Roadmap](ROADMAP.md)                                                                    |
+| What should an administrator be able to do?           | [Feature catalogue](docs/FEATURES.md)                                                    |
+| How should the interface behave?                      | [UX and design](docs/UX.md)                                                              |
+| What would a manual run or systemd install look like? | [CLI guide](docs/CLI.md), [planned install](docs/FEATURES.md#commands-and-configuration) |
+| What runs with privileges, and who owns state?        | [Architecture and decision index](ARCHITECTURE.md)                                       |
+| Which libraries and native interfaces are planned?    | [Technology choices](ARCHITECTURE.md#technology-choices)                                 |
+| How do clients and alerts fit together?               | [Integrations](docs/FEATURES.md#integrations)                                            |
+| How do we work, commit and version changes?           | [Contributor and agent rules](AGENTS.md)                                                 |
 
 The [baseline specs](openspec/specs/) describe the reviewed explorer, including [task observation](openspec/specs/task-observation/spec.md) and [live updates](openspec/specs/live-updates/spec.md). New work starts as a change under `openspec/changes/`.
 

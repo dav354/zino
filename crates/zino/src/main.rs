@@ -84,6 +84,10 @@ fn main() -> ExitCode {
             Ok(listening) => listening,
             Err(error) => {
                 eprintln!("zino: cannot listen on {address}: {error}");
+                // Its unit may not open one itself.
+                if service {
+                    eprintln!("zino: `systemctl status zino.socket` says why systemd passed none.");
+                }
                 return ExitCode::FAILURE;
             }
         };

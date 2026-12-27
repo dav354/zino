@@ -8,7 +8,7 @@ An offline homelab and an office using centralized identities have different ava
 
 ## Decision
 
-Start with existing Linux accounts via PAM. Separate the [deployment modes](../FEATURES.md#commands-and-installation): a foreground run needs no service account or mandatory group; explicit setup may select existing users or groups for a managed deployment. A non-login service user runs the daemon, never represents the person signing in. Keep SMB and NFS permissions separate. Add OIDC as an optional profile. Delegate MFA, passkeys, LDAP or Active Directory federation and account recovery to the chosen identity system. Map authenticated identities to local grants, deny unmapped users and separate API tokens from interactive sessions. In OIDC-only mode never fall back automatically to PAM. Design an audited, temporary recovery path from an authorized local console or SSH session.
+Start with existing Linux accounts via PAM. Separate the [deployment modes](../INSTALL.md): a foreground run needs no service account or mandatory group; explicit setup may select existing users or groups for a managed deployment. A non-login service user runs the daemon, never represents the person signing in. Keep SMB and NFS permissions separate. Add OIDC as an optional profile. Delegate MFA, passkeys, LDAP or Active Directory federation and account recovery to the chosen identity system. Map authenticated identities to local grants, deny unmapped users and separate API tokens from interactive sessions. In OIDC-only mode never fall back automatically to PAM. Design an audited, temporary recovery path from an authorized local console or SSH session.
 
 ## Alternatives
 

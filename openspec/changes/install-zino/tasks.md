@@ -16,20 +16,21 @@ One pull request per section.
 
 ## 2. Package
 
-- [ ] 2.1 Measure what the design names as not measured, on all three systems.
-- [ ] 2.2 Units, the account `zino`, the group `zino-viewer`, `/etc/default/zino` and `debian/`.
+- [x] 2.1 Measure what the design names as not measured, on all three systems.
+- [x] 2.2 Units, the account `zino`, the group `zino-viewer`, `/etc/default/zino` and `debian/`.
 - [ ] 2.3 Build the package in the check and release workflows, and install and remove it on the runner, which has systemd.
-- [ ] 2.4 Refuse update and removal during a long job.
+- [x] 2.4 Refuse update and removal during a long job.
 
-## 3. Proof on Debian 13, Ubuntu 26.04 and Proxmox VE 9
+## 3. Proof on Debian 13, Ubuntu 26.04 and the kernel and packages of Proxmox VE 9
 
-- [ ] 3.1 Install in a fresh guest, sign in, change a dataset and a share, reboot, sign in again.
-- [ ] 3.2 Update, downgrade, and an update during a native write.
-- [ ] 3.3 Remove, reboot, purge: shares still reachable from a second machine, native files unchanged.
-- [ ] 3.4 Change from a manual run.
-- [ ] 3.5 Measure idle memory of both services against the [footprint](../../../VISION.md#measure-the-footprint).
+- [x] 3.1 Install in a fresh guest, sign in, change a dataset and a share, reboot, sign in again.
+- [x] 3.2 Update, downgrade, and an update during a native write.
+- [x] 3.3 Remove, reboot, purge: shares still reachable from a second machine, native files unchanged.
+- [x] 3.4 Change from a manual run.
+- [x] 3.5 Measure idle memory of both services against the [footprint](../../../VISION.md#measure-the-footprint).
+- [ ] 3.6 Repeat what works without a slowed disk on an installed Proxmox VE 9.
 
 ## 4. Finish
 
-- [ ] 4.1 Write the installation guide with proxy example and removal, and shorten the CLI guide and the [planned commands](../../../docs/FEATURES.md#commands-and-installation).
+- [x] 4.1 Write the installation guide with proxy example and removal, and shorten the CLI guide and the [planned commands](../../../docs/FEATURES.md#commands-and-configuration).
 - [ ] 4.2 Record the evidence, reconcile the baseline specs and archive the change.

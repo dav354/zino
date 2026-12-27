@@ -1,6 +1,6 @@
 # Command line guide
 
-Zino started by hand in a terminal; the [installation](INSTALL.md) runs it as services. `setup`, `doctor` and other commands are [planned](FEATURES.md#commands-and-installation). Nothing reads a configuration file, and only the helper runs as root. An unknown command or option prints the usage and exits 2.
+The commands of Zino and what the helper can be allowed to do. This guide starts both by hand; the [installed services](INSTALL.md) take the same options. An unknown command or option prints the usage and exits 2.
 
 ```text
 zino serve [--read-only] [--port PORT] [--origin https://NAME]
@@ -30,7 +30,7 @@ Run it as an existing unprivileged account and sign in with that account's name 
 
 With `--read-only`, the server rejects every change, even while a helper runs.
 
-To open Zino over HTTPS, run a reverse proxy on the same host and name its address with `--origin https://nas.example`, without a path. The proxy has to pass on the `Host` header unchanged. Zino then accepts that address besides the local ones and marks its cookie as secure there. It ignores forwarded headers.
+`--origin https://nas.example` names the address of a [reverse proxy](INSTALL.md#https) that Zino accepts besides the local ones.
 
 Live tasks need no extra rights. Their history needs permission to read the system journal, for example through the group `systemd-journal` on Debian. That group grants broad log access. After a change of groups, log in again and restart `serve`.
 
@@ -47,7 +47,7 @@ Check the account it prints. While it runs, **any process of that account** can 
 
 **Apply** works once, in the same session, for two minutes, and stops if the state changed after the review. A change over SSH can still race the final native command. If the reply is lost, check **Tasks** or the native state before you retry. Zino never retries.
 
-`--user NAME`, before the other options, serves that account instead of the one that ran sudo, for a helper that root starts without sudo.
+`--user NAME`, before the other options, serves that account instead of the one that ran sudo. Root needs it on a host without sudo, and the installed helper uses it for `zino`.
 
 Ctrl-C stops the helper once the requests it is working on are answered, after at most 60 seconds. Reading still works and native work continues, including a change that is still running. Until that ends, every helper on the host refuses further changes as busy.
 
@@ -79,7 +79,7 @@ alice ALL=(root) /usr/local/bin/zino helper --datasets tank/media
 
 Repeat `--datasets` for more than one. If one of them is missing or cannot be read, the helper names it at its start, serves everything else and takes it up once it is there, without a restart. An invalid name ends the helper with exit status 2.
 
-Write each grant into sudoers literally, never with a wildcard ([ADR 0023](decisions/0023-dataset-write-scope.md)). A pool name grants its whole tree; `tank/media-old` is outside `tank/media`. A rename or a new dataset under the same name ends the grant until you restart the helper. If the host itself runs from a dataset in the grant, the review of a change to it says so and nothing is refused. The grant limits which datasets change, not space: snapshots and reservations still use pool capacity.
+Write each grant into sudoers literally, with every option below that you use and never with a wildcard ([ADR 0023](decisions/0023-dataset-write-scope.md)). A pool name grants its whole tree; `tank/media-old` is outside `tank/media`. A rename or a new dataset under the same name ends the grant until you restart the helper. If the host itself runs from a dataset in the grant, the review of a change to it says so and nothing is refused. The grant limits which datasets change, not space: snapshots and reservations still use pool capacity.
 
 A dataset page offers these actions, or says why one is unavailable. Select a snapshot under **Snapshots** for everything that starts from one.
 
@@ -96,13 +96,9 @@ A dataset page offers these actions, or says why one is unavailable. Select a sn
 
 ### NFS exports
 
-`--shares` also allows exports of the granted filesystems, and who may use the files of these filesystems:
+`--shares`, after the datasets, also allows exports of the granted filesystems, and who may use the files of these filesystems.
 
-```sh
-sudo /usr/local/bin/zino helper --datasets tank/media --shares
-```
-
-Write this command into sudoers as well. **Export over NFS** on the **Sharing** tab asks which hosts may write and which may only read. Saving puts the change into a draft for the host, and every page then offers its review. The review shows the lines that change and what else loading them does: exports that others saved become active, and unsaved ones end. After Apply, Zino compares what the server offers with the plan and restores the former file if they differ.
+**Export over NFS** on the **Sharing** tab asks which hosts may write and which may only read. Saving puts the change into a draft for the host, and every page then offers its review. The review shows the lines that change and what else loading them does: exports that others saved become active, and unsaved ones end. After Apply, Zino compares what the server offers with the plan and restores the former file if they differ.
 
 Zino writes only `/etc/exports.d/zino.exports`. The exports work without it, and refuse access while their filesystem is not mounted. After a change by hand, Zino shows the file but leaves it alone. Before clients may write, Zino sets `setuid=off` and `devices=off` on the filesystem and on those it offers below it, so that a program left there has no rights of another account on this host. A box in the form allows them, with a warning, for example for clients that boot from the export. An export with descendants needs a grant for every filesystem mounted below it. Other mounts there, such as a USB disk, and later ones are exported too, with their own values of both properties. A filesystem cannot be destroyed while Zino exports it. The draft ends with `serve`.
 
@@ -124,11 +120,7 @@ Three options are off until chosen:
 - **Mac clients** sets options for macOS that count for all shares of Zino together. A share can then be a Time Machine target with a size limit. Macs find it by themselves if `avahi-daemon` runs.
 - **Guests** come without a password and may read, or also write. Every SMB account then gets in as well.
 
-Samba keeps its own passwords. Zino changes only these, but Samba can carry a change over to Linux, see the warning below. `--smb-users` allows setting, disabling, enabling and removing them under **Accounts**:
-
-```sh
-sudo /usr/local/bin/zino helper --datasets tank/media --shares --smb-users
-```
+Samba keeps its own passwords. Zino changes only these, but Samba can carry a change over to Linux, see the warning below. `--smb-users` allows setting, disabling, enabling and removing them under **Accounts**.
 
 This applies to every account for people on the host, not only to those of one dataset, and never to root or system accounts. Zino asks for the password with Apply and keeps it nowhere. An open connection outlives a disabled account and a new password.
 
@@ -145,11 +137,7 @@ Such entries are POSIX ACLs. OpenZFS applies them only with `acltype=posix`, so 
 
 ### Accounts and groups
 
-**Accounts** below **Shares** lists the accounts for people, their groups and who can sign in over SMB. `--accounts` also allows creating accounts and groups and changing who is in a group:
-
-```sh
-sudo /usr/local/bin/zino helper --datasets tank/media --shares --smb-users --accounts
-```
+**Accounts** below **Shares** lists the accounts for people, their groups and who can sign in over SMB. `--accounts` also allows creating accounts and groups and changing who is in a group.
 
 A new account has no password and no login shell, so it can only own files and use shares. Zino never deletes an account or a group, because its number would go to the next one together with its files. It refuses everything below UID or GID 1000, the private group of another account, and group names such as `admin` or `docker` that other software trusts like root. It cannot know which other groups you gave such rights yourself.
 

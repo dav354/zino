@@ -80,7 +80,7 @@ The proxy must pass on the `Host` header unchanged. On a host with accounts you 
 
 ## Update and remove
 
-Install a newer or older package the same way. Settings stay, and a native command that runs goes on. While Zino copies or rewrites the files of a dataset, the package refuses to be updated or removed.
+Install a newer or older package the same way. Settings stay, and a native command that runs goes on. If a change is running, the update can wait up to a minute for it, and nobody can sign in meanwhile. While Zino copies or rewrites the files of a dataset, the package refuses to be updated or removed. After an update that broke off, install the package again: until then it can be that nobody can sign in, but nothing is lost.
 
 `apt remove zino` keeps the settings and the metric history, `apt purge zino` deletes both. Pools, datasets, shares and accounts stay as they are in either case, and so does the account `zino`, so that nobody else gets its number.
 
