@@ -13,12 +13,12 @@ rust *args:
 cov:
     cargo llvm-cov --locked --workspace --summary-only
 
-[doc('Mutation testing of plan and helper checks; pass extra cargo-mutants options')]
+[doc('Mutation testing of plans, helper, roles and sign-in; pass extra cargo-mutants options')]
 [env('CARGO_PROFILE_DEV_DEBUG', '0')]
 [env('RUSTFLAGS', '-Clink-arg=-fuse-ld=mold')]
 [group('rust')]
 mutants *args:
-    cargo mutants --test-tool nextest --package zino-core --package zino-helper --test-workspace true --file 'crates/core/src/change/**' --file 'crates/helper/src/**' {{ args }}
+    cargo mutants --test-tool nextest --package zino-core --package zino-helper --package zino-system --test-workspace true --file 'crates/core/src/{accounts,change,parameter,schedule,share}.rs' --file 'crates/core/src/{change,parameter,schedule,share}/**' --file 'crates/helper/src/**' --file 'crates/system/src/{accounts,pam}.rs' {{ args }}
 
 [arg('seconds', pattern='[0-9]+', help='for each target')]
 [doc('Fuzz the helper protocol and the native output parsers')]
