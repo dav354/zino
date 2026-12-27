@@ -313,6 +313,17 @@ fn times(run: &Run) -> Result<Times, ReadError> {
     times.collect()
 }
 
+/// Whether the result of its service is about this timer. The weekly and the monthly one start the
+/// same service, which keeps only the result of the last run.
+fn latest(id: &str, timer: &Unit<'_>, units: &BTreeMap<&str, Unit<'_>>, times: &Times) -> bool {
+    let started = |id: &str| times.get(id).and_then(|(last, _)| *last);
+    let service = timer.get("Unit");
+    let mut others = units
+        .iter()
+        .filter(|(other, unit)| **other != id && unit.get("Unit") == service);
+    others.all(|(other, _)| started(other) <= started(id))
+}
+
 /// How the last run of a timer ended, with the time it began.
 fn outcome(
     timer: &Unit<'_>,
@@ -475,9 +486,18 @@ fn schedules(
         if !timer.active() && timer.get("UnitFileState") != "enabled" {
             continue;
         }
-        let service = units.get(timer.get("Unit"));
+        let latest = latest(id, timer, &units, &times);
+        let service = units.get(timer.get("Unit")).filter(|_| latest);
         let (triggered, next) = times.get(*id).copied().unwrap_or_default();
-        let (last, state) = outcome(timer, triggered, service, history, now);
+        let (last, state) = match outcome(timer, triggered, service, history, now) {
+            // What it finds is about the other timer.
+            (last, State::Succeeded | State::Failed | State::Forgotten | State::NoJournal)
+                if !latest =>
+            {
+                (last, State::Unproven)
+            }
+            found => found,
+        };
         list.push(Schedule {
             work: job.work(),
             target: Target::Pool(pool.into()),
@@ -748,6 +768,40 @@ mod tests {
         assert_eq!(gap.error, ReadError::TimedOut);
         // Without such a job nothing is missing.
         assert_eq!(gaps(&Files::new()), []);
+    }
+
+    #[test]
+    fn two_timers_do_not_share_one_result() {
+        let began = NOW - DAY;
+        let timer =
+            |id: &str| format!("Id={id}\nActiveState=active\nUnit=zfs-scrub@tank.service\n\n");
+        let [weekly, monthly] = ["weekly", "monthly"].map(|i| format!("zfs-scrub-{i}@tank.timer"));
+        let service = format!(
+            "Id=zfs-scrub@tank.service\nResult=exit-code\nExecMainStartTimestamp=@{began}\n"
+        );
+        let units = [timer(&weekly), timer(&monthly), service].concat();
+        let states = |last: Option<u64>| {
+            let at = |time: Option<u64>| time.map_or(0, |at| at * 1_000_000);
+            let times = json!([
+                {"unit": weekly, "last": at(Some(began)), "next": null},
+                {"unit": monthly, "last": at(last), "next": null},
+            ]);
+            let runs = [&units, &times.to_string(), r#"{"datasets":{}}"#].map(success);
+            let present = Present {
+                pools: Ok(BTreeSet::from(["tank".into()])),
+                datasets: None,
+                healthy: BTreeSet::new(),
+            };
+            let none = Ok(Vec::new());
+            let found = schedules(runs.each_ref(), &Files::new(), &none, &present, NOW);
+            let mut found = found.schedules;
+            found.sort_by_key(|schedule| schedule.last);
+            found.iter().map(|s| (s.last, s.state)).collect::<Vec<_>>()
+        };
+        let failed = (Some(began), State::Failed);
+        assert_eq!(states(None), [(None, State::Waiting), failed]);
+        let before = Some(began - 9 * DAY);
+        assert_eq!(states(before), [(before, State::Unproven), failed]);
     }
 
     #[test]

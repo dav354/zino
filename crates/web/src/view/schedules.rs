@@ -67,7 +67,7 @@ pub(crate) fn verdict(schedule: &Schedule) -> Verdict {
         State::Unproven => (
             "unknown",
             "muted",
-            "the pool does not tell how the last run ended",
+            "nothing tells how the last run ended",
         ),
         State::Late => ("late", "warn", "the last date passed without a run"),
         State::Skipped => ("skipped", "warn", "systemd did not start it"),
