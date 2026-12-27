@@ -162,6 +162,16 @@ class Explorer(Lab):
         run("systemctl start --no-block zfs-scrub@tank.service")
         time.sleep(2)
 
+    def step_unit_ended(self):
+        self.stop_server()
+        unit = "zfs-scrub@archive.service"
+        run(f"systemctl start {unit}")
+        state = f"systemctl show -P ActiveState {unit}"
+        wait_until(
+            "the end of the scrub", lambda: output(state).strip() == "inactive", 300
+        )
+        self.start_server()
+
     def step_empty(self):
         run("systemctl stop zfs-scrub@tank.service")
         run("zpool export -a")
@@ -1060,6 +1070,18 @@ class Smb(Shares):
             "password": output("getent shadow carol").split(":")[1],
             "groups": output("id -nG carol").split(),
         }
+
+    def step_sudo(self):
+        """Debian lets Samba set Linux passwords too."""
+        if "unix password sync = yes" not in self.MAIN.read_text():
+            raise RuntimeError("smb.conf does not have the default of Debian")
+        run("gpasswd --add carol sudo")
+
+    def step_no_sync(self):
+        """The line that the page shows."""
+        text = self.MAIN.read_text()
+        self.MAIN.write_text(text.replace("password sync = yes", "password sync = no"))
+        run("smbcontrol smbd reload-config")
 
     def step_include_early(self):
         """In the middle of [global], where it takes the settings after it along."""

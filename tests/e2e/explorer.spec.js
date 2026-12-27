@@ -629,6 +629,18 @@ test("the journal group unlocks history and an active unit is identified", async
   ).toBe(true);
 });
 
+test("a restarted server names the unit of a scrub that has ended", async ({
+  page,
+}) => {
+  const root = step("unit-ended").tasks.pools.archive;
+  expect(root.scan_stats.state).toBe("FINISHED");
+  await signIn(page);
+  const id = `scrub-${root.pool_guid}-${root.scan_stats.start_time}`;
+  await expect(
+    page.locator(`[data-task="${id}"] [data-field="origin"]`),
+  ).toHaveText("zfs-scrub@archive.service");
+});
+
 test("a host without pools shows a valid empty state", async ({ page }) => {
   await signIn(page);
   const root = step("empty");

@@ -109,6 +109,22 @@ getent group zino-viewer
 test "$(stat --format '%U %a' "$settings")" = "root 644"
 test "$(stat --format '%U %a' /var/lib/zino)" = "zino 700"
 
+step "Options"
+options() {
+    sed --in-place "s|^HELPER_OPTIONS=.*|HELPER_OPTIONS=$1|" "$settings"
+    systemctl restart zino-helper
+}
+# A missing dataset keeps nobody out.
+options "--datasets tank/missing"
+runs
+options "--nonsense"
+sleep 7
+test "$(systemctl is-active zino-helper)" = failed
+test "$(systemctl show --property NRestarts --value zino-helper)" = 0
+curl --fail --silent --show-error --output /dev/null http://127.0.0.1:8080/
+options ""
+runs
+
 step "Work on files keeps the installed version"
 before=$(pids)
 [[ -e /run/zino/job ]] || install -D /dev/null /run/zino/job

@@ -168,6 +168,16 @@ Zino SHALL set SMB passwords only for existing Linux accounts and never show, ke
 - **WHEN** a request names root or a system account
 - **THEN** the helper refuses it
 
+#### Scenario: Samba also sets Linux passwords
+
+- **WHEN** `unix password sync` is on or cannot be read, and an account belongs to a group whose members can become root, by its primary or a further group
+- **THEN** the page names the account and shows the line for `smb.conf` that turns the sync off, and the helper refuses to set or enable its password, but still disables and removes it
+
+#### Scenario: Other accounts with the sync on
+
+- **WHEN** `unix password sync` is on and an account belongs to no such group
+- **THEN** its SMB password can be set and enabled
+
 ### Requirement: Guest access
 
 Zino SHALL open a share to guests only after a warning in the review, and read-only unless the operator chooses otherwise.

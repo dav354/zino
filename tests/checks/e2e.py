@@ -35,7 +35,7 @@ def activated(feature):
 
 
 EXPECTED = {
-    "explorer": Expected(server_restarts=2, helper_stops=0),
+    "explorer": Expected(server_restarts=3, helper_stops=0),
     "maintenance": Expected(
         writes=lines("""
 zpool scrub -- tank

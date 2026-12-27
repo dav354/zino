@@ -21,7 +21,14 @@ To whoever takes over `serve`:
 - **`--shares`:** read and change every file of these datasets, by changing its owner and permissions or by offering it to any machine or to guests. With `setuid` allowed on an export, a client can also leave programs there that run with the rights of any account except root. Together with a local account that can lead to root. It interrupts clients by restarting the NFS server.
 - **`--restore`:** put an old file with its former owner and mode next to the original, in every directory of the datasets. An `authorized_keys2` or a file for `sudoers.d` that was removed can so return. Grant it only for datasets that hold no home directories and no system.
 - **`--accounts`:** create accounts and groups, and add accounts to every group from GID 1000 on, with access to the files of that group. Groups that mean root, such as `sudo` and `docker`, are refused. Other groups to which you gave such rights are not known to Zino.
-- **`--smb-users`:** _open: what a new SMB password can change besides Samba's own database is still being measured._
+- **`--smb-users`:** set the SMB password of every account for people and so open each share that this account may use. With Samba's `unix password sync` and a `passwd chat` that fits, the same password then sets the Linux password. While the sync is on, Zino therefore neither sets nor enables the SMB password of an account in a group whose members can become root. This does not cover:
+  - accounts that sudoers or polkit name directly, or through a group of your own;
+  - a second account with the same number as an administrator;
+  - SMB passwords that were set before the sync was turned on or before the account joined such a group;
+  - a running `smbd` that has not yet reloaded the changed file;
+  - settings that Samba includes only for certain clients, such as `include = /etc/samba/%m.conf`.
+
+  `unix password sync = no` in `[global]` prevents all of this, once `smbd` has loaded it and as long as no included file turns the sync on again. See the [guide](CLI.md#smb-shares).
 
 A grant of the dataset that the host runs from, or of one above it, gives away the host. Zino warns before such a change but refuses nothing.
 

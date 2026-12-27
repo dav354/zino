@@ -133,7 +133,7 @@ sudo /usr/local/bin/zino helper --datasets tank/media --shares --smb-users
 This applies to every account for people on the host, not only to those of one dataset, and never to root or system accounts. Zino asks for the password with Apply and keeps it nowhere. An open connection outlives a disabled account and a new password.
 
 > [!WARNING]
-> With `unix password sync = yes` and a `passwd chat` that fits, whoever knows an SMB password can use `smbpasswd -r` to set the Linux password of that account. If the account may use `sudo`, `--smb-users` then leads to root. `unix password sync = no` in `[global]` of `/etc/samba/smb.conf` prevents it.
+> With `unix password sync = yes` and a `passwd chat` that fits, whoever knows an SMB password can use `smbpasswd -r` to set the Linux password of that account. Zino therefore neither sets nor enables the SMB password of an account in a group such as `sudo` or `docker` while the sync is on. It does not know accounts that sudoers names directly. To prevent it for every account, put `unix password sync = no` into `[global]` of `/etc/samba/smb.conf`, in place of the existing line, and run `smbcontrol smbd reload-config`. Zino does not edit that file.
 >
 > Debian 13, Ubuntu 26.04 and Proxmox VE 9 turn the sync on, but with their own `passwd chat` Samba refused the change. It went through once that line was corrected or removed.
 

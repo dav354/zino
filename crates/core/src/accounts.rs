@@ -134,6 +134,18 @@ impl Names {
     }
 }
 
+/// Whether `account` is in one of [`LIKE_ROOT`]. The number counts, whatever other name it has.
+pub fn can_become_root(users: &Names, groups: &Names, account: &str) -> bool {
+    let all = || groups.0.iter();
+    let like_root = |id| all().any(|group| group.id == id && LIKE_ROOT.contains(&&*group.name));
+    let primary = users
+        .find(account)
+        .and_then(|found| found.group.parse().ok());
+    let listed = |group: &&Entry| group.group.split(',').any(|name| name == account);
+    let further = all().filter(listed).map(|group| group.id);
+    primary.into_iter().chain(further).any(like_root)
+}
+
 /// Whether the permissions of a directory let an account, or a `@group`, read and write.
 /// `None` for a name that is not listed.
 pub fn allowed(
@@ -306,6 +318,26 @@ mod tests {
             stdout: text.as_bytes(),
             stderr: b"",
         })
+    }
+
+    #[test]
+    fn a_group_like_root_counts_however_someone_belongs_to_it() {
+        let users = parse("anna:x:1000:27::/:/bin/sh\nben:x:1001:100::/:/bin/sh\n").unwrap();
+        let groups = |text| parse(text).unwrap();
+        for (listed, account, expected) in [
+            ("sudo:x:27:\n", "anna", true),
+            ("sudo:x:27:\n", "ben", false),
+            ("sudo:x:27:kim,ben\n", "ben", true),
+            ("sudo:x:27:benno\n", "ben", false),
+            ("docker:x:990:ben\nusers:x:100:\n", "ben", true),
+            ("users:x:100:ben\n", "ben", false),
+            // Another name for the same number, and a second entry from a directory service.
+            ("admins:x:27:ben\nsudo:x:27:\n", "ben", true),
+            ("sudo:x:27:\nsudo:x:27:ben\n", "ben", true),
+        ] {
+            let found = can_become_root(&users, &groups(listed), account);
+            assert_eq!(found, expected, "{listed} {account}");
+        }
     }
 
     #[test]

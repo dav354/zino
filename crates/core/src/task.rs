@@ -52,7 +52,7 @@ impl State {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "type", content = "unit", rename_all = "snake_case")]
 pub enum Origin {
-    /// A matching systemd unit was active while the work ran.
+    /// A matching systemd unit was active while the work ran, or the journal shows its start.
     Unit(String),
     /// No Zino or unit evidence; the initiator is unknown.
     External,
@@ -568,6 +568,23 @@ pub fn attribute(
     };
 }
 
+/// How long after its start a unit may need until the pool reports the scrub.
+const LAUNCH: u64 = 60;
+
+/// The unit that started this work, if the journal shows that it had just started and not ended.
+pub fn starter(task: &Task, history: &[Entry]) -> Option<Origin> {
+    let (unit, began) = (unit_name(task)?, task.started_at?);
+    let second = |entry: &Entry| entry.time / 1_000_000;
+    let starts = |entry: &Entry| entry.message == "Started";
+    // The pool tells only the second. An end in the same one belongs to a very short scrub.
+    let before = |e: &Entry| second(e) < began || second(e) == began && starts(e);
+    let last = history
+        .iter()
+        .rfind(|e| e.unit.as_ref() == Some(&unit) && before(e))?;
+    let launched = starts(last) && began - second(last) <= LAUNCH;
+    launched.then_some(Origin::Unit(unit))
+}
+
 /// One journal line about scrub or TRIM work.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Entry {
@@ -630,6 +647,7 @@ pub fn history(zed: Capture<'_>, units: Capture<'_>) -> Result<Vec<Entry>, ReadE
                     Some("de5b426a63be47a7b6ac3eaac82e2f6f") => "Stopping",
                     Some("9d1aaa27d60140bd96365438aad20286") => "Stopped",
                     Some("7ad2d189f7e94e70a38c781354912448") => "Deactivated",
+                    Some("d9b373ed55a64feb8242e02dbe79a49c") => "Failed",
                     _ => continue,
                 };
                 entries.push(Entry {

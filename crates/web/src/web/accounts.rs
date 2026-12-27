@@ -34,10 +34,11 @@ impl<R: Runner, V: Verifier> App<R, V> {
                 known.map_err(|denied| problem::access(&denied, Kind::Accounts, "", self.start()));
             found.servers.smb.then_some(known)
         };
-        let (accounts, known, may_change) = futures_util::future::join3(
+        let (accounts, known, may_change, synced) = futures_util::future::join4(
             Accounts::read(&self.runner),
             known,
             flow::may_change_people(socket),
+            flow::password_sync(&self.runner),
         )
         .await;
         let may_change = match visit.may_change() {
@@ -45,7 +46,8 @@ impl<R: Runner, V: Verifier> App<R, V> {
                 .map_err(|denied| problem::access(&denied, Kind::People, "", self.start())),
             Err(note) => Err(note),
         };
-        view::accounts::accounts(found, frame, &accounts, known, may_change, self.start())
+        let start = self.start();
+        view::accounts::accounts(found, frame, &accounts, known, synced, may_change, start)
     }
 }
 

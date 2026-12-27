@@ -2,14 +2,14 @@
 
 Maps each scenario that works to its tests. **Guest** ran in disposable virtual machines, **browser** uses the invented NAS, every other name is a Rust test.
 
-In the guest `serve` ran as a system account `zino` without a login shell, and root started its helper by hand. The units and the package have their own proof later.
+In the guest both services ran through the units of the package, whose path, port, options and logs a drop-in changed. The package itself has its own proof later.
 
 ## Helper
 
 | Scenario                     | Test                                                                                                                                                                                  |
 | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Two pools                    | Guest `e2e-sign-in` with two datasets of one pool, `helper_options_say_whom_it_serves_and_what_it_may_change`                                                                         |
-| One of them is missing       | Guest `e2e-sign-in`, `the_grant_binds_the_native_name_pool_and_dataset`                                                                                                               |
+| One of them is missing       | Guest `e2e-sign-in`, `a_missing_grant_keeps_nobody_out`, `a_missing_dataset_is_taken_up_once_and_never_replaced`                                                                      |
 | System dataset               | `a_change_of_the_running_system_is_reviewed_with_a_warning`, `the_warning_refuses_nothing`, both on fixtures: no guest runs from ZFS                                                  |
 | Data beside the system       | `a_change_of_the_running_system_is_reviewed_with_a_warning`                                                                                                                           |
 | Roles                        | Guest `e2e-sign-in`, `the_groups_decide_who_gets_which_role`                                                                                                                          |

@@ -55,7 +55,7 @@ The helper service SHALL take its grants from `HELPER_OPTIONS` in `/etc/default/
 #### Scenario: Pool imported later
 
 - **WHEN** a granted pool is not imported yet at boot
-- **THEN** the helper serves the grant and signs people in soon after the import, without a manual restart
+- **THEN** people can sign in at once, and changes there work after the import, without a restart of the helper
 
 ### Requirement: Updates keep settings and running work
 

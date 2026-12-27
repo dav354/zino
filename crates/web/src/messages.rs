@@ -235,6 +235,9 @@ pub(crate) fn reason(reason: Reason, kind: Kind) -> &'static str {
         (Reason::NoPerson, _) => {
             "Only accounts of people can sign in over SMB, not root or those of the system. Nothing ran."
         }
+        (Reason::PasswordSync, _) => {
+            "Samba is set to change the Linux password together with the SMB password. Whoever knows the SMB password of an account that can become root could then become root too. Put `unix password sync = no` into [global] of /etc/samba/smb.conf, in place of an existing line, and run `smbcontrol smbd reload-config` as root. Nothing ran."
+        }
         (Reason::PasswordRefused, _) => {
             "The password is shorter than Samba allows or longer than 254 bytes. Nothing ran."
         }

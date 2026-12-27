@@ -24,7 +24,7 @@ test("the task panel follows a running scrub on every page", async ({
     );
     await expect(
       panel.locator('tr[data-state="completed"] [data-field="origin"]'),
-    ).toHaveText("External");
+    ).toHaveText("zfs-scrub@demo-backup.service");
   }
   const history = page.locator("#panel-history tbody tr");
   await expect(history).toHaveCount(4);

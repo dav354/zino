@@ -62,6 +62,7 @@
           hx-push-url="false"
         >
           <input type="hidden" name="name" value="{{ row.name }}" />
+          {% if smb.password %}
           <button
             type="submit"
             name="action"
@@ -72,7 +73,7 @@
           >
             Set SMB password
           </button>
-          {% if !smb.more.is_empty() %}
+          {% endif %} {% if !smb.more.is_empty() %}
           <details class="menu" id="more:{{ row.name }}">
             <summary aria-label="More for {{ row.name }}">More</summary>
             <div>

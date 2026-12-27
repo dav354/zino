@@ -152,7 +152,7 @@ async fn the_sharing_tab_shows_who_may_use_the_files() {
     let named = [
         "Owner root (0): read and write",
         "alex (1000): read limited by the ACL mask",
-        "4711: r--",
+        "4711: read, not enter",
         "Group root (0): no access",
         "Group family (1100): read",
         "Everyone else: read",

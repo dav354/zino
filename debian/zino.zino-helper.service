@@ -2,7 +2,7 @@
 Description=Zino helper, which checks passwords and makes granted changes
 Documentation=https://github.com/dav354/zino
 After=zfs.target
-# A granted pool may be imported long after the boot.
+# A helper started by hand may still hold the socket.
 StartLimitIntervalSec=0
 
 [Service]
@@ -14,6 +14,8 @@ RestartSec=5
 RestartPreventExitStatus=2
 # A native write runs to its end.
 KillMode=process
+# Running answers have 60 seconds, and a host may set a shorter default.
+TimeoutStopSec=90
 
 # No option that needs a mount namespace: the host would never see a mounted dataset.
 NoNewPrivileges=yes

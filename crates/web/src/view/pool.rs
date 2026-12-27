@@ -66,9 +66,11 @@ fn collect(vdev: &Vdev, paths: &mut Vec<String>) {
 /// and links, uses the name and GUID of ZFS.
 pub(super) type Names = BTreeMap<u64, String>;
 
-/// Names up to this length stay as they are; others keep only their end.
+/// Names up to this length stay as they are; others keep their serial number or only their end.
 const SHORT: usize = 12;
 const END: usize = 8;
+/// The longest serial number of an ATA, NVMe or virtio disk.
+const SERIAL: usize = 20;
 
 /// The name of a disk, and the `-partN` behind it, as in `/dev/disk/by-id`.
 fn partition(name: &str) -> (&str, &str) {
@@ -79,7 +81,21 @@ fn partition(name: &str) -> (&str, &str) {
     }
 }
 
-/// The name the kernel gives a found disk, else the end of `name`, where serial numbers are.
+/// The serial number at the end of a name in `/dev/disk/by-id`.
+fn serial(disk: &str) -> Option<&str> {
+    let serial = match disk.split_once('-')? {
+        ("virtio", serial) => serial,
+        // Behind the model. NVMe adds a short number of the namespace.
+        ("ata" | "nvme" | "scsi" | "usb", rest) => rest
+            .rmatch_indices('_')
+            .map(|(at, _)| &rest[at + 1..])
+            .find(|end| end.chars().count() >= END)?,
+        _ => return None,
+    };
+    (serial.chars().count() <= SERIAL).then_some(serial)
+}
+
+/// The name the kernel gives a found disk, else its serial number, else the end of `name`.
 fn short(name: &str, device: Option<&str>) -> String {
     if let Some(device) = device {
         return device.into();
@@ -88,6 +104,9 @@ fn short(name: &str, device: Option<&str>) -> String {
         return name.into();
     }
     let (disk, _) = partition(name);
+    if let Some(serial) = serial(disk) {
+        return serial.into();
+    }
     match disk.chars().count().saturating_sub(END) {
         0 => disk.into(),
         cut => format!("…{}", disk.chars().skip(cut).collect::<String>()),
@@ -599,18 +618,31 @@ mod tests {
     }
 
     #[test]
-    fn a_short_name_is_the_disk_of_the_kernel_or_the_end_of_the_name() {
+    fn a_short_name_is_the_disk_of_the_kernel_its_serial_or_the_end_of_the_name() {
         for (name, device, expected) in [
             (
-                "ata-INTEL_SSDSC2BB160G4_BTWL3234004U160MGN-part3",
+                "ata-INTEL_SSDSC2BB160G4_BTWL1234567A890XYZ-part3",
                 Some("sda"),
                 "sda",
             ),
             (
-                "ata-INTEL_SSDSC2BB160G4_BTWL3234004U160MGN-part3",
+                "ata-INTEL_SSDSC2BB160G4_BTWL1234567A890XYZ-part3",
                 None,
-                "…4U160MGN",
+                "BTWL1234567A890XYZ",
             ),
+            (
+                "scsi-0QEMU_QEMU_HARDDISK_BACKUP-HDD-02",
+                None,
+                "BACKUP-HDD-02",
+            ),
+            ("virtio-BACKUP-HDD-02", None, "BACKUP-HDD-02"),
+            (
+                "nvme-Samsung_SSD_980_PRO_S5GZNX0R123456A_1",
+                None,
+                "S5GZNX0R123456A_1",
+            ),
+            // Longer than a serial number.
+            ("ata-X_012345678901234567890", None, "…34567890"),
             ("scsi-35000c500a1b2c3d4", None, "…a1b2c3d4"),
             ("nvme-eui.0025385b21404321-part1", None, "…21404321"),
             ("wwn-0x5000c500a1b2c3d4", None, "…a1b2c3d4"),

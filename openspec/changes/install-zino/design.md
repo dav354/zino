@@ -39,9 +39,9 @@ The package depends only on what the binary links to and on what creates the acc
 ## Services
 
 - **Web:** member of `systemd-journal`, because the task history comes from the journal. That group reads every log on the host, so a taken-over web process could too.
-- **Helper:** `KillMode=process`. Its umask stays the default of root, because it writes files that Samba and the NFS server read; that of the web interface is 0077.
-- **Retries:** both start again five seconds after a failure, without a limit. At boot a granted pool may not be imported yet, and a run by hand may still hold the port. Exit code 2 means wrong options and stops a service for good.
-- Neither needs the other to start. Without the helper nobody can sign in; who is signed in already sees everything and changes nothing. SSH remains. The helper serves all of its grants or none, so a missing dataset also stops new sign-ins.
+- **Helper:** `KillMode=process`, and 90 seconds to stop, because running answers may take [60 seconds](../../../docs/decisions/0030-native-writes-run-to-completion.md). Its umask stays the default of root, because it writes files that Samba and the NFS server read; that of the web interface is 0077.
+- **Retries:** both start again five seconds after a failure, without a limit. A run by hand may still hold the port or the socket of the helper. Exit code 2 means wrong options and stops a service for good.
+- Neither needs the other to start. Without the helper nobody can sign in; who is signed in already sees everything and changes nothing. SSH remains. A granted dataset that is missing, such as one on a pool that is imported later, stops neither the helper nor the sign-in ([ADR 0023](../../../docs/decisions/0023-dataset-write-scope.md)).
 - **Update:** the socket stays, so nobody else gets the port. The web interface runs on and restarts with the new files. Only the helper stops before they change, so that no new job starts in between. A removal stops the socket first, or a request would start the service again.
 - A long [copy of files](../../../docs/decisions/0043-work-on-existing-files.md) would be left unfinished by a stopped helper, with the original read-only. The package refuses update and removal while one runs.
 

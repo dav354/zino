@@ -868,7 +868,7 @@ async fn long_device_names_are_short_only_on_the_page() {
     let missing = "ata-WDC_WD40EFRX-68N32N0_WD-WCC7K4EF5GH6";
     for (name, shown) in [
         ("ata-WDC_WD40EFRX-68N32N0_WD-WCC7K1AB2CD3", ">sdax</a"),
-        (missing, ">…K4EF5GH6</a"),
+        (missing, ">WD-WCC7K4EF5GH6</a"),
         // One drive holds both.
         (
             "nvme-Samsung_SSD_980_PRO_250GB_S5GZNX0R123456A-part1",
@@ -885,14 +885,14 @@ async fn long_device_names_are_short_only_on_the_page() {
     assert!(row(missing).contains("/pools/ids/disks/3101"));
 
     let (_, disk) = site.get("/pools/ids/disks/3101").await;
-    assert!(between(&disk, "<h1", "</h1>").contains("…K4EF5GH6"));
+    assert!(between(&disk, "<h1", "</h1>").contains("WD-WCC7K4EF5GH6"));
     assert!(between(&disk, "<p data-full-name>", "</p>").contains(missing));
     let (_, plain) = site.get("/pools/demo-media/disks/3001").await;
     assert!(!plain.contains("data-full-name"));
     // The dashboard uses the names of the pool page.
     let (_, dashboard) = site.get("/").await;
-    assert!(dashboard.contains("…K4EF5GH6 is UNAVAIL."));
-    assert!(dashboard.contains("…L2200140 is FAULTED"), "{dashboard}");
+    assert!(dashboard.contains("WD-WCC7K4EF5GH6 is UNAVAIL."));
+    assert!(dashboard.contains("ZL2200140 is FAULTED"), "{dashboard}");
 }
 
 #[tokio::test]

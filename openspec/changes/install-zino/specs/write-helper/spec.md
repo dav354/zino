@@ -2,7 +2,7 @@
 
 ### Requirement: Several dataset grants
 
-The helper SHALL accept `--datasets` more than once and resolve every grant before it serves any.
+The helper SHALL accept `--datasets` more than once. A dataset that is missing SHALL hold up neither the other grants nor the sign-in.
 
 #### Scenario: Two pools
 
@@ -12,7 +12,7 @@ The helper SHALL accept `--datasets` more than once and resolve every grant befo
 #### Scenario: One of them is missing
 
 - **WHEN** one named dataset does not exist
-- **THEN** the helper serves nothing and names it
+- **THEN** the helper names it, serves everything else, and accepts changes there once it exists, without a restart
 
 ### Requirement: Changes to the running system carry a warning
 

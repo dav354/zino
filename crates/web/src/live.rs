@@ -17,8 +17,8 @@ use crate::locked;
 use zino_core::change::Job;
 use zino_core::format::rfc3339;
 use zino_core::query::{Query, Runner};
-use zino_core::task::{self, Facts, Kind, Operation, Outcome, Reading, State, Task};
-use zino_core::zpool::ReadError;
+use zino_core::task::{self, Facts, Kind, Operation, Origin, Outcome, Reading, State, Task};
+use zino_core::zpool::{Capture, ReadError};
 use zino_system::metrics::unix_now;
 
 /// Sampling interval while work is running, and otherwise.
@@ -274,14 +274,36 @@ impl Hub {
             } else {
                 Ok(Default::default())
             };
-            let earlier = self.lock();
+            let mut unexplained = Vec::new();
             for t in tasks.iter_mut() {
+                let earlier = self.lock();
                 // A new TRIM reuses the pool's ID, not the previous unit's origin.
                 let previous = earlier
                     .tasks
                     .get(&t.id)
                     .filter(|old| old.state.is_active() || !t.state.is_active());
                 task::attribute(t, &units, previous.map(|e| &e.origin));
+                let started = t.started_at.is_some() && task::unit_name(t).is_some();
+                if started
+                    && !matches!(t.origin, Origin::Unit(_))
+                    && !earlier.tasks.contains_key(&t.id)
+                {
+                    unexplained.push(t);
+                }
+            }
+            // Its unit may have ended before this server looked. Once per scrub is enough.
+            if !unexplained.is_empty() {
+                let lines = runner.run(Query::UnitHistory).await;
+                let none = Capture::Success {
+                    stdout: b"",
+                    stderr: b"",
+                };
+                let history = task::history(none, lines.capture()).unwrap_or_default();
+                for t in unexplained {
+                    if let Some(origin) = task::starter(t, &history) {
+                        t.origin = origin;
+                    }
+                }
             }
         }
         self.apply(fresh, now);

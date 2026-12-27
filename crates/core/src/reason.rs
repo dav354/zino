@@ -79,6 +79,9 @@ pub enum Reason {
     NoPerson,
     /// A group of the system, or a name that some software trusts like root.
     SystemGroup,
+    /// Samba would let whoever knows this SMB password also set the Linux password of an account
+    /// that can become root.
+    PasswordSync,
     /// Too short for Samba's own policy, or too long for `smbpasswd`.
     PasswordRefused,
     /// The NFS server did not take every export; the former file is back.

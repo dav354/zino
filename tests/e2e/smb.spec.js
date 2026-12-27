@@ -248,6 +248,18 @@ test("each account gets exactly what the review said", async ({ browser }) => {
     home: false,
     groups: ["carol", "team"],
   });
+  // With her SMB password anyone could set the Linux password of a member of sudo.
+  step("sudo");
+  await page.goto("/accounts");
+  await expect(main(page)).toContainText(/the SMB password of [^.]*carol\./);
+  await expect(main(page)).toContainText("unix password sync = no");
+  await expect(button(page, "Set SMB password of carol")).toHaveCount(0);
+  await expect(button(page, "Set SMB password of bob")).toHaveCount(1);
+  step("no-sync");
+  await account(page, "carol", "Set SMB password of carol", async () => {
+    await page.locator('[name="passphrase"]').fill(word);
+    await page.locator('[name="repeat_passphrase"]').fill(word);
+  });
 
   await page.goto(`${form}&share=photos`);
   await save(page, { alice: "read", bob: "none" });

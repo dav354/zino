@@ -30,7 +30,7 @@ HELPER_OPTIONS=--datasets tank/media --datasets "backup/my data" --shares
 
 Then run `systemctl restart zino-helper`. The options are those of the [helper](CLI.md#allow-changes); the [threat model](THREAT-MODEL.md#what-each-grant-gives-away) says what each of them gives away.
 
-**The helper serves all of its grants or none.** With a wrong option it stops, and with a granted dataset that is missing it tries again every five seconds. Until that is solved nobody can sign in. Who is signed in still sees everything. `systemctl status zino-helper` shows the reason.
+With a wrong option the helper stops, and until that is corrected nobody can sign in. Who is signed in still sees everything. A granted dataset that is missing holds up nothing else: the helper takes it up once it is there, without a restart. `systemctl status zino-helper` shows both.
 
 ## HTTPS
 

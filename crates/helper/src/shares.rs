@@ -370,22 +370,26 @@ async fn samba(
 }
 
 /// The accounts of the host, those that Samba knows and the shortest password it wants.
-async fn accounts_now(root: &impl Root) -> Result<(Names, BTreeMap<String, bool>, usize), Reason> {
+async fn accounts_now(
+    root: &impl Root,
+) -> Result<(Names, BTreeMap<String, bool>, usize, bool), Reason> {
     let failed = |_| Reason::StatusFailed;
-    let configuration = root.read(Query::Samba).await;
-    if !share::own_database(&share::effective(configuration.capture()).map_err(failed)?) {
+    let configuration =
+        share::effective(root.read(Query::Samba).await.capture()).map_err(failed)?;
+    if !share::own_database(&configuration) {
         return Err(Reason::Unsupported);
     }
     Ok((
         Names::parse(root.read(Query::Users).await.capture()).map_err(failed)?,
         share::entries(root.read(Query::SmbAccounts).await.capture()).map_err(failed)?,
         share::minimum(root.read(Query::SmbMinimum).await.capture()).map_err(failed)?,
+        share::password_sync(Ok(&configuration)),
     ))
 }
 
 /// Which people can sign in over SMB.
 async fn smb_users(root: &impl Root, changes: bool) -> Result<SmbAccounts, Reason> {
-    let (users, mut entries, minimum) = accounts_now(root).await?;
+    let (users, mut entries, minimum, _) = accounts_now(root).await?;
     entries.retain(|name, _| users.person(name).is_some());
     Ok(SmbAccounts {
         entries,
@@ -403,9 +407,12 @@ async fn account(
     if !request.passphrase_fits(plan.needs_password()) {
         return Err(Reason::BadRequest);
     }
-    let (users, entries, minimum) = accounts_now(root).await?;
-    match AccountPlan::inspect(&users, &entries, &plan.name, plan.action) {
+    let (users, entries, minimum, synced) = accounts_now(root).await?;
+    let groups = Names::parse(root.read(Query::Groups).await.capture());
+    let groups = groups.map_err(|_| Reason::StatusFailed)?;
+    match AccountPlan::inspect(&users, &groups, &entries, synced, &plan.name, plan.action) {
         Ok(current) if current == *plan => {}
+        Err(AccountRefused::PasswordSync) => return Err(Reason::PasswordSync),
         Err(AccountRefused::NoPerson) => return Err(Reason::NoPerson),
         _ => return Err(Reason::Stale),
     }

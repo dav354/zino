@@ -28,12 +28,12 @@ test("groups of a large pool fold and keep the choice", async ({ page }) => {
   await expect(page.locator(".groups li")).toHaveCount(51);
   // The third group holds the failed and the missing disk.
   await expect(group("raidz2-3")).toHaveAttribute("aria-expanded", "true");
-  await expect(disk("…L2200140")).toBeVisible();
+  await expect(disk("ZL2200140")).toBeVisible();
   await expect(disk("sda")).toBeHidden();
   await group("raidz2-0").press("Enter");
   await expect(disk("sda")).toBeVisible();
   await group("raidz2-3").click();
-  await expect(disk("…L2200140")).toBeHidden();
+  await expect(disk("ZL2200140")).toBeHidden();
 
   // Sorting orders the disks inside a group and unfolds nothing.
   const device = table.getByRole("button", { name: "Device" });
@@ -53,7 +53,7 @@ test("groups of a large pool fold and keep the choice", async ({ page }) => {
     "sdb",
     "sda",
   ]);
-  expect(names).not.toContain("…L2200140");
+  expect(names).not.toContain("ZL2200140");
 
   // A refresh, another page and a reload keep it.
   const refreshed = page.waitForResponse((r) =>
@@ -62,15 +62,15 @@ test("groups of a large pool fold and keep the choice", async ({ page }) => {
   await page.getByRole("link", { name: "Refresh" }).click();
   await refreshed;
   await expect(disk("sda")).toBeVisible();
-  await expect(disk("…L2200140")).toBeHidden();
+  await expect(disk("ZL2200140")).toBeHidden();
   await page.getByRole("link", { name: "ids", exact: true }).first().click();
   await expect(page.locator("h1")).toContainText("ids");
   await page.goBack();
   await expect(disk("sda")).toBeVisible();
-  await expect(disk("…L2200140")).toBeHidden();
+  await expect(disk("ZL2200140")).toBeHidden();
   await page.reload();
   await expect(group("raidz2-0")).toHaveAttribute("aria-expanded", "true");
-  await expect(disk("…L2200140")).toBeHidden();
+  await expect(disk("ZL2200140")).toBeHidden();
 });
 
 test("long device names stay short and lead to all of the name", async ({
@@ -83,8 +83,8 @@ test("long device names stay short and lead to all of the name", async ({
     "UNAVAIL",
   );
   await expect(table).not.toContainText("ata-");
-  await table.getByRole("link", { name: "…K4EF5GH6" }).click();
-  await expect(page.locator("h1")).toContainText("…K4EF5GH6");
+  await table.getByRole("link", { name: "WD-WCC7K4EF5GH6" }).click();
+  await expect(page.locator("h1")).toContainText("WD-WCC7K4EF5GH6");
   await expect(page.getByText(full, { exact: true })).toBeVisible();
 });
 

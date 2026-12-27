@@ -68,6 +68,52 @@ async fn a_password_is_asked_for_with_apply_and_never_shown() {
 }
 
 #[tokio::test]
+async fn a_synced_password_opens_no_account_that_can_become_root() {
+    let site = Site::open().await;
+    let sync = |value: &str| {
+        let line = format!("[global]\n\tunix password sync = {value}\n");
+        site.nas.samba(|samba| {
+            let (_, rest) = samba.main.split_once("[global]\n").unwrap();
+            let rest = rest.trim_start_matches("\tunix password sync = Yes\n");
+            samba.main = line + rest;
+        });
+    };
+    let set_password = "Set SMB password of ";
+    let (_, review) = site.account("kim", "enable").await;
+    for name in ["alex", "kim"] {
+        site.nas
+            .change_people("/usr/bin/gpasswd", &["-a", name, "sudo"]);
+    }
+    let (_, page) = site.get("/accounts").await;
+    assert_eq!(page.matches(set_password).count(), 2);
+
+    sync("Yes");
+    let (_, page) = site.get("/accounts").await;
+    assert!(page.contains("the SMB password of alex, kim."), "{page}");
+    assert!(page.contains("unix password sync = no"));
+    assert!(!page.contains(set_password) && !page.contains(r#"value="enable""#));
+    assert!(page.contains(r#"value="disable""#) && page.contains(r#"value="remove""#));
+    for (name, action) in [("alex", "set_password"), ("kim", "enable")] {
+        let (status, page) = site.account(name, action).await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(reason(&page), "password_sync");
+        assert!(page.contains("unix password sync = no") && !page.contains(r#"type="password""#));
+    }
+    let (_, page) = site.apply(&review).await;
+    assert_eq!(reason(&page), "changed");
+    assert_eq!(site.entry("kim").map(|(on, _)| on), Some(false));
+
+    site.nas
+        .change_people("/usr/bin/gpasswd", &["-d", "kim", "sudo"]);
+    let (_, page) = site.get("/accounts").await;
+    assert!(page.contains("Set SMB password of kim") && page.contains("the SMB password of alex."));
+    sync("No");
+    let (_, page) = site.get("/accounts").await;
+    assert!(!page.contains("Zino neither sets"));
+    assert_eq!(page.matches(set_password).count(), 2);
+}
+
+#[tokio::test]
 async fn an_unusable_password_changes_nothing() {
     let site = Site::open().await;
     for (fields, code) in [

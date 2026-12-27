@@ -142,8 +142,11 @@ async fn the_task_list_reports_a_scrub_started_over_ssh() {
     assert!(scrub["actor"].is_null());
     assert!(body["observed_at"].is_string());
     assert!(body["error"].is_null());
-    // A running scrub could belong to a unit, so units are read once.
-    assert_eq!(recorder.calls(), [Query::TaskStatus, Query::TaskUnits]);
+    // A running scrub could belong to a unit, so units and their journal are read once.
+    assert_eq!(
+        recorder.calls(),
+        [Query::TaskStatus, Query::TaskUnits, Query::UnitHistory]
+    );
     let (_, page) = text(&router, "/pools/tank", Some(&cookie)).await;
     assert!(page.contains(r#"data-field="started"><time "#));
 }
@@ -170,6 +173,21 @@ async fn origin_follows_the_unit_and_survives_its_end() {
     assert_eq!(tasks.len(), 1);
     assert_eq!(tasks[0].state, State::Completed);
     assert_eq!(json!(tasks[0].origin), unit);
+}
+
+#[tokio::test]
+async fn a_scrub_from_before_the_start_names_its_unit_from_the_journal() {
+    let recorder = recorder(stage("timer-scrub-finished"));
+    recorder.replace(Query::UnitHistory, journal(3));
+    let hub = Hub::new("e".into());
+    hub.sample(&recorder).await;
+    hub.sample(&recorder).await;
+    let (tasks, _, _) = hub.tasks();
+    let unit = json!({"type": "unit", "unit": "zfs-scrub@tank.service"});
+    assert_eq!(json!(tasks[0].origin), unit);
+    let mut calls = recorder.calls();
+    calls.retain(|query| *query == Query::UnitHistory);
+    assert_eq!(calls.len(), 1);
 }
 
 #[tokio::test]

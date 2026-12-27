@@ -15,7 +15,7 @@ mod versions;
 
 pub use accounts::{
     AccountAction, AccountPlan, AccountRefused, SmbAccounts, entries, minimum, own_database,
-    password_fits,
+    password_fits, password_sync,
 };
 pub use nfsd::{
     Configured, MAX_CLIENTS, MAX_THREADS, NFS_CONF, NFS_CONF_DIR, NFSD_DIR, NfsClient, NfsServer,

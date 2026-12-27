@@ -4,9 +4,10 @@ use std::path::Path;
 
 use super::shares::{Pending, ask};
 use super::{Access, PassphraseProblem, Problem};
-use crate::preview::{Refused, read_failed, refuse};
+use crate::messages::{self, Kind};
+use crate::preview::{Refusal, Refused, read_failed, refuse};
 use zino_core::accounts::{self, Names, PeopleAction, PeoplePlan, PeopleRefused};
-use zino_core::acl::{Permissions, letters};
+use zino_core::acl::Permissions;
 use zino_core::change::Passphrase;
 use zino_core::query::{Query, Runner};
 use zino_core::reason::Reason;
@@ -103,13 +104,17 @@ impl Accounts {
 
 /// What someone may do in a directory.
 pub(crate) fn access_name(permissions: u8) -> String {
-    match permissions {
-        0 => "no access".into(),
-        5 => "read".into(),
-        7 => "read and write".into(),
-        // Without the right to enter, the others are worth little.
-        other => letters(other),
-    }
+    let words = match permissions {
+        1 => "enter only",
+        2 => "write, not read or enter",
+        3 => "write and enter, not read",
+        4 => "read, not enter",
+        5 => "read",
+        6 => "read and write, not enter",
+        7 => "read and write",
+        _ => "no access",
+    };
+    words.into()
 }
 
 /// Which accounts can sign in over SMB, as only root can tell.
@@ -125,6 +130,14 @@ pub(crate) async fn may_change_people(socket: Option<&Path>) -> Result<(), Acces
     ask(socket, ShareOp::MayChangePeople).await.map(|_| ())
 }
 
+async fn names(runner: &impl Runner) -> Result<(Names, Names), Problem> {
+    let read = async |query| {
+        let read = Names::parse(runner.run(query).await.capture());
+        read.map_err(|e| Problem::Planning(read_failed("the accounts of this host", e)))
+    };
+    Ok((read(Query::Users).await?, read(Query::Groups).await?))
+}
+
 /// Plan one change to the accounts and groups of the host.
 pub(crate) async fn people(
     runner: &impl Runner,
@@ -134,11 +147,7 @@ pub(crate) async fn people(
     group: Option<&str>,
 ) -> Result<PeoplePlan, Problem> {
     may_change_people(socket).await.map_err(Problem::Access)?;
-    let read = async |query| {
-        let read = Names::parse(runner.run(query).await.capture());
-        read.map_err(|e| Problem::Planning(read_failed("the accounts of this host", e)))
-    };
-    let (users, groups) = (read(Query::Users).await?, read(Query::Groups).await?);
+    let (users, groups) = names(runner).await?;
     PeoplePlan::inspect(&users, &groups, action, name, group).map_err(|refused| {
         let (kind, text) = match refused {
             PeopleRefused::Name => (
@@ -160,6 +169,12 @@ pub(crate) async fn people(
     })
 }
 
+/// Whether Samba also sets Linux passwords, as far as `serve` can tell.
+pub(crate) async fn password_sync(runner: &impl Runner) -> bool {
+    let configuration = share::effective(runner.run(Query::Samba).await.capture());
+    share::password_sync(configuration.as_deref().map_err(|error| *error))
+}
+
 /// Plan a change to who can sign in over SMB.
 pub(crate) async fn account(
     runner: &impl Runner,
@@ -171,10 +186,10 @@ pub(crate) async fn account(
     if !known.changes {
         return Err(Problem::Access(Access::Refused(Reason::SmbUsersNotGranted)));
     }
-    let users = runner.run(Query::Users).await;
-    let users = Names::parse(users.capture())
-        .map_err(|e| Problem::Planning(read_failed("the accounts of this host", e)))?;
-    let plan = AccountPlan::inspect(&users, &known.entries, name, action).map_err(|refused| {
+    let (users, groups) = names(runner).await?;
+    let synced = password_sync(runner).await;
+    let plan = AccountPlan::inspect(&users, &groups, &known.entries, synced, name, action);
+    let plan = plan.map_err(|refused| {
         Problem::Planning(match refused {
             AccountRefused::NoPerson => refuse(
                 Refused::Invalid,
@@ -184,6 +199,17 @@ pub(crate) async fn account(
                 Refused::Conflict,
                 format!("The SMB account of {name} is already like this. Nothing was planned."),
             ),
+            AccountRefused::PasswordSync => {
+                let reason = Reason::PasswordSync;
+                let text = messages::reason(reason, Kind::Accounts);
+                Refusal {
+                    reason: Some(reason),
+                    ..refuse(
+                        Refused::Conflict,
+                        text.replace("Nothing ran.", "Nothing was planned."),
+                    )
+                }
+            }
         })
     })?;
     Ok((plan, known.minimum.max(Passphrase::MIN_BYTES)))
