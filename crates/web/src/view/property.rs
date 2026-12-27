@@ -118,7 +118,7 @@ fn focused(
         Some(PropertyAction::Set(value)) => value.clone(),
         _ => input.unused.clone().unwrap_or_else(|| now.value.clone()),
     };
-    let options = field::options(setting, largest);
+    let options = field::options(setting);
     let (value, choices) = match options.is_empty() {
         true => (display(setting, &value), Vec::new()),
         false => (value.clone(), listed(&value, options)),
@@ -149,6 +149,7 @@ fn focused(
         field: Field {
             value,
             choices,
+            suggestions: field::suggestions(setting, largest),
             hint: field::hint(setting),
             ..Field::new("value")
         },
@@ -167,9 +168,14 @@ fn other(
     let dataset = input.dataset.as_str();
     let value = input.others.get(&setting).cloned().unwrap_or_default();
     let keep = format!("No change, {}", display(setting, &now.value));
-    let options = field::options(setting, largest);
+    let options = field::options(setting);
     let (choices, placeholder) = if options.is_empty() {
-        (Vec::new(), keep)
+        // The list of the others names what the parent has; here only the word is left.
+        let inherit = match setting.inheritable() {
+            true => format!("{keep}; or {INHERIT}"),
+            false => keep,
+        };
+        (Vec::new(), inherit)
     } else {
         let inherit = inherit_label(settable, dataset, setting);
         let options = [(INHERIT.to_owned(), inherit)].into_iter().chain(options);
@@ -184,6 +190,7 @@ fn other(
             false => value,
         },
         choices,
+        suggestions: field::suggestions(setting, largest),
         placeholder,
         hint: field::hint(setting),
         ..Field::new(setting.name())

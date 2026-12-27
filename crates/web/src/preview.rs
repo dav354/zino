@@ -27,7 +27,7 @@ use zino_core::change::{
 
 use zino_core::dataset::{self, RestoreReview};
 use zino_core::discovery::pool_features;
-use zino_core::format::{iec, quote};
+use zino_core::format::{self, iec, quote};
 use zino_core::maintenance::{self, Observed, Op};
 use zino_core::query::{Query, Runner, ZFS, ZPOOL};
 use zino_core::reason::Reason;
@@ -431,6 +431,28 @@ fn physical(review: &files::FilesReview) -> impl Iterator<Item = &'static str> {
     review.work.physical.then_some(PHYSICAL_REWRITE).into_iter()
 }
 
+/// The record size that a change sets, in bytes.
+fn record_size(work: &Work) -> Option<u64> {
+    let value = match work {
+        Work::Create { plan, .. } => {
+            let mut chosen = plan.properties.iter();
+            let (_, size) = chosen.find(|(setting, _)| *setting == Setting::Recordsize)?;
+            size
+        }
+        Work::Property(plans, _) => {
+            let mut plans = plans.iter();
+            let plan = plans.find(|plan| plan.setting == Setting::Recordsize)?;
+            plan.action.value()?
+        }
+        Work::Files(review) => match &review.work.action {
+            FileAction::Recordsize(size) => size,
+            _ => return None,
+        },
+        _ => return None,
+    };
+    value.parse().ok()
+}
+
 /// Pool checks for a property change: read-only import, features, first use.
 async fn pool_notes(runner: &impl Runner, work: &Work) -> Result<Vec<String>, Refusal> {
     let required = match work {
@@ -462,6 +484,14 @@ async fn pool_notes(runner: &impl Runner, work: &Work) -> Result<Vec<String>, Re
         return Err(conflict(
             "The pool is imported read-only. Nothing was planned.".into(),
         ));
+    }
+    if let (Some(size), Some(largest)) = (record_size(work), runner.max_recordsize())
+        && size > largest
+    {
+        let largest = format::size(largest);
+        return Err(conflict(format!(
+            "This host allows record sizes up to {largest}. Nothing was planned."
+        )));
     }
     let mut notes = Vec::new();
     for f in required {

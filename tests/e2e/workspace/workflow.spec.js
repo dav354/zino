@@ -161,7 +161,7 @@ test("a dataset is created in one dialog that returns to its button", async ({
   await expect(name).toBeFocused();
   await name.fill(child);
   await dialog.getByRole("button", { name: "Media" }).click();
-  await expect(dialog.locator('[name="recordsize"]')).toHaveValue("1048576");
+  await expect(dialog.locator('[name="recordsize"]')).toHaveValue("1M");
   await expect(name).toHaveValue(child);
   await name.press("Enter");
   await expect(dialog.locator("[data-command]")).toHaveText(
@@ -371,9 +371,9 @@ test("existing files are rewritten, stopped and copied to a new record size", as
   await expect(row.locator('[data-field="state"]')).toHaveText("cancelled");
 
   await page.locator("#edit-recordsize").click();
-  await dialog.locator('[name="value"]').selectOption("1048576");
+  await dialog.locator('[name="value"]').fill("1M");
   const command = dialog.locator("[data-live-command]");
-  await expect(command).toContainText("recordsize=1048576");
+  await expect(command).toContainText("recordsize=1M");
   await dialog.getByLabel("Also change existing files").check();
   // Another way to the same goal, which only the review can spell out.
   await expect(command).toBeHidden();

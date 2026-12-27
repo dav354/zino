@@ -8,7 +8,7 @@ async function previewProperty(page, dataset, property, value) {
   const way = value === undefined ? "inherit" : "set";
   await page.locator(`[name="action"][value="${way}"]`).check();
   const field = page.locator('[name="value"]');
-  if (property === "quota") await field.fill(value);
+  if (["quota", "recordsize"].includes(property)) await field.fill(value);
   else if (value !== undefined) await field.selectOption(value);
   await page.getByRole("button", { name: "Preview change" }).click();
 }

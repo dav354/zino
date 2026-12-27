@@ -414,7 +414,7 @@ async fn the_creation_form_keeps_entered_values_without_scripts() {
         r#"value="films""#,
         r#"<option value="" selected>Inherit lz4</option>"#,
         r#"<option value="on" selected>on</option>"#,
-        r#"<option value="1048576" selected>1M, large files</option>"#,
+        r#"value="1M""#,
         r#"name="preset" value="media""#,
     ] {
         assert!(media.contains(kept), "{kept}: {media}");
@@ -1186,7 +1186,7 @@ async fn record_sizes_end_where_the_host_does() {
     let offered = async |uri: &str| {
         let (status, page) = site.get(uri).await;
         assert_eq!(status, StatusCode::OK, "{uri}: {page}");
-        ["8388608", "16777216", "33554432"].map(|size| page.contains(&format!(r#"value="{size}""#)))
+        ["8M", "16M", "32M"].map(|size| page.contains(&format!(r#"<option value="{size}""#)))
     };
     let edit = "/changes/property?property=recordsize&dataset=";
     assert_eq!(
@@ -1197,6 +1197,32 @@ async fn record_sizes_end_where_the_host_does() {
         offered("/changes/create?dataset=demo-media").await,
         [true, true, false]
     );
+}
+
+#[tokio::test]
+async fn a_record_size_is_typed_and_a_wrong_one_names_its_neighbours() {
+    let site = Site::open().await;
+    let change = async |size: &str| {
+        let form = "dataset=demo-media/photos&property=recordsize&action=set&value=";
+        site.post("/changes/property", &format!("{form}{size}"))
+            .await
+    };
+    let (status, review) = change("1m").await;
+    assert_eq!(status, StatusCode::OK, "{review}");
+    assert!(review.contains("recordsize=1048576 demo-media/photos"));
+    let (status, page) = change("100K").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(page.contains("Nearest to 100K: 64K and 128K."), "{page}");
+    assert!(page.contains(r#"value="100K""#), "{page}");
+    // A preset replaces its own proposal, whatever its spelling, but no other value.
+    let switch = async |size: &str| {
+        let form = "/changes/create?dataset=demo-media&name=x&preset=media&choose=general";
+        let (_, page) = site.get(&format!("{form}&recordsize={size}")).await;
+        let field = page.split(r#"name="recordsize""#).nth(1).unwrap();
+        between(field, "value=\"", "\"").to_owned()
+    };
+    assert_eq!(switch("1M").await, "");
+    assert_eq!(switch("64K").await, "64K");
 }
 
 /// The value of a pool or disk in the temperatures of the API.

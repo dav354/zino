@@ -289,7 +289,7 @@ async fn record_sizes_follow_the_pool_and_stay_usual_for_a_silent_host() {
         let uri = "/changes/property?dataset=tank/media&property=recordsize";
         let (status, page) = text(&lab.router, uri, Some(&cookie)).await;
         assert_eq!(status, StatusCode::OK, "{page}");
-        let sizes = ["131072", "524288", "1048576", "2097152"];
+        let sizes = ["128K", "512K", "1M", "2M"];
         let found = sizes.map(|size| page.contains(&format!(r#"value="{size}""#)));
         assert_eq!(found, offered, "{state}");
     }
