@@ -1,6 +1,6 @@
 <div data-dates>
   {% if let Some(problem) = runs.problem %}
-  <p class="bad">{{ problem }}</p>
+  <p class="bad">{{ crate::view::coded(&problem) }}</p>
   {% endif %} {% if !runs.dates.is_empty() %}
   <p>
     Next runs of {{ runs.what }}<code>{{ runs.normal }}</code>, in the time of
@@ -12,6 +12,6 @@
     {% endfor %}
   </ol>
   {% endif %} {% for note in runs.notes %}
-  <p class="hint">{{ note }}</p>
+  <p class="hint">{{ crate::view::coded(&note) }}</p>
   {% endfor %}
 </div>

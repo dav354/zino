@@ -1,7 +1,9 @@
 {% extends "layout.html" %} {% block main %}
 <h1>Export {{ form.dataset }} over NFS</h1>
 {% include "steps.html" %} {% if let Some(problem) = form.problem %}
-<p role="alert" data-reason="{{ problem.code }}">{{ problem.text }}</p>
+<p role="alert" data-reason="{{ problem.code }}">
+  {{ crate::view::coded(&problem.text) }}
+</p>
 {% endif %} {% include "foreign.html" %}
 <form method="post" action="/shares/export" class="fields">
   <input type="hidden" name="dataset" value="{{ form.dataset }}" />
@@ -14,7 +16,7 @@
       value="on"
       checked
     />{% else %}<input type="checkbox" name="{{ check.name }}" value="on" />{%
-    endif %} <small>{{ check.hint }}</small></label
+    endif %} <small>{{ crate::view::coded(&check.hint) }}</small></label
   >
   {% endfor %}
   <pre

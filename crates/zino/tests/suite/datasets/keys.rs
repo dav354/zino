@@ -295,7 +295,10 @@ async fn a_load_mounts_what_uses_the_key_and_the_page_says_what_is_left() {
     let (status, page) = lab.post("/changes/apply", Some(&cookie), &form).await;
     assert_eq!(status, StatusCode::CONFLICT);
     assert_eq!(reason(&page), "key_partly_applied");
-    assert!(page.contains("`zfs mount NAME` as root"), "{page}");
+    assert!(
+        page.contains("<code>zfs mount NAME</code> as root"),
+        "{page}"
+    );
     assert!(page.contains(&format!("<li>{inner}</li>")), "{page}");
     assert!(!page.contains(&format!("<li>{ROOT}</li>")) && !page.contains(off));
 }

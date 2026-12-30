@@ -6,7 +6,7 @@
   {% include "seen.html" %}
 </div>
 {% endif %} {% if let Some(note) = note %}
-<p role="alert">{{ note }}</p>
+<p role="alert">{{ crate::view::coded(&note) }}</p>
 {% endif %}
 <dl data-snapshot="{{ row.name }}">
   <dt>Created</dt>
@@ -19,7 +19,7 @@
   </dd>
 </dl>
 {% if !changes.allowed %}
-<p class="hint">{{ changes.note }}</p>
+<p class="hint">{{ crate::view::coded(&changes.note) }}</p>
 {% else %} {% if changes.allow_compare %}
 <details class="action-form" name="snapshot-action" id="compare">
   <summary>Compare</summary>

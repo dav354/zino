@@ -3,6 +3,6 @@
   <h1>{{ heading }}</h1>
   {% include "seen.html" %}
 </div>
-<p role="alert">{{ message }}</p>
+<p role="alert">{{ crate::view::coded(&message) }}</p>
 <p><a href="/">Back to the dashboard</a></p>
 {% endblock %}

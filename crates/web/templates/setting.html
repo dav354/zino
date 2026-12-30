@@ -2,7 +2,7 @@
 <h1>Change {{ value.label }}</h1>
 {% include "steps.html" %} {% if let Some(problem) = field.problem %}
 <p role="alert" id="{{ value.id }}-error" data-reason="{{ problem.code }}">
-  {{ problem.text }}
+  {{ crate::view::coded(&problem.text) }}
 </p>
 {% endif %} {% if !meaning.is_empty() %}
 <p>{{ meaning }}</p>
@@ -12,7 +12,9 @@
   <label
     ><span>{{ value.label }}</span>
     {% include "setting-field.html" %}
-    <small id="{{ value.id }}-hint">{{ field.hint }}</small></label
+    <small id="{{ value.id }}-hint"
+      >{{ crate::view::coded(&field.hint) }}</small
+    ></label
   >
   <div class="buttons">
     <a class="button before" data-close href="{{ value.place.home }}">Cancel</a>

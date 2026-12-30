@@ -123,12 +123,19 @@ impl Site {
     }
 
     async fn get(&self, uri: &str) -> (StatusCode, String) {
-        text(&self.router, uri, Some(&self.cookie)).await
+        shown(text(&self.router, uri, Some(&self.cookie)).await)
     }
 
     async fn post(&self, uri: &str, body: &str) -> (StatusCode, String) {
-        post(&self.router, uri, Some(&self.cookie), body, None).await
+        shown(post(&self.router, uri, Some(&self.cookie), body, None).await)
     }
+}
+
+/// No page may show the marks that stand for code in a message.
+fn shown((status, page): (StatusCode, String)) -> (StatusCode, String) {
+    let html = page.trim_start().starts_with('<');
+    assert!(!(html && page.contains('`')), "{page}");
+    (status, page)
 }
 
 #[tokio::test]
@@ -853,11 +860,11 @@ async fn a_quota_below_the_used_space_is_refused_in_the_form() {
     for (form, problem) in [
         (
             format!("quota&action=set&value={below}"),
-            ">1.0 TiB is already used.",
+            " 1.0 TiB is already used.",
         ),
         (
             format!("atime&action=set&value=on&quota={below}"),
-            ">quota: 1.0 TiB is already used.",
+            " quota: 1.0 TiB is already used.",
         ),
     ] {
         let (status, page) = review(&form).await;

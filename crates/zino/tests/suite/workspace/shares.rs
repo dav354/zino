@@ -706,7 +706,7 @@ async fn a_helper_without_the_grant_explains_how_to_get_it() {
     .await;
     assert_eq!(reason(&page), "shares_not_granted");
     assert!(
-        page.contains("Start it again with `--shares` after the datasets"),
+        page.contains("Start it again with <code>--shares</code> after the datasets"),
         "{page}"
     );
 

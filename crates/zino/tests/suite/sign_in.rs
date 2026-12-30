@@ -539,7 +539,11 @@ async fn a_service_names_its_unit_and_the_file_of_its_options() {
     let lab = lab(root(), |listen| listen);
     let cookie = session_of(&lab.router, "ada").await;
     let (_, page) = text(&lab.router, "/datasets/tank/media", Some(&cookie)).await;
-    assert!(page.contains("HELPER_OPTIONS in /etc/default/zino needs `--datasets tank/media`"));
+    assert!(
+        page.contains(
+            "HELPER_OPTIONS in /etc/default/zino needs <code>--datasets tank/media</code>"
+        )
+    );
     assert!(page.contains("systemctl restart zino-helper"));
     let (_, accounts) = text(&lab.router, "/accounts", Some(&cookie)).await;
     assert!(!page.contains("sudo zino") && !accounts.contains("sudo zino"));

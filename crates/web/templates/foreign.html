@@ -21,7 +21,7 @@
       {% for (setting, effect) in foreign.lost %}
       <tr>
         <td><code>{{ setting }}</code></td>
-        <td>{{ effect }}</td>
+        <td>{{ crate::view::coded(&effect) }}</td>
       </tr>
       {% endfor %}
     </tbody>

@@ -1,7 +1,9 @@
 {% extends "layout.html" %} {% block main %}
 <h1>Restore a file from {{ restore.snapshot }}</h1>
 {% include "steps.html" %} {% if let Some(problem) = problem %}
-<p role="alert" data-reason="{{ problem.code }}">{{ problem.text }}</p>
+<p role="alert" data-reason="{{ problem.code }}">
+  {{ crate::view::coded(&problem.text) }}
+</p>
 {% endif %}
 <form
   method="post"

@@ -20,10 +20,10 @@
   <div>
     {% if let Some(problem) = field.problem %}
     <p role="alert" id="{{ value.id }}-error" data-reason="{{ problem.code }}">
-      {{ problem.text }}
+      {{ crate::view::coded(&problem.text) }}
     </p>
     {% endif %}
-    <p id="{{ value.id }}-hint">{{ field.hint }}</p>
+    <p id="{{ value.id }}-hint">{{ crate::view::coded(&field.hint) }}</p>
     <button type="submit">Save in the draft</button>
     {% if field.reset %}
     <button type="submit" name="reset" value="on">Reset</button>

@@ -4,6 +4,7 @@ use std::fmt::{self, Write};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use askama::Template;
+use askama::filters::{self, Safe, escape};
 use axum::http::{HeaderValue, StatusCode};
 use axum::response::{Html, IntoResponse, Response};
 
@@ -87,6 +88,20 @@ impl fmt::Display for Moment {
             r#"<time datetime="{exact}" title="{plain}">{plain}</time>"#
         )
     }
+}
+
+/// A message for the page: what stands in backticks as code, each line on its own.
+pub(crate) fn coded(text: impl AsRef<str>) -> Safe<String> {
+    let mut markup = String::new();
+    for (i, part) in text.as_ref().split('`').enumerate() {
+        let Ok(part) = escape(part, filters::Html);
+        let part = part.to_string();
+        match i % 2 {
+            0 => markup += &part.replace('\n', "<br />"),
+            _ => markup += &format!("<code>{part}</code>"),
+        }
+    }
+    Safe(markup)
 }
 
 /// Who is looking at which host, and which part of the page they need.

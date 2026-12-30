@@ -397,7 +397,7 @@ async fn only_known_schedules_have_a_form_and_leftovers_can_go_off() {
             "demo-backup",
             "0%203%20*%20*%206",
             StatusCode::BAD_REQUEST,
-            "looks like a line for cron. systemd writes it as days, date and time, for example `Sat 03:00`",
+            "looks like a line for cron. systemd writes it as days, date and time, for example <code>Sat 03:00</code>",
         ),
         (
             "scrub",

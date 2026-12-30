@@ -2,7 +2,7 @@
 <section id="nfs-server">
   <h2>NFS server</h2>
   {% match server %} {% when Err(denied) %}
-  <p class="hint">{{ denied }}</p>
+  <p class="hint">{{ crate::view::coded(&denied) }}</p>
   {% when Ok(server) %}
   <table class="named" data-section="nfs-settings">
     <thead>

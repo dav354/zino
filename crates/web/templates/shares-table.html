@@ -51,18 +51,19 @@
   {% endif %}
 </div>
 {% endif %} {% for note in notes %}
-<p role="alert">{{ note }}</p>
+<p role="alert">{{ crate::view::coded(&note) }}</p>
 {% endfor %} {% for problem in problems %}
 <p class="problem" data-problem>
   <strong>{{ problem.title }}</strong>
-  <span>{{ problem.text }}</span>
+  <span>{{ crate::view::coded(&problem.text) }}</span>
   {% if problem.page != "shares" %}
   <a href="{{ problem.href }}">Open {{ problem.page }}</a>
   {% endif %}
 </p>
 {% endfor %} {% for warning in warnings %}
 <p class="warning" role="note">
-  <strong>Warning:</strong> {{ warning }} {% if let Some(href) = directory %}
+  <strong>Warning:</strong> {{ crate::view::coded(&warning) }} {% if let
+  Some(href) = directory %}
   <a
     href="{{ href }}"
     aria-haspopup="dialog"
@@ -184,5 +185,5 @@
   </table>
 </div>
 {% endfor %} {% if let Some(denied) = denied %}
-<p class="hint">{{ denied }}</p>
+<p class="hint">{{ crate::view::coded(&denied) }}</p>
 {% endif %}

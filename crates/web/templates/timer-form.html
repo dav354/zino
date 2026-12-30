@@ -3,15 +3,17 @@
 {% include "steps.html" %}
 <p>Pool <a href="{{ pool_href }}">{{ form.pool }}</a></p>
 {% if let Some(problem) = form.problem %}
-<p role="alert" data-reason="{{ problem.code }}">{{ problem.text }}</p>
+<p role="alert" data-reason="{{ problem.code }}">
+  {{ crate::view::coded(&problem.text) }}
+</p>
 {% endif %} {% for note in form.notes %}
-<p data-note>{{ note }}</p>
+<p data-note>{{ crate::view::coded(&note) }}</p>
 {% endfor %}
 <form method="post" action="/schedules/timer" class="fields">
   <input type="hidden" name="pool" value="{{ form.pool }}" />
   <input type="hidden" name="work" value="{{ form.work }}" />
   {% let time = form.time %} {% include "time-field.html" %}
-  <p class="hint">{{ form.words }}</p>
+  <p class="hint">{{ crate::view::coded(&form.words) }}</p>
   <div class="buttons">
     <a class="button" data-close href="/schedules">Cancel</a>
     <button type="submit" class="primary">Review</button>

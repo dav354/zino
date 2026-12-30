@@ -6,13 +6,17 @@
 {% else if !outcome.pool.is_empty() %}
 <p>Pool <a href="{{ pool_href }}">{{ outcome.pool }}</a></p>
 {% endif %} {% if let Some(problem) = outcome.problem %}
-<p role="alert" data-reason="{{ outcome.reason }}">{{ problem }}</p>
+<p role="alert" data-reason="{{ outcome.reason }}">
+  {{ crate::view::coded(&problem) }}
+</p>
 {% endif %} {% if outcome.reason == "shared" %}
 <p><a href="/shares" hx-boost="false">Open Shares</a></p>
 {% endif %} {% if let Some(message) = outcome.message %}
-<p>{{ message }}</p>
+<p>{{ crate::view::coded(&message) }}</p>
 {% endif %} {% if let Some(warning) = outcome.warning %}
-<p class="warning" role="note"><strong>Warning:</strong> {{ warning }}</p>
+<p class="warning" role="note">
+  <strong>Warning:</strong> {{ crate::view::coded(&warning) }}
+</p>
 {% endif %} {% if !outcome.links.is_empty() %}
 <ul class="links">
   {% for (label, href) in outcome.links %}

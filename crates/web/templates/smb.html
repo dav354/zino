@@ -1,7 +1,9 @@
 {% extends "layout.html" %} {% block main %}
 <h1>Share {{ form.dataset }} over SMB</h1>
 {% include "steps.html" %} {% if let Some(problem) = form.problem %}
-<p role="alert" data-reason="{{ problem.code }}">{{ problem.text }}</p>
+<p role="alert" data-reason="{{ problem.code }}">
+  {{ crate::view::coded(&problem.text) }}
+</p>
 {% endif %} {% include "foreign.html" %}
 <form method="post" action="/shares/smb" class="fields">
   <input type="hidden" name="dataset" value="{{ form.dataset }}" />
@@ -26,7 +28,7 @@
     <select name="versions">
       {% for choice in form.versions %} {% include "choice.html" %} {% endfor %}
     </select>
-    <small>{{ form.versions_hint }}</small></label
+    <small>{{ crate::view::coded(&form.versions_hint) }}</small></label
   >
   <label class="check"
     ><span>{{ form.mac.label }}</span> {% if form.mac.on %}<input
@@ -38,7 +40,7 @@
       type="checkbox"
       name="{{ form.mac.name }}"
       value="on"
-    />{% endif %} <small>{{ form.mac.hint }}</small></label
+    />{% endif %} <small>{{ crate::view::coded(&form.mac.hint) }}</small></label
   >
   <label
     ><span>Time Machine</span>

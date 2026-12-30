@@ -28,22 +28,24 @@
     <ul class="problems">
       {% for (labels, check) in checks %}
       <li class="problem" data-check="{{ check.state }}">
-        <strong>{{ labels }}</strong> <span>{{ check.text }}</span>
+        <strong>{{ labels }}</strong>
+        <span>{{ crate::view::coded(&check.text) }}</span>
       </li>
       {% endfor %} {% for problem in problems %}
       <li class="problem" data-problem>
-        <strong>{{ problem.title }}</strong> <span>{{ problem.text }}</span>
+        <strong>{{ problem.title }}</strong>
+        <span>{{ crate::view::coded(&problem.text) }}</span>
         <a href="{{ problem.href }}">Open {{ problem.page }}</a>
       </li>
       {% endfor %} {% for text in unread %}
-      <li class="problem" data-unread>{{ text }}</li>
+      <li class="problem" data-unread>{{ crate::view::coded(&text) }}</li>
       {% endfor %}
     </ul>
   </section>
   {% endif %}
   <h2>Pools</h2>
   {% if let Some(note) = note %}
-  <p role="alert">{{ note }}</p>
+  <p role="alert">{{ crate::view::coded(&note) }}</p>
   {% endif %} {% if rows.is_empty() %} {% if note.is_none() %}
   <p data-empty>No imported pools.</p>
   {% endif %} {% else %}

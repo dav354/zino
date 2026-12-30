@@ -21,7 +21,7 @@
   <strong>Checkpoint</strong> <span>{{ text }}</span>
 </p>
 {% endif %} {% if let Some(note) = summary_note %}
-<p role="alert">{{ note }}</p>
+<p role="alert">{{ crate::view::coded(&note) }}</p>
 {% endif %}
 <div class="pair">
   <section>
@@ -74,7 +74,7 @@
   {% endif %}
 </div>
 {% if let Some(note) = topology_note %}
-<p role="alert">{{ note }}</p>
+<p role="alert">{{ crate::view::coded(&note) }}</p>
 {% endif %} {% if !rows.is_empty() %} {% if many %}
 <div class="groups">
   {% for group in groups %}
@@ -193,7 +193,7 @@
   {% if !add.is_empty() %} {% include "add-schedule.html" %} {% endif %}
 </div>
 {{ schedules|safe }} {% if let Some(note) = features_note %}
-<p role="alert">{{ note }}</p>
+<p role="alert">{{ crate::view::coded(&note) }}</p>
 {% endif %}
 <details class="fold">
   <summary>Properties and feature flags</summary>

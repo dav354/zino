@@ -55,7 +55,9 @@
   <dl class="checks">
     {% for check in checks %}
     <dt>{{ check.label }}</dt>
-    <dd data-state="{{ check.state }}">{{ check.text }}</dd>
+    <dd data-state="{{ check.state }}">
+      {{ crate::view::coded(&check.text) }}
+    </dd>
     {% endfor %}
   </dl>
 </section>

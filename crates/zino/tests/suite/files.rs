@@ -930,7 +930,7 @@ async fn work_that_cannot_succeed_is_refused_before_it_starts() {
         .await;
     assert!(
         page.contains(&format!(
-            "Mount it first with `zfs mount {PHOTOS}` as root."
+            "Mount it first with <code>zfs mount {PHOTOS}</code> as root."
         )),
         "{page}"
     );

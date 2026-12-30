@@ -5,7 +5,7 @@
   hx-push-url="false"
 >
   {% if let Some(note) = panel.note %}
-  <p>{{ note }}</p>
+  <p>{{ crate::view::coded(&note) }}</p>
   {% endif %}
   <table data-sortable data-section="tasks">
     <thead>
@@ -55,8 +55,8 @@
           >
           <span data-field="progress"
             >{% if let Some(ended) = task.ended %}{{ ended|safe }}{% if
-            !task.progress.is_empty() %}, {% endif %}{% endif %}{{ task.progress
-            }}</span
+            !task.progress.is_empty() %}, {% endif %}{% endif %}{{
+            crate::view::coded(&task.progress) }}</span
           >
           {% if task.active %}<span class="muted"
             >rate <span data-field="rate">{{ task.rate }}</span>, time left

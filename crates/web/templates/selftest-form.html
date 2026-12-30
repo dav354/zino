@@ -5,13 +5,15 @@
 {% else %}
 <p>Pool <a href="{{ pool_href }}">{{ name }}</a></p>
 {% endif %} {% if let Some(problem) = problem %}
-<p role="alert" data-reason="{{ problem.code }}">{{ problem.text }}</p>
+<p role="alert" data-reason="{{ problem.code }}">
+  {{ crate::view::coded(&problem.text) }}
+</p>
 {% endif %} {% if let Some(text) = smartd %}
 <p class="warning" role="note" data-smartd>
-  <strong>Warning:</strong> {{ text }}
+  <strong>Warning:</strong> {{ crate::view::coded(&text) }}
 </p>
 {% endif %} {% for note in notes %}
-<p data-note>{{ note }}</p>
+<p data-note>{{ crate::view::coded(&note) }}</p>
 {% endfor %}
 <form method="post" action="/schedules/self-tests" class="fields">
   <input type="hidden" name="{{ field }}" value="{{ name }}" />

@@ -1,5 +1,5 @@
 <label
   ><span>{{ field.name }}</span>
   {% include "control.html" %}
-  <small>{{ field.hint }}</small></label
+  <small>{{ crate::view::coded(&field.hint) }}</small></label
 >

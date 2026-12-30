@@ -27,7 +27,7 @@
   {% endif %} {% include "seen.html" %}
 </div>
 {% for note in notes %}
-<p class="hint">{{ note }}</p>
+<p class="hint">{{ crate::view::coded(&note) }}</p>
 {% endfor %} {% if people.is_empty() %}
 <p>This host has no accounts for people.</p>
 {% else %}

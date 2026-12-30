@@ -4,7 +4,7 @@
   {% include "seen.html" %}
 </div>
 {% for note in notes %}
-<p role="alert">{{ note }}</p>
+<p role="alert">{{ crate::view::coded(&note) }}</p>
 {% endfor %} {% if !limits.is_empty() %}
 <h2>ARC limits</h2>
 <table data-sortable data-section="arc">
@@ -56,9 +56,11 @@
   <output class="muted">{{ count }}</output>
 </form>
 {% if let Some(denied) = denied %}
-<p class="hint">{{ denied }}</p>
+<p class="hint">{{ crate::view::coded(&denied) }}</p>
 {% else %}
-<p class="warning" role="note"><strong>Warning:</strong> {{ risk }}</p>
+<p class="warning" role="note">
+  <strong>Warning:</strong> {{ crate::view::coded(&risk) }}
+</p>
 {% endif %}
 <table data-sortable data-section="parameters">
   <thead>
