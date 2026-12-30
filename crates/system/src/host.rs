@@ -2,7 +2,7 @@
 //!
 //! Failures stay distinct from empty results (ADR 0012).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{File, Metadata};
 use std::future::Future;
 use std::io;
@@ -21,11 +21,12 @@ use zino_core::acl::{self, Acl, Permissions};
 use zino_core::change::Owner;
 use zino_core::parameter::{self, ModuleFiles, Value};
 use zino_core::query::{self, JOURNAL_FIELDS, Query, Run, Runner};
-use zino_core::schedule;
 use zino_core::schedule::timer::{self, Own};
+use zino_core::schedule::{self, selftest};
 use zino_core::share::{self, Files, NfsClient, NfsServer, NfsSettings, Servers};
 use zino_core::zpool::ReadError;
 
+use crate::metrics::Device;
 use crate::own::TimerFiles;
 
 pub const TIMEOUT: Duration = Duration::from_secs(10);
@@ -169,6 +170,11 @@ impl Runner for OpenZfs {
             there.map(|path| (path, text(Path::new(path)))).collect()
         });
         read.await.unwrap_or_default()
+    }
+
+    async fn self_tests(&self, paths: Vec<String>) -> selftest::Host {
+        let read = tokio::task::spawn_blocking(move || self_tests(paths));
+        read.await.unwrap_or_else(|_| selftest::Host::unread())
     }
 
     async fn timer_used(&self, timer: String) -> Result<Option<u64>, ReadError> {
@@ -488,6 +494,61 @@ fn spawn_error(error: &io::Error) -> ReadError {
         io::ErrorKind::PermissionDenied => ReadError::Denied,
         _ => ReadError::CommandFailed,
     }
+}
+
+/// Blocking.
+fn self_tests(paths: Vec<String>) -> selftest::Host {
+    let there = |unit: &selftest::UnitFile| {
+        let path = Path::new(unit.path);
+        let found = match std::fs::symlink_metadata(path) {
+            Ok(found) if found.is_file() => text(path),
+            // Somebody's link or directory. Zino writes neither, so it counts as changed.
+            Ok(_) => Ok(String::new()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return None,
+            Err(error) => Err(unreadable(error)),
+        };
+        Some((unit.name, found))
+    };
+    let node = |path: String| Some((path.clone(), Device::find(&path)?.name));
+    selftest::Host {
+        units: selftest::UNITS.iter().filter_map(there).collect(),
+        enabled: entries(Path::new(selftest::ENABLED), |entry| {
+            let name = entry.file_name().into_string().ok()?;
+            (name.starts_with(selftest::PREFIX) && name.ends_with(".timer")).then_some(name)
+        }),
+        own: match TimerFiles::open(Path::new(timer::DIRECTORY), 0) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(BTreeMap::new()),
+            files => files
+                .and_then(|files| files.all(selftest::PREFIX))
+                .map_err(unreadable),
+        },
+        names: entries(Path::new(selftest::DISKS), |entry| {
+            let name = entry.file_name().into_string().ok()?;
+            let node = std::fs::canonicalize(entry.path()).ok()?;
+            let disk = Device::find(node.to_str()?)?;
+            // Not a partition.
+            (disk.node() == node.to_str()?).then_some((name, disk.name))
+        }),
+        nodes: paths.into_iter().filter_map(node).collect(),
+        smartctl: Path::new(SMARTCTL).exists(),
+    }
+}
+
+/// What `read` finds in a directory; nothing if it does not exist.
+fn entries<T, All: FromIterator<T>>(
+    directory: &Path,
+    read: impl Fn(std::fs::DirEntry) -> Option<T>,
+) -> Result<All, ReadError> {
+    let all = match std::fs::read_dir(directory) {
+        Ok(all) => all,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            return Ok(std::iter::empty().collect());
+        }
+        Err(error) => return Err(unreadable(error)),
+    };
+    let found = all.map(|entry| Ok(read(entry?)));
+    let found: io::Result<Vec<Option<T>>> = found.collect();
+    Ok(found.map_err(unreadable)?.into_iter().flatten().collect())
 }
 
 /// `smartctl` for one disk. Its exit status describes the disk, so every status is an answer.

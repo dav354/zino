@@ -48,6 +48,12 @@ pub struct Units {
     loaded: BTreeMap<String, String>,
 }
 
+impl Default for Units {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl Units {
     pub fn new() -> Self {
         static NEXT: AtomicU32 = AtomicU32::new(0);
@@ -113,6 +119,7 @@ pub fn calendar(query: &Query) -> Option<Run> {
     let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
     let (calendar, since, count) = match query {
         Query::Calendar(calendar) => (calendar, now.as_secs(), 3),
+        Query::CalendarAhead(calendar) => (calendar, now.as_secs(), 60),
         Query::CalendarSince { calendar, since } => {
             let since = since.trim_start_matches("--base-time=@");
             (calendar, since.parse().unwrap(), 1)
@@ -165,12 +172,15 @@ fn next_dates(text: &str, since: u64, count: usize) -> Option<(String, Vec<Strin
     };
     let day = weekday.map(|day| format!("{day} ")).unwrap_or_default();
     let normal = format!("{day}{date} {hour:02}:{minute:02}:{second:02}");
-    let fits = |wanted: &str, found: &str| match wanted.split_once("..") {
-        Some((first, last)) => (first..=last).contains(&found),
-        None => wanted == "*" || wanted == found,
+    let fits = |wanted: &str, found: &str| {
+        let mut parts = wanted.split(',');
+        parts.any(|part| match part.split_once("..") {
+            Some((first, last)) => (first..=last).contains(&found),
+            None => part == "*" || part == found,
+        })
     };
     let start = since / 86_400;
-    let days = (start..start + 800).map(|day| {
+    let days = (start..start + 2000).map(|day| {
         let at = day * 86_400 + (hour * 60 + minute) * 60 + second;
         (WEEKDAYS[(day % 7) as usize], at)
     });

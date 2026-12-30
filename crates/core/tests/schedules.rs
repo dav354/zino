@@ -6,6 +6,7 @@ use futures_util::FutureExt;
 use serde_json::Value as Json;
 
 use zino_core::query::{Query, Run, Runner};
+use zino_core::schedule::selftest::Members;
 use zino_core::schedule::{Files, Present, Schedule, Source, State, Target, Work, observe, paths};
 
 struct Guest(Json);
@@ -61,6 +62,7 @@ fn three_systems_tell_what_maintains_their_pools() {
             pools: Ok(names(&["tank", "big b"])),
             datasets: Some(names(&["tank", "tank/media", "tank/with space", "big b"])),
             healthy: names(&["tank", "big b"]),
+            members: Members::default(),
         };
         let found = observe(&guest, &present, now).now_or_never().unwrap();
         assert_eq!(found.gaps, [], "{report}");

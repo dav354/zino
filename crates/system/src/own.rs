@@ -1,5 +1,6 @@
 //! Zino's own files in directories of root, read and replaced without following a link.
 
+use std::collections::BTreeMap;
 use std::ffi::{CStr, CString};
 use std::fs::File;
 use std::io::{self, Read, Write};
@@ -136,6 +137,23 @@ impl TimerFiles {
                 CString::new(timer::OWN_NAME)?,
             )),
         }
+    }
+
+    /// What Zino's files hold, for every timer whose name begins with `prefix` and that has a
+    /// directory for drop-ins.
+    pub fn all(&self, prefix: &str) -> io::Result<BTreeMap<String, Own>> {
+        let mut found = BTreeMap::new();
+        for entry in rustix::fs::Dir::read_from(&self.0.dir)? {
+            let entry = entry?;
+            let name = entry.file_name().to_str().unwrap_or_default();
+            if let Some(timer) = name.strip_suffix(".d")
+                && timer.starts_with(prefix)
+                && timer.ends_with(".timer")
+            {
+                found.insert(timer.to_owned(), self.read(timer)?);
+            }
+        }
+        Ok(found)
     }
 
     pub fn read(&self, timer: &str) -> io::Result<Own> {
@@ -278,6 +296,19 @@ mod tests {
         fs::write(units.directory().join("later.conf"), "").unwrap();
         files.replace(TIMER, None).unwrap();
         assert!(units.directory().exists() && !units.file().exists());
+
+        files.replace(TIMER, Some(&text("daily"))).unwrap();
+        let hand = "zfs-scrub-monthly@tank.timer";
+        fs::create_dir(units.0.join(format!("{hand}.d"))).unwrap();
+        fs::write(units.0.join(format!("{hand}.d/zino.conf")), "").unwrap();
+        for other in ["zfs-scrub@tank.service.d", "sanoid.timer.d"] {
+            fs::create_dir(units.0.join(other)).unwrap();
+        }
+        let daily = Own::Time(Calendar::parse("daily").unwrap());
+        let all = [(TIMER, daily), (hand, Own::Foreign)];
+        let all = all.map(|(timer, own)| (timer.to_owned(), own));
+        assert_eq!(files.all("zfs-scrub-").unwrap(), all.into());
+        assert!(files.all("zino-").unwrap().is_empty());
         for name in ["../x.timer", "a/b.timer", "a\0b.timer"] {
             assert!(files.replace(name, Some(&text("daily"))).is_err());
         }

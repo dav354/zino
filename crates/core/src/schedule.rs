@@ -14,9 +14,11 @@ use crate::discovery::Discovery;
 use crate::query::{Query, Run, Runner, read_history};
 use crate::task::{self, Entry, Kind, Task};
 use crate::zpool::ReadError;
+use selftest::Members;
 use timer::{INTERVALS, JOBS, Job};
 
 mod sanoid;
+pub mod selftest;
 mod smartd;
 pub mod timer;
 
@@ -77,6 +79,12 @@ pub enum Target {
     },
     /// The disks that the configuration of `smartd` selects.
     Disks,
+    /// A disk with self-tests of Zino that is in no pool any more.
+    Disk {
+        name: String,
+        /// The host still has it.
+        there: bool,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -118,6 +126,8 @@ pub enum State {
     NoProof,
     /// Only the log of each disk tells.
     InDiskLog,
+    /// The log of a disk names a failed self-test.
+    FailedInLog,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -152,6 +162,12 @@ pub struct Gap {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct Schedules {
     pub schedules: Vec<Schedule>,
+    /// Whether Zino can offer self-tests.
+    #[serde(skip)]
+    pub smartctl: bool,
+    /// By pool, the GUIDs of the members with self-tests of Zino.
+    #[serde(skip)]
+    pub tested: BTreeMap<String, Vec<String>>,
     pub gaps: Vec<Gap>,
 }
 
@@ -163,6 +179,7 @@ pub struct Present {
     pub datasets: Option<BTreeSet<String>>,
     /// Pools that cron works on: only healthy ones.
     pub healthy: BTreeSet<String>,
+    pub members: Members,
 }
 
 impl Present {
@@ -177,6 +194,7 @@ impl Present {
             },
             datasets: datasets.map(|all| all.keys().cloned().collect()),
             healthy: healthy.map(|pool| pool.name.clone()).collect(),
+            members: Members::new(found.status.as_ref().map_err(|error| *error)),
         }
     }
 }
@@ -233,6 +251,77 @@ impl Schedules {
             }
         }
     }
+
+    /// One row for each pool, and one for each disk that is gone or in no pool any more.
+    fn add_self_tests(&mut self, state: &selftest::State, dates: &Run) {
+        let dates = times(dates).unwrap_or_default();
+        let pools = state.pools.iter().map(|(pool, disks)| {
+            let with: Vec<_> = disks.iter().filter(|disk| !disk.clean()).collect();
+            (Target::Pool(pool.clone()), with, disks.len())
+        });
+        let former = state.former.iter().map(|(disk, there)| {
+            let name = disk.name.clone();
+            let target = Target::Disk {
+                name,
+                there: *there,
+            };
+            (target, vec![disk], 1)
+        });
+        for (target, disks, all) in pools.chain(former) {
+            let Some(first) = disks.first() else {
+                continue;
+            };
+            let timers = disks
+                .iter()
+                .flat_map(|disk| selftest::instances(&disk.name, "timer"));
+            let runs: Vec<_> = timers.filter_map(|timer| dates.get(&timer)).collect();
+            let same = |disk: &&selftest::Disk| disk.times() == first.times();
+            let mut when = match disks.iter().all(same) {
+                true => first.times(),
+                false => "at different times".into(),
+            };
+            if disks.len() < all {
+                when = format!("{when}, on {} of {all} disks", disks.len());
+            }
+            if let Target::Pool(pool) = &target {
+                let guids = disks.iter().flat_map(|disk| disk.guids.clone());
+                self.tested.insert(pool.clone(), guids.collect());
+            }
+            self.schedules.push(Schedule {
+                work: Work::SelfTests,
+                missing: matches!(target, Target::Disk { .. }),
+                errors: None,
+                target,
+                when,
+                source: Source::Timer(format!("{}*.timer", selftest::PREFIX)),
+                last: runs.iter().filter_map(|(last, _)| *last).max(),
+                next: runs.iter().filter_map(|(_, next)| *next).min(),
+                state: if disks.iter().any(|disk| disk.failed) {
+                    State::Failed
+                } else if disks.iter().any(|disk| !disk.on()) {
+                    State::Stopped
+                } else {
+                    State::InDiskLog
+                },
+            });
+        }
+        let schedules = &mut self.schedules;
+        schedules.sort_by(|a, b| (&a.target, a.work).cmp(&(&b.target, b.work)));
+    }
+
+    /// `failed` tells whether the log of the disk with this GUID names a failed test. Only that
+    /// counts: a unit succeeds as soon as the disk has begun.
+    pub fn add_test_results(&mut self, failed: impl Fn(&str) -> bool) {
+        for schedule in &mut self.schedules {
+            let Target::Pool(pool) = &schedule.target else {
+                continue;
+            };
+            let disks = self.tested.get(pool).into_iter().flatten();
+            if schedule.state == State::InDiskLog && disks.map(String::as_str).any(&failed) {
+                schedule.state = State::FailedInLog;
+            }
+        }
+    }
 }
 
 impl Schedule {
@@ -243,7 +332,7 @@ impl Schedule {
                 name == dataset || *recursive != Some(false) && in_subtree(dataset, name)
             }
             Target::Datasets { without } => !without.contains(dataset),
-            Target::Pool(_) | Target::Disks => false,
+            Target::Pool(_) | Target::Disks | Target::Disk { .. } => false,
         }
     }
 
@@ -274,6 +363,24 @@ impl<'a> Unit<'a> {
 
     fn active(&self) -> bool {
         self.get("ActiveState") == "active"
+    }
+
+    /// The paths of a list. systemd puts one with a `\` in quotes and doubles it there.
+    fn paths(&self, key: &str) -> Vec<String> {
+        let (mut paths, mut path) = (Vec::new(), String::new());
+        let mut quoted = false;
+        let mut text = self.get(key).chars();
+        while let Some(c) = text.next() {
+            match c {
+                '"' => quoted = !quoted,
+                ' ' if !quoted => paths.push(std::mem::take(&mut path)),
+                '\\' if quoted => path.extend(text.next()),
+                c => path.push(c),
+            }
+        }
+        paths.push(path);
+        paths.retain(|path| !path.is_empty());
+        paths
     }
 
     /// The calendar of a timer as the templates of OpenZFS name it, or as systemd reads it.
@@ -439,13 +546,32 @@ pub async fn observe(runner: &impl Runner, present: &Present, now: u64) -> Sched
         read_history(runner),
     )
     .await;
-    schedules(
+    let mut found = schedules(
         [&units, &times, &properties],
         &files,
         &history,
         present,
         now,
-    )
+    );
+    let host = runner.self_tests(present.members.paths()).await;
+    found.smartctl = host.smartctl;
+    let loaded = text(&units).is_ok_and(|units| units.contains(selftest::PREFIX));
+    let none = host.enabled.as_ref().is_ok_and(BTreeSet::is_empty) && !loaded;
+    if !none {
+        let readings = selftest::Readings {
+            members: present.members.clone(),
+            host,
+            units: units.clone(),
+        };
+        match readings.state() {
+            Ok(state) => found.add_self_tests(&state, &times),
+            Err(error) => found.gaps.push(Gap {
+                what: "the self-tests of disks",
+                error,
+            }),
+        }
+    }
+    found
 }
 
 fn schedules(
@@ -650,6 +776,7 @@ mod tests {
             pools: Ok(BTreeSet::from(["tank".into()])),
             datasets: None,
             healthy: BTreeSet::new(),
+            members: Members::default(),
         };
         let last = days.map_or(0, |days| (NOW - days * DAY) * 1_000_000);
         let times = json!([{"unit": "zfs-scrub-monthly@tank.timer", "last": last, "next": null}]);
@@ -689,7 +816,7 @@ mod tests {
             let schedule = timer("ActiveState=active", Some(1), &ran, &Ok(Vec::new()));
             let mut found = Schedules {
                 schedules: vec![schedule],
-                gaps: Vec::new(),
+                ..Schedules::default()
             };
             let mut scan = Task {
                 id: "scrub-1".into(),
@@ -776,6 +903,7 @@ mod tests {
             pools: Err(ReadError::TimedOut),
             datasets: None,
             healthy: BTreeSet::new(),
+            members: Members::default(),
         };
         let gaps = |files| schedules(runs.each_ref(), files, &Ok(Vec::new()), &present, NOW).gaps;
         let [gap] = gaps(&files).try_into().unwrap();
@@ -805,6 +933,7 @@ mod tests {
                 pools: Ok(BTreeSet::from(["tank".into()])),
                 datasets: None,
                 healthy: BTreeSet::new(),
+                members: Members::default(),
             };
             let none = Ok(Vec::new());
             let found = schedules(runs.each_ref(), &Files::new(), &none, &present, NOW);
@@ -853,6 +982,7 @@ mod tests {
             pools: Ok(BTreeSet::new()),
             datasets: None,
             healthy: BTreeSet::new(),
+            members: Members::default(),
         };
         let none = Ok(Vec::new());
         let found = schedules(runs.each_ref(), &files.into(), &none, &present, NOW);
@@ -878,5 +1008,21 @@ mod tests {
         assert_eq!(when(&format!("#{}", line("24 0 8-14 * *", debian))), None);
         assert_eq!(when(&line("@monthly", "")).unwrap(), "@monthly");
         assert_eq!(when(&line("@monthly", debian)).unwrap(), "@monthly");
+    }
+
+    /// Copied from systemd 262, with a unit of its own.
+    #[test]
+    fn a_path_with_a_backslash_is_quoted() {
+        let paths = |text| Unit(vec![("DropInPaths", text)]).paths("DropInPaths");
+        assert_eq!(
+            paths(r#""/etc/a@b\\x2dc.d/zino.conf" /etc/a@.d/x.conf"#),
+            [r"/etc/a@b\x2dc.d/zino.conf", "/etc/a@.d/x.conf"]
+        );
+        assert_eq!(
+            paths(r"/etc/a@b\x2dc.d/zino.conf"),
+            [r"/etc/a@b\x2dc.d/zino.conf"]
+        );
+        assert_eq!(paths(r#""/etc/my files/x""#), ["/etc/my files/x"]);
+        assert!(paths("").is_empty());
     }
 }

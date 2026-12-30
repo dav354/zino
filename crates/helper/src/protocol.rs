@@ -15,6 +15,7 @@ use zino_core::dataset::{Compare, Comparison, RestoreInput, RestorePlan, Restore
 use zino_core::maintenance::{Observed, Op};
 use zino_core::parameter::change::ParameterPlan;
 use zino_core::reason::Reason;
+use zino_core::schedule::selftest::SelfTestPlan;
 use zino_core::schedule::timer::TimerPlan;
 use zino_core::share::{
     AccountPlan, Connection, ExportPlan, NfsRestart, NfsServer, NfsSettingsPlan, SmbAccounts,
@@ -209,6 +210,8 @@ pub enum ScheduleOp {
     MayChange,
     /// Set the timer for the scrub or TRIM of a pool.
     Timer(Box<TimerPlan>),
+    /// Switch the self-tests for the disks of a pool, or of a disk that left it.
+    SelfTests(Box<SelfTestPlan>),
 }
 
 impl ScheduleRequest {
@@ -221,7 +224,7 @@ impl ScheduleRequest {
     }
 
     pub(super) fn writes(&self) -> bool {
-        matches!(self.op, ScheduleOp::Timer(_))
+        !matches!(self.op, ScheduleOp::MayChange)
     }
 }
 

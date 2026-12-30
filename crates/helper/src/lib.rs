@@ -66,6 +66,7 @@ use zino_core::dataset::{FileFacts, RestoreInput};
 use zino_core::parameter::{self, ModuleFiles};
 use zino_core::query::{self, Query, Run, Runner};
 use zino_core::reason::Reason;
+use zino_core::schedule::selftest::{self, UnitFile};
 use zino_core::schedule::{self, timer};
 use zino_core::share::{self, Files, NfsServer};
 use zino_core::zpool::ReadError;
@@ -164,6 +165,18 @@ pub trait Root: Send + Sync + 'static {
     /// The files that schedule maintenance.
     fn schedule_files(&self) -> impl Future<Output = schedule::Files> + Send {
         std::future::ready(schedule::Files::new())
+    }
+    /// What tells which disks have self-tests of Zino, and names for the disks behind `paths`.
+    fn self_tests(&self, _paths: Vec<String>) -> impl Future<Output = selftest::Host> + Send {
+        std::future::ready(selftest::Host::empty())
+    }
+    /// Replace one of Zino's unit files, or remove it.
+    fn replace_unit(
+        &self,
+        _unit: &'static UnitFile,
+        _text: Option<&'static str>,
+    ) -> impl Future<Output = bool> + Send {
+        std::future::ready(false)
     }
     /// The directory of the units with Zino's files for timers.
     fn timer_files(&self) -> io::Result<TimerFiles> {
@@ -320,6 +333,14 @@ impl Root for System {
 
     async fn schedule_files(&self) -> schedule::Files {
         OpenZfs.schedule_files().await
+    }
+
+    async fn self_tests(&self, paths: Vec<String>) -> selftest::Host {
+        OpenZfs.self_tests(paths).await
+    }
+
+    async fn replace_unit(&self, unit: &'static UnitFile, text: Option<&'static str>) -> bool {
+        replace(unit.path, text.map(str::to_owned)).await
     }
 
     fn timer_files(&self) -> io::Result<TimerFiles> {

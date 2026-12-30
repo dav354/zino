@@ -16,6 +16,7 @@ use super::{Frame, Moment, href, icon, page, unreadable};
 use crate::workflow::schedules::{CRON as CRON_WORD, OFF, text};
 use zino_core::discovery::Discovery;
 use zino_core::maintenance::valid_pool_name;
+use zino_core::schedule::selftest::PREFIX;
 use zino_core::schedule::timer::{
     self, ByCron, Found, INTERVALS, Interval, Job, Own, TimerPlan, Wanted,
 };
@@ -83,7 +84,15 @@ pub(crate) fn verdict(schedule: &Schedule) -> Verdict {
         State::NoRecord => ("", "muted", "cron keeps no result"),
         State::NoProof => ("", "muted", "sanoid does not report a failed snapshot"),
         State::InDiskLog => ("", "muted", "the page of each disk shows its tests"),
+        State::FailedInLog => (
+            "failed",
+            "bad",
+            "a disk reports a failed test; its page shows which",
+        ),
     };
+    if (schedule.work, schedule.state) == (Work::SelfTests, State::Failed) {
+        reason = "a test did not start; the journal names the disk";
+    }
     let mut word = match schedule.errors {
         Some(1) => "1 error".into(),
         Some(count) => format!("{count} errors"),
@@ -92,6 +101,8 @@ pub(crate) fn verdict(schedule: &Schedule) -> Verdict {
     if schedule.missing {
         reason = match schedule.target {
             Target::Pool(_) => "Pool not imported",
+            Target::Disk { there: true, .. } => "No imported pool uses this disk",
+            Target::Disk { .. } => "Disk missing",
             _ => "Dataset missing",
         };
         if word.is_empty() {
@@ -128,6 +139,7 @@ impl Row {
                 let scope = format!("except {}", names.join(", "));
                 ("Every dataset".into(), None, scope)
             }
+            Target::Disk { name, .. } => (name.clone(), None, String::new()),
             Target::Disks => ("Disks".into(), None, "that the file selects".into()),
         };
         let Verdict {
@@ -136,7 +148,10 @@ impl Row {
             reason,
         } = verdict(schedule);
         let (source, external) = match &schedule.source {
-            Source::Timer(name) => (name.clone(), !timer::of_openzfs(name)),
+            Source::Timer(name) => {
+                let own = timer::of_openzfs(name) || name.starts_with(PREFIX);
+                (name.clone(), !own)
+            }
             Source::File(path) => ((*path).into(), true),
         };
         Self {

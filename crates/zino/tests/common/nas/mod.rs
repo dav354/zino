@@ -25,7 +25,7 @@ use super::exports::Exports;
 use super::module::Module;
 use super::people;
 use super::samba::Samba;
-use super::timers::Units;
+use super::selftests::SelfTests;
 use metrics::smart;
 use seed::seed;
 use zino_core::acl::{Acl, Permissions};
@@ -34,6 +34,7 @@ use zino_core::dataset::{FileFacts, RestoreInput};
 use zino_core::parameter::ModuleFiles;
 use zino_core::query::{Query, Run, Runner};
 use zino_core::reason::Reason;
+use zino_core::schedule::selftest::{Host, UnitFile};
 use zino_core::schedule::timer::Own;
 use zino_core::share::{Files, NfsServer, OWN_NFS_CONF, Servers};
 use zino_core::zpool::ReadError;
@@ -78,7 +79,7 @@ struct State {
     drives: bool,
     /// Timers that `systemctl` switched on or off since the start.
     timers: BTreeMap<String, bool>,
-    units: Units,
+    self_tests: SelfTests,
     exports: Exports,
     samba: Samba,
     /// `/etc/passwd` and `/etc/group`.
@@ -177,9 +178,13 @@ impl Runner for Nas {
     }
 
     async fn timer_file(&self, timer: String) -> Result<Own, ReadError> {
-        let files = self.state().units.files();
+        let files = self.state().self_tests.units.files();
         let own = files.and_then(|files| files.read(&timer));
         own.map_err(|_| ReadError::Unavailable)
+    }
+
+    async fn self_tests(&self, _: Vec<String>) -> Host {
+        self.state().self_tests.host()
     }
 
     async fn timer_used(&self, timer: String) -> Result<Option<u64>, ReadError> {
@@ -250,7 +255,15 @@ impl Root for Nas {
     }
 
     fn timer_files(&self) -> std::io::Result<TimerFiles> {
-        self.state().units.files()
+        self.state().self_tests.timer_files()
+    }
+
+    async fn self_tests(&self, _: Vec<String>) -> Host {
+        self.state().self_tests.host()
+    }
+
+    async fn replace_unit(&self, unit: &'static UnitFile, text: Option<&'static str>) -> bool {
+        self.state().self_tests.replace(unit.name, text)
     }
 
     async fn systemctl(&self, args: Vec<String>, _: &Writing) -> bool {
@@ -258,14 +271,17 @@ impl Root for Nas {
         let line = args.join(" ");
         let fails = state.trouble.commands.iter().any(|c| line.starts_with(c));
         state.ran.push(line);
+        if fails {
+            return false;
+        }
+        let done = state.self_tests.run(&args);
         match args[0].as_str() {
-            _ if fails => {}
-            "daemon-reload" => state.units.reload(),
+            _ if done.is_some() => {}
             verb => {
                 state.timers.insert(args[3].clone(), verb == "enable");
             }
         }
-        !fails
+        done.unwrap_or(true)
     }
 
     async fn share_files(&self) -> Files {
@@ -419,7 +435,11 @@ impl Root for Nas {
 
     async fn smart(&self, path: String) -> Run {
         self.smart.fetch_add(1, Ordering::Relaxed);
-        smart(&path)
+        let read = smart(&path);
+        match self.state().self_tests.bad_logs.contains(&path) {
+            true => metrics::with_failed_test(read),
+            false => read,
+        }
     }
 
     fn module_places(&self) -> Result<Places, Reason> {
@@ -599,7 +619,7 @@ impl Nas {
 
     /// Zino's drop-in for a timer.
     pub fn own_timer(&self, timer: &str) -> std::path::PathBuf {
-        self.state().units.own(timer)
+        self.state().self_tests.units.own(timer)
     }
 
     /// Like [`Nas::exports`] for Samba.
@@ -624,7 +644,7 @@ impl Default for Nas {
             },
             drives: false,
             timers: BTreeMap::new(),
-            units: Units::new(),
+            self_tests: schedules::self_tests(),
             exports: shares::exports(),
             samba: shares::samba(),
             people: (shares::USERS.into(), shares::GROUPS.into()),

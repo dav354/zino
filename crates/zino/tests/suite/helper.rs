@@ -11,6 +11,7 @@ mod property;
 mod reply;
 mod samba;
 mod schedules;
+mod selftests;
 mod shares;
 mod snapshot;
 mod socket;

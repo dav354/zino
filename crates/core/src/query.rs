@@ -10,8 +10,8 @@ use futures_util::future::join;
 use crate::acl::Permissions;
 use crate::calendar::Calendar;
 use crate::parameter::ModuleFiles;
-use crate::schedule;
 use crate::schedule::timer::Own;
+use crate::schedule::{self, selftest};
 use crate::share::{Files, Servers};
 use crate::task::{self, Entry};
 use crate::zpool::{Capture, PoolSummary, ReadError, parse_pools};
@@ -125,12 +125,16 @@ pub enum Query {
     ScheduleUnits,
     /// Four timers of a pool and `cron.service`, by name, so that a missing one shows too.
     PoolTimers([String; 4]),
+    /// These timers, and every loaded unit for the self-tests of disks.
+    SelfTestUnits(Vec<String>),
     /// The last and next run of every timer. `systemctl show` prints these only as text.
     ScheduleTimes,
     /// The properties that control the cron jobs of Debian and `zfs-auto-snapshot`.
     ScheduleProperties,
     /// What systemd makes of a calendar expression, with its next dates.
     Calendar(Calendar),
+    /// The same with more dates, to compare two expressions.
+    CalendarAhead(Calendar),
     /// The first date after a moment, such as `--base-time=@1802011`.
     CalendarSince {
         calendar: Calendar,
@@ -195,10 +199,14 @@ impl Query {
             Self::Users | Self::Groups => GETENT,
             Self::ParameterMeanings => MODINFO,
             Self::ParameterOptions => MODPROBE,
-            Self::TaskUnits | Self::ScheduleUnits | Self::PoolTimers(_) | Self::ScheduleTimes => {
-                SYSTEMCTL
+            Self::TaskUnits
+            | Self::ScheduleUnits
+            | Self::PoolTimers(_)
+            | Self::SelfTestUnits(_)
+            | Self::ScheduleTimes => SYSTEMCTL,
+            Self::Calendar(_) | Self::CalendarAhead(_) | Self::CalendarSince { .. } => {
+                SYSTEMD_ANALYZE
             }
-            Self::Calendar(_) | Self::CalendarSince { .. } => SYSTEMD_ANALYZE,
             Self::ZedHistory | Self::UnitHistory => JOURNALCTL,
         }
     }
@@ -353,6 +361,7 @@ impl Query {
                 "*.timer",
                 "zfs-scrub@*.service",
                 "zfs-trim@*.service",
+                "zino-selftest-*.service",
                 "sanoid.service",
                 "cron.service",
                 "smartmontools.service",
@@ -370,6 +379,21 @@ impl Query {
                     .chain(names.iter().map(String::as_str))
                     .collect();
             }
+            Self::SelfTestUnits(timers) => {
+                let fixed = [
+                    "show",
+                    "--all",
+                    "--no-pager",
+                    "--property=Id,LoadState,ActiveState,FragmentPath,DropInPaths,NeedDaemonReload,TimersCalendar,TimersMonotonic",
+                    "--",
+                    "zino-selftest-*.timer",
+                    "zino-selftest-*.service",
+                ];
+                return fixed
+                    .into_iter()
+                    .chain(timers.iter().map(String::as_str))
+                    .collect();
+            }
             Self::ScheduleTimes => &["list-timers", "--all", "--no-pager", "--output=json"],
             Self::ScheduleProperties => &[
                 "get",
@@ -382,6 +406,10 @@ impl Query {
             ],
             Self::Calendar(calendar) => {
                 return vec!["calendar", "--iterations=3", "--", calendar.as_str()];
+            }
+            // More than a year of weekly dates.
+            Self::CalendarAhead(calendar) => {
+                return vec!["calendar", "--iterations=60", "--", calendar.as_str()];
             }
             Self::CalendarSince { calendar, since } => {
                 return vec!["calendar", since, "--", calendar.as_str()];
@@ -462,6 +490,10 @@ pub trait Runner: Send + Sync + 'static {
     fn schedule_files(&self) -> impl Future<Output = schedule::Files> + Send {
         std::future::ready(schedule::Files::new())
     }
+    /// What tells which disks have self-tests of Zino, and names for the disks behind `paths`.
+    fn self_tests(&self, _paths: Vec<String>) -> impl Future<Output = selftest::Host> + Send {
+        std::future::ready(selftest::Host::empty())
+    }
     /// When systemd last had this timer on, from the stamp that it keeps; `None` without one.
     fn timer_used(
         &self,
@@ -505,6 +537,9 @@ impl<T: Runner> Runner for std::sync::Arc<T> {
     }
     fn schedule_files(&self) -> impl Future<Output = schedule::Files> + Send {
         (**self).schedule_files()
+    }
+    fn self_tests(&self, paths: Vec<String>) -> impl Future<Output = selftest::Host> + Send {
+        (**self).self_tests(paths)
     }
     fn timer_used(
         &self,

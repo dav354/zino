@@ -12,6 +12,7 @@ use tokio::sync::oneshot;
 use super::exports::Exports;
 use super::module::Module;
 use super::samba::{INCLUDING, Samba};
+use super::selftests::SelfTests;
 use super::timers::{Outcome, Timers};
 use super::{ok, stage};
 use zino_core::acl::Permissions;
@@ -20,6 +21,7 @@ use zino_core::dataset::{FileFacts, RestoreInput};
 use zino_core::parameter::ModuleFiles;
 use zino_core::query::{Query, Run};
 use zino_core::reason::Reason;
+use zino_core::schedule::selftest::{Host, UnitFile};
 use zino_core::share::{Files, NfsServer, OWN_NFS_CONF};
 use zino_core::zpool::ReadError;
 use zino_helper::{
@@ -77,6 +79,7 @@ pub struct Fake {
     pub verify_time: Duration,
     pub module: Mutex<Option<Module>>,
     pub timers: Mutex<Option<Timers>>,
+    pub self_tests: Mutex<SelfTests>,
 }
 
 impl Fake {
@@ -116,6 +119,7 @@ impl Fake {
             verify_time: Duration::ZERO,
             module: Mutex::default(),
             timers: Mutex::default(),
+            self_tests: Mutex::default(),
         }
     }
 
@@ -225,12 +229,25 @@ impl Root for Fake {
     }
 
     fn timer_files(&self) -> std::io::Result<TimerFiles> {
-        let timers = self.timers.lock().unwrap();
-        timers.as_ref().unwrap().units.files()
+        match self.timers.lock().unwrap().as_ref() {
+            Some(timers) => timers.units.files(),
+            None => self.self_tests.lock().unwrap().timer_files(),
+        }
+    }
+
+    async fn self_tests(&self, _: Vec<String>) -> Host {
+        self.self_tests.lock().unwrap().host()
+    }
+
+    async fn replace_unit(&self, unit: &'static UnitFile, text: Option<&'static str>) -> bool {
+        self.self_tests.lock().unwrap().replace(unit.name, text)
     }
 
     async fn systemctl(&self, args: Vec<String>, _: &Writing) -> bool {
         self.commands.lock().unwrap().push(args.clone());
+        if self.timers.lock().unwrap().is_none() {
+            return self.self_tests.lock().unwrap().run(&args).unwrap();
+        }
         let (late, worked) = {
             let mut timers = self.timers.lock().unwrap();
             let timers = timers.as_mut().unwrap();
@@ -450,6 +467,10 @@ impl Root for Fake {
         }
         if let Some(run) = super::timers::calendar(&query) {
             return run;
+        }
+        if let Query::SelfTestUnits(timers) = &query {
+            let shown = self.self_tests.lock().unwrap().units(timers);
+            return ok(shown.as_bytes());
         }
         if let Some(run) = self
             .timers

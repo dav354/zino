@@ -164,6 +164,12 @@ pub fn write(time: &Calendar) -> String {
     format!("{HEADER}[Timer]\n{ON_CALENDAR}\n{ON_CALENDAR}{time}\n")
 }
 
+/// What [`Unit::when`] says, with the date for the word of an interval.
+pub(super) fn full(when: &str) -> &str {
+    let packaged = INTERVALS.into_iter().find(|i| i.name() == when);
+    packaged.map_or(when, |interval| interval.calendar())
+}
+
 /// Whether systemd can start a timer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -221,8 +227,7 @@ impl Timer {
 
     /// Its date in the form of systemd. Several ones are joined and equal no single one.
     pub fn calendar(&self) -> &str {
-        let packaged = INTERVALS.into_iter().find(|i| i.name() == self.when);
-        packaged.map_or(&self.when, |interval| interval.calendar())
+        full(&self.when)
     }
 
     fn runs(&self, time: &Calendar) -> bool {

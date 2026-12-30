@@ -332,10 +332,11 @@ impl State {
             Query::ZedHistory => zed_history(),
             Query::UnitHistory => unit_history(),
             Query::ScheduleUnits => super::schedules::units(self),
+            Query::SelfTestUnits(timers) => success(self.self_tests.units(timers).into_bytes()),
             Query::PoolTimers(names) => super::schedules::pool_timers(self, names),
             Query::ScheduleTimes => super::schedules::times(self),
             Query::ScheduleProperties => self.schedule_properties(),
-            Query::Calendar(_) | Query::CalendarSince { .. } => {
+            Query::Calendar(_) | Query::CalendarAhead(_) | Query::CalendarSince { .. } => {
                 super::super::timers::calendar(query).unwrap()
             }
             Query::VolumeBlockSize(name) => {
