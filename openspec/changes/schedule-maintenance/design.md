@@ -139,6 +139,8 @@ Two policies of Zino cannot overlap, because the file could not express it: a da
 
 ## Deletion
 
+The form has one text field, such as `24h 30d 12m`: a count and `h`, `d`, `w`, `m` or `y` for hourly, daily, weekly, monthly and yearly, in any order. Presets only fill it. `m` means months, since nothing here counts in minutes. The page shows the counts in words, the age of the oldest snapshot and the number for the whole subtree. The request to the helper holds the five counts, never the text.
+
 Retention deletes again and again without anybody confirming it. The review of a policy names the existing `autosnap_*` snapshots that its first run would delete, with their holds and clones. A change that lowers a count is destructive and needs the same confirmation as deleting snapshots elsewhere.
 
 ## Interface

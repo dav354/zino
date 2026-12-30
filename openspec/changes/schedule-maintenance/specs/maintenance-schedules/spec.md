@@ -131,6 +131,16 @@ With sanoid installed, the explorer SHALL set for a dataset, optionally with eve
 - **WHEN** an operator keeps 24 hourly and 30 daily snapshots of `tank/media` with everything below
 - **THEN** both kinds appear on all its datasets at the next run, and a dataset created later is included
 
+#### Scenario: Retention as text
+
+- **WHEN** the operator types `24h 30d 12m`
+- **THEN** the form shows 24 hourly, 30 daily and 12 monthly snapshots and how far back they reach, and every kind that is not named counts as 0
+
+#### Scenario: Text that is not clear
+
+- **WHEN** the text names a kind twice, an unknown letter or a count above 1000
+- **THEN** the field names the part that is wrong and nothing is planned
+
 #### Scenario: Time in the names
 
 - **WHEN** the host uses another time zone than UTC
