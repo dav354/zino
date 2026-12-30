@@ -81,22 +81,22 @@ Under the sandbox of the installed units: `e2e-service` finds the cron job and a
 
 ## 4. Snapshots
 
-"Socket" is `crates/zino/tests/suite/helper/policies.rs`, "workspace" is `suite/workspace/snapshots.rs`, and "unit" the tests beside `crates/core/src/schedule/{policy,snapshots}.rs`. **All of this is fixture-only: no guest has run it yet.** The guest scenario and the probe `names` are open, and with them everything that sanoid, `systemctl` and the sandbox really do.
+"Socket" is `crates/zino/tests/suite/helper/policies.rs`, "workspace" is `suite/workspace/snapshots.rs`, and "unit" the tests beside `crates/core/src/schedule/{policy,snapshots}.rs`. "Guest" is `e2e-snapshots` with the packaged sanoid. It also kills the helper before `daemon-reload`, before the timer is on and before it goes off. A refused file is one that sanoid cannot read without its own defaults. As the account of `serve`, `sanoid --readonly` works with directories of its own.
 
-| Scenario                         | Proof                                                                                                    |
-| -------------------------------- | -------------------------------------------------------------------------------------------------------- |
-| New policy, retention as text    | Unit, socket, workspace, Browser with and without scripts                                                |
-| Text that is not clear           | Unit, workspace, Browser                                                                                 |
-| Older snapshots expire           | Unit test of the rule that the review uses. That sanoid does the same: guest, open                       |
-| Refused configuration            | Socket, workspace: `a_failed_step_brings_the_former_state_back`                                          |
-| Name that sanoid gets wrong      | Unit, socket                                                                                             |
-| sanoid missing                   | Unit, workspace                                                                                          |
-| Manual snapshot                  | Unit and workspace for the review; guest, open                                                           |
-| Earlier sanoid snapshots         | Workspace: `what_the_next_run_deletes_is_named_and_confirmed`                                            |
-| A kind set to zero, held, cloned | Unit; workspace for a hold; guest, open                                                                  |
-| A count is lowered               | Workspace, Browser                                                                                       |
-| Policy removed                   | Socket, workspace, Browser                                                                               |
-| Snapshot failed silently         | Unit: `only_a_young_snapshot_of_each_kind_proves_a_policy`; workspace                                    |
-| Dataset missing or replaced      | Workspace: `a_dataset_that_goes_leaves_a_policy_that_can_end`, also the note when a dataset is destroyed |
-| Foreign sanoid policy            | Workspace, Browser                                                                                       |
-| Time in the names                | Guest, open                                                                                              |
+| Scenario                         | Proof                                                                                                                          |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| New policy, retention as text    | Unit, socket, workspace, Browser with and without scripts                                                                      |
+| Text that is not clear           | Unit, workspace, Browser                                                                                                       |
+| Older snapshots expire           | Unit test of the rule that the review uses. Guest: sanoid deletes exactly those                                                |
+| Refused configuration            | Socket, workspace: `a_failed_step_brings_the_former_state_back`; guest                                                         |
+| Name that sanoid gets wrong      | Unit, socket                                                                                                                   |
+| sanoid missing                   | Unit, workspace                                                                                                                |
+| Manual snapshot                  | Unit and workspace for the review; guest                                                                                       |
+| Earlier sanoid snapshots         | Workspace: `what_the_next_run_deletes_is_named_and_confirmed`                                                                  |
+| A kind set to zero, held, cloned | Unit; workspace for a hold; guest for a hold and a clone                                                                       |
+| A count is lowered               | Workspace, Browser                                                                                                             |
+| Policy removed                   | Socket, workspace, Browser                                                                                                     |
+| Snapshot failed silently         | Unit: `only_a_young_snapshot_of_each_kind_proves_a_policy`; workspace; guest                                                   |
+| Dataset missing or replaced      | Workspace: `a_dataset_that_goes_leaves_a_policy_that_can_end`, also the note when a dataset is destroyed; guest after a rename |
+| Foreign sanoid policy            | Workspace, Browser                                                                                                             |
+| Time in the names                | Guest in Asia/Kolkata                                                                                                          |

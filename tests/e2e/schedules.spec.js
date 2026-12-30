@@ -263,5 +263,5 @@ test("a pool is always scrubbed by what the page says", async ({ browser }) => {
   // The other grants change no schedule.
   await signIn(page);
   await page.goto(form);
-  await expect(main(page)).toContainText("needs `--schedules`");
+  await expect(main(page)).toContainText("needs --schedules");
 });

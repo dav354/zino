@@ -315,6 +315,14 @@ person=carol op=dataset.snapshot dataset=tank/media targets=1 result=done
 """),
         helper_stops=2,
     ),
+    "settings": Expected(
+        logged=lines("""
+person=carol op=settings.save key=Theme result=done
+person=carol op=settings.save key=Theme result=settings_unreachable
+person=vera op=settings.save key=Theme result=done
+person=nohome op=settings.save key=Theme result=settings_unreachable
+"""),
+    ),
     "module": Expected(
         logged=lines("""
 zfs_sha256_impl=fastest->generic zfs_txg_timeout=5->15 zio_taskq_read=
@@ -375,6 +383,18 @@ op=schedules.self_tests pool=many test=long wanted=at:*-*-22\x2004:00:00 result=
 op=schedules.self_tests pool=many test=long wanted=at:*-*-23\x2004:00:00 result=done
 op=schedules.self_tests pool=many test=long wanted=off result=done
 op=schedules.self_tests pool=many test=short wanted=off result=done
+"""),
+        server_restarts=1,
+        helper_stops=2,
+    ),
+    "snapshots": Expected(
+        logged=lines("""
+op=schedules.snapshots dataset=tank/media keep=24h,1d result=schedule_refused
+op=schedules.snapshots dataset=tank/media keep=24h,1d result=done
+op=schedules.snapshots dataset=tank/media keep=12h,1d result=done
+op=schedules.snapshots dataset=tank/media keep=off result=done
+op=schedules.snapshots dataset=tank/media/photos keep=24h,2d result=done
+op=schedules.snapshots dataset=tank/media/photos keep=off result=done
 """),
         server_restarts=1,
         helper_stops=2,

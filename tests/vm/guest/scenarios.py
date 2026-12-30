@@ -1398,6 +1398,113 @@ class SignIn(Packaged):
         super().finish()
 
 
+class Settings(Packaged):
+    """Settings of three people in their homes, written with the rights of each."""
+
+    HOST = Path("/etc/zino/config.toml")
+    FILE = ".config/zino/config.toml"
+    PEOPLE = (("carol", "sudo"), ("vera", "zino-viewer"), ("nohome", "sudo"))
+
+    def prepare(self):
+        super().prepare()
+        password = (SEED / "password").read_text().strip()
+        for user, group in self.PEOPLE:
+            home = "--no-create-home" if user == "nohome" else "--create-home"
+            run(f"useradd {home} --shell /bin/bash --groups {group} {user}")
+            run("chpasswd", input=f"{user}:{password}\n".encode())
+        self.HOST.parent.mkdir()
+
+    def start(self):
+        self.start_server()
+        self.start_helper()
+
+    def own(self, user="carol"):
+        return Path("/home") / user / self.FILE
+
+    def look(self):
+        self.cli = {"host": self.HOST.read_text() if self.HOST.exists() else None}
+        for user, _ in self.PEOPLE:
+            path = self.own(user)
+            if not path.exists():
+                self.cli[user] = None
+                continue
+            facts = path.stat()
+            above = path.parent.parent.stat()
+            self.cli[user] = {
+                "text": path.read_text(),
+                "owner": path.owner(),
+                "group": path.group(),
+                "mode": f"{facts.st_mode & 0o777:o}",
+                "above": f"{above.st_mode & 0o777:o}",
+                "beside": sorted(entry.name for entry in path.parent.iterdir()),
+                "link": path.is_symlink() or path.parent.is_symlink(),
+            }
+
+    def step_look(self):
+        self.look()
+
+    def step_host(self):
+        """The administrator chooses for everybody."""
+        self.HOST.write_text('[appearance]\ntheme = "nord"\ntext_size = "large"\n')
+
+    def step_edit(self):
+        """Carol uses an editor and shares her file with her group."""
+        path = self.own()
+        path.write_text(f"# mine\n{path.read_text()}later = 1 # not yet\n")
+        path.chmod(0o640)
+        self.look()
+
+    def swap(self, path, target):
+        """Carol replaces something of hers with a link."""
+        path.rename(path.with_suffix(".aside"))
+        path.symlink_to(target)
+        self.look()
+
+    def swap_back(self, path):
+        path.unlink()
+        path.with_suffix(".aside").rename(path)
+
+    def step_link(self):
+        self.swap(self.own(), self.HOST)
+
+    def step_link_gone(self):
+        self.swap_back(self.own())
+
+    def step_link_above(self):
+        self.swap(self.own().parent, self.HOST.parent)
+
+    def step_link_above_gone(self):
+        self.swap_back(self.own().parent)
+
+    def step_foreign(self):
+        """A file of someone else in a directory of hers."""
+        shutil.chown(self.own(), "root")
+        self.look()
+
+    def step_foreign_gone(self):
+        shutil.chown(self.own(), "carol")
+
+    def step_slow(self):
+        """The next file waits before it takes the place of the old one."""
+        waits = (
+            "-e trace=renameat,renameat2 -e inject=renameat,renameat2:delay_enter=60s"
+        )
+        self.slow = trace(self.helper.pid, waits, "/run/strace.slow")
+
+    def step_kill(self):
+        waiting = self.own().with_name(".config.toml.zino")
+        wait_until("the new file", waiting.exists, tries=200)
+        before = self.helper.pid
+        run("systemctl kill -s KILL --kill-whom=main zino-helper.service")
+        self.slow.wait()
+
+        def ready():
+            return self.helper.pid not in (0, before) and self.socket.is_socket()
+
+        wait_until("the next helper", ready, tries=200)
+        self.look()
+
+
 # Another account tries to take the port until its input ends.
 THIEF = """\
 import errno, os, select, socket, sys
@@ -1912,11 +2019,61 @@ fi
         run("umount /usr/bin/systemctl")
 
 
-class SelfTests(Packaged):
-    """Timers for the self-tests of disks, on a real systemd and an emulated SATA disk."""
+class Timers(Packaged):
+    """Timers that Zino writes itself, and a helper that dies between two steps."""
 
     UNITS_OF_HOST = Path("/etc/systemd/system")
     WANTS = UNITS_OF_HOST / "timers.target.wants"
+    GRANTED = "--schedules"
+
+    def start(self):
+        # The command that the file `hold` begins waits and then has no effect.
+        wrap(
+            "/usr/bin/systemctl",
+            f"""\
+if [[ -e {SLOW}/hold && "$*" == "$(<{SLOW}/hold)"* ]]; then
+    touch {SLOW}/started
+    until [[ -e {SLOW}/release ]]; do sleep 0.1; done
+    exit 1
+fi
+""",
+        )
+        self.start_server()
+        self.start_helper(self.GRANTED)
+
+    def step_look(self):
+        self.look()
+
+    def hold(self, command):
+        for name in ("started", "release"):
+            (SLOW / name).unlink(missing_ok=True)
+        (SLOW / "hold").write_text(command)
+
+    def step_hold_reload(self):
+        self.hold("daemon-reload")
+
+    def step_hold_enable(self):
+        self.hold("enable --now -- zino-")
+
+    def step_kill(self):
+        """Kill the helper while its command waits, which then has no effect."""
+        wait_until("the held command", (SLOW / "started").exists, tries=200)
+        before = self.helper.pid
+        run("systemctl kill -s KILL --kill-whom=main zino-helper.service")
+        (SLOW / "hold").unlink()
+        (SLOW / "release").touch()
+
+        # systemd starts it again after a wrong end.
+        def ready():
+            return self.helper.pid not in (0, before) and self.socket.is_socket()
+
+        wait_until("the next helper", ready, tries=200)
+        self.look()
+
+
+class SelfTests(Timers):
+    """Timers for the self-tests of disks, on a real systemd and an emulated SATA disk."""
+
     BY_ID = Path("/dev/disk/by-id")
     SATA = "ata-QEMU_HARDDISK_zino-ata"
     # Characters of real names, each of which systemd escapes in its own way.
@@ -1965,21 +2122,6 @@ class SelfTests(Packaged):
             )
         }
 
-    def start(self):
-        # The command that the file `hold` begins waits and then has no effect.
-        wrap(
-            "/usr/bin/systemctl",
-            f"""\
-if [[ -e {SLOW}/hold && "$*" == "$(<{SLOW}/hold)"* ]]; then
-    touch {SLOW}/started
-    until [[ -e {SLOW}/release ]]; do sleep 0.1; done
-    exit 1
-fi
-""",
-        )
-        self.start_server()
-        self.start_helper("--schedules")
-
     def look(self, names=(SATA,)):
         def ask(timer):
             shown = output(
@@ -2008,9 +2150,6 @@ fi
             "failed": [line for line in failed.splitlines() if prefix in line],
         }
 
-    def step_look(self):
-        self.look()
-
     def step_verify(self):
         """What systemd says about the unit files, and what a real start does."""
         files = [str(self.UNITS_OF_HOST / file) for file in self.FILES]
@@ -2034,34 +2173,8 @@ fi
         table = log["ata_smart_self_test_log"]["standard"].get("table", [])
         return [test["type"]["string"] for test in table]
 
-    def hold(self, command):
-        for name in ("started", "release"):
-            (SLOW / name).unlink(missing_ok=True)
-        (SLOW / "hold").write_text(command)
-
-    def step_hold_reload(self):
-        self.hold("daemon-reload")
-
-    def step_hold_enable(self):
-        self.hold("enable --now -- zino-")
-
     def step_hold_reset(self):
         self.hold("reset-failed -- zino-")
-
-    def step_kill(self):
-        """Kill the helper while its command waits, which then has no effect."""
-        wait_until("the held command", (SLOW / "started").exists, tries=200)
-        before = self.helper.pid
-        run("systemctl kill -s KILL --kill-whom=main zino-helper.service")
-        (SLOW / "hold").unlink()
-        (SLOW / "release").touch()
-
-        # systemd starts it again after a wrong end.
-        def ready():
-            return self.helper.pid not in (0, before) and self.socket.is_socket()
-
-        wait_until("the next helper", ready, tries=200)
-        self.look()
 
     def step_pull(self):
         """The disk is gone at its date."""
@@ -2196,6 +2309,184 @@ fi
         self.start_helper(GRANT)
 
 
+class Snapshots(Timers):
+    """Policies for snapshots that a real sanoid carries out, with and without Zino."""
+
+    GRANTED = f"{GRANT} --schedules"
+    SERVICE = "zino-snapshots.service"
+    TIMER = "zino-snapshots.timer"
+    SANOID = Path("/etc/sanoid")
+    CONFIG = SANOID / "zino/sanoid.conf"
+    DEFAULTS = Path("/usr/share/sanoid/sanoid.defaults.conf")
+    FILES = (CONFIG, Timers.UNITS_OF_HOST / SERVICE, Timers.UNITS_OF_HOST / TIMER)
+    OWN_FILES = frozenset(
+        str(path)
+        for path in (
+            *FILES,
+            # It gets the directory that Debian's package of sanoid lacks.
+            "/etc",
+            SANOID,
+            CONFIG.parent,
+            Timers.UNITS_OF_HOST,
+            Timers.WANTS,
+            Timers.WANTS / TIMER,
+        )
+    )
+    # In days ago. Another program or a person gave the last three their names.
+    OLD = (
+        (40, "autosnap_held_daily"),
+        (38, "autosnap_cloned_daily"),
+        (36, "autosnap_plain_daily"),
+        (34, "autosnap_young_daily"),
+        (33, "before-upgrade"),
+        (32, "backup_daily"),
+        (31, "zfs-auto-snap_daily-2020-01-01-0000"),
+    )
+
+    def prepare(self):
+        super().prepare()
+        run("usermod --append --groups sudo alice")
+        output("timedatectl set-ntp false", check=False)
+        # The names hold the time in UTC, whatever the host uses.
+        run("timedatectl set-timezone Asia/Kolkata")
+        run(["zfs", "create", "tank/media/with space"])
+        today = int(time.time()) // 86400 * 86400
+        for days, name in self.OLD:
+            time.clock_settime(time.CLOCK_REALTIME, today - days * 86400)
+            run(f"zfs snapshot tank/media@{name}")
+        run("zfs hold keep tank/media@autosnap_held_daily")
+        run("zfs clone tank/media@autosnap_cloned_daily tank/clone")
+        # Tomorrow, because files newer than the clock would look changed. The timer runs at :05
+        # and :20, so nothing comes between two steps.
+        time.clock_settime(time.CLOCK_REALTIME, today + 86400 + 12 * 3600 + 6 * 60)
+
+    def start(self):
+        wrap_zfs(f"""\
+if [[ $1 == snapshot && -e {SLOW}/no-snapshots ]]; then
+    echo "cannot create snapshots: out of space" >&2
+    exit 1
+fi
+""")
+        super().start()
+
+    def finish(self):
+        super().finish()
+        run("umount /usr/sbin/zfs")
+        run("umount /usr/bin/systemctl")
+
+    def show(self, unit, key):
+        return output(f"systemctl show -P {key} {unit}").strip()
+
+    def look(self):
+        listed = output(
+            "zfs list -Hp -t snapshot -o name,creation -s creation -r tank"
+        ).splitlines()
+        failed = output("systemctl list-units --failed --plain --no-legend")
+        journal = output(f"journalctl -u {self.SERVICE} -o cat --no-pager")
+        self.cli = {
+            "now": time.time(),
+            "snapshots": {
+                name: int(created)
+                for name, created in (line.split("\t") for line in listed)
+            },
+            "on": [
+                self.show(self.TIMER, key) for key in ("UnitFileState", "ActiveState")
+            ],
+            "result": self.show(self.SERVICE, "Result"),
+            "files": [path.name for path in self.FILES if path.exists()],
+            "directory": self.CONFIG.parent.exists(),
+            "config": self.CONFIG.read_text() if self.CONFIG.exists() else "",
+            "failed": [line for line in failed.splitlines() if "zino-" in line],
+            "journal": journal.splitlines()[-60:],
+        }
+
+    def step_hold_disable(self):
+        self.hold("disable --now -- zino-")
+
+    def step_take(self):
+        run(f"systemctl start {self.SERVICE}")
+        self.look()
+
+    def step_verify(self):
+        """What systemd says about the unit files, and sanoid to an account without rights."""
+        units = [str(self.UNITS_OF_HOST / unit) for unit in (self.SERVICE, self.TIMER)]
+        said = output(["systemd-analyze", "verify", *units], False, subprocess.STDOUT)
+        # `serve` works out the review by itself, because it could not ask sanoid.
+        asked = subprocess.run(
+            as_user(
+                "zino",
+                f"sanoid --configdir {self.CONFIG.parent} --readonly"
+                " --cache-dir /tmp/sanoid --run-dir /tmp/sanoid --take-snapshots",
+            ),
+            capture_output=True,
+            check=False,
+            text=True,
+        )
+        self.cli = {
+            "verify": [line for line in said.splitlines() if "zino-" in line],
+            "unprivileged": [asked.returncode, (asked.stdout + asked.stderr)[-400:]],
+        }
+
+    def step_rename(self):
+        run("zfs rename tank/media/photos tank/media/moved")
+        self.step_take()
+
+    def step_another(self):
+        run("zfs create tank/media/photos")
+        self.step_take()
+
+    def step_break_defaults(self):
+        """sanoid ends with an error without its own defaults."""
+        self.DEFAULTS.rename(self.DEFAULTS.with_suffix(".gone"))
+
+    def step_mend_defaults(self):
+        self.DEFAULTS.with_suffix(".gone").rename(self.DEFAULTS)
+
+    def skip(self, hours):
+        """Move the clock to just before a date of the timer and wait for its run."""
+
+        def runs():
+            return self.show(self.SERVICE, "InvocationID")
+
+        before = runs()
+        hour = int(time.time()) // 3600 * 3600
+        time.clock_settime(time.CLOCK_REALTIME, hour + hours * 3600 + 4 * 60 + 55)
+
+        def ran():
+            return runs() != before and (
+                self.show(self.SERVICE, "ActiveState") == "inactive"
+            )
+
+        wait_until("the run at its date", ran, tries=1200)
+        self.look()
+
+    def step_without_zino(self):
+        """The next hour comes without Zino, with a dataset that nobody told it about."""
+        run("systemctl stop zino.socket")
+        self.stop_server()
+        self.stop_helper()
+        run("zfs create tank/media/later")
+        self.skip(1)
+        self.start_server()
+        self.start_helper(self.GRANTED)
+
+    def step_fail_silently(self):
+        """No snapshot works for two hours."""
+        (SLOW / "no-snapshots").touch()
+        self.skip(2)
+
+    def step_mend(self):
+        (SLOW / "no-snapshots").unlink()
+        self.step_take()
+
+    def step_by_hand(self):
+        self.saved = self.CONFIG.read_text()
+        self.CONFIG.write_text(self.saved.replace("frequently = 0", "frequently = 4"))
+
+    def step_by_hand_gone(self):
+        self.CONFIG.write_text(self.saved)
+
+
 SCENARIOS = {
     "explorer": Explorer,
     "maintenance": Maintenance,
@@ -2209,7 +2500,9 @@ SCENARIOS = {
     "smb": Smb,
     "sign-in": SignIn,
     "service": Service,
+    "settings": Settings,
     "module": Module,
     "schedules": Schedules,
     "self-tests": SelfTests,
+    "snapshots": Snapshots,
 }

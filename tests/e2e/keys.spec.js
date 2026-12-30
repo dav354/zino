@@ -129,7 +129,7 @@ test("passphrases and key files unlock, change and stay out of the page", async 
   expect(state(family, clone).root).toBe(name);
   await previewKey(page, name, "unload");
   await expect(page.getByRole("alert")).toContainText(
-    `in this order: \`zfs unmount ${clone}\`, \`zfs unmount ${inner}\`.`,
+    `in this order: zfs unmount ${clone}, zfs unmount ${inner}.`,
   );
   step("unmount-family");
   await previewKey(page, name, "unload");

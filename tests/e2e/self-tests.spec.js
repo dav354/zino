@@ -248,5 +248,5 @@ test("disks test themselves by what the page says", async ({ browser }) => {
   // The other grants change no schedule.
   await signIn(page);
   await page.goto(`${form}?${drives}&work=long`);
-  await expect(main(page)).toContainText("needs `--schedules`");
+  await expect(main(page)).toContainText("needs --schedules");
 });

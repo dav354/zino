@@ -14,4 +14,6 @@
 | Viewer                                                                      | `roles.spec.js`, `suite::sign_in::every_route_that_changes_something_refuses_a_viewer`                       |
 | Unknown key                                                                 | `config::tests::a_message_holds_only_known_values`                                                           |
 
-Fixture only: none of these tests changes to another account. That the thread really has only the rights of the person is still to be shown in a guest (2.3), as are the link to a foreign file, a foreign owner and the kill in between.
+The guest scenario `e2e-settings` runs the packaged units with two people, one of them a viewer, and an account without a home. It covers the file of the host, a file edited by hand and its mode, links to a file and to a directory of root, a file of someone else, and a helper killed before the new file takes the place of the old one.
+
+Fixture only: a home on a server that does not answer, and a pipe in place of the file.

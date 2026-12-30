@@ -14,6 +14,9 @@ const native = "tank/media/native";
 const client = "10.99.0.2";
 const options = "sync,root_squash,sec=sys,no_subtree_check,mountpoint";
 const button = (page, name) => page.getByRole("button", { name });
+// The settings of the server have a draft of their own.
+const reviewShares = (page) =>
+  button(page.getByRole("group", { name: "Draft of shares" }), "Review");
 const heading = (page) => page.locator("h1");
 const difference = (page) => page.locator("[data-difference]");
 
@@ -29,7 +32,7 @@ async function save(page, dataset, access, options = {}) {
 
 async function review(page) {
   await page.goto("/shares");
-  await button(page, "Review").click();
+  await reviewShares(page).click();
   await expect(difference(page)).toBeVisible();
 }
 
@@ -96,7 +99,7 @@ test("a client sees exactly the reviewed exports", async ({ browser }) => {
     await save(page, photos, {}, { programs: on, descendants: true });
     // Only the filesystem may change, so there need not be a line of the file.
     await page.goto("/shares");
-    await button(page, "Review").click();
+    await reviewShares(page).click();
     const value = on ? "on" : "off";
     await expect(command).toContainText(
       `zfs set -- setuid=${value} devices=${value} ${photos} ${photos}/raw`,

@@ -2,7 +2,7 @@
 const { test, expect } = require("@playwright/test");
 const { signIn, step } = require("./guest");
 
-const button = (page, name) => page.getByRole("button", { name });
+const button = (page, name) => page.getByRole("button", { name, exact: true });
 const heading = (page) => page.locator("h1");
 const main = (page) => page.locator("main");
 const timeout = "zfs_txg_timeout";
@@ -233,6 +233,6 @@ test("values are tried, saved and read by the module again", async ({
   // The other grants change no parameter.
   await signIn(page);
   await page.goto("/host");
-  await expect(main(page)).toContainText("needs `--module-parameters`");
+  await expect(main(page)).toContainText("needs --module-parameters");
   await expect(page.locator('[href^="/host/change"]')).toHaveCount(0);
 });
