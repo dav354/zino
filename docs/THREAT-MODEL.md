@@ -16,7 +16,7 @@ The last row decides how much to grant, because a flaw in the web interface woul
 
 To whoever takes over `serve`:
 
-- **None:** start, pause and stop scrubs and TRIM on every pool, read SMART values, and test passwords as slowly as a browser.
+- **None:** start, pause and stop scrubs and TRIM on every pool, read SMART values, and test passwords as slowly as a browser. Change the theme, the text size and the favorites of any account that may sign in, and nothing else in its home.
 - **`--datasets`:** destroy or roll back everything below the named dataset, with its snapshots. Fill the pool, change properties, mountpoints and passphrases, learn file names through comparisons. The named dataset itself cannot be destroyed or rolled back. Snapshots inside the grant are therefore no backup; replicate them to another host.
 - **`--shares`:** read and change every file of these datasets, by changing its owner and permissions or by offering it to any machine or to guests. With `setuid` allowed on an export, a client can also leave programs there that run with the rights of any account except root. Together with a local account that can lead to root. It interrupts clients by restarting the NFS server.
 - **`--restore`:** put an old file with its former owner and mode next to the original, in every directory of the datasets. An `authorized_keys2` or a file for `sudoers.d` that was removed can so return. Grant it only for datasets that hold no home directories and no system.

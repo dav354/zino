@@ -12,6 +12,7 @@ use tower::ServiceExt;
 
 use crate::common::router::{Pam, request, session, text};
 use crate::common::{Files, Recorder, guest, guest_metrics, journal, ok, report, stage};
+use zino_core::config::{TEXT_SIZES, THEMES};
 use zino_core::query::{Query, Run, Runner};
 use zino_core::task::{self, State};
 use zino_core::zpool::ReadError;
@@ -923,49 +924,17 @@ async fn the_metrics_stream_ends_with_the_session_and_does_not_extend_it() {
 }
 
 #[tokio::test]
-async fn theme_choices_match_the_script_and_the_stylesheet() {
+async fn every_theme_and_text_size_has_its_style() {
     let router = router(app(recorder(stage("idle"))));
-    let cookie = session(&router).await;
-    let (_, page) = text(&router, "/settings", Some(&cookie)).await;
-    let (status, script) = text(&router, "/static/display.js", None).await;
-    assert_eq!(status, StatusCode::OK);
-    let select = page
-        .split(r#"data-display="theme""#)
-        .nth(1)
-        .unwrap()
-        .split("</select>")
-        .next()
-        .unwrap();
-    let options: Vec<_> = select
-        .split(r#"<option value=""#)
-        .skip(1)
-        .map(|o| o.split('"').next().unwrap())
-        .collect();
-    let allowed = script
-        .split("theme: [")
-        .nth(1)
-        .unwrap()
-        .split(']')
-        .next()
-        .unwrap();
-    let allowed: Vec<_> = allowed
-        .split(',')
-        .map(|s| s.trim().trim_matches('"'))
-        .filter(|s| !s.is_empty())
-        .collect();
-    assert_eq!(options, allowed);
-    assert_eq!(options.len(), 17);
     let (_, stylesheet) = text(&router, "/static/tokens.css", None).await;
-    for theme in &options[3..] {
-        assert!(
-            stylesheet.contains(&format!(r#":root[data-theme="{theme}"] {{"#)),
-            "{theme}"
-        );
+    for (theme, _) in &THEMES[1..] {
+        let rule = format!(r#":root[data-theme="{theme}"] {{"#);
+        assert!(stylesheet.contains(&rule), "{theme}");
     }
-    // The login page gets the same appearance without the controls.
-    let (_, login) = text(&router, "/login", None).await;
-    assert!(login.contains(r#"<script src="/static/display.js"></script>"#));
-    assert!(!login.contains(r#"id="display-controls""#));
+    for (size, _) in &TEXT_SIZES[1..] {
+        let rule = format!(r#":root[data-text-size="{size}"] {{"#);
+        assert!(stylesheet.contains(&rule), "{size}");
+    }
 }
 
 #[tokio::test(start_paused = true)]

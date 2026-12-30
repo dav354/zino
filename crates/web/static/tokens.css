@@ -48,6 +48,16 @@
   /* The names in every list and table of names and values. */
   --name: 11rem;
 }
+/* Every length is in rem, so all of a page grows with its text. */
+:root[data-text-size="small"] {
+  font-size: 93.75%;
+}
+:root[data-text-size="large"] {
+  font-size: 112.5%;
+}
+:root[data-text-size="larger"] {
+  font-size: 125%;
+}
 :root[data-theme="light"] {
   color-scheme: light;
 }
@@ -55,7 +65,11 @@
   color-scheme: dark;
 }
 /* Named palettes with their original colors; see ADR 0021. */
-:root[data-theme]:not([data-theme="light"], [data-theme="dark"]) {
+:root[data-theme]:not(
+    [data-theme="system"],
+    [data-theme="light"],
+    [data-theme="dark"]
+  ) {
   --warning-fill: var(--warning);
 }
 :root[data-theme="nord"] {

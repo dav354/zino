@@ -350,6 +350,9 @@ const PAGES: &[&str] = &[
     "/snapshots/demo-media/photos@daily",
 ];
 
+/// Where a person changes the settings of Zino that count only for them.
+const OWN: [&str; 2] = ["/settings/change", "/host/favorite"];
+
 /// Every link and form that leads to a change.
 fn controls(page: &str) -> Vec<&str> {
     let starts = [
@@ -370,6 +373,8 @@ fn controls(page: &str) -> Vec<&str> {
         .map(|(at, _)| page[at..].split('>').next().unwrap())
         .filter(|control| !control.starts_with(r#" action="/logout""#))
         .filter(|control| !control.contains(r#"role="search""#))
+        // How Zino looks is up to each person.
+        .filter(|control| !OWN.iter().any(|uri| control.contains(uri)))
         .collect()
 }
 
@@ -424,8 +429,9 @@ async fn every_route_that_changes_something_refuses_a_viewer() {
     let vera = session_of(&service.router, "vera").await;
     let mut refused = 0;
     for uri in routes("post") {
-        // These change only the own session.
-        if ["/login", "/logout", "/api/v1/keepalive"].contains(&uri.as_str()) {
+        // These change only the own session or the own settings.
+        let session = ["/login", "/logout", "/api/v1/keepalive"];
+        if session.contains(&uri.as_str()) || OWN.contains(&uri.as_str()) {
             continue;
         }
         for body in ["", "plan=x", "dataset=demo-media%2Fphotos&name=forged"] {

@@ -10,7 +10,7 @@ The theme is kept by each browser. It is gone in another one, no backup has it, 
 
 - **Two files**: `/etc/zino/config.toml` with the defaults of the host, `~/.config/zino/config.toml` with the choices of a person.
 - **Settings page**: theme and text size, saved in the file of the person. Each setting says which file it comes from.
-- **Favorite module parameters**: a star at each parameter, and the marked ones in a block above the full list.
+- **Favorite module parameters**: a star at each parameter, and the marked ones in a block above all others.
 - **Nothing in the browser any more.**
 
 ```toml

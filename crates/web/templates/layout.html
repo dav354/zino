@@ -1,5 +1,9 @@
 {% if frame.page() %}<!doctype html>
-<html lang="en">
+<html
+  lang="en"
+  data-theme="{{ frame.site.look.theme }}"
+  data-text-size="{{ frame.site.look.text_size }}"
+>
   <head>
     <title>{{ frame.title }} · {{ frame.site.host }} · Zino</title>
     {% include "head.html" %}

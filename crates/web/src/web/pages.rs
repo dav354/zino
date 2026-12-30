@@ -26,7 +26,6 @@ use zino_system::host::About;
 /// Which page a request selected. The name is only a lookup key, never an argument.
 enum Target {
     Dashboard,
-    Settings,
     Shares,
     Accounts,
     Schedules,
@@ -69,7 +68,6 @@ async fn live_page<R: Runner, V: Verifier>(
             }
             view::dashboard(&found, frame, list, &heat, About::read())
         }
-        Target::Settings => view::settings::settings(&found, frame("Settings".into())),
         Target::Shares => {
             let shares = app.shares(&found).await;
             let access = app.share_note(&visit, None).await;
@@ -90,6 +88,8 @@ async fn live_page<R: Runner, V: Verifier>(
         Target::Host(search) => {
             let module = parameter::observe(&app.runner).await;
             let change = app.parameter_note(&visit, &module).await;
+            let known = app.settings().read(visit.name()).await;
+            let starring = app.socket().is_some() && known.person.is_ok();
             let draft = match visit.may_change() {
                 Ok(()) => app.parameters.wanted(),
                 Err(_) => Changes::new(),
@@ -101,6 +101,7 @@ async fn live_page<R: Runner, V: Verifier>(
                 &search,
                 &draft,
                 change,
+                (&known.settings.favorites.0, starring),
             )
         }
         Target::Accounts => app.accounts(&visit, &found, frame("Accounts".into())).await,
@@ -196,14 +197,6 @@ pub(super) async fn dashboard<R: Runner, V: Verifier>(
     uri: Uri,
 ) -> Response {
     live_page(&app, &headers, &uri, Target::Dashboard).await
-}
-
-pub(super) async fn settings_page<R: Runner, V: Verifier>(
-    State(app): State<Arc<App<R, V>>>,
-    headers: HeaderMap,
-    uri: Uri,
-) -> Response {
-    live_page(&app, &headers, &uri, Target::Settings).await
 }
 
 pub(super) async fn shares_page<R: Runner, V: Verifier>(

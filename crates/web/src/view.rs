@@ -12,6 +12,7 @@ use crate::messages::{describe, explain};
 use dashboard::Check;
 use icon::Icon;
 use nav::{Branch, nav};
+use zino_core::config::Settings;
 use zino_core::discovery::{Discovery, Kept};
 use zino_core::format::rfc3339;
 use zino_core::maintenance::{Observed, Op};
@@ -104,6 +105,22 @@ pub(crate) fn coded(text: impl AsRef<str>) -> Safe<String> {
     Safe(markup)
 }
 
+/// How a page looks, as attributes of its root.
+#[derive(Clone, Copy)]
+pub(crate) struct Look {
+    pub(crate) theme: &'static str,
+    pub(crate) text_size: &'static str,
+}
+
+impl From<&Settings> for Look {
+    fn from(settings: &Settings) -> Self {
+        Self {
+            theme: settings.theme.0,
+            text_size: settings.text_size.0,
+        }
+    }
+}
+
 /// Who is looking at which host, and which part of the page they need.
 #[derive(Clone, Copy)]
 pub(crate) struct Site<'a> {
@@ -112,6 +129,7 @@ pub(crate) struct Site<'a> {
     /// May only look.
     pub(crate) viewer: bool,
     pub(crate) shape: Shape,
+    pub(crate) look: Look,
     /// Changes that nobody applied yet.
     pub(crate) drafts: [Draft; 3],
 }
@@ -138,12 +156,13 @@ pub(crate) fn page(status: StatusCode, template: &impl Template) -> Response {
 #[template(path = "expired.html")]
 struct Expired {
     full: bool,
+    look: Look,
 }
 
 /// The request had no valid session, so nothing was planned or applied.
-pub(crate) fn expired(shape: Shape) -> Response {
+pub(crate) fn expired(shape: Shape, look: Look) -> Response {
     let full = shape != Shape::Dialog;
-    let mut response = page(StatusCode::UNAUTHORIZED, &Expired { full });
+    let mut response = page(StatusCode::UNAUTHORIZED, &Expired { full, look });
     if matches!(shape, Shape::Workspace | Shape::Cell) {
         // HTMX then leaves the page instead of swapping this answer in.
         let login = HeaderValue::from_static("/login");

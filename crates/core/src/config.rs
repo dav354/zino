@@ -226,6 +226,13 @@ impl File {
         file
     }
 
+    /// One that cannot be read at all.
+    pub fn unusable(reason: String) -> Self {
+        let mut file = Self::default();
+        file.report("", None, reason);
+        file
+    }
+
     fn report(&mut self, text: &str, at: Option<usize>, reason: String) {
         if self.problems.len() == MAX_PROBLEMS {
             return;

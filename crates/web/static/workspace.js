@@ -246,6 +246,11 @@
       form.elements.action.value = "set";
   });
 
+  // A choice that is a whole form counts at once.
+  document.addEventListener("change", (event) => {
+    event.target.closest?.("form[data-instant]")?.requestSubmit();
+  });
+
   // A preset fills the text that counts; other text is a custom one.
   document.addEventListener("change", (event) => {
     const list = event.target;

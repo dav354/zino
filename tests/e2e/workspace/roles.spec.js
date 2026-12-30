@@ -1,5 +1,6 @@
 // The sign-in of the installed service with its two roles, on an invented NAS of its own.
 const { test, expect } = require("@playwright/test");
+const { choose, reset } = require("../settings");
 
 const port = Number(process.env.ZINO_NAS_PORT || "18082") + 2000;
 test.use({
@@ -17,7 +18,7 @@ async function signIn(page, user, password = "correct") {
 
 const changes = (page) =>
   page.locator(
-    'form[method="post"]:not([action="/logout"]), a[href^="/changes/"], a[href^="/host/"], a[href^="/schedules/"], a[href^="/shares/nfs/"], [data-edit], .field',
+    'form[method="post"]:not([action="/logout"], [action="/host/favorite"]), a[href^="/changes/"], a[href^="/host/"], a[href^="/schedules/"], a[href^="/shares/nfs/"], [data-edit], .field',
   );
 
 test("a viewer looks around without a way to change something", async ({
@@ -43,6 +44,13 @@ test("a viewer looks around without a way to change something", async ({
     await expect(page.locator("[data-stream]")).toHaveText("Live.");
     await expect(changes(page)).toHaveCount(0);
   }
+  // How Zino looks is up to each person.
+  await page.goto("/host");
+  await page.getByRole("button", { name: "Favorite zfs_arc_max" }).click();
+  await expect(page.locator('[data-section="favorites"]')).toBeVisible();
+  await page.goto("/settings");
+  await choose(page, "Theme", "nord");
+  await reset(page);
   // The same browser with a forged form.
   const forged = await page.request.post("/changes/snapshot", {
     form: { dataset: "demo-media/photos", name: "forged" },

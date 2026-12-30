@@ -14,7 +14,7 @@ use tokio::sync::OwnedMutexGuard;
 
 use super::{App, Verifier, Visit, cookie_name, shape, token, unauthenticated};
 use crate::messages::Start;
-use crate::view::{expired, page};
+use crate::view::{Look, expired, page};
 use zino_core::accounts::{Person, Role};
 use zino_core::change::Passphrase;
 use zino_core::query::Runner;
@@ -30,9 +30,14 @@ struct LoginPage<'a> {
     /// Whether accounts other than the own one can sign in.
     service: bool,
     error: Option<&'a str>,
+    look: Look,
 }
 
-fn show<R, V>(app: &App<R, V>, status: StatusCode, error: Option<&str>) -> Response {
+fn show<R: Runner, V: Verifier>(
+    app: &App<R, V>,
+    status: StatusCode,
+    error: Option<&str>,
+) -> Response {
     page(
         status,
         &LoginPage {
@@ -40,6 +45,7 @@ fn show<R, V>(app: &App<R, V>, status: StatusCode, error: Option<&str>) -> Respo
             read_only: app.writes.get().is_none(),
             service: app.sign_in.get().is_some(),
             error,
+            look: app.look_of_nobody(),
         },
     )
 }
@@ -249,7 +255,7 @@ impl<R: Runner, V: Verifier> axum::extract::FromRequestParts<Arc<App<R, V>>> for
         let shape = shape(&parts.headers);
         let token = token(&parts.headers, app.port)
             .and_then(|token| Some((token, app.visit(&parts.headers)?)));
-        let (token, visit) = token.ok_or_else(|| expired(shape))?;
+        let (token, visit) = token.ok_or_else(|| expired(shape, app.look_of_nobody()))?;
         visit
             .may_change()
             .map_err(|note| (StatusCode::FORBIDDEN, format!("{note}\n")).into_response())?;

@@ -164,7 +164,9 @@
     return path;
   };
 
-  const LEFT = 68;
+  // The labels before the axis grow with the chosen text size.
+  const text = parseFloat(getComputedStyle(document.documentElement).fontSize);
+  const LEFT = Math.round((68 * text) / 16);
   // Room for the reading above the hover line.
   const ABOVE = 20;
   const AXIS = 18;

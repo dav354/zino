@@ -69,7 +69,7 @@ The settings page SHALL write only the changed key into the file of the person a
 
 ### Requirement: Favorite module parameters
 
-A person SHALL be able to mark module parameters. The marked ones SHALL appear in a block above the full list, in the order of the file.
+A person SHALL be able to mark module parameters. The marked ones SHALL appear in a block above all others, in the order of the file, and the search SHALL find both.
 
 #### Scenario: Parameter that does not exist here
 

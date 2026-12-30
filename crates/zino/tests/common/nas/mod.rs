@@ -14,7 +14,7 @@ mod seed;
 mod shares;
 
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
@@ -30,6 +30,7 @@ use metrics::smart;
 use seed::seed;
 use zino_core::acl::{Acl, Permissions};
 use zino_core::change::{Passphrase, Setting};
+use zino_core::config::PersonFile;
 use zino_core::dataset::{FileFacts, RestoreInput};
 use zino_core::parameter::ModuleFiles;
 use zino_core::query::{Query, Run, Runner};
@@ -40,7 +41,7 @@ use zino_core::share::{Files, NfsServer, OWN_NFS_CONF, Servers};
 use zino_core::zpool::ReadError;
 use zino_helper::{
     self as helper, Before, FileCommand, Found, Grants, Listen, Mounted, Peer, Places, Publication,
-    Root, Running, Writing,
+    Root, Running, SettingsOp, Writing,
 };
 use zino_system::accounts::Account;
 use zino_system::own::TimerFiles;
@@ -67,6 +68,8 @@ pub struct Nas {
     has_ended: Semaphore,
     /// In real files, made when something first reads them.
     module: OnceLock<Mutex<Module>>,
+    /// Where the accounts have their homes, once it is opened.
+    homes: OnceLock<PathBuf>,
 }
 
 struct State {
@@ -468,6 +471,11 @@ impl Root for Nas {
         people::account(&name)
     }
 
+    async fn person_settings(&self, name: String, op: SettingsOp) -> Result<PersonFile, Reason> {
+        let homes = self.homes.get().ok_or(Reason::SettingsUnreachable)?;
+        helper::person_settings(&homes.join(name), op)
+    }
+
     async fn verify(&self, name: String, password: Passphrase) -> Result<(), LoginError> {
         people::verify(&name, &password)
     }
@@ -531,6 +539,13 @@ async fn start(
     if service {
         app.sign_in_through(listen.socket.clone());
     }
+    let homes = dir.join("homes");
+    for person in ["alice", "ada", "vera"] {
+        std::fs::create_dir_all(homes.join(person)).unwrap();
+    }
+    let _ = nas.homes.set(homes.clone());
+    let own = (!service).then(|| homes.join("alice"));
+    app.configure(dir.join("host.toml"), own);
     tokio::spawn(app.clone().measure());
     let socket = helper::bind(&listen).unwrap();
     tokio::spawn(async move {
@@ -686,6 +701,7 @@ impl Default for Nas {
             started: Instant::now(),
             may_end: Semaphore::new(0),
             has_ended: Semaphore::new(0),
+            homes: OnceLock::new(),
             module: OnceLock::new(),
         }
     }

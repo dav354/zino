@@ -11,7 +11,9 @@ test("the search narrows every parameter while typing", async ({ page }) => {
   await field.fill("ARC max");
   const count = page.getByRole("search").getByRole("status");
   // Without scripts it sends the search.
-  await expect(page.getByRole("button", { name: "Search" })).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: "Search", exact: true }),
+  ).toHaveCount(0);
   const found = await page.locator(rows).count();
   expect(found).toBeGreaterThan(0);
   expect(found).toBeLessThan(40);
@@ -104,9 +106,11 @@ test("a limit of the ARC changes in its table and in the list", async ({
     "while it runs",
   );
   await page.keyboard.press("Escape");
-  await page.getByRole("button", { name: "Discard" }).click();
+  await page.getByRole("button", { name: "Discard", exact: true }).click();
   await expect(page).toHaveURL("/host");
-  await expect(page.getByRole("button", { name: "Discard" })).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: "Discard", exact: true }),
+  ).toHaveCount(0);
 });
 
 test("an ARC limit is a share of the memory without scripts", async ({
@@ -129,7 +133,9 @@ test("an ARC limit is a share of the memory without scripts", async ({
     "(3.0 GiB, 50 % of memory)",
   );
   await page.goto("/host");
-  await page.getByRole("button", { name: "Discard" }).click();
-  await expect(page.getByRole("button", { name: "Discard" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Discard", exact: true }).click();
+  await expect(
+    page.getByRole("button", { name: "Discard", exact: true }),
+  ).toHaveCount(0);
   await context.close();
 });

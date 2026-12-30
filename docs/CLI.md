@@ -178,6 +178,26 @@ On a host that starts from ZFS, Zino only shows the parameters for now, because 
 
 Zino never enables a pool feature. `zino plan` covers scrub, TRIM, snapshots, `set` and `inherit`; everything else is browser-only.
 
+## Settings of Zino
+
+Two files with the same format say how Zino looks. Both are optional:
+
+- `/etc/zino/config.toml` holds the defaults of the host, also for the sign-in page. Zino never writes it.
+- `~/.config/zino/config.toml` holds what one person chose. Each key in it counts before that of the host.
+
+```toml
+[appearance]
+theme = "nord"
+text_size = "large" # small, normal, large or larger
+
+[host]
+favorites = ["zfs_arc_max", "zfs_txg_timeout"]
+```
+
+The **Settings** page changes the theme and the text size, and the star at a parameter on the **Host** page the favorites. Zino writes only the changed key, with the rights of that person, and keeps comments and everything else in the file. It also saves for people who may only look, but not with `--read-only`. If the file changed since the page was read, nothing is saved. A line that Zino does not understand does not count, and the page names it. Changes by hand count with the next page.
+
+The port and what the helper may change are not here but in [`/etc/default/zino`](INSTALL.md#allow-changes).
+
 ## Check a host from a terminal
 
 ```text

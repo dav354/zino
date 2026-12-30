@@ -679,16 +679,6 @@ main > :is(.steps, .buttons, pre),
 .fields :is(input, select, textarea) {
   min-width: 0;
 }
-#display-controls {
-  margin: 0.375rem var(--cell-x);
-}
-#display-controls label {
-  grid-template-columns: calc(var(--name) - var(--cell-x)) minmax(0, 1fr);
-  column-gap: var(--cell-x);
-}
-#display-controls select {
-  justify-self: start;
-}
 .fields label > code {
   overflow-wrap: anywhere;
 }
@@ -781,6 +771,26 @@ legend {
 }
 .actions form {
   display: inline;
+}
+/* A mark before the name, not a button of its own size. */
+td:has(> .star) {
+  padding-left: calc(var(--cell-x) + 1.25rem);
+}
+.star {
+  display: inline-block;
+  margin-left: -1.25rem;
+}
+.star button {
+  min-height: 0;
+  width: 1.25rem;
+  padding: 0;
+  text-align: left;
+  border: 0;
+  background: none;
+  color: var(--muted);
+}
+.star button[aria-pressed="true"] {
+  color: var(--text);
 }
 .actions .menu {
   display: inline-block;

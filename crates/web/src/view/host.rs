@@ -27,7 +27,11 @@ struct Host<'a> {
     nav: Vec<Branch>,
     notes: Vec<String>,
     limits: Vec<Limit>,
+    /// Those that this person marked, in the order of the file, and all others.
+    favorites: Vec<Row>,
     rows: Vec<Row>,
+    /// Whether a mark can be saved.
+    starring: bool,
     search: &'a str,
     count: String,
     /// Why no parameter can change here.
@@ -64,6 +68,7 @@ pub(super) struct Row {
     /// When a change counts, if not at once.
     pub(super) effect: &'static str,
     pub(super) meaning: String,
+    pub(super) favorite: bool,
     /// Whether the search finds it.
     pub(super) found: bool,
 }
@@ -138,6 +143,21 @@ fn gone(name: &str, wanted: Option<&str>) -> Row {
 }
 
 impl Row {
+    fn star(&self) -> &'static str {
+        match self.favorite {
+            true => "★",
+            false => "☆",
+        }
+    }
+
+    /// What its button makes of the mark.
+    fn turned(&self) -> &'static str {
+        match self.favorite {
+            true => "off",
+            false => "on",
+        }
+    }
+
     fn new(parameter: &Parameter, value: Value, search: &str) -> Self {
         let saved = parameter.saved.as_ref();
         let source = saved.map(|saved| saved.source.as_ref().map_or("unclear", source));
@@ -156,6 +176,7 @@ impl Row {
                 false => "after a restart",
             },
             meaning: parameter.meaning.clone().unwrap_or_default(),
+            favorite: false,
             found: true,
         };
         // The search field finds the same words in the text of the row.
@@ -210,6 +231,7 @@ pub(crate) fn host(
     search: &str,
     draft: &Changes,
     change: Result<(), String>,
+    (marked, starring): (&[String], bool),
 ) -> Response {
     let notes = [
         (
@@ -244,14 +266,25 @@ pub(crate) fn host(
     // What someone set on this host comes first; both parts keep the order of the names.
     rows.sort_by_key(|row| row.saved.is_empty());
     let matching = rows.iter().filter(|row| row.found).count();
+    let count = format!("{matching} of {}", rows.len());
+    // A name that this module does not have stays in the file.
+    let place = |row: &Row| marked.iter().position(|name| *name == row.name);
+    let (mut favorites, rows): (Vec<_>, Vec<_>) =
+        rows.into_iter().partition(|row| place(row).is_some());
+    favorites.sort_by_key(place);
+    for row in &mut favorites {
+        row.favorite = true;
+    }
     page(
         StatusCode::OK,
         &Host {
             nav: nav(found, None, false),
             notes: notes.collect(),
             limits,
-            count: format!("{matching} of {}", rows.len()),
+            count,
+            favorites,
             rows,
+            starring,
             search,
             denied: change.err(),
             risk: PARAMETER_RISK,

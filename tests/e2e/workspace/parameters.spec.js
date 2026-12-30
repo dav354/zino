@@ -140,3 +140,27 @@ test("a field goes back, stays or is refused, and nothing moves", async ({
   await draft(page).getByRole("button", { name: "Discard" }).click();
   await expect(draft(page)).toHaveCount(0);
 });
+
+test("a star moves a parameter into the block above and keeps the search", async ({
+  page,
+}) => {
+  await page.goto("/host");
+  const favorites = page.locator('[data-section="favorites"] tbody tr');
+  await expect(favorites).toHaveCount(0);
+  const search = page.getByRole("searchbox", { name: "Search" });
+  await search.fill("zfs_txg_timeout");
+  const star = page.getByRole("button", { name: "Favorite zfs_txg_timeout" });
+  await star.click();
+  await expect(favorites).toHaveCount(1);
+  await expect(favorites).toHaveAttribute("data-parameter", "zfs_txg_timeout");
+  await expect(star).toHaveAttribute("aria-pressed", "true");
+  await expect(star).toBeFocused();
+  await expect(search).toHaveValue("zfs_txg_timeout");
+  // The search finds rows of both blocks.
+  await search.fill("no such parameter");
+  await expect(favorites).toBeHidden();
+  await search.fill("");
+  await expect(favorites).toBeVisible();
+  await star.click();
+  await expect(favorites).toHaveCount(0);
+});

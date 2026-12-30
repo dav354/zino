@@ -36,16 +36,18 @@ use crate::workflow::accounts::Accounts;
 use crate::workflow::datasets::Pending;
 use crate::workflow::maintenance::Plan;
 use crate::workflow::plans::Plans;
+use crate::workflow::settings::{Homes, Store};
 use crate::workflow::shares::Draft;
 use crate::workflow::temperature::Temperatures;
 use crate::workflow::{self, Problem};
 use api::{api_history, api_inventory, api_pools, api_schedules, api_tasks, api_temperatures};
 use pages::{
     accounts_page, dashboard, dataset_page, disk_page, history_page, host_page, pool_page,
-    schedules_page, settings_page, shares_page, snapshot_page, tasks,
+    schedules_page, shares_page, snapshot_page, tasks,
 };
 use zino_core::accounts::{Person, Role};
 use zino_core::change::Job;
+use zino_core::config::Settings;
 use zino_core::dataset::{observe_dependencies, observe_snapshots};
 use zino_core::discovery::{Discovery, Memory, Vdev, discover};
 use zino_core::parameter;
@@ -74,6 +76,7 @@ mod pages;
 pub(crate) mod parameters;
 mod schedules;
 mod selftests;
+mod settings;
 mod shares;
 mod stream;
 
@@ -172,6 +175,7 @@ pub struct App<R, V> {
     sign_in: OnceLock<PathBuf>,
     /// The helper socket; set only when `serve` runs without `--read-only`.
     writes: OnceLock<PathBuf>,
+    settings: OnceLock<Store>,
     plans: Plans<Plan>,
     /// Reviewed dataset changes, kept apart so neither apply route can take the other's plan.
     changes: Plans<Pending>,
@@ -253,6 +257,7 @@ impl<R: Runner, V: Verifier> App<R, V> {
             temperatures: Temperatures::default(),
             sign_in: OnceLock::new(),
             writes: OnceLock::new(),
+            settings: OnceLock::new(),
             plans: Plans::new(),
             changes: Plans::new(),
             share_plans: Plans::new(),
@@ -301,6 +306,25 @@ impl<R: Runner, V: Verifier> App<R, V> {
     /// Let the helper at `socket` verify Linux accounts instead of only the own one (ADR 0049).
     pub fn sign_in_through(&self, socket: PathBuf) {
         let _ = self.sign_in.set(socket);
+    }
+
+    /// Where the settings of Zino are. `home` is that of this account; without it the helper
+    /// opens the one of each person.
+    pub fn configure(&self, host: PathBuf, home: Option<PathBuf>) {
+        let homes = match (home, self.sign_in.get()) {
+            (Some(home), _) => Homes::Own(home),
+            (None, Some(socket)) => Homes::Helper(socket.clone()),
+            (None, None) => return,
+        };
+        let _ = self.settings.set(Store::new(host, homes));
+    }
+
+    fn settings(&self) -> &Store {
+        self.settings.get_or_init(Store::default)
+    }
+
+    fn look_of_nobody(&self) -> view::Look {
+        view::Look::from(&self.settings().defaults())
     }
 
     /// The state of the host. A disk that does not answer delays a page only until [`PATIENCE`]
@@ -660,7 +684,8 @@ pub fn router<R: Runner, V: Verifier>(app: Arc<App<R, V>>) -> Router {
     let known = Arc::new((app.port, app.origin.get().cloned()));
     let routes = Router::new()
         .route("/", get(dashboard::<R, V>))
-        .route("/settings", get(settings_page::<R, V>))
+        .route("/settings", get(settings::settings_page::<R, V>))
+        .route("/settings/change", post(settings::change::<R, V>))
         .route("/schedules", get(schedules_page::<R, V>))
         .route(
             "/schedules/timer",
@@ -687,6 +712,7 @@ pub fn router<R: Runner, V: Verifier>(app: Arc<App<R, V>>) -> Router {
             "/host/change",
             get(parameters::form::<R, V>).post(parameters::save::<R, V>),
         )
+        .route("/host/favorite", post(settings::mark::<R, V>))
         .route("/host/review", post(parameters::review::<R, V>))
         .route("/host/remove", post(parameters::remove::<R, V>))
         .route("/host/discard", post(parameters::discard::<R, V>))
@@ -817,6 +843,10 @@ pub fn router<R: Runner, V: Verifier>(app: Arc<App<R, V>>) -> Router {
             get(stream::api_metric_history::<R, V>),
         )
         .merge(assets::routes())
+        .layer(middleware::from_fn_with_state(
+            app.clone(),
+            settings::prepare::<R, V>,
+        ))
         .with_state(app);
     routes
         .layer(middleware::from_fn(read_body))
@@ -920,7 +950,8 @@ fn restores_history(headers: &HeaderMap) -> bool {
 fn sign_in(headers: &HeaderMap) -> Response {
     match shape(headers) {
         Shape::Page if !restores_history(headers) => Redirect::to("/login").into_response(),
-        shape => view::expired(shape),
+        // HTMX takes only the workspace out of a whole page.
+        shape => view::expired(shape, view::Look::from(&Settings::default())),
     }
 }
 
@@ -956,6 +987,7 @@ impl<R: Runner, V: Verifier> App<R, V> {
             user: visit.name(),
             viewer,
             shape: visit.shape,
+            look: view::Look::from(&self.settings().last(visit.name())),
             drafts: [
                 (self.draft.len(), "shares", "shares", "/shares"),
                 (self.nfsd.len(), "nfs", "the NFS server", "/shares/nfs"),
