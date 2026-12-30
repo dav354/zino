@@ -313,11 +313,11 @@ test("properties change together in one dialog with a live command", async ({
   const dialog = page.getByRole("dialog");
   const media = "demo-media/exchange";
   await page.goto(`/datasets/${media}`);
-  // The whole row opens the form.
+  // A double click anywhere on the row opens the form, a single one does not.
   await page
     .locator('tr[data-property="atime"] td')
     .nth(2)
-    .click({ force: true });
+    .dblclick();
   const live = dialog.locator("[data-live-command]");
   await dialog.locator('[name="value"]').selectOption("off");
   await expect(dialog.locator('[name="action"][value="set"]')).toBeChecked();

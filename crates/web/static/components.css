@@ -1388,17 +1388,6 @@ table:is([data-section="pools"], [data-section="topology"]) {
     }
   }
 }
-/* A property row opens its form anywhere, not only on the name. */
-tr:has(.edit) {
-  position: relative;
-  cursor: pointer;
-}
-.edit::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-}
-
 /* The exclusive ways to change one property */
 .fields label.way,
 .way > label:first-child {

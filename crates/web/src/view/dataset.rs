@@ -272,6 +272,8 @@ struct DatasetPage<'a> {
     state: State,
     space: Space,
     facts: Vec<Fact>,
+    /// Whether any of them can change.
+    editable: bool,
     children: Vec<ChildRow>,
     /// The work that runs on its files, by ID, and how far it is.
     job: Option<(u64, &'static str)>,
@@ -673,6 +675,7 @@ pub(crate) fn dataset(
         more,
         state,
         space: Space::new(dataset, dependencies),
+        editable: facts.iter().any(|fact| fact.edit.is_some()),
         facts,
         children: datasets
             .data

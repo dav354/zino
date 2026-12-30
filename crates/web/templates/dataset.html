@@ -82,6 +82,9 @@ properties_note %}
           <th>Property</th>
           <th>Value</th>
           <th>Source</th>
+          {% if editable %}
+          <th data-unsorted><span class="visually-hidden">Actions</span></th>
+          {% endif %}
         </tr>
       </thead>
       <tbody>
