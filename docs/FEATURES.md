@@ -54,7 +54,7 @@ Extends [ADR 0007](decisions/0007-git-configuration-history.md).
 - `auth recovery` needs an authorized local administrator, expires and leaves an audit entry. It is no automatic fallback to PAM.
 - Presets: Minimal, Home NAS, Proxmox Storage, SOHO, Observability, Existing Server and Air-gapped.
 
-Configuration under consideration: `/etc/zino/config.toml`, ordered overrides in `config.d/`, then `themes/`, `notifications.d/`, `templates/` and `secrets/`, which is never exported. Define precedence, schema validation and what can reload before relying on overrides.
+[Two files](decisions/0052-configuration-files.md) are decided for the settings of Zino. Under consideration beside them: ordered overrides in `config.d/`, then `themes/`, `notifications.d/`, `templates/` and `secrets/`, which is never exported.
 
 ### Configurator
 

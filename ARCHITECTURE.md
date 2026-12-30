@@ -184,3 +184,4 @@ A missing number was merged into another record: 0020 into 0037, 0027 into 0045,
 | [0049](docs/decisions/0049-service-account-and-grants.md)      | Accepted | Helper verifies Linux accounts, grants in one file      |
 | [0050](docs/decisions/0050-loopback-listener.md)               | Accepted | Loopback port from systemd, HTTPS by a proxy            |
 | [0051](docs/decisions/0051-module-parameters.md)               | Accepted | Module parameters and the boot image                    |
+| [0052](docs/decisions/0052-configuration-files.md)             | Accepted | Settings of Zino in two TOML files                      |
