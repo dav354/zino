@@ -3,12 +3,10 @@
 use std::path::Path;
 
 use super::{Change, Problem};
-use crate::messages::{self, Kind};
 use crate::preview::{Refusal, Refused, read_failed, refuse};
 use zino_core::change::Passphrase;
 use zino_core::dataset;
 use zino_core::query::Runner;
-use zino_core::reason::Reason;
 use zino_core::schedule::policy::{self, Policy};
 use zino_core::schedule::snapshots::{self, QUERY, Readings, SnapshotPlan, State};
 use zino_helper::{Payload, ScheduleOp, ScheduleRequest};
@@ -26,7 +24,7 @@ pub(crate) fn refusal(refused: snapshots::Refused) -> Refusal {
         ),
         snapshots::Refused::Foreign => (
             Refused::Conflict,
-            messages::reason(Reason::ForeignFile, Kind::Schedules).replace(" Nothing ran.", ""),
+            "Zino's file with the policies or one of its units was changed by hand, so Zino leaves it alone. Undo that change first, or move the policy to /etc/sanoid/sanoid.conf.".to_owned(),
         ),
         snapshots::Refused::Policy(policy::Refused::Name) => (Refused::Invalid, NAME.to_owned()),
         snapshots::Refused::Policy(policy::Refused::Overlap(other)) => (

@@ -1,8 +1,8 @@
 //! Zino's file with the policies for sanoid (ADR 0032).
 
-use std::fs::{self, DirBuilder};
+use std::fs::{self, DirBuilder, Permissions};
 use std::io;
-use std::os::unix::fs::DirBuilderExt;
+use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::Path;
 
 use super::shares;
@@ -48,15 +48,62 @@ pub(super) async fn accepted(base: &Path, text: String) -> bool {
 
 /// Replace the file in one step. Without policies its directory goes too, if nothing else is there.
 pub(super) async fn replace(path: &'static Path, text: Option<String>) -> bool {
-    let replace = move || {
-        shares::replace(path, text.as_deref())?;
-        let Some(dir) = path.parent().filter(|_| text.is_none()) else {
-            return Ok(());
-        };
-        match fs::remove_dir(dir) {
-            Err(error) if error.kind() == io::ErrorKind::DirectoryNotEmpty => Ok(()),
-            other => other,
-        }
-    };
+    let replace = move || replace_now(path, text.as_deref());
     matches!(tokio::task::spawn_blocking(replace).await, Ok(Ok(())))
+}
+
+fn replace_now(path: &Path, text: Option<&str>) -> io::Result<()> {
+    let dir = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
+    // Debian's package of sanoid has no directory for its configuration.
+    if let (Some(above), Some(_)) = (dir.parent(), text) {
+        match DirBuilder::new().mode(0o755).create(above) {
+            Ok(()) => fs::set_permissions(above, Permissions::from_mode(0o755))?,
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error),
+        }
+    }
+    if text.is_none() && !dir.try_exists()? {
+        return Ok(());
+    }
+    shares::replace(path, text)?;
+    if text.is_some() {
+        return Ok(());
+    }
+    match fs::remove_dir(dir) {
+        Err(error) if error.kind() == io::ErrorKind::DirectoryNotEmpty => Ok(()),
+        other => other,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_file_comes_with_its_directories_and_leaves_only_what_is_foreign() {
+        let base = std::env::temp_dir().join(format!("zino-policies-{}", std::process::id()));
+        fs::create_dir(&base).unwrap();
+        let path = base.join("sanoid/zino/sanoid.conf");
+        let dir = path.parent().unwrap();
+
+        // Nothing to remove creates nothing.
+        replace_now(&path, None).unwrap();
+        assert!(!base.join("sanoid").exists());
+
+        replace_now(&path, Some("first")).unwrap();
+        replace_now(&path, Some("second")).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "second");
+        for made in [dir, dir.parent().unwrap()] {
+            let mode = fs::metadata(made).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o755);
+        }
+
+        fs::write(dir.join("notes"), "").unwrap();
+        replace_now(&path, None).unwrap();
+        assert!(!path.exists() && dir.join("notes").exists());
+        fs::remove_file(dir.join("notes")).unwrap();
+        replace_now(&path, None).unwrap();
+        assert!(!dir.exists() && dir.parent().unwrap().exists());
+        fs::remove_dir_all(base).unwrap();
+    }
 }
