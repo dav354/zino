@@ -11,7 +11,7 @@ use crate::acl::Permissions;
 use crate::calendar::Calendar;
 use crate::parameter::ModuleFiles;
 use crate::schedule::timer::Own;
-use crate::schedule::{self, selftest};
+use crate::schedule::{self, selftest, snapshots};
 use crate::share::{Files, Servers};
 use crate::task::{self, Entry};
 use crate::zpool::{Capture, PoolSummary, ReadError, parse_pools};
@@ -32,6 +32,8 @@ pub const GROUPADD: &str = "/usr/sbin/groupadd";
 pub const GPASSWD: &str = "/usr/bin/gpasswd";
 const PDBEDIT: &str = "/usr/bin/pdbedit";
 pub const TESTPARM: &str = "/usr/bin/testparm";
+/// Its own configuration is [`crate::schedule::SANOID`].
+pub const SANOID: &str = "/usr/sbin/sanoid";
 pub const SYSTEMCTL: &str = "/usr/bin/systemctl";
 const SYSTEMD_ANALYZE: &str = "/usr/bin/systemd-analyze";
 const JOURNALCTL: &str = "/usr/bin/journalctl";
@@ -127,6 +129,8 @@ pub enum Query {
     PoolTimers([String; 4]),
     /// These timers, and every loaded unit for the self-tests of disks.
     SelfTestUnits(Vec<String>),
+    /// The service and timer that take and delete snapshots by the policies of Zino.
+    SnapshotUnits,
     /// The last and next run of every timer. `systemctl show` prints these only as text.
     ScheduleTimes,
     /// The properties that control the cron jobs of Debian and `zfs-auto-snapshot`.
@@ -203,6 +207,7 @@ impl Query {
             | Self::ScheduleUnits
             | Self::PoolTimers(_)
             | Self::SelfTestUnits(_)
+            | Self::SnapshotUnits
             | Self::ScheduleTimes => SYSTEMCTL,
             Self::Calendar(_) | Self::CalendarAhead(_) | Self::CalendarSince { .. } => {
                 SYSTEMD_ANALYZE
@@ -394,6 +399,14 @@ impl Query {
                     .chain(timers.iter().map(String::as_str))
                     .collect();
             }
+            Self::SnapshotUnits => &[
+                "show",
+                "--no-pager",
+                "--property=Id,LoadState,ActiveState,UnitFileState,FragmentPath,NeedDaemonReload",
+                "--",
+                "zino-snapshots.timer",
+                "zino-snapshots.service",
+            ],
             Self::ScheduleTimes => &["list-timers", "--all", "--no-pager", "--output=json"],
             Self::ScheduleProperties => &[
                 "get",
@@ -494,6 +507,10 @@ pub trait Runner: Send + Sync + 'static {
     fn self_tests(&self, _paths: Vec<String>) -> impl Future<Output = selftest::Host> + Send {
         std::future::ready(selftest::Host::empty())
     }
+    /// Zino's file for sanoid, and the units that run it.
+    fn snapshots(&self) -> impl Future<Output = snapshots::Host> + Send {
+        std::future::ready(snapshots::Host::empty())
+    }
     /// When systemd last had this timer on, from the stamp that it keeps; `None` without one.
     fn timer_used(
         &self,
@@ -540,6 +557,9 @@ impl<T: Runner> Runner for std::sync::Arc<T> {
     }
     fn self_tests(&self, paths: Vec<String>) -> impl Future<Output = selftest::Host> + Send {
         (**self).self_tests(paths)
+    }
+    fn snapshots(&self) -> impl Future<Output = snapshots::Host> + Send {
+        (**self).snapshots()
     }
     fn timer_used(
         &self,

@@ -21,6 +21,7 @@ pub mod policy;
 mod sanoid;
 pub mod selftest;
 mod smartd;
+pub mod snapshots;
 pub mod timer;
 
 pub const CRON: &str = "/etc/cron.d/zfsutils-linux";

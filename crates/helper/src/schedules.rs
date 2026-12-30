@@ -1,17 +1,21 @@
-//! Timers for scrub, TRIM and self-tests, version 7 of the protocol (ADR 0006).
+//! Timers for scrub, TRIM, self-tests and snapshots, version 7 of the protocol (ADR 0006).
 
 use std::io;
 
 use tokio::time::Instant;
 
 use super::datasets::Caller;
+use super::grants::resolve;
 use super::lock::blocking;
 use super::parameters::BUDGET;
 use super::shares::Failure;
 use super::{Grants, Payload, Reason, Response, Root, ScheduleOp, ScheduleRequest, Writing};
 use zino_core::calendar::{self, Calendar, Dates};
-use zino_core::query::{Query, SYSTEMCTL};
+use zino_core::change::in_subtree;
+use zino_core::query::{Query, SANOID, SYSTEMCTL};
+use zino_core::schedule::policy::Policies;
 use zino_core::schedule::selftest::{self, Disk, FileState, Members, OwnFile, SelfTestPlan, Test};
+use zino_core::schedule::snapshots::{self, SnapshotPlan};
 use zino_core::schedule::timer::{
     self, Found, JOBS, Own, Readings, Refused, Step, TimerPlan, Wanted, query,
 };
@@ -306,6 +310,157 @@ async fn switch_off(
     }
 }
 
+async fn read_snapshots(root: &impl Root) -> snapshots::Readings {
+    snapshots::Readings {
+        host: root.snapshots().await,
+        units: root.read(snapshots::QUERY).await,
+    }
+}
+
+/// Retention destroys snapshots, so a policy needs the grant of its dataset too. One that only
+/// goes needs no dataset any more: the name is enough.
+async fn granted(root: &impl Root, grants: &Grants, plan: &SnapshotPlan) -> Result<(), Reason> {
+    let mut outside = Reason::NotGranted;
+    for named in grants.datasets() {
+        if !in_subtree(&plan.dataset, named.name()) {
+            continue;
+        }
+        let Some(policy) = &plan.after else {
+            return Ok(());
+        };
+        if let Err(reason) = named.check(root).await {
+            outside = reason;
+            continue;
+        }
+        let dataset = resolve(root, &plan.dataset).await;
+        let dataset = dataset.map_err(|_| Reason::Stale)?;
+        return match dataset.guid == policy.guid.to_string() {
+            true => Ok(()),
+            false => Err(Reason::Stale),
+        };
+    }
+    Err(outside)
+}
+
+/// Give the units of the snapshots these texts, or remove them.
+async fn write_units(root: &impl Root, files: &[(usize, FileState)]) -> bool {
+    let mut written = true;
+    for (index, state) in files {
+        let unit = &snapshots::UNITS[*index];
+        written &= root.replace_unit(unit, unit.text(*state)).await;
+    }
+    written
+}
+
+fn file_text(policies: &Policies) -> Option<String> {
+    (!policies.is_empty()).then(|| policies.text())
+}
+
+async fn snapshot_policy(
+    root: &impl Root,
+    grants: &Grants,
+    plan: &SnapshotPlan,
+    caller: Caller<'_>,
+) -> Result<(), Failure> {
+    granted(root, grants, plan).await?;
+    let lock = caller.ready()?;
+    // Read under the lock: another policy in the same file must not get lost.
+    let before = read_snapshots(root).await.state();
+    let before = before.map_err(|_| Reason::StatusFailed)?;
+    match SnapshotPlan::inspect(&before, &plan.dataset, plan.after.clone()) {
+        Ok(current) if current == *plan => {}
+        Err(snapshots::Refused::Foreign) => return Err(Reason::ForeignFile.into()),
+        Ok(_) | Err(_) => return Err(Reason::Stale.into()),
+    }
+    let former = before.policies.clone().ok_or(Reason::ForeignFile)?;
+    let policies = plan.policies(&before).ok_or(Reason::Stale)?;
+    let started = Instant::now();
+    if plan.last {
+        return end_snapshots(root, plan, lock, started).await;
+    }
+    if before.sanoid && !root.try_policies(policies.text()).await {
+        return Err(Failure {
+            reason: Reason::ScheduleRefused,
+            refused: vec![format!("{SANOID} --readonly")],
+        });
+    }
+
+    let writes = plan.writes();
+    let mut done = started.elapsed() < BUDGET
+        && write_units(root, &writes).await
+        && root.replace_policies(file_text(&policies)).await
+        && (!plan.reloads() || reload(root, lock).await);
+    if done && !(plan.timer.enabled && plan.timer.active) {
+        done = read_snapshots(root).await.loaded()
+            && started.elapsed() < BUDGET
+            && root.systemctl(SnapshotPlan::switch(true), lock).await;
+    }
+    let now = read_snapshots(root).await.state();
+    let as_wanted =
+        now.is_ok_and(|now| now.policies.as_ref() == Some(&policies) && plan.switched(now.timer));
+    if done && as_wanted {
+        return Ok(());
+    }
+
+    // The policies first: nothing may be deleted by a rule that was not accepted.
+    root.replace_policies(file_text(&former)).await;
+    if !plan.timer.enabled && !plan.timer.active {
+        root.systemctl(SnapshotPlan::switch(false), lock).await;
+    }
+    let units = writes.iter().map(|(index, _)| (*index, plan.files[*index]));
+    let units: Vec<_> = units.collect();
+    write_units(root, &units).await;
+    if plan.reloads() {
+        reload(root, lock).await;
+    }
+    let now = read_snapshots(root).await.state();
+    Err(match now.is_ok_and(|now| now == before) {
+        true => Reason::ScheduleRefused,
+        false => Reason::ScheduleUnfinished,
+    }
+    .into())
+}
+
+/// The timer goes first, so that nothing runs without its files. Wherever this stops, the same
+/// request finishes the rest.
+async fn end_snapshots(
+    root: &impl Root,
+    plan: &SnapshotPlan,
+    lock: &Writing,
+    started: Instant,
+) -> Result<(), Failure> {
+    let unfinished = || Failure {
+        reason: Reason::ScheduleUnfinished,
+        refused: plan.commands(),
+    };
+    if plan.timer.enabled || plan.timer.active {
+        root.systemctl(SnapshotPlan::switch(false), lock).await;
+        let now = read_snapshots(root).await.state();
+        if now.is_ok_and(|now| now.timer.enabled || now.timer.active) || started.elapsed() >= BUDGET
+        {
+            return Err(unfinished());
+        }
+    }
+    if plan.timer.failed {
+        root.systemctl(SnapshotPlan::forget(), lock).await;
+    }
+    let writes = plan.writes();
+    root.replace_policies(None).await;
+    write_units(root, &writes).await;
+    if plan.reloads() {
+        reload(root, lock).await;
+    }
+    let now = read_snapshots(root).await.state();
+    let ended = now.is_ok_and(|now| {
+        let empty = now.policies.as_ref().is_some_and(Policies::is_empty);
+        let gone = writes
+            .iter()
+            .all(|(index, _)| now.files[*index] == FileState::Absent);
+        empty && gone && plan.switched(now.timer)
+    });
+    ended.then_some(()).ok_or_else(unfinished)
+}
+
 pub(super) async fn schedules(
     root: &impl Root,
     read_only: bool,
@@ -323,5 +478,6 @@ pub(super) async fn schedules(
         ScheduleOp::MayChange => Response::done(Payload::None),
         ScheduleOp::Timer(plan) => change(root, &plan, caller).await.into(),
         ScheduleOp::SelfTests(plan) => self_tests(root, &plan, caller).await.into(),
+        ScheduleOp::Snapshots(plan) => snapshot_policy(root, grants, &plan, caller).await.into(),
     }
 }

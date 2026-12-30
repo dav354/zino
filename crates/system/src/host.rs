@@ -22,7 +22,7 @@ use zino_core::change::Owner;
 use zino_core::parameter::{self, ModuleFiles, Value};
 use zino_core::query::{self, JOURNAL_FIELDS, Query, Run, Runner};
 use zino_core::schedule::timer::{self, Own};
-use zino_core::schedule::{self, selftest};
+use zino_core::schedule::{self, selftest, snapshots};
 use zino_core::share::{self, Files, NfsClient, NfsServer, NfsSettings, Servers};
 use zino_core::zpool::ReadError;
 
@@ -175,6 +175,19 @@ impl Runner for OpenZfs {
     async fn self_tests(&self, paths: Vec<String>) -> selftest::Host {
         let read = tokio::task::spawn_blocking(move || self_tests(paths));
         read.await.unwrap_or_else(|_| selftest::Host::unread())
+    }
+
+    async fn snapshots(&self) -> snapshots::Host {
+        let read = tokio::task::spawn_blocking(|| {
+            let config = present_file(Path::new(snapshots::CONFIG));
+            let units = snapshots::UNITS.iter().filter_map(there);
+            snapshots::Host {
+                sanoid: Path::new(query::SANOID).exists(),
+                config: config.transpose(),
+                units: units.collect(),
+            }
+        });
+        read.await.unwrap_or_else(|_| snapshots::Host::unread())
     }
 
     async fn timer_used(&self, timer: String) -> Result<Option<u64>, ReadError> {
@@ -496,19 +509,23 @@ fn spawn_error(error: &io::Error) -> ReadError {
     }
 }
 
+/// A file that Zino may have written, if it is there. Blocking.
+fn present_file(path: &Path) -> Option<Result<String, ReadError>> {
+    match std::fs::symlink_metadata(path) {
+        Ok(found) if found.is_file() => Some(text(path)),
+        // Somebody's link or directory. Zino writes neither, so it counts as changed.
+        Ok(_) => Some(Ok(String::new())),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => Some(Err(unreadable(error))),
+    }
+}
+
+fn there(unit: &selftest::UnitFile) -> Option<(&'static str, Result<String, ReadError>)> {
+    Some((unit.name, present_file(Path::new(unit.path))?))
+}
+
 /// Blocking.
 fn self_tests(paths: Vec<String>) -> selftest::Host {
-    let there = |unit: &selftest::UnitFile| {
-        let path = Path::new(unit.path);
-        let found = match std::fs::symlink_metadata(path) {
-            Ok(found) if found.is_file() => text(path),
-            // Somebody's link or directory. Zino writes neither, so it counts as changed.
-            Ok(_) => Ok(String::new()),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return None,
-            Err(error) => Err(unreadable(error)),
-        };
-        Some((unit.name, found))
-    };
     let node = |path: String| Some((path.clone(), Device::find(&path)?.name));
     selftest::Host {
         units: selftest::UNITS.iter().flatten().filter_map(there).collect(),

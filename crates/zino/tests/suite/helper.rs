@@ -7,6 +7,7 @@ mod mountpoint;
 mod nfsd;
 mod parameters;
 mod people;
+mod policies;
 mod property;
 mod reply;
 mod samba;

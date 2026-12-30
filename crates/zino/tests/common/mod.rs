@@ -9,6 +9,7 @@ pub mod people;
 pub mod router;
 pub mod samba;
 pub mod selftests;
+pub mod snapshots;
 pub mod timers;
 
 use std::collections::{BTreeMap, HashMap};

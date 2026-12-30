@@ -134,7 +134,7 @@ pub enum FileState {
 }
 
 impl UnitFile {
-    fn state(&self, found: Option<&str>) -> FileState {
+    pub(super) fn state(&self, found: Option<&str>) -> FileState {
         let Some(found) = found else {
             return FileState::Absent;
         };

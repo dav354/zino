@@ -21,6 +21,7 @@ mod lock;
 mod maintenance;
 mod parameters;
 mod permissions;
+mod policies;
 mod protocol;
 mod reply;
 mod schedules;
@@ -67,7 +68,7 @@ use zino_core::parameter::{self, ModuleFiles};
 use zino_core::query::{self, Query, Run, Runner};
 use zino_core::reason::Reason;
 use zino_core::schedule::selftest::{self, UnitFile};
-use zino_core::schedule::{self, timer};
+use zino_core::schedule::{self, snapshots, timer};
 use zino_core::share::{self, Files, NfsServer};
 use zino_core::zpool::ReadError;
 use zino_system::host::{self, OpenZfs};
@@ -176,6 +177,18 @@ pub trait Root: Send + Sync + 'static {
         _unit: &'static UnitFile,
         _text: Option<&'static str>,
     ) -> impl Future<Output = bool> + Send {
+        std::future::ready(false)
+    }
+    /// Zino's file for sanoid, and the units that run it.
+    fn snapshots(&self) -> impl Future<Output = snapshots::Host> + Send {
+        std::future::ready(snapshots::Host::empty())
+    }
+    /// Let sanoid read these policies and say what it would do. It changes nothing.
+    fn try_policies(&self, _text: String) -> impl Future<Output = bool> + Send {
+        std::future::ready(false)
+    }
+    /// Replace Zino's file for sanoid, or remove it with its directory.
+    fn replace_policies(&self, _text: Option<String>) -> impl Future<Output = bool> + Send {
         std::future::ready(false)
     }
     /// The directory of the units with Zino's files for timers.
@@ -341,6 +354,18 @@ impl Root for System {
 
     async fn replace_unit(&self, unit: &'static UnitFile, text: Option<&'static str>) -> bool {
         replace(unit.path, text.map(str::to_owned)).await
+    }
+
+    async fn snapshots(&self) -> snapshots::Host {
+        OpenZfs.snapshots().await
+    }
+
+    async fn try_policies(&self, text: String) -> bool {
+        policies::accepted(Path::new(SOCKET_DIR), text).await
+    }
+
+    async fn replace_policies(&self, text: Option<String>) -> bool {
+        policies::replace(Path::new(snapshots::CONFIG), text).await
     }
 
     fn timer_files(&self) -> io::Result<TimerFiles> {

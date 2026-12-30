@@ -13,6 +13,7 @@ use super::exports::Exports;
 use super::module::Module;
 use super::samba::{INCLUDING, Samba};
 use super::selftests::SelfTests;
+use super::snapshots::Snapshots;
 use super::timers::{Outcome, Timers};
 use super::{ok, stage};
 use zino_core::acl::Permissions;
@@ -80,6 +81,7 @@ pub struct Fake {
     pub module: Mutex<Option<Module>>,
     pub timers: Mutex<Option<Timers>>,
     pub self_tests: Mutex<SelfTests>,
+    pub snapshots: Mutex<Option<Snapshots>>,
 }
 
 impl Fake {
@@ -120,6 +122,7 @@ impl Fake {
             module: Mutex::default(),
             timers: Mutex::default(),
             self_tests: Mutex::default(),
+            snapshots: Mutex::default(),
         }
     }
 
@@ -240,11 +243,41 @@ impl Root for Fake {
     }
 
     async fn replace_unit(&self, unit: &'static UnitFile, text: Option<&'static str>) -> bool {
-        self.self_tests.lock().unwrap().replace(unit.name, text)
+        match self.snapshots.lock().unwrap().as_mut() {
+            Some(snapshots) => snapshots.replace_unit(unit.name, text),
+            None => self.self_tests.lock().unwrap().replace(unit.name, text),
+        }
+    }
+
+    async fn snapshots(&self) -> zino_core::schedule::snapshots::Host {
+        let snapshots = self.snapshots.lock().unwrap();
+        let host = snapshots.as_ref().map(Snapshots::host);
+        host.unwrap_or_else(zino_core::schedule::snapshots::Host::empty)
+    }
+
+    async fn try_policies(&self, text: String) -> bool {
+        self.snapshots
+            .lock()
+            .unwrap()
+            .as_mut()
+            .unwrap()
+            .accept(text)
+    }
+
+    async fn replace_policies(&self, text: Option<String>) -> bool {
+        self.snapshots
+            .lock()
+            .unwrap()
+            .as_mut()
+            .unwrap()
+            .replace(text)
     }
 
     async fn systemctl(&self, args: Vec<String>, _: &Writing) -> bool {
         self.commands.lock().unwrap().push(args.clone());
+        if let Some(snapshots) = self.snapshots.lock().unwrap().as_mut() {
+            return snapshots.run(&args);
+        }
         if self.timers.lock().unwrap().is_none() {
             return self.self_tests.lock().unwrap().run(&args).unwrap();
         }
@@ -467,6 +500,10 @@ impl Root for Fake {
         }
         if let Some(run) = super::timers::calendar(&query) {
             return run;
+        }
+        if query == Query::SnapshotUnits {
+            let snapshots = self.snapshots.lock().unwrap();
+            return ok(snapshots.clone().unwrap_or_default().units().as_bytes());
         }
         if let Query::SelfTestUnits(timers) = &query {
             let shown = self.self_tests.lock().unwrap().units(timers);

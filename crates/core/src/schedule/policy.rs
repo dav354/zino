@@ -10,9 +10,9 @@ use super::DAY;
 use crate::change::in_subtree;
 
 /// The letter, sanoid's setting, one and many of them, and the seconds that one covers for sanoid.
-type Kind = (char, &'static str, &'static str, &'static str, u64);
+pub(super) type Kind = (char, &'static str, &'static str, &'static str, u64);
 
-const KINDS: [Kind; 5] = [
+pub(super) const KINDS: [Kind; 5] = [
     ('h', "hourly", "hour", "hours", 60 * 60),
     ('d', "daily", "day", "days", DAY),
     ('w', "weekly", "week", "weeks", 7 * DAY),

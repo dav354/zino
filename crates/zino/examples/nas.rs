@@ -28,6 +28,9 @@ mod samba;
 #[path = "../tests/common/selftests.rs"]
 mod selftests;
 #[allow(dead_code, reason = "Only the socket tests change them.")]
+#[path = "../tests/common/snapshots.rs"]
+mod snapshots;
+#[allow(dead_code, reason = "Only the socket tests change them.")]
 #[path = "../tests/common/timers.rs"]
 mod timers;
 

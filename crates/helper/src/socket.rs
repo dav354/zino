@@ -29,6 +29,7 @@ use super::{
 use zino_core::change::{FileAction, PropertyAction};
 use zino_core::dataset::valid_name;
 use zino_core::maintenance::{Op, valid_pool_name};
+use zino_core::schedule::policy::valid_dataset;
 use zino_core::schedule::selftest::{Whose, valid_disk_name};
 use zino_core::schedule::timer::Wanted;
 
@@ -366,6 +367,15 @@ fn describe(request: &Incoming) -> String {
                 };
                 let (pool, job) = (pool.unwrap_or("?"), plan.job.name());
                 format!("op=schedules.timer pool={pool} job={job} wanted={wanted}")
+            }
+            ScheduleOp::Snapshots(plan) => {
+                let dataset = Some(plan.dataset.as_str()).filter(|name| valid_dataset(name));
+                let keep = plan.after.as_ref().map(|policy| policy.keep.to_string());
+                let (dataset, keep) = (dataset.unwrap_or("?"), keep.unwrap_or("off".into()));
+                format!(
+                    "op=schedules.snapshots dataset={dataset} keep={}",
+                    keep.replace(' ', ",")
+                )
             }
             ScheduleOp::SelfTests(plan) => {
                 let whose = match &plan.whose {

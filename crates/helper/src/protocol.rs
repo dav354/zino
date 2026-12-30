@@ -16,6 +16,7 @@ use zino_core::maintenance::{Observed, Op};
 use zino_core::parameter::change::ParameterPlan;
 use zino_core::reason::Reason;
 use zino_core::schedule::selftest::SelfTestPlan;
+use zino_core::schedule::snapshots::SnapshotPlan;
 use zino_core::schedule::timer::TimerPlan;
 use zino_core::share::{
     AccountPlan, Connection, ExportPlan, NfsRestart, NfsServer, NfsSettingsPlan, SmbAccounts,
@@ -212,6 +213,8 @@ pub enum ScheduleOp {
     Timer(Box<TimerPlan>),
     /// Switch the self-tests for the disks of a pool, or of a disk that left it.
     SelfTests(Box<SelfTestPlan>),
+    /// Give a dataset a policy for snapshots, or take it away.
+    Snapshots(Box<SnapshotPlan>),
 }
 
 impl ScheduleRequest {
