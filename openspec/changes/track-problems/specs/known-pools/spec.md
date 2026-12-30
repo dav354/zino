@@ -7,7 +7,7 @@ The dashboard SHALL name every pool that was imported before and is not now, wit
 #### Scenario: One of three pools after a restart
 
 - **WHEN** the host starts and imports two of its three pools
-- **THEN** the dashboard names the third as not imported, with the time it was last seen and the command that lists importable pools
+- **THEN** the dashboard names the third as not imported, before every other problem, with the time it was last seen and the command that lists importable pools
 
 #### Scenario: Pools could not be read
 
@@ -37,6 +37,11 @@ An administrator SHALL be able to mark a missing pool as not always here, or to 
 
 - **WHEN** the operator marks a missing pool as not always here, then imports and exports it again
 - **THEN** no warning appears
+
+#### Scenario: Not hidden
+
+- **WHEN** a pool marked as not always here is absent
+- **THEN** the dashboard names it below the pools without a warning, and the operator can turn the warning on again
 
 #### Scenario: Viewer
 
@@ -70,6 +75,11 @@ No plan, grant or change SHALL depend on what Zino remembers. A missing, damaged
 
 - **WHEN** the file cannot be read at the start
 - **THEN** Zino starts with an empty memory, says so in the journal and replaces the file with the next save
+
+#### Scenario: Idle disks
+
+- **WHEN** Zino looks without an open page
+- **THEN** no disk of an idle pool is read or written
 
 #### Scenario: Full disk
 

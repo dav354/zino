@@ -82,7 +82,7 @@ The proxy must pass on the `Host` header unchanged. On a host with accounts you 
 
 Install a newer or older package the same way. Settings stay, and a native command that runs goes on. If a change is running, the update can wait up to a minute for it, and nobody can sign in meanwhile. While Zino copies or rewrites the files of a dataset, the package refuses to be updated or removed. After an update that broke off, install the package again: until then it can be that nobody can sign in, but nothing is lost.
 
-`apt remove zino` keeps the settings and the metric history, `apt purge zino` deletes both. Pools, datasets, shares and accounts stay as they are in either case, and so does the account `zino`, so that nobody else gets its number.
+`apt remove zino` keeps the settings, the metric history and the [memory of former pools and disks](decisions/0061-remember-what-was-here.md), `apt purge zino` deletes them. Pools, datasets, shares and accounts stay as they are in either case, and so does the account `zino`, so that nobody else gets its number.
 
 Timers for scrub and TRIM go on, because they belong to OpenZFS and systemd. `systemctl disable --now zfs-scrub-monthly@tank.timer` ends one. A pool that Zino took out of Debian's cron job stays out of it, also after an import on another host, until `zfs inherit org.debian:periodic-scrub tank`. For TRIM the property is `org.debian:periodic-trim`.
 

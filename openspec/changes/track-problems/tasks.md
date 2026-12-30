@@ -8,11 +8,11 @@ One pull request per section.
 
 ## 2. Pools and disks
 
-- [ ] 2.1 The file: format, limits, one-step replacement, damaged and foreign files. Share the code with the metric history.
-- [ ] 2.2 Record pools and members at the start, with each reading and once an hour. Check that the hourly reading wakes no sleeping disk.
-- [ ] 2.3 The line for a missing pool, **Not always here** and **Forget**, with roles.
-- [ ] 2.4 The remembered identity on the pool page and the page of a disk.
-- [ ] 2.5 Guest scenario: three pools, export one, restart, pull a disk, import again.
+- [x] 2.1 The file: format, limits, one-step replacement, damaged and foreign files. Share the code with the metric history.
+- [x] 2.2 Record pools and members at the start, with each reading and once an hour.
+- [x] 2.3 The line for a missing pool, **Not always here** and **Forget**, with roles.
+- [x] 2.4 The remembered identity on the pool page and the page of a disk.
+- [x] 2.5 Guest scenario `e2e-missing`: a pool exported while the service is off, a new GUID, a look that no idle disk notices, and a pulled disk.
 
 ## 3. Mute
 
@@ -21,4 +21,5 @@ One pull request per section.
 
 ## 4. Finish
 
-- [ ] 4.1 Name the file in the installation guide, record the evidence, reconcile the baseline specs and archive the change.
+- [x] 4.1 Name the file in the installation guide and the threat model.
+- [ ] 4.2 Record the evidence, reconcile the baseline specs and archive the change.

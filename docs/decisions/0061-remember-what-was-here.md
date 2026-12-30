@@ -10,6 +10,7 @@ Zino reads only what is there now. A host with three pools looks healthy after a
 
 - `serve` keeps one file, `/var/lib/zino/seen.json`: each pool by GUID with its name and when it was last seen, its members by VDEV GUID with model, serial number and size, and which warnings a person muted.
 - The file only adds a warning or a name to a page. No plan, no grant and no change reads it. Whatever the system says now wins.
+- Without an open page Zino looks at its start and once an hour, with `zpool list` and `zpool status` only. Listing datasets could read from sleeping disks.
 - Losing the file loses the memory and nothing else. It is written like the [metric history](0037-metric-history.md): replaced in one step, bounded in size, ignored with a line in the journal if damaged.
 - A run by hand writes no file and remembers only as long as it runs.
 
@@ -22,4 +23,4 @@ Zino reads only what is there now. A host with three pools looks healthy after a
 
 ## Consequences
 
-Zino cannot tell an exported pool from a lost one, because the search for importable pools needs root. It says that the pool is not imported and leaves the judgement to the operator. A pool that comes and goes, such as a backup on USB, warns until somebody says so once. The file holds serial numbers and is readable only by the account `zino`.
+Zino cannot tell an exported pool from a lost one, because the search for importable pools needs root. It says that the pool is not imported and leaves the judgement to the operator. A pool that comes and goes, such as a backup on USB, warns until somebody says so once. After a crash or a power cut, the time a pool was last seen can be up to an hour too early. The file holds serial numbers and is readable only by the account `zino`. A `serve` that was taken over could empty it, but could as well lie on the page.
