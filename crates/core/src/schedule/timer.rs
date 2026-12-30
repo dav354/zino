@@ -809,6 +809,27 @@ mod tests {
     }
 
     #[test]
+    fn a_schedule_describes_the_pool_only_if_nothing_else_works_on_it() {
+        let found = |timers, property| plan(Job::Scrub, Wanted::Off, timers, property).found;
+        let current = |timers, property| found(timers, property).current(Job::Scrub);
+        let (weekly, monthly) = (Interval::Weekly, Interval::Monthly);
+        assert_eq!(current([ON, OFF], "disable"), Some(every(weekly)));
+        assert_eq!(current([OFF, ON], "disable"), Some(every(monthly)));
+        assert_eq!(current([ON, ON], "disable"), None);
+        assert_eq!(current([ON, OFF], ""), None);
+        // Without the pool or without the job, cron does nothing.
+        for missing in [
+            (|found: &mut Found| found.guid = None) as fn(&mut Found),
+            |found| found.cron = None,
+        ] {
+            let mut found = found([OFF, OFF], "enable");
+            assert_eq!(found.by_cron(Job::Scrub), ByCron::Yes);
+            missing(&mut found);
+            assert_eq!(found.by_cron(Job::Scrub), ByCron::No);
+        }
+    }
+
+    #[test]
     fn cron_trims_a_pool_without_a_value_only_on_nvme() {
         let without = plan(Job::Trim, Wanted::Cron, [OFF, OFF], "").found;
         assert_eq!(without.by_cron(Job::Trim), ByCron::OnlyNvme);
@@ -878,6 +899,27 @@ mod tests {
         assert!(on.done(&own, &set));
         assert_eq!(at(set.clone(), &saturday).steps(), []);
         assert_eq!(set.current(Job::Scrub), Some(saturday.clone()));
+
+        // It is not done before systemd runs the time, and nothing is left only without the file.
+        let mut unread = set.clone();
+        unread.monthly.when = monthly.calendar().into();
+        assert!(!on.done(&own, &unread));
+        let back = at(set.clone(), &every(monthly));
+        let gone = Step::Time(None);
+        assert!(back.done(&gone, &on.found) && !back.done(&gone, &set));
+        let mut still = set.clone();
+        still.own = Own::None;
+        assert!(!back.done(&gone, &still));
+        assert!(back.left(&gone).starts_with("Remove /etc/systemd/system/"));
+        // A timer that was enabled already stays that when the time goes back.
+        let half = plan(
+            Job::Scrub,
+            saturday.clone(),
+            [OFF, [true, false]],
+            "disable",
+        );
+        let tried = [own.clone(), Step::Enable(monthly)];
+        assert_eq!(half.undo(&tried), [Step::Time(None)]);
 
         // Another time replaces it, and taking it back brings the former one.
         let sunday = at(set.clone(), &Wanted::At(time("Sun *-*-* 01:00:00")));

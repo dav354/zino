@@ -214,6 +214,16 @@ async fn the_review_names_every_step_and_the_first_run() {
 }
 
 #[tokio::test]
+async fn a_pool_without_a_disk_for_it_gets_no_trim() {
+    let site = Site::open().await;
+    let why = "No disk of this pool supports TRIM.";
+    let (_, page) = review(&site, "trim", "demo-backup", "Sat 03:00").await;
+    assert!(page.contains(why) && !page.contains("Apply"), "{page}");
+    let (_, page) = review(&site, "scrub", "demo-backup", "Sat 03:00").await;
+    assert!(!page.contains(why), "{page}");
+}
+
+#[tokio::test]
 async fn a_failed_step_names_what_is_left() {
     let site = Site::open().await;
     let (_, page) = review(&site, "scrub", "demo-media", "monthly").await;

@@ -584,3 +584,41 @@ pub async fn call<T: Operation>(
         .await
         .unwrap_or(Err(Unreachable::NoAnswer))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_name_that_could_forge_a_log_line_is_left_out() {
+        let logged = |whose: &str| {
+            let body = format!(
+                r#"{{"version":7,"op":{{"self_tests":{{"test":"long","whose":{whose},"time":null,"disks":[],"files":["absent","absent"],"last":true}}}}}}"#
+            );
+            describe(&Incoming::decode(body.as_bytes()).ok().unwrap())
+        };
+        let rest = " test=long wanted=off";
+        for (whose, shown) in [
+            (r#"{"pool":"tank"}"#, "pool=tank"),
+            (r#"{"pool":"tank\nroot"}"#, "pool=?"),
+            (r#"{"former":"ata-X"}"#, "disk=ata-X"),
+            (r#"{"former":"ata\nX"}"#, "pool=?"),
+        ] {
+            assert_eq!(
+                logged(whose),
+                format!("op=schedules.self_tests {shown}{rest}")
+            );
+        }
+        let timer = |pool: &str| {
+            let timer = r#"{"enabled":false,"active":false,"load":"loaded","when":"","files":[]}"#;
+            let body = format!(
+                r#"{{"version":7,"op":{{"timer":{{"job":"scrub","pool":"{pool}","wanted":"off","found":{{"guid":null,"weekly":{timer},"monthly":{timer},"own":"none","property":null,"cron":null,"cron_runs":false}}}}}}}}"#
+            );
+            describe(&Incoming::decode(body.as_bytes()).ok().unwrap())
+        };
+        for (pool, shown) in [("tank", "tank"), (r"a\nb", "?")] {
+            let line = format!("op=schedules.timer pool={shown} job=scrub wanted=off");
+            assert_eq!(timer(pool), line);
+        }
+    }
+}

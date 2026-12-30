@@ -94,6 +94,7 @@ mod tests {
             ),
             ("L/../15/./23", "long on day 15 of the month at 23:00"),
             ("(C/../../7/00)", "conveyance on Sunday at 00:00"),
+            ("O/../.././05", "offline daily at 05:00"),
         ] {
             assert_eq!(describe(expression), words);
         }
@@ -104,6 +105,8 @@ mod tests {
             "(L/../01/1/03)",
             "(S/../.././..)",
             "(S/../.././24)",
+            "(S/../.././2)",
+            "(S/../.././+2)",
             "(L/../00/./03)",
             "(L/../../8/03)",
             "(L/../../6/03:001-004)",

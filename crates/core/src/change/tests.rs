@@ -443,3 +443,21 @@ fn only_changes_of_snapshots_leave_the_live_dataset_alone() {
         assert!(!live.only_snapshots(), "{live:?}");
     }
 }
+
+#[test]
+fn a_snapshot_name_has_the_length_that_openzfs_takes() {
+    let named = |length: usize| {
+        let dataset = "tank/media".to_owned();
+        let targets = vec![Target {
+            name: dataset.clone(),
+            guid: "1".into(),
+        }];
+        Snapshot {
+            name: "a".repeat(length - dataset.len() - 1),
+            dataset,
+            recursive: false,
+            targets,
+        }
+    };
+    assert!(named(MAX_NAME).well_formed() && !named(MAX_NAME + 1).well_formed());
+}

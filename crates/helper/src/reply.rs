@@ -262,8 +262,11 @@ impl DatasetOp {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{ParameterOp, ScheduleOp};
     use zino_core::acl::Permissions;
     use zino_core::change::{Directory, FileAction, FileWork, Job, JobStep, Owner, Target};
+    use zino_core::schedule::selftest::FileState;
+    use zino_core::schedule::snapshots::{SnapshotPlan, Timer};
 
     #[test]
     fn a_refused_disk_reading_is_an_answer() {
@@ -348,6 +351,33 @@ mod tests {
         assert_eq!(change.evidence(read_only(done)), None);
         assert_eq!(scope.client_timeout(), super::super::socket::CLIENT_TIMEOUT);
         assert_eq!(change.client_timeout(), super::super::socket::WRITE_TIMEOUT);
+    }
+
+    #[test]
+    fn only_a_refused_write_names_what_is_left() {
+        let left = || Payload::Refused(vec!["one".into()]);
+        let refused = || Response::answer(Some(Reason::Stale), left());
+        let snapshots = SnapshotPlan {
+            dataset: "tank".into(),
+            before: None,
+            after: None,
+            timer: Timer {
+                enabled: false,
+                active: false,
+                failed: false,
+                outdated: false,
+            },
+            files: [FileState::Absent; 2],
+            last: true,
+        };
+        let ask = ScheduleRequest::new(ScheduleOp::MayChange);
+        let change = ScheduleRequest::new(ScheduleOp::Snapshots(Box::new(snapshots)));
+        assert_eq!(change.evidence(refused()), Some(left()));
+        assert_eq!(change.evidence(Response::done(left())), None);
+        assert_eq!(ask.evidence(refused()), None);
+        let ask = ParameterRequest::new(ParameterOp::MayChange);
+        assert_eq!(ask.evidence(refused()), None);
+        assert_eq!(ask.evidence(Response::done(left())), None);
     }
 
     #[test]

@@ -946,6 +946,79 @@ mod tests {
     }
 
     #[test]
+    fn a_run_is_late_after_its_interval_and_skipped_after_its_start() {
+        let idle = "ActiveState=inactive\nResult=success\n";
+        assert_eq!(state(Some(32), idle), State::Forgotten);
+        assert_eq!(state(Some(33), idle), State::Late);
+        let weekly = |days| {
+            let text = "Id=zfs-scrub-weekly@tank.timer\nActiveState=active\nUnit=zfs-scrub@tank.service\n\
+                 TimersCalendar={ OnCalendar=Mon *-*-* 00:00:00 ; next_elapse=@9 }\n";
+            let units = units(text);
+            let timer = &units["zfs-scrub-weekly@tank.timer"];
+            outcome(timer, Some(NOW - days * DAY), None, &Ok(Vec::new()), NOW).1
+        };
+        assert_eq!([8, 9].map(weekly), [State::Forgotten, State::Late]);
+
+        // The condition was looked at before or after the run that the unit remembers.
+        let began = NOW - DAY;
+        let looked = |at: u64| {
+            let times = format!("ExecMainStartTimestamp=@{began}\nConditionTimestamp=@{at}");
+            state(Some(1), &format!("{idle}ConditionResult=no\n{times}"))
+        };
+        assert_eq!(looked(began + 1), State::Skipped);
+        assert_eq!([began, began - 1].map(looked), [State::Succeeded; 2]);
+    }
+
+    #[test]
+    fn sanoid_takes_or_only_deletes_or_does_neither() {
+        let text = "[a]\nautosnap = yes\nautoprune = yes\n[b]\nautosnap = no\nautoprune = yes\n\
+                    [c]\nautosnap = no\nautoprune = no\n";
+        let defaults = "[version]\nversion = 2\n[template_default]\npath =\nrecursive =\n\
+                        use_template =\nskip_children =\nprocess_children_only =\nautoprune = yes\n\
+                        frequently = 0\nhourly = 1\ndaily = 0\nweekly = 0\nmonthly = 0\nyearly = 0\n\
+                        autosnap = 1\n";
+        let files = Files::from([
+            (SANOID, Ok(text.to_owned())),
+            (SANOID_DEFAULTS, Ok(defaults.to_owned())),
+        ]);
+        let ended = |result: &str| {
+            let units = format!(
+                "Id=sanoid.timer\nActiveState=active\nUnit=sanoid.service\n\n\
+                 Id=sanoid.service\nActiveState=inactive\nResult={result}\n\
+                 ExecMainStartTimestamp=@{}\n",
+                NOW - 60
+            );
+            let runs = [&units, "[]", r#"{"datasets":{}}"#].map(success);
+            let present = Present {
+                pools: Ok(BTreeSet::new()),
+                datasets: None,
+                healthy: BTreeSet::new(),
+                members: Members::default(),
+            };
+            let found = schedules(runs.each_ref(), &files, &Ok(Vec::new()), &present, NOW);
+            let brief = |s: &Schedule| (s.work, s.covers("a"), s.covers("b"), s.state);
+            found.schedules.iter().map(brief).collect::<Vec<_>>()
+        };
+        for (result, state) in [("success", State::NoProof), ("exit-code", State::Failed)] {
+            assert_eq!(
+                ended(result),
+                [
+                    (Work::Snapshots, true, false, state),
+                    (Work::Pruning, false, true, state)
+                ]
+            );
+        }
+    }
+
+    #[test]
+    fn a_time_is_written_as_a_date() {
+        let schedule = timer("ActiveState=active", Some(1), "", &Ok(Vec::new()));
+        let written = serde_json::to_value(schedule).unwrap();
+        assert_eq!(written["last"], "1970-04-10T00:00:00Z");
+        assert_eq!(written["next"], serde_json::Value::Null);
+    }
+
+    #[test]
     fn the_pool_says_how_a_scrub_ended() {
         let began = NOW - DAY;
         let ran = format!("Result=success\nExecMainStartTimestamp=@{began}");
@@ -1002,8 +1075,9 @@ mod tests {
             },
             &|scan: &mut Task| scan.pool = "other".into(),
             &|scan: &mut Task| scan.kind = Kind::Resilver,
+            &|scan: &mut Task| scan.kind = Kind::Trim,
             &|scan: &mut Task| scan.stale = true,
-        ] as [&dyn Fn(&mut Task); 5]
+        ] as [&dyn Fn(&mut Task); 6]
         {
             assert_eq!(judged(change), (State::Unproven, None));
         }
@@ -1141,6 +1215,8 @@ mod tests {
             "second Sunday of the month at 00:24"
         );
         assert_eq!(when(&line("5 1 * * 6", "")).unwrap(), "5 1 * * 6");
+        // Without Debian's test it runs on every one of these days.
+        assert_eq!(when(&line("24 0 8-14 * *", "")).unwrap(), "24 0 8-14 * *");
         assert_eq!(when(&line("24 0 2-9 * *", debian)).unwrap(), "24 0 2-9 * *");
         assert_eq!(when(&format!("#{}", line("24 0 8-14 * *", debian))), None);
         assert_eq!(when(&line("@monthly", "")).unwrap(), "@monthly");

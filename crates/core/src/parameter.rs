@@ -423,6 +423,26 @@ mod tests {
     }
 
     #[test]
+    fn a_number_keeps_its_sign_and_the_range_of_its_type() {
+        assert_eq!([number("-12"), number("+12")], [Some(-12), Some(12)]);
+        for (kind, least, most) in [
+            ("byte", 0, 255),
+            ("short", -32_768, 32_767),
+            ("ushort", 0, 65_535),
+            ("int", -2_147_483_648, 2_147_483_647),
+            ("uint", 0, 4_294_967_295),
+            ("hexint", 0, 4_294_967_295),
+            ("long", i64::MIN.into(), i64::MAX.into()),
+            ("s64", i64::MIN.into(), i64::MAX.into()),
+            ("ulong", 0, u64::MAX.into()),
+            ("ullong", 0, u64::MAX.into()),
+        ] {
+            assert_eq!(range(kind), Some((least, most)), "{kind}");
+        }
+        assert_eq!(range("charp"), None);
+    }
+
+    #[test]
     fn only_the_module_itself_answers_for_its_options() {
         let line = "insmod /lib/modules/x/zfs.ko.zst a=1 \n";
         let found = effective(&format!("insmod /lib/modules/x/spl.ko b=1 \n{line}"));

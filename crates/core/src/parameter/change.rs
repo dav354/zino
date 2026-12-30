@@ -660,13 +660,43 @@ mod tests {
             ..parameter("a", "5", true)
         };
         assert!(signed.accepts("-10").is_ok() && signed.accepts("11").is_err());
-        assert!(parameter("a", "-1", true).accepts("-2").is_ok());
+        let negative = parameter("a", "-1", true);
+        for value in ["-2", "-9223372036854775808"] {
+            assert!(negative.accepts(value).is_ok(), "{value}");
+        }
+        assert!(negative.accepts("-9223372036854775809").is_err());
         let counter = Parameter {
             range: Some((0, 10)),
             ..parameter("a", "0", true)
         };
         assert_eq!(counter.kind(), Kind::Number { signed: false });
         assert_eq!(parameter("a", "0", true).kind(), counter.kind());
+    }
+
+    #[test]
+    fn only_a_tried_word_is_known_to_load() {
+        assert_eq!(start("zio_taskq_read", "one", "two"), Start::Loads);
+        let fletcher = |word: &str| start("zfs_fletcher_4_impl", "fastest", word);
+        assert_eq!(
+            ["scalar", "sse2", "new"].map(fletcher),
+            [Start::Loads, Start::Fails, Start::Unknown]
+        );
+    }
+
+    #[test]
+    fn one_plan_has_a_limited_number_of_changes() {
+        let names: Vec<_> = (0..=MAX_CHANGES).map(|n| format!("p{n:02}")).collect();
+        let mut module = module(None);
+        module.parameters = Ok(names.iter().map(|n| parameter(n, "5", true)).collect());
+        let plan = |count: usize| {
+            let changes = names[..count].iter().map(|n| (n.clone(), Some("6".into())));
+            ParameterPlan::inspect(&module, &changes.collect())
+        };
+        assert_eq!(plan(MAX_CHANGES).unwrap().steps.len(), MAX_CHANGES);
+        assert!(matches!(
+            plan(MAX_CHANGES + 1),
+            Err(Refused::Wanted { name, .. }) if name == names[MAX_CHANGES]
+        ));
     }
 
     #[test]

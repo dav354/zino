@@ -133,6 +133,8 @@ fn every_way_to_write_an_export_is_understood() {
     // The table of the server escapes what the file quotes.
     let quoted = "\"/a#b\" *(ro) # not \"/c\"\n";
     assert_eq!(state(quoted, "/a\\043b\t*(ro)\n"), State::Active);
+    let around = "\"/a b\" *(ro) # \"/c\"\n";
+    assert_eq!(state(around, "/a\\040b\t*(ro)\n"), State::Active);
     // The server lists the full name of a host.
     let shares = nfs::shares(
         &saved(&[(EXPORTS, "/a nas(ro)\n")]),

@@ -1277,6 +1277,12 @@ mod tests {
     }
 
     #[test]
+    fn nobody_plans_with_a_host_that_nobody_could_read() {
+        let unread = Host::unread();
+        assert!(unread.enabled.is_err() && unread.own.is_err() && unread.names.is_err());
+    }
+
+    #[test]
     fn a_failed_reading_plans_nothing() {
         let mut broken = readings();
         broken.members = Members::default();
@@ -1486,6 +1492,10 @@ mod tests {
         ] {
             assert_eq!(can_meet(&dates(&[100, hour]), &long), meets, "{hour}");
         }
+        let mut close = dates(&[998]);
+        assert!(!can_meet(&close, &long));
+        close.next[0].at += 1;
+        assert!(can_meet(&close, &long));
         // One of them never pauses long enough, even if the known dates end before the other.
         assert!(can_meet(&dates(&[1, 2, 3]), &long));
         assert!(can_meet(&long, &dates(&[1, 25, 49])));
