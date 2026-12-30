@@ -28,6 +28,7 @@ use crate::session::{IDLE, LIFETIME, Sessions};
 use crate::view::attention::Sources;
 use crate::view::dataset::Selection;
 use crate::view::field::Problem as FormProblem;
+use crate::view::panel::Journal;
 use crate::view::pool::Heat;
 use crate::view::shares::PermissionRow;
 use crate::view::{self, Frame, Outcome, Panel, Shape, Site};
@@ -48,7 +49,7 @@ use zino_core::change::Job;
 use zino_core::dataset::{observe_dependencies, observe_snapshots};
 use zino_core::discovery::{Discovery, Memory, Vdev, discover};
 use zino_core::parameter;
-use zino_core::query::Runner;
+use zino_core::query::{Runner, read_history};
 use zino_core::reason::Reason;
 use zino_core::schedule::selftest::SelfTestPlan;
 use zino_core::schedule::timer::TimerPlan;
@@ -153,6 +154,8 @@ pub struct App<R, V> {
     /// What the dashboard asked last, when that began, and the turn to ask.
     sources: Mutex<Option<(Instant, Arc<Sources>)>>,
     asking: tokio::sync::Mutex<()>,
+    /// What the last page read from the journal.
+    journal: Mutex<Option<Arc<Journal>>>,
     /// The same two for what maintains the host.
     schedules: tokio::sync::Mutex<Option<(Instant, Schedules)>>,
     last_schedules: Mutex<Option<(Instant, Schedules)>>,
@@ -233,6 +236,7 @@ impl<R: Runner, V: Verifier> App<R, V> {
             reading: tokio::sync::Mutex::new(None),
             last: Mutex::new(None),
             sources: Mutex::default(),
+            journal: Mutex::default(),
             asking: tokio::sync::Mutex::default(),
             schedules: tokio::sync::Mutex::new(None),
             last_schedules: Mutex::new(None),
@@ -412,6 +416,16 @@ impl<R: Runner, V: Verifier> App<R, V> {
             &self.hub.pool_errors(),
             writes,
         )
+    }
+
+    /// Read the journal, which starts `journalctl` twice.
+    async fn journal(&self) -> Arc<Journal> {
+        let journal = Arc::new(Journal {
+            read_at: SystemTime::now(),
+            entries: read_history(&self.runner).await,
+        });
+        *locked(&self.journal) = Some(journal.clone());
+        journal
     }
 
     /// What maintains the host by itself. Like [`Self::read`] it waits only until [`PATIENCE`]

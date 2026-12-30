@@ -642,6 +642,49 @@ fn between<'a>(page: &'a str, from: &str, to: &str) -> &'a str {
 }
 
 #[tokio::test]
+async fn tasks_and_events_are_one_list_without_repetitions() {
+    let site = Site::open().await;
+    let rows = |page: &str, start: &str| -> Vec<String> {
+        let body = between(page, start, "</table>");
+        let rows = body.split("<tr").skip(2);
+        let named = |row: &str| {
+            let state = row
+                .contains("data-task")
+                .then(|| between(row, "data-state=\"", "\""));
+            let class = between(row, "class=scrub_", "<").trim();
+            state.unwrap_or(class).to_owned()
+        };
+        rows.map(named).collect()
+    };
+    let (_, list) = site.get("/tasks").await;
+    assert_eq!(rows(&list, "id=\"task-list\""), ["running", "completed"]);
+    assert_eq!(
+        between(&list, "id=\"panel-journal\" role=\"status\">", "<"),
+        ""
+    );
+    // The start and end of both scrubs and the start of their unit are left out.
+    let all = [
+        "running",
+        "resume",
+        "paused",
+        "completed",
+        "finish",
+        "start",
+    ];
+    for query in ["read", "last"] {
+        let (_, list) = site.get(&format!("/tasks?events={query}")).await;
+        assert_eq!(rows(&list, "id=\"task-list\""), all, "{query}");
+        assert!(list.contains("Events of the journal, read <time"));
+    }
+    let (_, page) = site.get("/history").await;
+    assert_eq!(rows(&page, "id=\"history-list\""), all);
+    assert!(page.contains(r#"id="task-list:scrub_pause:"#), "{page}");
+    assert!(page.contains(r#"id="history-list:scrub_pause:"#));
+    let (status, _) = site.get("/tasks?events=all").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
 async fn the_property_form_starts_from_the_current_value_and_keeps_entries() {
     let site = Site::open().await;
     let form = "/changes/property?dataset=demo-media/photos";

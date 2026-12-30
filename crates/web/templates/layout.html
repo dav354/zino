@@ -115,23 +115,10 @@
       </div>
       <div id="panel-body">
         {% include "task-list.html" %}
-        <div id="panel-history">
-          <p>
-            <span role="status"></span>
-            <a href="/history">Full history</a>
-          </p>
-          <table hidden>
-            <thead>
-              <tr>
-                <th>Time</th>
-                <th>Source</th>
-                <th>Unit or pool</th>
-                <th>Message</th>
-              </tr>
-            </thead>
-            <tbody></tbody>
-          </table>
-        </div>
+        <p>
+          <span id="panel-journal" role="status"></span>
+          <a href="/history">Full history</a>
+        </p>
       </div>
     </section>
     <div id="context-menu" class="popup" role="menu" hidden></div>

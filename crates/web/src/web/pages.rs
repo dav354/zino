@@ -6,16 +6,19 @@ use axum::extract::{Path, State};
 use axum::http::{HeaderMap, Uri};
 use axum::response::Response;
 use futures_util::future;
+use serde::Deserialize;
 
 use super::shares::samba::lacking;
 use super::{App, ValidForm, Verifier, Visit, datasets, shape, sign_in, token, unauthenticated};
+use crate::locked;
 use crate::messages::problem;
 use crate::preview;
 use crate::view::dataset::Tab;
+use crate::view::panel::NEWEST;
 use crate::view::{self, Frame};
 use crate::workflow;
 use zino_core::parameter::{self, change::Changes};
-use zino_core::query::{Query, Runner, read_history};
+use zino_core::query::{Query, Runner};
 use zino_core::schedule::Schedules;
 use zino_system::host::About;
 
@@ -288,16 +291,33 @@ pub(super) async fn history_page<R: Runner, V: Verifier>(
         return sign_in(&headers);
     };
     let (found, panel) = app.around(&visit).await;
-    let entries = read_history(&app.runner).await;
+    let journal = app.journal().await;
+    let list = app.last_panel(&visit);
     let site = app.site(&visit);
     let frame = Frame::new(&found, site, uri.path().into(), "History".into(), panel);
-    view::history(&found, frame, &entries)
+    view::history(&found, frame, list, &journal)
+}
+
+/// Which events of the journal belong into the task list.
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(super) enum Events {
+    /// Those of a new reading.
+    Read,
+    /// Those that the page got before.
+    Last,
+}
+
+#[derive(Deserialize)]
+pub(super) struct TasksQuery {
+    events: Option<Events>,
 }
 
 /// The task list for a page that follows the event stream, so like it no activity (ADR 0018).
 pub(super) async fn tasks<R: Runner, V: Verifier>(
     State(app): State<Arc<App<R, V>>>,
     headers: HeaderMap,
+    ValidForm(query): ValidForm<TasksQuery>,
 ) -> Response {
     let Some(person) = token(&headers, app.port).and_then(|token| app.session(token)) else {
         return unauthenticated();
@@ -306,5 +326,14 @@ pub(super) async fn tasks<R: Runner, V: Verifier>(
         person,
         shape: shape(&headers),
     };
-    view::panel::tasks(app.panel(&visit).await)
+    let journal = match query.events {
+        None => None,
+        Some(Events::Read) => Some(app.journal().await),
+        Some(Events::Last) => locked(&app.journal).clone(),
+    };
+    let panel = app.panel(&visit).await;
+    view::panel::tasks(match journal {
+        Some(journal) => panel.with(&journal, NEWEST),
+        None => panel,
+    })
 }

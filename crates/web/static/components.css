@@ -432,12 +432,12 @@ time {
   top: 0;
   background: var(--surface);
 }
-.tasks td form {
+[data-section="tasks"] td form {
   display: inline;
 }
 table[data-stale="true"],
-.tasks tr[data-stale="true"],
-.tasks tr[data-state="unknown"],
+[data-section="tasks"] tr[data-stale="true"],
+[data-section="tasks"] tr[data-state="unknown"],
 [data-metrics][data-stale="true"] :is([data-charts], table) {
   color: var(--muted);
 }

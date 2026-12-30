@@ -204,6 +204,9 @@ async fn history_is_denied_without_the_journal_group() {
     let (status, page) = text(&router, "/history", Some(&cookie)).await;
     assert_eq!(status, StatusCode::OK);
     assert!(page.contains("systemd-journal group"));
+    let (_, list) = text(&router, "/tasks?events=read", Some(&cookie)).await;
+    assert!(list.contains("systemd-journal group"), "{list}");
+    assert!(list.contains(r#"data-state="completed""#), "{list}");
     // Live tasks do not depend on the journal.
     let (_, tasks) = text(&router, "/api/v1/tasks", Some(&cookie)).await;
     assert!(tasks.contains("\"error\":null"));

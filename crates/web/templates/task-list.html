@@ -1,5 +1,5 @@
 <div
-  id="task-list"
+  id="{{ panel.id }}"
   hx-boost="true"
   hx-target="#dialog-body"
   hx-push-url="false"
@@ -10,10 +10,10 @@
   <table data-sortable data-section="tasks">
     <thead>
       <tr>
-        <th>Started</th>
+        <th>Time</th>
         <th>Task</th>
         <th>Target</th>
-        <th>Started by</th>
+        <th>Source</th>
         <th>Status</th>
         {% if panel.writes %}
         <th>Maintenance</th>
@@ -21,7 +21,19 @@
       </tr>
     </thead>
     <tbody>
-      {% for task in panel.rows %}
+      {% for line in panel.lines() %} {% match line %} {% when
+      crate::view::panel::Line::Event with (event) %}
+      <tr data-source="{{ event.source }}">
+        <td data-field="started">{{ event.time|safe }}</td>
+        <td>{{ event.kind }}</td>
+        <td>{{ event.target }}</td>
+        <td>{{ event.source }}</td>
+        <td>{{ event.message }}</td>
+        {% if panel.writes %}
+        <td></td>
+        {% endif %}
+      </tr>
+      {% when crate::view::panel::Line::Task with (task) %}
       <tr
         data-task="{{ task.id }}"
         data-state="{{ task.state }}"
@@ -58,7 +70,7 @@
             <input type="hidden" name="op" value="{{ control.op }}" />
             <button
               type="submit"
-              id="{{ control.op }}:{{ task.id }}"
+              id="{{ panel.id }}:{{ control.op }}:{{ task.id }}"
               aria-haspopup="dialog"
             >
               {{ control.label }}
@@ -68,10 +80,10 @@
         </td>
         {% endif %}
       </tr>
-      {% endfor %}
+      {% endmatch %} {% endfor %}
     </tbody>
   </table>
-  {% if panel.rows.is_empty() && panel.note.is_none() %}
+  {% if panel.lines().is_empty() && panel.note.is_none() %}
   <p>No scrub, resilver or TRIM observed.</p>
   {% endif %}
 </div>

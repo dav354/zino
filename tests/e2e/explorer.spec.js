@@ -402,7 +402,7 @@ test("only a visible panel sends keepalives", async ({ page }) => {
   });
   await signIn(page);
   await expect(page.locator("[data-stream]")).toHaveText("Live.");
-  await expect(page.locator("#panel-history")).toContainText(
+  await expect(page.locator("#panel-journal")).toContainText(
     "cannot read the system journal",
   );
   await page.locator("#panel-toggle").click();
@@ -579,7 +579,7 @@ test("two clients rediscover the same SSH scrub after SIGTERM", async ({
     })
     .toBeGreaterThan(before.tasks[0].done_bytes);
   expect(history).toEqual({ error: "denied" });
-  await expect(page.locator("#panel-history")).toContainText(
+  await expect(page.locator("#panel-journal")).toContainText(
     "cannot read the system journal",
   );
   const pausedReading = step("pause");
@@ -612,12 +612,13 @@ test("the journal group unlocks history and an active unit is identified", async
   );
   // Earlier events load once per page, here before the unit started.
   await page.reload();
-  const inline = page.locator("#panel-history table");
-  await expect(inline).toContainText("class=scrub_start");
+  const inline = page.locator("#task-list");
+  // The start of the listed scrub is no line of its own.
+  await expect(inline).toContainText("class=scrub_resume");
   await expect(inline).toContainText("zfs-scrub@tank.service");
   await page.getByRole("link", { name: "Full history" }).click();
   await expect(page.locator("[data-history]")).toContainText(
-    "class=scrub_start",
+    "class=scrub_resume",
   );
   await expect(page.locator("[data-history]")).toContainText(
     "zfs-scrub@tank.service",
