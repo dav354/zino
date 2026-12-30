@@ -215,8 +215,10 @@ tbody tr:hover {
   text-align: right;
   white-space: nowrap;
 }
-[data-section="arc"] .num .muted {
-  white-space: normal;
+@media (min-width: 48.01rem) {
+  [data-section="arc"] .num .muted {
+    white-space: normal;
+  }
 }
 /* Words and sizes share this column, so sizes align with the words. */
 [data-property] .num {
@@ -263,33 +265,49 @@ tr[data-found="false"] {
   flex: 1;
   min-width: 0;
 }
-[data-parameter] td {
-  overflow-wrap: anywhere;
+/* Below that width the tables scroll sideways, and their rows stay low. */
+@media (min-width: 48.01rem) {
+  [data-parameter] td,
+  [data-schedule] td:not(:first-child) {
+    overflow-wrap: anywhere;
+  }
+}
+@media (min-width: 48.01rem) and (max-width: 90rem) {
+  [data-schedule] time {
+    white-space: normal;
+  }
 }
 @media (min-width: 64rem) {
   [data-parameter] td {
     overflow-wrap: break-word;
   }
-  [data-parameter] .warn {
-    white-space: nowrap;
+}
+@media (min-width: 64rem) and (max-width: 99.99rem) {
+  [data-section="parameters"] {
+    table-layout: fixed;
   }
-}
-[data-schedule] td:not(:first-child) {
-  overflow-wrap: anywhere;
-}
-@media (max-width: 90rem) {
-  [data-schedule] time {
+  [data-section="parameters"] th button {
+    text-align: left;
     white-space: normal;
   }
-}
-/* There the table scrolls sideways, and its rows stay low. */
-@media (max-width: 48rem) {
-  [data-parameter] wbr {
-    display: none;
+  [data-section="parameters"] th:nth-child(1) {
+    width: 26%;
+  }
+  [data-section="parameters"] th:nth-child(2) {
+    width: 11%;
+  }
+  [data-section="parameters"] th:is(:nth-child(3), :nth-child(4)) {
+    width: 14%;
+  }
+  [data-section="parameters"] th:nth-child(5) {
+    width: 8%;
   }
 }
 @media (min-width: 100rem) {
   /* Only the longest names break. */
+  [data-parameter] .warn {
+    white-space: nowrap;
+  }
   [data-section="parameters"] td:first-child {
     min-width: 13rem;
   }
@@ -1092,10 +1110,13 @@ dialog::backdrop {
     grid-column: 1;
   }
   .fields .check input {
-    grid-column: 1;
+    grid-area: 1 / 1;
+  }
+  .fields .check span {
+    grid-area: 1 / 2;
   }
   .fields .check small {
-    grid-column: 1 / -1;
+    grid-column: 2;
   }
 }
 
@@ -1136,6 +1157,16 @@ dialog::backdrop {
 .address {
   display: block;
   max-width: 22rem;
+  main table wbr {
+    display: none;
+  }
+  /* The menu starts at the edge of the page instead of at its button. */
+  .toolbar {
+    position: relative;
+  }
+  .toolbar .menu {
+    position: static;
+  }
   color: var(--muted);
   overflow-wrap: break-word;
   user-select: all;
@@ -1193,13 +1224,17 @@ table:is([data-section="pools"], [data-section="topology"]) {
     display: none;
   }
 }
-@container (max-width: 56rem) {
-  table:is([data-section="pools"], [data-section="topology"]) {
-    display: block;
-    overflow-x: auto;
-  }
-  table:is([data-section="pools"], [data-section="topology"]) td {
-    white-space: nowrap;
+/* Beside the tree the page of a disk has its load, and the bar tells what is free. */
+@media (min-width: 48.01rem) {
+  @container (max-width: 56rem) {
+    [data-section="topology"] tr > :is(:nth-child(6), :nth-child(7)),
+    [data-section="pools"] tr > :nth-child(4) {
+      display: none;
+    }
+    [data-redundancy],
+    [data-section="topology"] th button {
+      white-space: normal;
+    }
   }
 }
 /* A property row opens its form anywhere, not only on the name. */
@@ -1220,6 +1255,14 @@ tr:has(.edit) {
   gap: 0.5rem;
 }
 div.way {
+  @media (max-width: 48rem) {
+    .model,
+    [data-findings],
+    [data-field="disks"],
+    [data-field="scan"] {
+      white-space: nowrap;
+    }
+  }
   display: grid;
   grid-template-columns: max-content minmax(0, 1fr);
   align-items: baseline;

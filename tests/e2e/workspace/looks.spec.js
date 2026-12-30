@@ -46,7 +46,7 @@ test("the tree resizes by keyboard and never widens a narrow page", async ({
 
 test("tables show every column beside the tree", async ({ page }) => {
   const excess = (e) => e.scrollWidth - e.clientWidth;
-  for (const width of [768, 900, 1280]) {
+  for (const width of [768, 900, 1024, 1280]) {
     await page.setViewportSize({ width, height: 800 });
     for (const path of [
       "/",

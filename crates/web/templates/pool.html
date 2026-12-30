@@ -100,85 +100,93 @@
   {% endfor %}
 </div>
 {% endif %}
-<table data-sortable data-section="topology" data-temperatures="{{ reading }}">
-  <thead>
-    <tr>
-      <th>Device</th>
-      <th>Model, serial number</th>
-      <th class="num">Size</th>
-      <th>State</th>
-      <th class="num">Temp.</th>
-      <th class="activity">Busy, last hour</th>
-      <th class="num">Now</th>
-      <th class="num" title="Read, write and checksum errors">
-        Errors R / W / C
-      </th>
-    </tr>
-  </thead>
-  <tbody>
-    {% for vdev in rows %}
-    <tr data-vdev="{{ vdev.name }}">
-      <td data-depth="{{ vdev.depth }}" title="{{ vdev.name }}">
-        {% if let Some(icon) = vdev.icon %}<span class="{{ vdev.mark() }}"
-          >{{ icon|safe }}</span
-        >{% endif %} {% if let Some(open) = vdev.open %}<span
-          data-fold="{{ open }}"
-          >{{ vdev.shown }}</span
-        >{% else if let Some(href) = vdev.href %}<a href="{{ href }}"
-          >{{ vdev.shown }}</a
-        >{% else %}{{ vdev.shown }}{% endif %}
-        <span class="muted">{{ vdev.role }}</span>
-        {% if vdev.icon.is_some() %}<span class="visually-hidden"
-          >{{ vdev.kind }}</span
-        >{% endif %}
-      </td>
-      <td class="model {% if vdev.icon.is_none() %}muted{% endif %}">
-        {{ vdev.model }} <span class="muted">{{ vdev.serial }}</span>
-      </td>
-      {% if let Some((bytes, size)) = vdev.size %}
-      <td class="num" data-bytes="{{ bytes }}">{{ size }}</td>
-      {% else %}
-      <td></td>
-      {% endif %}
-      <td>
-        <span class="{{ vdev.class }}">{{ vdev.state }}</span>{% if let
-        Some(state) = vdev.redundancy %},
-        <span
-          class="{% if state.class.is_empty() %}muted{% endif %} {{ state.class }}"
-          data-redundancy
-          >{{ state.text }}</span
-        >{% endif %} {% if vdev.findings %}
-        <span class="warn" data-findings="{{ name }}/{{ vdev.guid }}"
-          >SMART findings</span
-        >
+<div class="scroll">
+  <table
+    data-sortable
+    data-section="topology"
+    data-temperatures="{{ reading }}"
+  >
+    <thead>
+      <tr>
+        <th>Device</th>
+        <th>Model, serial number</th>
+        <th class="num">Size</th>
+        <th>State</th>
+        <th class="num">Temp.</th>
+        <th class="activity">Busy, last hour</th>
+        <th class="num">Now</th>
+        <th class="num" title="Read, write and checksum errors">
+          Errors R / W / C
+        </th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for vdev in rows %}
+      <tr data-vdev="{{ vdev.name }}">
+        <td data-depth="{{ vdev.depth }}" title="{{ vdev.name }}">
+          {% if let Some(icon) = vdev.icon %}<span class="{{ vdev.mark() }}"
+            >{{ icon|safe }}</span
+          >{% endif %} {% if let Some(open) = vdev.open %}<span
+            data-fold="{{ open }}"
+            >{{ vdev.shown }}</span
+          >{% else if let Some(href) = vdev.href %}<a href="{{ href }}"
+            >{{ vdev.shown }}</a
+          >{% else %}{{ vdev.shown }}{% endif %}
+          <span class="muted">{{ vdev.role }}</span>
+          {% if vdev.icon.is_some() %}<span class="visually-hidden"
+            >{{ vdev.kind }}</span
+          >{% endif %}
+        </td>
+        <td class="model {% if vdev.icon.is_none() %}muted{% endif %}">
+          {{ vdev.model }} <span class="muted">{{ vdev.serial }}</span>
+        </td>
+        {% if let Some((bytes, size)) = vdev.size %}
+        <td class="num" data-bytes="{{ bytes }}">{{ size }}</td>
         {% else %}
-        <span class="warn" data-findings="{{ name }}/{{ vdev.guid }}" hidden
-          >SMART findings</span
-        >
+        <td></td>
         {% endif %}
-      </td>
-      <td class="num" data-celsius="{{ name }}/{{ vdev.guid }}">
-        {% if let Some(celsius) = vdev.celsius %}{{ celsius }} °C{% endif %}
-      </td>
-      <td class="activity">
-        {% if let Some(path) = vdev.activity %}
-        <svg
-          viewBox="0 0 120 100"
-          preserveAspectRatio="none"
-          aria-hidden="true"
-        >
-          <path d="{{ path }}" />
-        </svg>
-        {% endif %}
-      </td>
-      <td class="num">{% if let Some(now) = vdev.now %}{{ now }}{% endif %}</td>
-      <td class="num {% if vdev.failing %}bad{% endif %}">
-        {% if let Some(errors) = vdev.errors %}{{ errors }}{% endif %}
-      </td>
-    </tr>
-    {% endfor %}
-  </tbody>
-</table>
+        <td>
+          <span class="{{ vdev.class }}">{{ vdev.state }}</span>{% if let
+          Some(state) = vdev.redundancy %},
+          <span
+            class="{% if state.class.is_empty() %}muted{% endif %} {{ state.class }}"
+            data-redundancy
+            >{{ state.text }}</span
+          >{% endif %} {% if vdev.findings %}
+          <span class="warn" data-findings="{{ name }}/{{ vdev.guid }}"
+            >SMART findings</span
+          >
+          {% else %}
+          <span class="warn" data-findings="{{ name }}/{{ vdev.guid }}" hidden
+            >SMART findings</span
+          >
+          {% endif %}
+        </td>
+        <td class="num" data-celsius="{{ name }}/{{ vdev.guid }}">
+          {% if let Some(celsius) = vdev.celsius %}{{ celsius }} °C{% endif %}
+        </td>
+        <td class="activity">
+          {% if let Some(path) = vdev.activity %}
+          <svg
+            viewBox="0 0 120 100"
+            preserveAspectRatio="none"
+            aria-hidden="true"
+          >
+            <path d="{{ path }}" />
+          </svg>
+          {% endif %}
+        </td>
+        <td class="num">
+          {% if let Some(now) = vdev.now %}{{ now }}{% endif %}
+        </td>
+        <td class="num {% if vdev.failing %}bad{% endif %}">
+          {% if let Some(errors) = vdev.errors %}{{ errors }}{% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
 {% endif %}
 <div class="heading">
   <h2>Schedules</h2>
