@@ -32,13 +32,14 @@ The cron job and its scripts read and behaved the same on all of them.
 
 ## Files
 
-| Path                                                                  | Content                                                                                                      | Written                                                    |
-| --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------- |
-| None: `zfs-scrub-{weekly,monthly}@POOL.timer` and TRIM                | Templates of OpenZFS; Zino only enables and disables them                                                    | –                                                          |
-| `/etc/systemd/system/zfs-{scrub,trim}-monthly@POOL.timer.d/zino.conf` | The time of a pool that neither packaged timer has                                                           | with that time, removed with the next packaged time or Off |
-| `/etc/sanoid/zino/sanoid.conf`                                        | One section per scheduled dataset, with every count spelled out                                              | with each change of a policy                               |
-| `/etc/systemd/system/zino-snapshots.{service,timer}`                  | Runs `/usr/sbin/sanoid --configdir /etc/sanoid/zino` every 15 minutes, five minutes after the packaged timer | with the first policy, removed with the last               |
-| `/etc/systemd/system/zino-selftest-{short,long}@.{service,timer}`     | Runs `/usr/sbin/smartctl -t short` or `long` on `/dev/disk/by-id/%I`                                         | with the first self-test, removed with the last            |
+| Path                                                                    | Content                                                                                                      | Written                                                    |
+| ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------- |
+| None: `zfs-scrub-{weekly,monthly}@POOL.timer` and TRIM                  | Templates of OpenZFS; Zino only enables and disables them                                                    | –                                                          |
+| `/etc/systemd/system/zfs-{scrub,trim}-monthly@POOL.timer.d/zino.conf`   | The time of a pool that neither packaged timer has                                                           | with that time, removed with the next packaged time or Off |
+| `/etc/sanoid/zino/sanoid.conf`                                          | One section per scheduled dataset, with every count spelled out                                              | with each change of a policy                               |
+| `/etc/systemd/system/zino-snapshots.{service,timer}`                    | Runs `/usr/sbin/sanoid --configdir /etc/sanoid/zino` every 15 minutes, five minutes after the packaged timer | with the first policy, removed with the last               |
+| `/etc/systemd/system/zino-selftest-{short,long}@.{service,timer}`       | Runs `/usr/sbin/smartctl -t short` or `long` on `/dev/disk/by-id/%I`                                         | with the first self-test, removed with the last            |
+| `/etc/systemd/system/zino-selftest-{short,long}@DISK.timer.d/zino.conf` | The time of a test that the unit file does not have                                                          | with that time, removed with the usual one or Off          |
 
 None of them calls Zino. They belong to the host, not to the package, so removal and purge leave them. Each file names its origin in the first line. The unit files have fixed contents: a file that differs from what Zino would write was changed by hand, and Zino then shows it and refuses to replace it, as with [shares](../../../docs/decisions/0005-native-configuration-dropins.md). A drop-in by the operator is respected, and its calendar is the one shown.
 
@@ -46,15 +47,29 @@ The snapshot service has its own cache and run directories and the environment `
 
 ## Writing
 
-The helper takes typed requests, never a unit name, path or command. The one free text is the time of a pool timer:
+The helper takes typed requests, never a unit name, path or command. The only free text is the time of a timer:
 
 - **Pool timer:** pool with GUID, scrub or TRIM, and off, cron or a [time](#free-times-for-scrub-and-trim). The new timer is enabled before the old one is disabled. The name of the pool may only have letters, digits, `_`, `-`, `.` and `:`, because the service of OpenZFS puts it into `sh -c` without quotes.
-- **Self-tests:** pool and the GUIDs of its disks. The helper finds the stable path itself, as for [SMART data](../../../docs/decisions/0041-smart-through-the-helper.md).
+- **Self-tests:** pool, the GUIDs of its disks, and off or two times. The helper finds the stable path itself, as for [SMART data](../../../docs/decisions/0041-smart-through-the-helper.md).
 - **Snapshots:** dataset with GUID, the five counts up to 1000 each, with or without everything below. Its name may only have characters that are shown to pass sanoid's parser and each of its shell calls. The helper writes the new file to a private directory, lets `sanoid --readonly` read it, replaces the real one, clears the cache of this instance with `systemctl clean --what=cache` and enables the timer.
+
+### Self-tests
+
+- **Names:** systemd turns every `-` of an instance into `/`, so the helper escapes the name below `/dev/disk/by-id` as `systemd-escape` does. It accepts only `A-Z a-z 0-9 . _ : + = @ -` and leaves out a disk with another name, with that reason.
+- **Times:** [as for scrub and TRIM](#free-times-for-scrub-and-trim), with one drop-in for each timer that needs one. A single drop-in for the template would be simpler, but it holds for every disk of the host, so two pools could not have different times. systemd knows no unit between the template and the instance, and a template for each pool would give a disk another unit whenever it changes its pool. The usual dates stand in the unit files and need no drop-in. Both tests go on and off together, because the page could not tell one that is off on purpose from a change that broke off.
+- **Tests that meet:** a disk does one test at a time. The page compares the next 60 dates of both and warns if a short test can begin from two hours before the date of a long one until two days and six hours after it.
+- **Drop-ins of others:** Zino's file comes after `override.conf` and wins. As long as the unit files are missing, systemd shows no drop-in of an instance. If one then changes the usual date, the first change is refused and taken back; with a time of its own it works.
+- **Order:** files and drop-ins, `daemon-reload`, then one `enable --now` for all disks that are off. A timer that runs takes a new time without it. Off is one `disable --now`, one `reset-failed`, then the drop-ins, then the unit files if no other disk uses them, then `daemon-reload`. The files go last, because a timer without its file stays behind as failed. `daemon-reload` runs with every "on", since a helper killed after the files cannot have done it.
+- **One reading** follows each command and covers all disks. Only disks whose timers are not on are taken back, with their drop-ins; the others stay on. A file is taken back only if no disk uses it.
+- **Time:** 20 seconds as in [ADR 0006](../../../docs/decisions/0006-systemd-task-management.md). After that no further step starts, except taking back a disk.
+- **Left over:** a file or a drop-in without a timer, a timer that runs but is not enabled, and a failed service. The form names them, and "off" for the pool or the disk removes them.
+- **Later versions:** the code lists every text that a release of Zino has written for each unit file. A listed text is Zino's own, any other was changed by hand. A release that changes a unit adds the new text and keeps the former ones. An older text is replaced only by a reviewed change that names the file, never silently.
+- **Which disks:** those that say they can test themselves, and those that do not say it, such as a sleeping or a SAS disk, with a note. smartctl 7.4 has no field for it on an NVMe drive, but shows the log of the tests only if the drive has them.
+- **Exit code:** in the source of smartctl 7.5, `-t` alone never sets bits 3 to 7, so earlier errors of a disk do not count. Bit 2 means that the test did not start. The units therefore need no `SuccessExitStatus`, and a success only says that the test started.
 
 As elsewhere the helper builds the plan again from its own reading and refuses a stale one. It then reads back what systemd and the file say. If that differs, it restores the file and reports it.
 
-The unit files run as root without Zino: absolute paths, no shell, no text from a request, and as much hardening as their program tolerates in a guest. `systemctl daemon-reload` follows each written or removed unit file, also after an undo. If the helper is killed in between, the next reading shows what is there, and the same request finishes or removes it.
+The unit files run as root without Zino: absolute paths, no shell, nothing from a request but the time in a drop-in, and as much hardening as their program tolerates in a guest. `systemctl daemon-reload` follows each written or removed unit file, also after an undo. If the helper is killed in between, the next reading shows what is there, and the same request finishes or removes it.
 
 **Leaving cron:** first enable the timer and read it back, then set `org.debian:periodic-scrub=disable` on the root dataset of the pool. If the second step fails the pool is scrubbed twice, never not at all. Going back works in the reverse order. A timer that was used before leaves a stamp in `/var/lib/systemd/timers`. If its date has passed, switching it on starts a run within the hour. The review says so, also after a return from cron. Turning off a timer while cron is disabled for the pool leaves it without scrubs, which the review says.
 
@@ -95,7 +110,7 @@ A snapshot is overdue one hour after its kind was due. A dataset created since t
 
 ## Times
 
-Scrub, TRIM and self-tests follow the time zone of the host, as the templates do: Mondays or the first of the month, at midnight plus up to an hour. Long self-tests run on the 15th, so that they do not meet a monthly scrub, and spread over six hours. All timers are persistent.
+Scrub, TRIM and self-tests follow the time zone of the host, as the templates do: Mondays or the first of the month, at midnight plus up to an hour. Long self-tests usually run on the 15th, so that they do not meet a monthly scrub, and spread over six hours; short ones leave out the days after. All timers are persistent.
 
 Snapshots use UTC, in their names and for when a day ends. Names then stay unique when the clock is set back, and match the packaged sanoid and what Samba expects for Previous Versions. Pages show local time. One share can show only one kind, such as daily, because Samba takes one name pattern per share.
 
@@ -106,7 +121,7 @@ Snapshots use UTC, in their names and for when a day ends. Names then stay uniqu
 - `/etc/sanoid/sanoid.conf`, by its sections and `recursive`, with the counts resolved in the order of sanoid's own `init`: packaged defaults, `template_default`, the templates in their order, the section. `recursive` in a template and a comment after a value do not count as one would expect. If anything in the file is unusual, Zino names the file instead of the counts.
 - For a scrub or TRIM by cron the last run is the one that the pool records, whoever started it.
 - `zfs-auto-snapshot`, by its cron files and `com.sun:auto-snapshot`, also with the label of a job.
-- `smartd`, if it runs and a line of `/etc/smartd.conf` up to the first `DEVICESCAN` has `-s`; it ignores the rest. Zino shows the line and does not match it to disks.
+- `smartd`, if it runs and a line of `/etc/smartd.conf` up to the first `DEVICESCAN` has `-s`; it ignores the rest. Zino shows the line, does not match it to disks and never changes it. The form and the review of self-tests name it, because both would then run.
 
 They appear as **External** with their source and without controls. A second schedule for the same work is allowed after a warning that names both. For two instances of sanoid the warning is stronger, as measured: both delete each other's snapshots, so the shorter retention wins. Jobs in other scripts stay invisible, and the page does not claim otherwise.
 

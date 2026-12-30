@@ -187,7 +187,27 @@ A policy SHALL delete only snapshots with the names that sanoid gives, and the r
 
 ### Requirement: Self-tests
 
-With `smartmontools` installed, the explorer SHALL schedule a short self-test every week and a long one every month for the disks of a pool, and show the result that the disk itself recorded.
+With `smartmontools` installed, the explorer SHALL schedule a short and a long self-test for the disks of a pool, each at any time that systemd takes, and show the result that the disk itself recorded. Without another choice the short one runs every week and the long one every month.
+
+#### Scenario: Two pools with different times
+
+- **WHEN** the disks of `tank` get a time of their own for the long test and those of `backup` keep the dates of the unit files
+- **THEN** each disk of `tank` has one drop-in for its long timer, those of `backup` have none, and a change or the end of one schedule leaves the other as it is
+
+#### Scenario: Time of a test
+
+- **WHEN** a time is refused, or Zino's drop-in for a timer was changed by hand
+- **THEN** the rules for a [free time](#requirement-scrub-and-trim-per-pool) of a pool hold here too
+
+#### Scenario: Tests that can meet
+
+- **WHEN** a short test can begin while a long one runs
+- **THEN** the form and the review warn, and the operator may continue
+
+#### Scenario: Only one of the two off
+
+- **WHEN** the operator enters a time for one test and `off` for the other
+- **THEN** the form says that both go on and off together, and nothing is planned
 
 #### Scenario: Failed test
 
@@ -203,6 +223,31 @@ With `smartmontools` installed, the explorer SHALL schedule a short self-test ev
 
 - **WHEN** a scheduled disk is replaced
 - **THEN** the page marks the old one as missing and the new one as without a self-test
+
+#### Scenario: Disk gone
+
+- **WHEN** a test is due for a disk that is gone, and the operator then turns its self-tests off
+- **THEN** the run shows as failed, and afterwards neither a timer nor a failed unit of that disk is left
+
+#### Scenario: Helper killed in between
+
+- **WHEN** the helper is killed between two steps of a change
+- **THEN** the page shows what is left, and the same choice finishes or removes it
+
+#### Scenario: One disk fails
+
+- **WHEN** systemd does not switch on the timers of one of several disks
+- **THEN** only that disk is taken back, and the result names it
+
+#### Scenario: Name of a disk
+
+- **WHEN** the stable name of a disk has a character that the helper does not accept
+- **THEN** the review leaves the disk out and says why
+
+#### Scenario: File of an earlier release
+
+- **WHEN** a unit file holds the text of an earlier release of Zino
+- **THEN** it does not count as changed by hand, and only a reviewed change replaces it
 
 ### Requirement: Honest results
 
