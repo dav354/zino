@@ -26,7 +26,7 @@
 
 ### Requirement: Names replaced by default
 
-The report SHALL replace the names of pools, datasets, snapshots, shares, accounts, groups and the host, and serial numbers, GUIDs, addresses and mountpoints, each by the same placeholder everywhere. It SHALL never contain a password, a hash, a key or a token, also not with `--names`.
+The report SHALL replace the names of pools, datasets, snapshots, shares, accounts, groups and the host, and serial numbers, GUIDs, addresses and mountpoints, each by the same placeholder everywhere. The words `zino`, `zfs`, `zpool`, `root` and `nobody` SHALL stay, because they say nothing about a host. It SHALL never contain a password, a hash, a key or a token, also not with `--names`.
 
 #### Scenario: Same thing twice
 
