@@ -42,6 +42,14 @@ test("the task panel follows a running scrub on every page", async ({
   await expect(page.locator("[data-history] [data-source] td")).toHaveText(
     cells,
   );
+  // The menu leads there too.
+  await page.goto("/shares");
+  const entry = page.locator("#host-pages").getByRole("link", {
+    name: "History",
+  });
+  await entry.click();
+  await expect(page).toHaveURL(/\/history$/);
+  await expect(entry).toHaveAttribute("aria-current", "page");
 });
 
 test("a control in the panel opens the dialog and keeps the focus", async ({

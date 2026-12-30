@@ -275,6 +275,10 @@ impl<'a> Frame<'a> {
         aria(self.path == "/schedules")
     }
 
+    fn at_history(&self) -> &'static str {
+        aria(self.path == "/history")
+    }
+
     fn at_host(&self) -> &'static str {
         aria(self.path == "/host")
     }
@@ -297,6 +301,10 @@ impl<'a> Frame<'a> {
 
     fn schedules_icon(&self) -> Icon {
         icon::CLOCK
+    }
+
+    fn history_icon(&self) -> Icon {
+        icon::LIST
     }
 
     fn host_icon(&self) -> Icon {

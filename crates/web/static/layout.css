@@ -57,7 +57,7 @@ header .menu {
   isolation: isolate;
   overflow: auto;
   /* A row that scrolls into view must not end behind the foot. */
-  scroll-padding-bottom: 7.625rem;
+  scroll-padding-bottom: 9.125rem;
   display: flex;
   flex-direction: column;
   padding: 0.25rem 0 0;
