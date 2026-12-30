@@ -47,9 +47,21 @@ fn open(at: &Path, flags: OFlags) -> io::Result<File> {
     Ok(file.into())
 }
 
-/// Read a file with settings. A missing one is empty.
+/// Read the settings of a person. A missing file is empty.
 pub fn read(path: &Path) -> io::Result<Found> {
-    let mut file = match open(path, OFlags::RDONLY) {
+    content(open(path, OFlags::RDONLY))
+}
+
+/// Read the settings of the host, whose path only root can change. systemd refuses `openat2` to a
+/// service with `RestrictSUIDSGID`, as `serve` is one.
+pub fn read_host(path: &Path) -> io::Result<Found> {
+    let flags = OFlags::RDONLY | OFlags::NONBLOCK | OFlags::NOCTTY | OFlags::CLOEXEC;
+    let file = rustix::fs::openat(CWD, path, flags, Mode::empty());
+    content(file.map(File::from).map_err(io::Error::from))
+}
+
+fn content(file: io::Result<File>) -> io::Result<Found> {
+    let mut file = match file {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Found::default()),
         file => file?,
     };

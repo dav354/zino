@@ -49,7 +49,7 @@ impl Store {
     }
 
     fn host(&self) -> File {
-        match zino_system::settings::read(&self.host) {
+        match zino_system::settings::read_host(&self.host) {
             Ok(found) => File::read(&found.text),
             Err(error) => File::unusable(format!("Zino cannot read it: {error}.")),
         }
