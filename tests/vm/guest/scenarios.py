@@ -2487,6 +2487,62 @@ fi
         self.CONFIG.write_text(self.saved)
 
 
+class Missing(Packaged):
+    """A pool and a disk that are gone after a restart of the service, on real devices."""
+
+    DISKS = ("vdc", "vdd")
+
+    def prepare(self):
+        super().prepare()
+        run("usermod --append --groups sudo alice")
+        run("zpool create -m none bay mirror /dev/vdc /dev/vdd")
+
+    def restart(self, between=lambda: None):
+        run("systemctl stop zino.socket")
+        self.stop_server()
+        between()
+        self.start_server()
+
+    def step_export(self):
+        self.restart(lambda: run("zpool export bay"))
+
+    def step_reguid(self):
+        run("zpool import bay")
+        before = output("zpool get -H -o value guid bay")
+        run("zpool reguid bay")
+        self.cli = {"changed": output("zpool get -H -o value guid bay") != before}
+
+    def step_look(self):
+        """A start of the service looks at the pools; their idle disks must not notice."""
+
+        def requests():
+            lines = Path("/proc/diskstats").read_text().splitlines()
+            fields = [line.split() for line in lines]
+            # Completed reads and writes.
+            return {f[2]: [f[3], f[7]] for f in fields if f[2] in self.DISKS}
+
+        run("zpool sync bay")
+        # Longer than a transaction group stays open.
+        time.sleep(12)
+        before = requests()
+        self.restart()
+        time.sleep(3)
+        self.cli = {"before": before, "after": requests()}
+
+    def step_pull(self):
+        """The disk leaves its bus, as if somebody pulled it."""
+        slot = Path("/sys/block/vdd/device").resolve().parent
+        (slot / "remove").write_text("1")
+        output("zpool sync bay", check=False)
+
+        def noticed():
+            lines = output("zpool status bay").splitlines()
+            return any("vdd" in line and "ONLINE" not in line for line in lines)
+
+        wait_until("the missing disk", noticed, delay=0.5)
+        self.restart()
+
+
 SCENARIOS = {
     "explorer": Explorer,
     "maintenance": Maintenance,
@@ -2505,4 +2561,5 @@ SCENARIOS = {
     "schedules": Schedules,
     "self-tests": SelfTests,
     "snapshots": Snapshots,
+    "missing": Missing,
 }
