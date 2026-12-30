@@ -4,7 +4,7 @@ One pull request per section.
 
 ## 1. Wrong advice
 
-- [ ] 1.1 Change the advice for a share without a dataset, with a regression test. This needs no memory and can go first.
+- [x] 1.1 Change the advice for a share without a dataset, with a regression test. This needs no memory and can go first.
 
 ## 2. Pools and disks
 

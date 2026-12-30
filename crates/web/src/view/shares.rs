@@ -148,7 +148,7 @@ pub(super) fn problems(shares: &Shares, known: bool) -> Vec<Problem> {
                 trouble: Trouble::Share,
                 title: format!("{of} has lost its dataset"),
                 text: format!(
-                    "No dataset belongs at {} now. Remove the share.",
+                    "No dataset belongs at {} now. If its pool is missing, import it. Remove the share only if the dataset is gone for good.",
                     share.path
                 ),
                 href: "/shares".into(),
@@ -480,6 +480,9 @@ mod tests {
             lost.starts_with("The NFS export /srv has lost its dataset"),
             "{lost}"
         );
+        // The pool may only be missing since a restart.
+        assert!(lost.contains("import it"), "{lost}");
+        assert!(!lost.contains("now. Remove the share"), "{lost}");
         for fine in [share(Active, true, Some(true)), share(Inactive, true, None)] {
             assert_eq!(one(fine), "");
         }
