@@ -240,7 +240,7 @@ fn effects(plan: &NfsSettingsPlan, server: &NfsServer) -> Vec<String> {
     let mut lines = Vec::new();
     if before.threads != after.threads {
         lines.push(format!(
-            "Threads: {} instead of {}",
+            "threads: {} instead of {}",
             after.threads, before.threads
         ));
     }

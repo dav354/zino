@@ -251,17 +251,20 @@ async fn a_changed_and_a_removed_export_show_the_former_line() {
     assert!(own.is_none_or(|own| !own.contains(PATH)) && !active.contains(PATH));
 }
 
+/// The value that a choice of the form stands on.
+fn chosen<'a>(page: &'a str, name: &str) -> &'a str {
+    let field = between(page, &format!("name=\"{name}\""), "</select>");
+    let before = field.split(" selected").next().unwrap();
+    let value = before.rsplit("value=\"").next().unwrap();
+    value.split('"').next().unwrap()
+}
+
 #[tokio::test]
 async fn programs_of_clients_work_here_only_on_request() {
-    const BOX: &str = r#"name="programs"
-      value="on"
-      checked"#;
     let site = Site::open().await;
     let form = async || {
-        site.get(&format!("/shares/export?{PHOTOS}"))
-            .await
-            .1
-            .contains(BOX)
+        let (_, page) = site.get(&format!("/shares/export?{PHOTOS}")).await;
+        chosen(&page, "programs") == "on"
     };
     let command = |value| {
         let set = format!("zfs set -- setuid={value} devices={value} demo-media/photos");
@@ -509,7 +512,8 @@ async fn a_wrong_client_returns_to_the_form_with_the_input() {
     assert_eq!(status, StatusCode::BAD_REQUEST, "{page}");
     assert_eq!(reason(&page), "invalid");
     assert!(page.contains("10.20.0.300") && page.contains("nas.lan"));
-    assert_eq!(page.matches(" checked").count(), 1);
+    assert_eq!(chosen(&page, "trust_root"), "on");
+    assert_eq!(chosen(&page, "asynchronous"), "off");
     assert!(!site.drafts().await);
     let (_, line) = site
         .post("/shares/export/line", &format!("{PHOTOS}&read=nas.lan"))

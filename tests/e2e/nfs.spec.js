@@ -17,10 +17,10 @@ const button = (page, name) => page.getByRole("button", { name });
 const heading = (page) => page.locator("h1");
 const difference = (page) => page.locator("[data-difference]");
 
-async function save(page, dataset, access, boxes = {}) {
+async function save(page, dataset, access, options = {}) {
   await page.goto(`/shares/export?dataset=${dataset}`);
-  for (const [name, on] of Object.entries(boxes))
-    await page.locator(`[name="${name}"]`).setChecked(on);
+  for (const [name, on] of Object.entries(options))
+    await page.locator(`[name="${name}"]`).selectOption(on ? "on" : "off");
   for (const [name, clients] of Object.entries(access))
     await page.locator(`[name="${name}"]`).fill(clients);
   await button(page, "Save in the draft").click();

@@ -11,6 +11,7 @@
         <th>Running value</th>
         <th>Saved value</th>
         <th>Set by</th>
+        <th>Meaning</th>
         {% if change %}
         <th data-unsorted><span class="visually-hidden">Actions</span></th>
         {% endif %}
@@ -19,9 +20,10 @@
     <tbody>
       {% for row in rows %} {% let value = &row.value %}
       <tr data-setting="{{ row.name }}">
-        <td>{{ row.value.label }}</td>
-        {% include "parameter.html" %} {% if change %} {% include "edit.html" %}
-        {% endif %}
+        <td><code>{{ row.value.label }}</code></td>
+        {% include "parameter.html" %}
+        <td class="muted">{{ row.meaning }}</td>
+        {% if change %} {% include "edit.html" %} {% endif %}
       </tr>
       {% endfor %}
     </tbody>

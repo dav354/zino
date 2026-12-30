@@ -63,7 +63,7 @@ async fn connected_clients_load_after_the_page() {
     let words = part.split_whitespace().collect::<Vec<_>>().join(" ");
     for text in [
         r#"id="value-threads""#,
-        r#"aria-label="Edit NFS 4.2""#,
+        r#"aria-label="Edit vers4.2""#,
         "<td>10.20.0.15</td> <td>4.2</td> <td>Linux NFSv4.2 desk</td>",
         "<td>10.20.0.16</td> <td>4.0</td>",
         "Clients with NFS 3 are not listed.",
@@ -129,7 +129,7 @@ async fn versions_and_threads_change_with_a_restart_after_a_review() {
     for text in [
         "+ threads=8\n+ vers3=y\n+ vers4.0=n\n+ vers4.1=y\n+ vers4.2=y",
         "/usr/bin/systemctl restart nfs-server",
-        "Threads: 8 instead of 16",
+        "threads: 8 instead of 16",
         "No longer offered: NFS 4.0",
         "Uses a version that ends: 10.20.0.16",
         "for about two minutes: 10.20.0.16.",
@@ -167,7 +167,7 @@ async fn versions_and_threads_change_with_a_restart_after_a_review() {
         .exports(|exports| exports.server.settings.threads = 2);
     let (_, page) = site.apply(&review).await;
     assert_eq!(reason(&page), "changed");
-    assert!(page.contains("Threads: 8 instead of 2") && page.contains(r#"name="plan""#));
+    assert!(page.contains("threads: 8 instead of 2") && page.contains(r#"name="plan""#));
 }
 
 #[tokio::test]

@@ -36,7 +36,7 @@ test("an export goes through the form, the draft and the review", async ({
   const close = () => dialog.getByRole("link", { name: "Close" }).click();
   await page.goto(vault);
   await page.getByRole("link", { name: "Export over NFS" }).click();
-  const write = dialog.getByLabel("May read and write");
+  const write = dialog.locator('[name="write"]');
   await write.fill("10.20.0.300");
   await expect(dialog.locator("[data-live-command]")).toHaveText(
     `${path} 10.20.0.300(rw,${options})`,
@@ -44,8 +44,15 @@ test("an export goes through the form, the draft and the review", async ({
   await dialog.getByRole("button", { name: "Save in the draft" }).click();
   await expect(dialog.getByRole("alert")).toContainText("10.20.0.300");
   await write.fill("10.20.0.15");
-  const programs = dialog.getByLabel("Allow setuid programs");
-  await expect(programs).not.toBeChecked();
+  const programs = dialog.getByLabel("setuid, devices");
+  await expect(programs).toHaveValue("off");
+  // Both values stand there under their real names, with what the faster one costs.
+  const writes = dialog.locator('[name="asynchronous"]');
+  await expect(writes.locator("option")).toHaveText([/^sync: /, /^async: /]);
+  await expect(dialog).toContainText("when the power fails, data is lost");
+  await writes.selectOption("on");
+  await expect(dialog.locator("[data-live-command]")).toContainText("rw,async");
+  await writes.selectOption("off");
   await dialog.getByRole("button", { name: "Save in the draft" }).click();
   await expect(dialog.locator("h1")).toHaveText("Saved in the draft");
   await close();
@@ -119,13 +126,13 @@ test("a share of another file says what has to go first", async ({ page }) => {
   await expect(foreign).toContainText(
     "/srv/media/library/films 10.20.0.0/24(ro,mountpoint)",
   );
-  await dialog.getByLabel("May only read").fill("10.20.0.7");
+  await dialog.locator('[name="read"]').fill("10.20.0.7");
   await dialog.getByRole("button", { name: "Save in the draft" }).click();
   await expect(dialog.getByRole("alert")).toContainText(
     "/etc/exports already exports /srv/media/library/films.",
   );
   await expect(foreign).toBeVisible();
-  await expect(dialog.getByLabel("May only read")).toHaveValue("10.20.0.7");
+  await expect(dialog.locator('[name="read"]')).toHaveValue("10.20.0.7");
   await dialog.getByRole("link", { name: "Cancel" }).click();
 
   await page.goto("/datasets/demo-media/library/music?tab=sharing");
@@ -171,9 +178,9 @@ test("the NFS server shows its clients and changes its threads", async ({
   );
   await page.keyboard.press("Escape");
   await expect(draft).toContainText("3 changes to the NFS server");
-  for (const version of ["3", "4.0", "4.1"])
+  for (const version of ["vers3", "vers4.0", "vers4.1"])
     await server
-      .getByRole("button", { name: `Take NFS ${version} out of the draft` })
+      .getByRole("button", { name: `Take ${version} out of the draft` })
       .click();
   await expect(draft).toHaveCount(0);
 
@@ -314,12 +321,12 @@ test("a share for guests and Macs says what follows", async ({ page }) => {
   await page.goto("/datasets/demo-media/vault?tab=sharing");
   await page.getByRole("link", { name: "Share over SMB" }).click();
   await dialog.getByLabel("alex").selectOption("read and write");
-  await dialog.getByLabel("Guests").selectOption("read");
+  await dialog.getByLabel("guest ok").selectOption("read");
   await dialog
-    .getByLabel("Previous Versions")
+    .getByLabel("shadow_copy2")
     .selectOption("daily-%Y-%m-%d, 7 of 7 snapshots");
-  await dialog.getByRole("checkbox", { name: "Mac clients" }).check();
-  await dialog.getByLabel("Time Machine").fill("500");
+  await dialog.getByRole("checkbox", { name: "fruit" }).check();
+  await dialog.getByLabel("fruit:time machine").fill("500");
   await expect(dialog.locator("[data-live-command]")).toContainText(
     "fruit:time machine max size = 500G",
   );

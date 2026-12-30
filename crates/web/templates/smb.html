@@ -24,14 +24,14 @@
   <p role="alert">This host has no accounts for people yet.</p>
   {% endif %} {% include "smb-access.html" %}
   <label
-    ><span>Previous Versions</span>
+    ><span><code>shadow_copy2</code></span>
     <select name="versions">
       {% for choice in form.versions %} {% include "choice.html" %} {% endfor %}
     </select>
     <small>{{ crate::view::coded(&form.versions_hint) }}</small></label
   >
   <label class="check"
-    ><span>{{ form.mac.label }}</span> {% if form.mac.on %}<input
+    ><span><code>{{ form.mac.label }}</code></span> {% if form.mac.on %}<input
       type="checkbox"
       name="{{ form.mac.name }}"
       value="on"
@@ -43,7 +43,7 @@
     />{% endif %} <small>{{ crate::view::coded(&form.mac.hint) }}</small></label
   >
   <label
-    ><span>Time Machine</span>
+    ><span><code>fruit:time machine</code></span>
     <input
       name="time_machine"
       type="number"
@@ -51,8 +51,8 @@
       value="{{ form.time_machine }}"
     />
     <small
-      >Size limit in GiB, empty for none. Needs the options for Mac
-      clients.</small
+      >Makes the share a Time Machine target with this size limit in GiB; empty
+      for none. Needs <code>fruit</code>.</small
     ></label
   >
   <pre

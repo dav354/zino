@@ -32,9 +32,9 @@ struct ServerPage<'a> {
     change: bool,
 }
 
-fn label(setting: Setting) -> String {
+fn meaning(setting: Setting) -> String {
     match setting {
-        Setting::Threads(_) => "Threads".into(),
+        Setting::Threads(_) => "Requests served at the same time".into(),
         Setting::Version(version, _) => format!("NFS {}", version.number()),
     }
 }
@@ -51,11 +51,10 @@ pub(crate) fn value(host: &Host, key: &str, draft: &Changes) -> Value {
     let running = Setting::all(&host.server.settings);
     let running = running.into_iter().find(|setting| setting.key() == key);
     let shown = running.map(text).unwrap_or_default();
-    let label = running.map(label).unwrap_or_default();
     Value {
         drafted: draft.get(key).copied().map(text),
         change: true,
-        ..Value::new(PLACE, key, &label, shown)
+        ..Value::new(PLACE, key, key, shown)
     }
 }
 
@@ -70,6 +69,7 @@ fn row(host: &Host, running: Setting, next: Setting, draft: &Changes, change: bo
         value,
         saved: file.map(|_| text(next)).unwrap_or_default(),
         pending: next != running,
+        meaning: meaning(running),
         source: file.unwrap_or_default().into(),
         ..Row::default()
     }
@@ -130,5 +130,5 @@ pub(crate) fn field(
         reset: false,
         problem,
     };
-    (field, [String::new(), state])
+    (field, [format!("{}.", meaning(setting)), state])
 }

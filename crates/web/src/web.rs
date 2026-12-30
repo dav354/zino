@@ -981,11 +981,9 @@ impl<T: serde::de::DeserializeOwned, S: Send + Sync> axum::extract::FromRequest<
 pub(crate) fn checkbox<'de, D: serde::Deserializer<'de>>(field: D) -> Result<bool, D::Error> {
     use serde::Deserialize;
     match Option::<String>::deserialize(field)?.as_deref() {
-        None => Ok(false),
+        None | Some("off") => Ok(false),
         Some("on") => Ok(true),
-        Some(_) => Err(serde::de::Error::custom(
-            "a checkbox is either absent or on",
-        )),
+        Some(_) => Err(serde::de::Error::custom("only on and off are possible")),
     }
 }
 

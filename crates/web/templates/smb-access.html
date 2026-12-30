@@ -7,15 +7,17 @@
 >
 {% endfor %}
 <p class="hint">
-  The most an account gets from its own entry and its groups counts.
+  Written as <code>valid users</code>, <code>read list</code> and
+  <code>write list</code>. The most an account gets from its own entry and its
+  groups counts.
 </p>
 <label
-  ><span>Guests</span>
+  ><span><code>guest ok</code></span>
   <select name="guests">
     {% for choice in form.guests %} {% include "choice.html" %} {% endfor %}
   </select>
   <small
-    >Without a password. Every SMB account then gets in as well.</small
+    >Guests need no password. Every SMB account then gets in as well.</small
   ></label
 >
 <label class="check"

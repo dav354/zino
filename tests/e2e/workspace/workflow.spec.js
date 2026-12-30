@@ -280,7 +280,7 @@ test("a change without a review never claims that nothing ran", async ({
   const dialog = page.getByRole("dialog");
   await page.goto("/datasets/demo-media/vault?tab=sharing");
   await page.getByRole("link", { name: "Export over NFS" }).click();
-  await dialog.getByLabel("May only read").fill("10.20.0.7");
+  await dialog.locator('[name="read"]').fill("10.20.0.7");
   let release;
   const held = new Promise((resolve) => {
     release = resolve;

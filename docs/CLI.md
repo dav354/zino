@@ -100,7 +100,7 @@ A dataset page offers these actions, or says why one is unavailable. Select a sn
 
 **Export over NFS** on the **Sharing** tab asks which hosts may write and which may only read. Saving puts the change into a draft for the host, and every page then offers its review. One change can leave the draft there, and **Discard** drops them all after a question. The review shows the lines that change and what else loading them does: exports that others saved become active, and unsaved ones end. After Apply, Zino compares what the server offers with the plan and restores the former file if they differ.
 
-Zino writes only `/etc/exports.d/zino.exports`. The exports work without it, and refuse access while their filesystem is not mounted. After a change by hand, Zino shows the file but leaves it alone. Before clients may write, Zino sets `setuid=off` and `devices=off` on the filesystem and on those it offers below it, so that a program left there has no rights of another account on this host. A box in the form allows them, with a warning, for example for clients that boot from the export. An export with descendants needs a grant for every filesystem mounted below it. Other mounts there, such as a USB disk, and later ones are exported too, with their own values of both properties. A filesystem cannot be destroyed while Zino exports it. The draft ends with `serve`.
+Zino writes only `/etc/exports.d/zino.exports`. The exports work without it, and refuse access while their filesystem is not mounted. After a change by hand, Zino shows the file but leaves it alone. Before clients may write, Zino sets `setuid=off` and `devices=off` on the filesystem and on those it offers below it, so that a program left there has no rights of another account on this host. **setuid, devices** in the form allows them, with a warning, for example for clients that boot from the export. An export with descendants needs a grant for every filesystem mounted below it. Other mounts there, such as a USB disk, and later ones are exported too, with their own values of both properties. A filesystem cannot be destroyed while Zino exports it. The draft ends with `serve`.
 
 **Restart NFS server** on the **Shares** page restarts `nfs-server` after a review. That also releases a filesystem that the server keeps busy, for example when its key cannot be unloaded. It interrupts every NFS client: most go on within a second, those with NFS 4.0 can stand still for about two minutes. The review names those that are connected. No change to an export restarts the server.
 
@@ -116,9 +116,9 @@ The same grant covers SMB shares. Samba reads them only after one line at the en
 
 Three options are off until chosen:
 
-- **Previous Versions** shows snapshots to Windows. Samba reads the time from their names, with one pattern per share, so the form offers the patterns in use. Every reader then also sees deleted files.
-- **Mac clients** sets options for macOS that count for all shares of Zino together. A share can then be a Time Machine target with a size limit. Macs find it by themselves if `avahi-daemon` runs.
-- **Guests** come without a password and may read, or also write. Every SMB account then gets in as well.
+- **shadow_copy2** shows snapshots to Windows as Previous Versions. Samba reads the time from their names, with one pattern per share, so the form offers the patterns in use. Every reader then also sees deleted files.
+- **fruit** sets the options for macOS, which count for all shares of Zino together. A share can then be a Time Machine target with a size limit. Macs find it by themselves if `avahi-daemon` runs.
+- **guest ok** lets guests in without a password. They may read, or also write. Every SMB account then gets in as well.
 
 Samba keeps its own passwords. Zino changes only these, but Samba can carry a change over to Linux, see the warning below. `--smb-users` allows setting, disabling, enabling and removing them under **Accounts**.
 
