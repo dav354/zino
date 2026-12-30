@@ -12,6 +12,7 @@ pub(crate) mod maintenance;
 pub(crate) mod parameters;
 pub(crate) mod plans;
 pub(crate) mod schedules;
+pub(crate) mod selftests;
 pub(crate) mod shares;
 pub(crate) mod sharing;
 pub(crate) mod temperature;

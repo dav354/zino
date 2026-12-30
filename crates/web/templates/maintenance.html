@@ -27,8 +27,8 @@
   </li>
   {% endfor %}
 </ul>
-{% endif %} {% if let Some(runs) = outcome.runs %} {% include "runs.html" %} {%
-endif %} {% for (file, lines) in outcome.differences %}
+{% endif %} {% for runs in outcome.runs %} {% include "runs.html" %} {% endfor
+%} {% for (file, lines) in outcome.differences %}
 <p>Changes of <code>{{ file }}</code>:</p>
 <pre data-difference>{{ lines }}</pre>
 {% endfor %} {% if let Some(command) = outcome.command %}

@@ -7,6 +7,7 @@ mod nfsd;
 mod permissions;
 mod samba;
 mod schedules;
+mod selftests;
 mod shares;
 mod together;
 

@@ -1,6 +1,6 @@
 //! Temperatures of disks and what SMART says against them, through the helper, read while somebody looks (ADR 0041).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -32,6 +32,8 @@ pub(crate) struct Reading {
 pub(crate) struct Temperatures {
     /// By the GUID of the disk.
     known: Mutex<BTreeMap<u64, (Instant, Reading)>>,
+    /// Disks whose last answer names a failed self-test. A sleeping one keeps its place.
+    failed: Mutex<BTreeSet<u64>>,
     /// Held while disks are read, one after the other.
     reading: tokio::sync::Mutex<()>,
     /// Readings that started and did not end yet.
@@ -50,10 +52,21 @@ impl Temperatures {
             _ => Reading::default(),
         };
         self.insert(guid, reading);
+        if let Smart::Report(report) = smart {
+            let mut failed = locked(&self.failed);
+            match report.test_failed() {
+                true => failed.insert(guid),
+                false => failed.remove(&guid),
+            };
+        }
     }
 
     fn insert(&self, guid: u64, reading: Reading) {
         locked(&self.known).insert(guid, (Instant::now(), reading));
+    }
+
+    pub(crate) fn test_failed(&self, guid: u64) -> bool {
+        locked(&self.failed).contains(&guid)
     }
 
     /// Whether the last reading found no helper.

@@ -11,6 +11,8 @@ use zino_core::calendar::{Dates, MAX_LENGTH};
 /// The next runs of a schedule, or why there are none.
 pub(crate) struct Runs {
     pub(crate) problem: Option<String>,
+    /// What runs, before its time; empty if the page is about one thing only.
+    pub(crate) what: &'static str,
     /// The full form of the time.
     pub(super) normal: String,
     pub(super) dates: Vec<String>,
@@ -23,6 +25,7 @@ impl Runs {
         let next = dates.next.iter().map(|date| date.shown.clone());
         Self {
             problem: None,
+            what: "",
             normal: dates.normal.as_str().into(),
             dates: next.collect(),
             notes: Vec::new(),
@@ -33,6 +36,7 @@ impl Runs {
     pub(crate) fn note(note: &str) -> Self {
         Self {
             problem: None,
+            what: "",
             normal: String::new(),
             dates: Vec::new(),
             notes: vec![note.into()],
@@ -42,6 +46,7 @@ impl Runs {
     pub(crate) fn problem(problem: String) -> Self {
         Self {
             problem: Some(problem),
+            what: "",
             normal: String::new(),
             dates: Vec::new(),
             notes: Vec::new(),
@@ -60,8 +65,26 @@ pub(crate) fn runs(runs: Runs) -> Response {
     page(StatusCode::OK, &RunsPage { runs })
 }
 
+/// How a form names a field for a time and what belongs to it.
+#[derive(Clone, Copy)]
+pub(super) struct Labels {
+    pub(super) name: &'static str,
+    pub(super) field: &'static str,
+    pub(super) preset: &'static str,
+    pub(super) runs: &'static str,
+}
+
+/// The only field for a time in its form.
+pub(super) const WHEN: Labels = Labels {
+    name: "when",
+    field: "When",
+    preset: "Preset",
+    runs: "Next runs",
+};
+
 /// A text field, and a list that fills it.
 pub(crate) struct TimeField {
+    pub(super) labels: Labels,
     pub(super) value: String,
     pub(super) presets: Vec<Choice>,
     /// Where the form asks for the runs of what is typed.
@@ -74,6 +97,7 @@ pub(crate) struct TimeField {
 impl TimeField {
     /// `presets` are texts with their labels.
     pub(super) fn new(
+        labels: Labels,
         value: &str,
         presets: Vec<(&'static str, String)>,
         runs_at: &'static str,
@@ -87,6 +111,7 @@ impl TimeField {
             label,
         };
         Self {
+            labels,
             value: value.into(),
             presets: custom.chain(presets).map(choice).collect(),
             runs_at,

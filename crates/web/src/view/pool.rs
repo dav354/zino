@@ -581,7 +581,7 @@ pub(crate) fn pool(
         root_dataset,
         schedules: Table::of_pool(schedules, name, may_change),
         add: match may_change {
-            true => super::schedules::add(name, facts),
+            true => super::schedules::add(name, facts, schedules.smartctl),
             false => Vec::new(),
         },
         facts: lines,

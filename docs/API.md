@@ -28,9 +28,9 @@ On `GET /api/v1/events`, replace the whole list on `snapshot`, upsert by `id` on
 
 `GET /api/v1/schedules` returns `schedules`, `gaps` and `observed_at`: the timers, cron jobs and tools that maintain pools by themselves, whoever set them up.
 
-- `work` is `scrub`, `trim`, `snapshots`, `pruning` or `self_tests`. `target` names a pool, a dataset with `recursive`, which is `null` if unclear, all `datasets` `without` some, or `disks`. `source` is a systemd `timer` or a `file`.
-- `last` and `next` are `null` where nothing tells them. For a job of cron, `last` is what the pool records, whoever started it. `missing` marks a pool or dataset that is not there.
-- `state` is `running`, `succeeded`, `failed`, `paused`, `cancelled`, `found_errors` with their number in `errors`, `late`, `skipped`, `waiting` for one that has never run, or `stopped` for an enabled timer that does not run. Without evidence it says why: `forgotten` after a restart, `unproven` if a later scan replaced the result in the pool, `no_journal`, `no_record` for cron, `no_proof` for sanoid and `in_disk_log` for self-tests.
+- `work` is `scrub`, `trim`, `snapshots`, `pruning` or `self_tests`. `target` names a pool, a dataset with `recursive`, which is `null` if unclear, all `datasets` `without` some, `disks`, or one `disk` by its name below `/dev/disk/by-id`. `source` is a systemd `timer` or a `file`.
+- `last` and `next` are `null` where nothing tells them. For a job of cron, `last` is what the pool records, whoever started it. `missing` marks a pool, dataset or disk that is not there.
+- `state` is `running`, `succeeded`, `failed`, `paused`, `cancelled`, `found_errors` with their number in `errors`, `late`, `skipped`, `waiting` for one that has never run, or `stopped` for an enabled timer that does not run. Without evidence it says why: `forgotten` after a restart, `unproven` if a later scan replaced the result in the pool, `no_journal`, `no_record` for cron, `no_proof` for sanoid and `in_disk_log` for self-tests, whose unit only starts them. `failed_in_log` says that the log of the disk reports a failed test.
 - `gaps` names what could not be read. Then schedules may be missing. The error `pending` means that the host took too long and the last reading is shown.
 
 ## Metrics

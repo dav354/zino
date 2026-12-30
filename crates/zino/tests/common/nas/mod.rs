@@ -561,6 +561,10 @@ impl Nas {
         self.smart.load(Ordering::Relaxed)
     }
 
+    pub fn self_tests<T>(&self, work: impl FnOnce(&mut SelfTests) -> T) -> T {
+        work(&mut self.state().self_tests)
+    }
+
     pub fn trouble(&self, trouble: Trouble) {
         self.state().trouble = trouble;
     }

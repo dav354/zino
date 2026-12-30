@@ -41,6 +41,7 @@ pub(crate) mod pool;
 pub(crate) mod property;
 mod redundancy;
 pub(crate) mod schedules;
+pub(crate) mod selftests;
 pub(crate) mod settings;
 pub(crate) mod share_forms;
 pub(crate) mod shares;

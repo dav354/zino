@@ -1,8 +1,10 @@
 {% extends "layout.html" %} {% block main %}
 <h1>{{ heading }}</h1>
 {% include "steps.html" %}
-<form method="get" action="/schedules/timer" class="fields">
+<form method="get" action="{{ action }}" class="fields">
+  {% if let Some(work) = work %}
   <input type="hidden" name="work" value="{{ work }}" />
+  {% endif %}
   <label
     ><span>Pool</span>
     <select name="pool" required>

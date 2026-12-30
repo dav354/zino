@@ -1,0 +1,59 @@
+{% extends "layout.html" %} {% block main %}
+<h1>Self-tests</h1>
+{% include "steps.html" %} {% if pool_href.is_empty() %}
+<p>Disk {{ name }} <span class="warn">{{ gone }}</span></p>
+{% else %}
+<p>Pool <a href="{{ pool_href }}">{{ name }}</a></p>
+{% endif %} {% if let Some(problem) = problem %}
+<p role="alert" data-reason="{{ problem.code }}">{{ problem.text }}</p>
+{% endif %} {% if let Some(text) = smartd %}
+<p class="warning" role="note" data-smartd>
+  <strong>Warning:</strong> {{ text }}
+</p>
+{% endif %} {% for note in notes %}
+<p data-note>{{ note }}</p>
+{% endfor %}
+<form method="post" action="/schedules/self-tests" class="fields">
+  <input type="hidden" name="{{ field }}" value="{{ name }}" />
+  {% if times.is_empty() %}
+  <input type="hidden" name="short" value="off" />
+  <input type="hidden" name="long" value="off" />
+  <p>Its self-tests go off.</p>
+  {% else %} {% for time in times %} {% include "time-field.html" %} {% endfor
+  %}
+  <p class="hint">
+    Zino's own word: <code>off</code> in both fields runs nothing.
+  </p>
+  {% endif %} {% if !disks.is_empty() %}
+  <table data-section="self-tests">
+    <thead>
+      <tr>
+        <th>Disk</th>
+        <th>Now</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for (disk, now) in disks %}
+      <tr>
+        <td>{{ disk }}</td>
+        <td>{{ now }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+  <div class="buttons">
+    <a class="button" data-close href="{{ back }}">Cancel</a>
+    <button type="submit" class="primary">Review</button>
+    {% if !times.is_empty() %}
+    <button
+      type="submit"
+      class="without-script"
+      formaction="/schedules/self-tests/check"
+    >
+      Show next runs
+    </button>
+    {% endif %}
+  </div>
+</form>
+{% endblock %}

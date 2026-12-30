@@ -23,7 +23,7 @@ fn rows(page: &str, source: &str) -> Vec<String> {
     plain.collect()
 }
 
-fn one(page: &str, source: &str) -> String {
+pub(super) fn one(page: &str, source: &str) -> String {
     let found = rows(page, source);
     assert_eq!(found.len(), 1, "{source}: {found:?}");
     found.into_iter().next().unwrap()

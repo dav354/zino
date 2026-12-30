@@ -1,13 +1,13 @@
 <label class="with-script"
-  ><span>Preset</span>
-  <select data-prefill="when">
+  ><span>{{ time.labels.preset }}</span>
+  <select data-prefill="{{ time.labels.name }}">
     {% for choice in time.presets %} {% include "choice.html" %} {% endfor %}
   </select></label
 >
 <label
-  ><span>When</span>
+  ><span>{{ time.labels.field }}</span>
   <input
-    name="when"
+    name="{{ time.labels.name }}"
     value="{{ time.value }}"
     maxlength="{{ time.longest }}"
     required
@@ -22,7 +22,7 @@
 >
 <div
   aria-live="polite"
-  aria-label="Next runs"
+  aria-label="{{ time.labels.runs }}"
   role="region"
   hx-post="{{ time.runs_at }}"
   hx-trigger="input from:closest form delay:300ms"

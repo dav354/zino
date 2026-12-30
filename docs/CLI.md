@@ -141,9 +141,9 @@ Such entries are POSIX ACLs. OpenZFS applies them only with `acltype=posix`, so 
 
 A new account has no password and no login shell, so it can only own files and use shares. Zino never deletes an account or a group, because its number would go to the next one together with its files. It refuses everything below UID or GID 1000, the private group of another account, and group names such as `admin` or `docker` that other software trusts like root. It cannot know which other groups you gave such rights yourself.
 
-### Scrub and TRIM schedules
+### Schedules
 
-`--schedules`, after all options about datasets, allows changing when any pool is scrubbed and trimmed. It needs no dataset:
+`--schedules`, after all options about datasets, allows changing when any pool is scrubbed and trimmed and its disks test themselves. It needs no dataset:
 
 ```sh
 sudo /usr/local/bin/zino helper --schedules
@@ -154,6 +154,10 @@ sudo /usr/local/bin/zino helper --schedules
 The time is a calendar expression of systemd, such as `Sat 03:00` or `*-*-01 02:30`; `man systemd.time` explains all of them. A list fills in common ones, `weekly` and `monthly` are the dates of OpenZFS, and `off` ends the schedule. The form shows the next runs, each up to an hour later as OpenZFS spreads them. Any other time goes into one file, `/etc/systemd/system/zfs-scrub-monthly@tank.timer.d/zino.conf`. Zino removes it when it is no longer needed, and leaves it alone once you change it by hand.
 
 A timer that was on before remembers it. If a date has passed since, the first run starts within an hour, and the review says so. The timers belong to systemd and go on without Zino.
+
+**Self-tests** appears with `smartmontools` installed. Every disk of the pool that can test itself then runs a short and a long test. Each has a time like the one of a scrub; without another choice the short one runs on Mondays and the long one on the 15th of the month. `off` in both fields ends them. A disk does one test at a time, so the form warns if a short test can begin while a long one runs. Zino writes four files `zino-selftest-*` to `/etc/systemd/system` and removes them with the last disk. Another time adds one `zino.conf` for each disk, such as `/etc/systemd/system/zino-selftest-long@DISK.timer.d/zino.conf`. Zino replaces none of these files after a change by hand. Without Zino, `systemctl list-timers 'zino-selftest-*'` lists the tests and `systemctl disable --now` with such a name ends one.
+
+A new disk does not join by itself, and a disk that is gone stays listed until you turn its tests off. systemd only knows whether a test started. Its result stands on the page of the disk, and a failed one also under **Schedules**. If `smartd` plans tests as well, both run; Zino says so and leaves `/etc/smartd.conf` alone.
 
 ### Parameters of the ZFS module
 

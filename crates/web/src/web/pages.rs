@@ -76,6 +76,10 @@ async fn live_page<R: Runner, V: Verifier>(
         }
         Target::Schedules => {
             let schedules = app.schedules(&found).await;
+            // For the results in the logs of the disks, which the next view then has.
+            let tested = |pool: &String| schedules.tested.contains_key(pool);
+            let pools = found.status.iter().flat_map(|t| &t.pools);
+            app.heat(pools.filter(|(pool, _)| tested(pool)));
             let may_change = visit.may_change().is_ok() && app.socket().is_some();
             let facts = app.hub.facts();
             let frame = frame("Schedules".into());

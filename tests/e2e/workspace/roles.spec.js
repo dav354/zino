@@ -47,6 +47,10 @@ test("a viewer looks around without a way to change something", async ({
     form: { dataset: "demo-media/photos", name: "forged" },
   });
   expect(forged.status()).toBe(403);
+  const selfTests = await page.request.post("/schedules/self-tests", {
+    form: { pool: "demo-media", short: "off", long: "off" },
+  });
+  expect(selfTests.status()).toBe(403);
   expect(await forged.text()).toBe("Your account may only look.\n");
 });
 

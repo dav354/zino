@@ -50,6 +50,7 @@ use zino_core::discovery::{Discovery, Memory, Vdev, discover};
 use zino_core::parameter;
 use zino_core::query::Runner;
 use zino_core::reason::Reason;
+use zino_core::schedule::selftest::SelfTestPlan;
 use zino_core::schedule::timer::TimerPlan;
 use zino_core::schedule::{self, Gap, Present, Schedules};
 use zino_core::share::{self, Shares};
@@ -71,6 +72,7 @@ mod maintenance;
 mod pages;
 pub(crate) mod parameters;
 mod schedules;
+mod selftests;
 mod shares;
 mod stream;
 
@@ -172,6 +174,7 @@ pub struct App<R, V> {
     parameter_plans: Plans<workflow::parameters::Reviewed>,
     parameters: workflow::parameters::Draft,
     timer_plans: Plans<TimerPlan>,
+    self_test_plans: Plans<SelfTestPlan>,
     /// The helper's last known work on files.
     job: Mutex<Option<Job>>,
     /// Held while the job is followed, so that one task does it.
@@ -244,6 +247,7 @@ impl<R: Runner, V: Verifier> App<R, V> {
             parameter_plans: Plans::new(),
             parameters: workflow::parameters::Draft::default(),
             timer_plans: Plans::new(),
+            self_test_plans: Plans::new(),
             job: Mutex::default(),
             following: tokio::sync::Mutex::default(),
         })
@@ -427,6 +431,10 @@ impl<R: Runner, V: Verifier> App<R, V> {
             }
         };
         found.compare(&self.hub.tasks().0);
+        found.add_test_results(|guid| {
+            guid.parse()
+                .is_ok_and(|guid| self.temperatures.test_failed(guid))
+        });
         found
     }
 
@@ -598,6 +606,22 @@ pub fn router<R: Runner, V: Verifier>(app: Arc<App<R, V>>) -> Router {
         .route("/schedules/timer/check", post(schedules::check::<R, V>))
         .route("/schedules/timer/runs", post(schedules::live::<R, V>))
         .route("/schedules/apply", post(schedules::apply::<R, V>))
+        .route(
+            "/schedules/self-tests",
+            get(selftests::form::<R, V>).post(selftests::review::<R, V>),
+        )
+        .route(
+            "/schedules/self-tests/check",
+            post(selftests::check::<R, V>),
+        )
+        .route(
+            "/schedules/self-tests/runs/{test}",
+            post(selftests::live::<R, V>),
+        )
+        .route(
+            "/schedules/self-tests/apply",
+            post(selftests::apply::<R, V>),
+        )
         .route("/host", get(host_page::<R, V>))
         .route(
             "/host/change",

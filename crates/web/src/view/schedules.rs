@@ -7,16 +7,16 @@ use axum::http::StatusCode;
 use axum::response::Response;
 
 use super::attention::Problem;
-use super::calendar::{Runs, TimeField};
+use super::calendar::{Runs, TimeField, WHEN};
 use super::dataset::Action;
 use super::field;
 use super::nav::{Branch, nav};
 use super::outcome::Step;
-use super::{Frame, Moment, href, icon, page, unreadable};
+use super::{Frame, Moment, href, icon, page, selftests, unreadable};
 use crate::workflow::schedules::{CRON as CRON_WORD, OFF, text};
 use zino_core::discovery::Discovery;
 use zino_core::maintenance::valid_pool_name;
-use zino_core::schedule::selftest::PREFIX;
+use zino_core::schedule::selftest::{PREFIX, Whose};
 use zino_core::schedule::timer::{
     self, ByCron, Found, INTERVALS, Interval, Job, Own, TimerPlan, Wanted,
 };
@@ -279,6 +279,14 @@ pub(crate) fn heading(job: Job) -> &'static str {
 
 /// The form for a schedule of OpenZFS or of Debian's cron job.
 fn change(schedule: &Schedule) -> Option<String> {
+    let own = matches!(&schedule.source, Source::Timer(name) if name.starts_with(PREFIX));
+    if own && schedule.work == Work::SelfTests {
+        return match &schedule.target {
+            Target::Pool(pool) => Some(selftests::link(&Whose::Pool(pool.clone()))),
+            Target::Disk { name, .. } => Some(selftests::link(&Whose::Former(name.clone()))),
+            _ => None,
+        };
+    }
     let job = Job::of(schedule.work)?;
     let Target::Pool(pool) = &schedule.target else {
         return None;
@@ -307,33 +315,44 @@ fn refusal(job: Job, pool: &str, facts: Option<&Facts>) -> Option<&'static str> 
 fn kinds(
     link: impl Fn(Job) -> String,
     refusal: impl Fn(Job) -> Option<&'static str>,
+    self_tests: Option<(String, Option<&'static str>)>,
 ) -> Vec<Action> {
-    let action = |id, label, job| Action {
+    let action = |id, label, href, reason: Option<&str>| Action {
         id,
         label,
         icon: icon::CLOCK,
-        href: link(job),
+        href,
         fields: Vec::new(),
-        reason: refusal(job).map(Into::into),
+        reason: reason.map(Into::into),
     };
-    vec![
-        action("add-scrub", "Scrub", Job::Scrub),
-        action("add-trim", "TRIM", Job::Trim),
-    ]
+    let pool = [
+        ("add-scrub", "Scrub", Job::Scrub),
+        ("add-trim", "TRIM", Job::Trim),
+    ];
+    let pool = pool.map(|(id, label, job)| action(id, label, link(job), refusal(job)));
+    let tests = self_tests.map(|(href, none)| action("add-self-tests", "Self-tests", href, none));
+    pool.into_iter().chain(tests).collect()
 }
 
 /// What can be scheduled for a pool.
-pub(super) fn add(pool: &str, facts: Option<&Facts>) -> Vec<Action> {
-    kinds(|job| form(job, pool), |job| refusal(job, pool, facts))
+pub(super) fn add(pool: &str, facts: Option<&Facts>, smartctl: bool) -> Vec<Action> {
+    let tests = smartctl.then(|| (selftests::link(&Whose::Pool(pool.into())), None));
+    kinds(
+        |job| form(job, pool),
+        |job| refusal(job, pool, facts),
+        tests,
+    )
 }
 
 /// What can be scheduled for some pool, which the form asks for.
-fn add_anywhere(found: &Discovery, facts: &BTreeMap<String, Facts>) -> Vec<Action> {
+fn add_anywhere(found: &Discovery, facts: &BTreeMap<String, Facts>, smartctl: bool) -> Vec<Action> {
+    let empty = names(found).next().is_none();
+    let empty = empty.then_some("Zino sees no imported pool.");
     let none = |job| {
         let mut refusals = names(found).map(|pool| refusal(job, pool, facts.get(pool)));
         match (refusals.any(|refusal| refusal.is_none()), job) {
             (true, _) => None,
-            _ if names(found).next().is_none() => Some("Zino sees no imported pool."),
+            _ if empty.is_some() => empty,
             (false, Job::Scrub) => Some(
                 "The timers of OpenZFS cannot name a pool with a space, and there is no other.",
             ),
@@ -341,7 +360,8 @@ fn add_anywhere(found: &Discovery, facts: &BTreeMap<String, Facts>) -> Vec<Actio
         }
     };
     let link = |job: Job| format!("/schedules/timer?work={}", job.name());
-    kinds(link, none)
+    let tests = smartctl.then(|| ("/schedules/self-tests".to_owned(), empty));
+    kinds(link, none, tests)
 }
 
 fn names(found: &Discovery) -> impl Iterator<Item = &str> {
@@ -464,7 +484,7 @@ impl TimerForm {
             job,
             pool: pool.into(),
             work: job.name(),
-            time: TimeField::new(&value, offered, RUNS_AT, runs),
+            time: TimeField::new(WHEN, &value, offered, RUNS_AT, runs),
             words,
             notes,
             problem,
@@ -507,25 +527,36 @@ struct PoolPage<'a> {
     nav: Vec<Branch>,
     heading: &'static str,
     step: Option<Step>,
-    work: &'static str,
+    action: &'static str,
+    work: Option<&'static str>,
     /// Each with the reason why it cannot be chosen.
     pools: Vec<(&'a str, Option<&'static str>)>,
 }
 
 /// Which pool the schedule is for. Its form follows, since what it offers depends on the pool.
+/// Without a job it is about self-tests.
 pub(crate) fn pool(
     found: &Discovery,
     frame: Frame<'_>,
     status: StatusCode,
-    job: Job,
+    job: Option<Job>,
     facts: &BTreeMap<String, Facts>,
 ) -> Response {
-    let choice = |name| (name, refusal(job, name, facts.get(name)));
+    let choice = |name| {
+        (
+            name,
+            job.and_then(|job| refusal(job, name, facts.get(name))),
+        )
+    };
     let page_data = PoolPage {
         nav: nav(found, None, false),
-        heading: heading(job),
+        heading: job.map_or("Self-tests", heading),
         step: Some(Step::Configure),
-        work: job.name(),
+        action: match job {
+            Some(_) => "/schedules/timer",
+            None => "/schedules/self-tests",
+        },
+        work: job.map(Job::name),
         pools: names(found).map(choice).collect(),
         frame,
     };
@@ -547,7 +578,7 @@ pub(crate) fn schedules(
     let page_data = Page {
         nav: nav(found, None, false),
         add: match may_change {
-            true => add_anywhere(found, facts),
+            true => add_anywhere(found, facts, all.smartctl),
             false => Vec::new(),
         },
         table: Table::new(all, |_| true, lacking, may_change),
@@ -601,7 +632,7 @@ mod tests {
             ..Facts::default()
         };
         for (pool, refused) in [("my pool", true), ("tank", false)] {
-            for action in add(pool, Some(&facts)) {
+            for action in add(pool, Some(&facts), false) {
                 assert_eq!(action.reason.is_some(), refused, "{pool} {}", action.id);
             }
             // Debian's cron job works on both.

@@ -339,6 +339,7 @@ const PAGES: &[&str] = &[
     "/schedules",
     "/host",
     "/history",
+    "/schedules",
     "/tasks",
     "/pools/demo-media",
     "/datasets/demo-media",
@@ -362,6 +363,7 @@ fn controls(page: &str) -> Vec<&str> {
         r#"href="/shares/directory"#,
         r#"href="/accounts/change"#,
         r#"href="/schedules/timer"#,
+        r#"href="/schedules/self-tests"#,
     ];
     let found = starts.iter().flat_map(|start| page.match_indices(start));
     found
@@ -441,6 +443,9 @@ async fn every_route_that_changes_something_refuses_a_viewer() {
         "/host/change?name=zfs_txg_timeout",
         "/host/arc",
         "/schedules/timer?pool=demo-media&work=scrub",
+        "/schedules/self-tests?pool=demo-media",
+        "/schedules/self-tests?disk=ata-X",
+        "/schedules/self-tests",
         "/changes/create?dataset=demo-media",
         "/changes/property?dataset=demo-media&property=atime",
         "/shares/nfs-settings",

@@ -28,7 +28,7 @@ use zino_core::schedule::{DAY, Schedules, Source};
 use zino_helper::Payload;
 
 /// A scrub of a large pool takes about this long, in seconds.
-const OFTEN: u64 = 2 * DAY;
+pub(super) const OFTEN: u64 = 2 * DAY;
 
 fn outcome(job: Job, pool: &str) -> Outcome {
     Outcome::schedules(pool, view::heading(job))
@@ -123,7 +123,7 @@ impl<R: Runner, V: Verifier> Ask<'_, R, V> {
         let visit = &self.session.visit;
         self.app
             .form(visit, place, None, |all, frame, status, _| {
-                view::pool(all, frame, status, self.job, &facts)
+                view::pool(all, frame, status, Some(self.job), &facts)
             })
             .await
     }
@@ -209,7 +209,7 @@ impl<R: Runner, V: Verifier> Ask<'_, R, V> {
             _ => "The new schedule starts before the former one ends. If a command fails, the pool keeps at least one of them.".into(),
         });
         if let Chosen::At(dates) = &chosen {
-            outcome.runs = Some(runs(dates));
+            outcome.runs.push(runs(dates));
         }
         outcome.state = self.effects(&plan).await;
         let steps = plan.steps();
@@ -255,15 +255,16 @@ fn runs(dates: &Dates) -> Runs {
             "Warning: these runs are less than two days apart. Each one keeps every disk of the pool busy.".into(),
         );
     }
-    if let Some(left) = dates.ends_after() {
-        let left = match left {
-            1 => "This is its only date".into(),
-            left => format!("These {left} are its only dates"),
-        };
-        runs.notes
-            .push(format!("Warning: {left}. Nothing runs after that."));
-    }
+    runs.notes.extend(ends(dates));
     runs
+}
+
+pub(super) fn ends(dates: &Dates) -> Option<String> {
+    let left = match dates.ends_after()? {
+        1 => "This is its only date".into(),
+        left => format!("These {left} are its only dates"),
+    };
+    Some(format!("Warning: {left}. Nothing runs after that."))
 }
 
 /// Schedules that stay beside the new one, or that nothing is left.

@@ -38,8 +38,8 @@ pub(crate) struct Outcome {
     pub(crate) entries: Vec<Entry>,
     /// Offer to discard the draft.
     pub(crate) discard: bool,
-    /// When a reviewed schedule runs.
-    pub(crate) runs: Option<Runs>,
+    /// When reviewed schedules run.
+    pub(crate) runs: Vec<Runs>,
     /// Offer the review of the draft that belongs to `home`.
     pub(crate) draft: bool,
     /// Where the page belongs if it names neither a pool nor a dataset.
@@ -117,7 +117,7 @@ impl Outcome {
             links: Vec::new(),
             entries: Vec::new(),
             discard: false,
-            runs: None,
+            runs: Vec::new(),
             draft: false,
             home: "/",
             plan: None,
