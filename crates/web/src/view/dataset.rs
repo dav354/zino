@@ -707,7 +707,7 @@ pub(crate) fn dataset(
                 change: &selection.share_access.unwrap_or(Ok(())),
                 // The access is that of this dataset.
                 covers: &|_| true,
-                known: found.datasets.is_ok(),
+                missing: None,
                 host: frame.site.host,
             },
             selection.lacking,

@@ -25,7 +25,7 @@ use crate::origin::Origin;
 use crate::preview::Refusal;
 use crate::server::read_body;
 use crate::session::{IDLE, LIFETIME, Sessions};
-use crate::view::attention::{Count, List, Sources};
+use crate::view::attention::{Beside, Count, List, Sources};
 use crate::view::dataset::Selection;
 use crate::view::field::Problem as FormProblem;
 use crate::view::panel::Journal;
@@ -57,6 +57,7 @@ use zino_core::schedule::selftest::SelfTestPlan;
 use zino_core::schedule::snapshots::SnapshotPlan;
 use zino_core::schedule::timer::TimerPlan;
 use zino_core::schedule::{self, Gap, Present, Schedules};
+use zino_core::seen::Seen;
 use zino_core::share::{self, Shares};
 use zino_core::zpool::ReadError;
 use zino_helper::MAX_REQUEST;
@@ -73,6 +74,7 @@ mod assets;
 pub(crate) mod auth;
 mod datasets;
 mod maintenance;
+mod memory;
 mod pages;
 pub(crate) mod parameters;
 mod schedules;
@@ -154,6 +156,11 @@ pub struct App<R, V> {
     /// The places to wait for that turn.
     waiting: tokio::sync::Semaphore,
     memory: Mutex<Memory>,
+    /// Pools and disks that were here before, and the file of the installed service for them.
+    seen: Mutex<Seen>,
+    seen_file: OnceLock<PathBuf>,
+    /// Held while that file is written.
+    keeping: tokio::sync::Mutex<()>,
     /// The latest inventory and its completion time.
     reading: tokio::sync::Mutex<Option<Completed>>,
     /// The same without waiting for the reading in progress.
@@ -245,6 +252,9 @@ impl<R: Runner, V: Verifier> App<R, V> {
             signing_in: Arc::default(),
             waiting: tokio::sync::Semaphore::new(auth::WAITING),
             memory: Mutex::new(Memory::default()),
+            seen: Mutex::default(),
+            seen_file: OnceLock::new(),
+            keeping: tokio::sync::Mutex::default(),
             reading: tokio::sync::Mutex::new(None),
             last: Mutex::new(None),
             sources: Mutex::default(),
@@ -411,7 +421,7 @@ impl<R: Runner, V: Verifier> App<R, V> {
     }
 
     /// One round of every query, with retained copies attached to failed sections.
-    async fn read_now(&self) -> Arc<Discovery> {
+    async fn read_now(self: &Arc<Self>) -> Arc<Discovery> {
         let mut last = self.reading.lock().await;
         if let Some((completed, found)) = last.as_ref()
             && completed.elapsed() < live::BUSY
@@ -420,6 +430,12 @@ impl<R: Runner, V: Verifier> App<R, V> {
         }
         let mut found = discover(&self.runner).await;
         locked(&self.memory).retain(&mut found);
+        if let Ok(pools) = &found.pools
+            && self.seen_now(pools, found.status.as_ref().ok()).await
+        {
+            let app = self.clone();
+            tokio::spawn(async move { app.keep().await });
+        }
         let found = Arc::new(found);
         *last = Some((Instant::now(), found.clone()));
         locked(&self.last).clone_from(&last);
@@ -487,7 +503,11 @@ impl<R: Runner, V: Verifier> App<R, V> {
             let sources = app.read_sources(&found).await;
             let facts = app.hub.facts();
             // The names of the disks only matter for the texts.
-            let list = List::new(&found, &facts, &Disks::default(), &heat, Some(&sources));
+            let beside = Beside {
+                sources: Some(&sources),
+                missing: app.missing(found.pools.as_deref().ok()),
+            };
+            let list = List::new(&found, &facts, &Disks::default(), &heat, &beside);
             app.attended(&list);
         });
     }
@@ -742,6 +762,7 @@ pub fn router<R: Runner, V: Verifier>(app: Arc<App<R, V>>) -> Router {
         .route("/api/v1/pools", get(api_pools::<R, V>))
         .route("/api/v1/inventory", get(api_inventory::<R, V>))
         .route("/history", get(history_page::<R, V>))
+        .route("/missing-pools", post(memory::judge::<R, V>))
         .route("/tasks", get(tasks::<R, V>))
         .route("/api/v1/tasks", get(api_tasks::<R, V>))
         .route("/api/v1/schedules", get(api_schedules::<R, V>))

@@ -120,13 +120,19 @@ fn main() -> ExitCode {
         // The service has no home of a person, so its helper opens them.
         app.configure(HOST_FILE.into(), (!service).then_some(home));
         // systemd names the directory; a run in a terminal writes no files (ADR 0037).
-        let history = std::env::var_os("STATE_DIRECTORY")
-            .map(|directory| Arc::new(PathBuf::from(directory).join("history.json")));
+        let state = std::env::var_os("STATE_DIRECTORY").map(PathBuf::from);
+        let history = state
+            .as_ref()
+            .map(|state| Arc::new(state.join("history.json")));
         if let Some(file) = history.clone() {
             let metrics = app.metrics().clone();
             metrics.restore(&file);
             tokio::spawn(async move { metrics.save_regularly(&file).await });
         }
+        if let Some(state) = state {
+            app.recall(state.join("seen.json"));
+        }
+        tokio::spawn(app.clone().remember());
         // Writes go only through the helper; --read-only asks it for sign-ins at most.
         if !options.read_only {
             app.enable_writes(socket);
@@ -137,6 +143,7 @@ fn main() -> ExitCode {
         if let Some(file) = history {
             app.metrics().save(&file).await;
         }
+        app.keep().await;
         ExitCode::SUCCESS
     });
     // A PAM module may still hang in its own thread.

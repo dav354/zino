@@ -13,7 +13,7 @@ use super::{App, ValidForm, Verifier, Visit, datasets, shape, sign_in, token, un
 use crate::locked;
 use crate::messages::problem;
 use crate::preview;
-use crate::view::attention::List;
+use crate::view::attention::{Beside, List};
 use crate::view::dataset::Tab;
 use crate::view::panel::NEWEST;
 use crate::view::{self, Frame};
@@ -60,19 +60,32 @@ async fn live_page<R: Runner, V: Verifier>(
             let disks = app.disks(troubled.flat_map(view::pool::paths).collect());
             let (disks, sources) = future::join(disks, app.sources(&found)).await;
             let facts = app.hub.facts();
-            let list = List::new(&found, &facts, &disks, &heat, sources.as_ref());
+            let beside = Beside {
+                sources: sources.as_ref(),
+                missing: app.missing(found.pools.as_deref().ok()),
+            };
+            let list = List::new(&found, &facts, &disks, &heat, &beside);
             let mut frame = frame("Pools".into());
             // Until the other sources answer, the last count says more.
             if sources.is_some() {
                 frame.panel.attention = app.attended(&list);
             }
-            view::dashboard(&found, frame, list, &heat, About::read())
+            let may_judge = visit.may_change().is_ok();
+            view::dashboard(&found, frame, list, &heat, may_judge, About::read())
         }
         Target::Shares => {
             let shares = app.shares(&found).await;
             let access = app.share_note(&visit, None).await;
             let covers = app.shareable().await;
-            view::shares::shares(&found, frame("Shares".into()), &shares, &access, &covers)
+            let missing = app.missing(found.pools.as_deref().ok());
+            view::shares::shares(
+                &found,
+                frame("Shares".into()),
+                &shares,
+                &access,
+                &covers,
+                &missing,
+            )
         }
         Target::Schedules => {
             let schedules = app.schedules(&found).await;

@@ -31,6 +31,41 @@
         <strong>{{ labels }}</strong>
         <span>{{ crate::view::coded(&check.text) }}</span>
       </li>
+      {% endfor %} {% for pool in list.missing %}
+      <li
+        class="problem"
+        data-gone="{{ pool.guid }}"
+        data-severity="{{ crate::view::attention::Trouble::Missing.severity().name() }}"
+      >
+        <strong>{{ pool.name }} is not imported</strong>
+        <span
+          >Last seen {{ pool.seen|safe }}. It was exported, its disks are
+          missing or it no longer exists. As root,
+          <code>zpool import</code> lists the pools that can be imported. {% if
+          pool.replaced %} Another pool has its name now. {% endif %}</span
+        >
+        {% if may_judge %}
+        <form method="post" action="/missing-pools">
+          <input type="hidden" name="guid" value="{{ pool.guid }}" />
+          <button
+            type="submit"
+            name="verdict"
+            value="away"
+            aria-label="{{ pool.name }} is not always here"
+          >
+            Not always here
+          </button>
+          <button
+            type="submit"
+            name="verdict"
+            value="forget"
+            aria-label="Forget {{ pool.name }}"
+          >
+            Forget
+          </button>
+        </form>
+        {% endif %}
+      </li>
       {% endfor %} {% for problem in list.problems %}
       <li
         class="problem"
@@ -129,6 +164,37 @@
       </tbody>
     </table>
   </div>
+  {% endif %} {% if !list.away.is_empty() %}
+  <ul class="away" aria-label="Pools that are not always here">
+    {% for pool in list.away %}
+    <li data-away="{{ pool.guid }}">
+      <span
+        >{{ pool.name }} is not here now, last seen {{ pool.seen|safe }}</span
+      >
+      {% if may_judge %}
+      <form method="post" action="/missing-pools">
+        <input type="hidden" name="guid" value="{{ pool.guid }}" />
+        <button
+          type="submit"
+          name="verdict"
+          value="expected"
+          aria-label="Warn if {{ pool.name }} is missing"
+        >
+          Warn again
+        </button>
+        <button
+          type="submit"
+          name="verdict"
+          value="forget"
+          aria-label="Forget {{ pool.name }}"
+        >
+          Forget
+        </button>
+      </form>
+      {% endif %}
+    </li>
+    {% endfor %}
+  </ul>
   {% endif %}
 </div>
 {% endif %}

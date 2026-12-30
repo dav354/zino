@@ -251,6 +251,7 @@ struct Dashboard<'a> {
     stale: bool,
     not_installed: bool,
     list: List,
+    may_judge: bool,
     /// How many disks SMART speaks against, as this page knows it.
     findings: usize,
     /// When the page asks for itself again.
@@ -344,6 +345,7 @@ pub(crate) fn dashboard(
     frame: Frame<'_>,
     list: List,
     heat: &Heat,
+    may_judge: bool,
     host: About,
 ) -> Response {
     let pools = reading(&found.pools, &found.stale.pools);
@@ -372,6 +374,7 @@ pub(crate) fn dashboard(
         }
     }
     let page_data = Dashboard {
+        may_judge,
         nav: nav(found, None, false),
         about: about(host, found),
         reading: heat.reading,

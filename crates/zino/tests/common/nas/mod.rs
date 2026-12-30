@@ -68,6 +68,8 @@ pub struct Nas {
     /// Held work on files that may end, and that has ended.
     may_end: Semaphore,
     has_ended: Semaphore,
+    /// The pools of [`drives`] go away as soon as Zino has seen them.
+    lost: bool,
     /// In real files, made when something first reads them.
     module: OnceLock<Mutex<Module>>,
     /// Where the accounts have their homes, once it is opened.
@@ -579,6 +581,10 @@ async fn start(
     let _ = nas.homes.set(homes.clone());
     let own = (!service).then(|| homes.join("alice"));
     app.configure(dir.join("host.toml"), own);
+    if nas.lost {
+        app.look().await;
+        nas.pull_out_drives();
+    }
     tokio::spawn(app.clone().measure());
     let socket = helper::bind(&listen).unwrap();
     tokio::spawn(async move {
@@ -600,9 +606,22 @@ impl Nas {
         nas
     }
 
+    /// The same two were here before and are missing now.
+    pub fn with_lost_drives() -> Self {
+        Self {
+            lost: true,
+            ..Self::with_drives()
+        }
+    }
+
     /// The same two arrive while Zino runs.
     pub fn plug_in_drives(&self) {
         self.state().drives = true;
+    }
+
+    /// They are exported, or their case has no power.
+    pub fn pull_out_drives(&self) {
+        self.state().drives = false;
     }
 
     pub fn smart_reads(&self) -> usize {
@@ -748,6 +767,7 @@ impl Default for Nas {
             may_end: Semaphore::new(0),
             has_ended: Semaphore::new(0),
             homes: OnceLock::new(),
+            lost: false,
             module: OnceLock::new(),
         }
     }

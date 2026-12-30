@@ -17,6 +17,7 @@ pub mod reason;
 pub mod redundancy;
 pub mod schedule;
 pub mod secret;
+pub mod seen;
 pub mod share;
 pub mod smart;
 pub mod task;

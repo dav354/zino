@@ -2,6 +2,7 @@
 
 mod accounts;
 mod host;
+mod missing;
 mod mountpoint;
 mod nfsd;
 mod permissions;

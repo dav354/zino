@@ -252,20 +252,41 @@ impl<R: Runner, V: Verifier> axum::extract::FromRequestParts<Arc<App<R, V>>> for
         parts: &mut axum::http::request::Parts,
         app: &Arc<App<R, V>>,
     ) -> Result<Self, Self::Rejection> {
-        let shape = shape(&parts.headers);
-        let token = token(&parts.headers, app.port)
-            .and_then(|token| Some((token, app.visit(&parts.headers)?)));
-        let (token, visit) = token.ok_or_else(|| expired(shape, app.look_of_nobody()))?;
-        visit
-            .may_change()
-            .map_err(|note| (StatusCode::FORBIDDEN, format!("{note}\n")).into_response())?;
+        let (token, visit) = administrator(&parts.headers, app)?;
         let socket = app.writes.get().ok_or_else(|| {
             (StatusCode::FORBIDDEN, "Zino was started read-only.\n").into_response()
         })?;
         Ok(Self {
-            token: token.to_owned(),
+            token,
             socket: socket.clone(),
             visit,
         })
     }
+}
+
+/// Someone who may change what Zino itself remembers, which needs no helper and works read-only.
+pub(super) struct Administrator;
+
+impl<R: Runner, V: Verifier> axum::extract::FromRequestParts<Arc<App<R, V>>> for Administrator {
+    type Rejection = Response;
+
+    async fn from_request_parts(
+        parts: &mut axum::http::request::Parts,
+        app: &Arc<App<R, V>>,
+    ) -> Result<Self, Self::Rejection> {
+        administrator(&parts.headers, app).map(|_| Self)
+    }
+}
+
+/// The session token and the person behind it, unless it ended or may only look.
+fn administrator<R: Runner, V: Verifier>(
+    headers: &HeaderMap,
+    app: &App<R, V>,
+) -> Result<(String, Visit), Response> {
+    let token = token(headers, app.port).and_then(|token| Some((token, app.visit(headers)?)));
+    let (token, visit) = token.ok_or_else(|| expired(shape(headers), app.look_of_nobody()))?;
+    visit
+        .may_change()
+        .map_err(|note| (StatusCode::FORBIDDEN, format!("{note}\n")).into_response())?;
+    Ok((token.to_owned(), visit))
 }
