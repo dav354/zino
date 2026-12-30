@@ -72,8 +72,6 @@ struct PropertyPage<'a> {
     existing: Option<&'static str>,
     apply_existing: bool,
     others: Vec<Field>,
-    /// Whether the further properties are the point of the form.
-    open: bool,
     problem: Option<Problem>,
 }
 
@@ -269,7 +267,10 @@ pub(crate) fn property(
     problem: Option<Problem>,
 ) -> Response {
     let largest = largest_recordsize(found, &input.dataset);
-    let others: Vec<_> = all_settings()
+    // The form of one property lists others only if they came with it, so that none gets lost.
+    let several = input.focused.is_none() || !input.others.is_empty();
+    let others = all_settings()
+        .filter(|_| several)
         .filter(|setting| Some(*setting) != input.focused)
         .filter_map(|setting| other(settable, values, input, setting, largest))
         .collect();
@@ -286,7 +287,6 @@ pub(crate) fn property(
             .focused
             .and_then(|setting| existing(found, &input.dataset, setting)),
         apply_existing: input.existing,
-        open: focused.is_none() || !input.others.is_empty(),
         focused,
         others,
         problem,

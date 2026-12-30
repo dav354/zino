@@ -306,7 +306,7 @@ test("a change without a review never claims that nothing ran", async ({
   await expect(dialog).toBeHidden();
 });
 
-test("properties change together in one dialog with a live command", async ({
+test("a property changes alone, several together in one review", async ({
   page,
 }) => {
   const problems = watch(page);
@@ -314,15 +314,18 @@ test("properties change together in one dialog with a live command", async ({
   const media = "demo-media/exchange";
   await page.goto(`/datasets/${media}`);
   // A double click anywhere on the row opens the form, a single one does not.
-  await page
-    .locator('tr[data-property="atime"] td')
-    .nth(2)
-    .dblclick();
+  await page.locator('tr[data-property="atime"] td').nth(2).dblclick();
   const live = dialog.locator("[data-live-command]");
   await dialog.locator('[name="value"]').selectOption("off");
   await expect(dialog.locator('[name="action"][value="set"]')).toBeChecked();
   await expect(live).toHaveText(`/usr/sbin/zfs set -- atime=off ${media}`);
-  await dialog.getByText("Change more properties").click();
+  // The form is about the property that it was opened for.
+  await expect(dialog.locator('[name="quota"]')).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#edit-atime")).toBeFocused();
+  await page.locator("#more-actions summary").click();
+  await page.getByRole("link", { name: "Change properties" }).click();
+  await dialog.locator('[name="atime"]').selectOption("off");
   await dialog.locator('[name="quota"]').fill("500G");
   await expect(live).toHaveText(
     `/usr/sbin/zfs set -- atime=off ${media}\n/usr/sbin/zfs set -- quota=500G ${media}`,
@@ -347,7 +350,6 @@ test("properties change together in one dialog with a live command", async ({
   await expect(page.locator('tr[data-property="quota"]')).toContainText(
     "500.0 GiB",
   );
-  await expect(page.locator("#edit-atime")).toBeFocused();
   expect(problems).toEqual([]);
 });
 

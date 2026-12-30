@@ -652,7 +652,8 @@ async fn the_property_form_starts_from_the_current_value_and_keeps_entries() {
     let ways = page.split_whitespace().collect::<Vec<_>>().join(" ");
     assert!(between(&ways, r#"value="inherit""#, "/>").contains("checked"));
     assert!(!between(&ways, r#"value="set""#, "/>").contains("checked"));
-    // Without a property the form offers all of them.
+    // It is about one property; the form without one offers all of them.
+    assert!(!page.contains("No change, "), "{page}");
     let (_, all) = site.get(form).await;
     assert_eq!(all.matches("No change, ").count(), 8, "{all}");
     assert!(!all.contains(r#"name="action""#));

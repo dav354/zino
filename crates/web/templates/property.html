@@ -42,17 +42,7 @@
     />{% else %}<input type="checkbox" name="existing" value="on" />{% endif %}
     <span>{{ existing }}</span></label
   >
-  {% endif %} {% if !others.is_empty() %} {% if open %}
-  <details open>
-    <summary>Change more properties</summary>
-    {% include "others.html" %}
-  </details>
-  {% else %}
-  <details>
-    <summary>Change more properties</summary>
-    {% include "others.html" %}
-  </details>
-  {% endif %} {% endif %}
+  {% endif %} {% for field in others %} {% include "field.html" %} {% endfor %}
   <pre
     data-live-command
     aria-label="Native commands"
