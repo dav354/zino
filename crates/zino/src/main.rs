@@ -14,6 +14,7 @@ use tokio::net::TcpListener;
 use tokio::runtime::{Builder, Runtime};
 use tokio::signal::unix::{SignalKind, signal};
 use zino::cli;
+use zino::support::{self, Installed};
 use zino_core::config::HOST_FILE;
 use zino_helper::socket_path;
 use zino_system::accounts::{AccountError, invoking_entry, unprivileged_uid};
@@ -164,7 +165,15 @@ fn runtime() -> Result<Runtime, ExitCode> {
 /// Run a local command as the caller. Root is refused before any query.
 fn local(command: Command) -> ExitCode {
     if unprivileged_uid().is_err() {
-        eprintln!("zino: refusing to run as root. Start it as an unprivileged account.");
+        match command {
+            // On some hosts root is the only person, and the account of the service may read the log.
+            Command::Support(_) => eprintln!(
+                "zino: refusing to run as root. Use the account of the service: runuser -u zino -- zino support"
+            ),
+            _ => {
+                eprintln!("zino: refusing to run as root. Start it as an unprivileged account.");
+            }
+        }
         return ExitCode::FAILURE;
     }
     let runtime = match runtime() {
@@ -177,6 +186,9 @@ fn local(command: Command) -> ExitCode {
             Command::Status => cli::status(&OpenZfs, &mut out, &mut err).await,
             Command::Tasks => cli::tasks(&OpenZfs, &mut out, &mut err).await,
             Command::Follow => cli::follow(&OpenZfs, &mut out, &mut err, stop()).await,
+            Command::Support(contents) => {
+                support::support(OpenZfs, &Installed::read(), contents, &mut out, &mut err).await
+            }
             Command::Plan(plan) => cli::plan(&OpenZfs, &plan, &mut out, &mut err).await,
             Command::Serve(_) | Command::Helper(_) | Command::Version | Command::Help => {
                 unreachable!("main handles these itself")

@@ -150,6 +150,12 @@ pub enum Query {
     ZedHistory,
     /// systemd's messages about the scrub and TRIM units.
     UnitHistory,
+    /// For `zino support` only.
+    SystemdVersion,
+    SambaVersion,
+    SupportUnits,
+    /// The last lines of Zino in the journal, and those of systemd about it.
+    OwnJournal,
 }
 
 impl Query {
@@ -203,7 +209,10 @@ impl Query {
             Self::Users | Self::Groups => GETENT,
             Self::ParameterMeanings => MODINFO,
             Self::ParameterOptions => MODPROBE,
-            Self::TaskUnits
+            Self::SambaVersion => SMBD,
+            Self::SystemdVersion
+            | Self::SupportUnits
+            | Self::TaskUnits
             | Self::ScheduleUnits
             | Self::PoolTimers(_)
             | Self::SelfTestUnits(_)
@@ -212,7 +221,7 @@ impl Query {
             Self::Calendar(_) | Self::CalendarAhead(_) | Self::CalendarSince { .. } => {
                 SYSTEMD_ANALYZE
             }
-            Self::ZedHistory | Self::UnitHistory => JOURNALCTL,
+            Self::ZedHistory | Self::UnitHistory | Self::OwnJournal => JOURNALCTL,
         }
     }
 
@@ -434,6 +443,37 @@ impl Query {
                 "--output=json",
                 "zfs-scrub@*.service",
                 "zfs-trim@*.service",
+            ],
+            Self::SystemdVersion | Self::SambaVersion => &["--version"],
+            Self::SupportUnits => &[
+                "show",
+                "--no-pager",
+                "--property=Id,LoadState,ActiveState,SubState,UnitFileState,Result,ExecMainStatus,NRestarts,DropInPaths",
+                "--",
+                "zino.socket",
+                "zino.service",
+                "zino-helper.service",
+                "zfs-import-cache.service",
+                "zfs-import-scan.service",
+                "zfs-mount.service",
+                "zfs-zed.service",
+                "smbd.service",
+                "nfs-server.service",
+            ],
+            Self::OwnJournal => &[
+                "--system",
+                "--no-pager",
+                "-o",
+                "json",
+                "-n",
+                "200",
+                JOURNAL_FIELDS,
+                "-u",
+                "zino.socket",
+                "-u",
+                "zino.service",
+                "-u",
+                "zino-helper.service",
             ],
             Self::ZedHistory => &[
                 "--system",

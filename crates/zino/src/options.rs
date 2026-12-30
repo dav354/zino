@@ -3,12 +3,14 @@
 use std::num::NonZeroU16;
 
 use zino::cli;
+use zino::support::Contents;
 use zino_web::origin::Origin;
 
 pub(crate) const USAGE: &str = "\
 Usage: zino serve [--read-only] [--port PORT] [--origin https://NAME]
        zino status
        zino tasks [follow]
+       zino support [--names] [--no-log]
        zino plan scrub start|errors|pause|stop POOL
        zino plan trim start|suspend|cancel POOL
        zino plan snapshot DATASET@NAME [--recursive]
@@ -23,7 +25,8 @@ serve listens on 127.0.0.1 (default port 8080).
 In the installed service every Linux account signs in: root and members of sudo change things, members of zino-viewer look.
 Started by yourself, serve takes only the password of your own account.
 Use serve --read-only to refuse every change.
-status, tasks and plan read the host as the calling user, without a listener.
+status, tasks, support and plan read the host as the calling user, without a listener.
+support prints a report for a bug report. Names are replaced unless --names is given; --no-log leaves out the log.
 plan previews a change like the browser and never applies it.
 helper carries out changes from serve as root. The service has its own; otherwise start it with sudo.
 --user serves the account NAME instead of the one that ran sudo.
@@ -42,6 +45,7 @@ pub(crate) enum Command {
     Status,
     Tasks,
     Follow,
+    Support(Contents),
     Plan(cli::Plan),
     Helper(HelperOptions),
     Version,
@@ -55,12 +59,25 @@ impl Command {
             ["tasks"] => Ok(Self::Tasks),
             ["tasks", "follow"] => Ok(Self::Follow),
             ["status" | "tasks", ..] => Err("status, tasks and tasks follow take no options."),
+            ["support", rest @ ..] => {
+                let (names, no_log) = match rest {
+                    [] => (false, false),
+                    ["--names"] => (true, false),
+                    ["--no-log"] => (false, true),
+                    ["--names", "--no-log"] | ["--no-log", "--names"] => (true, true),
+                    _ => return Err("support takes only --names and --no-log."),
+                };
+                Ok(Self::Support(Contents {
+                    names,
+                    log: !no_log,
+                }))
+            }
             ["plan", rest @ ..] => cli::Plan::parse(rest).map(Self::Plan),
             ["helper", rest @ ..] => HelperOptions::parse(rest).map(Self::Helper),
             ["--version"] => Ok(Self::Version),
             ["--help"] => Ok(Self::Help),
             ["serve", rest @ ..] => Options::parse(rest.iter().copied()).map(Self::Serve),
-            _ => Err("Expected serve, status, tasks, plan or helper."),
+            _ => Err("Expected serve, status, tasks, support, plan or helper."),
         }
     }
 }
@@ -256,6 +273,9 @@ mod tests {
             "helper --module-parameters --schedules",
             "serve --datasets tank",
             "status --datasets tank",
+            "support extra",
+            "support --names --names",
+            "support --port 8080",
             "plan",
             "plan --port 8080",
             "plan scrub resume tank",
@@ -376,6 +396,13 @@ mod tests {
         assert_eq!(Command::parse(&["status"]), Ok(Command::Status));
         assert_eq!(Command::parse(&["tasks"]), Ok(Command::Tasks));
         assert_eq!(Command::parse(&["tasks", "follow"]), Ok(Command::Follow));
+        let support = |args: &[&str]| match Command::parse(args) {
+            Ok(Command::Support(Contents { names, log })) => (names, log),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(support(&["support"]), (false, true));
+        assert_eq!(support(&["support", "--no-log"]), (false, false));
+        assert_eq!(support(&["support", "--no-log", "--names"]), (true, false));
         assert_eq!(
             Command::parse(&["plan", "scrub", "pause", "tank"]),
             Ok(Command::Plan(cli::Plan::Maintenance(

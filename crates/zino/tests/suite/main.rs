@@ -15,5 +15,6 @@ mod running_system;
 mod settings;
 mod shares;
 mod sign_in;
+mod support;
 mod web;
 mod workspace;
