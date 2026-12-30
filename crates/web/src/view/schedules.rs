@@ -171,6 +171,9 @@ pub(super) fn problems(found: &Schedules) -> Vec<Problem> {
     let bad = rows.filter(|(_, row)| matches!(row.class, "bad" | "warn"));
     let problem = |(schedule, row): (&Schedule, Row)| {
         let effect = match schedule.work {
+            Work::Scrub if schedule.state == State::FoundErrors => {
+                "The pool has damaged data. Restore the files that zpool status -v names."
+            }
             Work::Scrub => "Damaged data stays unnoticed.",
             Work::Trim => "SSDs can become slower.",
             Work::Snapshots => "New snapshots may be missing.",
@@ -542,6 +545,40 @@ pub(crate) fn schedules(
 mod tests {
     use super::*;
 
+    fn scrub(state: State, errors: Option<u64>) -> Schedule {
+        Schedule {
+            work: Work::Scrub,
+            target: Target::Pool("tank".into()),
+            when: "monthly".into(),
+            source: Source::File(CRON),
+            last: None,
+            next: None,
+            state,
+            errors,
+            missing: false,
+        }
+    }
+
+    #[test]
+    fn a_scrub_with_errors_does_not_call_the_damage_unnoticed() {
+        let schedules = vec![
+            scrub(State::FoundErrors, Some(3)),
+            scrub(State::Paused, None),
+            scrub(State::Succeeded, None),
+        ];
+        let found = Schedules {
+            schedules,
+            ..Schedules::default()
+        };
+        let [damaged, paused] = &problems(&found)[..] else {
+            panic!("two of them need attention");
+        };
+        assert!(damaged.title.ends_with("tank: 3 errors"), "{damaged:?}");
+        assert!(damaged.text.contains("has damaged data"), "{damaged:?}");
+        assert!(paused.title.contains("paused"), "{paused:?}");
+        assert!(paused.text.contains("unnoticed"), "{paused:?}");
+    }
+
     #[test]
     fn a_pool_that_no_timer_can_name_has_no_form() {
         let facts = Facts {
@@ -554,15 +591,8 @@ mod tests {
             }
             // Debian's cron job works on both.
             let schedule = Schedule {
-                work: Work::Scrub,
                 target: Target::Pool(pool.into()),
-                when: "@monthly".into(),
-                source: Source::File(CRON),
-                last: None,
-                next: None,
-                state: State::NoRecord,
-                errors: None,
-                missing: false,
+                ..scrub(State::NoRecord, None)
             };
             assert_eq!(change(&schedule).is_none(), refused, "{pool}");
         }
