@@ -231,11 +231,11 @@
       {% endfor %}
     </tbody>
   </table>
-  <p>
-    <small
-      >Each pool reports its own states. <em>enabled</em> permits use;
-      <em>active</em> means the feature affects the on-disk format.</small
-    >
+  <p class="hint">
+    <code>enabled</code> permits the use of a feature, <code>active</code> means
+    that data on the disks uses it. A feature cannot be turned off again once it
+    is enabled. Older versions of OpenZFS without an <code>active</code> feature
+    may be unable to import the pool, or only for reading.
   </p>
   {% endif %}
 </details>
