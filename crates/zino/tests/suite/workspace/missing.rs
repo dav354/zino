@@ -113,6 +113,37 @@ async fn a_viewer_sees_a_missing_pool_and_cannot_silence_it() {
     assert!(!page.contains("/missing-pools"));
 }
 
+#[tokio::test]
+async fn a_dead_disk_keeps_its_serial_number() {
+    let site = Site::with(Nas::with_drives()).await;
+    let name = "ata-WDC_WD40EFRX-68N32N0_WD-WCC7K1AB2CD3";
+    let row = |page: &str| {
+        let row = between(page, &format!(r#"<tr data-vdev="{name}">"#), "</tr>");
+        words(row)
+    };
+    let (_, page) = site.get("/pools/ids").await;
+    assert!(!row(&page).contains("data-remembered"));
+    site.nas.kill_disk(true);
+    later().await;
+    let (_, page) = site.get("/pools/ids").await;
+    let dead = row(&page);
+    assert!(dead.contains("UNAVAIL") && dead.contains("data-remembered"));
+    assert!(
+        dead.contains(r#"<span class="muted">WD-WCC7K1AB2CD3</span>"#),
+        "{dead}"
+    );
+    assert!(dead.contains("16.4 TiB"), "{dead}");
+    let (_, page) = site.get("/pools/ids/disks/3100").await;
+    assert!(page.contains("serial number WD-WCC7K1AB2CD3"));
+    assert!(words(&page).contains("The disk does not answer. This is what it said on <time"));
+
+    // One that was dead from the start never said anything.
+    let (_, page) = site.get("/pools/ids/disks/3101").await;
+    let line = words(between(&page, "data-nameless>", "</p>"));
+    assert!(line.contains("The serial number is not known."), "{line}");
+    assert!(line.contains("WCC7K4EF5GH6-part1</code>"), "{line}");
+}
+
 /// `serve` on this NAS as the service that keeps `file`.
 async fn service(nas: &Arc<Nas>, file: &Path) -> (Arc<App<Arc<Nas>, Pam>>, axum::Router, String) {
     let (uid, _) = zino_system::host::ids();

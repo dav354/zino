@@ -139,6 +139,7 @@ async fn live_page<R: Runner, V: Verifier>(
                 &controls,
                 &view::pool::Known {
                     disks: &disks,
+                    seen: &app.seen(),
                     heat: &heat,
                     facts: facts.get(&name),
                     schedules: &schedules,
@@ -163,7 +164,14 @@ async fn live_page<R: Runner, V: Verifier>(
                 }
                 _ => Err("ZFS does not use this disk now, so Zino does not read it.".into()),
             };
-            view::disk::disk(&found, frame("Disk".into()), &pool, &guid, &disks, smart)
+            view::disk::disk(
+                &found,
+                frame("Disk".into()),
+                &pool,
+                &guid,
+                (&disks, &app.seen()),
+                smart,
+            )
         }
         Target::Dataset(name) => {
             let mut selection = app.selection(&found, &name).await;

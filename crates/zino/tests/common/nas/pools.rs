@@ -133,7 +133,12 @@ impl State {
                 }
                 (name.to_owned(), record)
             })
-            .chain(self.drives.then(drives::status).into_iter().flatten())
+            .chain(
+                self.drives
+                    .then(|| drives::status(self.dead))
+                    .into_iter()
+                    .flatten(),
+            )
             .collect();
         document("zpool status", "pools", pools)
     }

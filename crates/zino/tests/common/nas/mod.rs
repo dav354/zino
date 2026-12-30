@@ -84,6 +84,8 @@ struct State {
     trouble: Trouble,
     /// Whether the pools of [`drives`] are there too.
     drives: bool,
+    /// Whether one disk of `ids` no longer answers.
+    dead: bool,
     /// Timers that `systemctl` switched on or off since the start.
     timers: BTreeMap<String, bool>,
     self_tests: SelfTests,
@@ -624,6 +626,11 @@ impl Nas {
         self.state().drives = false;
     }
 
+    /// The disk `sdax` of the pool `ids` fails, or comes back.
+    pub fn kill_disk(&self, dead: bool) {
+        self.state().dead = dead;
+    }
+
     pub fn smart_reads(&self) -> usize {
         self.smart.load(Ordering::Relaxed)
     }
@@ -726,6 +733,7 @@ impl Default for Nas {
                 ..Trouble::default()
             },
             drives: false,
+            dead: false,
             timers: BTreeMap::new(),
             self_tests: schedules::self_tests(),
             snapshots: Snapshots::default(),

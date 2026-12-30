@@ -121,6 +121,10 @@ impl<R: Runner, V: Verifier> App<R, V> {
     pub(super) fn missing(&self, pools: Option<&[PoolSummary]>) -> Vec<Missing> {
         pools.map_or_else(Vec::new, |pools| locked(&self.seen).missing(pools))
     }
+
+    pub(super) fn seen(&self) -> Seen {
+        locked(&self.seen).clone()
+    }
 }
 
 fn report(file: &Path, error: &std::io::Error) {

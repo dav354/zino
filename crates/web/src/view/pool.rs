@@ -13,11 +13,12 @@ use super::icon::{self, DiskIcon, Icon};
 use super::nav::{Branch, State, health, nav};
 use super::panel::SCANS;
 use super::schedules::Table;
-use super::{Control, Frame, href, missing, notice, page, reading, redundancy, unreadable};
+use super::{Control, Frame, Moment, href, missing, notice, page, reading, redundancy, unreadable};
 use zino_core::discovery::{Discovery, Vdev};
 use zino_core::format::{iec, plural};
 use zino_core::maintenance::Op;
 use zino_core::schedule::Schedules;
+use zino_core::seen::{Identity, Seen};
 use zino_core::task::Facts;
 use zino_system::metrics::{Device, Media};
 
@@ -172,6 +173,24 @@ pub(super) fn device<'a>(vdev: &Vdev, disks: &'a Disks) -> Option<&'a Disk> {
     vdev.open_path().and_then(|path| disks.get(path))
 }
 
+/// What a disk says, or said when it last answered with that time.
+pub(super) fn known(
+    vdev: &Vdev,
+    device: Option<&Device>,
+    seen: &Seen,
+) -> Option<(Identity, Option<u64>)> {
+    if let Some(device) = device {
+        let identity = Identity {
+            model: device.model.clone(),
+            serial: device.serial.clone(),
+            bytes: device.bytes,
+        };
+        return Some((identity, None));
+    }
+    let disk = seen.disk(vdev.guid)?;
+    Some((disk.identity.clone(), Some(disk.at)))
+}
+
 struct VdevRow {
     /// The name in ZFS.
     name: String,
@@ -185,6 +204,8 @@ struct VdevRow {
     /// The number of disks for a group.
     model: String,
     serial: String,
+    /// When the disk said this, if it does not answer now.
+    remembered: Option<Moment>,
     size: Option<(u64, String)>,
     state: String,
     class: &'static str,
@@ -249,6 +270,7 @@ struct Devices<'a> {
     disks: &'a Disks,
     names: &'a Names,
     heat: &'a Heat,
+    seen: &'a Seen,
 }
 
 impl Devices<'_> {
@@ -298,10 +320,12 @@ impl Devices<'_> {
     fn flatten(&self, vdev: &Vdev, depth: usize, rows: &mut Vec<VdevRow>) {
         let disk = device(vdev, self.disks);
         let device = disk.map(|disk| &disk.device);
+        let known = known(vdev, device, self.seen);
+        let said = known.as_ref().map(|(said, _)| said);
         let (icon, kind, model) = if vdev.vdevs.is_empty() {
             let (icon, kind) = look(vdev, device);
-            let model = device.and_then(|d| d.model.clone()).unwrap_or_default();
-            (Some(icon), kind, model)
+            let model = said.and_then(|said| said.model.clone());
+            (Some(icon), kind, model.unwrap_or_default())
         } else {
             let mut leaves = BTreeMap::new();
             collect_leaves(vdev, &mut leaves);
@@ -322,8 +346,11 @@ impl Devices<'_> {
             kind,
             guid: vdev.guid,
             model,
-            serial: device.and_then(|d| d.serial.clone()).unwrap_or_default(),
-            size: device.and_then(|d| d.bytes).map(|n| (n, iec(n))),
+            serial: said
+                .and_then(|said| said.serial.clone())
+                .unwrap_or_default(),
+            size: said.and_then(|said| said.bytes).map(|n| (n, iec(n))),
+            remembered: known.and_then(|(_, at)| at).map(Moment::from),
             class: health(&vdev.state),
             state: vdev.state.clone(),
             redundancy: None,
@@ -440,6 +467,7 @@ struct PoolPage<'a> {
 /// What is known about a pool besides its inventory.
 pub(crate) struct Known<'a> {
     pub(crate) disks: &'a Disks,
+    pub(crate) seen: &'a Seen,
     pub(crate) heat: &'a Heat,
     pub(crate) facts: Option<&'a Facts>,
     pub(crate) schedules: &'a Schedules,
@@ -455,6 +483,7 @@ pub(crate) fn pool(
 ) -> Response {
     let Known {
         disks,
+        seen,
         heat,
         facts,
         schedules,
@@ -502,6 +531,7 @@ pub(crate) fn pool(
         disks,
         names: &names,
         heat,
+        seen,
     };
     let groups = root.map(|root| devices.groups(root)).unwrap_or_default();
     let pool_features = features
@@ -767,6 +797,7 @@ mod tests {
             disks: &disks,
             names: &names(&root, &disks),
             heat: &Heat::default(),
+            seen: &Seen::default(),
         };
         let groups = devices.groups(&root);
         let rows: Vec<_> = groups[0]
