@@ -108,7 +108,7 @@ def browser(name):
         built=True,
         browser=True,
         disk=disk,
-        smart=name == "maintenance",
+        smart=name in ("maintenance", "self-tests"),
     )
 
 

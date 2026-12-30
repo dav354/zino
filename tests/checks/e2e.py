@@ -361,6 +361,20 @@ op=schedules.timer pool=tank job=trim wanted=off result=done
         server_restarts=1,
         helper_stops=2,
     ),
+    "self-tests": Expected(
+        logged=lines(r"""
+op=schedules.self_tests pool=drives short=Mon\x20*-*-01..14,18..31\x2000:00:00 long=*-*-15\x2000:00:00 result=done
+op=schedules.self_tests pool=drives short=Mon\x20*-*-01..14,18..31\x2000:00:00 long=*-*-20\x2005:00:00 result=done
+op=schedules.self_tests disk=ata-QEMU_HARDDISK_zino-ata wanted=off result=done
+op=schedules.self_tests pool=many short=Mon\x20*-*-01..14,18..31\x2000:00:00 long=*-*-15\x2000:00:00 result=schedule_refused
+op=schedules.self_tests pool=many short=Mon\x20*-*-01..14,18..31\x2000:00:00 long=*-*-15\x2000:00:00 result=schedule_unfinished
+op=schedules.self_tests pool=many short=*-*-08\x2004:00:00 long=*-*-22\x2004:00:00 result=done
+op=schedules.self_tests pool=many short=*-*-09\x2004:00:00 long=*-*-22\x2004:00:00 result=done
+op=schedules.self_tests pool=many wanted=off result=done
+"""),
+        server_restarts=1,
+        helper_stops=2,
+    ),
     "smb": Expected(
         writes=lines("""
 zfs create -- tank/media/refused

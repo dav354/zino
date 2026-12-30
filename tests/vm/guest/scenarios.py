@@ -72,14 +72,19 @@ fi
 """
 
 
-def wrap_zfs(script):
-    """Run a script before every native `zfs` command, until it is unmounted."""
-    SLOW.mkdir()
-    shutil.copy2("/usr/sbin/zfs", SLOW / "zfs")
-    wrapper = SLOW / "wrapper"
-    wrapper.write_text(f'#!/bin/bash\n{script}exec {SLOW}/zfs "$@"\n')
+def wrap(program, script):
+    """Run a script before every start of a native program, until it is unmounted."""
+    program = Path(program)
+    SLOW.mkdir(exist_ok=True)
+    shutil.copy2(program, SLOW / program.name)
+    wrapper = SLOW / f"wrapped-{program.name}"
+    wrapper.write_text(f'#!/bin/bash\n{script}exec {SLOW / program.name} "$@"\n')
     wrapper.chmod(0o755)
-    run(f"mount --bind {wrapper} /usr/sbin/zfs")
+    run(f"mount --bind {wrapper} {program}")
+
+
+def wrap_zfs(script):
+    wrap("/usr/sbin/zfs", script)
 
 
 def wrap_reload():
@@ -1907,6 +1912,290 @@ fi
         run("umount /usr/bin/systemctl")
 
 
+class SelfTests(Packaged):
+    """Timers for the self-tests of disks, on a real systemd and an emulated SATA disk."""
+
+    UNITS_OF_HOST = Path("/etc/systemd/system")
+    WANTS = UNITS_OF_HOST / "timers.target.wants"
+    BY_ID = Path("/dev/disk/by-id")
+    SATA = "ata-QEMU_HARDDISK_zino-ata"
+    # Characters of real names, each of which systemd escapes in its own way.
+    MANY = tuple(
+        name.format(n)
+        for n in range(6)
+        for name in (
+            "ata-WDC_WD80EFAX-68KNBN0_VAG{}:x",
+            "nvme-eui.0025385b21404b9{}",
+            "usb-A.B+C=D@E_1-0:{}",
+            ".x--y{}",
+        )
+    )
+    KINDS = ("short", "long")
+    FILES = tuple(
+        f"zino-selftest-{kind}@.{suffix}"
+        for kind in KINDS
+        for suffix in ("service", "timer")
+    )
+
+    @staticmethod
+    def escaped(name):
+        """What systemd makes of a name that `%I` has to give back."""
+        escape = ["systemd-escape", "--", name]
+        # Zino escapes no slash, because no name has one.
+        return output(escape).strip()
+
+    @classmethod
+    def unit(cls, kind, name, suffix="timer"):
+        return f"zino-selftest-{kind}@{cls.escaped(name)}.{suffix}"
+
+    def prepare(self):
+        super().prepare()
+        run("usermod --append --groups sudo alice")
+        run("zpool create -m none drives mirror /dev/sda /dev/nvme0n1")
+        links = [self.unit(k, d) for d in (self.SATA, *self.MANY) for k in self.KINDS]
+        self.OWN_FILES = {
+            str(path)
+            for path in (
+                self.UNITS_OF_HOST,
+                self.WANTS,
+                *(self.UNITS_OF_HOST / file for file in self.FILES),
+                *(self.WANTS / link for link in links),
+                *(self.UNITS_OF_HOST / f"{link}.d" for link in links),
+                *(self.UNITS_OF_HOST / f"{link}.d/zino.conf" for link in links),
+            )
+        }
+
+    def start(self):
+        # The command that the file `hold` begins waits and then has no effect.
+        wrap(
+            "/usr/bin/systemctl",
+            f"""\
+if [[ -e {SLOW}/hold && "$*" == "$(<{SLOW}/hold)"* ]]; then
+    touch {SLOW}/started
+    until [[ -e {SLOW}/release ]]; do sleep 0.1; done
+    exit 1
+fi
+""",
+        )
+        self.start_server()
+        self.start_helper("--schedules")
+
+    def look(self, names=(SATA,)):
+        def ask(timer):
+            shown = output(
+                ["systemctl", "show", "-P", "UnitFileState", "-P", "ActiveState", timer]
+            )
+            return sorted(shown.split())
+
+        def date(timer):
+            shown = output(["systemctl", "show", "-P", "TimersCalendar", timer])
+            return shown.partition("OnCalendar=")[2].partition(" ;")[0]
+
+        listed = json.loads(output("systemctl list-timers --all --output=json"))
+        failed = output("systemctl list-units --failed --plain --no-legend")
+        prefix = "zino-selftest-"
+        self.cli = {
+            "on": [ask(self.unit(kind, name)) for name in names for kind in self.KINDS],
+            "when": [date(self.unit(kind, n)) for n in names for kind in self.KINDS],
+            # Zino's files with a time, by timer.
+            "own": {
+                path.parent.name.removesuffix(".d"): path.read_text()
+                for path in self.UNITS_OF_HOST.glob(f"{prefix}*.timer.d/zino.conf")
+            },
+            "files": sorted(p.name for p in self.UNITS_OF_HOST.glob(f"{prefix}*@.*")),
+            "links": sorted(p.name for p in self.WANTS.glob(f"{prefix}*")),
+            "next": {t["unit"]: t["next"] for t in listed if prefix in t["unit"]},
+            "failed": [line for line in failed.splitlines() if prefix in line],
+        }
+
+    def step_look(self):
+        self.look()
+
+    def step_verify(self):
+        """What systemd says about the unit files, and what a real start does."""
+        files = [str(self.UNITS_OF_HOST / file) for file in self.FILES]
+        service = self.unit("short", self.SATA, "service")
+        verified = output(
+            ["systemd-analyze", "verify", *files], False, subprocess.STDOUT
+        )
+        run(["systemctl", "start", service])
+        security = output(["systemd-analyze", "security", "--no-pager", service])
+        self.cli = {
+            "verify": [line for line in verified.splitlines() if "zino-" in line],
+            "security": security.splitlines()[-1],
+            "result": output(["systemctl", "show", "-P", "Result", service]).strip(),
+            "tests": self.tests(),
+        }
+
+    def tests(self):
+        """The log of the disk itself."""
+        disk = self.BY_ID / self.SATA
+        log = json.loads(output(f"smartctl -j -l selftest {disk}", False))
+        table = log["ata_smart_self_test_log"]["standard"].get("table", [])
+        return [test["type"]["string"] for test in table]
+
+    def hold(self, command):
+        for name in ("started", "release"):
+            (SLOW / name).unlink(missing_ok=True)
+        (SLOW / "hold").write_text(command)
+
+    def step_hold_reload(self):
+        self.hold("daemon-reload")
+
+    def step_hold_enable(self):
+        self.hold("enable --now -- zino-")
+
+    def step_hold_reset(self):
+        self.hold("reset-failed -- zino-")
+
+    def step_kill(self):
+        """Kill the helper while its command waits, which then has no effect."""
+        wait_until("the held command", (SLOW / "started").exists, tries=200)
+        before = self.helper.pid
+        run("systemctl kill -s KILL --kill-whom=main zino-helper.service")
+        (SLOW / "hold").unlink()
+        (SLOW / "release").touch()
+
+        # systemd starts it again after a wrong end.
+        def ready():
+            return self.helper.pid not in (0, before) and self.socket.is_socket()
+
+        wait_until("the next helper", ready, tries=200)
+        self.look()
+
+    def step_pull(self):
+        """The disk is gone at its date."""
+        disk = Path("/sys/block/sda")
+        host = next(p for p in disk.resolve().parts if p.startswith("host"))
+        self.scan = Path(f"/sys/class/scsi_host/{host}/scan")
+        (disk / "device/delete").write_text("1")
+        run("zpool scrub -w drives")
+
+        def noticed():
+            return output("zpool list -H -o health drives").strip() == "DEGRADED"
+
+        wait_until("the missing disk", noticed, tries=200)
+        service = self.unit("short", self.SATA, "service")
+        subprocess.run(["systemctl", "start", service], check=False)
+        self.look()
+
+    def step_plug(self):
+        self.scan.write_text("- - -")
+        wait_until("the disk", (self.BY_ID / self.SATA).exists, tries=200)
+        run("zpool online drives sda")
+
+        def healthy():
+            return output("zpool list -H -o health drives").strip() == "ONLINE"
+
+        wait_until("the pool", healthy, tries=200)
+        run("zpool wait -t resilver drives")
+        run("udevadm settle")
+
+    def step_by_hand(self):
+        path = self.UNITS_OF_HOST / "zino-selftest-long@.service"
+        self.saved = path.read_text()
+        path.write_text(f"{self.saved}Nice=5\n")
+        run("systemctl daemon-reload")
+
+    def step_by_hand_gone(self):
+        path = self.UNITS_OF_HOST / "zino-selftest-long@.service"
+        path.write_text(self.saved)
+        run("systemctl daemon-reload")
+
+    def step_time_by_hand(self):
+        """Someone adds a line to Zino's file with a time."""
+        path = self.UNITS_OF_HOST / f"{self.unit('long', self.SATA)}.d/zino.conf"
+        self.saved = path.read_text()
+        path.write_text(f"{self.saved}RandomizedDelaySec=1h\n")
+        run("systemctl daemon-reload")
+        self.look()
+
+    def step_time_by_hand_gone(self):
+        path = self.UNITS_OF_HOST / f"{self.unit('long', self.SATA)}.d/zino.conf"
+        path.write_text(self.saved)
+        run("systemctl daemon-reload")
+
+    def step_many(self):
+        """24 disks that say they can test themselves, and whose tests always start."""
+        report = {
+            "smartctl": {"exit_status": 0},
+            "smart_support": {"available": True, "enabled": True},
+            "ata_smart_data": {"capabilities": {"self_tests_supported": True}},
+        }
+        wrap(
+            "/usr/sbin/smartctl",
+            f"""\
+if [[ $(readlink -f -- "${{@: -1}}") == /dev/loop* ]]; then
+    [[ $1 == -t ]] || echo '{json.dumps(report)}'
+    exit 0
+fi
+""",
+        )
+        loops = []
+        for index, name in enumerate(self.MANY):
+            image = Path(f"/var/tmp/disk{index}")
+            with image.open("wb") as file:
+                file.truncate(80 << 20)
+            loops.append(output(f"losetup --find --show {image}").strip())
+            (self.BY_ID / name).symlink_to(loops[-1])
+        run(["zpool", "create", "-m", "none", "many", *loops])
+        self.look_many()
+
+    def look_many(self):
+        self.look(self.MANY)
+        self.cli["expected"] = sorted(
+            self.unit(kind, name) for name in self.MANY for kind in self.KINDS
+        )
+
+    def step_look_many(self):
+        self.look_many()
+
+    @property
+    def one(self):
+        return self.UNITS_OF_HOST / f"{self.unit('long', self.MANY[0])}.d"
+
+    def step_refuse(self):
+        """systemd enables the timer of one disk, but does not start it."""
+        self.one.mkdir()
+        (self.one / "lab.conf").write_text("[Unit]\nRefuseManualStart=yes\n")
+        run("systemctl daemon-reload")
+
+    def step_refuse_gone(self):
+        shutil.rmtree(self.one)
+        run("systemctl daemon-reload")
+
+    def step_mask(self):
+        run(["systemctl", "mask", "--", self.unit("long", self.MANY[0])])
+
+    def step_unmask(self):
+        run(["systemctl", "unmask", "--", self.unit("long", self.MANY[0])])
+
+    def step_without_zino(self):
+        """The date that only Zino's file has, the 20th at 05:00, comes without Zino."""
+        run("systemctl stop zino.socket")
+        self.stop_server()
+        self.stop_helper()
+        # systemd draws the delay again when the clock moves, so shorten it.
+        timer = self.unit("long", self.SATA)
+        directory = self.UNITS_OF_HOST / f"{timer}.d"
+        (directory / "lab.conf").write_text("[Timer]\nRandomizedDelaySec=1s\n")
+        run("systemctl daemon-reload")
+        before = self.tests()
+        run("timedatectl set-ntp false")
+        now = output("date +%Y-%m-01").strip()
+        date = output(
+            f"date -d '{now} +1 month +19 days +5 hours -5 seconds' '+%F %T'"
+        ).strip()
+        run(["date", "-s", date])
+        wait_until("the test", lambda: self.tests() != before, tries=300)
+        self.look()
+        self.cli["tests"] = self.tests()
+        (directory / "lab.conf").unlink()
+        run("systemctl daemon-reload")
+        self.start_server()
+        self.start_helper(GRANT)
+
+
 SCENARIOS = {
     "explorer": Explorer,
     "maintenance": Maintenance,
@@ -1922,4 +2211,5 @@ SCENARIOS = {
     "service": Service,
     "module": Module,
     "schedules": Schedules,
+    "self-tests": SelfTests,
 }
