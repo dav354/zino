@@ -4,6 +4,7 @@ pub mod accounts;
 pub mod acl;
 pub mod calendar;
 pub mod change;
+pub mod config;
 pub mod dataset;
 pub mod discovery;
 pub mod format;
