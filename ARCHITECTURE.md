@@ -193,3 +193,4 @@ A missing number was merged into another record: 0020 into 0037, 0027 into 0045,
 | [0058](docs/decisions/0058-native-error-text.md)               | Accepted | Error text of failed commands                           |
 | [0059](docs/decisions/0059-setup-and-configurator.md)          | Accepted | One schema for setup and configurator                   |
 | [0060](docs/decisions/0060-automation-tokens.md)               | Accepted | Tokens of limited scope and the write API               |
+| [0061](docs/decisions/0061-remember-what-was-here.md)          | Accepted | Memory of pools and disks that were here                |
