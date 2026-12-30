@@ -24,7 +24,7 @@ One pull request per section.
 
 ## 4. Snapshots
 
-- [ ] 4.1 Read the calls with names in sanoid's source. Settle which names a policy allows, and what a child with another name does that somebody creates later.
+- [x] 4.1 Read the calls with names in sanoid's source. Settle which names a policy allows, and what a child with another name does that somebody creates later.
 - [ ] 4.2 Measure whether `sanoid --readonly` works for an account without rights, and what sanoid does after a rename or with another pool of the same name.
 - [ ] 4.3 Write, check and replace the configuration, units and timer. Name sanoid as `Suggests`: a recommended package could leave together with Zino through `apt autoremove`.
 - [ ] 4.4 Preview from `sanoid --readonly`, with every existing snapshot that falls under the policy, and confirmation of a lowered count.

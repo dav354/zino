@@ -51,7 +51,7 @@ The helper takes typed requests, never a unit name, path or command. The only fr
 
 - **Pool timer:** pool with GUID, scrub or TRIM, and off, cron or a [time](#free-times-for-scrub-and-trim). The new timer is enabled before the old one is disabled. The name of the pool may only have letters, digits, `_`, `-`, `.` and `:`, because the service of OpenZFS puts it into `sh -c` without quotes.
 - **Self-tests:** pool, the GUIDs of its disks, short or long, and off or a time. The helper finds the stable path itself, as for [SMART data](../../../docs/decisions/0041-smart-through-the-helper.md).
-- **Snapshots:** dataset with GUID, the five counts up to 1000 each, with or without everything below. Its name may only have characters that are shown to pass sanoid's parser and each of its shell calls. The helper writes the new file to a private directory, lets `sanoid --readonly` read it, replaces the real one, clears the cache of this instance with `systemctl clean --what=cache` and enables the timer.
+- **Snapshots:** dataset with GUID, the five counts up to 1000 each, with or without everything below. Its name may only have letters, digits, `_`, `-`, `.`, `:` and `/`, and must not begin with `template`. For the children sanoid puts the name into a shell command without quotes, so with a space it would take their snapshots and never delete them, and it passes over each section that begins with `template`. The children themselves may have any name, also one created later: sanoid hands their names to `zfs` without a shell. The helper writes the new file to a private directory, lets `sanoid --readonly` read it, replaces the real one, clears the cache of this instance with `systemctl clean --what=cache` and enables the timer.
 
 ### Self-tests
 

@@ -156,6 +156,11 @@ With sanoid installed, the explorer SHALL set for a dataset, optionally with eve
 - **WHEN** sanoid does not accept the new file
 - **THEN** the former file and timer stay in force and the result says so
 
+#### Scenario: Name that sanoid gets wrong
+
+- **WHEN** the operator adds a policy for `tank/my data` or for a pool whose name begins with `template`
+- **THEN** it is refused with the reason, while a recursive policy on `tank` includes `tank/my data`
+
 #### Scenario: sanoid missing
 
 - **WHEN** sanoid is not installed and no policy exists

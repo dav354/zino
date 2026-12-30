@@ -17,6 +17,7 @@ use crate::zpool::ReadError;
 use selftest::{Members, TESTS, Test};
 use timer::{INTERVALS, JOBS, Job};
 
+pub mod policy;
 mod sanoid;
 pub mod selftest;
 mod smartd;
