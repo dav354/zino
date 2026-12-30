@@ -1,6 +1,6 @@
 //! What a disk says about itself, read with `smartctl` by the helper (ADR 0041).
 
-use std::collections::BTreeSet;
+use crate::schedule::selftest::Test;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -75,14 +75,16 @@ impl Report {
         found
     }
 
-    /// Whether the newest finished test of any kind failed. A short one that passed says nothing
+    /// Whether the newest finished test of this kind failed. A short one that passed says nothing
     /// about a long one before it.
-    pub fn test_failed(&self) -> bool {
-        let mut kinds = BTreeSet::new();
+    pub fn test_failed(&self, test: Test) -> bool {
+        let kind = match test {
+            Test::Short => "Short",
+            Test::Long => "Extended",
+        };
         let ended = self.tests.iter().filter(|test| test.passed.is_some());
-        ended
-            .filter(|test| kinds.insert(&test.kind))
-            .any(|test| test.passed == Some(false))
+        let mut ended = ended.filter(|test| test.kind.starts_with(kind));
+        ended.next().is_some_and(|test| test.passed == Some(false))
     }
 }
 
@@ -281,6 +283,7 @@ fn tests(doc: &Value) -> Vec<SelfTest> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::schedule::selftest::TESTS;
 
     #[test]
     fn only_what_the_disk_reports_is_kept() {
@@ -332,18 +335,22 @@ mod tests {
                 passed: *passed,
                 hours: None,
             });
-            Report {
+            let report = Report {
                 tests: tests.collect(),
                 ..Report::default()
-            }
-            .test_failed()
+            };
+            TESTS.map(|test| report.test_failed(test))
         };
         let (long, short) = ("Extended offline", "Short offline");
-        assert!(!failed(&[]));
-        assert!(failed(&[(short, Some(true)), (long, Some(false))]));
+        assert_eq!(failed(&[]), [false, false]);
+        let other = [(short, Some(true)), (long, Some(false))];
+        assert_eq!(failed(&other), [false, true]);
+        assert_eq!(failed(&[("Short", Some(false))]), [true, false]);
         // An aborted one says nothing.
-        assert!(failed(&[(long, None), (long, Some(false))]));
-        assert!(!failed(&[(long, Some(true)), (long, Some(false))]));
+        assert_eq!(failed(&[(long, None), (long, Some(false))]), [false, true]);
+        let passed = [(long, Some(true)), (long, Some(false))];
+        assert_eq!(failed(&passed), [false, false]);
+        assert_eq!(failed(&[("Conveyance offline", Some(false))]), [false; 2]);
     }
 
     #[test]

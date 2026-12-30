@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 
 use super::timers::Units;
-use zino_core::schedule::selftest::{self, Host, PREFIX, UNITS, own_file};
+use zino_core::schedule::selftest::{Host, PREFIX, TESTS, own_file};
 use zino_system::own::TimerFiles;
 
 #[derive(Default)]
@@ -99,13 +99,12 @@ impl SelfTests {
     /// `systemctl show` for one timer.
     fn show(&self, id: &str) -> String {
         let (kind, _) = id.split_once('@').unwrap();
-        let unit = UNITS
-            .iter()
-            .find(|u| u.name == format!("{kind}@.timer"))
-            .unwrap();
+        let test = TESTS.into_iter().find(|test| kind.ends_with(test.name()));
+        let test = test.unwrap();
+        let [_, unit] = test.units();
         let text = self.loaded.get(unit.name);
         let state = |on: bool, yes: &'static str, no: &'static str| if on { yes } else { no };
-        let mut calendar = selftest::DATES[usize::from(kind.ends_with("long"))];
+        let mut calendar = test.date();
         let mut drop_ins = Vec::new();
         if let Some((file, date)) = self.overrides.get(id) {
             drop_ins.push(file.clone());
@@ -160,7 +159,8 @@ impl SelfTests {
         for unit in units {
             match args[0].as_str() {
                 "enable" => {
-                    let broken = selftest::tested(&unit).is_none_or(|d| self.broken.contains(&d));
+                    let disk = TESTS.into_iter().find_map(|test| test.disk(&unit));
+                    let broken = disk.is_none_or(|disk| self.broken.contains(&disk));
                     if !broken {
                         self.active.insert(unit.clone());
                     }

@@ -2,10 +2,7 @@
   {% if let Some(problem) = runs.problem %}
   <p class="bad">{{ crate::view::coded(&problem) }}</p>
   {% endif %} {% if !runs.dates.is_empty() %}
-  <p>
-    Next runs of {{ runs.what }}<code>{{ runs.normal }}</code>, in the time of
-    the host:
-  </p>
+  <p>Next runs of <code>{{ runs.normal }}</code>, in the time of the host:</p>
   <ol>
     {% for date in runs.dates %}
     <li>{{ date }}</li>

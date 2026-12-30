@@ -1,18 +1,18 @@
 //! Self-tests of disks through a reviewed plan and the helper (ADR 0006).
 
+use std::collections::BTreeSet;
 use std::path::Path;
 
-use futures_util::future::join;
 use futures_util::{StreamExt, stream};
 
 use super::{Access, Change, Problem};
 use crate::messages::{self, Kind};
 use crate::preview::{Refusal, Refused, read_failed, refuse};
-use zino_core::calendar::Dates;
+use zino_core::calendar::{Calendar, Dates};
 use zino_core::change::Passphrase;
 use zino_core::query::{Query, Runner};
 use zino_core::reason::Reason;
-use zino_core::schedule::selftest::{self, Members, Readings, SelfTestPlan, State};
+use zino_core::schedule::selftest::{self, Members, Readings, SelfTestPlan, State, Test, Whose};
 use zino_core::smart::Smart;
 use zino_helper::{Payload, ScheduleOp, ScheduleRequest};
 
@@ -45,7 +45,7 @@ pub(crate) fn refusal(refused: selftest::Refused) -> Refusal {
     refuse(kind, format!("{text} Nothing was planned."))
 }
 
-pub(crate) async fn state(runner: &impl Runner) -> Result<(State, bool), Refusal> {
+pub(crate) async fn state(runner: &impl Runner, test: Test) -> Result<(State, bool), Refusal> {
     let members = Members::read(&runner.run(Query::PoolStatus).await);
     let host = runner.self_tests(members.paths()).await;
     let units = runner.run(selftest::query(&members, &host)).await;
@@ -55,20 +55,51 @@ pub(crate) async fn state(runner: &impl Runner) -> Result<(State, bool), Refusal
         host,
         units,
     };
-    let state = readings.state();
+    let state = readings.state(test);
     let failed = |error| read_failed("the self-tests of disks", error);
     Ok((state.map_err(failed)?, smartctl))
 }
 
-/// Whether a short test can begin while a long one runs, in the next year or as far as systemd
-/// answers. That is only a warning.
-pub(crate) async fn can_meet(runner: &impl Runner, short: &Dates, long: &Dates) -> bool {
-    let ahead = |dates: &Dates| runner.run(Query::CalendarAhead(dates.normal.clone()));
-    let (short, long) = join(ahead(short), ahead(long)).await;
-    match (Dates::read(&short), Dates::read(&long)) {
-        (Ok(short), Ok(long)) => selftest::can_meet(&short, &long),
-        _ => false,
+/// The dates that the other test of the same disks has. Without an answer there is none, since they
+/// only serve warnings.
+pub(crate) async fn others(runner: &impl Runner, test: Test, whose: &Whose) -> Vec<Calendar> {
+    let state = state(runner, test.other()).await.ok();
+    let disks = state.as_ref().and_then(|(state, _)| state.of(whose));
+    let on = disks.into_iter().flatten().filter(|disk| !disk.off());
+    let dates: BTreeSet<_> = on.map(|disk| disk.timer.when.as_str()).collect();
+    let dates = dates.into_iter().map(Calendar::parse);
+    dates.filter_map(Result::ok).collect()
+}
+
+/// The first of these dates of the other test at which a short test can begin while a long one
+/// runs, in the next year or as far as systemd answers.
+pub(crate) async fn meets<'a>(
+    runner: &impl Runner,
+    test: Test,
+    time: &Calendar,
+    others: &'a [Calendar],
+) -> Option<&'a Calendar> {
+    let ahead = async |time: &Calendar| {
+        let run = runner.run(Query::CalendarAhead(time.clone())).await;
+        Dates::read(&run).ok()
+    };
+    if others.is_empty() {
+        return None;
     }
+    let own = ahead(time).await?;
+    for other in others {
+        let Some(dates) = ahead(other).await else {
+            continue;
+        };
+        let (short, long) = match test {
+            Test::Short => (&own, &dates),
+            Test::Long => (&dates, &own),
+        };
+        if selftest::can_meet(short, long) {
+            return Some(other);
+        }
+    }
+    None
 }
 
 /// What the disks of a pool say about self-tests.
@@ -124,8 +155,8 @@ impl Change for SelfTestPlan {
         runner: &impl Runner,
         _: &Path,
     ) -> Result<(), (Problem, Option<Payload>)> {
-        let now = state(runner).await.and_then(|(state, _)| {
-            Self::inspect(&state, &self.whose, self.times.clone(), &self.members()).map_err(refusal)
+        let now = state(runner, self.test).await.and_then(|(state, _)| {
+            Self::inspect(&state, &self.whose, self.time.clone(), &self.members()).map_err(refusal)
         });
         match now {
             Ok(now) if now == *self => Ok(()),

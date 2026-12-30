@@ -11,7 +11,7 @@ use super::shares::Failure;
 use super::{Grants, Payload, Reason, Response, Root, ScheduleOp, ScheduleRequest, Writing};
 use zino_core::calendar::{self, Calendar, Dates};
 use zino_core::query::{Query, SYSTEMCTL};
-use zino_core::schedule::selftest::{self, Disk, FileState, Members, OwnFile, SelfTestPlan, UNITS};
+use zino_core::schedule::selftest::{self, Disk, FileState, Members, OwnFile, SelfTestPlan, Test};
 use zino_core::schedule::timer::{
     self, Found, JOBS, Own, Readings, Refused, Step, TimerPlan, Wanted, query,
 };
@@ -129,11 +129,11 @@ async fn reload(root: &impl Root, lock: &Writing) -> bool {
     root.systemctl(vec!["daemon-reload".into()], lock).await
 }
 
-/// Give the unit files these texts, or remove them.
-async fn write(root: &impl Root, files: &[(usize, FileState)]) -> bool {
+/// Give the unit files of a test these texts, or remove them.
+async fn write(root: &impl Root, test: Test, files: &[(usize, FileState)]) -> bool {
     let mut written = true;
     for (index, state) in files {
-        let unit = &UNITS[*index];
+        let unit = &test.units()[*index];
         written &= root.replace_unit(unit, unit.text(*state)).await;
     }
     written
@@ -166,16 +166,16 @@ async fn self_tests(
     plan: &SelfTestPlan,
     caller: Caller<'_>,
 ) -> Result<(), Failure> {
-    let before = read_self_tests(root).await.state();
+    let before = read_self_tests(root).await.state(plan.test);
     let before = before.map_err(|_| Reason::StatusFailed)?;
-    match SelfTestPlan::inspect(&before, &plan.whose, plan.times.clone(), &plan.members()) {
+    match SelfTestPlan::inspect(&before, &plan.whose, plan.time.clone(), &plan.members()) {
         Ok(current) if current == *plan => {}
         Err(selftest::Refused::Foreign | selftest::Refused::ForeignTime) => {
             return Err(Reason::ForeignFile.into());
         }
         Ok(_) | Err(_) => return Err(Reason::Stale.into()),
     }
-    for time in plan.times.iter().flatten() {
+    if let Some(time) = &plan.time {
         check(root, time).await?;
     }
     let lock = caller.ready()?;
@@ -198,7 +198,7 @@ fn left(plan: &SelfTestPlan, reason: Reason, disks: &[Disk]) -> Failure {
 /// systemd has read Zino's unit files, and every timer of the plan has its time.
 async fn ready(root: &impl Root, plan: &SelfTestPlan) -> bool {
     let now = read_self_tests(root).await;
-    now.loaded(&plan.disks) && now.state().is_ok_and(|now| plan.timed(&now))
+    now.loaded(plan.test, &plan.disks) && now.state(plan.test).is_ok_and(|now| plan.timed(&now))
 }
 
 async fn switch_on(
@@ -212,7 +212,7 @@ async fn switch_on(
     let former = writes.iter().map(|(index, _)| (*index, plan.files[*index]));
     let former: Vec<_> = former.collect();
     let refused = async |disks: &[Disk]| {
-        let now = read_self_tests(root).await.state();
+        let now = read_self_tests(root).await.state(plan.test);
         let reason = match now.is_ok_and(|now| now == *before) {
             true => Reason::ScheduleRefused,
             false => Reason::ScheduleUnfinished,
@@ -222,13 +222,13 @@ async fn switch_on(
 
     // Also without a new file: a helper that was killed may have written them just before.
     let own = plan.own_files(&plan.disks);
-    let ready = write(root, &writes).await
+    let ready = write(root, plan.test, &writes).await
         && times(root, own.clone(), lock).await
         && reload(root, lock).await
         && ready(root, plan).await;
     if !ready || started.elapsed() >= BUDGET {
         times(root, undo(own), lock).await;
-        write(root, &former).await;
+        write(root, plan.test, &former).await;
         reload(root, lock).await;
         return refused(&[]).await;
     }
@@ -237,9 +237,9 @@ async fn switch_on(
         return Ok(());
     }
 
-    let switch = SelfTestPlan::switch(true, &starts);
+    let switch = plan.switch(true, &starts);
     root.systemctl(switch, lock).await;
-    let Ok(now) = read_self_tests(root).await.state() else {
+    let Ok(now) = read_self_tests(root).await.state(plan.test) else {
         return Err(left(plan, Reason::ScheduleUnfinished, &[]));
     };
     let failed = plan.undone(&now);
@@ -250,15 +250,15 @@ async fn switch_on(
     let new: Vec<_> = failed.iter().filter(|disk| disk.off()).cloned().collect();
     let mut back = false;
     if !new.is_empty() {
-        let switch = SelfTestPlan::switch(false, &new);
+        let switch = plan.switch(false, &new);
         root.systemctl(switch, lock).await;
         let own = plan.own_files(&new);
         back = own.iter().any(|file| file.before != file.after);
         times(root, undo(own), lock).await;
     }
-    let now = read_self_tests(root).await.state();
+    let now = read_self_tests(root).await.state(plan.test);
     if now.is_ok_and(|now| !now.any()) {
-        write(root, &former).await;
+        write(root, plan.test, &former).await;
         back = true;
     }
     if back {
@@ -276,9 +276,9 @@ async fn switch_off(
 ) -> Result<(), Failure> {
     let unfinished = |disks: &[Disk]| Err(left(plan, Reason::ScheduleUnfinished, disks));
     if !plan.disks.is_empty() {
-        let switch = SelfTestPlan::switch(false, &plan.disks);
+        let switch = plan.switch(false, &plan.disks);
         root.systemctl(switch, lock).await;
-        let Ok(now) = read_self_tests(root).await.state() else {
+        let Ok(now) = read_self_tests(root).await.state(plan.test) else {
             return unfinished(&[]);
         };
         let still = plan.undone(&now);
@@ -295,11 +295,11 @@ async fn switch_off(
         return unfinished(&[]);
     }
     times(root, plan.own_files(&plan.disks), lock).await;
-    write(root, &plan.writes()).await;
+    write(root, plan.test, &plan.writes()).await;
     if plan.reloads() && !reload(root, lock).await {
         return unfinished(&[]);
     }
-    let now = read_self_tests(root).await.state();
+    let now = read_self_tests(root).await.state(plan.test);
     match now.is_ok_and(|now| plan.cleaned(&now)) {
         true => Ok(()),
         false => unfinished(&[]),

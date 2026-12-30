@@ -197,7 +197,7 @@ A policy SHALL delete only snapshots with the names that sanoid gives, and the r
 
 ### Requirement: Self-tests
 
-With `smartmontools` installed, the explorer SHALL schedule a short and a long self-test for the disks of a pool, each at any time that systemd takes, and show the result that the disk itself recorded. Without another choice the short one runs every week and the long one every month.
+With `smartmontools` installed, the explorer SHALL schedule a short and a long self-test for the disks of a pool, each switched on, changed and ended by itself and at any time that systemd takes, and show the result that the disk itself recorded. Without another choice the short one runs every week and the long one every month.
 
 #### Scenario: Two pools with different times
 
@@ -211,13 +211,13 @@ With `smartmontools` installed, the explorer SHALL schedule a short and a long s
 
 #### Scenario: Tests that can meet
 
-- **WHEN** a short test can begin while a long one runs
+- **WHEN** the typed time lets a short test begin while a long one runs, with the time that the other test has now
 - **THEN** the form and the review warn, and the operator may continue
 
-#### Scenario: Only one of the two off
+#### Scenario: One test alone
 
-- **WHEN** the operator enters a time for one test and `off` for the other
-- **THEN** the form says that both go on and off together, and nothing is planned
+- **WHEN** the operator switches the short test of a pool on, changes it or ends it
+- **THEN** timers, files and failed runs of the long test stay as they are, and unit files go only with the last timer of their kind
 
 #### Scenario: Failed test
 

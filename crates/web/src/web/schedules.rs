@@ -123,7 +123,7 @@ impl<R: Runner, V: Verifier> Ask<'_, R, V> {
         let visit = &self.session.visit;
         self.app
             .form(visit, place, None, |all, frame, status, _| {
-                view::pool(all, frame, status, Some(self.job), &facts)
+                view::pool(all, frame, status, self.job, &facts)
             })
             .await
     }
@@ -209,7 +209,7 @@ impl<R: Runner, V: Verifier> Ask<'_, R, V> {
             _ => "The new schedule starts before the former one ends. If a command fails, the pool keeps at least one of them.".into(),
         });
         if let Chosen::At(dates) = &chosen {
-            outcome.runs.push(runs(dates));
+            outcome.runs = Some(runs(dates));
         }
         outcome.state = self.effects(&plan).await;
         let steps = plan.steps();

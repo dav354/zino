@@ -1,11 +1,10 @@
-//! Form, review and Apply for the self-tests of disks.
+//! Form, review and Apply for one of the self-tests of disks.
 
 use std::sync::Arc;
 
-use axum::extract::{Path, State};
+use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use futures_util::future::join;
 use serde::Deserialize;
 
 use super::auth::WriteSession;
@@ -15,7 +14,7 @@ use crate::messages::{self, Kind, problem};
 use crate::preview::{Refusal, Refused, refuse};
 use crate::view::calendar::Runs;
 use crate::view::selftests::{self as view, Form};
-use crate::view::{Outcome, Step as Stage, difference, schedules};
+use crate::view::{Outcome, Step as Stage, difference};
 use crate::workflow::plans::Taken;
 use crate::workflow::schedules::{Chosen, OFF, chosen, no_time};
 use crate::workflow::selftests as flow;
@@ -23,18 +22,16 @@ use crate::workflow::{self, Problem};
 use zino_core::calendar::Calendar;
 use zino_core::query::Runner;
 use zino_core::reason::Reason;
-use zino_core::schedule::selftest::{
-    FileState, OwnFile, SelfTestPlan, Times, UNITS, Whose, own_file,
-};
+use zino_core::schedule::selftest::{FileState, OwnFile, SelfTestPlan, Test, Whose, own_file};
 use zino_helper::Payload;
 
-const HEADING: &str = "Self-tests";
 const NOT_CRON: &str = "Debian's cron job has no self-tests.";
 
 /// One request about self-tests, whose refusals all look alike.
 struct Ask<'a, R, V> {
     app: &'a Arc<App<R, V>>,
     session: &'a WriteSession,
+    test: Test,
     whose: &'a Whose,
 }
 
@@ -54,7 +51,7 @@ impl<R: Runner, V: Verifier> Ask<'_, R, V> {
     }
 
     fn outcome(&self) -> Outcome {
-        let mut outcome = Outcome::schedules(self.pool(), HEADING);
+        let mut outcome = Outcome::schedules(self.pool(), view::heading(self.test));
         outcome.apply = "/schedules/self-tests/apply";
         outcome
     }
@@ -73,50 +70,43 @@ impl<R: Runner, V: Verifier> Ask<'_, R, V> {
         }
     }
 
-    /// The next runs of what someone typed into the two fields.
-    async fn runs(&self, texts: [&str; 2]) -> [Runs; 2] {
+    /// The next runs of what someone typed.
+    async fn runs(&self, text: &str) -> Runs {
         let runner = &self.app.runner;
-        let [short, long] = texts.map(|text| chosen(runner, text));
-        let (short, long) = join(short, long).await;
-        let meet = match (&short, &long) {
-            (Ok(Chosen::At(short)), Ok(Chosen::At(long))) => {
-                flow::can_meet(runner, short, long).await
-            }
-            _ => false,
+        let dates = match chosen(runner, text).await {
+            Ok(Chosen::At(dates)) => dates,
+            Ok(Chosen::Off) => return Runs::note("The disks do not run this test."),
+            Ok(Chosen::Cron) => return Runs::problem(NOT_CRON.into()),
+            Err(refused) => return Runs::problem(messages::calendar(refused)),
         };
-        let said = |chosen, late| match chosen {
-            Ok(Chosen::At(dates)) => {
-                let mut runs = Runs::new(&dates);
-                runs.notes.push(format!(
-                    "Each run starts up to {late} later, spread over the disks."
-                ));
-                runs.notes.extend(ends(&dates));
-                (runs, dates.closer_than(OFTEN))
-            }
-            Ok(Chosen::Off) => (Runs::note("No self-tests."), false),
-            Ok(Chosen::Cron) => (Runs::problem(NOT_CRON.into()), false),
-            Err(refused) => (Runs::problem(messages::calendar(refused)), false),
+        let mut runs = Runs::new(&dates);
+        let late = match self.test {
+            Test::Short => "an hour",
+            Test::Long => "six hours",
         };
-        let (mut short, _) = said(short, "an hour");
-        let (mut long, often) = said(long, "six hours");
-        if often {
-            long.notes.push("Warning: these runs are less than two days apart. A long test can take many hours.".into());
+        runs.notes.push(format!(
+            "Each run starts up to {late} later, spread over the disks."
+        ));
+        runs.notes.extend(ends(&dates));
+        if self.test == Test::Long && dates.closer_than(OFTEN) {
+            runs.notes.push("Warning: these runs are less than two days apart. A long test can take many hours.".into());
         }
-        if meet {
-            long.notes.push("Warning: a short test can begin while a long one runs. A disk does only one at a time, so the later one does not start.".into());
+        let others = flow::others(runner, self.test, self.whose).await;
+        if let Some(other) = flow::meets(runner, self.test, &dates.normal, &others).await {
+            runs.notes.push(format!(
+                "Warning: the {} test has the time {}, so a short test can begin while a long one runs. A disk does only one at a time, and the later one does not start.",
+                self.test.other().name(),
+                other.as_str()
+            ));
         }
-        short.what = "the short test at ";
-        long.what = "the long test at ";
-        [short, long]
+        runs
     }
 
     /// The form with what was `typed`, or with what the disks have now.
-    async fn form(&self, typed: Option<[&str; 2]>, refusal: Option<Refusal>) -> Response {
-        let known = flow::state(&self.app.runner).await.and_then(|(state, _)| {
-            let there = match self.whose {
-                Whose::Pool(pool) => state.pools.contains_key(pool),
-                Whose::Former(name) => state.former.iter().any(|(disk, _)| disk.name == *name),
-            };
+    async fn form(&self, typed: Option<&str>, refusal: Option<Refusal>) -> Response {
+        let known = flow::state(&self.app.runner, self.test).await;
+        let known = known.and_then(|(state, _)| {
+            let there = state.of(self.whose).is_some();
             let unknown = zino_core::schedule::selftest::Refused::Unknown;
             there.then_some(state).ok_or_else(|| flow::refusal(unknown))
         });
@@ -124,23 +114,23 @@ impl<R: Runner, V: Verifier> Ask<'_, R, V> {
             Ok(state) => state,
             Err(why) => return self.refuse(self.outcome(), &Problem::Planning(why)).await,
         };
-        let texts = match typed {
-            Some(typed) => typed.map(str::to_owned),
-            None => view::texts(self.whose, &state),
+        let text = typed.map_or_else(|| view::text(self.whose, &state), str::to_owned);
+        // A refusal says what is wrong with the text.
+        let runs = match refusal {
+            None => Some(self.runs(&text).await),
+            Some(_) => None,
         };
-        // Also beside a refusal: they say which of the two texts is wrong.
-        let runs = self.runs(texts.each_ref().map(String::as_str)).await;
         let found = self.app.read_now().await;
         let smartd = view::smartd(&self.app.schedules(&found).await);
         let visit = &self.session.visit;
-        let place = ("/schedules", HEADING);
+        let place = ("/schedules", view::heading(self.test));
         self.app
             .form(visit, place, refusal, |all, frame, status, problem| {
                 let form = Form {
                     whose: self.whose,
                     state: &state,
                     smartd: smartd.filter(|_| !self.pool().is_empty()),
-                    texts,
+                    text,
                     runs,
                 };
                 view::form(all, frame, status, form, problem)
@@ -148,34 +138,28 @@ impl<R: Runner, V: Verifier> Ask<'_, R, V> {
             .await
     }
 
-    /// What the two fields ask for; `None` is off.
-    async fn times(&self, texts: [&str; 2]) -> Result<Option<Times>, Refusal> {
-        let [short, long] = texts.map(|text| chosen(&self.app.runner, text));
-        let (short, long) = join(short, long).await;
-        match (short.map_err(no_time)?, long.map_err(no_time)?) {
-            (Chosen::At(short), Chosen::At(long)) => Ok(Some([short.normal, long.normal])),
-            (Chosen::Off, Chosen::Off) => Ok(None),
-            (Chosen::Cron, _) | (_, Chosen::Cron) => {
+    /// What the field asks for; `None` is off.
+    async fn time(&self, text: &str) -> Result<Option<Calendar>, Refusal> {
+        match chosen(&self.app.runner, text).await.map_err(no_time)? {
+            Chosen::At(dates) => Ok(Some(dates.normal)),
+            Chosen::Off => Ok(None),
+            Chosen::Cron => {
                 let text = format!("{NOT_CRON} Nothing was planned.");
                 Err(refuse(Refused::Invalid, text))
             }
-            _ => Err(refuse(
-                Refused::Invalid,
-                "The two tests go on and off together. Enter a time or `off` in both fields. Nothing was planned.".into(),
-            )),
         }
     }
 
     /// The plan, and what the disks that it leaves out or could not ask say.
     async fn plan(
         &self,
-        times: Option<Times>,
+        time: Option<Calendar>,
     ) -> Result<(SelfTestPlan, Vec<String>), Result<Refusal, Problem>> {
-        let (state, smartctl) = flow::state(&self.app.runner).await.map_err(Ok)?;
+        let (state, smartctl) = flow::state(&self.app.runner, self.test).await.map_err(Ok)?;
         let conflict = |why: &str| Err(Ok(refuse(Refused::Conflict, why.into())));
         let mut notes = Vec::new();
         let mut members = Vec::new();
-        if times.is_some() {
+        if time.is_some() {
             if !smartctl {
                 return conflict(
                     "smartctl is not installed. Install smartmontools. Nothing was planned.",
@@ -206,55 +190,59 @@ impl<R: Runner, V: Verifier> Ask<'_, R, V> {
             }
             members = support.members;
         }
-        let plan = SelfTestPlan::inspect(&state, self.whose, times, &members);
+        let plan = SelfTestPlan::inspect(&state, self.whose, time, &members);
         Ok((plan.map_err(|why| Ok(flow::refusal(why)))?, notes))
     }
 
-    async fn review(&self, texts: [&str; 2], notice: Option<Problem>) -> Response {
+    async fn review(&self, text: &str, notice: Option<Problem>) -> Response {
         if let Err(refused) = self.allowed().await {
             return refused;
         }
-        let times = match self.times(texts).await {
-            Ok(times) => times,
-            Err(why) => return self.form(Some(texts), Some(why)).await,
+        let time = match self.time(text).await {
+            Ok(time) => time,
+            Err(why) => return self.form(Some(text), Some(why)).await,
         };
-        let on = times.is_some();
-        let (plan, notes) = match self.plan(times).await {
+        let on = time.is_some();
+        let (plan, notes) = match self.plan(time).await {
             Ok(planned) => planned,
-            Err(Ok(why)) => return self.form(Some(texts), Some(why)).await,
+            Err(Ok(why)) => return self.form(Some(text), Some(why)).await,
             Err(Err(problem)) => return self.refuse(self.outcome(), &problem).await,
         };
         let mut outcome = self.outcome();
         outcome.step = Some(Stage::Review);
         outcome.message = Some(match on {
-            true => "Zino writes the files below, lets systemd read them and switches on the timers that are off. If a disk fails, only its timers go back.".into(),
+            true => "Zino writes the files below, lets systemd read them and switches on the timers that are off. If a disk fails, only its timer goes back.".into(),
             false => "Zino switches the timers off. The results in the disks stay.".into(),
         });
         outcome.state = effects(&plan);
         outcome.state.extend(notes);
         outcome.command = Some(plan.lines().join("\n"));
         for (index, state) in plan.writes() {
-            let unit = &UNITS[index];
-            let text = |sign: &str, state: FileState| {
+            let unit = &self.test.units()[index];
+            let lines = |sign: &str, state: FileState| {
                 let lines = unit.text(state).unwrap_or_default().lines();
                 lines
                     .map(|line| format!("{sign} {line}"))
                     .collect::<Vec<_>>()
             };
-            let lines = [text("-", plan.files[index]), text("+", state)].concat();
+            let lines = [lines("-", plan.files[index]), lines("+", state)].concat();
             outcome
                 .differences
                 .push((unit.path.into(), lines.join("\n")));
         }
         outcome.differences.extend(own_files(&plan));
         if on {
-            outcome.runs = self.runs(texts).await.into();
+            outcome.runs = Some(self.runs(text).await);
         }
         let found = self.app.read_now().await;
         let smartd = view::smartd(&self.app.schedules(&found).await);
+        let others = match on {
+            true => Vec::new(),
+            false => flow::others(&self.app.runner, self.test, self.whose).await,
+        };
         outcome.warning = match (on, smartd) {
             (true, smartd) => smartd,
-            (false, None) if !plan.disks.is_empty() => {
+            (false, None) if !plan.disks.is_empty() && others.is_empty() => {
                 Some("As far as Zino can see, nothing tests these disks after that.".into())
             }
             (false, _) => None,
@@ -279,8 +267,8 @@ fn effects(plan: &SelfTestPlan) -> Vec<String> {
     if plan.on() {
         let (on, new): (Vec<_>, _) = plan.disks.iter().partition(|disk| disk.on());
         for (disks, does) in [
-            (new, "These disks test themselves"),
-            (on, "These disks get new times"),
+            (new, "These disks run the test"),
+            (on, "These disks get a new time"),
         ] {
             let names: Vec<_> = disks.iter().map(|disk| disk.name.as_str()).collect();
             if !names.is_empty() {
@@ -293,18 +281,28 @@ fn effects(plan: &SelfTestPlan) -> Vec<String> {
             .any(|file| matches!(file, FileState::Former(_)))
         {
             effects.push(
-                "A former release of Zino wrote the unit files. The new ones count for every disk with self-tests.".into(),
+                "A former release of Zino wrote the unit files. The new ones count for every disk with this test.".into(),
             );
         }
+        let late = match plan.test {
+            Test::Short => "one hour",
+            Test::Long => {
+                effects.push(
+                    "A long test can take many hours. If a scrub runs then, both take longer."
+                        .into(),
+                );
+                "six hours"
+            }
+        };
         effects.extend([
-            "A long test can take many hours. If a scrub runs then, both take longer.".into(),
-            "If a timer was on before and a date has passed since, its first run starts within one hour, that of a long test within six.".into(),
+            format!("If a timer was on before and a date has passed since, its first run starts within {late}."),
             "The page of each disk shows the result from the log of the disk.".into(),
         ]);
     } else {
         if !plan.disks.is_empty() {
             effects.push(format!(
-                "No more self-tests for {names}. A test that runs now goes on."
+                "No more {} tests for {names}. A test that runs now goes on.",
+                plan.test.name()
             ));
         }
         if plan.last {
@@ -345,6 +343,7 @@ fn own_files(plan: &SelfTestPlan) -> Vec<(String, String)> {
 pub(super) struct Query {
     pool: Option<String>,
     disk: Option<String>,
+    work: Test,
 }
 
 fn whose(pool: Option<String>, disk: Option<String>) -> Option<Whose> {
@@ -361,16 +360,16 @@ pub(super) async fn form<R: Runner, V: Verifier>(
     let ask = Ask {
         app: &app,
         session: &session,
+        test: query.work,
         whose: whose.as_ref().unwrap_or(&nobody),
     };
     ask.allowed().await?;
     if whose.is_some() {
         return Ok(ask.form(None, None).await);
     }
-    let facts = app.hub.facts();
-    let place = ("/schedules", HEADING);
+    let place = ("/schedules", view::heading(query.work));
     let which = app.form(&session.visit, place, None, |all, frame, status, _| {
-        schedules::pool(all, frame, status, None, &facts)
+        view::pool(all, frame, status, query.work)
     });
     Ok(which.await)
 }
@@ -380,18 +379,14 @@ pub(super) async fn form<R: Runner, V: Verifier>(
 pub(super) struct Submitted {
     pool: Option<String>,
     disk: Option<String>,
+    work: Test,
     /// A time or `off`.
-    short: String,
-    long: String,
+    when: String,
 }
 
 impl Submitted {
     fn whose(&self) -> Whose {
         whose(self.pool.clone(), self.disk.clone()).unwrap_or(Whose::Pool(String::new()))
-    }
-
-    fn texts(&self) -> [&str; 2] {
-        [&self.short, &self.long]
     }
 }
 
@@ -403,9 +398,10 @@ pub(super) async fn review<R: Runner, V: Verifier>(
     let ask = Ask {
         app: &app,
         session: &session,
+        test: form.work,
         whose: &form.whose(),
     };
-    ask.review(form.texts(), None).await
+    ask.review(&form.when, None).await
 }
 
 /// The same form with the runs of its texts, for browsers without scripts.
@@ -417,36 +413,26 @@ pub(super) async fn check<R: Runner, V: Verifier>(
     let ask = Ask {
         app: &app,
         session: &session,
+        test: form.work,
         whose: &form.whose(),
     };
     ask.allowed().await?;
-    Ok(ask.form(Some(form.texts()), None).await)
+    Ok(ask.form(Some(&form.when), None).await)
 }
 
-#[derive(Clone, Copy, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub(super) enum Test {
-    Short,
-    Long,
-}
-
-/// Only the runs of one test, while someone types. The other one counts for the warning.
+/// Only the runs, while someone types.
 pub(super) async fn live<R: Runner, V: Verifier>(
     State(app): State<Arc<App<R, V>>>,
     session: WriteSession,
-    Path(test): Path<Test>,
     ValidForm(form): ValidForm<Submitted>,
 ) -> Response {
     let ask = Ask {
         app: &app,
         session: &session,
+        test: form.work,
         whose: &form.whose(),
     };
-    let [short, long] = ask.runs(form.texts()).await;
-    crate::view::calendar::runs(match test {
-        Test::Short => short,
-        Test::Long => long,
-    })
+    crate::view::calendar::runs(ask.runs(&form.when).await)
 }
 
 #[derive(Deserialize)]
@@ -483,17 +469,18 @@ async fn run<R: Runner, V: Verifier>(
     let ask = Ask {
         app: &app,
         session: &session,
+        test: plan.test,
         whose: &plan.whose,
     };
-    let texts = match &plan.times {
-        Some(times) => times.each_ref().map(Calendar::as_str),
-        None => [OFF, OFF],
-    };
+    let text = plan.time.as_ref().map_or(OFF, Calendar::as_str);
     if expired {
-        return ask.review(texts, Some(Problem::Expired)).await;
+        return ask.review(text, Some(Problem::Expired)).await;
     }
     let person = session.visit.name();
-    let label = "change self-tests";
+    let label = match plan.test {
+        Test::Short => "change short self-test",
+        Test::Long => "change long self-test",
+    };
     let operation = app.hub.begin(label, ask.name(), person, None);
     let mut applied = workflow::apply(&plan, &app.runner, &session.socket, person, None).await;
     app.forget_schedules().await;
@@ -509,7 +496,7 @@ async fn run<R: Runner, V: Verifier>(
             app.outcome(&session.visit, StatusCode::OK, outcome).await
         }
         Err(Problem::Changed(None) | Problem::Helper(Reason::Stale)) => {
-            ask.review(texts, Some(Problem::Changed(None))).await
+            ask.review(text, Some(Problem::Changed(None))).await
         }
         Err(problem) => {
             outcome.heading = format!("Not done: {label}");

@@ -14,7 +14,7 @@ use crate::discovery::Discovery;
 use crate::query::{Query, Run, Runner, read_history};
 use crate::task::{self, Entry, Kind, Task};
 use crate::zpool::ReadError;
-use selftest::Members;
+use selftest::{Members, TESTS, Test};
 use timer::{INTERVALS, JOBS, Job};
 
 mod sanoid;
@@ -61,6 +61,9 @@ pub enum Work {
     Snapshots,
     /// sanoid takes none here, but deletes old ones.
     Pruning,
+    ShortSelfTest,
+    LongSelfTest,
+    /// smartd plans both in one line.
     SelfTests,
 }
 
@@ -165,9 +168,9 @@ pub struct Schedules {
     /// Whether Zino can offer self-tests.
     #[serde(skip)]
     pub smartctl: bool,
-    /// By pool, the GUIDs of the members with self-tests of Zino.
+    /// By pool, the GUIDs of the members with a timer of Zino for each of [`selftest::TESTS`].
     #[serde(skip)]
-    pub tested: BTreeMap<String, Vec<String>>,
+    pub tested: BTreeMap<String, [Vec<String>; 2]>,
     pub gaps: Vec<Gap>,
 }
 
@@ -254,6 +257,7 @@ impl Schedules {
 
     /// One row for each pool, and one for each disk that is gone or in no pool any more.
     fn add_self_tests(&mut self, state: &selftest::State, dates: &Run) {
+        let test = state.test;
         let dates = times(dates).unwrap_or_default();
         let pools = state.pools.iter().map(|(pool, disks)| {
             let with: Vec<_> = disks.iter().filter(|disk| !disk.clean()).collect();
@@ -271,13 +275,11 @@ impl Schedules {
             let Some(first) = disks.first() else {
                 continue;
             };
-            let timers = disks
-                .iter()
-                .flat_map(|disk| selftest::instances(&disk.name, "timer"));
+            let timers = disks.iter().map(|disk| test.unit(&disk.name, "timer"));
             let runs: Vec<_> = timers.filter_map(|timer| dates.get(&timer)).collect();
-            let same = |disk: &&selftest::Disk| disk.times() == first.times();
+            let same = |disk: &&selftest::Disk| disk.when() == first.when();
             let mut when = match disks.iter().all(same) {
-                true => first.times(),
+                true => first.when().to_owned(),
                 false => "at different times".into(),
             };
             if disks.len() < all {
@@ -285,15 +287,15 @@ impl Schedules {
             }
             if let Target::Pool(pool) = &target {
                 let guids = disks.iter().flat_map(|disk| disk.guids.clone());
-                self.tested.insert(pool.clone(), guids.collect());
+                self.tested.entry(pool.clone()).or_default()[test as usize] = guids.collect();
             }
             self.schedules.push(Schedule {
-                work: Work::SelfTests,
+                work: test.work(),
                 missing: matches!(target, Target::Disk { .. }),
                 errors: None,
                 target,
                 when,
-                source: Source::Timer(format!("{}*.timer", selftest::PREFIX)),
+                source: Source::Timer(test.timers()),
                 last: runs.iter().filter_map(|(last, _)| *last).max(),
                 next: runs.iter().filter_map(|(_, next)| *next).min(),
                 state: if disks.iter().any(|disk| disk.failed) {
@@ -309,15 +311,17 @@ impl Schedules {
         schedules.sort_by(|a, b| (&a.target, a.work).cmp(&(&b.target, b.work)));
     }
 
-    /// `failed` tells whether the log of the disk with this GUID names a failed test. Only that
-    /// counts: a unit succeeds as soon as the disk has begun.
-    pub fn add_test_results(&mut self, failed: impl Fn(&str) -> bool) {
+    /// `failed` tells whether the log of the disk with this GUID names a failed test of that kind.
+    /// Only that counts: a unit succeeds as soon as the disk has begun.
+    pub fn add_test_results(&mut self, failed: impl Fn(&str, Test) -> bool) {
         for schedule in &mut self.schedules {
-            let Target::Pool(pool) = &schedule.target else {
+            let test = TESTS.into_iter().find(|test| test.work() == schedule.work);
+            let (Some(test), Target::Pool(pool)) = (test, &schedule.target) else {
                 continue;
             };
-            let disks = self.tested.get(pool).into_iter().flatten();
-            if schedule.state == State::InDiskLog && disks.map(String::as_str).any(&failed) {
+            let disks = self.tested.get(pool).map(|tested| &tested[test as usize]);
+            let mut disks = disks.into_iter().flatten();
+            if schedule.state == State::InDiskLog && disks.any(|guid| failed(guid, test)) {
                 schedule.state = State::FailedInLog;
             }
         }
@@ -563,12 +567,16 @@ pub async fn observe(runner: &impl Runner, present: &Present, now: u64) -> Sched
             host,
             units: units.clone(),
         };
-        match readings.state() {
-            Ok(state) => found.add_self_tests(&state, &times),
-            Err(error) => found.gaps.push(Gap {
+        for test in TESTS {
+            let gap = |error| Gap {
                 what: "the self-tests of disks",
                 error,
-            }),
+            };
+            match readings.state(test).map_err(gap) {
+                Ok(state) => found.add_self_tests(&state, &times),
+                Err(gap) if found.gaps.contains(&gap) => {}
+                Err(gap) => found.gaps.push(gap),
+            }
         }
     }
     found

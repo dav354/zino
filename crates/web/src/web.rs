@@ -494,9 +494,9 @@ impl<R: Runner, V: Verifier> App<R, V> {
             }
         };
         found.compare(&self.hub.tasks().0);
-        found.add_test_results(|guid| {
+        found.add_test_results(|guid, test| {
             guid.parse()
-                .is_ok_and(|guid| self.temperatures.test_failed(guid))
+                .is_ok_and(|guid| self.temperatures.test_failed(guid, test))
         });
         found
     }
@@ -677,10 +677,7 @@ pub fn router<R: Runner, V: Verifier>(app: Arc<App<R, V>>) -> Router {
             "/schedules/self-tests/check",
             post(selftests::check::<R, V>),
         )
-        .route(
-            "/schedules/self-tests/runs/{test}",
-            post(selftests::live::<R, V>),
-        )
+        .route("/schedules/self-tests/runs", post(selftests::live::<R, V>))
         .route(
             "/schedules/self-tests/apply",
             post(selftests::apply::<R, V>),

@@ -7,7 +7,7 @@ use axum::http::StatusCode;
 use axum::response::Response;
 
 use super::attention::{Problem, Trouble};
-use super::calendar::{Runs, TimeField, WHEN};
+use super::calendar::{Runs, TimeField};
 use super::dataset::Action;
 use super::field;
 use super::nav::{Branch, nav};
@@ -16,7 +16,7 @@ use super::{Frame, Moment, href, icon, page, selftests, unreadable};
 use crate::workflow::schedules::{CRON as CRON_WORD, OFF, text};
 use zino_core::discovery::Discovery;
 use zino_core::maintenance::valid_pool_name;
-use zino_core::schedule::selftest::{PREFIX, Whose};
+use zino_core::schedule::selftest::{PREFIX, TESTS, Test, Whose};
 use zino_core::schedule::timer::{
     self, ByCron, Found, INTERVALS, Interval, Job, Own, TimerPlan, Wanted,
 };
@@ -90,7 +90,7 @@ pub(crate) fn verdict(schedule: &Schedule) -> Verdict {
             "a disk reports a failed test; its page shows which",
         ),
     };
-    if (schedule.work, schedule.state) == (Work::SelfTests, State::Failed) {
+    if test(schedule).is_some() && schedule.state == State::Failed {
         reason = "a test did not start; the journal names the disk";
     }
     let mut word = match schedule.errors {
@@ -160,6 +160,8 @@ impl Row {
                 Work::Trim => "TRIM",
                 Work::Snapshots => "Snapshots",
                 Work::Pruning => "Delete old snapshots",
+                Work::ShortSelfTest => selftests::heading(Test::Short),
+                Work::LongSelfTest => selftests::heading(Test::Long),
                 Work::SelfTests => "Self-tests",
             },
             href: page
@@ -193,7 +195,9 @@ pub(super) fn problems(found: &Schedules) -> Vec<Problem> {
             Work::Trim => "SSDs can become slower.",
             Work::Snapshots => "New snapshots may be missing.",
             Work::Pruning => "Old snapshots may keep their space.",
-            Work::SelfTests => "Failing disks stay unnoticed.",
+            Work::ShortSelfTest | Work::LongSelfTest | Work::SelfTests => {
+                "Failing disks stay unnoticed."
+            }
         };
         let reason = match row.reason {
             "" => String::new(),
@@ -280,13 +284,17 @@ pub(crate) fn heading(job: Job) -> &'static str {
     }
 }
 
-/// The form for a schedule of OpenZFS or of Debian's cron job.
+/// Which self-test of Zino a schedule is.
+fn test(schedule: &Schedule) -> Option<Test> {
+    TESTS.into_iter().find(|test| test.work() == schedule.work)
+}
+
+/// The form for a schedule of OpenZFS, of Debian's cron job or of Zino.
 fn change(schedule: &Schedule) -> Option<String> {
-    let own = matches!(&schedule.source, Source::Timer(name) if name.starts_with(PREFIX));
-    if own && schedule.work == Work::SelfTests {
+    if let Some(test) = test(schedule) {
         return match &schedule.target {
-            Target::Pool(pool) => Some(selftests::link(&Whose::Pool(pool.clone()))),
-            Target::Disk { name, .. } => Some(selftests::link(&Whose::Former(name.clone()))),
+            Target::Pool(pool) => Some(selftests::link(test, &Whose::Pool(pool.clone()))),
+            Target::Disk { name, .. } => Some(selftests::link(test, &Whose::Former(name.clone()))),
             _ => None,
         };
     }
@@ -314,32 +322,48 @@ fn refusal(job: Job, pool: &str, facts: Option<&Facts>) -> Option<&'static str> 
     }
 }
 
-/// The menu of kinds, each with the link to its form or the reason why there is none.
-fn kinds(
-    link: impl Fn(Job) -> String,
-    refusal: impl Fn(Job) -> Option<&'static str>,
-    self_tests: Option<(String, Option<&'static str>)>,
-) -> Vec<Action> {
-    let action = |id, label, href, reason: Option<&str>| Action {
+/// One kind of schedule, with the link to its form or the reason why there is none.
+fn kind(id: &'static str, label: &'static str, href: String, reason: Option<&str>) -> Action {
+    Action {
         id,
         label,
         icon: icon::CLOCK,
         href,
         fields: Vec::new(),
         reason: reason.map(Into::into),
-    };
+    }
+}
+
+/// The menu of kinds.
+fn kinds(
+    link: impl Fn(Job) -> String,
+    refusal: impl Fn(Job) -> Option<&'static str>,
+    self_tests: Option<[Action; 2]>,
+) -> Vec<Action> {
     let pool = [
         ("add-scrub", "Scrub", Job::Scrub),
         ("add-trim", "TRIM", Job::Trim),
     ];
-    let pool = pool.map(|(id, label, job)| action(id, label, link(job), refusal(job)));
-    let tests = self_tests.map(|(href, none)| action("add-self-tests", "Self-tests", href, none));
-    pool.into_iter().chain(tests).collect()
+    let pool = pool.map(|(id, label, job)| kind(id, label, link(job), refusal(job)));
+    pool.into_iter()
+        .chain(self_tests.into_iter().flatten())
+        .collect()
+}
+
+fn self_tests(link: impl Fn(Test) -> String, reason: Option<&str>) -> [Action; 2] {
+    TESTS.map(|test| {
+        let id = match test {
+            Test::Short => "add-short-self-test",
+            Test::Long => "add-long-self-test",
+        };
+        kind(id, selftests::heading(test), link(test), reason)
+    })
 }
 
 /// What can be scheduled for a pool.
 pub(super) fn add(pool: &str, facts: Option<&Facts>, smartctl: bool) -> Vec<Action> {
-    let tests = smartctl.then(|| (selftests::link(&Whose::Pool(pool.into())), None));
+    let whose = Whose::Pool(pool.into());
+    let tests = smartctl.then(|| self_tests(|test| selftests::link(test, &whose), None));
     kinds(
         |job| form(job, pool),
         |job| refusal(job, pool, facts),
@@ -363,8 +387,8 @@ fn add_anywhere(found: &Discovery, facts: &BTreeMap<String, Facts>, smartctl: bo
         }
     };
     let link = |job: Job| format!("/schedules/timer?work={}", job.name());
-    let tests = smartctl.then(|| ("/schedules/self-tests".to_owned(), empty));
-    kinds(link, none, tests)
+    let test = |test: Test| format!("{}?work={}", selftests::FORM, test.name());
+    kinds(link, none, smartctl.then(|| self_tests(test, empty)))
 }
 
 fn names(found: &Discovery) -> impl Iterator<Item = &str> {
@@ -487,7 +511,7 @@ impl TimerForm {
             job,
             pool: pool.into(),
             work: job.name(),
-            time: TimeField::new(WHEN, &value, offered, RUNS_AT, runs),
+            time: TimeField::new(&value, offered, RUNS_AT, runs),
             words,
             notes,
             problem,
@@ -528,39 +552,49 @@ pub(crate) fn timer(
 struct PoolPage<'a> {
     frame: Frame<'a>,
     nav: Vec<Branch>,
-    heading: &'static str,
     step: Option<Step>,
-    action: &'static str,
-    work: Option<&'static str>,
+    kind: Which,
     /// Each with the reason why it cannot be chosen.
     pools: Vec<(&'a str, Option<&'static str>)>,
 }
 
+/// The kind of schedule that needs a pool.
+pub(super) struct Which {
+    pub(super) heading: &'static str,
+    pub(super) action: &'static str,
+    pub(super) work: &'static str,
+}
+
 /// Which pool the schedule is for. Its form follows, since what it offers depends on the pool.
-/// Without a job it is about self-tests.
 pub(crate) fn pool(
     found: &Discovery,
     frame: Frame<'_>,
     status: StatusCode,
-    job: Option<Job>,
+    job: Job,
     facts: &BTreeMap<String, Facts>,
 ) -> Response {
-    let choice = |name| {
-        (
-            name,
-            job.and_then(|job| refusal(job, name, facts.get(name))),
-        )
+    let kind = Which {
+        heading: heading(job),
+        action: "/schedules/timer",
+        work: job.name(),
     };
+    which(found, frame, status, kind, |name| {
+        refusal(job, name, facts.get(name))
+    })
+}
+
+pub(super) fn which(
+    found: &Discovery,
+    frame: Frame<'_>,
+    status: StatusCode,
+    kind: Which,
+    refusal: impl Fn(&str) -> Option<&'static str>,
+) -> Response {
     let page_data = PoolPage {
         nav: nav(found, None, false),
-        heading: job.map_or("Self-tests", heading),
         step: Some(Step::Configure),
-        action: match job {
-            Some(_) => "/schedules/timer",
-            None => "/schedules/self-tests",
-        },
-        work: job.map(Job::name),
-        pools: names(found).map(choice).collect(),
+        kind,
+        pools: names(found).map(|name| (name, refusal(name))).collect(),
         frame,
     };
     page(status, &page_data)

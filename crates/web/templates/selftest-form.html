@@ -1,5 +1,5 @@
 {% extends "layout.html" %} {% block main %}
-<h1>Self-tests</h1>
+<h1>{{ heading }}</h1>
 {% include "steps.html" %} {% if pool_href.is_empty() %}
 <p>Disk {{ name }} <span class="warn">{{ gone }}</span></p>
 {% else %}
@@ -17,15 +17,12 @@
 {% endfor %}
 <form method="post" action="/schedules/self-tests" class="fields">
   <input type="hidden" name="{{ field }}" value="{{ name }}" />
-  {% if times.is_empty() %}
-  <input type="hidden" name="short" value="off" />
-  <input type="hidden" name="long" value="off" />
-  <p>Its self-tests go off.</p>
-  {% else %} {% for time in times %} {% include "time-field.html" %} {% endfor
-  %}
-  <p class="hint">
-    Zino's own word: <code>off</code> in both fields runs nothing.
-  </p>
+  <input type="hidden" name="work" value="{{ work }}" />
+  {% if let Some(time) = time %} {% include "time-field.html" %}
+  <p class="hint">Zino's own word: <code>off</code> runs nothing.</p>
+  {% else %}
+  <input type="hidden" name="when" value="off" />
+  <p>Its self-test goes off.</p>
   {% endif %} {% if !disks.is_empty() %}
   <table data-section="self-tests">
     <thead>
@@ -47,7 +44,7 @@
   <div class="buttons">
     <a class="button" data-close href="{{ back }}">Cancel</a>
     <button type="submit" class="primary">Review</button>
-    {% if !times.is_empty() %}
+    {% if time.is_some() %}
     <button
       type="submit"
       class="without-script"

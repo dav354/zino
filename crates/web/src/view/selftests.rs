@@ -1,25 +1,52 @@
-//! The form for the self-tests of disks.
+//! The form for one of the self-tests of disks.
 
 use askama::Template;
 use axum::http::StatusCode;
 use axum::response::Response;
 
-use super::calendar::{Labels, Runs, TimeField};
+use super::calendar::{Runs, TimeField};
 use super::field::Problem;
 use super::nav::{Branch, nav};
 use super::outcome::Step;
+use super::schedules::{Which, which};
 use super::{Frame, href, page};
 use crate::workflow::schedules::OFF;
 use zino_core::discovery::Discovery;
-use zino_core::schedule::selftest::{DATES, Disk, State, Whose, instances, own_file};
+use zino_core::schedule::selftest::{Disk, State, Test, Whose, own_file};
 use zino_core::schedule::timer::Own;
 use zino_core::schedule::{Schedules, Source, Target, Work};
 
-pub(super) fn link(whose: &Whose) -> String {
-    match whose {
-        Whose::Pool(pool) => href("/schedules/self-tests?pool=", pool),
-        Whose::Former(disk) => href("/schedules/self-tests?disk=", disk),
+pub(super) const FORM: &str = "/schedules/self-tests";
+
+pub(crate) fn heading(test: Test) -> &'static str {
+    match test {
+        Test::Short => "Short self-test",
+        Test::Long => "Long self-test",
     }
+}
+
+pub(super) fn link(test: Test, whose: &Whose) -> String {
+    let (field, name) = match whose {
+        Whose::Pool(pool) => ("pool", pool),
+        Whose::Former(disk) => ("disk", disk),
+    };
+    let form = format!("{FORM}?{field}=");
+    format!("{}&work={}", href(&form, name), test.name())
+}
+
+/// Which pool the test is for.
+pub(crate) fn pool(
+    found: &Discovery,
+    frame: Frame<'_>,
+    status: StatusCode,
+    test: Test,
+) -> Response {
+    let kind = Which {
+        heading: heading(test),
+        action: FORM,
+        work: test.name(),
+    };
+    which(found, frame, status, kind, |_| None)
 }
 
 /// A second schedule for the same disks, which runs too.
@@ -42,66 +69,42 @@ pub(crate) fn smartd(all: &Schedules) -> Option<String> {
     ))
 }
 
-const LABELS: [Labels; 2] = [
-    Labels {
-        name: "short",
-        field: "Short test",
-        preset: "Preset, short test",
-        runs: "Next runs of the short test",
-    },
-    Labels {
-        name: "long",
-        field: "Long test",
-        preset: "Preset, long test",
-        runs: "Next runs of the long test",
-    },
-];
+/// Where the form asks for the runs of what is typed.
+const RUNS_AT: &str = "/schedules/self-tests/runs";
 
-/// Where the form asks for the runs of each field.
-const RUNS_AT: [&str; 2] = [
-    "/schedules/self-tests/runs/short",
-    "/schedules/self-tests/runs/long",
-];
-
-/// For each test, texts that fill its field, their labels and the full form that systemd gives
-/// them. The first one needs no file with a time.
-const PRESETS: [[(&str, &str, &str); 2]; 2] = [
-    [
-        (
-            "Mon *-*-01..14,18..31 00:00",
-            "Weekly, not from the 15th to the 17th",
-            DATES[0],
-        ),
-        ("*-*-08 00:00", "Monthly", "*-*-08 00:00:00"),
-    ],
-    [
-        ("*-*-15 00:00", "Monthly", DATES[1]),
-        (
-            "*-01,04,07,10-15 00:00",
-            "Every three months",
-            "*-01,04,07,10-15 00:00:00",
-        ),
-    ],
-];
-
-/// The shortest text for a time in full.
-fn short(test: usize, full: &str) -> &str {
-    let preset = PRESETS[test].iter().find(|(.., of)| *of == full);
-    preset.map_or(full, |(text, ..)| text)
+/// Texts that fill the field, their labels and the full form that systemd gives them. The first
+/// one needs no file with a time.
+fn presets(test: Test) -> [(&'static str, &'static str, &'static str); 2] {
+    match test {
+        Test::Short => [
+            (
+                "Mon *-*-01..14,18..31 00:00",
+                "Weekly, not from the 15th to the 17th",
+                test.date(),
+            ),
+            ("*-*-08 00:00", "Monthly", "*-*-08 00:00:00"),
+        ],
+        Test::Long => [
+            ("*-*-15 00:00", "Monthly", test.date()),
+            (
+                "*-01,04,07,10-15 00:00",
+                "Every three months",
+                "*-01,04,07,10-15 00:00:00",
+            ),
+        ],
+    }
 }
 
-/// What the form has at first: the times of the first disk that is on, or those of Zino.
-pub(crate) fn texts(whose: &Whose, state: &State) -> [String; 2] {
+/// What the form has at first: the time of the first disk that is on, or that of Zino.
+pub(crate) fn text(whose: &Whose, state: &State) -> String {
     let Whose::Pool(pool) = whose else {
-        return [OFF, OFF].map(str::to_owned);
+        return OFF.into();
     };
     let mut disks = state.pools.get(pool).into_iter().flatten();
     let now = disks.find(|disk| disk.on());
-    let full = match now {
-        Some(disk) => disk.timers.each_ref().map(|timer| timer.when.as_str()),
-        None => DATES,
-    };
-    [0, 1].map(|test| short(test, full[test]).to_owned())
+    let full = now.map_or(state.test.date(), |disk| &disk.timer.when);
+    let preset = presets(state.test).into_iter().find(|(.., of)| *of == full);
+    preset.map_or(full, |(text, ..)| text).into()
 }
 
 #[derive(Template)]
@@ -109,6 +112,8 @@ pub(crate) fn texts(whose: &Whose, state: &State) -> [String; 2] {
 struct Page<'a> {
     frame: Frame<'a>,
     nav: Vec<Branch>,
+    heading: &'static str,
+    work: &'static str,
     step: Option<Step>,
     /// The pool, or a disk that is in none.
     name: &'a str,
@@ -119,8 +124,8 @@ struct Page<'a> {
     /// Why the disk is in no pool.
     gone: &'static str,
     back: String,
-    /// Empty for a disk, whose tests can only go off.
-    times: Vec<TimeField>,
+    /// None for a disk, whose test can only go off.
+    time: Option<TimeField>,
     disks: Vec<(String, String)>,
     smartd: Option<String>,
     notes: Vec<String>,
@@ -129,33 +134,29 @@ struct Page<'a> {
 
 fn now(disk: &Disk) -> String {
     match (disk.on(), disk.off(), disk.failed) {
-        (true, _, false) => format!("on: {}", disk.times()),
-        (true, _, true) => format!("on: {}; a test did not start", disk.times()),
+        (true, _, false) => format!("on: {}", disk.when()),
+        (true, _, true) => format!("on: {}; a test did not start", disk.when()),
         (_, true, true) => "off, but a failed run is left".into(),
-        _ if disk.clean() => "no self-test".into(),
+        _ if disk.clean() => "off".into(),
         (_, true, _) => "off, but a time is left".into(),
         _ => "only partly on".into(),
     }
 }
 
-/// Files of someone else that change a timer.
-fn others(disk: &Disk) -> Vec<String> {
-    let timers = instances(&disk.name, "timer");
-    let timers = timers.iter().zip(&disk.timers);
-    let notes = timers.flat_map(|(id, timer)| {
-        let foreign = (timer.own == Own::Foreign).then(|| {
-            format!(
-                "{} was changed by hand. Zino leaves it as it is, so only `off` and the time that the timer has now are possible.",
-                own_file(id)
-            )
-        });
-        let files = (!timer.files.is_empty()).then(|| {
-            let files = timer.files.join(" and ");
-            format!("{id} runs at {}. {files} changes it.", timer.when)
-        });
-        foreign.into_iter().chain(files)
+/// Files of someone else that change the timer.
+fn others(test: Test, disk: &Disk) -> Vec<String> {
+    let (id, timer) = (test.unit(&disk.name, "timer"), &disk.timer);
+    let foreign = (timer.own == Own::Foreign).then(|| {
+        format!(
+            "{} was changed by hand. Zino leaves it as it is, so only `off` and the time that the timer has now are possible.",
+            own_file(&id)
+        )
     });
-    notes.collect()
+    let files = (!timer.files.is_empty()).then(|| {
+        let files = timer.files.join(" and ");
+        format!("{id} runs at {}. {files} changes it.", timer.when)
+    });
+    foreign.into_iter().chain(files).collect()
 }
 
 /// Everything about the form of `whose`.
@@ -163,9 +164,9 @@ pub(crate) struct Form<'a> {
     pub(crate) whose: &'a Whose,
     pub(crate) state: &'a State,
     pub(crate) smartd: Option<String>,
-    /// What stands in the two fields, and the runs that it means.
-    pub(crate) texts: [String; 2],
-    pub(crate) runs: [Runs; 2],
+    /// What stands in the field, and the runs that it means.
+    pub(crate) text: String,
+    pub(crate) runs: Option<Runs>,
 }
 
 pub(crate) fn form(
@@ -189,17 +190,10 @@ pub(crate) fn form(
     };
     let pool = matches!(form.whose, Whose::Pool(_));
     let disks = disks.unwrap_or_default();
-    let fields = form.texts.iter().zip(form.runs).enumerate();
-    let times = fields.map(|(test, (text, runs))| {
-        let presets = PRESETS[test].map(|(text, label, _)| (text, label.to_owned()));
+    let time = pool.then(|| {
+        let presets = presets(state.test).map(|(text, label, _)| (text, label.to_owned()));
         let presets = presets.into_iter().chain([(OFF, "Off".to_owned())]);
-        TimeField::new(
-            LABELS[test],
-            text,
-            presets.collect(),
-            RUNS_AT[test],
-            Some(runs),
-        )
+        TimeField::new(&form.text, presets.collect(), RUNS_AT, form.runs)
     });
     let pool_href = match pool {
         true => href("/pools/", name),
@@ -215,11 +209,13 @@ pub(crate) fn form(
         rows.push((disks, "not possible".into()));
     }
     // A helper that was killed left them.
-    let left_over = state.left_over().then(|| {
-        "No timer uses the unit files of Zino any more. `off` in both fields removes them.".into()
-    });
+    let left_over = state
+        .left_over()
+        .then(|| "No timer uses the unit files of this test any more. `off` removes them.".into());
     let page_data = Page {
         nav: nav(found, pool.then_some(name.as_str()), false),
+        heading: heading(state.test),
+        work: state.test.name(),
         step: Some(Step::Configure),
         field: if pool { "pool" } else { "disk" },
         back: match pool {
@@ -229,10 +225,14 @@ pub(crate) fn form(
         pool_href,
         gone,
         name,
-        times: times.filter(|_| pool).collect(),
+        time,
         disks: rows,
         smartd: form.smartd,
-        notes: disks.iter().flat_map(others).chain(left_over).collect(),
+        notes: disks
+            .iter()
+            .flat_map(|disk| others(state.test, disk))
+            .chain(left_over)
+            .collect(),
         problem,
         frame,
     };

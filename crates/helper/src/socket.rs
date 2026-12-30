@@ -373,14 +373,12 @@ fn describe(request: &Incoming) -> String {
                     Whose::Former(disk) if valid_disk_name(disk) => format!("disk={disk}"),
                     _ => "pool=?".into(),
                 };
-                let when = match &plan.times {
-                    Some(times) => {
-                        let [short, long] = times.each_ref().map(|t| printable(t.as_str()));
-                        format!("short={short} long={long}")
-                    }
-                    None => "wanted=off".into(),
+                let wanted = match &plan.time {
+                    Some(time) => format!("at:{}", printable(time.as_str())),
+                    None => "off".into(),
                 };
-                format!("op=schedules.self_tests {whose} {when}")
+                let test = plan.test.name();
+                format!("op=schedules.self_tests {whose} test={test} wanted={wanted}")
             }
         },
         Incoming::Parameter(r) => match &r.op {

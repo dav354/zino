@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 use super::timer::{DIRECTORY, OWN_NAME, Own, full, write};
-use super::{DAY, Unit, text, units};
+use super::{DAY, Unit, Work, text, units};
 use crate::calendar::{Calendar, Dates};
 use crate::discovery::{Topology, pool_status};
 use crate::maintenance::valid_pool_name;
@@ -27,29 +27,100 @@ pub struct UnitFile {
     pub texts: &'static [&'static str],
 }
 
-/// The services first, so that no timer is there without its service.
-pub static UNITS: [UnitFile; 4] = [
-    UnitFile {
-        name: "zino-selftest-short@.service",
-        path: "/etc/systemd/system/zino-selftest-short@.service",
-        texts: &[include_str!("units/zino-selftest-short@.service")],
-    },
-    UnitFile {
-        name: "zino-selftest-long@.service",
-        path: "/etc/systemd/system/zino-selftest-long@.service",
-        texts: &[include_str!("units/zino-selftest-long@.service")],
-    },
-    UnitFile {
-        name: "zino-selftest-short@.timer",
-        path: "/etc/systemd/system/zino-selftest-short@.timer",
-        texts: &[include_str!("units/zino-selftest-short@.timer")],
-    },
-    UnitFile {
-        name: "zino-selftest-long@.timer",
-        path: "/etc/systemd/system/zino-selftest-long@.timer",
-        texts: &[include_str!("units/zino-selftest-long@.timer")],
-    },
+/// For each test the service first, so that no timer is there without it.
+pub static UNITS: [[UnitFile; 2]; 2] = [
+    [
+        UnitFile {
+            name: "zino-selftest-short@.service",
+            path: "/etc/systemd/system/zino-selftest-short@.service",
+            texts: &[include_str!("units/zino-selftest-short@.service")],
+        },
+        UnitFile {
+            name: "zino-selftest-short@.timer",
+            path: "/etc/systemd/system/zino-selftest-short@.timer",
+            texts: &[include_str!("units/zino-selftest-short@.timer")],
+        },
+    ],
+    [
+        UnitFile {
+            name: "zino-selftest-long@.service",
+            path: "/etc/systemd/system/zino-selftest-long@.service",
+            texts: &[include_str!("units/zino-selftest-long@.service")],
+        },
+        UnitFile {
+            name: "zino-selftest-long@.timer",
+            path: "/etc/systemd/system/zino-selftest-long@.timer",
+            texts: &[include_str!("units/zino-selftest-long@.timer")],
+        },
+    ],
 ];
+
+/// The two tests of a disk. Each has a schedule and unit files of its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Test {
+    Short,
+    Long,
+}
+
+pub const TESTS: [Test; 2] = [Test::Short, Test::Long];
+
+impl Test {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Short => "short",
+            Self::Long => "long",
+        }
+    }
+
+    pub fn other(self) -> Self {
+        match self {
+            Self::Short => Self::Long,
+            Self::Long => Self::Short,
+        }
+    }
+
+    pub fn work(self) -> Work {
+        match self {
+            Self::Short => Work::ShortSelfTest,
+            Self::Long => Work::LongSelfTest,
+        }
+    }
+
+    /// The date in Zino's unit file, as systemd prints it.
+    pub fn date(self) -> &'static str {
+        match self {
+            Self::Short => "Mon *-*-01..14,18..31 00:00:00",
+            Self::Long => "*-*-15 00:00:00",
+        }
+    }
+
+    pub fn units(self) -> &'static [UnitFile; 2] {
+        &UNITS[self as usize]
+    }
+
+    /// What the names of its units begin with.
+    fn prefix(self) -> String {
+        format!("{PREFIX}{}@", self.name())
+    }
+
+    /// All its timers, as a pattern of systemd.
+    pub fn timers(self) -> String {
+        format!("{}*.timer", self.prefix())
+    }
+
+    /// Its unit for a disk, with the suffix `timer` or `service`.
+    pub fn unit(self, disk: &str, suffix: &str) -> String {
+        format!("{}{}.{suffix}", self.prefix(), escape(disk))
+    }
+
+    /// The disk of one of its units, such as `ata-X` for `zino-selftest-long@ata\x2dX.timer`.
+    pub fn disk(self, unit: &str) -> Option<String> {
+        let instance = unit.strip_prefix(&self.prefix())?;
+        let timer = instance.strip_suffix(".timer");
+        unescape(timer.or(instance.strip_suffix(".service"))?)
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -158,29 +229,12 @@ fn unescape(instance: &str) -> Option<String> {
     (valid_disk_name(&name) && escape(&name) == instance).then_some(name)
 }
 
-/// The disk that a timer or service tests, such as `ata-X` for `zino-selftest-long@ata\x2dX.timer`.
-pub fn tested(unit: &str) -> Option<String> {
-    let (kind, instance) = unit.strip_prefix(PREFIX)?.split_once('@')?;
-    let instance = instance
-        .strip_suffix(".timer")
-        .or(instance.strip_suffix(".service"))?;
-    matches!(kind, "short" | "long").then(|| unescape(instance))?
-}
-
-/// The short and the long unit of a disk, with the suffix `timer` or `service`.
-pub fn instances(disk: &str, suffix: &str) -> [String; 2] {
-    ["short", "long"].map(|kind| format!("{PREFIX}{kind}@{}.{suffix}", escape(disk)))
-}
-
-/// The dates of the short and the long test in Zino's unit files, as systemd prints them.
-pub const DATES: [&str; 2] = ["Mon *-*-01..14,18..31 00:00:00", "*-*-15 00:00:00"];
-
 /// The calendar of a timer in a word, or as systemd reads another one.
 pub fn calendar(when: &str) -> &str {
     match when {
         "" => "without a date",
-        when if when == DATES[0] => "weekly",
-        when if when == DATES[1] => "monthly",
+        when if when == Test::Short.date() => "weekly",
+        when if when == Test::Long.date() => "monthly",
         when => when,
     }
 }
@@ -296,10 +350,7 @@ pub fn own_file(timer: &str) -> String {
     format!("{DIRECTORY}/{timer}.d/{OWN_NAME}")
 }
 
-/// When the short and the long test run.
-pub type Times = [Calendar; 2];
-
-/// One disk with its two timers, first the short test.
+/// One disk and its timer for one of the tests.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Disk {
@@ -307,65 +358,28 @@ pub struct Disk {
     pub name: String,
     /// Its members of the pool; empty if it is in none.
     pub guids: Vec<String>,
-    pub timers: [Timer; 2],
+    pub timer: Timer,
     /// systemd still shows a failed run. An ended schedule must not leave that behind.
     pub failed: bool,
 }
 
 impl Disk {
     pub fn on(&self) -> bool {
-        self.timers.iter().all(Timer::on)
+        self.timer.on()
     }
 
     pub fn off(&self) -> bool {
-        self.timers.iter().all(Timer::off)
+        self.timer.off()
     }
 
-    /// Both dates in words.
-    pub fn times(&self) -> String {
-        let [short, long] = self.timers.each_ref().map(|timer| calendar(&timer.when));
-        format!("short {short}, long {long}")
+    /// Its date in words.
+    pub fn when(&self) -> &str {
+        calendar(&self.timer.when)
     }
 
     /// Nothing of a schedule is left.
     pub fn clean(&self) -> bool {
-        self.off() && !self.failed && !self.timers.iter().any(Timer::timed)
-    }
-
-    /// Its two timers with their date and what `times` has for them.
-    fn with<'a>(
-        &'a self,
-        times: &'a Times,
-    ) -> impl Iterator<Item = (&'a Timer, &'a str, &'a Calendar)> {
-        let dates = DATES.into_iter().zip(times);
-        let timers = self.timers.iter().zip(dates);
-        timers.map(|(timer, (packaged, time))| (timer, packaged, time))
-    }
-
-    /// Whether both timers have these times, on or off.
-    fn timed(&self, times: &Times) -> bool {
-        self.with(times)
-            .all(|(timer, packaged, time)| timer.runs(packaged, time))
-    }
-
-    /// What Zino's file for each timer holds now and has to hold. A foreign one is not listed.
-    fn files(&self, times: Option<&Times>) -> Vec<OwnFile> {
-        let packaged = DATES.into_iter().enumerate();
-        let files = instances(&self.name, "timer").into_iter().zip(&self.timers);
-        let files = files.zip(packaged);
-        let files = files.filter(|((_, timer), _)| timer.own != Own::Foreign);
-        let files = files.map(|((id, timer), (test, packaged))| OwnFile {
-            before: match &timer.own {
-                Own::Time(time) => Some(time.clone()),
-                _ => None,
-            },
-            after: times
-                .map(|times| &times[test])
-                .filter(|time| timer.needs(packaged, time))
-                .cloned(),
-            timer: id,
-        });
-        files.collect()
+        self.off() && !self.failed && !self.timer.timed()
     }
 }
 
@@ -443,13 +457,15 @@ impl Members {
 
 /// Every unit whose state counts for a plan.
 pub fn query(members: &Members, host: &Host) -> Query {
-    let used = enabled(host);
+    let (used, none) = (enabled(host), BTreeSet::new());
     let disks = members.0.iter().flat_map(BTreeMap::values).flatten();
     let mut names: BTreeSet<_> = disks
-        .filter_map(|(_, path)| name(host, &used, path))
+        .filter_map(|(_, path)| name(host, [&used, &none], path))
         .collect();
     names.extend(used);
-    let timers = names.iter().flat_map(|name| instances(name, "timer"));
+    let timers = names
+        .iter()
+        .flat_map(|name| TESTS.map(|test| test.unit(name, "timer")));
     Query::SelfTestUnits(timers.collect())
 }
 
@@ -457,7 +473,8 @@ pub fn query(members: &Members, host: &Host) -> Query {
 fn enabled(host: &Host) -> BTreeSet<String> {
     let timers = host.enabled.iter().flatten().map(String::as_str);
     let timers = timers.chain(host.own.iter().flat_map(timed));
-    timers.filter_map(tested).collect()
+    let disks = timers.flat_map(|timer| TESTS.map(|test| test.disk(timer)));
+    disks.flatten().collect()
 }
 
 /// The timers with a time in a file of Zino.
@@ -466,26 +483,29 @@ fn timed(own: &BTreeMap<String, Own>) -> impl Iterator<Item = &str> {
     own.map(|(timer, _)| timer.as_str())
 }
 
-/// The name for the disk behind a device node. One that is `used` by a timer stays.
-fn name(host: &Host, used: &BTreeSet<String>, path: &str) -> Option<String> {
+/// The name for the disk behind a device node. One that is `used` by a timer stays, and one of the
+/// first set comes before one of the second.
+fn name(host: &Host, used: [&BTreeSet<String>; 2], path: &str) -> Option<String> {
     let node = host.nodes.get(path)?;
     let names = host.names.iter().flatten();
     let own = names.filter(|(name, of)| *of == node && valid_disk_name(name));
-    let best = own.min_by_key(|(name, _)| (!used.contains(*name), rank(name)))?;
+    let best = own.min_by_key(|(name, _)| (used.map(|used| !used.contains(*name)), rank(name)))?;
     Some(best.0.clone())
 }
 
-/// Everything about self-tests that Zino set up.
+/// Everything that Zino set up for one of the tests.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct State {
-    pub files: [FileState; 4],
-    /// By pool, every disk that is there, with or without timers.
+    pub test: Test,
+    /// As in [`Test::units`].
+    pub files: [FileState; 2],
+    /// By pool, every disk that is there, with or without a timer.
     pub pools: BTreeMap<String, Vec<Disk>>,
     /// GUIDs of members without a name that Zino can use.
     pub nameless: BTreeMap<String, Vec<String>>,
     /// Disks with a schedule or the rest of one that are in no pool, and whether each is there.
     pub former: Vec<(Disk, bool)>,
-    /// Timers with Zino's prefix that belong to no such disk. Their files must stay.
+    /// Timers of this test that belong to no such disk. Their files must stay.
     pub strange: usize,
 }
 
@@ -493,6 +513,17 @@ impl State {
     pub fn disks(&self) -> impl Iterator<Item = &Disk> {
         let pools = self.pools.values().flatten();
         pools.chain(self.former.iter().map(|(disk, _)| disk))
+    }
+
+    /// The disks that a request is about, if they are there.
+    pub fn of(&self, whose: &Whose) -> Option<Vec<&Disk>> {
+        match whose {
+            Whose::Pool(pool) => Some(self.pools.get(pool)?.iter().collect()),
+            Whose::Former(name) => {
+                let mut former = self.former.iter().map(|(disk, _)| disk);
+                Some(vec![former.find(|disk| disk.name == *name)?])
+            }
+        }
     }
 
     /// Whether any timer needs the files.
@@ -508,7 +539,7 @@ impl State {
 }
 
 impl Readings {
-    pub fn state(&self) -> Result<State, ReadError> {
+    pub fn state(&self, test: Test) -> Result<State, ReadError> {
         let host = &self.host;
         let members = self.members.0.as_ref().map_err(|error| *error)?;
         let on = host.enabled.as_ref().map_err(|error| *error)?;
@@ -516,19 +547,18 @@ impl Readings {
         let names = host.names.as_ref().map_err(|error| *error)?;
         let shown = units(text(&self.units)?);
         let failed = |unit: &Unit<'_>| unit.get("ActiveState") == "failed";
-        let disk = |name: String, guids| Disk {
-            timers: instances(&name, "timer").map(|id| {
-                let own = own.get(&id).cloned().unwrap_or_default();
-                Timer::new(&id, on.contains(&id), own, shown.get(id.as_str()))
-            }),
-            failed: instances(&name, "service")
-                .iter()
-                .any(|service| shown.get(service.as_str()).is_some_and(failed)),
-            guids,
-            name,
+        let disk = |name: String, guids| {
+            let (id, service) = (test.unit(&name, "timer"), test.unit(&name, "service"));
+            let file = own.get(&id).cloned().unwrap_or_default();
+            Disk {
+                timer: Timer::new(&id, on.contains(&id), file, shown.get(id.as_str())),
+                failed: shown.get(service.as_str()).is_some_and(failed),
+                guids,
+                name,
+            }
         };
-        let mut files = [FileState::Absent; 4];
-        for (state, unit) in files.iter_mut().zip(&UNITS) {
+        let mut files = [FileState::Absent; 2];
+        for (state, unit) in files.iter_mut().zip(test.units()) {
             let found = host.units.get(unit.name);
             let found = found.map(|text| text.as_deref().map_err(|error| *error));
             *state = unit.state(found.transpose()?);
@@ -537,21 +567,25 @@ impl Readings {
         // Also what `disable` left active, or a test that failed, without its link.
         let loaded = shown.iter().filter(|(id, unit)| {
             let timer = id.ends_with(".timer") && unit.active();
-            id.starts_with(PREFIX) && (timer || id.ends_with(".service") && failed(unit))
+            timer || id.ends_with(".service") && failed(unit)
         });
         let timers: BTreeSet<_> = loaded
             .map(|(id, _)| *id)
             .chain(on.iter().map(String::as_str))
             .collect();
-        let used = timers.iter().copied().chain(timed(own));
-        let used: BTreeSet<_> = used.filter_map(tested).collect();
+        let used = |test: Test| -> BTreeSet<_> {
+            let used = timers.iter().copied().chain(timed(own));
+            used.filter_map(|unit| test.disk(unit)).collect()
+        };
+        // Both schedules name a disk alike, unless one of them has another name already.
+        let (used, others) = (used(test), used(test.other()));
 
         let mut pools = BTreeMap::new();
         let mut nameless: BTreeMap<String, Vec<String>> = BTreeMap::new();
         for (pool, disks) in members {
             let mut found: Vec<Disk> = Vec::new();
             for (guid, path) in disks {
-                let Some(name) = name(host, &used, path) else {
+                let Some(name) = name(host, [&used, &others], path) else {
                     let without = nameless.entry(pool.clone()).or_default();
                     without.push(guid.clone());
                     continue;
@@ -572,40 +606,43 @@ impl Readings {
             files,
             former: former.collect(),
             nameless,
-            strange: timers.iter().filter(|unit| tested(unit).is_none()).count(),
+            strange: timers
+                .iter()
+                .filter(|unit| unit.starts_with(&test.prefix()) && test.disk(unit).is_none())
+                .count(),
+            test,
             pools,
         })
     }
 
-    /// Whether systemd has read Zino's files for all timers of `disks`.
-    pub fn loaded(&self, disks: &[Disk]) -> bool {
+    /// Whether systemd has read Zino's files for the timers of `disks`.
+    pub fn loaded(&self, test: Test, disks: &[Disk]) -> bool {
         let Ok(shown) = text(&self.units).map(units) else {
             return false;
         };
-        let ready = |timer: String| {
-            let unit = shown.get(timer.as_str());
-            let (kind, _) = timer.split_once('@').unwrap_or_default();
-            let own = format!("{DIRECTORY}/{kind}@.timer");
+        let [_, file] = test.units();
+        disks.iter().all(|disk| {
+            let unit = shown.get(test.unit(&disk.name, "timer").as_str());
             unit.is_some_and(|unit| {
                 unit.get("LoadState") == "loaded"
-                    && unit.get("FragmentPath") == own
+                    && unit.get("FragmentPath") == file.path
                     && unit.get("NeedDaemonReload") == "no"
             })
-        };
-        let mut timers = disks.iter().flat_map(|disk| instances(&disk.name, "timer"));
-        timers.all(ready)
+        })
     }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SelfTestPlan {
+    pub test: Test,
     pub whose: Whose,
-    /// Without them the tests go off.
-    pub times: Option<Times>,
+    /// Without one the test goes off.
+    pub time: Option<Calendar>,
     /// The disks whose timers change, as they are now.
     pub disks: Vec<Disk>,
-    pub files: [FileState; 4],
+    /// As in [`Test::units`].
+    pub files: [FileState; 2],
     /// Afterwards no timer needs the files.
     pub last: bool,
 }
@@ -628,24 +665,17 @@ impl SelfTestPlan {
     pub fn inspect(
         state: &State,
         whose: &Whose,
-        times: Option<Times>,
+        time: Option<Calendar>,
         members: &[String],
     ) -> Result<Self, Refused> {
-        let on = times.is_some();
-        let disks: Vec<_> = match whose {
-            Whose::Pool(pool) if valid_pool_name(pool) => {
-                let own = state.pools.get(pool).ok_or(Refused::Unknown)?;
-                own.iter().collect()
-            }
-            Whose::Former(name) if !on => {
-                let former = state.former.iter().map(|(disk, _)| disk);
-                former.filter(|disk| disk.name == *name).collect()
-            }
-            Whose::Pool(_) | Whose::Former(_) => return Err(Refused::Unknown),
+        let on = time.is_some();
+        let possible = match whose {
+            Whose::Pool(pool) => valid_pool_name(pool),
+            // Nobody can switch on a disk that is in no pool.
+            Whose::Former(_) => !on,
         };
-        if disks.is_empty() && matches!(whose, Whose::Former(_)) {
-            return Err(Refused::Unknown);
-        }
+        let disks = state.of(whose).filter(|_| possible);
+        let disks = disks.ok_or(Refused::Unknown)?;
         if on && state.files.contains(&FileState::Foreign) {
             return Err(Refused::Foreign);
         }
@@ -653,9 +683,10 @@ impl SelfTestPlan {
         if !members.iter().all(known) {
             return Err(Refused::Unknown);
         }
-        let changes = |disk: &&&Disk| match &times {
-            Some(times) => {
-                !(disk.on() && disk.timed(times))
+        let packaged = state.test.date();
+        let changes = |disk: &&&Disk| match &time {
+            Some(time) => {
+                !(disk.on() && disk.timer.runs(packaged, time))
                     && disk.guids.iter().any(|guid| members.contains(guid))
             }
             None => !disk.clean(),
@@ -663,6 +694,7 @@ impl SelfTestPlan {
         // One disk can belong to two pools through its partitions.
         let kept = |disk: &Disk| !disk.off() && !disks.iter().any(|own| own.name == disk.name);
         let plan = Self {
+            test: state.test,
             whose: whose.clone(),
             disks: disks
                 .iter()
@@ -671,18 +703,13 @@ impl SelfTestPlan {
                 .collect(),
             files: state.files,
             last: !on && state.strange == 0 && !state.disks().any(kept),
-            times,
+            time,
         };
-        let foreign = |(timer, packaged, time): (&Timer, &str, &Calendar)| {
-            timer.own == Own::Foreign && timer.needs(packaged, time)
+        let foreign = |disk: &Disk| {
+            let needs = |time| disk.timer.needs(packaged, time);
+            disk.timer.own == Own::Foreign && plan.time.as_ref().is_some_and(needs)
         };
-        if let Some(times) = &plan.times
-            && plan
-                .disks
-                .iter()
-                .flat_map(|disk| disk.with(times))
-                .any(foreign)
-        {
+        if plan.disks.iter().any(foreign) {
             return Err(Refused::ForeignTime);
         }
         if on && plan.disks.is_empty() && !state.any() {
@@ -695,7 +722,7 @@ impl SelfTestPlan {
     }
 
     pub fn on(&self) -> bool {
-        self.times.is_some()
+        self.time.is_some()
     }
 
     /// The members that a request to switch on names.
@@ -704,7 +731,7 @@ impl SelfTestPlan {
         disks.flat_map(|disk| disk.guids.clone()).collect()
     }
 
-    /// Which files change, by their place in [`UNITS`], and into what. One that somebody
+    /// Which files change, by their place in [`Test::units`], and into what. One that somebody
     /// changed by hand stays.
     pub fn writes(&self) -> Vec<(usize, FileState)> {
         let files = self.files.iter().enumerate();
@@ -718,13 +745,25 @@ impl SelfTestPlan {
         changed.collect()
     }
 
-    /// Zino's file for each timer of these disks, as it is and as it has to be.
+    /// Zino's file for the timer of each of these disks, as it is and as it has to be. One that
+    /// somebody changed by hand is not listed.
     pub fn own_files(&self, disks: &[Disk]) -> Vec<OwnFile> {
-        let files = disks.iter().map(|disk| disk.files(self.times.as_ref()));
-        files.flatten().collect()
+        let disks = disks.iter().filter(|disk| disk.timer.own != Own::Foreign);
+        let files = disks.map(|disk| {
+            let needs = |time: &&Calendar| disk.timer.needs(self.test.date(), time);
+            OwnFile {
+                timer: self.test.unit(&disk.name, "timer"),
+                before: match &disk.timer.own {
+                    Own::Time(time) => Some(time.clone()),
+                    _ => None,
+                },
+                after: self.time.as_ref().filter(needs).cloned(),
+            }
+        });
+        files.collect()
     }
 
-    /// The disks with a timer that is not on yet.
+    /// The disks whose timer is not on yet.
     pub fn starts(&self) -> Vec<Disk> {
         let disks = self.disks.iter().filter(|disk| !disk.on());
         disks.cloned().collect()
@@ -732,27 +771,28 @@ impl SelfTestPlan {
 
     /// Whether systemd has to read files again.
     pub fn reloads(&self) -> bool {
-        let timed = |disk: &Disk| disk.timers.iter().any(Timer::timed);
+        let timed = |disk: &Disk| disk.timer.timed();
         self.on() || !self.writes().is_empty() || self.disks.iter().any(timed)
     }
 
-    /// Whether systemd has the times of the plan for its disks.
+    /// Whether systemd has the time of the plan for its disks.
     pub fn timed(&self, now: &State) -> bool {
-        let Some(times) = &self.times else {
-            return true;
-        };
-        let ready = |disk: &Disk| {
+        self.disks.iter().all(|disk| {
             let found = now.disks().find(|found| found.name == disk.name);
-            found.is_some_and(|found| found.timed(times))
-        };
-        self.disks.iter().all(ready)
+            found.is_some_and(|found| self.at(found))
+        })
+    }
+
+    fn at(&self, disk: &Disk) -> bool {
+        let runs = |time| disk.timer.runs(self.test.date(), time);
+        self.time.as_ref().is_none_or(runs)
     }
 
     /// `systemctl` with one verb for the timers of `disks`.
-    pub fn switch(on: bool, disks: &[Disk]) -> Vec<String> {
+    pub fn switch(&self, on: bool, disks: &[Disk]) -> Vec<String> {
         let verb = if on { "enable" } else { "disable" };
         let fixed = [verb, "--now", "--"].map(str::to_owned).into_iter();
-        let timers = disks.iter().flat_map(|disk| instances(&disk.name, "timer"));
+        let timers = disks.iter().map(|disk| self.test.unit(&disk.name, "timer"));
         fixed.chain(timers).collect()
     }
 
@@ -760,7 +800,7 @@ impl SelfTestPlan {
     pub fn forget(&self) -> Vec<String> {
         let fixed = ["reset-failed", "--"].map(str::to_owned).into_iter();
         let disks = self.disks.iter();
-        let services = disks.flat_map(|disk| instances(&disk.name, "service"));
+        let services = disks.map(|disk| self.test.unit(&disk.name, "service"));
         fixed.chain(services).collect()
     }
 
@@ -779,7 +819,7 @@ impl SelfTestPlan {
             true => self.starts(),
             false => self.disks.clone(),
         };
-        let switch = (!disks.is_empty()).then(|| command(Self::switch(self.on(), &disks)));
+        let switch = (!disks.is_empty()).then(|| command(self.switch(self.on(), &disks)));
         if self.on() {
             return std::iter::once(reload).chain(switch).collect();
         }
@@ -792,9 +832,9 @@ impl SelfTestPlan {
     pub fn undone(&self, now: &State) -> Vec<Disk> {
         let done = |disk: &&Disk| {
             let found = now.disks().find(|found| found.name == disk.name);
-            match &self.times {
-                Some(times) => found.is_some_and(|disk| disk.on() && disk.timed(times)),
-                None => found.is_none_or(Disk::off),
+            match self.on() {
+                true => found.is_some_and(|disk| disk.on() && self.at(disk)),
+                false => found.is_none_or(Disk::off),
             }
         };
         let left = self.disks.iter().filter(|disk| !done(disk));
@@ -812,6 +852,7 @@ impl SelfTestPlan {
 
 #[cfg(test)]
 mod tests {
+    use super::Test::{Long, Short};
     use super::*;
 
     const RED: &str = "ata-WDC_WD80EFAX-68_VAG1";
@@ -857,22 +898,30 @@ mod tests {
         fn written(mut self) -> Self {
             let texts = UNITS
                 .iter()
+                .flatten()
                 .map(|unit| (unit.name, Ok(unit.texts[0].into())));
             self.host.units = texts.collect();
             self
         }
 
-        /// Both timers of these disks are enabled and active.
-        fn on(mut self, disks: &[&str]) -> Self {
-            let timers = disks.iter().flat_map(|disk| instances(disk, "timer"));
-            let timers: BTreeSet<_> = timers.collect();
-            let units = timers.iter().map(|id| {
-                let date = DATES[usize::from(id.contains("-long@"))];
-                let file = format!("{}.timer", &id[..=id.find('@').unwrap()]);
-                format!("Id={id}\nLoadState=loaded\nActiveState=active\nFragmentPath=/etc/systemd/system/{file}\nNeedDaemonReload=no\nTimersCalendar={{ OnCalendar={date} ; next_elapse=@9 }}\n")
-            });
-            self.units = shown(&units.collect::<Vec<_>>().join("\n"));
-            self.host.enabled = Ok(timers);
+        /// The timers of both tests of these disks are enabled and active.
+        fn on(self, disks: &[&str]) -> Self {
+            self.only(&TESTS, disks)
+        }
+
+        fn only(mut self, tests: &[Test], disks: &[&str]) -> Self {
+            let mut enabled = BTreeSet::new();
+            let mut units = Vec::new();
+            for test in tests {
+                for disk in disks {
+                    let (id, [_, file]) = (test.unit(disk, "timer"), test.units());
+                    let (path, date) = (file.path, test.date());
+                    units.push(format!("Id={id}\nLoadState=loaded\nActiveState=active\nFragmentPath={path}\nNeedDaemonReload=no\nTimersCalendar={{ OnCalendar={date} ; next_elapse=@9 }}\n"));
+                    enabled.insert(id);
+                }
+            }
+            self.units = shown(&units.join("\n"));
+            self.host.enabled = Ok(enabled);
             self.written()
         }
     }
@@ -885,18 +934,28 @@ mod tests {
         guids.iter().map(|guid| (*guid).to_owned()).collect()
     }
 
-    fn times(short: &str, long: &str) -> Times {
-        [short, long].map(|time| Calendar::parse(time).unwrap())
+    fn time(text: &str) -> Calendar {
+        Calendar::parse(text).unwrap()
     }
 
-    /// The dates of Zino's unit files, or off.
-    fn wanted(on: bool) -> Option<Times> {
-        on.then(|| times(DATES[0], DATES[1]))
+    /// The date of Zino's unit file, or off.
+    fn wanted(test: Test, on: bool) -> Option<Calendar> {
+        on.then(|| time(test.date()))
     }
 
+    /// For the long test, unless a name says otherwise.
     fn plan(readings: &Readings, on: bool, guids: &[&str]) -> Result<SelfTestPlan, Refused> {
-        let state = readings.state().unwrap();
-        SelfTestPlan::inspect(&state, &pool(), wanted(on), &members(guids))
+        plan_of(Long, readings, on, guids)
+    }
+
+    fn plan_of(
+        test: Test,
+        readings: &Readings,
+        on: bool,
+        guids: &[&str],
+    ) -> Result<SelfTestPlan, Refused> {
+        let state = readings.state(test).unwrap();
+        SelfTestPlan::inspect(&state, &pool(), wanted(test, on), &members(guids))
     }
 
     fn names(disks: &[Disk]) -> Vec<&str> {
@@ -914,12 +973,11 @@ mod tests {
         ] {
             assert_eq!(escape(name), escaped);
             assert_eq!(unescape(escaped).as_deref(), Some(name));
-            let units = instances(name, "service");
-            assert!(
-                units
-                    .iter()
-                    .all(|unit| tested(unit).as_deref() == Some(name))
-            );
+            for test in TESTS {
+                let unit = test.unit(name, "service");
+                assert_eq!(test.disk(&unit).as_deref(), Some(name));
+                assert_eq!(test.other().disk(&unit), None);
+            }
         }
         for strange in [
             "zino-selftest-short@ata-x.timer",
@@ -934,7 +992,11 @@ mod tests {
             "zino-selftest-short@a.socket",
             "zfs-scrub-weekly@tank.timer",
         ] {
-            assert_eq!(tested(strange), None, "{strange}");
+            assert_eq!(
+                TESTS.map(|test| test.disk(strange)),
+                [None, None],
+                "{strange}"
+            );
         }
     }
 
@@ -955,7 +1017,7 @@ mod tests {
     #[test]
     fn a_disk_gets_the_name_that_tells_most_and_keeps_it() {
         let mut readings = readings();
-        let state = readings.state().unwrap();
+        let state = readings.state(Long).unwrap();
         assert_eq!(names(&state.pools["tank"]), [RED, BLUE]);
         assert_eq!(names(&state.pools["big b"]), ["scsi-0QEMU_x"]);
         // A number says less than model and serial number.
@@ -963,7 +1025,7 @@ mod tests {
         assert!(rank("ata-X") < rank("wwn-0x5"));
 
         readings = readings.on(&["wwn-0x5000cca2"]);
-        let state = readings.state().unwrap();
+        let state = readings.state(Long).unwrap();
         assert_eq!(names(&state.pools["tank"]), [BLUE, "wwn-0x5000cca2"]);
         assert!(state.former.is_empty());
 
@@ -971,7 +1033,7 @@ mod tests {
         let names = readings.host.names.as_mut().unwrap();
         names.retain(|_, disk| disk != "sdb");
         names.insert("ata-B\u{e9}ta".into(), "sdb".into());
-        let state = readings.state().unwrap();
+        let state = readings.state(Long).unwrap();
         assert_eq!(state.nameless["tank"], ["2"]);
     }
 
@@ -981,7 +1043,10 @@ mod tests {
         let paths = ["/dev/sdc1", "/dev/sda1", "/dev/sdb1"];
         assert_eq!(readings.members.paths(), paths);
         let disks = ["wwn-0x5000cca2", "ata-GONE", BLUE, "scsi-0QEMU_x"];
-        let expected: BTreeSet<_> = disks.iter().flat_map(|d| instances(d, "timer")).collect();
+        let expected: BTreeSet<_> = disks
+            .iter()
+            .flat_map(|d| TESTS.map(|test| test.unit(d, "timer")))
+            .collect();
         let Query::SelfTestUnits(asked) = query(&readings.members, &readings.host) else {
             panic!()
         };
@@ -991,29 +1056,30 @@ mod tests {
     #[test]
     fn only_running_timers_and_failed_tests_of_zino_count() {
         let mut readings = readings();
-        let [timer, _] = instances("ata-GONE", "timer");
-        let [service, _] = instances("ata-GONE", "service");
+        let [timer, service] = ["timer", "service"].map(|suffix| Long.unit("ata-GONE", suffix));
         readings.units = shown(&format!(
             "Id={timer}\nActiveState=inactive\n\nId={service}\nActiveState=inactive\n\n\
              Id=other.service\nActiveState=failed\n\nId=other.timer\nActiveState=active\n"
         ));
-        let state = readings.state().unwrap();
+        let state = readings.state(Long).unwrap();
         assert_eq!((state.former.len(), state.strange), (0, 0));
 
         // A timer that names no disk still needs the files.
         let strange = "Id=zino-selftest-short@a-b.timer\nActiveState=active\n";
         readings.units = shown(strange);
-        let state = readings.written().state().unwrap();
+        let readings = readings.written();
+        let state = readings.state(Short).unwrap();
         assert!(state.any() && !state.left_over());
+        assert!(readings.state(Long).unwrap().left_over());
     }
 
     #[test]
     fn a_first_schedule_writes_the_files_and_the_last_one_takes_them_away() {
         let on = plan(&readings(), true, &["1", "2"]).unwrap();
         assert_eq!(names(&on.disks), [RED, BLUE]);
-        let writes = [0, 1, 2, 3].map(|unit| (unit, FileState::Current));
+        let writes = [0, 1].map(|unit| (unit, FileState::Current));
         assert_eq!(on.writes(), writes);
-        let timers = [RED, BLUE].map(|disk| format!("'{}'", instances(disk, "timer").join("' '")));
+        let timers = [RED, BLUE].map(|disk| format!("'{}'", Long.unit(disk, "timer")));
         let enable = format!("/usr/bin/systemctl enable --now -- {}", timers.join(" "));
         assert_eq!(on.lines(), ["/usr/bin/systemctl daemon-reload", &enable]);
 
@@ -1021,13 +1087,10 @@ mod tests {
         assert_eq!(plan(&both, true, &["1", "2"]), Err(Refused::Unchanged));
         let off = plan(&both, false, &[]).unwrap();
         assert!(off.last && off.members().is_empty());
-        assert_eq!(
-            off.writes(),
-            [0, 1, 2, 3].map(|unit| (unit, FileState::Absent))
-        );
+        assert_eq!(off.writes(), [0, 1].map(|unit| (unit, FileState::Absent)));
         let lines = off.lines();
-        assert!(lines[0].starts_with("/usr/bin/systemctl disable --now -- 'zino-selftest-short@"));
-        assert!(lines[1].starts_with("/usr/bin/systemctl reset-failed -- 'zino-selftest-short@"));
+        assert!(lines[0].starts_with("/usr/bin/systemctl disable --now -- 'zino-selftest-long@"));
+        assert!(lines[1].starts_with("/usr/bin/systemctl reset-failed -- 'zino-selftest-long@"));
         assert_eq!(
             (lines.len(), lines[2].as_str()),
             (3, "/usr/bin/systemctl daemon-reload")
@@ -1043,7 +1106,7 @@ mod tests {
         // So does a timer that somebody enabled by hand.
         let mut strange = readings().on(&[RED]);
         let timers = strange.host.enabled.as_mut().unwrap();
-        timers.insert("zino-selftest-short@a-b.timer".into());
+        timers.insert("zino-selftest-long@a-b.timer".into());
         assert!(!plan(&strange, false, &[]).unwrap().last);
     }
 
@@ -1061,7 +1124,7 @@ mod tests {
         }
         // Files alone would serve nobody.
         assert_eq!(plan(&readings(), true, &[]), Err(Refused::NoDisk));
-        let mut state = readings().state().unwrap();
+        let mut state = readings().state(Long).unwrap();
         let disks = state.pools["tank"].clone();
         state.pools.insert("-a".into(), disks);
         for whose in [
@@ -1071,7 +1134,7 @@ mod tests {
             Whose::Former("../sda".into()),
         ] {
             for on in [true, false] {
-                let refused = SelfTestPlan::inspect(&state, &whose, wanted(on), &[]);
+                let refused = SelfTestPlan::inspect(&state, &whose, wanted(Long, on), &[]);
                 assert_eq!(refused, Err(Refused::Unknown), "{whose:?}");
             }
         }
@@ -1080,20 +1143,20 @@ mod tests {
     #[test]
     fn a_file_that_someone_changed_stays() {
         let mut readings = readings().on(&[RED]);
-        let own = UNITS[0].texts[0];
-        let changed = format!("{own}Nice=5\n");
-        readings.host.units.insert(UNITS[0].name, Ok(changed));
+        let [service, _] = Long.units();
+        let changed = format!("{}Nice=5\n", service.texts[0]);
+        readings.host.units.insert(service.name, Ok(changed));
         assert_eq!(plan(&readings, true, &["2"]), Err(Refused::Foreign));
         // The timers can still go off.
         let off = plan(&readings, false, &[]).unwrap();
-        assert_eq!(
-            off.writes(),
-            [1, 2, 3].map(|unit| (unit, FileState::Absent))
-        );
+        assert_eq!(off.writes(), [(1, FileState::Absent)]);
+        // The other test has files of its own.
+        assert!(plan_of(Short, &readings, true, &["2"]).is_ok());
 
         let unreadable = Err(ReadError::Denied);
-        readings.host.units.insert(UNITS[0].name, unreadable);
-        assert_eq!(readings.state(), Err(ReadError::Denied));
+        readings.host.units.insert(service.name, unreadable);
+        assert_eq!(readings.state(Long), Err(ReadError::Denied));
+        assert!(readings.state(Short).is_ok());
     }
 
     /// Nothing but a reviewed change replaces it, and it does not count as changed by hand.
@@ -1117,14 +1180,14 @@ mod tests {
             assert_eq!(unit.text(state), restored);
         }
 
-        let mut state = readings().on(&[RED, BLUE]).state().unwrap();
-        state.files[2] = FileState::Former(1);
+        let mut state = readings().on(&[RED, BLUE]).state(Long).unwrap();
+        state.files[1] = FileState::Former(1);
         let inspect =
-            |on| SelfTestPlan::inspect(&state, &pool(), wanted(on), &members(&["1", "2"]));
+            |on| SelfTestPlan::inspect(&state, &pool(), wanted(Long, on), &members(&["1", "2"]));
         let plan = inspect(true).unwrap();
-        assert_eq!(plan.writes(), [(2, FileState::Current)]);
+        assert_eq!(plan.writes(), [(1, FileState::Current)]);
         assert_eq!(plan.lines(), ["/usr/bin/systemctl daemon-reload"]);
-        assert_eq!(inspect(false).unwrap().writes()[2], (2, FileState::Absent));
+        assert_eq!(inspect(false).unwrap().writes()[1], (1, FileState::Absent));
     }
 
     #[test]
@@ -1132,7 +1195,7 @@ mod tests {
         let mut readings = readings().on(&[RED, BLUE]);
         let members = readings.members.0.as_mut().unwrap();
         members.get_mut("tank").unwrap().remove(1);
-        let mut state = readings.state().unwrap();
+        let mut state = readings.state(Long).unwrap();
         assert_eq!(names(&state.pools["tank"]), [RED]);
         let there = |state: &State| {
             let former = state.former.iter();
@@ -1142,14 +1205,14 @@ mod tests {
         };
         assert_eq!(there(&state), [(BLUE.into(), true)]);
         readings.host.names.as_mut().unwrap().remove(BLUE);
-        state = readings.state().unwrap();
+        state = readings.state(Long).unwrap();
         assert_eq!(there(&state), [(BLUE.into(), false)]);
 
         let gone = Whose::Former(BLUE.into());
         let off = SelfTestPlan::inspect(&state, &gone, None, &[]).unwrap();
         assert_eq!((names(&off.disks), off.last), (vec![BLUE], false));
         // Nobody can switch on a disk that is in no pool.
-        let on = SelfTestPlan::inspect(&state, &gone, wanted(true), &[]);
+        let on = SelfTestPlan::inspect(&state, &gone, wanted(Long, true), &[]);
         assert_eq!(on, Err(Refused::Unknown));
     }
 
@@ -1158,19 +1221,19 @@ mod tests {
     fn the_rest_of_a_schedule_shows() {
         // The files alone.
         let files = readings().written();
-        assert!(files.state().unwrap().left_over());
+        assert!(files.state(Long).unwrap().left_over());
         let off = plan(&files, false, &[]).unwrap();
-        assert_eq!((off.disks.len(), off.writes().len()), (0, 4));
-        assert!(!readings().state().unwrap().left_over());
+        assert_eq!((off.disks.len(), off.writes().len()), (0, 2));
+        assert!(!readings().state(Long).unwrap().left_over());
 
         // A failed run without a timer, also of a disk that is gone.
         let mut failed = readings();
         let services = [RED, "ata-GONE"].map(|disk| {
-            let [short, _] = instances(disk, "service");
-            format!("Id={short}\nActiveState=failed\n")
+            let service = Long.unit(disk, "service");
+            format!("Id={service}\nActiveState=failed\n")
         });
         failed.units = shown(&services.join("\n"));
-        let state = failed.state().unwrap();
+        let state = failed.state(Long).unwrap();
         let red = &state.pools["tank"][0];
         assert!(red.failed && red.off() && !red.clean() && !state.any());
         assert_eq!(state.former[0].0.name, "ata-GONE");
@@ -1181,7 +1244,7 @@ mod tests {
         // A timer that is active, but no longer enabled.
         let mut half = readings().on(&[RED]);
         half.host.enabled = Ok(BTreeSet::new());
-        let state = half.state().unwrap();
+        let state = half.state(Long).unwrap();
         assert!(state.any() && !state.left_over());
         let off = plan(&half, false, &[]).unwrap();
         assert_eq!(names(&off.undone(&state)), [RED]);
@@ -1191,10 +1254,10 @@ mod tests {
 
     #[test]
     fn a_timer_starts_only_from_zinos_own_file() {
-        let readings = readings().on(&[RED]);
-        let disks = readings.state().unwrap().pools["tank"].clone();
-        assert!(readings.loaded(&disks[..1]));
-        assert!(!readings.loaded(&disks));
+        let readings = readings().only(&[Long], &[RED]);
+        let disks = readings.state(Long).unwrap().pools["tank"].clone();
+        assert!(readings.loaded(Long, &disks[..1]));
+        assert!(!readings.loaded(Long, &disks));
         let Run::Success { stdout, .. } = &readings.units else {
             panic!()
         };
@@ -1209,7 +1272,7 @@ mod tests {
                 members: readings.members.clone(),
                 host: readings.host.clone(),
             };
-            assert!(!other.loaded(&disks[..1]), "{own}");
+            assert!(!other.loaded(Long, &disks[..1]), "{own}");
         }
     }
 
@@ -1217,26 +1280,25 @@ mod tests {
     fn a_failed_reading_plans_nothing() {
         let mut broken = readings();
         broken.members = Members::default();
-        assert_eq!(broken.state(), Err(ReadError::Unavailable));
+        assert_eq!(broken.state(Long), Err(ReadError::Unavailable));
         let Host { enabled, names, .. } = Host::unread();
         let mut broken = readings();
         broken.host.enabled = enabled;
-        assert_eq!(broken.state(), Err(ReadError::CommandFailed));
+        assert_eq!(broken.state(Long), Err(ReadError::CommandFailed));
         let mut broken = readings();
         broken.host.names = names;
-        assert_eq!(broken.state(), Err(ReadError::CommandFailed));
+        assert_eq!(broken.state(Long), Err(ReadError::CommandFailed));
         let mut broken = readings();
         broken.units = Run::Error(ReadError::TimedOut);
-        assert_eq!(broken.state(), Err(ReadError::TimedOut));
+        assert_eq!(broken.state(Long), Err(ReadError::TimedOut));
     }
 
-    const SHORT: &str = "*-*-08 00:00:00";
     const LONG: &str = "Sat *-*-* 03:00:00";
 
     /// RED and BLUE are on. The long timer of RED has these lines instead, and Zino's file `own`.
     fn changed(date: &str, drop_ins: &str, own: Own) -> Readings {
         let mut readings = readings().on(&[RED, BLUE]);
-        let [_, long] = instances(RED, "timer");
+        let long = Long.unit(RED, "timer");
         let Run::Success { stdout, .. } = &readings.units else {
             panic!()
         };
@@ -1244,7 +1306,7 @@ mod tests {
         let blocks = text.split("\n\n").map(|block| match block.contains(&long) {
             true => format!(
                 "{}\nDropInPaths={drop_ins}",
-                block.trim_end().replace(DATES[1], date)
+                block.trim_end().replace(Long.date(), date)
             ),
             false => block.to_owned(),
         });
@@ -1253,93 +1315,121 @@ mod tests {
         readings
     }
 
-    fn at(readings: &Readings, short: &str, long: &str) -> Result<SelfTestPlan, Refused> {
-        let wanted = Some(times(short, long));
-        SelfTestPlan::inspect(
-            &readings.state().unwrap(),
-            &pool(),
-            wanted,
-            &members(&["1"]),
-        )
+    fn at(readings: &Readings, long: &str) -> Result<SelfTestPlan, Refused> {
+        let state = readings.state(Long).unwrap();
+        SelfTestPlan::inspect(&state, &pool(), Some(time(long)), &members(&["1"]))
     }
 
-    /// For the short and the long test of a disk, what Zino's file holds and has to hold.
-    fn files(plan: &SelfTestPlan) -> Vec<[Option<&str>; 2]> {
-        let files = plan.own_files(&plan.disks);
-        let text = |time: &Option<Calendar>| -> Option<String> { time.clone().map(Into::into) };
-        let known = [DATES[0], DATES[1], SHORT, LONG];
-        let known = |time: &Option<Calendar>| {
-            let time = text(time)?;
-            Some(*known.iter().find(|known| **known == time).unwrap())
-        };
-        let files = files
-            .iter()
-            .map(|file| [&file.before, &file.after].map(known));
+    /// What Zino's file for each disk holds and has to hold.
+    fn files(plan: &SelfTestPlan) -> Vec<[Option<String>; 2]> {
+        let files = plan.own_files(&plan.disks).into_iter();
+        let files = files.map(|file| [file.before, file.after].map(|time| time.map(Into::into)));
         files.collect()
     }
 
-    fn own(time: &str) -> Own {
-        Own::Time(Calendar::parse(time).unwrap())
+    fn change(before: Option<&str>, after: Option<&str>) -> [Option<String>; 2] {
+        [before, after].map(|time| time.map(str::to_owned))
+    }
+
+    fn own(text: &str) -> Own {
+        Own::Time(time(text))
     }
 
     fn mine() -> String {
-        own_file(&instances(RED, "timer")[1])
+        own_file(&Long.unit(RED, "timer"))
     }
 
     #[test]
     fn only_a_time_of_its_own_needs_a_file() {
-        let first = at(&readings(), DATES[0], LONG).unwrap();
-        assert_eq!(files(&first), [[None, None], [None, Some(LONG)]]);
-        // Both timers are on, so only their files change.
+        let first = at(&readings(), LONG).unwrap();
+        assert_eq!(files(&first), [change(None, Some(LONG))]);
+        // The timer is on, so only its file changes.
         let on = readings().on(&[RED]);
-        assert_eq!(at(&on, DATES[0], DATES[1]), Err(Refused::Unchanged));
-        let other = at(&on, SHORT, DATES[1]).unwrap();
-        assert_eq!(files(&other), [[None, Some(SHORT)], [None, None]]);
+        assert_eq!(at(&on, Long.date()), Err(Refused::Unchanged));
+        let other = at(&on, LONG).unwrap();
+        assert_eq!(files(&other), [change(None, Some(LONG))]);
         assert!(other.starts().is_empty());
         assert_eq!(other.lines(), ["/usr/bin/systemctl daemon-reload"]);
-        assert!(!other.timed(&on.state().unwrap()));
+        assert!(!other.timed(&on.state(Long).unwrap()));
 
         let timed = changed(LONG, &mine(), own(LONG));
-        assert_eq!(at(&timed, DATES[0], LONG), Err(Refused::Unchanged));
-        let state = timed.state().unwrap();
-        assert!(at(&on, DATES[0], LONG).unwrap().timed(&state));
-        let back = at(&timed, DATES[0], DATES[1]).unwrap();
-        assert_eq!(files(&back), [[None, None], [Some(LONG), None]]);
+        assert_eq!(at(&timed, LONG), Err(Refused::Unchanged));
+        assert!(other.timed(&timed.state(Long).unwrap()));
+        let back = at(&timed, Long.date()).unwrap();
+        assert_eq!(files(&back), [change(Some(LONG), None)]);
         let off = plan(&timed, false, &[]).unwrap();
-        assert_eq!(files(&off)[1], [Some(LONG), None]);
+        assert_eq!(files(&off)[0], change(Some(LONG), None));
         assert!(off.reloads());
-        let undo = off.own_files(&off.disks).remove(1).undo();
+        let undo = off.own_files(&off.disks).remove(0).undo();
+        assert_eq!((undo.before, undo.after), (None, Some(time(LONG))));
+    }
+
+    /// Zino switched both on together before each had a schedule of its own. The units are the same.
+    #[test]
+    fn each_test_goes_on_and_off_by_itself() {
+        let both = readings().on(&[RED, BLUE]);
+        for test in TESTS {
+            let state = both.state(test).unwrap();
+            assert!(
+                state.pools["tank"]
+                    .iter()
+                    .all(|disk| disk.on() && disk.when() != "")
+            );
+            let off = plan_of(test, &both, false, &[]).unwrap();
+            assert!(off.last && off.lines().len() == 3);
+            assert!(!off.lines().concat().contains(&test.other().prefix()));
+        }
+        let one = readings().only(&[Short], &[RED, BLUE]);
+        assert!(one.state(Long).unwrap().left_over());
+        assert_eq!(plan_of(Short, &one, true, &["1"]), Err(Refused::Unchanged));
         assert_eq!(
-            (undo.before, undo.after),
-            (None, Some(times(LONG, LONG)[0].clone()))
+            names(&plan(&one, true, &["1", "2"]).unwrap().disks),
+            [RED, BLUE]
         );
+
+        // Both name a disk alike.
+        let other = readings().only(&[Short], &["wwn-0x5000cca2"]);
+        let long = plan(&other, true, &["1"]).unwrap();
+        assert_eq!(names(&long.disks), ["wwn-0x5000cca2"]);
+        assert!(other.state(Long).unwrap().former.is_empty());
+        // If they do not, each keeps its own.
+        let mut two = readings().only(&[Short], &["wwn-0x5000cca2"]);
+        two.host
+            .enabled
+            .as_mut()
+            .unwrap()
+            .insert(Long.unit(RED, "timer"));
+        for (test, name) in [(Short, "wwn-0x5000cca2"), (Long, RED)] {
+            let state = two.state(test).unwrap();
+            assert!(names(&state.pools["tank"]).contains(&name) && state.former.is_empty());
+        }
     }
 
     /// A helper that was killed between a file and `daemon-reload`.
     #[test]
     fn a_file_that_systemd_has_not_read_counts_as_unfinished() {
         for readings in [
-            changed(DATES[1], "", own(LONG)),
+            changed(Long.date(), "", own(LONG)),
             changed(LONG, &mine(), Own::None),
         ] {
-            for long in [DATES[1], LONG] {
-                assert!(at(&readings, DATES[0], long).is_ok(), "{long}");
+            for long in [Long.date(), LONG] {
+                assert!(at(&readings, long).is_ok(), "{long}");
             }
         }
         // Without a timer the file alone is left.
         let mut left = readings();
-        let [_, long] = instances("ata-GONE", "timer");
         left.host.own = Ok([
-            (long, own(LONG)),
+            (Long.unit("ata-GONE", "timer"), own(LONG)),
             ("zino-selftest-long@a-b.timer".into(), Own::Foreign),
         ]
         .into());
-        let state = left.state().unwrap();
+        assert!(left.state(Short).unwrap().former.is_empty());
+        let state = left.state(Long).unwrap();
         let (gone, _) = &state.former[0];
         assert!(gone.off() && !gone.clean() && !state.any());
         let gone = Whose::Former(gone.name.clone());
         let off = SelfTestPlan::inspect(&state, &gone, None, &[]).unwrap();
-        assert_eq!(files(&off), [[None, None], [Some(LONG), None]]);
+        assert_eq!(files(&off), [change(Some(LONG), None)]);
         assert!(!off.cleaned(&state) && off.reloads());
     }
 
@@ -1347,27 +1437,30 @@ mod tests {
     fn files_of_others_stay_and_count() {
         // Zino's file comes after it and wins.
         let theirs = changed(LONG, "/etc/x.d/override.conf", Own::None);
-        assert_eq!(at(&theirs, DATES[0], LONG), Err(Refused::Unchanged));
-        let over = at(&theirs, DATES[0], DATES[1]).unwrap();
-        assert_eq!(files(&over)[1], [None, Some(DATES[1])]);
+        assert_eq!(at(&theirs, LONG), Err(Refused::Unchanged));
+        let over = at(&theirs, Long.date()).unwrap();
+        assert_eq!(files(&over), [change(None, Some(Long.date()))]);
         let both = format!("/etc/x.d/override.conf {}", mine());
-        let both = changed(DATES[1], &both, own(DATES[1]));
-        assert_eq!(at(&both, DATES[0], DATES[1]), Err(Refused::Unchanged));
-        let disk = &both.state().unwrap().pools["tank"][0];
-        assert_eq!(disk.timers[1].files, ["/etc/x.d/override.conf"]);
+        let both = changed(Long.date(), &both, own(Long.date()));
+        assert_eq!(at(&both, Long.date()), Err(Refused::Unchanged));
+        let disk = &both.state(Long).unwrap().pools["tank"][0];
+        assert_eq!(disk.timer.files, ["/etc/x.d/override.conf"]);
 
         // Changed by hand: only its own time is possible, and it stays after "off".
         let foreign = changed(LONG, &mine(), Own::Foreign);
-        assert_eq!(at(&foreign, DATES[0], LONG), Err(Refused::Unchanged));
-        assert_eq!(at(&foreign, DATES[0], DATES[1]), Err(Refused::ForeignTime));
-        let short = at(&foreign, SHORT, LONG).unwrap();
-        assert_eq!(files(&short), [[None, Some(SHORT)]]);
+        assert_eq!(at(&foreign, LONG), Err(Refused::Unchanged));
+        assert_eq!(at(&foreign, Long.date()), Err(Refused::ForeignTime));
         let off = plan(&foreign, false, &[]).unwrap();
-        assert_eq!(files(&off).len(), 3);
+        assert_eq!(
+            (off.disks.len(), files(&off)),
+            (2, vec![change(None, None)])
+        );
+        // The other test does not care.
+        assert!(plan_of(Short, &foreign, false, &[]).is_ok());
 
         let mut unread = readings();
         unread.host.own = Err(ReadError::Denied);
-        assert_eq!(unread.state(), Err(ReadError::Denied));
+        assert_eq!(unread.state(Long), Err(ReadError::Denied));
     }
 
     #[test]

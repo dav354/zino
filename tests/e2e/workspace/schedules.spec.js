@@ -133,7 +133,11 @@ test("the menu works by keyboard, and says why a pool has no TRIM", async ({
   const menu = page.locator("#add-schedule");
   await page.goto("/pools/demo-backup");
   await menu.locator("summary").press("Enter");
-  await expect(menu.getByRole("link")).toHaveText(["Scrub", "Self-tests"]);
+  await expect(menu.getByRole("link")).toHaveText([
+    "Scrub",
+    "Short self-test",
+    "Long self-test",
+  ]);
   await expect(menu).toContainText("No disk of this pool supports TRIM.");
 
   await page.goto("/schedules");
@@ -186,90 +190,101 @@ test("the menu works without scripts and in a narrow window", async ({
   await context.close();
 });
 
-test("the disks of a pool test themselves until someone ends it", async ({
-  page,
-}) => {
+test("each self-test of a pool is a schedule of its own", async ({ page }) => {
   const dialog = page.getByRole("dialog");
   const button = (name) => dialog.getByRole("button", { name });
-  const row = page.locator('main [data-schedule="zino-selftest-*.timer"]');
-  const done = async () => {
+  const row = (work) =>
+    page.locator(`main [data-schedule="zino-selftest-${work}@*.timer"]`);
+  const runs = dialog.getByLabel("Next runs");
+  const done = async (work) => {
     await button("Apply").click();
-    await expect(dialog.locator("h1")).toHaveText("Done: change self-tests");
+    await expect(dialog.locator("h1")).toHaveText(
+      `Done: change ${work} self-test`,
+    );
     await dialog.getByRole("link", { name: "Close" }).click();
   };
-  await page.goto("/pools/demo-media");
-  await page.locator("#add-schedule > summary").click();
-  await page
-    .locator("#add-schedule")
-    .getByRole("link", { name: "Self-tests" })
-    .click();
+  const add = async (name) => {
+    await page.goto("/pools/demo-media");
+    await page.locator("#add-schedule > summary").click();
+    await page
+      .locator("#add-schedule")
+      .getByRole("link", { name, exact: true })
+      .click();
+    await expect(dialog.locator("h1")).toHaveText(name);
+  };
+  await add("Long self-test");
   await expect(dialog.locator("[data-smartd]")).toContainText(
     "smartd already plans self-tests",
   );
   await expect(
     dialog.locator('[data-section="self-tests"] tbody tr'),
   ).toHaveCount(7);
-  // Each test has its own time, preset and runs. The later field warns if the two can meet.
-  const field = (name) => dialog.getByLabel(new RegExp(`^\\s*${name}`));
-  const runs = (name) => dialog.getByLabel(`Next runs of the ${name} test`);
-  await expect(field("Preset, short test")).toHaveValue(
-    "Mon *-*-01..14,18..31 00:00",
-  );
-  await expect(runs("long")).toContainText("*-*-15 00:00:00");
-  await field("Preset, long test").selectOption("Every three months");
-  await expect(field("Long test")).toHaveValue("*-01,04,07,10-15 00:00");
-  await expect(runs("long")).toContainText("*-01,04,07,10-15 00:00:00");
-  await expect(runs("long")).not.toContainText("Warning");
-  await field("Short test").fill("Sat 03:00");
-  await expect(field("Preset, short test")).toHaveValue("");
-  await expect(runs("short")).toContainText("Sat *-*-* 03:00:00");
-  await expect(runs("long")).toContainText(
-    "a short test can begin while a long one runs",
-  );
-  await field("Short test").fill("Sat 03:99");
-  await expect(runs("short")).toContainText("does not understand this time");
-  await field("Preset, short test").selectOption({ index: 1 });
-  await field("Preset, long test").selectOption("Monthly");
+  await dialog.getByLabel("Preset").selectOption("Every three months");
+  await expect(dialog.getByLabel("When")).toHaveValue("*-01,04,07,10-15 00:00");
+  await expect(runs).toContainText("*-01,04,07,10-15 00:00:00");
+  await dialog.getByLabel("When").fill("Sat 03:99");
+  await expect(runs).toContainText("does not understand this time");
+  await dialog.getByLabel("Preset").selectOption("Monthly");
+  await expect(runs).toContainText("*-*-15 00:00:00");
   await button("Review").click();
-  await expect(dialog.locator("[data-difference]")).toHaveCount(4);
+  await expect(dialog.locator("[data-difference]")).toHaveCount(2);
   await expect(dialog.locator("[data-state]")).toContainText(
     "cannot test themselves: nvme-Invented_disk_EXAMPLE1008",
   );
   await expect(dialog.locator("[data-command]")).toContainText(
     String.raw`'zino-selftest-long@ata\x2dInvented_disk_EXAMPLE1000.timer'`,
   );
-  await done();
-  await expect(row).toContainText("on 6 of 7 disks");
-  await expect(row).toContainText("the page of each disk shows its tests");
-  await expect(row).not.toContainText("External");
+  await done("long");
+  await expect(row("long")).toContainText("monthly, on 6 of 7 disks");
+  await expect(row("long")).toContainText(
+    "the page of each disk shows its tests",
+  );
+  await expect(row("long")).not.toContainText("External");
+  await expect(row("short")).toHaveCount(0);
 
-  await page.goto("/schedules");
-  await row
-    .getByRole("link", { name: "Change Self-tests of demo-media" })
-    .click();
+  // The form warns if it can meet the test that the disks already have.
+  await add("Short self-test");
+  await expect(runs).toContainText("Mon *-*-01..14,18..31 00:00:00");
+  await expect(runs).not.toContainText("Warning");
+  await dialog.getByLabel("When").fill("Sat 03:00");
+  await expect(dialog.getByLabel("Preset")).toHaveValue("");
+  await expect(runs).toContainText(
+    "the long test has the time *-*-15 00:00:00, so a short test can begin while a long one runs",
+  );
+  await dialog.getByLabel("Preset").selectOption({ index: 1 });
+  await button("Review").click();
+  await done("short");
+  await expect(row("short")).toContainText("weekly, on 6 of 7 disks");
+
   // One time of its own is one more file for each disk, shown once.
-  await field("Long test").fill("*-*-20 05:00");
+  await page.goto("/schedules");
+  await row("long")
+    .getByRole("link", { name: "Change Long self-test of demo-media" })
+    .click();
+  await dialog.getByLabel("When").fill("*-*-20 05:00");
   await button("Review").click();
   await expect(dialog.locator("[data-difference]")).toHaveText(
     /\+ OnCalendar=\*-\*-20 05:00:00/,
   );
-  await done();
+  await done("long");
   await page.goto("/schedules");
-  await expect(row).toContainText("short weekly, long *-*-20 05:00:00");
-  await row
-    .getByRole("link", { name: "Change Self-tests of demo-media" })
-    .click();
-  await field("Preset, short test").selectOption("off");
-  await field("Preset, long test").selectOption("off");
-  await button("Review").click();
-  await expect(dialog.locator("[data-state]")).toContainText(
-    "No other disk uses the unit files",
-  );
-  await done();
-  await expect(row).toHaveCount(0);
+  await expect(row("long")).toContainText("*-*-20 05:00:00");
+
+  // Each ends by itself.
+  for (const work of ["long", "short"]) {
+    await row(work).getByRole("link", { name: "Change" }).click();
+    await dialog.getByLabel("Preset").selectOption("off");
+    await button("Review").click();
+    await expect(dialog.locator("[data-state]")).toContainText(
+      "No other disk uses the unit files",
+    );
+    await done(work);
+    await expect(row(work)).toHaveCount(0);
+    await expect(row("short")).toHaveCount(work === "long" ? 1 : 0);
+  }
 });
 
-test("self-tests fit into a narrow window without scripts", async ({
+test("a self-test fits into a narrow window without scripts", async ({
   browser,
 }) => {
   const context = await browser.newContext({
@@ -277,12 +292,12 @@ test("self-tests fit into a narrow window without scripts", async ({
     viewport: { width: 390, height: 800 },
   });
   const page = await context.newPage();
-  await page.goto("/schedules/self-tests");
+  await page.goto("/schedules/self-tests?work=long");
   await page.getByLabel("Pool").selectOption("demo-backup");
   await page.getByRole("button", { name: "Continue" }).click();
-  await page.getByLabel(/^\s*Long test/).fill("Sat 03:00");
+  await page.getByLabel("When").fill("Sat 03:00");
   await page.getByRole("button", { name: "Show next runs" }).click();
-  await expect(page.locator("[data-dates]").last()).toContainText(
+  await expect(page.locator("[data-dates]")).toContainText(
     "Sat *-*-* 03:00:00",
   );
   await page.getByRole("button", { name: "Review" }).click();

@@ -511,7 +511,7 @@ fn self_tests(paths: Vec<String>) -> selftest::Host {
     };
     let node = |path: String| Some((path.clone(), Device::find(&path)?.name));
     selftest::Host {
-        units: selftest::UNITS.iter().filter_map(there).collect(),
+        units: selftest::UNITS.iter().flatten().filter_map(there).collect(),
         enabled: entries(Path::new(selftest::ENABLED), |entry| {
             let name = entry.file_name().into_string().ok()?;
             (name.starts_with(selftest::PREFIX) && name.ends_with(".timer")).then_some(name)
