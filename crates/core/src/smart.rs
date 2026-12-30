@@ -1,5 +1,7 @@
 //! What a disk says about itself, read with `smartctl` by the helper (ADR 0041).
 
+use std::collections::BTreeSet;
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -35,6 +37,8 @@ pub struct Report {
     pub media_errors: Option<u64>,
     /// Percent of the rated lifetime; may exceed 100.
     pub wear: Option<u64>,
+    /// Whether the disk can test itself. SAS disks do not say.
+    pub self_tests: Option<bool>,
     pub written_bytes: Option<u64>,
     /// The newest first.
     pub tests: Vec<SelfTest>,
@@ -69,6 +73,16 @@ impl Report {
             found.push("The last self-test failed. Plan a replacement.".into());
         }
         found
+    }
+
+    /// Whether the newest finished test of any kind failed. A short one that passed says nothing
+    /// about a long one before it.
+    pub fn test_failed(&self) -> bool {
+        let mut kinds = BTreeSet::new();
+        let ended = self.tests.iter().filter(|test| test.passed.is_some());
+        ended
+            .filter(|test| kinds.insert(&test.kind))
+            .any(|test| test.passed == Some(false))
     }
 }
 
@@ -163,6 +177,7 @@ pub fn parse(stdout: &[u8]) -> Option<Smart> {
         wear: number("/endurance_used/current_percent")
             .or(number(&format!("{nvme}/percentage_used")))
             .or(number("/scsi_percentage_used_endurance_indicator")),
+        self_tests: self_tests(&doc),
         written_bytes: written.or(units.and_then(|n| n.checked_mul(512_000))),
         tests: tests(&doc),
         attributes,
@@ -211,6 +226,23 @@ fn attribute(row: &Value) -> Option<Attribute> {
         failing: row["when_failed"] == "now",
         raw: text(row["raw"]["string"].as_str()?),
     })
+}
+
+/// Whether the disk says that it can test itself.
+fn self_tests(doc: &Value) -> Option<bool> {
+    let said = doc
+        .pointer("/ata_smart_data/capabilities/self_tests_supported")
+        .or(doc.pointer("/nvme_optional_admin_commands/self_test"))
+        .and_then(Value::as_bool);
+    if said.is_some() || doc["device"]["protocol"] != "NVMe" {
+        return said;
+    }
+    // smartctl 7.4 shows the log of a drive that can, and sets bit 2 if it could not read one.
+    if doc.get("nvme_self_test_log").is_some() {
+        return Some(true);
+    }
+    let exit = doc.pointer("/smartctl/exit_status")?.as_u64()?;
+    (exit & 4 == 0).then_some(false)
 }
 
 fn tests(doc: &Value) -> Vec<SelfTest> {
@@ -289,6 +321,65 @@ mod tests {
         assert_eq!(report.attributes[2].name, "CRCError");
         assert!(report.attributes[2].failing);
         assert_eq!(report.history, None);
+    }
+
+    #[test]
+    fn a_failed_test_counts_until_one_of_its_kind_passes() {
+        let failed = |tests: &[(&str, Option<bool>)]| {
+            let tests = tests.iter().map(|(kind, passed)| SelfTest {
+                kind: (*kind).into(),
+                result: String::new(),
+                passed: *passed,
+                hours: None,
+            });
+            Report {
+                tests: tests.collect(),
+                ..Report::default()
+            }
+            .test_failed()
+        };
+        let (long, short) = ("Extended offline", "Short offline");
+        assert!(!failed(&[]));
+        assert!(failed(&[(short, Some(true)), (long, Some(false))]));
+        // An aborted one says nothing.
+        assert!(failed(&[(long, None), (long, Some(false))]));
+        assert!(!failed(&[(long, Some(true)), (long, Some(false))]));
+    }
+
+    #[test]
+    fn a_disk_says_whether_it_can_test_itself() {
+        let read = |part: Value| {
+            let mut doc = part;
+            if doc.get("smartctl").is_none() {
+                doc["smartctl"] = serde_json::json!({"exit_status": 0});
+            }
+            doc["smart_support"] = serde_json::json!({"available": true});
+            let Some(Smart::Report(report)) = parse(&serde_json::to_vec(&doc).unwrap()) else {
+                panic!("no report")
+            };
+            report.self_tests
+        };
+        let ata = |can: bool| {
+            let can = serde_json::json!({"self_tests_supported": can});
+            read(serde_json::json!({"ata_smart_data": {"capabilities": can}}))
+        };
+        let nvme = serde_json::json!({"nvme_optional_admin_commands": {"self_test": false}});
+        assert_eq!((ata(true), ata(false)), (Some(true), Some(false)));
+        assert_eq!(read(nvme), Some(false));
+        let log = serde_json::json!({"nsid": -1});
+        let device = serde_json::json!({"protocol": "NVMe"});
+        let unread = serde_json::json!({"exit_status": 4});
+        assert_eq!(
+            read(serde_json::json!({"device": device, "nvme_self_test_log": log})),
+            Some(true)
+        );
+        assert_eq!(read(serde_json::json!({"device": device})), Some(false));
+        assert_eq!(
+            read(serde_json::json!({"device": device, "smartctl": unread})),
+            None
+        );
+        // A SAS disk does not say it.
+        assert_eq!(read(serde_json::json!({})), None);
     }
 
     #[test]
