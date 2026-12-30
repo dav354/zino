@@ -17,7 +17,7 @@ async function signIn(page, user, password = "correct") {
 
 const changes = (page) =>
   page.locator(
-    'form[method="post"]:not([action="/logout"]), a[href^="/changes/"], a[href^="/host/"], a[href^="/schedules/"]',
+    'form[method="post"]:not([action="/logout"]), a[href^="/changes/"], a[href^="/host/"], a[href^="/schedules/"], a[href^="/shares/nfs/"], [data-edit], .field',
   );
 
 test("a viewer looks around without a way to change something", async ({
@@ -31,13 +31,14 @@ test("a viewer looks around without a way to change something", async ({
     "/datasets/demo-media/photos",
     "/datasets/demo-media/photos?tab=snapshots",
     "/shares",
+    "/shares/nfs",
     "/accounts",
     "/host",
     "/schedules",
     "/datasets/demo-media/homes?tab=schedules",
   ]) {
     await page.goto(path);
-    await expect(page.locator("h1")).toBeVisible();
+    await expect(page.locator("main :is(h1, h2)").first()).toBeVisible();
     // The live task list arrives later and brings none either.
     await expect(page.locator("[data-stream]")).toHaveText("Live.");
     await expect(changes(page)).toHaveCount(0);

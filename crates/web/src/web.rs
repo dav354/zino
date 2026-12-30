@@ -173,6 +173,8 @@ pub struct App<R, V> {
     /// The same for the parameters of the ZFS module.
     parameter_plans: Plans<workflow::parameters::Reviewed>,
     parameters: workflow::parameters::Draft,
+    /// The settings of the NFS server that nobody reviewed yet.
+    nfsd: workflow::nfsd::Draft,
     timer_plans: Plans<TimerPlan>,
     self_test_plans: Plans<SelfTestPlan>,
     /// The helper's last known work on files.
@@ -246,6 +248,7 @@ impl<R: Runner, V: Verifier> App<R, V> {
             draft: Draft::default(),
             parameter_plans: Plans::new(),
             parameters: workflow::parameters::Draft::default(),
+            nfsd: workflow::nfsd::Draft::default(),
             timer_plans: Plans::new(),
             self_test_plans: Plans::new(),
             job: Mutex::default(),
@@ -329,7 +332,7 @@ impl<R: Runner, V: Verifier> App<R, V> {
     /// it does show of the host must come from a reading of its own.
     async fn around(self: &Arc<Self>, visit: &Visit) -> (Arc<Discovery>, Panel) {
         match visit.shape {
-            Shape::Dialog => (self.known().await, self.last_panel(visit)),
+            Shape::Dialog | Shape::Cell => (self.known().await, self.last_panel(visit)),
             Shape::Page | Shape::Workspace => future::join(self.read(), self.panel(visit)).await,
         }
     }
@@ -627,10 +630,6 @@ pub fn router<R: Runner, V: Verifier>(app: Arc<App<R, V>>) -> Router {
             "/host/change",
             get(parameters::form::<R, V>).post(parameters::save::<R, V>),
         )
-        .route(
-            "/host/arc",
-            get(parameters::arc_form::<R, V>).post(parameters::save_arc::<R, V>),
-        )
         .route("/host/review", post(parameters::review::<R, V>))
         .route("/host/remove", post(parameters::remove::<R, V>))
         .route("/host/discard", post(parameters::discard::<R, V>))
@@ -719,9 +718,12 @@ pub fn router<R: Runner, V: Verifier>(app: Arc<App<R, V>>) -> Router {
         )
         .route("/shares/nfs", get(shares::nfsd::server::<R, V>))
         .route(
-            "/shares/nfs-settings",
-            get(shares::nfsd::form::<R, V>).post(shares::nfsd::preview::<R, V>),
+            "/shares/nfs/change",
+            get(shares::nfsd::form::<R, V>).post(shares::nfsd::save::<R, V>),
         )
+        .route("/shares/nfs/review", post(shares::nfsd::review::<R, V>))
+        .route("/shares/nfs/remove", post(shares::nfsd::remove::<R, V>))
+        .route("/shares/nfs/discard", post(shares::nfsd::discard::<R, V>))
         .route("/shares/remove", post(shares::exports::remove::<R, V>))
         .route(
             "/shares/smb",
@@ -845,6 +847,7 @@ fn shape(headers: &HeaderMap) -> Shape {
     match headers.get("hx-target").map(HeaderValue::as_bytes) {
         Some(b"workspace") => Shape::Workspace,
         Some(b"dialog-body") => Shape::Dialog,
+        Some(id) if id.starts_with(view::setting::ID.as_bytes()) => Shape::Cell,
         _ => Shape::Page,
     }
 }
@@ -897,12 +900,14 @@ impl<R: Runner, V: Verifier> App<R, V> {
             viewer,
             shape: visit.shape,
             drafts: [
-                (self.draft.len(), "shares", "/shares"),
-                (self.parameters.len(), "parameters", "/host"),
+                (self.draft.len(), "shares", "shares", "/shares"),
+                (self.nfsd.len(), "nfs", "the NFS server", "/shares/nfs"),
+                (self.parameters.len(), "parameters", "parameters", "/host"),
             ]
-            .map(|(count, what, place)| view::Draft {
+            .map(|(count, id, what, place)| view::Draft {
                 // Whoever may only look can do nothing about it.
                 count: if viewer { 0 } else { count },
+                id,
                 what,
                 place,
             }),
@@ -924,7 +929,15 @@ impl<R: Runner, V: Verifier> App<R, V> {
             outcome.heading.clone(),
             panel,
         );
-        view::outcome(&found, frame, status, outcome)
+        let mut response = view::outcome(&found, frame, status, outcome);
+        if visit.shape == Shape::Cell {
+            // More than fits into a table, so it opens the dialog.
+            for (name, value) in [("hx-retarget", "#dialog-body"), ("hx-reswap", "innerHTML")] {
+                let value = HeaderValue::from_static(value);
+                response.headers_mut().insert(name, value);
+            }
+        }
+        response
     }
 }
 

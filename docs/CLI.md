@@ -106,7 +106,7 @@ Zino writes only `/etc/exports.d/zino.exports`. The exports work without it, and
 
 Below the shares, the page lists the clients with NFS 4 that are connected, with address, version and the name they give themselves. Only root can read that, so it needs the helper. The kernel keeps no list of clients with NFS 3.
 
-**NFS server settings** changes the versions that the server offers and its number of threads, from 1 to 1024. At least one version stays on. Zino writes only `/etc/nfs.conf.d/zino.conf`, with all five values. They count only after a restart, so Apply restarts the server and then compares how it runs. If anything differs, it restores the former file and restarts again. If a file that is read later sets one of them to something else, Zino names it and refuses. After a change by hand, it leaves its file alone.
+Above them stand the versions that the server offers and its number of threads, from 1 to 1024. **Edit** changes them in a draft of their own, which one review applies. At least one version stays on. Zino writes only `/etc/nfs.conf.d/zino.conf`, with all five values. They count only after a restart, so Apply restarts the server and then compares how it runs. If anything differs, it restores the former file and restarts again. If a file that is read later sets one of them to something else, Zino names it and refuses. After a change by hand, it leaves its file alone.
 
 Zino never changes exports from other files or from `sharenfs`. **Take over** on the **Sharing** tab fills the form with such a share and shows which lines to remove or which command to run, and which options get lost. It saves only once the other definition is gone. The same works for SMB shares.
 
@@ -169,6 +169,8 @@ sudo /usr/local/bin/zino helper --datasets tank/media --module-parameters
 
 > [!WARNING]
 > A wrong value can slow the host down or keep it from starting. The [threat model](THREAT-MODEL.md#what-each-grant-gives-away) says what this option gives away.
+
+**Edit** at the end of a row, or a double click on it, turns the running value into a field: Enter saves it in the draft, Escape goes back. The limits of the ARC take a size or a share of the memory. **Review** then shows all changes of the draft, and × takes one out.
 
 The running module gets each value first. Only if it takes all of them, Zino saves them in `/etc/modprobe.d/zino.conf`; otherwise the former values return. **Reset** takes Zino's line away, and what counts without it returns with the next restart. A parameter that cannot change while the module is loaded is only saved, so a mistake shows at the next start. If ZFS does not load with a saved value, see [when ZFS does not start](INSTALL.md#when-zfs-does-not-start). `spa_config_path` is never changed. A word such as `sse2` for `zfs_vdev_raidz_impl`, which works now but would keep ZFS from loading at the next start, is named but not offered.
 

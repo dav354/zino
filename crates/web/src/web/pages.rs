@@ -92,13 +92,12 @@ async fn live_page<R: Runner, V: Verifier>(
                 Ok(()) => app.parameters.wanted(),
                 Err(_) => Changes::new(),
             };
-            let draft = view::host::drafted(&module, draft);
             view::host::host(
                 &found,
                 frame("Host".into()),
                 &module,
                 &search,
-                draft,
+                &draft,
                 change,
             )
         }

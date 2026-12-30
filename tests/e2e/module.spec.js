@@ -19,11 +19,8 @@ async function save(page, name, value) {
 }
 
 async function limits(page, max, min) {
-  await page.goto("/host/arc");
-  await page.locator('[name="max"]').fill(max);
-  await page.locator('[name="min"]').fill(min);
-  await button(page, "Save in the draft").click();
-  await expect(heading(page)).toHaveText("Saved in the draft");
+  await save(page, "zfs_arc_max", max);
+  await save(page, "zfs_arc_min", min);
 }
 
 async function review(page) {

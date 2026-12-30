@@ -1,27 +1,29 @@
-//! The NFS server itself: who is connected, and the form for its versions and threads.
+//! The NFS server itself: who is connected, and the draft of its versions and threads.
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use axum::extract::State;
-use axum::http::HeaderMap;
-use axum::response::Response;
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Redirect, Response};
 use serde::Deserialize;
 
 use super::exports::others;
 use super::{Ask, present};
 use crate::messages::{Kind, problem};
-use crate::preview::Refusal;
-use crate::view::nfsd::{self as view, SettingsForm};
+use crate::preview::{Refusal, Refused, refuse};
+use crate::view::nfsd as view;
+use crate::view::setting as page;
 use crate::view::{Frame, Outcome, Shape, Step};
 use crate::web::auth::WriteSession;
-use crate::web::{App, ValidForm, Verifier, checkbox, sign_in};
+use crate::web::{App, ValidForm, Verifier, sign_in};
 use crate::workflow::Problem;
-use crate::workflow::shares::{self as flow, Pending};
+use crate::workflow::nfsd::{Changes, Host, Setting};
+use crate::workflow::shares::Pending;
 use zino_core::query::{Runner, SYSTEMCTL};
 use zino_core::share::{
-    Configured, NfsClient, NfsRestart, NfsServer, NfsSettings, NfsSettingsPlan, NfsVersion,
-    OWN_NFS_CONF, own_settings,
+    NfsClient, NfsRestart, NfsServer, NfsSettings, NfsSettingsPlan, NfsVersion, OWN_NFS_CONF,
+    own_settings,
 };
 
 /// The part of the Shares page that waits for the helper, or a page of its own without scripts.
@@ -36,107 +38,187 @@ pub(in crate::web) async fn server<R: Runner, V: Verifier>(
     if part {
         visit.shape = Shape::Dialog;
     }
-    let server = flow::nfs_server(app.socket()).await;
-    let server = server.map_err(|denied| problem::access(&denied, Kind::Nfs, "", app.start()));
+    let change = app.share_note(&visit, None).await;
+    let draft = match visit.may_change() {
+        Ok(()) => app.nfsd.wanted(),
+        Err(_) => Changes::new(),
+    };
+    let host = Host::read(&app.runner, app.socket()).await;
+    let host = host.map_err(|denied| problem::access(&denied, Kind::Nfs, "", app.start()));
     let (found, panel) = app.around(&visit).await;
     let path = "/shares/nfs".into();
     let frame = Frame::new(&found, app.site(&visit), path, "NFS server".into(), panel);
-    view::server(&found, frame, server, part)
+    view::server(&found, frame, host, &draft, change.is_ok(), part)
+}
+
+fn ask<'a, R, V>(
+    app: &'a Arc<App<R, V>>,
+    session: &'a WriteSession,
+    heading: &str,
+) -> Ask<'a, R, V> {
+    Ask {
+        app,
+        session,
+        heading: heading.into(),
+        dataset: "",
+    }
+}
+
+/// The server, if its settings can change at all.
+async fn host<R: Runner, V: Verifier>(ask: &Ask<'_, R, V>) -> Result<Host, Response> {
+    ask.access().await?;
+    match Host::read(&ask.app.runner, ask.app.socket()).await {
+        Ok(host) => Ok(host),
+        Err(denied) => Err(ask.refuse(Problem::Access(denied)).await),
+    }
+}
+
+async fn setting<R: Runner, V: Verifier>(
+    ask: &Ask<'_, R, V>,
+    host: &Host,
+    name: &str,
+) -> Result<Setting, Response> {
+    let setting = host.setting(name).ok_or_else(|| {
+        let text = "Zino changes no such setting. Nothing was planned.";
+        refuse(Refused::NotFound, text.into())
+    });
+    ask.planned(setting).await
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(in crate::web) struct Name {
+    name: String,
+}
+
+const CHANGE: &str = "Change the NFS server";
+
+pub(in crate::web) async fn form<R: Runner, V: Verifier>(
+    State(app): State<Arc<App<R, V>>>,
+    session: WriteSession,
+    ValidForm(Name { name }): ValidForm<Name>,
+) -> Result<Response, Response> {
+    let ask = ask(&app, &session, CHANGE);
+    let host = host(&ask).await?;
+    let next = setting(&ask, &host, &name).await?;
+    let drafted = app.nfsd.wanted().remove(name.as_str());
+    Ok(show(&ask, &host, drafted.unwrap_or(next), None, None).await)
+}
+
+/// The field of `setting`, or with `text` what was entered instead of a number.
+async fn show<R: Runner, V: Verifier>(
+    ask: &Ask<'_, R, V>,
+    host: &Host,
+    setting: Setting,
+    text: Option<String>,
+    refusal: Option<Refusal>,
+) -> Response {
+    let value = view::value(host, setting.key(), &ask.app.nfsd.wanted());
+    ask.form(refusal, |found, frame, status, problem| {
+        let (field, about) = view::field(host, setting, text, problem);
+        page::change(found, frame, status, value, field, about)
+    })
+    .await
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(in crate::web) struct Submitted {
-    threads: String,
-    #[serde(default, deserialize_with = "checkbox")]
-    vers3: bool,
-    #[serde(default, rename = "vers4.0", deserialize_with = "checkbox")]
-    vers4_0: bool,
-    #[serde(default, rename = "vers4.1", deserialize_with = "checkbox")]
-    vers4_1: bool,
-    #[serde(default, rename = "vers4.2", deserialize_with = "checkbox")]
-    vers4_2: bool,
+    name: String,
+    /// A box without its mark sends nothing.
+    #[serde(default)]
+    value: String,
 }
 
-impl Submitted {
-    fn settings(&self) -> NfsSettings {
-        let on = [self.vers3, self.vers4_0, self.vers4_1, self.vers4_2];
-        let versions = NfsVersion::ALL.into_iter().zip(on);
-        NfsSettings {
-            // Zero is refused with the range that is possible.
-            threads: self.threads.trim().parse().unwrap_or(0),
-            versions: versions.filter(|(_, on)| *on).map(|(v, _)| v).collect(),
-        }
-    }
-}
-
-fn ask<'a, R, V>(app: &'a Arc<App<R, V>>, session: &'a WriteSession) -> Ask<'a, R, V> {
-    Ask {
-        app,
-        session,
-        heading: "NFS server settings".into(),
-        dataset: "",
-    }
-}
-
-pub(in crate::web) async fn form<R: Runner, V: Verifier>(
-    State(app): State<Arc<App<R, V>>>,
-    session: WriteSession,
-) -> Result<Response, Response> {
-    let ask = ask(&app, &session);
-    ask.access().await?;
-    let server = match flow::nfs_server(app.socket()).await {
-        Ok(server) => server,
-        Err(denied) => return Err(ask.refuse(Problem::Access(denied)).await),
-    };
-    let files = app.runner.share_files().await.nfs_conf.unwrap_or_default();
-    let configured = Configured::read(&files);
-    Ok(show(&ask, server.settings.with(&configured), &configured, None).await)
-}
-
-async fn show<R: Runner, V: Verifier>(
-    ask: &Ask<'_, R, V>,
-    settings: NfsSettings,
-    configured: &Configured,
-    refusal: Option<Refusal>,
-) -> Response {
-    ask.form(refusal, |found, frame, status, problem| {
-        let form = SettingsForm::new(&settings, configured, problem);
-        view::settings(found, frame, status, form)
-    })
-    .await
-}
-
-pub(in crate::web) async fn preview<R: Runner, V: Verifier>(
+/// Check one setting and put it into the draft.
+pub(in crate::web) async fn save<R: Runner, V: Verifier>(
     State(app): State<Arc<App<R, V>>>,
     session: WriteSession,
     ValidForm(form): ValidForm<Submitted>,
 ) -> Result<Response, Response> {
-    let ask = ask(&app, &session);
-    ask.access().await?;
-    let wanted = form.settings();
-    let planned = flow::nfs_settings(&app.runner, &session.socket, wanted.clone()).await;
-    let (plan, server) = match planned {
-        Ok(planned) => planned,
-        Err(Problem::Planning(why)) => {
-            let files = app.runner.share_files().await.nfs_conf.unwrap_or_default();
-            let configured = Configured::read(&files);
-            return Ok(show(&ask, wanted, &configured, Some(why)).await);
+    let ask = ask(&app, &session, CHANGE);
+    let host = host(&ask).await?;
+    let entered = setting(&ask, &host, &form.name).await?.entered(&form.value);
+    match host.save(&app.nfsd, entered) {
+        Ok(()) if session.visit.shape == Shape::Cell => Ok(cell(&ask, &host, &form.name).await),
+        Ok(()) => {
+            let mut outcome = Outcome::nfsd("Saved in the draft");
+            outcome.message = Some(match app.nfsd.len() {
+                0 => "The NFS server is already like this, so the draft is empty.".into(),
+                1 => "One change waits for its review. The host is unchanged.".into(),
+                count => format!("{count} changes wait for their review. The host is unchanged."),
+            });
+            outcome.draft = app.nfsd.len() > 0;
+            Ok(app.outcome(&session.visit, StatusCode::OK, outcome).await)
         }
+        Err(Problem::Planning(why)) => {
+            Ok(show(&ask, &host, entered, Some(form.value), Some(why)).await)
+        }
+        Err(problem) => Err(ask.refuse(problem).await),
+    }
+}
+
+/// The setting as its cell shows it after its draft changed.
+async fn cell<R: Runner, V: Verifier>(ask: &Ask<'_, R, V>, host: &Host, name: &str) -> Response {
+    let value = view::value(host, name, &ask.app.nfsd.wanted());
+    ask.form(None, |_, frame, _, _| page::saved(frame, value, Vec::new()))
+        .await
+}
+
+pub(in crate::web) async fn remove<R: Runner, V: Verifier>(
+    State(app): State<Arc<App<R, V>>>,
+    session: WriteSession,
+    ValidForm(Name { name }): ValidForm<Name>,
+) -> Result<Response, Response> {
+    app.nfsd.remove(&name);
+    if session.visit.shape != Shape::Cell {
+        return Ok(Redirect::to("/shares/nfs").into_response());
+    }
+    let ask = ask(&app, &session, CHANGE);
+    let host = host(&ask).await?;
+    Ok(cell(&ask, &host, &name).await)
+}
+
+pub(in crate::web) async fn discard<R: Runner, V: Verifier>(
+    State(app): State<Arc<App<R, V>>>,
+    _session: WriteSession,
+) -> Response {
+    app.nfsd.clear();
+    Redirect::to("/shares").into_response()
+}
+
+pub(in crate::web) async fn review<R: Runner, V: Verifier>(
+    State(app): State<Arc<App<R, V>>>,
+    session: WriteSession,
+) -> Result<Response, Response> {
+    review_draft(&app, &session, None).await
+}
+
+/// Review the whole draft against the host as it is now.
+pub(super) async fn review_draft<R: Runner, V: Verifier>(
+    app: &Arc<App<R, V>>,
+    session: &WriteSession,
+    notice: Option<Problem>,
+) -> Result<Response, Response> {
+    let ask = ask(app, session, "Review NFS server");
+    let host = host(&ask).await?;
+    let draft = app.nfsd.wanted();
+    let plan = match host.plan(host.with(&draft)) {
+        Ok(plan) => plan,
         Err(problem) => return Err(ask.refuse(problem).await),
     };
-    let files = app.runner.share_files().await.nfs_conf.unwrap_or_default();
-    let mut outcome = Outcome::shares(ask.heading);
+    let mut outcome = Outcome::nfsd(ask.heading);
     outcome.step = Some(Step::Review);
-    let saved = own_settings(&files).flatten();
+    let saved = own_settings(host.files.nfs_conf.as_deref().unwrap_or_default()).flatten();
     outcome
         .differences
         .push((OWN_NFS_CONF.into(), difference(saved.as_ref(), &plan.after)));
-    outcome.state = effects(&plan, &server);
+    outcome.state = effects(&plan, &host.server);
     outcome.command = Some(format!("{SYSTEMCTL} {}", NfsRestart::ARGS.join(" ")));
-    outcome.warning = Some(interruption(Some(&server)));
+    outcome.warning = Some(interruption(Some(&host.server)));
     outcome.message = Some("The helper writes the file, compares it with nfsconf, restarts the server and checks how it runs. If anything differs, it restores the former file.".into());
-    Ok(present(&app, &session, outcome, Pending::NfsSettings(plan), None).await)
+    let pending = Pending::NfsSettings(plan, draft);
+    Ok(present(app, session, outcome, pending, notice).await)
 }
 
 /// Removed and added lines of the file.

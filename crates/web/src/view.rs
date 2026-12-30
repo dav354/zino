@@ -42,6 +42,7 @@ pub(crate) mod property;
 mod redundancy;
 pub(crate) mod schedules;
 pub(crate) mod selftests;
+pub(crate) mod setting;
 pub(crate) mod settings;
 pub(crate) mod share_forms;
 pub(crate) mod shares;
@@ -56,6 +57,8 @@ pub(crate) enum Shape {
     Workspace,
     /// The main part alone, inside the open dialog.
     Dialog,
+    /// One value of a table, with or without its field.
+    Cell,
 }
 
 /// A time as markup. Without scripts it reads as UTC; units.js makes it short and local.
@@ -95,13 +98,14 @@ pub(crate) struct Site<'a> {
     pub(crate) viewer: bool,
     pub(crate) shape: Shape,
     /// Changes that nobody applied yet.
-    pub(crate) drafts: [Draft; 2],
+    pub(crate) drafts: [Draft; 3],
 }
 
 /// Waiting changes of one kind, or none.
 #[derive(Clone, Copy)]
 pub(crate) struct Draft {
     pub(crate) count: usize,
+    pub(crate) id: &'static str,
     pub(crate) what: &'static str,
     /// The page they belong to.
     pub(crate) place: &'static str,
@@ -125,7 +129,7 @@ struct Expired {
 pub(crate) fn expired(shape: Shape) -> Response {
     let full = shape != Shape::Dialog;
     let mut response = page(StatusCode::UNAUTHORIZED, &Expired { full });
-    if shape == Shape::Workspace {
+    if matches!(shape, Shape::Workspace | Shape::Cell) {
         // HTMX then leaves the page instead of swapping this answer in.
         let login = HeaderValue::from_static("/login");
         response.headers_mut().insert("hx-redirect", login);
@@ -293,7 +297,7 @@ impl<'a> Frame<'a> {
     }
 
     fn dialog(&self) -> bool {
-        self.site.shape == Shape::Dialog
+        matches!(self.site.shape, Shape::Dialog | Shape::Cell)
     }
 }
 

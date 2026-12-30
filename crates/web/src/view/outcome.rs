@@ -142,6 +142,14 @@ impl Outcome {
         }
     }
 
+    /// A change to the settings of the NFS server.
+    pub(crate) fn nfsd(heading: impl Into<String>) -> Self {
+        Self {
+            home: "/shares/nfs",
+            ..Self::shares(heading)
+        }
+    }
+
     /// A change to the accounts of the host.
     pub(crate) fn accounts(heading: impl Into<String>) -> Self {
         Self {

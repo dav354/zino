@@ -268,6 +268,66 @@
     if (event.formData.get("action") !== "set") event.formData.delete("value");
   });
 
+  // A value of a table turns into its field and back. The field lies over the value, so nothing
+  // moves. Its server side is view/setting.rs.
+  const editor = (value) => document.getElementById(`${value.id}-edit`);
+  const enter = (value) => {
+    const { activeElement } = document;
+    const lost = [null, document.body].includes(activeElement);
+    const own =
+      value.contains(activeElement) || activeElement === editor(value);
+    if (!lost && !own) return;
+    const field = value.querySelector('.field [name="value"]');
+    (field ?? editor(value))?.focus({ preventScroll: true });
+    field?.select?.();
+  };
+  const unchanged = (form) => {
+    const field = form.elements.value;
+    if (field.getAttribute("aria-invalid") === "true") return false;
+    if (field.options)
+      return [...field.options].every((o) => o.selected === o.defaultSelected);
+    if (field.type === "checkbox")
+      return field.checked === field.defaultChecked;
+    return field.value === field.defaultValue;
+  };
+  workspace.addEventListener("keydown", (event) => {
+    const form = event.target.closest(".value .field");
+    if (!form) return;
+    if (event.key === "Escape") {
+      const edit = editor(form.parentElement);
+      form.remove();
+      edit.focus({ preventScroll: true });
+    } else if (event.key === "Enter" && event.target.matches("select")) {
+      event.preventDefault();
+      form.requestSubmit();
+    }
+  });
+  // A double click on a row does the same as its button, but inside a field it selects a word.
+  workspace.addEventListener("dblclick", (event) => {
+    const row = event.target.closest("tr");
+    const edit = row?.querySelector("[data-edit]");
+    if (!edit || row.querySelector(".field")) return;
+    if (event.target.closest("a, button, input")) return;
+    getSelection().removeAllRanges();
+    // The clicks took the focus elsewhere, and it returns here in the end.
+    edit.focus({ preventScroll: true });
+    edit.click();
+  });
+  // Its text and its buttons do not take the focus from the field.
+  workspace.addEventListener("mousedown", (event) => {
+    if (event.target.closest(".value .field > div")) event.preventDefault();
+  });
+  workspace.addEventListener("focusout", (event) => {
+    const form = event.target.closest(".value .field");
+    if (!form) return;
+    // The next element has the focus only after this event.
+    setTimeout(() => {
+      if (form.contains(document.activeElement)) return;
+      if (form.classList.contains("htmx-request")) return;
+      if (unchanged(form)) form.remove();
+    });
+  });
+
   // Set once Apply was sent: the page behind the dialog may be out of date.
   let applied = false;
   // The request whose answer belongs into the dialog.
@@ -292,8 +352,6 @@
     "/shares/remove",
     "/shares/smb",
     "/shares/smb/remove",
-    "/host/change",
-    "/host/arc",
     "/jobs/stop",
   ];
   const changes = (path) => path.endsWith("/apply") || direct.includes(path);
@@ -354,8 +412,11 @@
 
   document.body.addEventListener("htmx:beforeRequest", (event) => {
     const { target, xhr, requestConfig, elt } = event.detail;
-    if (target !== body && target !== workspace) return;
+    const inside = target.matches(".value");
+    if (target !== body && target !== workspace && !inside) return;
     const { submitter } = requestConfig.triggeringEvent ?? {};
+    // A refusal that needs more room than the cell opens the dialog.
+    if (inside) opener = { id: `${target.id}-edit` };
     wait(xhr, submitter ?? elt.closest("a, button"));
     if (target !== body) return;
     if (!dialog.open) {
@@ -371,7 +432,9 @@
     if (event.detail.xhr === pending?.xhr) pending = null;
   });
   document.body.addEventListener("htmx:afterSwap", (event) => {
-    if (event.detail.target === workspace) {
+    if (event.target.matches(".value")) {
+      if (event.target.id === event.detail.target.id) enter(event.target);
+    } else if (event.detail.target === workspace) {
       restore();
       refocus();
     } else if (event.detail.target === body) {
@@ -402,6 +465,8 @@
       );
     } else if (elt.href && !dialog.open) {
       location.assign(elt.href);
+    } else if (target.matches(".value")) {
+      say("Cannot reach the server. The draft may lack this change.");
     } else if (target === body) {
       // Without its live commands a form still works.
       say("Cannot reach the server. Nothing ran.");

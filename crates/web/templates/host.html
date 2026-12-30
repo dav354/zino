@@ -1,56 +1,11 @@
 {% extends "layout.html" %} {% block main %}
 <div class="head">
   <h1>Host</h1>
-  {% if denied.is_none() %}
-  <div class="toolbar" role="group" aria-label="ZFS module">
-    <a
-      class="button"
-      id="action-arc"
-      href="/host/arc"
-      aria-haspopup="dialog"
-      hx-boost="true"
-      hx-target="#dialog-body"
-      hx-push-url="false"
-      >Change ARC limits</a
-    >
-  </div>
-  {% endif %} {% include "seen.html" %}
+  {% include "seen.html" %}
 </div>
 {% for note in notes %}
 <p role="alert">{{ note }}</p>
-{% endfor %} {% if !draft.is_empty() %}
-<h2>Draft</h2>
-<table data-section="draft">
-  <thead>
-    <tr>
-      <th>Parameter</th>
-      <th>Running value</th>
-      <th>In the draft</th>
-      <th></th>
-    </tr>
-  </thead>
-  <tbody>
-    {% for change in draft %}
-    <tr data-parameter="{{ change.name }}">
-      <td>{{ change.name }}</td>
-      <td>{{ change.running }}</td>
-      <td>{{ change.wanted }}</td>
-      <td>
-        <form method="post" action="/host/remove">
-          <input type="hidden" name="name" value="{{ change.name }}" />
-          <button
-            type="submit"
-            aria-label="Remove {{ change.name }} from the draft"
-          >
-            Remove
-          </button>
-        </form>
-      </td>
-    </tr>
-    {% endfor %}
-  </tbody>
-</table>
-{% endif %} {% if !limits.is_empty() %}
+{% endfor %} {% if !limits.is_empty() %}
 <h2>ARC limits</h2>
 <table data-sortable data-section="arc">
   <thead>
@@ -61,10 +16,14 @@
       <th>Running value</th>
       <th>Saved value</th>
       <th>Set by</th>
+      {% if denied.is_none() %}
+      <th data-unsorted><span class="visually-hidden">Actions</span></th>
+      {% endif %}
     </tr>
   </thead>
   <tbody>
-    {% for limit in limits %} {% let row = &limit.row %}
+    {% for limit in limits %} {% let row = &limit.row %} {% let value =
+    &row.value %}
     <tr data-parameter="{{ row.name }}">
       <td>{{ limit.label }}</td>
       <td class="num">
@@ -74,7 +33,8 @@
         >{% endif %}
       </td>
       <td>{{ row.name }}</td>
-      {% include "parameter.html" %}
+      {% include "parameter.html" %} {% if denied.is_none() %} {% include
+      "edit.html" %} {% endif %}
     </tr>
     {% endfor %}
   </tbody>
@@ -97,14 +57,10 @@
 </form>
 {% if let Some(denied) = denied %}
 <p class="hint">{{ denied }}</p>
+{% else %}
+<p class="warning" role="note"><strong>Warning:</strong> {{ risk }}</p>
 {% endif %}
-<table
-  data-sortable
-  data-section="parameters"
-  hx-boost="true"
-  hx-target="#dialog-body"
-  hx-push-url="false"
->
+<table data-sortable data-section="parameters">
   <thead>
     <tr>
       <th>Parameter</th>
@@ -113,24 +69,22 @@
       <th>Set by</th>
       <th>In effect</th>
       <th>Meaning</th>
+      {% if denied.is_none() %}
+      <th data-unsorted><span class="visually-hidden">Actions</span></th>
+      {% endif %}
     </tr>
   </thead>
   <tbody>
-    {% for row in rows %}
+    {% for row in rows %} {% let value = &row.value %}
     <tr data-parameter="{{ row.name }}" data-found="{{ row.found }}">
       <td>
-        {% if let Some(href) = row.change %}<a
-          href="{{ href }}"
-          id="change:{{ row.name }}"
-          aria-haspopup="dialog"
-          >{% for part in row.name.split_inclusive('_') %}{{ part }}<wbr />{%
-          endfor %}</a
-        >{% else %}{% for part in row.name.split_inclusive('_') %}{{ part }}<wbr />{%
-        endfor %}{% endif %}
+        {% for part in row.name.split_inclusive('_') %}{{ part }}<wbr />{%
+        endfor %}
       </td>
       {% include "parameter.html" %}
       <td class="muted">{{ row.effect }}</td>
       <td class="muted">{{ row.meaning }}</td>
+      {% if denied.is_none() %} {% include "edit.html" %} {% endif %}
     </tr>
     {% endfor %}
   </tbody>

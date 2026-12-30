@@ -9,7 +9,7 @@ pub(crate) struct Problem {
     pub(crate) code: String,
 }
 
-pub(super) struct Choice {
+pub(crate) struct Choice {
     pub(super) value: String,
     pub(super) label: String,
     pub(super) selected: bool,

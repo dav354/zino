@@ -1,0 +1,39 @@
+<input type="hidden" name="name" value="{{ value.name }}" /> {% if value.arc
+%}<input type="hidden" name="arc" value="on" />{% endif %} {% if let Some(on) =
+field.check() %} {% if on %}<input
+  type="checkbox"
+  name="value"
+  value="on"
+  id="{{ value.id }}-field"
+  aria-describedby="{{ value.described(field) }}"
+  aria-invalid="{{ field.invalid() }}"
+  checked
+/>{% else %}<input
+  type="checkbox"
+  name="value"
+  value="on"
+  id="{{ value.id }}-field"
+  aria-describedby="{{ value.described(field) }}"
+  aria-invalid="{{ field.invalid() }}"
+/>{% endif %} {% else if !field.choices().is_empty() %}
+<select
+  name="value"
+  id="{{ value.id }}-field"
+  aria-describedby="{{ value.described(field) }}"
+  aria-invalid="{{ field.invalid() }}"
+>
+  {% for choice in field.choices() %} {% include "choice.html" %} {% endfor %}
+</select>
+{% else %}
+<input
+  name="value"
+  value="{{ field.value }}"
+  id="{{ value.id }}-field"
+  aria-describedby="{{ value.described(field) }}"
+  aria-invalid="{{ field.invalid() }}"
+  inputmode="{{ field.keys() }}"
+  autocomplete="off"
+  autocapitalize="off"
+  spellcheck="false"
+/>
+{% endif %}

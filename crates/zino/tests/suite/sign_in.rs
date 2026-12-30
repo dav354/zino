@@ -355,7 +355,7 @@ fn controls(page: &str) -> Vec<&str> {
     let starts = [
         r#" action=""#,
         r#"href="/changes/"#,
-        r#"href="/shares/nfs-settings"#,
+        r#"href="/shares/nfs/change"#,
         r#"href="/shares/export"#,
         r#"href="/shares/smb"#,
         r#"href="/shares/add"#,
@@ -441,14 +441,14 @@ async fn every_route_that_changes_something_refuses_a_viewer() {
     // The forms before them too.
     for uri in [
         "/host/change?name=zfs_txg_timeout",
-        "/host/arc",
+        "/host/change?name=zfs_arc_max&arc=on",
         "/schedules/timer?pool=demo-media&work=scrub",
         "/schedules/self-tests?pool=demo-media",
         "/schedules/self-tests?disk=ata-X",
         "/schedules/self-tests",
         "/changes/create?dataset=demo-media",
         "/changes/property?dataset=demo-media&property=atime",
-        "/shares/nfs-settings",
+        "/shares/nfs/change?name=threads",
         "/accounts/change?action=create_account",
     ] {
         let (status, _) = text(&service.router, uri, Some(&vera)).await;

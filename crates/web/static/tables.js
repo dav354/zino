@@ -139,7 +139,9 @@
     const { rows } = document.querySelector(table).tBodies[0];
     let found = 0;
     for (const row of rows) {
-      const text = row.textContent.toLowerCase();
+      const cells = row.querySelectorAll("td:not(.actions)");
+      const texts = [...cells].map((cell) => cell.textContent.toLowerCase());
+      const text = texts.join(" ");
       const all = words.every((word) => text.includes(word));
       row.dataset.found = all;
       found += all;

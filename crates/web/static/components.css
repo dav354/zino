@@ -264,6 +264,74 @@ table + form {
 tr[data-found="false"] {
   display: none;
 }
+/* A value that turns into its field. The field lies over it, so that no row or column moves. */
+.value {
+  position: relative;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.375rem;
+  max-width: 100%;
+}
+.value > form:not(.field) button {
+  height: 1.25rem;
+  padding: 0 0.375rem;
+  border-color: transparent;
+  background: none;
+  color: var(--muted);
+}
+.value > form:not(.field) button:is(:hover, :focus-visible) {
+  border-color: var(--border);
+  color: var(--text);
+}
+.value:has(.field) > :not(.field) {
+  visibility: hidden;
+}
+.value .field {
+  position: absolute;
+  z-index: 2;
+  top: 50%;
+  left: calc(-1 * var(--cell-x));
+  width: max(100% + 2 * var(--cell-x), 11rem);
+  transform: translateY(-50%);
+}
+.value .field label {
+  display: block;
+}
+.value .field :is(input:not([type="checkbox"]), select) {
+  width: 100%;
+  padding-inline: calc(var(--cell-x) - 1px);
+}
+.value .field [aria-invalid="true"] {
+  border-color: var(--error);
+}
+.value .field > div {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  width: max-content;
+  max-width: 20rem;
+  padding: 0.375rem 0.625rem;
+  border: 1px solid var(--border);
+  background: var(--raised);
+  box-shadow: 0 0.25rem 0.75rem rgb(0 0 0 / 25%);
+  white-space: normal;
+}
+.value .field:not(:focus-within, :has([aria-invalid="true"])) > div {
+  display: none;
+}
+.value .field p {
+  margin: 0 0 0.375rem;
+}
+.value .field [role="alert"] {
+  padding: 0.25rem 0.375rem;
+}
+[data-edit] {
+  height: 1.25rem;
+  padding: 0 0.5rem;
+}
+td:has(> [data-edit]) {
+  padding-left: 0;
+}
 .search {
   display: flex;
   align-items: center;
@@ -287,6 +355,12 @@ tr[data-found="false"] {
   [data-parameter] td,
   [data-schedule] td:not(:first-child) {
     overflow-wrap: anywhere;
+  }
+}
+@media (min-width: 48.01rem) and (max-width: 63.99rem) {
+  table:has([data-parameter]) :is(th, th button) {
+    text-align: left;
+    white-space: normal;
   }
 }
 @media (min-width: 48.01rem) and (max-width: 90rem) {
@@ -319,6 +393,9 @@ tr[data-found="false"] {
   [data-section="parameters"] th:nth-child(5) {
     width: 8%;
   }
+  [data-section="parameters"] th:nth-child(7) {
+    width: 4.25rem;
+  }
 }
 @media (min-width: 100rem) {
   /* Only the longest names break. */
@@ -326,7 +403,7 @@ tr[data-found="false"] {
     white-space: nowrap;
   }
   [data-section="parameters"] td:first-child {
-    min-width: 13rem;
+    min-width: 12rem;
   }
   [data-saved] {
     min-width: 18.5rem;

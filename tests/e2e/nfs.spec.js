@@ -204,7 +204,9 @@ test("a client sees exactly the reviewed exports", async ({ browser }) => {
   ]) {
     step(`connect-${version.replace(".", "-")}`);
     await page.goto("/shares");
-    await page.getByRole("link", { name: "Clients of the NFS server" }).click();
+    await page
+      .getByRole("link", { name: "Clients and settings of the NFS server" })
+      .click();
     await expect(server).toContainText("Clients with NFS 3 are not listed.");
     const row = server.locator("tbody tr").filter({ hasText: client });
     await expect(row).toHaveCount(listed ? 1 : 0);
@@ -221,13 +223,18 @@ test("a client sees exactly the reviewed exports", async ({ browser }) => {
 
   // Versions and threads count after the restart, and only if no other file has the last word.
   const settings = async (threads, versions) => {
-    await page.goto("/shares/nfs-settings");
-    await page.locator('[name="threads"]').fill(threads);
+    const save = async (name, fill) => {
+      await page.goto(`/shares/nfs/change?name=${name}`);
+      await fill(page.locator('[name="value"]'));
+      await button(page, "Save in the draft").click();
+    };
     for (const version of ["3", "4.0", "4.1", "4.2"])
-      await page
-        .locator(`[name="vers${version}"]`)
-        .setChecked(versions.includes(version));
-    await button(page, "Preview change").click();
+      await save(`vers${version}`, (field) =>
+        field.setChecked(versions.includes(version)),
+      );
+    await save("threads", (field) => field.fill(threads));
+    if ((await heading(page).textContent()) === "Saved in the draft")
+      await button(page, "Review changes").click();
   };
   step("other-conf");
   await settings("5", ["4.1", "4.2"]);

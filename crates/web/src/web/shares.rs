@@ -409,6 +409,9 @@ async fn run<R: Runner, V: Verifier>(
         Taken::Expired(Pending::Shares(_)) => {
             return review_draft(&app, &session, Some(Problem::Expired)).await;
         }
+        Taken::Expired(Pending::NfsSettings(..)) => {
+            return nfsd::review_draft(&app, &session, Some(Problem::Expired)).await;
+        }
         Taken::Expired(_) => return Err(ask.refuse(Problem::Expired).await),
         Taken::Missing | Taken::Unconfirmed(_) => {
             return Err(ask.refuse(Problem::Missing).await);
@@ -423,10 +426,19 @@ async fn run<R: Runner, V: Verifier>(
             return review_draft(&app, &session, Some(Problem::Changed(None))).await;
         }
     }
+    if let Pending::NfsSettings(_, reviewed) = &pending {
+        let draft = app.nfsd.wanted();
+        if draft.is_empty() {
+            return Err(ask.refuse(Problem::Missing).await);
+        }
+        if draft != *reviewed {
+            return nfsd::review_draft(&app, &session, Some(Problem::Changed(None))).await;
+        }
+    }
     let kind = match &pending {
         Pending::Account(..) => Kind::Accounts,
         Pending::People(_) => Kind::People,
-        Pending::RestartNfs(_) | Pending::NfsSettings(_) => Kind::Nfs,
+        Pending::RestartNfs(_) | Pending::NfsSettings(..) => Kind::Nfs,
         _ => Kind::Shares,
     };
     let result = |heading: String| match kind {
@@ -462,7 +474,7 @@ async fn run<R: Runner, V: Verifier>(
             (None, None) => ("change permissions", names.as_str()),
         },
         Pending::RestartNfs(_) => ("restart NFS server", "nfs-server"),
-        Pending::NfsSettings(_) => ("change NFS server", OWN_NFS_CONF),
+        Pending::NfsSettings(..) => ("change NFS server", OWN_NFS_CONF),
         Pending::Directory(plan, _) => ("change permissions", plan.dataset.name.as_str()),
         Pending::People(plan) => (
             match plan.action {
@@ -496,9 +508,16 @@ async fn run<R: Runner, V: Verifier>(
     }
     let (state, note) = problem::outcome(applied.result.as_ref(), kind, target, app.start());
     operation.finish(state, note);
-    if let (Err(Problem::Changed(None)), Pending::Shares(_)) = (&applied.result, &pending) {
+    if let Err(Problem::Changed(None)) = &applied.result {
         // The new difference belongs to the same draft.
-        return review_draft(&app, &session, Some(Problem::Changed(None))).await;
+        let notice = Some(Problem::Changed(None));
+        match &pending {
+            Pending::Shares(_) => return review_draft(&app, &session, notice).await,
+            Pending::NfsSettings(..) => {
+                return nfsd::review_draft(&app, &session, notice).await;
+            }
+            _ => {}
+        }
     }
     let mut outcome = result(format!("Done: {label}"));
     outcome.step = Some(Step::Result);
@@ -506,6 +525,9 @@ async fn run<R: Runner, V: Verifier>(
         // Whoever still cannot use a share must not learn it from the client.
         let lacking = warn(&app, &mut outcome, &plan.offered(), &BTreeMap::new()).await;
         outcome.warning = (!lacking.is_empty()).then(|| lacking.join(" "));
+    }
+    if let (Ok(()), Pending::NfsSettings(_, done)) = (&applied.result, &pending) {
+        app.nfsd.applied(done);
     }
     if let (Ok(()), Pending::Directory(plan, _)) = (&applied.result, &pending) {
         // What someone chose by hand takes the place of the proposal.
@@ -536,7 +558,7 @@ async fn run<R: Runner, V: Verifier>(
             outcome.state.extend(open);
             "The host offers exactly the reviewed shares.".into()
         }
-        Pending::NfsSettings(_) => "The NFS server runs with the new settings.".into(),
+        Pending::NfsSettings(..) => "The NFS server runs with the new settings.".into(),
         Pending::RestartNfs(_) => "The NFS server is running again.".into(),
         Pending::Account(plan, _) => match plan.after() {
             Some(true) => format!("{} can sign in over SMB.", plan.name),

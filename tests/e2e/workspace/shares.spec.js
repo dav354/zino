@@ -149,22 +149,40 @@ test("the NFS server shows its clients and changes its threads", async ({
   await expect(clients).toHaveCount(2);
   await expect(clients.first()).toContainText("10.20.0.15");
   await expect(server).toContainText("Clients with NFS 3 are not listed.");
-  const threads = server.locator("dd").nth(1);
+  const cell = (name) => server.locator(`#value-${name}`);
+  const threads = cell("threads");
+  const edit = (name) => server.locator(`#value-${name}-edit`);
   await expect(threads).toHaveText("16");
 
   const dialog = page.getByRole("dialog");
-  await page.getByRole("link", { name: "NFS server settings" }).click();
-  for (const version of ["NFS 3", "NFS 4.0", "NFS 4.1", "NFS 4.2"])
-    await dialog.getByLabel(version).uncheck();
-  await dialog.getByRole("button", { name: "Preview change" }).click();
-  await expect(dialog.getByRole("alert")).toHaveText(
+  const draft = page.getByRole("group", { name: "Draft of the NFS server" });
+  const box = async (version) => {
+    const value = cell(`vers${version}`);
+    await edit(`vers${version}`).press("Enter");
+    await expect(value.getByRole("checkbox")).toBeFocused();
+    await page.keyboard.press("Space");
+    await page.keyboard.press("Enter");
+    return value;
+  };
+  for (const version of ["3", "4-0", "4-1"])
+    await expect(await box(version)).toContainText("on → off");
+  await expect((await box("4-2")).getByRole("alert")).toHaveText(
     "Leave at least one version on.",
   );
+  await page.keyboard.press("Escape");
+  await expect(draft).toContainText("3 changes to the NFS server");
+  for (const version of ["3", "4.0", "4.1"])
+    await server
+      .getByRole("button", { name: `Take NFS ${version} out of the draft` })
+      .click();
+  await expect(draft).toHaveCount(0);
+
   const change = async (count) => {
-    await dialog.getByLabel("Threads").fill(count);
-    for (const version of ["NFS 3", "NFS 4.0", "NFS 4.1", "NFS 4.2"])
-      await dialog.getByLabel(version).check();
-    await dialog.getByRole("button", { name: "Preview change" }).click();
+    await edit("threads").click();
+    await cell("threads").getByRole("textbox").fill(count);
+    await page.keyboard.press("Enter");
+    await expect(cell("threads")).toContainText(`→ ${count}`);
+    await draft.getByRole("button", { name: "Review" }).click();
     await expect(dialog.locator("[data-difference]")).toContainText(
       `+ threads=${count}`,
     );
@@ -173,10 +191,10 @@ test("the NFS server shows its clients and changes its threads", async ({
     await expect(dialog.locator("h1")).toHaveText("Done: change NFS server");
     await dialog.getByRole("link", { name: "Close" }).click();
     await expect(threads).toHaveText(count);
+    await expect(draft).toHaveCount(0);
   };
   await change("24");
   // Other tests expect the server as it was.
-  await page.getByRole("link", { name: "NFS server settings" }).click();
   await change("16");
 });
 
