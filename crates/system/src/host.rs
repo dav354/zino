@@ -10,7 +10,7 @@ use std::os::fd::{AsRawFd, BorrowedFd};
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 use std::process::Stdio;
-use std::time::Duration;
+use std::time::{Duration, UNIX_EPOCH};
 
 use rustix::io::Errno;
 use rustix::process::{DumpableBehavior, Pid, Resource, Rlimit, Signal};
@@ -184,6 +184,7 @@ impl Runner for OpenZfs {
             snapshots::Host {
                 sanoid: Path::new(query::SANOID).exists(),
                 config: config.transpose(),
+                changed: written(Path::new(snapshots::CONFIG)),
                 units: units.collect(),
             }
         });
@@ -518,6 +519,14 @@ fn present_file(path: &Path) -> Option<Result<String, ReadError>> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => None,
         Err(error) => Some(Err(unreadable(error))),
     }
+}
+
+/// When a file was written, in seconds.
+fn written(path: &Path) -> Option<u64> {
+    let at = std::fs::metadata(path)
+        .and_then(|found| found.modified())
+        .ok()?;
+    Some(at.duration_since(UNIX_EPOCH).ok()?.as_secs())
 }
 
 fn there(unit: &selftest::UnitFile) -> Option<(&'static str, Result<String, ReadError>)> {

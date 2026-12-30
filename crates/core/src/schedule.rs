@@ -6,14 +6,17 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use futures_util::future::join5;
+use futures_util::{StreamExt, stream};
 use serde::{Serialize, Serializer};
 use serde_json::Value as Json;
 
 use crate::change::in_subtree;
+use crate::dataset;
 use crate::discovery::Discovery;
 use crate::query::{Query, Run, Runner, read_history};
 use crate::task::{self, Entry, Kind, Task};
 use crate::zpool::ReadError;
+use policy::Policies;
 use selftest::{Members, TESTS, Test};
 use timer::{INTERVALS, JOBS, Job};
 
@@ -115,6 +118,10 @@ pub enum State {
     Unproven,
     /// The last date passed without a run, for example while the host was off.
     Late,
+    /// It ran, but a snapshot that was due an hour ago or earlier is not there.
+    Overdue,
+    /// Another dataset has the name of the one that the policy was made for.
+    Replaced,
     /// systemd did not start it, for example on battery power.
     Skipped,
     /// It has never run.
@@ -170,6 +177,9 @@ pub struct Schedules {
     /// Whether Zino can offer self-tests.
     #[serde(skip)]
     pub smartctl: bool,
+    /// Whether Zino can offer snapshots.
+    #[serde(skip)]
+    pub sanoid: bool,
     /// By pool, the GUIDs of the members with a timer of Zino for each of [`selftest::TESTS`].
     #[serde(skip)]
     pub tested: BTreeMap<String, [Vec<String>; 2]>,
@@ -180,8 +190,8 @@ pub struct Schedules {
 #[derive(Debug, Clone)]
 pub struct Present {
     pub pools: Result<BTreeSet<String>, ReadError>,
-    /// `None` if they could not be read.
-    pub datasets: Option<BTreeSet<String>>,
+    /// With their GUIDs; `None` if they could not be read.
+    pub datasets: Option<BTreeMap<String, u64>>,
     /// Pools that cron works on: only healthy ones.
     pub healthy: BTreeSet<String>,
     pub members: Members,
@@ -197,7 +207,8 @@ impl Present {
                 Ok(all) => Ok(all.iter().map(|pool| pool.name.clone()).collect()),
                 Err(error) => Err(*error),
             },
-            datasets: datasets.map(|all| all.keys().cloned().collect()),
+            datasets: datasets
+                .map(|all| all.iter().map(|(name, d)| (name.clone(), d.guid)).collect()),
             healthy: healthy.map(|pool| pool.name.clone()).collect(),
             members: Members::new(found.status.as_ref().map_err(|error| *error)),
         }
@@ -309,6 +320,10 @@ impl Schedules {
                 },
             });
         }
+        self.sort();
+    }
+
+    fn sort(&mut self) {
         let schedules = &mut self.schedules;
         schedules.sort_by(|a, b| (&a.target, a.work).cmp(&(&b.target, b.work)));
     }
@@ -559,6 +574,7 @@ pub async fn observe(runner: &impl Runner, present: &Present, now: u64) -> Sched
         present,
         now,
     );
+    add_snapshots(&mut found, runner, [&units, &times], &history, present, now).await;
     let host = runner.self_tests(present.members.paths()).await;
     found.smartctl = host.smartctl;
     let loaded = text(&units).is_ok_and(|units| units.contains(selftest::PREFIX));
@@ -582,6 +598,117 @@ pub async fn observe(runner: &impl Runner, present: &Present, now: u64) -> Sched
         }
     }
     found
+}
+
+/// As many datasets are read at the same time.
+const AT_ONCE: usize = 4;
+
+/// One row for each policy of Zino.
+async fn add_snapshots(
+    found: &mut Schedules,
+    runner: &impl Runner,
+    [units_run, dates]: [&Run; 2],
+    history: &Result<Vec<Entry>, ReadError>,
+    present: &Present,
+    now: u64,
+) {
+    let host = runner.snapshots().await;
+    found.sanoid = host.sanoid;
+    let config = match &host.config {
+        Ok(Some(text)) => text,
+        Ok(None) => return,
+        Err(error) => {
+            return found.gaps.push(Gap {
+                what: snapshots::CONFIG,
+                error: *error,
+            });
+        }
+    };
+    let shown = text(units_run).map(units).unwrap_or_default();
+    let (triggered, next) = times(dates)
+        .ok()
+        .and_then(|dates| dates.get(snapshots::TIMER).copied())
+        .unwrap_or_default();
+    let timer = shown.get(snapshots::TIMER).filter(|timer| timer.active());
+    let (last, ended) = match timer {
+        Some(timer) => outcome(
+            timer,
+            triggered,
+            shown.get(snapshots::SERVICE),
+            history,
+            now,
+        ),
+        None => (triggered, State::Stopped),
+    };
+    let row = |name: &str, recursive, when, source, state| Schedule {
+        work: Work::Snapshots,
+        target: Target::Dataset {
+            name: name.into(),
+            recursive,
+        },
+        when,
+        source,
+        last,
+        next,
+        state,
+        errors: None,
+        missing: present
+            .datasets
+            .as_ref()
+            .is_some_and(|all| !all.contains_key(name)),
+    };
+    let Some(policies) = Policies::read(config) else {
+        // Changed by hand, so sanoid still follows it, but it is no longer Zino's.
+        let files = runner.schedule_files().await;
+        let defaults = files
+            .get(SANOID_DEFAULTS)
+            .and_then(|text| text.as_deref().ok());
+        found.schedules.extend(
+            sanoid::policies(config, defaults)
+                .into_iter()
+                .map(|policy| {
+                    let when = policy.rule.as_ref().map(sanoid::Rule::describe);
+                    let when = when.unwrap_or_else(|| format!("as {} says", snapshots::CONFIG));
+                    let state = match ended {
+                        State::Failed | State::Skipped | State::Running | State::Stopped => ended,
+                        _ => State::NoProof,
+                    };
+                    let source = Source::File(snapshots::CONFIG);
+                    row(&policy.dataset, policy.recursive, when, source, state)
+                }),
+        );
+        return found.sort();
+    };
+    let known = |name: &str| present.datasets.as_ref().and_then(|all| all.get(name));
+    let states = policies
+        .iter()
+        .map(async |(name, policy)| match (ended, known(name)) {
+            (State::Failed | State::Skipped | State::Stopped, _) => ended,
+            (_, Some(guid)) if *guid != policy.guid => State::Replaced,
+            // One command takes the snapshots of a whole subtree, so the dataset speaks for all.
+            (_, Some(_)) => {
+                let run = runner.run(Query::Snapshots(name.into())).await;
+                match dataset::snapshot_times(run.capture(), name, false) {
+                    Ok(times) => {
+                        let times = times.iter().map(|(name, at)| (name.as_str(), *at));
+                        snapshots::proven(&policy.keep, times, host.changed, last, now)
+                    }
+                    Err(_) => State::NoProof,
+                }
+            }
+            (_, None) => State::NoProof,
+        });
+    // Collected first, or the compiler cannot send the future to another thread.
+    let states: Vec<_> = states.collect();
+    let states: Vec<_> = stream::iter(states).buffered(AT_ONCE).collect().await;
+    for ((name, policy), state) in policies.iter().zip(states) {
+        let when = format!("keeps {}", policy.keep.words());
+        let source = Source::Timer(snapshots::TIMER.into());
+        found
+            .schedules
+            .push(row(name, Some(policy.recursive), when, source, state));
+    }
+    found.sort();
 }
 
 fn schedules(
@@ -725,7 +852,7 @@ fn schedules(
             let datasets = present.datasets.as_ref();
             list.push(Schedule {
                 work,
-                missing: datasets.is_some_and(|all| !all.contains(&policy.dataset)),
+                missing: datasets.is_some_and(|all| !all.contains_key(&policy.dataset)),
                 target: Target::Dataset {
                     name: policy.dataset,
                     recursive: policy.recursive,

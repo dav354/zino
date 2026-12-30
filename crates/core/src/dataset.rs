@@ -361,6 +361,20 @@ fn sized_snapshots(
     })
 }
 
+/// The same in seconds since the epoch.
+pub(crate) fn snapshot_times(
+    capture: Capture<'_>,
+    root: &str,
+    recursive: bool,
+) -> Result<BTreeMap<String, u64>, ReadError> {
+    let seconds = |at: SystemTime| at.duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
+    let all = snapshots(capture, root, recursive)?;
+    Ok(all
+        .into_iter()
+        .map(|(name, at)| (name, seconds(at)))
+        .collect())
+}
+
 pub fn snapshot_guids(
     capture: Capture<'_>,
     dataset: &str,

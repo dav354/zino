@@ -368,6 +368,7 @@ impl Query {
                 "zfs-trim@*.service",
                 "zino-selftest-*.service",
                 "sanoid.service",
+                "zino-snapshots.service",
                 "cron.service",
                 "smartmontools.service",
             ],

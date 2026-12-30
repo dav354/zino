@@ -9,6 +9,8 @@ use zino_core::schedule::snapshots::{Host, SERVICE, TIMER, UNITS};
 pub struct Snapshots {
     pub missing: bool,
     pub config: Option<String>,
+    /// When the policies were written.
+    pub changed: Option<u64>,
     pub files: BTreeMap<&'static str, String>,
     /// What systemd read last.
     pub loaded: BTreeMap<&'static str, String>,
@@ -32,6 +34,7 @@ impl Snapshots {
         Host {
             sanoid: !self.missing,
             config: Ok(self.config.clone()),
+            changed: self.changed,
             units: units
                 .map(|(name, text)| (*name, Ok(text.clone())))
                 .collect(),

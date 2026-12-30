@@ -7,8 +7,10 @@ use serde::{Deserialize, Serialize};
 
 use super::policy::{self, KINDS, Policies, Policy, Retention};
 use super::selftest::{FileState, UnitFile};
-use super::{text, units};
-use crate::query::{Query, Run, SYSTEMCTL};
+use super::{DAY, State as Ended, text, units};
+use crate::dataset;
+use crate::format::civil;
+use crate::query::{Query, Run, Runner, SYSTEMCTL};
 use crate::zpool::ReadError;
 
 /// Zino's own file. The one of the operator lies a directory higher.
@@ -37,6 +39,8 @@ pub struct Host {
     pub sanoid: bool,
     /// The text of [`CONFIG`], or `None` if there is no such file.
     pub config: Result<Option<String>, ReadError>,
+    /// When it was written, in seconds.
+    pub changed: Option<u64>,
     /// By name, those of [`UNITS`] that exist.
     pub units: BTreeMap<&'static str, Result<String, ReadError>>,
 }
@@ -46,6 +50,7 @@ impl Host {
         Self {
             sanoid: false,
             config: Ok(None),
+            changed: None,
             units: BTreeMap::new(),
         }
     }
@@ -275,6 +280,61 @@ impl SnapshotPlan {
 /// The query for [`Readings::units`].
 pub const QUERY: Query = Query::SnapshotUnits;
 
+const HOUR: u64 = 60 * 60;
+
+/// When sanoid last wanted a snapshot of this kind, by the preferred times in its defaults: on the
+/// hour, at 23:59, on Monday at 23:30, and on the first day of the month and of the year. In UTC.
+fn due(kind: usize, now: u64) -> u64 {
+    let every = |interval: u64, offset: u64| {
+        let since = now.saturating_sub(offset);
+        since - since % interval + offset
+    };
+    let month = |day: u64| day - (civil(day).2 as u64 - 1);
+    match kind {
+        0 => every(HOUR, 0),
+        1 => every(DAY, DAY - 60),
+        // The first day of 1970 was a Thursday.
+        2 => every(7 * DAY, 4 * DAY + 23 * HOUR + 30 * 60),
+        3 => month(now / DAY) * DAY,
+        _ => {
+            let mut first = month(now / DAY);
+            while civil(first).1 != 1 {
+                first = month(first - 1);
+            }
+            first * DAY
+        }
+    }
+}
+
+/// What the snapshots of a dataset, by name and time, say about its policy. sanoid itself reports
+/// success even if a snapshot failed. `last` is the last run, `changed` the time of the policies.
+pub(super) fn proven<'a>(
+    keep: &Retention,
+    snapshots: impl IntoIterator<Item = (&'a str, u64)>,
+    changed: Option<u64>,
+    last: Option<u64>,
+    now: u64,
+) -> Ended {
+    let mut newest = [None; 5];
+    for (name, created) in snapshots {
+        if let Some(kind) = name.split_once('@').and_then(|(_, name)| kind(name)) {
+            newest[kind] = newest[kind].max(Some(created));
+        }
+    }
+    // The timer runs four times an hour, so by then one of its runs should have worked.
+    let then = now.saturating_sub(HOUR);
+    let counts = <[u32; 5]>::from(*keep);
+    let wanted = (0..KINDS.len()).filter(|kind| counts[*kind] > 0);
+    let late = wanted.map(|kind| (due(kind, then), newest[kind]));
+    let oldest = late.filter(|(due, newest)| newest.is_none_or(|at| at < *due));
+    match oldest.map(|(due, _)| due).min() {
+        None => Ended::Succeeded,
+        Some(_) if changed.is_some_and(|at| at > then) => Ended::Waiting,
+        Some(due) if last.is_none_or(|last| last < due) => Ended::Late,
+        Some(_) => Ended::Overdue,
+    }
+}
+
 /// A snapshot that a policy covers by its name.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Named {
@@ -283,6 +343,44 @@ pub struct Named {
     pub created: u64,
     /// The next run deletes it, unless a hold or a clone keeps it.
     pub doomed: bool,
+    pub holds: u64,
+    pub clones: Vec<String>,
+}
+
+impl Named {
+    pub fn kept(&self) -> bool {
+        self.holds > 0 || !self.clones.is_empty()
+    }
+}
+
+/// Every snapshot of `name`, or of everything below it as well, that counts for sanoid.
+pub async fn existing(
+    runner: &impl Runner,
+    name: &str,
+    recursive: bool,
+    keep: &Retention,
+    now: u64,
+) -> Result<Vec<Named>, ReadError> {
+    let list = match recursive {
+        true => Query::SnapshotTree(name.into()),
+        false => Query::Snapshots(name.into()),
+    };
+    let state = Query::SnapshotState {
+        anchor: name.into(),
+        recursive,
+    };
+    let (list, state) = futures_util::future::join(runner.run(list), runner.run(state)).await;
+    let times = dataset::snapshot_times(list.capture(), name, recursive)?;
+    let mut state = dataset::snapshot_state(state.capture(), name, recursive)?;
+    let times = times.iter().map(|(name, at)| (name.as_str(), *at));
+    let mut covered = covered(times, keep, now);
+    for snapshot in &mut covered {
+        // One that came or went in between has nothing that keeps it.
+        if let Some(state) = state.remove(&snapshot.name) {
+            (snapshot.holds, snapshot.clones) = (state.deps.holds, state.deps.clones);
+        }
+    }
+    Ok(covered)
 }
 
 /// The kind that sanoid reads from the name of a snapshot, whoever made it.
@@ -323,6 +421,8 @@ pub fn covered<'a>(
                 name: name.into(),
                 created,
                 doomed,
+                holds: 0,
+                clones: Vec::new(),
             });
         }
     }
@@ -362,6 +462,7 @@ mod tests {
             host: Host {
                 sanoid: true,
                 config: Ok(there.then(|| all.text())),
+                changed: None,
                 units: files
                     .map(|unit| (unit.name, Ok(unit.texts[0].to_owned())))
                     .collect(),
@@ -487,6 +588,61 @@ mod tests {
         );
         let overlap = policy::Refused::Overlap("tank/a".into());
         assert_eq!(refused("tank/a/b"), Err(Refused::Policy(overlap)));
+    }
+
+    #[test]
+    fn each_kind_is_due_when_sanoid_wants_it() {
+        // Thu 2026-12-31 12:34:56 UTC
+        let now = 1_798_720_496;
+        let at = |kind| {
+            crate::format::rfc3339(
+                std::time::UNIX_EPOCH + std::time::Duration::from_secs(due(kind, now)),
+            )
+        };
+        assert_eq!(at(0), "2026-12-31T12:00:00Z");
+        assert_eq!(at(1), "2026-12-30T23:59:00Z");
+        assert_eq!(at(2), "2026-12-28T23:30:00Z");
+        assert_eq!(at(3), "2026-12-01T00:00:00Z");
+        assert_eq!(at(4), "2026-01-01T00:00:00Z");
+        // Exactly then it is due.
+        for kind in 0..KINDS.len() {
+            assert_eq!(due(kind, due(kind, now)), due(kind, now), "{kind}");
+            assert!(due(kind, due(kind, now) - 1) < due(kind, now), "{kind}");
+        }
+    }
+
+    #[test]
+    fn only_a_young_snapshot_of_each_kind_proves_a_policy() {
+        // Ten minutes past an hour, long after the policy was set.
+        let now = 20_000 * DAY + 5 * HOUR + 600;
+        let keep = "24h 7d".parse().unwrap();
+        let hourly = |ago: u64| ("tank@autosnap_a_hourly", now - ago);
+        let daily = |ago: u64| ("tank@autosnap_a_daily", now - ago);
+        let state = |snapshots: &[(&str, u64)], changed: u64, last: u64| {
+            let snapshots = snapshots.iter().copied();
+            proven(&keep, snapshots, Some(now - changed), Some(now - last), now)
+        };
+        let old = 9 * DAY;
+        let good = [hourly(600), daily(5 * HOUR)];
+        assert_eq!(state(&good, old, 60), Ended::Succeeded);
+        // The last hourly one is missing for ten minutes, then for more than an hour.
+        assert_eq!(
+            state(&[hourly(HOUR + 600), daily(5 * HOUR)], old, 60),
+            Ended::Succeeded
+        );
+        let gap = [hourly(2 * HOUR + 600), daily(5 * HOUR)];
+        assert_eq!(state(&gap, old, 60), Ended::Overdue);
+        assert_eq!(state(&[hourly(600)], old, 60), Ended::Overdue);
+        // The host was off, or the policy is new.
+        assert_eq!(state(&gap, old, 9 * HOUR), Ended::Late);
+        assert_eq!(proven(&keep, gap, Some(1), None, now), Ended::Late);
+        assert_eq!(state(&[], HOUR - 1, 60), Ended::Waiting);
+        assert_eq!(state(&[], HOUR, 60), Ended::Overdue);
+        // Other names prove nothing.
+        assert_eq!(
+            state(&[("tank@daily", now), hourly(0)], old, 60),
+            Ended::Overdue
+        );
     }
 
     #[test]

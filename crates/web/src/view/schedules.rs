@@ -70,6 +70,16 @@ pub(crate) fn verdict(schedule: &Schedule) -> Verdict {
         State::FoundErrors => ("", "bad", ""),
         State::Unproven => ("unknown", "muted", "nothing tells how the last run ended"),
         State::Late => ("late", "warn", "the last date passed without a run"),
+        State::Overdue => (
+            "failed",
+            "bad",
+            "a snapshot that was due is missing; the journal of zino-snapshots.service says why",
+        ),
+        State::Replaced => (
+            "other dataset",
+            "warn",
+            "another dataset has this name now, and the policy applies to it",
+        ),
         State::Skipped => ("skipped", "warn", "systemd did not start it"),
         State::Waiting => ("not run yet", "muted", ""),
         State::Stopped => ("stopped", "bad", "the timer is enabled but does not run"),
