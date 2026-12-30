@@ -50,22 +50,22 @@ An administrator SHALL be able to mark a missing pool as not always here, or to 
 
 ### Requirement: Muted warnings
 
-An administrator SHALL be able to mute one line of the list for 1, 7, 30 or 90 days, with an optional reason. The dashboard SHALL say how many are muted and show each with its end, reason and who muted it. A muted line SHALL NOT hide another problem of the same thing.
+An administrator SHALL be able to mute a warning of the list for 1, 7, 30 or 90 days, with an optional reason. The dashboard SHALL say how many are muted and show each with its end, reason and who muted it, and the operator SHALL be able to end it early. A muted warning SHALL NOT hide another or a worse problem of the same thing. Failed readings cannot be muted, and a missing pool has its own two ways.
 
 #### Scenario: Worse than before
 
-- **WHEN** the SMART findings of a disk are muted and its pool becomes degraded
-- **THEN** the list shows the degraded pool
+- **WHEN** a warning is muted and then another disk of the pool fails, SMART names one more finding, the pool passes 90 or 95 percent, or another parameter waits for a restart
+- **THEN** the list warns again
 
 #### Scenario: Time is up
 
 - **WHEN** the end passes and the problem is still there
 - **THEN** the line is back in the list
 
-#### Scenario: Solved meanwhile
+#### Scenario: The same problem again
 
-- **WHEN** the problem goes away and appears again before the end
-- **THEN** the line is back in the list, because it is a new problem
+- **WHEN** a muted problem goes away and the same one returns before the end
+- **THEN** it stays muted, for example a share whose dataset is locked after every restart
 
 ### Requirement: Memory without authority
 

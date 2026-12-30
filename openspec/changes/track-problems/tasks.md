@@ -16,8 +16,8 @@ One pull request per section.
 
 ## 3. Mute
 
-- [ ] 3.1 Give each line of the list a stable identity, then mute, end and show it.
-- [ ] 3.2 Browser test with keyboard and without scripts.
+- [x] 3.1 Give each line of the list a stable identity, then mute, end and show it.
+- [x] 3.2 Browser test with keyboard and without scripts.
 
 ## 4. Finish
 
