@@ -11,6 +11,9 @@
   --warning: light-dark(#8a5300, #f2b95c);
   --error: light-dark(#b3261e, #ff8a80);
 
+  /* Behind black text, where the light role would be brown. */
+  --warning-fill: #f2b95c;
+
   /* Derived surfaces follow every palette. Raised holds text, sunken frames it. */
   --raised: color-mix(in srgb, var(--surface) 95%, var(--text));
   --sunken: color-mix(in srgb, var(--surface) 97.5%, var(--text));
@@ -52,6 +55,9 @@
   color-scheme: dark;
 }
 /* Named palettes with their original colors; see ADR 0021. */
+:root[data-theme]:not([data-theme="light"], [data-theme="dark"]) {
+  --warning-fill: var(--warning);
+}
 :root[data-theme="nord"] {
   color-scheme: dark;
   --surface: #2e3440;

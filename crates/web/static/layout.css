@@ -146,6 +146,16 @@ main {
   background: none;
   font-weight: 600;
 }
+/* Black or white, whichever contrasts more; both meet 4.5:1 at this lightness. */
+#panel-attention a {
+  --state: var(--warning-fill);
+  padding: 0 0.5rem;
+  background: var(--state);
+  color: lab(from var(--state) calc((49.5 - l) * 1000) 0 0);
+}
+#panel-attention .error {
+  --state: var(--error);
+}
 .panel-bar .stream {
   margin-left: auto;
   color: var(--muted);

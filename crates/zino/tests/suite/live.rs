@@ -47,8 +47,9 @@ fn recorder(status: Run) -> Arc<Recorder> {
     Arc::new(recorder)
 }
 
-/// An open event stream, read one SSE message at a time.
-struct Stream(Body);
+/// An open event stream, read one SSE message at a time, and how often it said meanwhile that
+/// what needs attention changed.
+struct Stream(Body, usize);
 
 #[derive(Debug)]
 struct Message {
@@ -71,13 +72,12 @@ impl Stream {
         let reply = router.clone().oneshot(req).await.unwrap();
         assert_eq!(reply.status(), StatusCode::OK);
         assert_eq!(reply.headers()[header::CONTENT_TYPE], "text/event-stream");
-        Self(reply.into_body())
+        Self(reply.into_body(), 0)
     }
 
     /// The next message, `None` for a comment or the end of the stream.
     async fn next(&mut self) -> Option<Message> {
-        let frame = self.0.frame().await?.unwrap();
-        let text = String::from_utf8(frame.into_data().unwrap().to_vec()).unwrap();
+        let text = self.text().await?;
         if text.starts_with(':') {
             return None;
         }
@@ -93,8 +93,20 @@ impl Stream {
         })
     }
 
+    /// The next frame that is about tasks or keeps the connection alive.
+    async fn text(&mut self) -> Option<String> {
+        loop {
+            let frame = self.0.frame().await?.unwrap();
+            let text = String::from_utf8(frame.into_data().unwrap().to_vec()).unwrap();
+            match text.contains("event: attention\n") {
+                true => self.1 += 1,
+                false => return Some(text),
+            }
+        }
+    }
+
     async fn ended(&mut self) -> bool {
-        self.0.frame().await.is_none()
+        self.text().await.is_none()
     }
 }
 
@@ -206,7 +218,10 @@ async fn history_is_denied_without_the_journal_group() {
     assert!(page.contains("systemd-journal group"));
     let (_, list) = text(&router, "/tasks?events=read", Some(&cookie)).await;
     assert!(list.contains("systemd-journal group"), "{list}");
-    assert!(list.contains(r#"data-state="completed""#), "{list}");
+    assert!(
+        list.contains("No scrub, resilver or TRIM observed."),
+        "{list}"
+    );
     // Live tasks do not depend on the journal.
     let (_, tasks) = text(&router, "/api/v1/tasks", Some(&cookie)).await;
     assert!(tasks.contains("\"error\":null"));
@@ -420,6 +435,77 @@ async fn sampling_runs_only_while_someone_listens() {
     let stopped = statuses();
     tokio::time::sleep(live::IDLE * 3).await;
     assert_eq!(statuses(), stopped, "sampling stops without subscribers");
+}
+
+#[tokio::test(start_paused = true)]
+async fn one_count_of_what_needs_attention_serves_every_open_page() {
+    let recorder = recorder(stage("idle"));
+    let router = router(app(recorder.clone()));
+    let cookie = session(&router).await;
+    let bar = async |path: &str| {
+        let (_, page) = text(&router, path, Some(&cookie)).await;
+        let bar = page.split("id=\"panel-attention\"").nth(1).unwrap();
+        let bar = bar.split("</span").next().unwrap();
+        let link = bar.split_once("<a").map(|(_, link)| link);
+        link.map(|link| {
+            link.split('>')
+                .nth(1)
+                .unwrap()
+                .split('<')
+                .next()
+                .unwrap()
+                .to_owned()
+        })
+    };
+    // No page waits for the count, and without an open page nobody asks.
+    assert_eq!(bar("/host").await, None);
+    let readings = || {
+        let calls = recorder.calls();
+        calls
+            .iter()
+            .filter(|query| **query == Query::ScheduleUnits)
+            .count()
+    };
+    let before = readings();
+    let mut streams = Vec::new();
+    for _ in 0..3 {
+        streams.push(Stream::open(&router, Some(&cookie), None).await);
+    }
+    tokio::time::sleep(live::IDLE * 3).await;
+    assert_eq!(readings(), before + 1, "once for three pages");
+    let shown = bar("/pools/tank").await;
+    assert!(shown.is_some());
+    // The dashboard counts what it lists.
+    let (_, page) = text(&router, "/", Some(&cookie)).await;
+    let list = page.split("id=\"attention\"").nth(1).unwrap();
+    let listed = list
+        .split("</section")
+        .next()
+        .unwrap()
+        .matches("<li")
+        .count();
+    let counts = shown.clone().unwrap();
+    let counts = counts
+        .split(", ")
+        .map(|n| n.split(' ').next().unwrap().parse::<usize>().unwrap());
+    assert_eq!(counts.sum::<usize>(), listed, "{page}");
+    assert_eq!(bar("/pools/tank").await, shown);
+    // The first page heard of it once; the others may have come with it.
+    for (page, stream) in streams.iter_mut().enumerate() {
+        while stream
+            .text()
+            .await
+            .is_some_and(|text| !text.starts_with(':'))
+        {}
+        assert!(
+            stream.1 == 1 || page > 0 && stream.1 == 0,
+            "{page}: {}",
+            stream.1
+        );
+    }
+    drop(streams);
+    tokio::time::sleep(live::IDLE * 60).await;
+    assert_eq!(bar("/pools/tank").await, None, "too old to say");
 }
 
 #[tokio::test(start_paused = true)]

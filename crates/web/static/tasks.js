@@ -102,7 +102,9 @@
     loadEvents();
   };
   // The whole bar folds the panel; its heading is the button for the keyboard.
-  panel.querySelector(".panel-bar").addEventListener("click", togglePanel);
+  panel.querySelector(".panel-bar").addEventListener("click", (event) => {
+    if (!event.target.closest("a")) togglePanel();
+  });
 
   // The server renders the rows. One request runs at a time, and a change meanwhile repeats it.
   let source = null;
@@ -122,7 +124,12 @@
         const html = await reply.text();
         const news = new DOMParser().parseFromString(html, "text/html");
         const focused = document.activeElement?.id;
-        for (const id of ["panel-summary", "panel-journal", "task-list"]) {
+        for (const id of [
+          "panel-summary",
+          "panel-attention",
+          "panel-journal",
+          "task-list",
+        ]) {
           const part = news.getElementById(id);
           const text = part.innerHTML;
           // A status that is written again is read out again.
@@ -180,7 +187,14 @@
   const connect = () => {
     source = new EventSource("/api/v1/events");
     source.addEventListener("open", () => say("Live."));
-    for (const name of ["snapshot", "task", "operation", "removed", "status"]) {
+    for (const name of [
+      "snapshot",
+      "task",
+      "operation",
+      "removed",
+      "status",
+      "attention",
+    ]) {
       source.addEventListener(name, refresh);
     }
     source.addEventListener("error", () => {

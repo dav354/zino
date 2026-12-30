@@ -1,14 +1,13 @@
 //! The dashboard: the host, what needs attention and the pools.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Arc;
 use std::time::SystemTime;
 
 use askama::Template;
 use axum::http::StatusCode;
 use axum::response::Response;
 
-use super::attention::{self, Problem, Sources};
+use super::attention::{Count, List, Problem, Trouble};
 use super::nav::{Branch, State, health, nav};
 use super::panel::SCANS;
 use super::pool::{Disks, Heat, Names, collect_leaves, names};
@@ -16,6 +15,7 @@ use super::{Frame, href, page, reading, redundancy};
 use crate::messages::explain;
 use zino_core::discovery::{Discovery, Topology, Vdev};
 use zino_core::format::{ago, duration, iec, plural, unix};
+use zino_core::redundancy::Redundancy;
 use zino_core::task::{self};
 use zino_core::zpool::{PoolSummary, ReadError};
 use zino_system::host::About;
@@ -49,16 +49,26 @@ pub(super) fn checkpoint_text(checkpoint: &task::Checkpoint, now: SystemTime) ->
 /// What needs attention in each pool, in the order of the list.
 pub(super) fn problems(
     found: &Discovery,
-    rows: &[Row],
     facts: &BTreeMap<String, task::Facts>,
     disks: &Disks,
 ) -> Vec<Problem> {
+    let pools = reading(&found.pools, &found.stale.pools).data;
     let status = reading(&found.status, &found.stale.status).data;
     let mut problems = Vec::new();
-    for row in rows {
+    for row in pools.into_iter().flatten().map(|pool| row(pool, status)) {
         if row.health != "ONLINE" {
             let root = status.and_then(|s| s.pools.get(&row.name));
+            let failed = |state: &str| health(state) == "bad";
+            let hurt = |root: &Vdev| {
+                let mut disks = BTreeMap::new();
+                collect_leaves(root, &mut disks);
+                Redundancy::of_pool(root).is_some_and(Redundancy::reduced)
+                    || disks.values().any(|disk| failed(&disk.state))
+            };
             problems.push(Problem {
+                trouble: Trouble::Pool {
+                    hurt: failed(&row.health) || root.is_some_and(hurt),
+                },
                 title: format!("{} is {}", row.name, row.health),
                 text: root.map_or(String::new(), |root| trouble(root, &names(root, disks))),
                 href: row.href.clone(),
@@ -68,6 +78,7 @@ pub(super) fn problems(
         let facts = facts.get(&row.name);
         if facts.is_some_and(|f| f.damaged) {
             problems.push(Problem {
+                trouble: Trouble::Damage,
                 title: format!("{} has data errors", row.name),
                 text: "Some files or metadata could not be read. zpool status -v lists them."
                     .into(),
@@ -77,6 +88,7 @@ pub(super) fn problems(
         }
         if let Some(checkpoint) = facts.and_then(|f| f.checkpoint.as_ref()) {
             problems.push(Problem {
+                trouble: Trouble::Checkpoint,
                 title: format!("{} has a checkpoint", row.name),
                 text: checkpoint_text(checkpoint, found.observed_at),
                 href: row.href.clone(),
@@ -85,6 +97,7 @@ pub(super) fn problems(
         }
         if row.full {
             problems.push(Problem {
+                trouble: Trouble::Space,
                 title: format!("{} is {} % full", row.name, row.percent),
                 text: format!("{} free. Writes get slower as the pool fills up.", row.free),
                 href: row.href.clone(),
@@ -236,11 +249,8 @@ struct Dashboard<'a> {
     rows: Vec<Row>,
     note: Option<String>,
     stale: bool,
-    checks: Vec<(String, Check)>,
     not_installed: bool,
-    problems: Vec<Problem>,
-    /// What could not be read, so that nobody takes its silence for health.
-    unread: Vec<String>,
+    list: List,
     /// How many disks SMART speaks against, as this page knows it.
     findings: usize,
     /// When the page asks for itself again.
@@ -249,21 +259,22 @@ struct Dashboard<'a> {
 
 impl Dashboard<'_> {
     fn quiet(&self) -> bool {
-        self.checks.is_empty() && self.problems.is_empty() && self.unread.is_empty()
+        self.list.count() == Count::default() && !self.list.waiting
     }
 }
 
 /// Neither tool is there, so every reading fails for the same reason.
-fn not_installed(found: &Discovery) -> bool {
+pub(super) fn not_installed(found: &Discovery) -> bool {
     let missing = Some(ReadError::Unavailable);
     found.versions.userland.as_ref().err().copied() == missing
         && found.pools.as_ref().err().copied() == missing
 }
 
 /// Failed probes, with those that failed for the same reason in one line.
-fn failures(checks: Vec<Check>) -> Vec<(String, Check)> {
+pub(super) fn failures(checks: Vec<Check>) -> Vec<(String, Check)> {
     let mut failures: Vec<(String, Check)> = Vec::new();
     for check in checks {
+        // The pool list has its own note above the table.
         if check.state == "ok" || check.label == "Pool list" {
             continue;
         }
@@ -331,10 +342,8 @@ pub(super) fn checks(found: &Discovery) -> Vec<Check> {
 pub(crate) fn dashboard(
     found: &Discovery,
     frame: Frame<'_>,
-    facts: &BTreeMap<String, task::Facts>,
-    disks_of: &Disks,
+    list: List,
     heat: &Heat,
-    sources: Option<&Arc<Sources>>,
     host: About,
 ) -> Response {
     let pools = reading(&found.pools, &found.stale.pools);
@@ -362,40 +371,20 @@ pub(crate) fn dashboard(
             Err(none) => row.scan = none.into(),
         }
     }
-    let mut problems = problems(found, &rows, facts, disks_of);
-    let mut unread = Vec::new();
-    for (pool, root) in topology.into_iter().flat_map(|t| &t.pools) {
-        problems.extend(attention::disks(pool, root, disks_of, heat));
-        unread.extend(attention::unread(pool, root, disks_of, heat));
-    }
-    if heat.silent {
-        unread.push(
-            "Could not read the SMART values of the disks: the helper does not answer.".into(),
-        );
-    }
-    let not_installed = not_installed(found);
-    if !not_installed {
-        let (more, notes) = attention::problems(found, sources);
-        problems.extend(more);
-        unread.extend(notes);
-    }
     let page_data = Dashboard {
         nav: nav(found, None, false),
         about: about(host, found),
         reading: heat.reading,
-        problems,
-        unread,
         findings: heat.findings.len(),
-        again: match sources {
-            Some(_) => "refresh",
-            None => "refresh, load delay:2s",
+        again: match list.waiting {
+            false => "refresh",
+            true => "refresh, load delay:2s",
         },
         rows,
         note: pools.note("pools"),
         stale: pools.since.is_some(),
-        // The pool list has its own note above the table.
-        checks: failures(checks(found)),
-        not_installed,
+        not_installed: not_installed(found),
+        list,
         frame,
     };
     page(StatusCode::OK, &page_data)

@@ -6,7 +6,7 @@ use askama::Template;
 use axum::http::StatusCode;
 use axum::response::Response;
 
-use super::attention::Problem;
+use super::attention::{Problem, Trouble};
 use super::calendar::{Runs, TimeField, WHEN};
 use super::dataset::Action;
 use super::field;
@@ -200,6 +200,9 @@ pub(super) fn problems(found: &Schedules) -> Vec<Problem> {
             reason => format!(" ({reason})"),
         };
         Problem {
+            trouble: Trouble::Schedule {
+                failed: row.class == "bad",
+            },
             title: format!("{} of {}: {}{reason}", row.work, row.target, row.state),
             text: effect.into(),
             href: "/schedules".into(),

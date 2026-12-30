@@ -13,6 +13,7 @@ use super::{App, ValidForm, Verifier, Visit, datasets, shape, sign_in, token, un
 use crate::locked;
 use crate::messages::problem;
 use crate::preview;
+use crate::view::attention::List;
 use crate::view::dataset::Tab;
 use crate::view::panel::NEWEST;
 use crate::view::{self, Frame};
@@ -59,16 +60,14 @@ async fn live_page<R: Runner, V: Verifier>(
             let troubled = pools.filter(|root| root.state != "ONLINE" || heat.names(root));
             let disks = app.disks(troubled.flat_map(view::pool::paths).collect());
             let (disks, sources) = future::join(disks, app.sources(&found)).await;
-            let frame = frame("Pools".into());
-            view::dashboard(
-                &found,
-                frame,
-                &app.hub.facts(),
-                &disks,
-                &heat,
-                sources.as_ref(),
-                About::read(),
-            )
+            let facts = app.hub.facts();
+            let list = List::new(&found, &facts, &disks, &heat, sources.as_ref());
+            let mut frame = frame("Pools".into());
+            // Until the other sources answer, the last count says more.
+            if sources.is_some() {
+                frame.panel.attention = app.attended(&list);
+            }
+            view::dashboard(&found, frame, list, &heat, About::read())
         }
         Target::Settings => view::settings::settings(&found, frame("Settings".into())),
         Target::Shares => {

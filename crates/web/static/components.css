@@ -1297,7 +1297,7 @@ dialog::backdrop {
 .problem a {
   margin-left: auto;
 }
-.problem[data-check="error"] {
+.problem[data-severity="error"] {
   background: color-mix(in srgb, var(--error) 12%, var(--surface));
 }
 .problem[data-unread] {

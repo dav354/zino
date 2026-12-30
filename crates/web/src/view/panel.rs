@@ -8,6 +8,7 @@ use askama::Template;
 use axum::http::StatusCode;
 use axum::response::Response;
 
+use super::attention::Count;
 use super::{Control, Moment, page, unreadable};
 use crate::messages::describe;
 use zino_core::format::{ago, duration, iec, plural, unix};
@@ -22,6 +23,8 @@ pub(crate) struct Panel {
     pub(super) writes: bool,
     /// What the folded panel still says.
     pub(super) summary: String,
+    /// How many entries the dashboard lists.
+    pub(crate) attention: Count,
     /// The pools whose work is unknown now; `None` for all of them.
     unread: Option<Vec<String>>,
     /// What the journal adds, newest first.
@@ -373,6 +376,7 @@ impl Panel {
             events: Vec::new(),
             journal: String::new(),
             id: "task-list",
+            attention: Count::default(),
             note: match error {
                 // The dashboard already explains this.
                 Some(ReadError::Unavailable) => Some("No tasks without OpenZFS.".into()),

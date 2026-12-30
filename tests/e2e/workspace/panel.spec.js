@@ -337,3 +337,26 @@ test("a slow journal delays neither the page nor the tasks", async ({
   await expect(page.locator("#task-list [data-source]")).toHaveCount(4);
   await expect(note).toContainText("Events of the journal, read");
 });
+
+test("the folded bar says on every page what needs attention", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const listed = page.locator("#attention + ul > li");
+  await expect(listed.filter({ hasText: "SMART findings" })).toHaveCount(1);
+  const errors = listed.locator("xpath=self::*[@data-severity='error']");
+  await expect(errors).toHaveCount(2);
+  const all = await listed.count();
+  const text = `2 errors, ${all - 2} warnings`;
+  await page.goto("/shares");
+  await toggle(page).click();
+  await expect(page.locator("#panel-body")).toBeHidden();
+  const link = page.locator("#panel-attention a");
+  await expect(link).toHaveText(text);
+  await expect(link).toHaveClass("error");
+  // The link leads to the list and does not unfold the panel.
+  await link.click();
+  await expect(page).toHaveURL(/\/#attention$/);
+  await expect(page.locator("#attention")).toBeInViewport();
+  await expect(page.locator("#panel-body")).toBeHidden();
+});

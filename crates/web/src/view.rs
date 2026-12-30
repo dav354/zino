@@ -159,7 +159,7 @@ pub(crate) struct Frame<'a> {
     observed: Moment,
     path: String,
     title: String,
-    panel: Panel,
+    pub(crate) panel: Panel,
     /// Whether the host has a server for file shares.
     shares: bool,
 }

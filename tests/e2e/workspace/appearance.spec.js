@@ -31,6 +31,9 @@ test("system appearance follows the OS until a fixed choice is made", async ({
 test("own appearances meet the contrast targets and palettes keep their colors", async ({
   page,
 }) => {
+  // The dashboard counts what needs attention, and the bar then says it everywhere.
+  await page.goto("/");
+  await expect(page.locator("#panel-attention a")).toBeVisible();
   await page.goto("/settings");
   const theme = page.getByRole("combobox", { name: "Theme" });
   const values = await theme
@@ -47,6 +50,25 @@ test("own appearances meet the contrast targets and palettes keep their colors",
     // The page background is exactly the palette's surface.
     const r = await roles(page);
     expect(await contrast(page, r.surface, await background(page))).toBe(1);
+    // The bar of the panel puts text on the colors of both states.
+    for (const state of ["error", "warning"]) {
+      const chip = page.locator("#panel-attention a");
+      await chip.evaluate((a, state) => (a.className = state), state);
+      const [ground, text] = await chip.evaluate((a) => {
+        const style = getComputedStyle(a);
+        // Drawn, because the text is a color outside of sRGB notation.
+        const pen = document.createElement("canvas").getContext("2d");
+        return [style.backgroundColor, style.color].map((color) => {
+          pen.fillStyle = color;
+          pen.fillRect(0, 0, 1, 1);
+          return `rgb(${pen.getImageData(0, 0, 1, 1).data.slice(0, 3)})`;
+        });
+      });
+      expect(
+        await contrast(page, text, ground),
+        `${value} ${state}`,
+      ).toBeGreaterThanOrEqual(4.5);
+    }
     if (["light", "dark"].includes(value)) await expectReadable(page, value);
     else
       expect(

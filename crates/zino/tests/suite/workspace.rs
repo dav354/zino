@@ -685,8 +685,8 @@ async fn tasks_and_events_are_one_list_without_repetitions() {
     }
     let (_, page) = site.get("/history").await;
     assert_eq!(rows(&page, "id=\"history-list\""), all);
-    assert!(page.contains(r#"id="task-list:scrub_pause:"#), "{page}");
-    assert!(page.contains(r#"id="history-list:scrub_pause:"#));
+    assert!(page.contains(r#"id="task-list:scrub.pause:"#), "{page}");
+    assert!(page.contains(r#"id="history-list:scrub.pause:"#));
     let (status, _) = site.get("/tasks?events=all").await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
 }
@@ -1411,7 +1411,7 @@ async fn a_rollback_names_the_children_that_stay_and_the_safer_ways() {
 
 /// Each line of the list, without its markup.
 fn attention(page: &str) -> Vec<String> {
-    let lines = page.split("data-problem>").skip(1);
+    let lines = page.split("data-problem\n").skip(1);
     let text = |line: &str| {
         let line = line
             .split("</li>")
@@ -1428,7 +1428,23 @@ fn attention(page: &str) -> Vec<String> {
 #[tokio::test]
 async fn the_dashboard_lists_what_needs_attention_with_a_link() {
     let site = Site::open().await;
+    let bar = |page: &str| between(page, "id=\"panel-attention\"", "</a").to_owned();
+    let (_, page) = site.get("/host").await;
+    assert!(!bar(&page).contains("/#attention"), "nobody counted yet");
     let (_, page) = site.get("/").await;
+    // A pool without redundancy left and a schedule that failed are errors.
+    for (state, count) in [("error", 2), ("warning", 3)] {
+        let listed = page.matches(&format!("data-severity=\"{state}\"")).count();
+        assert_eq!(listed, count, "{state}");
+    }
+    let (_, other) = site.get("/shares").await;
+    for page in [&page, &other] {
+        let bar = bar(page);
+        assert!(
+            bar.contains("class=\"error\"") && bar.contains(">2 errors, 3 warnings"),
+            "{bar}"
+        );
+    }
     assert_eq!(
         attention(&page),
         [

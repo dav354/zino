@@ -26,20 +26,29 @@
   <section aria-labelledby="attention">
     <h2 id="attention">Needs attention</h2>
     <ul class="problems">
-      {% for (labels, check) in checks %}
+      {% for (labels, check) in list.checks %}
       <li class="problem" data-check="{{ check.state }}">
         <strong>{{ labels }}</strong>
         <span>{{ crate::view::coded(&check.text) }}</span>
       </li>
-      {% endfor %} {% for problem in problems %}
-      <li class="problem" data-problem>
+      {% endfor %} {% for problem in list.problems %}
+      <li
+        class="problem"
+        data-problem
+        data-severity="{{ problem.trouble.severity().name() }}"
+      >
         <strong>{{ problem.title }}</strong>
         <span>{{ crate::view::coded(&problem.text) }}</span>
         <a href="{{ problem.href }}">Open {{ problem.page }}</a>
       </li>
-      {% endfor %} {% for text in unread %}
+      {% endfor %} {% for text in list.unread %}
       <li class="problem" data-unread>{{ crate::view::coded(&text) }}</li>
-      {% endfor %}
+      {% endfor %} {% if list.waiting %}
+      <li class="problem" data-waiting>
+        Shares, schedules and module parameters are still being read. Refresh
+        the page to see what they need.
+      </li>
+      {% endif %}
     </ul>
   </section>
   {% endif %}

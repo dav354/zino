@@ -21,6 +21,7 @@ use zino_system::metrics::{Range, unix_now};
 /// Sample on a short interval while work runs, otherwise rarely, while anyone listens.
 async fn keep_sampling<R: Runner, V: Verifier>(app: Arc<App<R, V>>) {
     loop {
+        app.attend();
         let wait = if app.hub.busy() {
             live::BUSY
         } else {

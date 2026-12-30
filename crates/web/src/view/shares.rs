@@ -4,7 +4,7 @@ use askama::Template;
 use axum::http::StatusCode;
 use axum::response::Response;
 
-use super::attention::Problem;
+use super::attention::{Problem, Trouble};
 use super::dataset::Tab;
 use super::nav::{Branch, State, nav};
 use super::{Frame, Step, href, notice, page, unreadable};
@@ -133,6 +133,7 @@ pub(super) fn problems(shares: &Shares, known: bool) -> Vec<Problem> {
         let problem = match &share.dataset {
             _ if share.state == share::State::Inactive => continue,
             Some((name, false)) if matches!(class, "bad" | "warn") => Problem {
+                trouble: Trouble::Share,
                 title: format!("{name} is shared but not mounted"),
                 text: match class {
                     "bad" => "Clients can see and fill the directory where the dataset belongs.",
@@ -144,6 +145,7 @@ pub(super) fn problems(shares: &Shares, known: bool) -> Vec<Problem> {
             },
             // Zino shares whole filesystems only.
             _ if known && share.origin == Origin::Managed && !share.whole => Problem {
+                trouble: Trouble::Share,
                 title: format!("{of} has lost its dataset"),
                 text: format!(
                     "No dataset belongs at {} now. Remove the share.",
