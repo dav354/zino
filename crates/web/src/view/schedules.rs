@@ -12,7 +12,7 @@ use super::dataset::Action;
 use super::field;
 use super::nav::{Branch, nav};
 use super::outcome::Step;
-use super::{Frame, Moment, href, icon, page, selftests, unreadable};
+use super::{Frame, Moment, href, icon, page, selftests, snapshots, unreadable};
 use crate::workflow::schedules::{CRON as CRON_WORD, OFF, text};
 use zino_core::discovery::Discovery;
 use zino_core::maintenance::valid_pool_name;
@@ -159,7 +159,8 @@ impl Row {
         } = verdict(schedule);
         let (source, external) = match &schedule.source {
             Source::Timer(name) => {
-                let own = timer::of_openzfs(name) || name.starts_with(PREFIX);
+                let own =
+                    timer::of_openzfs(name) || name.starts_with(PREFIX) || snapshots::own(schedule);
                 (name.clone(), !own)
             }
             Source::File(path) => ((*path).into(), true),
@@ -259,13 +260,18 @@ impl Table {
         )
     }
 
-    pub(super) fn of_dataset(found: &Schedules, dataset: &str) -> Self {
+    pub(super) fn of_dataset(found: &Schedules, dataset: &str, may_change: bool) -> Self {
         let taken = |s: &Schedule| s.work == Work::Snapshots && s.covers(dataset);
         let lacking = match found.schedules.iter().any(taken) {
             true => "",
             false => "No schedule takes snapshots of this dataset.",
         };
-        Self::new(found, |schedule| schedule.covers(dataset), lacking, false)
+        Self::new(
+            found,
+            |schedule| schedule.covers(dataset),
+            lacking,
+            may_change,
+        )
     }
 }
 
@@ -307,6 +313,9 @@ fn change(schedule: &Schedule) -> Option<String> {
             Target::Disk { name, .. } => Some(selftests::link(test, &Whose::Former(name.clone()))),
             _ => None,
         };
+    }
+    if let (true, Target::Dataset { name, .. }) = (snapshots::own(schedule), &schedule.target) {
+        return Some(snapshots::link(name));
     }
     let job = Job::of(schedule.work)?;
     let Target::Pool(pool) = &schedule.target else {
@@ -381,8 +390,23 @@ pub(super) fn add(pool: &str, facts: Option<&Facts>, smartctl: bool) -> Vec<Acti
     )
 }
 
-/// What can be scheduled for some pool, which the form asks for.
-fn add_anywhere(found: &Discovery, facts: &BTreeMap<String, Facts>, smartctl: bool) -> Vec<Action> {
+/// What can be scheduled for a dataset.
+pub(super) fn add_to_dataset(all: &Schedules, dataset: &str) -> Vec<Action> {
+    let reason = snapshots::refusal(dataset, all);
+    let add = || add_snapshots(snapshots::link(dataset), reason.as_deref());
+    all.sanoid.then(add).into_iter().collect()
+}
+
+fn add_snapshots(href: String, reason: Option<&str>) -> Action {
+    kind("add-snapshots", "Snapshots", href, reason)
+}
+
+/// What can be scheduled for some pool or dataset, which the form asks for.
+fn add_anywhere(
+    found: &Discovery,
+    facts: &BTreeMap<String, Facts>,
+    all: &Schedules,
+) -> Vec<Action> {
     let empty = names(found).next().is_none();
     let empty = empty.then_some("Zino sees no imported pool.");
     let none = |job| {
@@ -398,10 +422,16 @@ fn add_anywhere(found: &Discovery, facts: &BTreeMap<String, Facts>, smartctl: bo
     };
     let link = |job: Job| format!("/schedules/timer?work={}", job.name());
     let test = |test: Test| format!("{}?work={}", selftests::FORM, test.name());
-    kinds(link, none, smartctl.then(|| self_tests(test, empty)))
+    let mut kinds = kinds(link, none, all.smartctl.then(|| self_tests(test, empty)));
+    if all.sanoid {
+        let none = found.datasets.as_ref().is_ok_and(BTreeMap::is_empty);
+        let none = none.then_some("Zino sees no dataset.");
+        kinds.push(add_snapshots(snapshots::FORM.into(), none));
+    }
+    kinds
 }
 
-fn names(found: &Discovery) -> impl Iterator<Item = &str> {
+pub(super) fn names(found: &Discovery) -> impl Iterator<Item = &str> {
     found.pools.iter().flatten().map(|pool| pool.name.as_str())
 }
 
@@ -565,14 +595,21 @@ struct PoolPage<'a> {
     step: Option<Step>,
     kind: Which,
     /// Each with the reason why it cannot be chosen.
-    pools: Vec<(&'a str, Option<&'static str>)>,
+    names: Vec<Choosable<'a>>,
 }
 
-/// The kind of schedule that needs a pool.
+type Choosable<'a> = (&'a str, Option<String>);
+
+pub(super) const POOL: (&str, &str) = ("pool", "Pool");
+
+/// The kind of schedule that needs a pool or a dataset.
 pub(super) struct Which {
     pub(super) heading: &'static str,
     pub(super) action: &'static str,
+    /// Empty if the address says it.
     pub(super) work: &'static str,
+    /// What is chosen, in the request and as the label.
+    pub(super) field: (&'static str, &'static str),
 }
 
 /// Which pool the schedule is for. Its form follows, since what it offers depends on the pool.
@@ -587,10 +624,13 @@ pub(crate) fn pool(
         heading: heading(job),
         action: "/schedules/timer",
         work: job.name(),
+        field: POOL,
     };
-    which(found, frame, status, kind, |name| {
-        refusal(job, name, facts.get(name))
-    })
+    let pools = names(found).map(|name| {
+        let reason = refusal(job, name, facts.get(name));
+        (name, reason.map(str::to_owned))
+    });
+    which(found, frame, status, kind, pools.collect())
 }
 
 pub(super) fn which(
@@ -598,13 +638,13 @@ pub(super) fn which(
     frame: Frame<'_>,
     status: StatusCode,
     kind: Which,
-    refusal: impl Fn(&str) -> Option<&'static str>,
+    names: Vec<Choosable<'_>>,
 ) -> Response {
     let page_data = PoolPage {
         nav: nav(found, None, false),
         step: Some(Step::Configure),
         kind,
-        pools: names(found).map(|name| (name, refusal(name))).collect(),
+        names,
         frame,
     };
     page(status, &page_data)
@@ -625,7 +665,7 @@ pub(crate) fn schedules(
     let page_data = Page {
         nav: nav(found, None, false),
         add: match may_change {
-            true => add_anywhere(found, facts, all.smartctl),
+            true => add_anywhere(found, facts, all),
             false => Vec::new(),
         },
         table: Table::new(all, |_| true, lacking, may_change),

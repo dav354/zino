@@ -176,6 +176,7 @@ async fn live_page<R: Runner, V: Verifier>(
             }
             if known && matches!(tab, Some(Tab::Schedules)) {
                 selection.schedules = app.schedules(&found).await;
+                selection.may_schedule = visit.may_change().is_ok() && app.socket().is_some();
             }
             selection.job = app.job(&name).filter(|_| visit.may_change().is_ok());
             view::dataset::dataset(&found, frame(name.clone()), &name, tab, selection, changes)

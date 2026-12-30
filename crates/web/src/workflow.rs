@@ -17,6 +17,7 @@ pub(crate) mod selftests;
 pub(crate) mod settings;
 pub(crate) mod shares;
 pub(crate) mod sharing;
+pub(crate) mod snapshots;
 pub(crate) mod temperature;
 
 use std::future::Future;

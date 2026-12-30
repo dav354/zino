@@ -6,6 +6,7 @@ use zino_core::dataset;
 use zino_core::format::iec;
 use zino_core::query::{Query, Runner};
 use zino_core::reason::Reason;
+use zino_core::schedule::policy::Policies;
 use zino_core::share;
 
 pub(crate) async fn preview(
@@ -77,6 +78,18 @@ pub(super) fn effect(plan: &Destructive) -> Vec<String> {
         lines.push("OpenZFS did not provide a reclaim estimate for this dataset.".into());
     }
     lines
+}
+
+/// The policy for snapshots that outlives its dataset, since Zino changes no schedule on the side.
+pub(super) async fn policy(runner: &impl Runner, plan: &Destructive) -> Option<String> {
+    let DestructiveAction::Dataset(name) = &plan.action else {
+        return None;
+    };
+    let config = runner.snapshots().await.config.ok()??;
+    Policies::read(&config)?.get(name)?;
+    Some(format!(
+        "The snapshot policy of {name} stays and then shows the dataset as missing. End it under Schedules."
+    ))
 }
 
 /// What a rollback leaves alone, because clients of a tree may expect all of it to go back.

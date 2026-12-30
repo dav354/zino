@@ -54,6 +54,7 @@ use zino_core::parameter;
 use zino_core::query::{Runner, read_history};
 use zino_core::reason::Reason;
 use zino_core::schedule::selftest::SelfTestPlan;
+use zino_core::schedule::snapshots::SnapshotPlan;
 use zino_core::schedule::timer::TimerPlan;
 use zino_core::schedule::{self, Gap, Present, Schedules};
 use zino_core::share::{self, Shares};
@@ -78,6 +79,7 @@ mod schedules;
 mod selftests;
 mod settings;
 mod shares;
+mod snapshots;
 mod stream;
 
 /// Browsers share cookies between ports, so each server needs its own name.
@@ -189,6 +191,7 @@ pub struct App<R, V> {
     nfsd: workflow::nfsd::Draft,
     timer_plans: Plans<TimerPlan>,
     self_test_plans: Plans<SelfTestPlan>,
+    snapshot_plans: Plans<SnapshotPlan>,
     /// The helper's last known work on files.
     job: Mutex<Option<Job>>,
     /// Held while the job is followed, so that one task does it.
@@ -267,6 +270,7 @@ impl<R: Runner, V: Verifier> App<R, V> {
             nfsd: workflow::nfsd::Draft::default(),
             timer_plans: Plans::new(),
             self_test_plans: Plans::new(),
+            snapshot_plans: Plans::new(),
             job: Mutex::default(),
             following: tokio::sync::Mutex::default(),
         })
@@ -563,6 +567,7 @@ impl<R: Runner, V: Verifier> App<R, V> {
             lacking: Vec::new(),
             permissions: None,
             schedules: Schedules::default(),
+            may_schedule: false,
             job: None,
         }
     }
@@ -702,6 +707,13 @@ pub fn router<R: Runner, V: Verifier>(app: Arc<App<R, V>>) -> Router {
             "/schedules/self-tests/check",
             post(selftests::check::<R, V>),
         )
+        .route(
+            "/schedules/snapshots",
+            get(snapshots::form::<R, V>).post(snapshots::review::<R, V>),
+        )
+        .route("/schedules/snapshots/check", post(snapshots::check::<R, V>))
+        .route("/schedules/snapshots/runs", post(snapshots::live::<R, V>))
+        .route("/schedules/snapshots/apply", post(snapshots::apply::<R, V>))
         .route("/schedules/self-tests/runs", post(selftests::live::<R, V>))
         .route(
             "/schedules/self-tests/apply",

@@ -308,3 +308,102 @@ test("a self-test fits into a narrow window without scripts", async ({
   expect(wide).toBeLessThanOrEqual(0);
   await context.close();
 });
+
+test("a dataset gets snapshots, keeps fewer of them and ends them", async ({
+  page,
+}) => {
+  const dialog = page.getByRole("dialog");
+  const button = (name) => dialog.getByRole("button", { name });
+  const row = page.locator('main [data-schedule="zino-snapshots.timer"]');
+  const kept = dialog.getByLabel("What is kept");
+  const done = async () => {
+    await button("Apply").click();
+    await expect(dialog.locator("h1")).toHaveText(
+      "Done: change snapshot schedule of demo-media/projects",
+    );
+    await dialog.getByRole("link", { name: "Close" }).click();
+  };
+  await page.goto("/datasets/demo-media/projects?tab=schedules");
+  await page.locator("#add-schedule > summary").click();
+  await page
+    .locator("#add-schedule")
+    .getByRole("link", { name: "Snapshots" })
+    .click();
+  await expect(dialog.locator("h1")).toHaveText(
+    "Snapshots of demo-media/projects",
+  );
+  await expect(dialog.getByLabel("Keep")).toHaveValue("24h 30d 3m");
+  await expect(kept).toContainText("24 hourly, 30 daily and 3 monthly");
+  await dialog.getByLabel("Keep").fill("24h 30");
+  await expect(kept).toContainText("“30” is not clear");
+  await dialog.getByLabel("Preset").selectOption("48h 14d");
+  await expect(kept).toContainText("48 hourly and 14 daily");
+  await expect(kept).toContainText("Left out");
+  await dialog.getByLabel("With everything below").check();
+  await expect(kept).toContainText("in all");
+  await button("Review").click();
+  await expect(dialog.locator("[data-difference]")).toHaveCount(3);
+  await expect(dialog.locator("[data-command]")).toContainText(
+    "enable --now -- zino-snapshots.timer",
+  );
+  await done();
+  await expect(row).toContainText("keeps 48 hourly and 14 daily");
+  await expect(row).toContainText("not run yet");
+  await expect(row).not.toContainText("External");
+
+  // Fewer than before deletes snapshots, so it needs the name.
+  await row.getByRole("link", { name: "Change Snapshots" }).click();
+  await expect(dialog.getByLabel("With everything below")).toBeChecked();
+  await dialog.getByLabel("Keep").fill("48h 7d");
+  await button("Review").click();
+  await expect(dialog.locator("[data-state]")).toContainText(
+    "Keeps fewer than before: daily.",
+  );
+  await dialog.getByLabel(/Type .* to confirm/).fill("demo-media/projects");
+  await done();
+  await expect(row).toContainText("48 hourly and 7 daily");
+
+  // The policy above covers what is below, and only that one can change.
+  await page.goto("/datasets/demo-media/projects/zino?tab=schedules");
+  await expect(row).toContainText("demo-media/projects and everything below");
+  await page.locator("#add-schedule > summary").click();
+  await expect(page.locator('[data-action="add-snapshots"]')).toContainText(
+    "The policy of demo-media/projects covers it.",
+  );
+
+  await page.goto("/schedules");
+  await row.getByRole("link", { name: "Change Snapshots" }).click();
+  await dialog.getByLabel("Preset").selectOption("off");
+  await button("Review").click();
+  await expect(dialog.locator("[data-state]")).toContainText(
+    "It was the last policy",
+  );
+  await done();
+  await expect(row).toHaveCount(0);
+});
+
+test("snapshots are planned without scripts in a narrow window", async ({
+  browser,
+}) => {
+  const context = await browser.newContext({
+    javaScriptEnabled: false,
+    viewport: { width: 390, height: 800 },
+  });
+  const page = await context.newPage();
+  await page.goto("/schedules/snapshots");
+  await page.getByLabel("Dataset").selectOption("demo-media/homes");
+  await page.getByRole("button", { name: "Continue" }).click();
+  await expect(page.locator("[data-others]")).toContainText(
+    "the shorter retention wins",
+  );
+  await page.getByLabel("Keep").fill("7d");
+  await page.getByRole("button", { name: "Show what is kept" }).click();
+  await expect(page.locator("[data-dates]")).toContainText("Keeps 7 daily.");
+  await page.getByRole("button", { name: "Review" }).click();
+  await expect(page.getByRole("button", { name: "Apply" })).toBeVisible();
+  const wide = await page.evaluate(
+    () => document.documentElement.scrollWidth - window.innerWidth,
+  );
+  expect(wide).toBeLessThanOrEqual(0);
+  await context.close();
+});

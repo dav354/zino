@@ -8,7 +8,7 @@ use super::calendar::{Runs, TimeField};
 use super::field::Problem;
 use super::nav::{Branch, nav};
 use super::outcome::Step;
-use super::schedules::{Which, which};
+use super::schedules::{POOL, Which, names, which};
 use super::{Frame, href, page};
 use crate::workflow::schedules::OFF;
 use zino_core::discovery::Discovery;
@@ -45,8 +45,10 @@ pub(crate) fn pool(
         heading: heading(test),
         action: FORM,
         work: test.name(),
+        field: POOL,
     };
-    which(found, frame, status, kind, |_| None)
+    let pools = names(found).map(|name| (name, None));
+    which(found, frame, status, kind, pools.collect())
 }
 
 /// A second schedule for the same disks, which runs too.

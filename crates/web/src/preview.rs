@@ -523,13 +523,21 @@ pub async fn change(runner: &impl Runner, work: &Work) -> Result<Preview, Refusa
         Work::Destructive(plan) => destructive::children(runner, plan).await,
         _ => None,
     };
+    let policy = match work {
+        Work::Destructive(plan) => destructive::policy(runner, plan).await,
+        _ => None,
+    };
     let running = touches_programs(work).then(|| running_system(runner, work.dataset()));
     let warnings = [running.flatten(), lost, warning(work).map(str::to_owned)];
     let warnings: Vec<_> = warnings.into_iter().flatten().collect();
     Ok(Preview {
         heading,
         state_title: "Effect",
-        state: effect(work).into_iter().chain(children).collect(),
+        state: effect(work)
+            .into_iter()
+            .chain(children)
+            .chain(policy)
+            .collect(),
         message: std::iter::once(explain(work))
             .chain(notes)
             .collect::<Vec<_>>()

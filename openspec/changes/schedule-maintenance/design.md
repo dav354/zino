@@ -13,7 +13,7 @@ On 2026-12-25 and 26 in disposable guests, by moving their clocks forward: Debia
 | Any snapshot with such a name counts as taken: beside a fresh `autosnap_by-hand_daily` the first daily one was left out.                                                                                                    | The review lists these names anyway.                                                              |
 | sanoid trusts its cache of snapshots. After a dataset was destroyed and created again, 2.2.0 took none of the due snapshots, even with `--force-update`, and 2.3.0 took the hourly one only with it.                        | The cache of Zino's instance lies in its runtime directory, which systemd removes after each run. |
 | Names are in UTC also on a host in another time zone.                                                                                                                                                                       | As decided.                                                                                       |
-| `sanoid --readonly` with its own directories prints what it would take and delete, and changes nothing.                                                                                                                     | sanoid itself answers the preview and checks the file.                                            |
+| `sanoid --readonly` with its own directories prints what it would take and delete, and changes nothing.                                                                                                                     | sanoid itself checks the file.                                                                    |
 | Held and cloned snapshots stay, and the rest is still pruned. A new child dataset is included without a change.                                                                                                             | Nothing to add.                                                                                   |
 | The package enables `sanoid.timer`. Without `/etc/sanoid/sanoid.conf` its service is skipped. A second instance with its own directories runs beside it.                                                                    | The package's units stay as they are.                                                             |
 | If both run in the same second for one dataset, they choose the same name. One reports a critical error although the snapshot exists. The packaged instance with a shorter retention deleted what ours should keep.         | Zino's timer runs five minutes after the packaged one. The warning names the shorter retention.   |
@@ -107,7 +107,7 @@ The form has one text field for a calendar expression of systemd. A list of pres
 | **Skipped**                             | systemd did not start the unit, for example a scrub on battery power.                                                                                                                                                                          |
 | **Unknown**                             | After a reboot systemd forgets results and calls every unit successful. Without journal access Zino says so instead of assuming success. The same if a later scan replaced the result in the pool, or if the other timer of the pool ran last. |
 
-A snapshot is overdue one hour after its kind was due. A dataset created since then is not.
+A snapshot is overdue one hour after its kind was due by the default times of sanoid. Zino looks only at the dataset of the policy, since one command takes the snapshots of everything below. Until an hour after a change of the policies nothing is overdue.
 
 ## Times
 
@@ -142,7 +142,7 @@ Two policies of Zino cannot overlap, because the file could not express it: a da
 
 The form has one text field, such as `24h 30d 12m`: a count and `h`, `d`, `w`, `m` or `y` for hourly, daily, weekly, monthly and yearly, in any order. Presets only fill it. `m` means months, since nothing here counts in minutes. The page shows the counts in words, the age of the oldest snapshot and the number for the whole subtree. The request to the helper holds the five counts, never the text.
 
-Retention deletes again and again without anybody confirming it. The review of a policy names the existing `autosnap_*` snapshots that its first run would delete, with their holds and clones. A change that lowers a count is destructive and needs the same confirmation as deleting snapshots elsewhere.
+Retention deletes again and again without anybody confirming it. The review of a policy names the existing `autosnap_*` snapshots that its first run would delete, with their holds and clones. Zino works them out by the rule of sanoid, since `serve` has no rights to ask it; the helper lets `sanoid --readonly` check the file. A change that lowers a count or deletes existing snapshots needs the same confirmation as deleting snapshots elsewhere.
 
 ## Interface
 

@@ -1,6 +1,5 @@
 //! The JSON that `zfs` and `zpool` print about this NAS.
 
-use super::super::snapshots::Snapshots;
 use serde_json::{Map, Value, json};
 
 use super::pools::{features, pool_list, unit_history, zed_history};
@@ -333,7 +332,7 @@ impl State {
             Query::ZedHistory => zed_history(),
             Query::UnitHistory => unit_history(),
             Query::ScheduleUnits => super::schedules::units(self),
-            Query::SnapshotUnits => success(Snapshots::default().units().into_bytes()),
+            Query::SnapshotUnits => success(self.snapshots.units().into_bytes()),
             Query::SelfTestUnits(timers) => success(self.self_tests.units(timers).into_bytes()),
             Query::PoolTimers(names) => super::schedules::pool_timers(self, names),
             Query::ScheduleTimes => super::schedules::times(self),

@@ -196,5 +196,6 @@ properties_note %}
     {% endfor %}
   </tbody>
 </table>
-{% endmatch %} {% endif %} {% when Tab::Schedules %} {{ schedules|safe }} {%
-endmatch %} {% endblock %}
+{% endmatch %} {% endif %} {% when Tab::Schedules %} {% if !add.is_empty() %} {%
+include "add-schedule.html" %} {% endif %} {{ schedules|safe }} {% endmatch %}
+{% endblock %}

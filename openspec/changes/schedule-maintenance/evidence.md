@@ -78,3 +78,25 @@ Under the sandbox of the installed units: `e2e-service` finds the cron job and a
 | Without the grant, viewer, forged fields       | Socket, workspace, `roles.spec.js`                                                                                                                                                                                   |
 
 **Open:** no NVMe or SAS disk with self-tests was available, so whether a test of theirs starts under the hardening is unproven.
+
+## 4. Snapshots
+
+"Socket" is `crates/zino/tests/suite/helper/policies.rs`, "workspace" is `suite/workspace/snapshots.rs`, and "unit" the tests beside `crates/core/src/schedule/{policy,snapshots}.rs`. **All of this is fixture-only: no guest has run it yet.** The guest scenario and the probe `names` are open, and with them everything that sanoid, `systemctl` and the sandbox really do.
+
+| Scenario                         | Proof                                                                                                    |
+| -------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| New policy, retention as text    | Unit, socket, workspace, Browser with and without scripts                                                |
+| Text that is not clear           | Unit, workspace, Browser                                                                                 |
+| Older snapshots expire           | Unit test of the rule that the review uses. That sanoid does the same: guest, open                       |
+| Refused configuration            | Socket, workspace: `a_failed_step_brings_the_former_state_back`                                          |
+| Name that sanoid gets wrong      | Unit, socket                                                                                             |
+| sanoid missing                   | Unit, workspace                                                                                          |
+| Manual snapshot                  | Unit and workspace for the review; guest, open                                                           |
+| Earlier sanoid snapshots         | Workspace: `what_the_next_run_deletes_is_named_and_confirmed`                                            |
+| A kind set to zero, held, cloned | Unit; workspace for a hold; guest, open                                                                  |
+| A count is lowered               | Workspace, Browser                                                                                       |
+| Policy removed                   | Socket, workspace, Browser                                                                               |
+| Snapshot failed silently         | Unit: `only_a_young_snapshot_of_each_kind_proves_a_policy`; workspace                                    |
+| Dataset missing or replaced      | Workspace: `a_dataset_that_goes_leaves_a_policy_that_can_end`, also the note when a dataset is destroyed |
+| Foreign sanoid policy            | Workspace, Browser                                                                                       |
+| Time in the names                | Guest, open                                                                                              |

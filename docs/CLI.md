@@ -159,6 +159,16 @@ A timer that was on before remembers it. If a date has passed since, the first r
 
 A new disk does not join by itself, and a disk that is gone stays listed until you turn its tests off. systemd only knows whether a test started. Its result stands on the page of the disk, and a failed one also under **Schedules**. If `smartd` plans tests as well, both run; Zino says so and leaves `/etc/smartd.conf` alone.
 
+**Snapshots** appear in the tab **Schedules** of a dataset and under **Schedules** once sanoid is installed. Changing them also needs a `--datasets` grant for the dataset, because a schedule deletes old snapshots without asking again:
+
+```sh
+sudo /usr/local/bin/zino helper --datasets tank/media --schedules
+```
+
+The field **Keep** takes counts such as `24h 30d 12m`: hourly, daily, weekly (`w`), monthly and yearly (`y`) snapshots, or `off`. sanoid deletes by name, so every snapshot from `autosnap` to a kind such as `_daily` counts, whoever made it, and all others stay. The review names those that the next run deletes. It asks for the name of the dataset if there are any or if a count goes down. One with a hold or a clone stays. `off` leaves the snapshots alone.
+
+Zino writes `/etc/sanoid/zino/sanoid.conf` and the units `zino-snapshots.*` in `/etc/systemd/system`, and leaves them alone after a change by hand. `/etc/sanoid/sanoid.conf` stays as it is; if it covers the same dataset, the shorter retention wins, and Zino says so. **Schedules** shows a policy as failed if a snapshot is missing an hour after it was due. Everything goes on without Zino until you run `systemctl disable --now zino-snapshots.timer`.
+
 ### Parameters of the ZFS module
 
 **Host** shows every parameter of the ZFS module, also without a helper. `--module-parameters`, after all other options, allows changing them:

@@ -8,6 +8,7 @@ use super::State;
 use super::documents::success;
 use super::pools::now;
 use zino_core::query::Run;
+use zino_core::schedule::snapshots::TIMER;
 use zino_core::schedule::timer::{JOBS, Job};
 use zino_core::schedule::{CRON, Files, SANOID, SANOID_DEFAULTS, SMARTD};
 
@@ -117,7 +118,11 @@ pub(super) fn times(state: &State) -> Run {
         let days = if unit.contains("-short@") { 3 } else { 11 };
         json!({"next": (now() + days * 24 * HOUR) * 1_000_000, "last": null, "unit": unit})
     });
-    let times: Vec<_> = times.chain(tests).collect();
+    let snapshots = state.snapshots.active.then(|| {
+        let (last, next) = (now() - 300, now() + 600);
+        json!({"next": next * 1_000_000, "last": last * 1_000_000, "unit": TIMER})
+    });
+    let times: Vec<_> = times.chain(tests).chain(snapshots).collect();
     success(json!(times).to_string().into_bytes())
 }
 
@@ -147,7 +152,12 @@ pub(super) fn units(state: &State) -> Run {
         service("smartmontools.service", "active", "success", ago(9)),
     ];
     let tests = [state.self_tests.units(&[])].into_iter();
-    let units: Vec<_> = timers.chain(services).chain(tests).collect();
+    let snapshots = [state.snapshots.units()].into_iter();
+    let units: Vec<_> = timers
+        .chain(services)
+        .chain(tests)
+        .chain(snapshots)
+        .collect();
     success(units.join("\n").into_bytes())
 }
 

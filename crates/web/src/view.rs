@@ -49,6 +49,7 @@ pub(crate) mod settings;
 pub(crate) mod share_forms;
 pub(crate) mod shares;
 pub(crate) mod snapshot;
+pub(crate) mod snapshots;
 
 /// Which part of a page a request asked for. Never what it is allowed to do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

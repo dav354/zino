@@ -250,6 +250,7 @@ pub(crate) struct Selection {
     pub(crate) share_access: Option<Result<(), String>>,
     /// Read only for the Schedules tab.
     pub(crate) schedules: Schedules,
+    pub(crate) may_schedule: bool,
     /// Work on its files that runs now.
     pub(crate) job: Option<Job>,
 }
@@ -284,6 +285,8 @@ struct DatasetPage<'a> {
     dependencies_note: Option<String>,
     shares: shares::Table,
     schedules: schedules::Table,
+    /// The kinds of schedule that it can have.
+    add: Vec<Action>,
     permissions: Option<Result<Vec<PermissionRow>, String>>,
     changes: Changes,
 }
@@ -691,7 +694,11 @@ pub(crate) fn dataset(
         snapshots,
         dependencies_note: dependencies_note(&selection.dependencies),
         permissions: selection.permissions,
-        schedules: schedules::Table::of_dataset(&selection.schedules, name),
+        add: match selection.may_schedule {
+            true => schedules::add_to_dataset(&selection.schedules, name),
+            false => Vec::new(),
+        },
+        schedules: schedules::Table::of_dataset(&selection.schedules, name, selection.may_schedule),
         shares: shares::Table::new(
             &selection.shares.unwrap_or_default(),
             shares::Around {

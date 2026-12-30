@@ -26,6 +26,7 @@ use super::module::Module;
 use super::people;
 use super::samba::Samba;
 use super::selftests::SelfTests;
+use super::snapshots::Snapshots;
 use metrics::smart;
 use seed::seed;
 use zino_core::acl::{Acl, Permissions};
@@ -36,6 +37,7 @@ use zino_core::parameter::ModuleFiles;
 use zino_core::query::{Query, Run, Runner};
 use zino_core::reason::Reason;
 use zino_core::schedule::selftest::{Host, UnitFile};
+use zino_core::schedule::snapshots::UNITS;
 use zino_core::schedule::timer::Own;
 use zino_core::share::{Files, NfsServer, OWN_NFS_CONF, Servers};
 use zino_core::zpool::ReadError;
@@ -83,6 +85,7 @@ struct State {
     /// Timers that `systemctl` switched on or off since the start.
     timers: BTreeMap<String, bool>,
     self_tests: SelfTests,
+    snapshots: Snapshots,
     exports: Exports,
     samba: Samba,
     /// `/etc/passwd` and `/etc/group`.
@@ -190,6 +193,10 @@ impl Runner for Nas {
         self.state().self_tests.host()
     }
 
+    async fn snapshots(&self) -> zino_core::schedule::snapshots::Host {
+        self.state().snapshots.host()
+    }
+
     async fn timer_used(&self, timer: String) -> Result<Option<u64>, ReadError> {
         Ok(schedules::used(&timer))
     }
@@ -266,7 +273,24 @@ impl Root for Nas {
     }
 
     async fn replace_unit(&self, unit: &'static UnitFile, text: Option<&'static str>) -> bool {
-        self.state().self_tests.replace(unit.name, text)
+        match UNITS.iter().any(|own| own.name == unit.name) {
+            true => self.state().snapshots.replace_unit(unit.name, text),
+            false => self.state().self_tests.replace(unit.name, text),
+        }
+    }
+
+    async fn snapshots(&self) -> zino_core::schedule::snapshots::Host {
+        self.state().snapshots.host()
+    }
+
+    async fn try_policies(&self, text: String) -> bool {
+        self.state().snapshots.accept(text)
+    }
+
+    async fn replace_policies(&self, text: Option<String>) -> bool {
+        let mut state = self.state();
+        state.snapshots.changed = Some(pools::now());
+        state.snapshots.replace(text)
     }
 
     async fn systemctl(&self, args: Vec<String>, _: &Writing) -> bool {
@@ -276,6 +300,15 @@ impl Root for Nas {
         state.ran.push(line);
         if fails {
             return false;
+        }
+        let ours = args
+            .last()
+            .is_some_and(|unit| unit.starts_with("zino-snapshots."));
+        if ours || args[0] == "daemon-reload" {
+            let done = state.snapshots.run(&args);
+            if ours {
+                return done;
+            }
         }
         let done = state.self_tests.run(&args);
         match args[0].as_str() {
@@ -576,6 +609,10 @@ impl Nas {
         self.smart.load(Ordering::Relaxed)
     }
 
+    pub fn snapshots<T>(&self, work: impl FnOnce(&mut Snapshots) -> T) -> T {
+        work(&mut self.state().snapshots)
+    }
+
     pub fn self_tests<T>(&self, work: impl FnOnce(&mut SelfTests) -> T) -> T {
         work(&mut self.state().self_tests)
     }
@@ -603,6 +640,14 @@ impl Nas {
     pub fn by_hand(&self, command: &str) -> bool {
         let args: Vec<_> = command.split(' ').collect();
         self.state().zfs(&args)
+    }
+
+    /// A snapshot from `ago` seconds before now, with user holds.
+    pub fn old_snapshot(&self, dataset: &str, name: &str, ago: u64, holds: u64) {
+        let mut state = self.state();
+        state.snap(dataset, name, pools::now() - ago, 0);
+        let entry = state.datasets.get_mut(dataset).unwrap();
+        entry.snapshots.get_mut(name).unwrap().holds = holds;
     }
 
     /// Look at the NFS server, or change it as another terminal would.
@@ -664,6 +709,7 @@ impl Default for Nas {
             drives: false,
             timers: BTreeMap::new(),
             self_tests: schedules::self_tests(),
+            snapshots: Snapshots::default(),
             exports: shares::exports(),
             samba: shares::samba(),
             people: (shares::USERS.into(), shares::GROUPS.into()),

@@ -9,6 +9,7 @@ mod samba;
 mod schedules;
 mod selftests;
 mod shares;
+mod snapshots;
 mod together;
 
 use std::sync::Arc;

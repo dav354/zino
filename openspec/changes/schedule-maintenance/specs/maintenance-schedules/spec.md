@@ -178,7 +178,7 @@ A policy SHALL delete only snapshots with the names that sanoid gives, and the r
 #### Scenario: Earlier sanoid snapshots
 
 - **WHEN** a dataset already has snapshots named like those of sanoid
-- **THEN** the review lists them, and names those that the next run would delete
+- **THEN** the review lists them, names those that the next run would delete, and asks for the same confirmation as deleting them
 
 #### Scenario: A kind set to zero
 
