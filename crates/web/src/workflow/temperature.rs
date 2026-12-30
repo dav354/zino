@@ -19,12 +19,12 @@ use zino_core::smart::Smart;
 const FRESH: Duration = Duration::from_secs(600);
 
 /// What a disk said. Empty if it sleeps or reports nothing.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub(crate) struct Reading {
     /// In °C.
     pub(crate) celsius: Option<u64>,
-    /// Whether the page of the disk names a problem.
-    pub(crate) findings: bool,
+    /// The problems that the page of the disk names.
+    pub(crate) findings: Option<String>,
     /// Whether the helper could not read it.
     pub(crate) unread: bool,
 }
@@ -47,7 +47,7 @@ impl Temperatures {
         let reading = match smart {
             Smart::Report(report) => Reading {
                 celsius: report.celsius,
-                findings: !report.findings().is_empty(),
+                findings: Some(report.findings().join(" ")).filter(|all| !all.is_empty()),
                 unread: false,
             },
             _ => Reading::default(),
@@ -81,7 +81,7 @@ impl Temperatures {
     pub(crate) fn of(&self, guid: u64) -> Option<Reading> {
         let known = locked(&self.known);
         let (at, reading) = known.get(&guid)?;
-        (at.elapsed() < FRESH).then_some(*reading)
+        (at.elapsed() < FRESH).then(|| reading.clone())
     }
 
     /// Announce a [`Self::read`], so that nobody finds [`Self::settled`] before it begins.
@@ -144,7 +144,7 @@ mod tests {
         tokio::time::advance(Duration::from_secs(599)).await;
         let reading = Reading {
             celsius: Some(36),
-            findings: true,
+            findings: Some("8 sectors could not be read. Plan a replacement.".into()),
             unread: false,
         };
         assert_eq!(known.of(1), Some(reading));

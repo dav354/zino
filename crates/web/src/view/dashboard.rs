@@ -1,6 +1,6 @@
 //! The dashboard: the host, what needs attention and the pools.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::time::SystemTime;
 
 use askama::Template;
@@ -65,10 +65,12 @@ pub(super) fn problems(
                 Redundancy::of_pool(root).is_some_and(Redundancy::reduced)
                     || disks.values().any(|disk| failed(&disk.state))
             };
+            let members = root.map(failed_guids).unwrap_or_default();
             problems.push(Problem {
                 trouble: Trouble::Pool {
                     hurt: failed(&row.health) || root.is_some_and(hurt),
                 },
+                key: format!("state:{}:{}:{members}", row.guid, row.health),
                 title: format!("{} is {}", row.name, row.health),
                 text: root.map_or(String::new(), |root| trouble(root, &names(root, disks))),
                 href: row.href.clone(),
@@ -79,6 +81,7 @@ pub(super) fn problems(
         if facts.is_some_and(|f| f.damaged) {
             problems.push(Problem {
                 trouble: Trouble::Damage,
+                key: format!("errors:{}", row.guid),
                 title: format!("{} has data errors", row.name),
                 text: "Some files or metadata could not be read. zpool status -v lists them."
                     .into(),
@@ -89,6 +92,7 @@ pub(super) fn problems(
         if let Some(checkpoint) = facts.and_then(|f| f.checkpoint.as_ref()) {
             problems.push(Problem {
                 trouble: Trouble::Checkpoint,
+                key: format!("checkpoint:{}:{:?}", row.guid, checkpoint.since),
                 title: format!("{} has a checkpoint", row.name),
                 text: checkpoint_text(checkpoint, found.observed_at),
                 href: row.href.clone(),
@@ -98,6 +102,7 @@ pub(super) fn problems(
         if row.full {
             problems.push(Problem {
                 trouble: Trouble::Space,
+                key: format!("full:{}:{}", row.guid, stage(row.percent)),
                 title: format!("{} is {} % full", row.name, row.percent),
                 text: format!("{} free. Writes get slower as the pool fills up.", row.free),
                 href: row.href.clone(),
@@ -118,6 +123,26 @@ pub(super) fn trouble(root: &Vdev, names: &Names) -> String {
         .chain(redundancy::consequences(root))
         .collect();
     lines.join(" ")
+}
+
+/// The devices that are not healthy, so that one more of them is another problem.
+fn failed_guids(root: &Vdev) -> String {
+    let mut leaves = BTreeMap::new();
+    collect_leaves(root, &mut leaves);
+    let failed = leaves
+        .iter()
+        .filter(|(_, disk)| health(&disk.state) != "ok");
+    let failed: Vec<_> = failed.map(|(guid, _)| guid.to_string()).collect();
+    failed.join(",")
+}
+
+/// A pool that fills up further warns again.
+fn stage(percent: u64) -> u64 {
+    match percent {
+        95.. => 95,
+        90.. => 90,
+        _ => NEARLY_FULL,
+    }
 }
 
 /// Devices that explain an unhealthy pool, without the groups above them.
@@ -198,13 +223,16 @@ pub(super) fn row(pool: &PoolSummary, topology: Option<&Topology>) -> Row {
 
 /// `7 healthy`, or how many of them are not. ZFS alone does not call a disk healthy that SMART
 /// speaks against.
-fn disks(root: &Vdev, findings: &BTreeSet<u64>) -> State {
+fn disks(root: &Vdev, findings: &BTreeMap<u64, String>) -> State {
     let mut leaves = BTreeMap::new();
     collect_leaves(root, &mut leaves);
     let total = leaves.len();
     let mut bad: Vec<_> = leaves.values().map(|disk| disk.state.as_str()).collect();
     bad.retain(|state| health(state) != "ok");
-    let warned = leaves.keys().filter(|guid| findings.contains(guid)).count();
+    let warned = leaves
+        .keys()
+        .filter(|guid| findings.contains_key(guid))
+        .count();
     let warned = (warned > 0).then(|| format!("{warned} with SMART findings"));
     let failed = bad.first().map(|&first| {
         let what = match bad.iter().all(|state| *state == first) {
@@ -391,4 +419,15 @@ pub(crate) fn dashboard(
         frame,
     };
     page(StatusCode::OK, &page_data)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_pool_that_fills_up_warns_in_three_stages() {
+        let stages = [80, 89, 90, 94, 95, 100].map(stage);
+        assert_eq!(stages, [80, 80, 90, 90, 95, 95]);
+    }
 }

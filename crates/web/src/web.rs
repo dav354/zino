@@ -503,7 +503,9 @@ impl<R: Runner, V: Verifier> App<R, V> {
             let sources = app.read_sources(&found).await;
             let facts = app.hub.facts();
             // The names of the disks only matter for the texts.
+            let seen = app.seen();
             let beside = Beside {
+                seen: &seen,
                 sources: Some(&sources),
                 missing: app.missing(found.pools.as_deref().ok()),
             };
@@ -602,7 +604,8 @@ impl<R: Runner, V: Verifier> App<R, V> {
                 match self.temperatures.of(guid) {
                     Some(reading) => {
                         heat.celsius.extend(reading.celsius.map(|n| (guid, n)));
-                        heat.findings.extend(reading.findings.then_some(guid));
+                        heat.findings
+                            .extend(reading.findings.map(|text| (guid, text)));
                         heat.unread.extend(reading.unread.then_some(guid));
                     }
                     None => missing.push((pool.clone(), guid)),
@@ -763,6 +766,8 @@ pub fn router<R: Runner, V: Verifier>(app: Arc<App<R, V>>) -> Router {
         .route("/api/v1/inventory", get(api_inventory::<R, V>))
         .route("/history", get(history_page::<R, V>))
         .route("/missing-pools", post(memory::judge::<R, V>))
+        .route("/warnings/mute", post(memory::mute::<R, V>))
+        .route("/warnings/unmute", post(memory::unmute::<R, V>))
         .route("/tasks", get(tasks::<R, V>))
         .route("/api/v1/tasks", get(api_tasks::<R, V>))
         .route("/api/v1/schedules", get(api_schedules::<R, V>))

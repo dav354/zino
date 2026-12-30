@@ -1,5 +1,6 @@
-//! Pools and disks that were here before (ADR 0061). This only adds words to a page: no plan,
-//! grant or change may use it, and what the system says now wins.
+//! Pools and disks that were here before, and the warnings that somebody muted (ADR 0061). This
+//! only changes words on a page: no plan, grant or change may use it, and what the system says now
+//! wins.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -10,6 +11,8 @@ use crate::zpool::PoolSummary;
 
 /// Pools beyond this number push out the one that was away the longest.
 const MAX_POOLS: usize = 256;
+/// Muted warnings beyond this number push out the one that ends first.
+const MAX_MUTED: usize = 100;
 /// Another format costs the memory, so change it only if an old file would mislead.
 const VERSION: u32 = 1;
 
@@ -39,14 +42,30 @@ struct SeenPool {
     disks: BTreeMap<u64, SeenDisk>,
 }
 
-/// By the GUID of the pool.
+/// A warning that nobody wants to see for a while.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Muted {
+    /// Seconds since the epoch.
+    pub until: u64,
+    pub by: String,
+    /// Empty if nobody gave one.
+    pub reason: String,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Seen(BTreeMap<u64, SeenPool>);
+pub struct Seen {
+    /// By the GUID of the pool.
+    pools: BTreeMap<u64, SeenPool>,
+    /// By what the warning says, see [`Seen::mute`].
+    muted: BTreeMap<String, Muted>,
+}
 
 #[derive(Serialize, Deserialize)]
 struct Saved {
     version: u32,
     pools: BTreeMap<u64, SeenPool>,
+    #[serde(default)]
+    muted: BTreeMap<String, Muted>,
 }
 
 /// A pool that was imported before and is not now.
@@ -76,7 +95,10 @@ impl Seen {
     pub fn parse(text: &[u8]) -> Result<Self, String> {
         let saved: Saved = serde_json::from_slice(text).map_err(|error| error.to_string())?;
         match saved.version {
-            VERSION => Ok(Self(saved.pools)),
+            VERSION => Ok(Self {
+                pools: saved.pools,
+                muted: saved.muted,
+            }),
             _ => Err("another version wrote the file".into()),
         }
     }
@@ -84,14 +106,19 @@ impl Seen {
     pub fn text(&self) -> Vec<u8> {
         let saved = Saved {
             version: VERSION,
-            pools: self.0.clone(),
+            pools: self.pools.clone(),
+            muted: self.muted.clone(),
         };
         serde_json::to_vec(&saved).expect("maps with numbers as keys and plain values")
     }
 
     /// The device nodes of open disks whose identity is not known yet.
     pub fn unknown(&self, topology: &Topology) -> Vec<String> {
-        let known: BTreeSet<_> = self.0.values().flat_map(|pool| pool.disks.keys()).collect();
+        let known: BTreeSet<_> = self
+            .pools
+            .values()
+            .flat_map(|pool| pool.disks.keys())
+            .collect();
         let disks = topology.pools.values().flat_map(disks).collect::<Vec<_>>();
         let new = disks.iter().filter(|(guid, _)| !known.contains(guid));
         new.filter_map(|(_, vdev)| Some(vdev.open_path()?.to_owned()))
@@ -112,23 +139,26 @@ impl Seen {
         for pool in pools {
             let root = topology.and_then(|topology| topology.pools.get(&pool.name));
             let root = root.filter(|root| root.guid == pool.guid);
-            if !self.0.contains_key(&pool.guid) {
+            if !self.pools.contains_key(&pool.guid) {
                 // Without its devices nobody can tell a new pool from one with a new GUID.
                 let Some(root) = root else {
                     continue;
                 };
                 let former = self.former(&pool.name, root, &here);
-                let known = former.and_then(|guid| self.0.remove(&guid));
+                let known = former.and_then(|guid| self.pools.remove(&guid));
                 let new = SeenPool {
                     name: pool.name.clone(),
                     at: now,
                     away: false,
                     disks: BTreeMap::new(),
                 };
-                self.0.insert(pool.guid, known.unwrap_or(new));
+                self.pools.insert(pool.guid, known.unwrap_or(new));
                 changed = true;
             }
-            let known = self.0.get_mut(&pool.guid).expect("known or inserted above");
+            let known = self
+                .pools
+                .get_mut(&pool.guid)
+                .expect("known or inserted above");
             known.at = now;
             if known.name != pool.name {
                 known.name.clone_from(&pool.name);
@@ -138,12 +168,12 @@ impl Seen {
                 changed |= known.note_disks(now, root, identities);
             }
         }
-        while self.0.len() > MAX_POOLS {
-            let gone = self.0.iter().filter(|(guid, _)| !here.contains(guid));
+        while self.pools.len() > MAX_POOLS {
+            let gone = self.pools.iter().filter(|(guid, _)| !here.contains(guid));
             let Some(oldest) = gone.min_by_key(|(_, pool)| pool.at).map(|(guid, _)| *guid) else {
                 break;
             };
-            self.0.remove(&oldest);
+            self.pools.remove(&oldest);
             changed = true;
         }
         changed
@@ -157,13 +187,13 @@ impl Seen {
                 && pool.name == name
                 && pool.disks.keys().any(|disk| members.contains(disk))
         };
-        self.0.iter().find(same).map(|(guid, _)| *guid)
+        self.pools.iter().find(same).map(|(guid, _)| *guid)
     }
 
     /// Every known pool that is not among the imported ones, by name.
     pub fn missing(&self, pools: &[PoolSummary]) -> Vec<Missing> {
         let here = |guid| pools.iter().any(|pool| pool.guid == guid);
-        let gone = self.0.iter().filter(|(guid, _)| !here(**guid));
+        let gone = self.pools.iter().filter(|(guid, _)| !here(**guid));
         let mut missing: Vec<_> = gone
             .map(|(guid, pool)| Missing {
                 guid: *guid,
@@ -179,15 +209,35 @@ impl Seen {
 
     /// A member of a pool by the GUID of the device.
     pub fn disk(&self, guid: u64) -> Option<&SeenDisk> {
-        self.0.values().find_map(|pool| pool.disks.get(&guid))
+        self.pools.values().find_map(|pool| pool.disks.get(&guid))
+    }
+
+    /// Mute the warning `key` until then. A key names all that makes the warning what it is, so a
+    /// worse one has another key and shows.
+    pub fn mute(&mut self, now: u64, key: String, muted: Muted) {
+        self.muted.retain(|_, muted| muted.until > now);
+        self.muted.insert(key, muted);
+        while self.muted.len() > MAX_MUTED {
+            let ends = self.muted.iter().min_by_key(|(_, muted)| muted.until);
+            let first = ends.map(|(key, _)| key.clone()).expect("not empty");
+            self.muted.remove(&first);
+        }
+    }
+
+    pub fn unmute(&mut self, key: &str) {
+        self.muted.remove(key);
+    }
+
+    pub fn muted(&self, now: u64, key: &str) -> Option<&Muted> {
+        self.muted.get(key).filter(|muted| muted.until > now)
     }
 
     /// Returns whether the pool was known.
     pub fn judge(&mut self, guid: u64, verdict: Verdict) -> bool {
         if verdict == Verdict::Forget {
-            return self.0.remove(&guid).is_some();
+            return self.pools.remove(&guid).is_some();
         }
-        let pool = self.0.get_mut(&guid);
+        let pool = self.pools.get_mut(&guid);
         pool.map(|pool| pool.away = verdict == Verdict::Away)
             .is_some()
     }
@@ -389,6 +439,40 @@ mod tests {
         ] {
             assert!(Seen::parse(bad.as_bytes()).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn a_muted_warning_returns_when_its_time_is_up() {
+        let until = |until| Muted {
+            until,
+            by: "ada".into(),
+            reason: String::new(),
+        };
+        let mut seen = Seen::default();
+        seen.mute(100, "full:1:80".into(), until(200));
+        assert!(seen.muted(199, "full:1:80").is_some());
+        assert!(seen.muted(200, "full:1:80").is_none());
+        assert!(seen.muted(100, "full:1:90").is_none(), "a worse one shows");
+        assert_eq!(Seen::parse(&seen.text()), Ok(seen.clone()));
+        seen.unmute("full:1:80");
+        assert_eq!(seen, Seen::default());
+
+        for n in 0..=MAX_MUTED as u64 {
+            seen.mute(100, format!("{n}"), until(300 + n));
+        }
+        assert!(seen.muted(100, "0").is_none() && seen.muted(100, "1").is_some());
+        // An ended one makes room first.
+        seen.mute(301, "new".into(), until(302));
+        assert_eq!(seen.muted.len(), MAX_MUTED);
+        assert!(seen.muted(301, "2").is_some() && seen.muted(301, "new").is_some());
+    }
+
+    #[test]
+    fn a_file_from_before_warnings_could_be_muted_still_counts() {
+        let text = String::from_utf8(two().text()).unwrap();
+        let old = text.replace(r#","muted":{}"#, "");
+        assert_ne!(old, text);
+        assert_eq!(Seen::parse(old.as_bytes()), Ok(two()));
     }
 
     #[test]

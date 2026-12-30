@@ -7,6 +7,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::extract::State;
+use axum::http::StatusCode;
 use axum::response::{IntoResponse, Redirect, Response};
 use futures_util::future;
 use serde::Deserialize;
@@ -17,7 +18,7 @@ use crate::locked;
 use crate::view::pool::paths;
 use zino_core::discovery::{Topology, pool_status};
 use zino_core::query::{Query, Runner};
-use zino_core::seen::{Identity, Missing, Seen, Verdict};
+use zino_core::seen::{Identity, Missing, Muted, Seen, Verdict};
 use zino_core::zpool::{PoolSummary, parse_pools};
 use zino_system::kept;
 use zino_system::metrics::unix_now;
@@ -27,6 +28,10 @@ use zino_system::metrics::unix_now;
 const LOOK: Duration = Duration::from_secs(3600);
 /// Room for thousands of disks.
 const MAX_FILE: u64 = 4 << 20;
+/// Room for a pool with hundreds of failed disks.
+const MAX_KEY: usize = 8 << 10;
+const MAX_REASON: usize = 200;
+const DAY: u64 = 86400;
 
 impl<R: Runner, V: Verifier> App<R, V> {
     /// Continue what an earlier process kept in `file`, and keep it there from now on.
@@ -151,5 +156,53 @@ pub(super) async fn judge<R: Runner, V: Verifier>(
     if locked(&app.seen).judge(form.guid, form.verdict) {
         app.keep().await;
     }
+    Redirect::to("/").into_response()
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct MuteForm {
+    key: String,
+    days: u64,
+    reason: String,
+}
+
+pub(super) async fn mute<R: Runner, V: Verifier>(
+    State(app): State<Arc<App<R, V>>>,
+    Administrator(visit): Administrator,
+    ValidForm(form): ValidForm<MuteForm>,
+) -> Response {
+    let reason = form.reason.trim();
+    let valid = matches!(form.days, 1 | 7 | 30 | 90)
+        && (1..=MAX_KEY).contains(&form.key.len())
+        && reason.chars().count() <= MAX_REASON
+        && !reason.chars().any(char::is_control);
+    if !valid {
+        return (StatusCode::BAD_REQUEST, "Invalid form. Nothing changed.\n").into_response();
+    }
+    let now = unix_now();
+    let muted = Muted {
+        until: now + form.days * DAY,
+        by: visit.name().to_owned(),
+        reason: reason.to_owned(),
+    };
+    locked(&app.seen).mute(now, form.key, muted);
+    app.keep().await;
+    Redirect::to("/").into_response()
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct UnmuteForm {
+    key: String,
+}
+
+pub(super) async fn unmute<R: Runner, V: Verifier>(
+    State(app): State<Arc<App<R, V>>>,
+    _: Administrator,
+    ValidForm(form): ValidForm<UnmuteForm>,
+) -> Response {
+    locked(&app.seen).unmute(&form.key);
+    app.keep().await;
     Redirect::to("/").into_response()
 }

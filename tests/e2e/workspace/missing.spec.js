@@ -44,3 +44,52 @@ test("a missing pool stands first and can be set aside", async ({ page }) => {
   await page.getByRole("button", { name: "Forget rack" }).click();
   await expect(missing).toHaveCount(1);
 });
+
+test("a warning is muted by keyboard and comes back on request", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const title = "demo-backup is DEGRADED";
+  const warning = page.locator("[data-problem]").filter({ hasText: title });
+  await warning.getByText("Mute", { exact: true }).press("Enter");
+  await expect(warning.getByLabel("For")).toBeVisible();
+  await barriers(page, "the form to mute");
+  await page.keyboard.press("Escape");
+  await expect(warning.getByLabel("For")).toBeHidden();
+  await warning.getByText("Mute", { exact: true }).press("Enter");
+  await warning.getByLabel("For").selectOption("30 days");
+  await warning.getByLabel("Reason").fill("disk ordered");
+  await warning.getByLabel("Reason").press("Enter");
+  await expect(warning).toHaveCount(0);
+
+  await page.getByText("1 muted warning").press("Enter");
+  const muted = page.locator("[data-muted]");
+  await expect(muted).toContainText("by alice: disk ordered");
+  await barriers(page, "muted warnings");
+  await page.setViewportSize({ width: 400, height: 1600 });
+  const excess = (main) => main.scrollWidth - main.clientWidth;
+  expect(await page.locator("main").evaluate(excess)).toBe(0);
+  await muted.getByRole("button", { name: `Warn again: ${title}` }).click();
+  await expect(warning).toHaveCount(1);
+});
+
+test("a warning is muted without scripts", async ({ browser }) => {
+  const context = await browser.newContext({
+    baseURL: `http://127.0.0.1:${port}`,
+    javaScriptEnabled: false,
+  });
+  await context.request.post("/login", {
+    form: { user: "alice", password: "correct" },
+  });
+  const page = await context.newPage();
+  await page.goto("/");
+  const title = "demo-media/private is shared but not mounted";
+  const warning = page.locator("[data-problem]").filter({ hasText: title });
+  await warning.getByText("Mute", { exact: true }).click();
+  await warning.getByRole("button", { name: "Mute this warning" }).click();
+  await expect(warning).toHaveCount(0);
+  await page.getByText("1 muted warning").click();
+  await page.getByRole("button", { name: `Warn again: ${title}` }).click();
+  await expect(warning).toHaveCount(1);
+  await context.close();
+});

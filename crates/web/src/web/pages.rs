@@ -60,7 +60,9 @@ async fn live_page<R: Runner, V: Verifier>(
             let disks = app.disks(troubled.flat_map(view::pool::paths).collect());
             let (disks, sources) = future::join(disks, app.sources(&found)).await;
             let facts = app.hub.facts();
+            let seen = app.seen();
             let beside = Beside {
+                seen: &seen,
                 sources: sources.as_ref(),
                 missing: app.missing(found.pools.as_deref().ok()),
             };

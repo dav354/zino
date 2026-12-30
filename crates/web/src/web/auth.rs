@@ -265,7 +265,7 @@ impl<R: Runner, V: Verifier> axum::extract::FromRequestParts<Arc<App<R, V>>> for
 }
 
 /// Someone who may change what Zino itself remembers, which needs no helper and works read-only.
-pub(super) struct Administrator;
+pub(super) struct Administrator(pub(super) Visit);
 
 impl<R: Runner, V: Verifier> axum::extract::FromRequestParts<Arc<App<R, V>>> for Administrator {
     type Rejection = Response;
@@ -274,7 +274,7 @@ impl<R: Runner, V: Verifier> axum::extract::FromRequestParts<Arc<App<R, V>>> for
         parts: &mut axum::http::request::Parts,
         app: &Arc<App<R, V>>,
     ) -> Result<Self, Self::Rejection> {
-        administrator(&parts.headers, app).map(|_| Self)
+        administrator(&parts.headers, app).map(|(_, visit)| Self(visit))
     }
 }
 

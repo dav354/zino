@@ -7,10 +7,10 @@ use super::dashboard::{self, Check};
 use super::pool::{Disks, Heat, names};
 use super::{Moment, href, reading, schedules, shares, unreadable};
 use zino_core::discovery::{Discovery, Vdev};
-use zino_core::format::plural;
+use zino_core::format::{plural, unix};
 use zino_core::parameter::Module;
 use zino_core::schedule::Schedules;
-use zino_core::seen::Missing;
+use zino_core::seen::{Missing, Muted, Seen};
 use zino_core::share::Shares;
 use zino_core::task::Facts;
 
@@ -81,6 +81,16 @@ pub(super) struct Problem {
     pub(super) href: String,
     /// What the link opens.
     pub(super) page: &'static str,
+    /// All that makes this problem what it is. One that got worse has another key, so that a
+    /// muted warning does not hide it.
+    pub(super) key: String,
+}
+
+impl Problem {
+    /// The key of its warning, which also changes with the severity.
+    pub(super) fn key(&self) -> String {
+        format!("{}:{}", self.trouble.severity().name(), self.key)
+    }
 }
 
 /// What the dashboard asks the host beside its inventory.
@@ -95,6 +105,8 @@ pub(crate) struct Beside<'a> {
     /// `None` until the first answer.
     pub(crate) sources: Option<&'a Arc<Sources>>,
     pub(crate) missing: Vec<Missing>,
+    /// For the warnings that somebody muted.
+    pub(crate) seen: &'a Seen,
 }
 
 /// A pool that was imported before.
@@ -123,9 +135,10 @@ fn disks(pool: &str, root: &Vdev, known: &Disks, heat: &Heat) -> Vec<Problem> {
     let names = names(root, known);
     let bad = names
         .iter()
-        .filter(|(guid, _)| heat.findings.contains(guid));
-    let problem = |(guid, name): (&u64, &String)| Problem {
+        .filter_map(|(guid, name)| Some((guid, name, heat.findings.get(guid)?)));
+    let problem = |(guid, name, findings): (&u64, &String, &String)| Problem {
         trouble: Trouble::Findings,
+        key: format!("smart:{guid}:{findings}"),
         title: format!("{name} in {pool} has SMART findings"),
         text: "It may fail soon. Check the backups and plan to replace it.".into(),
         href: href("/pools/", pool) + "/disks/" + &guid.to_string(),
@@ -154,6 +167,8 @@ pub(crate) struct List {
     pub(super) missing: Vec<Gone>,
     pub(super) away: Vec<Gone>,
     pub(super) problems: Vec<Problem>,
+    /// Those that somebody muted, each with its end.
+    pub(super) muted: Vec<(Problem, Muted, Moment)>,
     /// What could not be read, so that nobody takes its silence for health.
     pub(super) unread: Vec<String>,
     /// Whether the sources beside the pools have not answered yet.
@@ -200,6 +215,7 @@ impl List {
             missing,
             away,
             problems: Vec::new(),
+            muted: Vec::new(),
             unread: Vec::new(),
             waiting: false,
         };
@@ -224,10 +240,17 @@ impl List {
         let (more, notes) = more.unwrap_or_default();
         list.problems.extend(more);
         list.unread.extend(notes);
+        let now = unix(found.observed_at);
+        for problem in std::mem::take(&mut list.problems) {
+            match beside.seen.muted(now, &problem.key()) {
+                Some(mute) => list.muted.push((problem, mute.clone(), mute.until.into())),
+                None => list.problems.push(problem),
+            }
+        }
         list
     }
 
-    /// Count each entry once. What could not be read may hide something, so it warns.
+    /// Count each entry once, but nothing that somebody muted. What could not be read may hide something, so it warns.
     pub(crate) fn count(&self) -> Count {
         let troubles = self.problems.iter().map(|problem| problem.trouble);
         let troubles = troubles.chain(self.missing.iter().map(|_| Trouble::Missing));
@@ -291,6 +314,7 @@ fn parameters(module: &Module) -> Option<Problem> {
     );
     (!names.is_empty()).then(|| Problem {
         trouble: Trouble::Parameters,
+        key: format!("parameters:{}", names.join(",")),
         title,
         text: format!(
             "Until then ZFS runs with other values than the saved ones: {}.",
@@ -303,7 +327,7 @@ fn parameters(module: &Module) -> Option<Problem> {
 
 #[cfg(test)]
 mod tests {
-    use super::Count;
+    use super::{Count, Problem, Trouble};
 
     #[test]
     fn the_count_names_only_what_there_is() {
@@ -316,5 +340,22 @@ mod tests {
         ] {
             assert_eq!((count.text().as_str(), count.class()), (text, class));
         }
+    }
+
+    #[test]
+    fn a_problem_that_becomes_an_error_has_another_key() {
+        // The same disk may go from DEGRADED to FAULTED while the pool stays DEGRADED.
+        let key = |hurt| {
+            let problem = Problem {
+                trouble: Trouble::Pool { hurt },
+                title: String::new(),
+                text: String::new(),
+                href: String::new(),
+                page: "pool",
+                key: "state:1:DEGRADED:2".into(),
+            };
+            problem.key()
+        };
+        assert_ne!(key(false), key(true));
     }
 }

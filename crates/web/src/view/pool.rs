@@ -36,8 +36,8 @@ pub(crate) type Disks = BTreeMap<String, Disk>;
 pub(crate) struct Heat {
     /// In °C.
     pub(crate) celsius: BTreeMap<u64, u64>,
-    /// Those with SMART findings.
-    pub(crate) findings: BTreeSet<u64>,
+    /// What SMART says against them.
+    pub(crate) findings: BTreeMap<u64, String>,
     /// Those whose values could not be read.
     pub(crate) unread: BTreeSet<u64>,
     /// The helper answered for no disk.
@@ -48,7 +48,7 @@ pub(crate) struct Heat {
 impl Heat {
     /// Whether the dashboard names a disk of this pool.
     pub(crate) fn names(&self, root: &Vdev) -> bool {
-        let named = |guid| self.findings.contains(guid) || self.unread.contains(guid);
+        let named = |guid| self.findings.contains_key(guid) || self.unread.contains(guid);
         root.readable().iter().any(named)
     }
 
@@ -361,7 +361,7 @@ impl Devices<'_> {
             activity: busy.iter().any(Option::is_some).then(|| curve(busy)),
             now: now.map(|percent| format!("{percent:.0} %")),
             failing: counts.iter().any(|count| !matches!(*count, "0" | "?")),
-            findings: self.heat.findings.contains(&vdev.guid),
+            findings: self.heat.findings.contains_key(&vdev.guid),
             errors: counted.then(|| counts.join(" / ")),
         });
         for child in self.sorted(vdev) {

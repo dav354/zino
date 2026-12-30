@@ -110,7 +110,9 @@ pub(super) async fn api_temperatures<R: Runner, V: Verifier>(
         let disks = root.readable().into_iter();
         let known = disks.filter_map(|guid| Some((guid, app.temperatures.of(guid)?)));
         let known: Vec<_> = known.collect();
-        let bad = known.iter().filter(|(_, reading)| reading.findings);
+        let bad = known
+            .iter()
+            .filter(|(_, reading)| reading.findings.is_some());
         findings.insert(
             name,
             bad.map(|(guid, _)| guid.to_string()).collect::<Vec<_>>(),

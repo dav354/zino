@@ -1415,6 +1415,8 @@ async fn a_rollback_names_the_children_that_stay_and_the_safer_ways() {
 fn attention(page: &str) -> Vec<String> {
     let lines = page.split("data-problem\n").skip(1);
     let text = |line: &str| {
+        // Without the form that mutes it.
+        let line = line.split("<details").next().unwrap();
         let line = line
             .split("</li>")
             .next()

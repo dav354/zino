@@ -148,6 +148,7 @@ pub(super) fn problems(shares: &Shares, missing: Option<&[Missing]>) -> Vec<Prob
             _ if share.state == share::State::Inactive => continue,
             Some((name, false)) if matches!(class, "bad" | "warn") => Problem {
                 trouble: Trouble::Share,
+                key: format!("share:{class}:{name}"),
                 title: format!("{name} is shared but not mounted"),
                 text: match class {
                     "bad" => "Clients can see and fill the directory where the dataset belongs.",
@@ -160,6 +161,7 @@ pub(super) fn problems(shares: &Shares, missing: Option<&[Missing]>) -> Vec<Prob
             // Zino shares whole filesystems only.
             _ if missing.is_some() && share.origin == Origin::Managed && !share.whole => Problem {
                 trouble: Trouble::Share,
+                key: format!("lost:{of}"),
                 title: format!("{of} has lost its dataset"),
                 text: format!(
                     "No dataset belongs at {} now. {pools} Remove the share only if the dataset is gone for good.",
