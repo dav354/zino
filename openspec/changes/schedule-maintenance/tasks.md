@@ -18,8 +18,8 @@ One pull request per section.
 ## 3. Self-tests
 
 - [x] 3.1 The four units, hardened as far as `smartctl` tolerates it, reviewed before the first commit that writes them.
-- [ ] 3.2 A missing disk, results from the disk's log, many disks within the time of the helper, and a kill between the steps.
-- [ ] 3.3 Free times for both tests, with a failure and a kill after each step, a purged package and a restart.
+- [x] 3.2 A missing disk, results from the disk's log, many disks within the time of the helper, and a kill between the steps.
+- [x] 3.3 Free times for both tests, with a failure and a kill after each step, a purged package and a restart.
 - [ ] 3.4 Start a test of an NVMe and of a SAS disk under the hardening of the units. This needs real disks: those of QEMU have no self-tests.
 
 ## 4. Snapshots
