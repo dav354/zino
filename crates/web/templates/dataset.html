@@ -70,13 +70,13 @@ properties_note %}
 <div class="split">
   <section>
     <h2>Properties</h2>
-    <dl class="facts" data-dataset="{{ name }}" data-guid="{{ guid }}">
+    <dl data-dataset="{{ name }}" data-guid="{{ guid }}">
       <dt>Type</dt>
       <dd>{{ kind }}</dd>
       <dt>GUID</dt>
       <dd>{{ guid }}</dd>
     </dl>
-    <table data-sortable data-section="properties">
+    <table data-sortable class="named" data-section="properties">
       <thead>
         <tr>
           <th>Property</th>

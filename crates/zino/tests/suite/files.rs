@@ -440,7 +440,12 @@ async fn a_new_record_size_copies_compares_and_swaps() {
     ];
     assert_eq!(ran[6..], rest);
     let page = site.get(&format!("/datasets/{PHOTOS}")).await;
-    assert!(page.contains("1.0 MiB") && page.contains("/srv/media/photos/raw<"));
+    assert!(
+        page.contains("1.0 MiB")
+            && page
+                .replace("<wbr />", "")
+                .contains("/srv/media/photos/raw")
+    );
     let kept = site.get(&format!("/datasets/{PHOTOS}-old")).await;
     assert!(kept.contains("Not mounted"));
 }

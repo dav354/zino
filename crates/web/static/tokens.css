@@ -42,6 +42,8 @@
   --control: 1.625rem;
   --cell-y: 0.1875rem;
   --cell-x: 0.625rem;
+  /* The names in every list and table of names and values. */
+  --name: 11rem;
 }
 :root[data-theme="light"] {
   color-scheme: light;

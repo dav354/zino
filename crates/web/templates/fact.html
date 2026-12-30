@@ -4,6 +4,11 @@
   <td class="num" data-bytes="{{ bytes }}">{{ fact.value }}</td>
   {% else if let Some(link) = fact.link %}
   <td><a href="{{ link }}" hx-boost="true">{{ fact.value }}</a></td>
+  {% else if fact.value.starts_with('/') %}
+  <td>
+    {% for part in fact.value.split_inclusive('/') %}{{ part }}<wbr />{% endfor
+    %}
+  </td>
   {% else %}
   <td>{{ fact.value }}</td>
   {% endif %}

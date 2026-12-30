@@ -26,7 +26,7 @@
 <div class="pair">
   <section>
     <h2>Overview</h2>
-    <dl class="facts" data-maintenance-state>
+    <dl data-maintenance-state>
       {% if let Some(row) = summary %}
       <dt>Allocated</dt>
       <dd class="space" data-pool="{{ row.name }}" data-guid="{{ row.guid }}">
@@ -212,7 +212,7 @@
   {% if let Some(href) = root_dataset %}
   <p><a href="{{ href }}">Root dataset properties</a></p>
   {% endif %} {% if !flags.is_empty() %}
-  <table data-sortable data-section="features">
+  <table data-sortable class="named" data-section="features">
     <thead>
       <tr>
         <th>Feature</th>
@@ -222,7 +222,10 @@
     <tbody>
       {% for (flag, state) in flags %}
       <tr data-feature="{{ flag }}">
-        <td>{{ flag }}</td>
+        <td>
+          {% for part in flag.split_inclusive('_') %}{{ part }}<wbr />{% endfor
+          %}
+        </td>
         <td>{{ state }}</td>
       </tr>
       {% endfor %}

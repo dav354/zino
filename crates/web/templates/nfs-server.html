@@ -4,7 +4,7 @@
   {% match server %} {% when Err(denied) %}
   <p class="hint">{{ denied }}</p>
   {% when Ok(server) %}
-  <table data-section="nfs-settings">
+  <table class="named" data-section="nfs-settings">
     <thead>
       <tr>
         <th>Setting</th>
