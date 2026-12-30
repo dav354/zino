@@ -24,7 +24,8 @@ use futures_util::stream::FuturesUnordered;
 use super::datasets::Caller;
 use super::{
     DatasetOp, Grants, Incoming, Jobs, Operation, ParameterOp, Peer, Reason, Reply, Response, Root,
-    ScheduleOp, ShareOp, WriteLock, files, jobs, protocol::MAX_REQUEST, refusal, sign_in,
+    ScheduleOp, SettingsOp, ShareOp, WriteLock, files, jobs, protocol::MAX_REQUEST, refusal,
+    settings, sign_in,
 };
 use zino_core::change::{FileAction, PropertyAction};
 use zino_core::dataset::valid_name;
@@ -251,6 +252,24 @@ async fn respond(
             };
             (response, op, reply_limit)
         }
+        Ok(Incoming::Settings(request)) => {
+            drop(line);
+            person = format!(" person={}", printable(&request.person));
+            let op = match &request.op {
+                SettingsOp::Read => READS_SETTINGS.to_owned(),
+                SettingsOp::Save { change, .. } => {
+                    format!("op=settings.save key={:?}", change.key())
+                }
+            };
+            let reply_limit = request.reply_limit();
+            let response = settings::answer(root, listen, request).await;
+            let read_only = listen.read_only;
+            let response = Response {
+                read_only,
+                ..response
+            };
+            (response, op, reply_limit)
+        }
         Ok(request) => {
             drop(line);
             let op = describe(&request);
@@ -287,8 +306,8 @@ async fn respond(
         listen.operator
     );
     let entry = reply(write, &response, entry, reply_limit).await;
-    // `serve` asks every few seconds while a job runs.
-    entry.filter(|_| op != ASKS_FOR_JOB)
+    // `serve` asks every few seconds while a job runs, and for the settings with each page.
+    entry.filter(|_| op != ASKS_FOR_JOB && op != READS_SETTINGS)
 }
 
 /// Read up to the first newline into `line` without growing it, so no copy is left behind.
@@ -335,6 +354,7 @@ fn known(name: &str) -> &str {
 }
 
 const ASKS_FOR_JOB: &str = "op=dataset.job";
+const READS_SETTINGS: &str = "op=settings.read";
 
 /// A log label built only from validated names, never from raw input.
 fn describe(request: &Incoming) -> String {
@@ -356,6 +376,7 @@ fn describe(request: &Incoming) -> String {
             format!("op=disk.smart pool={}", pool.unwrap_or("?"))
         }
         Incoming::SignIn(_) => "op=sign_in".into(),
+        Incoming::Settings(_) => READS_SETTINGS.into(),
         Incoming::Schedule(r) => match &r.op {
             ScheduleOp::MayChange => "op=schedules.may_change".into(),
             ScheduleOp::Timer(plan) => {

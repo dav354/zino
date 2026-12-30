@@ -12,6 +12,7 @@ mod live;
 mod maintenance;
 mod metrics;
 mod running_system;
+mod settings;
 mod shares;
 mod sign_in;
 mod web;

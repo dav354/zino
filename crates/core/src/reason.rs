@@ -122,6 +122,10 @@ pub enum Reason {
     ScheduleRefused,
     /// A later step did not work, so the former schedule may still run beside the new one.
     ScheduleUnfinished,
+    /// The home of the person cannot be read or written.
+    SettingsUnreachable,
+    /// The file with the settings is no TOML or has another structure, so it stays as it is.
+    SettingsUnclear,
     /// Zino exports the filesystem.
     Shared,
     /// The new mountpoint has contents, is one already or belongs to another dataset.

@@ -11,6 +11,7 @@ use zino_core::change::{
     CloneSnapshot, Create, Destructive, Directory, FileWork, Job, KeyPlan, MountpointChange,
     Passphrase, PropertyChange, Row, Snapshot,
 };
+use zino_core::config::{Change, PersonFile};
 use zino_core::dataset::{Compare, Comparison, RestoreInput, RestorePlan, RestoreReview};
 use zino_core::maintenance::{Observed, Op};
 use zino_core::parameter::change::ParameterPlan;
@@ -31,6 +32,7 @@ pub const SHARE_VERSION: u32 = 4;
 pub const SIGN_IN_VERSION: u32 = 5;
 pub const PARAMETER_VERSION: u32 = 6;
 pub const SCHEDULE_VERSION: u32 = 7;
+pub const SETTINGS_VERSION: u32 = 8;
 /// Room for a plan that names several hundred datasets.
 pub const MAX_REQUEST: usize = 64 * 1024;
 
@@ -301,6 +303,38 @@ impl SignInRequest {
     }
 }
 
+/// The settings of Zino that a person chose. It needs no grant (ADR 0052).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SettingsRequest {
+    pub version: u32,
+    /// Whose settings, as `serve` says.
+    pub person: String,
+    pub op: SettingsOp,
+}
+
+/// None of them can name a path, and only known settings can be sent.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum SettingsOp {
+    Read,
+    Save {
+        /// The version of the file that the person saw.
+        seen: Option<String>,
+        change: Change,
+    },
+}
+
+impl SettingsRequest {
+    pub fn new(person: &str, op: SettingsOp) -> Self {
+        Self {
+            version: SETTINGS_VERSION,
+            person: person.to_owned(),
+            op,
+        }
+    }
+}
+
 /// A plan and the passphrase that only Apply supplies (ADR 0026).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -543,6 +577,7 @@ pub enum Payload {
     Accounts(SmbAccounts),
     /// Who signed in, answered to the right password only.
     Person(Person),
+    Settings(PersonFile),
 }
 
 /// One answer: a refusal reason or success, and exactly one payload (ADR 0022).

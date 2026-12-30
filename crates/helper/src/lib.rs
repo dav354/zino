@@ -25,6 +25,7 @@ mod policies;
 mod protocol;
 mod reply;
 mod schedules;
+mod settings;
 mod shares;
 mod sign_in;
 mod socket;
@@ -38,14 +39,15 @@ pub use parameters::Places;
 pub use permissions::Before;
 pub use protocol::fits_apply;
 use protocol::{
-    DATASET_VERSION, DISK_VERSION, PARAMETER_VERSION, SCHEDULE_VERSION, SHARE_VERSION,
-    SIGN_IN_VERSION, VERSION,
+    DATASET_VERSION, DISK_VERSION, PARAMETER_VERSION, SCHEDULE_VERSION, SETTINGS_VERSION,
+    SHARE_VERSION, SIGN_IN_VERSION, VERSION,
 };
 pub use protocol::{
     DatasetOp, DatasetRequest, DiskRequest, Grant, MAX_REQUEST, ParameterOp, ParameterRequest,
-    Payload, Request, Response, ScheduleOp, ScheduleRequest, Scope, ShareOp, ShareRequest,
-    SignInRequest, WithPassphrase, Write, fits,
+    Payload, Request, Response, ScheduleOp, ScheduleRequest, Scope, SettingsOp, SettingsRequest,
+    ShareOp, ShareRequest, SignInRequest, WithPassphrase, Write, fits,
 };
+pub use settings::person_settings;
 pub use sign_in::Found;
 pub use socket::{
     Listen, SOCKET_DIR, StartError, Unreachable, answer, bind, call, serve, socket_path,
@@ -63,6 +65,7 @@ use serde::Deserialize;
 use zino_core::accounts::valid_account_name;
 use zino_core::acl::Permissions;
 use zino_core::change::Passphrase;
+use zino_core::config::PersonFile;
 use zino_core::dataset::{FileFacts, RestoreInput};
 use zino_core::parameter::{self, ModuleFiles};
 use zino_core::query::{self, Query, Run, Runner};
@@ -236,6 +239,14 @@ pub trait Root: Send + Sync + 'static {
     /// The account `name` and what its groups allow now.
     fn account(&self, _name: String) -> impl Future<Output = Option<Found>> + Send {
         std::future::ready(None)
+    }
+    /// Read or change the settings of this account, with its rights.
+    fn person_settings(
+        &self,
+        _name: String,
+        _op: SettingsOp,
+    ) -> impl Future<Output = Result<PersonFile, Reason>> + Send {
+        std::future::ready(Err(Reason::SettingsUnreachable))
     }
     /// Whether this is its password and the account may be used.
     fn verify(
@@ -476,6 +487,10 @@ impl Root for System {
         sign_in::account(name).await
     }
 
+    async fn person_settings(&self, name: String, op: SettingsOp) -> Result<PersonFile, Reason> {
+        settings::of(name, op).await
+    }
+
     async fn verify(&self, name: String, password: Passphrase) -> Result<(), LoginError> {
         sign_in::verify(name, password).await
     }
@@ -502,6 +517,7 @@ enum Incoming {
     SignIn(SignInRequest),
     Parameter(ParameterRequest),
     Schedule(ScheduleRequest),
+    Settings(SettingsRequest),
 }
 
 impl Incoming {
@@ -515,6 +531,7 @@ impl Incoming {
             SIGN_IN_VERSION => serde_json::from_slice(line).map(Self::SignIn),
             PARAMETER_VERSION => serde_json::from_slice(line).map(Self::Parameter),
             SCHEDULE_VERSION => serde_json::from_slice(line).map(Self::Schedule),
+            SETTINGS_VERSION => serde_json::from_slice(line).map(Self::Settings),
             _ => return Err(Reason::UnsupportedVersion),
         }
         .map_err(|_| Reason::BadRequest)
@@ -533,6 +550,7 @@ impl Incoming {
             Self::Share(request) => request.person.as_deref(),
             Self::Parameter(request) => request.person.as_deref(),
             Self::Schedule(request) => request.person.as_deref(),
+            Self::Settings(request) => Some(&request.person),
             Self::Disk(_) | Self::SignIn(_) => None,
         }
     }
@@ -546,6 +564,7 @@ impl Incoming {
             Self::SignIn(request) => request.reply_limit(),
             Self::Parameter(request) => request.reply_limit(),
             Self::Schedule(request) => request.reply_limit(),
+            Self::Settings(request) => request.reply_limit(),
         }
     }
 
@@ -554,7 +573,8 @@ impl Incoming {
         match self {
             Self::Maintenance(request) => request.op != "hello",
             Self::Dataset(request) => request.op.writes(),
-            Self::Disk(_) | Self::SignIn(_) => false,
+            // The settings of a person are no native state.
+            Self::Disk(_) | Self::SignIn(_) | Self::Settings(_) => false,
             Self::Share(request) => request.op.writes(),
             Self::Parameter(request) => request.writes(),
             Self::Schedule(request) => request.writes(),
@@ -609,7 +629,7 @@ impl Incoming {
             }
             Self::Dataset(request) => request,
             // The socket answers these itself.
-            Self::SignIn(_) => return Response::refused(Reason::NotAllowed),
+            Self::SignIn(_) | Self::Settings(_) => return Response::refused(Reason::NotAllowed),
         };
         let person = request.person.clone();
         caller.person = person.as_deref();

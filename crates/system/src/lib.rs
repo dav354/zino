@@ -6,3 +6,4 @@ pub mod host;
 pub mod metrics;
 pub mod own;
 pub mod pam;
+pub mod settings;

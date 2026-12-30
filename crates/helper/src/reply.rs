@@ -4,10 +4,11 @@ use std::time::Duration;
 
 use super::{
     DatasetOp, DatasetRequest, DiskRequest, ParameterRequest, Payload, Reason, Request, Response,
-    ScheduleRequest, ShareOp, ShareRequest, SignInRequest,
+    ScheduleRequest, SettingsRequest, ShareOp, ShareRequest, SignInRequest,
 };
 use serde::Serialize;
 use zino_core::accounts::{Person, valid_account_name};
+use zino_core::config::PersonFile;
 use zino_core::dataset::compare::MAX_DIFF_REPLY;
 use zino_core::maintenance::Observed;
 use zino_core::smart::Smart;
@@ -139,6 +140,20 @@ impl Operation for ParameterRequest {
             _ => false,
         };
         valid.then_some(response.payload)
+    }
+}
+
+impl Operation for SettingsRequest {
+    /// `None` with every refusal.
+    type Evidence = Option<PersonFile>;
+
+    fn evidence(&self, response: Response) -> Option<Self::Evidence> {
+        let ok = response.ok();
+        match response.payload {
+            Payload::Settings(file) if ok => Some(Some(file)),
+            Payload::None if !ok => Some(None),
+            _ => None,
+        }
     }
 }
 

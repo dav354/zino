@@ -14,6 +14,8 @@ pub const PERSON_FILE: &str = ".config/zino/config.toml";
 /// Neither file may be larger.
 pub const MAX_SIZE: usize = 64 * 1024;
 const MAX_FAVORITES: usize = 100;
+/// Nobody reads more of them at once.
+const MAX_PROBLEMS: usize = 20;
 
 pub const THEMES: [(&str, &str); 17] = [
     ("system", "System"),
@@ -163,7 +165,8 @@ impl<'de> Deserialize<'de> for Setting {
 }
 
 /// Something in a file that does not count.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Problem {
     /// From 1, if it is about one line.
     pub line: Option<usize>,
@@ -171,7 +174,8 @@ pub struct Problem {
 }
 
 /// What counts of one file.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct File {
     settings: Vec<Setting>,
     pub problems: Vec<Problem>,
@@ -223,16 +227,29 @@ impl File {
     }
 
     fn report(&mut self, text: &str, at: Option<usize>, reason: String) {
+        if self.problems.len() == MAX_PROBLEMS {
+            return;
+        }
         let before = at.and_then(|at| text.as_bytes().get(..at));
         self.problems.push(Problem {
             line: before.map(|before| before.iter().filter(|byte| **byte == b'\n').count() + 1),
-            text: reason,
+            // A name in the file can be as long as the file.
+            text: reason.chars().take(200).collect(),
         });
     }
 
     pub fn get(&self, key: Key) -> Option<&Setting> {
         self.settings.iter().find(|setting| setting.key() == key)
     }
+}
+
+/// The file of a person, as far as Zino understands it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PersonFile {
+    pub file: File,
+    /// Tells whether the file is still the same; `None` if there is none.
+    pub version: Option<String>,
 }
 
 /// Where a setting comes from.
@@ -307,14 +324,19 @@ impl fmt::Display for Unchangeable {
     }
 }
 
+impl Change {
+    pub fn key(&self) -> Key {
+        match self {
+            Self::Set(setting) => setting.key(),
+            Self::Reset(key) => *key,
+        }
+    }
+}
+
 /// The text of the file with this change. Everything else in it stays as it is.
 pub fn change(text: &str, change: &Change) -> Result<String, Unchangeable> {
     let mut document: DocumentMut = text.parse().map_err(|_| Unchangeable::Broken)?;
-    let key = match change {
-        Change::Set(setting) => setting.key(),
-        Change::Reset(key) => *key,
-    };
-    let (table, name) = key.place();
+    let (table, name) = change.key().place();
     match (change, document.contains_key(table)) {
         (Change::Reset(_), false) => return Ok(text.into()),
         (Change::Set(_), false) => {

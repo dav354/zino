@@ -2,8 +2,10 @@
 //!
 //! See ADR 0049 for who may sign in.
 
-use std::ffi::{CStr, CString, c_char, c_int};
+use std::ffi::{CStr, CString, OsStr, c_char, c_int};
 use std::mem::MaybeUninit;
+use std::os::unix::ffi::OsStrExt;
+use std::path::PathBuf;
 use std::ptr;
 
 use zino_core::accounts::Role;
@@ -35,7 +37,8 @@ pub enum AccountError {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Entry {
     pub account: Account,
-    group: u32,
+    pub group: u32,
+    pub home: PathBuf,
     shell: String,
 }
 
@@ -106,7 +109,8 @@ impl Entry {
         }
     }
 
-    fn groups(&self) -> Option<Vec<u32>> {
+    /// Every group of the account, also those of a directory service.
+    pub fn groups(&self) -> Option<Vec<u32>> {
         let name = CString::new(self.account.name.as_str()).ok()?;
         let mut groups = vec![0; 64];
         loop {
@@ -161,10 +165,11 @@ fn lookup(
     call: impl Fn(*mut libc::passwd, *mut c_char, usize, Found<libc::passwd>) -> c_int,
 ) -> Option<Entry> {
     reentrant(call, |entry| {
-        // SAFETY: both are NUL-terminated strings in the buffer, which is still alive here.
-        let (name, shell) = unsafe {
+        // SAFETY: all are NUL-terminated strings in the buffer, which is still alive here.
+        let (name, home, shell) = unsafe {
             (
                 CStr::from_ptr(entry.pw_name),
+                CStr::from_ptr(entry.pw_dir),
                 CStr::from_ptr(entry.pw_shell),
             )
         };
@@ -175,6 +180,7 @@ fn lookup(
                 name: name.to_owned(),
             },
             group: entry.pw_gid,
+            home: PathBuf::from(OsStr::from_bytes(home.to_bytes())),
             shell: shell.to_string_lossy().into_owned(),
         })
     })
@@ -219,6 +225,7 @@ mod tests {
                 name: "zino".into(),
             },
             group: 7,
+            home: PathBuf::new(),
             shell: shell.into(),
         }
     }

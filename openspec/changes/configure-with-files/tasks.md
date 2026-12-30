@@ -4,7 +4,7 @@ One pull request per section.
 
 ## 1. Read
 
-- [ ] 1.1 Parse both files, merge them key by key and report wrong lines, with fuzzing of the parser.
+- [x] 1.1 Parse both files, merge them key by key and report wrong lines, with fuzzing of the parser.
 - [ ] 1.2 The helper reads the file of a person with the rights of that person. Links, pipes, foreign owners and a home that is not mounted in tests.
 - [ ] 1.3 The server renders the theme and the text size, also on the sign-in page. Check every page at the largest text for overflow.
 

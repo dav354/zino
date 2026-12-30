@@ -99,7 +99,9 @@ pub(super) async fn verify(name: String, password: Passphrase) -> Result<(), Log
 
 /// Run `work` in a thread of its own. A module that hangs must not keep the helper from stopping,
 /// as a thread of the runtime would.
-async fn apart<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Option<T> {
+pub(super) async fn apart<T: Send + 'static>(
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Option<T> {
     let (done, result) = oneshot::channel();
     std::thread::Builder::new()
         .name("sign-in".into())

@@ -57,14 +57,17 @@ pub(super) fn own_groups() -> io::Result<Vec<u32>> {
     Ok(groups.into_iter().map(Gid::as_raw).collect())
 }
 
-/// Whether `peer` could reach `path`, which is `dir`, and create a file there itself (ADR 0025).
+/// Do `work` as `peer`, in a thread that ends with it.
 ///
-/// A scoped thread takes the peer's groups and effective IDs, which the file-system IDs
-/// follow. rustix changes only the calling thread, unlike the C library. The thread then
-/// walks the path and asks the kernel. Leaving UID 0 drops its capabilities. The real ID
-/// stays root's, so the peer cannot signal it, and `accessat` cannot fall back to it.
-fn may_create(dir: &File, path: &str, peer: &Peer) -> Result<(), Reason> {
-    let groups = peer.groups.as_deref().ok_or(Reason::TargetNotWritable)?;
+/// The thread takes the peer's groups and effective IDs, which the file-system IDs follow. rustix
+/// changes only the calling thread, unlike the C library. Leaving UID 0 drops its capabilities.
+/// The real ID stays root's, so the peer cannot signal it.
+pub(super) fn as_peer<T: Send>(
+    peer: &Peer,
+    work: impl FnOnce() -> io::Result<T> + Send,
+) -> io::Result<T> {
+    let denied = || io::Error::from(io::ErrorKind::PermissionDenied);
+    let groups = peer.groups.as_deref().ok_or_else(denied)?;
     let mut wanted = groups.to_vec();
     wanted.sort_unstable();
     // Without root, a process can keep but not change its groups, as in tests.
@@ -72,7 +75,7 @@ fn may_create(dir: &File, path: &str, peer: &Peer) -> Result<(), Reason> {
         own.sort_unstable();
         own == wanted
     });
-    let check = || -> io::Result<bool> {
+    let work = || {
         if !keep_groups {
             let groups: Vec<_> = groups.iter().copied().map(Gid::from_raw).collect();
             rustix::thread::set_thread_groups(&groups)?;
@@ -83,8 +86,18 @@ fn may_create(dir: &File, path: &str, peer: &Peer) -> Result<(), Reason> {
         if rustix::process::getegid().as_raw() != peer.gid
             || rustix::process::geteuid().as_raw() != peer.uid
         {
-            return Ok(false);
+            return Err(denied());
         }
+        work()
+    };
+    let done = std::thread::scope(|scope| scope.spawn(work).join());
+    done.unwrap_or_else(|_| Err(denied()))
+}
+
+/// Whether `peer` could reach `path`, which is `dir`, and create a file there itself (ADR 0025).
+/// The thread walks the path and asks the kernel; `accessat` cannot fall back to the real ID.
+fn may_create(dir: &File, path: &str, peer: &Peer) -> Result<(), Reason> {
+    let allowed = as_peer(peer, || {
         // The descriptor came from root, so it says nothing about the directories above.
         let found = open(CWD, path, DIRECTORY, ResolveFlags::NO_SYMLINKS, 0)?;
         if !same_file(&found.metadata()?, &dir.metadata()?) {
@@ -93,9 +106,8 @@ fn may_create(dir: &File, path: &str, peer: &Peer) -> Result<(), Reason> {
         let access = Access::WRITE_OK | Access::EXEC_OK;
         rustix::fs::accessat(dir, ".", access, AtFlags::EACCESS)?;
         Ok(true)
-    };
-    let allowed = std::thread::scope(|scope| scope.spawn(check).join());
-    let allowed = matches!(allowed, Ok(Ok(true)));
+    });
+    let allowed = matches!(allowed, Ok(true));
     allowed.then_some(()).ok_or(Reason::TargetNotWritable)
 }
 

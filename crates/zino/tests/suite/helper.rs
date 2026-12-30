@@ -261,7 +261,7 @@ async fn dataset_requests_never_fall_back_to_another_version_or_shape() {
             Reason::UnknownOperation,
         ),
         (
-            json!({"version": 8, "op": "scope"}),
+            json!({"version": 99, "op": "scope"}),
             Reason::UnsupportedVersion,
         ),
     ] {
@@ -296,7 +296,7 @@ async fn malformed_and_unknown_requests_run_nothing() {
     let mut hello_with_state = Request::hello();
     hello_with_state.expect = Some(running.clone());
     let mut future = Request::apply(Op::ScrubPause, "tank", running.clone());
-    future.version = 8;
+    future.version = 99;
     let mut unknown = Request::apply(Op::ScrubPause, "tank", running.clone());
     unknown.op = "zfs.destroy".into();
     let mut option = Request::apply(Op::ScrubPause, "-h", running.clone());

@@ -47,12 +47,21 @@ pub enum Kind {
     Parameters,
     /// When pools are maintained.
     Schedules,
+    /// How Zino looks for one person.
+    Settings,
 }
 
 /// What a helper refusal or failure means for the operator.
 pub(crate) fn reason(reason: Reason, kind: Kind) -> &'static str {
     use Kind::*;
     match (reason, kind) {
+        (Reason::Stale, Settings) => {
+            "The file changed since this page was read. Nothing was saved. These are the present settings."
+        }
+        (Reason::Busy, Settings) => "Zino still waits for your home directory. Nothing was saved.",
+        (Reason::TimedOut, Settings) => {
+            "Your home directory does not answer. The setting may still be saved later."
+        }
         (Reason::Stale, Maintenance) => "The pool changed after the preview. Nothing ran.",
         (Reason::Stale, Compare) => {
             "The filesystem or its snapshots changed. Refresh and compare again."
@@ -294,6 +303,12 @@ pub(crate) fn reason(reason: Reason, kind: Kind) -> &'static str {
         }
         (Reason::TimerMissing, _) => {
             "OpenZFS did not install this timer, or systemd cannot read it. Nothing ran."
+        }
+        (Reason::SettingsUnreachable, _) => {
+            "Zino cannot read or write ~/.config/zino/config.toml with your rights. Nothing was saved."
+        }
+        (Reason::SettingsUnclear, _) => {
+            "Zino cannot change ~/.config/zino/config.toml without losing something in it. Nothing was saved. Correct the file by hand first."
         }
         (Reason::ScheduleRefused, _) => "A step did not work. The schedule is as it was.",
         (Reason::ScheduleUnfinished, _) => {

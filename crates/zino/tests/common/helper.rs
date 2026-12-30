@@ -18,6 +18,7 @@ use super::timers::{Outcome, Timers};
 use super::{ok, stage};
 use zino_core::acl::Permissions;
 use zino_core::change::{Owner, Passphrase};
+use zino_core::config::PersonFile;
 use zino_core::dataset::{FileFacts, RestoreInput};
 use zino_core::parameter::ModuleFiles;
 use zino_core::query::{Query, Run};
@@ -26,8 +27,8 @@ use zino_core::schedule::selftest::{Host, UnitFile};
 use zino_core::share::{Files, NfsServer, OWN_NFS_CONF};
 use zino_core::zpool::ReadError;
 use zino_helper::{
-    Before, Found, Grant, Grants, Listen, Mounted, Payload, Peer, Places, Publication, Root, Scope,
-    Writing,
+    self as helper, Before, Found, Grant, Grants, Listen, Mounted, Payload, Peer, Places,
+    Publication, Root, Scope, SettingsOp, Writing,
 };
 use zino_system::own::TimerFiles;
 use zino_system::pam::LoginError;
@@ -45,6 +46,8 @@ pub struct Step {
 
 /// Answers status from a list of guest stages, one per call, and records every command.
 pub struct Fake {
+    /// Where the homes of the accounts are, if they are mounted.
+    pub homes: Option<Scratch>,
     pub statuses: Mutex<Vec<Run>>,
     pub commands: Mutex<Vec<Vec<String>>>,
     pub command: Run,
@@ -92,6 +95,7 @@ impl Fake {
     /// Answer status with these readings in turn, then repeat the last.
     pub fn with(statuses: Vec<Run>) -> Self {
         Self {
+            homes: None,
             statuses: Mutex::new(statuses.into_iter().rev().collect()),
             commands: Mutex::new(Vec::new()),
             command: ok(b""),
@@ -483,6 +487,11 @@ impl Root for Fake {
 
     async fn account(&self, name: String) -> Option<Found> {
         super::people::account(&name)
+    }
+
+    async fn person_settings(&self, name: String, op: SettingsOp) -> Result<PersonFile, Reason> {
+        let homes = self.homes.as_ref().ok_or(Reason::SettingsUnreachable)?;
+        helper::person_settings(&homes.0.join(name), op)
     }
 
     async fn verify(&self, name: String, password: Passphrase) -> Result<(), LoginError> {
