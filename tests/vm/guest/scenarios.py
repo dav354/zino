@@ -2861,6 +2861,157 @@ fi
         self.local("again", "root", "/usr/sbin/zpool upgrade old")
 
 
+class Provider(Packaged):
+    """The installed service with a provider of identities instead of Linux accounts."""
+
+    HOST = Path("/etc/zino/config.toml")
+    PEOPLE = Path("/var/lib/zino/people")
+    WORK = Path("/run/provider")
+    PORT = 8443
+    # As the guide says.
+    DROP_IN = """\
+[Service]
+LoadCredential=oidc:/etc/zino/oidc.secret
+RestrictAddressFamilies=AF_INET AF_INET6
+IPAddressDeny=
+"""
+    TEST = (
+        "systemd-run --quiet --pipe --wait -p User=zino"
+        f" -p LoadCredential=oidc:/etc/zino/oidc.secret {ZINO} auth test"
+    )
+
+    def prepare(self):
+        super().prepare()
+        run("usermod --append --groups sudo alice")
+        self.WORK.mkdir(mode=0o700)
+        subject = "-subj /CN=id.example -addext subjectAltName=DNS:id.example"
+        run(
+            f"openssl req -x509 -newkey rsa:2048 -nodes -days 2 {subject}"
+            f" -keyout {self.WORK}/tls.key -out {self.WORK}/tls.crt",
+            stderr=subprocess.DEVNULL,
+        )
+        # The host trusts the provider, so curl does too.
+        shutil.copy(
+            self.WORK / "tls.crt", "/usr/local/share/ca-certificates/zino-lab.crt"
+        )
+        run("update-ca-certificates", stdout=subprocess.DEVNULL)
+        with Path("/etc/hosts").open("a") as hosts:
+            hosts.write("127.0.0.1 id.example\n")
+        # The report is withheld if this appears in a log.
+        secret = (SEED / "key-input").read_text().split()[0]
+        (self.WORK / "secret").write_text(secret)
+        self.HOST.parent.mkdir()
+        file = self.HOST.with_name("oidc.secret")
+        file.touch(mode=0o600)
+        file.write_text(f"{secret}\n")
+        self.HOST.write_text(
+            f"""\
+[sign_in]
+linux_accounts = false
+
+[oidc.home]
+name = "Home"
+issuer = "https://id.example:{self.PORT}"
+client_id = "zino"
+client_secret = "credential:oidc"
+administrators = ["admins"]
+viewers = ["viewers"]
+"""
+        )
+        directory = self.UNITS / "zino.service.d"
+        (directory / "override.conf").write_text(self.DROP_IN)
+        run("systemctl daemon-reload")
+        self.provide()
+
+    def provide(self):
+        program = ["python3", SEED / "provider.py", self.WORK, str(self.PORT)]
+        self.provider = subprocess.Popen(program)
+        listens = f"ss -ltnH 'sport = :{self.PORT}'"
+        wait_until("the provider", lambda: output(listens), delay=0.2)
+
+    def finish(self):
+        terminate(self.provider)
+        super().finish()
+
+    def ask(self, person, *arguments):
+        """The status and the text of a page, with the cookies of this person."""
+        jar, page = self.WORK / f"{person}.jar", self.WORK / "page"
+        own = f"http://127.0.0.1:{self.port}"
+        *options, path = arguments
+        common = ("-L", "-b", str(jar), "-c", str(jar), "-H", f"Origin: {own}")
+        status, _ = self.curl(*common, *options, own + path, into=str(page))
+        return {"status": status, "page": page.read_text()}
+
+    def sign_in(self, person, **claims):
+        claims = {"sub": person, "preferred_username": person, **claims}
+        (self.WORK / "person").write_text(json.dumps(claims))
+        # curl does not follow the page that leads back, so this ends at the callback.
+        back = self.ask(person, "/login/home")
+        return {**self.ask(person, "/settings"), "back": back["status"]}
+
+    def step_test(self):
+        self.cli = {}
+        self.local("test", "root", self.TEST)
+
+    def step_people(self):
+        self.cli = {
+            "ada": self.sign_in("ada", groups=["admins"]),
+            "alice": self.sign_in("alice", groups=["viewers"]),
+            "eve": self.sign_in("eve", groups=["others"]),
+            "bare": self.sign_in("bare"),
+        }
+
+    def step_settings(self):
+        """`alice` at the provider chooses, while a Linux account `alice` has a home."""
+        form = ("-d", "key=theme&value=nord&seen=", "/settings/change")
+        saved = self.ask("alice", *form)
+        files = []
+        for path in self.PEOPLE.iterdir():
+            facts = path.stat()
+            files.append([path.owner(), f"{facts.st_mode & 0o777:o}", path.read_text()])
+        self.cli = {
+            "status": saved["status"],
+            "page": saved["page"],
+            "files": files,
+            "directory": f"{self.PEOPLE.stat().st_mode & 0o777:o}",
+            "home": Path("/home/alice/.config").exists(),
+            "renamed": self.sign_in(
+                "alice", preferred_username="bob", groups=["viewers"]
+            ),
+        }
+
+    def step_outage(self):
+        """The provider is gone, and Zino starts again without it."""
+        terminate(self.provider)
+        self.stop_server()
+        self.start_server()
+        self.cli = self.both_ways("late")
+
+    def both_ways(self, person):
+        password = (SEED / "password").read_text().strip()
+        form = self.WORK / "form"
+        form.write_text(f"user=alice&password={password}")
+        return {
+            "start": self.ask(person, "/login/home"),
+            "linux": self.ask(person, "-d", f"@{form}", "/login"),
+            "settings": self.ask(person, "/settings"),
+        }
+
+    def step_accounts(self):
+        """Root lets Linux accounts in, as the guide says."""
+        text = self.HOST.read_text()
+        self.HOST.write_text(text.replace("accounts = false", "accounts = true"))
+        run("systemctl restart zino")
+        self.finish_trace(self.tracer)
+        self.watch()
+        self.cli = self.both_ways("alice-here")
+
+    def step_recovered(self):
+        """The provider answers again."""
+        self.provide()
+        self.cli = self.sign_in("ada", groups=["admins"])
+
+
 SCENARIOS = {
     "explorer": Explorer,
     "maintenance": Maintenance,
@@ -2876,6 +3027,7 @@ SCENARIOS = {
     "sign-in": SignIn,
     "service": Service,
     "settings": Settings,
+    "provider": Provider,
     "module": Module,
     "schedules": Schedules,
     "self-tests": SelfTests,

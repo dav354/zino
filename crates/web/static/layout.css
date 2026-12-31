@@ -232,6 +232,13 @@ body.plain {
 .window [role="alert"] {
   margin: 0;
 }
+.window .without {
+  margin: 0;
+  padding: 0.75rem;
+  border-top: 1px solid var(--line);
+  font-size: 0.875rem;
+}
+
 .window .providers {
   display: grid;
   gap: 0.5rem;

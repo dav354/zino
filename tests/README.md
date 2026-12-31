@@ -6,7 +6,7 @@
 - [e2e](e2e/) holds the Playwright tests. [workspace](e2e/workspace/) runs without a guest, each other file drives the guest scenario of the same name.
 - [checks](checks/) decides whether a guest report is as expected, for live runs and saved fixtures.
 - [fixtures](fixtures/) keeps recorded output of real systems. `tests/fixtures/check.py` checks it without a guest.
-- [oidc](oidc/README.md) tries login through an identity provider with the client in [oidc/client](oidc/client/), which is never shipped.
+- [oidc](oidc/README.md) signs in to Zino through a real Keycloak and a real Authelia.
 
 Rust tests live next to the [crates](../crates/). Those of the whole program share one binary, [suite](../crates/zino/tests/suite/main.rs); `cargo test -p zino --test suite helper::` runs one subject.
 

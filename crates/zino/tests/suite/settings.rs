@@ -288,7 +288,7 @@ fn favorites(page: &str) -> Vec<String> {
 async fn favorites_stand_above_the_other_parameters() {
     let dir = Scratch::new();
     let nas = Arc::new(Nas::default());
-    let router = nas::open_service(nas, Pam, &dir.0.join("nas"), 8080).await;
+    let router = nas::open_service(nas, Pam, &dir.0.join("nas"), 8080, |_| {}).await;
     let own = dir.0.join("nas/homes/vera").join(PERSON_FILE);
     let vera = session_of(&router, "vera").await;
     let mark = async |name: &str, on: &str| {

@@ -24,6 +24,12 @@ endblock %} {% block content %}
       >
       {% endfor %}
     </p>
+    {% endif %} {% if !accounts %}
+    <p class="without">
+      Root on the host can let Linux accounts in: set {{
+      crate::view::coded("`linux_accounts = true` in `/etc/zino/config.toml`,
+      then run `systemctl restart zino`") }}.
+    </p>
     {% endif %} {% if accounts %}
     <form method="post" action="/login">
       <div class="inputs">
