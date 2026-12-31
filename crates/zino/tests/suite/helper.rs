@@ -397,6 +397,7 @@ async fn unreadable_status_and_failed_commands_never_report_success() {
 
     let mut failing = Fake::new(&["scrub-running"]);
     failing.command = Run::Error(ReadError::CommandFailed);
+    let failing = failing.saying("cannot scrub");
     let response = ask(&failing, false, &line(&request)).await;
     assert!(!response.ok());
     assert_eq!(response.reason, Some(Reason::CommandFailed));
@@ -404,6 +405,7 @@ async fn unreadable_status_and_failed_commands_never_report_success() {
         response.payload,
         Payload::Observed(observed("scrub-running"))
     );
+    assert_eq!(response.native.unwrap().text(), "cannot scrub");
     assert_eq!(failing.commands().len(), 1);
 }
 

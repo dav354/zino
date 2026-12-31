@@ -4,6 +4,7 @@ use super::{Kind, Start, helper_command, reason};
 use crate::preview::{Refused, listed};
 use crate::workflow::{Access, PassphraseProblem, Problem};
 use zino_core::format::quote;
+use zino_core::native::NativeText;
 use zino_core::reason::Reason;
 use zino_core::task::Outcome;
 
@@ -137,15 +138,16 @@ pub(crate) fn outcome(
     kind: Kind,
     target: &str,
     start: Start,
-) -> (Outcome, String) {
+) -> (Outcome, String, Option<NativeText>) {
     match result {
-        Ok(()) => (Outcome::Completed, String::new()),
+        Ok(()) => (Outcome::Completed, String::new(), None),
         Err(failure) => (
             match unanswered(failure) {
                 true => Outcome::Unknown,
                 false => Outcome::Failed,
             },
             text(failure, kind, target, start),
+            failure.native().cloned(),
         ),
     }
 }
@@ -153,7 +155,7 @@ pub(crate) fn outcome(
 fn unanswered(problem: &Problem) -> bool {
     match problem {
         // The command ran, but nobody saw its result.
-        Problem::UnknownOutcome | Problem::Helper(Reason::Unverified) => true,
+        Problem::UnknownOutcome | Problem::Helper(Reason::Unverified, _) => true,
         Problem::Partial { cause, .. } => unanswered(cause),
         _ => false,
     }
@@ -195,7 +197,7 @@ pub(crate) fn text(problem: &Problem, kind: Kind, target: &str, start: Start) ->
             .problem
             .replace("Nothing was planned.", "Nothing ran."),
         Problem::Changed(None) => reason(Reason::Stale, kind).into(),
-        Problem::Helper(refused) => reason(*refused, kind).into(),
+        Problem::Helper(refused, _) => reason(*refused, kind).into(),
         Problem::NotRunning if start == Start::Service => {
             format!("{} Nothing ran.", access(&Access::NotRunning, kind, target, start))
         }
@@ -254,7 +256,7 @@ pub(crate) fn code(problem: &Problem) -> String {
             PassphraseProblem::Invalid => "passphrase_invalid",
         },
         Problem::Changed(_) => "changed",
-        Problem::Helper(refused) => return refused.code(),
+        Problem::Helper(refused, _) => return refused.code(),
         Problem::NotRunning => "helper_missing",
         Problem::UnknownOutcome => "unknown_outcome",
         Problem::Partial { cause, .. } => return code(cause),
@@ -297,7 +299,7 @@ mod tests {
             skipped: vec!["sync"],
             cause: Box::new(Problem::UnknownOutcome),
         };
-        let (state, note) = outcome(Err(&partial), Kind::Property, "tank", Start::Terminal);
+        let (state, note, _) = outcome(Err(&partial), Kind::Property, "tank", Start::Terminal);
         assert_eq!(state, Outcome::Unknown);
         assert!(note.starts_with("Changed: atime. The outcome of quota is unknown: "));
         assert!(note.ends_with("Not tried: sync.") && !note.contains("failed"));
@@ -307,7 +309,7 @@ mod tests {
             skipped: Vec::new(),
             cause: Box::new(Problem::UnknownOutcome),
         };
-        let (_, note) = outcome(Err(&partial), Kind::Create, "tank", Start::Terminal);
+        let (_, note, _) = outcome(Err(&partial), Kind::Create, "tank", Start::Terminal);
         assert!(note.contains(" The outcome of the permissions is unknown: "));
     }
 
@@ -329,9 +331,12 @@ mod tests {
     fn a_change_nobody_confirmed_is_unknown_and_not_failed() {
         let told = |problem| outcome(Err(&problem), Kind::Snapshot, "tank", Start::Terminal).0;
         assert_eq!(told(Problem::UnknownOutcome), Outcome::Unknown);
-        assert_eq!(told(Problem::Helper(Reason::Unverified)), Outcome::Unknown);
         assert_eq!(
-            told(Problem::Helper(Reason::CommandFailed)),
+            told(Problem::Helper(Reason::Unverified, None)),
+            Outcome::Unknown
+        );
+        assert_eq!(
+            told(Problem::Helper(Reason::CommandFailed, None)),
             Outcome::Failed
         );
     }

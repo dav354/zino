@@ -55,8 +55,8 @@ pub(in crate::web) async fn compare<R: Runner, V: Verifier>(
                 outcome.state = changes.entries.iter().map(|entry| entry.label()).collect();
                 return app.outcome(&session.visit, StatusCode::OK, outcome).await;
             }
-            (Err(reason), _) => Problem::Helper(reason),
-            _ => Problem::Helper(Reason::BadRequest),
+            (Err(reason), _) => Problem::Helper(reason, None),
+            _ => Problem::Helper(Reason::BadRequest, None),
         },
         Err(_) => Problem::Access(Access::NoAnswer),
     };

@@ -33,6 +33,7 @@ use zino_core::acl::{Acl, Permissions};
 use zino_core::change::{Passphrase, Setting};
 use zino_core::config::PersonFile;
 use zino_core::dataset::{FileFacts, RestoreInput};
+use zino_core::native::{NativeText, Wrote};
 use zino_core::parameter::ModuleFiles;
 use zino_core::query::{Query, Run, Runner};
 use zino_core::reason::Reason;
@@ -42,10 +43,11 @@ use zino_core::schedule::timer::Own;
 use zino_core::share::{Files, NfsServer, OWN_NFS_CONF, Servers};
 use zino_core::zpool::ReadError;
 use zino_helper::{
-    self as helper, Before, FileCommand, Found, Grants, Listen, Mounted, Peer, Places, Publication,
-    Root, Running, SettingsOp, Writing,
+    self as helper, Before, FileCommand, FilesFailed, Found, Grants, Listen, Mounted, Peer, Places,
+    Publication, Root, Running, SettingsOp, Writing,
 };
 use zino_system::accounts::Account;
+use zino_system::host::Secret;
 use zino_system::own::TimerFiles;
 use zino_system::pam::LoginError;
 use zino_web::session::{IDLE, LIFETIME};
@@ -103,6 +105,8 @@ struct State {
 pub struct Trouble {
     /// Commands that fail, by their beginning.
     pub commands: Vec<String>,
+    /// What a failed command writes to its standard error, unless it reads a secret.
+    pub said: Option<NativeText>,
     /// How often a filesystem is still in use when it should be unmounted.
     pub busy: u32,
     /// The top directory of a new filesystem, if it is not the usual one.
@@ -166,6 +170,16 @@ struct Snapshot {
     created: u64,
     used: u64,
     holds: u64,
+}
+
+impl State {
+    /// How a command ended that did its work or not.
+    fn wrote(&self, done: bool) -> Wrote {
+        match done {
+            true => Ok(()),
+            false => Err(self.trouble.said.clone()),
+        }
+    }
 }
 
 impl Runner for Nas {
@@ -242,19 +256,28 @@ impl Root for Nas {
         self.state().status()
     }
 
-    async fn zpool(&self, args: Vec<String>, _: &Writing) -> bool {
+    async fn zpool(&self, args: Vec<String>, _: &Writing) -> Wrote {
         let args: Vec<_> = args.iter().map(String::as_str).collect();
-        self.state().zpool(&args)
+        let mut state = self.state();
+        let done = state.zpool(&args);
+        state.wrote(done)
     }
 
-    async fn zfs(&self, args: Vec<String>, _: Option<&Passphrase>, _: &Writing) -> bool {
+    async fn zfs(&self, args: Vec<String>, secret: Secret<'_, Passphrase>, _: &Writing) -> Wrote {
         let args: Vec<_> = args.iter().map(String::as_str).collect();
-        let done = self.state().zfs(&args);
+        let done = {
+            let mut state = self.state();
+            let done = state.zfs(&args);
+            state.wrote(done)
+        };
         if args[0] == "rename" {
             let time = self.state().trouble.rename;
             tokio::time::sleep(time).await;
         }
-        done
+        match secret {
+            Secret::Nothing => done,
+            _ => done.map_err(|_| None),
+        }
     }
 
     async fn read(&self, query: Query) -> Run {
@@ -297,13 +320,13 @@ impl Root for Nas {
         state.snapshots.replace(text)
     }
 
-    async fn systemctl(&self, args: Vec<String>, _: &Writing) -> bool {
+    async fn systemctl(&self, args: Vec<String>, _: &Writing) -> Wrote {
         let mut state = self.state();
         let line = args.join(" ");
         let fails = state.trouble.commands.iter().any(|c| line.starts_with(c));
         state.ran.push(line);
         if fails {
-            return false;
+            return state.wrote(false);
         }
         let ours = args
             .last()
@@ -311,7 +334,7 @@ impl Root for Nas {
         if ours || args[0] == "daemon-reload" {
             let done = state.snapshots.run(&args);
             if ours {
-                return done;
+                return state.wrote(done);
             }
         }
         let done = state.self_tests.run(&args);
@@ -321,7 +344,7 @@ impl Root for Nas {
                 state.timers.insert(args[3].clone(), verb == "enable");
             }
         }
-        done.unwrap_or(true)
+        state.wrote(done.unwrap_or(true))
     }
 
     async fn share_files(&self) -> Files {
@@ -332,12 +355,16 @@ impl Root for Nas {
         self.state().exports.replace(text)
     }
 
-    async fn load_exports(&self, _: &Writing) -> bool {
-        self.state().exports.load()
+    async fn load_exports(&self, _: &Writing) -> Wrote {
+        let mut state = self.state();
+        let done = state.exports.load();
+        state.wrote(done)
     }
 
-    async fn restart_nfs(&self, _: &Writing) -> bool {
-        self.state().exports.restart()
+    async fn restart_nfs(&self, _: &Writing) -> Wrote {
+        let mut state = self.state();
+        let done = state.exports.restart();
+        state.wrote(done)
     }
 
     async fn nfs_server(&self) -> Result<NfsServer, ReadError> {
@@ -359,23 +386,34 @@ impl Root for Nas {
         self.state().samba.replace(text)
     }
 
-    async fn load_shares(&self, closing: Vec<String>, _: &Writing) -> bool {
-        self.state().samba.load(closing)
+    async fn load_shares(&self, closing: Vec<String>, _: &Writing) -> Wrote {
+        let mut state = self.state();
+        let done = state.samba.load(closing);
+        state.wrote(done)
     }
 
-    async fn smbpasswd(&self, args: Vec<String>, secret: Option<&Passphrase>, _: &Writing) -> bool {
-        self.state().samba.smbpasswd(&args, secret)
+    async fn smbpasswd(
+        &self,
+        args: Vec<String>,
+        secret: Secret<'_, Passphrase>,
+        _: &Writing,
+    ) -> Wrote {
+        let mut state = self.state();
+        let secret = secret.given();
+        let done = state.samba.smbpasswd(&args, secret);
+        let wrote = state.wrote(done);
+        wrote.map_err(|said| said.filter(|_| secret.is_none()))
     }
 
-    async fn change_people(&self, program: &'static str, args: Vec<String>, _: &Writing) -> bool {
+    async fn change_people(&self, program: &'static str, args: Vec<String>, _: &Writing) -> Wrote {
         let mut state = self.state();
         let line = format!("{program} {}", args.join(" "));
         if state.trouble.commands.iter().any(|c| line.starts_with(c)) {
-            return false;
+            return state.wrote(false);
         }
         let (users, groups) = &state.people;
         state.people = people::change(users, groups, program, &args);
-        true
+        Ok(())
     }
 
     /// Every snapshot holds one file, `taxes.ods`, at its top.
@@ -443,7 +481,7 @@ impl Root for Nas {
         command: FileCommand,
         source: &Mounted,
         job: &Running,
-    ) -> Result<(), Reason> {
+    ) -> Result<(), FilesFailed> {
         let (time, held, result) = {
             let mut state = self.state();
             state.ran.push(match &command {
@@ -458,11 +496,11 @@ impl Root for Nas {
                 state.datasets.get_mut(&to.dataset).unwrap().referenced = bytes;
             }
             let trouble = &state.trouble;
-            (
-                trouble.time,
-                trouble.held,
-                trouble.files.map_or(Ok(()), Err),
-            )
+            let failed = trouble.files.map(|reason| FilesFailed {
+                reason,
+                native: trouble.said.clone(),
+            });
+            (trouble.time, trouble.held, failed.map_or(Ok(()), Err))
         };
         let end = Instant::now() + time;
         let taken = |semaphore: &Semaphore| semaphore.try_acquire().map(|one| one.forget()).is_ok();
@@ -730,6 +768,13 @@ impl Default for Nas {
             // Long enough to see it at work in a browser.
             trouble: Trouble {
                 time: Duration::from_secs(4),
+                // One name that it refuses for a reason that Zino does not know.
+                commands: vec!["snapshot -- demo-media/exchange@refused".into()],
+                said: NativeText::read(
+                    b"cannot create snapshot \x1b[1m'demo-media/exchange@refused'\n\
+                      <b>out of space</b>\n",
+                    true,
+                ),
                 ..Trouble::default()
             },
             drives: false,

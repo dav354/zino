@@ -10,29 +10,29 @@ use rustix::io::Errno;
 
 use super::datasets::Caller;
 use super::jobs::Progress;
-use super::shares::granted;
+use super::shares::{Failure, granted};
 use super::{Grants, Mounted, Reason, Root, files};
 use zino_core::acl::{self, Acl, Permissions};
 use zino_core::change::{Directory, Owner};
 use zino_core::dataset;
 use zino_core::query::Query;
-use zino_system::host;
+use zino_system::host::{self, Secret};
 
 pub(super) async fn directory(
     root: &impl Root,
     grants: &Grants,
     plan: &Directory,
     caller: Caller<'_>,
-) -> Result<(), Reason> {
+) -> Result<(), Failure> {
     if !plan.supported() {
-        return Err(Reason::BadRequest);
+        return Err(Reason::BadRequest.into());
     }
     granted(root, grants, &plan.dataset).await?;
     let datasets = dataset::list(root.read(Query::DatasetList).await.capture())
         .map_err(|_| Reason::StatusFailed)?;
     let found = datasets.get(&plan.dataset.name).ok_or(Reason::Stale)?;
     if found.mounted_at() != Some(&plan.mountpoint) || found.guid.to_string() != plan.dataset.guid {
-        return Err(Reason::Stale);
+        return Err(Reason::Stale.into());
     }
     let place = Mounted {
         dataset: plan.dataset.name.clone(),
@@ -45,19 +45,19 @@ pub(super) async fn directory(
     if plan.after.acl.is_some()
         && without_acls().await.map_err(|_| Reason::StatusFailed)? != plan.enable
     {
-        return Err(Reason::Stale);
+        return Err(Reason::Stale.into());
     }
     if root.permissions(place.clone()).await? != plan.before {
-        return Err(Reason::Stale);
+        return Err(Reason::Stale.into());
     }
     let lock = caller.ready()?;
     let mut before = Before::All(plan.before.clone());
     if let Some(args) = plan.enabling() {
-        if !root.zfs(args, None, lock).await {
-            return Err(Reason::CommandFailed);
+        if let Err(native) = root.zfs(args, Secret::Nothing, lock).await {
+            return Err(Failure::from(Reason::CommandFailed).telling(native));
         }
         if without_acls().await != Ok(Vec::new()) {
-            return Err(Reason::Unverified);
+            return Err(Reason::Unverified.into());
         }
         // An ACL from earlier may count again and contradict the mode. The reviewed one
         // replaces it.
@@ -69,8 +69,8 @@ pub(super) async fn directory(
         .await
     {
         // Both would say that nothing ran, but ACLs count by now.
-        Err(Reason::Stale | Reason::UnsafeFile) if enabled => Err(Reason::Unverified),
-        result => result,
+        Err(Reason::Stale | Reason::UnsafeFile) if enabled => Err(Reason::Unverified.into()),
+        result => Ok(result?),
     }
 }
 

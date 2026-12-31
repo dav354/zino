@@ -3,6 +3,7 @@
 use super::*;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixListener;
+use zino_core::native::NativeText;
 use zino_helper::MAX_REQUEST;
 
 /// What `serve` makes of a peer that answers `request` with these bytes.
@@ -107,7 +108,11 @@ async fn an_answer_ends_with_a_newline_within_the_limit() {
     let unfinished = both().to_string();
     for (case, body, read) in [
         ("a long answer", padded(MAX_REQUEST - 1024), true),
-        ("one above the limit", padded(MAX_REQUEST), false),
+        (
+            "one above the limit",
+            padded(MAX_REQUEST + 4 * NativeText::MAX_BYTES),
+            false,
+        ),
         ("one cut off", unfinished, false),
     ] {
         assert_eq!(
@@ -301,4 +306,27 @@ async fn a_disconnected_client_does_not_hide_the_operation_log() {
         log.ends_with("op=hello pool=? result=done reply=undelivered"),
         "{log}"
     );
+}
+
+#[tokio::test]
+async fn only_a_failed_command_says_something() {
+    let native = json!({"lines": ["cannot create snapshot", "no space"], "cut": true});
+    let failed = json!({"read_only": false, "reason": "command_failed", "native": native});
+    let mut done = both();
+    done["native"] = native.clone();
+    let mut more = failed.clone();
+    more["native"]["path"] = json!("/etc/shadow");
+    believes(
+        &snapshots(),
+        &[
+            ("a failure and its text", failed.clone(), true),
+            ("a success with a text", done, false),
+            ("an unknown field", more, false),
+        ],
+    )
+    .await;
+    let reply = answer(&snapshots(), format!("{failed}\n").as_bytes()).await;
+    let text = reply.unwrap().native.unwrap();
+    assert_eq!(text.text(), "cannot create snapshot\nno space");
+    assert!(text.cut);
 }

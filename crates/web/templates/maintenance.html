@@ -9,7 +9,8 @@
 <p role="alert" data-reason="{{ outcome.reason }}">
   {{ crate::view::coded(&problem) }}
 </p>
-{% endif %} {% if outcome.reason == "shared" %}
+{% endif %} {% if let Some(native) = outcome.native %} {% include "native.html"
+%} {% endif %} {% if outcome.reason == "shared" %}
 <p><a href="/shares" hx-boost="false">Open Shares</a></p>
 {% endif %} {% if let Some(message) = outcome.message %}
 <p>{{ crate::view::coded(&message) }}</p>

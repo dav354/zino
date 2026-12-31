@@ -168,6 +168,7 @@ fn deliverable(request: &impl Operation, payload: Payload) {
         read_only: false,
         reason: None,
         payload,
+        native: None,
     };
     assert!((to_vec(&response).unwrap().len() as u64) < request.reply_limit());
     assert!(request.evidence(response).is_some());

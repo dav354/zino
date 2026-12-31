@@ -9,6 +9,7 @@ use std::time::{Duration, UNIX_EPOCH};
 use serde::{Deserialize, Serialize, Serializer};
 
 use crate::format::rfc3339;
+use crate::native::NativeText;
 use crate::zpool::{Beside, Capture, Object, ReadError, decimal, decode_status, unique_objects};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -100,6 +101,9 @@ pub struct Operation {
     pub outcome: Outcome,
     /// What went wrong; empty otherwise.
     pub note: String,
+    /// What the native command said about it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub native: Option<NativeText>,
     #[serde(serialize_with = "time")]
     pub started_at: Option<u64>,
     #[serde(serialize_with = "time")]

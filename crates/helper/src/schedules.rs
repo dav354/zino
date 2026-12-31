@@ -12,6 +12,7 @@ use super::shares::Failure;
 use super::{Grants, Payload, Reason, Response, Root, ScheduleOp, ScheduleRequest, Writing};
 use zino_core::calendar::{self, Calendar, Dates};
 use zino_core::change::in_subtree;
+use zino_core::native::{Told, Wrote};
 use zino_core::query::{Query, SANOID, SYSTEMCTL};
 use zino_core::schedule::policy::Policies;
 use zino_core::schedule::selftest::{self, Disk, FileState, Members, OwnFile, SelfTestPlan, Test};
@@ -20,6 +21,7 @@ use zino_core::schedule::timer::{
     self, Found, JOBS, Own, Readings, Refused, Step, TimerPlan, Wanted, query,
 };
 use zino_core::zpool::ReadError;
+use zino_system::host::Secret;
 
 /// Everything a plan is built from, as root sees it.
 async fn read(root: &impl Root, pool: &str) -> Result<Readings, Refused> {
@@ -55,16 +57,16 @@ async fn file(root: &impl Root, plan: &TimerPlan, time: Option<&Calendar>, lock:
 }
 
 /// Run one step. Only reading the host again tells whether it worked.
-async fn run(root: &impl Root, plan: &TimerPlan, step: &Step, lock: &Writing) {
+async fn run(root: &impl Root, plan: &TimerPlan, step: &Step, lock: &Writing) -> Wrote {
     if let Step::Time(time) = step
         && !file(root, plan, time.as_ref(), lock).await
     {
-        return;
+        return Err(None);
     }
     match plan.command(step) {
         (SYSTEMCTL, args) => root.systemctl(args, lock).await,
-        (_, args) => root.zfs(args, None, lock).await,
-    };
+        (_, args) => root.zfs(args, Secret::Nothing, lock).await,
+    }
 }
 
 /// Root asks systemd itself: the time is in its full form and has a date in the future.
@@ -95,15 +97,16 @@ async fn change(root: &impl Root, plan: &TimerPlan, caller: Caller<'_>) -> Resul
     }
     let steps = plan.steps();
     for (index, step) in steps.iter().enumerate() {
+        let mut told = Told::default();
         if started.elapsed() < BUDGET {
-            run(root, plan, step, lock).await;
+            told.ok(run(root, plan, step, lock).await);
             let now = now(root, plan).await;
             if now.is_some_and(|now| plan.done(step, &now)) {
                 continue;
             }
         }
         for undo in plan.undo(&steps[..=index]) {
-            run(root, plan, &undo, lock).await;
+            told.ok(run(root, plan, &undo, lock).await);
         }
         let reason = match now(root, plan).await {
             Some(now) if now == plan.found => Reason::ScheduleRefused,
@@ -113,6 +116,7 @@ async fn change(root: &impl Root, plan: &TimerPlan, caller: Caller<'_>) -> Resul
         return Err(Failure {
             reason,
             refused: refused.collect(),
+            native: told.0,
         });
     }
     Ok(())
@@ -129,7 +133,7 @@ async fn read_self_tests(root: &impl Root) -> selftest::Readings {
     }
 }
 
-async fn reload(root: &impl Root, lock: &Writing) -> bool {
+async fn reload(root: &impl Root, lock: &Writing) -> Wrote {
     root.systemctl(vec!["daemon-reload".into()], lock).await
 }
 
@@ -196,7 +200,10 @@ fn left(plan: &SelfTestPlan, reason: Reason, disks: &[Disk]) -> Failure {
         [] => plan.lines(),
         disks => disks.iter().map(|disk| disk.name.clone()).collect(),
     };
-    Failure { reason, refused }
+    Failure {
+        refused,
+        ..reason.into()
+    }
 }
 
 /// systemd has read Zino's unit files, and every timer of the plan has its time.
@@ -215,26 +222,27 @@ async fn switch_on(
     let writes = plan.writes();
     let former = writes.iter().map(|(index, _)| (*index, plan.files[*index]));
     let former: Vec<_> = former.collect();
-    let refused = async |disks: &[Disk]| {
+    let refused = async |disks: &[Disk], told: Told| {
         let now = read_self_tests(root).await.state(plan.test);
         let reason = match now.is_ok_and(|now| now == *before) {
             true => Reason::ScheduleRefused,
             false => Reason::ScheduleUnfinished,
         };
-        Err(left(plan, reason, disks))
+        Err(left(plan, reason, disks).telling(told.0))
     };
+    let mut told = Told::default();
 
     // Also without a new file: a helper that was killed may have written them just before.
     let own = plan.own_files(&plan.disks);
     let ready = write(root, plan.test, &writes).await
         && times(root, own.clone(), lock).await
-        && reload(root, lock).await
+        && told.ok(reload(root, lock).await)
         && ready(root, plan).await;
     if !ready || started.elapsed() >= BUDGET {
         times(root, undo(own), lock).await;
         write(root, plan.test, &former).await;
-        reload(root, lock).await;
-        return refused(&[]).await;
+        told.ok(reload(root, lock).await);
+        return refused(&[], told).await;
     }
     let starts = plan.starts();
     if starts.is_empty() {
@@ -242,9 +250,9 @@ async fn switch_on(
     }
 
     let switch = plan.switch(true, &starts);
-    root.systemctl(switch, lock).await;
+    told.ok(root.systemctl(switch, lock).await);
     let Ok(now) = read_self_tests(root).await.state(plan.test) else {
-        return Err(left(plan, Reason::ScheduleUnfinished, &[]));
+        return Err(left(plan, Reason::ScheduleUnfinished, &[]).telling(told.0));
     };
     let failed = plan.undone(&now);
     if failed.is_empty() {
@@ -255,7 +263,7 @@ async fn switch_on(
     let mut back = false;
     if !new.is_empty() {
         let switch = plan.switch(false, &new);
-        root.systemctl(switch, lock).await;
+        told.ok(root.systemctl(switch, lock).await);
         let own = plan.own_files(&new);
         back = own.iter().any(|file| file.before != file.after);
         times(root, undo(own), lock).await;
@@ -266,9 +274,9 @@ async fn switch_on(
         back = true;
     }
     if back {
-        reload(root, lock).await;
+        told.ok(reload(root, lock).await);
     }
-    refused(&failed).await
+    refused(&failed, told).await
 }
 
 /// The files go last: without them `disable` leaves a dangling link and a failed timer.
@@ -278,35 +286,38 @@ async fn switch_off(
     lock: &Writing,
     started: Instant,
 ) -> Result<(), Failure> {
-    let unfinished = |disks: &[Disk]| Err(left(plan, Reason::ScheduleUnfinished, disks));
+    let unfinished = |disks: &[Disk], told: Told| {
+        Err(left(plan, Reason::ScheduleUnfinished, disks).telling(told.0))
+    };
+    let mut told = Told::default();
     if !plan.disks.is_empty() {
         let switch = plan.switch(false, &plan.disks);
-        root.systemctl(switch, lock).await;
+        told.ok(root.systemctl(switch, lock).await);
         let Ok(now) = read_self_tests(root).await.state(plan.test) else {
-            return unfinished(&[]);
+            return unfinished(&[], told);
         };
         let still = plan.undone(&now);
         if !still.is_empty() {
-            return unfinished(&still);
+            return unfinished(&still, told);
         }
         if started.elapsed() >= BUDGET {
-            return unfinished(&[]);
+            return unfinished(&[], told);
         }
         // It fails for each disk without a failed run. Only the last reading counts.
-        root.systemctl(plan.forget(), lock).await;
+        let _ = root.systemctl(plan.forget(), lock).await;
     }
     if started.elapsed() >= BUDGET {
-        return unfinished(&[]);
+        return unfinished(&[], told);
     }
     times(root, plan.own_files(&plan.disks), lock).await;
     write(root, plan.test, &plan.writes()).await;
-    if plan.reloads() && !reload(root, lock).await {
-        return unfinished(&[]);
+    if plan.reloads() && !told.ok(reload(root, lock).await) {
+        return unfinished(&[], told);
     }
     let now = read_self_tests(root).await.state(plan.test);
     match now.is_ok_and(|now| plan.cleaned(&now)) {
         true => Ok(()),
-        false => unfinished(&[]),
+        false => unfinished(&[], told),
     }
 }
 
@@ -380,20 +391,21 @@ async fn snapshot_policy(
     }
     if before.sanoid && !root.try_policies(policies.text()).await {
         return Err(Failure {
-            reason: Reason::ScheduleRefused,
             refused: vec![format!("{SANOID} --readonly")],
+            ..Reason::ScheduleRefused.into()
         });
     }
 
     let writes = plan.writes();
+    let mut told = Told::default();
     let mut done = started.elapsed() < BUDGET
         && write_units(root, &writes).await
         && root.replace_policies(file_text(&policies)).await
-        && (!plan.reloads() || reload(root, lock).await);
+        && (!plan.reloads() || told.ok(reload(root, lock).await));
     if done && !(plan.timer.enabled && plan.timer.active) {
         done = read_snapshots(root).await.loaded()
             && started.elapsed() < BUDGET
-            && root.systemctl(SnapshotPlan::switch(true), lock).await;
+            && told.ok(root.systemctl(SnapshotPlan::switch(true), lock).await);
     }
     let now = read_snapshots(root).await.state();
     let as_wanted =
@@ -405,20 +417,20 @@ async fn snapshot_policy(
     // The policies first: nothing may be deleted by a rule that was not accepted.
     root.replace_policies(file_text(&former)).await;
     if !plan.timer.enabled && !plan.timer.active {
-        root.systemctl(SnapshotPlan::switch(false), lock).await;
+        told.ok(root.systemctl(SnapshotPlan::switch(false), lock).await);
     }
     let units = writes.iter().map(|(index, _)| (*index, plan.files[*index]));
     let units: Vec<_> = units.collect();
     write_units(root, &units).await;
     if plan.reloads() {
-        reload(root, lock).await;
+        told.ok(reload(root, lock).await);
     }
     let now = read_snapshots(root).await.state();
-    Err(match now.is_ok_and(|now| now == before) {
+    let reason = match now.is_ok_and(|now| now == before) {
         true => Reason::ScheduleRefused,
         false => Reason::ScheduleUnfinished,
-    }
-    .into())
+    };
+    Err(Failure::from(reason).telling(told.0))
 }
 
 /// The timer goes first, so that nothing runs without its files. Wherever this stops, the same
@@ -429,26 +441,28 @@ async fn end_snapshots(
     lock: &Writing,
     started: Instant,
 ) -> Result<(), Failure> {
-    let unfinished = || Failure {
+    let unfinished = |told: Told| Failure {
         reason: Reason::ScheduleUnfinished,
         refused: plan.commands(),
+        native: told.0,
     };
+    let mut told = Told::default();
     if plan.timer.enabled || plan.timer.active {
-        root.systemctl(SnapshotPlan::switch(false), lock).await;
+        told.ok(root.systemctl(SnapshotPlan::switch(false), lock).await);
         let now = read_snapshots(root).await.state();
         if now.is_ok_and(|now| now.timer.enabled || now.timer.active) || started.elapsed() >= BUDGET
         {
-            return Err(unfinished());
+            return Err(unfinished(told));
         }
     }
     if plan.timer.failed {
-        root.systemctl(SnapshotPlan::forget(), lock).await;
+        told.ok(root.systemctl(SnapshotPlan::forget(), lock).await);
     }
     let writes = plan.writes();
     root.replace_policies(None).await;
     write_units(root, &writes).await;
     if plan.reloads() {
-        reload(root, lock).await;
+        told.ok(reload(root, lock).await);
     }
     let now = read_snapshots(root).await.state();
     let ended = now.is_ok_and(|now| {
@@ -458,7 +472,7 @@ async fn end_snapshots(
             .all(|(index, _)| now.files[*index] == FileState::Absent);
         empty && gone && plan.switched(now.timer)
     });
-    ended.then_some(()).ok_or_else(unfinished)
+    ended.then_some(()).ok_or_else(|| unfinished(told))
 }
 
 pub(super) async fn schedules(

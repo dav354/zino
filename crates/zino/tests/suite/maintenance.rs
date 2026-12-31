@@ -9,6 +9,7 @@ use crate::common::helper::Fake;
 use crate::common::lab::Lab;
 use crate::common::router::{Pam, plan_id, post, reason, session, text};
 use crate::common::{self, guest, tank_stage};
+use zino_core::native::NativeText;
 use zino_core::query::{Query, Run};
 use zino_core::zpool::ReadError;
 use zino_helper::Listen;
@@ -307,6 +308,8 @@ async fn a_native_failure_shows_the_observed_state_without_success() {
         Some(false),
         Run::Error(ReadError::CommandFailed),
     );
+    let said = "cannot \x1b[31mscrub 'tank': <script>alert(1)</script>\nuse \u{202e}'zpool'\n";
+    *lab.root.said.lock().unwrap() = NativeText::read(said.as_bytes(), true);
     let cookie = session(&lab.router).await;
     let (_, page) = lab
         .post("/pools/tank/maintenance", Some(&cookie), "op=scrub.stop")
@@ -321,6 +324,19 @@ async fn a_native_failure_shows_the_observed_state_without_success() {
     assert_eq!(status, StatusCode::BAD_GATEWAY);
     assert_eq!(reason(&page), "command_failed");
     assert!(page.contains("Scrub: paused"));
+    // Zino's own words come first, then the quotation without its control characters.
+    let quoted = "cannot [31mscrub &#39;tank&#39;: &#60;script&#62;alert(1)&#60;/script&#62;\n\
+                  use &#39;zpool&#39;";
+    let (own, rest) = page.split_once("<pre data-native").unwrap();
+    assert!(own.contains("data-reason") && own.contains("only its last 4 KiB"));
+    assert!(rest.contains(quoted), "{page}");
+    let (_, tasks) = text(&lab.router, "/api/v1/tasks", Some(&cookie)).await;
+    let tasks: serde_json::Value = serde_json::from_str(&tasks).unwrap();
+    let native = &tasks["operations"][0]["native"];
+    assert_eq!(native["lines"][1], "use 'zpool'");
+    assert_eq!(native["cut"], true);
+    let (_, panel) = text(&lab.router, "/", Some(&cookie)).await;
+    assert!(panel.contains(quoted), "{panel}");
     assert!(!page.contains("Done:"));
     assert_eq!(lab.root.commands().len(), 1);
 }

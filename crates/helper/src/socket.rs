@@ -33,6 +33,7 @@ use zino_core::accounts::valid_account_name;
 use zino_core::change::{FileAction, PropertyAction};
 use zino_core::dataset::valid_name;
 use zino_core::maintenance::{Op, valid_pool_name};
+use zino_core::native::NativeText;
 use zino_core::record::Change;
 use zino_core::schedule::policy::valid_dataset;
 use zino_core::schedule::selftest::{Whose, valid_disk_name};
@@ -40,8 +41,9 @@ use zino_core::schedule::timer::Wanted;
 
 pub const SOCKET_DIR: &str = "/run/zino";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
-/// An answer lists the datasets of its request again.
-pub(super) const MAX_REPLY: u64 = MAX_REQUEST as u64;
+/// An answer lists the datasets of its request again. JSON takes up to three times the room of
+/// an error text.
+pub(super) const MAX_REPLY: u64 = (MAX_REQUEST + 4 * NativeText::MAX_BYTES) as u64;
 /// Longer than a few bounded native readings.
 pub(super) const CLIENT_TIMEOUT: Duration = Duration::from_secs(40);
 /// How long `serve` waits for a write before calling its outcome unknown (ADR 0030).

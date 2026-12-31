@@ -1110,12 +1110,12 @@ fn problem_status(problem: &Problem) -> StatusCode {
         Problem::NoPlan => StatusCode::INTERNAL_SERVER_ERROR,
         Problem::Missing => StatusCode::GONE,
         Problem::Passphrase(_) => StatusCode::BAD_REQUEST,
-        Problem::Helper(Reason::CommandFailed) => StatusCode::BAD_GATEWAY,
+        Problem::Helper(Reason::CommandFailed, _) => StatusCode::BAD_GATEWAY,
         Problem::JobEnded
         | Problem::Expired
         | Problem::Unconfirmed
         | Problem::Changed(_)
-        | Problem::Helper(_) => StatusCode::CONFLICT,
+        | Problem::Helper(..) => StatusCode::CONFLICT,
         Problem::UnknownOutcome => StatusCode::GATEWAY_TIMEOUT,
         Problem::Partial { cause, .. } => problem_status(cause),
     }

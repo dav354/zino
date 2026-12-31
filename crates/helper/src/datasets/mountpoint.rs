@@ -8,6 +8,7 @@ use zino_core::change::{MountBlocked, MountpointChange, Move, check_free};
 use zino_core::dataset::{self, Dataset};
 use zino_core::query::Query;
 use zino_core::share;
+use zino_system::host::Secret;
 
 impl DatasetOperation for MountpointChange {
     fn needs(&self) -> Option<Needs<'_>> {
@@ -35,17 +36,17 @@ impl DatasetOperation for MountpointChange {
         if let Err(reason) = root.check_mountpoint(self.target().into()).await {
             return refuse(reason);
         }
-        let success = cx.zfs(self.args(), None).await;
+        let wrote = cx.zfs(self.args(), Secret::Nothing).await;
         let after = list().await;
         // OpenZFS unmounts everything first, and gives up if a program still uses something.
-        if !success
+        if let Err(native) = &wrote
             && after
                 .as_ref()
                 .is_ok_and(|now| inspect(now).as_ref() == Ok(self))
         {
-            return refuse(Reason::InUse);
+            return refuse(Reason::InUse).telling(native.clone());
         }
-        written(success, after.is_ok_and(|now| self.verified(&now)))
+        written(wrote, after.is_ok_and(|now| self.verified(&now)))
     }
 }
 

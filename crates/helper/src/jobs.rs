@@ -17,7 +17,7 @@ use tokio::sync::{mpsc, watch};
 
 use super::datasets::{Caller, Context, DatasetOperation, Needs, PoolNeeds};
 use super::grants::{Named, recheck};
-use super::socket::{Entry, printable};
+use super::socket::{Entry, SOCKET_DIR, printable};
 use super::{
     Grant, Grants, Payload, Reason, Response, Root, WriteLock, Writing, files, permissions,
 };
@@ -27,8 +27,9 @@ use zino_core::change::{
     rewrite_args, rsync_args,
 };
 use zino_core::dataset::{self, AllProperties, Contents};
+use zino_core::native::NativeText;
 use zino_core::query::{self, Query};
-use zino_system::host::{self, Ended};
+use zino_system::host::{self, Ended, Native, Secret};
 use zino_system::metrics::unix_now;
 
 /// A record always has this size, so that a shorter one leaves nothing of a longer one behind.
@@ -155,6 +156,7 @@ impl Jobs {
             changed: 0,
             failed: 0,
             result: None,
+            native: None,
             ended_at: None,
         };
         let running = Running {
@@ -213,10 +215,15 @@ impl Running {
         *self.stop.borrow() == self.job.id
     }
 
-    fn end(&mut self, result: JobResult) {
+    fn end(&mut self, result: JobResult, native: Option<NativeText>) {
         self.job.result = Some(result);
+        self.job.native = native;
         self.job.ended_at = Some(unix_now());
-        let _ = self.save();
+        if self.save().is_err() {
+            // The result matters more than a text for which the record has no room.
+            self.job.native = None;
+            let _ = self.save();
+        }
     }
 
     /// Wait until someone asks it to stop.
@@ -306,12 +313,28 @@ impl DatasetOperation for FileWork {
 /// Why a job did not reach its end.
 enum Halt {
     Stopped,
-    Failed(Reason),
+    Failed(FilesFailed),
 }
 
-impl From<Reason> for Halt {
+/// Why work on files failed, and what its command said.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FilesFailed {
+    pub reason: Reason,
+    pub native: Option<NativeText>,
+}
+
+impl From<Reason> for FilesFailed {
     fn from(reason: Reason) -> Self {
-        Self::Failed(reason)
+        Self {
+            reason,
+            native: None,
+        }
+    }
+}
+
+impl<T: Into<FilesFailed>> From<T> for Halt {
+    fn from(failed: T) -> Self {
+        Self::Failed(failed.into())
     }
 }
 
@@ -322,12 +345,14 @@ pub(super) async fn work(root: &impl Root, lock: &WriteLock, mut running: Runnin
         FileAction::Recordsize(_) => copy(root, lock, &mut running).await,
         FileAction::Permissions(_) => set_permissions(root, &mut running).await,
     };
-    let (result, code) = match done {
-        Ok(()) => (JobResult::Done, "done".into()),
-        Err(Halt::Stopped) => (JobResult::Stopped, "stopped".into()),
-        Err(Halt::Failed(reason)) => (JobResult::Failed(reason), reason.code()),
+    let (result, code, native) = match done {
+        Ok(()) => (JobResult::Done, "done".into(), None),
+        Err(Halt::Stopped) => (JobResult::Stopped, "stopped".into(), None),
+        Err(Halt::Failed(FilesFailed { reason, native })) => {
+            (JobResult::Failed(reason), reason.code(), native)
+        }
     };
-    running.end(result);
+    running.end(result, native);
     let name = &running.job.work.dataset.name;
     let person = running.job.person.as_deref().map(printable);
     let person = person.map_or(String::new(), |name| format!(" person={name}"));
@@ -427,7 +452,7 @@ async fn zfs<const N: usize>(
     writing: &Writing,
     command: [&str; N],
     reason: Reason,
-) -> Result<(), Reason> {
+) -> Result<(), FilesFailed> {
     let args = command.map(str::to_owned).to_vec();
     zfs_args(root, writing, args, reason).await
 }
@@ -437,11 +462,9 @@ async fn zfs_args(
     writing: &Writing,
     args: Vec<String>,
     reason: Reason,
-) -> Result<(), Reason> {
-    match root.zfs(args, None, writing).await {
-        true => Ok(()),
-        false => Err(reason),
-    }
+) -> Result<(), FilesFailed> {
+    let wrote = root.zfs(args, Secret::Nothing, writing).await;
+    wrote.map_err(|native| FilesFailed { reason, native })
 }
 
 /// Copy the files of the read-only original, compare both and swap the names. The original is
@@ -501,7 +524,7 @@ async fn copy(root: &impl Root, lock: &WriteLock, running: &mut Running) -> Resu
     match result {
         Ok(writing) => Ok(share(root, &writing, &planned).await?),
         Err(halt) => {
-            if !matches!(halt, Halt::Failed(Reason::PartlySwapped)) {
+            if !matches!(&halt, Halt::Failed(failed) if failed.reason == Reason::PartlySwapped) {
                 restore(root, lock, &running.grant, &planned, created).await?;
             }
             Err(halt)
@@ -618,10 +641,11 @@ async fn release(
         if root
             .zfs(
                 vec!["unmount".into(), "--".into(), name.into()],
-                None,
+                Secret::Nothing,
                 &writing,
             )
             .await
+            .is_ok()
         {
             return Ok(writing);
         }
@@ -675,14 +699,14 @@ async fn swap(
         Reason::CommandFailed,
     )
     .await?;
-    if !root
-        .zfs(
-            vec!["rename".into(), "--".into(), copy, name.into()],
-            None,
-            writing,
-        )
-        .await
-    {
+    let renamed = zfs(
+        root,
+        writing,
+        ["rename", "--", &copy, name],
+        Reason::CommandFailed,
+    )
+    .await;
+    if let Err(failed) = renamed {
         zfs(
             root,
             writing,
@@ -690,7 +714,7 @@ async fn swap(
             Reason::PartlySwapped,
         )
         .await?;
-        return Err(Reason::CommandFailed.into());
+        return Err(failed.into());
     }
     for args in planned.settle() {
         zfs_args(root, writing, args, Reason::PartlySwapped).await?;
@@ -704,7 +728,11 @@ async fn swap(
 }
 
 /// Share the mounted dataset again.
-async fn share(root: &impl Root, writing: &Writing, planned: &PlannedFiles) -> Result<(), Reason> {
+async fn share(
+    root: &impl Root,
+    writing: &Writing,
+    planned: &PlannedFiles,
+) -> Result<(), FilesFailed> {
     let name = planned.work.dataset.name.as_str();
     match planned.shared() {
         true => zfs(root, writing, ["share", "--", name], Reason::NotShared).await,
@@ -727,7 +755,7 @@ async fn restore(
     grant: &Grant,
     planned: &PlannedFiles,
     created: Option<u64>,
-) -> Result<(), Reason> {
+) -> Result<(), FilesFailed> {
     let name = planned.work.dataset.name.as_str();
     let writing = loop {
         match lock.acquire() {
@@ -769,7 +797,7 @@ async fn unmount_copy(
     writing: &Writing,
     name: &str,
     id: u64,
-) -> Result<(), Reason> {
+) -> Result<(), FilesFailed> {
     let found = dataset::find(|query| root.read(query), name)
         .await
         .map_err(|_| Reason::NotRestored)?;
@@ -801,14 +829,14 @@ pub(super) async fn run(
     command: FileCommand,
     source: &Mounted,
     job: &Running,
-) -> Result<(), Reason> {
+) -> Result<(), FilesFailed> {
     if let FileCommand::Permissions(top) = command {
-        return change_permissions(*top, source, job).await;
+        return Ok(change_permissions(*top, source, job).await?);
     }
     let dir = files::mounted(source)?;
     let target;
     let (program, args) = match &command {
-        FileCommand::Permissions(_) => return Err(Reason::BadRequest),
+        FileCommand::Permissions(_) => return Err(Reason::BadRequest.into()),
         FileCommand::Rewrite { physical } => (query::ZFS, rewrite_args(*physical, ".")),
         FileCommand::Copy(copy) | FileCommand::Compare(copy) => {
             files::mounted(copy)?;
@@ -818,17 +846,22 @@ pub(super) async fn run(
         }
     };
     let listen = matches!(command, FileCommand::Compare(_));
-    let ended = host::on_files(
-        Path::new(program),
-        &args,
-        &dir,
-        job.as_fd(),
-        listen,
-        job.stop(),
-    )
-    .await
-    .map_err(|_| Reason::CommandFailed)?;
-    outcome(&command, &ended)
+    let native = Native {
+        program: Path::new(program),
+        args: args.into_iter().map(str::to_owned).collect(),
+        // None of them does.
+        secret: Secret::Nothing,
+        runtime: Path::new(SOCKET_DIR),
+        lock: job.as_fd(),
+    };
+    let ended = host::on_files(native, &dir, listen, job.stop())
+        .await
+        .map_err(|_| Reason::CommandFailed)?;
+    outcome(&command, &ended).map_err(|reason| FilesFailed {
+        reason,
+        // One that differs was only not read to its end.
+        native: ended.errors.filter(|_| !ended.output),
+    })
 }
 
 /// Walk through the files in a thread and record how far it is.

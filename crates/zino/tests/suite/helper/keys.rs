@@ -239,6 +239,35 @@ async fn only_the_key_command_receives_the_passphrase() {
 }
 
 #[tokio::test]
+async fn a_failed_key_command_says_nothing_but_the_others_do() {
+    let cases: [(_, _, &[(bool, Edit)], _); 5] = [
+        ("load", LOCKED, &[(false, unchanged)], None),
+        ("change", MOUNTED, &[(false, unchanged)], None),
+        (
+            "load",
+            LOCKED,
+            &[(true, loaded), (false, unchanged)],
+            Some("why"),
+        ),
+        ("unload", MOUNTED, &[(false, unchanged)], Some("why")),
+        (
+            "unload",
+            MOUNTED,
+            &[(true, loaded), (false, unchanged)],
+            Some("why"),
+        ),
+    ];
+    for (action, before, steps, text) in cases {
+        let (root, body) = prepared(action, before, steps);
+        let root = root.saying("why");
+        let response = helper::handle(&root, false, &granted(Some(&media())), &body).await;
+        assert!(!response.ok(), "{action}");
+        let said = response.native.map(|native| native.text());
+        assert_eq!(said.as_deref(), text, "{action} {}", steps.len());
+    }
+}
+
+#[tokio::test]
 async fn a_client_that_leaves_stops_the_next_key_step() {
     type Case = (
         &'static str,
@@ -473,6 +502,7 @@ fn what_a_load_leaves_is_believed_only_for_the_reviewed_mounts() {
                 read_only: false,
                 reason,
                 payload: left,
+                native: None,
             },
         )
     };

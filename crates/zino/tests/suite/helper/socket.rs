@@ -3,6 +3,7 @@
 use super::*;
 use crate::common::helper::{ENCRYPTED, key_query, key_reading, key_request, set_passphrase};
 use zino_core::change::{Destructive, DestructiveAction};
+use zino_core::native::NativeText;
 use zino_helper::MAX_REQUEST;
 
 /// Send `body` and keep the connection open; return the log entry.
@@ -87,7 +88,8 @@ async fn a_request_fits_exactly_when_the_helper_can_read_it() {
 
 #[tokio::test]
 async fn an_answer_above_the_limit_is_not_sent() {
-    const LIMIT: usize = MAX_REQUEST;
+    // Room for the text of a failed command beside the longest payload.
+    const LIMIT: usize = MAX_REQUEST + 4 * NativeText::MAX_BYTES;
     for (bytes, delivered) in [(LIMIT, true), (LIMIT + 1, false)] {
         // No pool can have this name, but the answer still repeats the grant.
         let answer = |name: String| {
@@ -99,6 +101,7 @@ async fn an_answer_above_the_limit_is_not_sent() {
                     unavailable: [(grant.name.clone(), Reason::StatusFailed)].into(),
                     ..Scope::default()
                 }),
+                native: None,
             };
             (grant, serde_json::to_vec(&response).unwrap().len() + 1)
         };
