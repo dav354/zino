@@ -11,6 +11,7 @@ A failed disk is noticed only by someone who opens the page.
 - **Targets**: Apprise for mail, chat and push, and webhooks.
 - **Rules**: which severity, category and object goes where, with a pause between repeats, quiet hours and maintenance windows.
 - **Recovery**: whoever got the problem also gets its end.
+- **Muted warnings** stay silent, a worse one does not.
 - **Templates** for the text, with a preview from invented data.
 - **Test** of a target, the last deliveries and a failed one apart from the problem itself.
 - **Heartbeat** to an address of the operator, and `zino notify` for scripts.

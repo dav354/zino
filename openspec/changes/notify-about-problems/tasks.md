@@ -10,7 +10,7 @@ One pull request per section.
 
 ## 2. Decide
 
-- [ ] 2.1 Rules, pauses, quiet hours, windows and recovery.
+- [ ] 2.1 Rules, pauses, quiet hours, windows, muted warnings and recovery.
 - [ ] 2.2 Templates with a preview, limited in time and size.
 
 ## 3. Around it

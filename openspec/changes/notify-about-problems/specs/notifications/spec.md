@@ -38,6 +38,20 @@ A rule SHALL be able to limit how often it repeats and to stay silent in given t
 - **WHEN** a window covers the pool
 - **THEN** nothing is sent, the history is complete, and what still lasts at its end is sent then
 
+### Requirement: Muted warnings
+
+A [muted](../../../track-problems/specs/known-pools/spec.md) warning SHALL send no notification, neither for its beginning nor for its end. A worse one is another warning and SHALL be sent.
+
+#### Scenario: Muted
+
+- **WHEN** a muted problem goes away and comes back before the end of the time
+- **THEN** the history records both and nothing is sent
+
+#### Scenario: Worse than before
+
+- **WHEN** a pool with a muted warning about one failed disk loses another
+- **THEN** each target whose rule selects it gets the new problem
+
 ### Requirement: Secrets of targets
 
 A secret SHALL come only from a systemd credential and SHALL appear in no page, log, error text or command line.
