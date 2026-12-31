@@ -14,5 +14,6 @@ One pull request per section.
 
 ## 3. Finish
 
-- [ ] 3.1 Guest: create a pool with the features of 2.1, upgrade it, and refuse a second time.
-- [ ] 3.2 Record the evidence, reconcile the baseline specs and archive the change.
+- [x] 3.1 Guest: create a pool with the features of 2.1, upgrade it, and refuse a second time.
+- [x] 3.2 Record the [evidence](evidence.md) and reconcile the baseline specs.
+- [ ] 3.3 Archive the change after the merge.

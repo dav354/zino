@@ -406,6 +406,18 @@ op=schedules.snapshots dataset=tank/media/photos keep=off result=done
     ),
     "missing": Expected(server_restarts=3),
     "support": Expected(server_restarts=1),
+    # The second command is what the stand-in for a failing `zpool` runs.
+    "upgrade": Expected(
+        writes=lines("""
+zpool upgrade old
+zpool set feature@head_errlog=enabled half
+"""),
+        logged=lines("""
+op=pool.upgrade pool=old result=done
+op=pool.upgrade pool=half result=command_failed
+op=pool.may_upgrade pool=plain result=upgrade_not_granted
+"""),
+    ),
     "smb": Expected(
         writes=lines("""
 zfs create -- tank/media/refused

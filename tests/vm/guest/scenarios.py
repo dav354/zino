@@ -24,6 +24,7 @@ from harness import (
     SEED,
     SHARES,
     TOOLS,
+    UPGRADES,
     ZINO,
     Lab,
     as_user,
@@ -2809,6 +2810,57 @@ class Support(Packaged):
         self.start_server()
 
 
+class Upgrade(Lab):
+    """Pools with the features of OpenZFS 2.1, which all but one may get the others."""
+
+    POOLS_OF_2_1 = ("old", "half", "boot", "plain")
+
+    def prepare(self):
+        for name in self.POOLS_OF_2_1:
+            run(f"truncate -s 256M /var/tmp/{name}")
+            run(
+                "zpool create -m none -o compatibility=openzfs-2.1-linux"
+                f" {name} /var/tmp/{name}"
+            )
+            run(f"zpool set compatibility=off {name}")
+        run("zfs create boot/system")
+        run("zpool set bootfs=boot/system boot")
+
+    def start(self):
+        # Like a `zpool` that ends after its first feature.
+        wrap(
+            "/usr/sbin/zpool",
+            f"""\
+if [[ "$*" == "upgrade half" ]]; then
+    {SLOW}/zpool set feature@head_errlog=enabled half
+    echo "cannot set property for 'half': out of space" >&2
+    exit 1
+fi
+""",
+        )
+        self.start_server()
+        self.start_helper(UPGRADES)
+
+    def step_look(self):
+        self.cli = {}
+        for pool in self.POOLS_OF_2_1:
+            text = output(f"zpool get -H -o property,value all {pool}")
+            rows = (line.split("\t") for line in text.splitlines())
+            self.cli[pool] = {
+                name.removeprefix("feature@"): value
+                for name, value in rows
+                if name.startswith("feature@")
+            }
+
+    def step_enable(self):
+        """Someone enables a feature in a shell after the review."""
+        run("zpool set feature@block_cloning=enabled old")
+
+    def step_again(self):
+        self.cli = {}
+        self.local("again", "root", "/usr/sbin/zpool upgrade old")
+
+
 SCENARIOS = {
     "explorer": Explorer,
     "maintenance": Maintenance,
@@ -2830,4 +2882,5 @@ SCENARIOS = {
     "snapshots": Snapshots,
     "missing": Missing,
     "support": Support,
+    "upgrade": Upgrade,
 }
