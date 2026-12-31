@@ -40,7 +40,7 @@ browser *args:
 [group('browser')]
 firefox *args: (browser '--project=firefox' args)
 
-[arg('system', long, pattern='debian|ubuntu|pve', help='what the guests run')]
+[arg('system', long, pattern='debian|ubuntu|pve|pbs', help='what the guests run')]
 [doc('Scenarios in throwaway guests, such as e2e, e2e-nfs or all')]
 [group('guests')]
 guests system='debian' *scenarios='e2e':

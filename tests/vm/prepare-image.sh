@@ -18,15 +18,17 @@ ubuntu)
     # Its kernel brings the module.
     kernel=() rust=(cargo rustc)
     ;;
-pve)
+pve | pbs)
     apt-get update -o APT::Update::Error-Mode=any
     apt-get install -y --no-install-recommends curl
     keyring=/usr/share/keyrings/proxmox-archive-keyring.gpg
     curl -fsSo $keyring https://enterprise.proxmox.com/debian/proxmox-archive-keyring-trixie.gpg
     # apt checks the packages with this key, so plain HTTP is enough.
     echo "136673be77aba35dcce385b28737689ad64fd785a797e57897589aed08db6e45  $keyring" | sha256sum -c
-    echo "deb [signed-by=$keyring] http://download.proxmox.com/debian/pve trixie pve-no-subscription" >/etc/apt/sources.list.d/pve.list
+    echo "deb [signed-by=$keyring] http://download.proxmox.com/debian/$system trixie $system-no-subscription" >"/etc/apt/sources.list.d/$system.list"
     kernel=(proxmox-default-kernel) rust=(cargo-web rustc-web)
+    # Its server brings its own units, accounts and timers.
+    if [[ $system == pbs ]]; then kernel+=(proxmox-backup-server); fi
     ;;
 *)
     echo "Unknown system $system"
@@ -42,7 +44,7 @@ systemctl disable smbd nmbd nfs-server avahi-daemon.service avahi-daemon.socket
 # Only the scenario about schedules starts them.
 systemctl disable cron.service sanoid.timer
 release=$(uname -r)
-if [[ $system == pve ]]; then
+if [[ $system == pve || $system == pbs ]]; then
     # The next boot must take the new kernel.
     release=$(basename /lib/modules/*-pve)
     apt-get purge -y 'linux-image-*'

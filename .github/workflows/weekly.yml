@@ -47,7 +47,7 @@ jobs:
       # One broken system hides nothing about the others.
       fail-fast: false
       matrix:
-        system: [debian, ubuntu, pve]
+        system: [debian, ubuntu, pve, pbs]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

@@ -13,7 +13,7 @@ just test::guests zfs pam                   # native probes
 just test::guests --system ubuntu all       # everything on another system
 ```
 
-`--system` picks what the guests run: `debian` (Debian 13, the default), `ubuntu` (Ubuntu 26.04) or `pve`, which is Debian 13 with the kernel and OpenZFS of Proxmox VE 9. Only an installed Proxmox VE shows its own web interface, storage setup and boot tools. The fixtures come from Debian.
+`--system` picks what the guests run: `debian` (Debian 13, the default), `ubuntu` (Ubuntu 26.04), `pve`, which is Debian 13 with the kernel and OpenZFS of Proxmox VE 9, or `pbs`, the same with an installed Proxmox Backup Server 4. Only an installed Proxmox VE shows its own web interface, storage setup and boot tools. The fixtures come from Debian.
 
 Unexpected results make the runner exit nonzero after printing its report. `tests/vm/capture.py --help` in the lab shell lists the scenarios; lower its `--jobs` on a small machine. `tests/fixtures/check.py` checks the saved reports without a guest.
 

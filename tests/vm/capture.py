@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run scenarios in disposable Debian, Ubuntu or Proxmox VE guests and print their checked reports.
+"""Run scenarios in disposable Debian, Ubuntu or Proxmox guests and print their checked reports.
 
 One scenario prints its report. Several, or `e2e` for all browser scenarios, run side by
 side and print one object with a report per scenario. Host disks are never attached, and
@@ -64,11 +64,13 @@ UBUNTU = (
     "sha256",
     "3deac6366b7ab3a2f0c60e96292362ec707ea245c8a5d3cbdff02f5afaa6f1c0",
 )
-# prepare-image.sh turns the Debian image into pve: kernel and OpenZFS of Proxmox VE, not its installer.
+# prepare-image.sh turns the Debian image into pve and pbs: kernel and OpenZFS of Proxmox, not its
+# installer. Only pbs also has the server itself.
 SYSTEMS = {
     "debian": System("debian-13", *DEBIAN),
     "ubuntu": System("ubuntu-26.04", *UBUNTU),
     "pve": System("pve-9", *DEBIAN),
+    "pbs": System("pbs-4", *DEBIAN),
 }
 TIME_LIMIT = 30 * 60
 MIRRORS = ("mirror1", "mirror2")
@@ -137,7 +139,7 @@ GROUPS = {
 # Each guest gets four CPUs and 4 GiB.
 JOBS = 3
 # Two for each system.
-KEPT_BUILDS = 6
+KEPT_BUILDS = 8
 
 
 class LabError(Exception):
