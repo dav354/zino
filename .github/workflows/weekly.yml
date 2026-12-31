@@ -1,6 +1,6 @@
 name: Weekly
 
-# What changes without a commit: new advisories, Debian's packages and the inputs of the fuzzer. Start it by hand before a release.
+# What changes without a commit: new advisories, the packages of the tested systems and the inputs of the fuzzer. Start it by hand before a release.
 on:
   schedule:
     - cron: "17 4 * * 1"
@@ -32,7 +32,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
-      - run: nix develop --command just fuzz 300
+      - run: nix develop --command just test::fuzz 300
       # The input that failed, to repeat it.
       - if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -43,9 +43,14 @@ jobs:
   guests:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
+    strategy:
+      # One broken system hides nothing about the others.
+      fail-fast: false
+      matrix:
+        system: [debian, ubuntu, pve, pbs]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
-      - run: nix develop .#lab --command tests/vm/capture.py --jobs 1 all
+      - run: nix develop .#lab --command tests/vm/capture.py --system ${{ matrix.system }} --jobs 1 all

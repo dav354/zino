@@ -132,6 +132,13 @@ impl CreateInput {
             Some(value) if value != before || from == to => value.to_owned(),
             _ => after.to_owned(),
         };
+        // `1M` in the form is the proposal 1048576.
+        let setting = |s: Setting| {
+            let (before, after) = (proposed(&from, s), proposed(&to, s));
+            let value = self.value(s);
+            let same = value.and_then(|v| s.canonical(v)).as_deref() == Some(before);
+            keep(if same { Some(before) } else { value }, before, after)
+        };
         let block = |preset: &Preset| preset.block_size.map_or(String::new(), |b| b.to_string());
         Ok(Input {
             dataset: self.dataset.clone(),
@@ -141,23 +148,25 @@ impl CreateInput {
             block_size: keep(self.volblocksize.as_deref(), &block(&from), &block(&to)),
             encrypted: self.encrypted,
             mountpoint: self.mountpoint.clone(),
-            values: SETTINGS
-                .into_iter()
-                .map(|s| (s, keep(self.value(s), proposed(&from, s), proposed(&to, s))))
-                .collect(),
+            values: SETTINGS.into_iter().map(|s| (s, setting(s))).collect(),
         })
     }
 
-    fn volume(&self, preset: &Preset) -> Option<Option<Volume>> {
+    /// The volume to create, or which field does not work.
+    fn volume(&self, preset: &Preset) -> Result<Option<Volume>, &'static str> {
         if preset.block_size.is_none() {
-            return (self.size.is_none() && self.volblocksize.is_none()).then_some(None);
+            let filesystem = self.size.is_none() && self.volblocksize.is_none();
+            return filesystem
+                .then_some(None)
+                .ok_or("Only a volume has a size and a block size.");
         }
         let block_size = match self.volblocksize.as_deref() {
             None | Some("") => None,
-            Some(value) => Some(size_bytes(value)?),
+            Some(value) => Some(size_bytes(value).ok_or("volblocksize: use a size such as 16K.")?),
         };
-        let size = size_bytes(self.size.as_deref()?)?;
-        Some(Some(Volume { size, block_size }))
+        let size = self.size.as_deref().and_then(size_bytes);
+        let size = size.ok_or("Volume size: use whole bytes or a size such as 40G.")?;
+        Ok(Some(Volume { size, block_size }))
     }
 
     /// Plan the submitted creation.
@@ -165,12 +174,9 @@ impl CreateInput {
         let preset = PRESETS
             .into_iter()
             .find(|p| self.choose.is_none() && Some(p.id) == self.preset.as_deref());
-        let Some((preset, volume)) = preset.and_then(|p| Some((p, self.volume(&p)?))) else {
-            return Err(preview::refuse(
-                Refused::Invalid,
-                "Invalid preset or volume size. Use whole bytes or a size such as 40G. Nothing was planned.".into(),
-            ));
-        };
+        let invalid = |text: &str| preview::refuse(Refused::Invalid, text.into());
+        let preset = preset.ok_or_else(|| invalid("Unknown preset. Nothing was planned."))?;
+        let volume = self.volume(&preset).map_err(invalid)?;
         let properties = SETTINGS
             .into_iter()
             .filter_map(|s| Some((s, self.value(s).filter(|v| !v.is_empty())?.to_owned())))
@@ -231,6 +237,15 @@ pub(super) fn edit(work: &Work) -> Option<Edit> {
                 ("/changes/property", fields)
             }
         },
+        Work::Restore(review) => {
+            let input = &review.plan.input;
+            let fields = vec![
+                ("snapshot", input.snapshot.clone()),
+                ("path", input.path.clone()),
+                ("name", input.name.clone()),
+            ];
+            ("/changes/restore", fields)
+        }
         _ => return None,
     };
     Some(Edit {
@@ -366,8 +381,8 @@ pub(in crate::web) async fn preview_create<R: Runner, V: Verifier>(
 #[serde(deny_unknown_fields)]
 pub(in crate::web) struct SnapshotForm {
     dataset: String,
-    #[serde(default)]
-    name: String,
+    /// Without one the form proposes a name.
+    name: Option<String>,
     #[serde(default, deserialize_with = "checkbox")]
     recursive: bool,
 }
@@ -389,7 +404,11 @@ async fn take<R: Runner, V: Verifier>(
     refusal: Option<Refusal>,
 ) -> Response {
     let place = ("", "Take snapshot");
-    let values = (form.dataset.as_str(), form.name.as_str(), form.recursive);
+    let name = match &form.name {
+        Some(name) => name.clone(),
+        None => preview::snapshot_name(&app.runner, &form.dataset).await,
+    };
+    let values = (form.dataset.as_str(), name.as_str(), form.recursive);
     app.form(
         &session.visit,
         place,
@@ -404,7 +423,8 @@ pub(in crate::web) async fn preview_snapshot<R: Runner, V: Verifier>(
     session: WriteSession,
     ValidForm(form): ValidForm<SnapshotForm>,
 ) -> Response {
-    let planned = preview::snapshot(&app.runner, &form.dataset, form.recursive, &form.name).await;
+    let name = form.name.as_deref().unwrap_or_default();
+    let planned = preview::snapshot(&app.runner, &form.dataset, form.recursive, name).await;
     match prepare(&app.runner, planned.map(Work::Snapshot)).await {
         Ok(planned) => present(&app, &session, &form.dataset, planned, None, None, None).await,
         Err(refusal) => take(&app, &session, &form, Some(refusal)).await,

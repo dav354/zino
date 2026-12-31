@@ -26,7 +26,7 @@ use zino_core::change::{
     FileAction, FileWork, FilesBlocked, Job, JobResult, JobStep, PlannedFiles, Setting, in_subtree,
     rewrite_args, rsync_args,
 };
-use zino_core::dataset::{self, Contents};
+use zino_core::dataset::{self, AllProperties, Contents};
 use zino_core::query::{self, Query};
 use zino_system::host::{self, Ended};
 use zino_system::metrics::unix_now;
@@ -171,13 +171,17 @@ impl Jobs {
     }
 
     fn stop(&self, stop: &StopJob) -> Result<(), Reason> {
-        self.last()
+        let last = self
+            .last()
             .filter(|last| {
                 last.id == stop.id && last.work.dataset == stop.dataset && last.result.is_none()
             })
             .ok_or(Reason::Stale)?;
         if self.own.load(Ordering::SeqCst) != stop.id {
             return Err(Reason::EarlierHelper);
+        }
+        if last.step == JobStep::Swapping {
+            return Err(Reason::Swapping);
         }
         self.stop.send_replace(stop.id);
         Ok(())
@@ -264,7 +268,7 @@ async fn inspect(root: &impl Root, work: &FileWork, grant: &Grant) -> Result<Pla
             _ => Ok(planned),
         },
         Ok(_) | Err(FilesBlocked::Missing) => Err(Reason::Stale),
-        Err(FilesBlocked::State(_)) => Err(Reason::NotAllowed),
+        Err(FilesBlocked::State(_) | FilesBlocked::Unmounted) => Err(Reason::NotAllowed),
         Err(FilesBlocked::Read(..)) => Err(Reason::StatusFailed),
     }
 }
@@ -401,9 +405,11 @@ async fn set_permissions(root: &impl Root, running: &mut Running) -> Result<(), 
 /// The write lock, once no other change holds it.
 async fn writing(lock: &WriteLock, running: &Running) -> Result<Writing, Halt> {
     loop {
+        if running.stopped() {
+            return Err(Halt::Stopped);
+        }
         match lock.acquire() {
             Ok(writing) => return Ok(writing),
-            Err(Reason::Busy) if running.stopped() => return Err(Halt::Stopped),
             Err(Reason::Busy) => tokio::time::sleep(RETRY).await,
             Err(reason) => return Err(reason.into()),
         }
@@ -436,11 +442,11 @@ async fn zfs_args(
 /// Copy the files of the read-only original, compare both and swap the names. The original is
 /// never written to; a remount without `readonly` as a property is gone after a reboot.
 async fn copy(root: &impl Root, lock: &WriteLock, running: &mut Running) -> Result<(), Halt> {
-    let planned = inspect(root, &running.job.work, &running.grant).await?;
-    let source = mounted(&planned);
-    let name = source.dataset.as_str();
-    {
+    let planned = {
         let writing = writing(lock, running).await?;
+        recheck(root, &running.grant).await?;
+        let planned = inspect(root, &running.job.work, &running.grant).await?;
+        let name = planned.work.dataset.name.as_str();
         // This fails while a program has a file open for writing.
         zfs(
             root,
@@ -449,33 +455,52 @@ async fn copy(root: &impl Root, lock: &WriteLock, running: &mut Running) -> Resu
             Reason::InUse,
         )
         .await?;
-    }
-    let copied = async {
-        let target = create(root, lock, running, &planned).await?;
-        let contents = Contents::read(|query| root.read(query), name).await;
-        let contents = contents.map_err(|_| Reason::StatusFailed)?;
+        planned
+    };
+    let source = mounted(&planned);
+    let mut created = None;
+    let result = async {
+        let (target, new) = create(root, lock, running, &planned, &mut created).await?;
+        let original = Frozen::read(root, &source.dataset, &planned.source).await?;
         running.step(JobStep::Copying);
         on_files(root, running, &source, FileCommand::Copy(target.clone())).await?;
-        running.step(JobStep::Comparing);
-        on_files(root, running, &source, FileCommand::Compare(target)).await?;
-        release(root, lock, running, &planned, &contents).await
-    };
-    let result = match copied.await {
-        Ok(writing) => {
-            running.step(JobStep::Swapping);
-            match swap(root, &writing, running, &planned).await {
-                Ok(()) => return Ok(share(root, &writing, &planned).await?),
-                failed => failed,
+        {
+            let writing = writing(lock, running).await?;
+            recheck(root, &running.grant).await?;
+            let current = properties(root, &target.dataset).await?;
+            if current.guid != new.guid || !new.same_settings(&current) {
+                return Err(Reason::Stale.into());
             }
+            zfs(
+                root,
+                &writing,
+                ["mount", "-o", "remount,ro", "--", &target.dataset],
+                Reason::CopyFailed,
+            )
+            .await?;
         }
-        Err(halt) => Err(halt),
-    };
+        let copy = Frozen::read(root, &target.dataset, &new).await?;
+        running.step(JobStep::Comparing);
+        on_files(root, running, &source, FileCommand::Compare(target.clone())).await?;
+        let writing = release(root, lock, running, &original, &copy).await?;
+        // Stop and the transition to swapping run in the same helper loop, without an await.
+        if running.stopped() {
+            return Err(Halt::Stopped);
+        }
+        running.job.step = JobStep::Swapping;
+        running.save().map_err(|_| Reason::LockFailed)?;
+        swap(root, &writing, &planned, new.guid).await?;
+        Ok(writing)
+    }
+    .await;
     match result {
-        Err(halt) if !matches!(halt, Halt::Failed(Reason::PartlySwapped)) => {
-            restore(root, lock, &planned).await?;
+        Ok(writing) => Ok(share(root, &writing, &planned).await?),
+        Err(halt) => {
+            if !matches!(halt, Halt::Failed(Reason::PartlySwapped)) {
+                restore(root, lock, &running.grant, &planned, created).await?;
+            }
             Err(halt)
         }
-        result => result,
     }
 }
 
@@ -485,13 +510,32 @@ async fn create(
     lock: &WriteLock,
     running: &Running,
     planned: &PlannedFiles,
-) -> Result<Mounted, Halt> {
+    created: &mut Option<u64>,
+) -> Result<(Mounted, AllProperties), Halt> {
     let name = planned.work.copy();
     let at = root.private_directory(running.job.id)?;
     let writing = writing(lock, running).await?;
+    recheck(root, &running.grant).await?;
     zfs_args(root, &writing, planned.create(&at), Reason::CommandFailed).await?;
+    let mut new = properties(root, &name).await?;
+    let FileAction::Recordsize(size) = &planned.work.action else {
+        return Err(Reason::BadRequest.into());
+    };
+    if new.value("canmount") != Some("noauto")
+        || new.value("mounted") != Some("no")
+        || new.value("mountpoint") != Some(&at)
+        || new.value("recordsize") != Some(size)
+    {
+        return Err(Reason::Stale.into());
+    }
+    *created = Some(new.guid);
     if let Some(quotas) = planned.default_quotas() {
         zfs_args(root, &writing, quotas, Reason::CommandFailed).await?;
+        let updated = properties(root, &name).await?;
+        if updated.guid != new.guid {
+            return Err(Reason::Stale.into());
+        }
+        new = updated;
     }
     zfs(
         root,
@@ -500,7 +544,53 @@ async fn create(
         Reason::CommandFailed,
     )
     .await?;
-    Ok(Mounted { dataset: name, at })
+    Ok((Mounted { dataset: name, at }, new))
+}
+
+async fn properties(root: &impl Root, name: &str) -> Result<AllProperties, Reason> {
+    let now = root.read(Query::AllProperties(name.into())).await;
+    dataset::all_properties(now.capture(), name).map_err(|_| Reason::StatusFailed)
+}
+
+/// A read-only mount still permits rollbacks and property changes.
+struct Frozen<'a> {
+    name: &'a str,
+    before: &'a AllProperties,
+    contents: Contents,
+}
+
+impl<'a> Frozen<'a> {
+    async fn read(
+        root: &impl Root,
+        name: &'a str,
+        before: &'a AllProperties,
+    ) -> Result<Self, Reason> {
+        let contents = Contents::read(|query| root.read(query), name)
+            .await
+            .map_err(|_| Reason::StatusFailed)?;
+        Ok(Self {
+            name,
+            before,
+            contents,
+        })
+    }
+
+    async fn check(&self, root: &impl Root) -> Result<(), Reason> {
+        let now = properties(root, self.name).await?;
+        if now.guid != self.before.guid
+            || now.value("mounted") != Some("yes")
+            || now.value("readonly") != Some("on")
+            || !self.before.same_settings(&now)
+            || !self
+                .contents
+                .unchanged(|query| root.read(query), self.name)
+                .await
+                .map_err(|_| Reason::StatusFailed)?
+        {
+            return Err(Reason::Stale);
+        }
+        Ok(())
+    }
 }
 
 /// Unmount the original once no program uses it. Return the lock the swap goes on with.
@@ -508,27 +598,17 @@ async fn release(
     root: &impl Root,
     lock: &WriteLock,
     running: &mut Running,
-    planned: &PlannedFiles,
-    contents: &Contents,
+    original: &Frozen<'_>,
+    copy: &Frozen<'_>,
 ) -> Result<Writing, Halt> {
-    let name = planned.work.dataset.name.as_str();
+    let name = original.name;
     loop {
+        let writing = writing(lock, running).await?;
+        recheck(root, &running.grant).await?;
+        copy.check(root).await?;
+        original.check(root).await?;
         if running.stopped() {
             return Err(Halt::Stopped);
-        }
-        let writing = writing(lock, running).await?;
-        let now = root.read(Query::AllProperties(name.into())).await;
-        let now = dataset::all_properties(now.capture(), name).map_err(|_| Reason::StatusFailed)?;
-        // Otherwise the copy may be out of date.
-        if now.guid != planned.source.guid
-            || now.value("readonly") != Some("on")
-            || !planned.same_settings(&now)
-            || !contents
-                .unchanged(|query| root.read(query), name)
-                .await
-                .map_err(|_| Reason::StatusFailed)?
-        {
-            return Err(Reason::Stale.into());
         }
         if root
             .zfs(
@@ -551,13 +631,23 @@ async fn release(
 async fn swap(
     root: &impl Root,
     writing: &Writing,
-    running: &Running,
     planned: &PlannedFiles,
+    new: u64,
 ) -> Result<(), Halt> {
     let name = planned.work.dataset.name.as_str();
     let (copy, original) = (planned.work.copy(), planned.work.original());
-    recheck(root, &running.grant).await?;
-    let new = guid(root, &copy).await?;
+    // A rename also moves any children created while the job was running.
+    let listed = dataset::list(root.read(Query::DatasetList).await.capture())
+        .map_err(|_| Reason::StatusFailed)?;
+    let changed = |name: &str, id| {
+        listed.get(name).is_none_or(|d| d.guid != id)
+            || listed
+                .keys()
+                .any(|other| other != name && in_subtree(other, name))
+    };
+    if changed(name, planned.source.guid) || changed(&copy, new) || listed.contains_key(&original) {
+        return Err(Reason::Stale.into());
+    }
     zfs(
         root,
         writing,
@@ -626,7 +716,13 @@ async fn guid(root: &impl Root, name: &str) -> Result<u64, Reason> {
 }
 
 /// Make the original writable again. An unfinished copy stays, unmounted, for the operator.
-async fn restore(root: &impl Root, lock: &WriteLock, planned: &PlannedFiles) -> Result<(), Reason> {
+async fn restore(
+    root: &impl Root,
+    lock: &WriteLock,
+    grant: &Grant,
+    planned: &PlannedFiles,
+    created: Option<u64>,
+) -> Result<(), Reason> {
     let name = planned.work.dataset.name.as_str();
     let writing = loop {
         match lock.acquire() {
@@ -634,30 +730,51 @@ async fn restore(root: &impl Root, lock: &WriteLock, planned: &PlannedFiles) -> 
             other => break other.map_err(|_| Reason::NotRestored)?,
         }
     };
-    // It may not exist or not be mounted.
-    let copy = planned.work.copy();
-    let _ = zfs(
-        root,
-        &writing,
-        ["unmount", "--", &copy],
-        Reason::CommandFailed,
-    )
-    .await;
-    if zfs(
-        root,
-        &writing,
-        ["mount", "-o", "remount,rw", "--", name],
-        Reason::InUse,
-    )
-    .await
-    .is_ok()
-    {
-        return Ok(());
+    recheck(root, grant)
+        .await
+        .map_err(|_| Reason::NotRestored)?;
+    let cleanup = match created {
+        None => Ok(()),
+        Some(id) => unmount_copy(root, &writing, &planned.work.copy(), id).await,
+    };
+    let original = dataset::find(|query| root.read(query), name)
+        .await
+        .map_err(|_| Reason::NotRestored)?
+        .filter(|dataset| dataset.guid == planned.source.guid)
+        .ok_or(Reason::NotRestored)?;
+    if original.mounted_at().is_some() {
+        zfs(
+            root,
+            &writing,
+            ["mount", "-o", "remount,rw", "--", name],
+            Reason::NotRestored,
+        )
+        .await?;
+    } else {
+        // The swap had already unmounted it.
+        zfs_args(root, &writing, planned.canmount(), Reason::NotRestored).await?;
+        zfs(root, &writing, ["mount", "--", name], Reason::NotRestored).await?;
+        share(root, &writing, planned).await?;
     }
-    // The swap had already unmounted it.
-    zfs_args(root, &writing, planned.canmount(), Reason::NotRestored).await?;
-    zfs(root, &writing, ["mount", "--", name], Reason::NotRestored).await?;
-    share(root, &writing, planned).await
+    cleanup
+}
+
+async fn unmount_copy(
+    root: &impl Root,
+    writing: &Writing,
+    name: &str,
+    id: u64,
+) -> Result<(), Reason> {
+    let found = dataset::find(|query| root.read(query), name)
+        .await
+        .map_err(|_| Reason::NotRestored)?;
+    if let Some(dataset) = found
+        && dataset.guid == id
+        && dataset.mounted_at().is_some()
+    {
+        zfs(root, writing, ["unmount", "--", name], Reason::NotRestored).await?;
+    }
+    Ok(())
 }
 
 /// A directory only `owner` can enter, where the copy is mounted until the swap. Tests use their

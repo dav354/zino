@@ -266,6 +266,7 @@ mod tests {
             "[a]\ndaily = 5\ndaily = 6",
             "[a]\ndaily = 5\n[a]\nhourly = 6",
             "[a]\ndaily = <<E\n5\nE",
+            "[a]\n= 5",
         ] {
             assert_eq!(brief(text), [("a".into(), None, "?".into())], "{text}")
         }

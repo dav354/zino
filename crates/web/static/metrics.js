@@ -164,7 +164,9 @@
     return path;
   };
 
-  const LEFT = 68;
+  // The labels before the axis grow with the chosen text size.
+  const text = parseFloat(getComputedStyle(document.documentElement).fontSize);
+  const LEFT = Math.round((68 * text) / 16);
   // Room for the reading above the hover line.
   const ABOVE = 20;
   const AXIS = 18;
@@ -670,13 +672,24 @@
         headers: { Accept: "application/json" },
       });
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      const pools = (await response.json()).celsius;
+      const { celsius: pools, findings } = await response.json();
+      for (const place of document.querySelectorAll("[data-findings]")) {
+        const [pool, disk] = place.dataset.findings.split("/");
+        // As text: a GUID can be too large for a number.
+        place.hidden = !findings[pool]?.includes(disk);
+      }
       for (const place of document.querySelectorAll("[data-celsius]")) {
         const [pool, disk] = place.dataset.celsius.split("/");
         const all = Object.values(pools[pool] ?? {});
         const values = disk ? known([pools[pool]?.[disk]]) : all;
         const ends = new Set([Math.min(...values), Math.max(...values)]);
         place.textContent = values.length ? `${[...ends].join(" to ")} °C` : "";
+      }
+      // The server names these disks and what to do. It knows them by now, so this ends.
+      const overview = document.querySelector("[data-smart]");
+      const bad = Object.values(findings).flat().length;
+      if (bad > Number(overview?.dataset.smart ?? bad)) {
+        window.htmx?.trigger(overview, "refresh");
       }
     } catch (error) {
       console.warn("Could not load the temperatures.", error);

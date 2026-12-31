@@ -36,6 +36,7 @@ fn begun(dir: &Dir) -> (Jobs, Running) {
     let work = FileWork {
         dataset,
         action: FileAction::Rewrite,
+        copy_from: None,
         physical: false,
     };
     let peer = Peer {
@@ -149,4 +150,21 @@ fn how_a_command_ended_decides_the_reason() {
         let found = outcome(command, &Ended { code, output });
         assert_eq!(found, expected, "{command:?} {code:?} {output}");
     }
+}
+
+#[tokio::test]
+async fn permissions_change_only_in_a_mounted_dataset() {
+    let dir = Dir::new("permissions");
+    let (_jobs, running) = begun(&dir);
+    let place = Mounted {
+        dataset: "tank/media".into(),
+        at: dir.0.to_str().unwrap().into(),
+    };
+    let top = zino_core::acl::Permissions::plain(zino_core::change::Owner {
+        uid: 1000,
+        gid: 1000,
+        mode: 0o750,
+    });
+    let result = change_permissions(top, &place, &running).await;
+    assert_eq!(result, Err(Reason::UnsafeFile));
 }

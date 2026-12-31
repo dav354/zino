@@ -1,0 +1,33 @@
+<label class="with-script"
+  ><span>Preset</span>
+  <select data-prefill="when">
+    {% for choice in time.presets %} {% include "choice.html" %} {% endfor %}
+  </select></label
+>
+<label
+  ><span>When</span>
+  <input
+    name="when"
+    value="{{ time.value }}"
+    maxlength="{{ time.longest }}"
+    required
+    autocomplete="off"
+    autocapitalize="off"
+    spellcheck="false"
+  />
+  <small
+    >Days, date and time as systemd writes them: <code>Sat 03:00</code>,
+    <code>*-*-01 02:30</code>, <code>Mon,Fri 22:00</code></small
+  ></label
+>
+<div
+  aria-live="polite"
+  aria-label="Next runs"
+  role="region"
+  hx-post="{{ time.runs_at }}"
+  hx-trigger="input from:closest form delay:300ms"
+  hx-target="this"
+  hx-select="[data-dates]"
+>
+  {% if let Some(runs) = time.runs %} {% include "runs.html" %} {% endif %}
+</div>

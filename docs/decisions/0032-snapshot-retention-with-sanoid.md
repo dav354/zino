@@ -12,7 +12,7 @@ Debian 13 [packages sanoid 2.2.0](https://packages.debian.org/trixie/sanoid) wit
 
 - Use sanoid as an optional package for snapshot schedules and retention. Without it, Zino offers only manual snapshots.
 - Never edit `/etc/sanoid/sanoid.conf`. Show its policies as **External**.
-- Write Zino's policies to a separate configuration directory and run them from a separately named native service and timer that call `/usr/sbin/sanoid --configdir`. Give that instance its own cache and run directories.
+- Write Zino's policies to a separate configuration directory and run them from a separately named native service and timer that call `/usr/sbin/sanoid --configdir`. Give that instance its own cache and run directories, which do not outlive a run.
 - Name snapshots and end days in UTC, like the packaged sanoid. Names stay unique when the clock is set back, and Samba finds them for Previous Versions.
 - Warn, but do not refuse, if another tool already schedules snapshots of the dataset, such as an external sanoid policy or `zfs-auto-snapshot`. Two instances of sanoid delete each other's snapshots, so the shorter retention wins, and the warning says so.
 - Allow changes only with the helper option `--schedules`, and a policy also needs a `--datasets` grant that covers its dataset, because retention destroys snapshots.

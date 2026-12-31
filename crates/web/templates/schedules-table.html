@@ -1,7 +1,7 @@
 {% for note in notes %}
-<p role="alert">{{ note }}</p>
+<p role="alert">{{ crate::view::coded(&note) }}</p>
 {% endfor %} {% if let Some(text) = lacking %}
-<p data-lacking>{{ text }}</p>
+<p data-lacking>{{ crate::view::coded(&text) }}</p>
 {% endif %} {% if !rows.is_empty() %}
 <table data-sortable data-section="schedules">
   <thead>

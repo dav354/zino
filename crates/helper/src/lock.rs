@@ -63,3 +63,18 @@ impl AsFd for Writing {
         self.0.as_fd()
     }
 }
+
+/// Work on files away from the other answers. `lock` stays held until it ends, even if nobody
+/// waits for it any more.
+pub(super) async fn blocking<T: Send + 'static>(
+    lock: Option<&Writing>,
+    work: impl FnOnce() -> io::Result<T> + Send + 'static,
+) -> io::Result<T> {
+    let held = lock.map(Writing::keep).transpose()?;
+    let work = tokio::task::spawn_blocking(move || {
+        let done = work();
+        drop(held);
+        done
+    });
+    work.await.map_err(io::Error::other)?
+}

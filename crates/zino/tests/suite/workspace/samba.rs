@@ -3,6 +3,7 @@
 use axum::http::StatusCode;
 
 use super::Site;
+use super::between;
 use super::shares::{cells, difference};
 use crate::common::router::reason;
 use zino_core::acl::Acl;
@@ -88,6 +89,7 @@ async fn a_new_share_goes_through_form_draft_and_review() {
     assert_eq!(difference(&review)[0], "+ [Files]");
     assert!(review.contains("alex may write to the share Files, but the permissions of /srv/media/downloads do not allow it"));
     assert!(!review.contains("@family may"), "everyone may read it");
+    assert!(review.contains("Owner and permissions of demo-media/downloads"));
     let (status, done) = site.apply(&review).await;
     assert_eq!(status, StatusCode::OK, "{done}");
     assert!(!site.drafts().await);
@@ -99,6 +101,98 @@ async fn a_new_share_goes_through_form_draft_and_review() {
         row[3..6],
         ["@family (read), alex (write)", "Zino", "Active"]
     );
+}
+
+/// What the NAS says about the top directory.
+async fn top(site: &Site) -> String {
+    let (_, form) = site.get(&format!("/shares/directory?{DOWNLOADS}")).await;
+    between(&form, "<p>Now: ", "</p>").to_owned()
+}
+
+#[tokio::test]
+async fn a_share_brings_the_permission_that_it_needs() {
+    let site = Site::open().await;
+    let fields =
+        format!("{DOWNLOADS}&share=&name=files&access:alex=write&access:@family=read&grant=on");
+    let new = "/changes/create?dataset=demo-media&share=inbox";
+    for form in [&format!("/shares/smb?{DOWNLOADS}"), new] {
+        let (_, form) = site.get(form).await;
+        assert!(between(&form, r#"name="grant""#, "/>").contains("checked"));
+    }
+    let (_, text) = site.post("/shares/smb/text", &fields).await;
+    assert!(
+        text.contains("[files]") && text.contains("setfacl --set u::rwx,u:1000:rwx,"),
+        "{text}"
+    );
+    site.save_smb(&fields).await;
+    let review = site.review().await;
+    let before = top(&site).await;
+    for line in [
+        "Permissions of /srv/media/downloads now: owner root (0), group root (0), mode 0755.",
+        "Permissions of /srv/media/downloads then: owner root (0), group root (0), mode 0775, the group: read, alex (1000): read and write.",
+        "Files that are there keep their permissions.",
+        "ACLs begin to count in demo-media/downloads.",
+        "setfacl --set",
+        "Edit the permissions of demo-media/downloads",
+    ] {
+        assert!(review.contains(line), "{line}: {review}");
+    }
+    assert!(!review.contains("do not allow it"), "{review}");
+    // The form for them starts with the proposal.
+    let edit = format!("/shares/directory?proposed=on&{DOWNLOADS}");
+    let (_, form) = site.get(&edit).await;
+    let entry = between(&form, r#"name="user:1000""#, "</select>");
+    assert!(
+        entry.contains(r#"<option value="write" selected>"#),
+        "{entry}"
+    );
+
+    let (status, done) = site.apply(&review).await;
+    assert_eq!(status, StatusCode::OK, "{done}");
+    assert_ne!(top(&site).await, before);
+    assert!(done.contains("SMB share files added."));
+    assert!(
+        done.contains("Files that were there keep theirs.")
+            && done.contains("/changes/permissions?dataset=demo-media/downloads")
+    );
+    assert!(
+        done.contains("smb://") && !done.contains("Warning:"),
+        "{done}"
+    );
+    assert!(!site.drafts().await);
+    // Nothing is missing now, so the same share brings no change.
+    let same = fields.replace("share=&", "share=files&");
+    assert!(site.save_smb(&same).await.contains("so the draft is empty"));
+}
+
+#[tokio::test]
+async fn a_missing_permission_is_a_warning_with_a_link() {
+    let site = Site::open().await;
+    let fields = format!("{DOWNLOADS}&share=&name=files&access:alex=write");
+    let lack = "alex may write to the share files, but the permissions of /srv/media/downloads do not allow it.";
+    let link = "/shares/directory?dataset=demo-media/downloads";
+    // Someone did not want the proposal.
+    site.save_smb(&fields).await;
+    let review = site.review().await;
+    let (_, done) = site.apply(&review).await;
+    let (_, tab) = site.get("/datasets/demo-media/downloads?tab=sharing").await;
+    for page in [&review, &done, &tab] {
+        let warning = page
+            .split("Warning:")
+            .nth(1)
+            .unwrap_or_else(|| panic!("{page}"));
+        assert!(warning.contains(lack) && warning.contains(link), "{page}");
+    }
+    // The helper refuses the directory: the share stays, and the result says what is missing.
+    let again = fields.replace("share=&", "share=files&") + "&access:kim=read&grant=on";
+    site.save_smb(&again).await;
+    site.fail("set -- acltype=posix");
+    let (status, done) = site.apply(&site.review().await).await;
+    assert_ne!(status, StatusCode::OK, "{done}");
+    assert!(done.contains("Changed: SMB shares."), "{done}");
+    let warning = done.split("Warning:").nth(1).unwrap();
+    assert!(warning.contains(lack) && warning.contains(link), "{done}");
+    assert!(!site.drafts().await);
 }
 
 #[tokio::test]
@@ -431,9 +525,10 @@ async fn a_share_joins_a_draft_that_switches_the_options_for_mac_clients() {
     site.apply(&site.review().await).await;
     let files = files.replace("share=&", "share=files&") + "&mac=on";
     let new = "/shares/smb?dataset=demo-media/vault";
-    assert!(!site.get(new).await.1.contains("checked"));
+    let mac = |form: &str| between(form, r#"name="mac""#, "/>").contains("checked");
+    assert!(!mac(&site.get(new).await.1));
     assert!(site.save_smb(&files).await.contains("One change waits"));
-    assert!(site.get(new).await.1.contains("checked"));
+    assert!(mac(&site.get(new).await.1));
     let more = "dataset=demo-media/vault&share=&name=vault&access:kim=read&mac=on";
     assert!(site.save_smb(more).await.contains("2 changes wait"));
     let review = site.review().await;

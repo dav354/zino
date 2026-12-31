@@ -1,5 +1,6 @@
 // Long device names and large pools, on a NAS of their own.
 const { test, expect } = require("@playwright/test");
+const { choose, reset } = require("../settings");
 const barriers = require("../axe");
 const { expectReadable } = require("../contrast");
 
@@ -109,7 +110,7 @@ test("every column of long devices fits and stays readable", async ({
   await page.setViewportSize({ width: 1280, height: 2400 });
   for (const theme of ["light", "dark"]) {
     await page.goto("/settings");
-    await page.getByRole("combobox", { name: "Theme" }).selectOption(theme);
+    await choose(page, "Theme", theme);
     await page.goto("/pools/rack");
     await expectReadable(page, theme);
     for (const path of ["/pools/rack", "/pools/ids", "/pools/ids/disks/3101"]) {
@@ -117,6 +118,7 @@ test("every column of long devices fits and stays readable", async ({
       await barriers(page, `${path} ${theme}`);
     }
   }
+  await reset(page);
 });
 
 test("without scripts every group is open", async ({ browser, baseURL }) => {

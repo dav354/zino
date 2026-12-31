@@ -25,32 +25,40 @@ use crate::origin::Origin;
 use crate::preview::Refusal;
 use crate::server::read_body;
 use crate::session::{IDLE, LIFETIME, Sessions};
+use crate::view::attention::{Count, List, Sources};
 use crate::view::dataset::Selection;
 use crate::view::field::Problem as FormProblem;
-use crate::view::pool::Heat;
+use crate::view::panel::Journal;
+use crate::view::pool::{Disks, Heat};
 use crate::view::shares::PermissionRow;
 use crate::view::{self, Frame, Outcome, Panel, Shape, Site};
 use crate::workflow::accounts::Accounts;
 use crate::workflow::datasets::Pending;
 use crate::workflow::maintenance::Plan;
 use crate::workflow::plans::Plans;
+use crate::workflow::settings::{Homes, Store};
 use crate::workflow::shares::Draft;
 use crate::workflow::temperature::Temperatures;
 use crate::workflow::{self, Problem};
 use api::{api_history, api_inventory, api_pools, api_schedules, api_tasks, api_temperatures};
 use pages::{
     accounts_page, dashboard, dataset_page, disk_page, history_page, host_page, pool_page,
-    schedules_page, settings_page, shares_page, snapshot_page, tasks,
+    schedules_page, shares_page, snapshot_page, tasks,
 };
 use zino_core::accounts::{Person, Role};
 use zino_core::change::Job;
+use zino_core::config::Settings;
 use zino_core::dataset::{observe_dependencies, observe_snapshots};
 use zino_core::discovery::{Discovery, Memory, Vdev, discover};
-use zino_core::query::Runner;
+use zino_core::parameter;
+use zino_core::query::{Runner, read_history};
 use zino_core::reason::Reason;
+use zino_core::schedule::selftest::SelfTestPlan;
+use zino_core::schedule::snapshots::SnapshotPlan;
 use zino_core::schedule::timer::TimerPlan;
-use zino_core::schedule::{self, Present, Schedules};
+use zino_core::schedule::{self, Gap, Present, Schedules};
 use zino_core::share::{self, Shares};
+use zino_core::zpool::ReadError;
 use zino_helper::MAX_REQUEST;
 use zino_system::accounts::Account;
 use zino_system::host;
@@ -68,7 +76,10 @@ mod maintenance;
 mod pages;
 pub(crate) mod parameters;
 mod schedules;
+mod selftests;
+mod settings;
 mod shares;
+mod snapshots;
 mod stream;
 
 /// Browsers share cookies between ports, so each server needs its own name.
@@ -97,8 +108,12 @@ impl Verifier for Pam {
 
 /// How long a page waits for a reading before it shows the last one.
 const PATIENCE: Duration = Duration::from_secs(2);
+/// The same for what the dashboard says beside the pools.
+const BRIEFLY: Duration = Duration::from_millis(500);
 /// How old that may be. An older one says too little about the host.
 const RECENT: Duration = Duration::from_secs(60);
+/// From when on a count is left out, because no page was open to renew it.
+const FORGOTTEN: Duration = Duration::from_secs(5 * 60);
 
 /// Who asked, and for which part of a page.
 #[derive(Clone)]
@@ -136,11 +151,24 @@ pub struct App<R, V> {
     sessions: Mutex<Sessions>,
     /// Held while PAM checks a password; the next sign-in waits for its turn.
     signing_in: Arc<tokio::sync::Mutex<()>>,
+    /// The places to wait for that turn.
+    waiting: tokio::sync::Semaphore,
     memory: Mutex<Memory>,
     /// The latest inventory and its completion time.
     reading: tokio::sync::Mutex<Option<Completed>>,
     /// The same without waiting for the reading in progress.
     last: Mutex<Option<Completed>>,
+    /// What the dashboard asked last, when that began, and the turn to ask.
+    sources: Mutex<Option<(Instant, Arc<Sources>)>>,
+    asking: tokio::sync::Mutex<()>,
+    /// How much the dashboard lists, when that was counted, and the turn to count.
+    attention: Mutex<Option<(Instant, Count)>>,
+    counting: Arc<tokio::sync::Mutex<()>>,
+    /// What the last page read from the journal.
+    journal: Mutex<Option<Arc<Journal>>>,
+    /// The same two for what maintains the host.
+    schedules: tokio::sync::Mutex<Option<(Instant, Schedules)>>,
+    last_schedules: Mutex<Option<(Instant, Schedules)>>,
     hub: Arc<Hub>,
     metrics: Arc<Metrics>,
     reader: Arc<dyn Reader>,
@@ -149,6 +177,7 @@ pub struct App<R, V> {
     sign_in: OnceLock<PathBuf>,
     /// The helper socket; set only when `serve` runs without `--read-only`.
     writes: OnceLock<PathBuf>,
+    settings: OnceLock<Store>,
     plans: Plans<Plan>,
     /// Reviewed dataset changes, kept apart so neither apply route can take the other's plan.
     changes: Plans<Pending>,
@@ -158,7 +187,11 @@ pub struct App<R, V> {
     /// The same for the parameters of the ZFS module.
     parameter_plans: Plans<workflow::parameters::Reviewed>,
     parameters: workflow::parameters::Draft,
+    /// The settings of the NFS server that nobody reviewed yet.
+    nfsd: workflow::nfsd::Draft,
     timer_plans: Plans<TimerPlan>,
+    self_test_plans: Plans<SelfTestPlan>,
+    snapshot_plans: Plans<SnapshotPlan>,
     /// The helper's last known work on files.
     job: Mutex<Option<Job>>,
     /// Held while the job is followed, so that one task does it.
@@ -210,22 +243,34 @@ impl<R: Runner, V: Verifier> App<R, V> {
             origin: OnceLock::new(),
             sessions: Mutex::new(Sessions::new(idle, lifetime)),
             signing_in: Arc::default(),
+            waiting: tokio::sync::Semaphore::new(auth::WAITING),
             memory: Mutex::new(Memory::default()),
             reading: tokio::sync::Mutex::new(None),
             last: Mutex::new(None),
+            sources: Mutex::default(),
+            attention: Mutex::default(),
+            counting: Arc::default(),
+            journal: Mutex::default(),
+            asking: tokio::sync::Mutex::default(),
+            schedules: tokio::sync::Mutex::new(None),
+            last_schedules: Mutex::new(None),
             hub: Arc::new(Hub::default()),
             metrics: Arc::new(Metrics::default()),
             reader,
             temperatures: Temperatures::default(),
             sign_in: OnceLock::new(),
             writes: OnceLock::new(),
+            settings: OnceLock::new(),
             plans: Plans::new(),
             changes: Plans::new(),
             share_plans: Plans::new(),
             draft: Draft::default(),
             parameter_plans: Plans::new(),
             parameters: workflow::parameters::Draft::default(),
+            nfsd: workflow::nfsd::Draft::default(),
             timer_plans: Plans::new(),
+            self_test_plans: Plans::new(),
+            snapshot_plans: Plans::new(),
             job: Mutex::default(),
             following: tokio::sync::Mutex::default(),
         })
@@ -265,6 +310,25 @@ impl<R: Runner, V: Verifier> App<R, V> {
     /// Let the helper at `socket` verify Linux accounts instead of only the own one (ADR 0049).
     pub fn sign_in_through(&self, socket: PathBuf) {
         let _ = self.sign_in.set(socket);
+    }
+
+    /// Where the settings of Zino are. `home` is that of this account; without it the helper
+    /// opens the one of each person.
+    pub fn configure(&self, host: PathBuf, home: Option<PathBuf>) {
+        let homes = match (home, self.sign_in.get()) {
+            (Some(home), _) => Homes::Own(home),
+            (None, Some(socket)) => Homes::Helper(socket.clone()),
+            (None, None) => return,
+        };
+        let _ = self.settings.set(Store::new(host, homes));
+    }
+
+    fn settings(&self) -> &Store {
+        self.settings.get_or_init(Store::default)
+    }
+
+    fn look_of_nobody(&self) -> view::Look {
+        view::Look::from(&self.settings().defaults())
     }
 
     /// The state of the host. A disk that does not answer delays a page only until [`PATIENCE`]
@@ -307,7 +371,7 @@ impl<R: Runner, V: Verifier> App<R, V> {
     /// it does show of the host must come from a reading of its own.
     async fn around(self: &Arc<Self>, visit: &Visit) -> (Arc<Discovery>, Panel) {
         match visit.shape {
-            Shape::Dialog => (self.known().await, self.last_panel(visit)),
+            Shape::Dialog | Shape::Cell => (self.known().await, self.last_panel(visit)),
             Shape::Page | Shape::Workspace => future::join(self.read(), self.panel(visit)).await,
         }
     }
@@ -342,6 +406,8 @@ impl<R: Runner, V: Verifier> App<R, V> {
         let mut last = locked(&self.last);
         let expired = Instant::now().checked_sub(RECENT);
         *last = last.take().and_then(|(_, found)| Some((expired?, found)));
+        let mut attention = locked(&self.attention);
+        *attention = attention.and_then(|(_, count)| Some((expired?, count)));
     }
 
     /// One round of every query, with retained copies attached to failed sections.
@@ -380,26 +446,112 @@ impl<R: Runner, V: Verifier> App<R, V> {
     fn last_panel(&self, visit: &Visit) -> Panel {
         let (tasks, _, error) = self.hub.tasks();
         let writes = self.writes.get().is_some() && visit.may_change().is_ok();
-        Panel::new(
+        let mut panel = Panel::new(
             &tasks,
             &self.hub.operations(),
             error,
             &self.hub.pool_errors(),
             writes,
-        )
+        );
+        let last = *locked(&self.attention);
+        let last = last.filter(|(counted, _)| counted.elapsed() < FORGOTTEN);
+        panel.attention = last.map(|(_, count)| count).unwrap_or_default();
+        panel
     }
 
-    /// The snapshots of a dataset and what depends on them.
+    /// Keep how much the dashboard lists, for the bar on every page, and tell the open ones.
+    fn attended(&self, list: &List) -> Count {
+        let count = list.count();
+        let before = locked(&self.attention).replace((Instant::now(), count));
+        if before.map(|(_, count)| count) != Some(count) {
+            self.hub.attention();
+        }
+        count
+    }
+
+    /// Count again if the last time is too long ago, once for all open pages and in the
+    /// background, so that no page and no task waits for it.
+    fn attend(self: &Arc<Self>) {
+        let last = *locked(&self.attention);
+        if last.is_some_and(|(counted, _)| counted.elapsed() < RECENT) {
+            return;
+        }
+        let Ok(turn) = self.counting.clone().try_lock_owned() else {
+            return;
+        };
+        let app = self.clone();
+        tokio::spawn(async move {
+            let _turn = turn;
+            let found = app.read().await;
+            let heat = app.heat(found.status.iter().flat_map(|t| &t.pools));
+            let sources = app.read_sources(&found).await;
+            let facts = app.hub.facts();
+            // The names of the disks only matter for the texts.
+            let list = List::new(&found, &facts, &Disks::default(), &heat, Some(&sources));
+            app.attended(&list);
+        });
+    }
+
+    /// Read the journal, which starts `journalctl` twice.
+    async fn journal(&self) -> Arc<Journal> {
+        let journal = Arc::new(Journal {
+            read_at: SystemTime::now(),
+            entries: read_history(&self.runner).await,
+        });
+        *locked(&self.journal) = Some(journal.clone());
+        journal
+    }
+
+    /// What maintains the host by itself. Like [`Self::read`] it waits only until [`PATIENCE`]
+    /// ends; then the last reading counts, with a gap that says so.
     async fn schedules(self: &Arc<Self>, found: &Discovery) -> Schedules {
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default();
-        let mut found = schedule::observe(&self.runner, &Present::new(found), now.as_secs()).await;
-        self.fresh_tasks().await;
-        found.add_last_runs(&self.hub.tasks().0);
+        let (app, present) = (self.clone(), Present::new(found));
+        let reading = tokio::spawn(async move { app.schedules_now(&present).await });
+        let reading = tokio::time::timeout(PATIENCE, reading);
+        let mut found = match future::join(reading, self.fresh_tasks()).await.0 {
+            Ok(Ok(found)) => found,
+            _ => {
+                let last = locked(&self.last_schedules).clone();
+                let last = last.filter(|(completed, _)| completed.elapsed() < RECENT);
+                let mut found = last.map(|(_, found)| found).unwrap_or_default();
+                found.gaps.push(Gap {
+                    what: "the current schedules",
+                    error: ReadError::Pending,
+                });
+                found
+            }
+        };
+        found.compare(&self.hub.tasks().0);
+        found.add_test_results(|guid, test| {
+            guid.parse()
+                .is_ok_and(|guid| self.temperatures.test_failed(guid, test))
+        });
         found
     }
 
+    /// One round of every query about schedules, shared by all who ask meanwhile.
+    async fn schedules_now(&self, present: &Present) -> Schedules {
+        let mut last = self.schedules.lock().await;
+        if let Some((completed, found)) = last.as_ref()
+            && completed.elapsed() < live::BUSY
+        {
+            return found.clone();
+        }
+        let now = SystemTime::now().duration_since(UNIX_EPOCH);
+        let now = now.unwrap_or_default().as_secs();
+        let found = schedule::observe(&self.runner, present, now).await;
+        *last = Some((Instant::now(), found.clone()));
+        locked(&self.last_schedules).clone_from(&last);
+        found
+    }
+
+    /// The next page must not show the schedules from before a change.
+    async fn forget_schedules(&self) {
+        *self.schedules.lock().await = None;
+        *locked(&self.last_schedules) = None;
+    }
+
+    /// The snapshots of a dataset and what depends on them.
     async fn selection(&self, found: &Discovery, dataset: &str) -> Selection {
         let (snapshots, dependencies) = future::join(
             observe_snapshots(&self.runner, &found.datasets, dataset),
@@ -412,8 +564,10 @@ impl<R: Runner, V: Verifier> App<R, V> {
             settable: None,
             shares: None,
             share_access: None,
+            lacking: Vec::new(),
             permissions: None,
             schedules: Schedules::default(),
+            may_schedule: false,
             job: None,
         }
     }
@@ -426,7 +580,11 @@ impl<R: Runner, V: Verifier> App<R, V> {
         for (pool, root) in pools {
             for guid in root.readable() {
                 match self.temperatures.of(guid) {
-                    Some(celsius) => heat.celsius.extend(celsius.map(|n| (guid, n))),
+                    Some(reading) => {
+                        heat.celsius.extend(reading.celsius.map(|n| (guid, n)));
+                        heat.findings.extend(reading.findings.then_some(guid));
+                        heat.unread.extend(reading.unread.then_some(guid));
+                    }
                     None => missing.push((pool.clone(), guid)),
                 }
             }
@@ -436,8 +594,46 @@ impl<R: Runner, V: Verifier> App<R, V> {
             self.temperatures.announce();
             tokio::spawn(async move { app.temperatures.read(&socket, missing).await });
             heat.reading = true;
+            heat.silent = self.temperatures.silent();
         }
         heat
+    }
+
+    /// What the dashboard asks the host beside its inventory, or nothing yet. A slow source
+    /// delays the page only until [`BRIEFLY`] ends; its reading goes on for the next one.
+    async fn sources(self: &Arc<Self>, found: &Arc<Discovery>) -> Option<Arc<Sources>> {
+        let (app, found) = (self.clone(), found.clone());
+        let reading = tokio::spawn(async move { app.read_sources(&found).await });
+        if let Ok(Ok(sources)) = tokio::time::timeout(BRIEFLY, reading).await {
+            return Some(sources);
+        }
+        let last = locked(&self.sources).clone();
+        let last = last.filter(|(began, _)| began.elapsed() < RECENT);
+        last.map(|(_, sources)| sources)
+    }
+
+    async fn read_sources(self: &Arc<Self>, found: &Discovery) -> Arc<Sources> {
+        let asked = Instant::now();
+        let _turn = self.asking.lock().await;
+        let last = locked(&self.sources).clone();
+        // Someone else read all of it after this page asked.
+        if let Some((_, sources)) = last.filter(|(began, _)| *began >= asked) {
+            return sources;
+        }
+        let began = Instant::now();
+        let (shares, schedules, module) = future::join3(
+            self.shares(found),
+            self.schedules(found),
+            parameter::observe(&self.runner),
+        )
+        .await;
+        let sources = Arc::new(Sources {
+            shares,
+            schedules,
+            module,
+        });
+        *locked(&self.sources) = Some((began, sources.clone()));
+        sources
     }
 
     async fn shares(&self, found: &Discovery) -> Shares {
@@ -493,23 +689,44 @@ pub fn router<R: Runner, V: Verifier>(app: Arc<App<R, V>>) -> Router {
     let known = Arc::new((app.port, app.origin.get().cloned()));
     let routes = Router::new()
         .route("/", get(dashboard::<R, V>))
-        .route("/settings", get(settings_page::<R, V>))
+        .route("/settings", get(settings::settings_page::<R, V>))
+        .route("/settings/change", post(settings::change::<R, V>))
         .route("/schedules", get(schedules_page::<R, V>))
         .route(
             "/schedules/timer",
             get(schedules::form::<R, V>).post(schedules::review::<R, V>),
         )
+        .route("/schedules/timer/check", post(schedules::check::<R, V>))
+        .route("/schedules/timer/runs", post(schedules::live::<R, V>))
         .route("/schedules/apply", post(schedules::apply::<R, V>))
+        .route(
+            "/schedules/self-tests",
+            get(selftests::form::<R, V>).post(selftests::review::<R, V>),
+        )
+        .route(
+            "/schedules/self-tests/check",
+            post(selftests::check::<R, V>),
+        )
+        .route(
+            "/schedules/snapshots",
+            get(snapshots::form::<R, V>).post(snapshots::review::<R, V>),
+        )
+        .route("/schedules/snapshots/check", post(snapshots::check::<R, V>))
+        .route("/schedules/snapshots/runs", post(snapshots::live::<R, V>))
+        .route("/schedules/snapshots/apply", post(snapshots::apply::<R, V>))
+        .route("/schedules/self-tests/runs", post(selftests::live::<R, V>))
+        .route(
+            "/schedules/self-tests/apply",
+            post(selftests::apply::<R, V>),
+        )
         .route("/host", get(host_page::<R, V>))
         .route(
             "/host/change",
             get(parameters::form::<R, V>).post(parameters::save::<R, V>),
         )
-        .route(
-            "/host/arc",
-            get(parameters::arc_form::<R, V>).post(parameters::save_arc::<R, V>),
-        )
+        .route("/host/favorite", post(settings::mark::<R, V>))
         .route("/host/review", post(parameters::review::<R, V>))
+        .route("/host/remove", post(parameters::remove::<R, V>))
         .route("/host/discard", post(parameters::discard::<R, V>))
         .route("/host/apply", post(parameters::apply::<R, V>))
         .route("/shares", get(shares_page::<R, V>))
@@ -570,7 +787,10 @@ pub fn router<R: Runner, V: Verifier>(app: Arc<App<R, V>>) -> Router {
         .route("/changes/key", post(datasets::preview_key::<R, V>))
         .route("/changes/clone", post(datasets::preview_clone::<R, V>))
         .route("/changes/compare", post(datasets::compare::<R, V>))
-        .route("/changes/restore", post(datasets::preview_restore::<R, V>))
+        .route(
+            "/changes/restore",
+            get(datasets::restore_form::<R, V>).post(datasets::preview_restore::<R, V>),
+        )
         .route(
             "/changes/destructive",
             post(datasets::preview_destructive::<R, V>),
@@ -593,9 +813,12 @@ pub fn router<R: Runner, V: Verifier>(app: Arc<App<R, V>>) -> Router {
         )
         .route("/shares/nfs", get(shares::nfsd::server::<R, V>))
         .route(
-            "/shares/nfs-settings",
-            get(shares::nfsd::form::<R, V>).post(shares::nfsd::preview::<R, V>),
+            "/shares/nfs/change",
+            get(shares::nfsd::form::<R, V>).post(shares::nfsd::save::<R, V>),
         )
+        .route("/shares/nfs/review", post(shares::nfsd::review::<R, V>))
+        .route("/shares/nfs/remove", post(shares::nfsd::remove::<R, V>))
+        .route("/shares/nfs/discard", post(shares::nfsd::discard::<R, V>))
         .route("/shares/remove", post(shares::exports::remove::<R, V>))
         .route(
             "/shares/smb",
@@ -606,7 +829,12 @@ pub fn router<R: Runner, V: Verifier>(app: Arc<App<R, V>>) -> Router {
             "/shares/smb/remove",
             post(shares::samba::remove_smb::<R, V>),
         )
-        .route("/shares/discard", post(shares::discard::<R, V>))
+        .route(
+            "/shares/discard",
+            get(shares::ask_discard::<R, V>).post(shares::discard::<R, V>),
+        )
+        .route("/shares/add", get(shares::add::<R, V>))
+        .route("/shares/forget", post(shares::forget::<R, V>))
         .route("/shares/review", post(shares::review::<R, V>))
         .route(
             "/shares/directory",
@@ -627,6 +855,10 @@ pub fn router<R: Runner, V: Verifier>(app: Arc<App<R, V>>) -> Router {
             get(stream::api_metric_history::<R, V>),
         )
         .merge(assets::routes())
+        .layer(middleware::from_fn_with_state(
+            app.clone(),
+            settings::prepare::<R, V>,
+        ))
         .with_state(app);
     routes
         .layer(middleware::from_fn(read_body))
@@ -714,6 +946,7 @@ fn shape(headers: &HeaderMap) -> Shape {
     match headers.get("hx-target").map(HeaderValue::as_bytes) {
         Some(b"workspace") => Shape::Workspace,
         Some(b"dialog-body") => Shape::Dialog,
+        Some(id) if id.starts_with(view::setting::ID.as_bytes()) => Shape::Cell,
         _ => Shape::Page,
     }
 }
@@ -729,7 +962,8 @@ fn restores_history(headers: &HeaderMap) -> bool {
 fn sign_in(headers: &HeaderMap) -> Response {
     match shape(headers) {
         Shape::Page if !restores_history(headers) => Redirect::to("/login").into_response(),
-        shape => view::expired(shape),
+        // HTMX takes only the workspace out of a whole page.
+        shape => view::expired(shape, view::Look::from(&Settings::default())),
     }
 }
 
@@ -765,13 +999,16 @@ impl<R: Runner, V: Verifier> App<R, V> {
             user: visit.name(),
             viewer,
             shape: visit.shape,
+            look: view::Look::from(&self.settings().last(visit.name())),
             drafts: [
-                (self.draft.len(), "shares", "/shares"),
-                (self.parameters.len(), "parameters", "/host"),
+                (self.draft.len(), "shares", "shares", "/shares"),
+                (self.nfsd.len(), "nfs", "the NFS server", "/shares/nfs"),
+                (self.parameters.len(), "parameters", "parameters", "/host"),
             ]
-            .map(|(count, what, place)| view::Draft {
+            .map(|(count, id, what, place)| view::Draft {
                 // Whoever may only look can do nothing about it.
                 count: if viewer { 0 } else { count },
+                id,
                 what,
                 place,
             }),
@@ -793,7 +1030,15 @@ impl<R: Runner, V: Verifier> App<R, V> {
             outcome.heading.clone(),
             panel,
         );
-        view::outcome(&found, frame, status, outcome)
+        let mut response = view::outcome(&found, frame, status, outcome);
+        if visit.shape == Shape::Cell {
+            // More than fits into a table, so it opens the dialog.
+            for (name, value) in [("hx-retarget", "#dialog-body"), ("hx-reswap", "innerHTML")] {
+                let value = HeaderValue::from_static(value);
+                response.headers_mut().insert(name, value);
+            }
+        }
+        response
     }
 }
 
@@ -823,11 +1068,9 @@ impl<T: serde::de::DeserializeOwned, S: Send + Sync> axum::extract::FromRequest<
 pub(crate) fn checkbox<'de, D: serde::Deserializer<'de>>(field: D) -> Result<bool, D::Error> {
     use serde::Deserialize;
     match Option::<String>::deserialize(field)?.as_deref() {
-        None => Ok(false),
+        None | Some("off") => Ok(false),
         Some("on") => Ok(true),
-        Some(_) => Err(serde::de::Error::custom(
-            "a checkbox is either absent or on",
-        )),
+        Some(_) => Err(serde::de::Error::custom("only on and off are possible")),
     }
 }
 

@@ -1,6 +1,5 @@
 // Healthy pool summary and access contract, checked against an independent guest reading.
 const { test, expect } = require("@playwright/test");
-const { background } = require("./contrast");
 const {
   byteFields,
   iec,
@@ -93,18 +92,15 @@ test("browser, API and guest agree on the pool", async ({ page }) => {
   expect(listed).toEqual(pools);
 });
 
-test("signed-in pages offer the same appearance choices", async ({ page }) => {
+test("without a helper the settings show their values and nothing else", async ({
+  page,
+}) => {
   await signIn(page);
   await page.getByRole("link", { name: "Settings" }).click();
-  const theme = page.getByRole("combobox", { name: "Theme" });
-  await expect(theme.locator("option")).toHaveCount(17);
-  await theme.selectOption("gruvbox-dark");
+  const row = page.locator('[data-setting="theme"]');
+  await expect(row).toContainText("system");
+  await expect(page.getByRole("combobox")).toHaveCount(0);
   await page.getByRole("link", { name: pools[0].name }).first().click();
-  await expect(page.locator("html")).toHaveAttribute(
-    "data-theme",
-    "gruvbox-dark",
-  );
-  expect(await background(page)).toBe("rgb(40, 40, 40)");
   await expect(page.locator("form")).toHaveCount(1);
   await expect(
     page.locator(
@@ -113,11 +109,6 @@ test("signed-in pages offer the same appearance choices", async ({ page }) => {
   ).toHaveText(["Sign out"]);
   await page.locator("#user-menu summary").click();
   await page.getByRole("button", { name: "Sign out" }).click();
-  // The sign-in page keeps the tab's appearance without offering the controls.
-  await expect(page.locator("html")).toHaveAttribute(
-    "data-theme",
-    "gruvbox-dark",
-  );
   await expect(page.getByRole("combobox")).toHaveCount(0);
 });
 
@@ -402,7 +393,7 @@ test("only a visible panel sends keepalives", async ({ page }) => {
   });
   await signIn(page);
   await expect(page.locator("[data-stream]")).toHaveText("Live.");
-  await expect(page.locator("#panel-history")).toContainText(
+  await expect(page.locator("#panel-journal")).toContainText(
     "cannot read the system journal",
   );
   await page.locator("#panel-toggle").click();
@@ -579,7 +570,7 @@ test("two clients rediscover the same SSH scrub after SIGTERM", async ({
     })
     .toBeGreaterThan(before.tasks[0].done_bytes);
   expect(history).toEqual({ error: "denied" });
-  await expect(page.locator("#panel-history")).toContainText(
+  await expect(page.locator("#panel-journal")).toContainText(
     "cannot read the system journal",
   );
   const pausedReading = step("pause");
@@ -612,12 +603,13 @@ test("the journal group unlocks history and an active unit is identified", async
   );
   // Earlier events load once per page, here before the unit started.
   await page.reload();
-  const inline = page.locator("#panel-history table");
-  await expect(inline).toContainText("class=scrub_start");
+  const inline = page.locator("#task-list");
+  // The start of the listed scrub is no line of its own.
+  await expect(inline).toContainText("class=scrub_resume");
   await expect(inline).toContainText("zfs-scrub@tank.service");
   await page.getByRole("link", { name: "Full history" }).click();
   await expect(page.locator("[data-history]")).toContainText(
-    "class=scrub_start",
+    "class=scrub_resume",
   );
   await expect(page.locator("[data-history]")).toContainText(
     "zfs-scrub@tank.service",

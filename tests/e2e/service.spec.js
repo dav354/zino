@@ -47,7 +47,7 @@ test("a file is restored only with a grant for it", async () => {
     await page.getByRole("button", { name: "Preview file restore" }).click();
   };
   await preview();
-  await expect(page.getByRole("alert")).toContainText("needs `--restore`");
+  await expect(page.getByRole("alert")).toContainText("needs --restore");
   step("grant-restore");
   await preview();
   await page.getByRole("button", { name: "Apply" }).click();
@@ -139,6 +139,6 @@ test("a missing helper is a unit to start", async () => {
     .getByRole("button", { name: "Start scrub" })
     .click();
   const alert = page.getByRole("alert");
-  await expect(alert).toContainText("`systemctl start zino-helper`");
+  await expect(alert).toContainText("systemctl start zino-helper");
   await expect(alert).not.toContainText("sudo");
 });

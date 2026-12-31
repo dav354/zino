@@ -101,6 +101,19 @@ impl Reader for Nas {
     }
 }
 
+/// The same disk after its newest self-test failed.
+pub(super) fn with_failed_test(read: Run) -> Run {
+    let Run::Success { stdout, stderr } = read else {
+        return read;
+    };
+    let mut doc: serde_json::Value = serde_json::from_slice(&stdout).unwrap();
+    let test = "/ata_smart_self_test_log/extended/table/0/status";
+    let status = json!({"value": 112, "string": "Completed: read failure", "passed": false});
+    *doc.pointer_mut(test).unwrap() = status;
+    let stdout = serde_json::to_vec(&doc).unwrap();
+    Run::Success { stdout, stderr }
+}
+
 /// Shaped like smartctl 7.5: an aging hard disk, a sleeping one, an SSD and an NVMe drive.
 pub(super) fn smart(path: &str) -> Run {
     let test = |hours: u64, passed: bool| {
@@ -152,9 +165,12 @@ pub(super) fn smart(path: &str) -> Run {
                 "critical_warning": 0, "percentage_used": 4, "media_errors": 0,
                 "data_units_written": 351_562_500,
             });
+            let can = path.starts_with("/dev/nvme0");
+            doc["nvme_optional_admin_commands"] = json!({"self_test": can});
         }
         _ => {
             doc["ata_smart_attributes"] = ata;
+            doc["ata_smart_data"] = json!({"capabilities": {"self_tests_supported": true}});
             // Three days, with a pause of three hours.
             let warm =
                 |i: i64| (!(60..66).contains(&i)).then(|| 36 + (i % 48 - 24).abs() / 6 - i % 5 % 4);

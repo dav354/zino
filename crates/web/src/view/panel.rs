@@ -2,16 +2,18 @@
 
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use askama::Template;
 use axum::http::StatusCode;
 use axum::response::Response;
 
+use super::attention::Count;
 use super::{Control, Moment, page, unreadable};
+use crate::messages::describe;
 use zino_core::format::{ago, duration, iec, plural, unix};
 use zino_core::maintenance::Op;
-use zino_core::task::{self, Kind, Operation, Origin, State, Task};
+use zino_core::task::{self, Entry, Kind, Operation, Origin, State, Task};
 use zino_core::zpool::ReadError;
 
 /// The task panel below every page, rendered from the shared snapshot.
@@ -21,9 +23,43 @@ pub(crate) struct Panel {
     pub(super) writes: bool,
     /// What the folded panel still says.
     pub(super) summary: String,
+    /// How many entries the dashboard lists.
+    pub(crate) attention: Count,
     /// The pools whose work is unknown now; `None` for all of them.
     unread: Option<Vec<String>>,
+    /// What the journal adds, newest first.
+    events: Vec<EventRow>,
+    /// What came of reading it; empty until then.
+    pub(super) journal: String,
+    /// Tells its elements from those of another list on the same page.
+    pub(super) id: &'static str,
 }
+
+/// What the journal said about scrub and TRIM work, and when.
+pub(crate) struct Journal {
+    pub(crate) read_at: SystemTime,
+    pub(crate) entries: Result<Vec<Entry>, ReadError>,
+}
+
+/// An event of the journal, in the columns of a task.
+pub(super) struct EventRow {
+    at: u64,
+    pub(super) time: Moment,
+    pub(super) kind: String,
+    pub(super) target: String,
+    pub(super) source: String,
+    pub(super) message: String,
+}
+
+pub(super) enum Line<'a> {
+    Task(&'a TaskRow),
+    Event(&'a EventRow),
+}
+
+/// How many events the panel shows. The page of the history has all of them.
+pub(crate) const NEWEST: usize = 50;
+/// How far the journal and the pool may disagree about the same moment, in seconds.
+const SAME: u64 = 10;
 
 /// The parts of the panel that change, for a page that is already open.
 #[derive(Template)]
@@ -38,6 +74,8 @@ pub(crate) fn tasks(panel: Panel) -> Response {
 
 pub(super) struct TaskRow {
     pub(super) id: String,
+    running: bool,
+    started_at: Option<u64>,
     /// Markup, as a known time is an element.
     pub(super) started: String,
     pub(super) origin: String,
@@ -113,6 +151,8 @@ impl TaskRow {
         };
         Self {
             id: task.id.clone(),
+            running: task.state.is_active(),
+            started_at: task.started_at,
             started: started(task.started_at),
             origin: match (&task.origin, own) {
                 (Origin::Unit(unit), _) => unit.clone(),
@@ -203,6 +243,8 @@ impl From<&Operation> for TaskRow {
     fn from(operation: &Operation) -> Self {
         Self {
             id: operation.id.clone(),
+            running: operation.outcome == task::Outcome::Running,
+            started_at: operation.started_at,
             started: started(operation.started_at),
             origin: "Zino".into(),
             actor: operation.account.clone(),
@@ -312,17 +354,13 @@ impl Panel {
     ) -> Self {
         let mut native: Vec<_> = tasks.iter().collect();
         native.sort_by_key(|t| Reverse(t.started_at));
-        let work = native.iter().map(|t| {
-            let row = TaskRow::new(t, operations, writes && error.is_none());
-            (t.state.is_active(), t.started_at, row)
-        });
-        let changes = operations.iter().rev().map(|o| {
-            let running = o.outcome == task::Outcome::Running;
-            (running, o.started_at, TaskRow::from(o))
-        });
+        let work = native
+            .iter()
+            .map(|t| TaskRow::new(t, operations, writes && error.is_none()));
+        let changes = operations.iter().rev().map(TaskRow::from);
         let mut rows: Vec<_> = changes.chain(work).collect();
         // Active work first, then the most recent.
-        rows.sort_by_key(|(active, started, _)| (!active, Reverse(*started)));
+        rows.sort_by_key(|row| (!row.running, Reverse(row.started_at)));
         Self {
             writes,
             summary: match summary(&native, operations) {
@@ -334,7 +372,11 @@ impl Panel {
                 Some(_) => None,
                 None => Some(pool_errors.keys().cloned().collect()),
             },
-            rows: rows.into_iter().map(|(.., row)| row).collect(),
+            rows,
+            events: Vec::new(),
+            journal: String::new(),
+            id: "task-list",
+            attention: Count::default(),
             note: match error {
                 // The dashboard already explains this.
                 Some(ReadError::Unavailable) => Some("No tasks without OpenZFS.".into()),
@@ -349,6 +391,89 @@ impl Panel {
                 ),
             },
         }
+    }
+}
+
+impl From<&Entry> for EventRow {
+    fn from(entry: &Entry) -> Self {
+        let unit = entry.unit.as_deref().unwrap_or_default();
+        let (template, instance) = unit.split_once('@').unwrap_or_default();
+        let class = entry.class.as_deref().unwrap_or(template);
+        let kind = [Kind::Scrub, Kind::Trim, Kind::Resilver]
+            .into_iter()
+            .map(kind_name)
+            .find(|name| class.contains(&name.to_lowercase()));
+        let pool = instance.strip_suffix(".service").unwrap_or(instance);
+        let time = UNIX_EPOCH + Duration::from_micros(entry.time);
+        Self {
+            at: entry.time / 1_000_000,
+            time: time.into(),
+            kind: kind.unwrap_or(class).into(),
+            target: entry.pool.clone().unwrap_or_else(|| pool.into()),
+            source: entry.unit.clone().unwrap_or_else(|| entry.source.into()),
+            message: entry.message.clone(),
+        }
+    }
+}
+
+/// Whether the row of a task already says all that the event does.
+fn repeats(row: &TaskRow, entry: &Entry, event: &EventRow) -> bool {
+    // A change of its own row names an account, which no event does.
+    if row.guid.is_empty() || row.kind != event.kind || row.target != event.target {
+        return false;
+    }
+    let near = |at: Option<u64>| at.is_some_and(|at| at.abs_diff(event.at) <= SAME);
+    let own = entry.unit.as_ref() == Some(&row.origin);
+    let last = entry.class.as_deref().and_then(|c| c.rsplit('_').next());
+    match last {
+        Some("start") => near(row.started_at),
+        Some("finish" | "abort" | "cancel") => near(row.ended_at),
+        Some(_) => false,
+        None if own && entry.message == "Started" => near(row.started_at),
+        None if own && entry.message == "Deactivated" => near(row.ended_at),
+        None => false,
+    }
+}
+
+impl Panel {
+    /// Add the newest `limit` events of the journal that no task repeats.
+    pub(crate) fn with(mut self, journal: &Journal, limit: usize) -> Self {
+        match &journal.entries {
+            Err(error) => {
+                self.journal = match error {
+                    ReadError::Denied => "The account running Zino cannot read the system journal. Add it to the systemd-journal group and restart Zino to see ZED events and scrub or TRIM unit messages. Live tasks do not need it.".into(),
+                    error => format!("Could not read the journal: {}.", describe(*error)),
+                };
+            }
+            Ok(entries) => {
+                let events = entries.iter().rev().map(|e| (e, EventRow::from(e)));
+                let news =
+                    events.filter(|(e, event)| !self.rows.iter().any(|r| repeats(r, e, event)));
+                self.events = news.map(|(_, event)| event).take(limit).collect();
+                let what = match entries.is_empty() {
+                    true => "No events in the journal",
+                    false => "Events of the journal",
+                };
+                let time = Moment::from(journal.read_at);
+                self.journal = format!("{what}, read {time}.");
+            }
+        }
+        self
+    }
+
+    /// Running tasks first, then tasks and events by time, newest first.
+    pub(super) fn lines(&self) -> Vec<Line<'_>> {
+        let tasks = self
+            .rows
+            .iter()
+            .map(|row| (row.running, row.started_at, Line::Task(row)));
+        let events = self
+            .events
+            .iter()
+            .map(|event| (false, Some(event.at), Line::Event(event)));
+        let mut lines: Vec<_> = tasks.chain(events).collect();
+        lines.sort_by_key(|(running, at, _)| (!running, Reverse(*at)));
+        lines.into_iter().map(|(.., line)| line).collect()
     }
 }
 

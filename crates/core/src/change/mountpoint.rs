@@ -57,7 +57,7 @@ pub enum MountBlocked {
     },
 }
 
-fn of_system(path: &str) -> bool {
+pub(super) fn of_system(path: &str) -> bool {
     matches!(path, "/" | "/home") || SYSTEM.iter().any(|dir| in_subtree(path, dir))
 }
 

@@ -4,8 +4,11 @@ use super::files::shown;
 use super::{
     Refusal, Refused, Work, missing, mountpoint, read_failed, refuse, source, unsupported,
 };
-use zino_core::change::{Create, DEFAULT_VOLBLOCKSIZE, Setting, Target, check_free, check_path};
-use zino_core::dataset::{self, DatasetKind};
+use zino_core::change::{
+    Create, DEFAULT_VOLBLOCKSIZE, Setting, Target, check_free, check_path, valid_component,
+};
+use zino_core::dataset::{self, DatasetKind, valid_name};
+use zino_core::format;
 use zino_core::query::{Query, Runner};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -50,6 +53,47 @@ pub(crate) const PRESETS: [Preset; 5] = [
     },
 ];
 
+/// The first field that does not work, with what it takes.
+fn wrong(plan: &Create) -> Option<String> {
+    let parent = format!("{}/", plan.parent.name);
+    let name = plan.name.strip_prefix(&parent).unwrap_or(&plan.name);
+    if name.is_empty() {
+        return Some("Enter a name.".into());
+    }
+    if !valid_component(name) {
+        return Some(format!(
+            "Name: {name:?} does not work. Use letters, digits, spaces and _-.: without a slash."
+        ));
+    }
+    if !valid_name(&plan.name) {
+        return Some("Name: together with the parent it is longer than 255 characters.".into());
+    }
+    if let Some(volume) = plan.volume {
+        let block = volume.block_size.unwrap_or(DEFAULT_VOLBLOCKSIZE);
+        if !block.is_power_of_two() || !(512..=128 << 10).contains(&block) {
+            return Some("volblocksize must be a power of two from 512 to 128K.".into());
+        }
+        if volume.size == 0 || !volume.size.is_multiple_of(block) {
+            let block = format::size(block);
+            return Some(format!(
+                "Volume size: it must be a multiple of the block size, {block}."
+            ));
+        }
+    }
+    let volume = plan.volume.is_some();
+    let foreign = |(setting, _): &&(Setting, String)| !setting.applies(volume);
+    if let Some((setting, _)) = plan.properties.iter().find(foreign) {
+        let kind = if volume { "volume" } else { "filesystem" };
+        return Some(format!(
+            "{}: a {kind} does not have this property.",
+            setting.name()
+        ));
+    }
+    let mut chosen = plan.properties.iter();
+    let (none, _) = chosen.find(|(_, value)| value == "none")?;
+    Some(format!("{}: leave it empty for none.", none.name()))
+}
+
 /// Complete `draft`, which names its parent without a GUID and inherits nothing yet.
 pub(crate) async fn create(
     runner: &impl Runner,
@@ -89,8 +133,14 @@ pub(crate) async fn create(
             .and_then(|()| check_free(&listed, path, &[]))
             .map_err(mountpoint::blocked)?;
     }
+    if let Some(wrong) = wrong(&plan) {
+        return Err(refuse(Refused::Invalid, wrong));
+    }
     if preset.block_size.is_some() != volume.is_some() || !plan.well_formed() {
-        return Err(refuse(Refused::Invalid, "Use one valid child name and supported property values. Volume size must be a positive multiple of the block size (a power of two from 512 to 128K).".into()));
+        return Err(refuse(
+            Refused::Invalid,
+            "These values do not fit together.".into(),
+        ));
     }
     let conflict = |problem| refuse(Refused::Conflict, problem);
     if !matches!(dataset.kind, DatasetKind::Filesystem { .. }) {
@@ -133,9 +183,10 @@ pub(super) fn effect(plan: &Create, preset: Preset) -> Vec<String> {
     let mut lines = vec![format!("Preset: {} v1", preset.label)];
     if let Some(v) = plan.volume {
         lines.push(format!(
-            "volsize={} bytes, volblocksize={} bytes ({})",
+            "volsize={} ({} bytes), volblocksize={} ({})",
+            format::size(v.size),
             v.size,
-            v.block_size.unwrap_or(DEFAULT_VOLBLOCKSIZE),
+            format::size(v.block_size.unwrap_or(DEFAULT_VOLBLOCKSIZE)),
             if v.block_size.is_some() {
                 "explicit"
             } else {

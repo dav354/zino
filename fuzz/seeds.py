@@ -60,6 +60,10 @@ for line in (FUZZ / "protocol.jsonl").read_text().splitlines():
         seed("exports", json.dumps(steps, ensure_ascii=False))
 
 # Nothing recorded these.
+host = '[appearance]\ntheme = "dracula"\ntext_size = "small"\n'
+person = '# mine\n[appearance]\ntheme = "dark" # quiet\n[host]\nfavorites = ["zfs_arc_max"]\n'
+for text in (person, 'appearance = { theme = "x" }\n', "host.favorites = []\n"):
+    seed("settings", host + "\0" + text)
 smart = {
     "smartctl": {"exit_status": 0},
     "smart_support": {"available": True, "enabled": True},

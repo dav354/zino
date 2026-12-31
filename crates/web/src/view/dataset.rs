@@ -12,7 +12,7 @@ use super::nav::{Branch, State, nav};
 use super::{Crumb, Frame, Moment, aria, href, missing, notice, page, reading, schedules, shares};
 use crate::messages::{at_work, describe, explain, source};
 use shares::PermissionRow;
-use zino_core::change::{Job, Setting, all_settings};
+use zino_core::change::{Job, JobStep, Setting, all_settings};
 use zino_core::dataset::{
     Dataset, DatasetKind, DatasetProperties, Dependencies, Property, Settable, SizedSnapshots,
 };
@@ -244,10 +244,13 @@ pub(crate) struct Selection {
     pub(crate) shares: Option<Shares>,
     /// Who may use its files, read with them, unless it is not mounted.
     pub(crate) permissions: Option<Result<Vec<PermissionRow>, String>>,
+    /// Whom they keep out of a share, read with them.
+    pub(crate) lacking: Vec<String>,
     /// Why they cannot change, read with them.
     pub(crate) share_access: Option<Result<(), String>>,
     /// Read only for the Schedules tab.
     pub(crate) schedules: Schedules,
+    pub(crate) may_schedule: bool,
     /// Work on its files that runs now.
     pub(crate) job: Option<Job>,
 }
@@ -270,6 +273,8 @@ struct DatasetPage<'a> {
     state: State,
     space: Space,
     facts: Vec<Fact>,
+    /// Whether any of them can change.
+    editable: bool,
     children: Vec<ChildRow>,
     /// The work that runs on its files, by ID, and how far it is.
     job: Option<(u64, &'static str)>,
@@ -280,6 +285,8 @@ struct DatasetPage<'a> {
     dependencies_note: Option<String>,
     shares: shares::Table,
     schedules: schedules::Table,
+    /// The kinds of schedule that it can have.
+    add: Vec<Action>,
     permissions: Option<Result<Vec<PermissionRow>, String>>,
     changes: Changes,
 }
@@ -671,24 +678,39 @@ pub(crate) fn dataset(
         more,
         state,
         space: Space::new(dataset, dependencies),
+        editable: facts.iter().any(|fact| fact.edit.is_some()),
         facts,
         children: datasets
             .data
             .map(|all| children(all, properties.data, name))
             .unwrap_or_default(),
-        job: selection.job.map(|job| (job.id, at_work(&job.work.action))),
+        job: selection
+            .job
+            .filter(|job| job.step != JobStep::Swapping)
+            .map(|job| (job.id, at_work(&job.work.action))),
         note: datasets.note("datasets"),
         properties_note,
         settable_note,
         snapshots,
         dependencies_note: dependencies_note(&selection.dependencies),
         permissions: selection.permissions,
-        schedules: schedules::Table::of_dataset(&selection.schedules, name),
+        add: match selection.may_schedule {
+            true => schedules::add_to_dataset(&selection.schedules, name),
+            false => Vec::new(),
+        },
+        schedules: schedules::Table::of_dataset(&selection.schedules, name, selection.may_schedule),
         shares: shares::Table::new(
             &selection.shares.unwrap_or_default(),
-            Some(name),
-            found.servers,
-            &selection.share_access.unwrap_or(Ok(())),
+            shares::Around {
+                dataset: Some(name),
+                servers: found.servers,
+                change: &selection.share_access.unwrap_or(Ok(())),
+                // The access is that of this dataset.
+                covers: &|_| true,
+                known: found.datasets.is_ok(),
+                host: frame.site.host,
+            },
+            selection.lacking,
         ),
         changes,
         frame,
@@ -705,6 +727,8 @@ pub(crate) fn snapshot(
     changes: Changes,
 ) -> Response {
     let note = dependencies_note(&selection.dependencies);
+    let known = selection.snapshots.as_ref().ok();
+    let taken = known.and_then(|all| all.get(name)).map(|(taken, _)| *taken);
     let rows = snapshot_rows(
         selection.snapshots,
         selection.dependencies.as_ref().ok(),
@@ -718,12 +742,12 @@ pub(crate) fn snapshot(
         }
     };
     let (mut this, others): (Vec<_>, Vec<_>) = rows.into_iter().partition(|row| row.name == name);
-    match this.pop() {
-        Some(row) => {
+    match this.pop().zip(taken) {
+        Some((row, taken)) => {
             // `zfs diff` compares an earlier snapshot with a later one.
             let later = others.into_iter().filter(|o| o.created >= row.created);
             let later = later.collect();
-            super::snapshot::snapshot(found, frame, row, later, note, changes)
+            super::snapshot::snapshot(found, frame, (row, taken), later, note, changes)
         }
         None => missing(found, frame, "Snapshot", name),
     }

@@ -93,7 +93,7 @@ pub(super) async fn api_schedules<R: Runner, V: Verifier>(
     .into_response()
 }
 
-/// Known temperatures in °C by pool and disk, after the reading that a page started. Like the
+/// Known temperatures in °C by pool and disk, and the disks with SMART findings, after the reading that a page started. Like the
 /// stream, this is not session activity (ADR 0018).
 pub(super) async fn api_temperatures<R: Runner, V: Verifier>(
     State(app): State<Arc<App<R, V>>>,
@@ -105,12 +105,22 @@ pub(super) async fn api_temperatures<R: Runner, V: Verifier>(
     app.temperatures.settled().await;
     let found = app.known().await;
     let pools = found.status.iter().flat_map(|topology| &topology.pools);
-    let pools = pools.map(|(name, root)| {
+    let (mut celsius, mut findings) = (BTreeMap::new(), BTreeMap::new());
+    for (name, root) in pools {
         let disks = root.readable().into_iter();
-        let known = disks.filter_map(|guid| Some((guid, app.temperatures.of(guid)??)));
-        (name, known.collect::<BTreeMap<_, _>>())
-    });
-    Json(json!({"celsius": pools.collect::<BTreeMap<_, _>>()})).into_response()
+        let known = disks.filter_map(|guid| Some((guid, app.temperatures.of(guid)?)));
+        let known: Vec<_> = known.collect();
+        let bad = known.iter().filter(|(_, reading)| reading.findings);
+        findings.insert(
+            name,
+            bad.map(|(guid, _)| guid.to_string()).collect::<Vec<_>>(),
+        );
+        let warm = known
+            .iter()
+            .filter_map(|(guid, r)| Some((*guid, r.celsius?)));
+        celsius.insert(name, warm.collect::<BTreeMap<_, _>>());
+    }
+    Json(json!({"celsius": celsius, "findings": findings})).into_response()
 }
 
 /// Each section carries data or its own error, so one failed probe hides nothing else.

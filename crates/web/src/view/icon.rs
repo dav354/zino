@@ -27,6 +27,7 @@ pub(super) const PEOPLE: Icon = icon(
     "M6 2.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5zM1.5 13.5c0-5.3 9-5.3 9 0M10.5 2.8a2.5 2.5 0 0 1 0 4.4M12 9.8c1.7.6 2.5 1.8 2.5 3.7",
 );
 pub(super) const CLOCK: Icon = icon("M14.5 8a6.5 6.5 0 1 1-13 0 6.5 6.5 0 0 1 13 0zM8 4v4l2.5 2");
+pub(super) const LIST: Icon = icon("M2.5 4h1M2.5 8h1M2.5 12h1M6 4h7.5M6 8h7.5M6 12h7.5");
 pub(super) const HOST: Icon = icon("M2 2.5h12V7H2zM2 9h12v4.5H2zM4.5 4.75h1M4.5 11.25h1");
 pub(super) const PLUS: Icon = icon("M8 2.5v11M2.5 8h11");
 pub(super) const CAMERA: Icon =

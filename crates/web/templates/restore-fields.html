@@ -1,0 +1,31 @@
+<input type="hidden" name="snapshot" value="{{ restore.snapshot }}" />
+<label
+  ><span>File path</span>
+  <input
+    name="path"
+    value="{{ restore.path }}"
+    required
+    maxlength="4095"
+    autocomplete="off"
+    spellcheck="false"
+  />
+  <small
+    >From the top of the dataset, or the full path as a file manager copies
+    it.</small
+  ></label
+>
+<label
+  ><span>New filename</span>
+  <input
+    name="name"
+    value="{{ restore.name }}"
+    data-date="{{ restore.date }}"
+    maxlength="255"
+    autocomplete="off"
+    spellcheck="false"
+  />
+  <small
+    >In the same directory. Left empty, it is the old name with the day of the
+    snapshot, such as {{ restore.example() }}.</small
+  ></label
+>

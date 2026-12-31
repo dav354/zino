@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run scenarios in disposable Debian guests and print their checked reports.
+"""Run scenarios in disposable Debian, Ubuntu or Proxmox guests and print their checked reports.
 
 One scenario prints its report. Several, or `e2e` for all browser scenarios, run side by
 side and print one object with a report per scenario. Host disks are never attached, and
@@ -43,12 +43,35 @@ from checks import (
     tasks,
 )
 
+
+class System:
+    def __init__(self, label, image, algorithm, digest):
+        self.label = label
+        self.image = image
+        self.algorithm = algorithm
+        self.digest = digest
+
+
 BUILD = "20261217-2695"
-IMAGE = f"https://cloud.debian.org/images/cloud/trixie/{BUILD}/debian-13-generic-amd64-{BUILD}.qcow2"
-SHA512 = (
+DEBIAN = (
+    f"https://cloud.debian.org/images/cloud/trixie/{BUILD}/debian-13-generic-amd64-{BUILD}.qcow2",
+    "sha512",
     "9f1a8c1fbca490070086a4c815400a9e6da6815aabe14cc855f295177feb51b4"
-    "d24eb88beeafcd8979231f7b0571b03cea264aa4a1c4eb8e18fcbcf8fb953c96"
+    "d24eb88beeafcd8979231f7b0571b03cea264aa4a1c4eb8e18fcbcf8fb953c96",
 )
+UBUNTU = (
+    "https://cloud-images.ubuntu.com/releases/26.04/release-20261212/ubuntu-26.04-server-cloudimg-amd64.img",
+    "sha256",
+    "3deac6366b7ab3a2f0c60e96292362ec707ea245c8a5d3cbdff02f5afaa6f1c0",
+)
+# prepare-image.sh turns the Debian image into pve and pbs: kernel and OpenZFS of Proxmox, not its
+# installer. Only pbs also has the server itself.
+SYSTEMS = {
+    "debian": System("debian-13", *DEBIAN),
+    "ubuntu": System("ubuntu-26.04", *UBUNTU),
+    "pve": System("pve-9", *DEBIAN),
+    "pbs": System("pbs-4", *DEBIAN),
+}
 TIME_LIMIT = 30 * 60
 MIRRORS = ("mirror1", "mirror2")
 # QEMU gives only these two SMART values.
@@ -87,7 +110,7 @@ def browser(name):
         built=True,
         browser=True,
         disk=disk,
-        smart=name == "maintenance",
+        smart=name in ("maintenance", "self-tests"),
     )
 
 
@@ -115,7 +138,8 @@ GROUPS = {
 }
 # Each guest gets four CPUs and 4 GiB.
 JOBS = 3
-KEPT_BUILDS = 3
+# Two for each system.
+KEPT_BUILDS = 8
 
 
 class LabError(Exception):
@@ -135,9 +159,11 @@ def tail(path, count=25):
     return "\n".join(lines[-count:])
 
 
-def debian_image():
+def cloud_image(system):
     """The pinned cloud image, kept in the Nix store after the first download."""
-    command = ("nix-prefetch-url", "--type", "sha512", "--print-path", IMAGE, SHA512)
+    source = SYSTEMS[system]
+    options = ("--type", source.algorithm, "--print-path")
+    command = ("nix-prefetch-url", *options, source.image, source.digest)
     path = Path(subprocess.check_output(command, text=True).splitlines()[-1])
     if path.parent != Path("/nix/store") or not path.is_file():
         raise LabError(f"Unexpected image path {path}")
@@ -166,10 +192,11 @@ def read_report(work):
 
 
 def cache_directory():
-    cache = (
-        Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "zino-lab"
-    )
-    cache.mkdir(parents=True, exist_ok=True)
+    """.cache in the main checkout, which all its worktrees share."""
+    command = ("git", "rev-parse", "--path-format=absolute", "--git-common-dir")
+    common = subprocess.check_output(command, cwd=REPO, text=True).strip()
+    cache = Path(common).parent / ".cache"
+    cache.mkdir(exist_ok=True)
     return cache
 
 
@@ -181,12 +208,12 @@ def cache_lock():
         yield
 
 
-def make_image(target, base, script, *, flat, source=False):
+def make_image(target, base, script, system, *, flat, source=False):
     """Boot BASE once with SCRIPT and keep the disk, but only if the script succeeded."""
     with tempfile.TemporaryDirectory(prefix="build.", dir=target.parent) as directory:
         work = Path(directory)
         step = Scenario(script, None, mirrors=False)
-        make_seed(work, step, ["src.tar"] if source else [], source)
+        make_seed(work, step, system, ["src.tar"] if source else [], source)
         run_guest(qemu_command(work, base, step), work)
         report = json.loads(read_report(work))
         log(json.dumps(report, indent=2))
@@ -198,18 +225,20 @@ def make_image(target, base, script, *, flat, source=False):
         disk.replace(target)
 
 
-def prepared_image(rebuild):
-    """Debian with every package installed.
+def prepared_image(system, rebuild):
+    """The system with every package installed.
 
-    The name covers the Debian image and the script, so changing either builds a new one.
+    The name covers the cloud image and the script, so changing either builds a new one.
     It is flat, so that collecting garbage in the Nix store cannot break it.
     """
     script = HERE / "prepare-image.sh"
-    key = hashlib.sha256(SHA512.encode() + script.read_bytes()).hexdigest()[:16]
-    image = cache_directory() / f"debian-13-{key}.qcow2"
+    source = SYSTEMS[system]
+    content = f"{system}{source.digest}".encode() + script.read_bytes()
+    key = hashlib.sha256(content).hexdigest()[:16]
+    image = cache_directory() / f"{source.label}-{key}.qcow2"
     if rebuild or not image.exists():
         log(f"Preparing {image}. This happens once…")
-        make_image(image, debian_image(), script.name, flat=True)
+        make_image(image, cloud_image(system), script.name, system, flat=True)
         # A layer built on the old contents would read garbage.
         for stale in image.parent.glob(f"zino-{key}-*.qcow2"):
             stale.unlink()
@@ -231,20 +260,20 @@ def source_files():
     return sorted(filter(None, subprocess.check_output(command, text=True).split("\0")))
 
 
-def built_image(base):
+def built_image(system, base):
     """The prepared image with Zino built from the working tree, as a thin layer."""
     digest = hashlib.sha256((HERE / "build-zino.sh").read_bytes())
     for name in source_files():
         digest.update(
             f"{name}\0".encode() + hashlib.sha256((REPO / name).read_bytes()).digest()
         )
-    prefix = f"zino-{base.stem.removeprefix('debian-13-')}"
+    prefix = f"zino-{base.stem.rsplit('-', 1)[1]}"
     image = base.parent / f"{prefix}-{digest.hexdigest()[:16]}.qcow2"
     if image.exists():
         os.utime(image)
         return image
     log("Building Zino in a guest…")
-    make_image(image, base, "build-zino.sh", flat=False, source=True)
+    make_image(image, base, "build-zino.sh", system, flat=False, source=True)
     builds = sorted(
         base.parent.glob("zino-*.qcow2"), key=lambda path: path.stat().st_mtime
     )
@@ -281,13 +310,14 @@ def free_port():
         return probe.getsockname()[1]
 
 
-def make_seed(work, scenario, files, source=False):
+def make_seed(work, scenario, system, files, source=False):
     """The disk cloud-init reads: the guest script and the files it needs."""
     shutil.copy(HERE / scenario.guest, work / "user-data")
     (work / "meta-data").write_text("instance-id: zino-lab\nlocal-hostname: zino-lab\n")
     # Vendor data, because user data is the script itself. JSON is valid YAML.
     library = {"path": "/run/zino-lab.sh", "content": (HERE / "lab.sh").read_text()}
-    config = json.dumps({"write_files": [library]})
+    kind = {"path": "/run/zino-system", "content": f"{system}\n"}
+    config = json.dumps({"write_files": [library, kind]})
     (work / "vendor-data").write_text(f"#cloud-config\n{config}\n")
     if source:
         pack_source(work)
@@ -431,7 +461,7 @@ def contains_key_material(work, text):
     return any(key in text or key.encode().hex() in text for key in keys)
 
 
-def run_browser(work, name):
+def run_browser(work, name, system):
     """Run Playwright against the guest and tell the guest when it has finished."""
     log(f"{name}: Zino is running in the guest; starting Playwright…")
     # Hold the control FIFO open so QEMU never sees EOF before we answer.
@@ -439,6 +469,7 @@ def run_browser(work, name):
     environment = os.environ | {
         "ZINO_URL": f"http://127.0.0.1:{(work / 'port').read_text()}",
         "ZINO_SCENARIO": name.removeprefix("e2e-"),
+        "ZINO_SYSTEM": system,
         "ZINO_USER": "alice",
         "ZINO_PASSWORD": (work / "password").read_text(),
         "ZINO_REFERENCE": str(work / "ready.json"),
@@ -467,21 +498,22 @@ def run_browser(work, name):
     )
 
 
-def capture(name, image):
+def capture(name, system, image):
     """Run one scenario and return its report and the problem it had, if any."""
     scenario = SCENARIOS[name]
     with tempfile.TemporaryDirectory(prefix="zino-lab.", dir="/tmp") as directory:
         work = Path(directory)
-        make_seed(work, scenario, browser_files(work, name) if scenario.browser else [])
+        files = browser_files(work, name) if scenario.browser else []
+        make_seed(work, scenario, system, files)
         command = qemu_command(work, image, scenario)
-        log(f"{name}: booting Debian…")
+        log(f"{name}: booting {SYSTEMS[system].label}…")
         started = time.monotonic()
         deadline = started + TIME_LIMIT
         problem = None
         with guest(command, work) as process:
             if scenario.browser:
                 wait_for_ready(process, work, deadline)
-                problem = run_browser(work, name)
+                problem = run_browser(work, name, system)
             await_poweroff(process, deadline)
         text = read_report(work)
         if scenario.browser and contains_key_material(work, text):
@@ -499,9 +531,9 @@ def capture(name, image):
     return report, problem
 
 
-def attempt(name, image):
+def attempt(name, system, image):
     try:
-        return capture(name, image)
+        return capture(name, system, image)
     # The last two come from a report that ends early. The other guests go on.
     except (
         LabError,
@@ -527,12 +559,19 @@ def main():
         help=", ".join(choices),
     )
     parser.add_argument(
+        "--system",
+        choices=SYSTEMS,
+        default="debian",
+        help="what the guests run (default %(default)s)",
+    )
+    parser.add_argument(
         "--jobs", type=int, default=JOBS, help="guests at once (default %(default)s)"
     )
     parser.add_argument(
         "--rebuild-image", action="store_true", help="prepare the guest image again"
     )
     arguments = parser.parse_args()
+    system = arguments.system
     names = list(
         dict.fromkeys(n for s in arguments.scenario for n in GROUPS.get(s, [s]))
     )
@@ -543,14 +582,16 @@ def main():
     try:
         e2e.check_names()
         with cache_lock():
-            prepared = prepared_image(arguments.rebuild_image)
+            prepared = prepared_image(system, arguments.rebuild_image)
             needs_build = any(SCENARIOS[name].built for name in names)
-            built = built_image(prepared) if needs_build else None
+            built = built_image(system, prepared) if needs_build else None
     except (CheckFailed, LabError) as error:
         sys.exit(str(error))
     images = [built if SCENARIOS[name].built else prepared for name in names]
     with ThreadPoolExecutor(arguments.jobs) as pool:
-        results = dict(zip(names, pool.map(attempt, names, images), strict=True))
+        systems = [system] * len(names)
+        done = pool.map(attempt, names, systems, images)
+        results = dict(zip(names, done, strict=True))
     reports = {name: report for name, (report, _) in results.items()}
     output = reports[names[0]] if len(names) == 1 else reports
     print(json.dumps(output, indent=2, ensure_ascii=False))

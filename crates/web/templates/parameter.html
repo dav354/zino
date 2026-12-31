@@ -1,5 +1,5 @@
 <td>
-  {{ row.running }}{% if !row.others.is_empty() %}
+  {% include "value.html" %}{% if !row.others.is_empty() %}
   <span class="muted">{{ row.others }}</span>{% endif %} {% if row.ignored %}
   <span class="warn">ignored by ZFS</span>{% endif %}
 </td>

@@ -18,7 +18,7 @@ Zino listens on `127.0.0.1:8080` only. From another computer, open a tunnel and 
 ssh -L 8080:127.0.0.1:8080 HOST
 ```
 
-Sign in with a Linux account of the host and its password. `root` and members of `sudo` may do everything the helper may. Members of `zino-viewer` only look: `usermod -aG zino-viewer NAME`. Everybody else is refused.
+Sign in with a Linux account of the host and its password. `root` and members of `sudo` may do everything the helper may. Members of `zino-viewer` only look: `usermod -aG zino-viewer NAME`. Everybody else is refused. An account without a login shell, such as `nologin`, never gets the rights of `sudo` here.
 
 ## Allow changes
 
@@ -85,6 +85,38 @@ Install a newer or older package the same way. Settings stay, and a native comma
 `apt remove zino` keeps the settings and the metric history, `apt purge zino` deletes both. Pools, datasets, shares and accounts stay as they are in either case, and so does the account `zino`, so that nobody else gets its number.
 
 Timers for scrub and TRIM go on, because they belong to OpenZFS and systemd. `systemctl disable --now zfs-scrub-monthly@tank.timer` ends one. A pool that Zino took out of Debian's cron job stays out of it, also after an import on another host, until `zfs inherit org.debian:periodic-scrub tank`. For TRIM the property is `org.debian:periodic-trim`.
+
+### What stays in effect
+
+These files are read without Zino, and `apt purge` leaves them too. Delete one to end what it does.
+
+| File                          | What it does                 | After deleting it                                                                                                      |
+| ----------------------------- | ---------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `/etc/exports.d/zino.exports` | NFS exports                  | `exportfs -ra` ends them                                                                                               |
+| `/etc/nfs.conf.d/zino.conf`   | Settings of the NFS server   | `systemctl restart nfs-server`                                                                                         |
+| `/etc/samba/zino.conf`        | SMB shares                   | First delete the line `include = /etc/samba/zino.conf` from `/etc/samba/smb.conf`, then `smbcontrol all reload-config` |
+| `/etc/modprobe.d/zino.conf`   | Parameters of the ZFS module | The former values count after a restart                                                                                |
+
+## When ZFS does not start
+
+A saved parameter with which the module does not load leaves the host without its pools after a restart. Delete `/etc/modprobe.d/zino.conf` and restart once more, or load ZFS by hand:
+
+```sh
+rm /etc/modprobe.d/zino.conf
+modprobe zfs
+zpool import -a
+```
+
+Zino saves no parameter on a host that starts from ZFS itself. If the file got into its boot image in another way, the start stops at `(initramfs)` with "Failed to load ZFS modules". There, with the keyboard layout of the host and the name of its pool in place of `rpool`:
+
+```sh
+rm /etc/modprobe.d/zino.conf
+modprobe zfs
+zpool import -N rpool
+exit
+```
+
+The host then starts. The file in the image is only a copy, so delete `/etc/modprobe.d/zino.conf` once more and run `update-initramfs -u`.
 
 ## After a run started by hand
 

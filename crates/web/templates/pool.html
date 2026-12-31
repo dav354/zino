@@ -21,12 +21,12 @@
   <strong>Checkpoint</strong> <span>{{ text }}</span>
 </p>
 {% endif %} {% if let Some(note) = summary_note %}
-<p role="alert">{{ note }}</p>
+<p role="alert">{{ crate::view::coded(&note) }}</p>
 {% endif %}
 <div class="pair">
   <section>
     <h2>Overview</h2>
-    <dl class="facts" data-maintenance-state>
+    <dl data-maintenance-state>
       {% if let Some(row) = summary %}
       <dt>Allocated</dt>
       <dd class="space" data-pool="{{ row.name }}" data-guid="{{ row.guid }}">
@@ -74,7 +74,7 @@
   {% endif %}
 </div>
 {% if let Some(note) = topology_note %}
-<p role="alert">{{ note }}</p>
+<p role="alert">{{ crate::view::coded(&note) }}</p>
 {% endif %} {% if !rows.is_empty() %} {% if many %}
 <div class="groups">
   {% for group in groups %}
@@ -84,13 +84,15 @@
     </figcaption>
     <ul>
       {% for disk in group.disks() %}
-      <li class="{{ disk.class }}" title="{{ disk.name }}">
+      <li class="{{ disk.mark() }}" title="{{ disk.name }}">
         {% if let Some(icon) = disk.icon %}{{ icon|safe }}{% endif %}
         <span class="visually-hidden">{{ disk.kind }}</span>
         {% if let Some(href) = disk.href %}<a href="{{ href }}"
           >{{ disk.shown }}</a
         >{% else %}<span>{{ disk.shown }}</span>{% endif %} {% if disk.class !=
-        "ok" %}<small>{{ disk.state }}</small>{% endif %}
+        "ok" %}<small>{{ disk.state }}</small>{% else if disk.findings %}<small
+          >SMART findings</small
+        >{% endif %}
       </li>
       {% endfor %}
     </ul>
@@ -98,84 +100,100 @@
   {% endfor %}
 </div>
 {% endif %}
-<table data-sortable data-section="topology" data-temperatures="{{ reading }}">
-  <thead>
-    <tr>
-      <th>Device</th>
-      <th>Model, serial number</th>
-      <th class="num">Size</th>
-      <th>State</th>
-      <th class="num">Temp.</th>
-      <th class="activity">Busy, last hour</th>
-      <th class="num">Now</th>
-      <th class="num" title="Read, write and checksum errors">
-        Errors R / W / C
-      </th>
-    </tr>
-  </thead>
-  <tbody>
-    {% for vdev in rows %}
-    <tr data-vdev="{{ vdev.name }}">
-      <td data-depth="{{ vdev.depth }}" title="{{ vdev.name }}">
-        {% if let Some(icon) = vdev.icon %}<span class="{{ vdev.class }}"
-          >{{ icon|safe }}</span
-        >{% endif %} {% if let Some(open) = vdev.open %}<span
-          data-fold="{{ open }}"
-          >{{ vdev.shown }}</span
-        >{% else if let Some(href) = vdev.href %}<a href="{{ href }}"
-          >{{ vdev.shown }}</a
-        >{% else %}{{ vdev.shown }}{% endif %}
-        <span class="muted">{{ vdev.role }}</span>
-        {% if vdev.icon.is_some() %}<span class="visually-hidden"
-          >{{ vdev.kind }}</span
-        >{% endif %}
-      </td>
-      <td class="model {% if vdev.icon.is_none() %}muted{% endif %}">
-        {{ vdev.model }} <span class="muted">{{ vdev.serial }}</span>
-      </td>
-      {% if let Some((bytes, size)) = vdev.size %}
-      <td class="num" data-bytes="{{ bytes }}">{{ size }}</td>
-      {% else %}
-      <td></td>
-      {% endif %}
-      <td>
-        <span class="{{ vdev.class }}">{{ vdev.state }}</span>{% if let
-        Some(state) = vdev.redundancy %},
-        <span
-          class="{% if state.class.is_empty() %}muted{% endif %} {{ state.class }}"
-          data-redundancy
-          >{{ state.text }}</span
-        >{% endif %}
-      </td>
-      <td class="num" data-celsius="{{ name }}/{{ vdev.guid }}">
-        {% if let Some(celsius) = vdev.celsius %}{{ celsius }} °C{% endif %}
-      </td>
-      <td class="activity">
-        {% if let Some(path) = vdev.activity %}
-        <svg
-          viewBox="0 0 120 100"
-          preserveAspectRatio="none"
-          aria-hidden="true"
-        >
-          <path d="{{ path }}" />
-        </svg>
+<div class="scroll">
+  <table
+    data-sortable
+    data-section="topology"
+    data-temperatures="{{ reading }}"
+  >
+    <thead>
+      <tr>
+        <th>Device</th>
+        <th>Model, serial number</th>
+        <th class="num">Size</th>
+        <th>State</th>
+        <th class="num">Temp.</th>
+        <th class="activity">Busy, last hour</th>
+        <th class="num">Now</th>
+        <th class="num" title="Read, write and checksum errors">
+          Errors R / W / C
+        </th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for vdev in rows %}
+      <tr data-vdev="{{ vdev.name }}">
+        <td data-depth="{{ vdev.depth }}" title="{{ vdev.name }}">
+          {% if let Some(icon) = vdev.icon %}<span class="{{ vdev.mark() }}"
+            >{{ icon|safe }}</span
+          >{% endif %} {% if let Some(open) = vdev.open %}<span
+            data-fold="{{ open }}"
+            >{{ vdev.shown }}</span
+          >{% else if let Some(href) = vdev.href %}<a href="{{ href }}"
+            >{{ vdev.shown }}</a
+          >{% else %}{{ vdev.shown }}{% endif %}
+          <span class="muted">{{ vdev.role }}</span>
+          {% if vdev.icon.is_some() %}<span class="visually-hidden"
+            >{{ vdev.kind }}</span
+          >{% endif %}
+        </td>
+        <td class="model {% if vdev.icon.is_none() %}muted{% endif %}">
+          {{ vdev.model }} <span class="muted">{{ vdev.serial }}</span>
+        </td>
+        {% if let Some((bytes, size)) = vdev.size %}
+        <td class="num" data-bytes="{{ bytes }}">{{ size }}</td>
+        {% else %}
+        <td></td>
         {% endif %}
-      </td>
-      <td class="num">{% if let Some(now) = vdev.now %}{{ now }}{% endif %}</td>
-      <td class="num {% if vdev.failing %}bad{% endif %}">
-        {% if let Some(errors) = vdev.errors %}{{ errors }}{% endif %}
-      </td>
-    </tr>
-    {% endfor %}
-  </tbody>
-</table>
+        <td>
+          <span class="{{ vdev.class }}">{{ vdev.state }}</span>{% if let
+          Some(state) = vdev.redundancy %},
+          <span
+            class="{% if state.class.is_empty() %}muted{% endif %} {{ state.class }}"
+            data-redundancy
+            >{{ state.text }}</span
+          >{% endif %} {% if vdev.findings %}
+          <span class="warn" data-findings="{{ name }}/{{ vdev.guid }}"
+            >SMART findings</span
+          >
+          {% else %}
+          <span class="warn" data-findings="{{ name }}/{{ vdev.guid }}" hidden
+            >SMART findings</span
+          >
+          {% endif %}
+        </td>
+        <td class="num" data-celsius="{{ name }}/{{ vdev.guid }}">
+          {% if let Some(celsius) = vdev.celsius %}{{ celsius }} °C{% endif %}
+        </td>
+        <td class="activity">
+          {% if let Some(path) = vdev.activity %}
+          <svg
+            viewBox="0 0 120 100"
+            preserveAspectRatio="none"
+            aria-hidden="true"
+          >
+            <path d="{{ path }}" />
+          </svg>
+          {% endif %}
+        </td>
+        <td class="num">
+          {% if let Some(now) = vdev.now %}{{ now }}{% endif %}
+        </td>
+        <td class="num {% if vdev.failing %}bad{% endif %}">
+          {% if let Some(errors) = vdev.errors %}{{ errors }}{% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
 {% endif %}
 <div class="heading">
   <h2>Schedules</h2>
   {% if !add.is_empty() %} {% include "add-schedule.html" %} {% endif %}
 </div>
 {{ schedules|safe }} {% if let Some(note) = features_note %}
-<p role="alert">{{ note }}</p>
+<p role="alert">{{ crate::view::coded(&note) }}</p>
 {% endif %}
 <details class="fold">
   <summary>Properties and feature flags</summary>
@@ -194,7 +212,7 @@
   {% if let Some(href) = root_dataset %}
   <p><a href="{{ href }}">Root dataset properties</a></p>
   {% endif %} {% if !flags.is_empty() %}
-  <table data-sortable data-section="features">
+  <table data-sortable class="named" data-section="features">
     <thead>
       <tr>
         <th>Feature</th>
@@ -204,17 +222,20 @@
     <tbody>
       {% for (flag, state) in flags %}
       <tr data-feature="{{ flag }}">
-        <td>{{ flag }}</td>
+        <td>
+          {% for part in flag.split_inclusive('_') %}{{ part }}<wbr />{% endfor
+          %}
+        </td>
         <td>{{ state }}</td>
       </tr>
       {% endfor %}
     </tbody>
   </table>
-  <p>
-    <small
-      >Each pool reports its own states. <em>enabled</em> permits use;
-      <em>active</em> means the feature affects the on-disk format.</small
-    >
+  <p class="hint">
+    <code>enabled</code> permits the use of a feature, <code>active</code> means
+    that data on the disks uses it. A feature cannot be turned off again once it
+    is enabled. Older versions of OpenZFS without an <code>active</code> feature
+    may be unable to import the pool, or only for reading.
   </p>
   {% endif %}
 </details>

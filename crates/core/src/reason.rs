@@ -21,6 +21,10 @@ pub enum Reason {
     StatusFailed,
     OutputLimit,
     UnsafeFile,
+    /// The snapshot has no file at this path.
+    SourceMissing,
+    /// The directory of the file is gone from the live filesystem.
+    DirectoryMissing,
     FileTooLarge,
     NoSpace,
     DestinationExists,
@@ -56,6 +60,8 @@ pub enum Reason {
     JobRunning,
     /// The job belongs to a helper that is gone.
     EarlierHelper,
+    /// The swap must finish once it has started.
+    Swapping,
     /// A program has a file of the dataset open for writing.
     InUse,
     CopyFailed,
@@ -63,7 +69,7 @@ pub enum Reason {
     CopyDiffers,
     /// The swap of the names stopped halfway.
     PartlySwapped,
-    /// The original is still read-only or not mounted.
+    /// The original or the unfinished copy could not be put back safely.
     NotRestored,
     /// OpenZFS could not share the dataset again.
     NotShared,
@@ -110,10 +116,16 @@ pub enum Reason {
     TimerMasked,
     /// The timer of OpenZFS is missing or cannot be read.
     TimerMissing,
-    /// The first step did not work, and everything is as before.
+    /// systemd cannot read the time, or it never comes.
+    CalendarRefused,
+    /// A step did not work, and everything is as before.
     ScheduleRefused,
     /// A later step did not work, so the former schedule may still run beside the new one.
     ScheduleUnfinished,
+    /// The home of the person cannot be read or written.
+    SettingsUnreachable,
+    /// The file with the settings is no TOML or has another structure, so it stays as it is.
+    SettingsUnclear,
     /// Zino exports the filesystem.
     Shared,
     /// The new mountpoint has contents, is one already or belongs to another dataset.

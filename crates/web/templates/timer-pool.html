@@ -1,12 +1,14 @@
 {% extends "layout.html" %} {% block main %}
-<h1>{{ heading }}</h1>
+<h1>{{ kind.heading }}</h1>
 {% include "steps.html" %}
-<form method="get" action="/schedules/timer" class="fields">
-  <input type="hidden" name="work" value="{{ work }}" />
+<form method="get" action="{{ kind.action }}" class="fields">
+  {% if !kind.work.is_empty() %}
+  <input type="hidden" name="work" value="{{ kind.work }}" />
+  {% endif %}
   <label
-    ><span>Pool</span>
-    <select name="pool" required>
-      {% for (name, reason) in pools %} {% if let Some(reason) = reason %}
+    ><span>{{ kind.field.1 }}</span>
+    <select name="{{ kind.field.0 }}" required>
+      {% for (name, reason) in names %} {% if let Some(reason) = reason %}
       <option value="{{ name }}" disabled>{{ name }}: {{ reason }}</option>
       {% else %}
       <option value="{{ name }}">{{ name }}</option>

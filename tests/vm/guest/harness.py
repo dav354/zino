@@ -125,10 +125,12 @@ def write_all(fd, data):
 
 
 def prepare_storage():
-    if Path("/sys/module/zfs").exists():
-        sys.exit("The ZFS module loaded at boot, without the parameters below.")
+    # Ubuntu and Proxmox VE load the module at boot, so set the parameters while it runs.
+    run("modprobe zfs")
+    parameters = Path("/sys/module/zfs/parameters")
     # Keep little scrub I/O in flight so pause does not drain the test pool.
-    run("modprobe zfs zfs_scan_vdev_limit=1048576 zfs_vdev_scrub_max_active=1")
+    (parameters / "zfs_scan_vdev_limit").write_text("1048576\n")
+    (parameters / "zfs_vdev_scrub_max_active").write_text("1\n")
     # ZED skips its start condition while the module is not loaded at boot.
     run("systemctl restart zfs-zed.service")
     run("udevadm settle")
@@ -137,7 +139,6 @@ def prepare_storage():
     run(
         f"dmsetup create zino-tank --table '0 {sectors} delay /dev/vdb 0 0 /dev/vdb 0 10'"
     )
-    parameters = Path("/sys/module/zfs/parameters")
     (parameters / "zfs_trim_extent_bytes_max").write_text("131072\n")
     (parameters / "zfs_trim_queue_limit").write_text("1\n")
     run("zpool create -m none tank /dev/mapper/zino-tank")
@@ -216,6 +217,7 @@ def restored_file():
     return {
         "copy": copy.read_text(),
         "race": (docs / "race").read_text(),
+        "dated": [path.name for path in docs.glob("remove-me (*)")],
         "copy_stat": facts(copy),
         "shared": [
             facts(docs / name).split(":")[2] for name in ("shared", "shared.restored")
@@ -277,7 +279,7 @@ class Drift:
         r"(compression|atime|recordsize|sync|quota|reservation|volsize|refreservation"
         r"|acltype|canmount|mountpoint|setuid|devices)\t.*"
         r"|> tank/media/private\tkeylocation\t.*"
-        r"|[<>] tank\torg.debian:periodic-scrub\t.*"
+        r"|[<>] tank\torg.debian:periodic-(scrub|trim)\t.*"
     )
     FEATURE = re.compile(
         r"< tank\tfeature@(livelist|encryption|large_blocks|physical_rewrite)\tenabled\tlocal"
@@ -519,6 +521,9 @@ class Lab:
         "hold-load",
         "lock-native",
         "unmount-photos",
+        "family",
+        "unmount-family",
+        "family-gone",
         "mount-photos",
         "stop-smbd",
         "edit",

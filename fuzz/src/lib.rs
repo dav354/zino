@@ -14,6 +14,7 @@ use zino_core::reason::Reason;
 use zino_core::share::{EXPORTS, Files, NfsServer};
 use zino_core::zpool::{Capture, ReadError};
 use zino_helper::{Found, Grant, Mounted, Peer, Places, Publication, Root, Writing};
+use zino_system::own::TimerFiles;
 use zino_system::pam::LoginError;
 
 #[path = "../../crates/zino/tests/common/exports.rs"]
@@ -22,6 +23,9 @@ pub use exports::Exports;
 #[path = "../../crates/zino/tests/common/module.rs"]
 mod module;
 pub use module::Module;
+#[path = "../../crates/zino/tests/common/timers.rs"]
+mod timers;
+pub use timers::{ON, Timers};
 
 /// The subtree that the helper may change.
 pub const GRANT: &str = "tank/media";
@@ -103,6 +107,8 @@ pub struct Host {
     exports: Mutex<Exports>,
     /// Made when a request first needs it, because it lives in real files.
     pub module: Mutex<Option<Module>>,
+    /// The same for timers.
+    pub timers: Mutex<Option<Timers>>,
 }
 
 impl Default for Host {
@@ -113,6 +119,7 @@ impl Default for Host {
             commands: Mutex::default(),
             exports: Mutex::new(Exports::new(&[(EXPORTS, "/srv/other *(ro)\n")])),
             module: Mutex::default(),
+            timers: Mutex::default(),
         }
     }
 }
@@ -143,7 +150,13 @@ impl Host {
         let snapshots =
             |of: &dyn Fn(&str) -> bool| document("zfs list", "datasets", &SNAPSHOTS, |_| of(GRANT));
         let module = self.module.lock().unwrap();
+        if let Some(timers) = &*self.timers.lock().unwrap()
+            && let Some(text) = timers.read(query)
+        {
+            return ok(text.as_bytes());
+        }
         match query {
+            Query::Calendar(_) => timers::calendar(query).unwrap(),
             Query::ParameterMeanings | Query::ParameterOptions if module.is_some() => {
                 module.as_ref().unwrap().read(query)
             }
@@ -335,6 +348,24 @@ impl Root for Host {
     }
 
     async fn zfs(&self, args: Vec<String>, _: Option<&Passphrase>, _: &Writing) -> bool {
+        if let Some(timers) = &mut *self.timers.lock().unwrap() {
+            timers.run(&args);
+        }
+        self.command(args)
+    }
+
+    async fn schedule_files(&self) -> zino_core::schedule::Files {
+        Timers::files()
+    }
+
+    fn timer_files(&self) -> std::io::Result<TimerFiles> {
+        let mut timers = self.timers.lock().unwrap();
+        let timers = timers.get_or_insert_with(|| Timers::new("tank"));
+        timers.units.files()
+    }
+
+    async fn systemctl(&self, args: Vec<String>, _: &Writing) -> bool {
+        self.timers.lock().unwrap().as_mut().unwrap().run(&args);
         self.command(args)
     }
 

@@ -2,7 +2,7 @@
 # Native schedules in a disposable guest, not the Zino helper.
 # Answers the open questions of openspec/changes/schedule-maintenance/design.md; capture.py does not run it.
 # Usage: schedules-probe.sh RESULTS SECTION..., where each section writes RESULTS/SECTION.json.
-#   packages before-reboot, restart, after-reboot sanoid others timers cron selftest
+#   packages before-reboot, restart, after-reboot sanoid names others timers cron selftest
 # In this order: a restart takes back the clock that the later sections move.
 # It moves the clock and needs the network once, in `packages`. Return to the snapshot of the guest afterwards.
 set -euo pipefail
@@ -137,6 +137,41 @@ sanoid() {
     policy probe/media zfs 3 2 >$config/sanoid.conf
 }
 
+# Which names sanoid gets right, what an account without rights may preview, and a rename.
+names() {
+    pools
+    hold_clock
+    ours
+    local try=/run/zino-names name
+    mkdir -p $try
+    zfs create -p 'probe/with space/child'
+    zfs create -p 'probe/media/a child'
+    # Old enough that a count of 0 deletes them.
+    for name in 'probe/with space' probe/media; do
+        zfs snapshot -r "$name@autosnap_2020-01-01_00:00:00_daily"
+    done
+    sleep 2
+    for name in 'probe/with space' probe/media; do
+        policy "$name" zfs 1 0 >$config/sanoid.conf
+        systemctl clean --what=cache zino-snapshots.service
+        probe "recursive $name" "$run_ours"
+    done
+    policy template_pool zfs 1 1 >$config/sanoid.conf
+    probe template-section "$run_ours"
+    policy probe/media zfs 3 2 >$config/sanoid.conf
+    local preview="--configdir $config --readonly --verbose --take-snapshots --prune-snapshots"
+    install -d -o nobody -g nogroup $try/nobody
+    probe preview-without-rights "$reader env TZ=UTC /usr/sbin/sanoid $preview --cache-dir $try/nobody/cache --run-dir $try/nobody/run; echo exit \$?"
+    probe preview-without-directories "$reader env TZ=UTC /usr/sbin/sanoid $preview; echo exit \$?"
+    zfs create probe/moving
+    policy probe/moving zfs 3 2 >$config/sanoid.conf
+    probe before-rename "$run_ours"
+    zfs rename probe/moving probe/moved
+    probe after-rename "$run_ours"
+    zfs create probe/moving
+    probe another-of-the-name "$run_ours; zfs list -Hp -o name,guid -r probe"
+}
+
 others() {
     pools
     hold_clock
@@ -262,7 +297,7 @@ late() {
 
 for section; do
     case $section in
-    packages | sanoid | others | timers | cron | selftest | before-reboot | after-reboot) ;;
+    packages | sanoid | names | others | timers | cron | selftest | before-reboot | after-reboot) ;;
     *) die "unknown section $section" ;;
     esac
 done

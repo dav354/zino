@@ -11,10 +11,13 @@ use zino_core::change::{
     CloneSnapshot, Create, Destructive, Directory, FileWork, Job, KeyPlan, MountpointChange,
     Passphrase, PropertyChange, Row, Snapshot,
 };
+use zino_core::config::{Change, PersonFile};
 use zino_core::dataset::{Compare, Comparison, RestoreInput, RestorePlan, RestoreReview};
 use zino_core::maintenance::{Observed, Op};
 use zino_core::parameter::change::ParameterPlan;
 use zino_core::reason::Reason;
+use zino_core::schedule::selftest::SelfTestPlan;
+use zino_core::schedule::snapshots::SnapshotPlan;
 use zino_core::schedule::timer::TimerPlan;
 use zino_core::share::{
     AccountPlan, Connection, ExportPlan, NfsRestart, NfsServer, NfsSettingsPlan, SmbAccounts,
@@ -29,6 +32,7 @@ pub const SHARE_VERSION: u32 = 4;
 pub const SIGN_IN_VERSION: u32 = 5;
 pub const PARAMETER_VERSION: u32 = 6;
 pub const SCHEDULE_VERSION: u32 = 7;
+pub const SETTINGS_VERSION: u32 = 8;
 /// Room for a plan that names several hundred datasets.
 pub const MAX_REQUEST: usize = 64 * 1024;
 
@@ -209,6 +213,10 @@ pub enum ScheduleOp {
     MayChange,
     /// Set the timer for the scrub or TRIM of a pool.
     Timer(Box<TimerPlan>),
+    /// Switch the self-tests for the disks of a pool, or of a disk that left it.
+    SelfTests(Box<SelfTestPlan>),
+    /// Give a dataset a policy for snapshots, or take it away.
+    Snapshots(Box<SnapshotPlan>),
 }
 
 impl ScheduleRequest {
@@ -221,7 +229,7 @@ impl ScheduleRequest {
     }
 
     pub(super) fn writes(&self) -> bool {
-        matches!(self.op, ScheduleOp::Timer(_))
+        !matches!(self.op, ScheduleOp::MayChange)
     }
 }
 
@@ -292,6 +300,38 @@ impl SignInRequest {
         valid_account_name(&self.user)
             && (1..=Passphrase::MAX_BYTES).contains(&password.len())
             && !password.contains(&0)
+    }
+}
+
+/// The settings of Zino that a person chose. It needs no grant (ADR 0052).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SettingsRequest {
+    pub version: u32,
+    /// Whose settings, as `serve` says.
+    pub person: String,
+    pub op: SettingsOp,
+}
+
+/// None of them can name a path, and only known settings can be sent.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum SettingsOp {
+    Read,
+    Save {
+        /// The version of the file that the person saw.
+        seen: Option<String>,
+        change: Change,
+    },
+}
+
+impl SettingsRequest {
+    pub fn new(person: &str, op: SettingsOp) -> Self {
+        Self {
+            version: SETTINGS_VERSION,
+            person: person.to_owned(),
+            op,
+        }
     }
 }
 
@@ -529,13 +569,15 @@ pub enum Payload {
     Restored(u64),
     Job(Option<Job>),
     /// The exports, shares or settings that a server did not take, values that the module did
-    /// not, or commands for a schedule that did not work or were left out.
+    /// not, commands for a schedule that did not work or were left out, or what a loaded key left
+    /// unmounted or unshared.
     Refused(Vec<String>),
     NfsServer(NfsServer),
     Connections(BTreeSet<Connection>),
     Accounts(SmbAccounts),
     /// Who signed in, answered to the right password only.
     Person(Person),
+    Settings(PersonFile),
 }
 
 /// One answer: a refusal reason or success, and exactly one payload (ADR 0022).
@@ -597,5 +639,18 @@ mod tests {
             outcomes.push(reserved);
         }
         assert!(outcomes.contains(&true) && outcomes.contains(&false));
+    }
+
+    #[test]
+    fn a_question_writes_nothing_and_every_request_names_its_person() {
+        let parameters = ParameterRequest::new(ParameterOp::MayChange);
+        let schedules = ScheduleRequest::new(ScheduleOp::MayChange);
+        assert!(!parameters.writes() && !schedules.writes());
+        let ada = Some("ada".to_owned());
+        assert_eq!(parameters.by("ada").person, ada);
+        assert_eq!(schedules.by("ada").person, ada);
+        assert_eq!(ShareRequest::new(ShareOp::Scope).by("ada").person, ada);
+        assert_eq!(DatasetRequest::scope().by("ada").person, ada);
+        assert_eq!(Request::hello().by("ada").person, ada);
     }
 }

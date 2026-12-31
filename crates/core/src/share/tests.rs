@@ -133,6 +133,8 @@ fn every_way_to_write_an_export_is_understood() {
     // The table of the server escapes what the file quotes.
     let quoted = "\"/a#b\" *(ro) # not \"/c\"\n";
     assert_eq!(state(quoted, "/a\\043b\t*(ro)\n"), State::Active);
+    let around = "\"/a b\" *(ro) # \"/c\"\n";
+    assert_eq!(state(around, "/a\\040b\t*(ro)\n"), State::Active);
     // The server lists the full name of a host.
     let shares = nfs::shares(
         &saved(&[(EXPORTS, "/a nas(ro)\n")]),
@@ -456,8 +458,11 @@ fn a_plan_holds_the_whole_difference() {
             ("/srv/media", "tank/media", "1")
         ]
     );
-    assert_eq!(plan.activated, ["/opt for 10.1.0.1, from /etc/exports"]);
-    assert_eq!(plan.ended, ["/tmp for 10.1.0.2"]);
+    assert_eq!(
+        plan.activated,
+        ["/opt for 10.1.0.1 (rw), from /etc/exports"]
+    );
+    assert_eq!(plan.ended, ["/tmp for 10.1.0.2 (rw)"]);
     assert_eq!(
         plan.difference(),
         [
@@ -492,12 +497,14 @@ fn only_a_mounted_filesystem_without_another_export_can_be_shared() {
     let mut host = Host::new(&[(EXPORTS, "/srv/docs 10.1.0.1(rw)\n")], "");
     let any = &[("*", false)][..];
     let refusal = |host: &Host, path| host.refusal(&wanted(&[export(path, any)]));
-    for path in ["/srv/locked", "/srv/media/films", "/nowhere"] {
-        assert_eq!(
-            refusal(&host, path),
-            format!("No filesystem is mounted at {path}. Mount it first.")
-        );
+    for path in ["/srv/media/films", "/nowhere"] {
+        let why = format!("No filesystem is mounted at {path}.");
+        assert_eq!(refusal(&host, path), why);
     }
+    assert_eq!(
+        refusal(&host, "/srv/locked"),
+        "No filesystem is mounted at /srv/locked. Mount tank/locked there first with `zfs mount tank/locked` as root."
+    );
     assert_eq!(
         refusal(&host, "/srv/docs"),
         "/etc/exports already exports /srv/docs."

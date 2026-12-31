@@ -135,11 +135,13 @@
   // The rows that hold every word, as the server finds them without this script.
   const search = (field) => {
     const words = field.value.toLowerCase().split(/\s+/);
-    const table = `table[data-section="${field.dataset.search}"]`;
-    const { rows } = document.querySelector(table).tBodies[0];
+    const tables = `table[data-searched="${field.dataset.search}"] > tbody > tr`;
+    const rows = document.querySelectorAll(tables);
     let found = 0;
     for (const row of rows) {
-      const text = row.textContent.toLowerCase();
+      const cells = row.querySelectorAll("td:not(.actions)");
+      const texts = [...cells].map((cell) => cell.textContent.toLowerCase());
+      const text = texts.join(" ");
       const all = words.every((word) => text.includes(word));
       row.dataset.found = all;
       found += all;

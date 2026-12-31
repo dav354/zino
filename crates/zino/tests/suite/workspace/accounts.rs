@@ -362,7 +362,7 @@ async fn the_page_says_what_the_helper_does_not_do() {
     let cookie = session(&lab.router).await;
     let (_, page) = text(&lab.router, "/accounts", Some(&cookie)).await;
     assert!(
-        page.contains("Start it again with `--accounts` after `--shares`"),
+        page.contains("Start it again with <code>--accounts</code> after <code>--shares</code>"),
         "{page}"
     );
     assert!(!page.contains("Create account"));

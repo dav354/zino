@@ -51,3 +51,9 @@ name = "exports"
 path = "fuzz_targets/exports.rs"
 test = false
 doc = false
+
+[[bin]]
+name = "settings"
+path = "fuzz_targets/settings.rs"
+test = false
+doc = false

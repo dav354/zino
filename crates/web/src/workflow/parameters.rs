@@ -46,6 +46,10 @@ impl Draft {
         };
     }
 
+    pub(crate) fn remove(&self, name: &str) {
+        locked(&self.changes).remove(name);
+    }
+
     pub(crate) fn clear(&self) {
         locked(&self.changes).clear();
     }

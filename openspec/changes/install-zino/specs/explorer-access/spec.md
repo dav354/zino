@@ -42,6 +42,11 @@ A `serve` whose own account has no login shell SHALL let the helper verify each 
 - **WHEN** the helper does not answer
 - **THEN** nobody can sign in, the page says that sign-in is unavailable, and open sessions stay
 
+#### Scenario: Many sign-ins at once
+
+- **WHEN** more than four sign-ins wait for the one being checked
+- **THEN** every further one hears at once that it is busy, its connection is closed, and signed-in people still get their pages
+
 #### Scenario: Groups change during a session
 
 - **WHEN** an administrator is removed from `sudo` while signed in

@@ -1,22 +1,28 @@
 {% extends "layout.html" %} {% block main %}
 <h1>Export {{ form.dataset }} over NFS</h1>
 {% include "steps.html" %} {% if let Some(problem) = form.problem %}
-<p role="alert" data-reason="{{ problem.code }}">{{ problem.text }}</p>
+<p role="alert" data-reason="{{ problem.code }}">
+  {{ crate::view::coded(&problem.text) }}
+</p>
 {% endif %} {% include "foreign.html" %}
 <form method="post" action="/shares/export" class="fields">
   <input type="hidden" name="dataset" value="{{ form.dataset }}" />
   <label><span>Path</span> <code>{{ form.path }}</code></label>
-  {% include "export-clients.html" %} {% for check in form.checks %}
-  <label class="check"
-    ><span>{{ check.label }}</span> {% if check.on %}<input
-      type="checkbox"
-      name="{{ check.name }}"
-      value="on"
-      checked
-    />{% else %}<input type="checkbox" name="{{ check.name }}" value="on" />{%
-    endif %} <small>{{ check.hint }}</small></label
+  {% include "export-clients.html" %} {% for option in form.options %}
+  <label
+    ><span>{{ option.label }}</span>
+    <select name="{{ option.name }}">
+      {% for choice in option.choices %} {% include "choice.html" %} {% endfor
+      %}
+    </select>
+    <small>{{ crate::view::coded(&option.hint) }}</small></label
   >
   {% endfor %}
+  <p class="hint">
+    Always set: <code>sec=sys</code> trusts the user IDs that clients name,
+    <code>no_subtree_check</code> because whole filesystems are exported, and
+    <code>mountpoint</code> exports nothing while the filesystem is not mounted.
+  </p>
   <pre
     data-live-command
     aria-label="Line of the file"

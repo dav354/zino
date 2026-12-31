@@ -1,8 +1,9 @@
-//! Temperatures of disks through the helper, read while somebody looks (ADR 0041).
+//! Temperatures of disks and what SMART says against them, through the helper, read while somebody looks (ADR 0041).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use tokio::sync::watch;
@@ -11,35 +12,76 @@ use tokio::time::Instant;
 use super::Access;
 use super::disk::smart;
 use crate::locked;
+use zino_core::schedule::selftest::{TESTS, Test};
 use zino_core::smart::Smart;
 
 /// How long a reading counts, also one without a value.
 const FRESH: Duration = Duration::from_secs(600);
 
+/// What a disk said. Empty if it sleeps or reports nothing.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Reading {
+    /// In °C.
+    pub(crate) celsius: Option<u64>,
+    /// Whether the page of the disk names a problem.
+    pub(crate) findings: bool,
+    /// Whether the helper could not read it.
+    pub(crate) unread: bool,
+}
+
 #[derive(Default)]
 pub(crate) struct Temperatures {
-    /// In °C by the GUID of the disk; `None` if it sleeps or reports nothing.
-    known: Mutex<BTreeMap<u64, (Instant, Option<u64>)>>,
+    /// By the GUID of the disk.
+    known: Mutex<BTreeMap<u64, (Instant, Reading)>>,
+    /// Disks whose last answer names a failed self-test. A sleeping one keeps its place.
+    failed: Mutex<BTreeSet<(u64, Test)>>,
     /// Held while disks are read, one after the other.
     reading: tokio::sync::Mutex<()>,
     /// Readings that started and did not end yet.
     open: watch::Sender<usize>,
+    silent: AtomicBool,
 }
 
 impl Temperatures {
     pub(crate) fn keep(&self, guid: u64, smart: &Smart) {
-        let celsius = match smart {
-            Smart::Report(report) => report.celsius,
-            _ => None,
+        let reading = match smart {
+            Smart::Report(report) => Reading {
+                celsius: report.celsius,
+                findings: !report.findings().is_empty(),
+                unread: false,
+            },
+            _ => Reading::default(),
         };
-        locked(&self.known).insert(guid, (Instant::now(), celsius));
+        self.insert(guid, reading);
+        if let Smart::Report(report) = smart {
+            let mut failed = locked(&self.failed);
+            for test in TESTS {
+                match report.test_failed(test) {
+                    true => failed.insert((guid, test)),
+                    false => failed.remove(&(guid, test)),
+                };
+            }
+        }
+    }
+
+    fn insert(&self, guid: u64, reading: Reading) {
+        locked(&self.known).insert(guid, (Instant::now(), reading));
+    }
+
+    pub(crate) fn test_failed(&self, guid: u64, test: Test) -> bool {
+        locked(&self.failed).contains(&(guid, test))
+    }
+
+    /// Whether the last reading found no helper.
+    pub(crate) fn silent(&self) -> bool {
+        self.silent.load(Ordering::Relaxed)
     }
 
     /// Whether the disk was asked lately, and what it said.
-    pub(crate) fn of(&self, guid: u64) -> Option<Option<u64>> {
+    pub(crate) fn of(&self, guid: u64) -> Option<Reading> {
         let known = locked(&self.known);
-        let (at, celsius) = known.get(&guid)?;
-        (at.elapsed() < FRESH).then_some(*celsius)
+        let (at, reading) = known.get(&guid)?;
+        (at.elapsed() < FRESH).then_some(*reading)
     }
 
     /// Announce a [`Self::read`], so that nobody finds [`Self::settled`] before it begins.
@@ -59,10 +101,19 @@ impl Temperatures {
             if self.of(guid).is_some() {
                 continue;
             }
-            match smart(Some(socket), &pool, guid).await {
+            let answer = smart(Some(socket), &pool, guid).await;
+            let silent = !matches!(answer, Ok(_) | Err(Access::Refused(_)));
+            self.silent.store(silent, Ordering::Relaxed);
+            match answer {
                 Ok(smart) => self.keep(guid, &smart),
                 // This disk does not answer; the next one may.
-                Err(Access::Refused(_)) => self.keep(guid, &Smart::Unsupported),
+                Err(Access::Refused(_)) => self.insert(
+                    guid,
+                    Reading {
+                        unread: true,
+                        ..Reading::default()
+                    },
+                ),
                 // Without a helper no disk does.
                 Err(_) => return,
             }
@@ -85,13 +136,19 @@ mod tests {
         let known = Temperatures::default();
         let report = Report {
             celsius: Some(36),
+            pending: Some(8),
             ..Report::default()
         };
         known.keep(1, &Smart::Report(Box::new(report)));
         known.keep(2, &Smart::Asleep);
         tokio::time::advance(Duration::from_secs(599)).await;
-        assert_eq!(known.of(1), Some(Some(36)));
-        assert_eq!(known.of(2), Some(None));
+        let reading = Reading {
+            celsius: Some(36),
+            findings: true,
+            unread: false,
+        };
+        assert_eq!(known.of(1), Some(reading));
+        assert_eq!(known.of(2), Some(Reading::default()));
         assert_eq!(known.of(3), None);
         tokio::time::advance(Duration::from_secs(1)).await;
         assert_eq!((known.of(1), known.of(2)), (None, None));

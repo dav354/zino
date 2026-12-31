@@ -9,23 +9,20 @@ use serde::Deserialize;
 
 use super::auth::WriteSession;
 use super::{App, ValidForm, Verifier, Visit, checkbox};
-use crate::messages::{Kind, problem};
+use crate::messages::{Kind, PARAMETER_RISK, problem};
 use crate::preview::{Refusal, Refused, refuse};
-use crate::view::host::{self as view, ArcForm, ParameterForm, share};
-use crate::view::{Outcome, Step};
+use crate::view::host::{self as view, share};
+use crate::view::{Outcome, Shape, Step, difference, setting};
 use crate::workflow::parameters::{self as flow, Reviewed};
 use crate::workflow::plans::Taken;
 use crate::workflow::{self, Problem};
 use zino_core::format::{gib_bytes, iec, percent_bytes, size, size_bytes};
 use zino_core::parameter::change::{
-    ARC_MAX, ARC_MIN, LEAST_ARC_MAX, OWN, ParameterPlan, Step as Changed, write,
+    ARC_MAX, ARC_MIN, Kind as Form, LEAST_ARC_MAX, OWN, ParameterPlan, Step as Changed, write,
 };
-use zino_core::parameter::{self, DIRECTORY, Module, Parameter, Source};
+use zino_core::parameter::{self, DIRECTORY, Module, Parameter, Source, number};
 use zino_core::query::Runner;
 use zino_helper::Payload;
-
-/// For every parameter except the limits of the ARC.
-pub(crate) const RISK: &str = "A wrong value can slow the host down or keep it from starting.";
 
 impl<R: Runner, V: Verifier> App<R, V> {
     /// Why no parameter of `module` can change, as text for a page.
@@ -77,8 +74,7 @@ impl<R: Runner, V: Verifier> Ask<'_, R, V> {
         module: &'m Module,
         name: &str,
     ) -> Result<&'m Parameter, Response> {
-        let all = module.parameters.iter().flatten();
-        let refusal = match all.into_iter().find(|parameter| parameter.name == name) {
+        let refusal = match module.parameter(name) {
             None => refuse(
                 Refused::NotFound,
                 "The module has no such parameter. Nothing was planned.".into(),
@@ -95,7 +91,7 @@ impl<R: Runner, V: Verifier> Ask<'_, R, V> {
         let app = self.app;
         let mut outcome = Outcome::host("Saved in the draft");
         outcome.message = Some(match app.parameters.len() {
-            0 => "The host already has these values, so the draft is empty.".into(),
+            0 => "These values would change nothing, so the draft is empty.".into(),
             1 => "One change waits for its review. The host is unchanged.".into(),
             count => format!("{count} changes wait for their review. The host is unchanged."),
         });
@@ -108,25 +104,38 @@ impl<R: Runner, V: Verifier> Ask<'_, R, V> {
     }
 }
 
+/// One value in one of the tables.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct NameQuery {
+pub(super) struct Name {
     name: String,
+    /// Whether it stands in the table of the ARC limits.
+    #[serde(default, deserialize_with = "checkbox")]
+    arc: bool,
 }
 
 pub(super) async fn form<R: Runner, V: Verifier>(
     State(app): State<Arc<App<R, V>>>,
     session: WriteSession,
-    ValidForm(NameQuery { name }): ValidForm<NameQuery>,
+    ValidForm(Name { name, arc }): ValidForm<Name>,
 ) -> Result<Response, Response> {
     let ask = asking(&app, &session, &name);
     let module = ask.module().await?;
     let parameter = ask.parameter(&module, &name).await?;
-    let drafted = app.parameters.wanted().remove(&name).flatten();
-    let saved = parameter.saved.as_ref().map(|saved| saved.value.clone());
-    let running = parameter.current().unwrap_or_default();
-    let value = drafted.or(saved).unwrap_or_else(|| running.into());
-    Ok(show(&ask, &module, parameter, value, None).await)
+    let text = if is_limit(&name) {
+        limit(&app, &module, &name)
+    } else {
+        let drafted = app.parameters.wanted().remove(&name).flatten();
+        let saved = parameter.saved.as_ref().map(|saved| saved.value.clone());
+        let running = parameter.current().unwrap_or_default();
+        let value = drafted.or(saved).unwrap_or_else(|| running.into());
+        // Another file may hold it as `0x10`, which no form accepts.
+        match parameter.kind() {
+            Form::Number { .. } => number(&value).map_or(value, |number| number.to_string()),
+            _ => value,
+        }
+    };
+    Ok(show(&ask, &module, parameter, arc, text, None).await)
 }
 
 fn asking<'a, R, V>(
@@ -145,18 +154,17 @@ async fn show<R: Runner, V: Verifier>(
     ask: &Ask<'_, R, V>,
     module: &Module,
     parameter: &Parameter,
-    value: String,
+    arc: bool,
+    text: String,
     refusal: Option<Refusal>,
 ) -> Response {
     let place = ("/host", ask.heading.as_str());
-    let own = module
-        .own()
-        .is_ok_and(|own| own.contains_key(&parameter.name));
     let visit = &ask.session.visit;
+    let value = view::value(parameter, &ask.app.parameters.wanted(), arc);
     ask.app
         .form(visit, place, refusal, |found, frame, status, problem| {
-            let form = ParameterForm::new(parameter, value, own, problem);
-            view::change(found, frame, status, form)
+            let (field, about) = view::field(module, parameter, text, problem);
+            setting::change(found, frame, status, value, field, about)
         })
         .await
 }
@@ -165,6 +173,8 @@ async fn show<R: Runner, V: Verifier>(
 #[serde(deny_unknown_fields)]
 pub(super) struct Submitted {
     name: String,
+    #[serde(default, deserialize_with = "checkbox")]
+    arc: bool,
     value: String,
     #[serde(default, deserialize_with = "checkbox")]
     reset: bool,
@@ -179,18 +189,45 @@ pub(super) async fn save<R: Runner, V: Verifier>(
     let ask = asking(&app, &session, &form.name);
     let module = ask.module().await?;
     let parameter = ask.parameter(&module, &form.name).await?;
-    let value = form.value.trim().to_owned();
-    let wanted = (!form.reset).then(|| value.clone());
-    match flow::save(&app.parameters, &module, &form.name, wanted) {
+    let text = form.value.trim().to_owned();
+    let saved = match (form.reset, is_limit(&form.name)) {
+        (true, _) => flow::save(&app.parameters, &module, &form.name, None),
+        (false, true) => save_limit(&app, &module, &form.name, &text),
+        (false, false) => flow::save(&app.parameters, &module, &form.name, Some(text.clone())),
+    };
+    match saved {
+        Ok(()) if session.visit.shape == Shape::Cell => {
+            Ok(cell(&ask, &form.name, Some(parameter), form.arc).await)
+        }
         Ok(()) => Ok(ask.saved(&module).await),
-        Err(why) => Ok(show(&ask, &module, parameter, value, Some(why)).await),
+        Err(why) => Ok(show(&ask, &module, parameter, form.arc, text, Some(why)).await),
     }
+}
+
+/// The value as its cell shows it after its draft changed.
+async fn cell<R: Runner, V: Verifier>(
+    ask: &Ask<'_, R, V>,
+    name: &str,
+    parameter: Option<&Parameter>,
+    arc: bool,
+) -> Response {
+    let draft = ask.app.parameters.wanted();
+    let value = |arc| match parameter {
+        Some(parameter) => view::value(parameter, &draft, arc),
+        None => view::missing(name),
+    };
+    let twin = is_limit(name).then(|| value(!arc));
+    let place = ("/host", ask.heading.as_str());
+    ask.app
+        .form(&ask.session.visit, place, None, |_, frame, _, _| {
+            setting::saved(frame, value(arc), twin.into_iter().collect())
+        })
+        .await
 }
 
 /// The limit as the form first shows it, exact and with its unit. Empty is up to ZFS.
 fn limit<R: Runner, V: Verifier>(app: &App<R, V>, module: &Module, name: &str) -> String {
-    let mut all = module.parameters.iter().flatten();
-    let Some(parameter) = all.find(|parameter| parameter.name == name) else {
+    let Some(parameter) = module.parameter(name) else {
         return String::new();
     };
     let value = match app.parameters.wanted().remove(name) {
@@ -212,12 +249,23 @@ fn limit<R: Runner, V: Verifier>(app: &App<R, V>, module: &Module, name: &str) -
     let Some(value) = value else {
         return String::new();
     };
-    match value.parse().map(size) {
+    let Some(bytes) = number(&value).and_then(|bytes| u64::try_from(bytes).ok()) else {
+        return String::new();
+    };
+    match size(bytes) {
         // Without a unit it would count as GiB.
-        Ok(bytes) if value != "0" && bytes == value => format!("{bytes}B"),
-        Ok(size) => size,
-        Err(_) => String::new(),
+        plain if bytes != 0 && plain == bytes.to_string() => format!("{plain}B"),
+        size => size,
     }
+}
+
+/// Whether the limit that the form first shows is neither in the draft nor both running and saved.
+fn unsettled<R: Runner, V: Verifier>(app: &App<R, V>, module: &Module, name: &str) -> bool {
+    let settled = |parameter: &Parameter| match &parameter.saved {
+        Some(_) => parameter.pending().is_none(),
+        None => parameter.current() == Some("0"),
+    };
+    !app.parameters.wanted().contains_key(name) && !module.parameter(name).is_some_and(settled)
 }
 
 /// Bytes from `4`, `4G`, `512M` or `50%`, or what to enter instead.
@@ -241,44 +289,6 @@ fn limit_bytes(text: &str, memory: Option<u64>) -> Result<u64, &'static str> {
     bytes.ok_or("Enter a size, for example 4G, 512M or 50%. Without a unit it counts as GiB.")
 }
 
-const ARC: &str = "ARC limits";
-
-pub(super) async fn arc_form<R: Runner, V: Verifier>(
-    State(app): State<Arc<App<R, V>>>,
-    session: WriteSession,
-) -> Result<Response, Response> {
-    let ask = Ask {
-        app: &app,
-        session: &session,
-        heading: ARC.into(),
-    };
-    let module = ask.module().await?;
-    let values = [ARC_MAX, ARC_MIN].map(|name| limit(&app, &module, name));
-    Ok(show_arc(&ask, &module, values, None).await)
-}
-
-async fn show_arc<R: Runner, V: Verifier>(
-    ask: &Ask<'_, R, V>,
-    module: &Module,
-    values: [String; 2],
-    refusal: Option<Refusal>,
-) -> Response {
-    let visit = &ask.session.visit;
-    let place = ("/host", ARC);
-    ask.app
-        .form(visit, place, refusal, |found, frame, status, problem| {
-            view::arc(found, frame, status, ArcForm::new(module, values, problem))
-        })
-        .await
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct Limits {
-    max: String,
-    min: String,
-}
-
 /// What a field asks for, or why it cannot be that.
 fn wanted_limit(module: &Module, name: &str, text: &str) -> Result<Option<String>, Refusal> {
     let refused = |why: String| Err(refuse(Refused::Invalid, why));
@@ -289,8 +299,7 @@ fn wanted_limit(module: &Module, name: &str, text: &str) -> Result<Option<String
         };
     }
     let own = module.own().unwrap_or_default();
-    let mut all = module.parameters.iter().flatten();
-    let saved = all.find(|p| p.name == name).and_then(|p| p.saved.as_ref());
+    let saved = module.parameter(name).and_then(|p| p.saved.as_ref());
     match saved.and_then(|saved| saved.source.as_ref()) {
         Some(source) if !own.contains_key(name) => refused(format!(
             "{} sets {name}, which Zino leaves alone. Enter 0 to let ZFS choose after a restart.",
@@ -300,43 +309,24 @@ fn wanted_limit(module: &Module, name: &str, text: &str) -> Result<Option<String
     }
 }
 
-pub(super) async fn save_arc<R: Runner, V: Verifier>(
-    State(app): State<Arc<App<R, V>>>,
-    session: WriteSession,
-    ValidForm(form): ValidForm<Limits>,
-) -> Result<Response, Response> {
-    let ask = Ask {
-        app: &app,
-        session: &session,
-        heading: ARC.into(),
-    };
-    let module = ask.module().await?;
-    let fields = [(ARC_MAX, form.max), (ARC_MIN, form.min)];
-    let fields = fields.map(|(name, text)| (name, text.trim().to_owned()));
-    let mut wanted = Vec::new();
-    for (name, text) in &fields {
-        // A percentage counted once, and an empty field may stand for another file.
-        if *text == limit(&app, &module, name) {
-            continue;
-        }
-        match wanted_limit(&module, name, text) {
-            Ok(value) => wanted.push((*name, value, text)),
-            Err(why) => {
-                let values = fields.map(|(_, text)| text);
-                return Ok(show_arc(&ask, &module, values, Some(why)).await);
-            }
-        }
+/// Put a limit into the draft as a size or a share of the memory.
+fn save_limit<R: Runner, V: Verifier>(
+    app: &App<R, V>,
+    module: &Module,
+    name: &str,
+    text: &str,
+) -> Result<(), Refusal> {
+    // A percentage counted once, and an empty field may stand for another file. Whoever changes
+    // nothing wants the limit as it is shown, also after a restart.
+    if text == limit(app, module, name) && !unsettled(app, module, name) {
+        return Ok(());
     }
-    for (name, value, text) in wanted {
-        let typed = value.clone().filter(|_| text.ends_with('%'));
-        app.parameters
-            .remember(name, typed.map(|bytes| (bytes, text.clone())));
-        if let Err(why) = flow::save(&app.parameters, &module, name, value) {
-            let values = fields.map(|(_, text)| text);
-            return Ok(show_arc(&ask, &module, values, Some(why)).await);
-        }
-    }
-    Ok(ask.saved(&module).await)
+    let value = wanted_limit(module, name, text)?;
+    let typed = value.clone().filter(|_| text.ends_with('%'));
+    let typed = typed.map(|bytes| (bytes, text.to_owned()));
+    flow::save(&app.parameters, module, name, value)?;
+    app.parameters.remember(name, typed);
+    Ok(())
 }
 
 pub(super) async fn discard<R: Runner, V: Verifier>(
@@ -376,12 +366,13 @@ async fn review_draft<R: Runner, V: Verifier>(
     outcome.message = Some("The helper first gives the values to the running module. It saves them only if the module takes all of them, otherwise the former values return.".into());
     let mut warnings = doubtful(plan);
     if plan.steps.iter().any(|step| !is_limit(&step.name)) {
-        warnings.insert(0, RISK.into());
+        warnings.insert(0, PARAMETER_RISK.into());
     }
     outcome.warning = (!warnings.is_empty()).then(|| warnings.join(" "));
-    let difference = difference(plan);
+    let [before, after] = [&plan.before, &plan.after].map(|lines| write(lines).unwrap_or_default());
+    let difference = difference(&before, &after);
     if !difference.is_empty() {
-        outcome.differences.push((OWN, difference));
+        outcome.differences.push((OWN.into(), difference));
     }
     let memory = plan.limits.memory;
     outcome.state = plan.steps.iter().map(|step| effect(step, memory)).collect();
@@ -401,24 +392,73 @@ async fn review_draft<R: Runner, V: Verifier>(
     Ok(app.outcome(&session.visit, StatusCode::OK, outcome).await)
 }
 
+/// Take one change out of the draft, whatever became of its parameter.
+pub(super) async fn remove<R: Runner, V: Verifier>(
+    State(app): State<Arc<App<R, V>>>,
+    session: WriteSession,
+    ValidForm(Name { name, arc }): ValidForm<Name>,
+) -> Response {
+    app.parameters.remove(&name);
+    if session.visit.shape != Shape::Cell {
+        return Redirect::to("/host").into_response();
+    }
+    let module = parameter::observe(&app.runner).await;
+    let ask = asking(&app, &session, &name);
+    cell(&ask, &name, module.parameter(&name), arc).await
+}
+
 fn is_limit(name: &str) -> bool {
     [ARC_MAX, ARC_MIN].contains(&name)
 }
 
-/// Removed and added lines of Zino's file.
-fn difference(plan: &ParameterPlan) -> String {
-    let [before, after] = [&plan.before, &plan.after].map(|lines| write(lines).unwrap_or_default());
-    let lines = |sign: &'static str, some: &str, others: &str| {
-        let others: Vec<_> = others.lines().map(str::to_owned).collect();
-        let changed = some
-            .lines()
-            .filter(|line| !others.iter().any(|o| o == line));
-        changed
-            .map(|line| format!("{sign} {line}"))
-            .collect::<Vec<_>>()
+/// A value, and for a limit of the ARC also its size.
+fn sized(name: &str, value: &str, memory: Option<u64>) -> String {
+    let size = value.parse().ok().filter(|bytes| *bytes > 0);
+    let size = size.filter(|_| is_limit(name)).map(|bytes| {
+        let share = share(bytes, memory).map(|share| format!(", {share}"));
+        format!(" ({}{})", iec(bytes), share.unwrap_or_default())
+    });
+    format!("{value}{}", size.unwrap_or_default())
+}
+
+/// The old and the new value of one parameter, for its result and its task.
+fn replaced(step: &Changed, memory: Option<u64>) -> String {
+    let (name, current) = (&step.name, step.current());
+    let sized = |value: &str| sized(name, value, memory);
+    let next = step.next.as_ref().map(|next| sized(&next.value));
+    match &step.value {
+        Some(value) if value == current => format!("{name}: {}, now saved", sized(value)),
+        Some(value) => {
+            let later = if step.changeable {
+                ""
+            } else {
+                " after a restart"
+            };
+            format!("{name}: {} → {}{later}", sized(current), sized(value))
+        }
+        None => format!(
+            "{name}: {} → {} after a restart",
+            sized(current),
+            next.unwrap_or("the default of ZFS".into())
+        ),
+    }
+}
+
+/// What the task is called: the first changes, each shortened, and how many follow.
+fn task(plan: &ParameterPlan) -> String {
+    const SHOWN: usize = 3;
+    let short = |step| {
+        let text = replaced(step, None);
+        match text.char_indices().nth(100) {
+            Some((end, _)) => format!("{}…", &text[..end]),
+            None => text,
+        }
     };
-    let removed = lines("-", &before, &after);
-    [removed, lines("+", &after, &before)].concat().join("\n")
+    let mut names: Vec<_> = plan.steps.iter().take(SHOWN).map(short).collect();
+    if let Some(more) = plan.steps.len().checked_sub(SHOWN).filter(|more| *more > 0) {
+        names.push(format!("{more} more"));
+    }
+    names.join(", ")
 }
 
 /// What happens to one parameter, now and at the next start.
@@ -431,12 +471,7 @@ fn effect(step: &Changed, memory: Option<u64>) -> String {
         };
         return format!("{name}: {current} stays until a restart. After that, {next} counts.");
     };
-    let size = value.parse().ok().filter(|bytes| *bytes > 0);
-    let size = size.filter(|_| is_limit(name)).map(|bytes| {
-        let share = share(bytes, memory).map(|share| format!(", {share}"));
-        format!(" ({}{})", iec(bytes), share.unwrap_or_default())
-    });
-    let new = format!("{value}{}", size.unwrap_or_default());
+    let new = sized(name, value, memory);
     let mut text = match (step.changeable, value == current) {
         (true, true) => format!("{name}: {new}, as it runs already"),
         (true, false) => format!("{name}: {new} instead of {current}, at once"),
@@ -478,9 +513,11 @@ fn doubtful(plan: &ParameterPlan) -> Vec<String> {
             let memory = memory.map_or_else(String::new, |size| format!(" ({size})"));
             let mut warning = match name.as_str() {
                 ARC_MAX => format!(
-                    "ZFS ignores this {name} while it runs: it must have at least 64 MiB, not less than the minimum, and less than the memory of the host{memory}."
+                    "ZFS ignores this {name} while it runs: it must have at least 64 MiB, more than the minimum in use, and less than the memory of the host{memory}."
                 ),
-                _ => format!("ZFS ignores this {name} while it runs: it is above the maximum."),
+                _ => format!(
+                    "ZFS ignores this {name} while it runs: it must have at least 32 MiB and not more than the maximum in use."
+                ),
             };
             // Measured. What ZFS does with the other ones at its start is not known.
             if name == ARC_MAX && step.value == Some(LEAST_ARC_MAX.to_string()) {
@@ -541,7 +578,8 @@ async fn run<R: Runner, V: Verifier>(
         return review_draft(&app, &session, Some(Problem::Changed(None))).await;
     }
     let (label, target) = ("change parameters", "ZFS module");
-    let operation = app.hub.begin(label, target, visit.name(), None);
+    let task = format!("{label}: {}", task(&reviewed.plan));
+    let operation = app.hub.begin(&task, target, visit.name(), None);
     let mut applied =
         workflow::apply(&reviewed, &app.runner, &session.socket, visit.name(), None).await;
     let result = applied.result.as_ref();
@@ -570,14 +608,16 @@ async fn run<R: Runner, V: Verifier>(
     });
     let warnings = doubtful(&reviewed.plan);
     outcome.warning = (!warnings.is_empty()).then(|| warnings.join(" "));
-    if steps.iter().any(|step| is_limit(&step.name)) {
-        outcome.state_title = "ARC limits in use";
-        if let Ok(limits) = parameter::observe(&app.runner).await.limits {
-            outcome.state = vec![
-                format!("Maximum: {}", iec(limits.max)),
-                format!("Minimum: {}", iec(limits.min)),
-            ];
-        }
+    let memory = reviewed.plan.limits.memory;
+    outcome.state_title = "Changed";
+    outcome.state = steps.iter().map(|step| replaced(step, memory)).collect();
+    if steps.iter().any(|step| is_limit(&step.name))
+        && let Ok(limits) = parameter::observe(&app.runner).await.limits
+    {
+        outcome.state.extend([
+            format!("Maximum: {} in use", iec(limits.max)),
+            format!("Minimum: {} in use", iec(limits.min)),
+        ]);
     }
     Ok(app.outcome(visit, StatusCode::OK, outcome).await)
 }

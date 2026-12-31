@@ -300,6 +300,13 @@ async fn run<R: Runner, V: Verifier>(
             outcome.state_title = "Snapshots found afterwards";
             outcome.state = created_lines(&plan.names(), created);
         }
+        ([Payload::Refused(left)], Work::Key(_)) => {
+            outcome.state_title = match applied.result {
+                Err(Problem::Helper(Reason::NotShared)) => "Not shared",
+                _ => "Not mounted, or not seen as mounted",
+            };
+            outcome.state.clone_from(left);
+        }
         (evidence, Work::Property(plans, _)) => {
             outcome.state_title = "Read afterwards";
             for (plan, read) in plans.iter().zip(evidence) {

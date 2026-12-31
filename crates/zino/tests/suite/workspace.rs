@@ -7,7 +7,9 @@ mod nfsd;
 mod permissions;
 mod samba;
 mod schedules;
+mod selftests;
 mod shares;
+mod snapshots;
 mod together;
 
 use std::sync::Arc;
@@ -122,12 +124,45 @@ impl Site {
     }
 
     async fn get(&self, uri: &str) -> (StatusCode, String) {
-        text(&self.router, uri, Some(&self.cookie)).await
+        shown(text(&self.router, uri, Some(&self.cookie)).await)
     }
 
     async fn post(&self, uri: &str, body: &str) -> (StatusCode, String) {
-        post(&self.router, uri, Some(&self.cookie), body, None).await
+        shown(post(&self.router, uri, Some(&self.cookie), body, None).await)
     }
+}
+
+/// No page may show the marks that stand for code in a message.
+fn shown((status, page): (StatusCode, String)) -> (StatusCode, String) {
+    let html = page.trim_start().starts_with('<');
+    assert!(!(html && page.contains('`')), "{page}");
+    (status, page)
+}
+
+#[tokio::test]
+async fn a_snapshot_starts_with_a_free_name_from_the_clock() {
+    let site = Site::open().await;
+    let address = "/changes/snapshot?dataset=demo-media/downloads";
+    let proposed = async || {
+        let (_, form) = site.get(address).await;
+        let name = form.split(r#"name="name""#).nth(1).unwrap();
+        name.split('"').nth(1).unwrap().to_owned()
+    };
+    // The minute may end while the test runs.
+    for _ in 0..3 {
+        let name = proposed().await;
+        let time = name.strip_prefix("manual-").unwrap();
+        let digits = |part: &str| part.bytes().all(|b| b.is_ascii_digit());
+        assert!(time.split('-').take(4).all(digits), "{name}");
+        let taken = format!("snapshot -- demo-media/downloads@{name}");
+        assert!(site.nas.by_hand(&taken), "{taken}");
+        let next = proposed().await;
+        assert_ne!(next, name);
+        if next == format!("{name}-2") {
+            return;
+        }
+    }
+    panic!("no name got a number");
 }
 
 #[tokio::test]
@@ -163,6 +198,10 @@ async fn pages_need_no_inline_styles_or_scripts() {
     for uri in [
         "/",
         "/history",
+        "/host",
+        "/schedules",
+        "/shares",
+        "/shares/add",
         "/pools/demo-backup",
         "/datasets/demo-media/photos",
         "/datasets/demo-media/photos?tab=snapshots",
@@ -170,6 +209,7 @@ async fn pages_need_no_inline_styles_or_scripts() {
         "/changes/create?dataset=demo-media",
         "/changes/snapshot?dataset=demo-media",
         "/changes/mountpoint?dataset=demo-media",
+        "/changes/restore?snapshot=demo-media/photos@daily",
         "/changes/property?dataset=demo-media&property=quota",
     ] {
         let reply = htmx(&site.router, Method::GET, uri, Some(&site.cookie), &[], "").await;
@@ -387,7 +427,7 @@ async fn the_creation_form_keeps_entered_values_without_scripts() {
         r#"value="films""#,
         r#"<option value="" selected>Inherit lz4</option>"#,
         r#"<option value="on" selected>on</option>"#,
-        r#"<option value="1048576" selected>1M, large files</option>"#,
+        r#"value="1M""#,
         r#"name="preset" value="media""#,
     ] {
         assert!(media.contains(kept), "{kept}: {media}");
@@ -610,6 +650,49 @@ fn between<'a>(page: &'a str, from: &str, to: &str) -> &'a str {
 }
 
 #[tokio::test]
+async fn tasks_and_events_are_one_list_without_repetitions() {
+    let site = Site::open().await;
+    let rows = |page: &str, start: &str| -> Vec<String> {
+        let body = between(page, start, "</table>");
+        let rows = body.split("<tr").skip(2);
+        let named = |row: &str| {
+            let state = row
+                .contains("data-task")
+                .then(|| between(row, "data-state=\"", "\""));
+            let class = between(row, "class=scrub_", "<").trim();
+            state.unwrap_or(class).to_owned()
+        };
+        rows.map(named).collect()
+    };
+    let (_, list) = site.get("/tasks").await;
+    assert_eq!(rows(&list, "id=\"task-list\""), ["running", "completed"]);
+    assert_eq!(
+        between(&list, "id=\"panel-journal\" role=\"status\">", "<"),
+        ""
+    );
+    // The start and end of both scrubs and the start of their unit are left out.
+    let all = [
+        "running",
+        "resume",
+        "paused",
+        "completed",
+        "finish",
+        "start",
+    ];
+    for query in ["read", "last"] {
+        let (_, list) = site.get(&format!("/tasks?events={query}")).await;
+        assert_eq!(rows(&list, "id=\"task-list\""), all, "{query}");
+        assert!(list.contains("Events of the journal, read <time"));
+    }
+    let (_, page) = site.get("/history").await;
+    assert_eq!(rows(&page, "id=\"history-list\""), all);
+    assert!(page.contains(r#"id="task-list:scrub.pause:"#), "{page}");
+    assert!(page.contains(r#"id="history-list:scrub.pause:"#));
+    let (status, _) = site.get("/tasks?events=all").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
 async fn the_property_form_starts_from_the_current_value_and_keeps_entries() {
     let site = Site::open().await;
     let form = "/changes/property?dataset=demo-media/photos";
@@ -620,7 +703,8 @@ async fn the_property_form_starts_from_the_current_value_and_keeps_entries() {
     let ways = page.split_whitespace().collect::<Vec<_>>().join(" ");
     assert!(between(&ways, r#"value="inherit""#, "/>").contains("checked"));
     assert!(!between(&ways, r#"value="set""#, "/>").contains("checked"));
-    // Without a property the form offers all of them.
+    // It is about one property; the form without one offers all of them.
+    assert!(!page.contains("No change, "), "{page}");
     let (_, all) = site.get(form).await;
     assert_eq!(all.matches("No change, ").count(), 8, "{all}");
     assert!(!all.contains(r#"name="action""#));
@@ -777,11 +861,11 @@ async fn a_quota_below_the_used_space_is_refused_in_the_form() {
     for (form, problem) in [
         (
             format!("quota&action=set&value={below}"),
-            ">1.0 TiB is already used.",
+            " 1.0 TiB is already used.",
         ),
         (
             format!("atime&action=set&value=on&quota={below}"),
-            ">quota: 1.0 TiB is already used.",
+            " quota: 1.0 TiB is already used.",
         ),
     ] {
         let (status, page) = review(&form).await;
@@ -1159,7 +1243,7 @@ async fn record_sizes_end_where_the_host_does() {
     let offered = async |uri: &str| {
         let (status, page) = site.get(uri).await;
         assert_eq!(status, StatusCode::OK, "{uri}: {page}");
-        ["8388608", "16777216", "33554432"].map(|size| page.contains(&format!(r#"value="{size}""#)))
+        ["8M", "16M", "32M"].map(|size| page.contains(&format!(r#"<option value="{size}""#)))
     };
     let edit = "/changes/property?property=recordsize&dataset=";
     assert_eq!(
@@ -1170,6 +1254,32 @@ async fn record_sizes_end_where_the_host_does() {
         offered("/changes/create?dataset=demo-media").await,
         [true, true, false]
     );
+}
+
+#[tokio::test]
+async fn a_record_size_is_typed_and_a_wrong_one_names_its_neighbours() {
+    let site = Site::open().await;
+    let change = async |size: &str| {
+        let form = "dataset=demo-media/photos&property=recordsize&action=set&value=";
+        site.post("/changes/property", &format!("{form}{size}"))
+            .await
+    };
+    let (status, review) = change("1m").await;
+    assert_eq!(status, StatusCode::OK, "{review}");
+    assert!(review.contains("recordsize=1048576 demo-media/photos"));
+    let (status, page) = change("100K").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(page.contains("Nearest to 100K: 64K and 128K."), "{page}");
+    assert!(page.contains(r#"value="100K""#), "{page}");
+    // A preset replaces its own proposal, whatever its spelling, but no other value.
+    let switch = async |size: &str| {
+        let form = "/changes/create?dataset=demo-media&name=x&preset=media&choose=general";
+        let (_, page) = site.get(&format!("{form}&recordsize={size}")).await;
+        let field = page.split(r#"name="recordsize""#).nth(1).unwrap();
+        between(field, "value=\"", "\"").to_owned()
+    };
+    assert_eq!(switch("1M").await, "");
+    assert_eq!(switch("64K").await, "64K");
 }
 
 /// The value of a pool or disk in the temperatures of the API.
@@ -1206,6 +1316,22 @@ async fn temperatures_follow_the_page_and_ask_each_disk_once() {
     assert!(dashboard.contains("36 to 44 °C"));
     celsius(&site).await;
     assert_eq!(site.nas.smart_reads(), reads);
+}
+
+#[tokio::test]
+async fn a_pool_names_the_disks_that_smart_speaks_against() {
+    let site = Site::open().await;
+    let found = |page: &str, disk: &str| {
+        let place = format!(r#"data-findings="demo-media/{disk}""#);
+        !between(page, &place, ">").contains("hidden")
+    };
+    let (_, first) = site.get("/pools/demo-media").await;
+    assert!(!found(&first, "3001"), "nobody asked the disk yet");
+    let (_, body) = site.get("/api/v1/temperatures").await;
+    let known: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(known["findings"]["demo-media"], json!(["3001"]));
+    let (_, page) = site.get("/pools/demo-media").await;
+    assert!(found(&page, "3001") && !found(&page, "3003"), "{page}");
 }
 
 #[tokio::test]
@@ -1255,7 +1381,7 @@ async fn the_dashboard_says_how_many_disks_may_fail() {
         r#"class="warn"> none left"#
     );
     assert!(field("demo-backup", "disks").contains("1 of 2 faulted"));
-    let problem = between(&page, "data-problem", "</p>");
+    let problem = between(&page, "data-problem", "</li>");
     assert!(
         problem.contains("mirror-0 has no redundancy left"),
         "{problem}"
@@ -1269,6 +1395,90 @@ async fn the_dashboard_says_how_many_disks_may_fail() {
         days == 0 || about.contains(&format!("up {days} day")),
         "{about}"
     );
+}
+
+#[tokio::test]
+async fn a_rollback_names_the_children_that_stay_and_the_safer_ways() {
+    let site = Site::open().await;
+    assert!(site.nas.by_hand("snapshot -- demo-media/library@kept"));
+    let form = "action=rollback&name=demo-media/library@kept";
+    let (status, page) = site.post("/changes/destructive", form).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    let children =
+        "Not rolled back, because they are datasets of their own: demo-media/library/audiobooks, ";
+    assert!(page.contains(children), "{page}");
+    assert!(page.contains("restore single files or clone the snapshot instead"));
+}
+
+/// Each line of the list, without its markup.
+fn attention(page: &str) -> Vec<String> {
+    let lines = page.split("data-problem\n").skip(1);
+    let text = |line: &str| {
+        let line = line
+            .split("</li>")
+            .next()
+            .unwrap()
+            .replace("</strong>", ":");
+        let parts = line.split('<').map(|part| part.rsplit('>').next().unwrap());
+        let text = parts.collect::<String>();
+        text.split_whitespace().collect::<Vec<_>>().join(" ")
+    };
+    lines.map(text).collect()
+}
+
+#[tokio::test]
+async fn the_dashboard_lists_what_needs_attention_with_a_link() {
+    let site = Site::open().await;
+    let bar = |page: &str| between(page, "id=\"panel-attention\"", "</a").to_owned();
+    let (_, page) = site.get("/host").await;
+    assert!(!bar(&page).contains("/#attention"), "nobody counted yet");
+    let (_, page) = site.get("/").await;
+    // A pool without redundancy left and a schedule that failed are errors.
+    for (state, count) in [("error", 2), ("warning", 3)] {
+        let listed = page.matches(&format!("data-severity=\"{state}\"")).count();
+        assert_eq!(listed, count, "{state}");
+    }
+    let (_, other) = site.get("/shares").await;
+    for page in [&page, &other] {
+        let bar = bar(page);
+        assert!(
+            bar.contains("class=\"error\"") && bar.contains(">2 errors, 3 warnings"),
+            "{bar}"
+        );
+    }
+    assert_eq!(
+        attention(&page),
+        [
+            "demo-backup is DEGRADED: sdf is FAULTED. mirror-0 has no redundancy left: one more failed disk loses the pool. Open pool",
+            "demo-media/private is shared but not mounted: Clients can see and fill the directory where the dataset belongs. Open dataset",
+            "Scrub of demo-usb: failed (Pool not imported): Damaged data stays unnoticed. Open schedules",
+            "Snapshots of demo-media/old: Dataset missing: New snapshots may be missing. Open schedules",
+            "5 parameters wait for a restart: Until then ZFS runs with other values than the saved ones: zfs_arc_max, zfs_prefetch_disable, zfs_txg_timeout, zio_taskq_read, zio_taskq_write. Open host",
+        ]
+    );
+    // The page of a disk reads its SMART values; the dashboard knows them from there.
+    site.get("/pools/demo-media/disks/3001").await;
+    let (_, page) = site.get("/").await;
+    let disk = "sda in demo-media has SMART findings";
+    assert!(
+        attention(&page).iter().any(|line| line.starts_with(disk)),
+        "{page}"
+    );
+    assert!(page.contains("7 online, 1 with SMART findings"), "{page}");
+    assert!(page.contains(r#"href="/pools/demo-media/disks/3001""#));
+}
+
+#[tokio::test]
+async fn the_dashboard_says_what_it_could_not_read() {
+    let site = Site::open().await;
+    site.nas.silence(Query::Samba);
+    let (_, page) = site.get("/").await;
+    assert!(
+        page.contains("Could not read the Samba configuration"),
+        "{page}"
+    );
+    // The rest is still there.
+    assert!(page.contains("demo-backup is DEGRADED"));
 }
 
 #[tokio::test]

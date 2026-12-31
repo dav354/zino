@@ -1,7 +1,9 @@
 {% extends "layout.html" %} {% block main %}
 <h1>Permissions of {{ form.dataset }}</h1>
 {% include "steps.html" %} {% if let Some(problem) = form.problem %}
-<p role="alert" data-reason="{{ problem.code }}">{{ problem.text }}</p>
+<p role="alert" data-reason="{{ problem.code }}">
+  {{ crate::view::coded(&problem.text) }}
+</p>
 {% endif %}
 <p>Now: {{ form.now }}</p>
 <form method="post" action="/shares/directory" class="fields">

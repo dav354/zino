@@ -22,9 +22,11 @@ const rights = ({ alice, bob }) => [
   bob.write,
 ];
 
-async function save(page, access) {
+async function save(page, access, grant = false) {
   for (const [name, right] of Object.entries(access))
     await page.locator(`[name="access:${name}"]`).selectOption(right);
+  await expect(page.locator('[name="grant"]')).toBeChecked();
+  await page.locator('[name="grant"]').setChecked(grant);
   await button(page, "Save in the draft").click();
   // The whole page, so that a refusal shows its reason.
   await expect(main(page)).toContainText("Saved in the draft");
@@ -315,6 +317,31 @@ test("each account gets exactly what the review said", async ({ browser }) => {
   );
   await page.goto("/shares");
   await button(page, "Remove SMB share inbox").click();
+  await button(page, "Review changes").click();
+  await apply(page);
+
+  // The share brings the permission along that alice lacks, but only for the directory.
+  step("given");
+  await page.goto("/shares/smb?dataset=tank/media/given");
+  await save(page, { alice: "write" }, true);
+  await review(page);
+  await expect(page.locator("[data-command]")).toContainText(
+    "setfacl --set u::rwx,u:",
+  );
+  await expect(main(page)).toContainText(
+    "Files that are there keep their permissions.",
+  );
+  await expect(main(page)).not.toContainText("do not allow it");
+  await apply(page);
+  await expect(main(page)).not.toContainText("Warning:");
+  expect(step("give").cli).toEqual({
+    reads: true,
+    writes: true,
+    overwrites: false,
+    mode: "0o644",
+  });
+  await page.goto("/shares");
+  await button(page, "Remove SMB share given").click();
   await button(page, "Review changes").click();
   await apply(page);
 

@@ -1,5 +1,9 @@
 {% if frame.page() %}<!doctype html>
-<html lang="en">
+<html
+  lang="en"
+  data-theme="{{ frame.site.look.theme }}"
+  data-text-size="{{ frame.site.look.text_size }}"
+>
   <head>
     <title>{{ frame.title }} · {{ frame.site.host }} · Zino</title>
     {% include "head.html" %}
@@ -11,6 +15,9 @@
   </head>
   <body>
     <a class="skip" href="#main">Skip to content</a>
+    <a class="skip" id="skip-foot" href="#host-pages"
+      >Skip to the end of the tree</a
+    >
     <header>
       <strong class="brand">Zino</strong>
       <span class="host">{{ frame.site.host }}</span>
@@ -38,7 +45,7 @@
         <ul>
           {% for item in nav %} {{ item|safe }} {% endfor %}
         </ul>
-        <div class="foot">
+        <div class="foot" id="host-pages" tabindex="-1">
           {% if frame.shares %}
           <a href="/shares" aria-current="{{ frame.at_shares() }}"
             >{{ frame.shares_icon()|safe }} Shares</a
@@ -49,6 +56,9 @@
           {% endif %}
           <a href="/schedules" aria-current="{{ frame.at_schedules() }}"
             >{{ frame.schedules_icon()|safe }} Schedules</a
+          >
+          <a href="/history" aria-current="{{ frame.at_history() }}"
+            >{{ frame.history_icon()|safe }} History</a
           >
           <a href="/host" aria-current="{{ frame.at_host() }}"
             >{{ frame.host_icon()|safe }} Host</a
@@ -68,32 +78,8 @@
         hidden
       ></div>
       <main id="main" tabindex="-1">
-        {% for draft in frame.site.drafts %} {% if draft.count > 0 %}
-        <div class="draft" role="group" aria-label="Draft of {{ draft.what }}">
-          <p>
-            {% if draft.count == 1 %}1 change{% else %}{{ draft.count }}
-            changes{% endif %} to {{ draft.what }} not applied yet
-          </p>
-          <form
-            method="post"
-            action="{{ draft.place }}/review"
-            hx-boost="true"
-            hx-target="#dialog-body"
-            hx-push-url="false"
-          >
-            <button
-              type="submit"
-              id="review-{{ draft.what }}"
-              aria-haspopup="dialog"
-            >
-              Review
-            </button>
-          </form>
-          <form method="post" action="{{ draft.place }}/discard">
-            <button type="submit">Discard</button>
-          </form>
-        </div>
-        {% endif %} {% endfor %} {% if !frame.crumbs.is_empty() %}
+        <div id="drafts">{% include "drafts.html" %}</div>
+        {% if !frame.crumbs.is_empty() %}
         <ol class="path" aria-label="Path">
           {% for crumb in frame.crumbs %}
           <li><a href="{{ crumb.href }}">{{ crumb.label }}</a></li>
@@ -129,6 +115,7 @@
           <span>Tasks</span>
         </h2>
         <span id="panel-summary">{{ panel.summary }}</span>
+        {% include "attention.html" %}
         <span id="panel-failed" class="bad" role="status"></span>
         <span class="stream"
           >Updates: <span data-stream>as of page load</span></span
@@ -136,23 +123,10 @@
       </div>
       <div id="panel-body">
         {% include "task-list.html" %}
-        <div id="panel-history">
-          <p>
-            <span role="status"></span>
-            <a href="/history">Full history</a>
-          </p>
-          <table hidden>
-            <thead>
-              <tr>
-                <th>Time</th>
-                <th>Source</th>
-                <th>Unit or pool</th>
-                <th>Message</th>
-              </tr>
-            </thead>
-            <tbody></tbody>
-          </table>
-        </div>
+        <p>
+          <span id="panel-journal" role="status"></span>
+          <a href="/history">Full history</a>
+        </p>
       </div>
     </section>
     <div id="context-menu" class="popup" role="menu" hidden></div>

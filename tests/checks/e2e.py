@@ -154,7 +154,7 @@ op=dataset.destroy target=tank/media/scripted result=done
         counted={
             "op=dataset.compare dataset=tank/media/docs result=done": 2,
             "op=dataset.compare dataset=tank/media/scripted result=done": 2,
-            "op=dataset.restore result=done": 3,
+            "op=dataset.restore result=done": 4,
         },
     ),
     "keys": Expected(
@@ -163,6 +163,8 @@ zfs create -o encryption=on -o keyformat=passphrase -o keylocation=prompt -- tan
 zfs unload-key -- tank/media/private
 zfs load-key -- tank/media/private
 zfs change-key -o keyformat=passphrase -o keylocation=prompt -- tank/media/private
+zfs unload-key -- tank/media/private
+zfs load-key -- tank/media/private
 zfs unload-key -- tank/media/private
 zfs load-key -- tank/media/private
 zfs load-key -L file://validated -- tank/media/key-file
@@ -183,9 +185,11 @@ op=dataset.load-key dataset=tank/media/private result=key_partly_applied
             "op=dataset.load-key dataset=tank/media/private result=key_unchanged": 2
         },
     ),
-    # A refused, a stopped, an outdated and a completed copy, then a new compression.
+    # A refusal, a stop, two stale copies and a completed swap, then a new compression.
     "files": Expected(
         writes=lines("""
+zfs create -o canmount=noauto -o mountpoint=/run/zino/copy/JOB -o recordsize=1048576 -o casesensitivity=sensitive -o normalization=none -o utf8only=off -o acltype=posix -o compression=off -o quota=104857600 -- tank/media/library-new
+zfs destroy -r -- tank/media/library-new
 zfs create -o canmount=noauto -o mountpoint=/run/zino/copy/JOB -o recordsize=1048576 -o casesensitivity=sensitive -o normalization=none -o utf8only=off -o acltype=posix -o compression=off -o quota=104857600 -- tank/media/library-new
 zfs destroy -r -- tank/media/library-new
 zfs create -o canmount=noauto -o mountpoint=/run/zino/copy/JOB -o recordsize=1048576 -o casesensitivity=sensitive -o normalization=none -o utf8only=off -o acltype=posix -o compression=off -o quota=104857600 -- tank/media/library-new
@@ -205,6 +209,8 @@ zfs set -- compression=zstd tank/media/library
 > tank/media/library-new\tcompression\toff\tlocal
 > tank/media/library-new\tcanmount\tnoauto\tlocal
 > tank/media/library-new\tacltype\tposix\tlocal
+< tank/media/library-new\tmountpoint\t/run/zino/copy/JOB\tlocal
+> tank/media/library-new\tmountpoint\t/run/zino/copy/JOB\tlocal
 < tank/media/library-new\tmountpoint\t/run/zino/copy/JOB\tlocal
 > tank/media/library-new\tmountpoint\t/run/zino/copy/JOB\tlocal
 < tank/media/library-new\tmountpoint\t/run/zino/copy/JOB\tlocal
@@ -234,7 +240,10 @@ job dataset=tank/media/library result=done
 op=dataset.stop_job dataset=tank/media/library result=done
 op=dataset.set dataset=tank/media/library property=compression result=done
 """),
-        counted={"op=dataset.copy dataset=tank/media/library result=done": 4},
+        counted={
+            "op=dataset.copy dataset=tank/media/library result=done": 5,
+            "job dataset=tank/media/library result=stale": 2,
+        },
     ),
     # The three interrupted snapshots end inside a harness step; the browser checks them.
     "interruption": Expected(
@@ -306,6 +315,14 @@ person=carol op=dataset.snapshot dataset=tank/media targets=1 result=done
 """),
         helper_stops=2,
     ),
+    "settings": Expected(
+        logged=lines("""
+person=carol op=settings.save key=Theme result=done
+person=carol op=settings.save key=Theme result=settings_unreachable
+person=vera op=settings.save key=Theme result=done
+person=nohome op=settings.save key=Theme result=settings_unreachable
+"""),
+    ),
     "module": Expected(
         logged=lines("""
 zfs_sha256_impl=fastest->generic zfs_txg_timeout=5->15 zio_taskq_read=
@@ -322,6 +339,9 @@ zfs inherit -- org.debian:periodic-scrub tank
 zfs set -- org.debian:periodic-scrub=disable tank
 zfs inherit -- org.debian:periodic-scrub tank
 zfs set -- org.debian:periodic-scrub=disable tank
+zfs set -- org.debian:periodic-trim=disable tank
+zfs set -- org.debian:periodic-trim=enable tank
+zfs set -- org.debian:periodic-trim=disable tank
 """),
         properties=lines("""
 > tank\torg.debian:periodic-scrub\tdisable\tlocal
@@ -329,12 +349,52 @@ zfs set -- org.debian:periodic-scrub=disable tank
 > tank\torg.debian:periodic-scrub\tdisable\tlocal
 < tank\torg.debian:periodic-scrub\tdisable\tlocal
 > tank\torg.debian:periodic-scrub\tdisable\tlocal
+> tank\torg.debian:periodic-trim\tdisable\tlocal
+< tank\torg.debian:periodic-trim\tdisable\tlocal
+> tank\torg.debian:periodic-trim\tenable\tlocal
+< tank\torg.debian:periodic-trim\tenable\tlocal
+> tank\torg.debian:periodic-trim\tdisable\tlocal
 """),
         logged=lines("""
-op=schedules.timer pool=tank job=scrub wanted=every(monthly) result=done
-op=schedules.timer pool=tank job=scrub wanted=every(weekly) result=done
+op=schedules.timer pool=tank job=scrub wanted=at:*-*-01\\x2000:00:00 result=done
+op=schedules.timer pool=tank job=scrub wanted=at:Mon\\x20*-*-*\\x2000:00:00 result=done
+op=schedules.timer pool=tank job=scrub wanted=at:Sat\\x20*-*-*\\x2003:00:00 result=done
+op=schedules.timer pool=tank job=scrub wanted=at:Sun\\x20*-*-08..14\\x2000:24:00 result=done
 op=schedules.timer pool=tank job=scrub wanted=cron result=done
 op=schedules.timer pool=tank job=scrub wanted=off result=done
+op=schedules.timer pool=tank job=trim wanted=at:Sat\\x20*-*-*\\x2005:00:00 result=done
+op=schedules.timer pool=tank job=trim wanted=cron result=done
+op=schedules.timer pool=tank job=trim wanted=off result=done
+"""),
+        server_restarts=1,
+        helper_stops=2,
+    ),
+    "self-tests": Expected(
+        logged=lines(r"""
+op=schedules.self_tests pool=drives test=long wanted=at:*-*-15\x2000:00:00 result=done
+op=schedules.self_tests pool=drives test=short wanted=at:Mon\x20*-*-01..14,18..31\x2000:00:00 result=done
+op=schedules.self_tests pool=drives test=long wanted=at:*-*-20\x2005:00:00 result=done
+op=schedules.self_tests disk=ata-QEMU_HARDDISK_zino-ata test=short wanted=off result=done
+op=schedules.self_tests disk=ata-QEMU_HARDDISK_zino-ata test=long wanted=off result=done
+op=schedules.self_tests pool=many test=long wanted=at:*-*-15\x2000:00:00 result=schedule_refused
+op=schedules.self_tests pool=many test=long wanted=at:*-*-15\x2000:00:00 result=schedule_unfinished
+op=schedules.self_tests pool=many test=short wanted=at:*-*-08\x2004:00:00 result=done
+op=schedules.self_tests pool=many test=long wanted=at:*-*-22\x2004:00:00 result=done
+op=schedules.self_tests pool=many test=long wanted=at:*-*-23\x2004:00:00 result=done
+op=schedules.self_tests pool=many test=long wanted=off result=done
+op=schedules.self_tests pool=many test=short wanted=off result=done
+"""),
+        server_restarts=1,
+        helper_stops=2,
+    ),
+    "snapshots": Expected(
+        logged=lines("""
+op=schedules.snapshots dataset=tank/media keep=24h,1d result=schedule_refused
+op=schedules.snapshots dataset=tank/media keep=24h,1d result=done
+op=schedules.snapshots dataset=tank/media keep=12h,1d result=done
+op=schedules.snapshots dataset=tank/media keep=off result=done
+op=schedules.snapshots dataset=tank/media/photos keep=24h,2d result=done
+op=schedules.snapshots dataset=tank/media/photos keep=off result=done
 """),
         server_restarts=1,
         helper_stops=2,
@@ -346,17 +406,20 @@ zfs set -- acltype=posix tank/media/refused
 zfs set -- acltype=posix tank/media/photos
 zfs create -- tank/media/inbox
 zfs set -- acltype=posix tank/media/inbox
+zfs set -- acltype=posix tank/media/given
 """),
         properties=lines("""
 > tank/media/refused\tacltype\tposix\tlocal
 > tank/media/photos\tacltype\tposix\tlocal
 > tank/media/inbox\tacltype\tposix\tlocal
+> tank/media/given\tacltype\tposix\tlocal
 """),
         logged=lines("""
 op=dataset.create dataset=tank/media/refused type=filesystem result=done
 op=dataset.create dataset=tank/media/inbox type=filesystem result=done
 op=share.directory dataset=tank/media/refused result=done
 op=share.directory dataset=tank/media/inbox result=done
+op=share.directory dataset=tank/media/given result=done
 op=share.connections result=done
 op=share.directory dataset=tank/media/photos result=done
 op=share.accounts result=done

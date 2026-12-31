@@ -2,7 +2,7 @@
 //!
 //! Failures stay distinct from empty results (ADR 0012).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{File, Metadata};
 use std::future::Future;
 use std::io;
@@ -10,10 +10,10 @@ use std::os::fd::{AsRawFd, BorrowedFd};
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 use std::process::Stdio;
-use std::time::Duration;
+use std::time::{Duration, UNIX_EPOCH};
 
 use rustix::io::Errno;
-use rustix::process::{Pid, Resource, Rlimit, Signal};
+use rustix::process::{DumpableBehavior, Pid, Resource, Rlimit, Signal};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command;
 
@@ -21,9 +21,13 @@ use zino_core::acl::{self, Acl, Permissions};
 use zino_core::change::Owner;
 use zino_core::parameter::{self, ModuleFiles, Value};
 use zino_core::query::{self, JOURNAL_FIELDS, Query, Run, Runner};
-use zino_core::schedule;
+use zino_core::schedule::timer::{self, Own};
+use zino_core::schedule::{self, selftest, snapshots};
 use zino_core::share::{self, Files, NfsClient, NfsServer, NfsSettings, Servers};
 use zino_core::zpool::ReadError;
+
+use crate::metrics::Device;
+use crate::own::TimerFiles;
 
 pub const TIMEOUT: Duration = Duration::from_secs(10);
 pub const MAX_OUTPUT: usize = 4 << 20;
@@ -102,6 +106,8 @@ pub fn keep_out_of_core_dumps() {
     };
     // Lowering a limit is always allowed.
     let _ = rustix::process::setrlimit(Resource::Core, none);
+    // The limit does not hold for a program in `core_pattern`, such as systemd-coredump.
+    let _ = rustix::process::set_dumpable_behavior(DumpableBehavior::NotDumpable);
 }
 
 /// Runs the verified CLI queries as the current, unprivileged user (ADR 0004).
@@ -166,6 +172,25 @@ impl Runner for OpenZfs {
         read.await.unwrap_or_default()
     }
 
+    async fn self_tests(&self, paths: Vec<String>) -> selftest::Host {
+        let read = tokio::task::spawn_blocking(move || self_tests(paths));
+        read.await.unwrap_or_else(|_| selftest::Host::unread())
+    }
+
+    async fn snapshots(&self) -> snapshots::Host {
+        let read = tokio::task::spawn_blocking(|| {
+            let config = present_file(Path::new(snapshots::CONFIG));
+            let units = snapshots::UNITS.iter().filter_map(there);
+            snapshots::Host {
+                sanoid: Path::new(query::SANOID).exists(),
+                config: config.transpose(),
+                changed: written(Path::new(snapshots::CONFIG)),
+                units: units.collect(),
+            }
+        });
+        read.await.unwrap_or_else(|_| snapshots::Host::unread())
+    }
+
     async fn timer_used(&self, timer: String) -> Result<Option<u64>, ReadError> {
         let read = tokio::task::spawn_blocking(move || {
             let stamp = Path::new("/var/lib/systemd/timers").join(format!("stamp-{timer}"));
@@ -176,6 +201,15 @@ impl Runner for OpenZfs {
             }
         });
         read.await.unwrap_or(Err(ReadError::Unavailable))
+    }
+
+    async fn timer_file(&self, timer: String) -> Result<Own, ReadError> {
+        let read = tokio::task::spawn_blocking(move || {
+            let files = TimerFiles::open(Path::new(timer::DIRECTORY), 0);
+            files.and_then(|files| files.read(&timer))
+        });
+        let read = read.await.map_err(|_| ReadError::Unavailable)?;
+        read.map_err(unreadable)
     }
 
     async fn module_files(&self) -> ModuleFiles {
@@ -476,6 +510,73 @@ fn spawn_error(error: &io::Error) -> ReadError {
     }
 }
 
+/// A file that Zino may have written, if it is there. Blocking.
+fn present_file(path: &Path) -> Option<Result<String, ReadError>> {
+    match std::fs::symlink_metadata(path) {
+        Ok(found) if found.is_file() => Some(text(path)),
+        // Somebody's link or directory. Zino writes neither, so it counts as changed.
+        Ok(_) => Some(Ok(String::new())),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => Some(Err(unreadable(error))),
+    }
+}
+
+/// When a file was written, in seconds.
+fn written(path: &Path) -> Option<u64> {
+    let at = std::fs::metadata(path)
+        .and_then(|found| found.modified())
+        .ok()?;
+    Some(at.duration_since(UNIX_EPOCH).ok()?.as_secs())
+}
+
+fn there(unit: &selftest::UnitFile) -> Option<(&'static str, Result<String, ReadError>)> {
+    Some((unit.name, present_file(Path::new(unit.path))?))
+}
+
+/// Blocking.
+fn self_tests(paths: Vec<String>) -> selftest::Host {
+    let node = |path: String| Some((path.clone(), Device::find(&path)?.name));
+    selftest::Host {
+        units: selftest::UNITS.iter().flatten().filter_map(there).collect(),
+        enabled: entries(Path::new(selftest::ENABLED), |entry| {
+            let name = entry.file_name().into_string().ok()?;
+            (name.starts_with(selftest::PREFIX) && name.ends_with(".timer")).then_some(name)
+        }),
+        own: match TimerFiles::open(Path::new(timer::DIRECTORY), 0) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(BTreeMap::new()),
+            files => files
+                .and_then(|files| files.all(selftest::PREFIX))
+                .map_err(unreadable),
+        },
+        names: entries(Path::new(selftest::DISKS), |entry| {
+            let name = entry.file_name().into_string().ok()?;
+            let node = std::fs::canonicalize(entry.path()).ok()?;
+            let disk = Device::find(node.to_str()?)?;
+            // Not a partition.
+            (disk.node() == node.to_str()?).then_some((name, disk.name))
+        }),
+        nodes: paths.into_iter().filter_map(node).collect(),
+        smartctl: Path::new(SMARTCTL).exists(),
+    }
+}
+
+/// What `read` finds in a directory; nothing if it does not exist.
+fn entries<T, All: FromIterator<T>>(
+    directory: &Path,
+    read: impl Fn(std::fs::DirEntry) -> Option<T>,
+) -> Result<All, ReadError> {
+    let all = match std::fs::read_dir(directory) {
+        Ok(all) => all,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            return Ok(std::iter::empty().collect());
+        }
+        Err(error) => return Err(unreadable(error)),
+    };
+    let found = all.map(|entry| Ok(read(entry?)));
+    let found: io::Result<Vec<Option<T>>> = found.collect();
+    Ok(found.map_err(unreadable)?.into_iter().flatten().collect())
+}
+
 /// `smartctl` for one disk. Its exit status describes the disk, so every status is an answer.
 pub async fn smart(node: &str) -> Run {
     let args = zino_core::smart::args(node);
@@ -595,6 +696,23 @@ mod tests {
     use std::fs::Permissions;
     use std::os::fd::AsFd;
     use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn a_crash_leaves_no_memory_behind() {
+        keep_out_of_core_dumps();
+        assert_eq!(
+            rustix::process::getrlimit(Resource::Core).maximum,
+            Some(0),
+            "for a file"
+        );
+        let dumpable = rustix::process::dumpable_behavior().unwrap();
+        assert_eq!(dumpable, DumpableBehavior::NotDumpable, "for a program");
+        // The kernel gives these files to root now, but the process may still follow its own.
+        let here = File::open("/").unwrap();
+        let path = format!("/proc/self/fd/{}", here.as_raw_fd());
+        assert!(std::fs::read_dir(path).is_ok());
+        assert!(std::fs::read_to_string("/proc/self/mounts").is_ok());
+    }
 
     #[test]
     fn the_dataset_at_the_root_is_found_whatever_its_mountpoint_says() {

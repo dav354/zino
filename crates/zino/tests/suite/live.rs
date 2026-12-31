@@ -12,6 +12,7 @@ use tower::ServiceExt;
 
 use crate::common::router::{Pam, request, session, text};
 use crate::common::{Files, Recorder, guest, guest_metrics, journal, ok, report, stage};
+use zino_core::config::{TEXT_SIZES, THEMES};
 use zino_core::query::{Query, Run, Runner};
 use zino_core::task::{self, State};
 use zino_core::zpool::ReadError;
@@ -47,8 +48,9 @@ fn recorder(status: Run) -> Arc<Recorder> {
     Arc::new(recorder)
 }
 
-/// An open event stream, read one SSE message at a time.
-struct Stream(Body);
+/// An open event stream, read one SSE message at a time, and how often it said meanwhile that
+/// what needs attention changed.
+struct Stream(Body, usize);
 
 #[derive(Debug)]
 struct Message {
@@ -71,13 +73,12 @@ impl Stream {
         let reply = router.clone().oneshot(req).await.unwrap();
         assert_eq!(reply.status(), StatusCode::OK);
         assert_eq!(reply.headers()[header::CONTENT_TYPE], "text/event-stream");
-        Self(reply.into_body())
+        Self(reply.into_body(), 0)
     }
 
     /// The next message, `None` for a comment or the end of the stream.
     async fn next(&mut self) -> Option<Message> {
-        let frame = self.0.frame().await?.unwrap();
-        let text = String::from_utf8(frame.into_data().unwrap().to_vec()).unwrap();
+        let text = self.text().await?;
         if text.starts_with(':') {
             return None;
         }
@@ -93,8 +94,20 @@ impl Stream {
         })
     }
 
+    /// The next frame that is about tasks or keeps the connection alive.
+    async fn text(&mut self) -> Option<String> {
+        loop {
+            let frame = self.0.frame().await?.unwrap();
+            let text = String::from_utf8(frame.into_data().unwrap().to_vec()).unwrap();
+            match text.contains("event: attention\n") {
+                true => self.1 += 1,
+                false => return Some(text),
+            }
+        }
+    }
+
     async fn ended(&mut self) -> bool {
-        self.0.frame().await.is_none()
+        self.text().await.is_none()
     }
 }
 
@@ -204,6 +217,12 @@ async fn history_is_denied_without_the_journal_group() {
     let (status, page) = text(&router, "/history", Some(&cookie)).await;
     assert_eq!(status, StatusCode::OK);
     assert!(page.contains("systemd-journal group"));
+    let (_, list) = text(&router, "/tasks?events=read", Some(&cookie)).await;
+    assert!(list.contains("systemd-journal group"), "{list}");
+    assert!(
+        list.contains("No scrub, resilver or TRIM observed."),
+        "{list}"
+    );
     // Live tasks do not depend on the journal.
     let (_, tasks) = text(&router, "/api/v1/tasks", Some(&cookie)).await;
     assert!(tasks.contains("\"error\":null"));
@@ -417,6 +436,77 @@ async fn sampling_runs_only_while_someone_listens() {
     let stopped = statuses();
     tokio::time::sleep(live::IDLE * 3).await;
     assert_eq!(statuses(), stopped, "sampling stops without subscribers");
+}
+
+#[tokio::test(start_paused = true)]
+async fn one_count_of_what_needs_attention_serves_every_open_page() {
+    let recorder = recorder(stage("idle"));
+    let router = router(app(recorder.clone()));
+    let cookie = session(&router).await;
+    let bar = async |path: &str| {
+        let (_, page) = text(&router, path, Some(&cookie)).await;
+        let bar = page.split("id=\"panel-attention\"").nth(1).unwrap();
+        let bar = bar.split("</span").next().unwrap();
+        let link = bar.split_once("<a").map(|(_, link)| link);
+        link.map(|link| {
+            link.split('>')
+                .nth(1)
+                .unwrap()
+                .split('<')
+                .next()
+                .unwrap()
+                .to_owned()
+        })
+    };
+    // No page waits for the count, and without an open page nobody asks.
+    assert_eq!(bar("/host").await, None);
+    let readings = || {
+        let calls = recorder.calls();
+        calls
+            .iter()
+            .filter(|query| **query == Query::ScheduleUnits)
+            .count()
+    };
+    let before = readings();
+    let mut streams = Vec::new();
+    for _ in 0..3 {
+        streams.push(Stream::open(&router, Some(&cookie), None).await);
+    }
+    tokio::time::sleep(live::IDLE * 3).await;
+    assert_eq!(readings(), before + 1, "once for three pages");
+    let shown = bar("/pools/tank").await;
+    assert!(shown.is_some());
+    // The dashboard counts what it lists.
+    let (_, page) = text(&router, "/", Some(&cookie)).await;
+    let list = page.split("id=\"attention\"").nth(1).unwrap();
+    let listed = list
+        .split("</section")
+        .next()
+        .unwrap()
+        .matches("<li")
+        .count();
+    let counts = shown.clone().unwrap();
+    let counts = counts
+        .split(", ")
+        .map(|n| n.split(' ').next().unwrap().parse::<usize>().unwrap());
+    assert_eq!(counts.sum::<usize>(), listed, "{page}");
+    assert_eq!(bar("/pools/tank").await, shown);
+    // The first page heard of it once; the others may have come with it.
+    for (page, stream) in streams.iter_mut().enumerate() {
+        while stream
+            .text()
+            .await
+            .is_some_and(|text| !text.starts_with(':'))
+        {}
+        assert!(
+            stream.1 == 1 || page > 0 && stream.1 == 0,
+            "{page}: {}",
+            stream.1
+        );
+    }
+    drop(streams);
+    tokio::time::sleep(live::IDLE * 60).await;
+    assert_eq!(bar("/pools/tank").await, None, "too old to say");
 }
 
 #[tokio::test(start_paused = true)]
@@ -834,49 +924,17 @@ async fn the_metrics_stream_ends_with_the_session_and_does_not_extend_it() {
 }
 
 #[tokio::test]
-async fn theme_choices_match_the_script_and_the_stylesheet() {
+async fn every_theme_and_text_size_has_its_style() {
     let router = router(app(recorder(stage("idle"))));
-    let cookie = session(&router).await;
-    let (_, page) = text(&router, "/settings", Some(&cookie)).await;
-    let (status, script) = text(&router, "/static/display.js", None).await;
-    assert_eq!(status, StatusCode::OK);
-    let select = page
-        .split(r#"data-display="theme""#)
-        .nth(1)
-        .unwrap()
-        .split("</select>")
-        .next()
-        .unwrap();
-    let options: Vec<_> = select
-        .split(r#"<option value=""#)
-        .skip(1)
-        .map(|o| o.split('"').next().unwrap())
-        .collect();
-    let allowed = script
-        .split("theme: [")
-        .nth(1)
-        .unwrap()
-        .split(']')
-        .next()
-        .unwrap();
-    let allowed: Vec<_> = allowed
-        .split(',')
-        .map(|s| s.trim().trim_matches('"'))
-        .filter(|s| !s.is_empty())
-        .collect();
-    assert_eq!(options, allowed);
-    assert_eq!(options.len(), 17);
     let (_, stylesheet) = text(&router, "/static/tokens.css", None).await;
-    for theme in &options[3..] {
-        assert!(
-            stylesheet.contains(&format!(r#":root[data-theme="{theme}"] {{"#)),
-            "{theme}"
-        );
+    for (theme, _) in &THEMES[1..] {
+        let rule = format!(r#":root[data-theme="{theme}"] {{"#);
+        assert!(stylesheet.contains(&rule), "{theme}");
     }
-    // The login page gets the same appearance without the controls.
-    let (_, login) = text(&router, "/login", None).await;
-    assert!(login.contains(r#"<script src="/static/display.js"></script>"#));
-    assert!(!login.contains(r#"id="display-controls""#));
+    for (size, _) in &TEXT_SIZES[1..] {
+        let rule = format!(r#":root[data-text-size="{size}"] {{"#);
+        assert!(stylesheet.contains(&rule), "{size}");
+    }
 }
 
 #[tokio::test(start_paused = true)]

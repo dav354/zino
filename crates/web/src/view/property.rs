@@ -72,8 +72,6 @@ struct PropertyPage<'a> {
     existing: Option<&'static str>,
     apply_existing: bool,
     others: Vec<Field>,
-    /// Whether the further properties are the point of the form.
-    open: bool,
     problem: Option<Problem>,
 }
 
@@ -118,7 +116,7 @@ fn focused(
         Some(PropertyAction::Set(value)) => value.clone(),
         _ => input.unused.clone().unwrap_or_else(|| now.value.clone()),
     };
-    let options = field::options(setting, largest);
+    let options = field::options(setting);
     let (value, choices) = match options.is_empty() {
         true => (display(setting, &value), Vec::new()),
         false => (value.clone(), listed(&value, options)),
@@ -149,6 +147,7 @@ fn focused(
         field: Field {
             value,
             choices,
+            suggestions: field::suggestions(setting, largest),
             hint: field::hint(setting),
             ..Field::new("value")
         },
@@ -167,9 +166,14 @@ fn other(
     let dataset = input.dataset.as_str();
     let value = input.others.get(&setting).cloned().unwrap_or_default();
     let keep = format!("No change, {}", display(setting, &now.value));
-    let options = field::options(setting, largest);
+    let options = field::options(setting);
     let (choices, placeholder) = if options.is_empty() {
-        (Vec::new(), keep)
+        // The list of the others names what the parent has; here only the word is left.
+        let inherit = match setting.inheritable() {
+            true => format!("{keep}; or {INHERIT}"),
+            false => keep,
+        };
+        (Vec::new(), inherit)
     } else {
         let inherit = inherit_label(settable, dataset, setting);
         let options = [(INHERIT.to_owned(), inherit)].into_iter().chain(options);
@@ -184,6 +188,7 @@ fn other(
             false => value,
         },
         choices,
+        suggestions: field::suggestions(setting, largest),
         placeholder,
         hint: field::hint(setting),
         ..Field::new(setting.name())
@@ -262,7 +267,10 @@ pub(crate) fn property(
     problem: Option<Problem>,
 ) -> Response {
     let largest = largest_recordsize(found, &input.dataset);
-    let others: Vec<_> = all_settings()
+    // The form of one property lists others only if they came with it, so that none gets lost.
+    let several = input.focused.is_none() || !input.others.is_empty();
+    let others = all_settings()
+        .filter(|_| several)
         .filter(|setting| Some(*setting) != input.focused)
         .filter_map(|setting| other(settable, values, input, setting, largest))
         .collect();
@@ -279,7 +287,6 @@ pub(crate) fn property(
             .focused
             .and_then(|setting| existing(found, &input.dataset, setting)),
         apply_existing: input.existing,
-        open: focused.is_none() || !input.others.is_empty(),
         focused,
         others,
         problem,

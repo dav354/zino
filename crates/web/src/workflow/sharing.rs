@@ -18,16 +18,39 @@ use zino_core::share::{Export, SmbShare, key};
 use zino_helper::{self as helper, Payload};
 
 /// What someone wants beyond the filesystem. The paths are empty until it has one.
-#[derive(Default, Clone)]
+#[derive(Clone)]
 pub(crate) struct Wishes {
     pub(crate) permissions: Option<Permissions>,
     pub(crate) smb: Option<SmbShare>,
     pub(crate) nfs: Option<Export>,
+    /// Whether the directory lets in whom the SMB share names.
+    pub(crate) grant: bool,
     /// As the form sent them, to return to it.
     pub(crate) fields: BTreeMap<String, String>,
 }
 
+impl Default for Wishes {
+    fn default() -> Self {
+        Self {
+            permissions: None,
+            smb: None,
+            nfs: None,
+            // A new form offers it.
+            grant: true,
+            fields: BTreeMap::new(),
+        }
+    }
+}
+
 impl Wishes {
+    /// The wished permissions, with what the SMB share needs.
+    pub(crate) fn top(&self, accounts: &Accounts) -> Permissions {
+        let top = self.permissions.clone().unwrap_or_else(fresh);
+        let share = self.smb.as_ref().filter(|_| self.grant);
+        let more = share.and_then(|share| accounts.letting_in(share, &top));
+        more.unwrap_or(top)
+    }
+
     pub(crate) fn shares(&self) -> bool {
         self.smb.is_some() || self.nfs.is_some()
     }
@@ -70,14 +93,12 @@ pub(crate) async fn plan(
         )
     })?;
     let host = host.with(create, &path);
-    let directory = match &wishes.permissions {
-        Some(after) if *after != fresh() => {
-            Some(directory(runner, create, &path, after.clone()).await?)
-        }
+    let directory = match wishes.top(&Accounts::read(runner).await) {
+        after if after != fresh() => Some(directory(runner, create, &path, after).await?),
         _ => None,
     };
     let shares = match wishes.shares() {
-        true => Some(host.review(wanted(&host, &path, wishes)?)?),
+        true => Some(host.review(wanted(&host, &path, wishes)?, Vec::new())?),
         false => None,
     };
     let further = Further { directory, shares };

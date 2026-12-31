@@ -1,0 +1,13 @@
+# Written by Zino. It does not touch this file after a change by hand.
+[Unit]
+Description=Weekly short self-test of disk %I
+Documentation=man:smartctl(8)
+
+[Timer]
+# Not while a long test may run: a disk does only one at a time.
+OnCalendar=Mon *-*-01..14,18..31
+RandomizedDelaySec=1h
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -235,9 +235,13 @@ fn journal(lines: impl IntoIterator<Item = Value>) -> Run {
 pub(super) fn zed_history() -> Run {
     journal(
         [
-            (1_797_460_001_u64, "scrub_start", "demo-backup", 12),
+            (1_794_900_000_u64, "scrub_start", "demo-media", 8),
+            (1_794_919_000, "scrub_finish", "demo-media", 9),
+            (1_797_460_001, "scrub_start", "demo-backup", 12),
             (1_797_480_000, "scrub_finish", "demo-backup", 13),
             (1_797_550_000, "scrub_start", "demo-media", 14),
+            (1_797_553_600, "scrub_paused", "demo-media", 15),
+            (1_797_557_200, "scrub_resume", "demo-media", 16),
         ]
         .map(|(time, class, pool, eid)| {
             json!({

@@ -1,0 +1,18 @@
+{% if value.change %}
+<td class="actions">
+  <a
+    class="button"
+    id="{{ value.id }}-edit"
+    href="{{ value.href() }}"
+    aria-label="Edit {{ value.label }}"
+    data-edit
+    hx-boost="true"
+    hx-target="#{{ value.id }}"
+    hx-swap="outerHTML"
+    hx-push-url="false"
+    >Edit</a
+  >
+</td>
+{% else %}
+<td></td>
+{% endif %}

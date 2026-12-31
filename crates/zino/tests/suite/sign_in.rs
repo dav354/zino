@@ -7,7 +7,7 @@ use axum::Router;
 use axum::http::StatusCode;
 use serde_json::json;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::UnixStream;
+use tokio::net::{TcpListener, TcpStream, UnixStream};
 use tokio::time::Instant;
 
 use crate::common::guest;
@@ -19,6 +19,7 @@ use zino_core::accounts::{Person, Role};
 use zino_core::query::Query;
 use zino_core::reason::Reason;
 use zino_helper::{self as helper, Grants, Listen, Request, Response, SignInRequest};
+use zino_web::server::{self, CONNECTIONS};
 
 fn lab(root: Fake, listen: impl FnOnce(Listen) -> Listen) -> Lab {
     Lab::start(guest(), root, |default| {
@@ -120,6 +121,60 @@ async fn one_attempt_at_a_time_holds_up_nothing_else() {
 
     assert!(first.await.unwrap().unwrap().result.is_ok());
     assert!(verdict(&lab, "vera", "correct").await.is_ok());
+}
+
+/// Waiting sign-ins must not take the connections of those who are signed in.
+#[tokio::test]
+async fn a_flood_of_sign_ins_leaves_room_for_those_who_are_signed_in() {
+    let mut fake = root();
+    fake.verify_time = Duration::from_secs(60);
+    let lab = lab(fake, |listen| listen);
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let serving = server::serve(listener, lab.router.clone(), std::future::pending());
+    tokio::spawn(serving);
+    let send = async |request: String| {
+        let mut client = TcpStream::connect(address).await.unwrap();
+        client.write_all(request.as_bytes()).await.unwrap();
+        client
+    };
+    let form = "user=ada&password=correct";
+    let sign_in = format!(
+        "POST /login HTTP/1.1\r\nHost: 127.0.0.1:8080\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: {}\r\n\r\n{form}",
+        form.len()
+    );
+    // One is checked and four wait, so the others are answered at once.
+    let mut waiting = Vec::new();
+    for _ in 0..CONNECTIONS {
+        waiting.push(send(sign_in.clone()).await);
+    }
+    let answers = async {
+        let mut busy = 0;
+        for client in &mut waiting {
+            let mut answer = String::new();
+            // Ends only if the server closes the connection.
+            let whole = client.read_to_string(&mut answer);
+            if tokio::time::timeout(Duration::from_millis(500), whole)
+                .await
+                .is_ok()
+            {
+                assert!(answer.starts_with("HTTP/1.1 429 "), "{answer}");
+                assert!(answer.contains("Another sign-in is still being checked"));
+                busy += 1;
+            }
+        }
+        busy
+    };
+    assert_eq!(answers.await, CONNECTIONS - 5);
+    let page = "GET /login HTTP/1.1\r\nHost: 127.0.0.1:8080\r\nConnection: close\r\n\r\n";
+    let mut answer = String::new();
+    let mut client = send(page.into()).await;
+    let whole = client.read_to_string(&mut answer);
+    let read = tokio::time::timeout(Duration::from_secs(5), whole).await;
+    assert!(
+        read.is_ok() && answer.starts_with("HTTP/1.1 200 "),
+        "{answer}"
+    );
 }
 
 /// Someone who runs `serve` themselves must not try the passwords of others through it.
@@ -281,7 +336,10 @@ const PAGES: &[&str] = &[
     "/shares",
     "/shares/nfs",
     "/accounts",
+    "/schedules",
+    "/host",
     "/history",
+    "/schedules",
     "/tasks",
     "/pools/demo-media",
     "/datasets/demo-media",
@@ -292,22 +350,31 @@ const PAGES: &[&str] = &[
     "/snapshots/demo-media/photos@daily",
 ];
 
+/// Where a person changes the settings of Zino that count only for them.
+const OWN: [&str; 2] = ["/settings/change", "/host/favorite"];
+
 /// Every link and form that leads to a change.
 fn controls(page: &str) -> Vec<&str> {
     let starts = [
         r#" action=""#,
         r#"href="/changes/"#,
-        r#"href="/shares/nfs-settings"#,
+        r#"href="/shares/nfs/change"#,
         r#"href="/shares/export"#,
         r#"href="/shares/smb"#,
+        r#"href="/shares/add"#,
+        r#"href="/host/change"#,
         r#"href="/shares/directory"#,
         r#"href="/accounts/change"#,
         r#"href="/schedules/timer"#,
+        r#"href="/schedules/self-tests"#,
     ];
     let found = starts.iter().flat_map(|start| page.match_indices(start));
     found
         .map(|(at, _)| page[at..].split('>').next().unwrap())
         .filter(|control| !control.starts_with(r#" action="/logout""#))
+        .filter(|control| !control.contains(r#"role="search""#))
+        // How Zino looks is up to each person.
+        .filter(|control| !OWN.iter().any(|uri| control.contains(uri)))
         .collect()
 }
 
@@ -362,8 +429,9 @@ async fn every_route_that_changes_something_refuses_a_viewer() {
     let vera = session_of(&service.router, "vera").await;
     let mut refused = 0;
     for uri in routes("post") {
-        // These change only the own session.
-        if ["/login", "/logout", "/api/v1/keepalive"].contains(&uri.as_str()) {
+        // These change only the own session or the own settings.
+        let session = ["/login", "/logout", "/api/v1/keepalive"];
+        if session.contains(&uri.as_str()) || OWN.contains(&uri.as_str()) {
             continue;
         }
         for body in ["", "plan=x", "dataset=demo-media%2Fphotos&name=forged"] {
@@ -379,11 +447,14 @@ async fn every_route_that_changes_something_refuses_a_viewer() {
     // The forms before them too.
     for uri in [
         "/host/change?name=zfs_txg_timeout",
-        "/host/arc",
+        "/host/change?name=zfs_arc_max&arc=on",
         "/schedules/timer?pool=demo-media&work=scrub",
+        "/schedules/self-tests?pool=demo-media&work=short",
+        "/schedules/self-tests?disk=ata-X&work=long",
+        "/schedules/self-tests?work=long",
         "/changes/create?dataset=demo-media",
         "/changes/property?dataset=demo-media&property=atime",
-        "/shares/nfs-settings",
+        "/shares/nfs/change?name=threads",
         "/accounts/change?action=create_account",
     ] {
         let (status, _) = text(&service.router, uri, Some(&vera)).await;
@@ -474,7 +545,11 @@ async fn a_service_names_its_unit_and_the_file_of_its_options() {
     let lab = lab(root(), |listen| listen);
     let cookie = session_of(&lab.router, "ada").await;
     let (_, page) = text(&lab.router, "/datasets/tank/media", Some(&cookie)).await;
-    assert!(page.contains("HELPER_OPTIONS in /etc/default/zino needs `--datasets tank/media`"));
+    assert!(
+        page.contains(
+            "HELPER_OPTIONS in /etc/default/zino needs <code>--datasets tank/media</code>"
+        )
+    );
     assert!(page.contains("systemctl restart zino-helper"));
     let (_, accounts) = text(&lab.router, "/accounts", Some(&cookie)).await;
     assert!(!page.contains("sudo zino") && !accounts.contains("sudo zino"));

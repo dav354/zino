@@ -2,8 +2,10 @@
 //!
 //! See ADR 0049 for who may sign in.
 
-use std::ffi::{CStr, CString, c_char, c_int};
+use std::ffi::{CStr, CString, OsStr, c_char, c_int};
 use std::mem::MaybeUninit;
+use std::os::unix::ffi::OsStrExt;
+use std::path::PathBuf;
 use std::ptr;
 
 use zino_core::accounts::Role;
@@ -35,7 +37,8 @@ pub enum AccountError {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Entry {
     pub account: Account,
-    group: u32,
+    pub group: u32,
+    pub home: PathBuf,
     shell: String,
 }
 
@@ -94,14 +97,20 @@ impl Entry {
         }
         let groups = self.groups()?;
         let member = |name| group(name).is_some_and(|gid| groups.contains(&gid));
-        if member(ADMINISTRATORS) {
+        self.role_of_member(member(ADMINISTRATORS), member(VIEWERS))
+    }
+
+    /// Without a login shell, `sudo` is of no use on the host, so it is none here either.
+    fn role_of_member(&self, administrator: bool, viewer: bool) -> Option<Role> {
+        if administrator && !self.is_service() {
             Some(Role::Administrator)
         } else {
-            member(VIEWERS).then_some(Role::Viewer)
+            viewer.then_some(Role::Viewer)
         }
     }
 
-    fn groups(&self) -> Option<Vec<u32>> {
+    /// Every group of the account, also those of a directory service.
+    pub fn groups(&self) -> Option<Vec<u32>> {
         let name = CString::new(self.account.name.as_str()).ok()?;
         let mut groups = vec![0; 64];
         loop {
@@ -156,10 +165,11 @@ fn lookup(
     call: impl Fn(*mut libc::passwd, *mut c_char, usize, Found<libc::passwd>) -> c_int,
 ) -> Option<Entry> {
     reentrant(call, |entry| {
-        // SAFETY: both are NUL-terminated strings in the buffer, which is still alive here.
-        let (name, shell) = unsafe {
+        // SAFETY: all are NUL-terminated strings in the buffer, which is still alive here.
+        let (name, home, shell) = unsafe {
             (
                 CStr::from_ptr(entry.pw_name),
+                CStr::from_ptr(entry.pw_dir),
                 CStr::from_ptr(entry.pw_shell),
             )
         };
@@ -170,6 +180,7 @@ fn lookup(
                 name: name.to_owned(),
             },
             group: entry.pw_gid,
+            home: PathBuf::from(OsStr::from_bytes(home.to_bytes())),
             shell: shell.to_string_lossy().into_owned(),
         })
     })
@@ -207,6 +218,35 @@ mod tests {
         }
     }
 
+    fn with_shell(shell: &str) -> Entry {
+        Entry {
+            account: Account {
+                uid: 7,
+                name: "zino".into(),
+            },
+            group: 7,
+            home: PathBuf::new(),
+            shell: shell.into(),
+        }
+    }
+
+    #[test]
+    fn an_account_without_a_login_shell_never_administers() {
+        let (administrator, viewer) = (Some(Role::Administrator), Some(Role::Viewer));
+        for (shell, sudo, viewers, role) in [
+            ("/bin/bash", true, false, administrator),
+            ("/bin/bash", true, true, administrator),
+            ("/bin/bash", false, true, viewer),
+            ("/bin/bash", false, false, None),
+            ("/usr/sbin/nologin", true, false, None),
+            ("/bin/false", true, true, viewer),
+            ("/usr/sbin/nologin", false, true, viewer),
+        ] {
+            let found = with_shell(shell).role_of_member(sudo, viewers);
+            assert_eq!(found, role, "{shell} {sudo} {viewers}");
+        }
+    }
+
     #[test]
     fn an_account_without_a_login_shell_runs_a_service() {
         for (shell, service) in [
@@ -217,15 +257,7 @@ mod tests {
             // An empty shell means /bin/sh.
             ("", false),
         ] {
-            let entry = Entry {
-                account: Account {
-                    uid: 7,
-                    name: "zino".into(),
-                },
-                group: 7,
-                shell: shell.into(),
-            };
-            assert_eq!(entry.is_service(), service, "{shell:?}");
+            assert_eq!(with_shell(shell).is_service(), service, "{shell:?}");
         }
     }
 

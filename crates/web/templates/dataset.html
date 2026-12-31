@@ -9,7 +9,7 @@
 </div>
 <div data-access="{{ changes.allowed }}">
   {% if !changes.allowed %}
-  <p class="hint">{{ changes.note }}</p>
+  <p class="hint">{{ crate::view::coded(&changes.note) }}</p>
   {% endif %}
 </div>
 <nav class="tabs" aria-label="Dataset" hx-boost="true">
@@ -38,14 +38,14 @@
   <button type="submit" aria-haspopup="dialog">Stop</button>
 </form>
 {% endif %} {% if let Some(note) = note %}
-<p role="alert">{{ note }}</p>
+<p role="alert">{{ crate::view::coded(&note) }}</p>
 {% endif %} {% match tab %} {% when Tab::Overview %} {% if let Some(note) =
 properties_note %}
-<p role="alert">{{ note }}</p>
+<p role="alert">{{ crate::view::coded(&note) }}</p>
 {% endif %} {% if let Some(note) = settable_note %}
-<p role="alert">{{ note }}</p>
+<p role="alert">{{ crate::view::coded(&note) }}</p>
 {% endif %} {% if let Some(note) = dependencies_note %}
-<p role="alert">{{ note }}</p>
+<p role="alert">{{ crate::view::coded(&note) }}</p>
 {% endif %}
 <figure class="space">
   <figcaption>
@@ -70,18 +70,21 @@ properties_note %}
 <div class="split">
   <section>
     <h2>Properties</h2>
-    <dl class="facts" data-dataset="{{ name }}" data-guid="{{ guid }}">
+    <dl data-dataset="{{ name }}" data-guid="{{ guid }}">
       <dt>Type</dt>
       <dd>{{ kind }}</dd>
       <dt>GUID</dt>
       <dd>{{ guid }}</dd>
     </dl>
-    <table data-sortable data-section="properties">
+    <table data-sortable class="named" data-section="properties">
       <thead>
         <tr>
           <th>Property</th>
           <th>Value</th>
           <th>Source</th>
+          {% if editable %}
+          <th data-unsorted><span class="visually-hidden">Actions</span></th>
+          {% endif %}
         </tr>
       </thead>
       <tbody>
@@ -97,9 +100,9 @@ properties_note %}
   </section>
 </div>
 {% when Tab::Snapshots %} {% if let Some(note) = dependencies_note %}
-<p role="alert">{{ note }}</p>
+<p role="alert">{{ crate::view::coded(&note) }}</p>
 {% endif %} {% match snapshots %} {% when Err with (note) %}
-<p role="alert">{{ note }}</p>
+<p role="alert">{{ crate::view::coded(&note) }}</p>
 {% when Ok with (rows) %} {% if rows.is_empty() %}
 <p>No snapshots on this dataset.</p>
 {% else %}
@@ -172,7 +175,7 @@ properties_note %}
 {% if let Some(permissions) = permissions %}
 <h2>Permissions of the top directory</h2>
 {% match permissions %} {% when Err with (note) %}
-<p role="alert">{{ note }}</p>
+<p role="alert">{{ crate::view::coded(&note) }}</p>
 {% when Ok with (rows) %}
 <table data-section="permissions">
   <thead>
@@ -193,5 +196,6 @@ properties_note %}
     {% endfor %}
   </tbody>
 </table>
-{% endmatch %} {% endif %} {% when Tab::Schedules %} {{ schedules|safe }} {%
-endmatch %} {% endblock %}
+{% endmatch %} {% endif %} {% when Tab::Schedules %} {% if !add.is_empty() %} {%
+include "add-schedule.html" %} {% endif %} {{ schedules|safe }} {% endmatch %}
+{% endblock %}

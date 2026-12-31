@@ -14,7 +14,7 @@ use tokio::sync::OwnedMutexGuard;
 
 use super::{App, Verifier, Visit, cookie_name, shape, token, unauthenticated};
 use crate::messages::Start;
-use crate::view::{expired, page};
+use crate::view::{Look, expired, page};
 use zino_core::accounts::{Person, Role};
 use zino_core::change::Passphrase;
 use zino_core::query::Runner;
@@ -30,9 +30,14 @@ struct LoginPage<'a> {
     /// Whether accounts other than the own one can sign in.
     service: bool,
     error: Option<&'a str>,
+    look: Look,
 }
 
-fn show<R, V>(app: &App<R, V>, status: StatusCode, error: Option<&str>) -> Response {
+fn show<R: Runner, V: Verifier>(
+    app: &App<R, V>,
+    status: StatusCode,
+    error: Option<&str>,
+) -> Response {
     page(
         status,
         &LoginPage {
@@ -40,6 +45,7 @@ fn show<R, V>(app: &App<R, V>, status: StatusCode, error: Option<&str>) -> Respo
             read_only: app.writes.get().is_none(),
             service: app.sign_in.get().is_some(),
             error,
+            look: app.look_of_nobody(),
         },
     )
 }
@@ -54,6 +60,8 @@ pub(super) async fn login_page<R: Runner, V: Verifier>(
     show(&app, StatusCode::OK, None)
 }
 
+/// How many sign-ins wait. More could take the connections of those who are signed in.
+pub(super) const WAITING: usize = 4;
 /// How long a sign-in waits for the one before it.
 const QUEUE: Duration = Duration::from_secs(10);
 /// How long PAM may take; its modules can ask other hosts.
@@ -92,7 +100,8 @@ pub(super) async fn login<R: Runner, V: Verifier>(
             let error = format!(
                 "Another sign-in is still being checked. Try again, or {restart} if this stays."
             );
-            return show(&app, StatusCode::TOO_MANY_REQUESTS, Some(&error));
+            let page = show(&app, StatusCode::TOO_MANY_REQUESTS, Some(&error));
+            return ([(header::CONNECTION, "close")], page).into_response();
         }
         Err(Denied::Unavailable(why)) => {
             eprintln!("login: {why}");
@@ -124,8 +133,10 @@ async fn verdict<R: Runner, V: Verifier>(
     app: &Arc<App<R, V>>,
     form: LoginForm,
 ) -> Result<Person, Denied> {
+    let place = app.waiting.try_acquire().map_err(|_| Denied::Busy)?;
     let turn = tokio::time::timeout(QUEUE, app.signing_in.clone().lock_owned());
     let checking = turn.await.map_err(|_| Denied::Busy)?;
+    drop(place);
     let check = match app.sign_in.get() {
         Some(socket) => tokio::spawn(ask(checking, socket.clone(), form)),
         None => {
@@ -244,7 +255,7 @@ impl<R: Runner, V: Verifier> axum::extract::FromRequestParts<Arc<App<R, V>>> for
         let shape = shape(&parts.headers);
         let token = token(&parts.headers, app.port)
             .and_then(|token| Some((token, app.visit(&parts.headers)?)));
-        let (token, visit) = token.ok_or_else(|| expired(shape))?;
+        let (token, visit) = token.ok_or_else(|| expired(shape, app.look_of_nobody()))?;
         visit
             .may_change()
             .map_err(|note| (StatusCode::FORBIDDEN, format!("{note}\n")).into_response())?;

@@ -7,17 +7,34 @@ use crate::messages::source;
 use zino_core::change::PropertyAction as Action;
 use zino_core::change::{PropertyChange, Row, Setting, in_subtree};
 use zino_core::dataset::{self};
-use zino_core::format::{self, iec};
+use zino_core::format::{self, iec, size_bytes};
 use zino_core::query::{Query, Runner};
 use zino_core::zpool::ReadError;
 
+/// What fits instead of a size that is no record size.
+fn nearest(setting: Setting, value: &str) -> Option<String> {
+    let bytes = size_bytes(value).filter(|_| setting == Setting::Recordsize)?;
+    let fits = |n: &u64| setting.canonical(&n.to_string()).is_some();
+    let sizes = (0..u64::BITS).map(|power| 1 << power).filter(fits);
+    let below = sizes.clone().take_while(|n| *n < bytes).last();
+    let near = [below, sizes.clone().find(|n| *n > bytes)];
+    let near: Vec<_> = near.into_iter().flatten().map(format::size).collect();
+    Some(format!(
+        "The record size must be a power of two. Nearest to {value}: {}.",
+        near.join(" and ")
+    ))
+}
+
 /// Why `value` cannot be planned, with what the property takes.
 pub(crate) fn unsupported(setting: Setting, value: &str) -> String {
+    if let Some(text) = nearest(setting, value) {
+        return text;
+    }
     let takes = match setting {
         Setting::Compression => "off, on, lz4 or zstd",
         Setting::Atime => "on or off",
         Setting::Sync => "standard, always or disabled",
-        Setting::Recordsize => "a power of two from 512 to 1M",
+        Setting::Recordsize => "a power of two such as 16K, 128K or 1M",
         _ => "a whole number of bytes, a size such as 500G or 1.5T, or none",
     };
     format!(
@@ -287,5 +304,20 @@ pub(super) fn property_meaning(plan: &PropertyChange) -> String {
             format!("{effect} none removes it; OpenZFS then reports a local value of 0.")
         }
         _ => effect.into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_wrong_record_size_names_the_nearest() {
+        let text = |value| unsupported(Setting::Recordsize, value);
+        assert!(text("100K").ends_with("Nearest to 100K: 64K and 128K."));
+        assert!(text("0").ends_with("Nearest to 0: 512."));
+        assert!(text("1T").ends_with("Nearest to 1T: 16M."));
+        assert!(text("big").contains("a power of two such as"));
+        assert!(unsupported(Setting::Quota, "x").contains("500G"));
     }
 }

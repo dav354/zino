@@ -184,3 +184,12 @@ A missing number was merged into another record: 0020 into 0037, 0027 into 0045,
 | [0049](docs/decisions/0049-service-account-and-grants.md)      | Accepted | Helper verifies Linux accounts, grants in one file      |
 | [0050](docs/decisions/0050-loopback-listener.md)               | Accepted | Loopback port from systemd, HTTPS by a proxy            |
 | [0051](docs/decisions/0051-module-parameters.md)               | Accepted | Module parameters and the boot image                    |
+| [0052](docs/decisions/0052-configuration-files.md)             | Accepted | Settings of Zino in two TOML files                      |
+| [0053](docs/decisions/0053-history-in-the-journal.md)          | Accepted | History in the system journal                           |
+| [0054](docs/decisions/0054-notifications.md)                   | Accepted | Notifications through Apprise and webhooks              |
+| [0055](docs/decisions/0055-pool-upgrade-grant.md)              | Accepted | Grant for upgrading a pool                              |
+| [0056](docs/decisions/0056-host-control-grants.md)             | Accepted | Grants for services, power, clock and name              |
+| [0057](docs/decisions/0057-foreground-socket.md)               | Accepted | Unix socket for a run by hand                           |
+| [0058](docs/decisions/0058-native-error-text.md)               | Accepted | Error text of failed commands                           |
+| [0059](docs/decisions/0059-setup-and-configurator.md)          | Accepted | One schema for setup and configurator                   |
+| [0060](docs/decisions/0060-automation-tokens.md)               | Accepted | Tokens of limited scope and the write API               |

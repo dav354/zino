@@ -45,8 +45,18 @@ Zino SHALL collect changes of parameters in a draft and apply them after one rev
 
 #### Scenario: A limit that the running module ignores
 
-- **WHEN** the ARC maximum is below 64 MiB, below the minimum or above the memory of the host
-- **THEN** the form and the review warn that ZFS ignores it while it runs, claim nothing about a restart that was not measured, and it can be applied
+- **WHEN** the ARC maximum is below 64 MiB, not above the minimum or not below the memory of the host, or the ARC minimum is below 32 MiB or above the maximum
+- **THEN** the review warns that ZFS ignores it while it runs, claim nothing about a restart that was not measured, and it can be applied
+
+#### Scenario: A limit that only runs or is only saved
+
+- **WHEN** the operator saves an ARC limit as its field shows it, and it is not both running and saved
+- **THEN** it goes into the draft, and nothing says that the host already has it
+
+#### Scenario: One change leaves the draft
+
+- **WHEN** the operator removes one change from the draft
+- **THEN** the others stay, also if the module no longer has that parameter
 
 #### Scenario: Reset
 

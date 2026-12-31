@@ -400,6 +400,11 @@ impl Hub {
         let _ = self.events.send(event);
     }
 
+    /// What needs attention changed. The task list says how.
+    pub(crate) fn attention(&self) {
+        self.publish(&mut self.lock(), "attention", json!({}));
+    }
+
     /// `<epoch>-<seq>`, the SSE event ID.
     pub fn id(&self, seq: u64) -> String {
         format!("{}-{seq}", self.epoch)

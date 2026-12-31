@@ -1,18 +1,19 @@
 {% extends "layout.html" %} {% block main %}
 <div class="head">
   <h1>Shares</h1>
-  {% if restart %}
+  {% if add %}
+  <a
+    class="button"
+    id="action-add-share"
+    href="/shares/add"
+    aria-haspopup="dialog"
+    hx-boost="true"
+    hx-target="#dialog-body"
+    hx-push-url="false"
+    >Add share</a
+  >
+  {% endif %} {% if restart %}
   <div class="toolbar" role="group" aria-label="NFS server">
-    <a
-      class="button"
-      id="action-nfs-settings"
-      href="/shares/nfs-settings"
-      aria-haspopup="dialog"
-      hx-boost="true"
-      hx-target="#dialog-body"
-      hx-push-url="false"
-      >NFS server settings</a
-    >
     <form
       method="post"
       action="/shares/restart-nfs"
@@ -36,6 +37,6 @@
   hx-select="#nfs-server"
   hx-swap="outerHTML"
 >
-  <a href="/shares/nfs">Clients of the NFS server</a>
+  <a href="/shares/nfs">Clients and settings of the NFS server</a>
 </section>
 {% endif %} {% endblock %}

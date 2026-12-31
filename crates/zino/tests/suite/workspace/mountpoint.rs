@@ -57,7 +57,7 @@ async fn a_filesystem_moves_and_inherits_again() {
     let (status, done) = site.confirm(&review).await;
     assert_eq!(status, StatusCode::OK, "{done}");
     let (_, page) = site.get("/datasets/demo-media/library/films").await;
-    assert!(page.contains("/srv/books/films"));
+    assert!(page.replace("<wbr />", "").contains("/srv/books/films"));
     let (_, page) = site.get(&form).await;
     assert!(page.contains(r#"value="/srv/books""#), "{page}");
 

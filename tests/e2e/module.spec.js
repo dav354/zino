@@ -2,7 +2,7 @@
 const { test, expect } = require("@playwright/test");
 const { signIn, step } = require("./guest");
 
-const button = (page, name) => page.getByRole("button", { name });
+const button = (page, name) => page.getByRole("button", { name, exact: true });
 const heading = (page) => page.locator("h1");
 const main = (page) => page.locator("main");
 const timeout = "zfs_txg_timeout";
@@ -19,11 +19,8 @@ async function save(page, name, value) {
 }
 
 async function limits(page, max, min) {
-  await page.goto("/host/arc");
-  await page.locator('[name="max"]').fill(max);
-  await page.locator('[name="min"]').fill(min);
-  await button(page, "Save in the draft").click();
-  await expect(heading(page)).toHaveText("Saved in the draft");
+  await save(page, "zfs_arc_max", max);
+  await save(page, "zfs_arc_min", min);
 }
 
 async function review(page) {
@@ -136,6 +133,23 @@ test("values are tried, saved and read by the module again", async ({
     );
   }
 
+  // Not above the minimum in use, and below 32 MiB: ZFS ignores both, as Zino says before.
+  const full = step("look").cli;
+  for (const [max, min, name] of [
+    ["0.5", "0.5", "zfs_arc_max"],
+    ["1", "0.03", "zfs_arc_min"],
+  ]) {
+    await limits(page, max, min);
+    await expect(main(page)).toContainText(
+      `ZFS ignores this ${name} while it runs`,
+    );
+    await apply(page);
+    seen = step("look").cli;
+    expect([seen.c_max, seen.c_min]).toEqual([full.c_max, full.c_min]);
+  }
+  await limits(page, "1", "0.5");
+  await apply(page);
+
   // More than the host has: saved, but not used.
   await limits(page, "4000", "0.5");
   await expect(main(page)).toContainText(
@@ -219,6 +233,6 @@ test("values are tried, saved and read by the module again", async ({
   // The other grants change no parameter.
   await signIn(page);
   await page.goto("/host");
-  await expect(main(page)).toContainText("needs `--module-parameters`");
+  await expect(main(page)).toContainText("needs --module-parameters");
   await expect(page.locator('[href^="/host/change"]')).toHaveCount(0);
 });

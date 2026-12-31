@@ -13,19 +13,22 @@ One pull request per section.
 - [x] 2.1 The grant `--schedules`: it allows no other operation, and a viewer reaches none of it. Its cost for every pool in the threat model.
 - [x] 2.2 Pool timers, and moving a pool from cron and back, with a failure and a kill after each step.
 - [x] 2.3 What a stamp of earlier use does when a timer is switched on, in a guest and in the review.
+- [x] 2.4 Free times: checked by systemd in the page and again as root, in one drop-in per pool and job, with a failure and a kill after each step.
 
 ## 3. Self-tests
 
-- [ ] 3.1 The four units, hardened as far as `smartctl` tolerates it, reviewed before the first commit that writes them.
-- [ ] 3.2 A missing disk, and results from the disk's log.
+- [x] 3.1 The four units, hardened as far as `smartctl` tolerates it, reviewed before the first commit that writes them.
+- [x] 3.2 A missing disk, results from the disk's log, many disks within the time of the helper, and a kill between the steps.
+- [x] 3.3 Short and long as two schedules with free times, with a failure and a kill after each step, a purged package and a restart.
+- [ ] 3.4 Start a test of an NVMe and of a SAS disk under the hardening of the units. This needs real disks: those of QEMU have no self-tests.
 
 ## 4. Snapshots
 
-- [ ] 4.1 Read the calls with names in sanoid's source. Settle which names a policy allows, and what a child with another name does that somebody creates later.
-- [ ] 4.2 Measure whether `sanoid --readonly` works for an account without rights, and what sanoid does after a rename or with another pool of the same name.
-- [ ] 4.3 Write, check and replace the configuration, units and timer. Name sanoid as `Suggests`: a recommended package could leave together with Zino through `apt autoremove`.
-- [ ] 4.4 Preview from `sanoid --readonly`, with every existing snapshot that falls under the policy, and confirmation of a lowered count.
-- [ ] 4.5 Read Zino's own sanoid file. Overdue snapshots, missing datasets, a changed GUID, and the policy in the review for destroying a dataset.
+- [x] 4.1 Read the calls with names in sanoid's source. Settle which names a policy allows, and what a child with another name does that somebody creates later.
+- [x] 4.2 Measure whether `sanoid --readonly` works for an account without rights, and what sanoid does after a rename or with another pool of the same name.
+- [x] 4.3 Write, check and replace the configuration, units and timer. Name sanoid as `Suggests`: a recommended package could leave together with Zino through `apt autoremove`.
+- [x] 4.4 Preview with every existing snapshot that falls under the policy, and confirmation of a lowered count.
+- [x] 4.5 Read Zino's own sanoid file. Overdue snapshots, missing datasets, a changed GUID, and the policy in the review for destroying a dataset.
 
 ## 5. Proof
 

@@ -1,23 +1,10 @@
 {% extends "layout.html" %} {% block main %}
 <div class="head">
   <h1>Host</h1>
-  {% if denied.is_none() %}
-  <div class="toolbar" role="group" aria-label="ZFS module">
-    <a
-      class="button"
-      id="action-arc"
-      href="/host/arc"
-      aria-haspopup="dialog"
-      hx-boost="true"
-      hx-target="#dialog-body"
-      hx-push-url="false"
-      >Change ARC limits</a
-    >
-  </div>
-  {% endif %} {% include "seen.html" %}
+  {% include "seen.html" %}
 </div>
 {% for note in notes %}
-<p role="alert">{{ note }}</p>
+<p role="alert">{{ crate::view::coded(&note) }}</p>
 {% endfor %} {% if !limits.is_empty() %}
 <h2>ARC limits</h2>
 <table data-sortable data-section="arc">
@@ -29,10 +16,14 @@
       <th>Running value</th>
       <th>Saved value</th>
       <th>Set by</th>
+      {% if denied.is_none() %}
+      <th data-unsorted><span class="visually-hidden">Actions</span></th>
+      {% endif %}
     </tr>
   </thead>
   <tbody>
-    {% for limit in limits %} {% let row = &limit.row %}
+    {% for limit in limits %} {% let row = &limit.row %} {% let value =
+    &row.value %}
     <tr data-parameter="{{ row.name }}">
       <td>{{ limit.label }}</td>
       <td class="num">
@@ -42,18 +33,19 @@
         >{% endif %}
       </td>
       <td>{{ row.name }}</td>
-      {% include "parameter.html" %}
+      {% include "parameter.html" %} {% if denied.is_none() %} {% include
+      "edit.html" %} {% endif %}
     </tr>
     {% endfor %}
   </tbody>
 </table>
-{% endif %} {% if !rows.is_empty() %}
-<h2>Module parameters</h2>
+{% endif %} {% if !rows.is_empty() || !favorites.is_empty() %}
 <form method="get" action="/host" role="search" class="search">
   <label
     ><span>Search</span>
     <input
       type="search"
+      id="parameter-search"
       name="search"
       value="{{ search }}"
       autocomplete="off"
@@ -63,44 +55,17 @@
   <noscript><button type="submit">Search</button></noscript>
   <output class="muted">{{ count }}</output>
 </form>
+{% endif %} {% if !favorites.is_empty() %}
+<h2>Favorites</h2>
+{% let (section, list) = ("favorites", &favorites) %} {% include
+"parameters-table.html" %} {% endif %} {% if !rows.is_empty() %}
+<h2>Module parameters</h2>
+
 {% if let Some(denied) = denied %}
-<p class="hint">{{ denied }}</p>
-{% endif %}
-<table
-  data-sortable
-  data-section="parameters"
-  hx-boost="true"
-  hx-target="#dialog-body"
-  hx-push-url="false"
->
-  <thead>
-    <tr>
-      <th>Parameter</th>
-      <th>Running value</th>
-      <th>Saved value</th>
-      <th>Set by</th>
-      <th>In effect</th>
-      <th>Meaning</th>
-    </tr>
-  </thead>
-  <tbody>
-    {% for row in rows %}
-    <tr data-parameter="{{ row.name }}" data-found="{{ row.found }}">
-      <td>
-        {% if let Some(href) = row.change %}<a
-          href="{{ href }}"
-          id="change:{{ row.name }}"
-          aria-haspopup="dialog"
-          >{% for part in row.name.split_inclusive('_') %}{{ part }}<wbr />{%
-          endfor %}</a
-        >{% else %}{% for part in row.name.split_inclusive('_') %}{{ part }}<wbr />{%
-        endfor %}{% endif %}
-      </td>
-      {% include "parameter.html" %}
-      <td class="muted">{{ row.effect }}</td>
-      <td class="muted">{{ row.meaning }}</td>
-    </tr>
-    {% endfor %}
-  </tbody>
-</table>
-{% endif %} {% endblock %}
+<p class="hint">{{ crate::view::coded(&denied) }}</p>
+{% else %}
+<p class="warning" role="note">
+  <strong>Warning:</strong> {{ crate::view::coded(&risk) }}
+</p>
+{% endif %} {% let (section, list) = ("parameters", &rows) %} {% include
+"parameters-table.html" %} {% endif %} {% endblock %}

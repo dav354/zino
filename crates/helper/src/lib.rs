@@ -21,9 +21,11 @@ mod lock;
 mod maintenance;
 mod parameters;
 mod permissions;
+mod policies;
 mod protocol;
 mod reply;
 mod schedules;
+mod settings;
 mod shares;
 mod sign_in;
 mod socket;
@@ -37,20 +39,22 @@ pub use parameters::Places;
 pub use permissions::Before;
 pub use protocol::fits_apply;
 use protocol::{
-    DATASET_VERSION, DISK_VERSION, PARAMETER_VERSION, SCHEDULE_VERSION, SHARE_VERSION,
-    SIGN_IN_VERSION, VERSION,
+    DATASET_VERSION, DISK_VERSION, PARAMETER_VERSION, SCHEDULE_VERSION, SETTINGS_VERSION,
+    SHARE_VERSION, SIGN_IN_VERSION, VERSION,
 };
 pub use protocol::{
     DatasetOp, DatasetRequest, DiskRequest, Grant, MAX_REQUEST, ParameterOp, ParameterRequest,
-    Payload, Request, Response, ScheduleOp, ScheduleRequest, Scope, ShareOp, ShareRequest,
-    SignInRequest, WithPassphrase, Write, fits,
+    Payload, Request, Response, ScheduleOp, ScheduleRequest, Scope, SettingsOp, SettingsRequest,
+    ShareOp, ShareRequest, SignInRequest, WithPassphrase, Write, fits,
 };
+pub use settings::person_settings;
 pub use sign_in::Found;
 pub use socket::{
     Listen, SOCKET_DIR, StartError, Unreachable, answer, bind, call, serve, socket_path,
 };
 
 use std::future::Future;
+use std::io;
 use std::os::fd::AsFd;
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -61,15 +65,18 @@ use serde::Deserialize;
 use zino_core::accounts::valid_account_name;
 use zino_core::acl::Permissions;
 use zino_core::change::Passphrase;
+use zino_core::config::PersonFile;
 use zino_core::dataset::{FileFacts, RestoreInput};
 use zino_core::parameter::{self, ModuleFiles};
 use zino_core::query::{self, Query, Run, Runner};
 use zino_core::reason::Reason;
-use zino_core::schedule;
+use zino_core::schedule::selftest::{self, UnitFile};
+use zino_core::schedule::{self, snapshots, timer};
 use zino_core::share::{self, Files, NfsServer};
 use zino_core::zpool::ReadError;
 use zino_system::host::{self, OpenZfs};
 use zino_system::metrics::Device;
+use zino_system::own::TimerFiles;
 use zino_system::pam::LoginError;
 
 /// Native access as root. The live implementation is [`System`].
@@ -163,7 +170,35 @@ pub trait Root: Send + Sync + 'static {
     fn schedule_files(&self) -> impl Future<Output = schedule::Files> + Send {
         std::future::ready(schedule::Files::new())
     }
-    /// Switch a timer on or off with `systemctl`.
+    /// What tells which disks have self-tests of Zino, and names for the disks behind `paths`.
+    fn self_tests(&self, _paths: Vec<String>) -> impl Future<Output = selftest::Host> + Send {
+        std::future::ready(selftest::Host::empty())
+    }
+    /// Replace one of Zino's unit files, or remove it.
+    fn replace_unit(
+        &self,
+        _unit: &'static UnitFile,
+        _text: Option<&'static str>,
+    ) -> impl Future<Output = bool> + Send {
+        std::future::ready(false)
+    }
+    /// Zino's file for sanoid, and the units that run it.
+    fn snapshots(&self) -> impl Future<Output = snapshots::Host> + Send {
+        std::future::ready(snapshots::Host::empty())
+    }
+    /// Let sanoid read these policies and say what it would do. It changes nothing.
+    fn try_policies(&self, _text: String) -> impl Future<Output = bool> + Send {
+        std::future::ready(false)
+    }
+    /// Replace Zino's file for sanoid, or remove it with its directory.
+    fn replace_policies(&self, _text: Option<String>) -> impl Future<Output = bool> + Send {
+        std::future::ready(false)
+    }
+    /// The directory of the units with Zino's files for timers.
+    fn timer_files(&self) -> io::Result<TimerFiles> {
+        Err(io::ErrorKind::NotFound.into())
+    }
+    /// Switch a timer on or off with `systemctl`, or let systemd read its files again.
     fn systemctl(&self, _args: Vec<String>, _lock: &Writing) -> impl Future<Output = bool> + Send {
         std::future::ready(false)
     }
@@ -204,6 +239,14 @@ pub trait Root: Send + Sync + 'static {
     /// The account `name` and what its groups allow now.
     fn account(&self, _name: String) -> impl Future<Output = Option<Found>> + Send {
         std::future::ready(None)
+    }
+    /// Read or change the settings of this account, with its rights.
+    fn person_settings(
+        &self,
+        _name: String,
+        _op: SettingsOp,
+    ) -> impl Future<Output = Result<PersonFile, Reason>> + Send {
+        std::future::ready(Err(Reason::SettingsUnreachable))
     }
     /// Whether this is its password and the account may be used.
     fn verify(
@@ -316,6 +359,30 @@ impl Root for System {
         OpenZfs.schedule_files().await
     }
 
+    async fn self_tests(&self, paths: Vec<String>) -> selftest::Host {
+        OpenZfs.self_tests(paths).await
+    }
+
+    async fn replace_unit(&self, unit: &'static UnitFile, text: Option<&'static str>) -> bool {
+        replace(unit.path, text.map(str::to_owned)).await
+    }
+
+    async fn snapshots(&self) -> snapshots::Host {
+        OpenZfs.snapshots().await
+    }
+
+    async fn try_policies(&self, text: String) -> bool {
+        policies::accepted(Path::new(SOCKET_DIR), text).await
+    }
+
+    async fn replace_policies(&self, text: Option<String>) -> bool {
+        policies::replace(Path::new(snapshots::CONFIG), text).await
+    }
+
+    fn timer_files(&self) -> io::Result<TimerFiles> {
+        TimerFiles::open(Path::new(timer::DIRECTORY), 0)
+    }
+
     async fn systemctl(&self, args: Vec<String>, lock: &Writing) -> bool {
         host::write(Path::new(query::SYSTEMCTL), &args, None, lock.as_fd()).await
     }
@@ -420,6 +487,10 @@ impl Root for System {
         sign_in::account(name).await
     }
 
+    async fn person_settings(&self, name: String, op: SettingsOp) -> Result<PersonFile, Reason> {
+        settings::of(name, op).await
+    }
+
     async fn verify(&self, name: String, password: Passphrase) -> Result<(), LoginError> {
         sign_in::verify(name, password).await
     }
@@ -446,6 +517,7 @@ enum Incoming {
     SignIn(SignInRequest),
     Parameter(ParameterRequest),
     Schedule(ScheduleRequest),
+    Settings(SettingsRequest),
 }
 
 impl Incoming {
@@ -459,6 +531,7 @@ impl Incoming {
             SIGN_IN_VERSION => serde_json::from_slice(line).map(Self::SignIn),
             PARAMETER_VERSION => serde_json::from_slice(line).map(Self::Parameter),
             SCHEDULE_VERSION => serde_json::from_slice(line).map(Self::Schedule),
+            SETTINGS_VERSION => serde_json::from_slice(line).map(Self::Settings),
             _ => return Err(Reason::UnsupportedVersion),
         }
         .map_err(|_| Reason::BadRequest)
@@ -477,6 +550,7 @@ impl Incoming {
             Self::Share(request) => request.person.as_deref(),
             Self::Parameter(request) => request.person.as_deref(),
             Self::Schedule(request) => request.person.as_deref(),
+            Self::Settings(request) => Some(&request.person),
             Self::Disk(_) | Self::SignIn(_) => None,
         }
     }
@@ -490,6 +564,7 @@ impl Incoming {
             Self::SignIn(request) => request.reply_limit(),
             Self::Parameter(request) => request.reply_limit(),
             Self::Schedule(request) => request.reply_limit(),
+            Self::Settings(request) => request.reply_limit(),
         }
     }
 
@@ -498,7 +573,8 @@ impl Incoming {
         match self {
             Self::Maintenance(request) => request.op != "hello",
             Self::Dataset(request) => request.op.writes(),
-            Self::Disk(_) | Self::SignIn(_) => false,
+            // The settings of a person are no native state.
+            Self::Disk(_) | Self::SignIn(_) | Self::Settings(_) => false,
             Self::Share(request) => request.op.writes(),
             Self::Parameter(request) => request.writes(),
             Self::Schedule(request) => request.writes(),
@@ -553,7 +629,7 @@ impl Incoming {
             }
             Self::Dataset(request) => request,
             // The socket answers these itself.
-            Self::SignIn(_) => return Response::refused(Reason::NotAllowed),
+            Self::SignIn(_) | Self::Settings(_) => return Response::refused(Reason::NotAllowed),
         };
         let person = request.person.clone();
         caller.person = person.as_deref();

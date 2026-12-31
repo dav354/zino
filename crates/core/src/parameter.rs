@@ -130,6 +130,11 @@ pub struct Module {
 }
 
 impl Module {
+    pub fn parameter(&self, name: &str) -> Option<&Parameter> {
+        let mut all = self.parameters.iter().flatten();
+        all.find(|parameter| parameter.name == name)
+    }
+
     /// The memory that ZFS sees, if it says so.
     pub fn memory(&self) -> Option<u64> {
         self.limits.as_ref().ok()?.memory
@@ -415,6 +420,26 @@ mod tests {
         for (a, b) in [("10", "010"), ("fastest", "scalar"), ("0x", "0"), ("", "0")] {
             assert!(!same(a, b), "{a} {b}");
         }
+    }
+
+    #[test]
+    fn a_number_keeps_its_sign_and_the_range_of_its_type() {
+        assert_eq!([number("-12"), number("+12")], [Some(-12), Some(12)]);
+        for (kind, least, most) in [
+            ("byte", 0, 255),
+            ("short", -32_768, 32_767),
+            ("ushort", 0, 65_535),
+            ("int", -2_147_483_648, 2_147_483_647),
+            ("uint", 0, 4_294_967_295),
+            ("hexint", 0, 4_294_967_295),
+            ("long", i64::MIN.into(), i64::MAX.into()),
+            ("s64", i64::MIN.into(), i64::MAX.into()),
+            ("ulong", 0, u64::MAX.into()),
+            ("ullong", 0, u64::MAX.into()),
+        ] {
+            assert_eq!(range(kind), Some((least, most)), "{kind}");
+        }
+        assert_eq!(range("charp"), None);
     }
 
     #[test]

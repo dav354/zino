@@ -92,7 +92,7 @@ fn missing(what: &str, option: &str, place: &str, start: Start) -> String {
             "HELPER_OPTIONS in /etc/default/zino needs `{option}`{place}. Run `systemctl restart zino-helper` as root afterwards."
         ),
     };
-    format!("The helper does not change {what}. {needs}")
+    format!("The helper does not change {what}.\n{needs}")
 }
 
 /// What differs when systemd runs the helper: a unit to start and a file with its options.

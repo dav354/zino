@@ -10,6 +10,10 @@
   const key = "zino.panel";
   const failed = panel.querySelector("#panel-failed");
   let height = 160;
+  // Without room for panes the page comes first, until someone opens the panel.
+  content.hidden = matchMedia(
+    "(max-width: 48rem), (max-height: 30rem)",
+  ).matches;
   // The failed tasks that were on the screen in this tab.
   let seen = [];
 
@@ -66,6 +70,10 @@
     toggle.setAttribute("aria-expanded", !content.hidden);
     return current;
   };
+  const stream = panel.querySelector("[data-stream]");
+  const say = (text) => {
+    stream.textContent = text;
+  };
   let start;
   handle.addEventListener("pointerdown", (event) => {
     if (!event.isPrimary || event.button !== 0) return;
@@ -91,83 +99,19 @@
     layout();
     save();
     tellFailures();
-    loadHistory();
+    loadEvents();
   };
   // The whole bar folds the panel; its heading is the button for the keyboard.
-  panel.querySelector(".panel-bar").addEventListener("click", togglePanel);
+  panel.querySelector(".panel-bar").addEventListener("click", (event) => {
+    if (!event.target.closest("a")) togglePanel();
+  });
 
-  // Journal entries follow below the tasks, once per page load.
-  const historyView = panel.querySelector("#panel-history");
-  const note = historyView.querySelector('[role="status"]');
-  const table = historyView.querySelector("table");
-  const entries = table.querySelector("tbody");
-  const moment = (at) => {
-    const time = document.createElement("time");
-    time.dateTime = time.title = at;
-    return time;
-  };
-  let asked = false;
-  // Reading starts journalctl, so nobody asks for entries that are out of view.
-  const loadHistory = async () => {
-    if (asked || content.hidden || document.hidden) return;
-    asked = true;
-    note.textContent = "Loading earlier events…";
-    try {
-      const response = await fetch("/api/v1/history");
-      if (response.status === 401) {
-        note.textContent = "Signed out. Reload the page to sign in again.";
-        return;
-      }
-      if (!response.ok) throw new Error();
-      const { history, observed_at } = await response.json();
-      if (history.error === "denied") {
-        note.textContent =
-          "The account running Zino cannot read the system journal. Live tasks remain available.";
-        return;
-      }
-      if (history.error || !Array.isArray(history.data)) throw new Error();
-      for (const {
-        time,
-        source,
-        unit,
-        pool,
-        message,
-      } of history.data.reverse()) {
-        const row = entries.insertRow();
-        if (typeof time !== "string") throw new Error();
-        row.insertCell().append(moment(time));
-        for (const value of [source, unit ?? pool ?? "", message]) {
-          if (typeof value !== "string") throw new Error();
-          row.insertCell().textContent = value;
-        }
-      }
-      table.hidden = !history.data.length;
-      note.textContent = table.hidden
-        ? "No earlier events."
-        : "Earlier events, newest first.";
-      if (observed_at) note.append(" Read ", moment(observed_at), ".");
-      zino.localTimes(historyView);
-    } catch {
-      entries.replaceChildren();
-      note.textContent =
-        "Could not load earlier events. Reload the page to try again.";
-    }
-  };
-  window.addEventListener("load", loadHistory);
-  document.addEventListener("visibilitychange", loadHistory);
-  toggle.hidden = false;
-  toggle.nextElementSibling.hidden = true;
-  layout();
-  tellFailures();
-
-  if (!window.EventSource) return;
-  const stream = panel.querySelector("[data-stream]");
-  const say = (text) => {
-    stream.textContent = text;
-  };
   // The server renders the rows. One request runs at a time, and a change meanwhile repeats it.
+  let source = null;
+  let query = "";
   let changed = false;
   let loading = false;
+  const shown = {};
   const refresh = async () => {
     changed = true;
     if (loading) return;
@@ -175,13 +119,24 @@
     try {
       while (changed) {
         changed = false;
-        const reply = await fetch("/tasks");
+        const reply = await fetch(`/tasks${query}`);
         if (!reply.ok) throw new Error();
         const html = await reply.text();
         const news = new DOMParser().parseFromString(html, "text/html");
         const focused = document.activeElement?.id;
-        for (const id of ["panel-summary", "task-list"]) {
-          document.getElementById(id).replaceWith(news.getElementById(id));
+        for (const id of [
+          "panel-summary",
+          "panel-attention",
+          "panel-journal",
+          "task-list",
+        ]) {
+          const part = news.getElementById(id);
+          const text = part.innerHTML;
+          // A status that is written again is read out again.
+          if (shown[id] === text || (id === "panel-journal" && !query))
+            continue;
+          shown[id] = text;
+          document.getElementById(id).replaceChildren(...part.childNodes);
         }
         zino.localTimes(panel);
         window.htmx?.process(document.getElementById("task-list"));
@@ -190,7 +145,7 @@
         window.zinoSort?.(panel);
         tellFailures();
       }
-      if (source.readyState === EventSource.OPEN) say("Live.");
+      if (source?.readyState === EventSource.OPEN) say("Live.");
     } catch {
       say("Could not load the tasks.");
     } finally {
@@ -198,12 +153,48 @@
     }
   };
 
-  let source = null;
+  // The events of the journal join the tasks, read once per page load.
+  let asked = false;
+  // Reading starts journalctl, so nobody asks for events that are out of view.
+  const loadEvents = async () => {
+    if (asked || content.hidden || document.hidden) return;
+    asked = true;
+    const note = panel.querySelector("#panel-journal");
+    note.textContent = "Loading earlier events…";
+    try {
+      const reply = await fetch("/tasks?events=read");
+      if (reply.status === 401) {
+        note.textContent = "Signed out. Reload the page to sign in again.";
+        return;
+      }
+      if (!reply.ok) throw new Error();
+      query = "?events=last";
+      refresh();
+    } catch {
+      note.textContent =
+        "Could not load earlier events. Reload the page to try again.";
+    }
+  };
+  window.addEventListener("load", loadEvents);
+  document.addEventListener("visibilitychange", loadEvents);
+  toggle.hidden = false;
+  toggle.nextElementSibling.hidden = true;
+  layout();
+  tellFailures();
+
+  if (!window.EventSource) return;
   // Browsers open few connections per host, so a hidden tab must not hold one.
   const connect = () => {
     source = new EventSource("/api/v1/events");
     source.addEventListener("open", () => say("Live."));
-    for (const name of ["snapshot", "task", "operation", "removed", "status"]) {
+    for (const name of [
+      "snapshot",
+      "task",
+      "operation",
+      "removed",
+      "status",
+      "attention",
+    ]) {
       source.addEventListener(name, refresh);
     }
     source.addEventListener("error", () => {

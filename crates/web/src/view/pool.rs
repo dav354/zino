@@ -30,14 +30,27 @@ pub(crate) struct Disk {
 /// Disks by the path `zpool` reports.
 pub(crate) type Disks = BTreeMap<String, Disk>;
 
-/// Temperatures in °C by the GUID of the disk, and whether missing ones are being read.
+/// What disks say by their GUID, and whether missing answers are being read.
 #[derive(Default)]
 pub(crate) struct Heat {
+    /// In °C.
     pub(crate) celsius: BTreeMap<u64, u64>,
+    /// Those with SMART findings.
+    pub(crate) findings: BTreeSet<u64>,
+    /// Those whose values could not be read.
+    pub(crate) unread: BTreeSet<u64>,
+    /// The helper answered for no disk.
+    pub(crate) silent: bool,
     pub(crate) reading: bool,
 }
 
 impl Heat {
+    /// Whether the dashboard names a disk of this pool.
+    pub(crate) fn names(&self, root: &Vdev) -> bool {
+        let named = |guid| self.findings.contains(guid) || self.unread.contains(guid);
+        root.readable().iter().any(named)
+    }
+
     /// `36 °C`, or `31 to 44 °C`. Empty without a value.
     pub(super) fn range(&self, root: &Vdev) -> String {
         let disks = root.readable();
@@ -189,6 +202,18 @@ struct VdevRow {
     /// Read, write and checksum errors; `None` if the pool does not count them here.
     errors: Option<String>,
     failing: bool,
+    /// Whether SMART speaks against the disk.
+    findings: bool,
+}
+
+impl VdevRow {
+    /// The class of the symbol. ZFS alone may still call such a disk healthy.
+    fn mark(&self) -> &'static str {
+        match self.class {
+            "ok" if self.findings => "warn",
+            class => class,
+        }
+    }
 }
 
 /// One top-level device or group with everything below it.
@@ -236,7 +261,7 @@ impl Devices<'_> {
             let role = order(vdev).map_or("Data", |i| ROLES[i].1);
             let mut rows = Vec::new();
             self.flatten(vdev, 0, &mut rows);
-            let healthy = rows.iter().all(|row| row.class == "ok" && !row.failing);
+            let healthy = rows.iter().all(|row| row.mark() == "ok" && !row.failing);
             let single = vdev.vdevs.is_empty();
             rows[0].role = role;
             rows[0].redundancy = (!single).then(|| redundancy::group(root, vdev));
@@ -309,6 +334,7 @@ impl Devices<'_> {
             activity: busy.iter().any(Option::is_some).then(|| curve(busy)),
             now: now.map(|percent| format!("{percent:.0} %")),
             failing: counts.iter().any(|count| !matches!(*count, "0" | "?")),
+            findings: self.heat.findings.contains(&vdev.guid),
             errors: counted.then(|| counts.join(" / ")),
         });
         for child in self.sorted(vdev) {
@@ -555,7 +581,7 @@ pub(crate) fn pool(
         root_dataset,
         schedules: Table::of_pool(schedules, name, may_change),
         add: match may_change {
-            true => super::schedules::add(name, facts),
+            true => super::schedules::add(name, facts, schedules.smartctl),
             false => Vec::new(),
         },
         facts: lines,
@@ -599,7 +625,7 @@ mod tests {
             let celsius = known.iter().copied().collect();
             let heat = Heat {
                 celsius,
-                reading: false,
+                ..Heat::default()
             };
             assert_eq!(heat.range(&root), text);
         }

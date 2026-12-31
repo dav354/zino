@@ -4,6 +4,7 @@ use std::fmt::{self, Write};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use askama::Template;
+use askama::filters::{self, Safe, escape};
 use axum::http::{HeaderValue, StatusCode};
 use axum::response::{Html, IntoResponse, Response};
 
@@ -11,6 +12,7 @@ use crate::messages::{describe, explain};
 use dashboard::Check;
 use icon::Icon;
 use nav::{Branch, nav};
+use zino_core::config::Settings;
 use zino_core::discovery::{Discovery, Kept};
 use zino_core::format::rfc3339;
 use zino_core::maintenance::{Observed, Op};
@@ -18,10 +20,12 @@ use zino_core::zpool::ReadError;
 
 pub(crate) use dashboard::dashboard;
 pub(crate) use history::history;
-pub(crate) use outcome::{Edit, Outcome, Step, outcome};
+pub(crate) use outcome::{Edit, Outcome, Step, difference, outcome};
 pub(crate) use panel::Panel;
 
 pub(crate) mod accounts;
+pub(crate) mod attention;
+pub(crate) mod calendar;
 pub(crate) mod create;
 mod dashboard;
 pub(crate) mod dataset;
@@ -39,10 +43,13 @@ pub(crate) mod pool;
 pub(crate) mod property;
 mod redundancy;
 pub(crate) mod schedules;
+pub(crate) mod selftests;
+pub(crate) mod setting;
 pub(crate) mod settings;
 pub(crate) mod share_forms;
 pub(crate) mod shares;
 pub(crate) mod snapshot;
+pub(crate) mod snapshots;
 
 /// Which part of a page a request asked for. Never what it is allowed to do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -53,6 +60,8 @@ pub(crate) enum Shape {
     Workspace,
     /// The main part alone, inside the open dialog.
     Dialog,
+    /// One value of a table, with or without its field.
+    Cell,
 }
 
 /// A time as markup. Without scripts it reads as UTC; units.js makes it short and local.
@@ -83,6 +92,36 @@ impl fmt::Display for Moment {
     }
 }
 
+/// A message for the page: what stands in backticks as code, each line on its own.
+pub(crate) fn coded(text: impl AsRef<str>) -> Safe<String> {
+    let mut markup = String::new();
+    for (i, part) in text.as_ref().split('`').enumerate() {
+        let Ok(part) = escape(part, filters::Html);
+        let part = part.to_string();
+        match i % 2 {
+            0 => markup += &part.replace('\n', "<br />"),
+            _ => markup += &format!("<code>{part}</code>"),
+        }
+    }
+    Safe(markup)
+}
+
+/// How a page looks, as attributes of its root.
+#[derive(Clone, Copy)]
+pub(crate) struct Look {
+    pub(crate) theme: &'static str,
+    pub(crate) text_size: &'static str,
+}
+
+impl From<&Settings> for Look {
+    fn from(settings: &Settings) -> Self {
+        Self {
+            theme: settings.theme.0,
+            text_size: settings.text_size.0,
+        }
+    }
+}
+
 /// Who is looking at which host, and which part of the page they need.
 #[derive(Clone, Copy)]
 pub(crate) struct Site<'a> {
@@ -91,14 +130,16 @@ pub(crate) struct Site<'a> {
     /// May only look.
     pub(crate) viewer: bool,
     pub(crate) shape: Shape,
+    pub(crate) look: Look,
     /// Changes that nobody applied yet.
-    pub(crate) drafts: [Draft; 2],
+    pub(crate) drafts: [Draft; 3],
 }
 
 /// Waiting changes of one kind, or none.
 #[derive(Clone, Copy)]
 pub(crate) struct Draft {
     pub(crate) count: usize,
+    pub(crate) id: &'static str,
     pub(crate) what: &'static str,
     /// The page they belong to.
     pub(crate) place: &'static str,
@@ -116,13 +157,14 @@ pub(crate) fn page(status: StatusCode, template: &impl Template) -> Response {
 #[template(path = "expired.html")]
 struct Expired {
     full: bool,
+    look: Look,
 }
 
 /// The request had no valid session, so nothing was planned or applied.
-pub(crate) fn expired(shape: Shape) -> Response {
+pub(crate) fn expired(shape: Shape, look: Look) -> Response {
     let full = shape != Shape::Dialog;
-    let mut response = page(StatusCode::UNAUTHORIZED, &Expired { full });
-    if shape == Shape::Workspace {
+    let mut response = page(StatusCode::UNAUTHORIZED, &Expired { full, look });
+    if matches!(shape, Shape::Workspace | Shape::Cell) {
         // HTMX then leaves the page instead of swapping this answer in.
         let login = HeaderValue::from_static("/login");
         response.headers_mut().insert("hx-redirect", login);
@@ -137,7 +179,7 @@ pub(crate) struct Frame<'a> {
     observed: Moment,
     path: String,
     title: String,
-    panel: Panel,
+    pub(crate) panel: Panel,
     /// Whether the host has a server for file shares.
     shares: bool,
 }
@@ -253,6 +295,10 @@ impl<'a> Frame<'a> {
         aria(self.path == "/schedules")
     }
 
+    fn at_history(&self) -> &'static str {
+        aria(self.path == "/history")
+    }
+
     fn at_host(&self) -> &'static str {
         aria(self.path == "/host")
     }
@@ -277,6 +323,10 @@ impl<'a> Frame<'a> {
         icon::CLOCK
     }
 
+    fn history_icon(&self) -> Icon {
+        icon::LIST
+    }
+
     fn host_icon(&self) -> Icon {
         icon::HOST
     }
@@ -290,7 +340,7 @@ impl<'a> Frame<'a> {
     }
 
     fn dialog(&self) -> bool {
-        self.site.shape == Shape::Dialog
+        matches!(self.site.shape, Shape::Dialog | Shape::Cell)
     }
 }
 

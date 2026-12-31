@@ -79,11 +79,11 @@ async fn invalid_creations_get_no_plan() {
         ),
         (
             "dataset=tank/media&name=-o&preset=general",
-            "valid child name",
+            "letters, digits, spaces and",
         ),
         (
             "dataset=tank/media&name=a/b&preset=general",
-            "valid child name",
+            "letters, digits, spaces and",
         ),
         (
             "dataset=tank&name=sibling&preset=general",
@@ -103,7 +103,7 @@ async fn invalid_creations_get_no_plan() {
         ),
         (
             "dataset=tank/media&name=a&preset=vm&size=16384&atime=on",
-            "supported property",
+            "atime: a volume does not have this property",
         ),
         (
             "dataset=tank/media&name=a&preset=media&recordsize=1048576",
@@ -172,5 +172,37 @@ async fn volume_creation_checks_the_reported_block_size_and_guid() {
             lab.root.commands(),
             [["create", "-V", "33554432", "-b", "16384", "--", name]]
         );
+    }
+}
+
+#[tokio::test]
+async fn a_refused_creation_names_the_field() {
+    let lab = start(Helper::Granting(Some(media())));
+    let cookie = session(&lab.router).await;
+    let volume = "preset=vm&name=disk&size=";
+    for (form, why) in [
+        ("preset=general&name=a/b", "Name: "),
+        ("preset=general&name=", "Enter a name."),
+        ("preset=general&name=a&recordsize=100K", "Nearest to 100K"),
+        ("preset=general&name=a&quota=none", "quota: leave it empty"),
+        (
+            "preset=general&name=a&quota=lots",
+            "supported value for quota",
+        ),
+        (&format!("{volume}many"), "Volume size: use whole bytes"),
+        (
+            &format!("{volume}10G&volblocksize=x"),
+            "volblocksize: use a size",
+        ),
+        (
+            &format!("{volume}10G&volblocksize=1M"),
+            "volblocksize must be",
+        ),
+        (&format!("{volume}1000"), "multiple of the block size, 16K."),
+    ] {
+        let form = format!("dataset=tank/media&{form}");
+        let (status, page) = lab.post("/changes/create", Some(&cookie), &form).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{form}: {page}");
+        assert!(page.contains(why), "{form}: {page}");
     }
 }

@@ -34,3 +34,12 @@ One pull request per section.
 
 - [x] 4.1 Write the installation guide with proxy example and removal, and shorten the CLI guide and the [planned commands](../../../docs/FEATURES.md#commands-and-configuration).
 - [ ] 4.2 Record the evidence, reconcile the baseline specs and archive the change.
+
+## 5. Before external testers
+
+- [ ] 5.1 `SECURITY.md` with the way to report a fault privately, and the threat model checked against every grant of 0.5.
+- [ ] 5.2 `systemd-analyze security` for both units in the guests, with a reason for each open point.
+- [ ] 5.3 Rewrite the README to show only what works. Merge or delete documents that repeat specs.
+- [ ] 5.4 Install, upgrade, use and remove the package on an installed Proxmox VE 9 and on arm64.
+- [ ] 5.5 Restart and purge with every kind of schedule on all three systems, once with the clock set forward.
+- [ ] 5.6 A tester outside the project follows the published instructions.

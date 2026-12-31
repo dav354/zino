@@ -137,6 +137,13 @@ pub fn size_bytes(text: &str) -> Option<u64> {
 pub fn rfc3339(time: SystemTime) -> String {
     let secs = time.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
     let (days, rest) = (secs / 86_400, secs % 86_400);
+    let (year, month, day) = civil(days);
+    let (h, m, s) = (rest / 3600, rest / 60 % 60, rest % 60);
+    format!("{year:04}-{month:02}-{day:02}T{h:02}:{m:02}:{s:02}Z")
+}
+
+/// Year, month and day of the date that many days after 1970-01-01.
+pub(crate) fn civil(days: u64) -> (i64, i64, i64) {
     // Howard Hinnant's days-to-civil algorithm.
     let z = days as i64 + 719_468;
     let era = z.div_euclid(146_097);
@@ -146,9 +153,7 @@ pub fn rfc3339(time: SystemTime) -> String {
     let mp = (5 * doy + 2) / 153;
     let day = doy - (153 * mp + 2) / 5 + 1;
     let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = yoe + era * 400 + i64::from(month <= 2);
-    let (h, m, s) = (rest / 3600, rest / 60 % 60, rest % 60);
-    format!("{year:04}-{month:02}-{day:02}T{h:02}:{m:02}:{s:02}Z")
+    (yoe + era * 400 + i64::from(month <= 2), month, day)
 }
 
 /// An argument as a shell reads it back.

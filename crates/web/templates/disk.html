@@ -14,13 +14,13 @@
 {% for finding in findings %}
 <p class="problem" data-finding>{{ finding }}</p>
 {% endfor %} {% if let Some(text) = verdict %}
-<p data-verdict>{{ text }}</p>
+<p data-verdict>{{ crate::view::coded(&text) }}</p>
 {% endif %}
 <div class="split">
   <section>
     <h2>Health</h2>
     {% if let Some(note) = smart_note %}
-    <p data-smart-note>{{ note }}</p>
+    <p data-smart-note>{{ crate::view::coded(&note) }}</p>
     {% endif %} {% if !facts.is_empty() %}
     <table data-section="health">
       <tbody>

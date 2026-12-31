@@ -3,38 +3,72 @@
   <h1>Settings</h1>
   {% include "seen.html" %}
 </div>
+{% if let Some((code, text)) = problem %}
+<p role="alert" data-reason="{{ code.code() }}">
+  {{ crate::view::coded(&text) }}
+</p>
+{% endif %} {% for note in notes %}
+<p class="warning" role="note">{{ crate::view::coded(&note) }}</p>
+{% endfor %}
 <section>
   <h2>Appearance</h2>
-  <p id="display-off">
-    Choosing a theme needs JavaScript. Pages follow the system.
-  </p>
-  <div class="fields" id="display-controls" hidden>
-    <label
-      ><span>Theme</span>
-      <select data-display="theme">
-        <option value="system">System</option>
-        <option value="light">Light</option>
-        <option value="dark">Dark</option>
-        <optgroup label="Palettes">
-          <option value="nord">Nord</option>
-          <option value="dracula">Dracula</option>
-          <option value="gruvbox-dark">Gruvbox Dark</option>
-          <option value="gruvbox-light">Gruvbox Light</option>
-          <option value="rose-pine">Rosé Pine</option>
-          <option value="rose-pine-dawn">Rosé Pine Dawn</option>
-          <option value="github-dark">GitHub Dark</option>
-          <option value="github-light">GitHub Light</option>
-          <option value="catppuccin-mocha">Catppuccin Mocha</option>
-          <option value="catppuccin-latte">Catppuccin Latte</option>
-          <option value="solarized-dark">Solarized Dark</option>
-          <option value="solarized-light">Solarized Light</option>
-          <option value="tokyo-night">Tokyo Night</option>
-          <option value="one-dark">One Dark</option>
-        </optgroup>
-      </select>
-      <small>Applies to this browser tab.</small></label
-    >
-  </div>
+  <table data-section="appearance">
+    <thead>
+      <tr>
+        <th>Setting</th>
+        <th>Value</th>
+        <th>Set by</th>
+        <th><span class="visually-hidden">Actions</span></th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for row in rows %}
+      <tr data-setting="{{ row.key }}">
+        <td>{{ row.key }}</td>
+        <td>
+          {% if writes %}
+          <form
+            method="post"
+            action="/settings/change"
+            hx-boost="false"
+            data-instant
+          >
+            <input type="hidden" name="key" value="{{ row.key }}" />
+            <input type="hidden" name="seen" value="{{ seen }}" />
+            <select name="value" aria-label="{{ row.label }}">
+              {% for choice in row.plain %} {% include "choice.html" %} {%
+              endfor %} {% if !row.palettes.is_empty() %}
+              <optgroup label="Palettes">
+                {% for choice in row.palettes %} {% include "choice.html" %} {%
+                endfor %}
+              </optgroup>
+              {% endif %}
+            </select>
+            <button class="without-script" type="submit">Save</button>
+          </form>
+          {% else %}{{ row.value }}{% endif %}
+        </td>
+        <td data-source>{{ row.source }}</td>
+        <td class="actions">
+          {% if writes && row.own %}
+          <form method="post" action="/settings/change" hx-boost="false">
+            <input type="hidden" name="key" value="{{ row.key }}" />
+            <input type="hidden" name="seen" value="{{ seen }}" />
+            <button
+              type="submit"
+              name="reset"
+              value="on"
+              aria-label="Reset {{ row.label }}"
+            >
+              Reset
+            </button>
+          </form>
+          {% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
 </section>
 <section>
   <h2>Access</h2>
@@ -55,7 +89,9 @@
   <dl class="checks">
     {% for check in checks %}
     <dt>{{ check.label }}</dt>
-    <dd data-state="{{ check.state }}">{{ check.text }}</dd>
+    <dd data-state="{{ check.state }}">
+      {{ crate::view::coded(&check.text) }}
+    </dd>
     {% endfor %}
   </dl>
 </section>

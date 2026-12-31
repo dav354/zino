@@ -14,6 +14,7 @@ use tokio::net::TcpListener;
 use tokio::runtime::{Builder, Runtime};
 use tokio::signal::unix::{SignalKind, signal};
 use zino::cli;
+use zino_core::config::HOST_FILE;
 use zino_helper::socket_path;
 use zino_system::accounts::{AccountError, invoking_entry, unprivileged_uid};
 use zino_system::host::OpenZfs;
@@ -72,7 +73,8 @@ fn main() -> ExitCode {
         Err(code) => return code,
     };
     let code = runtime.block_on(async {
-        let (service, account) = (entry.is_service(), entry.account);
+        let service = entry.is_service();
+        let (account, home) = (entry.account, entry.home);
         let port = options.port.map_or(8080, NonZeroU16::get);
         let address = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
         let listener = match passed {
@@ -115,6 +117,8 @@ fn main() -> ExitCode {
         if service {
             app.sign_in_through(socket.clone());
         }
+        // The service has no home of a person, so its helper opens them.
+        app.configure(HOST_FILE.into(), (!service).then_some(home));
         // systemd names the directory; a run in a terminal writes no files (ADR 0037).
         let history = std::env::var_os("STATE_DIRECTORY")
             .map(|directory| Arc::new(PathBuf::from(directory).join("history.json")));
