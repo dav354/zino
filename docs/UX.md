@@ -38,7 +38,7 @@ Planned: open a task for duration, bytes, rate, remaining time, repairs, errors 
 
 Planned for 0.5.
 
-1. Offer **Existing server**, **Read-only**, **Guided setup** and **Skip setup** where supported. Discovery is neither import nor adoption. Experienced administrators go straight to the dashboard and can choose **Always show advanced options**.
+1. Discovery is neither import nor adoption. Everybody goes straight to the dashboard, which [lists what is missing](../openspec/changes/guide-the-setup/proposal.md).
 2. Show the detected capabilities and explain unavailable controls in place.
 3. Ask what the storage is for before offering presets, and show the real values and their origin. Progress is dismissible and covers pool, disk health, scrubs, users, sharing, notifications, snapshots, external backup and recovery export. Derive it from the actual state, including timers someone else configured.
 

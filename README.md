@@ -51,9 +51,9 @@ zino tasks follow        Watch the same work from your terminal
 apt remove zino          Remove the management layer, not your NAS
 ```
 
-Prefer manual configuration? Supply your own TOML and native service definitions. Prefer a guided setup? Preview the generated files, service account, units and credential references before applying them. The service account runs the process; you sign in with your own identity. **Read-only is enforced in the backend**, not just by hiding buttons.
+Prefer manual configuration? Supply your own TOML and native service definitions. New to it? The documentation leads through the setup, and the dashboard lists what is still missing. The service account runs the process; you sign in with your own identity. **Read-only is enforced in the backend**, not just by hiding buttons.
 
-The planned **Build your NAS** configurator on GitHub Pages generates package instructions and example configuration in your browser. Share a preset, not your secrets. The local wizard understands the same settings and can also inspect the host, detect conflicts and test integrations.
+The planned **Build your NAS** configurator on GitHub Pages generates package instructions and example configuration in your browser. Share a preset, not your secrets.
 
 ### Bring your own infrastructure
 
