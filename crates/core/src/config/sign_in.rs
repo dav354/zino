@@ -57,7 +57,9 @@ impl SignIn {
             Ok(document) if text.len() <= MAX_SIZE => document,
             // The rest of Zino works on. A file that names none of this cannot have restricted it.
             _ if text.len() <= MAX_SIZE
-                && ![ACCOUNTS, PROVIDERS].iter().any(|w| text.contains(w)) =>
+                && ![TABLE, ACCOUNTS, PROVIDERS]
+                    .iter()
+                    .any(|w| text.contains(w)) =>
             {
                 return found;
             }

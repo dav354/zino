@@ -164,7 +164,9 @@ pub fn form(parts: &[(&str, &str)]) -> String {
 }
 
 pub fn encoded(value: &str) -> String {
-    value.bytes().fold(String::new(), |mut text, byte| {
+    // Growing would leave a copy of a secret behind.
+    let text = String::with_capacity(3 * value.len());
+    value.bytes().fold(text, |mut text, byte| {
         if byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) {
             text.push(byte.into());
         } else {
