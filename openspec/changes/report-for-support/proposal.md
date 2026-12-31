@@ -9,7 +9,7 @@
 ## What Changes
 
 - **`zino support`** prints one text to standard output. It works while `serve` and the helper are stopped or broken, because that is when it is needed.
-- **Contents:** versions of Zino, system, kernel, OpenZFS, Samba and systemd; state of the units and their options; topology, state and errors of the pools; numbers of datasets, snapshots and shares; how long each reading took; the last 200 journal lines of Zino.
+- **Contents:** versions of Zino, system, kernel, OpenZFS, Samba and systemd; state of the units and their options; topology, state and errors of the pools; numbers of datasets, snapshots and shares; how long each reading took; the last 200 journal lines of Zino, without the usage text that follows a wrong option.
 - **Names are replaced:** `pool1`, `pool1/data3`, `disk2`, `person1`, `host1`, the same one everywhere in a report. `--names` keeps them.
 - **Nothing is sent.** The operator reads the text and pastes it into an issue.
 

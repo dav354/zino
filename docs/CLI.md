@@ -6,6 +6,7 @@ The commands of Zino and what the helper can be allowed to do. This guide starts
 zino serve [--read-only] [--port PORT] [--origin https://NAME]
 zino status
 zino tasks [follow]
+zino support [--names] [--no-log]
 zino plan scrub start|errors|pause|stop POOL
 zino plan trim start|suspend|cancel POOL
 zino plan snapshot DATASET@NAME [--recursive]
@@ -223,15 +224,25 @@ scrub-5381206763181087289-1797626685
 2026-12-19T20:45:10Z  scrub-5381206763181087289-1797626685  running -> paused
 ```
 
-`status`, `tasks` and `plan` read the host under your own account ([ADR 0019](decisions/0019-local-monitoring-cli.md)), without `serve` or a sign-in, and refuse root. They change nothing. Task IDs match the browser and API. Host text is escaped, and diagnostics go to stderr.
+`status`, `tasks`, `support` and `plan` read the host under your own account ([ADR 0019](decisions/0019-local-monitoring-cli.md)), without `serve` or a sign-in, and refuse root. They change nothing. Task IDs match the browser and API. Host text is escaped, and diagnostics go to stderr.
 
 `tasks` adds up to 20 recent journal entries if the account may read them. Treat them as context, not as a complete log. `follow` samples every 2 seconds during work and every 10 seconds otherwise. Interrupting it leaves the work running.
 
 `plan` prints the same review as the browser and refuses the same inputs with the same reasons. It cannot tell which helper runs, so it names the grant that Apply would need. Applying from the terminal is a [later candidate](../ROADMAP.md#later-candidates--retain-do-not-schedule-yet).
 
-| Exit | Meaning                                                                                                               |
-| ---- | --------------------------------------------------------------------------------------------------------------------- |
-| 0    | The reading succeeded, also for an empty or degraded host. `follow` also exits 0 on Ctrl-C, SIGTERM or a closed pipe. |
-| 1    | A pool or task reading failed, root ran the command or output could not be written.                                   |
-| 2    | Unknown command or options, checked before any query.                                                                 |
-| 3    | `plan` only: the change is not possible now. The reason goes to stderr, the observed state to stdout.                 |
+### Report a problem
+
+```sh
+runuser -u zino -- zino support > report.txt
+```
+
+`zino support` prints one text for a bug report: versions, units, the options of the services, pools with their errors, numbers of datasets and shares, how long each command took, and the last lines of the log of Zino. It works while the services are stopped or do not start, and sends nothing. The account `zino` of the package may read the log; under another account that part is missing.
+
+Names of pools, datasets, accounts, shares, disks and hosts become placeholders such as `pool1/data3`, the same one everywhere. `--names` keeps them. In the log, everything that looks like a path, a dataset or an address is replaced too, but a single word that is no longer the name of anything stays. Read the log before you show it to anybody, or leave it out with `--no-log`.
+
+| Exit | Meaning                                                                                                                                  |
+| ---- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| 0    | The reading succeeded, also for an empty or degraded host. `follow` also exits 0 on Ctrl-C, SIGTERM or a closed pipe.                    |
+| 1    | A pool or task reading failed, root ran the command or output could not be written. A failed reading of `support` is part of its report. |
+| 2    | Unknown command or options, checked before any query.                                                                                    |
+| 3    | `plan` only: the change is not possible now. The reason goes to stderr, the observed state to stdout.                                    |

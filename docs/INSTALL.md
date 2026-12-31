@@ -97,6 +97,10 @@ These files are read without Zino, and `apt purge` leaves them too. Delete one t
 | `/etc/samba/zino.conf`        | SMB shares                   | First delete the line `include = /etc/samba/zino.conf` from `/etc/samba/smb.conf`, then `smbcontrol all reload-config` |
 | `/etc/modprobe.d/zino.conf`   | Parameters of the ZFS module | The former values count after a restart                                                                                |
 
+## When something does not work
+
+`runuser -u zino -- zino support` prints what a [bug report](CLI.md#report-a-problem) needs, without the names of your host.
+
 ## When ZFS does not start
 
 A saved parameter with which the module does not load leaves the host without its pools after a restart. Delete `/etc/modprobe.d/zino.conf` and restart once more, or load ZFS by hand:
