@@ -13,6 +13,7 @@ use zino_core::parameter::change::{ARC_MAX, ARC_MIN, FIXED};
 use zino_core::query::{Query, Run, Runner};
 use zino_core::reason::Reason;
 use zino_core::share::{EXPORTS, Files, NfsServer};
+use zino_core::upgrade;
 use zino_core::zpool::{Capture, ReadError};
 use zino_helper::{Found, Grant, Mounted, Peer, Places, Publication, Root, Writing};
 use zino_system::host::Secret;
@@ -74,7 +75,7 @@ macro_rules! with_request {
     ($line:expr, $request:ident => $check:expr) => {{
         use zino_helper::{
             DatasetRequest, DiskRequest, ParameterRequest, Request, ScheduleRequest, ShareRequest,
-            SignInRequest,
+            SignInRequest, UpgradeRequest,
         };
         let line: &[u8] = $line;
         let version = serde_json::from_slice::<serde_json::Value>(line)
@@ -95,6 +96,7 @@ macro_rules! with_request {
             Some(5) => check!(SignInRequest),
             Some(6) => check!(ParameterRequest),
             Some(7) => check!(ScheduleRequest),
+            Some(9) => check!(UpgradeRequest),
             _ => {}
         }
     }};
@@ -253,6 +255,7 @@ static POOLS: Records = LazyLock::new(|| {
             ("feature@zstd_compress", "enabled"),
             ("feature@large_blocks", "enabled"),
             ("feature@encryption", "enabled"),
+            ("feature@fast_dedup", "disabled"),
         ]),
     });
     vec![("tank", tank.to_string())]
@@ -356,6 +359,16 @@ impl Root for Host {
         }
         self.command(args);
         Ok(())
+    }
+
+    async fn features(&self) -> upgrade::Host {
+        let list = "encryption fast_dedup large_blocks lz4_compress zstd_compress\n";
+        upgrade::Host {
+            about: Ok(Default::default()),
+            own: Ok(Default::default()),
+            shipped: Ok([("openzfs-2.3".to_owned(), list.to_owned())].into()),
+            mounts: Ok("/dev/sda1 / ext4 rw 0 0\n".into()),
+        }
     }
 
     async fn schedule_files(&self) -> zino_core::schedule::Files {

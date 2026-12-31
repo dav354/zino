@@ -116,6 +116,15 @@ The helper SHALL change accounts and groups only with `--accounts`. File permiss
 - **WHEN** a request changes permissions of a filesystem outside the dataset grant
 - **THEN** the helper refuses it and changes nothing
 
+### Requirement: Grant for an upgrade
+
+The helper SHALL upgrade only a pool named with `--pool-upgrade`.
+
+#### Scenario: Other pool
+
+- **WHEN** the option names `tank` and the request `backup`
+- **THEN** it is refused and nothing runs
+
 ### Requirement: Native writes run to completion
 
 The helper SHALL never terminate a native write it started, SHALL run at most one write at a time and SHALL refuse another write while one runs instead of queueing it. It SHALL keep answering read requests during a write.

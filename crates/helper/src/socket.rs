@@ -26,8 +26,8 @@ use futures_util::stream::FuturesUnordered;
 use super::datasets::Caller;
 use super::{
     DatasetOp, Grants, Incoming, Jobs, Operation, ParameterOp, Peer, Reason, Reply, Response, Root,
-    ScheduleOp, SettingsOp, ShareOp, WriteLock, files, jobs, protocol::MAX_REQUEST, refusal,
-    settings, sign_in,
+    ScheduleOp, SettingsOp, ShareOp, UpgradeOp, WriteLock, files, jobs, protocol::MAX_REQUEST,
+    refusal, settings, sign_in,
 };
 use zino_core::accounts::valid_account_name;
 use zino_core::change::{FileAction, PropertyAction};
@@ -466,6 +466,7 @@ fn objects(request: &Incoming) -> Vec<String> {
                 Whose::Former(disk) => valid_disk_name(disk).then(|| disk.clone()),
             },
         },
+        Incoming::Upgrade(r) => pool(r.op.pool()),
         Incoming::Parameter(r) => match &r.op {
             ParameterOp::MayChange => None,
             ParameterOp::Change(plan) => {
@@ -544,6 +545,14 @@ fn describe(request: &Incoming) -> String {
         }
         Incoming::SignIn(_) => "op=sign_in".into(),
         Incoming::Settings(_) => READS_SETTINGS.into(),
+        Incoming::Upgrade(r) => {
+            let pool = Some(r.op.pool()).filter(|name| valid_pool_name(name));
+            let op = match &r.op {
+                UpgradeOp::MayUpgrade(_) => "may_upgrade",
+                UpgradeOp::Upgrade(_) => "upgrade",
+            };
+            format!("op=pool.{op} pool={}", pool.unwrap_or("?"))
+        }
         Incoming::Schedule(r) => match &r.op {
             ScheduleOp::MayChange => "op=schedules.may_change".into(),
             ScheduleOp::Timer(plan) => {

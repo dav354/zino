@@ -10,6 +10,8 @@ SERVE_OPTIONS=
 # default, because it reads and writes in every directory of these datasets as root.
 # --schedules, after everything about datasets, changes when each pool is scrubbed and trimmed
 # and when its disks test themselves.
+# --pool-upgrade POOL, after that and once for each pool, enables the features that this pool lacks.
+# It cannot be undone, and older systems can then no longer import the pool.
 # --module-parameters, after all others, changes the parameters of the ZFS module. A wrong one can
 # keep the host from starting.
 HELPER_OPTIONS=

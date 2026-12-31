@@ -4,7 +4,8 @@ use super::*;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixListener;
 use zino_core::native::NativeText;
-use zino_helper::MAX_REQUEST;
+use zino_core::upgrade::UpgradePlan;
+use zino_helper::{MAX_REQUEST, UpgradeOp, UpgradeRequest};
 
 /// What `serve` makes of a peer that answers `request` with these bytes.
 async fn answer<T: helper::Operation>(
@@ -258,6 +259,57 @@ async fn a_comparison_or_restore_is_believed_only_if_it_answers_the_request() {
                 refused(json!({"restored": 13})),
                 false,
             ),
+        ],
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn an_upgrade_answers_with_the_features_of_its_review() {
+    let plan = UpgradePlan {
+        pool: "tank".into(),
+        guid: "1".into(),
+        compatibility: "off".into(),
+        enables: ["fast_dedup", "head_errlog"].map(str::to_owned).into(),
+        at_once: vec![],
+        release: None,
+        boot: false,
+        health: "ONLINE".into(),
+        readonly: false,
+        checkpoint: false,
+    };
+    let done = |names: &[&str]| json!({"read_only": false, "payload": {"upgraded": names}});
+    let failed = |names: &[&str]| {
+        let payload = json!({"upgraded": names});
+        json!({"read_only": false, "reason": "command_failed", "payload": payload})
+    };
+    let both = ["fast_dedup", "head_errlog"];
+    believes(
+        &UpgradeRequest::new(UpgradeOp::Upgrade(Box::new(plan))),
+        &[
+            ("all of them", done(&both), true),
+            ("a success with a part", done(&both[..1]), false),
+            (
+                "a success without a list",
+                json!({"read_only": false}),
+                false,
+            ),
+            ("a failure with a part", failed(&both[..1]), true),
+            (
+                "a failure with another one",
+                failed(&["lz4_compress"]),
+                false,
+            ),
+        ],
+    )
+    .await;
+    let read_only = json!({"read_only": true});
+    believes(
+        &UpgradeRequest::new(UpgradeOp::MayUpgrade("tank".into())),
+        &[
+            ("allowed", json!({"read_only": false}), true),
+            ("allowed in read-only mode", read_only, false),
+            ("a list without an upgrade", done(&both), false),
         ],
     )
     .await;

@@ -9,7 +9,7 @@ One pull request per section.
 
 ## 2. Write
 
-- [ ] 2.1 The grant, the operation and its entry in the threat model.
+- [x] 2.1 The grant, the operation and its entry in the threat model.
 - [ ] 2.2 Review, result and the menu entry.
 
 ## 3. Finish

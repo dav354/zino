@@ -4,7 +4,8 @@ use std::time::Duration;
 
 use super::{
     DatasetOp, DatasetRequest, DiskRequest, ParameterRequest, Payload, Reason, Request, Response,
-    ScheduleRequest, SettingsRequest, ShareOp, ShareRequest, SignInRequest,
+    ScheduleRequest, SettingsRequest, ShareOp, ShareRequest, SignInRequest, UpgradeOp,
+    UpgradeRequest,
 };
 use serde::Serialize;
 use zino_core::accounts::{Person, valid_account_name};
@@ -181,6 +182,33 @@ impl Operation for ScheduleRequest {
         let valid = match &response.payload {
             Payload::None => !ok || !response.read_only,
             Payload::Refused(_) => !ok && self.writes(),
+            _ => false,
+        };
+        valid.then_some(response.payload)
+    }
+}
+
+impl Operation for UpgradeRequest {
+    type Evidence = Payload;
+
+    fn client_timeout(&self) -> Duration {
+        match self.writes() {
+            false => super::socket::CLIENT_TIMEOUT,
+            true => super::socket::WRITE_TIMEOUT,
+        }
+    }
+
+    fn evidence(&self, response: Response) -> Option<Self::Evidence> {
+        let ok = response.ok();
+        let valid = match (&self.op, &response.payload) {
+            (UpgradeOp::MayUpgrade(_), Payload::None) => !ok || !response.read_only,
+            (UpgradeOp::Upgrade(_), Payload::None) => !ok,
+            (UpgradeOp::Upgrade(plan), Payload::Upgraded(enabled)) if ok => {
+                !response.read_only && *enabled == plan.enables
+            }
+            (UpgradeOp::Upgrade(plan), Payload::Upgraded(enabled)) => {
+                enabled.iter().all(|feature| plan.enables.contains(feature))
+            }
             _ => false,
         };
         valid.then_some(response.payload)

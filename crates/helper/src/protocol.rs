@@ -25,6 +25,7 @@ use zino_core::share::{
     SmbPlan,
 };
 use zino_core::smart::Smart;
+use zino_core::upgrade::UpgradePlan;
 
 pub const VERSION: u32 = 1;
 pub const DATASET_VERSION: u32 = 2;
@@ -34,6 +35,7 @@ pub const SIGN_IN_VERSION: u32 = 5;
 pub const PARAMETER_VERSION: u32 = 6;
 pub const SCHEDULE_VERSION: u32 = 7;
 pub const SETTINGS_VERSION: u32 = 8;
+pub const UPGRADE_VERSION: u32 = 9;
 /// Room for a plan that names several hundred datasets.
 pub const MAX_REQUEST: usize = 64 * 1024;
 
@@ -231,6 +233,48 @@ impl ScheduleRequest {
 
     pub(super) fn writes(&self) -> bool {
         !matches!(self.op, ScheduleOp::MayChange)
+    }
+}
+
+/// A request about the features of a pool, for a helper with `--pool-upgrade` for it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UpgradeRequest {
+    pub version: u32,
+    pub op: UpgradeOp,
+    /// Who asked for it, as `serve` says. Only the log uses it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub person: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum UpgradeOp {
+    /// Whether this helper upgrades the pool with this name.
+    MayUpgrade(String),
+    Upgrade(Box<UpgradePlan>),
+}
+
+impl UpgradeOp {
+    pub(super) fn pool(&self) -> &str {
+        match self {
+            Self::MayUpgrade(pool) => pool,
+            Self::Upgrade(plan) => &plan.pool,
+        }
+    }
+}
+
+impl UpgradeRequest {
+    pub fn new(op: UpgradeOp) -> Self {
+        Self {
+            version: UPGRADE_VERSION,
+            op,
+            person: None,
+        }
+    }
+
+    pub(super) fn writes(&self) -> bool {
+        matches!(self.op, UpgradeOp::Upgrade(_))
     }
 }
 
@@ -500,6 +544,12 @@ impl Write for ScheduleRequest {
     }
 }
 
+impl Write for UpgradeRequest {
+    fn person(&mut self) -> &mut Option<String> {
+        &mut self.person
+    }
+}
+
 /// Whether `request` fits the helper's request limit, including the newline.
 pub fn fits(request: &impl Serialize) -> bool {
     fits_apply(request, false)
@@ -573,6 +623,8 @@ pub enum Payload {
     /// not, commands for a schedule that did not work or were left out, or what a loaded key left
     /// unmounted or unshared.
     Refused(Vec<String>),
+    /// Which features of a reviewed upgrade are enabled now.
+    Upgraded(Vec<String>),
     NfsServer(NfsServer),
     Connections(BTreeSet<Connection>),
     Accounts(SmbAccounts),
@@ -655,10 +707,12 @@ mod tests {
     fn a_question_writes_nothing_and_every_request_names_its_person() {
         let parameters = ParameterRequest::new(ParameterOp::MayChange);
         let schedules = ScheduleRequest::new(ScheduleOp::MayChange);
-        assert!(!parameters.writes() && !schedules.writes());
+        let upgrade = UpgradeRequest::new(UpgradeOp::MayUpgrade("tank".into()));
+        assert!(!parameters.writes() && !schedules.writes() && !upgrade.writes());
         let ada = Some("ada".to_owned());
         assert_eq!(parameters.by("ada").person, ada);
         assert_eq!(schedules.by("ada").person, ada);
+        assert_eq!(upgrade.by("ada").person, ada);
         assert_eq!(ShareRequest::new(ShareOp::Scope).by("ada").person, ada);
         assert_eq!(DatasetRequest::scope().by("ada").person, ada);
         assert_eq!(Request::hello().by("ada").person, ada);

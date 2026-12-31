@@ -11,7 +11,7 @@ use zino_core::task::Outcome;
 /// Why the helper cannot take changes of `kind` on `target`, and what would let it.
 pub(crate) fn access(access: &Access, kind: Kind, target: &str, start: Start) -> String {
     if let Access::Refused(refused) = access
-        && let Some(text) = not_granted(*refused, start)
+        && let Some(text) = not_granted(*refused, target, start)
     {
         return text;
     }
@@ -33,6 +33,7 @@ pub(crate) fn access(access: &Access, kind: Kind, target: &str, start: Start) ->
                 Kind::People => "accounts and groups",
                 Kind::Parameters => "module parameters",
                 Kind::Schedules => "schedules",
+                Kind::Upgrade => "the features of this pool",
                 _ => "this dataset",
             };
             format!(
@@ -59,7 +60,7 @@ pub(crate) fn access(access: &Access, kind: Kind, target: &str, start: Start) ->
 
 /// Which option is missing and where it belongs. The others of the helper are not known here,
 /// and a whole command would drop them.
-fn not_granted(refused: Reason, start: Start) -> Option<String> {
+fn not_granted(refused: Reason, target: &str, start: Start) -> Option<String> {
     let (what, option, place) = match refused {
         Reason::SharesNotGranted => ("shares", "--shares", "the datasets and any `--restore`"),
         Reason::SmbUsersNotGranted => ("SMB accounts", "--smb-users", "`--shares`"),
@@ -71,6 +72,11 @@ fn not_granted(refused: Reason, start: Start) -> Option<String> {
         Reason::SchedulesNotGranted => {
             let place = " after all options about datasets";
             return Some(missing("schedules", "--schedules", place, start));
+        }
+        Reason::UpgradeNotGranted => {
+            let option = format!("--pool-upgrade {target}");
+            let place = " after all options about datasets and any `--schedules`";
+            return Some(missing("the features of this pool", &option, place, start));
         }
         Reason::ParametersNotGranted => {
             let last = " after all other options";
@@ -203,6 +209,7 @@ pub(crate) fn text(problem: &Problem, kind: Kind, target: &str, start: Start) ->
         }
         Problem::NotRunning => "No helper is running for your account. Nothing ran.".into(),
         Problem::UnknownOutcome if kind == Kind::Maintenance => "The helper stopped or did not answer within two minutes; the outcome is unknown. Check the pool and the task panel before trying again.".into(),
+        Problem::UnknownOutcome if kind == Kind::Upgrade => "The helper stopped or did not answer within two minutes. The upgrade may still be running; its outcome is unknown. Check the features of the pool before trying again.".into(),
         Problem::Partial { done, failed, skipped, cause } => {
             let unknown = unanswered(cause);
             // Only permissions and shares follow a creation.

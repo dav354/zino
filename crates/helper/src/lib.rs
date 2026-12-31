@@ -10,7 +10,8 @@
 //! reads the SMART data of a pool member (ADR 0041). Version 4 changes shares and needs
 //! `--shares` as well (ADR 0033). Version 5 verifies a sign-in for the installed service (ADR 0049).
 //! Version 6 changes module parameters and needs `--module-parameters` (ADR 0051). Version 7
-//! changes timers and needs `--schedules` (ADR 0006).
+//! changes timers and needs `--schedules` (ADR 0006). Version 9 enables features of a pool and needs
+//! `--pool-upgrade` for it (ADR 0055).
 
 mod datasets;
 mod disk;
@@ -29,6 +30,7 @@ mod settings;
 mod shares;
 mod sign_in;
 mod socket;
+mod upgrade;
 
 pub use reply::{Operation, Reply};
 
@@ -40,12 +42,12 @@ pub use permissions::Before;
 pub use protocol::fits_apply;
 use protocol::{
     DATASET_VERSION, DISK_VERSION, PARAMETER_VERSION, SCHEDULE_VERSION, SETTINGS_VERSION,
-    SHARE_VERSION, SIGN_IN_VERSION, VERSION,
+    SHARE_VERSION, SIGN_IN_VERSION, UPGRADE_VERSION, VERSION,
 };
 pub use protocol::{
     DatasetOp, DatasetRequest, DiskRequest, Grant, MAX_REQUEST, ParameterOp, ParameterRequest,
     Payload, Request, Response, ScheduleOp, ScheduleRequest, Scope, SettingsOp, SettingsRequest,
-    ShareOp, ShareRequest, SignInRequest, WithPassphrase, Write, fits,
+    ShareOp, ShareRequest, SignInRequest, UpgradeOp, UpgradeRequest, WithPassphrase, Write, fits,
 };
 pub use settings::person_settings;
 pub use sign_in::Found;
@@ -74,6 +76,7 @@ use zino_core::reason::Reason;
 use zino_core::schedule::selftest::{self, UnitFile};
 use zino_core::schedule::{self, snapshots, timer};
 use zino_core::share::{self, Files, NfsServer};
+use zino_core::upgrade as features;
 use zino_core::zpool::ReadError;
 use zino_system::host::{self, Native, OpenZfs, Secret};
 use zino_system::metrics::Device;
@@ -210,6 +213,10 @@ pub trait Root: Send + Sync + 'static {
     /// The files that tell and set the parameters of the ZFS module.
     fn module_files(&self) -> impl Future<Output = ModuleFiles> + Send {
         std::future::ready(ModuleFiles::default())
+    }
+    /// What the host says about the features of pools.
+    fn features(&self) -> impl Future<Output = features::Host> + Send {
+        std::future::ready(features::Host::default())
     }
     /// Give the running module one value. Only reading it back tells whether it took it.
     fn write_parameter(
@@ -474,6 +481,10 @@ impl Root for System {
         OpenZfs.module_files().await
     }
 
+    async fn features(&self) -> features::Host {
+        OpenZfs.features().await
+    }
+
     async fn permissions(&self, place: Mounted) -> Result<Permissions, Reason> {
         tokio::task::spawn_blocking(move || permissions::read(&place))
             .await
@@ -538,6 +549,7 @@ enum Incoming {
     Parameter(ParameterRequest),
     Schedule(ScheduleRequest),
     Settings(SettingsRequest),
+    Upgrade(UpgradeRequest),
 }
 
 impl Incoming {
@@ -552,6 +564,7 @@ impl Incoming {
             PARAMETER_VERSION => serde_json::from_slice(line).map(Self::Parameter),
             SCHEDULE_VERSION => serde_json::from_slice(line).map(Self::Schedule),
             SETTINGS_VERSION => serde_json::from_slice(line).map(Self::Settings),
+            UPGRADE_VERSION => serde_json::from_slice(line).map(Self::Upgrade),
             _ => return Err(Reason::UnsupportedVersion),
         }
         .map_err(|_| Reason::BadRequest)
@@ -571,6 +584,7 @@ impl Incoming {
             Self::Parameter(request) => request.person.as_deref(),
             Self::Schedule(request) => request.person.as_deref(),
             Self::Settings(request) => Some(&request.person),
+            Self::Upgrade(request) => request.person.as_deref(),
             Self::Disk(_) | Self::SignIn(_) => None,
         }
     }
@@ -585,6 +599,7 @@ impl Incoming {
             Self::Parameter(request) => request.reply_limit(),
             Self::Schedule(request) => request.reply_limit(),
             Self::Settings(request) => request.reply_limit(),
+            Self::Upgrade(request) => request.reply_limit(),
         }
     }
 
@@ -598,6 +613,7 @@ impl Incoming {
             Self::Share(request) => request.op.writes(),
             Self::Parameter(request) => request.writes(),
             Self::Schedule(request) => request.writes(),
+            Self::Upgrade(request) => request.writes(),
         }
     }
 
@@ -646,6 +662,9 @@ impl Incoming {
             }
             Self::Schedule(request) => {
                 return schedules::schedules(root, read_only, grants, request, caller).await;
+            }
+            Self::Upgrade(request) => {
+                return upgrade::upgrade(root, read_only, grants, request, caller).await;
             }
             Self::Dataset(request) => request,
             // The socket answers these itself.

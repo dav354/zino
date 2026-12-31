@@ -26,6 +26,7 @@ use zino_core::query::{Query, Run};
 use zino_core::reason::Reason;
 use zino_core::schedule::selftest::{Host, UnitFile};
 use zino_core::share::{Files, NfsServer, OWN_NFS_CONF};
+use zino_core::upgrade;
 use zino_core::zpool::ReadError;
 use zino_helper::{
     self as helper, Before, Found, Grant, Grants, Listen, Mounted, Payload, Peer, Places,
@@ -57,7 +58,7 @@ pub struct Fake {
     pub said: Mutex<Option<NativeText>>,
     /// Root readings other than status; unscripted ones are unavailable.
     pub readings: Mutex<HashMap<Query, Run>>,
-    /// Readings that replace the above once a `zfs` command or one for accounts ran.
+    /// Readings that replace the above once a native command ran.
     pub after_zfs: Mutex<HashMap<Query, Run>>,
     /// One entry per `zfs` command; without one, `command` decides.
     pub steps: Mutex<VecDeque<Step>>,
@@ -89,6 +90,7 @@ pub struct Fake {
     pub timers: Mutex<Option<Timers>>,
     pub self_tests: Mutex<SelfTests>,
     pub snapshots: Mutex<Option<Snapshots>>,
+    pub features: Mutex<upgrade::Host>,
 }
 
 impl Fake {
@@ -132,6 +134,7 @@ impl Fake {
             timers: Mutex::default(),
             self_tests: Mutex::default(),
             snapshots: Mutex::default(),
+            features: Mutex::default(),
         }
     }
 
@@ -228,6 +231,9 @@ impl Root for Fake {
 
     async fn zpool(&self, args: Vec<String>, _: &Writing) -> Wrote {
         self.commands.lock().unwrap().push(args);
+        // A command that fails can have done a part.
+        let after = std::mem::take(&mut *self.after_zfs.lock().unwrap());
+        self.readings.lock().unwrap().extend(after);
         self.wrote(matches!(self.command, Run::Success { .. }))
     }
 
@@ -416,6 +422,10 @@ impl Root for Fake {
     async fn module_files(&self) -> ModuleFiles {
         let module = self.module.lock().unwrap();
         module.as_ref().map(Module::files).unwrap_or_default()
+    }
+
+    async fn features(&self) -> upgrade::Host {
+        self.features.lock().unwrap().clone()
     }
 
     async fn write_parameter(
