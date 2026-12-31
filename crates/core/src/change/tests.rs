@@ -27,7 +27,10 @@ fn only_canonical_values_are_accepted() {
         (Compression, &["off", "on", "lz4", "zstd"][..]),
         (Atime, &["on", "off"]),
         (Sync, &["standard", "always", "disabled"]),
-        (Recordsize, &["512", "131072", "1048576"]),
+        (
+            Recordsize,
+            &["512", "131072", "1048576", "8388608", "16777216"],
+        ),
         (Quota, &["none", "1", "134217728"]),
         (Reservation, &["none", "16777216"]),
     ] {
@@ -39,7 +42,10 @@ fn only_canonical_values_are_accepted() {
         (Compression, &["gzip", "zstd-19", "LZ4", "", "lz4 "][..]),
         (Atime, &["yes", "relatime"]),
         (Sync, &["on", "off", "Disabled"]),
-        (Recordsize, &["256", "12345", "2097152", "2M", "100K", "-1"]),
+        (
+            Recordsize,
+            &["256", "12345", "33554432", "32M", "100K", "-1"],
+        ),
         (
             Quota,
             &["0", "-5", "1.1G", "0x10", "18446744073709551616", "inherit"],
@@ -53,6 +59,7 @@ fn only_canonical_values_are_accepted() {
     assert!(!Quota.inheritable() && !Reservation.inheritable());
     assert_eq!(Quota.native("none"), "0");
     assert_eq!(Recordsize.feature("1048576"), Some("feature@large_blocks"));
+    assert_eq!(Recordsize.canonical("16M").as_deref(), Some("16777216"));
     // People may use units; a plan for the helper holds decimal bytes only.
     for (value, bytes) in [
         ("128K", "131072"),
@@ -89,6 +96,7 @@ fn volume(size: u64, block_size: Option<u64>) -> Create {
         name: "tank/media/disk".into(),
         volume: Some(Volume { size, block_size }),
         encrypted: false,
+        mountpoint: None,
         properties: Vec::new(),
         inherited: Vec::new(),
     }
@@ -340,4 +348,116 @@ fn a_key_stays_loaded_while_another_mounted_filesystem_needs_it() {
         let plan = KeyPlan::inspect(&states, PHOTOS, KeyAction::Unload, "tank/media");
         assert_eq!(plan.is_ok(), planned, "{case}");
     }
+}
+
+#[test]
+fn a_loaded_key_mounts_what_it_can_and_says_why_not() {
+    let place = |guid, mountpoint: &str, canmount: &str| {
+        let mut key = keyed(PHOTOS, "unavailable", false);
+        key.guid = guid;
+        let mount = key.mount.as_mut().unwrap();
+        (mount.mountpoint, mount.canmount) = (mountpoint.into(), canmount.into());
+        key
+    };
+    let volume = KeyState {
+        mount: None,
+        ..place(9, "", "")
+    };
+    let states = BTreeMap::from([
+        (PHOTOS.to_owned(), place(1, "/mnt/photos", "noauto")),
+        ("tank/media/a".into(), place(2, "/mnt/photos/z/in", "on")),
+        (
+            "tank/media/photos/z".into(),
+            place(3, "/mnt/photos/z", "on"),
+        ),
+        (
+            "tank/media/photos/late".into(),
+            place(4, "/mnt/l", "noauto"),
+        ),
+        ("tank/media/photos/old".into(), place(5, "legacy", "on")),
+        ("tank/media/photos/etc".into(), place(6, "/etc", "on")),
+        ("tank/media/0".into(), place(7, "/mnt/photos", "on")),
+        ("tank/media/photos/vm".into(), volume),
+    ]);
+    let plan = KeyPlan::inspect(&states, PHOTOS, KeyAction::Load, "tank").unwrap();
+    let names: Vec<_> = plan.mounts().into_iter().map(|(name, _)| name).collect();
+    assert_eq!(names, [PHOTOS, "tank/media/photos/z", "tank/media/a"]);
+    let stays: BTreeMap<_, _> = plan
+        .unlocked()
+        .into_iter()
+        .filter_map(|(name, mount)| Some((name, mount.err()?)))
+        .collect();
+    let expected = BTreeMap::from([
+        ("tank/media/photos/late", Unmounted::Canmount("noauto")),
+        ("tank/media/photos/old", Unmounted::NoPath("legacy")),
+        ("tank/media/photos/etc", Unmounted::System("/etc")),
+        ("tank/media/0", Unmounted::Hidden(PHOTOS)),
+        ("tank/media/photos/vm", Unmounted::Volume),
+    ]);
+    assert_eq!(stays, expected);
+    // Nothing is mounted for the other two.
+    let mut open = states.clone();
+    for key in open.values_mut() {
+        key.status = "available".into();
+    }
+    for action in [KeyAction::Unload, KeyAction::Change] {
+        let plan = KeyPlan::inspect(&open, PHOTOS, action, "tank").unwrap();
+        assert!(plan.mounts().is_empty() && plan.unlocked().is_empty());
+    }
+}
+
+#[test]
+fn a_key_in_use_names_the_commands_that_free_it() {
+    let at = |root: &str, path: &str, shared| {
+        let mut key = keyed(root, "available", true);
+        let mount = key.mount.as_mut().unwrap();
+        (mount.mountpoint, mount.shared) = (path.into(), shared);
+        key
+    };
+    let states = BTreeMap::from([
+        (PHOTOS.to_owned(), at(PHOTOS, "/mnt/photos", true)),
+        ("tank/my clone".into(), at(PHOTOS, "/mnt/photos/a", false)),
+        (
+            "tank/media/photos/b".into(),
+            at(PHOTOS, "/mnt/photos/a/b", false),
+        ),
+        ("tank/media/photos/old".into(), at(PHOTOS, "legacy", false)),
+    ]);
+    let why = KeyPlan::inspect(&states, PHOTOS, KeyAction::Unload, "tank").unwrap_err();
+    let commands = "`umount tank/media/photos/old`, `zfs unmount tank/media/photos/b`, `zfs unmount 'tank/my clone'`, `zfs unmount tank/media/photos`.";
+    assert!(why.ends_with(commands), "{why}");
+}
+
+#[test]
+fn only_changes_of_snapshots_leave_the_live_dataset_alone() {
+    let snapshots = DestructiveAction::Snapshots {
+        name: "tank/a@b".into(),
+        recursive: true,
+    };
+    let selection = DestructiveAction::Selection("tank/a@b,c".into());
+    assert!(snapshots.only_snapshots() && selection.only_snapshots());
+    for live in [
+        DestructiveAction::Dataset("tank/a".into()),
+        DestructiveAction::Rollback("tank/a@b".into()),
+    ] {
+        assert!(!live.only_snapshots(), "{live:?}");
+    }
+}
+
+#[test]
+fn a_snapshot_name_has_the_length_that_openzfs_takes() {
+    let named = |length: usize| {
+        let dataset = "tank/media".to_owned();
+        let targets = vec![Target {
+            name: dataset.clone(),
+            guid: "1".into(),
+        }];
+        Snapshot {
+            name: "a".repeat(length - dataset.len() - 1),
+            dataset,
+            recursive: false,
+            targets,
+        }
+    };
+    assert!(named(MAX_NAME).well_formed() && !named(MAX_NAME + 1).well_formed());
 }

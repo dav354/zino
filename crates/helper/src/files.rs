@@ -1,9 +1,9 @@
 //! Linux descriptor-relative file access for the privileged adapter.
 
-use std::ffi::c_int;
+use std::ffi::{CStr, c_int};
 use std::fs::{File, FileTimes, Metadata, Permissions};
 use std::io::{self, Read, Seek, Write};
-use std::os::fd::{AsFd, AsRawFd, RawFd};
+use std::os::fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd, RawFd};
 use std::os::unix::fs::{MetadataExt, PermissionsExt, fchown};
 use std::time::Instant;
 
@@ -14,6 +14,7 @@ use rustix::process::{Gid, Uid};
 use super::{Mounted, Peer, Reason};
 use zino_core::change::Passphrase;
 use zino_core::dataset::{FileFacts, RestoreInput, RestoreNames, restore::MAX_RESTORE_BYTES};
+use zino_system::host;
 
 const DIRECTORY: OFlags = OFlags::PATH.union(OFlags::DIRECTORY);
 const INSIDE: ResolveFlags = ResolveFlags::BENEATH
@@ -56,14 +57,17 @@ pub(super) fn own_groups() -> io::Result<Vec<u32>> {
     Ok(groups.into_iter().map(Gid::as_raw).collect())
 }
 
-/// Whether `peer` could reach `path`, which is `dir`, and create a file there itself (ADR 0025).
+/// Do `work` as `peer`, in a thread that ends with it.
 ///
-/// A scoped thread takes the peer's groups and effective IDs, which the file-system IDs
-/// follow. rustix changes only the calling thread, unlike the C library. The thread then
-/// walks the path and asks the kernel. Leaving UID 0 drops its capabilities. The real ID
-/// stays root's, so the peer cannot signal it, and `accessat` cannot fall back to it.
-fn may_create(dir: &File, path: &str, peer: &Peer) -> Result<(), Reason> {
-    let groups = peer.groups.as_deref().ok_or(Reason::TargetNotWritable)?;
+/// The thread takes the peer's groups and effective IDs, which the file-system IDs follow. rustix
+/// changes only the calling thread, unlike the C library. Leaving UID 0 drops its capabilities.
+/// The real ID stays root's, so the peer cannot signal it.
+pub(super) fn as_peer<T: Send>(
+    peer: &Peer,
+    work: impl FnOnce() -> io::Result<T> + Send,
+) -> io::Result<T> {
+    let denied = || io::Error::from(io::ErrorKind::PermissionDenied);
+    let groups = peer.groups.as_deref().ok_or_else(denied)?;
     let mut wanted = groups.to_vec();
     wanted.sort_unstable();
     // Without root, a process can keep but not change its groups, as in tests.
@@ -71,7 +75,7 @@ fn may_create(dir: &File, path: &str, peer: &Peer) -> Result<(), Reason> {
         own.sort_unstable();
         own == wanted
     });
-    let check = || -> io::Result<bool> {
+    let work = || {
         if !keep_groups {
             let groups: Vec<_> = groups.iter().copied().map(Gid::from_raw).collect();
             rustix::thread::set_thread_groups(&groups)?;
@@ -82,8 +86,18 @@ fn may_create(dir: &File, path: &str, peer: &Peer) -> Result<(), Reason> {
         if rustix::process::getegid().as_raw() != peer.gid
             || rustix::process::geteuid().as_raw() != peer.uid
         {
-            return Ok(false);
+            return Err(denied());
         }
+        work()
+    };
+    let done = std::thread::scope(|scope| scope.spawn(work).join());
+    done.unwrap_or_else(|_| Err(denied()))
+}
+
+/// Whether `peer` could reach `path`, which is `dir`, and create a file there itself (ADR 0025).
+/// The thread walks the path and asks the kernel; `accessat` cannot fall back to the real ID.
+fn may_create(dir: &File, path: &str, peer: &Peer) -> Result<(), Reason> {
+    let allowed = as_peer(peer, || {
         // The descriptor came from root, so it says nothing about the directories above.
         let found = open(CWD, path, DIRECTORY, ResolveFlags::NO_SYMLINKS, 0)?;
         if !same_file(&found.metadata()?, &dir.metadata()?) {
@@ -92,9 +106,8 @@ fn may_create(dir: &File, path: &str, peer: &Peer) -> Result<(), Reason> {
         let access = Access::WRITE_OK | Access::EXEC_OK;
         rustix::fs::accessat(dir, ".", access, AtFlags::EACCESS)?;
         Ok(true)
-    };
-    let allowed = std::thread::scope(|scope| scope.spawn(check).join());
-    let allowed = matches!(allowed, Ok(Ok(true)));
+    });
+    let allowed = matches!(allowed, Ok(true));
     allowed.then_some(()).ok_or(Reason::TargetNotWritable)
 }
 
@@ -203,20 +216,82 @@ pub(super) fn mounted(mounted: &Mounted) -> Result<File, Reason> {
     Ok(dir)
 }
 
+/// The same directory, opened so that its attributes can be read and changed.
+pub(super) fn readable(dir: &File) -> Result<File, Reason> {
+    let flags = OFlags::RDONLY.union(OFlags::DIRECTORY);
+    open(dir, ".", flags, INSIDE, 0).map_err(|_| Reason::UnsafeFile)
+}
+
+/// Whether `path` is missing or an empty directory that only root could put there.
+pub(super) fn mountpoint(path: &str) -> Result<(), Reason> {
+    let root = open(CWD, "/", DIRECTORY, ResolveFlags::empty(), 0)
+        .map_err(|_| Reason::UnsafeMountpoint)?;
+    free_below(root, path, 0)
+}
+
+/// The same for `path` below `dir`, whose directories must belong to `owner`.
+fn free_below(mut dir: File, path: &str, owner: u32) -> Result<(), Reason> {
+    let mut names = path.trim_start_matches('/').split('/').peekable();
+    while let Some(name) = names.next() {
+        let meta = dir.metadata().map_err(|_| Reason::UnsafeMountpoint)?;
+        if meta.uid() != owner || meta.mode() & 0o022 != 0 {
+            return Err(Reason::UnsafeMountpoint);
+        }
+        // Only the last one must not be a mount already.
+        let resolve = match names.peek() {
+            Some(_) => ResolveFlags::NO_SYMLINKS,
+            None => INSIDE,
+        };
+        dir = match open(&dir, name, DIRECTORY, resolve, 0) {
+            Ok(next) => next,
+            // OpenZFS creates the rest as root.
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(e) if e.kind() == io::ErrorKind::CrossesDevices => {
+                return Err(Reason::MountpointInUse);
+            }
+            Err(_) => return Err(Reason::UnsafeMountpoint),
+        };
+    }
+    let readable = readable(&dir).map_err(|_| Reason::UnsafeMountpoint)?;
+    let entries = rustix::fs::Dir::read_from(&readable).map_err(|_| Reason::UnsafeMountpoint)?;
+    for entry in entries {
+        let entry = entry.map_err(|_| Reason::UnsafeMountpoint)?;
+        if !matches!(entry.file_name().to_bytes(), b"." | b"..") {
+            return Err(Reason::MountpointInUse);
+        }
+    }
+    Ok(())
+}
+
+/// An entry of a directory itself, whatever it is. A mount there is an error.
+pub(super) fn pin(dir: BorrowedFd<'_>, name: &CStr) -> Result<OwnedFd, Errno> {
+    let flags = OFlags::PATH | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    rustix::fs::openat2(dir, name, flags, Mode::empty(), INSIDE)
+}
+
 struct Opened {
     source_dir: File,
     dir: File,
     facts: FileFacts,
 }
 
-fn live_directory(loc: &str, names: &RestoreNames<'_>) -> Result<(File, File), Reason> {
+fn live_root(loc: &str) -> Result<File, Reason> {
     if !loc.starts_with('/') {
         return Err(Reason::UnsafeFile);
     }
-    let live =
-        open(CWD, loc, DIRECTORY, ResolveFlags::NO_SYMLINKS, 0).map_err(|_| Reason::UnsafeFile)?;
-    let dir = open(&live, names.directory, DIRECTORY, INSIDE, 0).map_err(|_| Reason::UnsafeFile)?;
-    Ok((live, dir))
+    open(CWD, loc, DIRECTORY, ResolveFlags::NO_SYMLINKS, 0).map_err(|_| Reason::UnsafeFile)
+}
+
+/// Open `name` below `dir`. Only what is surely not there is `missing`.
+fn inside(dir: &File, name: &str, flags: OFlags, missing: Reason) -> Result<File, Reason> {
+    open(dir, name, flags, INSIDE, 0).map_err(|e| match e.kind() {
+        io::ErrorKind::NotFound => missing,
+        _ => Reason::UnsafeFile,
+    })
+}
+
+fn live_directory(live: &File, names: &RestoreNames<'_>) -> Result<File, Reason> {
+    inside(live, names.directory, DIRECTORY, Reason::DirectoryMissing)
 }
 
 fn target_path(loc: &str, names: &RestoreNames<'_>) -> String {
@@ -226,11 +301,11 @@ fn target_path(loc: &str, names: &RestoreNames<'_>) -> String {
 fn inspect(
     input: &RestoreInput,
     loc: &str,
-    peer: &Peer,
+    peer: Option<&Peer>,
     mount: MountCheck,
 ) -> Result<Opened, Reason> {
     let names = input.names().ok_or(Reason::BadRequest)?;
-    let (live, dir) = live_directory(loc, &names)?;
+    let live = live_root(loc)?;
     let mounted = format!(".zfs/snapshot/{}", names.snapshot);
     // O_PATH may return the automount trigger instead of entering the snapshot mount.
     let snap_dir = open(
@@ -247,10 +322,10 @@ fn inspect(
         return Err(Reason::UnsafeFile);
     }
 
-    let source_dir =
-        open(&snap_dir, names.directory, DIRECTORY, INSIDE, 0).map_err(|_| Reason::UnsafeFile)?;
-    let source =
-        open(&source_dir, names.source, OFlags::PATH, INSIDE, 0).map_err(|_| Reason::UnsafeFile)?;
+    let missing = Reason::SourceMissing;
+    let source_dir = inside(&snap_dir, names.directory, DIRECTORY, missing)?;
+    let source = inside(&source_dir, names.source, OFlags::PATH, missing)?;
+    let dir = live_directory(&live, &names)?;
     let meta = source.metadata().map_err(|_| Reason::UnsafeFile)?;
     if !meta.is_file() || meta.mode() & 0o6000 != 0 {
         return Err(Reason::UnsafeFile);
@@ -263,9 +338,11 @@ fn inspect(
         Err(e) if e.kind() == io::ErrorKind::NotFound => (),
         Err(_) => return Err(Reason::UnsafeFile),
     }
-    may_create(&dir, &target_path(loc, &names), peer)?;
+    if let Some(peer) = peer {
+        may_create(&dir, &target_path(loc, &names), peer)?;
+    }
     let parent = dir.metadata().map_err(|_| Reason::UnsafeFile)?;
-    let facts = facts(&meta, &parent);
+    let facts = facts(&meta, plain_mode(&source)?, &parent);
     Ok(Opened {
         source_dir,
         dir,
@@ -273,12 +350,29 @@ fn inspect(
     })
 }
 
-fn facts(meta: &Metadata, dir: &Metadata) -> FileFacts {
+/// The mode of a copy without the ACL, which allows nobody more than the ACL did. Whoever it
+/// names becomes one of the group or of the others, so these get only what every entry allows.
+fn plain_mode(file: &File) -> Result<u32, Reason> {
+    // A descriptor with O_PATH gives no attributes itself.
+    let path = format!("/proc/self/fd/{}", file.as_raw_fd());
+    let attribute = |name: &str, bytes: &mut [u8]| rustix::fs::getxattr(&path, name, bytes);
+    let found = host::permissions(file.metadata(), attribute).map_err(|_| Reason::UnsafeFile)?;
+    let mode = found.owner.mode;
+    Ok(found.acl.map_or(mode, |acl| {
+        // The group bits of the source show the mask.
+        let named = acl.users.values().chain(acl.groups.values());
+        let all = named.fold(7, |all, entry| all & acl.effective(*entry));
+        let group = acl.effective(acl.group) & all;
+        mode & !0o077 | u32::from(group) << 3 | mode & u32::from(all)
+    }))
+}
+
+fn facts(meta: &Metadata, mode: u32, dir: &Metadata) -> FileFacts {
     FileFacts {
         bytes: meta.size(),
         uid: meta.uid(),
         gid: meta.gid(),
-        mode: meta.mode() & 0o7777,
+        mode,
         mtime: meta.mtime(),
         mtime_ns: meta.mtime_nsec(),
         inode: meta.ino(),
@@ -290,16 +384,16 @@ fn facts(meta: &Metadata, dir: &Metadata) -> FileFacts {
 pub(super) fn check(
     input: &RestoreInput,
     location: &str,
-    peer: &Peer,
+    peer: Option<&Peer>,
 ) -> Result<FileFacts, Reason> {
     Ok(inspect(input, location, peer, zfs_mount)?.facts)
 }
 
-fn verify_metadata(meta: &Metadata, expected: &FileFacts) -> bool {
+fn verify_metadata(meta: &Metadata, mode: u32, expected: &FileFacts) -> bool {
     meta.size() == expected.bytes
         && meta.uid() == expected.uid
         && meta.gid() == expected.gid
-        && meta.mode() & 0o7777 == expected.mode
+        && mode == expected.mode
         && meta.mtime() == expected.mtime
         && meta.mtime_nsec() == expected.mtime_ns
 }
@@ -329,20 +423,23 @@ pub(super) struct Staged {
     location: String,
     parent: (u64, u64),
     deadline: Instant,
-    peer: Peer,
+    peer: Option<Peer>,
     mount: MountCheck,
 }
 
 impl Staged {
     pub(super) fn publish(self, connected: &dyn Fn() -> bool) -> Result<(), Reason> {
         let names = self.input.names().ok_or(Reason::BadRequest)?;
-        let (live, dir) = live_directory(&self.location, &names)?;
+        let live = live_root(&self.location)?;
+        let dir = live_directory(&live, &names)?;
         (self.mount)(&live, &self.location, names.dataset)?;
         let current = dir.metadata().map_err(|_| Reason::RestoreFailed)?;
         if (current.dev(), current.ino()) != self.parent {
             return Err(Reason::Stale);
         }
-        may_create(&dir, &target_path(&self.location, &names), &self.peer)?;
+        if let Some(peer) = &self.peer {
+            may_create(&dir, &target_path(&self.location, &names), peer)?;
+        }
         deadline_ok(self.deadline)?;
         if !connected() {
             return Err(Reason::RestoreTimeout);
@@ -360,7 +457,7 @@ pub(super) fn stage(
     location: &str,
     expected: &FileFacts,
     deadline: Instant,
-    peer: Peer,
+    peer: Option<Peer>,
 ) -> Result<Staged, Reason> {
     stage_on(input, location, expected, deadline, peer, zfs_mount)
 }
@@ -370,12 +467,12 @@ fn stage_on(
     location: &str,
     expected: &FileFacts,
     deadline: Instant,
-    peer: Peer,
+    peer: Option<Peer>,
     mount: MountCheck,
 ) -> Result<Staged, Reason> {
     deadline_ok(deadline)?;
     let names = input.names().ok_or(Reason::BadRequest)?;
-    let opened = inspect(input, location, &peer, mount)?;
+    let opened = inspect(input, location, peer.as_ref(), mount)?;
     if &opened.facts != expected {
         return Err(Reason::Stale);
     }
@@ -390,7 +487,8 @@ fn stage_on(
     )
     .map_err(failed)?;
     let meta = source.metadata().map_err(failed)?;
-    if !meta.is_file() || meta.ino() != expected.inode || !verify_metadata(&meta, expected) {
+    let same = verify_metadata(&meta, plain_mode(&source)?, expected);
+    if !meta.is_file() || meta.ino() != expected.inode || !same {
         return Err(Reason::Stale);
     }
     let mut copy = open(
@@ -419,7 +517,8 @@ fn stage_on(
             return Err(Reason::RestoreFailed);
         }
     }
-    if !verify_metadata(&copy.metadata().map_err(failed)?, expected) {
+    let copied = copy.metadata().map_err(failed)?;
+    if !verify_metadata(&copied, copied.mode() & 0o7777, expected) {
         return Err(Reason::RestoreFailed);
     }
     deadline_ok(deadline)?;

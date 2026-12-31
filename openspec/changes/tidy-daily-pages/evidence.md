@@ -1,0 +1,18 @@
+# Evidence
+
+"Browser" is `tests/e2e/workspace` on the invented NAS, in Chromium. "Pages" are the tests in `crates/zino/tests/suite` with the same NAS. No guest has run on this change yet.
+
+| Scenario                                              | Proof                                                                                                                                                                                      |
+| ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Errors and warnings                                   | Browser: `the folded bar says on every page what needs attention`; pages: `the_dashboard_lists_what_needs_attention_with_a_link`. The contrast in every palette is in `appearance.spec.js` |
+| Several open pages, nobody counted lately             | Pages only: `one_count_of_what_needs_attention_serves_every_open_page`                                                                                                                     |
+| An empty list                                         | Unit test only: `the_count_names_only_what_there_is`; the invented NAS always has something to report                                                                                      |
+| One property, several properties                      | Browser: `a property changes alone, several together in one review`                                                                                                                        |
+| Note about a missing option                           | Pages: every test of the workspace refuses a page that shows a backtick                                                                                                                    |
+| Dataset                                               | Browser: the reference images of the dataset, the pool and the settings                                                                                                                    |
+| Faster writes, fixed options                          | Browser: `an export goes through the form, the draft and the review`, and its reference image                                                                                              |
+| One scrub                                             | Pages: `tasks_and_events_are_one_list_without_repetitions`                                                                                                                                 |
+| One journal read, events out of view                  | Browser: `earlier events load once, and only into an open panel`, `a hidden tab reads no journal`                                                                                          |
+| Updates while tasks are out of view                   | Browser: `a task update received while collapsed replaces the previous row`                                                                                                                |
+| Slow journal, session expires, history is unavailable | Browser: `a slow journal delays neither the page nor the tasks`, `a failed or signed-out reading of events leaves the tasks alone`; pages: `history_is_denied_without_the_journal_group`   |
+| History without scripts                               | Browser: `without scripts the panel shows the tasks as of page load`                                                                                                                       |

@@ -17,7 +17,7 @@ Running `serve` as root through `sudo` was considered. It would contradict [ADR 
 ## Decision
 
 - Treat `zpool status -jpt` as the source of truth for running and last completed work. Identify a scrub or resilver by pool GUID, function and `start_time`. Identify TRIM by pool GUID alone: at most one TRIM entry per pool, replaced by the next run.
-- Attribute an origin only from evidence: a matching active `zfs-scrub@` or `zfs-trim@` unit means the timer unit; anything else is external with an unknown initiator. Never infer an actor.
+- Attribute an origin only from evidence: a matching active `zfs-scrub@` or `zfs-trim@` unit means the timer unit. So does the journal, if it shows that the unit started at most 60 seconds before the scrub and had not ended; `serve` reads it once per scrub, because the unit may have ended before `serve` looked. Anything else is external with an unknown initiator. Never infer an actor from it. The task list names an account only for work that a change of this `serve` started, matched by pool, kind and a start while its command ran. TRIM reports no start time and stays without one.
 - Read history from journald with fixed `journalctl` arguments and bounded output: ZED lines and messages for the ZFS units. Without journal access, report history as denied; live tasks still work.
 - Read unit state with fixed `systemctl show` and `systemctl list-units` arguments. Defer `zbus` until Zino controls units ([ADR 0006](0006-systemd-task-management.md)).
 - Keep no durable event store. After a restart or a gap, rebuild from a fresh observation. A task that vanishes without a terminal state becomes unknown, not completed.

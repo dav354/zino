@@ -1,44 +1,189 @@
-{% for note in notes %}
-<p role="alert">{{ note }}</p>
-{% endfor %} {% if rows.is_empty() %}
+{% if smb.is_some() || export.is_some() || directory.is_some() %}
+<div class="toolbar" role="group" aria-label="Sharing">
+  {% if let Some(href) = smb %}
+  <a
+    class="button"
+    id="action-smb"
+    href="{{ href }}"
+    aria-haspopup="dialog"
+    hx-boost="true"
+    hx-target="#dialog-body"
+    hx-push-url="false"
+    >Share over SMB</a
+  >
+  {% endif %} {% if let Some(href) = export %}
+  <a
+    class="button"
+    id="action-export"
+    href="{{ href }}"
+    aria-haspopup="dialog"
+    hx-boost="true"
+    hx-target="#dialog-body"
+    hx-push-url="false"
+    >Export over NFS</a
+  >
+  {% endif %} {% if let Some(href) = directory %}
+  <details class="menu" id="more-sharing">
+    <summary>More</summary>
+    <div>
+      <a
+        id="action-directory"
+        href="{{ href }}"
+        aria-haspopup="dialog"
+        hx-boost="true"
+        hx-target="#dialog-body"
+        hx-push-url="false"
+        >Owner and permissions</a
+      >
+      {% if let Some(href) = existing %}
+      <a
+        id="action-existing"
+        href="{{ href }}"
+        aria-haspopup="dialog"
+        hx-boost="true"
+        hx-target="#dialog-body"
+        hx-push-url="false"
+        >Apply to existing files</a
+      >
+      {% endif %}
+    </div>
+  </details>
+  {% endif %}
+</div>
+{% endif %} {% for note in notes %}
+<p role="alert">{{ crate::view::coded(&note) }}</p>
+{% endfor %} {% for problem in problems %}
+<p class="problem" data-problem>
+  <strong>{{ problem.title }}</strong>
+  <span>{{ crate::view::coded(&problem.text) }}</span>
+  {% if problem.page != "shares" %}
+  <a href="{{ problem.href }}">Open {{ problem.page }}</a>
+  {% endif %}
+</p>
+{% endfor %} {% for warning in warnings %}
+<p class="warning" role="note">
+  <strong>Warning:</strong> {{ crate::view::coded(&warning) }} {% if let
+  Some(href) = directory %}
+  <a
+    href="{{ href }}"
+    aria-haspopup="dialog"
+    hx-boost="true"
+    hx-target="#dialog-body"
+    hx-push-url="false"
+    >Owner and permissions</a
+  >
+  {% endif %}
+</p>
+{% endfor %} {% if groups.is_empty() %}
 <p>{{ empty }}</p>
-{% else %}
-<table data-sortable data-section="shares" hx-boost="true">
-  <thead>
-    <tr>
-      <th>Path</th>
-      <th>Type</th>
-      <th>Name</th>
-      {% if datasets %}
-      <th>Dataset</th>
-      {% endif %}
-      <th>Access</th>
-      <th>Defined by</th>
-      <th>State</th>
-    </tr>
-  </thead>
-  <tbody>
-    {% for row in rows %}
-    <tr>
-      <td>
-        {% for part in row.path.split_inclusive('/') %}{{ part }}<wbr />{%
-        endfor %}
-      </td>
-      <td>{{ row.protocol }}</td>
-      <td>{{ row.name }}</td>
-      {% if datasets %}
-      <td>
-        {% if let Some((name, href)) = row.dataset %}<a href="{{ href }}"
-          >{% for part in name.split_inclusive('/') %}{{ part }}<wbr />{% endfor
-          %}</a
-        >{% endif %}
-      </td>
-      {% endif %}
-      <td>{{ row.access }}</td>
-      <td>{{ row.origin }}</td>
-      <td class="{{ row.state.class }}">{{ row.state.text }}</td>
-    </tr>
-    {% endfor %}
-  </tbody>
-</table>
+{% endif %} {% for (title, rows) in groups %} {% if !title.is_empty() %}
+<h2>{{ title }}</h2>
+{% endif %}
+<div class="scroll">
+  <table data-sortable data-section="shares{{ title }}" hx-boost="true">
+    <thead>
+      <tr>
+        <th>Path</th>
+        {% if title.is_empty() %}
+        <th>Type</th>
+        {% endif %} {% if *title != "NFS" %}
+        <th>Name</th>
+        {% endif %} {% if datasets %}
+        <th>Dataset</th>
+        {% endif %}
+        <th>Access</th>
+        <th>Defined by</th>
+        <th>State</th>
+        {% if changes %}
+        <th data-unsorted><span class="visually-hidden">Actions</span></th>
+        {% endif %}
+      </tr>
+    </thead>
+    <tbody>
+      {% for row in rows %}
+      <tr>
+        <td>
+          {% for part in row.path.split_inclusive('/') %}{{ part }}<wbr />{%
+          endfor %} {% if row.name.is_empty() %} {% for address in row.addresses
+          %}<code class="address"
+            >{% for part in address.split_inclusive('/') %}{{ part }}<wbr />{%
+            endfor %}</code
+          >{% endfor %} {% endif %}
+        </td>
+        {% if title.is_empty() %}
+        <td>{{ row.protocol }}</td>
+        {% endif %} {% if *title != "NFS" %}
+        <td>
+          {{ row.name }} {% if !row.name.is_empty() %} {% for address in
+          row.addresses %}<code class="address"
+            >{% for part in address.split_inclusive('/') %}{{ part }}<wbr />{%
+            endfor %}</code
+          >{% endfor %} {% endif %}
+        </td>
+        {% endif %} {% if datasets %}
+        <td>
+          {% if let Some((name, href)) = row.dataset %}<a href="{{ href }}"
+            >{% for part in name.split_inclusive('/') %}{{ part }}<wbr />{%
+            endfor %}</a
+          >{% endif %}
+        </td>
+        {% endif %}
+        <td>{{ row.access }}</td>
+        <td>{{ row.origin }}</td>
+        <td class="{{ row.state.class }}">{{ row.state.text }}</td>
+        {% if changes %}
+        <td class="actions">
+          {% if let Some(href) = row.edit %}
+          <a
+            class="button"
+            id="change:{{ row.protocol }}:{{ row.path }}:{{ row.name }}"
+            href="{{ href }}"
+            aria-haspopup="dialog"
+            aria-label="Change {{ row.protocol }} share of {{ row.path }}"
+            hx-target="#dialog-body"
+            hx-push-url="false"
+            >Change</a
+          >
+          {% endif %} {% if let Some(href) = row.take %}
+          <a
+            class="button"
+            id="take:{{ row.protocol }}:{{ row.path }}:{{ row.name }}"
+            href="{{ href }}"
+            aria-haspopup="dialog"
+            aria-label="Take over {{ row.protocol }} share of {{ row.path }}"
+            hx-target="#dialog-body"
+            hx-push-url="false"
+            >Take over</a
+          >
+          {% endif %} {% if let Some(remove) = row.remove %}
+          <form
+            method="post"
+            action="{{ remove.action }}"
+            hx-target="#dialog-body"
+            hx-push-url="false"
+          >
+            <input
+              type="hidden"
+              name="{{ remove.field }}"
+              value="{{ remove.value }}"
+            />
+            <button
+              type="submit"
+              id="remove:{{ row.protocol }}:{{ remove.value }}"
+              aria-haspopup="dialog"
+              aria-label="Remove {{ row.protocol }} share {{ remove.value }}"
+            >
+              Remove
+            </button>
+          </form>
+          {% endif %}
+        </td>
+        {% endif %}
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endfor %} {% if let Some(denied) = denied %}
+<p class="hint">{{ crate::view::coded(&denied) }}</p>
 {% endif %}

@@ -36,6 +36,8 @@ pub enum ReadError {
     Denied,
     UnsupportedOption,
     TimedOut,
+    /// It still runs, and nobody waited for its end.
+    Pending,
     Truncated,
     InvalidOutput,
     UnsupportedVersion,

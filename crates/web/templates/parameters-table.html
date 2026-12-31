@@ -1,0 +1,51 @@
+<table data-sortable data-section="{{ section }}" data-searched="parameters">
+  <thead>
+    <tr>
+      <th>Parameter</th>
+      <th>Running value</th>
+      <th>Saved value</th>
+      <th>Set by</th>
+      <th>In effect</th>
+      <th>Meaning</th>
+      {% if denied.is_none() %}
+      <th data-unsorted><span class="visually-hidden">Actions</span></th>
+      {% endif %}
+    </tr>
+  </thead>
+  <tbody>
+    {% for row in list %} {% let value = &row.value %}
+    <tr data-parameter="{{ row.name }}" data-found="{{ row.found }}">
+      <td>
+        {% if starring %}
+        <form
+          class="star"
+          method="post"
+          action="/host/favorite"
+          hx-boost="true"
+          hx-target="#workspace"
+          hx-push-url="false"
+          hx-include="#parameter-search"
+        >
+          <input type="hidden" name="name" value="{{ row.name }}" />
+          <button
+            type="submit"
+            id="star-{{ row.name }}"
+            name="favorite"
+            value="{{ row.turned() }}"
+            aria-pressed="{{ row.favorite }}"
+            aria-label="Favorite {{ row.name }}"
+          >
+            {{ row.star() }}
+          </button>
+        </form>
+        {% endif %} {% for part in row.name.split_inclusive('_') %}{{ part
+        }}<wbr />{% endfor %}
+      </td>
+      {% include "parameter.html" %}
+      <td class="muted">{{ row.effect }}</td>
+      <td class="muted">{{ row.meaning }}</td>
+      {% if denied.is_none() %} {% include "edit.html" %} {% endif %}
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>

@@ -1,0 +1,16 @@
+#!/bin/sh
+set -e
+
+# Work on files that is cut off leaves the original read-only (ADR 0043). It holds this lock.
+job=/run/zino/job
+if [ -e "$job" ] && ! flock --shared --nonblock "$job" true; then
+    echo "zino: work on the files of a dataset is still running. Wait for it or stop it on its page, then try again." >&2
+    exit 1
+fi
+# A running change holds this one, and a stopping helper waits for it (ADR 0030).
+change=/run/zino/write.lock
+if [ -e "$change" ] && ! flock --shared --nonblock "$change" true; then
+    echo "zino: a change is still running. Stopping the helper can take up to a minute; the change goes on in any case."
+fi
+
+#DEBHELPER#

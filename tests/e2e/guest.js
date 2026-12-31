@@ -84,7 +84,89 @@ async function previewSnapshot(page, dataset, name, recursive) {
   await form.getByRole("button", { name: "Preview snapshot" }).click();
 }
 
+async function setAccess(page, dataset, others, entries) {
+  await page.goto(`/shares/directory?dataset=${dataset}`);
+  await page.locator('[name="owner"]').selectOption("0");
+  await page.locator('[name="group_right"]').selectOption("none");
+  await page.locator('[name="others_right"]').selectOption(others);
+  for (const [name, right] of Object.entries(entries)) {
+    const labels = page.locator("main label").filter({ hasText: `${name} (` });
+    await labels.locator('select[name^="user:"]').selectOption(right);
+  }
+  await page.getByRole("button", { name: "Preview change" }).click();
+  const command = await page.locator("[data-command]").textContent();
+  await page.getByRole("button", { name: "Apply" }).click();
+  await expect(page.locator("h1")).toHaveText("Done: change permissions");
+  return command;
+}
+
+// Two accounts that change the same files, whoever made them.
+async function shareBetween(page, dataset, names) {
+  expect(step("old-acl").cli.mode).toBe("0o750");
+  // Linux has to ask the ACL also where it allows nobody anything.
+  const denied = await setAccess(page, dataset, "read", { alice: "none" });
+  expect(denied).toContain(`zfs set -- acltype=posix ${dataset}`);
+  expect(step("readers").cli).toEqual({ alice: false, bob: true });
+  const write = Object.fromEntries(names.map((name) => [name, "write"]));
+  await setAccess(page, dataset, "none", write);
+  const { local, network } = step("shared").cli;
+  expect([local.exits, network.exits]).toEqual([
+    [0, 0],
+    [0, 0],
+  ]);
+  expect(local.size).toBe("line\nline\n".length);
+  // Nobody runs a new file, and nobody else reads it.
+  for (const { acl } of [local, network])
+    expect(acl).toEqual(expect.arrayContaining(["mask::rw-", "other::---"]));
+}
+
+// Files from before the permissions follow only on request.
+async function applyToExisting(page, dataset) {
+  const before = step("old").cli;
+  await page.goto(`/changes/permissions?dataset=${dataset}`);
+  await page.locator('[name="snapshot"]').uncheck();
+  await page.getByRole("button", { name: "Preview change" }).click();
+  await page.getByRole("button", { name: "Apply" }).click();
+  await expect(page.locator("h1")).toContainText("Started:");
+  await page.goto(`/datasets/${dataset}`);
+  const task = page
+    .locator("[data-task]")
+    .filter({ hasText: "Change the permissions of all files" });
+  // Without scripts the page does not follow the job.
+  await expect(async () => {
+    await page.reload();
+    await expect(task).toContainText("Files and directories changed:", {
+      timeout: 1000,
+    });
+  }).toPass({ timeout: 30_000 });
+  const after = step("followed").cli;
+  for (const name of ["outside", "mount/file"])
+    expect(after[name], name).toEqual(before[name]);
+  expect(after.file.owner).toBe("bob");
+  expect(after.exit).toBe(0);
+  const entries = (...some) => expect.arrayContaining(["other::---", ...some]);
+  expect(after.file.acl).toEqual(entries("mask::rw-"));
+  expect(after.script.acl).toEqual(entries("mask::rwx"));
+  expect(after.directory.acl).toEqual(entries("default:mask::rwx"));
+}
+
+// The form keeps its values while the administrator removes the other definition.
+async function takeOver(page, dataset, look) {
+  await page.goto(`/datasets/${dataset}?tab=sharing`);
+  await page.getByRole("link", { name: "Take over" }).click();
+  await look();
+  const save = page.getByRole("button", { name: "Save in the draft" });
+  await save.click();
+  await expect(page.locator("[data-reason]")).toContainText(
+    /already|there first/,
+  );
+  step("foreign-gone");
+  await save.click();
+  await expect(page.locator("h1")).toHaveText("Saved in the draft");
+}
+
 module.exports = {
+  applyToExisting,
   byteFields,
   iec,
   inventory,
@@ -92,8 +174,10 @@ module.exports = {
   pools,
   previewSnapshot,
   reference,
+  shareBetween,
   signIn,
   step,
+  takeOver,
   tasks,
   user,
   utc,

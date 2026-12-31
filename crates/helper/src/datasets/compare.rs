@@ -2,7 +2,7 @@
 
 use super::{Context, DatasetOperation, Needs};
 use crate::{Payload, Reason, Response, Root};
-use zino_core::dataset::{self, Compare, DatasetKind};
+use zino_core::dataset::{self, Compare};
 use zino_core::query::Query;
 use zino_core::zpool::ReadError;
 
@@ -22,16 +22,7 @@ async fn read(root: &impl Root, dataset: &str, input: &Compare) -> Result<Readin
     let current = found
         .map_err(|_| Reason::StatusFailed)?
         .ok_or(Reason::Stale)?;
-    let DatasetKind::Filesystem {
-        mounted: true,
-        mountpoint,
-    } = current.kind
-    else {
-        return Err(Reason::Unsupported);
-    };
-    if !mountpoint.value.starts_with('/') {
-        return Err(Reason::Unsupported);
-    }
+    let mountpoint = current.mounted_at().ok_or(Reason::Unsupported)?.to_owned();
     let snapshots =
         dataset::snapshot_guids(snapshots.capture(), dataset).map_err(|_| Reason::StatusFailed)?;
     let guid = |name| snapshots.get(name).copied().ok_or(Reason::Stale);
@@ -39,7 +30,7 @@ async fn read(root: &impl Root, dataset: &str, input: &Compare) -> Result<Readin
         dataset: current.guid,
         from: guid(&input.from)?,
         to: input.to.as_ref().map(guid).transpose()?,
-        mountpoint: mountpoint.value,
+        mountpoint,
     })
 }
 

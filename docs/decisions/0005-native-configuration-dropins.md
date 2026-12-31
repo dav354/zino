@@ -8,11 +8,11 @@ A hand-written Samba configuration may use ordered includes, variables and setti
 
 ## Decision
 
-Read the effective configuration and its sources. Write only explicitly owned native fragments, such as a Samba include, an `exports.d` file or a systemd override. When a bootstrap include is missing, show the command that adds it. `zino install` offers the same step: it shows the diff and, once confirmed, appends `include = /etc/samba/zino.conf` to the end of `smb.conf`, because settings after an include would belong to its last share. The web interface and the helper never edit that file. Treat foreign resources as external and ambiguous or modified definitions as conflicts. Use native ZFS operations for properties, not drop-ins.
+Read the effective configuration and its sources. Write only explicitly owned native fragments, such as a Samba include, an `exports.d` file or a systemd override. When a bootstrap include is missing, show the command that appends `include = /etc/samba/zino.conf` to the end of `smb.conf`, because settings after an include would belong to its last share. Zino and its [package](0048-debian-package.md) never edit that file. Treat foreign resources as external and ambiguous or modified definitions as conflicts. Use native ZFS operations for properties, not drop-ins.
 
 ## Alternatives
 
-Rebuilding whole files loses unknown settings. Forcing all shares through ZFS properties risks duplicating existing exports. Automatic adoption obscures ownership.
+Rebuilding whole files loses unknown settings. Forcing all shares through ZFS properties risks duplicating existing exports. `sharenfs` and `sharesmb` also travel with a replicated pool to the next host and allow one set of options for all clients. Samba's registry hides the shares in a database that no editor sees. Automatic adoption obscures ownership.
 
 ## Consequences
 

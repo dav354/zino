@@ -1,0 +1,78 @@
+{% extends "layout.html" %} {% block main %}
+<h1>{{ heading }}</h1>
+{% include "steps.html" %} {% if !there %}
+<p><span class="warn">Dataset missing</span></p>
+{% endif %} {% if let Some(problem) = problem %}
+<p role="alert" data-reason="{{ problem.code }}">
+  {{ crate::view::coded(&problem.text) }}
+</p>
+{% endif %} {% if let Some(text) = warning %}
+<p class="warning" role="note" data-others>
+  <strong>Warning:</strong> {{ crate::view::coded(&text) }}
+</p>
+{% endif %}
+<form method="post" action="/schedules/snapshots" class="fields">
+  <input type="hidden" name="dataset" value="{{ dataset }}" />
+  {% if there %}
+  <label class="with-script"
+    ><span>Preset</span>
+    <select data-prefill="keep">
+      {% for choice in keep.presets %} {% include "choice.html" %} {% endfor %}
+    </select></label
+  >
+  <label
+    ><span>Keep</span>
+    <input
+      name="keep"
+      value="{{ keep.value }}"
+      maxlength="{{ keep.longest }}"
+      required
+      autocomplete="off"
+      autocapitalize="off"
+      spellcheck="false"
+    />
+    <small
+      ><code>h</code> hourly, <code>d</code> daily, <code>w</code> weekly,
+      <code>m</code> monthly, <code>y</code> yearly; <code>off</code> takes and
+      deletes nothing</small
+    ></label
+  >
+  <label class="check"
+    >{% if recursive %}<input
+      type="checkbox"
+      name="recursive"
+      value="on"
+      checked
+    />{% else %}<input type="checkbox" name="recursive" value="on" />{% endif %}
+    <span>With everything below, also what is created later</span></label
+  >
+  {% else %}
+  <input type="hidden" name="keep" value="off" />
+  <p>Its policy goes off.</p>
+  {% endif %}
+  <div
+    aria-live="polite"
+    aria-label="What is kept"
+    role="region"
+    hx-post="{{ keep.runs_at }}"
+    hx-trigger="input from:closest form delay:300ms"
+    hx-target="this"
+    hx-select="[data-dates]"
+  >
+    {% if let Some(runs) = keep.runs %} {% include "runs.html" %} {% endif %}
+  </div>
+  <div class="buttons">
+    <a class="button" data-close href="{{ back }}">Cancel</a>
+    <button type="submit" class="primary">Review</button>
+    {% if there %}
+    <button
+      type="submit"
+      class="without-script"
+      formaction="/schedules/snapshots/check"
+    >
+      Show what is kept
+    </button>
+    {% endif %}
+  </div>
+</form>
+{% endblock %}

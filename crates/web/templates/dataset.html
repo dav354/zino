@@ -1,11 +1,17 @@
 {% extends "layout.html" %} {% block main %}
-<div class="title">
-  {{ icon|safe }}
-  <h1>{{ name }}</h1>
-  <span class="state {{ state.class }}">{{ state.text }}</span>
+<div class="head">
+  <div class="title">
+    {{ icon|safe }}
+    <h1>{{ name }}</h1>
+    <span class="state {{ state.class }}">{{ state.text }}</span>
+  </div>
+  {% include "toolbar.html" %} {% include "seen.html" %}
 </div>
-{% include "toolbar.html" %}
-<p class="hint" data-access="{{ changes.allowed }}">{{ changes.note }}</p>
+<div data-access="{{ changes.allowed }}">
+  {% if !changes.allowed %}
+  <p class="hint">{{ crate::view::coded(&changes.note) }}</p>
+  {% endif %}
+</div>
 <nav class="tabs" aria-label="Dataset" hx-boost="true">
   {% for tab in tabs %}
   <a
@@ -32,14 +38,14 @@
   <button type="submit" aria-haspopup="dialog">Stop</button>
 </form>
 {% endif %} {% if let Some(note) = note %}
-<p role="alert">{{ note }}</p>
+<p role="alert">{{ crate::view::coded(&note) }}</p>
 {% endif %} {% match tab %} {% when Tab::Overview %} {% if let Some(note) =
 properties_note %}
-<p role="alert">{{ note }}</p>
+<p role="alert">{{ crate::view::coded(&note) }}</p>
 {% endif %} {% if let Some(note) = settable_note %}
-<p role="alert">{{ note }}</p>
+<p role="alert">{{ crate::view::coded(&note) }}</p>
 {% endif %} {% if let Some(note) = dependencies_note %}
-<p role="alert">{{ note }}</p>
+<p role="alert">{{ crate::view::coded(&note) }}</p>
 {% endif %}
 <figure class="space">
   <figcaption>
@@ -70,12 +76,15 @@ properties_note %}
       <dt>GUID</dt>
       <dd>{{ guid }}</dd>
     </dl>
-    <table data-sortable data-section="properties">
+    <table data-sortable class="named" data-section="properties">
       <thead>
         <tr>
           <th>Property</th>
           <th>Value</th>
           <th>Source</th>
+          {% if editable %}
+          <th data-unsorted><span class="visually-hidden">Actions</span></th>
+          {% endif %}
         </tr>
       </thead>
       <tbody>
@@ -91,9 +100,9 @@ properties_note %}
   </section>
 </div>
 {% when Tab::Snapshots %} {% if let Some(note) = dependencies_note %}
-<p role="alert">{{ note }}</p>
+<p role="alert">{{ crate::view::coded(&note) }}</p>
 {% endif %} {% match snapshots %} {% when Err with (note) %}
-<p role="alert">{{ note }}</p>
+<p role="alert">{{ crate::view::coded(&note) }}</p>
 {% when Ok with (rows) %} {% if rows.is_empty() %}
 <p>No snapshots on this dataset.</p>
 {% else %}
@@ -104,7 +113,8 @@ properties_note %}
       <td></td>
       {% endif %}
       <th>Name</th>
-      <th>Created (UTC)</th>
+      <th>Created</th>
+      <th class="num">Used</th>
       <th>Holds</th>
       <th>Clones</th>
     </tr>
@@ -136,7 +146,12 @@ properties_note %}
           >@{{ row.component }}</a
         >
       </td>
-      <td><time datetime="{{ row.created }}">{{ row.created }}</time></td>
+      <td>{{ row.created|safe }} <span class="muted">{{ row.age }}</span></td>
+      {% if let Some((bytes, size)) = row.used %}
+      <td class="num" data-bytes="{{ bytes }}">{{ size }}</td>
+      {% else %}
+      <td class="num">unknown</td>
+      {% endif %}
       <td>{{ row.holds }}</td>
       <td>{{ row.clones }}</td>
     </tr>
@@ -153,8 +168,34 @@ properties_note %}
   hx-push-url="false"
 >
   <input type="hidden" name="dataset" value="{{ name }}" />
-  <button type="submit" aria-haspopup="dialog">Destroy selected…</button>
+  <button type="submit" aria-haspopup="dialog">Destroy selected</button>
   <span class="hint">The review shows how much space they free together.</span>
 </form>
 {% endif %} {% endif %} {% endmatch %} {% when Tab::Sharing %} {{ shares|safe }}
-{% endmatch %} {% endblock %}
+{% if let Some(permissions) = permissions %}
+<h2>Permissions of the top directory</h2>
+{% match permissions %} {% when Err with (note) %}
+<p role="alert">{{ crate::view::coded(&note) }}</p>
+{% when Ok with (rows) %}
+<table data-section="permissions">
+  <thead>
+    <tr>
+      <th>Who</th>
+      <th>Access</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for row in rows %}
+    <tr>
+      <td>{{ row.who }}</td>
+      <td>
+        {{ row.access }}{% if row.limited %}
+        <span class="hint">limited by the ACL mask</span>{% endif %}
+      </td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endmatch %} {% endif %} {% when Tab::Schedules %} {% if !add.is_empty() %} {%
+include "add-schedule.html" %} {% endif %} {{ schedules|safe }} {% endmatch %}
+{% endblock %}

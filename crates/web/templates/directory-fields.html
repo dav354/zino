@@ -1,0 +1,44 @@
+<label
+  ><span>Owner</span>
+  <select name="owner">
+    {% for choice in form.owner %} {% include "choice.html" %} {% endfor %}
+  </select>
+  <small>May always read and write.</small></label
+>
+<label
+  ><span>Group</span>
+  <select name="group">
+    {% for choice in form.group %} {% include "choice.html" %} {% endfor %}
+  </select></label
+>
+{% for (name, label, choices) in form.rights %}
+<label
+  ><span>{{ label }}</span>
+  <select name="{{ name }}">
+    {% for choice in choices %} {% include "choice.html" %} {% endfor %}
+  </select></label
+>
+{% endfor %}
+<label class="check"
+  ><span>Pass on the group</span> {% if form.keep_group %}<input
+    type="checkbox"
+    name="keep_group"
+    value="on"
+    checked
+  />{% else %}<input type="checkbox" name="keep_group" value="on" />{% endif %}
+  <small
+    >New files belong to this group instead of the group of their author.</small
+  ></label
+>
+{% for entry in form.entries %}
+<label
+  ><span>{{ entry.label }}</span>
+  <select name="{{ entry.who }}">
+    {% for choice in entry.rights %} {% include "choice.html" %} {% endfor %}
+  </select></label
+>
+{% endfor %}
+<p class="hint">
+  An account gets what its own entry says. Without one, its groups count, then
+  others.
+</p>

@@ -1,0 +1,34 @@
+{% for account in form.accounts %}
+<label
+  ><span>{{ account.label }}</span>
+  <select name="access:{{ account.who }}">
+    {% for choice in account.rights %} {% include "choice.html" %} {% endfor %}
+  </select></label
+>
+{% endfor %}
+<p class="hint">
+  Written as <code>valid users</code>, <code>read list</code> and
+  <code>write list</code>. The most an account gets from its own entry and its
+  groups counts.
+</p>
+<label
+  ><span><code>guest ok</code></span>
+  <select name="guests">
+    {% for choice in form.guests %} {% include "choice.html" %} {% endfor %}
+  </select>
+  <small
+    >Guests need no password. Every SMB account then gets in as well.</small
+  ></label
+>
+<label class="check"
+  ><span>Adjust permissions</span> {% if form.grant %}<input
+    type="checkbox"
+    name="grant"
+    value="on"
+    checked
+  />{% else %}<input type="checkbox" name="grant" value="on" />{% endif %}
+  <small
+    >Also lets these accounts and groups into the directory itself, as far as
+    they are kept out. Files that are there keep their permissions.</small
+  ></label
+>

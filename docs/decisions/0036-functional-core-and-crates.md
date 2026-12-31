@@ -13,7 +13,7 @@ Build a modular monolith with a functional core and an imperative shell. Every w
 | Crate    | Contents                                                        | May depend on              |
 | -------- | --------------------------------------------------------------- | -------------------------- |
 | `core`   | Types, rules, parsers and plans; no processes, files or sockets | nothing internal           |
-| `system` | OpenZFS commands, `/proc`, journald                             | `core`                     |
+| `system` | OpenZFS commands, `/proc`, journald, accounts, PAM              | `core`                     |
 | `helper` | Grants, checks and native writes as root                        | `core`, `system`           |
 | `web`    | HTTP, templates, sessions and the plan workflow                 | `core`, `system`, `helper` |
 | `zino`   | `main` and the CLI                                              | all                        |

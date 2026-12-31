@@ -13,7 +13,7 @@ use crate::messages::source;
 use crate::preview::{display, shell};
 use zino_core::change::{
     PropertyAction, PropertyChange, Setting, all_settings, can_rewrite, keeps_birth_times,
-    rewrite_args,
+    largest_recordsize, rewrite_args,
 };
 use zino_core::dataset::{DatasetKind, Settable, Source};
 use zino_core::discovery::Discovery;
@@ -72,8 +72,6 @@ struct PropertyPage<'a> {
     existing: Option<&'static str>,
     apply_existing: bool,
     others: Vec<Field>,
-    /// Whether the further properties are the point of the form.
-    open: bool,
     problem: Option<Problem>,
 }
 
@@ -96,6 +94,7 @@ fn focused(
     values: &Settable,
     input: &Input,
     setting: Setting,
+    largest: u64,
 ) -> Option<Focused> {
     let now = values.values.get(&setting)?;
     let dataset = input.dataset.as_str();
@@ -139,12 +138,16 @@ fn focused(
         reset: overrides.map(|count| {
             way(
                 "reset",
-                format!("Inherit here and drop {count} override(s) below"),
+                match count {
+                    1 => "Inherit here and drop the override below".into(),
+                    _ => format!("Inherit here and drop {count} overrides below"),
+                },
             )
         }),
         field: Field {
             value,
             choices,
+            suggestions: field::suggestions(setting, largest),
             hint: field::hint(setting),
             ..Field::new("value")
         },
@@ -157,6 +160,7 @@ fn other(
     values: &Settable,
     input: &Input,
     setting: Setting,
+    largest: u64,
 ) -> Option<Field> {
     let now = values.values.get(&setting)?;
     let dataset = input.dataset.as_str();
@@ -164,7 +168,12 @@ fn other(
     let keep = format!("No change, {}", display(setting, &now.value));
     let options = field::options(setting);
     let (choices, placeholder) = if options.is_empty() {
-        (Vec::new(), keep)
+        // The list of the others names what the parent has; here only the word is left.
+        let inherit = match setting.inheritable() {
+            true => format!("{keep}; or {INHERIT}"),
+            false => keep,
+        };
+        (Vec::new(), inherit)
     } else {
         let inherit = inherit_label(settable, dataset, setting);
         let options = [(INHERIT.to_owned(), inherit)].into_iter().chain(options);
@@ -179,6 +188,7 @@ fn other(
             false => value,
         },
         choices,
+        suggestions: field::suggestions(setting, largest),
         placeholder,
         hint: field::hint(setting),
         ..Field::new(setting.name())
@@ -208,8 +218,8 @@ fn existing(found: &Discovery, dataset: &str, setting: Setting) -> Option<&'stat
 
 #[derive(Template)]
 #[template(path = "commands.html")]
-struct Commands {
-    commands: String,
+pub(crate) struct Commands {
+    pub(crate) commands: String,
 }
 
 /// What `changes` would run, unchecked. `rewrite` is given if the existing files change too.
@@ -256,13 +266,17 @@ pub(crate) fn property(
     values: &Settable,
     problem: Option<Problem>,
 ) -> Response {
-    let others: Vec<_> = all_settings()
+    let largest = largest_recordsize(found, &input.dataset);
+    // The form of one property lists others only if they came with it, so that none gets lost.
+    let several = input.focused.is_none() || !input.others.is_empty();
+    let others = all_settings()
+        .filter(|_| several)
         .filter(|setting| Some(*setting) != input.focused)
-        .filter_map(|setting| other(settable, values, input, setting))
+        .filter_map(|setting| other(settable, values, input, setting, largest))
         .collect();
     let focused = input
         .focused
-        .and_then(|setting| focused(settable, values, input, setting));
+        .and_then(|setting| focused(settable, values, input, setting, largest));
     frame.path = href(&input.dataset, input.focused);
     let page_data = PropertyPage {
         nav: nav(found, Some(&input.dataset), false),
@@ -273,7 +287,6 @@ pub(crate) fn property(
             .focused
             .and_then(|setting| existing(found, &input.dataset, setting)),
         apply_existing: input.existing,
-        open: focused.is_none() || !input.others.is_empty(),
         focused,
         others,
         problem,

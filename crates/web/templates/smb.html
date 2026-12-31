@@ -1,0 +1,71 @@
+{% extends "layout.html" %} {% block main %}
+<h1>Share {{ form.dataset }} over SMB</h1>
+{% include "steps.html" %} {% if let Some(problem) = form.problem %}
+<p role="alert" data-reason="{{ problem.code }}">
+  {{ crate::view::coded(&problem.text) }}
+</p>
+{% endif %} {% include "foreign.html" %}
+<form method="post" action="/shares/smb" class="fields">
+  <input type="hidden" name="dataset" value="{{ form.dataset }}" />
+  <input type="hidden" name="share" value="{{ form.share }}" />
+  <label><span>Path</span> <code>{{ form.path }}</code></label>
+  <label
+    ><span>Name</span>
+    <input
+      name="name"
+      value="{{ form.name }}"
+      required
+      maxlength="80"
+      autocapitalize="off"
+      autocomplete="off"
+      spellcheck="false"
+  /></label>
+  {% if form.accounts.is_empty() %}
+  <p role="alert">This host has no accounts for people yet.</p>
+  {% endif %} {% include "smb-access.html" %}
+  <label
+    ><span><code>shadow_copy2</code></span>
+    <select name="versions">
+      {% for choice in form.versions %} {% include "choice.html" %} {% endfor %}
+    </select>
+    <small>{{ crate::view::coded(&form.versions_hint) }}</small></label
+  >
+  <label class="check"
+    ><span><code>{{ form.mac.label }}</code></span> {% if form.mac.on %}<input
+      type="checkbox"
+      name="{{ form.mac.name }}"
+      value="on"
+      checked
+    />{% else %}<input
+      type="checkbox"
+      name="{{ form.mac.name }}"
+      value="on"
+    />{% endif %} <small>{{ crate::view::coded(&form.mac.hint) }}</small></label
+  >
+  <label
+    ><span><code>fruit:time machine</code></span>
+    <input
+      name="time_machine"
+      type="number"
+      min="1"
+      value="{{ form.time_machine }}"
+    />
+    <small
+      >Makes the share a Time Machine target with this size limit in GiB; empty
+      for none. Needs <code>fruit</code>.</small
+    ></label
+  >
+  <pre
+    data-live-command
+    aria-label="Section of the file and commands"
+    hx-post="/shares/smb/text"
+    hx-trigger="load, input from:closest form delay:200ms"
+    hx-target="this"
+    hx-select="code"
+  ></pre>
+  <div class="buttons">
+    <a class="button" data-close href="/shares">Cancel</a>
+    <button type="submit" class="primary">Save in the draft</button>
+  </div>
+</form>
+{% endblock %}

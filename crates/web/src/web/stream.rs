@@ -21,6 +21,7 @@ use zino_system::metrics::{Range, unix_now};
 /// Sample on a short interval while work runs, otherwise rarely, while anyone listens.
 async fn keep_sampling<R: Runner, V: Verifier>(app: Arc<App<R, V>>) {
     loop {
+        app.attend();
         let wait = if app.hub.busy() {
             live::BUSY
         } else {
@@ -80,6 +81,13 @@ pub(super) async fn api_events<R: Runner, V: Verifier>(
     })
 }
 
+/// A stream that a proxy such as nginx passes on at once instead of collecting it.
+fn unbuffered(
+    stream: impl futures_util::Stream<Item = Result<SseEvent, Infallible>> + Send + 'static,
+) -> Response {
+    ([("x-accel-buffering", "no")], Sse::new(stream)).into_response()
+}
+
 fn sse(id: String, event: &live::Event) -> SseEvent {
     SseEvent::default()
         .id(id)
@@ -127,7 +135,7 @@ fn follow(state: Follow) -> Response {
             }
         }
     });
-    Sse::new(stream).into_response()
+    unbuffered(stream)
 }
 
 /// Live host load for dashboards. The stream is not session activity (ADR 0037).
@@ -158,8 +166,17 @@ pub(super) async fn api_metric_history<R: Runner, V: Verifier>(
     let Ok(Path(range)) = range else {
         return unknown_range();
     };
-    let devices = query.as_deref() == Some("devices");
-    let report = app.metrics.history().report(range, unix_now(), devices);
+    // `devices` asks for all of them, `devices=sda,sdb` for these.
+    let names = query.as_deref().and_then(|query| {
+        let (key, names) = query.split_once('=').unwrap_or((query, ""));
+        (key == "devices").then(|| names.split(',').filter(|name| !name.is_empty()).collect())
+    });
+    let wanted = |device: &str| {
+        names
+            .as_ref()
+            .is_some_and(|names: &Vec<_>| names.is_empty() || names.contains(&device))
+    };
+    let report = app.metrics.history().report(range, unix_now(), wanted);
     Json(report).into_response()
 }
 
@@ -204,5 +221,5 @@ fn latest(
                 }
             }
         });
-    Sse::new(stream).into_response()
+    unbuffered(stream)
 }

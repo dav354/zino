@@ -1,0 +1,9 @@
+#!/bin/sh
+set -e
+
+if [ "$1" = purge ]; then
+    rm -rf /var/lib/zino
+    # The account stays: another one could get its ID and with it any file left behind.
+fi
+
+#DEBHELPER#

@@ -21,6 +21,8 @@ from checks import (
     inventory,
     lifecycle,
     metrics,
+    parameters,
+    schedules,
     shares,
     tasks,
 )
@@ -152,6 +154,8 @@ def main():
         helper.check_report(load("helper.json", guest))
         datasets.check_report(load("datasets.json", guest))
         lifecycle.check_report(load("lifecycle.json", guest))
+        parameters.check_report(load("parameters.json", guest))
+        schedules.check_report(load("schedules.json", guest))
 
 
 if __name__ == "__main__":

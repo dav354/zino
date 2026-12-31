@@ -69,8 +69,13 @@ async function restore(page) {
     await refused(page, reason);
   }
   await previewRestore(page, "../sample.txt", "restore-outside");
-  await expect(page.locator("body")).toContainText("Do not use absolute paths");
-  await expect(page.getByRole("button", { name: "Apply" })).toHaveCount(0);
+  await refused(page, "without parts such as");
+  // A wrong path comes back to the form, with everything that was entered.
+  await previewRestore(page, "/etc/passwd", "restore-outside");
+  await refused(page, "This path is not in the dataset, which is mounted at");
+  await expect(page.getByLabel("File path")).toHaveValue("/etc/passwd");
+  await previewRestore(page, "never-there", "restore-missing");
+  await refused(page, "The snapshot has no file at this path.");
 
   await previewRestore(page, "remove-me", "race");
   await expect(page.locator("ul[data-state]")).toContainText(
@@ -89,10 +94,30 @@ async function restore(page) {
     "Done: restore remove-me as remove-me.restored",
   );
   await expect(page.locator("main")).toContainText("verified 13 bytes");
+
+  // As a file manager copies it. The new name is the day of the snapshot.
+  await previewRestore(page, "/mnt/media/docs/remove-me", "");
+  await expect(page.locator("ul[data-state]")).toContainText(
+    /Target in the live filesystem: remove-me \(\d/,
+  );
+  await page.getByRole("button", { name: "Apply" }).click();
+  await expect(page.locator("h1").last()).toContainText(
+    /^Done: restore remove-me as remove-me \(/,
+  );
+
+  // Its mode shows the mask instead of the group, and an ACL denies a group what others get.
+  await previewRestore(page, "shared", "shared.restored");
+  await expect(page.locator("ul[data-state]")).toContainText("mode 0600");
+  await page.getByRole("button", { name: "Apply" }).click();
+  await done(page, "restore shared as shared.restored");
   const root = step("observe").restored;
   expect(root.copy).toBe("saved report\n");
+  expect(root.dated).toEqual([
+    expect.stringMatching(/^remove-me \(\d{1,2} [A-Z][a-z]{2}( \d{4})?\)$/),
+  ]);
   expect(root.race).toBe("not replaced\n");
   expect(root.copy_stat).toBe(root.snapshot_stat);
+  expect(root.shared).toEqual(["664", "600"]);
 }
 
 async function withoutHelper(page) {
@@ -101,6 +126,11 @@ async function withoutHelper(page) {
   await page.goto("/datasets/tank/media/docs?tab=snapshots");
   await expect(row("@latest")).toHaveAttribute("data-holds", "1");
   await expect(row("@before")).toHaveAttribute("data-holds", "0");
+  // Each of them alone would free next to nothing, because they share a deleted file.
+  await page.goto("/datasets/tank/media/many?tab=snapshots");
+  const space = row("@a").locator("td[data-bytes]");
+  await expect(space).toHaveCount(1);
+  expect(Number(await space.getAttribute("data-bytes"))).toBeLessThan(1 << 20);
   await page.goto("/datasets/tank/media?tab=snapshots");
   await expect(row("@browser")).toContainText("tank/media/check");
   await page.goto("/datasets/tank/media/check");

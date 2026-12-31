@@ -1,6 +1,9 @@
 use super::*;
 use std::os::unix::net::UnixStream;
 
+use rustix::fs::XattrFlags;
+use zino_core::acl::{self, Acl};
+
 fn directory(mode: u32) -> (std::path::PathBuf, File) {
     static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -157,12 +160,18 @@ impl Tree {
     }
 
     fn check(&self, path: &str) -> Result<FileFacts, Reason> {
-        inspect(&input(path), self.location(), &Peer::current(), two_mounts).map(|o| o.facts)
+        inspect(
+            &input(path),
+            self.location(),
+            Some(&Peer::current()),
+            two_mounts,
+        )
+        .map(|o| o.facts)
     }
 
     fn stage(&self, deadline: Instant) -> Result<Staged, Reason> {
         let facts = self.check(REPORT)?;
-        let peer = Peer::current();
+        let peer = Some(Peer::current());
         stage_on(
             &input(REPORT),
             self.location(),
@@ -223,6 +232,38 @@ fn a_restore_copies_contents_and_metadata_and_appears_only_when_published() {
 }
 
 #[test]
+fn a_copy_without_the_acl_allows_nobody_more() {
+    // The mode of the source shows the mask as the rights of the group.
+    for (group, user, named_group, mask, source, copy) in [
+        (0, 6, 7, 6, 0o664, 0o604),
+        (6, 6, 7, 4, 0o644, 0o644),
+        (4, 6, 7, 7, 0o674, 0o644),
+        // The account may be one of the group or of the others, the named group of the others.
+        (6, 0, 7, 7, 0o674, 0o600),
+        (6, 6, 2, 7, 0o674, 0o620),
+        (6, 4, 4, 7, 0o674, 0o644),
+    ] {
+        let tree = Tree::new();
+        let report = tree.snapshot(REPORT);
+        let acl = Acl {
+            group,
+            mask: Some(mask),
+            users: [(1234, user)].into(),
+            groups: [(1235, named_group)].into(),
+        };
+        let value = acl.encode(0o604);
+        rustix::fs::setxattr(&report, acl::ACCESS, &value, XattrFlags::empty()).unwrap();
+        assert_eq!(report.metadata().unwrap().mode() & 0o777, source);
+        assert_eq!(tree.check(REPORT).unwrap().mode, copy, "as reviewed");
+        tree.stage(soon()).unwrap().publish(&|| true).unwrap();
+        let restored = tree.live("dir/restored.txt");
+        assert_eq!(restored.metadata().unwrap().mode() & 0o7777, copy);
+        let left = rustix::fs::getxattr(&restored, acl::ACCESS, &mut [0; 64]);
+        assert_eq!(left, Err(Errno::NODATA));
+    }
+}
+
+#[test]
 fn a_copy_longer_than_one_buffer_is_complete() {
     let tree = Tree::new();
     let long: Vec<u8> = (0..300_000_u32).map(|n| (n % 251) as u8).collect();
@@ -235,10 +276,16 @@ fn a_copy_longer_than_one_buffer_is_complete() {
 fn unsafe_sources_and_targets_are_refused_before_staging() {
     use std::os::unix::fs::symlink;
     type Change = fn(&Tree);
-    let cases: [(&str, &str, Change, Reason); 13] = [
+    let cases: [(&str, &str, Change, Reason); 14] = [
         ("parent component", "../x", |_| (), Reason::BadRequest),
         ("absolute path", "/etc/passwd", |_| (), Reason::BadRequest),
-        ("missing source", "dir/none", |_| (), Reason::UnsafeFile),
+        ("missing source", "dir/none", |_| (), Reason::SourceMissing),
+        (
+            "missing directories",
+            "none/file",
+            |_| (),
+            Reason::SourceMissing,
+        ),
         ("directory source", "dir", |_| (), Reason::UnsafeFile),
         (
             "symlinked source",
@@ -305,7 +352,7 @@ fn unsafe_sources_and_targets_are_refused_before_staging() {
             "missing live directory",
             REPORT,
             |t| std::fs::remove_dir(t.live("dir")).unwrap(),
-            Reason::UnsafeFile,
+            Reason::DirectoryMissing,
         ),
         (
             "missing snapshot",
@@ -352,7 +399,8 @@ fn a_copy_with_any_other_metadata_is_not_the_reviewed_file() {
     let tree = Tree::new();
     let meta = tree.snapshot(REPORT).metadata().unwrap();
     let facts = tree.check(REPORT).unwrap();
-    assert!(verify_metadata(&meta, &facts));
+    let mode = meta.mode() & 0o7777;
+    assert!(verify_metadata(&meta, mode, &facts));
     type Edit = fn(&mut FileFacts);
     let edits: [(&str, Edit); 6] = [
         ("size", |f| f.bytes += 1),
@@ -365,7 +413,7 @@ fn a_copy_with_any_other_metadata_is_not_the_reviewed_file() {
     for (field, edit) in edits {
         let mut other = facts.clone();
         edit(&mut other);
-        assert!(!verify_metadata(&meta, &other), "{field}");
+        assert!(!verify_metadata(&meta, mode, &other), "{field}");
     }
 }
 
@@ -383,7 +431,7 @@ fn a_snapshot_must_be_its_own_mount() {
     let one_mount: MountCheck = |_, _, _| Ok(1);
     let not_zfs: MountCheck = |_, _, _| Err(Reason::UnsafeFile);
     for mount in [one_mount, not_zfs, zfs_mount] {
-        let found = inspect(&input(REPORT), tree.location(), &me, mount);
+        let found = inspect(&input(REPORT), tree.location(), Some(&me), mount);
         assert_eq!(found.err(), Some(Reason::UnsafeFile));
     }
     let live = File::open(tree.location()).unwrap();
@@ -404,7 +452,7 @@ fn a_changed_source_or_an_expired_deadline_stops_staging() {
         tree.location(),
         &facts,
         soon(),
-        me,
+        Some(me),
         two_mounts,
     );
     assert_eq!(stale.err(), Some(Reason::Stale));
@@ -489,4 +537,76 @@ proptest::proptest! {
         let _ = is_zfs_mount(&text, 1, "/", "tank");
         let _ = unescape(&text);
     }
+}
+
+#[test]
+fn a_mountpoint_is_missing_or_empty_below_directories_of_its_owner() {
+    use Reason::{MountpointInUse, UnsafeMountpoint};
+    let owner = Peer::current().uid;
+    let (base, _) = directory(0o755);
+    let make = |name: &str, mode| {
+        std::fs::create_dir_all(base.join(name)).unwrap();
+        std::fs::set_permissions(base.join(name), Permissions::from_mode(mode)).unwrap();
+    };
+    let check = |path: &str, owner| {
+        let dir = open(
+            CWD,
+            base.to_str().unwrap(),
+            DIRECTORY,
+            ResolveFlags::empty(),
+            0,
+        );
+        free_below(dir.unwrap(), path, owner)
+    };
+    make("empty", 0o755);
+    make("closed", 0o700);
+    make("full/sub", 0o755);
+    make("group", 0o775);
+    make("all", 0o777);
+    std::fs::write(base.join("file"), "x").unwrap();
+    std::os::unix::fs::symlink("empty", base.join("link")).unwrap();
+    std::os::unix::fs::symlink("nowhere", base.join("dangling")).unwrap();
+    for (path, expected) in [
+        ("/new", Ok(())),
+        ("/new/below", Ok(())),
+        ("/empty", Ok(())),
+        ("/empty/new", Ok(())),
+        ("/closed/new", Ok(())),
+        ("/full/new", Ok(())),
+        // Who may write there does not matter once it is covered.
+        ("/all", Ok(())),
+        ("/full", Err(MountpointInUse)),
+        ("/file", Err(UnsafeMountpoint)),
+        ("/file/new", Err(UnsafeMountpoint)),
+        ("/link", Err(UnsafeMountpoint)),
+        ("/link/new", Err(UnsafeMountpoint)),
+        ("/dangling", Err(UnsafeMountpoint)),
+        ("/group/new", Err(UnsafeMountpoint)),
+        ("/all/new", Err(UnsafeMountpoint)),
+        ("/all/new/deep", Err(UnsafeMountpoint)),
+    ] {
+        assert_eq!(check(path, owner), expected, "{path}");
+    }
+    assert_eq!(check("/new", owner + 1), Err(UnsafeMountpoint));
+    std::fs::remove_dir_all(&base).unwrap();
+    // `/proc` is a mount, and root's rules hold from `/` on.
+    assert_eq!(mountpoint("/proc"), Err(MountpointInUse));
+    assert_eq!(mountpoint("/tmp/zino-new"), Err(UnsafeMountpoint));
+}
+
+#[test]
+fn a_restore_that_root_granted_needs_no_right_of_the_peer() {
+    if Peer::current().uid == 0 {
+        return;
+    }
+    // Nobody without root can write there, so only the check itself shows here.
+    let tree = Tree::new();
+    std::fs::set_permissions(tree.live("dir"), Permissions::from_mode(0o500)).unwrap();
+    assert_eq!(tree.check(REPORT), Err(Reason::TargetNotWritable));
+    let granted = inspect(&input(REPORT), tree.location(), None, two_mounts);
+    assert!(granted.is_ok());
+    // Everything else is still refused.
+    let outside = inspect(&input("../report.txt"), tree.location(), None, two_mounts);
+    assert!(outside.is_err());
+    std::fs::set_permissions(tree.live("dir"), Permissions::from_mode(0o700)).unwrap();
 }

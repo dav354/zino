@@ -61,7 +61,7 @@ With JavaScript, the explorer SHALL let the operator collapse, expand and resize
 
 ### Requirement: Dashboard metrics
 
-The dashboard SHALL identify current ARC, CPU, pressure, network and disk readings with units, freshness and source. Other pages SHALL NOT subscribe to metrics.
+The dashboard SHALL identify current ARC, CPU, pressure, network and disk readings with units, freshness and source. The page of a pool SHALL show the load of its disks and the page of a disk its own load. Other pages SHALL NOT subscribe to metrics.
 
 #### Scenario: Current and missing values
 
@@ -75,8 +75,8 @@ The dashboard SHALL identify current ARC, CPU, pressure, network and disk readin
 
 #### Scenario: Dashboard without scripting
 
-- **WHEN** the operator opens the dashboard with scripts disabled
-- **THEN** the page explains that live metrics need scripting, keeps inventory accessible and requests no metrics stream
+- **WHEN** the operator opens the dashboard or a pool with scripts disabled
+- **THEN** the page explains that the charts need scripting, keeps the inventory accessible and requests no metrics stream
 
 ### Requirement: Built-in palettes
 
@@ -221,7 +221,7 @@ The explorer SHALL distinguish a successful empty result, current observation, p
 
 ### Requirement: Task panel on every page
 
-Every page SHALL show a task panel with start time, origin, actor, target, kind, progress and state, rendered from the shared snapshot and updated live when scripts are available.
+Every page SHALL show a task panel with start time, origin, target, kind, progress and state, rendered from the shared snapshot and updated live when scripts are available. It SHALL name an account in parentheses behind the origin only where Zino knows it: for its own changes, and for a scrub on the same pool that began while such a change of this `serve` started one.
 
 #### Scenario: Navigation keeps the panel
 
@@ -235,22 +235,46 @@ Every page SHALL show a task panel with start time, origin, actor, target, kind,
 
 #### Scenario: Unknown values
 
-- **WHEN** the actor, rate or remaining time is not known
+- **WHEN** the rate or remaining time is not known
 - **THEN** the panel shows it as unknown instead of a guess or zero
+
+#### Scenario: Scrub started through Zino
+
+- **WHEN** `alice` starts one scrub in the browser and another scrub starts over SSH
+- **THEN** the first shows `Zino (alice)`, and the second shows only its origin without an account
+
+### Requirement: Show that an answer is pending
+
+The pressed button and the dialog or workspace that waits for an answer SHALL show it after 200 ms without color or a layout shift, mark themselves `aria-busy`, and stand still under `prefers-reduced-motion`.
+
+#### Scenario: Slow review
+
+- **WHEN** a review, an Apply or a page change takes longer than 200 ms
+- **THEN** a thin line shows where the answer will appear and on the pressed button, and disappears with the answer
+
+#### Scenario: Apply pressed twice
+
+- **WHEN** the operator presses Apply again while it runs, and the connection then fails
+- **THEN** the browser has sent it once
 
 ### Requirement: Journal entries in the task list
 
-The task list SHALL load journal entries below the tasks only when the operator asks for them, without leaving the selected resource. It SHALL keep live task updates independent of that reading and retain the full-page fallback.
+The task list SHALL load journal entries below the tasks once after the page, and only while the panel is open in a visible tab, because each reading starts `journalctl`. It SHALL keep live task updates independent of that reading and retain the full-page fallback.
 
 #### Scenario: Check history while inspecting a dataset
 
-- **WHEN** the operator chooses to show earlier events on a dataset page
+- **WHEN** a dataset page has loaded with the panel open
 - **THEN** the dataset and URL stay selected and one request adds the same entries as the full page, newest first, with time, source, unit or pool, and message rendered as text
 
-#### Scenario: No automatic journal reads
+#### Scenario: One journal read
 
-- **WHEN** the operator folds and unfolds the panel, navigates or reloads the page
-- **THEN** no journal request runs until the operator asks again
+- **WHEN** the operator folds and unfolds the panel or moves between resources, or a task changes
+- **THEN** the events stay and no further journal request runs until the page is reloaded
+
+#### Scenario: Events out of view
+
+- **WHEN** a page loads with the panel folded or in a hidden tab
+- **THEN** the journal request waits until the panel is open and visible
 
 #### Scenario: Updates while tasks are out of view
 
@@ -262,15 +286,15 @@ The task list SHALL load journal entries below the tasks only when the operator 
 - **WHEN** the request for earlier events returns HTTP 401
 - **THEN** the panel prompts the operator to sign in again and shows no entries
 
-#### Scenario: Late history response
+#### Scenario: Slow journal
 
-- **WHEN** the operator asks again before an earlier request finishes
-- **THEN** only the latest request can fill the list
+- **WHEN** reading the journal takes long
+- **THEN** the page and the tasks are usable meanwhile and the panel says that the events are loading
 
 #### Scenario: History is empty or unavailable
 
 - **WHEN** history returns no entries, access is denied, the session ended or a read fails
-- **THEN** the list says which of these happened, shows no old entries as current and leaves task progress available
+- **THEN** the list says which of these happened and leaves task progress available
 
 #### Scenario: History without scripts
 
@@ -279,7 +303,7 @@ The task list SHALL load journal entries below the tasks only when the operator 
 
 ### Requirement: Devices of a pool
 
-The pool page SHALL list every device the pool reports with its model, serial number, size, state, error counts and recent load, and each group with its role. It SHALL draw each disk by its medium and width as far as the kernel reports them, and name that kind in text. On narrow screens the recent load and the model MAY be left to the page of the disk.
+The pool page SHALL list every device the pool reports with its symbol, model, serial number, size, state, temperature, recent load and error counts, and each group with its role and how many of its disks may fail. It SHALL draw each disk by its medium and width as far as the kernel reports them, and name that kind in text. On narrow screens the table SHALL scroll instead of hiding columns.
 
 #### Scenario: Log, cache and spare
 
@@ -295,7 +319,7 @@ The pool page SHALL list every device the pool reports with its model, serial nu
 #### Scenario: Many disks
 
 - **WHEN** a pool has more than twelve disks
-- **THEN** healthy groups start folded and groups with a member that is not healthy or has errors start open
+- **THEN** a grid of disk symbols by group stands above the table, healthy groups start folded, and groups with a member that is not healthy or has errors start open
 - **AND** a choice made by hand survives live updates, and without scripts every group is open
 
 #### Scenario: Sorted devices
@@ -312,3 +336,41 @@ The pool page SHALL list every device the pool reports with its model, serial nu
 
 - **WHEN** the operator opens the page after the server has sampled for some time
 - **THEN** each disk shows how busy it was during the last hour, and a gap stays a gap
+
+### Requirement: Local times
+
+Pages SHALL show times short and in the time zone of the browser, with the exact UTC time as tooltip. Without scripts they SHALL show UTC.
+
+#### Scenario: Another time zone
+
+- **WHEN** a browser in Berlin opens a page read at 23:21:51 UTC
+- **THEN** it shows 00:21:51, and the tooltip shows the UTC time
+
+#### Scenario: Times without scripts
+
+- **WHEN** scripts are disabled
+- **THEN** the same place shows date and time marked as UTC
+
+### Requirement: Redundancy of a pool
+
+The dashboard and the pool page SHALL say how many disks may still fail in the worst case. They SHALL NOT claim more than native status proves, and SHALL say unknown for a layout or state they cannot judge.
+
+#### Scenario: Different groups
+
+- **WHEN** a pool has a RAIDZ2 group and a special mirror, both healthy
+- **THEN** the page says that one disk may fail, because the mirror is the weakest group
+
+#### Scenario: Disk lost
+
+- **WHEN** a disk of a RAIDZ1 group is faulted
+- **THEN** both pages name the disk and say that the group has no redundancy left and that one more failed disk loses the pool
+
+#### Scenario: Never redundant
+
+- **WHEN** a pool consists of single disks
+- **THEN** it says that no disk may fail, without calling this a problem
+
+#### Scenario: Resilver
+
+- **WHEN** a resilver runs
+- **THEN** the disks it writes do not count until it ends, and without their names the redundancy is unknown

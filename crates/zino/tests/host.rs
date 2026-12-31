@@ -137,14 +137,26 @@ fn fixed_queries_match_the_debian_guest() {
 
 #[test]
 fn snapshot_queries_match_the_guest_and_stop_at_the_selected_dataset() {
-    for (query, probe) in [
-        (Query::Snapshots("tank/media".into()), "depth-one"),
-        (Query::Snapshots("tank/media/volume".into()), "volume-list"),
-        (Query::SnapshotTree("tank/media".into()), "after-collision"),
+    // The guest ran these without the column that the first two have now.
+    let (tree, own) = ("name,guid,creation", "name,guid,creation,used");
+    for (query, columns, probe) in [
+        (Query::Snapshots("tank/media".into()), own, "depth-one"),
+        (
+            Query::Snapshots("tank/media/volume".into()),
+            own,
+            "volume-list",
+        ),
+        (
+            Query::SnapshotTree("tank/media".into()),
+            tree,
+            "after-collision",
+        ),
     ] {
-        let argv: Vec<_> = std::iter::once(query.program())
+        let mut argv: Vec<_> = std::iter::once(query.program())
             .chain(query.args())
             .collect();
+        let shown = argv.iter_mut().find(|arg| **arg == columns).unwrap();
+        *shown = tree;
         assert_eq!(
             serde_json::json!(argv),
             common::dataset_probe(probe)["argv"]
@@ -244,6 +256,40 @@ async fn journal_permission_errors_are_denials() {
     )
     .await;
     assert_eq!(result, Run::Error(ReadError::Denied));
+}
+
+/// Measured on Debian 13; Ubuntu 26.04 and Proxmox VE 9 answer the same.
+#[tokio::test]
+async fn a_journal_without_scrub_units_is_empty_and_a_damaged_one_an_error() {
+    let probes: serde_json::Value =
+        serde_json::from_slice(&common::fixture("debian-13/journal-units.json")).unwrap();
+    let fields = Query::UnitHistory.args()[6];
+    let failed = Run::Error(ReadError::CommandFailed);
+    let expected = [
+        ok(b""),
+        Run::Error(ReadError::Denied),
+        failed.clone(),
+        failed.clone(),
+        failed.clone(),
+    ];
+    let probes = probes.as_array().unwrap();
+    assert_eq!(probes.len(), expected.len());
+    let argv = probes[0]["argv"].as_array().unwrap();
+    assert_eq!(argv[1..], Query::UnitHistory.args());
+
+    let script = r#"printf '%s' "$2" >&2; exit "$3""#;
+    let answer = async |stderr: &str, exit: &str, option: &str| {
+        let args = ["-c", script, "sh", option, stderr, exit];
+        run(&sh(), &args, 256, SECOND).await
+    };
+    for (probe, expected) in probes.iter().zip(expected) {
+        let result = answer(probe["stderr"].as_str().unwrap(), "1", fields).await;
+        assert_eq!(result, expected, "{}", probe["name"]);
+    }
+    // Only this exit code, and only from the journal.
+    let none = probes[0]["stderr"].as_str().unwrap();
+    assert_eq!(answer(none, "2", fields).await, failed);
+    assert_eq!(answer(none, "1", "-u").await, failed);
 }
 
 #[tokio::test]
@@ -470,4 +516,28 @@ async fn writes_report_success_and_take_a_secret_on_standard_input() {
     assert!(released(&lock).await);
     let nowhere = WriteLock::beside(&scratch.0.join("missing/helper.sock"));
     assert_eq!(nowhere.acquire().err(), Some(Reason::LockFailed));
+}
+
+#[test]
+fn help_goes_to_standard_output_and_wrong_options_keep_systemd_from_retrying() {
+    let run = |args: &[&str]| {
+        let mut zino = std::process::Command::new(env!("CARGO_BIN_EXE_zino"));
+        zino.args(args).output().unwrap()
+    };
+    let help = run(&["--help"]);
+    assert!(help.status.success() && help.stderr.is_empty());
+    assert!(help.stdout.starts_with(b"Usage: zino serve"));
+    let wrong = run(&["serve", "--help"]);
+    assert_eq!((wrong.status.code(), wrong.stdout.len()), (Some(2), 0));
+}
+
+#[test]
+fn the_version_is_that_of_the_package() {
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_zino"))
+        .arg("--version")
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let version = concat!("zino ", env!("CARGO_PKG_VERSION"), "\n");
+    assert_eq!(output.stdout, version.as_bytes());
 }

@@ -1,0 +1,12 @@
+<div class="toolbar" role="group" aria-label="Schedules">
+  <details class="menu" id="add-schedule">
+    <summary>{{ crate::view::icon::PLUS|safe }} Add schedule</summary>
+    <div>
+      {% for action in add %} {% if let Some(reason) = action.reason %}
+      <p data-action="{{ action.id }}" data-available="false">
+        {{ action.label }}<small>{{ crate::view::coded(&reason) }}</small>
+      </p>
+      {% else %} {% include "action.html" %} {% endif %} {% endfor %}
+    </div>
+  </details>
+</div>

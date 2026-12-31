@@ -32,7 +32,7 @@ The CLI SHALL show native tasks using the same identity, state, origin and progr
 #### Scenario: Tasks without journal access
 
 - **WHEN** `tasks` observes a scrub but the journal is denied
-- **THEN** it prints the scrub ID, pool, origin, unknown actor, state and byte progress, reports the journal limitation separately and exits 0
+- **THEN** it prints the scrub ID, pool, origin, state and byte progress, reports the journal limitation separately and exits 0
 
 #### Scenario: Readable maintenance history
 

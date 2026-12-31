@@ -49,10 +49,20 @@ The collector SHALL read fixed, bounded sources without escalation, preserve ind
 - **WHEN** the operator chooses another range and its history cannot be loaded
 - **THEN** the charts keep the old range and the status names it
 
+#### Scenario: Small and large rates
+
+- **WHEN** an interface or a disk carries a few KiB/s, or a device is switched off
+- **THEN** the axis ends at the next power of two above the largest value shown, but not below 4 KiB/s
+
 #### Scenario: Load of single devices
 
-- **WHEN** the operator opens the disks or interfaces below their chart
-- **THEN** the same chart shows one line per physical disk or per interface in its own color, each of which can be hidden, and only then their history is requested
+- **WHEN** the operator opens the disks or interfaces of a chart
+- **THEN** the same chart shows one line per physical disk or per interface in its own color, each of which can be hidden, and only then the dashboard requests their history
+
+#### Scenario: Load of a pool
+
+- **WHEN** the operator opens a pool or one of its disks
+- **THEN** the chart adds up only the disks of that pool or shows that disk, and only their history is requested
 
 #### Scenario: Interrupted measurement
 
@@ -62,17 +72,27 @@ The collector SHALL read fixed, bounded sources without escalation, preserve ind
 #### Scenario: Short peak
 
 - **WHEN** a short peak falls into a long range
-- **THEN** the range still shows its height next to the average
+- **THEN** the range still shows its height above the line and names the highest one
 
 #### Scenario: Restart
 
 - **WHEN** `serve` restarts
-- **THEN** the history starts empty and says since when it measures
+- **THEN** the history starts empty, says since when it measures and covers the time before, so that it does not look like zero
+
+#### Scenario: Read a moment
+
+- **WHEN** the operator points at a chart
+- **THEN** one line crosses all charts and names the time and the values there, while the legends keep the current values
+
+#### Scenario: Size of the window
+
+- **WHEN** the dashboard opens in a small, a large and a very tall window
+- **THEN** the charts keep a smallest height and scroll, fill the free height, and stop growing at a limit
 
 #### Scenario: Memory with a large ARC
 
 - **WHEN** the ARC holds most of the memory
-- **THEN** the memory chart shows the ARC apart from other used memory and names the free rest and the ARC limits
+- **THEN** the memory chart shows the ARC apart from other used memory, names the free rest and marks the ARC limit
 
 ### Requirement: One metrics stream for every dashboard
 

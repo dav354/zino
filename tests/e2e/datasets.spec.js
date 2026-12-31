@@ -8,7 +8,7 @@ async function previewProperty(page, dataset, property, value) {
   const way = value === undefined ? "inherit" : "set";
   await page.locator(`[name="action"][value="${way}"]`).check();
   const field = page.locator('[name="value"]');
-  if (property === "quota") await field.fill(value);
+  if (["quota", "recordsize"].includes(property)) await field.fill(value);
   else if (value !== undefined) await field.selectOption(value);
   await page.getByRole("button", { name: "Preview change" }).click();
 }
@@ -112,10 +112,11 @@ test("dataset changes stay inside the helper's subtree and match root", async ({
     ),
   ).toEqual({ value: "lz4", source: { type: "INHERITED", data: "tank" } });
 
-  // The guest has OpenZFS 2.3.9, before default quotas.
+  // Debian has OpenZFS 2.3.9, before default quotas.
+  const quotas = process.env.ZINO_SYSTEM === "debian" ? 0 : 1;
   await page.goto("/datasets/tank/media");
   await expect(page.locator("#edit-quota")).toHaveCount(1);
-  await expect(page.locator("#edit-defaultuserquota")).toHaveCount(0);
+  await expect(page.locator("#edit-defaultuserquota")).toHaveCount(quotas);
   await previewProperty(page, "tank/media", "quota", "none");
   await expect(effect.first()).toContainText("→ none (Local)");
   await expect(page.locator("main")).toContainText(
@@ -238,6 +239,19 @@ async function createAndReset(page, browser) {
     source: { type: "LOCAL" },
   });
   expect(films.compression.source.type).toBe("INHERITED");
+  // Large records, up to what the module of this host allows.
+  await previewProperty(page, "tank/media/films", "recordsize", "8388608");
+  await expect(page.locator("[data-command]")).toHaveText(
+    "/usr/sbin/zfs set -- recordsize=8388608 tank/media/films",
+  );
+  expect(
+    await applyProperty(
+      page,
+      "set recordsize=8M on tank/media/films",
+      "tank/media/films",
+      "recordsize",
+    ),
+  ).toMatchObject({ value: "8388608", source: { type: "LOCAL" } });
   await previewChild(page, "general", "films");
   await expect(page.getByRole("alert")).toContainText("Already exists");
   await expect(page.getByRole("button", { name: "Apply" })).toHaveCount(0);

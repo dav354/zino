@@ -1,6 +1,6 @@
 //! Create a filesystem or volume below a granted filesystem with one `zfs create`.
 
-use super::{Context, DatasetOperation, Needs, PoolNeeds, written};
+use super::{Context, DatasetOperation, Needs, PoolNeeds, mountpoint::check_new, written};
 use crate::{Reason, Response, Root, WithPassphrase};
 use zino_core::change::{Create, DEFAULT_VOLBLOCKSIZE, ENCRYPTION_FEATURE};
 use zino_core::dataset::{self, DatasetKind};
@@ -63,6 +63,11 @@ impl DatasetOperation for WithPassphrase<Create> {
             != Some(&plan.inherited)
         {
             return refuse(Reason::Stale);
+        }
+        if let Some(path) = &plan.mountpoint
+            && let Err(reason) = check_new(root, &listed, path).await
+        {
+            return refuse(reason);
         }
         if plan.encrypted && !cx.connected() {
             return refuse(Reason::NotAllowed);

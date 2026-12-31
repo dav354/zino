@@ -56,6 +56,8 @@ header .menu {
   /* Its own stacking context, so that the selection stays above the background. */
   isolation: isolate;
   overflow: auto;
+  /* A row that scrolls into view must not end behind the foot. */
+  scroll-padding-bottom: 9.125rem;
   display: flex;
   flex-direction: column;
   padding: 0.25rem 0 0;
@@ -93,24 +95,15 @@ main {
   overflow: auto;
   padding: 0.5rem 1rem 1.5rem;
 }
-.context {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0 1rem;
-  margin-bottom: 0.375rem;
-  color: var(--muted);
-}
-.context p {
-  margin: 0 0 0 auto;
-}
-.context ol {
+.path {
   display: flex;
   flex-wrap: wrap;
   margin: 0;
   padding: 0;
   list-style: none;
+  color: var(--muted);
 }
-.context li + li::before {
+.path li + li::before {
   content: "/";
   margin: 0 0.375rem;
 }
@@ -153,6 +146,16 @@ main {
   background: none;
   font-weight: 600;
 }
+/* Black or white, whichever contrasts more; both meet 4.5:1 at this lightness. */
+#panel-attention a {
+  --state: var(--warning-fill);
+  padding: 0 0.5rem;
+  background: var(--state);
+  color: lab(from var(--state) calc((49.5 - l) * 1000) 0 0);
+}
+#panel-attention .error {
+  --state: var(--error);
+}
 .panel-bar .stream {
   margin-left: auto;
   color: var(--muted);
@@ -174,15 +177,15 @@ main {
 #panel-body p {
   margin: 0.375rem 0.75rem;
 }
-.tasks td {
+[data-section="tasks"] td {
   white-space: nowrap;
 }
 /* Long names and reasons wrap, so the buttons stay on the screen. */
 @media (min-width: 48rem) {
-  .tasks td:not([data-field="started"], :has(form)) {
+  [data-section="tasks"] td:not([data-field="started"], :has(form)) {
     white-space: normal;
   }
-  .tasks [data-field] {
+  [data-section="tasks"] [data-field] {
     overflow-wrap: anywhere;
   }
 }
@@ -263,6 +266,15 @@ body.plain {
   }
   #tree-fold:not([open]) ~ * {
     display: none;
+  }
+  /* The folded tree hides its target and is short to pass. */
+  #skip-foot {
+    display: none;
+  }
+  /* Without its script the panel cannot fold, so it must not cover the page. */
+  .tasks:has(#panel-toggle[hidden]) {
+    position: static;
+    max-height: none;
   }
   main {
     padding: 0.5rem 0.75rem 1.5rem;

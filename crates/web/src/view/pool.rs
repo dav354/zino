@@ -1,6 +1,6 @@
-//! The page of one pool: space, devices, maintenance and features.
+//! The page of one pool: its state, load, devices and properties.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
 use askama::Template;
@@ -8,14 +8,17 @@ use axum::http::StatusCode;
 use axum::response::Response;
 
 use super::dashboard::{Row, row};
-use super::dataset::{Action, ChildRow, children};
+use super::dataset::Action;
 use super::icon::{self, DiskIcon, Icon};
-use super::nav::{Branch, health, nav};
+use super::nav::{Branch, State, health, nav};
 use super::panel::SCANS;
-use super::{Control, Frame, href, missing, notice, page, reading, unreadable};
+use super::schedules::Table;
+use super::{Control, Frame, href, missing, notice, page, reading, redundancy, unreadable};
 use zino_core::discovery::{Discovery, Vdev};
 use zino_core::format::{iec, plural};
 use zino_core::maintenance::Op;
+use zino_core::schedule::Schedules;
+use zino_core::task::Facts;
 use zino_system::metrics::{Device, Media};
 
 /// A disk with its load during the last hour, oldest first, in percent.
@@ -26,6 +29,39 @@ pub(crate) struct Disk {
 
 /// Disks by the path `zpool` reports.
 pub(crate) type Disks = BTreeMap<String, Disk>;
+
+/// What disks say by their GUID, and whether missing answers are being read.
+#[derive(Default)]
+pub(crate) struct Heat {
+    /// In °C.
+    pub(crate) celsius: BTreeMap<u64, u64>,
+    /// Those with SMART findings.
+    pub(crate) findings: BTreeSet<u64>,
+    /// Those whose values could not be read.
+    pub(crate) unread: BTreeSet<u64>,
+    /// The helper answered for no disk.
+    pub(crate) silent: bool,
+    pub(crate) reading: bool,
+}
+
+impl Heat {
+    /// Whether the dashboard names a disk of this pool.
+    pub(crate) fn names(&self, root: &Vdev) -> bool {
+        let named = |guid| self.findings.contains(guid) || self.unread.contains(guid);
+        root.readable().iter().any(named)
+    }
+
+    /// `36 °C`, or `31 to 44 °C`. Empty without a value.
+    pub(super) fn range(&self, root: &Vdev) -> String {
+        let disks = root.readable();
+        let found = disks.iter().filter_map(|guid| self.celsius.get(guid));
+        match (found.clone().min(), found.max()) {
+            (Some(low), Some(high)) if low < high => format!("{low} to {high} °C"),
+            (_, Some(only)) => format!("{only} °C"),
+            _ => String::new(),
+        }
+    }
+}
 
 /// The device nodes of a pool that surely still are its devices.
 pub(crate) fn paths(root: &Vdev) -> Vec<String> {
@@ -45,9 +81,11 @@ fn collect(vdev: &Vdev, paths: &mut Vec<String>) {
 /// and links, uses the name and GUID of ZFS.
 pub(super) type Names = BTreeMap<u64, String>;
 
-/// Names up to this length stay as they are; others keep only their end.
+/// Names up to this length stay as they are; others keep their serial number or only their end.
 const SHORT: usize = 12;
 const END: usize = 8;
+/// The longest serial number of an ATA, NVMe or virtio disk.
+const SERIAL: usize = 20;
 
 /// The name of a disk, and the `-partN` behind it, as in `/dev/disk/by-id`.
 fn partition(name: &str) -> (&str, &str) {
@@ -58,7 +96,21 @@ fn partition(name: &str) -> (&str, &str) {
     }
 }
 
-/// The name the kernel gives a found disk, else the end of `name`, where serial numbers are.
+/// The serial number at the end of a name in `/dev/disk/by-id`.
+fn serial(disk: &str) -> Option<&str> {
+    let serial = match disk.split_once('-')? {
+        ("virtio", serial) => serial,
+        // Behind the model. NVMe adds a short number of the namespace.
+        ("ata" | "nvme" | "scsi" | "usb", rest) => rest
+            .rmatch_indices('_')
+            .map(|(at, _)| &rest[at + 1..])
+            .find(|end| end.chars().count() >= END)?,
+        _ => return None,
+    };
+    (serial.chars().count() <= SERIAL).then_some(serial)
+}
+
+/// The name the kernel gives a found disk, else its serial number, else the end of `name`.
 fn short(name: &str, device: Option<&str>) -> String {
     if let Some(device) = device {
         return device.into();
@@ -67,6 +119,9 @@ fn short(name: &str, device: Option<&str>) -> String {
         return name.into();
     }
     let (disk, _) = partition(name);
+    if let Some(serial) = serial(disk) {
+        return serial.into();
+    }
     match disk.chars().count().saturating_sub(END) {
         0 => disk.into(),
         cut => format!("…{}", disk.chars().skip(cut).collect::<String>()),
@@ -103,7 +158,7 @@ pub(super) fn names(root: &Vdev, disks: &Disks) -> Names {
     names
 }
 
-fn collect_leaves<'a>(vdev: &'a Vdev, leaves: &mut BTreeMap<u64, &'a Vdev>) {
+pub(super) fn collect_leaves<'a>(vdev: &'a Vdev, leaves: &mut BTreeMap<u64, &'a Vdev>) {
     if vdev.vdevs.is_empty() {
         leaves.insert(vdev.guid, vdev);
     }
@@ -126,12 +181,16 @@ struct VdevRow {
     /// `None` for a group such as a mirror.
     icon: Option<DiskIcon>,
     kind: String,
+    guid: u64,
     /// The number of disks for a group.
     model: String,
     serial: String,
     size: Option<(u64, String)>,
     state: String,
     class: &'static str,
+    /// How many disks of a group may fail.
+    redundancy: Option<State>,
+    celsius: Option<u64>,
     /// Empty below a group, which already names it.
     role: &'static str,
     depth: usize,
@@ -140,9 +199,21 @@ struct VdevRow {
     /// The path of the load curve, and the newest value.
     activity: Option<String>,
     now: Option<String>,
-    /// `None` if the pool does not count errors here.
+    /// Read, write and checksum errors; `None` if the pool does not count them here.
     errors: Option<String>,
     failing: bool,
+    /// Whether SMART speaks against the disk.
+    findings: bool,
+}
+
+impl VdevRow {
+    /// The class of the symbol. ZFS alone may still call such a disk healthy.
+    fn mark(&self) -> &'static str {
+        match self.class {
+            "ok" if self.findings => "warn",
+            class => class,
+        }
+    }
 }
 
 /// One top-level device or group with everything below it.
@@ -177,6 +248,7 @@ struct Devices<'a> {
     pool: &'a str,
     disks: &'a Disks,
     names: &'a Names,
+    heat: &'a Heat,
 }
 
 impl Devices<'_> {
@@ -189,9 +261,10 @@ impl Devices<'_> {
             let role = order(vdev).map_or("Data", |i| ROLES[i].1);
             let mut rows = Vec::new();
             self.flatten(vdev, 0, &mut rows);
-            let healthy = rows.iter().all(|row| row.class == "ok" && !row.failing);
+            let healthy = rows.iter().all(|row| row.mark() == "ok" && !row.failing);
             let single = vdev.vdevs.is_empty();
             rows[0].role = role;
+            rows[0].redundancy = (!single).then(|| redundancy::group(root, vdev));
             rows[0].open = (!single).then_some(!healthy || self.names.len() <= MANY);
             Group {
                 role,
@@ -235,19 +308,9 @@ impl Devices<'_> {
             let disks = plural(leaves.len() as u64, "disk");
             (None, vdev.vdev_type.clone(), disks)
         };
-        let counts = [
-            (&vdev.read_errors, "read"),
-            (&vdev.write_errors, "write"),
-            (&vdev.checksum_errors, "checksum"),
-        ];
-        let found: Vec<_> = counts
-            .iter()
-            .filter_map(|(count, name)| {
-                let count = count.as_deref().filter(|count| *count != "0")?;
-                Some(format!("{count} {name}"))
-            })
-            .collect();
-        let counted = counts.iter().any(|(count, _)| count.is_some());
+        let counts = [&vdev.read_errors, &vdev.write_errors, &vdev.checksum_errors];
+        let counts = counts.map(|count| count.as_deref().unwrap_or("?"));
+        let counted = counts.iter().any(|count| *count != "?");
         let busy = disk.map(|disk| disk.busy.as_slice()).unwrap_or_default();
         // The current interval may not have a reading yet.
         let now = busy.iter().rev().take(2).flatten().next();
@@ -257,21 +320,22 @@ impl Devices<'_> {
             href: (vdev.vdev_type == "disk").then(|| super::disk::disk_href(self.pool, vdev.guid)),
             icon,
             kind,
+            guid: vdev.guid,
             model,
             serial: device.and_then(|d| d.serial.clone()).unwrap_or_default(),
             size: device.and_then(|d| d.bytes).map(|n| (n, iec(n))),
             class: health(&vdev.state),
             state: vdev.state.clone(),
+            redundancy: None,
+            celsius: self.heat.celsius.get(&vdev.guid).copied(),
             role: "",
             depth,
             open: None,
             activity: busy.iter().any(Option::is_some).then(|| curve(busy)),
             now: now.map(|percent| format!("{percent:.0} %")),
-            failing: !found.is_empty(),
-            errors: counted.then(|| match found.is_empty() {
-                true => "none".into(),
-                false => found.join(", "),
-            }),
+            failing: counts.iter().any(|count| !matches!(*count, "0" | "?")),
+            findings: self.heat.findings.contains(&vdev.guid),
+            errors: counted.then(|| counts.join(" / ")),
         });
         for child in self.sorted(vdev) {
             self.flatten(child, depth + 1, rows);
@@ -345,23 +409,41 @@ struct PoolPage<'a> {
     nav: Vec<Branch>,
     icon: Icon,
     name: &'a str,
-    /// The last scan and TRIM with their class, and whether there are data errors.
-    state: Vec<(String, &'static str)>,
+    /// Short facts with their name and class.
+    facts: Vec<(&'static str, String, &'static str)>,
     actions: Vec<Action>,
     more: Vec<Action>,
     summary: Option<Row>,
     summary_note: Option<String>,
+    trouble: String,
     checkpoint: Option<String>,
     groups: &'a [Group],
     many: bool,
     rows: Vec<&'a VdevRow>,
     topology_note: Option<String>,
-    children: Vec<ChildRow>,
+    /// How many disks there are and how warm; `reading` says that values are still missing.
+    count: String,
+    celsius: String,
+    reading: bool,
+    /// Their names in the kernel, for the chart.
+    drives: Option<String>,
     compatibility: Option<String>,
     imported_readonly: Option<String>,
     flags: Vec<(String, String)>,
     features_note: Option<String>,
     root_dataset: Option<String>,
+    schedules: Table,
+    /// The kinds of schedule that it can have.
+    add: Vec<Action>,
+}
+
+/// What is known about a pool besides its inventory.
+pub(crate) struct Known<'a> {
+    pub(crate) disks: &'a Disks,
+    pub(crate) heat: &'a Heat,
+    pub(crate) facts: Option<&'a Facts>,
+    pub(crate) schedules: &'a Schedules,
+    pub(crate) may_change: bool,
 }
 
 pub(crate) fn pool(
@@ -369,9 +451,15 @@ pub(crate) fn pool(
     frame: Frame<'_>,
     name: &str,
     controls: &[Control],
-    disks: &Disks,
-    facts: &zino_core::task::Facts,
+    known: &Known<'_>,
 ) -> Response {
+    let Known {
+        disks,
+        heat,
+        facts,
+        schedules,
+        may_change,
+    } = *known;
     let stale = &found.stale;
     let pools = reading(&found.pools, &stale.pools);
     let topology = reading(&found.status, &stale.status);
@@ -413,52 +501,74 @@ pub(crate) fn pool(
         pool: name,
         disks,
         names: &names,
+        heat,
     };
     let groups = root.map(|root| devices.groups(root)).unwrap_or_default();
     let pool_features = features
         .data
         .and_then(|f| f.get(&guid))
         .filter(|f| f.name == name);
-    let children = datasets
-        .data
-        .map(|all| {
-            let properties = reading(&found.properties, &stale.properties).data;
-            children(all, properties, name)
-        })
-        .unwrap_or_default();
     let root_dataset = datasets
         .data
         .filter(|d| d.contains_key(name))
         .map(|_| href("/datasets/", name));
     let mut actions: Vec<_> = controls.iter().map(action).collect();
-    let mut state = Vec::new();
+    let mut lines = Vec::new();
+    if let Some(root) = root {
+        let State { mut text, class } = redundancy::sentence(root);
+        let spares = root.vdevs.values().filter(|vdev| vdev.state == "AVAIL");
+        match spares.count() {
+            0 => {}
+            n => text.push_str(&format!(", {} ready", plural(n as u64, "spare"))),
+        }
+        lines.push(("Redundancy", text, class));
+    }
     for (label, kinds) in [("Scrub", SCANS), ("TRIM", &["TRIM"])] {
-        state.push(match frame.panel.latest((name, &guid.to_string()), kinds) {
+        lines.push(match frame.panel.latest((name, &guid.to_string()), kinds) {
             Ok(work) => {
-                let line = format!("{}: {}", work.kind, work.outcome(&work.ended));
-                (line, work.class)
+                let outcome = work.outcome(found.observed_at, true);
+                let outcome = match work.kind == label {
+                    true => outcome,
+                    false => format!("{} {outcome}", work.kind),
+                };
+                (label, outcome, work.class)
             }
-            Err(none) => (format!("{label}: {none}"), ""),
+            Err(none) => (label, none.into(), ""),
         });
     }
-    if facts.damaged {
-        state.push(("Data errors: found".into(), "bad"));
+    if let Some(facts) = facts {
+        lines.push(match facts.damaged {
+            true => ("Data errors", "found".into(), "bad"),
+            false => ("Data errors", "none".into(), ""),
+        });
     }
+    let drives: BTreeSet<_> = root
+        .map(paths)
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|path| Some(disks.get(path)?.device.name.clone()))
+        .collect();
     let more = actions.split_off(actions.len().min(2));
     let page_data = PoolPage {
         nav: nav(found, Some(name), false),
         name,
         summary: summary.map(|p| row(p, topology.data)),
         summary_note: pools.note("pools"),
+        trouble: root
+            .filter(|root| root.state != "ONLINE")
+            .map(|root| super::dashboard::trouble(root, &names))
+            .unwrap_or_default(),
         checkpoint: facts
-            .checkpoint
-            .as_ref()
-            .map(super::dashboard::checkpoint_text),
+            .and_then(|facts| facts.checkpoint.as_ref())
+            .map(|checkpoint| super::dashboard::checkpoint_text(checkpoint, found.observed_at)),
         icon: icon::POOL,
         rows: groups.iter().flat_map(|g| &g.rows).collect(),
         groups: &groups,
         many: names.len() > MANY,
-        children,
+        count: plural(names.len() as u64, "disk"),
+        celsius: root.map(|root| heat.range(root)).unwrap_or_default(),
+        reading: heat.reading,
+        drives: (!drives.is_empty()).then(|| Vec::from_iter(drives).join(" ")),
         actions,
         more,
         topology_note,
@@ -469,7 +579,12 @@ pub(crate) fn pool(
             .unwrap_or_default(),
         features_note: features.note("pool features"),
         root_dataset,
-        state,
+        schedules: Table::of_pool(schedules, name, may_change),
+        add: match may_change {
+            true => super::schedules::add(name, facts, schedules.smartctl),
+            false => Vec::new(),
+        },
+        facts: lines,
         frame,
     };
     page(StatusCode::OK, &page_data)
@@ -490,6 +605,30 @@ mod tests {
         };
         let busy = Vec::new();
         Disk { device, busy }
+    }
+
+    #[test]
+    fn one_temperature_is_no_range() {
+        let disk = |guid: &str| serde_json::json!({ "name": guid, "guid": guid, "vdev_type": "disk", "state": "ONLINE", "path": "/dev/x" });
+        let root: Vdev = serde_json::from_value(serde_json::json!({
+            "name": "tank", "guid": "1", "vdev_type": "root", "state": "ONLINE",
+            "vdevs": { "2": disk("2"), "3": disk("3") },
+        }))
+        .unwrap();
+        for (known, text) in [
+            (&[][..], ""),
+            (&[(2, 31)], "31 °C"),
+            (&[(2, 31), (3, 31)], "31 °C"),
+            (&[(2, 44), (3, 31)], "31 to 44 °C"),
+            (&[(4, 31)], ""),
+        ] {
+            let celsius = known.iter().copied().collect();
+            let heat = Heat {
+                celsius,
+                ..Heat::default()
+            };
+            assert_eq!(heat.range(&root), text);
+        }
     }
 
     #[test]
@@ -529,18 +668,31 @@ mod tests {
     }
 
     #[test]
-    fn a_short_name_is_the_disk_of_the_kernel_or_the_end_of_the_name() {
+    fn a_short_name_is_the_disk_of_the_kernel_its_serial_or_the_end_of_the_name() {
         for (name, device, expected) in [
             (
-                "ata-INTEL_SSDSC2BB160G4_BTWL3234004U160MGN-part3",
+                "ata-INTEL_SSDSC2BB160G4_BTWL1234567A890XYZ-part3",
                 Some("sda"),
                 "sda",
             ),
             (
-                "ata-INTEL_SSDSC2BB160G4_BTWL3234004U160MGN-part3",
+                "ata-INTEL_SSDSC2BB160G4_BTWL1234567A890XYZ-part3",
                 None,
-                "…4U160MGN",
+                "BTWL1234567A890XYZ",
             ),
+            (
+                "scsi-0QEMU_QEMU_HARDDISK_BACKUP-HDD-02",
+                None,
+                "BACKUP-HDD-02",
+            ),
+            ("virtio-BACKUP-HDD-02", None, "BACKUP-HDD-02"),
+            (
+                "nvme-Samsung_SSD_980_PRO_S5GZNX0R123456A_1",
+                None,
+                "S5GZNX0R123456A_1",
+            ),
+            // Longer than a serial number.
+            ("ata-X_012345678901234567890", None, "…34567890"),
             ("scsi-35000c500a1b2c3d4", None, "…a1b2c3d4"),
             ("nvme-eui.0025385b21404321-part1", None, "…21404321"),
             ("wwn-0x5000c500a1b2c3d4", None, "…a1b2c3d4"),
@@ -614,6 +766,7 @@ mod tests {
             pool: "classes",
             disks: &disks,
             names: &names(&root, &disks),
+            heat: &Heat::default(),
         };
         let groups = devices.groups(&root);
         let rows: Vec<_> = groups[0]

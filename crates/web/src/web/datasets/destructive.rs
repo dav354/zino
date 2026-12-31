@@ -58,7 +58,7 @@ pub(in crate::web) async fn preview_destructive<R: Runner, V: Verifier>(
         Err(invalid) => return invalid,
     };
     let dataset = action.dataset().unwrap_or_default();
-    let grant = match app.granted(session.shape, dataset, action.label()).await {
+    let grant = match app.granted(&session.visit, dataset, action.label()).await {
         Ok(grant) => grant,
         Err(page) => return page,
     };
@@ -95,7 +95,7 @@ pub(in crate::web) async fn preview_selection<R: Runner, V: Verifier>(
         let text = "Invalid dataset or snapshot target.\n";
         return (StatusCode::BAD_REQUEST, text).into_response();
     }
-    let grant = match app.granted(session.shape, &dataset, action.label()).await {
+    let grant = match app.granted(&session.visit, &dataset, action.label()).await {
         Ok(grant) => grant,
         Err(page) => return page,
     };

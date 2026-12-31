@@ -8,6 +8,7 @@ mod compare;
 mod create;
 mod destructive;
 mod keys;
+mod mountpoint;
 mod property;
 mod restore;
 mod snapshot;
@@ -17,9 +18,10 @@ use std::time::Instant;
 
 use super::grants::recheck;
 use super::{
-    DatasetOp, DatasetRequest, Grant, Grants, Jobs, Payload, Peer, Reason, Response, Root, Writing,
+    DatasetOp, DatasetRequest, Grant, Grants, Jobs, Payload, Peer, Reason, Response, Restore, Root,
+    Writing,
 };
-use zino_core::change::{Passphrase, Setting};
+use zino_core::change::{FileAction, Passphrase, Setting};
 use zino_core::dataset::DatasetName;
 use zino_core::query::Query;
 
@@ -48,10 +50,20 @@ pub(super) struct Caller<'a> {
     pub(super) deadline: Instant,
     /// Who asked; a restore publishes only where this account could write.
     pub(super) peer: &'a Peer,
+    /// The person behind the peer, as `serve` says.
+    pub(super) person: Option<&'a str>,
     pub(super) connected: &'a (dyn Fn() -> bool + Send + Sync),
 }
 
 impl<'a> Caller<'a> {
+    /// The write lock, right before the first change: someone still waits for it.
+    pub(super) fn ready(&self) -> Result<&'a Writing, Reason> {
+        let writing = self.writing.ok_or(Reason::LockFailed)?;
+        (self.connected)()
+            .then_some(writing)
+            .ok_or(Reason::NotAllowed)
+    }
+
     /// A caller whose time starts now and who holds no lock yet.
     pub(super) fn new(
         jobs: Option<&'a Jobs>,
@@ -63,6 +75,7 @@ impl<'a> Caller<'a> {
             jobs,
             deadline: Instant::now(),
             peer,
+            person: None,
             connected,
         }
     }
@@ -73,9 +86,19 @@ pub(super) struct Context<'a, R> {
     pub(super) root: &'a R,
     pub(super) grant: &'a Grant,
     pub(super) caller: Caller<'a>,
+    pub(super) restore: Restore,
 }
 
 impl<R: Root> Context<'_, R> {
+    /// Who has to be able to create a restored file, or `None` if root granted it everywhere.
+    pub(super) fn restorer(&self) -> Result<Option<Peer>, Reason> {
+        match self.restore {
+            Restore::AsPeer => Ok(Some(self.caller.peer.clone())),
+            Restore::Refused => Err(Reason::RestoreNotGranted),
+            Restore::Granted => Ok(None),
+        }
+    }
+
     /// Run one native write; without the write lock nothing runs.
     pub(super) async fn zfs(&self, args: Vec<String>, secret: Option<&Passphrase>) -> bool {
         match self.caller.writing {
@@ -116,6 +139,7 @@ pub(super) async fn datasets(
         root,
         grant,
         caller,
+        restore: grants.restore(),
     };
     let checks = Checks { read_only, grants };
     match &request.op {
@@ -125,25 +149,26 @@ pub(super) async fn datasets(
         DatasetOp::Property(op) => checks.run(op, &cx).await,
         DatasetOp::Create(op) => checks.run(op, &cx).await,
         DatasetOp::Key(op) => checks.run(op, &cx).await,
+        DatasetOp::Mountpoint(op) => checks.run(op, &cx).await,
         DatasetOp::Clone(op) => checks.run(op, &cx).await,
         DatasetOp::Destructive(op) => checks.run(op, &cx).await,
         DatasetOp::Compare(op) => checks.run(op, &cx).await,
         DatasetOp::RestorePreview(op) => checks.run(op, &cx).await,
         DatasetOp::Restore(op) => checks.run(op, &cx).await,
+        // Who may use files belongs to the shares (ADR 0047).
+        DatasetOp::Files(op)
+            if matches!(op.action, FileAction::Permissions(_)) && !grants.shares() =>
+        {
+            Response::refused(Reason::SharesNotGranted)
+        }
         DatasetOp::Files(op) => checks.run(op, &cx).await,
         DatasetOp::StopJob(op) => checks.run(op, &cx).await,
     }
 }
 
 /// Every grant, each checked against a fresh reading.
-async fn scope(root: &impl Root, grants: &Grants) -> Response {
-    let mut reason = None;
-    for grant in grants.datasets() {
-        if let Err(changed) = recheck(root, grant).await {
-            reason.get_or_insert(changed);
-        }
-    }
-    Response::answer(reason, Payload::Scope(grants.datasets().to_vec()))
+pub(super) async fn scope(root: &impl Root, grants: &Grants) -> Response {
+    Response::done(Payload::Scope(grants.scope(root).await))
 }
 
 struct Checks<'a> {
@@ -167,9 +192,7 @@ impl Checks<'_> {
         if self.read_only {
             return Err(Reason::ReadOnly);
         }
-        if !self.grants.holds(cx.grant) {
-            return Err(Reason::NotGranted);
-        }
+        self.grants.holds(cx.grant)?;
         let needs = op.needs().ok_or(Reason::BadRequest)?;
         if needs.datasets.is_empty() {
             return Err(Reason::BadRequest);

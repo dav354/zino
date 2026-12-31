@@ -1,0 +1,52 @@
+[Unit]
+Description=Zino web interface
+Documentation=https://github.com/dav354/zino
+# Each restart tries a socket again whose port was taken.
+Wants=zino.socket
+After=zino.socket
+StartLimitIntervalSec=0
+
+[Service]
+User=zino
+EnvironmentFile=-/etc/default/zino
+ExecStart=/usr/bin/zino serve $SERVE_OPTIONS
+Restart=on-failure
+RestartSec=5
+# Wrong options.
+RestartPreventExitStatus=2
+StateDirectory=zino
+StateDirectoryMode=0700
+UMask=0077
+
+# The helper checks passwords and makes changes, so nothing here needs a privilege.
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+# No ProtectSystem, ProtectHome or PrivateTmp. In their mount namespace OpenZFS reports readonly
+# and setuid wrongly, and a pool with a dataset on /var/tmp cannot be exported.
+# /dev/zfs, which may appear only after the start.
+DevicePolicy=closed
+DeviceAllow=char-misc rw
+ProtectProc=invisible
+ProtectClock=yes
+ProtectControlGroups=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelTunables=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RemoveIPC=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+# No ProtectKernelModules: without a capability nothing can load a module, so it would only hide
+# from modinfo and modprobe -D the files that every account may read.
+# The socket unit opens the only network socket.
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+IPAddressDeny=any
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=multi-user.target

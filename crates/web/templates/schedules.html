@@ -1,0 +1,11 @@
+{% extends "layout.html" %} {% block main %}
+<div class="head">
+  <h1>Schedules</h1>
+  {% if !add.is_empty() %} {% include "add-schedule.html" %} {% endif %} {%
+  include "seen.html" %}
+</div>
+<p class="hint">
+  Timers, cron jobs and tools that maintain pools without anybody starting them.
+  Jobs in other scripts do not appear here.
+</p>
+{{ table|safe }} {% endblock %}

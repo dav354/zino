@@ -354,7 +354,6 @@ fn write_task(out: &mut impl Write, task: &Task) -> io::Result<()> {
     writeln!(out, "  kind       {kind}")?;
     writeln!(out, "  state      {}{stale}", task.state.name())?;
     writeln!(out, "  origin     {origin}")?;
-    writeln!(out, "  actor      unknown")?;
     writeln!(
         out,
         "  started    {}",
@@ -563,7 +562,7 @@ fn write_preview(out: &mut impl Write, preview: &Preview, grant: &str) -> io::Re
     writeln!(out, "{}", clean(&preview.heading))?;
     write_lines(out, preview.state_title, &preview.state)?;
     writeln!(out, "\n{}", clean(&preview.message))?;
-    if let Some(warning) = preview.warning {
+    if let Some(warning) = &preview.warning {
         writeln!(out, "\nWarning: {warning}")?;
     }
     if let Some(command) = &preview.command {

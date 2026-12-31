@@ -6,43 +6,31 @@
 
 use std::path::Path;
 
+use super::accounts::Accounts;
 use super::plans::Plans;
-use super::{Access, Change, PassphraseProblem, Problem};
+use super::shares;
+use super::sharing::{self, Further, Wishes};
+use super::{Access, Change, PassphraseProblem, Problem, ask, covering};
 use crate::messages::{self, Kind};
 use crate::preview::{self, Refusal, Refused, Work, create::create};
 use zino_core::change::{FileAction, Passphrase, PropertyAction, Setting, in_subtree};
 use zino_core::dataset::RestoreInput;
 use zino_core::query::Runner;
-use zino_core::reason::Reason;
-use zino_helper::{self as helper, DatasetOp, DatasetRequest, Grant, Payload, Unreachable};
+use zino_helper::{self as helper, DatasetOp, DatasetRequest, Grant, Payload, Write};
 
 /// A reviewed change waiting for Apply, with the grant it was planned under.
 pub(crate) struct Pending {
     pub(crate) grant: Grant,
     pub(crate) work: Work,
+    /// What follows a creation.
+    pub(crate) further: Option<(Further, Wishes)>,
 }
 
 /// The helper's grant for `dataset`. `socket` is `None` when `serve` is read-only.
 pub(crate) async fn access(socket: Option<&Path>, dataset: &str) -> Result<Grant, Access> {
-    let socket = socket.ok_or(Access::ServeReadOnly)?;
-    let reply = helper::call(socket, &DatasetRequest::scope())
-        .await
-        .map_err(|unreachable| match unreachable {
-            Unreachable::NotRunning => Access::NotRunning,
-            Unreachable::NoAnswer => Access::NoAnswer,
-        })?;
-    if reply.result == Err(Reason::UnsupportedVersion) {
-        return Err(Access::Outdated);
-    }
-    if reply.read_only {
-        return Err(Access::HelperReadOnly);
-    }
-    match (reply.result, reply.evidence) {
-        (Err(reason), _) => Err(Access::Refused(reason)),
-        (Ok(()), Payload::Scope(grants)) if grants.is_empty() => Err(Access::MaintenanceOnly),
-        (Ok(()), Payload::Scope(grants)) => helper::covering(&grants, dataset)
-            .cloned()
-            .ok_or_else(|| Access::Outside(grants.into_iter().map(|grant| grant.name).collect())),
+    match ask(socket, &DatasetRequest::scope()).await? {
+        Payload::Scope(scope) if scope.names().next().is_none() => Err(Access::MaintenanceOnly),
+        Payload::Scope(scope) => covering(&scope, dataset),
         _ => Err(Access::NoScope),
     }
 }
@@ -105,6 +93,24 @@ pub(crate) async fn property(
     Ok(Work::Property(plans, rewrite))
 }
 
+/// Plan to give all files the access of their top directory, with a snapshot of this name first.
+pub(crate) async fn permissions(
+    runner: &impl Runner,
+    dataset: &str,
+    snapshot: Option<&str>,
+    grant: &str,
+) -> Result<Work, Refusal> {
+    let (_, _, top) = shares::top(runner, dataset).await?;
+    let access = Accounts::read(runner).await.describe(&top);
+    let action = FileAction::Permissions(Box::new(top));
+    let mut review = preview::files::preview(runner, dataset, &action, grant).await?;
+    review.access = access;
+    if let Some(name) = snapshot {
+        review.snapshot = Some(preview::snapshot(runner, dataset, false, name).await?);
+    }
+    Ok(Work::Files(review))
+}
+
 /// Plan the same operation again from fresh readings.
 pub(crate) async fn replan(
     runner: &impl Runner,
@@ -118,19 +124,11 @@ pub(crate) async fn replan(
         Work::Destructive(plan) => {
             preview::destructive::preview(runner, &plan.action, &grant.name).await
         }
-        Work::Create { plan, preset } => {
-            create(
-                runner,
-                dataset,
-                plan.name.clone(),
-                *preset,
-                plan.volume,
-                plan.properties.clone(),
-                plan.encrypted,
-            )
-            .await
-        }
+        Work::Create { plan, preset } => create(runner, plan.clone(), *preset).await,
         Work::Key(plan) => preview::keys::preview(runner, dataset, plan.action, &grant.name).await,
+        Work::Mountpoint(plan) => {
+            preview::mountpoint::preview(runner, dataset, plan.path.as_deref()).await
+        }
         Work::Clone(plan) => {
             preview::clone::clone_snapshot(runner, &plan.snapshot.name, &plan.name).await
         }
@@ -139,6 +137,10 @@ pub(crate) async fn replan(
             .map(Work::Snapshot),
         Work::Files(review) => {
             let action = &review.work.action;
+            if let FileAction::Permissions(_) = action {
+                let snapshot = review.snapshot.as_ref().map(|plan| plan.name.as_str());
+                return permissions(runner, dataset, snapshot, &grant.name).await;
+            }
             preview::files::preview(runner, dataset, action, &grant.name)
                 .await
                 .map(Work::Files)
@@ -155,21 +157,28 @@ pub(crate) async fn replan(
 pub(crate) fn store(
     plans: &Plans<Pending>,
     session: &str,
+    person: &str,
     work: Work,
     grant: Grant,
+    further: Option<(Further, Wishes)>,
 ) -> Result<String, Problem> {
     if let Work::Clone(plan) = &work
         && !in_subtree(&plan.parent.name, &grant.name)
     {
         return Err(Problem::OutsideGrant(grant.name));
     }
-    let fits = |request| helper::fits_apply(request, work.passphrase());
-    if !work.requests(&grant, None).iter().all(fits) {
+    let fits = |request: DatasetRequest| helper::fits_apply(&request.by(person), work.passphrase());
+    if !work.requests(&grant, None).into_iter().all(fits) {
         return Err(Problem::TooLarge);
     }
     let confirm = work.confirm();
+    let pending = Pending {
+        grant,
+        work,
+        further,
+    };
     plans
-        .insert(session, Pending { grant, work }, confirm)
+        .insert(session, pending, confirm)
         .ok_or(Problem::NoPlan)
 }
 
@@ -207,10 +216,18 @@ impl Change for Pending {
         socket: &Path,
     ) -> Result<(), (Problem, Option<Payload>)> {
         match replan(runner, socket, &self.work, &self.grant).await {
-            Ok(observed) if self.work.same_plan(&observed) => Ok(()),
-            Ok(_) => Err((Problem::Changed(None), None)),
-            Err(refusal) => Err((Problem::Changed(Some(refusal)), None)),
+            Ok(observed) if self.work.same_plan(&observed) => {}
+            Ok(_) => return Err((Problem::Changed(None), None)),
+            Err(refusal) => return Err((Problem::Changed(Some(refusal)), None)),
         }
+        if let (Work::Create { plan, .. }, Some((further, wishes))) = (&self.work, &self.further) {
+            match sharing::plan(runner, plan, wishes).await {
+                Ok((now, _)) if now == *further => {}
+                Ok(_) => return Err((Problem::Changed(None), None)),
+                Err(refusal) => return Err((Problem::Changed(Some(refusal)), None)),
+            }
+        }
+        Ok(())
     }
 
     fn requests(&self, passphrase: Option<Passphrase>) -> Vec<DatasetRequest> {

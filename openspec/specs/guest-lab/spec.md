@@ -17,7 +17,7 @@ The lab SHALL run storage tests only in a disposable virtual machine with disks 
 
 ### Requirement: Prepared image
 
-The lab SHALL start each run from an unmodified prepared image and SHALL rebuild that image when the Debian image or the preparation changes.
+The lab SHALL start each run from an unmodified prepared image and SHALL rebuild that image when the cloud image or the preparation changes.
 
 #### Scenario: Second run
 

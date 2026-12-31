@@ -1,5 +1,17 @@
 //! The workspace: page parts, dialogs without scripts, ended sessions and changes on an invented NAS.
 
+mod accounts;
+mod host;
+mod mountpoint;
+mod nfsd;
+mod permissions;
+mod samba;
+mod schedules;
+mod selftests;
+mod shares;
+mod snapshots;
+mod together;
+
 use std::sync::Arc;
 
 use axum::Router;
@@ -77,98 +89,6 @@ fn lab() -> Lab {
     })
 }
 
-#[tokio::test]
-async fn shares_name_their_origin_access_and_state() {
-    let site = Site::open().await;
-    let (status, page) = site.get("/shares").await;
-    assert_eq!(status, StatusCode::OK);
-    let table = page.split(r#"data-section="shares""#).nth(1).unwrap();
-    let table = table.split("</table>").next().unwrap();
-    let rows: Vec<_> = table.split("<tr>").skip(2).map(cells).collect();
-    let row = |path: &str| rows.iter().find(|row| row[0] == path).unwrap();
-    for (path, rest) in [
-        (
-            "/srv/media/exchange",
-            "NFS||demo-media/exchange|10.20.0.0/24 (write)|exportfs|Active until a restart",
-        ),
-        (
-            "/srv/media/library/films",
-            "NFS||demo-media/library/films|10.20.0.0/24 (read)|/etc/exports|Active",
-        ),
-        (
-            "/srv/media/library/music",
-            "SMB|music|demo-media/library/music|guests (read), all SMB accounts (read)|smb.conf|Active",
-        ),
-        (
-            "/srv/media/library/series",
-            "NFS||demo-media/library/series|10.20.0.0/24 (read)|sharenfs|Active",
-        ),
-        (
-            "/srv/media/photos",
-            "SMB|photos|demo-media/photos|alex (write), kim (read)|smb.conf|Active",
-        ),
-        (
-            "/srv/media/private",
-            "SMB|private|demo-media/private|kim (write)|smb.conf|Not mounted, directory exposed",
-        ),
-        (
-            "/srv/media/projects",
-            "NFS||demo-media/projects|10.20.0.15 (write)|/etc/exports|Not active",
-        ),
-    ] {
-        assert_eq!(row(path)[1..].join("|"), rest, "{path}");
-    }
-    assert_eq!(rows.len(), 7);
-    assert!(page.contains(r#"href="/shares" aria-current="page""#));
-}
-
-/// The text of every cell of a table row.
-fn cells(row: &str) -> Vec<String> {
-    let cells = row.split("<td").skip(1).map(|cell| {
-        let cell = cell.split_once('>').unwrap().1;
-        let cell = cell.split("</td>").next().unwrap();
-        let text = cell.split('<').map(|part| part.rsplit('>').next().unwrap());
-        text.collect::<String>().trim().to_owned()
-    });
-    cells.collect()
-}
-
-#[tokio::test]
-async fn a_dataset_shows_its_own_shares_only() {
-    let site = Site::open().await;
-    let (_, page) = site.get("/datasets/demo-media/photos?tab=sharing").await;
-    assert_eq!(page.matches("<td>SMB</td>").count(), 1);
-    assert!(!page.contains("<th>Dataset</th>") && !page.contains("<td>NFS</td>"));
-    let (_, page) = site.get("/datasets/demo-media/vault?tab=sharing").await;
-    assert!(page.contains("This dataset is not shared."));
-    // A volume has no files to share.
-    let (status, page) = site.get("/datasets/demo-media/vm?tab=sharing").await;
-    assert_eq!(status, StatusCode::NOT_FOUND);
-    assert!(!page.contains("id=\"tab:Sharing\""));
-}
-
-#[tokio::test]
-async fn a_failed_source_hides_no_other_shares() {
-    let site = Site::open().await;
-    site.nas.silence(Query::Samba);
-    let (status, page) = site.get("/shares").await;
-    assert_eq!(status, StatusCode::OK);
-    assert!(page.contains("Could not read the Samba configuration"));
-    assert!(page.contains("<td>NFS</td>") && !page.contains("<td>SMB</td>"));
-}
-
-#[tokio::test]
-async fn a_host_without_file_servers_never_mentions_shares() {
-    let lab = lab();
-    let cookie = session(&lab.router).await;
-    let (_, page) = text(&lab.router, "/datasets/tank/media", Some(&cookie)).await;
-    assert!(!page.contains("/shares") && !page.contains("Sharing"));
-    for path in ["/shares", "/datasets/tank/media?tab=sharing"] {
-        let (status, _) = text(&lab.router, path, Some(&cookie)).await;
-        assert_eq!(status, StatusCode::NOT_FOUND, "{path}");
-    }
-}
-
 /// A signed-in session on the invented NAS, whose helper allows changes in `demo-media`.
 struct Site {
     router: Router,
@@ -204,11 +124,71 @@ impl Site {
     }
 
     async fn get(&self, uri: &str) -> (StatusCode, String) {
-        text(&self.router, uri, Some(&self.cookie)).await
+        shown(text(&self.router, uri, Some(&self.cookie)).await)
     }
 
     async fn post(&self, uri: &str, body: &str) -> (StatusCode, String) {
-        post(&self.router, uri, Some(&self.cookie), body, None).await
+        shown(post(&self.router, uri, Some(&self.cookie), body, None).await)
+    }
+}
+
+/// No page may show the marks that stand for code in a message.
+fn shown((status, page): (StatusCode, String)) -> (StatusCode, String) {
+    let html = page.trim_start().starts_with('<');
+    assert!(!(html && page.contains('`')), "{page}");
+    (status, page)
+}
+
+#[tokio::test]
+async fn a_snapshot_starts_with_a_free_name_from_the_clock() {
+    let site = Site::open().await;
+    let address = "/changes/snapshot?dataset=demo-media/downloads";
+    let proposed = async || {
+        let (_, form) = site.get(address).await;
+        let name = form.split(r#"name="name""#).nth(1).unwrap();
+        name.split('"').nth(1).unwrap().to_owned()
+    };
+    // The minute may end while the test runs.
+    for _ in 0..3 {
+        let name = proposed().await;
+        let time = name.strip_prefix("manual-").unwrap();
+        let digits = |part: &str| part.bytes().all(|b| b.is_ascii_digit());
+        assert!(time.split('-').take(4).all(digits), "{name}");
+        let taken = format!("snapshot -- demo-media/downloads@{name}");
+        assert!(site.nas.by_hand(&taken), "{taken}");
+        let next = proposed().await;
+        assert_ne!(next, name);
+        if next == format!("{name}-2") {
+            return;
+        }
+    }
+    panic!("no name got a number");
+}
+
+#[tokio::test]
+async fn a_clone_that_loses_the_protection_of_its_source_is_reviewed_with_a_warning() {
+    let site = Site::open().await;
+    for command in [
+        "set -- setuid=off demo-media/library",
+        "set -- devices=off demo-media/library",
+        "set -- devices=off demo-media/photos",
+        "snapshot -- demo-media/library@kept",
+    ] {
+        assert!(site.nas.by_hand(command), "{command}");
+    }
+    for (target, lost) in [
+        ("demo-media/copy", Some("setuid=off and devices=off")),
+        ("demo-media/photos/copy", Some("setuid=off")),
+        ("demo-media/library/copy", None),
+    ] {
+        let form = format!("snapshot=demo-media/library@kept&target={target}");
+        let (status, page) = site.post("/changes/clone", &form).await;
+        assert_eq!(status, StatusCode::OK, "{page}");
+        let warning = |lost| format!("demo-media/library has {lost}, but the clone inherits");
+        match lost {
+            Some(lost) => assert!(page.contains(&warning(lost)), "{target}: {page}"),
+            None => assert!(!page.contains("but the clone inherits"), "{target}"),
+        }
     }
 }
 
@@ -218,12 +198,18 @@ async fn pages_need_no_inline_styles_or_scripts() {
     for uri in [
         "/",
         "/history",
+        "/host",
+        "/schedules",
+        "/shares",
+        "/shares/add",
         "/pools/demo-backup",
         "/datasets/demo-media/photos",
         "/datasets/demo-media/photos?tab=snapshots",
         "/snapshots/demo-media/photos@daily",
         "/changes/create?dataset=demo-media",
         "/changes/snapshot?dataset=demo-media",
+        "/changes/mountpoint?dataset=demo-media",
+        "/changes/restore?snapshot=demo-media/photos@daily",
         "/changes/property?dataset=demo-media&property=quota",
     ] {
         let reply = htmx(&site.router, Method::GET, uri, Some(&site.cookie), &[], "").await;
@@ -296,6 +282,34 @@ async fn htmx_gets_only_the_part_it_asked_for() {
 }
 
 #[tokio::test]
+async fn a_dialog_reads_the_whole_host_only_for_what_it_shows() {
+    let lab = lab();
+    let cookie = session(&lab.router).await;
+    let form = "dataset=tank/media&name=films&preset=general";
+    let read = async |headers, body: &str| {
+        let whole = |query: &&Query| **query == Query::PoolStatus;
+        let calls = || lab.recorder.calls().iter().filter(whole).count();
+        let before = calls();
+        let uri = match body.starts_with("plan=") {
+            true => "/changes/apply",
+            false => "/changes/create",
+        };
+        let method = Method::POST;
+        let reply = htmx(&lab.router, method, uri, Some(&cookie), headers, body).await;
+        (calls() - before, reply.body)
+    };
+    // The first one finds nothing yet.
+    let (_, review) = read(DIALOG, form).await;
+    let plan = format!("plan={}", plan_id(&review));
+    let (readings, done) = read(DIALOG, &plan).await;
+    assert!(done.contains(r#"data-step="result""#), "{done}");
+    assert_eq!(readings, 0);
+    // A page shows the tree, so it never comes from before the change.
+    let (readings, _) = read(&[], form).await;
+    assert_eq!(readings, 1);
+}
+
+#[tokio::test]
 async fn what_could_not_be_read_is_unknown_and_never_absent() {
     let lab = lab();
     for query in [
@@ -309,7 +323,7 @@ async fn what_could_not_be_read_is_unknown_and_never_absent() {
     let cookie = session(&lab.router).await;
     for (uri, unknown, absent) in [
         ("/", r#"data-field="scan" class="">unknown<"#, "on record"),
-        ("/pools/tank", ">Scrub: unknown<", "on record"),
+        ("/pools/tank", r#"<dd class="">unknown</dd>"#, "on record"),
         ("/tasks", ">Status unknown<", "Nothing running"),
         (
             "/datasets/tank/media",
@@ -413,7 +427,7 @@ async fn the_creation_form_keeps_entered_values_without_scripts() {
         r#"value="films""#,
         r#"<option value="" selected>Inherit lz4</option>"#,
         r#"<option value="on" selected>on</option>"#,
-        r#"<option value="1048576" selected>1M, large files</option>"#,
+        r#"value="1M""#,
         r#"name="preset" value="media""#,
     ] {
         assert!(media.contains(kept), "{kept}: {media}");
@@ -636,6 +650,49 @@ fn between<'a>(page: &'a str, from: &str, to: &str) -> &'a str {
 }
 
 #[tokio::test]
+async fn tasks_and_events_are_one_list_without_repetitions() {
+    let site = Site::open().await;
+    let rows = |page: &str, start: &str| -> Vec<String> {
+        let body = between(page, start, "</table>");
+        let rows = body.split("<tr").skip(2);
+        let named = |row: &str| {
+            let state = row
+                .contains("data-task")
+                .then(|| between(row, "data-state=\"", "\""));
+            let class = between(row, "class=scrub_", "<").trim();
+            state.unwrap_or(class).to_owned()
+        };
+        rows.map(named).collect()
+    };
+    let (_, list) = site.get("/tasks").await;
+    assert_eq!(rows(&list, "id=\"task-list\""), ["running", "completed"]);
+    assert_eq!(
+        between(&list, "id=\"panel-journal\" role=\"status\">", "<"),
+        ""
+    );
+    // The start and end of both scrubs and the start of their unit are left out.
+    let all = [
+        "running",
+        "resume",
+        "paused",
+        "completed",
+        "finish",
+        "start",
+    ];
+    for query in ["read", "last"] {
+        let (_, list) = site.get(&format!("/tasks?events={query}")).await;
+        assert_eq!(rows(&list, "id=\"task-list\""), all, "{query}");
+        assert!(list.contains("Events of the journal, read <time"));
+    }
+    let (_, page) = site.get("/history").await;
+    assert_eq!(rows(&page, "id=\"history-list\""), all);
+    assert!(page.contains(r#"id="task-list:scrub.pause:"#), "{page}");
+    assert!(page.contains(r#"id="history-list:scrub.pause:"#));
+    let (status, _) = site.get("/tasks?events=all").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
 async fn the_property_form_starts_from_the_current_value_and_keeps_entries() {
     let site = Site::open().await;
     let form = "/changes/property?dataset=demo-media/photos";
@@ -646,7 +703,8 @@ async fn the_property_form_starts_from_the_current_value_and_keeps_entries() {
     let ways = page.split_whitespace().collect::<Vec<_>>().join(" ");
     assert!(between(&ways, r#"value="inherit""#, "/>").contains("checked"));
     assert!(!between(&ways, r#"value="set""#, "/>").contains("checked"));
-    // Without a property the form offers all of them.
+    // It is about one property; the form without one offers all of them.
+    assert!(!page.contains("No change, "), "{page}");
     let (_, all) = site.get(form).await;
     assert_eq!(all.matches("No change, ").count(), 8, "{all}");
     assert!(!all.contains(r#"name="action""#));
@@ -803,11 +861,11 @@ async fn a_quota_below_the_used_space_is_refused_in_the_form() {
     for (form, problem) in [
         (
             format!("quota&action=set&value={below}"),
-            ">1.0 TiB is already used.",
+            " 1.0 TiB is already used.",
         ),
         (
             format!("atime&action=set&value=on&quota={below}"),
-            ">quota: 1.0 TiB is already used.",
+            " quota: 1.0 TiB is already used.",
         ),
     ] {
         let (status, page) = review(&form).await;
@@ -874,16 +932,18 @@ async fn the_pool_page_lists_every_device_with_its_role_and_kind() {
         }
     }
     // The symbols name the kind.
-    let symbols = between(&page, r#"class="groups"#, "<table");
-    assert!(symbols.contains("HDD 3.5 in") && symbols.contains("NVMe SSD"));
+    assert!(row("sda").contains("HDD 3.5 in") && row("nvme0n1").contains("NVMe SSD"));
+    assert!(row("mirror-0").contains("1 disk may fail"));
     // The group above already has the role.
     assert!(!row("sda").contains("Data"));
-    assert!(row("sda").contains("3.6 TiB") && row("sda").contains("none"));
+    assert!(row("sda").contains("3.6 TiB") && row("sda").contains("0 / 0 / 0"));
     // A spare counts no errors, so the page claims nothing about them.
-    assert!(!row("sdg").contains("none"));
+    assert!(!row("sdg").contains(" / "));
     let (_, backup) = site.get("/pools/demo-backup").await;
-    assert!(backup.contains("214 checksum"));
-    assert!(between(&backup, r#"class="groups"#, "</figure>").contains("FAULTED"));
+    assert!(backup.contains("0 / 0 / 214") && backup.contains("sdf is FAULTED."));
+    assert!(backup.contains("mirror-0 has no redundancy left"));
+    // A grid of symbols helps only with many disks.
+    assert!(!page.contains(r#"class="groups""#));
 }
 
 #[tokio::test]
@@ -894,7 +954,7 @@ async fn long_device_names_are_short_only_on_the_page() {
     let missing = "ata-WDC_WD40EFRX-68N32N0_WD-WCC7K4EF5GH6";
     for (name, shown) in [
         ("ata-WDC_WD40EFRX-68N32N0_WD-WCC7K1AB2CD3", ">sdax</a"),
-        (missing, ">…K4EF5GH6</a"),
+        (missing, ">WD-WCC7K4EF5GH6</a"),
         // One drive holds both.
         (
             "nvme-Samsung_SSD_980_PRO_250GB_S5GZNX0R123456A-part1",
@@ -911,14 +971,14 @@ async fn long_device_names_are_short_only_on_the_page() {
     assert!(row(missing).contains("/pools/ids/disks/3101"));
 
     let (_, disk) = site.get("/pools/ids/disks/3101").await;
-    assert!(between(&disk, "<h1", "</h1>").contains("…K4EF5GH6"));
+    assert!(between(&disk, "<h1", "</h1>").contains("WD-WCC7K4EF5GH6"));
     assert!(between(&disk, "<p data-full-name>", "</p>").contains(missing));
     let (_, plain) = site.get("/pools/demo-media/disks/3001").await;
     assert!(!plain.contains("data-full-name"));
     // The dashboard uses the names of the pool page.
     let (_, dashboard) = site.get("/").await;
-    assert!(dashboard.contains("…K4EF5GH6 is UNAVAIL."));
-    assert!(dashboard.contains("…L2200140 is FAULTED"), "{dashboard}");
+    assert!(dashboard.contains("WD-WCC7K4EF5GH6 is UNAVAIL."));
+    assert!(dashboard.contains("ZL2200140 is FAULTED"), "{dashboard}");
 }
 
 #[tokio::test]
@@ -934,6 +994,8 @@ async fn only_groups_with_trouble_start_open_in_a_large_pool() {
         assert_eq!(open(&page, healthy), "false", "{healthy}");
     }
     assert!(page.contains("6 disks"));
+    let groups = between(&page, r#"class="groups""#, "<table");
+    assert!(groups.contains("FAULTED") && groups.contains("Special"));
     let (_, small) = site.get("/pools/demo-media").await;
     assert_eq!(open(&small, "mirror-0"), "true");
 }
@@ -1130,4 +1192,303 @@ async fn a_disk_page_shows_its_verdict_and_never_wakes_a_disk() {
     // A faulted disk may have lost its name to another one, so nothing is read.
     let (_, faulted) = site.get("/pools/demo-backup/disks/3006").await;
     assert!(faulted.contains("Zino does not read it"), "{faulted}");
+}
+
+#[tokio::test]
+async fn a_pool_review_leads_back_to_its_pool() {
+    let site = Site::open().await;
+    let (_, review) = site
+        .post("/pools/demo-backup/maintenance", "op=scrub.start")
+        .await;
+    assert!(
+        review.contains(r#"data-close href="/pools/demo-backup""#),
+        "{review}"
+    );
+}
+
+#[tokio::test]
+async fn a_scrub_names_the_account_only_if_zino_started_it() {
+    let site = Site::open().await;
+    let (_, page) = site
+        .post("/pools/demo-backup/maintenance", "op=scrub.start")
+        .await;
+    let (status, page) = site
+        .post("/maintenance/apply", &format!("plan={}", plan_id(&page)))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    let (_, tasks) = site.get("/tasks").await;
+    let rows: Vec<_> = tasks.split("data-task=").skip(1).collect();
+    let row = |pool: &str| {
+        let target = format!(r#"<td data-field="target">{pool}</td>"#);
+        let native = |r: &&&str| r.starts_with("\"scrub-") && r.contains(&target);
+        *rows.iter().find(native).expect(pool)
+    };
+    let own = row("demo-backup");
+    assert!(
+        own.contains(r#"<span data-field="origin">Zino</span>"#),
+        "{own}"
+    );
+    assert!(
+        own.contains(r#"<span data-field="actor">alice</span>"#),
+        "{own}"
+    );
+    let foreign = row("demo-media");
+    assert!(foreign.contains(r#"<span data-field="origin">External</span>"#));
+    assert!(!foreign.contains("data-field=\"actor\""));
+}
+
+#[tokio::test]
+async fn record_sizes_end_where_the_host_does() {
+    let site = Site::open().await;
+    let offered = async |uri: &str| {
+        let (status, page) = site.get(uri).await;
+        assert_eq!(status, StatusCode::OK, "{uri}: {page}");
+        ["8M", "16M", "32M"].map(|size| page.contains(&format!(r#"<option value="{size}""#)))
+    };
+    let edit = "/changes/property?property=recordsize&dataset=";
+    assert_eq!(
+        offered(&format!("{edit}demo-media/photos")).await,
+        [true, true, false]
+    );
+    assert_eq!(
+        offered("/changes/create?dataset=demo-media").await,
+        [true, true, false]
+    );
+}
+
+#[tokio::test]
+async fn a_record_size_is_typed_and_a_wrong_one_names_its_neighbours() {
+    let site = Site::open().await;
+    let change = async |size: &str| {
+        let form = "dataset=demo-media/photos&property=recordsize&action=set&value=";
+        site.post("/changes/property", &format!("{form}{size}"))
+            .await
+    };
+    let (status, review) = change("1m").await;
+    assert_eq!(status, StatusCode::OK, "{review}");
+    assert!(review.contains("recordsize=1048576 demo-media/photos"));
+    let (status, page) = change("100K").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(page.contains("Nearest to 100K: 64K and 128K."), "{page}");
+    assert!(page.contains(r#"value="100K""#), "{page}");
+    // A preset replaces its own proposal, whatever its spelling, but no other value.
+    let switch = async |size: &str| {
+        let form = "/changes/create?dataset=demo-media&name=x&preset=media&choose=general";
+        let (_, page) = site.get(&format!("{form}&recordsize={size}")).await;
+        let field = page.split(r#"name="recordsize""#).nth(1).unwrap();
+        between(field, "value=\"", "\"").to_owned()
+    };
+    assert_eq!(switch("1M").await, "");
+    assert_eq!(switch("64K").await, "64K");
+}
+
+/// The value of a pool or disk in the temperatures of the API.
+async fn celsius(site: &Site) -> serde_json::Value {
+    let (status, body) = site.get("/api/v1/temperatures").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    serde_json::from_str::<serde_json::Value>(&body).unwrap()["celsius"].clone()
+}
+
+#[tokio::test]
+async fn temperatures_follow_the_page_and_ask_each_disk_once() {
+    let site = Site::open().await;
+    assert_eq!(site.nas.smart_reads(), 0);
+    let (_, first) = site.get("/").await;
+    assert!(first.contains(r#"data-temperatures="true""#) && !first.contains("°C"));
+    let known = celsius(&site).await;
+    assert_eq!(known["demo-media"]["3001"], 38);
+    // Asleep, and gone.
+    assert!(known["demo-media"].get("3002").is_none());
+    assert!(known["demo-backup"].get("3006").is_none());
+    let reads = site.nas.smart_reads();
+    // Seven disks and a spare of one pool, one of two in the other.
+    assert_eq!(reads, 8);
+    let row = |page: &str, name: &str| {
+        between(page, &format!(r#"<tr data-vdev="{name}">"#), "</tr>").to_owned()
+    };
+    let (_, pool) = site.get("/pools/demo-media").await;
+    assert!(pool.contains(r#"data-temperatures="false""#));
+    assert!(row(&pool, "sda").contains("38 °C") && !row(&pool, "sdb").contains("°C"));
+    assert!(pool.contains("36 to 44 °C"));
+    assert!(pool.contains("1 spare ready"));
+    assert!(pool.contains(r#"data-disks="nvme0n1 "#));
+    let (_, dashboard) = site.get("/").await;
+    assert!(dashboard.contains("36 to 44 °C"));
+    celsius(&site).await;
+    assert_eq!(site.nas.smart_reads(), reads);
+}
+
+#[tokio::test]
+async fn a_pool_names_the_disks_that_smart_speaks_against() {
+    let site = Site::open().await;
+    let found = |page: &str, disk: &str| {
+        let place = format!(r#"data-findings="demo-media/{disk}""#);
+        !between(page, &place, ">").contains("hidden")
+    };
+    let (_, first) = site.get("/pools/demo-media").await;
+    assert!(!found(&first, "3001"), "nobody asked the disk yet");
+    let (_, body) = site.get("/api/v1/temperatures").await;
+    let known: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(known["findings"]["demo-media"], json!(["3001"]));
+    let (_, page) = site.get("/pools/demo-media").await;
+    assert!(found(&page, "3001") && !found(&page, "3003"), "{page}");
+}
+
+#[tokio::test]
+async fn temperatures_need_a_session_and_a_helper() {
+    let site = Site::open().await;
+    let (status, _) = text(&site.router, "/api/v1/temperatures", None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    // Here the helper is not running.
+    let lab = lab();
+    let cookie = session(&lab.router).await;
+    for uri in ["/", "/pools/tank"] {
+        let (_, page) = text(&lab.router, uri, Some(&cookie)).await;
+        assert!(!page.contains("°C") && page.contains("data-celsius"));
+    }
+    let (_, body) = text(&lab.router, "/api/v1/temperatures", Some(&cookie)).await;
+    assert!(body.contains(r#""tank":{}"#), "{body}");
+}
+
+#[tokio::test]
+async fn a_disk_shows_the_temperatures_it_recorded() {
+    let site = Site::open().await;
+    let (_, disk) = site.get("/pools/demo-media/disks/3001").await;
+    let record = between(&disk, r#"data-record=""#, "\"");
+    assert_eq!(record.split(' ').count(), 144);
+    assert_eq!(record.split(' ').filter(|value| *value == "-").count(), 6);
+    assert!(disk.contains("33 to 40 °C in 3 days, recorded by the disk"));
+    // Only this disk, and the reading counts for the pool page.
+    assert!(disk.contains(r#"data-disks="sda""#));
+    assert!(site.get("/pools/demo-media").await.1.contains("38 °C"));
+    let (_, nvme) = site.get("/pools/demo-media/disks/3010").await;
+    assert!(!nvme.contains("data-record"));
+}
+
+#[tokio::test]
+async fn the_dashboard_says_how_many_disks_may_fail() {
+    let site = Site::open().await;
+    let (_, page) = site.get("/").await;
+    let field = |pool: &str, name: &str| {
+        let row = between(&page, &format!(r#"<tr data-pool="{pool}""#), "</tr>");
+        let cell = between(row, &format!(r#"data-field="{name}""#), "</td>");
+        cell.split_whitespace().collect::<Vec<_>>().join(" ")
+    };
+    assert!(field("demo-media", "redundancy").contains("1 disk per mirror"));
+    assert!(field("demo-media", "disks").contains("7 healthy"));
+    assert_eq!(
+        field("demo-backup", "redundancy"),
+        r#"class="warn"> none left"#
+    );
+    assert!(field("demo-backup", "disks").contains("1 of 2 faulted"));
+    let problem = between(&page, "data-problem", "</li>");
+    assert!(
+        problem.contains("mirror-0 has no redundancy left"),
+        "{problem}"
+    );
+    // System, kernel and uptime come from the host that runs the test.
+    let about = between(&page, "data-about>", "<");
+    assert!(about.contains("OpenZFS "));
+    let up = std::fs::read_to_string("/proc/uptime").unwrap();
+    let days = up.split('.').next().unwrap().parse::<u64>().unwrap() / 86400;
+    assert!(
+        days == 0 || about.contains(&format!("up {days} day")),
+        "{about}"
+    );
+}
+
+#[tokio::test]
+async fn a_rollback_names_the_children_that_stay_and_the_safer_ways() {
+    let site = Site::open().await;
+    assert!(site.nas.by_hand("snapshot -- demo-media/library@kept"));
+    let form = "action=rollback&name=demo-media/library@kept";
+    let (status, page) = site.post("/changes/destructive", form).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    let children =
+        "Not rolled back, because they are datasets of their own: demo-media/library/audiobooks, ";
+    assert!(page.contains(children), "{page}");
+    assert!(page.contains("restore single files or clone the snapshot instead"));
+}
+
+/// Each line of the list, without its markup.
+fn attention(page: &str) -> Vec<String> {
+    let lines = page.split("data-problem\n").skip(1);
+    let text = |line: &str| {
+        let line = line
+            .split("</li>")
+            .next()
+            .unwrap()
+            .replace("</strong>", ":");
+        let parts = line.split('<').map(|part| part.rsplit('>').next().unwrap());
+        let text = parts.collect::<String>();
+        text.split_whitespace().collect::<Vec<_>>().join(" ")
+    };
+    lines.map(text).collect()
+}
+
+#[tokio::test]
+async fn the_dashboard_lists_what_needs_attention_with_a_link() {
+    let site = Site::open().await;
+    let bar = |page: &str| between(page, "id=\"panel-attention\"", "</a").to_owned();
+    let (_, page) = site.get("/host").await;
+    assert!(!bar(&page).contains("/#attention"), "nobody counted yet");
+    let (_, page) = site.get("/").await;
+    // A pool without redundancy left and a schedule that failed are errors.
+    for (state, count) in [("error", 2), ("warning", 3)] {
+        let listed = page.matches(&format!("data-severity=\"{state}\"")).count();
+        assert_eq!(listed, count, "{state}");
+    }
+    let (_, other) = site.get("/shares").await;
+    for page in [&page, &other] {
+        let bar = bar(page);
+        assert!(
+            bar.contains("class=\"error\"") && bar.contains(">2 errors, 3 warnings"),
+            "{bar}"
+        );
+    }
+    assert_eq!(
+        attention(&page),
+        [
+            "demo-backup is DEGRADED: sdf is FAULTED. mirror-0 has no redundancy left: one more failed disk loses the pool. Open pool",
+            "demo-media/private is shared but not mounted: Clients can see and fill the directory where the dataset belongs. Open dataset",
+            "Scrub of demo-usb: failed (Pool not imported): Damaged data stays unnoticed. Open schedules",
+            "Snapshots of demo-media/old: Dataset missing: New snapshots may be missing. Open schedules",
+            "5 parameters wait for a restart: Until then ZFS runs with other values than the saved ones: zfs_arc_max, zfs_prefetch_disable, zfs_txg_timeout, zio_taskq_read, zio_taskq_write. Open host",
+        ]
+    );
+    // The page of a disk reads its SMART values; the dashboard knows them from there.
+    site.get("/pools/demo-media/disks/3001").await;
+    let (_, page) = site.get("/").await;
+    let disk = "sda in demo-media has SMART findings";
+    assert!(
+        attention(&page).iter().any(|line| line.starts_with(disk)),
+        "{page}"
+    );
+    assert!(page.contains("7 online, 1 with SMART findings"), "{page}");
+    assert!(page.contains(r#"href="/pools/demo-media/disks/3001""#));
+}
+
+#[tokio::test]
+async fn the_dashboard_says_what_it_could_not_read() {
+    let site = Site::open().await;
+    site.nas.silence(Query::Samba);
+    let (_, page) = site.get("/").await;
+    assert!(
+        page.contains("Could not read the Samba configuration"),
+        "{page}"
+    );
+    // The rest is still there.
+    assert!(page.contains("demo-backup is DEGRADED"));
+}
+
+#[tokio::test]
+async fn snapshots_say_how_old_and_how_large_they_are() {
+    let site = Site::open().await;
+    let tab = "/datasets/demo-media/photos?tab=snapshots";
+    let (_, page) = site.get(tab).await;
+    let row = between(&page, r#"value="daily""#, "</tr>");
+    assert!(
+        row.contains(" ago</span>") && row.contains("data-bytes="),
+        "{row}"
+    );
 }

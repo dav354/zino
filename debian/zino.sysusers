@@ -1,0 +1,5 @@
+u zino - "Zino web interface"
+# The task history comes from the journal.
+m zino systemd-journal
+# Its members sign in and only look.
+g zino-viewer -

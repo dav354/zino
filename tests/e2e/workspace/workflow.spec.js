@@ -25,7 +25,7 @@ test("tree and tabs lead to devices, properties and snapshots", async ({
     "@monthly-2026-11",
   ]);
   await expect(snapshots.locator("time").first()).toHaveText(
-    "2026-12-18T00:00:00Z",
+    /^18 Dec( 2026)? \d\d:\d\d$/,
   );
 });
 
@@ -36,7 +36,9 @@ test("the first stop of the keyboard leads past the tree", async ({ page }) => {
   await expect(skip).toBeFocused();
   await expect(skip).toBeInViewport({ ratio: 1 });
   await page.keyboard.press("Enter");
-  await expect(skip).not.toBeInViewport();
+  await expect(page.locator("#main")).toBeFocused();
+  // Hidden by clipping, which Firefox does not count as outside of the viewport.
+  await expect(skip).toHaveCSS("clip-path", "inset(50%)");
   await page.keyboard.press("Tab");
   await expect(
     page.locator("main").getByRole("link", { name: "Pool demo-media" }),
@@ -46,6 +48,57 @@ test("the first stop of the keyboard leads past the tree", async ({ page }) => {
   await expect(page.locator("main h1")).toHaveText("demo-media/library");
   await page.goBack();
   await expect(page.locator("main h1")).toHaveText("demo-media/photos");
+});
+
+test("the second stop leads to the pages of the host", async ({ page }) => {
+  await page.goto(photosPath);
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Tab");
+  const skip = page.getByRole("link", { name: "Skip to the end of the tree" });
+  await expect(skip).toBeFocused();
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Tab");
+  await expect(
+    page.locator("#host-pages a, #host-pages summary").first(),
+  ).toBeFocused();
+});
+
+test("Escape closes a menu, and the focus stays where the work was", async ({
+  page,
+}) => {
+  await page.goto(photosPath);
+  const more = page.locator("#more-actions > summary");
+  const destroy = page.getByRole("button", { name: "Destroy" });
+  await more.press("Enter");
+  await expect(destroy).toBeVisible();
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Escape");
+  await expect(destroy).toBeHidden();
+  await expect(more).toBeFocused();
+  // The entry is gone with its menu when the dialog closes.
+  await more.press("Enter");
+  await destroy.click();
+  const dialog = page.getByRole("dialog", { name: /^Review: / });
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await expect(destroy).toBeHidden();
+  await expect(more).toBeFocused();
+});
+
+test("the selected dataset stays above the foot of the tree", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 540 });
+  await page.goto("/datasets/demo-media/vm");
+  const bottom = async (part) => {
+    const box = await page.locator(part).boundingBox();
+    return box.y + box.height;
+  };
+  const foot = await page.locator("#host-pages").boundingBox();
+  await expect
+    .poll(() => bottom('#tree a[aria-current="page"]'))
+    .toBeLessThanOrEqual(foot.y + 1);
 });
 
 function watch(page) {
@@ -102,6 +155,50 @@ test("tabs and tree change the URL while tree and tasks keep their state", async
   expect(problems).toEqual([]);
 });
 
+test("a dataset is created with its permissions and shares", async ({ page }, {
+  repeatEachIndex,
+}) => {
+  const child = `drop-${repeatEachIndex}`;
+  const problems = watch(page);
+  await page.goto("/datasets/demo-media/exchange");
+  await page.getByRole("link", { name: "Create dataset" }).click();
+  const dialog = page.getByRole("dialog");
+  const field = (name) => dialog.locator(`[name="${name}"]`);
+  const button = (name) => dialog.getByRole("button", { name });
+  await field("name").fill(child);
+  await expect(field("owner")).toBeHidden();
+  await dialog.getByText("Permissions and shares").click();
+  await field("user:1000").selectOption("write");
+  await field("access:alex").selectOption("write");
+  await field("write").fill("10.20.0.15");
+  await button("Preview creation").click();
+  const command = dialog.locator("[data-command]");
+  await expect(command).toContainText("setfacl --set u::rwx,u:1000:rwx,");
+  await expect(command).toContainText("exportfs -ra");
+  await expect(dialog.locator("[data-difference]")).toHaveCount(2);
+  await button("Back to the form").click();
+  await expect(field("user:1000")).toHaveValue("write");
+  await expect(field("write")).toHaveValue("10.20.0.15");
+  await button("Preview creation").click();
+  await button("Apply").click();
+  await expect(dialog.locator("h1")).toHaveText(
+    `Done: create filesystem demo-media/exchange/${child}`,
+  );
+  await page.goto("/shares");
+  const rows = page.locator("main tr").filter({ hasText: `/${child}` });
+  await expect(rows).toHaveCount(2);
+  for (const row of await rows.all()) await expect(row).toContainText("Zino");
+  // Other tests count the shares.
+  const remove = (name) => page.getByRole("button", { name, exact: true });
+  await remove(`Remove SMB share ${child}`).click();
+  await dialog.getByRole("link", { name: "Close" }).click();
+  await remove(`Remove NFS share /srv/media/exchange/${child}`).click();
+  await button("Review changes").click();
+  await button("Apply").click();
+  await expect(dialog.locator("h1")).toHaveText("Done: change shares");
+  expect(problems).toEqual([]);
+});
+
 test("a dataset is created in one dialog that returns to its button", async ({
   page,
 }, { repeatEachIndex }) => {
@@ -115,7 +212,7 @@ test("a dataset is created in one dialog that returns to its button", async ({
   await expect(name).toBeFocused();
   await name.fill(child);
   await dialog.getByRole("button", { name: "Media" }).click();
-  await expect(dialog.locator('[name="recordsize"]')).toHaveValue("1048576");
+  await expect(dialog.locator('[name="recordsize"]')).toHaveValue("1M");
   await expect(name).toHaveValue(child);
   await name.press("Enter");
   await expect(dialog.locator("[data-command]")).toHaveText(
@@ -126,7 +223,7 @@ test("a dataset is created in one dialog that returns to its button", async ({
   await expect(name).toHaveValue(child);
   await name.fill("bad/name");
   await dialog.getByRole("button", { name: "Preview creation" }).click();
-  await expect(dialog.getByRole("alert")).toContainText("valid child name");
+  await expect(dialog.getByRole("alert")).toContainText("without a slash");
   await expect(name).toHaveValue("bad/name");
   await name.fill(child);
   await dialog.getByRole("button", { name: "Preview creation" }).click();
@@ -177,23 +274,58 @@ test("a dialog explains an ended session and a lost connection", async ({
   await expect(dialog).toHaveCount(1);
 });
 
-test("properties change together in one dialog with a live command", async ({
+test("a change without a review never claims that nothing ran", async ({
+  page,
+}) => {
+  const dialog = page.getByRole("dialog");
+  await page.goto("/datasets/demo-media/vault?tab=sharing");
+  await page.getByRole("link", { name: "Export over NFS" }).click();
+  await dialog.locator('[name="read"]').fill("10.20.0.7");
+  let release;
+  const held = new Promise((resolve) => {
+    release = resolve;
+  });
+  await page.route("**/shares/export", async (route) => {
+    await held;
+    await route.abort();
+  });
+  await dialog.getByRole("button", { name: "Save in the draft" }).click();
+  // The loss is told although nobody waits at the dialog any more.
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  release();
+  const alert = dialog.getByRole("alert");
+  await expect(alert).toContainText("The outcome is unknown.");
+
+  // A review alone changes nothing. Its button is on the page, so no dialog was open.
+  await page.goto("/shares");
+  await page.route("**/shares/restart-nfs", (route) => route.abort());
+  await page.getByRole("button", { name: "Restart NFS server" }).click();
+  await expect(alert).toContainText("Nothing ran.");
+  await dialog.getByRole("button", { name: "Close" }).click();
+  await expect(dialog).toBeHidden();
+});
+
+test("a property changes alone, several together in one review", async ({
   page,
 }) => {
   const problems = watch(page);
   const dialog = page.getByRole("dialog");
   const media = "demo-media/exchange";
   await page.goto(`/datasets/${media}`);
-  // The whole row opens the form.
-  await page
-    .locator('tr[data-property="atime"] td')
-    .nth(2)
-    .click({ force: true });
+  // A double click anywhere on the row opens the form, a single one does not.
+  await page.locator('tr[data-property="atime"] td').nth(2).dblclick();
   const live = dialog.locator("[data-live-command]");
   await dialog.locator('[name="value"]').selectOption("off");
   await expect(dialog.locator('[name="action"][value="set"]')).toBeChecked();
   await expect(live).toHaveText(`/usr/sbin/zfs set -- atime=off ${media}`);
-  await dialog.getByText("Change more properties").click();
+  // The form is about the property that it was opened for.
+  await expect(dialog.locator('[name="quota"]')).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#edit-atime")).toBeFocused();
+  await page.locator("#more-actions summary").click();
+  await page.getByRole("link", { name: "Change properties" }).click();
+  await dialog.locator('[name="atime"]').selectOption("off");
   await dialog.locator('[name="quota"]').fill("500G");
   await expect(live).toHaveText(
     `/usr/sbin/zfs set -- atime=off ${media}\n/usr/sbin/zfs set -- quota=500G ${media}`,
@@ -213,12 +345,55 @@ test("properties change together in one dialog with a live command", async ({
     .filter({ hasText: "Change atime and quota" });
   await expect(result.locator('[data-field="target"]')).toHaveText(media);
   await expect(result).toHaveAttribute("data-state", "completed");
-  await expect(result).toContainText("Zino, account alice");
+  await expect(result).toContainText("Zino (alice)");
   await page.keyboard.press("Escape");
   await expect(page.locator('tr[data-property="quota"]')).toContainText(
     "500.0 GiB",
   );
-  await expect(page.locator("#edit-atime")).toBeFocused();
+  expect(problems).toEqual([]);
+});
+
+test("a filesystem moves to a path of its own with a live command", async ({
+  page,
+}) => {
+  const problems = watch(page);
+  const dialog = page.getByRole("dialog");
+  const guests = "demo-media/exchange";
+  await page.goto(`/datasets/${guests}`);
+  const row = page.locator('tr[data-property="mountpoint"]');
+  await expect(row).toContainText("Inherited from demo-media");
+  await page.locator("#edit-mountpoint").click();
+  const live = dialog.locator("[data-live-command]");
+  await expect(live).toHaveText(
+    `/usr/sbin/zfs inherit -- mountpoint ${guests}`,
+  );
+  const path = dialog.getByLabel("mountpoint");
+  await path.fill("/etc/exchange");
+  await dialog.getByRole("button", { name: "Preview change" }).click();
+  await expect(dialog.getByRole("alert")).toContainText(
+    "belongs to the system",
+  );
+  await path.fill("/srv/exchange");
+  await expect(live).toHaveText(
+    `/usr/sbin/zfs set -- mountpoint=/srv/exchange ${guests}`,
+  );
+  await dialog.getByRole("button", { name: "Preview change" }).click();
+  await expect(dialog.locator("h1")).toHaveText(
+    `Review: move ${guests} to /srv/exchange`,
+  );
+  await dialog.getByRole("button", { name: "Apply" }).click();
+  await expect(dialog.locator("h1")).toContainText("Done:");
+  await page.keyboard.press("Escape");
+  await expect(row).toContainText("/srv/exchange");
+  await expect(row).toContainText("Local");
+  // Other tests expect it where it was.
+  await page.locator("#edit-mountpoint").click();
+  await path.fill("");
+  await dialog.getByRole("button", { name: "Preview change" }).click();
+  await dialog.getByRole("button", { name: "Apply" }).click();
+  await expect(dialog.locator("h1")).toContainText("Done:");
+  await page.keyboard.press("Escape");
+  await expect(row).toContainText("Inherited from demo-media");
   expect(problems).toEqual([]);
 });
 
@@ -249,9 +424,9 @@ test("existing files are rewritten, stopped and copied to a new record size", as
   await expect(row.locator('[data-field="state"]')).toHaveText("cancelled");
 
   await page.locator("#edit-recordsize").click();
-  await dialog.locator('[name="value"]').selectOption("1048576");
+  await dialog.locator('[name="value"]').fill("1M");
   const command = dialog.locator("[data-live-command]");
-  await expect(command).toContainText("recordsize=1048576");
+  await expect(command).toContainText("recordsize=1M");
   await dialog.getByLabel("Also change existing files").check();
   // Another way to the same goal, which only the review can spell out.
   await expect(command).toBeHidden();
@@ -302,7 +477,7 @@ test("the menu and a snapshot lead to reviewed actions", async ({
     other
       .locator('[data-task^="zino-"][data-state="completed"]')
       .filter({ hasText: "Snapshot @menu" }),
-  ).toContainText("Zino, account alice");
+  ).toContainText("Zino (alice)");
   await page.keyboard.press("Escape");
   await page.getByRole("link", { name: /^Snapshots/ }).click();
   await page
@@ -484,4 +659,94 @@ test("without scripts the same creation completes on full pages", async ({
   await page.locator("#more-actions summary").click();
   await expect(page.getByText("This dataset is not encrypted.")).toBeVisible();
   await context.close();
+});
+
+test("a slow answer shows on what waits for it, and Apply runs once", async ({
+  page,
+}) => {
+  const dialog = page.getByRole("dialog");
+  const hold = async (path, answer = (route) => route.continue()) => {
+    let release;
+    const gate = new Promise((resolve) => (release = resolve));
+    await page.route(
+      path,
+      async (route) => {
+        await gate;
+        await answer(route);
+      },
+      { times: 1 },
+    );
+    return release;
+  };
+  // What the line of an element looks like: its delay, and where it would be seen.
+  const line = (locator, pseudo) =>
+    locator.evaluate((element, pseudo) => {
+      const { content, animationName, animationDelay, opacity } =
+        getComputedStyle(element, pseudo);
+      return content === "none"
+        ? null
+        : { animationName, animationDelay, opacity };
+    }, pseudo);
+  const running = {
+    animationName: "busy",
+    animationDelay: "0.2s",
+    opacity: "1",
+  };
+  const workspace = page.locator("#workspace");
+  await page.goto("/datasets/demo-media/exchange");
+  expect(await line(workspace, "::before")).toBeNull();
+
+  // A page change shows at the top of the workspace.
+  let release = await hold("**/datasets/demo-media/photos");
+  await page.locator('#tree a[href="/datasets/demo-media/photos"]').click();
+  await expect(workspace).toHaveAttribute("aria-busy", "true");
+  expect(await line(workspace, "::before")).toEqual(running);
+  release();
+  await expect(page.locator("h1")).toContainText("photos");
+  await expect(workspace).not.toHaveAttribute("aria-busy");
+  await page.goBack();
+  await expect(page).toHaveURL(/exchange$/);
+  await expect(page.locator("[aria-busy]")).toHaveCount(0);
+
+  // A review shows on the pressed button and in the dialog, without moving anything.
+  await page.getByRole("link", { name: "Create dataset" }).click();
+  await dialog.locator('[name="name"]').fill("slow");
+  const preview = dialog.getByRole("button", { name: "Preview creation" });
+  const before = await preview.boundingBox();
+  release = await hold("**/changes/create");
+  await preview.click();
+  await expect(preview).toHaveAttribute("aria-busy", "true");
+  await expect(page.locator("#dialog-body")).toHaveAttribute(
+    "aria-busy",
+    "true",
+  );
+  expect(await line(preview, "::after")).toEqual(running);
+  expect(await preview.boundingBox()).toEqual(before);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await expect
+    .poll(() => line(preview, "::after"))
+    .toEqual({ animationName: "hold", animationDelay: "0s", opacity: "1" });
+  await page.emulateMedia({ reducedMotion: null });
+  release();
+
+  // Neither a second press nor a lost connection sends Apply again.
+  const apply = dialog.getByRole("button", { name: "Apply" });
+  await expect(apply).toBeVisible();
+  await expect(page.locator("[aria-busy]")).toHaveCount(0);
+  let sent = 0;
+  page.on("request", (request) => {
+    if (request.url().endsWith("/changes/apply")) sent += 1;
+  });
+  release = await hold("**/changes/apply", (route) => route.abort());
+  await apply.click();
+  await expect(apply).toHaveAttribute("aria-busy", "true");
+  await apply.click();
+  await apply.press("Enter");
+  release();
+  await expect(dialog.getByRole("alert")).toContainText(
+    "The outcome is unknown.",
+  );
+  await expect(page.locator("[aria-busy]")).toHaveCount(0);
+  await page.waitForTimeout(300);
+  expect(sent).toBe(1);
 });

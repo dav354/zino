@@ -141,7 +141,6 @@ async fn tasks_without_the_journal_still_show_the_scrub() {
         "  kind       scrub",
         "  state      running",
         "  origin     external",
-        "  actor      unknown",
         "  rate       unknown",
     ] {
         assert!(out.contains(line), "{line}: {out}");
@@ -228,7 +227,8 @@ async fn follow_reports_pause_failure_and_recovery_of_one_scrub() {
         inner: task_runner(Run::Error(ReadError::Unavailable), [DENIED, DENIED]),
     });
     let (mut out, mut err) = (Vec::new(), Vec::new());
-    let stop = tokio::time::sleep(Duration::from_secs(9));
+    // Paused work is read less often.
+    let stop = tokio::time::sleep(3 * zino_web::live::IDLE);
     let code = cli::follow(&script, &mut out, &mut err, stop)
         .await
         .unwrap();
@@ -334,4 +334,18 @@ async fn vanished_work_is_unknown_never_completed() {
     assert_eq!(code, OK);
     assert!(out.contains("running -> unknown"), "{out}");
     assert!(!out.contains("completed"), "{out}");
+}
+
+#[test]
+fn a_command_that_cannot_start_fails() {
+    let zino = |args: &[&str]| {
+        let mut zino = std::process::Command::new(env!("CARGO_BIN_EXE_zino"));
+        zino.args(args).env_remove("SUDO_UID").output().unwrap()
+    };
+    let usage = zino(&["unknown"]);
+    assert_eq!(usage.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&usage.stderr).contains("Usage: zino serve"));
+    let helper = zino(&["helper"]);
+    assert_eq!(helper.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&helper.stderr).contains("zino: "));
 }

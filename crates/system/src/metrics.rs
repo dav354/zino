@@ -4,6 +4,8 @@
 //! is unknown, never zero.
 
 use std::collections::BTreeMap;
+use std::io::Read;
+use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime};
 use std::{fs, io};
@@ -19,11 +21,14 @@ use zino_core::zpool::ReadError;
 
 mod device;
 mod history;
+mod store;
 pub use device::{Device, Media};
 pub use history::{History, Range};
 
 /// Time between samples.
 pub const INTERVAL: Duration = Duration::from_secs(2);
+/// How much history a crash may cost.
+const SAVE: Duration = Duration::from_secs(3600);
 /// The guest's largest source, arcstats, was about 6 KiB.
 const LIMIT: usize = 256 << 10;
 const TIMEOUT: Duration = Duration::from_secs(1);
@@ -105,35 +110,8 @@ impl Reader for Proc {
 }
 
 fn read_bounded(source: Source) -> Result<String, ReadError> {
-    use std::io::Read;
     if matches!(source, Source::Block | Source::Interfaces) {
-        let mut devices = BTreeMap::new();
-        for entry in fs::read_dir(source.path()).map_err(io)? {
-            if devices.len() == MAX_DEVICES {
-                return Err(ReadError::Truncated);
-            }
-            let entry = entry.map_err(io)?;
-            let name = entry.file_name().into_string();
-            let name = name.map_err(|_| ReadError::InvalidOutput)?;
-            // The kernel links stacked and virtual devices to no hardware.
-            let hardware = u8::from(entry.path().join("device").try_exists().map_err(io)?);
-            if source == Source::Interfaces {
-                devices.insert(name, hardware.to_string());
-                continue;
-            }
-            let mut flag = String::new();
-            let read = fs::File::open(entry.path().join("removable"))
-                .and_then(|file| file.take(16).read_to_string(&mut flag));
-            match read {
-                Ok(_) => {}
-                // Unplugged since the listing.
-                Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
-                Err(e) => return Err(io(e)),
-            }
-            devices.insert(name, format!("{} {hardware}", flag.trim()));
-        }
-        let lines: Vec<_> = devices.iter().map(|(n, r)| format!("{n} {r}")).collect();
-        return Ok(lines.join("\n"));
+        return devices(source, Path::new(source.path()));
     }
     let file = fs::File::open(source.path()).map_err(io)?;
     let mut buf = Vec::new();
@@ -144,6 +122,45 @@ fn read_bounded(source: Source) -> Result<String, ReadError> {
         return Err(ReadError::Truncated);
     }
     String::from_utf8(buf).map_err(|_| ReadError::InvalidOutput)
+}
+
+/// One record per device in `dir`. An entry that cannot be read is absent, not an error for all.
+fn devices(source: Source, dir: &Path) -> Result<String, ReadError> {
+    let mut devices = BTreeMap::new();
+    for entry in fs::read_dir(dir).map_err(io)? {
+        if devices.len() == MAX_DEVICES {
+            return Err(ReadError::Truncated);
+        }
+        let entry = entry.map_err(io)?;
+        let path = entry.path();
+        // The bonding module puts the plain file `bonding_masters` between the interfaces.
+        if !path.is_dir() {
+            continue;
+        }
+        let Ok(name) = entry.file_name().into_string() else {
+            continue;
+        };
+        // The kernel links stacked and virtual devices to no hardware.
+        let Ok(hardware) = path.join("device").try_exists().map(u8::from) else {
+            continue;
+        };
+        if source == Source::Interfaces {
+            devices.insert(name, hardware.to_string());
+            continue;
+        }
+        let mut flag = String::new();
+        let read = fs::File::open(path.join("removable"))
+            .and_then(|file| file.take(16).read_to_string(&mut flag));
+        match read {
+            Ok(_) => {}
+            // Unplugged since the listing.
+            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(io(e)),
+        }
+        devices.insert(name, format!("{} {hardware}", flag.trim()));
+    }
+    let lines: Vec<_> = devices.iter().map(|(n, r)| format!("{n} {r}")).collect();
+    Ok(lines.join("\n"))
 }
 
 fn io(error: io::Error) -> ReadError {
@@ -272,6 +289,12 @@ impl Collector {
     }
 }
 
+/// The disks of virtual machines would push those of the host out of the limited history.
+fn volume(row: &Value) -> bool {
+    let name = row["name"].as_str();
+    name.is_some_and(|name| name.starts_with("zd"))
+}
+
 /// The values a chart follows, by series name. A missing one is a gap, not zero.
 /// Names with a colon belong to one device.
 fn now_values(sample: &Value) -> BTreeMap<String, f64> {
@@ -321,14 +344,19 @@ fn now_values(sample: &Value) -> BTreeMap<String, f64> {
         for (name, field) in rates {
             let known: Vec<_> = counted.iter().filter_map(|r| r[field].as_f64()).collect();
             put(name, (!known.is_empty()).then(|| known.iter().sum()));
-            for row in rows {
+            for row in rows.iter().filter(|row| !volume(row)) {
                 if let Some(device) = row["name"].as_str() {
                     put(&format!("{name}:{device}"), row[field].as_f64());
                 }
             }
         }
     }
-    for row in sample["disks"]["data"].as_array().into_iter().flatten() {
+    for row in sample["disks"]["data"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|row| !volume(row))
+    {
         if let (Some(name), Some(busy)) = (row["name"].as_str(), row["busy_percent"].as_f64()) {
             put(&format!("busy:{name}"), Some(busy));
         }
@@ -516,6 +544,8 @@ fn disks(text: &str, block: &str) -> Result<Vec<(String, Disk)>, ReadError> {
 pub struct Metrics {
     latest: watch::Sender<Option<Arc<Value>>>,
     history: Mutex<History>,
+    /// Held while the file is written, so that an older state never replaces a newer one.
+    saving: tokio::sync::Mutex<()>,
 }
 
 impl Default for Metrics {
@@ -523,6 +553,7 @@ impl Default for Metrics {
         Self {
             latest: watch::Sender::new(None),
             history: Mutex::default(),
+            saving: tokio::sync::Mutex::default(),
         }
     }
 }
@@ -534,6 +565,40 @@ impl Metrics {
 
     pub fn history(&self) -> MutexGuard<'_, History> {
         self.history.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// Continue the history that an earlier process saved in `file`.
+    pub fn restore(&self, file: &Path) {
+        match store::load(file) {
+            Ok(Some(history)) => *self.history() = history,
+            Ok(None) => {}
+            Err(error) => eprintln!(
+                "zino: starting with an empty metric history, {} is not usable: {error}",
+                file.display()
+            ),
+        }
+    }
+
+    /// Save the history in `file`. A failure is only logged; the next save may succeed.
+    pub async fn save(&self, file: &Path) {
+        let _turn = self.saving.lock().await;
+        let saved = self.history().saved();
+        let path = file.to_owned();
+        let written = tokio::task::spawn_blocking(move || store::save(&path, &saved)).await;
+        if let Err(error) = written.unwrap_or_else(|error| Err(error.into())) {
+            eprintln!(
+                "zino: cannot save the metric history in {}: {error}",
+                file.display()
+            );
+        }
+    }
+
+    /// Save the history until the process ends.
+    pub async fn save_regularly(&self, file: &Path) {
+        loop {
+            tokio::time::sleep(SAVE).await;
+            self.save(file).await;
+        }
     }
 
     /// Sample until the process ends, whether or not a page listens.
@@ -565,7 +630,28 @@ pub fn unix_now() -> u64 {
 
 #[cfg(test)]
 mod tests {
+    use std::os::unix::fs::symlink;
+
     use super::*;
+
+    #[test]
+    fn a_file_or_an_odd_entry_hides_no_interface() {
+        let dir = std::env::temp_dir().join(format!("zino-net-{}", std::process::id()));
+        fs::create_dir_all(dir.join("devices/nic1/device")).unwrap();
+        fs::create_dir_all(dir.join("devices/vmbr0")).unwrap();
+        fs::create_dir_all(dir.join("devices/odd")).unwrap();
+        // A link to itself makes the question for hardware fail.
+        symlink("device", dir.join("devices/odd/device")).unwrap();
+        let class = dir.join("net");
+        fs::create_dir(&class).unwrap();
+        for name in ["nic1", "vmbr0", "odd"] {
+            symlink(dir.join("devices").join(name), class.join(name)).unwrap();
+        }
+        fs::write(class.join("bonding_masters"), "\n").unwrap();
+        let found = devices(Source::Interfaces, &class);
+        fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(found, Ok("nic1 1\nvmbr0 0".into()));
+    }
 
     #[test]
     fn rates_need_a_comparable_baseline() {

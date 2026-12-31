@@ -1,5 +1,6 @@
 //! The read-only JSON API.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::SystemTime;
 
@@ -10,7 +11,7 @@ use axum::response::{IntoResponse, Response};
 use serde::Serialize;
 use serde_json::{Value, json};
 
-use super::{App, Verifier, unauthenticated};
+use super::{App, Verifier, token, unauthenticated};
 use crate::locked;
 use zino_core::discovery::{Discovery, Kept};
 use zino_core::format::rfc3339;
@@ -21,7 +22,7 @@ pub(super) async fn api_pools<R: Runner, V: Verifier>(
     State(app): State<Arc<App<R, V>>>,
     headers: HeaderMap,
 ) -> Response {
-    if !app.signed_in(&headers) {
+    if app.signed_in(&headers).is_none() {
         return unauthenticated();
     }
     let now = SystemTime::now();
@@ -46,7 +47,7 @@ pub(super) async fn api_inventory<R: Runner, V: Verifier>(
     State(app): State<Arc<App<R, V>>>,
     headers: HeaderMap,
 ) -> Response {
-    if !app.signed_in(&headers) {
+    if app.signed_in(&headers).is_none() {
         return unauthenticated();
     }
     inventory(&*app.read().await)
@@ -56,7 +57,7 @@ pub(super) async fn api_history<R: Runner, V: Verifier>(
     State(app): State<Arc<App<R, V>>>,
     headers: HeaderMap,
 ) -> Response {
-    if !app.signed_in(&headers) {
+    if app.signed_in(&headers).is_none() {
         return unauthenticated();
     }
     let now = SystemTime::now();
@@ -68,11 +69,58 @@ pub(super) async fn api_tasks<R: Runner, V: Verifier>(
     State(app): State<Arc<App<R, V>>>,
     headers: HeaderMap,
 ) -> Response {
-    if !app.signed_in(&headers) {
+    if app.signed_in(&headers).is_none() {
         return unauthenticated();
     }
     app.fresh_tasks().await;
     Json(app.hub.snapshot().data).into_response()
+}
+
+pub(super) async fn api_schedules<R: Runner, V: Verifier>(
+    State(app): State<Arc<App<R, V>>>,
+    headers: HeaderMap,
+) -> Response {
+    if app.signed_in(&headers).is_none() {
+        return unauthenticated();
+    }
+    let found = app.read().await;
+    let schedules = app.schedules(&found).await;
+    Json(json!({
+        "observed_at": rfc3339(found.observed_at),
+        "schedules": schedules.schedules,
+        "gaps": schedules.gaps,
+    }))
+    .into_response()
+}
+
+/// Known temperatures in °C by pool and disk, and the disks with SMART findings, after the reading that a page started. Like the
+/// stream, this is not session activity (ADR 0018).
+pub(super) async fn api_temperatures<R: Runner, V: Verifier>(
+    State(app): State<Arc<App<R, V>>>,
+    headers: HeaderMap,
+) -> Response {
+    if !token(&headers, app.port).is_some_and(|token| app.session_valid(token)) {
+        return unauthenticated();
+    }
+    app.temperatures.settled().await;
+    let found = app.known().await;
+    let pools = found.status.iter().flat_map(|topology| &topology.pools);
+    let (mut celsius, mut findings) = (BTreeMap::new(), BTreeMap::new());
+    for (name, root) in pools {
+        let disks = root.readable().into_iter();
+        let known = disks.filter_map(|guid| Some((guid, app.temperatures.of(guid)?)));
+        let known: Vec<_> = known.collect();
+        let bad = known.iter().filter(|(_, reading)| reading.findings);
+        findings.insert(
+            name,
+            bad.map(|(guid, _)| guid.to_string()).collect::<Vec<_>>(),
+        );
+        let warm = known
+            .iter()
+            .filter_map(|(guid, r)| Some((*guid, r.celsius?)));
+        celsius.insert(name, warm.collect::<BTreeMap<_, _>>());
+    }
+    Json(json!({"celsius": celsius, "findings": findings})).into_response()
 }
 
 /// Each section carries data or its own error, so one failed probe hides nothing else.

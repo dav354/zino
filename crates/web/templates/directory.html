@@ -1,0 +1,18 @@
+{% extends "layout.html" %} {% block main %}
+<h1>Permissions of {{ form.dataset }}</h1>
+{% include "steps.html" %} {% if let Some(problem) = form.problem %}
+<p role="alert" data-reason="{{ problem.code }}">
+  {{ crate::view::coded(&problem.text) }}
+</p>
+{% endif %}
+<p>Now: {{ form.now }}</p>
+<form method="post" action="/shares/directory" class="fields">
+  <input type="hidden" name="dataset" value="{{ form.dataset }}" />
+  <label><span>Top directory</span> <code>{{ form.path }}</code></label>
+  {% include "directory-fields.html" %}
+  <div class="buttons">
+    <a class="button" data-close href="/shares">Cancel</a>
+    <button type="submit" class="primary">Preview change</button>
+  </div>
+</form>
+{% endblock %}

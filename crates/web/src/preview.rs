@@ -3,6 +3,8 @@
 //! Native changes use fresh unprivileged readings. File restore uses a scoped
 //! helper reading because `serve` cannot see the snapshot's files.
 
+use std::time::SystemTime;
+
 pub use property::properties;
 pub(crate) use property::{display, readable, settable, shown, unsupported};
 
@@ -13,23 +15,25 @@ pub(crate) mod create;
 pub(crate) mod destructive;
 pub(crate) mod files;
 pub(crate) mod keys;
+pub(crate) mod mountpoint;
 use crate::messages::{describe, source};
 use files::FilesReview;
 use property::{property_effect, property_meaning};
 
 use zino_core::change::{
-    CloneSnapshot, Create, Destructive, FileAction, KeyAction, KeyPlan, PHYSICAL_REWRITE,
-    Passphrase, PropertyChange, Setting, Snapshot,
+    CloneSnapshot, Create, Destructive, FileAction, KeyAction, KeyPlan, MountpointChange,
+    PHYSICAL_REWRITE, Passphrase, PropertyChange, Setting, Snapshot, in_subtree,
 };
 
 use zino_core::dataset::{self, RestoreReview};
 use zino_core::discovery::pool_features;
-use zino_core::format::{iec, quote};
+use zino_core::format::{self, iec, quote};
 use zino_core::maintenance::{self, Observed, Op};
 use zino_core::query::{Query, Runner, ZFS, ZPOOL};
 use zino_core::reason::Reason;
 use zino_core::zpool::ReadError;
 use zino_helper::{DatasetOp, DatasetRequest, Grant, WithPassphrase};
+use zino_system::clock;
 
 /// What a preview shows before anything runs.
 pub struct Preview {
@@ -38,7 +42,7 @@ pub struct Preview {
     pub state: Vec<String>,
     pub message: String,
     /// A risk the operator accepts with Apply.
-    pub warning: Option<&'static str>,
+    pub warning: Option<String>,
     pub command: Option<String>,
 }
 
@@ -74,7 +78,7 @@ pub(crate) fn refuse(kind: Refused, problem: String) -> Refusal {
     }
 }
 
-fn read_failed(what: &str, error: ReadError) -> Refusal {
+pub(crate) fn read_failed(what: &str, error: ReadError) -> Refusal {
     refuse(
         Refused::ReadFailed,
         format!(
@@ -139,6 +143,7 @@ pub enum Work {
         preset: create::Preset,
     },
     Key(KeyPlan),
+    Mountpoint(MountpointChange),
     Snapshot(Snapshot),
     Clone(CloneSnapshot),
     Destructive(Destructive),
@@ -154,6 +159,7 @@ impl Work {
         match self {
             Self::Create { plan, .. } => &plan.parent.name,
             Self::Key(plan) => &plan.name,
+            Self::Mountpoint(plan) => plan.dataset(),
             Self::Snapshot(plan) => &plan.dataset,
             Self::Clone(plan) => &plan.source.name,
             Self::Destructive(plan) => &plan.dataset.name,
@@ -168,6 +174,7 @@ impl Work {
         match self {
             Self::Create { .. } => Kind::Create,
             Self::Key(_) => Kind::Key,
+            Self::Mountpoint(_) => Kind::Mountpoint,
             Self::Snapshot(_) => Kind::Snapshot,
             Self::Clone(_) => Kind::Clone,
             Self::Destructive(_) => Kind::Destructive,
@@ -191,6 +198,7 @@ impl Work {
                 plan.name
             ),
             Self::Key(plan) => format!("{} on {}", plan.action.label(), plan.name),
+            Self::Mountpoint(plan) => format!("move {} to {}", plan.dataset(), plan.target()),
             Self::Clone(plan) => format!("clone {} to {}", plan.snapshot.name, plan.name),
             Self::Destructive(plan) => plan.action.label(),
             Self::Restore(review) => format!(
@@ -231,6 +239,7 @@ impl Work {
         match self {
             Self::Create { .. }
             | Self::Key(_)
+            | Self::Mountpoint(_)
             | Self::Snapshot(_)
             | Self::Clone(_)
             | Self::Property(..)
@@ -252,7 +261,7 @@ impl Work {
         self.passphrase() && !matches!(self, Self::Key(plan) if plan.action == KeyAction::Load)
     }
 
-    /// What the helper runs, in order. Only property changes take several requests.
+    /// What the helper runs, in order.
     pub(crate) fn requests(
         &self,
         grant: &Grant,
@@ -267,11 +276,19 @@ impl Work {
                 plan: plan.clone(),
                 passphrase,
             }),
+            Self::Mountpoint(plan) => DatasetOp::Mountpoint(plan.clone()),
             Self::Snapshot(plan) => DatasetOp::Snapshot(plan.clone()),
             Self::Clone(plan) => DatasetOp::Clone(plan.clone()),
             Self::Destructive(plan) => DatasetOp::Destructive(plan.clone()),
             Self::Restore(review) => DatasetOp::Restore(review.plan.clone()),
-            Self::Files(review) => DatasetOp::Files(review.work.clone()),
+            Self::Files(review) => {
+                let snapshot = review.snapshot.clone().map(DatasetOp::Snapshot);
+                return snapshot
+                    .into_iter()
+                    .chain([DatasetOp::Files(review.work.clone())])
+                    .map(|op| DatasetRequest::new(grant.clone(), op))
+                    .collect();
+            }
             Self::Property(plans, rewrite) => {
                 let changes = plans.iter().map(|plan| DatasetOp::Property(plan.clone()));
                 let files = rewrite
@@ -289,8 +306,8 @@ impl Work {
     pub(crate) fn same_plan(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::Restore(a), Self::Restore(b)) => a.plan == b.plan,
-            // Sizes keep changing; the work does not depend on them.
-            (Self::Files(a), Self::Files(b)) => a.work == b.work,
+            // Space usage can change. The reviewed record size is part of the work.
+            (Self::Files(a), Self::Files(b)) => a.work == b.work && a.snapshot == b.snapshot,
             (Self::Property(a, then), Self::Property(b, now)) => {
                 a == b && then.as_ref().map(|r| &r.work) == now.as_ref().map(|r| &r.work)
             }
@@ -306,10 +323,11 @@ impl Work {
             Self::Clone(plan) => shell(&plan.args()),
             Self::Destructive(plan) => shell(&plan.args()),
             Self::Key(plan) => keys::commands(plan),
-            Self::Files(review) => review.commands().into(),
+            Self::Mountpoint(plan) => shell(&plan.args()),
+            Self::Files(review) => return review.commands(),
             Self::Property(plans, rewrite) => {
                 let mut lines: Vec<_> = plans.iter().map(|plan| shell(&plan.args())).collect();
-                lines.extend(rewrite.iter().map(|review| review.commands().into()));
+                lines.extend(rewrite.iter().filter_map(FilesReview::commands));
                 lines.join("\n")
             }
             Self::Restore(_) => return None,
@@ -333,7 +351,11 @@ fn names(plans: &[PropertyChange]) -> String {
 
 /// Display argv as a shell line that can be pasted.
 pub(crate) fn shell(args: &[impl AsRef<str>]) -> String {
-    std::iter::once(ZFS)
+    command(ZFS, args)
+}
+
+fn command(program: &str, args: &[impl AsRef<str>]) -> String {
+    std::iter::once(program)
         .chain(args.iter().map(AsRef::as_ref))
         .map(quote)
         .collect::<Vec<_>>()
@@ -376,6 +398,32 @@ pub async fn snapshot(
     Ok(plan)
 }
 
+/// A new name for a snapshot of `dataset`, after the clock of the host. A name with a time also
+/// becomes a former version on Windows.
+pub(crate) async fn snapshot_name(runner: &impl Runner, dataset: &str) -> String {
+    let Some(now) = clock::local(SystemTime::now()) else {
+        return String::new();
+    };
+    let clock::Local {
+        year,
+        month,
+        day,
+        hour,
+        minute,
+    } = now;
+    let name = format!("manual-{year}-{month:02}-{day:02}-{hour:02}{minute:02}");
+    let query = Query::Snapshots(dataset.into());
+    // The review checks the name again, so an unreadable list hides nothing here.
+    let existing = dataset::snapshots(runner.run(query).await.capture(), dataset, false);
+    let existing = existing.unwrap_or_default();
+    let more = (2..).map(|n| format!("{name}-{n}"));
+    let free = |name: &String| !existing.contains_key(&format!("{dataset}@{name}"));
+    std::iter::once(name.clone())
+        .chain(more)
+        .find(free)
+        .unwrap_or_default()
+}
+
 pub use zino_core::change::PropertyAction as Action;
 
 /// The pool feature that rewriting files uses, if any.
@@ -383,15 +431,38 @@ fn physical(review: &files::FilesReview) -> impl Iterator<Item = &'static str> {
     review.work.physical.then_some(PHYSICAL_REWRITE).into_iter()
 }
 
+/// The record size that a change sets, in bytes.
+fn record_size(work: &Work) -> Option<u64> {
+    let value = match work {
+        Work::Create { plan, .. } => {
+            let mut chosen = plan.properties.iter();
+            let (_, size) = chosen.find(|(setting, _)| *setting == Setting::Recordsize)?;
+            size
+        }
+        Work::Property(plans, _) => {
+            let mut plans = plans.iter();
+            let plan = plans.find(|plan| plan.setting == Setting::Recordsize)?;
+            plan.action.value()?
+        }
+        Work::Files(review) => match &review.work.action {
+            FileAction::Recordsize(size) => size,
+            _ => return None,
+        },
+        _ => return None,
+    };
+    value.parse().ok()
+}
+
 /// Pool checks for a property change: read-only import, features, first use.
 async fn pool_notes(runner: &impl Runner, work: &Work) -> Result<Vec<String>, Refusal> {
     let required = match work {
         Work::Snapshot(_) | Work::Restore(_) => return Ok(Vec::new()),
         Work::Create { plan, .. } => plan.features(),
-        Work::Clone(_) | Work::Destructive(_) | Work::Key(_) => Vec::new(),
+        Work::Clone(_) | Work::Destructive(_) | Work::Key(_) | Work::Mountpoint(_) => Vec::new(),
         Work::Files(review) => match &review.work.action {
             FileAction::Recordsize(size) => Setting::Recordsize.feature(size).into_iter().collect(),
             FileAction::Rewrite => physical(review).collect(),
+            FileAction::Permissions(_) => Vec::new(),
         },
         Work::Property(plans, rewrite) => plans
             .iter()
@@ -413,6 +484,14 @@ async fn pool_notes(runner: &impl Runner, work: &Work) -> Result<Vec<String>, Re
         return Err(conflict(
             "The pool is imported read-only. Nothing was planned.".into(),
         ));
+    }
+    if let (Some(size), Some(largest)) = (record_size(work), runner.max_recordsize())
+        && size > largest
+    {
+        let largest = format::size(largest);
+        return Err(conflict(format!(
+            "This host allows record sizes up to {largest}. Nothing was planned."
+        )));
     }
     let mut notes = Vec::new();
     for f in required {
@@ -436,15 +515,34 @@ pub async fn change(runner: &impl Runner, work: &Work) -> Result<Preview, Refusa
         heading: heading.clone(),
         ..r
     })?;
+    let lost = match work {
+        Work::Clone(plan) => clone::warning(runner, plan).await?,
+        _ => None,
+    };
+    let children = match work {
+        Work::Destructive(plan) => destructive::children(runner, plan).await,
+        _ => None,
+    };
+    let policy = match work {
+        Work::Destructive(plan) => destructive::policy(runner, plan).await,
+        _ => None,
+    };
+    let running = touches_programs(work).then(|| running_system(runner, work.dataset()));
+    let warnings = [running.flatten(), lost, warning(work).map(str::to_owned)];
+    let warnings: Vec<_> = warnings.into_iter().flatten().collect();
     Ok(Preview {
         heading,
         state_title: "Effect",
-        state: effect(work),
+        state: effect(work)
+            .into_iter()
+            .chain(children)
+            .chain(policy)
+            .collect(),
         message: std::iter::once(explain(work))
             .chain(notes)
             .collect::<Vec<_>>()
             .join(" "),
-        warning: warning(work),
+        warning: (!warnings.is_empty()).then(|| warnings.join(" ")),
         command: work.commands(),
     })
 }
@@ -454,6 +552,7 @@ fn effect(work: &Work) -> Vec<String> {
     match work {
         Work::Create { plan, preset } => create::effect(plan, *preset),
         Work::Key(plan) => keys::effect(plan),
+        Work::Mountpoint(plan) => mountpoint::effect(plan),
         Work::Snapshot(plan) => plan.names(),
         Work::Destructive(plan) => destructive::effect(plan),
         Work::Restore(review) => {
@@ -502,11 +601,12 @@ fn effect(work: &Work) -> Vec<String> {
 fn explain(work: &Work) -> String {
     match work {
         Work::Create { plan, .. } if plan.volume.is_some() => "OpenZFS reserves space for the volume. The block size cannot be changed after writing data.".into(),
-        Work::Create { plan, .. } if plan.encrypted => "Enter the new passphrase at Apply. Losing the passphrase means losing access to the data. Inherited properties follow future changes on the parent.".into(),
+        Work::Create { plan, .. } if plan.encrypted => "Enter the new passphrase at Apply. After every restart of the host the filesystem stays locked until you load its key again. Losing the passphrase means losing access to the data. Inherited properties follow future changes on the parent.".into(),
         Work::Create { .. } => "Only explicit choices are set locally. Inherited properties follow future changes on the parent.".into(),
         Work::Key(plan) => keys::explain(plan).into(),
+        Work::Mountpoint(_) => "Programs that use the old path no longer find the files. If one still uses them, nothing moves.".into(),
         Work::Destructive(plan) => destructive::explain(plan),
-        Work::Restore(_) => "The helper verifies the copy and only then creates the new name. An existing file is never replaced. Owner, group, mode and modification time are kept; extended attributes, ACLs and sparse regions are not preserved.".into(),
+        Work::Restore(_) => "The helper verifies the copy and only then creates the new name. An existing file is never replaced. Owner, group, mode and modification time are kept; extended attributes, ACLs and sparse regions are not preserved. If the file has an ACL, the mode above is reduced so that nobody gets more than the ACL allowed.".into(),
         Work::Clone(_) => "The clone is writable and shares blocks with its origin snapshot. The origin cannot be destroyed while the clone depends on it. If the pool already has feature@livelist enabled, cloning activates it; older OpenZFS may then refuse a read-write import.".into(),
         Work::Snapshot(_) => "Snapshots keep the blocks that later writes replace or delete, so their space grows as the data changes. One native command creates all of them or none.".into(),
         Work::Files(review) => review.explain().into(),
@@ -526,6 +626,24 @@ fn explain(work: &Work) -> String {
             }
         },
     }
+}
+
+/// Whether a change can take files or a setting away from programs that run now.
+fn touches_programs(work: &Work) -> bool {
+    match work {
+        Work::Key(_) | Work::Mountpoint(_) | Work::Property(..) | Work::Files(_) => true,
+        Work::Destructive(plan) => !plan.action.only_snapshots(),
+        Work::Create { .. } | Work::Snapshot(_) | Work::Clone(_) | Work::Restore(_) => false,
+    }
+}
+
+/// A plain word before a change of `target` if the host itself runs from it, from a dataset below
+/// it or from one above it. Nothing is refused because of that.
+pub(crate) fn running_system(runner: &impl Runner, target: &str) -> Option<String> {
+    let root = runner.root_dataset()?;
+    (in_subtree(&root, target) || in_subtree(target, &root)).then(|| {
+        format!("This host runs from {root}. The change can stop programs that run now or keep the host from starting.")
+    })
 }
 
 /// `sync=disabled`, chosen or inherited, breaks a promise to programs.

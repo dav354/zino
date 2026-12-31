@@ -17,11 +17,11 @@ use crate::locked;
 use zino_core::change::Job;
 use zino_core::format::rfc3339;
 use zino_core::query::{Query, Runner};
-use zino_core::task::{self, Facts, Operation, Outcome, Reading, State, Task};
-use zino_core::zpool::ReadError;
+use zino_core::task::{self, Facts, Kind, Operation, Origin, Outcome, Reading, State, Task};
+use zino_core::zpool::{Capture, ReadError};
 use zino_system::metrics::unix_now;
 
-/// Sampling interval while work is running or paused, and otherwise.
+/// Sampling interval while work is running, and otherwise.
 pub const BUSY: Duration = Duration::from_secs(2);
 pub const IDLE: Duration = Duration::from_secs(10);
 /// Events a reconnecting client can replay before it needs a snapshot.
@@ -157,7 +157,14 @@ impl Hub {
     }
 
     /// Record that `account` applied a change. The result follows through the guard.
-    pub(crate) fn begin(self: &Arc<Self>, label: &str, target: &str, account: &str) -> Underway {
+    /// `starts` names the native work that it starts.
+    pub(crate) fn begin(
+        self: &Arc<Self>,
+        label: &str,
+        target: &str,
+        account: &str,
+        starts: Option<Kind>,
+    ) -> Underway {
         let mut inner = self.lock();
         inner.started += 1;
         let operation = Operation {
@@ -165,6 +172,7 @@ impl Hub {
             label: capitalized(label),
             target: target.into(),
             account: account.into(),
+            starts,
             outcome: Outcome::Running,
             note: String::new(),
             started_at: Some(unix_now()),
@@ -187,6 +195,7 @@ impl Hub {
             label: capitalized(label),
             target: job.work.dataset.name.clone(),
             account,
+            starts: None,
             outcome,
             note,
             started_at: Some(job.id / 1000),
@@ -236,9 +245,12 @@ impl Hub {
         inner.sampling
     }
 
-    /// Whether running or paused work calls for the short interval.
+    /// Whether running work calls for the short interval.
     pub fn busy(&self) -> bool {
-        self.lock().tasks.values().any(|t| t.state.is_active())
+        self.lock()
+            .tasks
+            .values()
+            .any(|t| t.state == State::Running)
     }
 
     pub async fn sample(&self, runner: &impl Runner) {
@@ -262,14 +274,36 @@ impl Hub {
             } else {
                 Ok(Default::default())
             };
-            let earlier = self.lock();
+            let mut unexplained = Vec::new();
             for t in tasks.iter_mut() {
+                let earlier = self.lock();
                 // A new TRIM reuses the pool's ID, not the previous unit's origin.
                 let previous = earlier
                     .tasks
                     .get(&t.id)
                     .filter(|old| old.state.is_active() || !t.state.is_active());
                 task::attribute(t, &units, previous.map(|e| &e.origin));
+                let started = t.started_at.is_some() && task::unit_name(t).is_some();
+                if started
+                    && !matches!(t.origin, Origin::Unit(_))
+                    && !earlier.tasks.contains_key(&t.id)
+                {
+                    unexplained.push(t);
+                }
+            }
+            // Its unit may have ended before this server looked. Once per scrub is enough.
+            if !unexplained.is_empty() {
+                let lines = runner.run(Query::UnitHistory).await;
+                let none = Capture::Success {
+                    stdout: b"",
+                    stderr: b"",
+                };
+                let history = task::history(none, lines.capture()).unwrap_or_default();
+                for t in unexplained {
+                    if let Some(origin) = task::starter(t, &history) {
+                        t.origin = origin;
+                    }
+                }
             }
         }
         self.apply(fresh, now);
@@ -366,6 +400,11 @@ impl Hub {
         let _ = self.events.send(event);
     }
 
+    /// What needs attention changed. The task list says how.
+    pub(crate) fn attention(&self) {
+        self.publish(&mut self.lock(), "attention", json!({}));
+    }
+
     /// `<epoch>-<seq>`, the SSE event ID.
     pub fn id(&self, seq: u64) -> String {
         format!("{}-{seq}", self.epoch)
@@ -438,16 +477,16 @@ mod tests {
     #[test]
     fn an_abandoned_change_ends_unknown_and_old_ones_make_room() {
         let hub = Arc::new(Hub::default());
-        drop(hub.begin("snapshot tank@a", "tank", "alice"));
+        drop(hub.begin("snapshot tank@a", "tank", "alice", None));
         let only = &hub.operations()[0];
         assert_eq!(
             (only.label.as_str(), only.outcome),
             ("Snapshot tank@a", Outcome::Unknown)
         );
         assert!(only.ended_at.is_some());
-        let displaced = hub.begin("destroy tank/a", "tank/a", "alice");
+        let displaced = hub.begin("destroy tank/a", "tank/a", "alice", None);
         for _ in 0..OPERATIONS {
-            hub.begin("start", "tank", "alice")
+            hub.begin("start", "tank", "alice", None)
                 .finish(Outcome::Completed, String::new());
         }
         displaced.finish(Outcome::Completed, String::new());

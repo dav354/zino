@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::SystemTime;
 
-use futures_util::future::join;
+use futures_util::future::{join, join3};
 use serde::{Deserialize, Serialize};
 
 use crate::dataset::{self, Dataset, DatasetProperties};
@@ -25,6 +25,8 @@ pub struct Discovery {
     pub properties: Result<BTreeMap<String, DatasetProperties>, ReadError>,
     /// Whether there is anything to say about shares.
     pub servers: Servers,
+    /// What the module allows, if it says so.
+    pub max_recordsize: Option<u64>,
     /// Last successful reading of each section that failed this time.
     pub stale: Sections,
 }
@@ -141,23 +143,27 @@ impl Versions {
     }
 }
 
-/// Run each query once. A failed probe must not hide independent evidence.
+/// Run each query once, all together: one that hangs must not hold up the others. A failed probe
+/// must not hide independent evidence.
 pub async fn discover(runner: &impl Runner) -> Discovery {
     let observed_at = SystemTime::now();
-    let versions = versions(runner.run(Query::Version).await.capture());
-    let list = runner.run(Query::PoolList).await;
-    let status = runner.run(Query::PoolStatus).await;
+    let pools = join3(
+        runner.run(Query::PoolList),
+        runner.run(Query::PoolStatus),
+        runner.run(Query::PoolFeatures),
+    );
+    let datasets = join(
+        runner.run(Query::DatasetList),
+        runner.run(Query::DatasetProperties),
+    );
+    let (version, (list, status, features), (names, properties)) =
+        join3(runner.run(Query::Version), pools, datasets).await;
+    let versions = versions(version.capture());
     let pools = parse_pools(list.capture(), Some(status.capture()));
     let listed = pools.as_deref().ok();
     let status = pool_status(status.capture(), listed);
-    let features = pool_features(runner.run(Query::PoolFeatures).await.capture(), listed);
-    // Each of these visits every dataset, which takes seconds on a host with a thousand.
-    let (list, properties) = join(
-        runner.run(Query::DatasetList),
-        runner.run(Query::DatasetProperties),
-    )
-    .await;
-    let datasets = dataset::list(list.capture());
+    let features = pool_features(features.capture(), listed);
+    let datasets = dataset::list(names.capture());
     let properties = dataset::properties(properties.capture(), datasets.as_ref().ok());
     Discovery {
         observed_at,
@@ -168,8 +174,21 @@ pub async fn discover(runner: &impl Runner) -> Discovery {
         datasets,
         properties,
         servers: runner.servers(),
+        max_recordsize: runner.max_recordsize(),
         stale: Sections::default(),
     }
+}
+
+/// The state of `feature` on the pool of `dataset`, if both are listed.
+pub fn pool_flag<'a>(
+    features: &'a BTreeMap<u64, PoolFeatures>,
+    dataset: &str,
+    feature: &str,
+) -> Option<&'a str> {
+    let pool = dataset.split('/').next();
+    let mut pools = features.values();
+    let found = pools.find(|features| Some(features.name.as_str()) == pool)?;
+    found.flags.get(feature).map(String::as_str)
 }
 
 #[derive(Deserialize)]
@@ -217,6 +236,9 @@ struct Status {
     state: String,
     #[serde(deserialize_with = "unique_objects")]
     vdevs: BTreeMap<String, Vdev>,
+    /// Read again and checked as a task; here it only says whether a resilver runs.
+    #[serde(default)]
+    scan_stats: serde_json::Value,
     #[serde(flatten)]
     beside: Beside<Vdev>,
 }
@@ -241,6 +263,18 @@ pub struct Vdev {
     pub read_errors: Option<String>,
     pub write_errors: Option<String>,
     pub checksum_errors: Option<String>,
+    /// Bytes a scrub or resilver wrote to this disk. The number stays when it ends.
+    #[serde(default, skip_serializing)]
+    scan_processed: Option<String>,
+    /// The disk waits for the resilver after the current one.
+    #[serde(default, skip_serializing)]
+    resilver_deferred: Option<String>,
+    /// A disk that does not hold all its data yet.
+    #[serde(skip)]
+    pub behind: bool,
+    /// On the root: whether a resilver or rebuild runs.
+    #[serde(skip)]
+    pub resilvering: bool,
     #[serde(default, deserialize_with = "unique_objects")]
     pub vdevs: BTreeMap<String, Vdev>,
 }
@@ -254,6 +288,29 @@ impl Vdev {
             "ONLINE" | "DEGRADED" | "AVAIL" | "INUSE"
         );
         self.path.as_deref().filter(|_| open)
+    }
+
+    /// The GUIDs of the disks below this device that ZFS has open.
+    pub fn readable(&self) -> BTreeSet<u64> {
+        let below = self.vdevs.values().flat_map(Self::readable);
+        let own = (self.vdev_type == "disk" && self.open_path().is_some()).then_some(self.guid);
+        below.chain(own).collect()
+    }
+
+    fn mark_behind(&mut self, resilver: bool) {
+        let written = resilver && self.scan_processed.is_some();
+        self.behind = self.vdevs.is_empty() && (written || self.resilver_deferred.is_some());
+        for child in self.vdevs.values_mut() {
+            child.mark_behind(resilver);
+        }
+    }
+
+    /// The decimal GUID and the device node of each disk below this device that ZFS has open.
+    pub fn open_disks(&self) -> Vec<(String, String)> {
+        let below = self.vdevs.values().flat_map(Self::open_disks);
+        let own = self.open_path().filter(|_| self.vdev_type == "disk");
+        let own = own.map(|path| (self.guid.to_string(), path.to_owned()));
+        own.into_iter().chain(below).collect()
     }
 
     /// The disk below this device with the decimal `guid`.
@@ -329,6 +386,12 @@ fn pool_root(name: &str, mut status: Status, guids: &mut BTreeSet<u64>) -> Resul
             }
         }
     }
+    let resilver =
+        status.scan_stats["function"] == "RESILVER" && status.scan_stats["state"] == "SCANNING";
+    let rebuilds = status.scan_stats["rebuild_stats"].as_object();
+    let rebuild = rebuilds.is_some_and(|all| all.values().any(|one| one["state"] == "ACTIVE"));
+    root.mark_behind(resilver);
+    root.resilvering = resilver || rebuild;
     // The root VDEV can stay ONLINE while the pool is SUSPENDED.
     root.state = status.state;
     if root.state.trim().is_empty() {
@@ -430,4 +493,25 @@ pub fn pool_features(
 
 fn property_guid(props: &BTreeMap<String, Property>) -> Result<u64, ReadError> {
     decimal(&props.get("guid").ok_or(ReadError::InvalidOutput)?.value)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn only_open_disks_are_read() {
+        let leaf = |guid: &str, kind: &str, state: &str| json!({ "name": guid, "guid": guid, "vdev_type": kind, "state": state, "path": "/dev/x" });
+        let root: Vdev = serde_json::from_value(json!({
+            "name": "tank", "guid": "1", "vdev_type": "root", "state": "DEGRADED",
+            "vdevs": {
+                "2": leaf("2", "disk", "ONLINE"),
+                "3": leaf("3", "disk", "FAULTED"),
+                "4": leaf("4", "file", "ONLINE"),
+            },
+        }))
+        .unwrap();
+        assert_eq!(root.readable(), [2].into());
+    }
 }

@@ -4,7 +4,8 @@ use std::collections::BTreeMap;
 
 use super::pools::now;
 use super::{Entry, Snapshot, State, TIB};
-use zino_core::change::{Setting, in_subtree};
+use zino_core::acl::Permissions;
+use zino_core::change::{Owner, Setting, in_subtree};
 use zino_core::dataset::Source;
 
 impl State {
@@ -26,7 +27,13 @@ impl State {
             local: BTreeMap::new(),
             key: None,
             origin: None,
+            top: Permissions::plain(Owner {
+                uid: 0,
+                gid: 0,
+                mode: 0o755,
+            }),
             snapshots: BTreeMap::new(),
+            rolled_back: None,
         };
         // The planner refuses occupied names, so nothing is replaced here.
         self.datasets.entry(name.into()).or_insert(entry)
@@ -77,6 +84,24 @@ impl State {
     pub(super) fn key<'a>(&'a self, name: &'a str) -> Option<(&'a str, bool)> {
         self.lineage(name)
             .find_map(|(root, entry)| Some((root, entry.key?)))
+    }
+
+    /// Who may use the filesystem that is mounted at `path`.
+    pub(super) fn permissions(&self, path: &str) -> Option<Permissions> {
+        let mut entries = self.datasets.iter();
+        let (_, entry) = entries.find(|(name, entry)| {
+            entry.volume.is_none() && self.mounted(name) && self.mountpoint(name).0 == path
+        })?;
+        Some(entry.top.clone())
+    }
+
+    /// One that nothing else of this NAS depends on, such as `acltype`.
+    pub(super) fn other(&self, name: &str, property: &str, default: &str) -> (String, Source) {
+        self.lineage(name)
+            .find_map(|(from, entry)| {
+                Some((entry.other.get(property)?.clone(), inherited(name, from)))
+            })
+            .unwrap_or((default.into(), Source::Default))
     }
 
     pub(super) fn mountpoint(&self, name: &str) -> (String, Source) {
@@ -194,6 +219,12 @@ impl State {
                 entry.origin = Some((*snapshot).into());
                 true
             }
+            ("set", [setuid, devices, names @ ..]) if devices.starts_with("devices=") => {
+                names.iter().all(|name| {
+                    let entry = self.datasets.get_mut(*name);
+                    entry.is_some_and(|entry| entry.keep(setuid) && entry.keep(devices))
+                })
+            }
             ("set", [assignment, name]) => {
                 let Some((setting, value)) = parse(assignment) else {
                     let entry = self.datasets.get_mut(*name);
@@ -215,7 +246,8 @@ impl State {
             }
             ("inherit", [setting, name]) => {
                 let Some(setting) = Setting::parse(setting) else {
-                    return false;
+                    let entry = self.datasets.get_mut(*name);
+                    return entry.is_some_and(|entry| entry.other.remove(*setting).is_some());
                 };
                 for target in self.selected(name, recursive) {
                     if let Some(entry) = self.datasets.get_mut(&target) {
@@ -251,6 +283,7 @@ impl State {
                     return false;
                 };
                 entry.snapshots.retain(|_, s| s.txg <= kept);
+                entry.rolled_back = Some(kept);
                 true
             }
             (command, [name]) => {
@@ -291,7 +324,9 @@ impl State {
                 _ => return false,
             }
         }
+        let top = self.trouble.top.clone();
         let entry = self.add(name, 96 << 10);
+        entry.top = top.unwrap_or_else(|| entry.top.clone());
         (entry.volume, entry.block_size, entry.key, entry.local) = (volume, block_size, key, local);
         // OpenZFS leaves it unmounted.
         entry.unmounted = others.contains(&"canmount=noauto");

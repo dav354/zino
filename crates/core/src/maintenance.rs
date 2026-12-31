@@ -99,6 +99,15 @@ pub fn valid_pool_name(name: &str) -> bool {
 }
 
 impl Op {
+    /// The native work that begins with this operation, if its task tells when it began.
+    /// TRIM does not, and an error scrub has no task of its own.
+    pub fn starts(self) -> Option<Kind> {
+        match self {
+            Self::ScrubStart => Some(Kind::Scrub),
+            _ => None,
+        }
+    }
+
     pub fn name(self) -> &'static str {
         match self {
             Self::ScrubStart => "scrub.start",

@@ -1,6 +1,9 @@
 //! Creation below a granted filesystem.
 
-use super::{LARGE_BLOCK, SETTINGS, Setting, Target, property::child_source, valid_component};
+use super::{
+    LARGE_BLOCK, SETTINGS, Setting, Target, mountpoint::check_path, property::child_source,
+    valid_component,
+};
 use crate::dataset::{Dataset, Settable, Source, valid_name};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -25,6 +28,9 @@ pub struct Create {
     pub volume: Option<Volume>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub encrypted: bool,
+    /// A path of its own instead of the inherited one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mountpoint: Option<String>,
     /// Explicit values by property; inherited values are never copied here.
     pub properties: Vec<(Setting, String)>,
     /// Effective values and sources to recheck, never command arguments.
@@ -50,6 +56,10 @@ impl Create {
                 .is_some_and(|(parent, last)| parent == self.parent.name && valid_component(last))
             && sizes
             && (!self.encrypted || !volume)
+            && self
+                .mountpoint
+                .as_deref()
+                .is_none_or(|path| !volume && check_path(path).is_ok())
             && self.properties.windows(2).all(|w| w[0].0 < w[1].0)
             && self.properties.iter().all(|(setting, value)| {
                 setting.applies(volume)
@@ -102,6 +112,9 @@ impl Create {
                 args.extend(["-o".into(), option.into()]);
             }
         }
+        if let Some(path) = &self.mountpoint {
+            args.extend(["-o".into(), format!("mountpoint={path}")]);
+        }
         for (setting, value) in &self.properties {
             args.extend(["-o".into(), format!("{}={value}", setting.name())]);
         }
@@ -117,7 +130,15 @@ impl Create {
     ) -> bool {
         use crate::dataset::DatasetKind;
         let kind_matches = match (listed.get(&self.name).map(|d| &d.kind), self.volume) {
-            (Some(DatasetKind::Filesystem { .. }), None) => true,
+            (
+                Some(DatasetKind::Filesystem {
+                    mounted,
+                    mountpoint,
+                }),
+                None,
+            ) => self.mountpoint.as_ref().is_none_or(|path| {
+                *mounted && mountpoint.value == *path && mountpoint.source == Source::Local
+            }),
             (Some(DatasetKind::Volume { size_bytes }), Some(v)) => size_bytes.value == v.size,
             _ => false,
         };

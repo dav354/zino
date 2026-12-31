@@ -3,7 +3,6 @@
 use serde_json::{Map, Value, json};
 
 use super::pools::{features, pool_list, unit_history, zed_history};
-use super::shares::SAMBA;
 use super::{Entry, State};
 use zino_core::change::{DEFAULT_QUOTAS, DEFAULT_VOLBLOCKSIZE, SETTINGS, Setting, in_subtree};
 use zino_core::dataset::Source;
@@ -89,6 +88,7 @@ impl State {
                     "createtxg": snapshot.txg.to_string(),
                     "properties": {
                         "guid": plain(snapshot.guid),
+                        "used": plain(snapshot.used),
                         "creation": plain(snapshot.created),
                         "clones": plain(clones),
                         "userrefs": plain(snapshot.holds),
@@ -331,23 +331,76 @@ impl State {
             Query::TaskUnits => success(b"[]".to_vec()),
             Query::ZedHistory => zed_history(),
             Query::UnitHistory => unit_history(),
+            Query::ScheduleUnits => super::schedules::units(self),
+            Query::SnapshotUnits => success(self.snapshots.units().into_bytes()),
+            Query::SelfTestUnits(timers) => success(self.self_tests.units(timers).into_bytes()),
+            Query::PoolTimers(names) => super::schedules::pool_timers(self, names),
+            Query::ScheduleTimes => super::schedules::times(self),
+            Query::ScheduleProperties => self.schedule_properties(),
+            Query::Calendar(_) | Query::CalendarAhead(_) | Query::CalendarSince { .. } => {
+                super::super::timers::calendar(query).unwrap()
+            }
             Query::VolumeBlockSize(name) => {
                 let size = |_: &str, entry: &Entry| json!({"volblocksize": plain(entry.block_size.unwrap_or(DEFAULT_VOLBLOCKSIZE))});
                 document("zfs get", "datasets", self.records(|n| n == name, size))
             }
             Query::AllProperties(name) => self.all(name),
-            Query::Samba => success(SAMBA.into()),
+            Query::Written {
+                dataset,
+                properties,
+            } => {
+                let key = properties.rsplit(',').next().unwrap();
+                let written = |_: &str, entry: &Entry| {
+                    let since = &entry.snapshots[key.strip_prefix("written@").unwrap()];
+                    let same = entry.rolled_back == Some(since.txg);
+                    json!({
+                        "referenced": plain(entry.referenced),
+                        key: plain(if same { 0 } else { 4096 }),
+                    })
+                };
+                document(
+                    "zfs get",
+                    "datasets",
+                    self.records(|n| n == dataset, written),
+                )
+            }
+            Query::Samba => self.samba.read(),
+            Query::NfsSetting(key) => self.exports.setting(key),
+            Query::Connections => success(super::shares::CONNECTIONS.into()),
+            Query::SmbAccounts => self.samba.listed(),
+            Query::SmbMinimum => self.samba.minimum(),
+            Query::Users => success(self.people.0.clone().into()),
+            Query::Groups => success(self.people.1.clone().into()),
             Query::Sharing => {
-                let sharing = |name: &str, _: &Entry| {
+                let sharing = |name: &str, entry: &Entry| {
                     let nfs = if name == "demo-media/library/series" {
                         "ro=@10.20.0.0/24"
                     } else {
                         "off"
                     };
-                    json!({"canmount": plain("on"), "sharenfs": plain(nfs), "sharesmb": plain("off")})
+                    let own = |property| {
+                        let (value, source) = self.other(name, property, "on");
+                        field(value, &source)
+                    };
+                    json!({
+                        "canmount": plain(entry.other.get("canmount").map_or("on", String::as_str)),
+                        "sharenfs": plain(nfs),
+                        "sharesmb": plain("off"),
+                        "setuid": own("setuid"),
+                        "devices": own("devices"),
+                    })
                 };
                 let filesystem = |name: &str| self.datasets[name].volume.is_none();
                 document("zfs get", "datasets", self.records(filesystem, sharing))
+            }
+            Query::AclTypes(root) => {
+                let types = |name: &str, _: &Entry| {
+                    let (value, source) = self.other(name, "acltype", "off");
+                    json!({"acltype": field(value, &source)})
+                };
+                let filesystem =
+                    |name: &str| in_subtree(name, root) && self.datasets[name].volume.is_none();
+                document("zfs get", "datasets", self.records(filesystem, types))
             }
             Query::Rsync => success(b"rsync  version 3.4.1\n".to_vec()),
             // Nothing in this NAS has files.
@@ -367,6 +420,8 @@ impl State {
                 let origin = |_: &str, entry: &Entry| json!({"origin": plain(entry.origin.as_deref().unwrap_or("-"))});
                 document("zfs get", "datasets", self.records(|n| n == name, origin))
             }
+            Query::ParameterMeanings => success(super::module::output("meaning").into()),
+            Query::ParameterOptions => unreachable!("the module answers it"),
             Query::DestroyPreview { target, recursive } => self.destroy_preview(target, *recursive),
         }
     }

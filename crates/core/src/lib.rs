@@ -1,14 +1,21 @@
 //! Types, rules, parsers and plans. Nothing here starts a process, opens a file or uses a socket.
 
+pub mod accounts;
+pub mod acl;
+pub mod calendar;
 pub mod change;
+pub mod config;
 pub mod dataset;
 pub mod discovery;
 pub mod format;
 pub mod maintenance;
+pub mod parameter;
 #[cfg(test)]
 mod proptests;
 pub mod query;
 pub mod reason;
+pub mod redundancy;
+pub mod schedule;
 pub mod secret;
 pub mod share;
 pub mod smart;

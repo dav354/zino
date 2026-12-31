@@ -1,0 +1,23 @@
+{% extends "layout.html" %} {% block main %}
+<h1>{{ kind.heading }}</h1>
+{% include "steps.html" %}
+<form method="get" action="{{ kind.action }}" class="fields">
+  {% if !kind.work.is_empty() %}
+  <input type="hidden" name="work" value="{{ kind.work }}" />
+  {% endif %}
+  <label
+    ><span>{{ kind.field.1 }}</span>
+    <select name="{{ kind.field.0 }}" required>
+      {% for (name, reason) in names %} {% if let Some(reason) = reason %}
+      <option value="{{ name }}" disabled>{{ name }}: {{ reason }}</option>
+      {% else %}
+      <option value="{{ name }}">{{ name }}</option>
+      {% endif %} {% endfor %}
+    </select></label
+  >
+  <div class="buttons">
+    <a class="button" data-close href="/schedules">Cancel</a>
+    <button type="submit" class="primary">Continue</button>
+  </div>
+</form>
+{% endblock %}

@@ -1,0 +1,58 @@
+{% extends "layout.html" %} {% block main %}
+<section id="nfs-server">
+  <h2>NFS server</h2>
+  {% match server %} {% when Err(denied) %}
+  <p class="hint">{{ crate::view::coded(&denied) }}</p>
+  {% when Ok(server) %}
+  <table class="named" data-section="nfs-settings">
+    <thead>
+      <tr>
+        <th>Setting</th>
+        <th>Running value</th>
+        <th>Saved value</th>
+        <th>Set by</th>
+        <th>Meaning</th>
+        {% if change %}
+        <th data-unsorted><span class="visually-hidden">Actions</span></th>
+        {% endif %}
+      </tr>
+    </thead>
+    <tbody>
+      {% for row in rows %} {% let value = &row.value %}
+      <tr data-setting="{{ row.name }}">
+        <td><code>{{ row.value.label }}</code></td>
+        {% include "parameter.html" %}
+        <td class="muted">{{ row.meaning }}</td>
+        {% if change %} {% include "edit.html" %} {% endif %}
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% if !server.clients.is_empty() %}
+  <table data-sortable data-section="nfs-clients">
+    <thead>
+      <tr>
+        <th>Client</th>
+        <th>Version</th>
+        <th>Name</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for client in server.clients %}
+      <tr>
+        <td>{{ client.address }}</td>
+        <td>4.{{ client.minor }}</td>
+        <td>{{ client.name }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+  <p class="hint">
+    {% if server.clients.is_empty() %}No client with NFS 4 is connected. {%
+    endif %}{% if server.more %}There are more clients. {% endif %}Clients with
+    NFS 3 are not listed.
+  </p>
+  {% endmatch %}
+</section>
+{% endblock %}

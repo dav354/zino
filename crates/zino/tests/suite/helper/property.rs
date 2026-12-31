@@ -350,6 +350,11 @@ async fn a_record_size_above_the_hosts_limit_is_refused() {
     let largest = megabyte_records(&root);
     change(&root, &media(), largest).await;
     assert_eq!(root.commands().len(), 1, "the limit itself is allowed");
+    let root = Fake::inventory(&["idle"]);
+    let mut huge = megabyte_records(&root);
+    huge.action = PropertyAction::Set("16777216".into());
+    change(&root, &media(), huge).await;
+    assert_eq!(root.commands().len(), 1, "the largest of OpenZFS");
 }
 
 #[tokio::test]

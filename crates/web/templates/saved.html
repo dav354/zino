@@ -1,0 +1,6 @@
+{% include "value.html" %} {% for value in others %}
+<div hx-swap-oob="innerHTML:#{{ value.id }}">
+  {% include "value-parts.html" %}
+</div>
+{% endfor %}
+<div id="drafts" hx-swap-oob="true">{% include "drafts.html" %}</div>

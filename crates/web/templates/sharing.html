@@ -1,0 +1,28 @@
+{% let form = sharing.permissions %}
+<fieldset class="fields">
+  <legend>Permissions</legend>
+  {% include "directory-fields.html" %}
+</fieldset>
+{% if let Some(form) = sharing.smb %}
+<fieldset class="fields">
+  <legend>SMB share</legend>
+  <label
+    ><span>Name</span>
+    <input
+      name="share"
+      value="{{ form.name }}"
+      maxlength="80"
+      autocapitalize="off"
+      autocomplete="off"
+      spellcheck="false"
+    />
+    <small>Empty: the name of the dataset.</small></label
+  >
+  {% include "smb-access.html" %}
+</fieldset>
+{% endif %} {% if let Some(form) = sharing.nfs %}
+<fieldset class="fields">
+  <legend>NFS export</legend>
+  {% include "export-clients.html" %}
+</fieldset>
+{% endif %}

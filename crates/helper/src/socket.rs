@@ -14,6 +14,7 @@ use rustix::net::RecvFlags;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::net::{UnixListener, UnixStream};
+use tokio::sync::Mutex;
 
 use zino_core::secret::Wiped;
 
@@ -22,12 +23,16 @@ use futures_util::stream::FuturesUnordered;
 
 use super::datasets::Caller;
 use super::{
-    DatasetOp, Grants, Incoming, Jobs, Operation, Peer, Reason, Reply, Response, Root, WriteLock,
-    files, jobs, protocol::MAX_REQUEST, refusal,
+    DatasetOp, Grants, Incoming, Jobs, Operation, ParameterOp, Peer, Reason, Reply, Response, Root,
+    ScheduleOp, SettingsOp, ShareOp, WriteLock, files, jobs, protocol::MAX_REQUEST, refusal,
+    settings, sign_in,
 };
 use zino_core::change::{FileAction, PropertyAction};
 use zino_core::dataset::valid_name;
 use zino_core::maintenance::{Op, valid_pool_name};
+use zino_core::schedule::policy::valid_dataset;
+use zino_core::schedule::selftest::{Whose, valid_disk_name};
+use zino_core::schedule::timer::Wanted;
 
 pub const SOCKET_DIR: &str = "/run/zino";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
@@ -37,6 +42,8 @@ pub(super) const MAX_REPLY: u64 = MAX_REQUEST as u64;
 pub(super) const CLIENT_TIMEOUT: Duration = Duration::from_secs(40);
 /// How long `serve` waits for a write before calling its outcome unknown (ADR 0030).
 pub(super) const WRITE_TIMEOUT: Duration = Duration::from_secs(120);
+/// How long running answers may take after the stop. systemd kills a service after 90 seconds.
+const LAST_ANSWERS: Duration = Duration::from_secs(60);
 
 /// The socket that serves `uid`.
 pub fn socket_path(uid: u32) -> PathBuf {
@@ -67,8 +74,10 @@ pub struct Listen {
     /// Who must own the socket directory: root in production.
     pub directory_owner: u32,
     pub read_only: bool,
-    /// What the helper may change, resolved at startup.
+    /// What the helper may change.
     pub grants: Grants,
+    /// Whether it verifies passwords for the operator, who is then a service.
+    pub sign_in: bool,
 }
 
 /// Create the socket for the operator only; refuse an unsafe directory.
@@ -106,9 +115,10 @@ const MAX_CONNECTIONS: usize = 16;
 /// Answer requests until `stop`, then remove the socket.
 ///
 /// Connections are answered concurrently, but at most one native write runs at
-/// a time on this host (ADR 0030). Stopping drops unfinished answers; a native
-/// write they started keeps running and keeps the lock (ADR 0030), and its
-/// outcome is then unknown to `serve`.
+/// a time on this host (ADR 0030). Running answers may finish after the stop, so
+/// that a change is also checked and, if refused, undone. One that takes longer
+/// is dropped; a native write it started keeps running and keeps the lock, and
+/// its outcome is then unknown to `serve`.
 pub async fn serve(
     root: &impl Root,
     listen: &Listen,
@@ -117,8 +127,10 @@ pub async fn serve(
     mut log: impl FnMut(String),
 ) {
     let lock = WriteLock::beside(&listen.socket);
-    // A dropped job leaves its native command running, like a dropped answer.
+    // A dropped job leaves its native command running, like a dropped answer. After the stop it
+    // still finishes the step for which it holds the write lock.
     let (jobs, mut started) = Jobs::beside(&listen.socket);
+    let checking = Mutex::new(());
     let mut working = FuturesUnordered::new();
     let mut answering = FuturesUnordered::new();
     let mut stop = std::pin::pin!(stop);
@@ -134,7 +146,7 @@ pub async fn serve(
             Some(line) = working.next(), if !working.is_empty() => log(line),
             accepted = listener.accept(), if answering.len() < MAX_CONNECTIONS => {
                 match accepted {
-                    Ok((stream, _)) => answering.push(respond(root, listen, &lock, Some(&jobs), stream)),
+                    Ok((stream, _)) => answering.push(respond(root, listen, &lock, &checking, Some(&jobs), stream)),
                     Err(error) => {
                         log(format!("cannot accept a connection: {error}"));
                         // A lasting error, such as too many open files, must not spin.
@@ -144,7 +156,24 @@ pub async fn serve(
             }
         }
     }
+    drop(listener);
     let _ = fs::remove_file(&listen.socket);
+    let finish = async {
+        // A job holds the lock where it must not end, as between the two renames of a swap.
+        let idle = || !matches!(lock.acquire(), Err(Reason::Busy));
+        while !answering.is_empty() || !working.is_empty() && !idle() {
+            tokio::select! {
+                Some(entry) = answering.next(), if !answering.is_empty() => {
+                    if let Some(line) = entry {
+                        log(line);
+                    }
+                }
+                Some(line) = working.next(), if !working.is_empty() => log(line),
+                () = tokio::time::sleep(Duration::from_millis(100)) => {}
+            }
+        }
+    };
+    let _ = tokio::time::timeout(LAST_ANSWERS, finish).await;
 }
 
 fn connected(stream: &UnixStream) -> bool {
@@ -157,13 +186,22 @@ fn connected(stream: &UnixStream) -> bool {
 
 /// Check the peer, answer one request and return the log entry.
 pub async fn answer(root: &impl Root, listen: &Listen, stream: UnixStream) -> Option<String> {
-    respond(root, listen, &WriteLock::alone(), None, stream).await
+    respond(
+        root,
+        listen,
+        &WriteLock::alone(),
+        &Mutex::new(()),
+        None,
+        stream,
+    )
+    .await
 }
 
 async fn respond(
     root: &impl Root,
     listen: &Listen,
     lock: &WriteLock,
+    checking: &Mutex<()>,
     jobs: Option<&Jobs>,
     stream: UnixStream,
 ) -> Option<String> {
@@ -200,12 +238,48 @@ async fn respond(
     };
     // Anything after the newline means the client is not waiting quietly for one answer.
     let extra = line.0.len() > end;
+    let mut person = String::new();
+    let mut appeared = String::new();
     let (response, op, reply_limit) = match Incoming::decode(&line.0[..end]) {
+        Ok(Incoming::SignIn(request)) => {
+            drop(line);
+            let reply_limit = request.reply_limit();
+            let (response, op) = sign_in::check(root, listen, checking, request).await;
+            let read_only = listen.read_only;
+            let response = Response {
+                read_only,
+                ..response
+            };
+            (response, op, reply_limit)
+        }
+        Ok(Incoming::Settings(request)) => {
+            drop(line);
+            person = format!(" person={}", printable(&request.person));
+            let op = match &request.op {
+                SettingsOp::Read => READS_SETTINGS.to_owned(),
+                SettingsOp::Save { change, .. } => {
+                    format!("op=settings.save key={:?}", change.key())
+                }
+            };
+            let reply_limit = request.reply_limit();
+            let response = settings::answer(root, listen, request).await;
+            let read_only = listen.read_only;
+            let response = Response {
+                read_only,
+                ..response
+            };
+            (response, op, reply_limit)
+        }
         Ok(request) => {
             drop(line);
             let op = describe(&request);
+            if let Some(name) = request.person() {
+                person = format!(" person={}", printable(name));
+            }
             let reply_limit = request.reply_limit();
             let still_there = || !extra && connected(read.as_ref());
+            let datasets = listen.grants.datasets().iter();
+            let missing: Vec<_> = datasets.filter(|named| named.bound().is_none()).collect();
             let response = request
                 .run(
                     root,
@@ -215,6 +289,10 @@ async fn respond(
                     Caller::new(jobs, &peer, &still_there),
                 )
                 .await;
+            for grant in missing.iter().filter_map(|named| named.bound()) {
+                let name = printable(&grant.name);
+                appeared += &format!(" granted={name} guid={}", grant.guid);
+            }
             (response, op, reply_limit)
         }
         Err(reason) => (refusal(listen.read_only, reason), "op=?".into(), MAX_REPLY),
@@ -223,10 +301,13 @@ async fn respond(
         None => "done".to_owned(),
         Some(reason) => reason.code(),
     };
-    let entry = format!("uid={} {op} result={result}", listen.operator);
+    let entry = format!(
+        "uid={}{person} {op}{appeared} result={result}",
+        listen.operator
+    );
     let entry = reply(write, &response, entry, reply_limit).await;
-    // `serve` asks every few seconds while a job runs.
-    entry.filter(|_| op != ASKS_FOR_JOB)
+    // `serve` asks every few seconds while a job runs, and for the settings with each page.
+    entry.filter(|_| op != ASKS_FOR_JOB && op != READS_SETTINGS)
 }
 
 /// Read up to the first newline into `line` without growing it, so no copy is left behind.
@@ -262,12 +343,18 @@ async fn reply(
     Some(entry)
 }
 
+/// The name of an account for the log, where a space would look like the next field.
+pub(super) fn printable(name: &str) -> String {
+    name.escape_default().to_string().replace(' ', "\\x20")
+}
+
 /// A name for the log, if it is one.
 fn known(name: &str) -> &str {
     if valid_name(name) { name } else { "?" }
 }
 
 const ASKS_FOR_JOB: &str = "op=dataset.job";
+const READS_SETTINGS: &str = "op=settings.read";
 
 /// A log label built only from validated names, never from raw input.
 fn describe(request: &Incoming) -> String {
@@ -288,6 +375,88 @@ fn describe(request: &Incoming) -> String {
             let pool = Some(r.pool.as_str()).filter(|name| valid_pool_name(name));
             format!("op=disk.smart pool={}", pool.unwrap_or("?"))
         }
+        Incoming::SignIn(_) => "op=sign_in".into(),
+        Incoming::Settings(_) => READS_SETTINGS.into(),
+        Incoming::Schedule(r) => match &r.op {
+            ScheduleOp::MayChange => "op=schedules.may_change".into(),
+            ScheduleOp::Timer(plan) => {
+                let pool = Some(plan.pool.as_str()).filter(|name| valid_pool_name(name));
+                let wanted = match &plan.wanted {
+                    Wanted::At(time) => format!("at:{}", printable(time.as_str())),
+                    Wanted::Off => "off".into(),
+                    Wanted::Cron => "cron".into(),
+                };
+                let (pool, job) = (pool.unwrap_or("?"), plan.job.name());
+                format!("op=schedules.timer pool={pool} job={job} wanted={wanted}")
+            }
+            ScheduleOp::Snapshots(plan) => {
+                let dataset = Some(plan.dataset.as_str()).filter(|name| valid_dataset(name));
+                let keep = plan.after.as_ref().map(|policy| policy.keep.to_string());
+                let (dataset, keep) = (dataset.unwrap_or("?"), keep.unwrap_or("off".into()));
+                format!(
+                    "op=schedules.snapshots dataset={dataset} keep={}",
+                    keep.replace(' ', ",")
+                )
+            }
+            ScheduleOp::SelfTests(plan) => {
+                let whose = match &plan.whose {
+                    Whose::Pool(pool) if valid_pool_name(pool) => format!("pool={pool}"),
+                    Whose::Former(disk) if valid_disk_name(disk) => format!("disk={disk}"),
+                    _ => "pool=?".into(),
+                };
+                let wanted = match &plan.time {
+                    Some(time) => format!("at:{}", printable(time.as_str())),
+                    None => "off".into(),
+                };
+                let test = plan.test.name();
+                format!("op=schedules.self_tests {whose} test={test} wanted={wanted}")
+            }
+        },
+        Incoming::Parameter(r) => match &r.op {
+            ParameterOp::MayChange => "op=parameters.may_change".into(),
+            ParameterOp::Change(plan) => {
+                let mut line = "op=parameters.change".to_owned();
+                for step in &plan.steps {
+                    // A reset takes a saved value away and leaves the running one.
+                    let (old, new) = match &step.value {
+                        Some(value) => (Some(step.current()), printable(value)),
+                        None => (
+                            plan.before.get(&step.name).map(String::as_str),
+                            "reset".into(),
+                        ),
+                    };
+                    let old = old.map(printable).unwrap_or_default();
+                    line += &format!(" {}={old}->{new}", printable(&step.name));
+                }
+                line
+            }
+        },
+        Incoming::Share(r) => match &r.op {
+            ShareOp::Scope => "op=share.scope".into(),
+            ShareOp::Connections => "op=share.connections".into(),
+            ShareOp::SmbUsers => "op=share.accounts".into(),
+            // Only a name that exists here is safe to print, so the log has the number.
+            ShareOp::SmbUser(request) => {
+                let plan = &request.plan;
+                format!(
+                    "op=share.account uid={} action={}",
+                    plan.uid,
+                    plan.action.name()
+                )
+            }
+            ShareOp::MayChangePeople => "op=share.may_change_people".into(),
+            ShareOp::People(plan) => format!("op=share.people action={}", plan.action.name()),
+            ShareOp::Exports(plan) => {
+                format!("op=share.exports changes={}", plan.changes().len())
+            }
+            ShareOp::RestartNfs(_) => "op=share.restart_nfs".into(),
+            ShareOp::NfsServer => "op=share.nfs_server".into(),
+            ShareOp::NfsSettings(_) => "op=share.nfs_settings".into(),
+            ShareOp::Samba(plan) => format!("op=share.samba changes={}", plan.changes().len()),
+            ShareOp::Directory(plan) => {
+                format!("op=share.directory dataset={}", known(&plan.dataset.name))
+            }
+        },
         Incoming::Dataset(r) => match &r.op {
             DatasetOp::Scope => "op=dataset.scope".into(),
             DatasetOp::Snapshot(plan) => {
@@ -311,6 +480,9 @@ fn describe(request: &Incoming) -> String {
                 let plan = &request.plan;
                 let name = known(&plan.name);
                 format!("op=dataset.{} dataset={name}", plan.action.command())
+            }
+            DatasetOp::Mountpoint(plan) => {
+                format!("op=dataset.mountpoint dataset={}", known(plan.dataset()))
             }
             DatasetOp::Clone(plan) => {
                 if plan.well_formed() {
@@ -342,6 +514,7 @@ fn describe(request: &Incoming) -> String {
                 let action = match work.action {
                     FileAction::Rewrite => "rewrite",
                     FileAction::Recordsize(_) => "copy",
+                    FileAction::Permissions(_) => "permissions",
                 };
                 format!("op=dataset.{action} dataset={}", known(&work.dataset.name))
             }
@@ -410,4 +583,42 @@ pub async fn call<T: Operation>(
     tokio::time::timeout(request.client_timeout(), work)
         .await
         .unwrap_or(Err(Unreachable::NoAnswer))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_name_that_could_forge_a_log_line_is_left_out() {
+        let logged = |whose: &str| {
+            let body = format!(
+                r#"{{"version":7,"op":{{"self_tests":{{"test":"long","whose":{whose},"time":null,"disks":[],"files":["absent","absent"],"last":true}}}}}}"#
+            );
+            describe(&Incoming::decode(body.as_bytes()).ok().unwrap())
+        };
+        let rest = " test=long wanted=off";
+        for (whose, shown) in [
+            (r#"{"pool":"tank"}"#, "pool=tank"),
+            (r#"{"pool":"tank\nroot"}"#, "pool=?"),
+            (r#"{"former":"ata-X"}"#, "disk=ata-X"),
+            (r#"{"former":"ata\nX"}"#, "pool=?"),
+        ] {
+            assert_eq!(
+                logged(whose),
+                format!("op=schedules.self_tests {shown}{rest}")
+            );
+        }
+        let timer = |pool: &str| {
+            let timer = r#"{"enabled":false,"active":false,"load":"loaded","when":"","files":[]}"#;
+            let body = format!(
+                r#"{{"version":7,"op":{{"timer":{{"job":"scrub","pool":"{pool}","wanted":"off","found":{{"guid":null,"weekly":{timer},"monthly":{timer},"own":"none","property":null,"cron":null,"cron_runs":false}}}}}}}}"#
+            );
+            describe(&Incoming::decode(body.as_bytes()).ok().unwrap())
+        };
+        for (pool, shown) in [("tank", "tank"), (r"a\nb", "?")] {
+            let line = format!("op=schedules.timer pool={shown} job=scrub wanted=off");
+            assert_eq!(timer(pool), line);
+        }
+    }
 }

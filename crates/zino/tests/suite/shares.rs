@@ -4,7 +4,7 @@ use crate::common::{ok, share_probe};
 use zino_core::dataset;
 use zino_core::query::{Query, Run, Runner};
 use zino_core::share::{
-    EXPORTS, Files, OWN_EXPORTS, Origin, Protocol, Servers, Share, State, observe,
+    EXPORTS, Files, OWN_EXPORTS, Origin, Protocol, Servers, Share, State, nfsd_runs, observe,
 };
 
 /// The guest while the servers ran, after changes past them, or with both stopped.
@@ -40,6 +40,9 @@ impl Runner for Guest {
             active: Ok(self.text("active")),
             own_shares: Ok(self.text("zino-samba")),
             smbd_runs: share_probe(&format!("{}-smbd", self.0))["exit"] == 0,
+            avahi_runs: false,
+            nfsd_runs: nfsd_runs(&self.text("nfsd")),
+            ..Files::default()
         }
     }
 }
@@ -75,7 +78,7 @@ fn facts<'s>(
 
 #[tokio::test]
 async fn every_source_of_the_guest_is_told_apart() {
-    use Origin::{Conflict, External, Managed, OpenZfs};
+    use Origin::{Conflict, Edited, External, Managed, OpenZfs};
     use Protocol::{Nfs, Smb};
     use State::{Active, Inactive, Unknown};
     let shares = shares("running").await;
@@ -102,7 +105,8 @@ async fn every_source_of_the_guest_is_told_apart() {
     let mut states: Vec<_> = both.iter().map(|(_, state, _)| *state).collect();
     states.sort_by_key(|state| *state == Inactive);
     assert_eq!(states, [Active, Inactive]);
-    assert_eq!(facts(Smb, "docs"), [(Managed, Active, Some("tank/docs"))]);
+    // Written by hand there.
+    assert_eq!(facts(Smb, "docs"), [(Edited, Active, Some("tank/docs"))]);
     assert_eq!(
         facts(Smb, "byhand"),
         [(External, Active, Some("tank/media"))]

@@ -21,6 +21,8 @@ ZINO = "/usr/local/bin/zino"
 MEDIA = Path("/mnt/media")
 CLEAN = {"LC_ALL": "C", "PATH": "/usr/sbin:/usr/bin:/sbin:/bin"}
 GRANT = "--datasets tank/media"
+SHARES = f"{GRANT} --shares"
+ACCOUNTS = f"{SHARES} --smb-users --accounts"
 POOLS = "zpool list -jp -o name,guid,health,size,allocated,free"
 
 
@@ -123,10 +125,12 @@ def write_all(fd, data):
 
 
 def prepare_storage():
-    if Path("/sys/module/zfs").exists():
-        sys.exit("The ZFS module loaded at boot, without the parameters below.")
+    # Ubuntu and Proxmox VE load the module at boot, so set the parameters while it runs.
+    run("modprobe zfs")
+    parameters = Path("/sys/module/zfs/parameters")
     # Keep little scrub I/O in flight so pause does not drain the test pool.
-    run("modprobe zfs zfs_scan_vdev_limit=1048576 zfs_vdev_scrub_max_active=1")
+    (parameters / "zfs_scan_vdev_limit").write_text("1048576\n")
+    (parameters / "zfs_vdev_scrub_max_active").write_text("1\n")
     # ZED skips its start condition while the module is not loaded at boot.
     run("systemctl restart zfs-zed.service")
     run("udevadm settle")
@@ -135,7 +139,6 @@ def prepare_storage():
     run(
         f"dmsetup create zino-tank --table '0 {sectors} delay /dev/vdb 0 0 /dev/vdb 0 10'"
     )
-    parameters = Path("/sys/module/zfs/parameters")
     (parameters / "zfs_trim_extent_bytes_max").write_text("131072\n")
     (parameters / "zfs_trim_queue_limit").write_text("1\n")
     run("zpool create -m none tank /dev/mapper/zino-tank")
@@ -160,7 +163,7 @@ def prepare_accounts():
     helper = f"{ZINO} helper"
     rule = Path("/etc/sudoers.d/zino-helper")
     rule.write_text(
-        f"alice ALL=(root) NOPASSWD: {helper}, {helper} --read-only, {helper} {GRANT}\n"
+        f"alice ALL=(root) NOPASSWD: {helper}, {helper} --read-only, {helper} {GRANT}, {helper} {SHARES}, {helper} {ACCOUNTS}\n"
     )
     rule.chmod(0o440)
     run("visudo -cq")
@@ -214,7 +217,11 @@ def restored_file():
     return {
         "copy": copy.read_text(),
         "race": (docs / "race").read_text(),
+        "dated": [path.name for path in docs.glob("remove-me (*)")],
         "copy_stat": facts(copy),
+        "shared": [
+            facts(docs / name).split(":")[2] for name in ("shared", "shared.restored")
+        ],
         "snapshot_stat": facts(docs / ".zfs/snapshot/recovery/remove-me"),
     }
 
@@ -264,18 +271,19 @@ class Drift:
 
     WRITE = re.compile(
         r"> [0-9.:-]+ (zpool (scrub|trim)( -[psc])? -- tank|zpool scrub -e -- worn"
-        r"|zfs (snapshot|set|inherit( -r)?|create .*|clone|rename|destroy( -r)?|rollback( -r)?"
+        r"|zfs (snapshot|set|inherit( -r)?|create( .*)?|clone|rename|destroy( -r)?|rollback( -r)?"
         r"|change-key .*|load-key( -L file:///proc/[0-9]+/fd/[0-9]+)?|unload-key) -- .*)"
     )
     PROPERTY = re.compile(
         r"[<>] tank/media(/[^\t]+)?\t"
         r"(compression|atime|recordsize|sync|quota|reservation|volsize|refreservation"
-        r"|acltype|canmount|mountpoint)\t.*"
+        r"|acltype|canmount|mountpoint|setuid|devices)\t.*"
         r"|> tank/media/private\tkeylocation\t.*"
+        r"|[<>] tank\torg.debian:periodic-(scrub|trim)\t.*"
     )
     FEATURE = re.compile(
-        r"< tank\tfeature@(livelist|encryption|large_blocks)\tenabled\tlocal"
-        r"|> tank\tfeature@(livelist|encryption|large_blocks)\tactive\tlocal"
+        r"< tank\tfeature@(livelist|encryption|large_blocks|physical_rewrite)\tenabled\tlocal"
+        r"|> tank\tfeature@(livelist|encryption|large_blocks|physical_rewrite)\tactive\tlocal"
     )
     # The last one follows the intent log, not a command.
     ACCOUNTING = re.compile(
@@ -285,8 +293,10 @@ class Drift:
     WATCHED = "/etc /home/alice /usr/local"
     MARKER = Path("/run/marker")
 
-    def __init__(self, writes_allowed):
+    def __init__(self, writes_allowed, own_files=()):
         self.writes_allowed = writes_allowed
+        # What the helper may replace below the watched directories.
+        self.own_files = own_files
         self.writes, self.properties, self.features = [], [], []
         self.unexpected, self.changed_files = [], []
         self.snapshot()
@@ -327,7 +337,8 @@ class Drift:
                 self.features.append(line)
             else:
                 self.unexpected.append(line)
-        if changed := self.newer_files(self.MARKER):
+        newer = self.newer_files(self.MARKER)
+        if changed := [f for f in newer if f.split(" ", 1)[1] not in self.own_files]:
             self.changed_files += changed
             # Name the unit that ran at that time; the guest is gone afterwards.
             self.changed_files += output(
@@ -355,8 +366,11 @@ class Lab:
     """
 
     SERVE = ""
+    # The account that runs `serve`.
+    USER = "alice"
     # Zino may change storage from the start. Exact changes are compared on the host.
     WRITES = True
+    OWN_FILES = ()
     SERVER_LOG = Path("/run/zino.log")
     HELPER_LOG = Path("/run/helper.log")
     KEY_TRACE = Path("/run/key-exec")
@@ -384,7 +398,7 @@ class Lab:
         prepare_storage()
         prepare_accounts()
         self.prepare()
-        self.drift = Drift(self.WRITES)
+        self.drift = Drift(self.WRITES, self.OWN_FILES)
         self.start()
         # Stand-in for an SSH tunnel: QEMU forwards host loopback to this port only.
         forwarder = subprocess.Popen(
@@ -406,7 +420,7 @@ class Lab:
     # setpriv execs Zino, so this process is the server itself and receives SIGTERM.
     # strace runs as root, attached from outside, to record Zino's network calls.
     def start_server(self):
-        command = as_user("alice", f"{ZINO} serve {self.SERVE} --port {self.port}")
+        command = as_user(self.USER, f"{ZINO} serve {self.SERVE} --port {self.port}")
         with self.SERVER_LOG.open("ab") as log:
             self.server = subprocess.Popen(
                 command, stdout=log, stderr=subprocess.STDOUT
@@ -436,11 +450,14 @@ class Lab:
 
     @property
     def socket(self):
-        return Path(f"/run/zino/{pwd.getpwnam('alice').pw_uid}.sock")
+        return Path(f"/run/zino/{pwd.getpwnam(self.USER).pw_uid}.sock")
 
-    # alice starts the helper through her narrow sudo rule, as an operator would.
+    # alice starts the helper through a narrow sudo rule, as an operator would.
+    def helper_command(self, options):
+        return as_user("alice", f"sudo -n {ZINO} helper {options}")
+
     def start_helper(self, options=""):
-        command = as_user("alice", f"sudo -n {ZINO} helper {options}")
+        command = self.helper_command(options)
         with self.HELPER_LOG.open("ab") as log:
             self.helper = subprocess.Popen(
                 command, stdout=log, stderr=subprocess.STDOUT
@@ -495,7 +512,23 @@ class Lab:
 
     # A new inventory reading needs the previous shared one to expire.
     SYNC = ("inventory", "change", "remove")
-    EXPIRE = (*SYNC, "deny", "allow", "empty", "file-setup", "hold-load")
+    EXPIRE = (
+        *SYNC,
+        "deny",
+        "allow",
+        "empty",
+        "file-setup",
+        "hold-load",
+        "lock-native",
+        "unmount-photos",
+        "family",
+        "unmount-family",
+        "family-gone",
+        "mount-photos",
+        "stop-smbd",
+        "edit",
+        "late",
+    )
 
     def answer_steps(self):
         known = self.step_names()

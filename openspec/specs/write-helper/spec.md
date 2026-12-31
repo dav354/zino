@@ -42,21 +42,26 @@ The helper SHALL accept only versioned, allowlisted operations, validate the tar
 #### Scenario: Read-only helper
 
 - **WHEN** the helper was started with `--read-only`
-- **THEN** it answers `hello` and disk readings, and refuses every operation that changes something
+- **THEN** it answers `hello` and the readings of disks and shares, and refuses every operation that changes something
 
 ### Requirement: Explicit dataset write scope
 
-The helper SHALL allow dataset operations only for an explicitly selected existing dataset and its descendants. It SHALL bind that scope to the startup name, pool GUID and dataset GUID and independently revalidate the scope, target identities and native preconditions before each write.
+The helper SHALL allow dataset operations only for an explicitly selected existing dataset and its descendants. It SHALL bind that scope to the granted name and to the pool GUID and dataset GUID that it finds first, never to another dataset later, and independently revalidate the scope, target identities and native preconditions before each write.
 
 #### Scenario: Existing sudo rule
 
 - **WHEN** the operator can invoke only `zino helper` and `zino helper --read-only` through sudo
 - **THEN** neither command accepts a dataset write even from the authorized UID, and the original maintenance permissions are unchanged
 
-#### Scenario: Missing or invalid scope
+#### Scenario: Missing scope
 
-- **WHEN** `--datasets` names a missing, invalid or ambiguous root, or its identity cannot be read
-- **THEN** the helper refuses startup without serving a broader grant
+- **WHEN** `--datasets` names a missing root, or its identity cannot be read
+- **THEN** the helper names it, serves everything else without a broader grant, and accepts changes there once the root is readable, without a restart
+
+#### Scenario: Invalid name
+
+- **WHEN** `--datasets` names no possible filesystem or volume
+- **THEN** the helper exits with status 2 and serves nothing
 
 #### Scenario: Exact component boundary
 
@@ -78,6 +83,39 @@ The helper SHALL allow dataset operations only for an explicitly selected existi
 - **WHEN** an operator applies a pending dataset plan after the helper restarts read-only, without dataset access or with another scope
 - **THEN** the plan cannot run, even if the dataset still exists
 
+### Requirement: Grants for shares and SMB accounts
+
+The helper SHALL change shares only with `--shares` and SMB accounts only with `--smb-users`. Neither SHALL be implied by another option. [ADR 0033](../../../docs/decisions/0033-share-grants-and-smb-passwords.md) lists what each allows.
+
+#### Scenario: Helper without a share grant
+
+- **WHEN** a helper runs with only `--datasets tank/media`
+- **THEN** it refuses share and SMB account requests, also from a client that bypasses `serve`
+
+#### Scenario: Dataset outside the grant
+
+- **WHEN** a request shares a filesystem outside the dataset grant
+- **THEN** the helper refuses it and leaves both owned files unchanged
+
+#### Scenario: Shares grant without datasets
+
+- **WHEN** the helper starts with `--shares` but without `--datasets`
+- **THEN** it refuses to start and explains why
+
+### Requirement: Grant for accounts
+
+The helper SHALL change accounts and groups only with `--accounts`. File permissions SHALL need `--shares` and a filesystem inside the dataset grant.
+
+#### Scenario: Helper without the account grant
+
+- **WHEN** a helper runs without `--accounts`
+- **THEN** it refuses every account and group request
+
+#### Scenario: Filesystem outside the grant
+
+- **WHEN** a request changes permissions of a filesystem outside the dataset grant
+- **THEN** the helper refuses it and changes nothing
+
 ### Requirement: Native writes run to completion
 
 The helper SHALL never terminate a native write it started, SHALL run at most one write at a time and SHALL refuse another write while one runs instead of queueing it. It SHALL keep answering read requests during a write.
@@ -91,6 +129,11 @@ The helper SHALL never terminate a native write it started, SHALL run at most on
 
 - **WHEN** the helper is stopped with Ctrl-C, SIGTERM or SIGKILL during a write and started again
 - **THEN** the native command completes, and further writes are refused as busy until it ends
+
+#### Scenario: Helper stops during a change with several steps
+
+- **WHEN** the helper is stopped with Ctrl-C or SIGTERM after it replaced a file and before the server took it
+- **THEN** it accepts no further request, finishes the change or brings the former file back, and ends after at most 60 seconds
 
 #### Scenario: Second write during a write
 

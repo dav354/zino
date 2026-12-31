@@ -1,4 +1,5 @@
 use super::*;
+use crate::Peer;
 use std::fs::Permissions;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use zino_core::change::Target;
@@ -35,9 +36,16 @@ fn begun(dir: &Dir) -> (Jobs, Running) {
     let work = FileWork {
         dataset,
         action: FileAction::Rewrite,
+        copy_from: None,
         physical: false,
     };
-    jobs.begin(work, grant, 1000).unwrap();
+    let peer = Peer {
+        uid: 1000,
+        gid: 1000,
+        groups: None,
+    };
+    let caller = Caller::new(None, &peer, &|| true);
+    jobs.begin(work, grant, &caller).unwrap();
     (jobs, started.try_recv().unwrap())
 }
 
@@ -57,6 +65,22 @@ fn a_record_that_does_not_fit_is_not_written() {
         io::ErrorKind::InvalidData
     );
     assert_eq!(jobs.last().unwrap().work.dataset.name.len(), full);
+}
+
+#[test]
+fn a_record_tells_how_many_files_changed() {
+    let dir = Dir::new("progress");
+    let (jobs, running) = begun(&dir);
+    let counted = || jobs.last().map(|job| (job.changed, job.failed));
+    assert_eq!(counted(), Some((0, 0)));
+    running.progress.changed.store(5, Ordering::Relaxed);
+    running.progress.failed.store(2, Ordering::Relaxed);
+    running.save().unwrap();
+    assert_eq!(counted(), Some((5, 2)));
+
+    // The thread ends also when the helper drops the job.
+    drop(EndsWith(running.progress.clone()));
+    assert!(running.progress.stop.load(Ordering::Relaxed));
 }
 
 #[tokio::test]
@@ -126,4 +150,21 @@ fn how_a_command_ended_decides_the_reason() {
         let found = outcome(command, &Ended { code, output });
         assert_eq!(found, expected, "{command:?} {code:?} {output}");
     }
+}
+
+#[tokio::test]
+async fn permissions_change_only_in_a_mounted_dataset() {
+    let dir = Dir::new("permissions");
+    let (_jobs, running) = begun(&dir);
+    let place = Mounted {
+        dataset: "tank/media".into(),
+        at: dir.0.to_str().unwrap().into(),
+    };
+    let top = zino_core::acl::Permissions::plain(zino_core::change::Owner {
+        uid: 1000,
+        gid: 1000,
+        mode: 0o750,
+    });
+    let result = change_permissions(top, &place, &running).await;
+    assert_eq!(result, Err(Reason::UnsafeFile));
 }

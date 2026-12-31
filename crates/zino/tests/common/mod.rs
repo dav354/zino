@@ -1,9 +1,16 @@
 //! Fixtures and fakes for every test binary.
 
+pub mod exports;
 pub mod helper;
 pub mod lab;
+pub mod module;
 pub mod nas;
+pub mod people;
 pub mod router;
+pub mod samba;
+pub mod selftests;
+pub mod snapshots;
+pub mod timers;
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Mutex;
@@ -68,7 +75,11 @@ pub struct Recorder {
     pub replies: HashMap<Query, Run>,
     /// Replies swapped in after the recorder is shared, e.g. between two page loads.
     later: Mutex<HashMap<Query, Run>>,
+    /// Queries that end only with their time limit, as with a disk that does not answer.
+    pub hanging: Mutex<Vec<Query>>,
     calls: Mutex<Vec<Query>>,
+    /// The dataset that this host runs from.
+    pub root: Option<String>,
 }
 
 impl Recorder {
@@ -76,7 +87,9 @@ impl Recorder {
         Self {
             replies: HashMap::from([(Query::PoolList, list), (Query::PoolStatus, status)]),
             later: Mutex::new(HashMap::new()),
+            hanging: Mutex::new(Vec::new()),
             calls: Mutex::new(Vec::new()),
+            root: None,
         }
     }
 
@@ -138,6 +151,10 @@ pub fn change(runner: &mut Recorder, query: Query, edit: impl FnOnce(&mut serde_
 impl Runner for Recorder {
     async fn run(&self, query: Query) -> Run {
         self.calls.lock().unwrap().push(query.clone());
+        if self.hanging.lock().unwrap().contains(&query) {
+            tokio::time::sleep(zino_system::host::TIMEOUT).await;
+            return Run::Error(zino_core::zpool::ReadError::TimedOut);
+        }
         // Unscripted queries behave like a host without that tool.
         let missing = Run::Error(match query {
             // The captures come from OpenZFS 2.3.9, which has none.
@@ -150,10 +167,21 @@ impl Runner for Recorder {
         };
         let found = scripted(&query).or_else(|| match &query {
             Query::Dataset(name) => Some(only(scripted(&Query::DatasetList)?, name)),
-            Query::SettableOf(name) => Some(only(scripted(&Query::Settable)?, name)),
+            Query::SettableOf(name) | Query::AllProperties(name) => {
+                Some(only(scripted(&Query::Settable)?, name))
+            }
             _ => None,
         });
         found.unwrap_or(missing)
+    }
+
+    fn root_dataset(&self) -> Option<String> {
+        self.root.clone()
+    }
+
+    /// No NFS server, so nothing in its files.
+    async fn share_files(&self) -> zino_core::share::Files {
+        exports::Exports::new(&[]).files
     }
 }
 

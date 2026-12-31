@@ -44,6 +44,49 @@ The explorer SHALL create a filesystem or volume below a granted filesystem thro
 - **WHEN** the name is taken, contains an invalid component or option prefix, lies outside the grant or below a volume
 - **THEN** no plan is issued
 
+### Requirement: Choose the mountpoint
+
+Zino SHALL let the operator choose the mountpoint of a granted filesystem and SHALL refuse any path whose use could hide data or directories of the system. Only a mounted filesystem SHALL move, and inheriting again SHALL pass the same checks.
+
+#### Scenario: A free path
+
+- **WHEN** the operator chooses a missing path below directories that belong to root and only root can write to
+- **THEN** the filesystem is mounted there and the page shows the new path
+
+#### Scenario: A path in use
+
+- **WHEN** the path is a directory with contents, a symlink, or in a directory of the system, belongs to another dataset or lies below a directory that someone other than root can change
+- **THEN** the helper refuses it before anything changes
+
+#### Scenario: A shared filesystem
+
+- **WHEN** Zino shares the filesystem or a child that would move along
+- **THEN** the change is refused and names that share
+
+#### Scenario: Children
+
+- **WHEN** other filesystems inherit the mountpoint
+- **THEN** the review lists where each of them moves
+
+#### Scenario: A busy filesystem
+
+- **WHEN** a program uses the filesystem or one that would move along
+- **THEN** nothing moves and the page names the filesystem
+
+### Requirement: Shares follow their dataset
+
+Zino SHALL bring back native shares of a filesystem that it unlocks and keep managed shares from pointing nowhere.
+
+#### Scenario: Unlock a shared filesystem
+
+- **WHEN** the operator unlocks a filesystem with `sharenfs` set
+- **THEN** the review lists `zfs share`, and the export is active afterwards
+
+#### Scenario: Destroy a shared filesystem
+
+- **WHEN** a filesystem or one of its descendants has a managed share
+- **THEN** the review refuses to destroy it, names the shared filesystem and links to the shares
+
 ### Requirement: Protect replication bookmarks
 
 The explorer and helper SHALL refuse dataset destruction or rollback if the operation would remove a bookmark or if they cannot determine which bookmarks are at risk.
@@ -110,6 +153,11 @@ The explorer SHALL show the changes between two snapshots of a dataset or betwee
 - **WHEN** a test file was deleted after `tank/media/docs@daily` and the operator restores it as `report.restored`
 - **THEN** the new file has the same contents, owner, group, mode and modification time as in the snapshot, and the result reports the verified size
 
+#### Scenario: Restore a file with an ACL
+
+- **WHEN** a file in a snapshot has an access ACL
+- **THEN** the restored file has none, the review shows its new mode, and that mode allows the group and others only what the mask and every named entry allow as well, so that nobody gets more than before
+
 #### Scenario: Unsafe restore
 
 - **WHEN** the source is a symlink, a directory, crosses a mount, exceeds the size limit, has setuid or setgid bits, or the target name exists
@@ -138,6 +186,21 @@ The explorer SHALL create passphrase-encrypted filesystems and load, unload and 
 
 - **WHEN** the operator unloads the key of an unused encryption root and later loads it with the passphrase
 - **THEN** the filesystem is unmounted and locked in between, and mounted again afterwards
+
+#### Scenario: Load a key that several filesystems use
+
+- **WHEN** the operator loads the key of an encryption root whose descendants or clones use it too
+- **THEN** the review lists what is mounted where and what stays unmounted and why, and the helper mounts those with `canmount=on` and a mountpoint outside the directories of the system, each checked again before its mount and a filesystem before those inside it
+
+#### Scenario: A mount fails after the key is loaded
+
+- **WHEN** one of these filesystems cannot be mounted, was replaced meanwhile or the grant changed
+- **THEN** nothing further is mounted, and the result names every filesystem that is left
+
+#### Scenario: Unload a key in use
+
+- **WHEN** other mounted filesystems use the key or lie inside the filesystem that would be unmounted
+- **THEN** no plan is issued, and the refusal names the command that unmounts each of them, innermost first
 
 #### Scenario: Filesystem that does not mount
 

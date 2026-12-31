@@ -1,0 +1,13 @@
+# Written by Zino. It does not touch this file after a change by hand.
+[Unit]
+Description=Monthly long self-test of disk %I
+Documentation=man:smartctl(8)
+
+[Timer]
+# Not on the first, when monthly scrubs start.
+OnCalendar=*-*-15
+RandomizedDelaySec=6h
+Persistent=true
+
+[Install]
+WantedBy=timers.target

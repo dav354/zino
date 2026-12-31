@@ -1,9 +1,11 @@
 //! Decode filesystem, volume and snapshot observations keyed by full native name.
 
 pub mod compare;
+mod contents;
 mod lifecycle;
 pub mod restore;
 pub use compare::{Compare, Comparison, Entry as ComparisonEntry};
+pub use contents::Contents;
 pub(crate) use lifecycle::{bookmarks, snapshot_state};
 pub use restore::{FileFacts, RestoreInput, RestoreNames, RestorePlan, RestoreReview};
 
@@ -25,6 +27,19 @@ pub struct Dataset {
     pub referenced_bytes: u64,
     #[serde(flatten)]
     pub kind: DatasetKind,
+}
+
+impl Dataset {
+    /// Where the filesystem is mounted. `legacy` hides that.
+    pub fn mounted_at(&self) -> Option<&str> {
+        match &self.kind {
+            DatasetKind::Filesystem {
+                mounted: true,
+                mountpoint,
+            } => Some(mountpoint.value.as_str()).filter(|path| path.starts_with('/')),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -194,11 +209,21 @@ pub struct Sharing {
     pub smb: String,
     /// Whether it can be mounted at all, which `canmount=off` rules out.
     pub mountable: bool,
+    /// `setuid` or `devices` is on, so that files of clients can carry rights on this host.
+    pub programs: bool,
+    /// Both are off here and not only above. A mounted child follows its parent only after it
+    /// was mounted again.
+    pub protected: bool,
 }
 
 pub fn sharing(capture: Capture<'_>) -> Result<BTreeMap<String, Sharing>, ReadError> {
     decode(capture, "zfs get", |record, _| {
+        let on = |key| Ok(record.value(key)? != "off");
+        let local = |key| Ok(record.text(key)?.source == Source::Local);
+        let programs = on("setuid")? || on("devices")?;
         Ok(Sharing {
+            programs,
+            protected: !programs && local("setuid")? && local("devices")?,
             nfs: record.value("sharenfs")?.into(),
             smb: record.value("sharesmb")?.into(),
             mountable: record.value("canmount")? != "off",
@@ -206,7 +231,32 @@ pub fn sharing(capture: Capture<'_>) -> Result<BTreeMap<String, Sharing>, ReadEr
     })
 }
 
+/// The filesystems in which ACLs would begin to count with `acltype=posix` on `dataset`.
+/// Empty if it is set already.
+pub fn without_acls(capture: Capture<'_>, dataset: &str) -> Result<Vec<String>, ReadError> {
+    let types = decode(capture, "zfs get", |record, _| {
+        record.property("acltype", record.value("acltype")? == "posix")
+    })?;
+    let own = types.get(dataset).ok_or(ReadError::InconsistentIdentity)?;
+    if own.value {
+        return Ok(Vec::new());
+    }
+    let inherits = |name: &str, source: &Source| match source {
+        _ if name == dataset => true,
+        Source::Default => true,
+        // From the dataset or from above it, not from a filesystem in between.
+        Source::Inherited(from) => crate::change::in_subtree(dataset, from),
+        _ => false,
+    };
+    let changed = types.into_iter().filter(|(name, acls)| {
+        !acls.value && crate::change::in_subtree(name, dataset) && inherits(name, &acls.source)
+    });
+    Ok(changed.map(|(name, _)| name).collect())
+}
+
 pub type Snapshots = BTreeMap<String, SystemTime>;
+/// The same with the bytes that only each one holds, if they are known.
+pub type SizedSnapshots = BTreeMap<String, (SystemTime, Option<u64>)>;
 
 pub fn valid_name(name: &str) -> bool {
     let mut parts = name.split('/');
@@ -286,6 +336,16 @@ pub fn snapshots(
     root: &str,
     recursive: bool,
 ) -> Result<Snapshots, ReadError> {
+    let sized = sized_snapshots(capture, root, recursive)?;
+    let times = sized.into_iter().map(|(name, (time, _))| (name, time));
+    Ok(times.collect())
+}
+
+fn sized_snapshots(
+    capture: Capture<'_>,
+    root: &str,
+    recursive: bool,
+) -> Result<SizedSnapshots, ReadError> {
     decode(capture, "zfs list", |record, _| {
         let parent = record.snapshot_name()?.dataset;
         if !(parent.0 == root || recursive && parent.within(root)) {
@@ -296,8 +356,23 @@ pub fn snapshots(
         if seconds > 253_402_300_799 {
             return Err(ReadError::InvalidOutput);
         }
-        Ok(UNIX_EPOCH + Duration::from_secs(seconds))
+        let used = record.value("used").and_then(decimal).ok();
+        Ok((UNIX_EPOCH + Duration::from_secs(seconds), used))
     })
+}
+
+/// The same in seconds since the epoch.
+pub(crate) fn snapshot_times(
+    capture: Capture<'_>,
+    root: &str,
+    recursive: bool,
+) -> Result<BTreeMap<String, u64>, ReadError> {
+    let seconds = |at: SystemTime| at.duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
+    let all = snapshots(capture, root, recursive)?;
+    Ok(all
+        .into_iter()
+        .map(|(name, at)| (name, seconds(at)))
+        .collect())
 }
 
 pub fn snapshot_guids(
@@ -332,7 +407,7 @@ pub async fn observe_snapshots(
     runner: &impl Runner,
     listed: &Result<BTreeMap<String, Dataset>, ReadError>,
     selection: &str,
-) -> Result<Snapshots, ReadError> {
+) -> Result<SizedSnapshots, ReadError> {
     let (name, dataset) = listed
         .as_ref()
         .map_err(|e| *e)?
@@ -340,7 +415,7 @@ pub async fn observe_snapshots(
         .filter(|(name, _)| valid_name(name))
         .ok_or(ReadError::InconsistentIdentity)?;
     let result = runner.run(Query::Snapshots(name.clone())).await;
-    let rows = snapshots(result.capture(), name, false)?;
+    let rows = sized_snapshots(result.capture(), name, false)?;
     // A snapshot GUID does not identify its parent, which may have been replaced.
     let current = find(|query| runner.run(query), name).await?;
     if current.map(|d| d.guid) != Some(dataset.guid) {
@@ -609,6 +684,17 @@ pub(crate) fn origin(capture: Capture<'_>, name: &str, guid: u64) -> Result<Stri
         Ok(record.value("origin")?.to_owned())
     })?;
     origins.remove(name).ok_or(ReadError::InvalidOutput)
+}
+
+/// The filesystems mounted below `path`.
+pub fn mounted_below<'a>(datasets: &'a BTreeMap<String, Dataset>, path: &str) -> Vec<&'a str> {
+    let above = path.trim_end_matches('/');
+    let below = |dataset: &Dataset| {
+        let rest = dataset.mounted_at().and_then(|at| at.strip_prefix(above));
+        rest.is_some_and(|rest| rest.len() > 1 && rest.starts_with('/'))
+    };
+    let found = datasets.iter().filter(|(_, dataset)| below(dataset));
+    found.map(|(name, _)| name.as_str()).collect()
 }
 
 pub fn volume_block_size(capture: Capture<'_>, name: &str, guid: u64) -> Result<u64, ReadError> {

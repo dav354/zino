@@ -8,12 +8,12 @@ How the explorer identifies scrubs, resilvers, RAIDZ expansions and TRIM from na
 
 ### Requirement: Recognize native work from host state
 
-The explorer SHALL derive scrub, resilver and TRIM tasks from unprivileged native status with kind, pool, state, origin, start time and exact progress. It SHALL report an unknown actor rather than infer one.
+The explorer SHALL derive scrub, resilver and TRIM tasks from unprivileged native status with kind, pool, state, origin, start time and exact progress. It SHALL name no actor rather than infer one.
 
 #### Scenario: Scrub started over SSH
 
 - **WHEN** an administrator starts a scrub over SSH while `serve` runs
-- **THEN** a running scrub task for that pool appears with origin external, actor unknown and progress matching native status in bytes
+- **THEN** a running scrub task for that pool appears with origin external, no actor and progress matching native status in bytes
 
 #### Scenario: Paused and resumed scrub
 
@@ -24,6 +24,11 @@ The explorer SHALL derive scrub, resilver and TRIM tasks from unprivileged nativ
 
 - **WHEN** `zfs-scrub@tank.service` starts a scrub, is stopped and started again
 - **THEN** the task names the unit as its origin while the unit is active and remains one task with the same ID across both invocations
+
+#### Scenario: Unit ended before the server looked
+
+- **WHEN** `serve` first sees a scrub that began while the journal shows `zfs-scrub@tank.service` as just started
+- **THEN** the task names the unit, and without access to the journal its origin stays external
 
 #### Scenario: TRIM across several devices
 

@@ -1,0 +1,20 @@
+#!/usr/bin/make -f
+# Packs what build.sh has collected; nothing is compiled here.
+
+%:
+	dh $@
+
+# The account must exist before the services start.
+execute_before_dh_installsystemd:
+	dh_installsysusers
+
+# An update never lets go of the port (ADR 0050). Only the helper stops before its files change, so
+# that no new job starts in between. Removal scripts run in reverse order, so the socket stops first.
+override_dh_installsystemd:
+	dh_installsystemd --no-restart-after-upgrade --name=zino-helper
+	dh_installsystemd zino.service
+	dh_installsystemd --no-restart-after-upgrade --no-stop-on-upgrade zino.socket
+
+# No second package with symbols.
+override_dh_strip:
+	dh_strip --no-automatic-dbgsym

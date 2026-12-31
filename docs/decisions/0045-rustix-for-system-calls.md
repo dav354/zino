@@ -10,7 +10,7 @@ With `libc`, every system call is an `unsafe` block with its own pointers, sizes
 
 Use `rustix` for system calls that the standard library lacks. Its functions are safe, take borrowed descriptors and typed flags, and return the error. Enable only the features in use.
 
-Keep `libc` for what `rustix` does not cover: `SO_PEERGROUPS`, `getpwuid_r`, the C allocator for PAM replies, and constants that the standard library takes as plain integers. Linux-PAM stays as in [ADR 0014](0014-pam-binding.md).
+Keep `libc` for what `rustix` does not cover: `SO_PEERGROUPS`, `getpwuid_r` and the other lookups of accounts and groups, the C allocator for PAM replies, `fcntl` on the descriptor number that systemd passes, and constants that the standard library takes as plain integers. Linux-PAM stays as in [ADR 0014](0014-pam-binding.md).
 
 `rustix` has no `setfsuid`. The write check of [ADR 0025](0025-file-access-in-snapshots.md) therefore sets the effective IDs of its scoped thread, and the file-system IDs follow. The `rustix` functions change only the calling thread. The real and saved IDs stay root's, so the peer cannot signal the thread. Different real and effective IDs also matter for `accessat`: without `faccessat2` it would otherwise check the real IDs, which are root's. Now it fails, and the check refuses.
 
