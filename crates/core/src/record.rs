@@ -17,6 +17,8 @@ pub struct Change {
     pub person: Option<String>,
     /// `done` or the code of the refusal.
     pub result: String,
+    /// What the native command said that failed (ADR 0058).
+    pub error: Option<String>,
 }
 
 impl Change {
@@ -29,6 +31,7 @@ impl Change {
         ];
         let person = self.person.iter().map(|name| ("ZINO_PERSON", name.clone()));
         fields.extend(person);
+        fields.extend(self.error.iter().map(|text| ("ZINO_ERROR", text.clone())));
         // journald keeps every value of a field that comes more than once.
         let objects = self.objects.iter().take(MOST_OBJECTS);
         fields.extend(objects.map(|name| ("ZINO_OBJECT", name.clone())));
@@ -60,11 +63,16 @@ mod tests {
             op: "share.samba".into(),
             objects: (0..20).map(|n| format!("share{n}")).collect(),
             person: Some("ada".into()),
-            result: "done".into(),
+            result: "command_failed".into(),
+            error: Some("cannot open\nno such pool".into()),
         };
         let fields = change.fields();
         let all = |name| fields.iter().filter(move |(field, _)| *field == name);
         assert_eq!(all("ZINO_OBJECT").count(), MOST_OBJECTS);
+        assert_eq!(
+            all("ZINO_ERROR").next().unwrap().1,
+            "cannot open\nno such pool"
+        );
         assert_eq!(all("ZINO_PERSON").next().unwrap().1, "ada");
         let nobody = Change {
             person: None,

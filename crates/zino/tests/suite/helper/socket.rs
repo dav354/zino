@@ -118,3 +118,25 @@ async fn an_answer_above_the_limit_is_not_sent() {
         assert_eq!(!log.ends_with("reply=undelivered"), delivered, "{log}");
     }
 }
+
+#[tokio::test]
+async fn the_history_quotes_a_command_that_failed() {
+    let mut root = Fake::new(&["scrub-running"]);
+    root.command = Run::Error(ReadError::CommandFailed);
+    let root = root.saying("cannot scrub\npool is suspended");
+    let scratch = Scratch::new();
+    let listen = scratch.listen(own_uid());
+    let (mut client, server) = tokio::net::UnixStream::pair().unwrap();
+    let request = Request::apply(Op::ScrubStop, "tank", observed("scrub-running"));
+    let mut body = line(&request);
+    body.push(b'\n');
+    tokio::io::AsyncWriteExt::write_all(&mut client, &body)
+        .await
+        .unwrap();
+    let entry = helper::answer(&root, &listen, server).await.unwrap();
+    // The line of the log stays one line.
+    assert!(!entry.contains("suspended"), "{entry}");
+    let change = entry.change.unwrap();
+    assert_eq!(change.objects, ["tank"]);
+    assert_eq!(change.error.unwrap(), "cannot scrub\npool is suspended");
+}

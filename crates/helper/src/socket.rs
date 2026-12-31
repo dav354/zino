@@ -100,6 +100,7 @@ impl Entry {
         dataset: &str,
         person: Option<String>,
         result: String,
+        error: Option<String>,
         line: String,
     ) -> Self {
         let change = Change {
@@ -107,6 +108,7 @@ impl Entry {
             objects: vec![dataset.to_owned()],
             person,
             result,
+            error,
         };
         Self {
             line,
@@ -338,6 +340,7 @@ async fn respond(
                     objects: objects(&request),
                     person: request.person().map(str::to_owned),
                     result: String::new(),
+                    error: None,
                 });
             }
             if let Some(name) = request.person() {
@@ -374,9 +377,16 @@ async fn respond(
             listen.operator
         ),
         change: change.map(|change| {
-            let mut change = Change { result, ..change };
+            let error = response.native.as_ref().map(NativeText::text);
+            let mut change = Change {
+                result,
+                error,
+                ..change
+            };
             if unproven && response.reason.is_some() {
                 change.objects.clear();
+                // It can repeat the name.
+                change.error = None;
             }
             change
         }),

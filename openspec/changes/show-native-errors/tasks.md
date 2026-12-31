@@ -5,7 +5,7 @@ One pull request per section.
 ## 1. Build
 
 - [x] 1.1 The file, the limit and the list of commands with a secret.
-- [ ] 1.2 The text in result, task and history.
+- [x] 1.2 The text in result, task and history.
 
 ## 2. Finish
 

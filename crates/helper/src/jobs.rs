@@ -352,6 +352,7 @@ pub(super) async fn work(root: &impl Root, lock: &WriteLock, mut running: Runnin
             (JobResult::Failed(reason), reason.code(), native)
         }
     };
+    let error = native.as_ref().map(NativeText::text);
     running.end(result, native);
     let name = &running.job.work.dataset.name;
     let person = running.job.person.as_deref().map(printable);
@@ -360,6 +361,7 @@ pub(super) async fn work(root: &impl Root, lock: &WriteLock, mut running: Runnin
         name,
         running.job.person.clone(),
         code.clone(),
+        error,
         format!("job dataset={name} result={code}{person}"),
     )
 }

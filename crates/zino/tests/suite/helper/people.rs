@@ -186,35 +186,43 @@ async fn a_request_past_serve_gets_no_way_to_root() {
     assert_eq!(answer.reason, Some(Reason::Unverified));
 }
 
-#[tokio::test]
-async fn the_history_names_an_account_only_after_the_change() {
-    let root = people();
+/// The entry for the history after creating the account `eve`.
+async fn recorded(root: &Fake) -> zino_core::record::Change {
     let scratch = Scratch::new();
     let listen = Listen {
         grants: allowed(),
         ..scratch.listen(own_uid())
     };
+    let (mut ours, theirs) = tokio::net::UnixStream::pair().unwrap();
     let create = plan(PeopleAction::CreateAccount, "eve", None);
-    for (result, objects) in [
-        ("done", &["eve"][..]),
-        // It exists by now. A name that is refused may be a password in the wrong field.
-        ("exists", &[]),
-    ] {
-        let (mut ours, theirs) = tokio::net::UnixStream::pair().unwrap();
-        let mut request = zino_helper::ShareRequest::new(op(&create));
-        request.person = Some("ada".into());
-        let mut body = serde_json::to_vec(&request).unwrap();
-        body.push(b'\n');
-        tokio::io::AsyncWriteExt::write_all(&mut ours, &body)
-            .await
-            .unwrap();
-        let entry = helper::answer(&root, &listen, theirs).await.unwrap();
-        let change = entry.change.unwrap();
-        assert_eq!(change.op, "share.people");
-        assert_eq!(change.person.as_deref(), Some("ada"));
-        assert_eq!(
-            (change.result.as_str(), change.objects),
-            (result, objects.iter().map(|s| (*s).to_owned()).collect())
-        );
+    let mut request = zino_helper::ShareRequest::new(op(&create));
+    request.person = Some("ada".into());
+    let mut body = serde_json::to_vec(&request).unwrap();
+    body.push(b'\n');
+    tokio::io::AsyncWriteExt::write_all(&mut ours, &body)
+        .await
+        .unwrap();
+    let entry = helper::answer(root, &listen, theirs).await.unwrap();
+    entry.change.unwrap()
+}
+
+#[tokio::test]
+async fn the_history_names_an_account_only_after_the_change() {
+    let root = people();
+    let done = recorded(&root).await;
+    assert_eq!(
+        (done.op.as_str(), done.result.as_str()),
+        ("share.people", "done")
+    );
+    assert_eq!(done.person.as_deref(), Some("ada"));
+    assert_eq!(done.objects, ["eve"]);
+    // A name that is refused may be a password in the wrong field, also in the words of a command.
+    let failing = people()
+        .failing()
+        .saying("useradd: invalid user name 'eve'");
+    for (root, result) in [(root, "exists"), (failing, "command_failed")] {
+        let refused = recorded(&root).await;
+        assert_eq!(refused.result, result);
+        assert_eq!((refused.objects, refused.error), (vec![], None));
     }
 }
