@@ -137,7 +137,7 @@ Exercise concurrency, full filesystem, unavailable remote, missing mount, lost p
 
 ## Decision index
 
-A missing number was merged into another record: 0020 into 0037, 0027 into 0045, 0028 and 0029 into 0022, 0035 into 0030, 0038 and 0040 into 0023. 0044 was never used. Git holds the old text.
+A missing number was merged into another record: 0020 into 0037, 0027 into 0045, 0028 and 0029 into 0022, 0035 into 0030, 0038 and 0040 into 0023, "Restart the host through the helper" (0054 on its branch, a number that now belongs to the notifications) into 0056. 0044 was never used. Git holds the old text.
 
 | ADR                                                            | Status   | Subject                                                 |
 | -------------------------------------------------------------- | -------- | ------------------------------------------------------- |
