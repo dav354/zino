@@ -41,17 +41,20 @@ pub struct Installed {
     pub host: Option<String>,
     /// Who runs the command.
     pub uid: u32,
+    /// Printed after a wrong option. In the log it only pushes out what matters.
+    pub usage: &'static str,
     /// The file with the options of the services, or why it could not be read.
     pub settings: Result<String, io::ErrorKind>,
 }
 
 impl Installed {
-    pub fn read() -> Self {
+    pub fn read(usage: &'static str) -> Self {
         let settings = std::fs::read_to_string(Path::new(SETTINGS));
         Self {
             about: About::read(),
             host: host::name(),
             uid: host::ids().0,
+            usage,
             settings: settings.map_err(|error| error.kind()),
         }
     }
@@ -222,7 +225,8 @@ pub async fn support(
     match log {
         Ok(lines) if lines.is_empty() => writeln!(out, "  Empty.")?,
         Ok(lines) => {
-            for (micros, line) in lines {
+            let usage = |line: &str| !line.is_empty() && installed.usage.lines().any(|l| l == line);
+            for (micros, line) in lines.iter().filter(|(_, line)| !usage(line)) {
                 let time = rfc3339(UNIX_EPOCH + Duration::from_micros(*micros));
                 writeln!(out, "  {time}  {}", names.text(line))?;
             }
@@ -343,6 +347,7 @@ fn settings(
     };
     for name in ["SERVE_OPTIONS", "HELPER_OPTIONS"] {
         let shown = match setting(text, name) {
+            Some("") => "none".into(),
             Some(value) => options(value, names),
             None => "not set".into(),
         };
@@ -431,6 +436,9 @@ fn datasets(out: &mut impl Write, host: &Host, names: &mut Redactor) -> io::Resu
         Ok(datasets) => datasets,
         Err(error) => return writeln!(out, "  Not read: {}", explain(*error)),
     };
+    if datasets.is_empty() {
+        writeln!(out, "  None.")?;
+    }
     for (pool, snapshots) in &host.snapshots {
         let own = |name: &str| name.split('/').next() == Some(pool);
         let (mut filesystems, mut volumes, mut unmounted) = (0, 0, 0);

@@ -24,6 +24,7 @@ fn installed() -> Installed {
         },
         host: Some("cellar".into()),
         uid: 1000,
+        usage: "Usage: zino serve\n       zino support",
         settings: Ok(SETTINGS.into()),
     }
 }
@@ -97,9 +98,11 @@ async fn the_report_names_nothing_and_still_says_what_is_wrong() {
         "Commands\n",
         "zpool status -j",
         "property=atime result=done\n",
+        "  zino: unknown option\n",
     ] {
         assert!(text.contains(wanted), "{wanted}");
     }
+    assert!(!text.contains("Usage:"), "the usage is no news");
     assert!(err.contains("Read it before you show"));
 }
 

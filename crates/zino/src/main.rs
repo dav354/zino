@@ -187,7 +187,14 @@ fn local(command: Command) -> ExitCode {
             Command::Tasks => cli::tasks(&OpenZfs, &mut out, &mut err).await,
             Command::Follow => cli::follow(&OpenZfs, &mut out, &mut err, stop()).await,
             Command::Support(contents) => {
-                support::support(OpenZfs, &Installed::read(), contents, &mut out, &mut err).await
+                support::support(
+                    OpenZfs,
+                    &Installed::read(USAGE),
+                    contents,
+                    &mut out,
+                    &mut err,
+                )
+                .await
             }
             Command::Plan(plan) => cli::plan(&OpenZfs, &plan, &mut out, &mut err).await,
             Command::Serve(_) | Command::Helper(_) | Command::Version | Command::Help => {

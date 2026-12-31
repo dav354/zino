@@ -246,6 +246,10 @@ pub(super) fn own_journal() -> Run {
         "zino: --datasets demo-media/photos/raw cannot be read. Everything else is served, and this too once it is there.",
         "zino: cannot listen on 192.168.7.20:8080: Address already in use",
         "zino: /srv/kim/diary is not usable",
+        "zino: unknown option",
+        "",
+        "Usage: zino serve",
+        "       zino support",
     ];
     journal((1_798_000_000_u64..).zip(lines).map(|(time, message)| {
         json!({
