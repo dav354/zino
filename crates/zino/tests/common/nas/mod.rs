@@ -41,6 +41,7 @@ use zino_core::schedule::selftest::{Host, UnitFile};
 use zino_core::schedule::snapshots::UNITS;
 use zino_core::schedule::timer::Own;
 use zino_core::share::{Files, NfsServer, OWN_NFS_CONF, Servers};
+use zino_core::upgrade;
 use zino_core::zpool::ReadError;
 use zino_helper::{
     self as helper, Before, FileCommand, FilesFailed, Found, Grants, Listen, Mounted, Peer, Places,
@@ -88,6 +89,8 @@ struct State {
     drives: bool,
     /// Whether one disk of `ids` no longer answers.
     dead: bool,
+    /// The features of `demo-media` that are disabled.
+    lacks: Vec<String>,
     /// Timers that `systemctl` switched on or off since the start.
     timers: BTreeMap<String, bool>,
     self_tests: SelfTests,
@@ -242,6 +245,10 @@ impl Runner for Nas {
             own_shares: Ok(own_shares),
             ..state.exports.files.clone()
         }
+    }
+
+    async fn features(&self) -> upgrade::Host {
+        self.state().host_features()
     }
 
     async fn permissions(&self, path: String) -> Result<Permissions, ReadError> {
@@ -779,6 +786,7 @@ impl Default for Nas {
             },
             drives: false,
             dead: false,
+            lacks: pools::LACKS.map(str::to_owned).into(),
             timers: BTreeMap::new(),
             self_tests: schedules::self_tests(),
             snapshots: Snapshots::default(),

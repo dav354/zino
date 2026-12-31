@@ -25,4 +25,5 @@ pub mod share;
 pub mod smart;
 pub mod support;
 pub mod task;
+pub mod upgrade;
 pub mod zpool;

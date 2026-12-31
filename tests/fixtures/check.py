@@ -25,6 +25,7 @@ from checks import (
     schedules,
     shares,
     tasks,
+    upgrade,
 )
 
 GUEST = HERE / "debian-13" / "openzfs-2.3.9"
@@ -156,6 +157,7 @@ def main():
         lifecycle.check_report(load("lifecycle.json", guest))
         parameters.check_report(load("parameters.json", guest))
         schedules.check_report(load("schedules.json", guest))
+        upgrade.check_report(load("upgrade.json", guest))
 
 
 if __name__ == "__main__":

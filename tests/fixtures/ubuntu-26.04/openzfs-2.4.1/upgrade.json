@@ -1,0 +1,535 @@
+{
+  "kernel": "7.0.0-48-generic",
+  "files": [
+    {
+      "path": "/usr/share/zfs/compatibility.d/compat-2018",
+      "text": "# Features supported by all Tier 1 platforms as of 2018\nasync_destroy\nbookmarks\nembedded_data\nempty_bpobj\nenabled_txg\nextensible_dataset\nfilesystem_limits\nhole_birth\nlarge_blocks\nlz4_compress\nspacemap_histogram\n"
+    },
+    {
+      "path": "/usr/share/zfs/compatibility.d/compat-2019",
+      "text": "# Features supported by all Tier 1 platforms as of 2019\nasync_destroy\nbookmarks\nembedded_data\nempty_bpobj\nenabled_txg\nextensible_dataset\nfilesystem_limits\nhole_birth\nlarge_blocks\nlz4_compress\nmulti_vdev_crash_dump\nsha512\nskein\nspacemap_histogram\n"
+    },
+    {
+      "path": "/usr/share/zfs/compatibility.d/compat-2020",
+      "text": "# Features supported by all Tier 1 platforms as of 2020\nasync_destroy\nbookmarks\nembedded_data\nempty_bpobj\nenabled_txg\nextensible_dataset\nfilesystem_limits\nhole_birth\nlarge_blocks\nlz4_compress\nmulti_vdev_crash_dump\nsha512\nskein\nspacemap_histogram\n"
+    },
+    {
+      "path": "/usr/share/zfs/compatibility.d/compat-2021",
+      "text": "# Features supported by all Tier 1 platforms as of 2021\nasync_destroy\nbookmarks\ndevice_removal\nembedded_data\nempty_bpobj\nenabled_txg\nextensible_dataset\nfilesystem_limits\nhole_birth\nlarge_blocks\nlz4_compress\nmulti_vdev_crash_dump\nobsolete_counts\nsha512\nskein\nspacemap_histogram\nspacemap_v2\nzpool_checkpoint\n"
+    },
+    {
+      "path": "/usr/share/zfs/compatibility.d/freebsd-11.0",
+      "text": "# Features supported by FreeBSD 11.0\nasync_destroy\nbookmarks\nembedded_data\nempty_bpobj\nenabled_txg\nextensible_dataset\nfilesystem_limits\nhole_birth\nlarge_blocks\nlz4_compress\nmulti_vdev_crash_dump\nsha512\nskein\nspacemap_histogram\n"
+    },
+    {
+      "path": "/usr/share/zfs/compatibility.d/freebsd-11.2",
+      "text": "# Features supported by FreeBSD 11.2\nasync_destroy\nbookmarks\ndevice_removal\nembedded_data\nempty_bpobj\nenabled_txg\nextensible_dataset\nfilesystem_limits\nhole_birth\nlarge_blocks\nlz4_compress\nmulti_vdev_crash_dump\nobsolete_counts\nsha512\nskein\nspacemap_histogram\nzpool_checkpoint\n"
+    },
+    {
+      "path": "/usr/share/zfs/compatibility.d/freebsd-11.3",
+      "text": "# Features supported by FreeBSD 11.3\nasync_destroy\nbookmarks\ndevice_removal\nembedded_data\nempty_bpobj\nenabled_txg\nextensible_dataset\nfilesystem_limits\nhole_birth\nlarge_blocks\nlz4_compress\nmulti_vdev_crash_dump\nobsolete_counts\nsha512\nskein\nspacemap_histogram\nspacemap_v2\nzpool_checkpoint\n"
+    },
+    {
+      "path": "/usr/share/zfs/compatibility.d/freenas-9.10.2",
+      "text": "# Features supported by FreeNAS 9.10.2\nasync_destroy\nbookmarks\nembedded_data\nempty_bpobj\nenabled_txg\nextensible_dataset\nfilesystem_limits\nhole_birth\nlarge_blocks\nlz4_compress\nmulti_vdev_crash_dump\nspacemap_histogram\n"
+    },
+    {
+      "path": "/usr/share/zfs/compatibility.d/grub2-2.06",
+      "text": "# Features which are supported by GRUB2 versions prior to v2.12.\n#\n# GRUB is not able to detect ZFS pool if snaphsot of top level boot pool\n# is created. This issue is observed with GRUB versions before v2.12 if\n# extensible_dataset feature is enabled on ZFS boot pool.\n#\n# This file lists all read-only comaptible features except\n# extensible_dataset and any other feature that depends on it.\n#\nallocation_classes\nasync_destroy\nblock_cloning\ndevice_rebuild\nembedded_data\nempty_bpobj\nenabled_txg\nhole_birth\nlog_spacemap\nlz4_compress\nresilver_defer\nspacemap_histogram\nspacemap_v2\nzpool_checkpoint\n"
+    },
+    {
+      "path": "/usr/share/zfs/compatibility.d/grub2-2.12",
+      "text": "# Features which are supported by GRUB2 versions from v2.12 onwards.\nallocation_classes\nasync_destroy\nblock_cloning\nbookmarks\ndevice_rebuild\nembedded_data\nempty_bpobj\nenabled_txg\nextensible_dataset\nfilesystem_limits\nhole_birth\nlarge_blocks\nlivelist\nlog_spacemap\nlz4_compress\nproject_quota\nresilver_defer\nspacemap_histogram\nspacemap_v2\nuserobj_accounting\nzilsaxattr\nzpool_checkpoint\n"
+    },
+    {
+      "path": "/usr/share/zfs/compatibility.d/openzfs-2.0-freebsd",
+      "text": "# Features supported by OpenZFS 2.0 on FreeBSD\nallocation_classes\nasync_destroy\nbookmark_v2\nbookmark_written\nbookmarks\ndevice_rebuild\ndevice_removal\nembedded_data\nempty_bpobj\nenabled_txg\nencryption\nextensible_dataset\nfilesystem_limits\nhole_birth\nlarge_blocks\nlarge_dnode\nlivelist\nlog_spacemap\nlz4_compress\nmulti_vdev_crash_dump\nobsolete_counts\nproject_quota\nredacted_datasets\nredaction_bookmarks\nresilver_defer\nsha512\nskein\nspacemap_histogram\nspacemap_v2\nuserobj_accounting\nzpool_checkpoint\nzstd_compress\n"
+    },
+    {
+      "path": "/usr/share/zfs/compatibility.d/openzfs-2.0-linux",
+      "text": "# Features supported by OpenZFS 2.0 on Linux\nallocation_classes\nasync_destroy\nbookmark_v2\nbookmark_written\nbookmarks\ndevice_rebuild\ndevice_removal\nedonr\nembedded_data\nempty_bpobj\nenabled_txg\nencryption\nextensible_dataset\nfilesystem_limits\nhole_birth\nlarge_blocks\nlarge_dnode\nlivelist\nlog_spacemap\nlz4_compress\nmulti_vdev_crash_dump\nobsolete_counts\nproject_quota\nredacted_datasets\nredaction_bookmarks\nresilver_defer\nsha512\nskein\nspacemap_histogram\nspacemap_v2\nuserobj_accounting\nzpool_checkpoint\nzstd_compress\n"
+    },
+    {
+      "path": "/usr/share/zfs/compatibility.d/openzfs-2.1-freebsd",
+      "text": "# Features supported by OpenZFS 2.1 on FreeBSD\nallocation_classes\nasync_destroy\nbookmark_v2\nbookmark_written\nbookmarks\ndevice_rebuild\ndevice_removal\ndraid\nembedded_data\nempty_bpobj\nenabled_txg\nencryption\nextensible_dataset\nfilesystem_limits\nhole_birth\nlarge_blocks\nlarge_dnode\nlivelist\nlog_spacemap\nlz4_compress\nmulti_vdev_crash_dump\nobsolete_counts\nproject_quota\nredacted_datasets\nredaction_bookmarks\nresilver_defer\nsha512\nskein\nspacemap_histogram\nspacemap_v2\nuserobj_accounting\nzpool_checkpoint\nzstd_compress\n"
+    },
+    {
+      "path": "/usr/share/zfs/compatibility.d/openzfs-2.1-linux",
+      "text": "# Features supported by OpenZFS 2.1 on Linux\nallocation_classes\nasync_destroy\nbookmark_v2\nbookmark_written\nbookmarks\ndevice_rebuild\ndevice_removal\ndraid\nedonr\nembedded_data\nempty_bpobj\nenabled_txg\nencryption\nextensible_dataset\nfilesystem_limits\nhole_birth\nlarge_blocks\nlarge_dnode\nlivelist\nlog_spacemap\nlz4_compress\nmulti_vdev_crash_dump\nobsolete_counts\nproject_quota\nredacted_datasets\nredaction_bookmarks\nresilver_defer\nsha512\nskein\nspacemap_histogram\nspacemap_v2\nuserobj_accounting\nzpool_checkpoint\nzstd_compress\n"
+    },
+    {
+      "path": "/usr/share/zfs/compatibility.d/openzfs-2.2",
+      "text": "# Features supported by OpenZFS 2.2 on Linux and FreeBSD\nallocation_classes\nasync_destroy\nblake3\nblock_cloning\nbookmark_v2\nbookmark_written\nbookmarks\ndevice_rebuild\ndevice_removal\ndraid\nedonr\nembedded_data\nempty_bpobj\nenabled_txg\nencryption\nextensible_dataset\nfilesystem_limits\nhead_errlog\nhole_birth\nlarge_blocks\nlarge_dnode\nlivelist\nlog_spacemap\nlz4_compress\nmulti_vdev_crash_dump\nobsolete_counts\nproject_quota\nredacted_datasets\nredaction_bookmarks\nresilver_defer\nsha512\nskein\nspacemap_histogram\nspacemap_v2\nuserobj_accounting\nvdev_zaps_v2\nzilsaxattr\nzpool_checkpoint\nzstd_compress\n"
+    },
+    {
+      "path": "/usr/share/zfs/compatibility.d/openzfs-2.3",
+      "text": "# Features supported by OpenZFS 2.3 on Linux and FreeBSD\nallocation_classes\nasync_destroy\nblake3\nblock_cloning\nbookmark_v2\nbookmark_written\nbookmarks\ndevice_rebuild\ndevice_removal\ndraid\nedonr\nembedded_data\nempty_bpobj\nenabled_txg\nencryption\nextensible_dataset\nfast_dedup\nfilesystem_limits\nhead_errlog\nhole_birth\nlarge_blocks\nlarge_dnode\nlarge_microzap\nlivelist\nlog_spacemap\nlongname\nlz4_compress\nmulti_vdev_crash_dump\nobsolete_counts\nproject_quota\nraidz_expansion\nredacted_datasets\nredaction_bookmarks\nredaction_list_spill\nresilver_defer\nsha512\nskein\nspacemap_histogram\nspacemap_v2\nuserobj_accounting\nvdev_zaps_v2\nzilsaxattr\nzpool_checkpoint\nzstd_compress\n"
+    },
+    {
+      "path": "/usr/share/zfs/compatibility.d/openzfs-2.4",
+      "text": "# Features supported by OpenZFS 2.4 on Linux and FreeBSD\nallocation_classes\nasync_destroy\nblake3\nblock_cloning\nblock_cloning_endian\nbookmark_v2\nbookmark_written\nbookmarks\ndevice_rebuild\ndevice_removal\ndraid\ndynamic_gang_header\nedonr\nembedded_data\nempty_bpobj\nenabled_txg\nencryption\nextensible_dataset\nfast_dedup\nfilesystem_limits\nhead_errlog\nhole_birth\nlarge_blocks\nlarge_dnode\nlarge_microzap\nlivelist\nlog_spacemap\nlongname\nlz4_compress\nmulti_vdev_crash_dump\nobsolete_counts\nphysical_rewrite\nproject_quota\nraidz_expansion\nredacted_datasets\nredaction_bookmarks\nredaction_list_spill\nresilver_defer\nsha512\nskein\nspacemap_histogram\nspacemap_v2\nuserobj_accounting\nvdev_zaps_v2\nzilsaxattr\nzpool_checkpoint\nzstd_compress\n"
+    },
+    {
+      "path": "/usr/share/zfs/compatibility.d/openzfsonosx-1.7.0",
+      "text": "# Features supported by OpenZFSonOSX 1.7.0\nasync_destroy\nbookmarks\nedonr\nembedded_data\nempty_bpobj\nenabled_txg\nextensible_dataset\nfilesystem_limits\nhole_birth\nlarge_blocks\nlz4_compress\nmulti_vdev_crash_dump\nsha512\nskein\nspacemap_histogram\n"
+    },
+    {
+      "path": "/usr/share/zfs/compatibility.d/openzfsonosx-1.8.1",
+      "text": "# Features supported by OpenZFSonOSX 1.8.1\nasync_destroy\nbookmarks\ndevice_removal\nedonr\nembedded_data\nempty_bpobj\nenabled_txg\nextensible_dataset\nfilesystem_limits\nhole_birth\nlarge_blocks\nlz4_compress\nmulti_vdev_crash_dump\nobsolete_counts\nsha512\nskein\nspacemap_histogram\nspacemap_v2\nzpool_checkpoint\n"
+    },
+    {
+      "path": "/usr/share/zfs/compatibility.d/openzfsonosx-1.9.3",
+      "text": "# Features supported by OpenZFSonOSX 1.9.3\nallocation_classes\nasync_destroy\nbookmark_v2\nbookmarks\ndevice_removal\nedonr\nembedded_data\nempty_bpobj\nenabled_txg\nencryption\nextensible_dataset\nfilesystem_limits\nhole_birth\nlarge_blocks\nlarge_dnode\nlz4_compress\nmulti_vdev_crash_dump\nobsolete_counts\nproject_quota\nresilver_defer\nsha512\nskein\nspacemap_histogram\nspacemap_v2\nuserobj_accounting\nzpool_checkpoint\n"
+    },
+    {
+      "path": "/usr/share/zfs/compatibility.d/zol-0.6.1",
+      "text": "# Features supported by ZFSonLinux v0.6.1\nasync_destroy\nempty_bpobj\nlz4_compress\n"
+    },
+    {
+      "path": "/usr/share/zfs/compatibility.d/zol-0.6.4",
+      "text": "# Features supported by ZFSonLinux v0.6.4\nasync_destroy\nbookmarks\nembedded_data\nempty_bpobj\nenabled_txg\nextensible_dataset\nhole_birth\nlz4_compress\nspacemap_histogram\n"
+    },
+    {
+      "path": "/usr/share/zfs/compatibility.d/zol-0.6.5",
+      "text": "# Features supported by ZFSonLinux v0.6.5\nasync_destroy\nbookmarks\nembedded_data\nempty_bpobj\nenabled_txg\nextensible_dataset\nfilesystem_limits\nhole_birth\nlarge_blocks\nlz4_compress\nspacemap_histogram\n"
+    },
+    {
+      "path": "/usr/share/zfs/compatibility.d/zol-0.7",
+      "text": "# Features supported by ZFSonLinux v0.7\nasync_destroy\nbookmarks\nedonr\nembedded_data\nempty_bpobj\nenabled_txg\nextensible_dataset\nfilesystem_limits\nhole_birth\nlarge_blocks\nlarge_dnode\nlz4_compress\nmulti_vdev_crash_dump\nsha512\nskein\nspacemap_histogram\nuserobj_accounting\n"
+    },
+    {
+      "path": "/usr/share/zfs/compatibility.d/zol-0.8",
+      "text": "# Features supported by ZFSonLinux v0.8\nallocation_classes\nasync_destroy\nbookmark_v2\nbookmarks\ndevice_removal\nedonr\nembedded_data\nempty_bpobj\nenabled_txg\nencryption\nextensible_dataset\nfilesystem_limits\nhole_birth\nlarge_blocks\nlarge_dnode\nlz4_compress\nmulti_vdev_crash_dump\nobsolete_counts\nproject_quota\nresilver_defer\nsha512\nskein\nspacemap_histogram\nspacemap_v2\nuserobj_accounting\nzpool_checkpoint\n"
+    }
+  ],
+  "features": [
+    {
+      "guid": "com.datto:bookmark_v2",
+      "name": "bookmark_v2\n",
+      "about": "Support for larger bookmarks\n",
+      "activate_on_enable": "0\n"
+    },
+    {
+      "guid": "com.datto:encryption",
+      "name": "encryption\n",
+      "about": "Support for dataset level encryption\n",
+      "activate_on_enable": "0\n"
+    },
+    {
+      "guid": "com.datto:resilver_defer",
+      "name": "resilver_defer\n",
+      "about": "Support for deferring new resilvers when one is already running.\n",
+      "activate_on_enable": "0\n"
+    },
+    {
+      "guid": "com.delphix:async_destroy",
+      "name": "async_destroy\n",
+      "about": "Destroy filesystems asynchronously.\n",
+      "activate_on_enable": "0\n"
+    },
+    {
+      "guid": "com.delphix:bookmark_written",
+      "name": "bookmark_written\n",
+      "about": "Additional accounting, enabling the written#<bookmark> property (space written since a bookmark), and estimates of send stream sizes for incrementals from bookmarks.\n",
+      "activate_on_enable": "0\n"
+    },
+    {
+      "guid": "com.delphix:bookmarks",
+      "name": "bookmarks\n",
+      "about": "\"zfs bookmark\" command\n",
+      "activate_on_enable": "0\n"
+    },
+    {
+      "guid": "com.delphix:device_removal",
+      "name": "device_removal\n",
+      "about": "Top-level vdevs can be removed, reducing logical pool size.\n",
+      "activate_on_enable": "0\n"
+    },
+    {
+      "guid": "com.delphix:embedded_data",
+      "name": "embedded_data\n",
+      "about": "Blocks which compress very well use even less space.\n",
+      "activate_on_enable": "1\n"
+    },
+    {
+      "guid": "com.delphix:empty_bpobj",
+      "name": "empty_bpobj\n",
+      "about": "Snapshots use less space.\n",
+      "activate_on_enable": "0\n"
+    },
+    {
+      "guid": "com.delphix:enabled_txg",
+      "name": "enabled_txg\n",
+      "about": "Record txg at which a feature is enabled\n",
+      "activate_on_enable": "0\n"
+    },
+    {
+      "guid": "com.delphix:extensible_dataset",
+      "name": "extensible_dataset\n",
+      "about": "Enhanced dataset functionality, used by other features.\n",
+      "activate_on_enable": "0\n"
+    },
+    {
+      "guid": "com.delphix:head_errlog",
+      "name": "head_errlog\n",
+      "about": "Support for per-dataset on-disk error logs.\n",
+      "activate_on_enable": "1\n"
+    },
+    {
+      "guid": "com.delphix:hole_birth",
+      "name": "hole_birth\n",
+      "about": "Retain hole birth txg for more precise zfs send\n",
+      "activate_on_enable": "1\n"
+    },
+    {
+      "guid": "com.delphix:livelist",
+      "name": "livelist\n",
+      "about": "Improved clone deletion performance.\n",
+      "activate_on_enable": "0\n"
+    },
+    {
+      "guid": "com.delphix:log_spacemap",
+      "name": "log_spacemap\n",
+      "about": "Log metaslab changes on a single spacemap and flush them periodically.\n",
+      "activate_on_enable": "0\n"
+    },
+    {
+      "guid": "com.delphix:obsolete_counts",
+      "name": "obsolete_counts\n",
+      "about": "Reduce memory used by removed devices when their blocks are freed or remapped.\n",
+      "activate_on_enable": "0\n"
+    },
+    {
+      "guid": "com.delphix:redacted_datasets",
+      "name": "redacted_datasets\n",
+      "about": "Support for redacted datasets, produced by receiving a redacted zfs send stream.\n",
+      "activate_on_enable": "0\n"
+    },
+    {
+      "guid": "com.delphix:redaction_bookmarks",
+      "name": "redaction_bookmarks\n",
+      "about": "Support for bookmarks which store redaction lists for zfs redacted send/recv.\n",
+      "activate_on_enable": "0\n"
+    },
+    {
+      "guid": "com.delphix:redaction_list_spill",
+      "name": "redaction_list_spill\n",
+      "about": "Support for increased number of redaction_snapshot arguments in zfs redact.\n",
+      "activate_on_enable": "0\n"
+    },
+    {
+      "guid": "com.delphix:spacemap_histogram",
+      "name": "spacemap_histogram\n",
+      "about": "Spacemaps maintain space histograms.\n",
+      "activate_on_enable": "0\n"
+    },
+    {
+      "guid": "com.delphix:spacemap_v2",
+      "name": "spacemap_v2\n",
+      "about": "Space maps representing large segments are more efficient.\n",
+      "activate_on_enable": "1\n"
+    },
+    {
+      "guid": "com.delphix:zpool_checkpoint",
+      "name": "zpool_checkpoint\n",
+      "about": "Pool state can be checkpointed, allowing rewind later.\n",
+      "activate_on_enable": "0\n"
+    },
+    {
+      "guid": "com.fudosecurity:block_cloning",
+      "name": "block_cloning\n",
+      "about": "Support for block cloning via Block Reference Table.\n",
+      "activate_on_enable": "0\n"
+    },
+    {
+      "guid": "com.joyent:filesystem_limits",
+      "name": "filesystem_limits\n",
+      "about": "Filesystem and snapshot limits.\n",
+      "activate_on_enable": "0\n"
+    },
+    {
+      "guid": "com.joyent:multi_vdev_crash_dump",
+      "name": "multi_vdev_crash_dump\n",
+      "about": "Crash dumps to multiple vdev pools.\n",
+      "activate_on_enable": "0\n"
+    },
+    {
+      "guid": "com.klarasystems:dynamic_gang_header",
+      "name": "dynamic_gang_header\n",
+      "about": "Support for dynamically sized gang headers\n",
+      "activate_on_enable": "0\n"
+    },
+    {
+      "guid": "com.klarasystems:fast_dedup",
+      "name": "fast_dedup\n",
+      "about": "Support for advanced deduplication\n",
+      "activate_on_enable": "0\n"
+    },
+    {
+      "guid": "com.klarasystems:large_microzap",
+      "name": "large_microzap\n",
+      "about": "Support for microzaps larger than 128KB.\n",
+      "activate_on_enable": "0\n"
+    },
+    {
+      "guid": "com.klarasystems:vdev_zaps_v2",
+      "name": "vdev_zaps_v2\n",
+      "about": "Support for root vdev ZAP.\n",
+      "activate_on_enable": "0\n"
+    },
+    {
+      "guid": "com.truenas:block_cloning_endian",
+      "name": "block_cloning_endian\n",
+      "about": "Fixes BRT ZAP endianness on new pools.\n",
+      "activate_on_enable": "0\n"
+    },
+    {
+      "guid": "com.truenas:physical_rewrite",
+      "name": "physical_rewrite\n",
+      "about": "Support for preserving logical birth time during rewrite.\n",
+      "activate_on_enable": "0\n"
+    },
+    {
+      "guid": "org.freebsd:zstd_compress",
+      "name": "zstd_compress\n",
+      "about": "zstd compression algorithm support.\n",
+      "activate_on_enable": "0\n"
+    },
+    {
+      "guid": "org.illumos:edonr",
+      "name": "edonr\n",
+      "about": "Edon-R hash algorithm.\n",
+      "activate_on_enable": "0\n"
+    },
+    {
+      "guid": "org.illumos:lz4_compress",
+      "name": "lz4_compress\n",
+      "about": "LZ4 compression algorithm support.\n",
+      "activate_on_enable": "1\n"
+    },
+    {
+      "guid": "org.illumos:sha512",
+      "name": "sha512\n",
+      "about": "SHA-512/256 hash algorithm.\n",
+      "activate_on_enable": "0\n"
+    },
+    {
+      "guid": "org.illumos:skein",
+      "name": "skein\n",
+      "about": "Skein hash algorithm.\n",
+      "activate_on_enable": "0\n"
+    },
+    {
+      "guid": "org.open-zfs:large_blocks",
+      "name": "large_blocks\n",
+      "about": "Support for blocks larger than 128KB.\n",
+      "activate_on_enable": "0\n"
+    },
+    {
+      "guid": "org.openzfs:blake3",
+      "name": "blake3\n",
+      "about": "BLAKE3 hash algorithm.\n",
+      "activate_on_enable": "0\n"
+    },
+    {
+      "guid": "org.openzfs:device_rebuild",
+      "name": "device_rebuild\n",
+      "about": "Support for sequential mirror/dRAID device rebuilds\n",
+      "activate_on_enable": "0\n"
+    },
+    {
+      "guid": "org.openzfs:draid",
+      "name": "draid\n",
+      "about": "Support for distributed spare RAID\n",
+      "activate_on_enable": "0\n"
+    },
+    {
+      "guid": "org.openzfs:raidz_expansion",
+      "name": "raidz_expansion\n",
+      "about": "Support for raidz expansion\n",
+      "activate_on_enable": "0\n"
+    },
+    {
+      "guid": "org.openzfs:zilsaxattr",
+      "name": "zilsaxattr\n",
+      "about": "Support for xattr=sa extended attribute logging in ZIL.\n",
+      "activate_on_enable": "0\n"
+    },
+    {
+      "guid": "org.zfsonlinux:allocation_classes",
+      "name": "allocation_classes\n",
+      "about": "Support for separate allocation classes.\n",
+      "activate_on_enable": "0\n"
+    },
+    {
+      "guid": "org.zfsonlinux:large_dnode",
+      "name": "large_dnode\n",
+      "about": "Variable on-disk size of dnodes.\n",
+      "activate_on_enable": "0\n"
+    },
+    {
+      "guid": "org.zfsonlinux:longname",
+      "name": "longname\n",
+      "about": "support filename up to 1024 bytes\n",
+      "activate_on_enable": "0\n"
+    },
+    {
+      "guid": "org.zfsonlinux:project_quota",
+      "name": "project_quota\n",
+      "about": "space/object accounting based on project ID.\n",
+      "activate_on_enable": "0\n"
+    },
+    {
+      "guid": "org.zfsonlinux:userobj_accounting",
+      "name": "userobj_accounting\n",
+      "about": "User/Group object accounting.\n",
+      "activate_on_enable": "0\n"
+    }
+  ],
+  "probes": [
+    {
+      "name": "version",
+      "user": "alice",
+      "argv": ["zfs", "version", "-j"],
+      "exit": 0,
+      "stdout": "{\"output_version\":{\"command\":\"zfs version\",\"vers_major\":0,\"vers_minor\":1},\"zfs_version\":{\"userland\":\"zfs-2.4.1-1ubuntu5.1\",\"kernel\":\"zfs-kmod-2.4.1-1ubuntu5.1\"}}\n",
+      "stderr": ""
+    },
+    {
+      "name": "mounts",
+      "user": "alice",
+      "argv": ["grep", " /boot ", "/proc/self/mounts"],
+      "exit": 0,
+      "stdout": "/dev/vda13 /boot ext4 rw,relatime 0 0\nbpool /boot zfs rw,relatime,xattr,noacl,casesensitive 0 0\n",
+      "stderr": ""
+    },
+    {
+      "name": "list",
+      "user": "alice",
+      "argv": ["zpool", "upgrade"],
+      "exit": 0,
+      "stdout": "This system supports ZFS pool feature flags.\n\nAll pools are formatted using feature flags.\n\n\nSome supported features are not enabled on the following pools. Once a\nfeature is enabled the pool may become incompatible with software\nthat does not support the feature. See zpool-features(7) for details.\n\nNote that the pool 'compatibility' feature can be used to inhibit\nfeature upgrades.\n\nFeatures marked with (*) are not applied automatically on upgrade, and\nmust be applied explicitly with zpool-set(7).\n\nPOOL  FEATURE\n---------------\nbpool\n      multi_vdev_crash_dump\n      extensible_dataset\n      bookmarks\n      filesystem_limits\n      large_blocks\n      large_dnode\n      sha512\n      skein\n      edonr\n      userobj_accounting\n      encryption\n      project_quota\n      device_removal\n      obsolete_counts\n      bookmark_v2\n      redaction_bookmarks\n      redacted_datasets\n      bookmark_written\n      livelist\n      zstd_compress\n      draid\n      zilsaxattr\n      head_errlog\n      blake3\n      vdev_zaps_v2\n      redaction_list_spill\n      raidz_expansion\n      fast_dedup\n      longname\n      large_microzap\n      dynamic_gang_header(*)\n      block_cloning_endian\n      physical_rewrite\nbroken\n      zilsaxattr\n      head_errlog\n      blake3\n      block_cloning\n      vdev_zaps_v2\n      redaction_list_spill\n      raidz_expansion\n      fast_dedup\n      longname\n      large_microzap\n      dynamic_gang_header(*)\n      block_cloning_endian\n      physical_rewrite\ndamaged\n      zilsaxattr\n      head_errlog\n      blake3\n      block_cloning\n      vdev_zaps_v2\n      redaction_list_spill\n      raidz_expansion\n      fast_dedup\n      longname\n      large_microzap\n      dynamic_gang_header(*)\n      block_cloning_endian\n      physical_rewrite\nearly\n      async_destroy\n      empty_bpobj\n      lz4_compress\n      multi_vdev_crash_dump\n      spacemap_histogram\n      enabled_txg\n      hole_birth\n      extensible_dataset\n      embedded_data\n      bookmarks\n      filesystem_limits\n      large_blocks\n      large_dnode\n      sha512\n      skein\n      edonr\n      userobj_accounting\n      encryption\n      project_quota\n      device_removal\n      obsolete_counts\n      zpool_checkpoint\n      spacemap_v2\n      allocation_classes\n      resilver_defer\n      bookmark_v2\n      redaction_bookmarks\n      redacted_datasets\n      bookmark_written\n      log_spacemap\n      livelist\n      device_rebuild\n      zstd_compress\n      draid\n      zilsaxattr\n      head_errlog\n      blake3\n      block_cloning\n      vdev_zaps_v2\n      redaction_list_spill\n      raidz_expansion\n      fast_dedup\n      longname\n      large_microzap\n      dynamic_gang_header(*)\n      block_cloning_endian\n      physical_rewrite\nfrozen\n      zilsaxattr\n      head_errlog\n      blake3\n      block_cloning\n      vdev_zaps_v2\n      redaction_list_spill\n      raidz_expansion\n      fast_dedup\n      longname\n      large_microzap\n      dynamic_gang_header(*)\n      block_cloning_endian\n      physical_rewrite\nlimited\n      redaction_bookmarks\n      redacted_datasets\n      bookmark_written\n      log_spacemap\n      livelist\n      device_rebuild\n      zstd_compress\n      draid\n      zilsaxattr\n      head_errlog\n      blake3\n      block_cloning\n      vdev_zaps_v2\n      redaction_list_spill\n      raidz_expansion\n      fast_dedup\n      longname\n      large_microzap\n      dynamic_gang_header(*)\n      block_cloning_endian\n      physical_rewrite\nold\n      zilsaxattr\n      head_errlog\n      blake3\n      block_cloning\n      vdev_zaps_v2\n      redaction_list_spill\n      raidz_expansion\n      fast_dedup\n      longname\n      large_microzap\n      dynamic_gang_header(*)\n      block_cloning_endian\n      physical_rewrite\nrpool\n      zilsaxattr\n      head_errlog\n      blake3\n      block_cloning\n      vdev_zaps_v2\n      redaction_list_spill\n      raidz_expansion\n      fast_dedup\n      longname\n      large_microzap\n      dynamic_gang_header(*)\n      block_cloning_endian\n      physical_rewrite\n\n",
+      "stderr": ""
+    },
+    {
+      "name": "before",
+      "user": "alice",
+      "argv": ["zpool", "get", "-j", "all"],
+      "exit": 0,
+      "stdout": "{\"output_version\":{\"command\":\"zpool get\",\"vers_major\":0,\"vers_minor\":1},\"pools\":{\"bpool\":{\"name\":\"bpool\",\"type\":\"POOL\",\"state\":\"ONLINE\",\"pool_guid\":\"13717728272431069650\",\"txg\":\"8\",\"spa_version\":\"5000\",\"zpl_version\":\"5\",\"properties\":{\"health\":{\"value\":\"ONLINE\"},\"guid\":{\"value\":\"13717728272431069650\"},\"bootfs\":{\"value\":\"-\"},\"readonly\":{\"value\":\"off\"},\"checkpoint\":{\"value\":\"-\"},\"compatibility\":{\"value\":\"off\"},\"feature@async_destroy\":{\"value\":\"enabled\"},\"feature@empty_bpobj\":{\"value\":\"enabled\"},\"feature@lz4_compress\":{\"value\":\"active\"},\"feature@multi_vdev_crash_dump\":{\"value\":\"disabled\"},\"feature@spacemap_histogram\":{\"value\":\"active\"},\"feature@enabled_txg\":{\"value\":\"active\"},\"feature@hole_birth\":{\"value\":\"active\"},\"feature@extensible_dataset\":{\"value\":\"disabled\"},\"feature@embedded_data\":{\"value\":\"active\"},\"feature@bookmarks\":{\"value\":\"disabled\"},\"feature@filesystem_limits\":{\"value\":\"disabled\"},\"feature@large_blocks\":{\"value\":\"disabled\"},\"feature@large_dnode\":{\"value\":\"disabled\"},\"feature@sha512\":{\"value\":\"disabled\"},\"feature@skein\":{\"value\":\"disabled\"},\"feature@edonr\":{\"value\":\"disabled\"},\"feature@userobj_accounting\":{\"value\":\"disabled\"},\"feature@encryption\":{\"value\":\"disabled\"},\"feature@project_quota\":{\"value\":\"disabled\"},\"feature@device_removal\":{\"value\":\"disabled\"},\"feature@obsolete_counts\":{\"value\":\"disabled\"},\"feature@zpool_checkpoint\":{\"value\":\"enabled\"},\"feature@spacemap_v2\":{\"value\":\"active\"},\"feature@allocation_classes\":{\"value\":\"enabled\"},\"feature@resilver_defer\":{\"value\":\"enabled\"},\"feature@bookmark_v2\":{\"value\":\"disabled\"},\"feature@redaction_bookmarks\":{\"value\":\"disabled\"},\"feature@redacted_datasets\":{\"value\":\"disabled\"},\"feature@bookmark_written\":{\"value\":\"disabled\"},\"feature@log_spacemap\":{\"value\":\"active\"},\"feature@livelist\":{\"value\":\"disabled\"},\"feature@device_rebuild\":{\"value\":\"enabled\"},\"feature@zstd_compress\":{\"value\":\"disabled\"},\"feature@draid\":{\"value\":\"disabled\"},\"feature@zilsaxattr\":{\"value\":\"disabled\"},\"feature@head_errlog\":{\"value\":\"disabled\"},\"feature@blake3\":{\"value\":\"disabled\"},\"feature@block_cloning\":{\"value\":\"enabled\"},\"feature@vdev_zaps_v2\":{\"value\":\"disabled\"},\"feature@redaction_list_spill\":{\"value\":\"disabled\"},\"feature@raidz_expansion\":{\"value\":\"disabled\"},\"feature@fast_dedup\":{\"value\":\"disabled\"},\"feature@longname\":{\"value\":\"disabled\"},\"feature@large_microzap\":{\"value\":\"disabled\"},\"feature@dynamic_gang_header\":{\"value\":\"disabled\"},\"feature@block_cloning_endian\":{\"value\":\"disabled\"},\"feature@physical_rewrite\":{\"value\":\"disabled\"}}},\"broken\":{\"name\":\"broken\",\"type\":\"POOL\",\"state\":\"ONLINE\",\"pool_guid\":\"12907452560040880499\",\"txg\":\"7\",\"spa_version\":\"5000\",\"zpl_version\":\"5\",\"properties\":{\"health\":{\"value\":\"ONLINE\"},\"guid\":{\"value\":\"12907452560040880499\"},\"bootfs\":{\"value\":\"-\"},\"readonly\":{\"value\":\"off\"},\"checkpoint\":{\"value\":\"-\"},\"compatibility\":{\"value\":\"zino-lab\"},\"feature@async_destroy\":{\"value\":\"enabled\"},\"feature@empty_bpobj\":{\"value\":\"enabled\"},\"feature@lz4_compress\":{\"value\":\"active\"},\"feature@multi_vdev_crash_dump\":{\"value\":\"enabled\"},\"feature@spacemap_histogram\":{\"value\":\"active\"},\"feature@enabled_txg\":{\"value\":\"active\"},\"feature@hole_birth\":{\"value\":\"active\"},\"feature@extensible_dataset\":{\"value\":\"enabled\"},\"feature@embedded_data\":{\"value\":\"active\"},\"feature@bookmarks\":{\"value\":\"enabled\"},\"feature@filesystem_limits\":{\"value\":\"enabled\"},\"feature@large_blocks\":{\"value\":\"enabled\"},\"feature@large_dnode\":{\"value\":\"enabled\"},\"feature@sha512\":{\"value\":\"enabled\"},\"feature@skein\":{\"value\":\"enabled\"},\"feature@edonr\":{\"value\":\"enabled\"},\"feature@userobj_accounting\":{\"value\":\"enabled\"},\"feature@encryption\":{\"value\":\"enabled\"},\"feature@project_quota\":{\"value\":\"enabled\"},\"feature@device_removal\":{\"value\":\"enabled\"},\"feature@obsolete_counts\":{\"value\":\"enabled\"},\"feature@zpool_checkpoint\":{\"value\":\"enabled\"},\"feature@spacemap_v2\":{\"value\":\"active\"},\"feature@allocation_classes\":{\"value\":\"enabled\"},\"feature@resilver_defer\":{\"value\":\"enabled\"},\"feature@bookmark_v2\":{\"value\":\"enabled\"},\"feature@redaction_bookmarks\":{\"value\":\"enabled\"},\"feature@redacted_datasets\":{\"value\":\"enabled\"},\"feature@bookmark_written\":{\"value\":\"enabled\"},\"feature@log_spacemap\":{\"value\":\"active\"},\"feature@livelist\":{\"value\":\"enabled\"},\"feature@device_rebuild\":{\"value\":\"enabled\"},\"feature@zstd_compress\":{\"value\":\"enabled\"},\"feature@draid\":{\"value\":\"enabled\"},\"feature@zilsaxattr\":{\"value\":\"disabled\"},\"feature@head_errlog\":{\"value\":\"disabled\"},\"feature@blake3\":{\"value\":\"disabled\"},\"feature@block_cloning\":{\"value\":\"disabled\"},\"feature@vdev_zaps_v2\":{\"value\":\"disabled\"},\"feature@redaction_list_spill\":{\"value\":\"disabled\"},\"feature@raidz_expansion\":{\"value\":\"disabled\"},\"feature@fast_dedup\":{\"value\":\"disabled\"},\"feature@longname\":{\"value\":\"disabled\"},\"feature@large_microzap\":{\"value\":\"disabled\"},\"feature@dynamic_gang_header\":{\"value\":\"disabled\"},\"feature@block_cloning_endian\":{\"value\":\"disabled\"},\"feature@physical_rewrite\":{\"value\":\"disabled\"}}},\"damaged\":{\"name\":\"damaged\",\"type\":\"POOL\",\"state\":\"DEGRADED\",\"pool_guid\":\"8404665151398003449\",\"txg\":\"9\",\"spa_version\":\"5000\",\"zpl_version\":\"5\",\"properties\":{\"health\":{\"value\":\"DEGRADED\"},\"guid\":{\"value\":\"8404665151398003449\"},\"bootfs\":{\"value\":\"-\"},\"readonly\":{\"value\":\"off\"},\"checkpoint\":{\"value\":\"52.5K\"},\"compatibility\":{\"value\":\"off\"},\"feature@async_destroy\":{\"value\":\"enabled\"},\"feature@empty_bpobj\":{\"value\":\"enabled\"},\"feature@lz4_compress\":{\"value\":\"active\"},\"feature@multi_vdev_crash_dump\":{\"value\":\"enabled\"},\"feature@spacemap_histogram\":{\"value\":\"active\"},\"feature@enabled_txg\":{\"value\":\"active\"},\"feature@hole_birth\":{\"value\":\"active\"},\"feature@extensible_dataset\":{\"value\":\"enabled\"},\"feature@embedded_data\":{\"value\":\"active\"},\"feature@bookmarks\":{\"value\":\"enabled\"},\"feature@filesystem_limits\":{\"value\":\"enabled\"},\"feature@large_blocks\":{\"value\":\"enabled\"},\"feature@large_dnode\":{\"value\":\"enabled\"},\"feature@sha512\":{\"value\":\"enabled\"},\"feature@skein\":{\"value\":\"enabled\"},\"feature@edonr\":{\"value\":\"enabled\"},\"feature@userobj_accounting\":{\"value\":\"enabled\"},\"feature@encryption\":{\"value\":\"enabled\"},\"feature@project_quota\":{\"value\":\"enabled\"},\"feature@device_removal\":{\"value\":\"enabled\"},\"feature@obsolete_counts\":{\"value\":\"enabled\"},\"feature@zpool_checkpoint\":{\"value\":\"active\"},\"feature@spacemap_v2\":{\"value\":\"active\"},\"feature@allocation_classes\":{\"value\":\"enabled\"},\"feature@resilver_defer\":{\"value\":\"enabled\"},\"feature@bookmark_v2\":{\"value\":\"enabled\"},\"feature@redaction_bookmarks\":{\"value\":\"enabled\"},\"feature@redacted_datasets\":{\"value\":\"enabled\"},\"feature@bookmark_written\":{\"value\":\"enabled\"},\"feature@log_spacemap\":{\"value\":\"active\"},\"feature@livelist\":{\"value\":\"enabled\"},\"feature@device_rebuild\":{\"value\":\"enabled\"},\"feature@zstd_compress\":{\"value\":\"enabled\"},\"feature@draid\":{\"value\":\"enabled\"},\"feature@zilsaxattr\":{\"value\":\"disabled\"},\"feature@head_errlog\":{\"value\":\"disabled\"},\"feature@blake3\":{\"value\":\"disabled\"},\"feature@block_cloning\":{\"value\":\"disabled\"},\"feature@vdev_zaps_v2\":{\"value\":\"disabled\"},\"feature@redaction_list_spill\":{\"value\":\"disabled\"},\"feature@raidz_expansion\":{\"value\":\"disabled\"},\"feature@fast_dedup\":{\"value\":\"disabled\"},\"feature@longname\":{\"value\":\"disabled\"},\"feature@large_microzap\":{\"value\":\"disabled\"},\"feature@dynamic_gang_header\":{\"value\":\"disabled\"},\"feature@block_cloning_endian\":{\"value\":\"disabled\"},\"feature@physical_rewrite\":{\"value\":\"disabled\"}}},\"early\":{\"name\":\"early\",\"type\":\"POOL\",\"state\":\"ONLINE\",\"pool_guid\":\"2973814953005467743\",\"txg\":\"4\",\"spa_version\":\"5000\",\"zpl_version\":\"5\",\"properties\":{\"health\":{\"value\":\"ONLINE\"},\"guid\":{\"value\":\"2973814953005467743\"},\"bootfs\":{\"value\":\"-\"},\"readonly\":{\"value\":\"off\"},\"checkpoint\":{\"value\":\"-\"},\"compatibility\":{\"value\":\"off\"},\"feature@async_destroy\":{\"value\":\"disabled\"},\"feature@empty_bpobj\":{\"value\":\"disabled\"},\"feature@lz4_compress\":{\"value\":\"disabled\"},\"feature@multi_vdev_crash_dump\":{\"value\":\"disabled\"},\"feature@spacemap_histogram\":{\"value\":\"disabled\"},\"feature@enabled_txg\":{\"value\":\"disabled\"},\"feature@hole_birth\":{\"value\":\"disabled\"},\"feature@extensible_dataset\":{\"value\":\"disabled\"},\"feature@embedded_data\":{\"value\":\"disabled\"},\"feature@bookmarks\":{\"value\":\"disabled\"},\"feature@filesystem_limits\":{\"value\":\"disabled\"},\"feature@large_blocks\":{\"value\":\"disabled\"},\"feature@large_dnode\":{\"value\":\"disabled\"},\"feature@sha512\":{\"value\":\"disabled\"},\"feature@skein\":{\"value\":\"disabled\"},\"feature@edonr\":{\"value\":\"disabled\"},\"feature@userobj_accounting\":{\"value\":\"disabled\"},\"feature@encryption\":{\"value\":\"disabled\"},\"feature@project_quota\":{\"value\":\"disabled\"},\"feature@device_removal\":{\"value\":\"disabled\"},\"feature@obsolete_counts\":{\"value\":\"disabled\"},\"feature@zpool_checkpoint\":{\"value\":\"disabled\"},\"feature@spacemap_v2\":{\"value\":\"disabled\"},\"feature@allocation_classes\":{\"value\":\"disabled\"},\"feature@resilver_defer\":{\"value\":\"disabled\"},\"feature@bookmark_v2\":{\"value\":\"disabled\"},\"feature@redaction_bookmarks\":{\"value\":\"disabled\"},\"feature@redacted_datasets\":{\"value\":\"disabled\"},\"feature@bookmark_written\":{\"value\":\"disabled\"},\"feature@log_spacemap\":{\"value\":\"disabled\"},\"feature@livelist\":{\"value\":\"disabled\"},\"feature@device_rebuild\":{\"value\":\"disabled\"},\"feature@zstd_compress\":{\"value\":\"disabled\"},\"feature@draid\":{\"value\":\"disabled\"},\"feature@zilsaxattr\":{\"value\":\"disabled\"},\"feature@head_errlog\":{\"value\":\"disabled\"},\"feature@blake3\":{\"value\":\"disabled\"},\"feature@block_cloning\":{\"value\":\"disabled\"},\"feature@vdev_zaps_v2\":{\"value\":\"disabled\"},\"feature@redaction_list_spill\":{\"value\":\"disabled\"},\"feature@raidz_expansion\":{\"value\":\"disabled\"},\"feature@fast_dedup\":{\"value\":\"disabled\"},\"feature@longname\":{\"value\":\"disabled\"},\"feature@large_microzap\":{\"value\":\"disabled\"},\"feature@dynamic_gang_header\":{\"value\":\"disabled\"},\"feature@block_cloning_endian\":{\"value\":\"disabled\"},\"feature@physical_rewrite\":{\"value\":\"disabled\"}}},\"frozen\":{\"name\":\"frozen\",\"type\":\"POOL\",\"state\":\"ONLINE\",\"pool_guid\":\"2014950331745135146\",\"spa_version\":\"5000\",\"zpl_version\":\"5\",\"properties\":{\"health\":{\"value\":\"ONLINE\"},\"guid\":{\"value\":\"2014950331745135146\"},\"bootfs\":{\"value\":\"-\"},\"readonly\":{\"value\":\"on\"},\"checkpoint\":{\"value\":\"-\"},\"compatibility\":{\"value\":\"off\"},\"feature@async_destroy\":{\"value\":\"enabled\"},\"feature@empty_bpobj\":{\"value\":\"enabled\"},\"feature@lz4_compress\":{\"value\":\"active\"},\"feature@multi_vdev_crash_dump\":{\"value\":\"enabled\"},\"feature@spacemap_histogram\":{\"value\":\"active\"},\"feature@enabled_txg\":{\"value\":\"active\"},\"feature@hole_birth\":{\"value\":\"active\"},\"feature@extensible_dataset\":{\"value\":\"enabled\"},\"feature@embedded_data\":{\"value\":\"active\"},\"feature@bookmarks\":{\"value\":\"enabled\"},\"feature@filesystem_limits\":{\"value\":\"enabled\"},\"feature@large_blocks\":{\"value\":\"enabled\"},\"feature@large_dnode\":{\"value\":\"enabled\"},\"feature@sha512\":{\"value\":\"enabled\"},\"feature@skein\":{\"value\":\"enabled\"},\"feature@edonr\":{\"value\":\"enabled\"},\"feature@userobj_accounting\":{\"value\":\"enabled\"},\"feature@encryption\":{\"value\":\"enabled\"},\"feature@project_quota\":{\"value\":\"enabled\"},\"feature@device_removal\":{\"value\":\"enabled\"},\"feature@obsolete_counts\":{\"value\":\"enabled\"},\"feature@zpool_checkpoint\":{\"value\":\"enabled\"},\"feature@spacemap_v2\":{\"value\":\"active\"},\"feature@allocation_classes\":{\"value\":\"enabled\"},\"feature@resilver_defer\":{\"value\":\"enabled\"},\"feature@bookmark_v2\":{\"value\":\"enabled\"},\"feature@redaction_bookmarks\":{\"value\":\"enabled\"},\"feature@redacted_datasets\":{\"value\":\"enabled\"},\"feature@bookmark_written\":{\"value\":\"enabled\"},\"feature@log_spacemap\":{\"value\":\"active\"},\"feature@livelist\":{\"value\":\"enabled\"},\"feature@device_rebuild\":{\"value\":\"enabled\"},\"feature@zstd_compress\":{\"value\":\"enabled\"},\"feature@draid\":{\"value\":\"enabled\"},\"feature@zilsaxattr\":{\"value\":\"disabled\"},\"feature@head_errlog\":{\"value\":\"disabled\"},\"feature@blake3\":{\"value\":\"disabled\"},\"feature@block_cloning\":{\"value\":\"disabled\"},\"feature@vdev_zaps_v2\":{\"value\":\"disabled\"},\"feature@redaction_list_spill\":{\"value\":\"disabled\"},\"feature@raidz_expansion\":{\"value\":\"disabled\"},\"feature@fast_dedup\":{\"value\":\"disabled\"},\"feature@longname\":{\"value\":\"disabled\"},\"feature@large_microzap\":{\"value\":\"disabled\"},\"feature@dynamic_gang_header\":{\"value\":\"disabled\"},\"feature@block_cloning_endian\":{\"value\":\"disabled\"},\"feature@physical_rewrite\":{\"value\":\"disabled\"}}},\"limited\":{\"name\":\"limited\",\"type\":\"POOL\",\"state\":\"ONLINE\",\"pool_guid\":\"5414160245614422252\",\"txg\":\"7\",\"spa_version\":\"5000\",\"zpl_version\":\"5\",\"properties\":{\"health\":{\"value\":\"ONLINE\"},\"guid\":{\"value\":\"5414160245614422252\"},\"bootfs\":{\"value\":\"-\"},\"readonly\":{\"value\":\"off\"},\"checkpoint\":{\"value\":\"-\"},\"compatibility\":{\"value\":\"openzfs-2.1-linux\"},\"feature@async_destroy\":{\"value\":\"enabled\"},\"feature@empty_bpobj\":{\"value\":\"enabled\"},\"feature@lz4_compress\":{\"value\":\"active\"},\"feature@multi_vdev_crash_dump\":{\"value\":\"enabled\"},\"feature@spacemap_histogram\":{\"value\":\"active\"},\"feature@enabled_txg\":{\"value\":\"active\"},\"feature@hole_birth\":{\"value\":\"active\"},\"feature@extensible_dataset\":{\"value\":\"enabled\"},\"feature@embedded_data\":{\"value\":\"active\"},\"feature@bookmarks\":{\"value\":\"enabled\"},\"feature@filesystem_limits\":{\"value\":\"enabled\"},\"feature@large_blocks\":{\"value\":\"enabled\"},\"feature@large_dnode\":{\"value\":\"enabled\"},\"feature@sha512\":{\"value\":\"enabled\"},\"feature@skein\":{\"value\":\"enabled\"},\"feature@edonr\":{\"value\":\"enabled\"},\"feature@userobj_accounting\":{\"value\":\"enabled\"},\"feature@encryption\":{\"value\":\"enabled\"},\"feature@project_quota\":{\"value\":\"enabled\"},\"feature@device_removal\":{\"value\":\"enabled\"},\"feature@obsolete_counts\":{\"value\":\"enabled\"},\"feature@zpool_checkpoint\":{\"value\":\"enabled\"},\"feature@spacemap_v2\":{\"value\":\"active\"},\"feature@allocation_classes\":{\"value\":\"enabled\"},\"feature@resilver_defer\":{\"value\":\"enabled\"},\"feature@bookmark_v2\":{\"value\":\"enabled\"},\"feature@redaction_bookmarks\":{\"value\":\"disabled\"},\"feature@redacted_datasets\":{\"value\":\"disabled\"},\"feature@bookmark_written\":{\"value\":\"disabled\"},\"feature@log_spacemap\":{\"value\":\"disabled\"},\"feature@livelist\":{\"value\":\"disabled\"},\"feature@device_rebuild\":{\"value\":\"disabled\"},\"feature@zstd_compress\":{\"value\":\"disabled\"},\"feature@draid\":{\"value\":\"disabled\"},\"feature@zilsaxattr\":{\"value\":\"disabled\"},\"feature@head_errlog\":{\"value\":\"disabled\"},\"feature@blake3\":{\"value\":\"disabled\"},\"feature@block_cloning\":{\"value\":\"disabled\"},\"feature@vdev_zaps_v2\":{\"value\":\"disabled\"},\"feature@redaction_list_spill\":{\"value\":\"disabled\"},\"feature@raidz_expansion\":{\"value\":\"disabled\"},\"feature@fast_dedup\":{\"value\":\"disabled\"},\"feature@longname\":{\"value\":\"disabled\"},\"feature@large_microzap\":{\"value\":\"disabled\"},\"feature@dynamic_gang_header\":{\"value\":\"disabled\"},\"feature@block_cloning_endian\":{\"value\":\"disabled\"},\"feature@physical_rewrite\":{\"value\":\"disabled\"}}},\"old\":{\"name\":\"old\",\"type\":\"POOL\",\"state\":\"ONLINE\",\"pool_guid\":\"7023503281217018942\",\"txg\":\"7\",\"spa_version\":\"5000\",\"zpl_version\":\"5\",\"properties\":{\"health\":{\"value\":\"ONLINE\"},\"guid\":{\"value\":\"7023503281217018942\"},\"bootfs\":{\"value\":\"-\"},\"readonly\":{\"value\":\"off\"},\"checkpoint\":{\"value\":\"-\"},\"compatibility\":{\"value\":\"off\"},\"feature@async_destroy\":{\"value\":\"enabled\"},\"feature@empty_bpobj\":{\"value\":\"enabled\"},\"feature@lz4_compress\":{\"value\":\"active\"},\"feature@multi_vdev_crash_dump\":{\"value\":\"enabled\"},\"feature@spacemap_histogram\":{\"value\":\"active\"},\"feature@enabled_txg\":{\"value\":\"active\"},\"feature@hole_birth\":{\"value\":\"active\"},\"feature@extensible_dataset\":{\"value\":\"enabled\"},\"feature@embedded_data\":{\"value\":\"active\"},\"feature@bookmarks\":{\"value\":\"enabled\"},\"feature@filesystem_limits\":{\"value\":\"enabled\"},\"feature@large_blocks\":{\"value\":\"enabled\"},\"feature@large_dnode\":{\"value\":\"enabled\"},\"feature@sha512\":{\"value\":\"enabled\"},\"feature@skein\":{\"value\":\"enabled\"},\"feature@edonr\":{\"value\":\"enabled\"},\"feature@userobj_accounting\":{\"value\":\"enabled\"},\"feature@encryption\":{\"value\":\"enabled\"},\"feature@project_quota\":{\"value\":\"enabled\"},\"feature@device_removal\":{\"value\":\"enabled\"},\"feature@obsolete_counts\":{\"value\":\"enabled\"},\"feature@zpool_checkpoint\":{\"value\":\"enabled\"},\"feature@spacemap_v2\":{\"value\":\"active\"},\"feature@allocation_classes\":{\"value\":\"enabled\"},\"feature@resilver_defer\":{\"value\":\"enabled\"},\"feature@bookmark_v2\":{\"value\":\"enabled\"},\"feature@redaction_bookmarks\":{\"value\":\"enabled\"},\"feature@redacted_datasets\":{\"value\":\"enabled\"},\"feature@bookmark_written\":{\"value\":\"enabled\"},\"feature@log_spacemap\":{\"value\":\"active\"},\"feature@livelist\":{\"value\":\"enabled\"},\"feature@device_rebuild\":{\"value\":\"enabled\"},\"feature@zstd_compress\":{\"value\":\"enabled\"},\"feature@draid\":{\"value\":\"enabled\"},\"feature@zilsaxattr\":{\"value\":\"disabled\"},\"feature@head_errlog\":{\"value\":\"disabled\"},\"feature@blake3\":{\"value\":\"disabled\"},\"feature@block_cloning\":{\"value\":\"disabled\"},\"feature@vdev_zaps_v2\":{\"value\":\"disabled\"},\"feature@redaction_list_spill\":{\"value\":\"disabled\"},\"feature@raidz_expansion\":{\"value\":\"disabled\"},\"feature@fast_dedup\":{\"value\":\"disabled\"},\"feature@longname\":{\"value\":\"disabled\"},\"feature@large_microzap\":{\"value\":\"disabled\"},\"feature@dynamic_gang_header\":{\"value\":\"disabled\"},\"feature@block_cloning_endian\":{\"value\":\"disabled\"},\"feature@physical_rewrite\":{\"value\":\"disabled\"}}},\"rpool\":{\"name\":\"rpool\",\"type\":\"POOL\",\"state\":\"ONLINE\",\"pool_guid\":\"14151301677088558630\",\"txg\":\"10\",\"spa_version\":\"5000\",\"zpl_version\":\"5\",\"properties\":{\"health\":{\"value\":\"ONLINE\"},\"guid\":{\"value\":\"14151301677088558630\"},\"bootfs\":{\"value\":\"rpool/system\"},\"readonly\":{\"value\":\"off\"},\"checkpoint\":{\"value\":\"-\"},\"compatibility\":{\"value\":\"off\"},\"feature@async_destroy\":{\"value\":\"enabled\"},\"feature@empty_bpobj\":{\"value\":\"active\"},\"feature@lz4_compress\":{\"value\":\"active\"},\"feature@multi_vdev_crash_dump\":{\"value\":\"enabled\"},\"feature@spacemap_histogram\":{\"value\":\"active\"},\"feature@enabled_txg\":{\"value\":\"active\"},\"feature@hole_birth\":{\"value\":\"active\"},\"feature@extensible_dataset\":{\"value\":\"active\"},\"feature@embedded_data\":{\"value\":\"active\"},\"feature@bookmarks\":{\"value\":\"enabled\"},\"feature@filesystem_limits\":{\"value\":\"enabled\"},\"feature@large_blocks\":{\"value\":\"enabled\"},\"feature@large_dnode\":{\"value\":\"enabled\"},\"feature@sha512\":{\"value\":\"enabled\"},\"feature@skein\":{\"value\":\"enabled\"},\"feature@edonr\":{\"value\":\"enabled\"},\"feature@userobj_accounting\":{\"value\":\"active\"},\"feature@encryption\":{\"value\":\"enabled\"},\"feature@project_quota\":{\"value\":\"active\"},\"feature@device_removal\":{\"value\":\"enabled\"},\"feature@obsolete_counts\":{\"value\":\"enabled\"},\"feature@zpool_checkpoint\":{\"value\":\"enabled\"},\"feature@spacemap_v2\":{\"value\":\"active\"},\"feature@allocation_classes\":{\"value\":\"enabled\"},\"feature@resilver_defer\":{\"value\":\"enabled\"},\"feature@bookmark_v2\":{\"value\":\"enabled\"},\"feature@redaction_bookmarks\":{\"value\":\"enabled\"},\"feature@redacted_datasets\":{\"value\":\"enabled\"},\"feature@bookmark_written\":{\"value\":\"enabled\"},\"feature@log_spacemap\":{\"value\":\"active\"},\"feature@livelist\":{\"value\":\"enabled\"},\"feature@device_rebuild\":{\"value\":\"enabled\"},\"feature@zstd_compress\":{\"value\":\"enabled\"},\"feature@draid\":{\"value\":\"enabled\"},\"feature@zilsaxattr\":{\"value\":\"disabled\"},\"feature@head_errlog\":{\"value\":\"disabled\"},\"feature@blake3\":{\"value\":\"disabled\"},\"feature@block_cloning\":{\"value\":\"disabled\"},\"feature@vdev_zaps_v2\":{\"value\":\"disabled\"},\"feature@redaction_list_spill\":{\"value\":\"disabled\"},\"feature@raidz_expansion\":{\"value\":\"disabled\"},\"feature@fast_dedup\":{\"value\":\"disabled\"},\"feature@longname\":{\"value\":\"disabled\"},\"feature@large_microzap\":{\"value\":\"disabled\"},\"feature@dynamic_gang_header\":{\"value\":\"disabled\"},\"feature@block_cloning_endian\":{\"value\":\"disabled\"},\"feature@physical_rewrite\":{\"value\":\"disabled\"}}}}}\n",
+      "stderr": ""
+    },
+    {
+      "name": "denied",
+      "user": "alice",
+      "argv": ["zpool", "upgrade", "old"],
+      "exit": 1,
+      "stdout": "This system supports ZFS pool feature flags.\n\n",
+      "stderr": "cannot set property for 'old': permission denied\n"
+    },
+    {
+      "name": "upgrade-old",
+      "user": "root",
+      "argv": ["zpool", "upgrade", "old"],
+      "exit": 0,
+      "stdout": "This system supports ZFS pool feature flags.\n\nEnabled the following features on 'old':\n  zilsaxattr\n  head_errlog\n  blake3\n  block_cloning\n  vdev_zaps_v2\n  redaction_list_spill\n  raidz_expansion\n  fast_dedup\n  longname\n  large_microzap\n  block_cloning_endian\n  physical_rewrite\n\n",
+      "stderr": ""
+    },
+    {
+      "name": "upgrade-limited",
+      "user": "root",
+      "argv": ["zpool", "upgrade", "limited"],
+      "exit": 0,
+      "stdout": "This system supports ZFS pool feature flags.\n\nEnabled the following features on 'limited':\n  redaction_bookmarks\n  redacted_datasets\n  bookmark_written\n  log_spacemap\n  livelist\n  device_rebuild\n  zstd_compress\n  draid\n\n",
+      "stderr": ""
+    },
+    {
+      "name": "upgrade-early",
+      "user": "root",
+      "argv": ["zpool", "upgrade", "early"],
+      "exit": 0,
+      "stdout": "This system supports ZFS pool feature flags.\n\nEnabled the following features on 'early':\n  async_destroy\n  empty_bpobj\n  lz4_compress\n  multi_vdev_crash_dump\n  spacemap_histogram\n  enabled_txg\n  hole_birth\n  extensible_dataset\n  embedded_data\n  bookmarks\n  filesystem_limits\n  large_blocks\n  large_dnode\n  sha512\n  skein\n  edonr\n  userobj_accounting\n  encryption\n  project_quota\n  device_removal\n  obsolete_counts\n  zpool_checkpoint\n  spacemap_v2\n  allocation_classes\n  resilver_defer\n  bookmark_v2\n  redaction_bookmarks\n  redacted_datasets\n  bookmark_written\n  log_spacemap\n  livelist\n  device_rebuild\n  zstd_compress\n  draid\n  zilsaxattr\n  head_errlog\n  blake3\n  block_cloning\n  vdev_zaps_v2\n  redaction_list_spill\n  raidz_expansion\n  fast_dedup\n  longname\n  large_microzap\n  block_cloning_endian\n  physical_rewrite\n\n",
+      "stderr": ""
+    },
+    {
+      "name": "upgrade-bpool",
+      "user": "root",
+      "argv": ["zpool", "upgrade", "bpool"],
+      "exit": 0,
+      "stdout": "This system supports ZFS pool feature flags.\n\nPool 'bpool' already has all supported and requested features enabled.\n",
+      "stderr": "'zpool upgrade' is disabled for 'bpool' to keep compatibility with GRUB.\nSkipping upgrade.\n"
+    },
+    {
+      "name": "upgrade-rpool",
+      "user": "root",
+      "argv": ["zpool", "upgrade", "rpool"],
+      "exit": 0,
+      "stdout": "This system supports ZFS pool feature flags.\n\nEnabled the following features on 'rpool':\n  zilsaxattr\n  head_errlog\n  blake3\n  block_cloning\n  vdev_zaps_v2\n  redaction_list_spill\n  raidz_expansion\n  fast_dedup\n  longname\n  large_microzap\n  block_cloning_endian\n  physical_rewrite\n\n",
+      "stderr": ""
+    },
+    {
+      "name": "upgrade-damaged",
+      "user": "root",
+      "argv": ["zpool", "upgrade", "damaged"],
+      "exit": 0,
+      "stdout": "This system supports ZFS pool feature flags.\n\nEnabled the following features on 'damaged':\n  zilsaxattr\n  head_errlog\n  blake3\n  block_cloning\n  vdev_zaps_v2\n  redaction_list_spill\n  raidz_expansion\n  fast_dedup\n  longname\n  large_microzap\n  block_cloning_endian\n  physical_rewrite\n\n",
+      "stderr": ""
+    },
+    {
+      "name": "upgrade-frozen",
+      "user": "root",
+      "argv": ["zpool", "upgrade", "frozen"],
+      "exit": 1,
+      "stdout": "This system supports ZFS pool feature flags.\n\n",
+      "stderr": "cannot set property for 'frozen': pool is read-only\n"
+    },
+    {
+      "name": "upgrade-broken",
+      "user": "root",
+      "argv": ["zpool", "upgrade", "broken"],
+      "exit": 1,
+      "stdout": "This system supports ZFS pool feature flags.\n\n",
+      "stderr": "Error: invalid feature name(s) in local compatibility files: no_such_feature \n"
+    },
+    {
+      "name": "after",
+      "user": "alice",
+      "argv": ["zpool", "get", "-j", "all"],
+      "exit": 0,
+      "stdout": "{\"output_version\":{\"command\":\"zpool get\",\"vers_major\":0,\"vers_minor\":1},\"pools\":{\"bpool\":{\"name\":\"bpool\",\"type\":\"POOL\",\"state\":\"ONLINE\",\"pool_guid\":\"13717728272431069650\",\"txg\":\"8\",\"spa_version\":\"5000\",\"zpl_version\":\"5\",\"properties\":{\"health\":{\"value\":\"ONLINE\"},\"guid\":{\"value\":\"13717728272431069650\"},\"bootfs\":{\"value\":\"-\"},\"readonly\":{\"value\":\"off\"},\"checkpoint\":{\"value\":\"-\"},\"compatibility\":{\"value\":\"off\"},\"feature@async_destroy\":{\"value\":\"enabled\"},\"feature@empty_bpobj\":{\"value\":\"enabled\"},\"feature@lz4_compress\":{\"value\":\"active\"},\"feature@multi_vdev_crash_dump\":{\"value\":\"disabled\"},\"feature@spacemap_histogram\":{\"value\":\"active\"},\"feature@enabled_txg\":{\"value\":\"active\"},\"feature@hole_birth\":{\"value\":\"active\"},\"feature@extensible_dataset\":{\"value\":\"disabled\"},\"feature@embedded_data\":{\"value\":\"active\"},\"feature@bookmarks\":{\"value\":\"disabled\"},\"feature@filesystem_limits\":{\"value\":\"disabled\"},\"feature@large_blocks\":{\"value\":\"disabled\"},\"feature@large_dnode\":{\"value\":\"disabled\"},\"feature@sha512\":{\"value\":\"disabled\"},\"feature@skein\":{\"value\":\"disabled\"},\"feature@edonr\":{\"value\":\"disabled\"},\"feature@userobj_accounting\":{\"value\":\"disabled\"},\"feature@encryption\":{\"value\":\"disabled\"},\"feature@project_quota\":{\"value\":\"disabled\"},\"feature@device_removal\":{\"value\":\"disabled\"},\"feature@obsolete_counts\":{\"value\":\"disabled\"},\"feature@zpool_checkpoint\":{\"value\":\"enabled\"},\"feature@spacemap_v2\":{\"value\":\"active\"},\"feature@allocation_classes\":{\"value\":\"enabled\"},\"feature@resilver_defer\":{\"value\":\"enabled\"},\"feature@bookmark_v2\":{\"value\":\"disabled\"},\"feature@redaction_bookmarks\":{\"value\":\"disabled\"},\"feature@redacted_datasets\":{\"value\":\"disabled\"},\"feature@bookmark_written\":{\"value\":\"disabled\"},\"feature@log_spacemap\":{\"value\":\"active\"},\"feature@livelist\":{\"value\":\"disabled\"},\"feature@device_rebuild\":{\"value\":\"enabled\"},\"feature@zstd_compress\":{\"value\":\"disabled\"},\"feature@draid\":{\"value\":\"disabled\"},\"feature@zilsaxattr\":{\"value\":\"disabled\"},\"feature@head_errlog\":{\"value\":\"disabled\"},\"feature@blake3\":{\"value\":\"disabled\"},\"feature@block_cloning\":{\"value\":\"enabled\"},\"feature@vdev_zaps_v2\":{\"value\":\"disabled\"},\"feature@redaction_list_spill\":{\"value\":\"disabled\"},\"feature@raidz_expansion\":{\"value\":\"disabled\"},\"feature@fast_dedup\":{\"value\":\"disabled\"},\"feature@longname\":{\"value\":\"disabled\"},\"feature@large_microzap\":{\"value\":\"disabled\"},\"feature@dynamic_gang_header\":{\"value\":\"disabled\"},\"feature@block_cloning_endian\":{\"value\":\"disabled\"},\"feature@physical_rewrite\":{\"value\":\"disabled\"}}},\"broken\":{\"name\":\"broken\",\"type\":\"POOL\",\"state\":\"ONLINE\",\"pool_guid\":\"12907452560040880499\",\"txg\":\"7\",\"spa_version\":\"5000\",\"zpl_version\":\"5\",\"properties\":{\"health\":{\"value\":\"ONLINE\"},\"guid\":{\"value\":\"12907452560040880499\"},\"bootfs\":{\"value\":\"-\"},\"readonly\":{\"value\":\"off\"},\"checkpoint\":{\"value\":\"-\"},\"compatibility\":{\"value\":\"zino-lab\"},\"feature@async_destroy\":{\"value\":\"enabled\"},\"feature@empty_bpobj\":{\"value\":\"enabled\"},\"feature@lz4_compress\":{\"value\":\"active\"},\"feature@multi_vdev_crash_dump\":{\"value\":\"enabled\"},\"feature@spacemap_histogram\":{\"value\":\"active\"},\"feature@enabled_txg\":{\"value\":\"active\"},\"feature@hole_birth\":{\"value\":\"active\"},\"feature@extensible_dataset\":{\"value\":\"enabled\"},\"feature@embedded_data\":{\"value\":\"active\"},\"feature@bookmarks\":{\"value\":\"enabled\"},\"feature@filesystem_limits\":{\"value\":\"enabled\"},\"feature@large_blocks\":{\"value\":\"enabled\"},\"feature@large_dnode\":{\"value\":\"enabled\"},\"feature@sha512\":{\"value\":\"enabled\"},\"feature@skein\":{\"value\":\"enabled\"},\"feature@edonr\":{\"value\":\"enabled\"},\"feature@userobj_accounting\":{\"value\":\"enabled\"},\"feature@encryption\":{\"value\":\"enabled\"},\"feature@project_quota\":{\"value\":\"enabled\"},\"feature@device_removal\":{\"value\":\"enabled\"},\"feature@obsolete_counts\":{\"value\":\"enabled\"},\"feature@zpool_checkpoint\":{\"value\":\"enabled\"},\"feature@spacemap_v2\":{\"value\":\"active\"},\"feature@allocation_classes\":{\"value\":\"enabled\"},\"feature@resilver_defer\":{\"value\":\"enabled\"},\"feature@bookmark_v2\":{\"value\":\"enabled\"},\"feature@redaction_bookmarks\":{\"value\":\"enabled\"},\"feature@redacted_datasets\":{\"value\":\"enabled\"},\"feature@bookmark_written\":{\"value\":\"enabled\"},\"feature@log_spacemap\":{\"value\":\"active\"},\"feature@livelist\":{\"value\":\"enabled\"},\"feature@device_rebuild\":{\"value\":\"enabled\"},\"feature@zstd_compress\":{\"value\":\"enabled\"},\"feature@draid\":{\"value\":\"enabled\"},\"feature@zilsaxattr\":{\"value\":\"disabled\"},\"feature@head_errlog\":{\"value\":\"disabled\"},\"feature@blake3\":{\"value\":\"disabled\"},\"feature@block_cloning\":{\"value\":\"disabled\"},\"feature@vdev_zaps_v2\":{\"value\":\"disabled\"},\"feature@redaction_list_spill\":{\"value\":\"disabled\"},\"feature@raidz_expansion\":{\"value\":\"disabled\"},\"feature@fast_dedup\":{\"value\":\"disabled\"},\"feature@longname\":{\"value\":\"disabled\"},\"feature@large_microzap\":{\"value\":\"disabled\"},\"feature@dynamic_gang_header\":{\"value\":\"disabled\"},\"feature@block_cloning_endian\":{\"value\":\"disabled\"},\"feature@physical_rewrite\":{\"value\":\"disabled\"}}},\"damaged\":{\"name\":\"damaged\",\"type\":\"POOL\",\"state\":\"DEGRADED\",\"pool_guid\":\"8404665151398003449\",\"txg\":\"9\",\"spa_version\":\"5000\",\"zpl_version\":\"5\",\"properties\":{\"health\":{\"value\":\"DEGRADED\"},\"guid\":{\"value\":\"8404665151398003449\"},\"bootfs\":{\"value\":\"-\"},\"readonly\":{\"value\":\"off\"},\"checkpoint\":{\"value\":\"81K\"},\"compatibility\":{\"value\":\"off\"},\"feature@async_destroy\":{\"value\":\"enabled\"},\"feature@empty_bpobj\":{\"value\":\"enabled\"},\"feature@lz4_compress\":{\"value\":\"active\"},\"feature@multi_vdev_crash_dump\":{\"value\":\"enabled\"},\"feature@spacemap_histogram\":{\"value\":\"active\"},\"feature@enabled_txg\":{\"value\":\"active\"},\"feature@hole_birth\":{\"value\":\"active\"},\"feature@extensible_dataset\":{\"value\":\"enabled\"},\"feature@embedded_data\":{\"value\":\"active\"},\"feature@bookmarks\":{\"value\":\"enabled\"},\"feature@filesystem_limits\":{\"value\":\"enabled\"},\"feature@large_blocks\":{\"value\":\"enabled\"},\"feature@large_dnode\":{\"value\":\"enabled\"},\"feature@sha512\":{\"value\":\"enabled\"},\"feature@skein\":{\"value\":\"enabled\"},\"feature@edonr\":{\"value\":\"enabled\"},\"feature@userobj_accounting\":{\"value\":\"enabled\"},\"feature@encryption\":{\"value\":\"enabled\"},\"feature@project_quota\":{\"value\":\"enabled\"},\"feature@device_removal\":{\"value\":\"enabled\"},\"feature@obsolete_counts\":{\"value\":\"enabled\"},\"feature@zpool_checkpoint\":{\"value\":\"active\"},\"feature@spacemap_v2\":{\"value\":\"active\"},\"feature@allocation_classes\":{\"value\":\"enabled\"},\"feature@resilver_defer\":{\"value\":\"enabled\"},\"feature@bookmark_v2\":{\"value\":\"enabled\"},\"feature@redaction_bookmarks\":{\"value\":\"enabled\"},\"feature@redacted_datasets\":{\"value\":\"enabled\"},\"feature@bookmark_written\":{\"value\":\"enabled\"},\"feature@log_spacemap\":{\"value\":\"active\"},\"feature@livelist\":{\"value\":\"enabled\"},\"feature@device_rebuild\":{\"value\":\"enabled\"},\"feature@zstd_compress\":{\"value\":\"enabled\"},\"feature@draid\":{\"value\":\"enabled\"},\"feature@zilsaxattr\":{\"value\":\"enabled\"},\"feature@head_errlog\":{\"value\":\"active\"},\"feature@blake3\":{\"value\":\"enabled\"},\"feature@block_cloning\":{\"value\":\"enabled\"},\"feature@vdev_zaps_v2\":{\"value\":\"enabled\"},\"feature@redaction_list_spill\":{\"value\":\"enabled\"},\"feature@raidz_expansion\":{\"value\":\"enabled\"},\"feature@fast_dedup\":{\"value\":\"enabled\"},\"feature@longname\":{\"value\":\"enabled\"},\"feature@large_microzap\":{\"value\":\"enabled\"},\"feature@dynamic_gang_header\":{\"value\":\"disabled\"},\"feature@block_cloning_endian\":{\"value\":\"enabled\"},\"feature@physical_rewrite\":{\"value\":\"enabled\"}}},\"early\":{\"name\":\"early\",\"type\":\"POOL\",\"state\":\"ONLINE\",\"pool_guid\":\"2973814953005467743\",\"txg\":\"17\",\"spa_version\":\"5000\",\"zpl_version\":\"5\",\"properties\":{\"health\":{\"value\":\"ONLINE\"},\"guid\":{\"value\":\"2973814953005467743\"},\"bootfs\":{\"value\":\"-\"},\"readonly\":{\"value\":\"off\"},\"checkpoint\":{\"value\":\"-\"},\"compatibility\":{\"value\":\"off\"},\"feature@async_destroy\":{\"value\":\"enabled\"},\"feature@empty_bpobj\":{\"value\":\"enabled\"},\"feature@lz4_compress\":{\"value\":\"active\"},\"feature@multi_vdev_crash_dump\":{\"value\":\"enabled\"},\"feature@spacemap_histogram\":{\"value\":\"active\"},\"feature@enabled_txg\":{\"value\":\"active\"},\"feature@hole_birth\":{\"value\":\"active\"},\"feature@extensible_dataset\":{\"value\":\"enabled\"},\"feature@embedded_data\":{\"value\":\"active\"},\"feature@bookmarks\":{\"value\":\"enabled\"},\"feature@filesystem_limits\":{\"value\":\"enabled\"},\"feature@large_blocks\":{\"value\":\"enabled\"},\"feature@large_dnode\":{\"value\":\"enabled\"},\"feature@sha512\":{\"value\":\"enabled\"},\"feature@skein\":{\"value\":\"enabled\"},\"feature@edonr\":{\"value\":\"enabled\"},\"feature@userobj_accounting\":{\"value\":\"enabled\"},\"feature@encryption\":{\"value\":\"enabled\"},\"feature@project_quota\":{\"value\":\"enabled\"},\"feature@device_removal\":{\"value\":\"enabled\"},\"feature@obsolete_counts\":{\"value\":\"enabled\"},\"feature@zpool_checkpoint\":{\"value\":\"enabled\"},\"feature@spacemap_v2\":{\"value\":\"active\"},\"feature@allocation_classes\":{\"value\":\"enabled\"},\"feature@resilver_defer\":{\"value\":\"enabled\"},\"feature@bookmark_v2\":{\"value\":\"enabled\"},\"feature@redaction_bookmarks\":{\"value\":\"enabled\"},\"feature@redacted_datasets\":{\"value\":\"enabled\"},\"feature@bookmark_written\":{\"value\":\"enabled\"},\"feature@log_spacemap\":{\"value\":\"active\"},\"feature@livelist\":{\"value\":\"enabled\"},\"feature@device_rebuild\":{\"value\":\"enabled\"},\"feature@zstd_compress\":{\"value\":\"enabled\"},\"feature@draid\":{\"value\":\"enabled\"},\"feature@zilsaxattr\":{\"value\":\"enabled\"},\"feature@head_errlog\":{\"value\":\"active\"},\"feature@blake3\":{\"value\":\"enabled\"},\"feature@block_cloning\":{\"value\":\"enabled\"},\"feature@vdev_zaps_v2\":{\"value\":\"enabled\"},\"feature@redaction_list_spill\":{\"value\":\"enabled\"},\"feature@raidz_expansion\":{\"value\":\"enabled\"},\"feature@fast_dedup\":{\"value\":\"enabled\"},\"feature@longname\":{\"value\":\"enabled\"},\"feature@large_microzap\":{\"value\":\"enabled\"},\"feature@dynamic_gang_header\":{\"value\":\"disabled\"},\"feature@block_cloning_endian\":{\"value\":\"enabled\"},\"feature@physical_rewrite\":{\"value\":\"enabled\"}}},\"frozen\":{\"name\":\"frozen\",\"type\":\"POOL\",\"state\":\"ONLINE\",\"pool_guid\":\"2014950331745135146\",\"spa_version\":\"5000\",\"zpl_version\":\"5\",\"properties\":{\"health\":{\"value\":\"ONLINE\"},\"guid\":{\"value\":\"2014950331745135146\"},\"bootfs\":{\"value\":\"-\"},\"readonly\":{\"value\":\"on\"},\"checkpoint\":{\"value\":\"-\"},\"compatibility\":{\"value\":\"off\"},\"feature@async_destroy\":{\"value\":\"enabled\"},\"feature@empty_bpobj\":{\"value\":\"enabled\"},\"feature@lz4_compress\":{\"value\":\"active\"},\"feature@multi_vdev_crash_dump\":{\"value\":\"enabled\"},\"feature@spacemap_histogram\":{\"value\":\"active\"},\"feature@enabled_txg\":{\"value\":\"active\"},\"feature@hole_birth\":{\"value\":\"active\"},\"feature@extensible_dataset\":{\"value\":\"enabled\"},\"feature@embedded_data\":{\"value\":\"active\"},\"feature@bookmarks\":{\"value\":\"enabled\"},\"feature@filesystem_limits\":{\"value\":\"enabled\"},\"feature@large_blocks\":{\"value\":\"enabled\"},\"feature@large_dnode\":{\"value\":\"enabled\"},\"feature@sha512\":{\"value\":\"enabled\"},\"feature@skein\":{\"value\":\"enabled\"},\"feature@edonr\":{\"value\":\"enabled\"},\"feature@userobj_accounting\":{\"value\":\"enabled\"},\"feature@encryption\":{\"value\":\"enabled\"},\"feature@project_quota\":{\"value\":\"enabled\"},\"feature@device_removal\":{\"value\":\"enabled\"},\"feature@obsolete_counts\":{\"value\":\"enabled\"},\"feature@zpool_checkpoint\":{\"value\":\"enabled\"},\"feature@spacemap_v2\":{\"value\":\"active\"},\"feature@allocation_classes\":{\"value\":\"enabled\"},\"feature@resilver_defer\":{\"value\":\"enabled\"},\"feature@bookmark_v2\":{\"value\":\"enabled\"},\"feature@redaction_bookmarks\":{\"value\":\"enabled\"},\"feature@redacted_datasets\":{\"value\":\"enabled\"},\"feature@bookmark_written\":{\"value\":\"enabled\"},\"feature@log_spacemap\":{\"value\":\"active\"},\"feature@livelist\":{\"value\":\"enabled\"},\"feature@device_rebuild\":{\"value\":\"enabled\"},\"feature@zstd_compress\":{\"value\":\"enabled\"},\"feature@draid\":{\"value\":\"enabled\"},\"feature@zilsaxattr\":{\"value\":\"disabled\"},\"feature@head_errlog\":{\"value\":\"disabled\"},\"feature@blake3\":{\"value\":\"disabled\"},\"feature@block_cloning\":{\"value\":\"disabled\"},\"feature@vdev_zaps_v2\":{\"value\":\"disabled\"},\"feature@redaction_list_spill\":{\"value\":\"disabled\"},\"feature@raidz_expansion\":{\"value\":\"disabled\"},\"feature@fast_dedup\":{\"value\":\"disabled\"},\"feature@longname\":{\"value\":\"disabled\"},\"feature@large_microzap\":{\"value\":\"disabled\"},\"feature@dynamic_gang_header\":{\"value\":\"disabled\"},\"feature@block_cloning_endian\":{\"value\":\"disabled\"},\"feature@physical_rewrite\":{\"value\":\"disabled\"}}},\"limited\":{\"name\":\"limited\",\"type\":\"POOL\",\"state\":\"ONLINE\",\"pool_guid\":\"5414160245614422252\",\"txg\":\"7\",\"spa_version\":\"5000\",\"zpl_version\":\"5\",\"properties\":{\"health\":{\"value\":\"ONLINE\"},\"guid\":{\"value\":\"5414160245614422252\"},\"bootfs\":{\"value\":\"-\"},\"readonly\":{\"value\":\"off\"},\"checkpoint\":{\"value\":\"-\"},\"compatibility\":{\"value\":\"openzfs-2.1-linux\"},\"feature@async_destroy\":{\"value\":\"enabled\"},\"feature@empty_bpobj\":{\"value\":\"enabled\"},\"feature@lz4_compress\":{\"value\":\"active\"},\"feature@multi_vdev_crash_dump\":{\"value\":\"enabled\"},\"feature@spacemap_histogram\":{\"value\":\"active\"},\"feature@enabled_txg\":{\"value\":\"active\"},\"feature@hole_birth\":{\"value\":\"active\"},\"feature@extensible_dataset\":{\"value\":\"enabled\"},\"feature@embedded_data\":{\"value\":\"active\"},\"feature@bookmarks\":{\"value\":\"enabled\"},\"feature@filesystem_limits\":{\"value\":\"enabled\"},\"feature@large_blocks\":{\"value\":\"enabled\"},\"feature@large_dnode\":{\"value\":\"enabled\"},\"feature@sha512\":{\"value\":\"enabled\"},\"feature@skein\":{\"value\":\"enabled\"},\"feature@edonr\":{\"value\":\"enabled\"},\"feature@userobj_accounting\":{\"value\":\"enabled\"},\"feature@encryption\":{\"value\":\"enabled\"},\"feature@project_quota\":{\"value\":\"enabled\"},\"feature@device_removal\":{\"value\":\"enabled\"},\"feature@obsolete_counts\":{\"value\":\"enabled\"},\"feature@zpool_checkpoint\":{\"value\":\"enabled\"},\"feature@spacemap_v2\":{\"value\":\"active\"},\"feature@allocation_classes\":{\"value\":\"enabled\"},\"feature@resilver_defer\":{\"value\":\"enabled\"},\"feature@bookmark_v2\":{\"value\":\"enabled\"},\"feature@redaction_bookmarks\":{\"value\":\"enabled\"},\"feature@redacted_datasets\":{\"value\":\"enabled\"},\"feature@bookmark_written\":{\"value\":\"enabled\"},\"feature@log_spacemap\":{\"value\":\"active\"},\"feature@livelist\":{\"value\":\"enabled\"},\"feature@device_rebuild\":{\"value\":\"enabled\"},\"feature@zstd_compress\":{\"value\":\"enabled\"},\"feature@draid\":{\"value\":\"enabled\"},\"feature@zilsaxattr\":{\"value\":\"disabled\"},\"feature@head_errlog\":{\"value\":\"disabled\"},\"feature@blake3\":{\"value\":\"disabled\"},\"feature@block_cloning\":{\"value\":\"disabled\"},\"feature@vdev_zaps_v2\":{\"value\":\"disabled\"},\"feature@redaction_list_spill\":{\"value\":\"disabled\"},\"feature@raidz_expansion\":{\"value\":\"disabled\"},\"feature@fast_dedup\":{\"value\":\"disabled\"},\"feature@longname\":{\"value\":\"disabled\"},\"feature@large_microzap\":{\"value\":\"disabled\"},\"feature@dynamic_gang_header\":{\"value\":\"disabled\"},\"feature@block_cloning_endian\":{\"value\":\"disabled\"},\"feature@physical_rewrite\":{\"value\":\"disabled\"}}},\"old\":{\"name\":\"old\",\"type\":\"POOL\",\"state\":\"ONLINE\",\"pool_guid\":\"7023503281217018942\",\"txg\":\"7\",\"spa_version\":\"5000\",\"zpl_version\":\"5\",\"properties\":{\"health\":{\"value\":\"ONLINE\"},\"guid\":{\"value\":\"7023503281217018942\"},\"bootfs\":{\"value\":\"-\"},\"readonly\":{\"value\":\"off\"},\"checkpoint\":{\"value\":\"-\"},\"compatibility\":{\"value\":\"off\"},\"feature@async_destroy\":{\"value\":\"enabled\"},\"feature@empty_bpobj\":{\"value\":\"enabled\"},\"feature@lz4_compress\":{\"value\":\"active\"},\"feature@multi_vdev_crash_dump\":{\"value\":\"enabled\"},\"feature@spacemap_histogram\":{\"value\":\"active\"},\"feature@enabled_txg\":{\"value\":\"active\"},\"feature@hole_birth\":{\"value\":\"active\"},\"feature@extensible_dataset\":{\"value\":\"enabled\"},\"feature@embedded_data\":{\"value\":\"active\"},\"feature@bookmarks\":{\"value\":\"enabled\"},\"feature@filesystem_limits\":{\"value\":\"enabled\"},\"feature@large_blocks\":{\"value\":\"enabled\"},\"feature@large_dnode\":{\"value\":\"enabled\"},\"feature@sha512\":{\"value\":\"enabled\"},\"feature@skein\":{\"value\":\"enabled\"},\"feature@edonr\":{\"value\":\"enabled\"},\"feature@userobj_accounting\":{\"value\":\"enabled\"},\"feature@encryption\":{\"value\":\"enabled\"},\"feature@project_quota\":{\"value\":\"enabled\"},\"feature@device_removal\":{\"value\":\"enabled\"},\"feature@obsolete_counts\":{\"value\":\"enabled\"},\"feature@zpool_checkpoint\":{\"value\":\"enabled\"},\"feature@spacemap_v2\":{\"value\":\"active\"},\"feature@allocation_classes\":{\"value\":\"enabled\"},\"feature@resilver_defer\":{\"value\":\"enabled\"},\"feature@bookmark_v2\":{\"value\":\"enabled\"},\"feature@redaction_bookmarks\":{\"value\":\"enabled\"},\"feature@redacted_datasets\":{\"value\":\"enabled\"},\"feature@bookmark_written\":{\"value\":\"enabled\"},\"feature@log_spacemap\":{\"value\":\"active\"},\"feature@livelist\":{\"value\":\"enabled\"},\"feature@device_rebuild\":{\"value\":\"enabled\"},\"feature@zstd_compress\":{\"value\":\"enabled\"},\"feature@draid\":{\"value\":\"enabled\"},\"feature@zilsaxattr\":{\"value\":\"enabled\"},\"feature@head_errlog\":{\"value\":\"active\"},\"feature@blake3\":{\"value\":\"enabled\"},\"feature@block_cloning\":{\"value\":\"enabled\"},\"feature@vdev_zaps_v2\":{\"value\":\"enabled\"},\"feature@redaction_list_spill\":{\"value\":\"enabled\"},\"feature@raidz_expansion\":{\"value\":\"enabled\"},\"feature@fast_dedup\":{\"value\":\"enabled\"},\"feature@longname\":{\"value\":\"enabled\"},\"feature@large_microzap\":{\"value\":\"enabled\"},\"feature@dynamic_gang_header\":{\"value\":\"disabled\"},\"feature@block_cloning_endian\":{\"value\":\"enabled\"},\"feature@physical_rewrite\":{\"value\":\"enabled\"}}},\"rpool\":{\"name\":\"rpool\",\"type\":\"POOL\",\"state\":\"ONLINE\",\"pool_guid\":\"14151301677088558630\",\"txg\":\"10\",\"spa_version\":\"5000\",\"zpl_version\":\"5\",\"properties\":{\"health\":{\"value\":\"ONLINE\"},\"guid\":{\"value\":\"14151301677088558630\"},\"bootfs\":{\"value\":\"rpool/system\"},\"readonly\":{\"value\":\"off\"},\"checkpoint\":{\"value\":\"-\"},\"compatibility\":{\"value\":\"off\"},\"feature@async_destroy\":{\"value\":\"enabled\"},\"feature@empty_bpobj\":{\"value\":\"active\"},\"feature@lz4_compress\":{\"value\":\"active\"},\"feature@multi_vdev_crash_dump\":{\"value\":\"enabled\"},\"feature@spacemap_histogram\":{\"value\":\"active\"},\"feature@enabled_txg\":{\"value\":\"active\"},\"feature@hole_birth\":{\"value\":\"active\"},\"feature@extensible_dataset\":{\"value\":\"active\"},\"feature@embedded_data\":{\"value\":\"active\"},\"feature@bookmarks\":{\"value\":\"enabled\"},\"feature@filesystem_limits\":{\"value\":\"enabled\"},\"feature@large_blocks\":{\"value\":\"enabled\"},\"feature@large_dnode\":{\"value\":\"enabled\"},\"feature@sha512\":{\"value\":\"enabled\"},\"feature@skein\":{\"value\":\"enabled\"},\"feature@edonr\":{\"value\":\"enabled\"},\"feature@userobj_accounting\":{\"value\":\"active\"},\"feature@encryption\":{\"value\":\"enabled\"},\"feature@project_quota\":{\"value\":\"active\"},\"feature@device_removal\":{\"value\":\"enabled\"},\"feature@obsolete_counts\":{\"value\":\"enabled\"},\"feature@zpool_checkpoint\":{\"value\":\"enabled\"},\"feature@spacemap_v2\":{\"value\":\"active\"},\"feature@allocation_classes\":{\"value\":\"enabled\"},\"feature@resilver_defer\":{\"value\":\"enabled\"},\"feature@bookmark_v2\":{\"value\":\"enabled\"},\"feature@redaction_bookmarks\":{\"value\":\"enabled\"},\"feature@redacted_datasets\":{\"value\":\"enabled\"},\"feature@bookmark_written\":{\"value\":\"enabled\"},\"feature@log_spacemap\":{\"value\":\"active\"},\"feature@livelist\":{\"value\":\"enabled\"},\"feature@device_rebuild\":{\"value\":\"enabled\"},\"feature@zstd_compress\":{\"value\":\"enabled\"},\"feature@draid\":{\"value\":\"enabled\"},\"feature@zilsaxattr\":{\"value\":\"enabled\"},\"feature@head_errlog\":{\"value\":\"active\"},\"feature@blake3\":{\"value\":\"enabled\"},\"feature@block_cloning\":{\"value\":\"enabled\"},\"feature@vdev_zaps_v2\":{\"value\":\"enabled\"},\"feature@redaction_list_spill\":{\"value\":\"enabled\"},\"feature@raidz_expansion\":{\"value\":\"enabled\"},\"feature@fast_dedup\":{\"value\":\"enabled\"},\"feature@longname\":{\"value\":\"enabled\"},\"feature@large_microzap\":{\"value\":\"enabled\"},\"feature@dynamic_gang_header\":{\"value\":\"disabled\"},\"feature@block_cloning_endian\":{\"value\":\"enabled\"},\"feature@physical_rewrite\":{\"value\":\"enabled\"}}}}}\n",
+      "stderr": ""
+    },
+    {
+      "name": "again",
+      "user": "root",
+      "argv": ["zpool", "upgrade", "old"],
+      "exit": 0,
+      "stdout": "This system supports ZFS pool feature flags.\n\nPool 'old' already has all supported and requested features enabled.\n",
+      "stderr": ""
+    },
+    {
+      "name": "missing",
+      "user": "root",
+      "argv": ["zpool", "upgrade", "missing"],
+      "exit": 1,
+      "stdout": "This system supports ZFS pool feature flags.\n\n",
+      "stderr": "cannot open 'missing': no such pool\n"
+    },
+    {
+      "name": "later",
+      "user": "alice",
+      "argv": ["zpool", "get", "-j", "all"],
+      "exit": 0,
+      "stdout": "{\"output_version\":{\"command\":\"zpool get\",\"vers_major\":0,\"vers_minor\":1},\"pools\":{\"bpool\":{\"name\":\"bpool\",\"type\":\"POOL\",\"state\":\"ONLINE\",\"pool_guid\":\"13717728272431069650\",\"txg\":\"8\",\"spa_version\":\"5000\",\"zpl_version\":\"5\",\"properties\":{\"health\":{\"value\":\"ONLINE\"},\"guid\":{\"value\":\"13717728272431069650\"},\"bootfs\":{\"value\":\"-\"},\"readonly\":{\"value\":\"off\"},\"checkpoint\":{\"value\":\"-\"},\"compatibility\":{\"value\":\"off\"},\"feature@async_destroy\":{\"value\":\"enabled\"},\"feature@empty_bpobj\":{\"value\":\"enabled\"},\"feature@lz4_compress\":{\"value\":\"active\"},\"feature@multi_vdev_crash_dump\":{\"value\":\"disabled\"},\"feature@spacemap_histogram\":{\"value\":\"active\"},\"feature@enabled_txg\":{\"value\":\"active\"},\"feature@hole_birth\":{\"value\":\"active\"},\"feature@extensible_dataset\":{\"value\":\"disabled\"},\"feature@embedded_data\":{\"value\":\"active\"},\"feature@bookmarks\":{\"value\":\"disabled\"},\"feature@filesystem_limits\":{\"value\":\"disabled\"},\"feature@large_blocks\":{\"value\":\"disabled\"},\"feature@large_dnode\":{\"value\":\"disabled\"},\"feature@sha512\":{\"value\":\"disabled\"},\"feature@skein\":{\"value\":\"disabled\"},\"feature@edonr\":{\"value\":\"disabled\"},\"feature@userobj_accounting\":{\"value\":\"disabled\"},\"feature@encryption\":{\"value\":\"disabled\"},\"feature@project_quota\":{\"value\":\"disabled\"},\"feature@device_removal\":{\"value\":\"disabled\"},\"feature@obsolete_counts\":{\"value\":\"disabled\"},\"feature@zpool_checkpoint\":{\"value\":\"enabled\"},\"feature@spacemap_v2\":{\"value\":\"active\"},\"feature@allocation_classes\":{\"value\":\"enabled\"},\"feature@resilver_defer\":{\"value\":\"enabled\"},\"feature@bookmark_v2\":{\"value\":\"disabled\"},\"feature@redaction_bookmarks\":{\"value\":\"disabled\"},\"feature@redacted_datasets\":{\"value\":\"disabled\"},\"feature@bookmark_written\":{\"value\":\"disabled\"},\"feature@log_spacemap\":{\"value\":\"active\"},\"feature@livelist\":{\"value\":\"disabled\"},\"feature@device_rebuild\":{\"value\":\"enabled\"},\"feature@zstd_compress\":{\"value\":\"disabled\"},\"feature@draid\":{\"value\":\"disabled\"},\"feature@zilsaxattr\":{\"value\":\"disabled\"},\"feature@head_errlog\":{\"value\":\"disabled\"},\"feature@blake3\":{\"value\":\"disabled\"},\"feature@block_cloning\":{\"value\":\"enabled\"},\"feature@vdev_zaps_v2\":{\"value\":\"disabled\"},\"feature@redaction_list_spill\":{\"value\":\"disabled\"},\"feature@raidz_expansion\":{\"value\":\"disabled\"},\"feature@fast_dedup\":{\"value\":\"disabled\"},\"feature@longname\":{\"value\":\"disabled\"},\"feature@large_microzap\":{\"value\":\"disabled\"},\"feature@dynamic_gang_header\":{\"value\":\"disabled\"},\"feature@block_cloning_endian\":{\"value\":\"disabled\"},\"feature@physical_rewrite\":{\"value\":\"disabled\"}}},\"broken\":{\"name\":\"broken\",\"type\":\"POOL\",\"state\":\"ONLINE\",\"pool_guid\":\"12907452560040880499\",\"txg\":\"7\",\"spa_version\":\"5000\",\"zpl_version\":\"5\",\"properties\":{\"health\":{\"value\":\"ONLINE\"},\"guid\":{\"value\":\"12907452560040880499\"},\"bootfs\":{\"value\":\"-\"},\"readonly\":{\"value\":\"off\"},\"checkpoint\":{\"value\":\"-\"},\"compatibility\":{\"value\":\"zino-lab\"},\"feature@async_destroy\":{\"value\":\"enabled\"},\"feature@empty_bpobj\":{\"value\":\"enabled\"},\"feature@lz4_compress\":{\"value\":\"active\"},\"feature@multi_vdev_crash_dump\":{\"value\":\"enabled\"},\"feature@spacemap_histogram\":{\"value\":\"active\"},\"feature@enabled_txg\":{\"value\":\"active\"},\"feature@hole_birth\":{\"value\":\"active\"},\"feature@extensible_dataset\":{\"value\":\"enabled\"},\"feature@embedded_data\":{\"value\":\"active\"},\"feature@bookmarks\":{\"value\":\"enabled\"},\"feature@filesystem_limits\":{\"value\":\"enabled\"},\"feature@large_blocks\":{\"value\":\"enabled\"},\"feature@large_dnode\":{\"value\":\"enabled\"},\"feature@sha512\":{\"value\":\"enabled\"},\"feature@skein\":{\"value\":\"enabled\"},\"feature@edonr\":{\"value\":\"enabled\"},\"feature@userobj_accounting\":{\"value\":\"enabled\"},\"feature@encryption\":{\"value\":\"enabled\"},\"feature@project_quota\":{\"value\":\"enabled\"},\"feature@device_removal\":{\"value\":\"enabled\"},\"feature@obsolete_counts\":{\"value\":\"enabled\"},\"feature@zpool_checkpoint\":{\"value\":\"enabled\"},\"feature@spacemap_v2\":{\"value\":\"active\"},\"feature@allocation_classes\":{\"value\":\"enabled\"},\"feature@resilver_defer\":{\"value\":\"enabled\"},\"feature@bookmark_v2\":{\"value\":\"enabled\"},\"feature@redaction_bookmarks\":{\"value\":\"enabled\"},\"feature@redacted_datasets\":{\"value\":\"enabled\"},\"feature@bookmark_written\":{\"value\":\"enabled\"},\"feature@log_spacemap\":{\"value\":\"active\"},\"feature@livelist\":{\"value\":\"enabled\"},\"feature@device_rebuild\":{\"value\":\"enabled\"},\"feature@zstd_compress\":{\"value\":\"enabled\"},\"feature@draid\":{\"value\":\"enabled\"},\"feature@zilsaxattr\":{\"value\":\"disabled\"},\"feature@head_errlog\":{\"value\":\"disabled\"},\"feature@blake3\":{\"value\":\"disabled\"},\"feature@block_cloning\":{\"value\":\"disabled\"},\"feature@vdev_zaps_v2\":{\"value\":\"disabled\"},\"feature@redaction_list_spill\":{\"value\":\"disabled\"},\"feature@raidz_expansion\":{\"value\":\"disabled\"},\"feature@fast_dedup\":{\"value\":\"disabled\"},\"feature@longname\":{\"value\":\"disabled\"},\"feature@large_microzap\":{\"value\":\"disabled\"},\"feature@dynamic_gang_header\":{\"value\":\"disabled\"},\"feature@block_cloning_endian\":{\"value\":\"disabled\"},\"feature@physical_rewrite\":{\"value\":\"disabled\"}}},\"damaged\":{\"name\":\"damaged\",\"type\":\"POOL\",\"state\":\"DEGRADED\",\"pool_guid\":\"8404665151398003449\",\"txg\":\"9\",\"spa_version\":\"5000\",\"zpl_version\":\"5\",\"properties\":{\"health\":{\"value\":\"DEGRADED\"},\"guid\":{\"value\":\"8404665151398003449\"},\"bootfs\":{\"value\":\"-\"},\"readonly\":{\"value\":\"off\"},\"checkpoint\":{\"value\":\"81K\"},\"compatibility\":{\"value\":\"off\"},\"feature@async_destroy\":{\"value\":\"enabled\"},\"feature@empty_bpobj\":{\"value\":\"enabled\"},\"feature@lz4_compress\":{\"value\":\"active\"},\"feature@multi_vdev_crash_dump\":{\"value\":\"enabled\"},\"feature@spacemap_histogram\":{\"value\":\"active\"},\"feature@enabled_txg\":{\"value\":\"active\"},\"feature@hole_birth\":{\"value\":\"active\"},\"feature@extensible_dataset\":{\"value\":\"enabled\"},\"feature@embedded_data\":{\"value\":\"active\"},\"feature@bookmarks\":{\"value\":\"enabled\"},\"feature@filesystem_limits\":{\"value\":\"enabled\"},\"feature@large_blocks\":{\"value\":\"enabled\"},\"feature@large_dnode\":{\"value\":\"enabled\"},\"feature@sha512\":{\"value\":\"enabled\"},\"feature@skein\":{\"value\":\"enabled\"},\"feature@edonr\":{\"value\":\"enabled\"},\"feature@userobj_accounting\":{\"value\":\"enabled\"},\"feature@encryption\":{\"value\":\"enabled\"},\"feature@project_quota\":{\"value\":\"enabled\"},\"feature@device_removal\":{\"value\":\"enabled\"},\"feature@obsolete_counts\":{\"value\":\"enabled\"},\"feature@zpool_checkpoint\":{\"value\":\"active\"},\"feature@spacemap_v2\":{\"value\":\"active\"},\"feature@allocation_classes\":{\"value\":\"enabled\"},\"feature@resilver_defer\":{\"value\":\"enabled\"},\"feature@bookmark_v2\":{\"value\":\"enabled\"},\"feature@redaction_bookmarks\":{\"value\":\"enabled\"},\"feature@redacted_datasets\":{\"value\":\"enabled\"},\"feature@bookmark_written\":{\"value\":\"enabled\"},\"feature@log_spacemap\":{\"value\":\"active\"},\"feature@livelist\":{\"value\":\"enabled\"},\"feature@device_rebuild\":{\"value\":\"enabled\"},\"feature@zstd_compress\":{\"value\":\"enabled\"},\"feature@draid\":{\"value\":\"enabled\"},\"feature@zilsaxattr\":{\"value\":\"enabled\"},\"feature@head_errlog\":{\"value\":\"active\"},\"feature@blake3\":{\"value\":\"enabled\"},\"feature@block_cloning\":{\"value\":\"enabled\"},\"feature@vdev_zaps_v2\":{\"value\":\"enabled\"},\"feature@redaction_list_spill\":{\"value\":\"enabled\"},\"feature@raidz_expansion\":{\"value\":\"enabled\"},\"feature@fast_dedup\":{\"value\":\"enabled\"},\"feature@longname\":{\"value\":\"enabled\"},\"feature@large_microzap\":{\"value\":\"enabled\"},\"feature@dynamic_gang_header\":{\"value\":\"disabled\"},\"feature@block_cloning_endian\":{\"value\":\"enabled\"},\"feature@physical_rewrite\":{\"value\":\"enabled\"}}},\"early\":{\"name\":\"early\",\"type\":\"POOL\",\"state\":\"ONLINE\",\"pool_guid\":\"2973814953005467743\",\"txg\":\"17\",\"spa_version\":\"5000\",\"zpl_version\":\"5\",\"properties\":{\"health\":{\"value\":\"ONLINE\"},\"guid\":{\"value\":\"2973814953005467743\"},\"bootfs\":{\"value\":\"-\"},\"readonly\":{\"value\":\"off\"},\"checkpoint\":{\"value\":\"-\"},\"compatibility\":{\"value\":\"off\"},\"feature@async_destroy\":{\"value\":\"enabled\"},\"feature@empty_bpobj\":{\"value\":\"enabled\"},\"feature@lz4_compress\":{\"value\":\"active\"},\"feature@multi_vdev_crash_dump\":{\"value\":\"enabled\"},\"feature@spacemap_histogram\":{\"value\":\"active\"},\"feature@enabled_txg\":{\"value\":\"active\"},\"feature@hole_birth\":{\"value\":\"active\"},\"feature@extensible_dataset\":{\"value\":\"enabled\"},\"feature@embedded_data\":{\"value\":\"active\"},\"feature@bookmarks\":{\"value\":\"enabled\"},\"feature@filesystem_limits\":{\"value\":\"enabled\"},\"feature@large_blocks\":{\"value\":\"enabled\"},\"feature@large_dnode\":{\"value\":\"enabled\"},\"feature@sha512\":{\"value\":\"enabled\"},\"feature@skein\":{\"value\":\"enabled\"},\"feature@edonr\":{\"value\":\"enabled\"},\"feature@userobj_accounting\":{\"value\":\"enabled\"},\"feature@encryption\":{\"value\":\"enabled\"},\"feature@project_quota\":{\"value\":\"enabled\"},\"feature@device_removal\":{\"value\":\"enabled\"},\"feature@obsolete_counts\":{\"value\":\"enabled\"},\"feature@zpool_checkpoint\":{\"value\":\"enabled\"},\"feature@spacemap_v2\":{\"value\":\"active\"},\"feature@allocation_classes\":{\"value\":\"enabled\"},\"feature@resilver_defer\":{\"value\":\"enabled\"},\"feature@bookmark_v2\":{\"value\":\"enabled\"},\"feature@redaction_bookmarks\":{\"value\":\"enabled\"},\"feature@redacted_datasets\":{\"value\":\"enabled\"},\"feature@bookmark_written\":{\"value\":\"enabled\"},\"feature@log_spacemap\":{\"value\":\"active\"},\"feature@livelist\":{\"value\":\"enabled\"},\"feature@device_rebuild\":{\"value\":\"enabled\"},\"feature@zstd_compress\":{\"value\":\"enabled\"},\"feature@draid\":{\"value\":\"enabled\"},\"feature@zilsaxattr\":{\"value\":\"enabled\"},\"feature@head_errlog\":{\"value\":\"active\"},\"feature@blake3\":{\"value\":\"enabled\"},\"feature@block_cloning\":{\"value\":\"enabled\"},\"feature@vdev_zaps_v2\":{\"value\":\"enabled\"},\"feature@redaction_list_spill\":{\"value\":\"enabled\"},\"feature@raidz_expansion\":{\"value\":\"enabled\"},\"feature@fast_dedup\":{\"value\":\"enabled\"},\"feature@longname\":{\"value\":\"enabled\"},\"feature@large_microzap\":{\"value\":\"enabled\"},\"feature@dynamic_gang_header\":{\"value\":\"disabled\"},\"feature@block_cloning_endian\":{\"value\":\"enabled\"},\"feature@physical_rewrite\":{\"value\":\"enabled\"}}},\"frozen\":{\"name\":\"frozen\",\"type\":\"POOL\",\"state\":\"ONLINE\",\"pool_guid\":\"2014950331745135146\",\"spa_version\":\"5000\",\"zpl_version\":\"5\",\"properties\":{\"health\":{\"value\":\"ONLINE\"},\"guid\":{\"value\":\"2014950331745135146\"},\"bootfs\":{\"value\":\"-\"},\"readonly\":{\"value\":\"on\"},\"checkpoint\":{\"value\":\"-\"},\"compatibility\":{\"value\":\"off\"},\"feature@async_destroy\":{\"value\":\"enabled\"},\"feature@empty_bpobj\":{\"value\":\"enabled\"},\"feature@lz4_compress\":{\"value\":\"active\"},\"feature@multi_vdev_crash_dump\":{\"value\":\"enabled\"},\"feature@spacemap_histogram\":{\"value\":\"active\"},\"feature@enabled_txg\":{\"value\":\"active\"},\"feature@hole_birth\":{\"value\":\"active\"},\"feature@extensible_dataset\":{\"value\":\"enabled\"},\"feature@embedded_data\":{\"value\":\"active\"},\"feature@bookmarks\":{\"value\":\"enabled\"},\"feature@filesystem_limits\":{\"value\":\"enabled\"},\"feature@large_blocks\":{\"value\":\"enabled\"},\"feature@large_dnode\":{\"value\":\"enabled\"},\"feature@sha512\":{\"value\":\"enabled\"},\"feature@skein\":{\"value\":\"enabled\"},\"feature@edonr\":{\"value\":\"enabled\"},\"feature@userobj_accounting\":{\"value\":\"enabled\"},\"feature@encryption\":{\"value\":\"enabled\"},\"feature@project_quota\":{\"value\":\"enabled\"},\"feature@device_removal\":{\"value\":\"enabled\"},\"feature@obsolete_counts\":{\"value\":\"enabled\"},\"feature@zpool_checkpoint\":{\"value\":\"enabled\"},\"feature@spacemap_v2\":{\"value\":\"active\"},\"feature@allocation_classes\":{\"value\":\"enabled\"},\"feature@resilver_defer\":{\"value\":\"enabled\"},\"feature@bookmark_v2\":{\"value\":\"enabled\"},\"feature@redaction_bookmarks\":{\"value\":\"enabled\"},\"feature@redacted_datasets\":{\"value\":\"enabled\"},\"feature@bookmark_written\":{\"value\":\"enabled\"},\"feature@log_spacemap\":{\"value\":\"active\"},\"feature@livelist\":{\"value\":\"enabled\"},\"feature@device_rebuild\":{\"value\":\"enabled\"},\"feature@zstd_compress\":{\"value\":\"enabled\"},\"feature@draid\":{\"value\":\"enabled\"},\"feature@zilsaxattr\":{\"value\":\"disabled\"},\"feature@head_errlog\":{\"value\":\"disabled\"},\"feature@blake3\":{\"value\":\"disabled\"},\"feature@block_cloning\":{\"value\":\"disabled\"},\"feature@vdev_zaps_v2\":{\"value\":\"disabled\"},\"feature@redaction_list_spill\":{\"value\":\"disabled\"},\"feature@raidz_expansion\":{\"value\":\"disabled\"},\"feature@fast_dedup\":{\"value\":\"disabled\"},\"feature@longname\":{\"value\":\"disabled\"},\"feature@large_microzap\":{\"value\":\"disabled\"},\"feature@dynamic_gang_header\":{\"value\":\"disabled\"},\"feature@block_cloning_endian\":{\"value\":\"disabled\"},\"feature@physical_rewrite\":{\"value\":\"disabled\"}}},\"limited\":{\"name\":\"limited\",\"type\":\"POOL\",\"state\":\"ONLINE\",\"pool_guid\":\"5414160245614422252\",\"txg\":\"7\",\"spa_version\":\"5000\",\"zpl_version\":\"5\",\"properties\":{\"health\":{\"value\":\"ONLINE\"},\"guid\":{\"value\":\"5414160245614422252\"},\"bootfs\":{\"value\":\"-\"},\"readonly\":{\"value\":\"off\"},\"checkpoint\":{\"value\":\"-\"},\"compatibility\":{\"value\":\"openzfs-2.1-linux\"},\"feature@async_destroy\":{\"value\":\"enabled\"},\"feature@empty_bpobj\":{\"value\":\"enabled\"},\"feature@lz4_compress\":{\"value\":\"active\"},\"feature@multi_vdev_crash_dump\":{\"value\":\"enabled\"},\"feature@spacemap_histogram\":{\"value\":\"active\"},\"feature@enabled_txg\":{\"value\":\"active\"},\"feature@hole_birth\":{\"value\":\"active\"},\"feature@extensible_dataset\":{\"value\":\"enabled\"},\"feature@embedded_data\":{\"value\":\"active\"},\"feature@bookmarks\":{\"value\":\"enabled\"},\"feature@filesystem_limits\":{\"value\":\"enabled\"},\"feature@large_blocks\":{\"value\":\"enabled\"},\"feature@large_dnode\":{\"value\":\"enabled\"},\"feature@sha512\":{\"value\":\"enabled\"},\"feature@skein\":{\"value\":\"enabled\"},\"feature@edonr\":{\"value\":\"enabled\"},\"feature@userobj_accounting\":{\"value\":\"enabled\"},\"feature@encryption\":{\"value\":\"enabled\"},\"feature@project_quota\":{\"value\":\"enabled\"},\"feature@device_removal\":{\"value\":\"enabled\"},\"feature@obsolete_counts\":{\"value\":\"enabled\"},\"feature@zpool_checkpoint\":{\"value\":\"enabled\"},\"feature@spacemap_v2\":{\"value\":\"active\"},\"feature@allocation_classes\":{\"value\":\"enabled\"},\"feature@resilver_defer\":{\"value\":\"enabled\"},\"feature@bookmark_v2\":{\"value\":\"enabled\"},\"feature@redaction_bookmarks\":{\"value\":\"enabled\"},\"feature@redacted_datasets\":{\"value\":\"enabled\"},\"feature@bookmark_written\":{\"value\":\"enabled\"},\"feature@log_spacemap\":{\"value\":\"active\"},\"feature@livelist\":{\"value\":\"enabled\"},\"feature@device_rebuild\":{\"value\":\"enabled\"},\"feature@zstd_compress\":{\"value\":\"enabled\"},\"feature@draid\":{\"value\":\"enabled\"},\"feature@zilsaxattr\":{\"value\":\"disabled\"},\"feature@head_errlog\":{\"value\":\"disabled\"},\"feature@blake3\":{\"value\":\"disabled\"},\"feature@block_cloning\":{\"value\":\"disabled\"},\"feature@vdev_zaps_v2\":{\"value\":\"disabled\"},\"feature@redaction_list_spill\":{\"value\":\"disabled\"},\"feature@raidz_expansion\":{\"value\":\"disabled\"},\"feature@fast_dedup\":{\"value\":\"disabled\"},\"feature@longname\":{\"value\":\"disabled\"},\"feature@large_microzap\":{\"value\":\"disabled\"},\"feature@dynamic_gang_header\":{\"value\":\"disabled\"},\"feature@block_cloning_endian\":{\"value\":\"disabled\"},\"feature@physical_rewrite\":{\"value\":\"disabled\"}}},\"old\":{\"name\":\"old\",\"type\":\"POOL\",\"state\":\"ONLINE\",\"pool_guid\":\"7023503281217018942\",\"txg\":\"7\",\"spa_version\":\"5000\",\"zpl_version\":\"5\",\"properties\":{\"health\":{\"value\":\"ONLINE\"},\"guid\":{\"value\":\"7023503281217018942\"},\"bootfs\":{\"value\":\"-\"},\"readonly\":{\"value\":\"off\"},\"checkpoint\":{\"value\":\"-\"},\"compatibility\":{\"value\":\"off\"},\"feature@async_destroy\":{\"value\":\"enabled\"},\"feature@empty_bpobj\":{\"value\":\"enabled\"},\"feature@lz4_compress\":{\"value\":\"active\"},\"feature@multi_vdev_crash_dump\":{\"value\":\"enabled\"},\"feature@spacemap_histogram\":{\"value\":\"active\"},\"feature@enabled_txg\":{\"value\":\"active\"},\"feature@hole_birth\":{\"value\":\"active\"},\"feature@extensible_dataset\":{\"value\":\"enabled\"},\"feature@embedded_data\":{\"value\":\"active\"},\"feature@bookmarks\":{\"value\":\"enabled\"},\"feature@filesystem_limits\":{\"value\":\"enabled\"},\"feature@large_blocks\":{\"value\":\"enabled\"},\"feature@large_dnode\":{\"value\":\"enabled\"},\"feature@sha512\":{\"value\":\"enabled\"},\"feature@skein\":{\"value\":\"enabled\"},\"feature@edonr\":{\"value\":\"enabled\"},\"feature@userobj_accounting\":{\"value\":\"enabled\"},\"feature@encryption\":{\"value\":\"enabled\"},\"feature@project_quota\":{\"value\":\"enabled\"},\"feature@device_removal\":{\"value\":\"enabled\"},\"feature@obsolete_counts\":{\"value\":\"enabled\"},\"feature@zpool_checkpoint\":{\"value\":\"enabled\"},\"feature@spacemap_v2\":{\"value\":\"active\"},\"feature@allocation_classes\":{\"value\":\"enabled\"},\"feature@resilver_defer\":{\"value\":\"enabled\"},\"feature@bookmark_v2\":{\"value\":\"enabled\"},\"feature@redaction_bookmarks\":{\"value\":\"enabled\"},\"feature@redacted_datasets\":{\"value\":\"enabled\"},\"feature@bookmark_written\":{\"value\":\"enabled\"},\"feature@log_spacemap\":{\"value\":\"active\"},\"feature@livelist\":{\"value\":\"enabled\"},\"feature@device_rebuild\":{\"value\":\"enabled\"},\"feature@zstd_compress\":{\"value\":\"enabled\"},\"feature@draid\":{\"value\":\"enabled\"},\"feature@zilsaxattr\":{\"value\":\"enabled\"},\"feature@head_errlog\":{\"value\":\"active\"},\"feature@blake3\":{\"value\":\"enabled\"},\"feature@block_cloning\":{\"value\":\"enabled\"},\"feature@vdev_zaps_v2\":{\"value\":\"enabled\"},\"feature@redaction_list_spill\":{\"value\":\"enabled\"},\"feature@raidz_expansion\":{\"value\":\"enabled\"},\"feature@fast_dedup\":{\"value\":\"enabled\"},\"feature@longname\":{\"value\":\"enabled\"},\"feature@large_microzap\":{\"value\":\"enabled\"},\"feature@dynamic_gang_header\":{\"value\":\"disabled\"},\"feature@block_cloning_endian\":{\"value\":\"enabled\"},\"feature@physical_rewrite\":{\"value\":\"enabled\"}}},\"rpool\":{\"name\":\"rpool\",\"type\":\"POOL\",\"state\":\"ONLINE\",\"pool_guid\":\"14151301677088558630\",\"txg\":\"10\",\"spa_version\":\"5000\",\"zpl_version\":\"5\",\"properties\":{\"health\":{\"value\":\"ONLINE\"},\"guid\":{\"value\":\"14151301677088558630\"},\"bootfs\":{\"value\":\"rpool/system\"},\"readonly\":{\"value\":\"off\"},\"checkpoint\":{\"value\":\"-\"},\"compatibility\":{\"value\":\"off\"},\"feature@async_destroy\":{\"value\":\"enabled\"},\"feature@empty_bpobj\":{\"value\":\"active\"},\"feature@lz4_compress\":{\"value\":\"active\"},\"feature@multi_vdev_crash_dump\":{\"value\":\"enabled\"},\"feature@spacemap_histogram\":{\"value\":\"active\"},\"feature@enabled_txg\":{\"value\":\"active\"},\"feature@hole_birth\":{\"value\":\"active\"},\"feature@extensible_dataset\":{\"value\":\"active\"},\"feature@embedded_data\":{\"value\":\"active\"},\"feature@bookmarks\":{\"value\":\"enabled\"},\"feature@filesystem_limits\":{\"value\":\"enabled\"},\"feature@large_blocks\":{\"value\":\"enabled\"},\"feature@large_dnode\":{\"value\":\"enabled\"},\"feature@sha512\":{\"value\":\"enabled\"},\"feature@skein\":{\"value\":\"enabled\"},\"feature@edonr\":{\"value\":\"enabled\"},\"feature@userobj_accounting\":{\"value\":\"active\"},\"feature@encryption\":{\"value\":\"enabled\"},\"feature@project_quota\":{\"value\":\"active\"},\"feature@device_removal\":{\"value\":\"enabled\"},\"feature@obsolete_counts\":{\"value\":\"enabled\"},\"feature@zpool_checkpoint\":{\"value\":\"enabled\"},\"feature@spacemap_v2\":{\"value\":\"active\"},\"feature@allocation_classes\":{\"value\":\"enabled\"},\"feature@resilver_defer\":{\"value\":\"enabled\"},\"feature@bookmark_v2\":{\"value\":\"enabled\"},\"feature@redaction_bookmarks\":{\"value\":\"enabled\"},\"feature@redacted_datasets\":{\"value\":\"enabled\"},\"feature@bookmark_written\":{\"value\":\"enabled\"},\"feature@log_spacemap\":{\"value\":\"active\"},\"feature@livelist\":{\"value\":\"enabled\"},\"feature@device_rebuild\":{\"value\":\"enabled\"},\"feature@zstd_compress\":{\"value\":\"enabled\"},\"feature@draid\":{\"value\":\"enabled\"},\"feature@zilsaxattr\":{\"value\":\"enabled\"},\"feature@head_errlog\":{\"value\":\"active\"},\"feature@blake3\":{\"value\":\"enabled\"},\"feature@block_cloning\":{\"value\":\"enabled\"},\"feature@vdev_zaps_v2\":{\"value\":\"enabled\"},\"feature@redaction_list_spill\":{\"value\":\"enabled\"},\"feature@raidz_expansion\":{\"value\":\"enabled\"},\"feature@fast_dedup\":{\"value\":\"enabled\"},\"feature@longname\":{\"value\":\"enabled\"},\"feature@large_microzap\":{\"value\":\"enabled\"},\"feature@dynamic_gang_header\":{\"value\":\"disabled\"},\"feature@block_cloning_endian\":{\"value\":\"enabled\"},\"feature@physical_rewrite\":{\"value\":\"enabled\"}}}}}\n",
+      "stderr": ""
+    },
+    {
+      "name": "history",
+      "user": "root",
+      "argv": ["zpool", "history", "old"],
+      "exit": 0,
+      "stdout": "History for 'old':\n2026-12-31.15:56:45 zpool create -m none -o compatibility=openzfs-2.1-linux old /dev/vdb\n2026-12-31.15:56:45 zpool set compatibility=off old\n2026-12-31.15:56:46 zpool upgrade old\n\n",
+      "stderr": ""
+    }
+  ]
+}

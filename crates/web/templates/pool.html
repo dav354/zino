@@ -7,7 +7,7 @@
     <span class="state {{ row.class }}">{{ row.health }}</span>
     {% endif %}
   </div>
-  {% if !actions.is_empty() %}
+  {% if !actions.is_empty() || !more.is_empty() %}
   <div data-controls>{% include "toolbar.html" %}</div>
   {% endif %} {% include "seen.html" %}
 </div>
@@ -214,22 +214,26 @@
   </dl>
   {% if let Some(href) = root_dataset %}
   <p><a href="{{ href }}">Root dataset properties</a></p>
-  {% endif %} {% if !flags.is_empty() %}
+  {% endif %} {% for line in lacks %}
+  <p data-lacks>{{ crate::view::coded(line) }}</p>
+  {% endfor %} {% if !flags.is_empty() %}
   <table data-sortable class="named" data-section="features">
     <thead>
       <tr>
         <th>Feature</th>
         <th>State</th>
+        <th>What it is for</th>
       </tr>
     </thead>
     <tbody>
-      {% for (flag, state) in flags %}
-      <tr data-feature="{{ flag }}">
+      {% for flag in flags %}
+      <tr data-feature="{{ flag.name }}">
         <td>
-          {% for part in flag.split_inclusive('_') %}{{ part }}<wbr />{% endfor
-          %}
+          {% for part in flag.name.split_inclusive('_') %}{{ part }}<wbr />{%
+          endfor %}
         </td>
-        <td>{{ state }}</td>
+        <td>{{ flag.state }}</td>
+        <td>{{ flag.about }}</td>
       </tr>
       {% endfor %}
     </tbody>

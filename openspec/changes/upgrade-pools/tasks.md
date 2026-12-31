@@ -4,8 +4,8 @@ One pull request per section.
 
 ## 1. Read
 
-- [ ] 1.1 Fixtures of pools with old features, with `compatibility` and with a separate boot pool, from all three systems.
-- [ ] 1.2 Where the first release of each feature comes from: the compatibility files of the host, and what is said for an unknown one.
+- [x] 1.1 Fixtures of pools with old features, with `compatibility` and with a separate boot pool, from all three systems.
+- [x] 1.2 Where the first release of each feature comes from: the compatibility files of the host, and what is said for an unknown one.
 
 ## 2. Write
 

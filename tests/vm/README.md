@@ -17,18 +17,19 @@ just test::guests --system ubuntu all       # everything on another system
 
 Unexpected results make the runner exit nonzero after printing its report. `tests/vm/capture.py --help` in the lab shell lists the scenarios; lower its `--jobs` on a small machine. `tests/fixtures/check.py` checks the saved reports without a guest.
 
-| Native probe | What it records                                                       |
-| ------------ | --------------------------------------------------------------------- |
-| `zfs`        | [Pool and inventory queries](#inventory-queries), also denied access  |
-| `pam`        | [Sign-in](#pam-as-an-unprivileged-caller) through the real PAM stack  |
-| `tasks`      | [Scrub, resilver and TRIM](#native-tasks) in every state              |
-| `metrics`    | [Load counters](#metric-sources) around a known workload              |
-| `helper`     | [sudo and socket permissions](#sudo-and-the-helper-socket)            |
-| `datasets`   | [Snapshots, properties and sudo matching](#dataset-writes)            |
-| `lifecycle`  | [Destroy, rollback, diff, restore and encryption](#dataset-lifecycle) |
-| `parameters` | Module parameters, their meaning and the files that set them          |
-| `schedules`  | Timers, cron jobs, sanoid, `smartd` and properties that schedule work |
-| `shares`     | What Samba, the NFS server and OpenZFS list without root              |
+| Native probe | What it records                                                         |
+| ------------ | ----------------------------------------------------------------------- |
+| `zfs`        | [Pool and inventory queries](#inventory-queries), also denied access    |
+| `pam`        | [Sign-in](#pam-as-an-unprivileged-caller) through the real PAM stack    |
+| `tasks`      | [Scrub, resilver and TRIM](#native-tasks) in every state                |
+| `metrics`    | [Load counters](#metric-sources) around a known workload                |
+| `helper`     | [sudo and socket permissions](#sudo-and-the-helper-socket)              |
+| `datasets`   | [Snapshots, properties and sudo matching](#dataset-writes)              |
+| `lifecycle`  | [Destroy, rollback, diff, restore and encryption](#dataset-lifecycle)   |
+| `parameters` | Module parameters, their meaning and the files that set them            |
+| `schedules`  | Timers, cron jobs, sanoid, `smartd` and properties that schedule work   |
+| `upgrade`    | [Features of old pools](#pool-upgrade) before and after `zpool upgrade` |
+| `shares`     | What Samba, the NFS server and OpenZFS list without root                |
 
 ## Try Zino by hand
 
@@ -86,7 +87,7 @@ Fixtures only, because no guest can show it: a single failed query, different to
 
 ## Renew a fixture
 
-Write the report of a native probe outside the repository and review it before replacing anything under [tests/fixtures](../fixtures/debian-13/openzfs-2.3.9/). `tasks`, `metrics`, `helper`, `datasets`, `lifecycle`, `shares`, `parameters` and `schedules` are saved whole. GUIDs and allocations change between runs.
+Write the report of a native probe outside the repository and review it before replacing anything under [tests/fixtures](../fixtures/debian-13/openzfs-2.3.9/). `tasks`, `metrics`, `helper`, `datasets`, `lifecycle`, `shares`, `parameters`, `schedules` and `upgrade` are saved whole. GUIDs and allocations change between runs.
 
 The `zfs` report is split, and [one check](../checks/inventory.py) compares the GUIDs across its files:
 
@@ -99,6 +100,17 @@ The `zfs` report is split, and [one check](../checks/inventory.py) compares the 
 ## Native behavior
 
 Recorded on Debian 13 with kernel 6.12, OpenZFS 2.3.9 and sudo 1.9.16p2 unless noted. Other versions may differ. The fixtures hold the full output.
+
+### Pool upgrade
+
+The same on 2.3.9, 2.4.1 and 2.4.4 unless noted.
+
+- `zpool upgrade` enables one feature after the other and stops at the first failure. It exits 0 if nothing is left to enable, 1 for a read-only pool and for a file in `/etc/zfs/compatibility.d` with an unknown word.
+- `zpool upgrade` without a pool also lists features that `compatibility` excludes.
+- It leaves out `dynamic_gang_header` of 2.4, which only `zpool set` enables.
+- Active at once are the features that `/sys/module/zfs/features.pool/*/activate_on_enable` marks, and also `enabled_txg`, `log_spacemap` and `spacemap_histogram`.
+- Ubuntu's `zpool` skips a pool named `bpool` for GRUB, writes that to stderr and exits 0. The others upgrade it.
+- A pool that is `DEGRADED` or has a checkpoint is upgraded like any other.
 
 ### Pool queries
 

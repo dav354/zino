@@ -14,6 +14,7 @@ use crate::schedule::timer::Own;
 use crate::schedule::{self, selftest, snapshots};
 use crate::share::{Files, Servers};
 use crate::task::{self, Entry};
+use crate::upgrade;
 use crate::zpool::{Capture, PoolSummary, ReadError, parse_pools};
 
 pub const ZPOOL: &str = "/usr/sbin/zpool";
@@ -567,6 +568,10 @@ pub trait Runner: Send + Sync + 'static {
     fn module_files(&self) -> impl Future<Output = ModuleFiles> + Send {
         std::future::ready(ModuleFiles::default())
     }
+    /// What the host says about the features of pools.
+    fn features(&self) -> impl Future<Output = upgrade::Host> + Send {
+        std::future::ready(upgrade::Host::default())
+    }
     /// Who may use this directory.
     fn permissions(
         &self,
@@ -613,6 +618,9 @@ impl<T: Runner> Runner for std::sync::Arc<T> {
     }
     fn module_files(&self) -> impl Future<Output = ModuleFiles> + Send {
         (**self).module_files()
+    }
+    fn features(&self) -> impl Future<Output = upgrade::Host> + Send {
+        (**self).features()
     }
     fn permissions(
         &self,

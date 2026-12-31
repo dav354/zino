@@ -21,6 +21,7 @@ use crate::workflow;
 use zino_core::parameter::{self, change::Changes};
 use zino_core::query::{Query, Runner};
 use zino_core::schedule::Schedules;
+use zino_core::upgrade;
 use zino_system::host::About;
 
 /// Which page a request selected. The name is only a lookup key, never an argument.
@@ -131,6 +132,10 @@ async fn live_page<R: Runner, V: Verifier>(
                 true => app.schedules(&found).await,
                 false => Schedules::default(),
             };
+            let features = match listed {
+                true => app.runner.features().await,
+                false => upgrade::Host::default(),
+            };
             // The schedules wait for them.
             let facts = app.hub.facts();
             let heat = app.heat(root.map(|root| (&name, root)).into_iter());
@@ -145,6 +150,7 @@ async fn live_page<R: Runner, V: Verifier>(
                     heat: &heat,
                     facts: facts.get(&name),
                     schedules: &schedules,
+                    features: &features,
                     may_change: visit.may_change().is_ok() && app.socket().is_some(),
                 },
             )

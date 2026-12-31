@@ -1,5 +1,6 @@
 //! Pools, their disks and scrubs, and the journal about them.
 
+use std::collections::BTreeMap;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Map, Value, json};
@@ -8,6 +9,7 @@ use super::documents::{document, plain, success};
 use super::{MIB, Scrub, State, TIB, drives};
 use zino_core::change::PHYSICAL_REWRITE;
 use zino_core::query::Run;
+use zino_core::upgrade;
 
 const SCRUB_RATE: u64 = 256 * MIB;
 
@@ -179,9 +181,49 @@ fn pools(drives: bool) -> impl Iterator<Item = (&'static str, u64, &'static str,
     POOLS.into_iter().chain(more)
 }
 
-pub(super) fn features(physical_rewrite: bool, drives: bool) -> Run {
+/// In the order in which `zpool` enables them.
+pub(super) const LACKS: [&str; 3] = ["head_errlog", "raidz_expansion", "fast_dedup"];
+
+impl State {
+    pub(super) fn host_features(&self) -> upgrade::Host {
+        let old = "encryption large_blocks lz4_compress zstd_compress";
+        let about = |(name, text, at_once): (&str, &str, bool)| {
+            let text = text.into();
+            (name.to_owned(), upgrade::About { text, at_once })
+        };
+        let lists = [
+            ("openzfs-2.1-linux", format!("{old}\n")),
+            ("openzfs-2.2", format!("{old} head_errlog\n")),
+            ("openzfs-2.3", format!("{old} {}\n", LACKS.join(" "))),
+        ];
+        let lists = lists.map(|(file, text)| (file.to_owned(), text));
+        let about = [
+            ("fast_dedup", "Support for advanced deduplication", false),
+            (
+                "head_errlog",
+                "Support for per-dataset on-disk error logs.",
+                true,
+            ),
+            ("raidz_expansion", "Support for raidz expansion", false),
+        ]
+        .map(about);
+        upgrade::Host {
+            about: Ok(about.into()),
+            own: Ok(BTreeMap::new()),
+            shipped: Ok(lists.into()),
+            mounts: Ok("/dev/sda2 / ext4 rw 0 0\n".into()),
+        }
+    }
+
+    pub(super) fn features(&self) -> Run {
+        let lacks = |name: &str| self.lacks.iter().any(|lacks| lacks == name);
+        features(self.trouble.physical_rewrite, self.drives, lacks)
+    }
+}
+
+fn features(physical_rewrite: bool, drives: bool, lacks: impl Fn(&str) -> bool) -> Run {
     let pools = pools(drives)
-        .map(|(name, guid, ..)| {
+        .map(|(name, guid, health, ..)| {
             // The backup pool keeps an old compatibility set.
             let (compatibility, state) = match name {
                 "demo-media" => ("off", "active"),
@@ -196,6 +238,14 @@ pub(super) fn features(physical_rewrite: bool, drives: bool) -> Run {
             .into_iter()
             .map(|flag| (flag.to_owned(), plain(state)))
             .collect();
+            for feature in LACKS {
+                let state = match name == "demo-media" && !lacks(feature) {
+                    true => "enabled",
+                    false => "disabled",
+                };
+                properties.insert(format!("feature@{feature}"), plain(state));
+            }
+            properties.insert("health".into(), plain(health));
             if physical_rewrite {
                 properties.insert(PHYSICAL_REWRITE.into(), plain("enabled"));
             }

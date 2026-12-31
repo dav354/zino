@@ -127,6 +127,12 @@ pub struct PoolFeatures {
     pub compatibility: Option<String>,
     pub readonly: Option<String>,
     pub flags: BTreeMap<String, String>,
+    #[serde(skip)]
+    pub health: String,
+    #[serde(skip)]
+    pub bootfs: Option<String>,
+    #[serde(skip)]
+    pub checkpoint: bool,
 }
 
 #[derive(Debug)]
@@ -465,6 +471,12 @@ pub fn pool_features(
         }
         let compatibility = props.remove("compatibility").map(|p| p.value);
         let readonly = props.remove("readonly").map(|p| p.value);
+        let health = props.remove("health").map(|p| p.value);
+        let mut set = |name| {
+            let value = props.remove(name).map(|p| p.value);
+            value.filter(|value| !matches!(value.as_str(), "" | "-"))
+        };
+        let (bootfs, checkpoint) = (set("bootfs"), set("checkpoint").is_some());
         let flags = props
             .into_iter()
             .filter(|(key, _)| key.starts_with("feature@") || key.starts_with("unsupported@"))
@@ -477,6 +489,9 @@ pub fn pool_features(
                 compatibility,
                 readonly,
                 flags,
+                health: health.unwrap_or_default(),
+                bootfs,
+                checkpoint,
             },
         );
     }

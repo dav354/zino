@@ -19,6 +19,7 @@ pub(crate) mod shares;
 pub(crate) mod sharing;
 pub(crate) mod snapshots;
 pub(crate) mod temperature;
+pub(crate) mod upgrade;
 
 use std::future::Future;
 use std::path::Path;
