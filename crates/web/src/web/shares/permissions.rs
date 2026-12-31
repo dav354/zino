@@ -4,18 +4,17 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use axum::extract::State;
-use axum::http::StatusCode;
 use axum::response::Response;
 use serde::Deserialize;
 
-use super::{Ask, DatasetQuery, form_problem, named, present};
-use crate::view::field::Problem as FormProblem;
+use super::{Ask, named, present};
+use crate::preview::{self, Refusal};
 use crate::view::share_forms::{self, DirectoryForm};
 use crate::view::{Frame, Outcome, Step};
 use crate::web::auth::WriteSession;
-use crate::web::{App, ValidForm, Verifier};
+use crate::web::{App, ValidForm, Verifier, checkbox};
 use crate::workflow::accounts::Accounts;
-use crate::workflow::shares::{self as flow, Pending};
+use crate::workflow::shares::{self as flow, Host, Pending};
 use zino_core::acl::Permissions;
 use zino_core::change::Owner;
 use zino_core::discovery::Discovery;
@@ -24,11 +23,28 @@ use zino_core::query::Runner;
 pub(in crate::web) async fn directory_form<R: Runner, V: Verifier>(
     State(app): State<Arc<App<R, V>>>,
     session: WriteSession,
-    ValidForm(form): ValidForm<DatasetQuery>,
+    ValidForm(form): ValidForm<DirectoryQuery>,
 ) -> Result<Response, Response> {
     let ask = ask_owner(&app, &session, &form.dataset);
     ask.access().await?;
-    show_directory(&ask, None, None).await
+    let mut wanted = None;
+    if form.proposed {
+        let host = ask.planned(Host::read(&app.runner).await).await?;
+        let (path, _) = ask.planned(host.mounted(&form.dataset)).await?;
+        let (accounts, draft) = (Accounts::read(&app.runner).await, app.draft.wanted());
+        let plan = host.letting_in(&app.runner, &accounts, &draft, &path).await;
+        wanted = plan.map(|plan| plan.after);
+    }
+    show_directory(&ask, wanted, None).await
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(in crate::web) struct DirectoryQuery {
+    dataset: String,
+    /// Start from what the shares in the draft need.
+    #[serde(default, deserialize_with = "checkbox")]
+    proposed: bool,
 }
 
 fn ask_owner<'a, R, V>(
@@ -47,7 +63,7 @@ fn ask_owner<'a, R, V>(
 async fn show_directory<R: Runner, V: Verifier>(
     ask: &Ask<'_, R, V>,
     wanted: Option<Permissions>,
-    problem: Option<(StatusCode, FormProblem)>,
+    refusal: Option<Refusal>,
 ) -> Result<Response, Response> {
     let runner = &ask.app.runner;
     let top = flow::top(runner, ask.dataset).await;
@@ -58,7 +74,7 @@ async fn show_directory<R: Runner, V: Verifier>(
         let form = DirectoryForm::new(ask.dataset, path, &now, wanted, &accounts, problem);
         share_forms::directory(found, frame, status, form)
     };
-    Ok(ask.form(problem, show).await)
+    Ok(ask.form(refusal, show).await)
 }
 
 /// Accounts and groups with an entry of their own have a field each.
@@ -138,8 +154,7 @@ pub(in crate::web) async fn preview_directory<R: Runner, V: Verifier>(
     let plan = match flow::directory(&app.runner, &form.dataset, form.wanted.clone()).await {
         Ok(plan) => plan,
         Err(why) => {
-            let problem = Some(form_problem(why));
-            return show_directory(&ask, Some(form.wanted), problem).await;
+            return show_directory(&ask, Some(form.wanted), Some(why)).await;
         }
     };
     let accounts = Accounts::read(&app.runner).await;
@@ -159,6 +174,7 @@ pub(in crate::web) async fn preview_directory<R: Runner, V: Verifier>(
             .state
             .push("New files no longer inherit an ACL.".into());
     }
+    outcome.warning = preview::running_system(&app.runner, &form.dataset);
     outcome.command = Some(plan.commands());
     outcome.message = Some(
         match plan.after.acl {

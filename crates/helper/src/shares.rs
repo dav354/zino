@@ -7,14 +7,14 @@ use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::Path;
 
 use super::datasets::Caller;
-use super::grants::{covering, recheck};
+use super::grants::Named;
 use super::{
     Grants, Payload, Reason, Response, Root, ShareOp, ShareRequest, WithPassphrase, Writing,
     permissions::directory,
 };
 use zino_core::accounts::{Names, PeoplePlan, PeopleRefused};
 use zino_core::change::Target;
-use zino_core::dataset;
+use zino_core::dataset::{self, Dataset, Sharing};
 use zino_core::query::{self, Query, Run};
 use zino_core::share::{
     self, AccountPlan, AccountRefused, Configured, Connection, ExportPlan, Files, NfsRestart,
@@ -51,12 +51,6 @@ pub(super) async fn shares(
         return Response::refused(Reason::ReadOnly);
     }
     let done = |()| Payload::None;
-    let shared = |result: Result<(), Failure>| match result {
-        Ok(()) => Response::done(Payload::None),
-        Err(Failure { reason, refused }) => {
-            Response::answer(Some(reason), Payload::Refused(refused))
-        }
-    };
     match request.op {
         ShareOp::Scope => super::datasets::scope(root, grants).await,
         ShareOp::Connections => Response::of(connections(root).await.map(Payload::Connections)),
@@ -70,31 +64,32 @@ pub(super) async fn shares(
         ShareOp::Directory(plan) => {
             Response::of(directory(root, grants, &plan, caller).await.map(done))
         }
-        ShareOp::Exports(plan) => shared(exports(root, grants, &plan, caller).await),
+        ShareOp::Exports(plan) => exports(root, grants, &plan, caller).await.into(),
         ShareOp::NfsServer => match root.nfs_server().await {
             Ok(server) => Response::done(Payload::NfsServer(server)),
             Err(_) => Response::refused(Reason::StatusFailed),
         },
-        ShareOp::NfsSettings(plan) => shared(nfs_settings(root, &plan, caller).await),
+        ShareOp::NfsSettings(plan) => nfs_settings(root, &plan, caller).await.into(),
         ShareOp::RestartNfs(plan) => Response::of(restart_nfs(root, &plan, caller).await.map(done)),
-        ShareOp::Samba(plan) => shared(samba(root, grants, &plan, caller).await),
+        ShareOp::Samba(plan) => samba(root, grants, &plan, caller).await.into(),
     }
 }
 
-/// The grant that holds `dataset` is still the one from the start of this helper.
+/// The grant that holds `dataset` still names the same dataset.
 pub(super) async fn granted(
     root: &impl Root,
     grants: &Grants,
     dataset: &Target,
 ) -> Result<(), Reason> {
-    let grant = covering(grants.datasets(), &dataset.name).ok_or(Reason::NotGranted)?;
-    recheck(root, grant).await
+    let named = grants.covering(&dataset.name).ok_or(Reason::NotGranted)?;
+    named.check(root).await.map(drop)
 }
 
-struct Failure {
-    reason: Reason,
-    /// The shares or clients that a server did not take.
-    refused: Vec<String>,
+/// Why a change did not happen, with every part that was not taken.
+pub(super) struct Failure {
+    pub(super) reason: Reason,
+    /// What a server or the module did not take, or what a loaded key left unmounted.
+    pub(super) refused: Vec<String>,
 }
 
 impl From<Reason> for Failure {
@@ -106,17 +101,36 @@ impl From<Reason> for Failure {
     }
 }
 
+impl From<Result<(), Failure>> for Response {
+    fn from(result: Result<(), Failure>) -> Self {
+        match result {
+            Ok(()) => Self::done(Payload::None),
+            Err(Failure { reason, refused }) if refused.is_empty() => Self::refused(reason),
+            Err(Failure { reason, refused }) => {
+                Self::answer(Some(reason), Payload::Refused(refused))
+            }
+        }
+    }
+}
+
+/// The files that define shares, every dataset and how OpenZFS shares it itself.
+async fn shared_now(
+    root: &impl Root,
+) -> Result<(Files, BTreeMap<String, Dataset>, BTreeMap<String, Sharing>), Reason> {
+    let failed = |_| Reason::StatusFailed;
+    let files = root.share_files().await;
+    let datasets = dataset::list(root.read(Query::DatasetList).await.capture()).map_err(failed)?;
+    let native = dataset::sharing(root.read(Query::Sharing).await.capture()).map_err(failed)?;
+    Ok((files, datasets, native))
+}
+
 async fn exports(
     root: &impl Root,
     grants: &Grants,
     plan: &ExportPlan,
     caller: Caller<'_>,
 ) -> Result<(), Failure> {
-    let files = root.share_files().await;
-    let datasets = dataset::list(root.read(Query::DatasetList).await.capture())
-        .map_err(|_| Reason::StatusFailed)?;
-    let native = dataset::sharing(root.read(Query::Sharing).await.capture())
-        .map_err(|_| Reason::StatusFailed)?;
+    let (files, datasets, native) = shared_now(root).await?;
     let reading = Reading {
         files: &files,
         datasets: &datasets,
@@ -135,7 +149,7 @@ async fn exports(
     let offers = changes.values().flatten().map(|offer| &offer.export);
     let deep = offers.filter(|e| e.descendants);
     let mut below = deep.flat_map(|e| dataset::mounted_below(&datasets, &e.path));
-    if below.any(|name| covering(grants.datasets(), name).is_none()) {
+    if below.any(|name| grants.covering(name).and_then(Named::bound).is_none()) {
         return Err(Reason::NotGranted.into());
     }
     let lock = caller.ready()?;
@@ -304,11 +318,7 @@ async fn samba(
     plan: &SmbPlan,
     caller: Caller<'_>,
 ) -> Result<(), Failure> {
-    let files = root.share_files().await;
-    let datasets = dataset::list(root.read(Query::DatasetList).await.capture())
-        .map_err(|_| Reason::StatusFailed)?;
-    let native = dataset::sharing(root.read(Query::Sharing).await.capture())
-        .map_err(|_| Reason::StatusFailed)?;
+    let (files, datasets, native) = shared_now(root).await?;
     let reading = Reading {
         files: &files,
         datasets: &datasets,
@@ -367,22 +377,26 @@ async fn samba(
 }
 
 /// The accounts of the host, those that Samba knows and the shortest password it wants.
-async fn accounts_now(root: &impl Root) -> Result<(Names, BTreeMap<String, bool>, usize), Reason> {
+async fn accounts_now(
+    root: &impl Root,
+) -> Result<(Names, BTreeMap<String, bool>, usize, bool), Reason> {
     let failed = |_| Reason::StatusFailed;
-    let configuration = root.read(Query::Samba).await;
-    if !share::own_database(&share::effective(configuration.capture()).map_err(failed)?) {
+    let configuration =
+        share::effective(root.read(Query::Samba).await.capture()).map_err(failed)?;
+    if !share::own_database(&configuration) {
         return Err(Reason::Unsupported);
     }
     Ok((
         Names::parse(root.read(Query::Users).await.capture()).map_err(failed)?,
         share::entries(root.read(Query::SmbAccounts).await.capture()).map_err(failed)?,
         share::minimum(root.read(Query::SmbMinimum).await.capture()).map_err(failed)?,
+        share::password_sync(Ok(&configuration)),
     ))
 }
 
 /// Which people can sign in over SMB.
 async fn smb_users(root: &impl Root, changes: bool) -> Result<SmbAccounts, Reason> {
-    let (users, mut entries, minimum) = accounts_now(root).await?;
+    let (users, mut entries, minimum, _) = accounts_now(root).await?;
     entries.retain(|name, _| users.person(name).is_some());
     Ok(SmbAccounts {
         entries,
@@ -400,9 +414,12 @@ async fn account(
     if !request.passphrase_fits(plan.needs_password()) {
         return Err(Reason::BadRequest);
     }
-    let (users, entries, minimum) = accounts_now(root).await?;
-    match AccountPlan::inspect(&users, &entries, &plan.name, plan.action) {
+    let (users, entries, minimum, synced) = accounts_now(root).await?;
+    let groups = Names::parse(root.read(Query::Groups).await.capture());
+    let groups = groups.map_err(|_| Reason::StatusFailed)?;
+    match AccountPlan::inspect(&users, &groups, &entries, synced, &plan.name, plan.action) {
         Ok(current) if current == *plan => {}
+        Err(AccountRefused::PasswordSync) => return Err(Reason::PasswordSync),
         Err(AccountRefused::NoPerson) => return Err(Reason::NoPerson),
         _ => return Err(Reason::Stale),
     }
@@ -552,5 +569,17 @@ mod tests {
             "a directory"
         );
         fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn only_a_failure_with_parts_names_them() {
+        let payload = |failure| Response::from(Err(failure)).payload;
+        assert_eq!(payload(Reason::Stale.into()), Payload::None);
+        let refused = vec!["a".to_owned()];
+        let failure = Failure {
+            reason: Reason::Stale,
+            refused: refused.clone(),
+        };
+        assert_eq!(payload(failure), Payload::Refused(refused));
     }
 }

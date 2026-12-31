@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use super::smb::sections;
-use crate::accounts::Names;
+use crate::accounts::{Names, can_become_root};
 use crate::change::Passphrase;
 use crate::format::quote;
 use crate::query::SMBPASSWD;
@@ -43,6 +43,8 @@ pub enum AccountRefused {
     NoPerson,
     /// Its entry is like this already, or there is none.
     Unchanged,
+    /// See [`Reason::PasswordSync`](crate::reason::Reason::PasswordSync).
+    PasswordSync,
 }
 
 /// A change to the entry of one Linux account.
@@ -57,9 +59,12 @@ pub struct AccountPlan {
 }
 
 impl AccountPlan {
+    /// `synced` is the answer of [`password_sync`].
     pub fn inspect(
         users: &Names,
+        groups: &Names,
         entries: &BTreeMap<String, bool>,
+        synced: bool,
         name: &str,
         action: AccountAction,
     ) -> Result<Self, AccountRefused> {
@@ -71,14 +76,20 @@ impl AccountPlan {
             AccountAction::Enable => before == Some(false),
             AccountAction::Remove => before.is_some(),
         };
-        possible
-            .then(|| Self {
-                name: name.into(),
-                uid,
-                action,
-                before,
-            })
-            .ok_or(AccountRefused::Unchanged)
+        if !possible {
+            return Err(AccountRefused::Unchanged);
+        }
+        let plan = Self {
+            name: name.into(),
+            uid,
+            action,
+            before,
+        };
+        // Whoever can sign in with an SMB password can also set a new one, here for Linux as well.
+        if plan.after() == Some(true) && synced && can_become_root(users, groups, name) {
+            return Err(AccountRefused::PasswordSync);
+        }
+        Ok(plan)
     }
 
     pub fn needs_password(&self) -> bool {
@@ -167,6 +178,19 @@ pub fn password_fits(password: &Passphrase, minimum: usize) -> bool {
     bytes.len() <= MAX_BYTES && characters >= minimum
 }
 
+/// Whether `smbd` also sets the Linux password when someone changes their SMB password.
+/// `testparm` leaves out the default, which is no. Whatever cannot be read counts as yes.
+pub fn password_sync(effective: Result<&str, ReadError>) -> bool {
+    let sections = sections(effective.unwrap_or_default());
+    let global = sections.iter().find(|section| section.name == "global");
+    let value = global.map(|global| global.values.get("unix password sync"));
+    match value {
+        None => true,
+        Some(None) => false,
+        Some(Some(value)) => !matches!(&*value.to_lowercase(), "no" | "false" | "off" | "0"),
+    }
+}
+
 /// Whether this host checks the passwords itself, not a domain or a directory service.
 pub fn own_database(effective: &str) -> bool {
     let sections = sections(effective);
@@ -252,7 +276,11 @@ Account Flags:        [DU         ]
         ))
         .unwrap();
         let entries = BTreeMap::from([("anna".into(), true), ("ben".into(), false)]);
-        let plan = |name, action| AccountPlan::inspect(&users, &entries, name, action);
+        let groups = Names::parse(captured("sudo:x:27:kim\nusers:x:100:ben\n")).unwrap();
+        let planned = |synced, name, action| {
+            AccountPlan::inspect(&users, &groups, &entries, synced, name, action)
+        };
+        let plan = |name, action| planned(false, name, action);
         use AccountAction::*;
         for name in ["root", "mail", "nobody", "eve", "", "-a"] {
             let refused = plan(name, SetPassword);
@@ -279,6 +307,44 @@ Account Flags:        [DU         ]
         assert_eq!(plan("anna", Disable).unwrap().after(), Some(false));
         let command = plan("anna", SetPassword).unwrap().command();
         assert_eq!(command, "/usr/bin/smbpasswd -a anna");
+    }
+
+    #[test]
+    fn a_synced_password_opens_no_account_that_can_become_root() {
+        let names = |text| Names::parse(captured(text)).unwrap();
+        let users = names("anna:x:1000:27::/:/bin/sh\nben:x:1001:100::/:/bin/sh\n");
+        let groups = names("sudo:x:27:\nusers:x:100:\n");
+        use AccountAction::*;
+        for (synced, name, enabled, action, allowed) in [
+            (true, "anna", true, SetPassword, false),
+            (true, "anna", false, Enable, false),
+            (true, "anna", true, Disable, true),
+            (true, "anna", true, Remove, true),
+            (true, "ben", true, SetPassword, true),
+            (true, "ben", false, Enable, true),
+            (false, "anna", true, SetPassword, true),
+            (false, "anna", false, Enable, true),
+        ] {
+            let entries = [(name.into(), enabled)].into();
+            let plan = AccountPlan::inspect(&users, &groups, &entries, synced, name, action);
+            let refused = (!allowed).then_some(AccountRefused::PasswordSync);
+            assert_eq!(plan.err(), refused, "{synced} {name} {action:?}");
+        }
+    }
+
+    #[test]
+    fn a_sync_that_cannot_be_ruled_out_counts() {
+        let global = |line: &str| password_sync(Ok(&format!("[global]\n{line}[x]\n\tpath = /x\n")));
+        assert!(!global(""));
+        for off in ["No", "no", "False", "off", "0"] {
+            assert!(!global(&format!("\tunix password sync = {off}\n")), "{off}");
+        }
+        for on in ["Yes", "true", "On", "1", "", "perhaps"] {
+            assert!(global(&format!("\tunix password sync = {on}\n")), "{on}");
+        }
+        assert!(password_sync(Ok("")));
+        assert!(password_sync(Ok("[x]\n\tunix password sync = No\n")));
+        assert!(password_sync(Err(ReadError::Denied)));
     }
 
     #[test]

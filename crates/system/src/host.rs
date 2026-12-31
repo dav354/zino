@@ -2,7 +2,7 @@
 //!
 //! Failures stay distinct from empty results (ADR 0012).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{File, Metadata};
 use std::future::Future;
 use std::io;
@@ -10,18 +10,24 @@ use std::os::fd::{AsRawFd, BorrowedFd};
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 use std::process::Stdio;
-use std::time::Duration;
+use std::time::{Duration, UNIX_EPOCH};
 
 use rustix::io::Errno;
-use rustix::process::{Pid, Resource, Rlimit, Signal};
+use rustix::process::{DumpableBehavior, Pid, Resource, Rlimit, Signal};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command;
 
 use zino_core::acl::{self, Acl, Permissions};
 use zino_core::change::Owner;
+use zino_core::parameter::{self, ModuleFiles, Value};
 use zino_core::query::{self, JOURNAL_FIELDS, Query, Run, Runner};
+use zino_core::schedule::timer::{self, Own};
+use zino_core::schedule::{self, selftest, snapshots};
 use zino_core::share::{self, Files, NfsClient, NfsServer, NfsSettings, Servers};
 use zino_core::zpool::ReadError;
+
+use crate::metrics::Device;
+use crate::own::TimerFiles;
 
 pub const TIMEOUT: Duration = Duration::from_secs(10);
 pub const MAX_OUTPUT: usize = 4 << 20;
@@ -76,6 +82,22 @@ impl About {
     }
 }
 
+/// The name that the host gives itself.
+pub fn name() -> Option<String> {
+    let name = std::fs::read_to_string("/proc/sys/kernel/hostname").ok()?;
+    Some(name.trim().to_owned())
+}
+
+fn mounted_at_root(mounts: &str) -> Option<String> {
+    let fields = mounts
+        .lines()
+        .map(|line| line.split(' ').collect::<Vec<_>>());
+    // The last one hides the others.
+    let last = fields.rev().find(|fields| fields.get(1) == Some(&"/"))?;
+    // Of the characters that the kernel escapes, a dataset name can only have the space.
+    (last.get(2) == Some(&"zfs")).then(|| last[0].replace("\\040", " "))
+}
+
 /// A crash must not write a password or passphrase to disk.
 pub fn keep_out_of_core_dumps() {
     let none = Rlimit {
@@ -84,6 +106,8 @@ pub fn keep_out_of_core_dumps() {
     };
     // Lowering a limit is always allowed.
     let _ = rustix::process::setrlimit(Resource::Core, none);
+    // The limit does not hold for a program in `core_pattern`, such as systemd-coredump.
+    let _ = rustix::process::set_dumpable_behavior(DumpableBehavior::NotDumpable);
 }
 
 /// Runs the verified CLI queries as the current, unprivileged user (ADR 0004).
@@ -114,6 +138,11 @@ impl Runner for OpenZfs {
         text.strip_suffix('\n')?.parse().ok()
     }
 
+    fn root_dataset(&self) -> Option<String> {
+        // Procfs does not block.
+        mounted_at_root(&std::fs::read_to_string("/proc/self/mounts").ok()?)
+    }
+
     async fn share_files(&self) -> Files {
         let read = tokio::task::spawn_blocking(|| Files {
             exports: with_drop_ins(
@@ -131,6 +160,65 @@ impl Runner for OpenZfs {
                 Path::new(share::NFS_CONF_DIR),
                 "conf",
             ),
+        });
+        read.await.unwrap_or_default()
+    }
+
+    async fn schedule_files(&self) -> schedule::Files {
+        let read = tokio::task::spawn_blocking(|| {
+            let there = schedule::paths().filter(|path| Path::new(path).exists());
+            there.map(|path| (path, text(Path::new(path)))).collect()
+        });
+        read.await.unwrap_or_default()
+    }
+
+    async fn self_tests(&self, paths: Vec<String>) -> selftest::Host {
+        let read = tokio::task::spawn_blocking(move || self_tests(paths));
+        read.await.unwrap_or_else(|_| selftest::Host::unread())
+    }
+
+    async fn snapshots(&self) -> snapshots::Host {
+        let read = tokio::task::spawn_blocking(|| {
+            let config = present_file(Path::new(snapshots::CONFIG));
+            let units = snapshots::UNITS.iter().filter_map(there);
+            snapshots::Host {
+                sanoid: Path::new(query::SANOID).exists(),
+                config: config.transpose(),
+                changed: written(Path::new(snapshots::CONFIG)),
+                units: units.collect(),
+            }
+        });
+        read.await.unwrap_or_else(|_| snapshots::Host::unread())
+    }
+
+    async fn timer_used(&self, timer: String) -> Result<Option<u64>, ReadError> {
+        let read = tokio::task::spawn_blocking(move || {
+            let stamp = Path::new("/var/lib/systemd/timers").join(format!("stamp-{timer}"));
+            match std::fs::metadata(stamp) {
+                Ok(found) => Ok(u64::try_from(found.mtime()).ok()),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+                Err(error) => Err(unreadable(error)),
+            }
+        });
+        read.await.unwrap_or(Err(ReadError::Unavailable))
+    }
+
+    async fn timer_file(&self, timer: String) -> Result<Own, ReadError> {
+        let read = tokio::task::spawn_blocking(move || {
+            let files = TimerFiles::open(Path::new(timer::DIRECTORY), 0);
+            files.and_then(|files| files.read(&timer))
+        });
+        let read = read.await.map_err(|_| ReadError::Unavailable)?;
+        read.map_err(unreadable)
+    }
+
+    async fn module_files(&self) -> ModuleFiles {
+        let read = tokio::task::spawn_blocking(|| ModuleFiles {
+            values: parameters(Path::new(parameter::DIRECTORY)),
+            configuration: configuration(&parameter::CONFIGURATION.map(Path::new)),
+            command_line: present(Path::new(parameter::COMMAND_LINE)),
+            arc: present(Path::new(parameter::ARC)),
+            mounts: present(Path::new(parameter::MOUNTS)),
         });
         read.await.unwrap_or_default()
     }
@@ -162,11 +250,7 @@ pub fn permissions(
     meta: io::Result<Metadata>,
     attribute: impl Fn(&str, &mut [u8]) -> rustix::io::Result<usize>,
 ) -> Result<Permissions, ReadError> {
-    let failed = |error: io::Error| match error.kind() {
-        io::ErrorKind::PermissionDenied => ReadError::Denied,
-        _ => ReadError::Unavailable,
-    };
-    let meta = meta.map_err(failed)?;
+    let meta = meta.map_err(unreadable)?;
     let owner = owner(&meta);
     // The kernel allows no attribute to be larger.
     let mut bytes = vec![0; 1 << 16];
@@ -176,7 +260,7 @@ pub fn permissions(
             decoded.map(Some).ok_or(ReadError::InvalidOutput)
         }
         Err(Errno::NODATA | Errno::OPNOTSUPP) => Ok(None),
-        Err(error) => Err(failed(error.into())),
+        Err(error) => Err(unreadable(error.into())),
     };
     let acl = match read(acl::ACCESS)? {
         Some((mode, _)) if mode != owner.mode & 0o777 => return Err(ReadError::InvalidOutput),
@@ -204,19 +288,63 @@ fn text(path: &Path) -> Result<String, ReadError> {
     }
 }
 
+/// Like [`text`], but a missing file is an error.
+fn present(path: &Path) -> Result<String, ReadError> {
+    match path.exists() {
+        true => text(path),
+        false => Err(ReadError::Unavailable),
+    }
+}
+
+/// Every parameter of a module from its directory in `/sys`.
+fn parameters(dir: &Path) -> Result<Vec<Value>, ReadError> {
+    let mut values = Vec::new();
+    for entry in std::fs::read_dir(dir).map_err(unreadable)? {
+        let entry = entry.map_err(unreadable)?;
+        let mode = entry.metadata().map_err(unreadable)?.mode();
+        values.push(Value {
+            name: entry.file_name().to_string_lossy().into_owned(),
+            text: text(&entry.path()).ok(),
+            changeable: mode & 0o200 != 0,
+        });
+    }
+    Ok(values)
+}
+
+/// The files of `modprobe` in these directories that count, in its order.
+fn configuration(dirs: &[&Path]) -> Result<Vec<(String, String)>, ReadError> {
+    let mut paths = Vec::new();
+    for dir in dirs {
+        let entries = match std::fs::read_dir(dir) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            entries => entries.map_err(unreadable)?,
+        };
+        for entry in entries {
+            paths.push(entry.map_err(unreadable)?.path());
+        }
+    }
+    let files = parameter::in_order(paths).into_iter();
+    files
+        .map(|path| Ok((path.to_string_lossy().into_owned(), text(&path)?)))
+        .collect()
+}
+
+fn unreadable(error: io::Error) -> ReadError {
+    match error.kind() {
+        io::ErrorKind::PermissionDenied => ReadError::Denied,
+        _ => ReadError::Unavailable,
+    }
+}
+
 /// The running NFS server from `dir`, which is `/proc/fs/nfsd` and for root only.
 pub fn nfs_server(dir: &Path) -> Result<NfsServer, ReadError> {
     let settings =
         NfsSettings::running(&text(&dir.join("versions"))?, &text(&dir.join("threads"))?);
     let settings = settings.ok_or(ReadError::InvalidOutput)?;
     let mut clients = BTreeSet::new();
-    let failed = |error: io::Error| match error.kind() {
-        io::ErrorKind::PermissionDenied => ReadError::Denied,
-        _ => ReadError::Unavailable,
-    };
-    for entry in std::fs::read_dir(dir.join("clients")).map_err(failed)? {
+    for entry in std::fs::read_dir(dir.join("clients")).map_err(unreadable)? {
         // One that leaves meanwhile has no file any more, which reads as empty.
-        let info = text(&entry.map_err(failed)?.path().join("info"));
+        let info = text(&entry.map_err(unreadable)?.path().join("info"));
         clients.extend(info.ok().as_deref().and_then(NfsClient::parse));
         if clients.len() > share::MAX_CLIENTS {
             break;
@@ -382,6 +510,73 @@ fn spawn_error(error: &io::Error) -> ReadError {
     }
 }
 
+/// A file that Zino may have written, if it is there. Blocking.
+fn present_file(path: &Path) -> Option<Result<String, ReadError>> {
+    match std::fs::symlink_metadata(path) {
+        Ok(found) if found.is_file() => Some(text(path)),
+        // Somebody's link or directory. Zino writes neither, so it counts as changed.
+        Ok(_) => Some(Ok(String::new())),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => Some(Err(unreadable(error))),
+    }
+}
+
+/// When a file was written, in seconds.
+fn written(path: &Path) -> Option<u64> {
+    let at = std::fs::metadata(path)
+        .and_then(|found| found.modified())
+        .ok()?;
+    Some(at.duration_since(UNIX_EPOCH).ok()?.as_secs())
+}
+
+fn there(unit: &selftest::UnitFile) -> Option<(&'static str, Result<String, ReadError>)> {
+    Some((unit.name, present_file(Path::new(unit.path))?))
+}
+
+/// Blocking.
+fn self_tests(paths: Vec<String>) -> selftest::Host {
+    let node = |path: String| Some((path.clone(), Device::find(&path)?.name));
+    selftest::Host {
+        units: selftest::UNITS.iter().flatten().filter_map(there).collect(),
+        enabled: entries(Path::new(selftest::ENABLED), |entry| {
+            let name = entry.file_name().into_string().ok()?;
+            (name.starts_with(selftest::PREFIX) && name.ends_with(".timer")).then_some(name)
+        }),
+        own: match TimerFiles::open(Path::new(timer::DIRECTORY), 0) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(BTreeMap::new()),
+            files => files
+                .and_then(|files| files.all(selftest::PREFIX))
+                .map_err(unreadable),
+        },
+        names: entries(Path::new(selftest::DISKS), |entry| {
+            let name = entry.file_name().into_string().ok()?;
+            let node = std::fs::canonicalize(entry.path()).ok()?;
+            let disk = Device::find(node.to_str()?)?;
+            // Not a partition.
+            (disk.node() == node.to_str()?).then_some((name, disk.name))
+        }),
+        nodes: paths.into_iter().filter_map(node).collect(),
+        smartctl: Path::new(SMARTCTL).exists(),
+    }
+}
+
+/// What `read` finds in a directory; nothing if it does not exist.
+fn entries<T, All: FromIterator<T>>(
+    directory: &Path,
+    read: impl Fn(std::fs::DirEntry) -> Option<T>,
+) -> Result<All, ReadError> {
+    let all = match std::fs::read_dir(directory) {
+        Ok(all) => all,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            return Ok(std::iter::empty().collect());
+        }
+        Err(error) => return Err(unreadable(error)),
+    };
+    let found = all.map(|entry| Ok(read(entry?)));
+    let found: io::Result<Vec<Option<T>>> = found.collect();
+    Ok(found.map_err(unreadable)?.into_iter().flatten().collect())
+}
+
 /// `smartctl` for one disk. Its exit status describes the disk, so every status is an answer.
 pub async fn smart(node: &str) -> Run {
     let args = zino_core::smart::args(node);
@@ -503,6 +698,34 @@ mod tests {
     use std::os::unix::fs::PermissionsExt;
 
     #[test]
+    fn a_crash_leaves_no_memory_behind() {
+        keep_out_of_core_dumps();
+        assert_eq!(
+            rustix::process::getrlimit(Resource::Core).maximum,
+            Some(0),
+            "for a file"
+        );
+        let dumpable = rustix::process::dumpable_behavior().unwrap();
+        assert_eq!(dumpable, DumpableBehavior::NotDumpable, "for a program");
+        // The kernel gives these files to root now, but the process may still follow its own.
+        let here = File::open("/").unwrap();
+        let path = format!("/proc/self/fd/{}", here.as_raw_fd());
+        assert!(std::fs::read_dir(path).is_ok());
+        assert!(std::fs::read_to_string("/proc/self/mounts").is_ok());
+    }
+
+    #[test]
+    fn the_dataset_at_the_root_is_found_whatever_its_mountpoint_says() {
+        let system = "rpool/ROOT/my\\040system / zfs rw,relatime,xattr,posixacl 0 0\n";
+        let others = "tank /tank zfs rw 0 0\nproc /proc proc rw 0 0\n";
+        let found = |mounts: &[&str]| mounted_at_root(&mounts.concat());
+        let system_found = found(&["rootfs / rootfs rw 0 0\n", system, others]);
+        assert_eq!(system_found.as_deref(), Some("rpool/ROOT/my system"));
+        assert_eq!(found(&[system, "overlay / overlay rw 0 0\n"]), None);
+        assert_eq!(found(&[others]), None);
+    }
+
+    #[test]
     fn the_running_host_names_its_kernel_and_the_time_since_its_start() {
         let host = About::read();
         assert!(host.kernel.is_some_and(|kernel| !kernel.is_empty()));
@@ -606,6 +829,49 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
         // Neither is there until someone writes one.
         assert_eq!(with_drop_ins(&main, &dir, "exports").unwrap()[0].1, "");
+    }
+
+    #[test]
+    fn modprobe_files_count_by_name_and_hide_each_other() {
+        let dir = std::env::temp_dir().join(format!("zino-modprobe-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let [first, second] = ["first", "second"].map(|name| dir.join(name));
+        for (at, names) in [
+            (
+                &first,
+                ["b.conf", "zfs.conf", "zfs.conf.bak", ".x.conf"].as_slice(),
+            ),
+            (&second, &["a.conf", "zfs.conf", "zz.conf"]),
+        ] {
+            std::fs::create_dir_all(at).unwrap();
+            for name in names {
+                std::fs::write(at.join(name), "").unwrap();
+            }
+        }
+        let found = configuration(&[&first, &dir.join("none"), &second]).unwrap();
+        let paths = [
+            "second/a.conf",
+            "first/b.conf",
+            "first/zfs.conf",
+            "second/zz.conf",
+        ];
+        let paths = paths.map(|path| dir.join(path).to_string_lossy().into_owned());
+        assert_eq!(
+            found.into_iter().map(|(path, _)| path).collect::<Vec<_>>(),
+            paths
+        );
+
+        std::fs::set_permissions(first.join("b.conf"), Permissions::from_mode(0o444)).unwrap();
+        let mut found = parameters(&first).unwrap();
+        found.sort_by(|a, b| a.name.cmp(&b.name));
+        assert_eq!(
+            (found[1].name.as_str(), found[1].changeable),
+            ("b.conf", false)
+        );
+        assert!(found[2].changeable);
+        assert_eq!(parameters(&dir.join("none")), Err(ReadError::Unavailable));
+        assert_eq!(present(&dir.join("none")), Err(ReadError::Unavailable));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[tokio::test]

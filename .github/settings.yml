@@ -19,6 +19,6 @@ branches:
       required_pull_request_reviews: null
       required_status_checks:
         strict: false
-        contexts: [check, browser, msrv]
+        contexts: [check, browser, msrv, package]
       enforce_admins: false
       restrictions: null

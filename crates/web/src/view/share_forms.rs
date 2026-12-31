@@ -68,12 +68,26 @@ impl<T> From<Takeover<T>> for Foreign {
     }
 }
 
+/// Two values of an option under their real names.
+struct Pair {
+    name: &'static str,
+    label: &'static str,
+    choices: Vec<Choice>,
+    hint: String,
+}
+
+fn pair(on: bool, off_label: &str, on_label: &str) -> Vec<Choice> {
+    let options = [("off", off_label), ("on", on_label)];
+    let options = options.map(|(value, label)| (value.to_owned(), label.to_owned()));
+    listed(if on { "on" } else { "off" }, options.into())
+}
+
 pub(crate) struct ExportForm {
     dataset: String,
     path: String,
     pub(super) write: String,
     pub(super) read: String,
-    checks: Vec<Check>,
+    options: Vec<Pair>,
     foreign: Option<Foreign>,
     problem: Option<Problem>,
 }
@@ -94,37 +108,56 @@ impl ExportForm {
         };
         let descendants = match below {
             [] => "Nothing is mounted below it now.".into(),
-            below => format!("Without it, clients see {} as empty.", below.join(", ")),
+            below => format!(
+                "Without `crossmnt`, clients see {} as empty.",
+                below.join(", ")
+            ),
         };
         Self {
             dataset: dataset.into(),
             path: export.path.clone(),
             write: clients(true),
             read: clients(false),
-            checks: vec![
-                Check {
-                    name: "descendants",
-                    label: "Include filesystems below",
-                    hint: descendants,
-                    on: export.descendants,
-                },
-                Check {
-                    name: "trust_root",
-                    label: "Trust root on clients",
-                    hint: "Root on a client can then read and change every file.".into(),
-                    on: export.trust_root,
-                },
-                Check {
+            options: vec![
+                Pair {
                     name: "asynchronous",
-                    label: "Confirm writes early",
-                    hint: "Faster, but a crash of this host can lose confirmed data.".into(),
-                    on: export.asynchronous,
+                    label: "Writes",
+                    choices: pair(
+                        export.asynchronous,
+                        "sync: confirmed once they are stored",
+                        "async: confirmed before they are stored",
+                    ),
+                    hint: "`async` is faster, but when the power fails, data is lost that clients believe to be safe.".into(),
                 },
-                Check {
+                Pair {
+                    name: "trust_root",
+                    label: "Root on clients",
+                    choices: pair(
+                        export.trust_root,
+                        "root_squash: counts as nobody",
+                        "no_root_squash: counts as root of this host",
+                    ),
+                    hint: "With `no_root_squash`, root on a client can read and change every file.".into(),
+                },
+                Pair {
+                    name: "descendants",
+                    label: "Filesystems below",
+                    choices: pair(
+                        export.descendants,
+                        "nocrossmnt: not included",
+                        "crossmnt: included",
+                    ),
+                    hint: descendants,
+                },
+                Pair {
                     name: "programs",
-                    label: "Allow setuid programs and device files",
-                    hint: "Clients can then leave programs that run on this host with the rights of another account. Otherwise Zino turns both off.".into(),
-                    on: offer.programs,
+                    label: "setuid, devices",
+                    choices: pair(
+                        offer.programs,
+                        "off: setuid programs and device files do nothing",
+                        "on: they work, on this host too",
+                    ),
+                    hint: "Properties of the dataset. With `on`, clients can leave programs that run on this host with the rights of another account.".into(),
                 },
             ],
             foreign: foreign.map(Foreign::from),
@@ -151,6 +184,7 @@ pub(crate) struct SmbForm {
     versions_hint: String,
     mac: Check,
     time_machine: String,
+    pub(super) grant: bool,
     foreign: Option<Foreign>,
     problem: Option<Problem>,
 }
@@ -201,23 +235,35 @@ impl SmbForm {
                 share
                     .guests
                     .map_or("none", |w| if w { "write" } else { "read" }),
-                rights(),
+                [
+                    ("write", "yes, read and write"),
+                    ("read", "yes, read"),
+                    ("none", "no"),
+                ]
+                .map(|(value, label)| (value.to_owned(), label.to_owned()))
+                .into(),
             ),
             versions: Vec::new(),
             versions_hint: String::new(),
             mac: Check {
                 name: "mac",
-                label: "Mac clients",
-                hint: "Options for macOS, in all shares of Zino together.".into(),
+                label: "fruit",
+                hint: "The options for Mac clients: `catia fruit streams_xattr`, in all shares of Zino together.".into(),
                 on: share.mac,
             },
             time_machine: match share.time_machine {
                 None | Some(0) => String::new(),
                 Some(limit) => limit.to_string(),
             },
+            grant: true,
             foreign: foreign.map(Foreign::from),
             problem,
         }
+    }
+
+    pub(crate) fn with_grant(mut self, grant: bool) -> Self {
+        self.grant = grant;
+        self
     }
 
     /// Offer the patterns among these snapshots, and the one in use.
@@ -246,7 +292,9 @@ impl SmbForm {
         }));
         let now = share.versions.as_ref().map(value).unwrap_or_default();
         self.versions = listed(&now, options);
-        let mut hint = String::from("Every reader then also sees deleted files.");
+        let mut hint = String::from(
+            "Previous Versions in Windows. Every reader then also sees deleted files.",
+        );
         if timeless > 0 {
             hint += &format!(" Without a time in their name, {timeless} never appear.");
         }
@@ -477,7 +525,7 @@ impl Sharing {
         let wanted = wishes.permissions.as_ref().unwrap_or(&now);
         let permissions = DirectoryForm::new("", String::new(), &now, wanted, accounts, None);
         let share = wishes.smb.clone().unwrap_or_default();
-        let smb = SmbForm::new("", "", &share, accounts, None, None);
+        let smb = SmbForm::new("", "", &share, accounts, None, None).with_grant(wishes.grant);
         let export = wishes.nfs.clone().unwrap_or_else(|| Export {
             path: String::new(),
             clients: Vec::new(),

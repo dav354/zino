@@ -1,0 +1,12 @@
+#!/bin/sh
+set -e
+
+# After a refused or broken update the old version stays, so nobody is signed out. The helper may already have stopped.
+if [ "$1" = abort-upgrade ]; then
+    if [ -d /run/systemd/system ]; then
+        deb-systemd-invoke start zino-helper.service >/dev/null || true
+    fi
+    exit 0
+fi
+
+#DEBHELPER#

@@ -1,10 +1,23 @@
-{% if field.choices.is_empty() %}
+{% if field.choices.is_empty() && field.suggestions.is_empty() %}
 <input
   name="{{ field.name }}"
   value="{{ field.value }}"
   placeholder="{{ field.placeholder }}"
   autocomplete="off"
 />
+{% else if !field.suggestions.is_empty() %}
+<input
+  name="{{ field.name }}"
+  value="{{ field.value }}"
+  placeholder="{{ field.placeholder }}"
+  autocomplete="off"
+  list="{{ field.name }}-sizes"
+/>
+<datalist id="{{ field.name }}-sizes">
+  {% for (size, note) in field.suggestions %}
+  <option value="{{ size }}" label="{{ note }}"></option>
+  {% endfor %}
+</datalist>
 {% else %}
 <select name="{{ field.name }}">
   {% for choice in field.choices %} {% include "choice.html" %} {% endfor %}

@@ -6,7 +6,8 @@ use axum::http::{Method, Request, StatusCode, header};
 use http_body_util::BodyExt;
 use tower::ServiceExt;
 
-use zino_web::pam::{Account, LoginError, Password};
+use zino_system::accounts::Account;
+use zino_system::pam::{LoginError, Password};
 use zino_web::web::Verifier;
 
 pub const HOST: &str = "127.0.0.1:8080";
@@ -41,11 +42,13 @@ pub fn request(method: Method, uri: &str, cookie: Option<&str>) -> Request<Body>
 }
 
 pub async fn session(router: &Router) -> String {
-    let reply = router
-        .clone()
-        .oneshot(request(Method::POST, "/login", None))
-        .await
-        .unwrap();
+    session_of(router, "alice").await
+}
+
+pub async fn session_of(router: &Router, user: &str) -> String {
+    let mut login = request(Method::POST, "/login", None);
+    *login.body_mut() = Body::from(format!("user={user}&password=correct"));
+    let reply = router.clone().oneshot(login).await.unwrap();
     assert_eq!(reply.status(), StatusCode::SEE_OTHER);
     let cookie = reply.headers()[header::SET_COOKIE].to_str().unwrap();
     cookie.split(';').next().unwrap().to_owned()

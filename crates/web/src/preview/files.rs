@@ -1,9 +1,11 @@
 //! Unprivileged review of work on existing files (ADR 0043).
 
-use super::{Refusal, Refused, missing, read_failed, refuse, shell};
-use zino_core::change::{FileAction, FileWork, FilesBlocked, PlannedFiles, Snapshot, rewrite_args};
+use super::{Refusal, Refused, command, missing, read_failed, refuse, shell};
+use zino_core::change::{
+    FileAction, FileWork, FilesBlocked, PlannedFiles, Snapshot, rewrite_args, rsync_args,
+};
 use zino_core::format::{iec, quote, size};
-use zino_core::query::Runner;
+use zino_core::query::{RSYNC, Runner};
 
 /// Planned work and the state the operator should know about.
 #[derive(Clone, PartialEq, Eq)]
@@ -13,7 +15,6 @@ pub struct FilesReview {
     pub(crate) snapshot: Option<Snapshot>,
     /// Who gets which access, for new permissions.
     pub(crate) access: String,
-    record_size: u64,
     referenced: u64,
     available: u64,
     snapshots: u64,
@@ -31,7 +32,6 @@ pub(crate) async fn preview(
         .map(|planned| {
             let bytes = |name| planned.source.bytes(name).unwrap_or_default();
             FilesReview {
-                record_size: bytes("recordsize"),
                 referenced: bytes("referenced"),
                 available: bytes("available"),
                 snapshots: bytes("usedbysnapshots"),
@@ -44,6 +44,13 @@ pub(crate) async fn preview(
         .map_err(|why| match why {
             FilesBlocked::Read(what, error) => read_failed(what, error),
             FilesBlocked::Missing => missing(name),
+            FilesBlocked::Unmounted => refuse(
+                Refused::Conflict,
+                format!(
+                    "The filesystem is not mounted. Mount it first with `zfs mount {}` as root. Nothing was planned.",
+                    quote(name)
+                ),
+            ),
             FilesBlocked::State(why) => {
                 refuse(Refused::Conflict, format!("{why} Nothing was planned."))
             }
@@ -61,13 +68,13 @@ fn commands(planned: &PlannedFiles) -> Option<String> {
         FileAction::Recordsize(_) => {}
     }
     let (copy, original) = (planned.work.copy(), planned.work.original());
+    let from = format!("{}/", at.trim_end_matches('/'));
     let lines = [
         shell(&["mount", "-o", "remount,ro", "--", name]),
         shell(&planned.create("<private directory>")),
-        format!(
-            "/usr/bin/rsync -aHAXSx --numeric-ids {} '<private directory>'",
-            quote(&format!("{}/", at.trim_end_matches('/')))
-        ),
+        command(RSYNC, &rsync_args(false, &from, "<private directory>/")),
+        shell(&["mount", "-o", "remount,ro", "--", &copy]),
+        command(RSYNC, &rsync_args(true, &from, "<private directory>/")),
         shell(&["rename", "--", name, &original]),
         shell(&["rename", "--", &copy, name]),
     ];
@@ -121,7 +128,11 @@ impl FilesReview {
                 let name = &self.work.dataset.name;
                 lines.insert(
                     0,
-                    format!("Record size: {} → {}", size(self.record_size), shown(bytes)),
+                    format!(
+                        "Record size: {} → {}",
+                        self.work.copy_from.map_or_else(|| "unknown".into(), size),
+                        shown(bytes)
+                    ),
                 );
                 lines.push(format!("New files: {name}, first as {}", self.work.copy()));
                 lines.push(format!(
@@ -156,7 +167,7 @@ impl FilesReview {
                 "The next incremental backup sends every rewritten file again. Snapshots keep the old data until they are destroyed."
             }
             FileAction::Recordsize(_) => {
-                "The dataset is read-only until the copy is done, and the swap waits until no program uses it. Snapshots, quotas of single users and rights given with zfs allow stay with the original. Incremental backups have to start anew."
+                "The dataset is read-only until the copy is done, and the swap waits until no program uses it. Snapshots, quotas of single users and projects, file flags set with chattr and rights given with zfs allow stay with the original. Incremental backups have to start anew."
             }
             FileAction::Permissions(_) if self.snapshot.is_some() => {
                 "This cannot be undone. Only the snapshot still has the former permissions."

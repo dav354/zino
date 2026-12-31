@@ -227,7 +227,8 @@ async fn follow_reports_pause_failure_and_recovery_of_one_scrub() {
         inner: task_runner(Run::Error(ReadError::Unavailable), [DENIED, DENIED]),
     });
     let (mut out, mut err) = (Vec::new(), Vec::new());
-    let stop = tokio::time::sleep(Duration::from_secs(9));
+    // Paused work is read less often.
+    let stop = tokio::time::sleep(3 * zino_web::live::IDLE);
     let code = cli::follow(&script, &mut out, &mut err, stop)
         .await
         .unwrap();

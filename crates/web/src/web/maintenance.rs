@@ -8,7 +8,7 @@ use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
 
 use super::auth::WriteSession;
-use super::{App, ValidForm, Verifier};
+use super::{App, ValidForm, Verifier, Visit};
 use crate::messages::{Kind, problem};
 use crate::view::{Control, Outcome};
 use crate::workflow::maintenance::{Plan, access};
@@ -20,15 +20,16 @@ use zino_core::reason::Reason;
 
 impl<R: Runner, V: Verifier> App<R, V> {
     /// Controls from the shared sample; a preview re-reads before planning.
-    /// None in read-only mode or while the state of the pool is unknown.
-    pub(super) fn controls(&self, found: &Discovery, pool: &str) -> Vec<Control> {
+    /// None in read-only mode, for a viewer or while the state of the pool is unknown.
+    pub(super) fn controls(&self, visit: &Visit, found: &Discovery, pool: &str) -> Vec<Control> {
         let listed = found.pools.as_ref().ok();
         let Some(guid) = listed.and_then(|all| Some(all.iter().find(|p| p.name == pool)?.guid))
         else {
             return Vec::new();
         };
         let (tasks, _, error) = self.hub.tasks();
-        if self.writes.get().is_none()
+        if visit.may_change().is_err()
+            || self.writes.get().is_none()
             || error.is_some()
             || self.hub.pool_errors().contains_key(pool)
             || !maintenance::valid_pool_name(pool)
@@ -80,7 +81,7 @@ async fn planned<R: Runner, V: Verifier>(
             let outcome = Outcome::pool(pool, refusal.heading.clone());
             let problem = Problem::Planning(refusal);
             return app
-                .refuse(session.shape, outcome, &problem, Kind::Maintenance, pool)
+                .refuse(&session.visit, outcome, &problem, Kind::Maintenance, pool)
                 .await;
         }
     };
@@ -92,11 +93,11 @@ async fn planned<R: Runner, V: Verifier>(
         }
         let problem = Problem::Access(denied);
         return app
-            .refuse(session.shape, outcome, &problem, Kind::Maintenance, pool)
+            .refuse(&session.visit, outcome, &problem, Kind::Maintenance, pool)
             .await;
     }
     outcome.message = Some(preview.message);
-    outcome.warning = preview.warning.map(str::to_owned);
+    outcome.warning = preview.warning;
     outcome.command = preview.command;
     let plan = Plan {
         op,
@@ -108,7 +109,7 @@ async fn planned<R: Runner, V: Verifier>(
         None => {
             return app
                 .refuse(
-                    session.shape,
+                    &session.visit,
                     outcome,
                     &Problem::NoPlan,
                     Kind::Maintenance,
@@ -117,7 +118,7 @@ async fn planned<R: Runner, V: Verifier>(
                 .await;
         }
     }
-    app.outcome(session.shape, StatusCode::OK, outcome).await
+    app.outcome(&session.visit, StatusCode::OK, outcome).await
 }
 
 #[derive(Deserialize)]
@@ -148,7 +149,7 @@ async fn run<R: Runner, V: Verifier>(
             outcome.retry = Some(Control::new(&plan.pool, plan.op, &plan.expect));
             return app
                 .refuse(
-                    session.shape,
+                    &session.visit,
                     outcome,
                     &Problem::Expired,
                     Kind::Maintenance,
@@ -161,7 +162,7 @@ async fn run<R: Runner, V: Verifier>(
             let outcome = Outcome::pool("", "Plan not available");
             return app
                 .refuse(
-                    session.shape,
+                    &session.visit,
                     outcome,
                     &Problem::Missing,
                     Kind::Maintenance,
@@ -172,10 +173,19 @@ async fn run<R: Runner, V: Verifier>(
     };
     let label = plan.op.label(&plan.expect);
     let starts = plan.op.starts();
-    let operation = app.hub.begin(label, &plan.pool, &app.account.name, starts);
-    let applied = workflow::apply(&plan, &app.runner, &session.socket, None).await;
+    let operation = app
+        .hub
+        .begin(label, &plan.pool, session.visit.name(), starts);
+    let applied = workflow::apply(
+        &plan,
+        &app.runner,
+        &session.socket,
+        session.visit.name(),
+        None,
+    )
+    .await;
     let result = applied.result.as_ref();
-    let (state, note) = problem::outcome(result, Kind::Maintenance, &plan.pool);
+    let (state, note) = problem::outcome(result, Kind::Maintenance, &plan.pool, app.start());
     operation.finish(state, note);
     // Let the task panel show the result without waiting for the next sample.
     app.hub.sample(&app.runner).await;
@@ -195,7 +205,7 @@ async fn run<R: Runner, V: Verifier>(
         }
         return app
             .refuse(
-                session.shape,
+                &session.visit,
                 outcome,
                 &problem,
                 Kind::Maintenance,
@@ -205,5 +215,5 @@ async fn run<R: Runner, V: Verifier>(
     }
     outcome.heading = format!("Done: {label}");
     outcome.message = Some("The helper ran the command. The task panel follows the work.".into());
-    app.outcome(session.shape, StatusCode::OK, outcome).await
+    app.outcome(&session.visit, StatusCode::OK, outcome).await
 }

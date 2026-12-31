@@ -21,6 +21,7 @@ use zino_system::metrics::{Range, unix_now};
 /// Sample on a short interval while work runs, otherwise rarely, while anyone listens.
 async fn keep_sampling<R: Runner, V: Verifier>(app: Arc<App<R, V>>) {
     loop {
+        app.attend();
         let wait = if app.hub.busy() {
             live::BUSY
         } else {
@@ -80,6 +81,13 @@ pub(super) async fn api_events<R: Runner, V: Verifier>(
     })
 }
 
+/// A stream that a proxy such as nginx passes on at once instead of collecting it.
+fn unbuffered(
+    stream: impl futures_util::Stream<Item = Result<SseEvent, Infallible>> + Send + 'static,
+) -> Response {
+    ([("x-accel-buffering", "no")], Sse::new(stream)).into_response()
+}
+
 fn sse(id: String, event: &live::Event) -> SseEvent {
     SseEvent::default()
         .id(id)
@@ -127,7 +135,7 @@ fn follow(state: Follow) -> Response {
             }
         }
     });
-    Sse::new(stream).into_response()
+    unbuffered(stream)
 }
 
 /// Live host load for dashboards. The stream is not session activity (ADR 0037).
@@ -213,5 +221,5 @@ fn latest(
                 }
             }
         });
-    Sse::new(stream).into_response()
+    unbuffered(stream)
 }

@@ -18,6 +18,10 @@ kim:x:1002:1002::/:/bin/sh
 fn samba() -> Fake {
     let root = host(&[]);
     root.set(Query::Users, common::ok(USERS.as_bytes()));
+    root.set(
+        Query::Groups,
+        common::ok(b"sudo:x:27:anna\ndocker:x:990:ben\n"),
+    );
     for (name, enabled) in [("anna", true), ("ben", false), ("gone", true)] {
         let entry = (enabled, "before".into());
         let mut samba = root.samba.lock().unwrap();
@@ -162,6 +166,43 @@ async fn an_unacceptable_request_runs_nothing() {
         assert_eq!(answer.reason, Some(reason), "{plan:?}");
         assert!(root.commands().is_empty(), "{plan:?}");
     }
+}
+
+#[tokio::test]
+async fn a_synced_password_opens_no_account_that_can_become_root() {
+    use AccountAction::*;
+    let anna = change("anna", 1000, SetPassword, Some(true));
+    let ben = change("ben", 1001, Enable, Some(false));
+    let kim = change("kim", 1002, SetPassword, None);
+    let off = change("anna", 1000, Disable, Some(true));
+    let gone = change("ben", 1001, Remove, Some(false));
+    let refused = Some(Reason::PasswordSync);
+    for (sync, plan, reason) in [
+        ("Yes", &anna, refused),
+        ("Yes", &ben, refused),
+        ("perhaps", &anna, refused),
+        ("Yes", &kim, None),
+        ("Yes", &off, None),
+        ("Yes", &gone, None),
+        ("No", &anna, None),
+        ("No", &ben, None),
+    ] {
+        let root = samba();
+        root.samba.lock().unwrap().main += &format!("\tunix password sync = {sync}\n");
+        let secret = plan
+            .needs_password()
+            .then(|| password("long enough").unwrap());
+        let answer = send(&root, &users(), false, op(plan, secret)).await;
+        assert_eq!(answer.reason, reason, "{sync} {plan:?}");
+        let was = samba();
+        let untouched = entry(&root, &plan.name) == entry(&was, &plan.name);
+        assert_eq!(untouched, reason.is_some(), "{sync} {plan:?}");
+    }
+    // Without the groups nobody is known to be harmless.
+    let root = samba();
+    root.set(Query::Groups, Run::Error(ReadError::TimedOut));
+    let answer = send(&root, &users(), false, op(&kim, password("long enough"))).await;
+    assert_eq!(answer.reason, Some(Reason::StatusFailed));
 }
 
 #[tokio::test]

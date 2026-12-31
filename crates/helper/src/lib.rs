@@ -1,6 +1,6 @@
-//! The foreground write helper (ADR 0022).
+//! The write helper (ADR 0022).
 //!
-//! Started with `sudo`, it serves one account over `/run/zino/<uid>.sock`.
+//! Started by systemd or with `sudo`, it serves one account over `/run/zino/<uid>.sock`.
 //! Every connection carries one JSON request and gets one JSON response. The
 //! helper validates the pool and the expected state against its own root
 //! reading and runs a fixed `zpool` or `zfs` argument vector.
@@ -8,7 +8,9 @@
 //! Version 1 carries scrub and TRIM. Version 2 carries dataset operations,
 //! available only with an explicit `--datasets` subtree (ADR 0023). Version 3
 //! reads the SMART data of a pool member (ADR 0041). Version 4 changes shares and needs
-//! `--shares` as well (ADR 0033).
+//! `--shares` as well (ADR 0033). Version 5 verifies a sign-in for the installed service (ADR 0049).
+//! Version 6 changes module parameters and needs `--module-parameters` (ADR 0051). Version 7
+//! changes timers and needs `--schedules` (ADR 0006).
 
 mod datasets;
 mod disk;
@@ -17,29 +19,42 @@ mod grants;
 mod jobs;
 mod lock;
 mod maintenance;
+mod parameters;
 mod permissions;
+mod policies;
 mod protocol;
 mod reply;
+mod schedules;
+mod settings;
 mod shares;
+mod sign_in;
 mod socket;
 
 pub use reply::{Operation, Reply};
 
-pub use grants::{GrantError, Grants, covering, resolve};
+pub use grants::{GrantError, Grants, Restore, resolve};
 pub use jobs::{FileCommand, Jobs, Mounted, Running, StopJob};
 pub use lock::{WriteLock, Writing};
+pub use parameters::Places;
 pub use permissions::Before;
 pub use protocol::fits_apply;
-use protocol::{DATASET_VERSION, DISK_VERSION, SHARE_VERSION, VERSION};
-pub use protocol::{
-    DatasetOp, DatasetRequest, DiskRequest, Grant, MAX_REQUEST, Payload, Request, Response,
-    ShareOp, ShareRequest, WithPassphrase, fits,
+use protocol::{
+    DATASET_VERSION, DISK_VERSION, PARAMETER_VERSION, SCHEDULE_VERSION, SETTINGS_VERSION,
+    SHARE_VERSION, SIGN_IN_VERSION, VERSION,
 };
+pub use protocol::{
+    DatasetOp, DatasetRequest, DiskRequest, Grant, MAX_REQUEST, ParameterOp, ParameterRequest,
+    Payload, Request, Response, ScheduleOp, ScheduleRequest, Scope, SettingsOp, SettingsRequest,
+    ShareOp, ShareRequest, SignInRequest, WithPassphrase, Write, fits,
+};
+pub use settings::person_settings;
+pub use sign_in::Found;
 pub use socket::{
     Listen, SOCKET_DIR, StartError, Unreachable, answer, bind, call, serve, socket_path,
 };
 
 use std::future::Future;
+use std::io;
 use std::os::fd::AsFd;
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -47,15 +62,22 @@ use std::time::{Duration, Instant};
 use datasets::Caller;
 use serde::Deserialize;
 
+use zino_core::accounts::valid_account_name;
 use zino_core::acl::Permissions;
 use zino_core::change::Passphrase;
+use zino_core::config::PersonFile;
 use zino_core::dataset::{FileFacts, RestoreInput};
+use zino_core::parameter::{self, ModuleFiles};
 use zino_core::query::{self, Query, Run, Runner};
 use zino_core::reason::Reason;
+use zino_core::schedule::selftest::{self, UnitFile};
+use zino_core::schedule::{self, snapshots, timer};
 use zino_core::share::{self, Files, NfsServer};
 use zino_core::zpool::ReadError;
 use zino_system::host::{self, OpenZfs};
 use zino_system::metrics::Device;
+use zino_system::own::TimerFiles;
+use zino_system::pam::LoginError;
 
 /// Native access as root. The live implementation is [`System`].
 pub trait Root: Send + Sync + 'static {
@@ -72,12 +94,12 @@ pub trait Root: Send + Sync + 'static {
     ) -> impl Future<Output = bool> + Send;
     /// One of the fixed read queries, as root.
     fn read(&self, query: Query) -> impl Future<Output = Run> + Send;
-    /// Check a restore source and its target directory, which `peer` must be able to write.
+    /// Check a restore source and its target directory, which `peer`, if any, must be able to write.
     fn inspect_file(
         &self,
         _input: RestoreInput,
         _mountpoint: String,
-        _peer: Peer,
+        _peer: Option<Peer>,
     ) -> impl Future<Output = Result<FileFacts, Reason>> + Send {
         std::future::ready(Err(Reason::UnsafeFile))
     }
@@ -87,7 +109,7 @@ pub trait Root: Send + Sync + 'static {
         _mountpoint: String,
         _expected: FileFacts,
         _deadline: Instant,
-        _peer: Peer,
+        _peer: Option<Peer>,
     ) -> impl Future<Output = Result<Publication, Reason>> + Send {
         std::future::ready(Err(Reason::RestoreFailed))
     }
@@ -144,6 +166,60 @@ pub trait Root: Send + Sync + 'static {
         args: Vec<String>,
         lock: &Writing,
     ) -> impl Future<Output = bool> + Send;
+    /// The files that schedule maintenance.
+    fn schedule_files(&self) -> impl Future<Output = schedule::Files> + Send {
+        std::future::ready(schedule::Files::new())
+    }
+    /// What tells which disks have self-tests of Zino, and names for the disks behind `paths`.
+    fn self_tests(&self, _paths: Vec<String>) -> impl Future<Output = selftest::Host> + Send {
+        std::future::ready(selftest::Host::empty())
+    }
+    /// Replace one of Zino's unit files, or remove it.
+    fn replace_unit(
+        &self,
+        _unit: &'static UnitFile,
+        _text: Option<&'static str>,
+    ) -> impl Future<Output = bool> + Send {
+        std::future::ready(false)
+    }
+    /// Zino's file for sanoid, and the units that run it.
+    fn snapshots(&self) -> impl Future<Output = snapshots::Host> + Send {
+        std::future::ready(snapshots::Host::empty())
+    }
+    /// Let sanoid read these policies and say what it would do. It changes nothing.
+    fn try_policies(&self, _text: String) -> impl Future<Output = bool> + Send {
+        std::future::ready(false)
+    }
+    /// Replace Zino's file for sanoid, or remove it with its directory.
+    fn replace_policies(&self, _text: Option<String>) -> impl Future<Output = bool> + Send {
+        std::future::ready(false)
+    }
+    /// The directory of the units with Zino's files for timers.
+    fn timer_files(&self) -> io::Result<TimerFiles> {
+        Err(io::ErrorKind::NotFound.into())
+    }
+    /// Switch a timer on or off with `systemctl`, or let systemd read its files again.
+    fn systemctl(&self, _args: Vec<String>, _lock: &Writing) -> impl Future<Output = bool> + Send {
+        std::future::ready(false)
+    }
+    /// The directories of the running module and of Zino's file with parameters.
+    fn module_places(&self) -> Result<Places, Reason> {
+        Err(Reason::StatusFailed)
+    }
+    /// The files that tell and set the parameters of the ZFS module.
+    fn module_files(&self) -> impl Future<Output = ModuleFiles> + Send {
+        std::future::ready(ModuleFiles::default())
+    }
+    /// Give the running module one value. Only reading it back tells whether it took it.
+    fn write_parameter(
+        &self,
+        places: &Places,
+        name: String,
+        value: String,
+        lock: &Writing,
+    ) -> impl Future<Output = bool> + Send {
+        parameters::write(places, name, value, lock)
+    }
     /// Who may use the top directory of a mounted dataset.
     fn permissions(
         &self,
@@ -160,6 +236,26 @@ pub trait Root: Send + Sync + 'static {
     fn smart(&self, path: String) -> impl Future<Output = Run> + Send;
     /// The host's largest record size in bytes.
     fn max_recordsize(&self) -> impl Future<Output = Option<u64>> + Send;
+    /// The account `name` and what its groups allow now.
+    fn account(&self, _name: String) -> impl Future<Output = Option<Found>> + Send {
+        std::future::ready(None)
+    }
+    /// Read or change the settings of this account, with its rights.
+    fn person_settings(
+        &self,
+        _name: String,
+        _op: SettingsOp,
+    ) -> impl Future<Output = Result<PersonFile, Reason>> + Send {
+        std::future::ready(Err(Reason::SettingsUnreachable))
+    }
+    /// Whether this is its password and the account may be used.
+    fn verify(
+        &self,
+        _name: String,
+        _password: Passphrase,
+    ) -> impl Future<Output = Result<(), LoginError>> + Send {
+        std::future::ready(Err(LoginError::Rejected))
+    }
 }
 
 type Publish = dyn FnOnce(&dyn Fn() -> bool) -> Result<(), Reason> + Send;
@@ -204,9 +300,9 @@ impl Root for System {
         &self,
         input: RestoreInput,
         mountpoint: String,
-        peer: Peer,
+        peer: Option<Peer>,
     ) -> Result<FileFacts, Reason> {
-        tokio::task::spawn_blocking(move || files::check(&input, &mountpoint, &peer))
+        tokio::task::spawn_blocking(move || files::check(&input, &mountpoint, peer.as_ref()))
             .await
             .map_err(|_| Reason::RestoreFailed)?
     }
@@ -217,7 +313,7 @@ impl Root for System {
         mountpoint: String,
         expected: FileFacts,
         deadline: Instant,
-        peer: Peer,
+        peer: Option<Peer>,
     ) -> Result<Publication, Reason> {
         let staged = tokio::task::spawn_blocking(move || {
             files::stage(&input, &mountpoint, &expected, deadline, peer)
@@ -259,9 +355,41 @@ impl Root for System {
         host::write(Path::new(query::EXPORTFS), &args, None, lock.as_fd()).await
     }
 
+    async fn schedule_files(&self) -> schedule::Files {
+        OpenZfs.schedule_files().await
+    }
+
+    async fn self_tests(&self, paths: Vec<String>) -> selftest::Host {
+        OpenZfs.self_tests(paths).await
+    }
+
+    async fn replace_unit(&self, unit: &'static UnitFile, text: Option<&'static str>) -> bool {
+        replace(unit.path, text.map(str::to_owned)).await
+    }
+
+    async fn snapshots(&self) -> snapshots::Host {
+        OpenZfs.snapshots().await
+    }
+
+    async fn try_policies(&self, text: String) -> bool {
+        policies::accepted(Path::new(SOCKET_DIR), text).await
+    }
+
+    async fn replace_policies(&self, text: Option<String>) -> bool {
+        policies::replace(Path::new(snapshots::CONFIG), text).await
+    }
+
+    fn timer_files(&self) -> io::Result<TimerFiles> {
+        TimerFiles::open(Path::new(timer::DIRECTORY), 0)
+    }
+
+    async fn systemctl(&self, args: Vec<String>, lock: &Writing) -> bool {
+        host::write(Path::new(query::SYSTEMCTL), &args, None, lock.as_fd()).await
+    }
+
     async fn restart_nfs(&self, lock: &Writing) -> bool {
         let args = share::NfsRestart::ARGS.map(str::to_owned);
-        host::write(Path::new(query::SYSTEMCTL), &args, None, lock.as_fd()).await
+        self.systemctl(args.to_vec(), lock).await
     }
 
     async fn nfs_server(&self) -> Result<NfsServer, ReadError> {
@@ -317,6 +445,15 @@ impl Root for System {
         host::write(Path::new(program), &args, None, lock.as_fd()).await
     }
 
+    fn module_places(&self) -> Result<Places, Reason> {
+        let configuration = Path::new(parameter::CONFIGURATION[0]);
+        Places::open(Path::new(parameter::DIRECTORY), configuration, 0)
+    }
+
+    async fn module_files(&self) -> ModuleFiles {
+        OpenZfs.module_files().await
+    }
+
     async fn permissions(&self, place: Mounted) -> Result<Permissions, Reason> {
         tokio::task::spawn_blocking(move || permissions::read(&place))
             .await
@@ -345,6 +482,18 @@ impl Root for System {
     async fn max_recordsize(&self) -> Option<u64> {
         OpenZfs.max_recordsize()
     }
+
+    async fn account(&self, name: String) -> Option<Found> {
+        sign_in::account(name).await
+    }
+
+    async fn person_settings(&self, name: String, op: SettingsOp) -> Result<PersonFile, Reason> {
+        settings::of(name, op).await
+    }
+
+    async fn verify(&self, name: String, password: Passphrase) -> Result<(), LoginError> {
+        sign_in::verify(name, password).await
+    }
 }
 
 async fn replace(path: &'static str, text: Option<String>) -> bool {
@@ -365,6 +514,10 @@ enum Incoming {
     Dataset(DatasetRequest),
     Disk(DiskRequest),
     Share(ShareRequest),
+    SignIn(SignInRequest),
+    Parameter(ParameterRequest),
+    Schedule(ScheduleRequest),
+    Settings(SettingsRequest),
 }
 
 impl Incoming {
@@ -375,13 +528,31 @@ impl Incoming {
             DATASET_VERSION => serde_json::from_slice(line).map(Self::Dataset),
             DISK_VERSION => serde_json::from_slice(line).map(Self::Disk),
             SHARE_VERSION => serde_json::from_slice(line).map(Self::Share),
+            SIGN_IN_VERSION => serde_json::from_slice(line).map(Self::SignIn),
+            PARAMETER_VERSION => serde_json::from_slice(line).map(Self::Parameter),
+            SCHEDULE_VERSION => serde_json::from_slice(line).map(Self::Schedule),
+            SETTINGS_VERSION => serde_json::from_slice(line).map(Self::Settings),
             _ => return Err(Reason::UnsupportedVersion),
         }
         .map_err(|_| Reason::BadRequest)
         .and_then(|incoming| match &incoming {
             Self::Dataset(request) if !request.well_formed() => Err(Reason::BadRequest),
+            _ if !incoming.person().is_none_or(valid_account_name) => Err(Reason::BadRequest),
             _ => Ok(incoming),
         })
+    }
+
+    /// Who asked for a change, as `serve` says.
+    fn person(&self) -> Option<&str> {
+        match self {
+            Self::Maintenance(request) => request.person.as_deref(),
+            Self::Dataset(request) => request.person.as_deref(),
+            Self::Share(request) => request.person.as_deref(),
+            Self::Parameter(request) => request.person.as_deref(),
+            Self::Schedule(request) => request.person.as_deref(),
+            Self::Settings(request) => Some(&request.person),
+            Self::Disk(_) | Self::SignIn(_) => None,
+        }
     }
 
     fn reply_limit(&self) -> u64 {
@@ -390,6 +561,10 @@ impl Incoming {
             Self::Dataset(request) => request.reply_limit(),
             Self::Disk(request) => request.reply_limit(),
             Self::Share(request) => request.reply_limit(),
+            Self::SignIn(request) => request.reply_limit(),
+            Self::Parameter(request) => request.reply_limit(),
+            Self::Schedule(request) => request.reply_limit(),
+            Self::Settings(request) => request.reply_limit(),
         }
     }
 
@@ -398,8 +573,11 @@ impl Incoming {
         match self {
             Self::Maintenance(request) => request.op != "hello",
             Self::Dataset(request) => request.op.writes(),
-            Self::Disk(_) => false,
+            // The settings of a person are no native state.
+            Self::Disk(_) | Self::SignIn(_) | Self::Settings(_) => false,
             Self::Share(request) => request.op.writes(),
+            Self::Parameter(request) => request.writes(),
+            Self::Schedule(request) => request.writes(),
         }
     }
 
@@ -443,8 +621,18 @@ impl Incoming {
             Self::Share(request) => {
                 return shares::shares(root, read_only, grants, request, caller).await;
             }
+            Self::Parameter(request) => {
+                return parameters::parameters(root, read_only, grants, request, caller).await;
+            }
+            Self::Schedule(request) => {
+                return schedules::schedules(root, read_only, grants, request, caller).await;
+            }
             Self::Dataset(request) => request,
+            // The socket answers these itself.
+            Self::SignIn(_) | Self::Settings(_) => return Response::refused(Reason::NotAllowed),
         };
+        let person = request.person.clone();
+        caller.person = person.as_deref();
         let apply = matches!(request.op, DatasetOp::Restore(_));
         let budget = match request.op {
             DatasetOp::Compare(_) | DatasetOp::RestorePreview(_) => Some(Duration::from_secs(30)),

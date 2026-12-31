@@ -14,13 +14,16 @@ const native = "tank/media/native";
 const client = "10.99.0.2";
 const options = "sync,root_squash,sec=sys,no_subtree_check,mountpoint";
 const button = (page, name) => page.getByRole("button", { name });
+// The settings of the server have a draft of their own.
+const reviewShares = (page) =>
+  button(page.getByRole("group", { name: "Draft of shares" }), "Review");
 const heading = (page) => page.locator("h1");
 const difference = (page) => page.locator("[data-difference]");
 
-async function save(page, dataset, access, boxes = {}) {
+async function save(page, dataset, access, options = {}) {
   await page.goto(`/shares/export?dataset=${dataset}`);
-  for (const [name, on] of Object.entries(boxes))
-    await page.locator(`[name="${name}"]`).setChecked(on);
+  for (const [name, on] of Object.entries(options))
+    await page.locator(`[name="${name}"]`).selectOption(on ? "on" : "off");
   for (const [name, clients] of Object.entries(access))
     await page.locator(`[name="${name}"]`).fill(clients);
   await button(page, "Save in the draft").click();
@@ -29,7 +32,7 @@ async function save(page, dataset, access, boxes = {}) {
 
 async function review(page) {
   await page.goto("/shares");
-  await button(page, "Review").click();
+  await reviewShares(page).click();
   await expect(difference(page)).toBeVisible();
 }
 
@@ -96,7 +99,7 @@ test("a client sees exactly the reviewed exports", async ({ browser }) => {
     await save(page, photos, {}, { programs: on, descendants: true });
     // Only the filesystem may change, so there need not be a line of the file.
     await page.goto("/shares");
-    await button(page, "Review").click();
+    await reviewShares(page).click();
     const value = on ? "on" : "off";
     await expect(command).toContainText(
       `zfs set -- setuid=${value} devices=${value} ${photos} ${photos}/raw`,
@@ -136,7 +139,12 @@ test("a client sees exactly the reviewed exports", async ({ browser }) => {
   step("by-hand");
   await button(page, "Apply").click();
   await expect(page.locator("main")).toContainText(
-    `Also becomes active: /mnt/media for ${client}`,
+    `Also becomes active: /mnt/media for ${client} (rw)`,
+  );
+  step("read-only-export");
+  await button(page, "Apply").click();
+  await expect(page.locator("main")).toContainText(
+    `Also becomes active: /mnt/media for ${client} (ro)`,
   );
   await apply(page);
   seen = step("client").cli;
@@ -158,7 +166,7 @@ test("a client sees exactly the reviewed exports", async ({ browser }) => {
   };
   // Without it the server can keep the filesystem busy, see step_lock_native.
   await page.goto("/shares");
-  await button(page, "Restart NFS server…").click();
+  await button(page, "Restart NFS server").click();
   await expect(page.locator("[data-command]")).toHaveText(
     "/usr/bin/systemctl restart nfs-server",
   );
@@ -167,7 +175,7 @@ test("a client sees exactly the reviewed exports", async ({ browser }) => {
   await key("Unload", locked);
   await page.goto("/shares");
   await expect(
-    page.locator("tr").filter({ hasText: "/mnt/media/locked" }),
+    page.locator("main tr").filter({ hasText: "/mnt/media/locked" }),
   ).toContainText("Not mounted");
   seen = step("client").cli;
   expect(seen.locked.file ?? "").not.toBe("locked");
@@ -199,14 +207,16 @@ test("a client sees exactly the reviewed exports", async ({ browser }) => {
   ]) {
     step(`connect-${version.replace(".", "-")}`);
     await page.goto("/shares");
-    await page.getByRole("link", { name: "Clients of the NFS server" }).click();
+    await page
+      .getByRole("link", { name: "Clients and settings of the NFS server" })
+      .click();
     await expect(server).toContainText("Clients with NFS 3 are not listed.");
     const row = server.locator("tbody tr").filter({ hasText: client });
     await expect(row).toHaveCount(listed ? 1 : 0);
     if (listed) await expect(row.locator("td").nth(1)).toHaveText(version);
     if (version === "4.0") {
       await page.goto("/shares");
-      await button(page, "Restart NFS server…").click();
+      await button(page, "Restart NFS server").click();
       await expect(page.locator("main")).toContainText(
         `for about two minutes: ${client}.`,
       );
@@ -216,13 +226,18 @@ test("a client sees exactly the reviewed exports", async ({ browser }) => {
 
   // Versions and threads count after the restart, and only if no other file has the last word.
   const settings = async (threads, versions) => {
-    await page.goto("/shares/nfs-settings");
-    await page.locator('[name="threads"]').fill(threads);
+    const save = async (name, fill) => {
+      await page.goto(`/shares/nfs/change?name=${name}`);
+      await fill(page.locator('[name="value"]'));
+      await button(page, "Save in the draft").click();
+    };
     for (const version of ["3", "4.0", "4.1", "4.2"])
-      await page
-        .locator(`[name="vers${version}"]`)
-        .setChecked(versions.includes(version));
-    await button(page, "Preview change").click();
+      await save(`vers${version}`, (field) =>
+        field.setChecked(versions.includes(version)),
+      );
+    await save("threads", (field) => field.fill(threads));
+    if ((await heading(page).textContent()) === "Saved in the draft")
+      await button(page, "Review changes").click();
   };
   step("other-conf");
   await settings("5", ["4.1", "4.2"]);
@@ -299,7 +314,7 @@ test("a client sees exactly the reviewed exports", async ({ browser }) => {
   step("edit");
   await page.goto("/shares");
   await expect(
-    page.locator("tr").filter({ hasText: "/mnt/media/locked" }),
+    page.locator("main tr").filter({ hasText: "/mnt/media/locked" }),
   ).toContainText("Zino, changed by hand");
   await page.goto(`/shares/export?dataset=${photos}`);
   await page.locator('[name="read"]').fill(client);

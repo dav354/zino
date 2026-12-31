@@ -9,15 +9,16 @@ use axum::response::Response;
 
 use super::icon::{self, Icon};
 use super::nav::{Branch, State, nav};
-use super::{Crumb, Frame, Moment, aria, href, missing, notice, page, reading, shares};
+use super::{Crumb, Frame, Moment, aria, href, missing, notice, page, reading, schedules, shares};
 use crate::messages::{at_work, describe, explain, source};
 use shares::PermissionRow;
-use zino_core::change::{Job, Setting, all_settings};
+use zino_core::change::{Job, JobStep, Setting, all_settings};
 use zino_core::dataset::{
-    Dataset, DatasetKind, DatasetProperties, Dependencies, Property, Settable, Snapshots,
+    Dataset, DatasetKind, DatasetProperties, Dependencies, Property, Settable, SizedSnapshots,
 };
 use zino_core::discovery::Discovery;
 use zino_core::format::{ago, iec, unix};
+use zino_core::schedule::Schedules;
 use zino_core::share::Shares;
 use zino_core::zpool::ReadError;
 
@@ -28,12 +29,14 @@ pub(crate) enum Tab {
     Snapshots,
     /// Only where the host can share a filesystem.
     Sharing,
+    Schedules,
 }
 
-const TABS: [(Tab, &str, &str); 3] = [
+const TABS: [(Tab, &str, &str); 4] = [
     (Tab::Overview, "overview", "Overview"),
     (Tab::Snapshots, "snapshots", "Snapshots"),
     (Tab::Sharing, "sharing", "Sharing"),
+    (Tab::Schedules, "schedules", "Schedules"),
 ];
 
 impl Tab {
@@ -233,18 +236,21 @@ pub(crate) struct Changes {
 
 /// Readings of the selected dataset that are taken with each page.
 pub(crate) struct Selection {
-    pub(crate) snapshots: Result<Snapshots, ReadError>,
+    pub(crate) snapshots: Result<SizedSnapshots, ReadError>,
     pub(crate) dependencies: Result<Dependencies, ReadError>,
-    /// Read only for the Snapshots tab.
-    pub(crate) space: BTreeMap<String, u64>,
     /// Read only for the Overview tab.
     pub(crate) settable: Option<Result<BTreeMap<String, Settable>, ReadError>>,
     /// Read only for the Sharing tab.
     pub(crate) shares: Option<Shares>,
     /// Who may use its files, read with them, unless it is not mounted.
     pub(crate) permissions: Option<Result<Vec<PermissionRow>, String>>,
+    /// Whom they keep out of a share, read with them.
+    pub(crate) lacking: Vec<String>,
     /// Why they cannot change, read with them.
     pub(crate) share_access: Option<Result<(), String>>,
+    /// Read only for the Schedules tab.
+    pub(crate) schedules: Schedules,
+    pub(crate) may_schedule: bool,
     /// Work on its files that runs now.
     pub(crate) job: Option<Job>,
 }
@@ -267,6 +273,8 @@ struct DatasetPage<'a> {
     state: State,
     space: Space,
     facts: Vec<Fact>,
+    /// Whether any of them can change.
+    editable: bool,
     children: Vec<ChildRow>,
     /// The work that runs on its files, by ID, and how far it is.
     job: Option<(u64, &'static str)>,
@@ -276,6 +284,9 @@ struct DatasetPage<'a> {
     snapshots: Result<Vec<SnapshotRow>, String>,
     dependencies_note: Option<String>,
     shares: shares::Table,
+    schedules: schedules::Table,
+    /// The kinds of schedule that it can have.
+    add: Vec<Action>,
     permissions: Option<Result<Vec<PermissionRow>, String>>,
     changes: Changes,
 }
@@ -515,9 +526,8 @@ fn encryption(props: Option<&DatasetProperties>, key_root: Option<&str>, name: &
 }
 
 fn snapshot_rows(
-    snapshots: Result<Snapshots, ReadError>,
+    snapshots: Result<SizedSnapshots, ReadError>,
     dependencies: Option<&Dependencies>,
-    space: &BTreeMap<String, u64>,
     now: SystemTime,
 ) -> Result<Vec<SnapshotRow>, String> {
     let rows = snapshots.map_err(|error| {
@@ -529,7 +539,7 @@ fn snapshot_rows(
     })?;
     Ok(rows
         .into_iter()
-        .map(|(name, time)| {
+        .map(|(name, (time, used))| {
             let (holds, clones) = match dependencies.map(|d| d.snapshots.get(&name)) {
                 None => ("unknown".into(), "unknown".into()),
                 Some(None) => ("0".into(), String::new()),
@@ -538,7 +548,7 @@ fn snapshot_rows(
             SnapshotRow {
                 created: time.into(),
                 age: ago(unix(now), unix(time)),
-                used: space.get(&name).map(|bytes| (*bytes, iec(*bytes))),
+                used: used.map(|bytes| (bytes, iec(bytes))),
                 href: super::snapshot::href(&name),
                 component: name.split_once('@').map_or("", |(_, c)| c).into(),
                 name,
@@ -627,12 +637,7 @@ pub(crate) fn dataset(
     let key_root = dependencies.and_then(|d| d.encryption_root.as_deref());
     let state = state(dataset, props);
     let locked = is_locked(dataset, props);
-    let mut snapshots = snapshot_rows(
-        selection.snapshots,
-        dependencies,
-        &selection.space,
-        found.observed_at,
-    );
+    let mut snapshots = snapshot_rows(selection.snapshots, dependencies, found.observed_at);
     if let Ok(rows) = &mut snapshots {
         // The newest first.
         rows.sort_by(|a, b| b.created.cmp(&a.created));
@@ -673,23 +678,39 @@ pub(crate) fn dataset(
         more,
         state,
         space: Space::new(dataset, dependencies),
+        editable: facts.iter().any(|fact| fact.edit.is_some()),
         facts,
         children: datasets
             .data
             .map(|all| children(all, properties.data, name))
             .unwrap_or_default(),
-        job: selection.job.map(|job| (job.id, at_work(&job.work.action))),
+        job: selection
+            .job
+            .filter(|job| job.step != JobStep::Swapping)
+            .map(|job| (job.id, at_work(&job.work.action))),
         note: datasets.note("datasets"),
         properties_note,
         settable_note,
         snapshots,
         dependencies_note: dependencies_note(&selection.dependencies),
         permissions: selection.permissions,
+        add: match selection.may_schedule {
+            true => schedules::add_to_dataset(&selection.schedules, name),
+            false => Vec::new(),
+        },
+        schedules: schedules::Table::of_dataset(&selection.schedules, name, selection.may_schedule),
         shares: shares::Table::new(
             &selection.shares.unwrap_or_default(),
-            Some(name),
-            found.servers,
-            &selection.share_access.unwrap_or(Ok(())),
+            shares::Around {
+                dataset: Some(name),
+                servers: found.servers,
+                change: &selection.share_access.unwrap_or(Ok(())),
+                // The access is that of this dataset.
+                covers: &|_| true,
+                known: found.datasets.is_ok(),
+                host: frame.site.host,
+            },
+            selection.lacking,
         ),
         changes,
         frame,
@@ -706,10 +727,11 @@ pub(crate) fn snapshot(
     changes: Changes,
 ) -> Response {
     let note = dependencies_note(&selection.dependencies);
+    let known = selection.snapshots.as_ref().ok();
+    let taken = known.and_then(|all| all.get(name)).map(|(taken, _)| *taken);
     let rows = snapshot_rows(
         selection.snapshots,
         selection.dependencies.as_ref().ok(),
-        &selection.space,
         found.observed_at,
     );
     let rows = match rows {
@@ -720,12 +742,12 @@ pub(crate) fn snapshot(
         }
     };
     let (mut this, others): (Vec<_>, Vec<_>) = rows.into_iter().partition(|row| row.name == name);
-    match this.pop() {
-        Some(row) => {
+    match this.pop().zip(taken) {
+        Some((row, taken)) => {
             // `zfs diff` compares an earlier snapshot with a later one.
             let later = others.into_iter().filter(|o| o.created >= row.created);
             let later = later.collect();
-            super::snapshot::snapshot(found, frame, row, later, note, changes)
+            super::snapshot::snapshot(found, frame, (row, taken), later, note, changes)
         }
         None => missing(found, frame, "Snapshot", name),
     }

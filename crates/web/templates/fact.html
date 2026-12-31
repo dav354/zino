@@ -1,27 +1,36 @@
 <tr data-property="{{ fact.name }}">
-  <td>
-    {% if let Some(edit) = fact.edit %}
-    <a
-      class="edit"
-      id="edit-{{ fact.name }}"
-      href="{{ edit }}"
-      title="Change {{ fact.name }}"
-      aria-haspopup="dialog"
-      hx-boost="true"
-      hx-target="#dialog-body"
-      hx-push-url="false"
-      >{{ fact.name }}</a
-    >
-    {% else %}{{ fact.name }}{% endif %}
-  </td>
+  <td>{{ fact.name }}</td>
   {% if let Some(bytes) = fact.bytes %}
   <td class="num" data-bytes="{{ bytes }}">{{ fact.value }}</td>
   {% else if let Some(link) = fact.link %}
   <td><a href="{{ link }}" hx-boost="true">{{ fact.value }}</a></td>
+  {% else if fact.value.starts_with('/') %}
+  <td>
+    {% for part in fact.value.split_inclusive('/') %}{{ part }}<wbr />{% endfor
+    %}
+  </td>
   {% else %}
   <td>{{ fact.value }}</td>
   {% endif %}
   <td data-field="source">
     {% if let Some(source) = fact.source %}{{ source }}{% endif %}
   </td>
+  {% if editable %}
+  <td class="actions">
+    {% if let Some(edit) = fact.edit %}
+    <a
+      class="button"
+      id="edit-{{ fact.name }}"
+      href="{{ edit }}"
+      aria-label="Edit {{ fact.name }}"
+      aria-haspopup="dialog"
+      data-edit
+      hx-boost="true"
+      hx-target="#dialog-body"
+      hx-push-url="false"
+      >Edit</a
+    >
+    {% endif %}
+  </td>
+  {% endif %}
 </tr>

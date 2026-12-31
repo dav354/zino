@@ -10,13 +10,13 @@ use super::accounts::Accounts;
 use super::plans::Plans;
 use super::shares;
 use super::sharing::{self, Further, Wishes};
-use super::{Access, Change, PassphraseProblem, Problem, ask};
+use super::{Access, Change, PassphraseProblem, Problem, ask, covering};
 use crate::messages::{self, Kind};
 use crate::preview::{self, Refusal, Refused, Work, create::create};
 use zino_core::change::{FileAction, Passphrase, PropertyAction, Setting, in_subtree};
 use zino_core::dataset::RestoreInput;
 use zino_core::query::Runner;
-use zino_helper::{self as helper, DatasetOp, DatasetRequest, Grant, Payload};
+use zino_helper::{self as helper, DatasetOp, DatasetRequest, Grant, Payload, Write};
 
 /// A reviewed change waiting for Apply, with the grant it was planned under.
 pub(crate) struct Pending {
@@ -29,10 +29,8 @@ pub(crate) struct Pending {
 /// The helper's grant for `dataset`. `socket` is `None` when `serve` is read-only.
 pub(crate) async fn access(socket: Option<&Path>, dataset: &str) -> Result<Grant, Access> {
     match ask(socket, &DatasetRequest::scope()).await? {
-        Payload::Scope(grants) if grants.is_empty() => Err(Access::MaintenanceOnly),
-        Payload::Scope(grants) => helper::covering(&grants, dataset)
-            .cloned()
-            .ok_or_else(|| Access::Outside(grants.into_iter().map(|grant| grant.name).collect())),
+        Payload::Scope(scope) if scope.names().next().is_none() => Err(Access::MaintenanceOnly),
+        Payload::Scope(scope) => covering(&scope, dataset),
         _ => Err(Access::NoScope),
     }
 }
@@ -159,6 +157,7 @@ pub(crate) async fn replan(
 pub(crate) fn store(
     plans: &Plans<Pending>,
     session: &str,
+    person: &str,
     work: Work,
     grant: Grant,
     further: Option<(Further, Wishes)>,
@@ -168,8 +167,8 @@ pub(crate) fn store(
     {
         return Err(Problem::OutsideGrant(grant.name));
     }
-    let fits = |request| helper::fits_apply(request, work.passphrase());
-    if !work.requests(&grant, None).iter().all(fits) {
+    let fits = |request: DatasetRequest| helper::fits_apply(&request.by(person), work.passphrase());
+    if !work.requests(&grant, None).into_iter().all(fits) {
         return Err(Problem::TooLarge);
     }
     let confirm = work.confirm();

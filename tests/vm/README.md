@@ -1,19 +1,21 @@
-# Debian 13 guest lab
+# Guest lab
 
 Disposable guests that run Zino and record how native commands behave. **Never run a guest script on the host.**
 
 ## Run scenarios
 
-From the repository root on x86_64 Linux with KVM, as a regular user:
+From the repository on x86_64 Linux with KVM, as a regular user:
 
 ```sh
-nix develop .#lab -c tests/vm/capture.py all        # every scenario
-nix develop .#lab -c tests/vm/capture.py e2e        # Zino in a browser
-nix develop .#lab -c tests/vm/capture.py e2e-keys   # one browser scenario
-nix develop .#lab -c tests/vm/capture.py zfs pam    # native probes
+just test::guests                           # Zino in a browser, every scenario
+just test::guests e2e-keys                  # one browser scenario
+just test::guests zfs pam                   # native probes
+just test::guests --system ubuntu all       # everything on another system
 ```
 
-Unexpected results make the runner exit nonzero after printing its report. `--help` lists the scenarios; lower `--jobs` on a small machine. `tests/fixtures/check.py` checks the saved reports without a guest.
+`--system` picks what the guests run: `debian` (Debian 13, the default), `ubuntu` (Ubuntu 26.04), `pve`, which is Debian 13 with the kernel and OpenZFS of Proxmox VE 9, or `pbs`, the same with an installed Proxmox Backup Server 4. Only an installed Proxmox VE shows its own web interface, storage setup and boot tools. The fixtures come from Debian.
+
+Unexpected results make the runner exit nonzero after printing its report. `tests/vm/capture.py --help` in the lab shell lists the scenarios; lower its `--jobs` on a small machine. `tests/fixtures/check.py` checks the saved reports without a guest.
 
 | Native probe | What it records                                                       |
 | ------------ | --------------------------------------------------------------------- |
@@ -24,15 +26,28 @@ Unexpected results make the runner exit nonzero after printing its report. `--he
 | `helper`     | [sudo and socket permissions](#sudo-and-the-helper-socket)            |
 | `datasets`   | [Snapshots, properties and sudo matching](#dataset-writes)            |
 | `lifecycle`  | [Destroy, rollback, diff, restore and encryption](#dataset-lifecycle) |
+| `parameters` | Module parameters, their meaning and the files that set them          |
+| `schedules`  | Timers, cron jobs, sanoid, `smartd` and properties that schedule work |
 | `shares`     | What Samba, the NFS server and OpenZFS list without root              |
+
+## Try Zino by hand
+
+```sh
+just vm::up       # create or start the machine and install the working tree
+just vm::reset    # throw away every change, then the same
+just vm::ssh      # a shell in it, or `just vm::ssh COMMAND`
+just vm::stop
+```
+
+A lasting Debian machine with four pools, a year of snapshots, encryption, accounts and shares, all invented. One disk of `backup` is offline on purpose. `admin` may change everything, `user` only looks. Every password is the name of its account, also for the SMB accounts `anna`, `ben` and `clara`; `tank-vault` opens the locked dataset. It builds a package inside the machine from the working tree, also from changes that are not committed, so its licence files are only placeholders. Only `127.0.0.1` reaches the machine. From another computer, use `ssh -L 18080:127.0.0.1:18080 HOST`.
 
 ## Pitfalls
 
-- The first run needs network access. It pins a Debian image by checksum, [prepares](prepare-image.sh) it with kernel headers, OpenZFS and build tools, and keeps about 3 GB in `~/.cache/zino-lab`. A second image holds [Zino built](build-zino.sh) from the working tree. A changed script or crate builds a new image; delete old ones yourself.
-- Debian's repositories are live. Use `--rebuild-image` to take newer packages on purpose. If the kernel headers disappear, review a newer image together with its checksum.
+- The first run needs network access. It pins a cloud image by checksum, [prepares](prepare-image.sh) it with kernel headers, OpenZFS and build tools, and keeps about 3 GB for each system in `.cache` of the main checkout, which all its worktrees share. A second image holds [Zino built](build-zino.sh) from the working tree. A changed script or crate builds a new image; delete old ones yourself.
+- The package repositories are live. Use `--rebuild-image` to take newer packages on purpose. If the kernel headers disappear, review a newer image together with its checksum.
 - Each run uses a fresh overlay and shares no host paths or disks. Only browser scenarios forward a port, from a free one on `127.0.0.1`.
 - Every `*-guest.sh` first loads [lab.sh](lab.sh) and names the disks it erases. The library refuses any other machine or disk. `prepare-image.sh` and `build-zino.sh` repeat that guard, because their contents name the cached images.
-- The ZFS module does not load at boot, because some probes set its parameters.
+- On Debian the ZFS module does not load at boot, on Ubuntu and Proxmox VE it does. The probes therefore set its parameters while it runs.
 - Chromium crashes in a container without `fontconfig` and a font.
 - The lab is written in Python, so that it does not check Zino with Zino's own parsers.
 
@@ -40,18 +55,25 @@ Unexpected results make the runner exit nonzero after printing its report. `--he
 
 Each runs in a fresh guest with its own storage. To add one, use the same name for a Playwright file in [tests/e2e](../e2e/), a [scenario class](guest/scenarios.py) and its [expected writes](../checks/e2e.py). A name missing in one of them is refused.
 
-| Scenario           | What the browser and native state must agree on                                                                                                                                                                                                                                                                  |
-| ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `e2e-explorer`     | Read-only mode: sign-in, inventory, external changes, denied access, a scrub over SSH that two clients find again after a restart of `serve`, local commands, history, an active unit, an empty host                                                                                                             |
-| `e2e-maintenance`  | Scrub, error scrub and TRIM with and without scripts, SMART values, a plan made stale over SSH, socket peers, a read-only helper and a stopped one                                                                                                                                                               |
-| `e2e-datasets`     | Grant boundary, `zino plan`, snapshots, properties, creation, recursive reset, clone and a replaced grant root                                                                                                                                                                                                   |
-| `e2e-mountpoint`   | Paths refused by the form and by the helper, a busy child, and a filesystem that moves with its child, inherits again or is created elsewhere                                                                                                                                                                    |
-| `e2e-lifecycle`    | Comparison, refused and verified file restores, destruction, holds and clones without a helper, bookmarks, deferred origins and rollback                                                                                                                                                                         |
-| `e2e-nfs`          | NFS exports from the form to a client with its own address, owner of the top directory, a refused host name, changes by hand, locking, listed clients by version, versions and threads with a restart and their return, a restarted server and a stopped helper                                                  |
-| `e2e-smb`          | SMB shares from the form to a client as two accounts, a missing and a misplaced include, a password, owner of the top directory, an unmounted filesystem, a disconnected client, a stopped and restarted server, a change by hand, and filesystems created with permissions and share, once with a refused share |
-| `e2e-keys`         | Encrypted creation, load, unload and change with passphrases and a key file, a shared key, `canmount=off` and a replaced grant, without key material in pages, logs, arguments, history or the journal                                                                                                           |
-| `e2e-files`        | Existing files copied to a new record size with a busy writer, a waiting reader and a stop, then compressed anew, with hard links, ACLs, attributes, owners and times compared                                                                                                                                   |
-| `e2e-interruption` | A native write outlives a helper stopped by Ctrl-C, a closed terminal or SIGKILL, and the next helper refuses a second write ([ADR 0030](../../docs/decisions/0030-native-writes-run-to-completion.md))                                                                                                          |
+| Scenario           | What the browser and native state must agree on                                                                                                                                                                                                                                                                                                                                                   |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `e2e-explorer`     | Read-only mode: sign-in, inventory, external changes, denied access, a scrub over SSH that two clients find again after a restart of `serve`, local commands, history, an active unit, an empty host                                                                                                                                                                                              |
+| `e2e-maintenance`  | Scrub, error scrub and TRIM with and without scripts, SMART values, a plan made stale over SSH, socket peers, a read-only helper and a stopped one                                                                                                                                                                                                                                                |
+| `e2e-datasets`     | Grant boundary, `zino plan`, snapshots, properties, creation, recursive reset, clone and a replaced grant root                                                                                                                                                                                                                                                                                    |
+| `e2e-mountpoint`   | Paths refused by the form and by the helper, a busy child, and a filesystem that moves with its child, inherits again or is created elsewhere                                                                                                                                                                                                                                                     |
+| `e2e-lifecycle`    | Comparison, refused and verified file restores, destruction, holds and clones without a helper, bookmarks, deferred origins and rollback                                                                                                                                                                                                                                                          |
+| `e2e-nfs`          | NFS exports from the form to a client with its own address, owner of the top directory, a refused host name, changes by hand, locking, listed clients by version, versions and threads with a restart and their return, a restarted server and a stopped helper                                                                                                                                   |
+| `e2e-smb`          | SMB shares from the form to a client as two accounts, a missing and a misplaced include, a password, owner of the top directory, an unmounted filesystem, a disconnected client, a stopped and restarted server, a change by hand, and filesystems created with permissions and share, once with a refused share                                                                                  |
+| `e2e-keys`         | Encrypted creation, load, unload and change with passphrases and a key file, a shared key, `canmount=off` and a replaced grant, without key material in pages, logs, arguments, history or the journal                                                                                                                                                                                            |
+| `e2e-files`        | Existing files copied to a new record size with a busy writer, a waiting reader and a stop, then compressed anew, with hard links, ACLs, attributes, owners and times compared                                                                                                                                                                                                                    |
+| `e2e-sign-in`      | `serve` as an account without a login shell and a helper that root starts for it: root, a member of `sudo` and a viewer sign in; others, a locked, an expired and a renewed account do not; a member leaves the group during a session                                                                                                                                                            |
+| `e2e-interruption` | A native write outlives a helper stopped by Ctrl-C, a closed terminal or SIGKILL, and the next helper refuses a second write ([ADR 0030](../../docs/decisions/0030-native-writes-run-to-completion.md))                                                                                                                                                                                           |
+| `e2e-service`      | `serve` as a systemd service: restarts under load while another account wants the port, the history after a restart, a downtime, SIGKILL, a full disk and a damaged file, one external HTTPS address, a socket outside loopback, a file restored only with its own grant, a stopped helper                                                                                                        |
+| `e2e-settings`     | Settings in files: a file for the host, two people and an account without a home, a file edited by hand, links to a file and a directory of root, a file of someone else, and a helper killed before the new file takes the place of the old one                                                                                                                                                  |
+| `e2e-module`       | Parameters of the ZFS module through the service: every kind of value, one that the module refuses, both limits of the ARC in both directions, a later file, a change by hand, a left-over file, a helper killed between two values, a reset, and the module loaded again without Zino                                                                                                            |
+| `e2e-schedules`    | Scrub schedules through the service: from cron to a timer and back, a stamp of earlier use, a helper killed between two steps, a stopped cron, a date of the operator, a masked timer, a running, a paused and a cancelled scrub, TRIM, a free time through its whole life, a killed helper before systemd reads the file, a file changed by hand, and a timer that runs at its date without Zino |
+| `e2e-self-tests`   | Self-tests of an emulated SATA disk: a helper killed between two steps, free times and refused ones, a missing disk, a unit and a time changed by hand, a date that passes without Zino, and 24 invented disks with other times, whose names are compared with `systemd-escape`                                                                                                                   |
+| `e2e-snapshots`    | Policies for snapshots with the packaged sanoid: a configuration it does not take, a helper killed between two steps, old, held and cloned snapshots and those of others, names in UTC on a host with another time, a dataset created later, a run without Zino, snapshots that fail silently, a file changed by hand, and an end that leaves every snapshot                                      |
 
 Playwright runs on the host and signs in as `alice`. It changes the guest only through named steps, one method each in the scenario class; an unknown or unused step fails the run. The guest answers with its own root readings, independent of Zino.
 
@@ -61,7 +83,7 @@ Fixtures only, because no guest can show it: a single failed query, different to
 
 ## Renew a fixture
 
-Write the report of a native probe outside the repository and review it before replacing anything under [tests/fixtures](../fixtures/debian-13/openzfs-2.3.9/). `tasks`, `metrics`, `helper`, `datasets`, `lifecycle` and `shares` are saved whole. GUIDs and allocations change between runs.
+Write the report of a native probe outside the repository and review it before replacing anything under [tests/fixtures](../fixtures/debian-13/openzfs-2.3.9/). `tasks`, `metrics`, `helper`, `datasets`, `lifecycle`, `shares`, `parameters` and `schedules` are saved whole. GUIDs and allocations change between runs.
 
 The `zfs` report is split, and [one check](../checks/inventory.py) compares the GUIDs across its files:
 
@@ -146,7 +168,7 @@ Measured on 2026-12-24 with Samba 4.22.11 and nfs-utils 2.8.3, partly with a sec
 - **Include:** in the middle of `[global]` it takes the global lines after it into its last share. At the end of `smb.conf` it changes nothing else, and its file may be missing.
 - **SMB clients** keep their access after a share changed or ended until `smbcontrol smbd close-share`, and after their entry was disabled or got a new password.
 - **New files over SMB** can be written only by their owner, because `create mask` limits the ACL mask. `inherit permissions = yes` takes the permissions of the directory instead.
-- **Passwords:** `smbpasswd -s` as root accepts an empty one and ignores the minimum length. More than 254 bytes fail. `-a` also enables a disabled entry. The Linux password stays, even with `unix password sync`.
+- **Passwords:** `smbpasswd -s` as root accepts an empty one and ignores the minimum length. More than 254 bytes fail. `-a` also enables a disabled entry. The Linux password stays, even with `unix password sync`. But with that and a `passwd chat` that fits, `smbpasswd -r` changes it for whoever knows the SMB password, once the entry is enabled; a disabled one refuses.
 - **`exportfs`** cannot check a file without applying it, and its exit status proves nothing: a name it cannot resolve is skipped with 0, a missing path gives 1 although the others load. `-ra` also activates what others saved, and fills `etab` while the server is stopped; `/proc/net/rpc/nfsd` then counts 0 threads. Of two entries for one path and client the server ignores one. With `sharenfs` in use, OpenZFS reloads every export when it unmounts a filesystem. Debian comes without `/etc/exports.d`.
 - **Descendants** look like empty directories to NFS clients without `crossmnt`.
 - **`setuid=off`** works at once on a mounted filesystem. Mounted children show the inherited value, but still run setuid programs until they are mounted again.

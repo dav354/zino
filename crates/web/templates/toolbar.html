@@ -5,7 +5,7 @@
       {{ action.icon|safe }} {{ action.label }}
       <span class="visually-hidden">(unavailable, show why)</span>
     </summary>
-    <p>{{ reason }}</p>
+    <p>{{ crate::view::coded(&reason) }}</p>
   </details>
   {% else %} {% include "action.html" %} {% endif %} {% endfor %} {% if
   !more.is_empty() %} {% let shared = crate::view::dataset::shared(more) %}
@@ -14,12 +14,13 @@
     <div>
       {% for action in more %} {% if let Some(reason) = action.reason %}
       <p data-action="{{ action.id }}" data-available="false">
-        {{ action.label }}{% if shared.is_none() %}<small>{{ reason }}</small>{%
-        endif %}
+        {{ action.label }}{% if shared.is_none() %}<small
+          >{{ crate::view::coded(&reason) }}</small
+        >{% endif %}
       </p>
       {% else %} {% include "action.html" %} {% endif %} {% endfor %} {% if let
       Some(reason) = shared %}
-      <p><small>{{ reason }}</small></p>
+      <p><small>{{ crate::view::coded(&reason) }}</small></p>
       {% endif %}
     </div>
   </details>

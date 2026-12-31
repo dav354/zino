@@ -1,6 +1,6 @@
 # Planned behavior
 
-Details of planned features that go beyond their entry in the [roadmap](../ROADMAP.md), which decides scope and time. Nothing here works yet. What works is in the [command line guide](CLI.md), the [API](API.md) and the [baseline specs](../openspec/specs/). Names, paths and formats are sketches, not a promise.
+Details of planned features that go beyond their entry in the [roadmap](../ROADMAP.md), which decides scope and time. Nothing here works yet. What works is in the [installation guide](INSTALL.md), the [command line guide](CLI.md), the [API](API.md) and the [baseline specs](../openspec/specs/). Names, paths and formats are sketches, not a promise.
 
 ## Storage
 
@@ -39,26 +39,22 @@ Extends [ADR 0007](decisions/0007-git-configuration-history.md).
 - A flight recorder keeps ten minutes before and five after an incident in a buffer of limited size. A trace can start only after its trigger unless it already runs. Show journal, tasks and configuration changes on the same zoomable timeline. A correlation is not proof of a cause.
 - A support bundle lists topology, properties, SMART, versions, logs, metrics, hardware and failed tasks. Redact secrets, names, paths, addresses and device IDs before the preview, allow removing parts, and never upload it.
 
-## Commands and installation
+## Commands and configuration
 
-| Command     | Purpose                                                                                                           |
-| ----------- | ----------------------------------------------------------------------------------------------------------------- |
-| `setup`     | Choose deployment, login, allowed users, service account and secrets; preview, then save                          |
-| `install`   | Show and apply the systemd service and the Samba include; an unchanged installation gives an empty diff           |
-| `uninstall` | Remove units and sockets; review private files; keep pools, shares, the Samba include, native drop-ins and timers |
-| `doctor`    | Explain [capabilities](../ARCHITECTURE.md#zfs-capabilities-host-support-is-not-pool-state)                        |
-| `auth`      | Show the status, test OIDC, or `recovery --ttl 15m`                                                               |
-| `notify`    | Send a notification from a script                                                                                 |
-| `recovery`  | Review an exported configuration for selective restoration                                                        |
-| `mcp`       | Start the optional MCP adapter on stdio                                                                           |
+| Command    | Purpose                                                                                     |
+| ---------- | ------------------------------------------------------------------------------------------- |
+| `setup`    | Write the options of the [services](INSTALL.md) and later OIDC and secrets, after a preview |
+| `doctor`   | Explain [capabilities](../ARCHITECTURE.md#zfs-capabilities-host-support-is-not-pool-state)  |
+| `auth`     | Show the status, test OIDC, or `recovery --ttl 15m`                                         |
+| `notify`   | Send a notification from a script                                                           |
+| `recovery` | Review an exported configuration for selective restoration                                  |
+| `mcp`      | Start the optional MCP adapter on stdio                                                     |
 
-- `setup` is optional and may become a step of `install`. Saving a configuration enables nothing. Creating a human Linux account is a separate action, never a side effect of choosing a login.
-- systemd runs the same `serve` process. The service user is not the person who signs in ([ADR 0009](decisions/0009-oidc-authentication.md)). An existing account or unit does not become the installer's own. Add `zino-helper.service` only if needed.
-- `uninstall` separates stopping the service from deleting private state, and keeps accounts, secrets and files that others provided.
+- `setup` is optional. Saving a configuration enables nothing. Creating a human Linux account is a separate action, never a side effect of choosing a login.
 - `auth recovery` needs an authorized local administrator, expires and leaves an audit entry. It is no automatic fallback to PAM.
 - Presets: Minimal, Home NAS, Proxmox Storage, SOHO, Observability, Existing Server and Air-gapped.
 
-Configuration under consideration: `/etc/zino/config.toml`, ordered overrides in `config.d/`, then `themes/`, `notifications.d/`, `templates/` and `secrets/`, which is never exported. Define precedence, schema validation and what can reload before relying on overrides.
+[Two files](decisions/0052-configuration-files.md) are decided for the settings of Zino. Under consideration beside them: ordered overrides in `config.d/`, then `themes/`, `notifications.d/`, `templates/` and `secrets/`, which is never exported.
 
 ### Configurator
 
@@ -66,7 +62,7 @@ The configurator on GitHub Pages and the local wizard share one generated schema
 
 ## Authentication and credentials
 
-- The configuration can enable PAM, OIDC or both, with a default provider and allowed groups for PAM. For OIDC it names issuer, client, scopes and the groups claim, and maps groups to Administrator, Operator and Viewer. A redirect to the provider can be automatic. Authelia, Authentik, Keycloak and Entra ID are candidates.
+- The configuration can add OIDC to the sign-in with Linux accounts, or replace it, with a default provider. For OIDC it names issuer, client, scopes and the groups claim, and maps groups to Administrator, Operator and Viewer. A redirect to the provider can be automatic. Authelia, Authentik, Keycloak and Entra ID are candidates.
 - If the provider runs on this storage and is down, recovery goes through a trusted local administrator.
 - `credential:NAME` refers to a secret, also for Apprise and webhooks. The service reads it from `$CREDENTIALS_DIRECTORY` (`LoadCredential=`), only where it is used. The source can be a root-owned `0600` file below a `0700` directory; that is no encryption. Evaluate `LoadCredentialEncrypted=` together with recovery of machine-bound material. Secrets never appear on a command line. Any tool can provide the source file, for example SOPS, agenix, Vault Agent or Ansible Vault.
 

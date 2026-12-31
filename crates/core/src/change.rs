@@ -30,8 +30,9 @@ pub use directory::{Directory, Owner};
 pub use files::{FileAction, FileWork, Job, JobResult, JobStep};
 pub use files::{
     FilesBlocked, PHYSICAL_REWRITE, PlannedFiles, can_rewrite, keeps_birth_times, rewrite_args,
+    rsync_args,
 };
-pub use keys::{ENCRYPTION_FEATURE, KeyMount};
+pub use keys::{ENCRYPTION_FEATURE, KeyMember, KeyMount, Unmounted};
 pub use keys::{KeyAction, KeyPlan, KeyState, Passphrase};
 pub use mountpoint::{
     MountBlocked, MountpointChange, Move, check_free, check_path, inherited_path, mountpoint_args,

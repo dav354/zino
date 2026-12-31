@@ -3,18 +3,29 @@
 use std::sync::{LazyLock, Mutex};
 
 use serde_json::{Value, json};
+use zino_core::accounts::Role;
 use zino_core::acl::Permissions;
 use zino_core::change::{Owner, Passphrase, in_subtree};
 use zino_core::dataset::{FileFacts, RestoreInput};
+use zino_core::parameter::ModuleFiles;
+use zino_core::parameter::change::{ARC_MAX, ARC_MIN, FIXED};
 use zino_core::query::{Query, Run, Runner};
 use zino_core::reason::Reason;
 use zino_core::share::{EXPORTS, Files, NfsServer};
 use zino_core::zpool::{Capture, ReadError};
-use zino_helper::{Grant, Mounted, Peer, Publication, Root, Writing};
+use zino_helper::{Found, Grant, Mounted, Peer, Places, Publication, Root, Writing};
+use zino_system::own::TimerFiles;
+use zino_system::pam::LoginError;
 
 #[path = "../../crates/zino/tests/common/exports.rs"]
 mod exports;
 pub use exports::Exports;
+#[path = "../../crates/zino/tests/common/module.rs"]
+mod module;
+pub use module::Module;
+#[path = "../../crates/zino/tests/common/timers.rs"]
+mod timers;
+pub use timers::{ON, Timers};
 
 /// The subtree that the helper may change.
 pub const GRANT: &str = "tank/media";
@@ -47,6 +58,8 @@ pub fn block_on<F: Future>(future: F) -> F::Output {
     thread_local! {
         static RUNTIME: tokio::runtime::Runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
+            // A refused sign-in waits; here nobody has to.
+            .start_paused(true)
             .build()
             .unwrap();
     }
@@ -57,7 +70,10 @@ pub fn block_on<F: Future>(future: F) -> F::Output {
 #[macro_export]
 macro_rules! with_request {
     ($line:expr, $request:ident => $check:expr) => {{
-        use zino_helper::{DatasetRequest, DiskRequest, Request, ShareRequest};
+        use zino_helper::{
+            DatasetRequest, DiskRequest, ParameterRequest, Request, ScheduleRequest, ShareRequest,
+            SignInRequest,
+        };
         let line: &[u8] = $line;
         let version = serde_json::from_slice::<serde_json::Value>(line)
             .ok()
@@ -74,6 +90,9 @@ macro_rules! with_request {
             Some(2) => check!(DatasetRequest),
             Some(3) => check!(DiskRequest),
             Some(4) => check!(ShareRequest),
+            Some(5) => check!(SignInRequest),
+            Some(6) => check!(ParameterRequest),
+            Some(7) => check!(ScheduleRequest),
             _ => {}
         }
     }};
@@ -86,6 +105,10 @@ pub struct Host {
     input: Run,
     pub commands: Mutex<Vec<Vec<String>>>,
     exports: Mutex<Exports>,
+    /// Made when a request first needs it, because it lives in real files.
+    pub module: Mutex<Option<Module>>,
+    /// The same for timers.
+    pub timers: Mutex<Option<Timers>>,
 }
 
 impl Default for Host {
@@ -95,6 +118,8 @@ impl Default for Host {
             input: ok(b""),
             commands: Mutex::default(),
             exports: Mutex::new(Exports::new(&[(EXPORTS, "/srv/other *(ro)\n")])),
+            module: Mutex::default(),
+            timers: Mutex::default(),
         }
     }
 }
@@ -124,7 +149,17 @@ impl Host {
         // Only the granted filesystem has any.
         let snapshots =
             |of: &dyn Fn(&str) -> bool| document("zfs list", "datasets", &SNAPSHOTS, |_| of(GRANT));
+        let module = self.module.lock().unwrap();
+        if let Some(timers) = &*self.timers.lock().unwrap()
+            && let Some(text) = timers.read(query)
+        {
+            return ok(text.as_bytes());
+        }
         match query {
+            Query::Calendar(_) => timers::calendar(query).unwrap(),
+            Query::ParameterMeanings | Query::ParameterOptions if module.is_some() => {
+                module.as_ref().unwrap().read(query)
+            }
             Query::PoolList => pools("zpool list"),
             Query::PoolFeatures => pools("zpool get"),
             Query::PoolStatus | Query::TaskStatus => pools("zpool status"),
@@ -313,10 +348,33 @@ impl Root for Host {
     }
 
     async fn zfs(&self, args: Vec<String>, _: Option<&Passphrase>, _: &Writing) -> bool {
+        if let Some(timers) = &mut *self.timers.lock().unwrap() {
+            timers.run(&args);
+        }
         self.command(args)
     }
 
-    async fn inspect_file(&self, _: RestoreInput, _: String, _: Peer) -> Result<FileFacts, Reason> {
+    async fn schedule_files(&self) -> zino_core::schedule::Files {
+        Timers::files()
+    }
+
+    fn timer_files(&self) -> std::io::Result<TimerFiles> {
+        let mut timers = self.timers.lock().unwrap();
+        let timers = timers.get_or_insert_with(|| Timers::new("tank"));
+        timers.units.files()
+    }
+
+    async fn systemctl(&self, args: Vec<String>, _: &Writing) -> bool {
+        self.timers.lock().unwrap().as_mut().unwrap().run(&args);
+        self.command(args)
+    }
+
+    async fn inspect_file(
+        &self,
+        _: RestoreInput,
+        _: String,
+        _: Option<Peer>,
+    ) -> Result<FileFacts, Reason> {
         Ok(FileFacts {
             bytes: 7,
             uid: 1000,
@@ -336,7 +394,7 @@ impl Root for Host {
         _: String,
         _: FileFacts,
         _: std::time::Instant,
-        _: Peer,
+        _: Option<Peer>,
     ) -> Result<Publication, Reason> {
         self.command(vec!["restore".into(), "--".into(), input.snapshot]);
         Ok(Publication::new(|_| Ok(())))
@@ -352,6 +410,38 @@ impl Root for Host {
 
     async fn load_exports(&self, _: &Writing) -> bool {
         self.exports.lock().unwrap().load()
+    }
+
+    fn module_places(&self) -> Result<Places, Reason> {
+        let parameters = [
+            ("zfs_txg_timeout", "5", 0o644),
+            ("zfs_sha256_impl", "cycle [fastest] generic", 0o644),
+            ("zio_taskq_read", "fixed,1,8 null scale null", 0o644),
+            ("zfs_arc_average_blocksize", "9", 0o444),
+            (FIXED, "/etc/zfs/zpool.cache", 0o644),
+            (ARC_MAX, "0", 0o644),
+            (ARC_MIN, "0", 0o644),
+        ];
+        let module = Module::new(&parameters);
+        let places = module.places();
+        *self.module.lock().unwrap() = Some(module);
+        places
+    }
+
+    async fn module_files(&self) -> ModuleFiles {
+        self.module.lock().unwrap().as_ref().unwrap().files()
+    }
+
+    async fn write_parameter(
+        &self,
+        places: &Places,
+        name: String,
+        value: String,
+        _: &Writing,
+    ) -> bool {
+        self.command(vec!["parameter".into(), name.clone(), value.clone()]);
+        let mut module = self.module.lock().unwrap();
+        module.as_mut().unwrap().set(places, &name, &value)
     }
 
     // The targets fuzz no operation that needs these.
@@ -411,5 +501,23 @@ impl Root for Host {
 
     async fn max_recordsize(&self) -> Option<u64> {
         Some(16 << 20)
+    }
+
+    async fn account(&self, name: String) -> Option<Found> {
+        // No administrator, and a name that a log line must not take as it is.
+        ["vera", "a b\n\u{e9}"]
+            .contains(&name.as_str())
+            .then_some(Found {
+                uid: 4_000_000_001,
+                name,
+                role: Some(Role::Viewer),
+            })
+    }
+
+    async fn verify(&self, _: String, password: Passphrase) -> Result<(), LoginError> {
+        match password.bytes() {
+            b"correct" => Ok(()),
+            _ => Err(LoginError::Denied(7)),
+        }
     }
 }

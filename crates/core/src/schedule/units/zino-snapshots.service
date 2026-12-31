@@ -1,0 +1,15 @@
+# Written by Zino. It does not touch this file after a change by hand.
+[Unit]
+Description=Take and delete snapshots by the policies of Zino
+Documentation=man:sanoid(8)
+Requires=zfs.target
+After=zfs.target
+ConditionFileNotEmpty=/etc/sanoid/zino/sanoid.conf
+
+[Service]
+Type=oneshot
+# Like the packaged unit: names and the ends of days are in UTC.
+Environment=TZ=UTC
+# systemd empties it after each run. sanoid misses snapshots if it trusts an older list.
+RuntimeDirectory=zino-snapshots
+ExecStart=/usr/sbin/sanoid --configdir /etc/sanoid/zino --cache-dir /run/zino-snapshots/cache --run-dir /run/zino-snapshots/run --verbose --take-snapshots --prune-snapshots

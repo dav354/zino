@@ -17,7 +17,9 @@ use crate::web::{App, ValidForm, Verifier};
 use crate::workflow::Problem;
 use zino_core::change::Job;
 use zino_core::query::Runner;
-use zino_helper::{self as helper, DatasetOp, DatasetRequest, Payload, StopJob, Unreachable};
+use zino_helper::{
+    self as helper, DatasetOp, DatasetRequest, Payload, StopJob, Unreachable, Write,
+};
 
 impl<R: Runner, V: Verifier> App<R, V> {
     /// The job at work on `dataset`, as last seen.
@@ -28,9 +30,10 @@ impl<R: Runner, V: Verifier> App<R, V> {
     }
 
     pub(super) fn show(&self, job: &Job) {
-        let account = match job.uid == self.account.uid {
-            true => self.account.name.clone(),
-            false => format!("uid {}", job.uid),
+        let account = match &job.person {
+            Some(name) => name.clone(),
+            None if job.uid == self.account.uid => self.account.name.clone(),
+            None => format!("uid {}", job.uid),
         };
         self.hub.job(job, &files::label(&job.work), account);
         *locked(&self.job) = Some(job.clone());
@@ -42,7 +45,8 @@ impl<R: Runner, V: Verifier> App<R, V> {
             return;
         };
         let _one = self.following.lock().await;
-        let mut running = false;
+        // A helper that starts later may still have one.
+        let mut running = true;
         loop {
             match helper::call(socket, &DatasetRequest::job())
                 .await
@@ -80,12 +84,9 @@ pub(in crate::web) async fn stop<R: Runner, V: Verifier>(
     State(app): State<Arc<App<R, V>>>,
     session: WriteSession,
     ValidForm(form): ValidForm<StopForm>,
-) -> Response {
-    let (shape, dataset) = (session.shape, form.dataset.as_str());
-    let grant = match app.granted(shape, dataset, "Stop").await {
-        Ok(grant) => grant,
-        Err(page) => return page,
-    };
+) -> Result<Response, Response> {
+    let (visit, dataset) = (&session.visit, form.dataset.as_str());
+    let grant = app.granted(visit, dataset, "Stop").await?;
     let mut outcome = Outcome::dataset(dataset, "Stop");
     outcome.step = None;
     let stopped = match app.job(dataset).filter(|job| job.id == form.id) {
@@ -95,7 +96,8 @@ pub(in crate::web) async fn stop<R: Runner, V: Verifier>(
                 id: job.id,
                 dataset: job.work.dataset,
             });
-            match helper::call(&session.socket, &DatasetRequest::new(grant, op)).await {
+            let request = DatasetRequest::new(grant, op).by(visit.name());
+            match helper::call(&session.socket, &request).await {
                 Ok(reply) => reply.result.map_err(Problem::Helper),
                 Err(Unreachable::NotRunning) => Err(Problem::NotRunning),
                 Err(Unreachable::NoAnswer) => Err(Problem::UnknownOutcome),
@@ -103,11 +105,10 @@ pub(in crate::web) async fn stop<R: Runner, V: Verifier>(
         }
     };
     if let Err(problem) = stopped {
-        return app
-            .refuse(shape, outcome, &problem, Kind::Files, dataset)
-            .await;
+        let refused = app.refuse(visit, outcome, &problem, Kind::Files, dataset);
+        return Err(refused.await);
     }
     outcome.heading = "Stopping".into();
     outcome.message = Some("The task panel shows when the work has stopped.".into());
-    app.outcome(shape, StatusCode::OK, outcome).await
+    Ok(app.outcome(visit, StatusCode::OK, outcome).await)
 }

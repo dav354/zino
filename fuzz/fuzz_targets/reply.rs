@@ -21,7 +21,8 @@ fuzz_target!(|input: &[u8]| -> Corpus {
         known = Corpus::Keep;
         let asked = serde_json::to_value(&request).unwrap();
         let reads = asked["version"] == 3
-            || ["hello", "scope", "job", "nfs_server"].iter().any(|op| asked["op"] == *op);
+            || asked["version"] == 5
+            || ["hello", "scope", "job", "nfs_server", "may_change"].iter().any(|op| asked["op"] == *op);
         block_on(check(&request, reads, body));
     });
     known

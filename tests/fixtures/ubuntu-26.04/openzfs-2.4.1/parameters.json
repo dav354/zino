@@ -1,0 +1,1976 @@
+{
+  "kernel": "7.0.0-48-generic",
+  "zfs": "zfs-2.4.1-1ubuntu5.1 zfs-kmod-2.4.1-1ubuntu5.1 ",
+  "cmdline": "BOOT_IMAGE=/vmlinuz-7.0.0-48-generic root=LABEL=cloudimg-rootfs ro console=tty1 console=ttyS0\n",
+  "parameters": [
+    {
+      "name": "brt_zap_default_bs",
+      "mode": "644",
+      "value": "13\n"
+    },
+    {
+      "name": "brt_zap_default_ibs",
+      "mode": "644",
+      "value": "13\n"
+    },
+    {
+      "name": "brt_zap_prefetch",
+      "mode": "644",
+      "value": "1\n"
+    },
+    {
+      "name": "dbuf_cache_hiwater_pct",
+      "mode": "644",
+      "value": "10\n"
+    },
+    {
+      "name": "dbuf_cache_lowater_pct",
+      "mode": "644",
+      "value": "10\n"
+    },
+    {
+      "name": "dbuf_cache_max_bytes",
+      "mode": "644",
+      "value": "18446744073709551615\n"
+    },
+    {
+      "name": "dbuf_cache_shift",
+      "mode": "644",
+      "value": "5\n"
+    },
+    {
+      "name": "dbuf_metadata_cache_max_bytes",
+      "mode": "644",
+      "value": "18446744073709551615\n"
+    },
+    {
+      "name": "dbuf_metadata_cache_shift",
+      "mode": "644",
+      "value": "6\n"
+    },
+    {
+      "name": "dbuf_mutex_cache_shift",
+      "mode": "444",
+      "value": "0\n"
+    },
+    {
+      "name": "ddt_zap_default_bs",
+      "mode": "644",
+      "value": "15\n"
+    },
+    {
+      "name": "ddt_zap_default_ibs",
+      "mode": "644",
+      "value": "15\n"
+    },
+    {
+      "name": "dmu_ddt_copies",
+      "mode": "644",
+      "value": "0\n"
+    },
+    {
+      "name": "dmu_object_alloc_chunk_shift",
+      "mode": "644",
+      "value": "7\n"
+    },
+    {
+      "name": "dmu_prefetch_max",
+      "mode": "644",
+      "value": "134217728\n"
+    },
+    {
+      "name": "icp_aes_impl",
+      "mode": "644",
+      "value": "cycle [fastest] generic x86_64 aesni "
+    },
+    {
+      "name": "icp_gcm_avx_chunk_size",
+      "mode": "644",
+      "value": "32736\n"
+    },
+    {
+      "name": "icp_gcm_impl",
+      "mode": "644",
+      "value": "cycle [fastest] avx generic pclmulqdq "
+    },
+    {
+      "name": "l2arc_exclude_special",
+      "mode": "644",
+      "value": "0\n"
+    },
+    {
+      "name": "l2arc_feed_again",
+      "mode": "644",
+      "value": "1\n"
+    },
+    {
+      "name": "l2arc_feed_min_ms",
+      "mode": "644",
+      "value": "200\n"
+    },
+    {
+      "name": "l2arc_feed_secs",
+      "mode": "644",
+      "value": "1\n"
+    },
+    {
+      "name": "l2arc_headroom",
+      "mode": "644",
+      "value": "8\n"
+    },
+    {
+      "name": "l2arc_headroom_boost",
+      "mode": "644",
+      "value": "200\n"
+    },
+    {
+      "name": "l2arc_meta_percent",
+      "mode": "644",
+      "value": "33\n"
+    },
+    {
+      "name": "l2arc_mfuonly",
+      "mode": "644",
+      "value": "0\n"
+    },
+    {
+      "name": "l2arc_noprefetch",
+      "mode": "644",
+      "value": "1\n"
+    },
+    {
+      "name": "l2arc_norw",
+      "mode": "644",
+      "value": "0\n"
+    },
+    {
+      "name": "l2arc_rebuild_blocks_min_l2size",
+      "mode": "644",
+      "value": "1073741824\n"
+    },
+    {
+      "name": "l2arc_rebuild_enabled",
+      "mode": "644",
+      "value": "1\n"
+    },
+    {
+      "name": "l2arc_trim_ahead",
+      "mode": "644",
+      "value": "0\n"
+    },
+    {
+      "name": "l2arc_write_boost",
+      "mode": "644",
+      "value": "33554432\n"
+    },
+    {
+      "name": "l2arc_write_max",
+      "mode": "644",
+      "value": "33554432\n"
+    },
+    {
+      "name": "metaslab_aliquot",
+      "mode": "644",
+      "value": "2097152\n"
+    },
+    {
+      "name": "metaslab_bias_enabled",
+      "mode": "644",
+      "value": "1\n"
+    },
+    {
+      "name": "metaslab_debug_load",
+      "mode": "644",
+      "value": "0\n"
+    },
+    {
+      "name": "metaslab_debug_unload",
+      "mode": "644",
+      "value": "0\n"
+    },
+    {
+      "name": "metaslab_df_max_search",
+      "mode": "644",
+      "value": "16777216\n"
+    },
+    {
+      "name": "metaslab_df_use_largest_segment",
+      "mode": "644",
+      "value": "0\n"
+    },
+    {
+      "name": "metaslab_force_ganging",
+      "mode": "644",
+      "value": "16777217\n"
+    },
+    {
+      "name": "metaslab_force_ganging_pct",
+      "mode": "644",
+      "value": "3\n"
+    },
+    {
+      "name": "metaslab_fragmentation_factor_enabled",
+      "mode": "644",
+      "value": "1\n"
+    },
+    {
+      "name": "metaslab_lba_weighting_enabled",
+      "mode": "644",
+      "value": "1\n"
+    },
+    {
+      "name": "metaslab_perf_bias",
+      "mode": "644",
+      "value": "1\n"
+    },
+    {
+      "name": "metaslab_preload_enabled",
+      "mode": "644",
+      "value": "1\n"
+    },
+    {
+      "name": "metaslab_preload_limit",
+      "mode": "644",
+      "value": "10\n"
+    },
+    {
+      "name": "metaslab_preload_pct",
+      "mode": "644",
+      "value": "50\n"
+    },
+    {
+      "name": "metaslab_unload_delay",
+      "mode": "644",
+      "value": "32\n"
+    },
+    {
+      "name": "metaslab_unload_delay_ms",
+      "mode": "644",
+      "value": "600000\n"
+    },
+    {
+      "name": "raidz_expand_max_copy_bytes",
+      "mode": "644",
+      "value": "167772160\n"
+    },
+    {
+      "name": "raidz_expand_max_reflow_bytes",
+      "mode": "644",
+      "value": "0\n"
+    },
+    {
+      "name": "raidz_io_aggregate_rows",
+      "mode": "644",
+      "value": "4\n"
+    },
+    {
+      "name": "send_holes_without_birth_time",
+      "mode": "644",
+      "value": "1\n"
+    },
+    {
+      "name": "spa_asize_inflation",
+      "mode": "644",
+      "value": "24\n"
+    },
+    {
+      "name": "spa_config_path",
+      "mode": "444",
+      "value": "/etc/zfs/zpool.cache\n"
+    },
+    {
+      "name": "spa_cpus_per_allocator",
+      "mode": "644",
+      "value": "4\n"
+    },
+    {
+      "name": "spa_flush_txg_time",
+      "mode": "644",
+      "value": "600\n"
+    },
+    {
+      "name": "spa_load_print_vdev_tree",
+      "mode": "644",
+      "value": "0\n"
+    },
+    {
+      "name": "spa_load_verify_data",
+      "mode": "644",
+      "value": "1\n"
+    },
+    {
+      "name": "spa_load_verify_metadata",
+      "mode": "644",
+      "value": "1\n"
+    },
+    {
+      "name": "spa_load_verify_shift",
+      "mode": "644",
+      "value": "4\n"
+    },
+    {
+      "name": "spa_note_txg_time",
+      "mode": "644",
+      "value": "600\n"
+    },
+    {
+      "name": "spa_num_allocators",
+      "mode": "644",
+      "value": "4\n"
+    },
+    {
+      "name": "spa_slop_shift",
+      "mode": "644",
+      "value": "5\n"
+    },
+    {
+      "name": "spa_upgrade_errlog_limit",
+      "mode": "644",
+      "value": "0\n"
+    },
+    {
+      "name": "vdev_file_logical_ashift",
+      "mode": "644",
+      "value": "9\n"
+    },
+    {
+      "name": "vdev_file_physical_ashift",
+      "mode": "644",
+      "value": "9\n"
+    },
+    {
+      "name": "vdev_raidz_outlier_check_interval_ms",
+      "mode": "644",
+      "value": "1000\n"
+    },
+    {
+      "name": "vdev_raidz_outlier_insensitivity",
+      "mode": "644",
+      "value": "50\n"
+    },
+    {
+      "name": "vdev_read_sit_out_secs",
+      "mode": "644",
+      "value": "600\n"
+    },
+    {
+      "name": "vdev_removal_max_span",
+      "mode": "644",
+      "value": "32768\n"
+    },
+    {
+      "name": "vdev_validate_skip",
+      "mode": "644",
+      "value": "0\n"
+    },
+    {
+      "name": "zap_iterate_prefetch",
+      "mode": "644",
+      "value": "1\n"
+    },
+    {
+      "name": "zap_micro_max_size",
+      "mode": "644",
+      "value": "131072\n"
+    },
+    {
+      "name": "zap_shrink_enabled",
+      "mode": "644",
+      "value": "1\n"
+    },
+    {
+      "name": "zfetch_hole_shift",
+      "mode": "644",
+      "value": "2\n"
+    },
+    {
+      "name": "zfetch_max_distance",
+      "mode": "644",
+      "value": "67108864\n"
+    },
+    {
+      "name": "zfetch_max_idistance",
+      "mode": "644",
+      "value": "134217728\n"
+    },
+    {
+      "name": "zfetch_max_reorder",
+      "mode": "644",
+      "value": "16777216\n"
+    },
+    {
+      "name": "zfetch_max_sec_reap",
+      "mode": "644",
+      "value": "2\n"
+    },
+    {
+      "name": "zfetch_max_streams",
+      "mode": "644",
+      "value": "8\n"
+    },
+    {
+      "name": "zfetch_min_distance",
+      "mode": "644",
+      "value": "4194304\n"
+    },
+    {
+      "name": "zfetch_min_sec_reap",
+      "mode": "644",
+      "value": "1\n"
+    },
+    {
+      "name": "zfs_abd_scatter_enabled",
+      "mode": "644",
+      "value": "1\n"
+    },
+    {
+      "name": "zfs_abd_scatter_max_order",
+      "mode": "644",
+      "value": "9\n"
+    },
+    {
+      "name": "zfs_abd_scatter_min_size",
+      "mode": "644",
+      "value": "1536\n"
+    },
+    {
+      "name": "zfs_active_allocator",
+      "mode": "644",
+      "value": "dynamic\n"
+    },
+    {
+      "name": "zfs_admin_snapshot",
+      "mode": "644",
+      "value": "0\n"
+    },
+    {
+      "name": "zfs_allow_redacted_dataset_mount",
+      "mode": "644",
+      "value": "0\n"
+    },
+    {
+      "name": "zfs_arc_average_blocksize",
+      "mode": "444",
+      "value": "8192\n"
+    },
+    {
+      "name": "zfs_arc_dnode_limit",
+      "mode": "644",
+      "value": "0\n"
+    },
+    {
+      "name": "zfs_arc_dnode_limit_percent",
+      "mode": "644",
+      "value": "10\n"
+    },
+    {
+      "name": "zfs_arc_dnode_reduce_percent",
+      "mode": "644",
+      "value": "10\n"
+    },
+    {
+      "name": "zfs_arc_evict_batch_limit",
+      "mode": "644",
+      "value": "10\n"
+    },
+    {
+      "name": "zfs_arc_evict_batches_limit",
+      "mode": "644",
+      "value": "5\n"
+    },
+    {
+      "name": "zfs_arc_evict_threads",
+      "mode": "444",
+      "value": "1\n"
+    },
+    {
+      "name": "zfs_arc_eviction_pct",
+      "mode": "644",
+      "value": "200\n"
+    },
+    {
+      "name": "zfs_arc_grow_retry",
+      "mode": "644",
+      "value": "0\n"
+    },
+    {
+      "name": "zfs_arc_lotsfree_percent",
+      "mode": "644",
+      "value": "10\n"
+    },
+    {
+      "name": "zfs_arc_max",
+      "mode": "644",
+      "value": "0\n"
+    },
+    {
+      "name": "zfs_arc_meta_balance",
+      "mode": "644",
+      "value": "500\n"
+    },
+    {
+      "name": "zfs_arc_min",
+      "mode": "644",
+      "value": "0\n"
+    },
+    {
+      "name": "zfs_arc_min_prefetch_ms",
+      "mode": "644",
+      "value": "0\n"
+    },
+    {
+      "name": "zfs_arc_min_prescient_prefetch_ms",
+      "mode": "644",
+      "value": "0\n"
+    },
+    {
+      "name": "zfs_arc_pc_percent",
+      "mode": "644",
+      "value": "0\n"
+    },
+    {
+      "name": "zfs_arc_prune_task_threads",
+      "mode": "644",
+      "value": "1\n"
+    },
+    {
+      "name": "zfs_arc_shrink_shift",
+      "mode": "644",
+      "value": "0\n"
+    },
+    {
+      "name": "zfs_arc_shrinker_limit",
+      "mode": "644",
+      "value": "0\n"
+    },
+    {
+      "name": "zfs_arc_shrinker_seeks",
+      "mode": "444",
+      "value": "2\n"
+    },
+    {
+      "name": "zfs_arc_sys_free",
+      "mode": "644",
+      "value": "0\n"
+    },
+    {
+      "name": "zfs_async_block_max_blocks",
+      "mode": "644",
+      "value": "18446744073709551615\n"
+    },
+    {
+      "name": "zfs_async_free_zio_wait_interval",
+      "mode": "644",
+      "value": "2000\n"
+    },
+    {
+      "name": "zfs_bclone_enabled",
+      "mode": "644",
+      "value": "1\n"
+    },
+    {
+      "name": "zfs_bclone_wait_dirty",
+      "mode": "644",
+      "value": "1\n"
+    },
+    {
+      "name": "zfs_blake3_impl",
+      "mode": "644",
+      "value": "cycle [fastest] generic sse2 sse41 avx2 "
+    },
+    {
+      "name": "zfs_btree_verify_intensity",
+      "mode": "644",
+      "value": "0\n"
+    },
+    {
+      "name": "zfs_checksum_events_per_second",
+      "mode": "644",
+      "value": "20\n"
+    },
+    {
+      "name": "zfs_commit_timeout_pct",
+      "mode": "644",
+      "value": "10\n"
+    },
+    {
+      "name": "zfs_compressed_arc_enabled",
+      "mode": "644",
+      "value": "1\n"
+    },
+    {
+      "name": "zfs_condense_indirect_commit_entry_delay_ms",
+      "mode": "644",
+      "value": "0\n"
+    },
+    {
+      "name": "zfs_condense_indirect_obsolete_pct",
+      "mode": "644",
+      "value": "25\n"
+    },
+    {
+      "name": "zfs_condense_indirect_vdevs_enable",
+      "mode": "644",
+      "value": "1\n"
+    },
+    {
+      "name": "zfs_condense_max_obsolete_bytes",
+      "mode": "644",
+      "value": "1073741824\n"
+    },
+    {
+      "name": "zfs_condense_min_mapping_bytes",
+      "mode": "644",
+      "value": "131072\n"
+    },
+    {
+      "name": "zfs_dbgmsg_enable",
+      "mode": "644",
+      "value": "1\n"
+    },
+    {
+      "name": "zfs_dbgmsg_maxsize",
+      "mode": "644",
+      "value": "4194304\n"
+    },
+    {
+      "name": "zfs_dbuf_state_index",
+      "mode": "644",
+      "value": "0\n"
+    },
+    {
+      "name": "zfs_ddt_data_is_special",
+      "mode": "644",
+      "value": "1\n"
+    },
+    {
+      "name": "zfs_deadman_checktime_ms",
+      "mode": "644",
+      "value": "60000\n"
+    },
+    {
+      "name": "zfs_deadman_enabled",
+      "mode": "644",
+      "value": "1\n"
+    },
+    {
+      "name": "zfs_deadman_events_per_second",
+      "mode": "644",
+      "value": "1\n"
+    },
+    {
+      "name": "zfs_deadman_failmode",
+      "mode": "644",
+      "value": "wait\n"
+    },
+    {
+      "name": "zfs_deadman_synctime_ms",
+      "mode": "644",
+      "value": "600000\n"
+    },
+    {
+      "name": "zfs_deadman_ziotime_ms",
+      "mode": "644",
+      "value": "300000\n"
+    },
+    {
+      "name": "zfs_dedup_log_cap",
+      "mode": "644",
+      "value": "4294967295\n"
+    },
+    {
+      "name": "zfs_dedup_log_flush_entries_max",
+      "mode": "644",
+      "value": "4294967295\n"
+    },
+    {
+      "name": "zfs_dedup_log_flush_entries_min",
+      "mode": "644",
+      "value": "200\n"
+    },
+    {
+      "name": "zfs_dedup_log_flush_flow_rate_txgs",
+      "mode": "644",
+      "value": "10\n"
+    },
+    {
+      "name": "zfs_dedup_log_flush_min_time_ms",
+      "mode": "644",
+      "value": "1000\n"
+    },
+    {
+      "name": "zfs_dedup_log_flush_txgs",
+      "mode": "644",
+      "value": "100\n"
+    },
+    {
+      "name": "zfs_dedup_log_hard_cap",
+      "mode": "644",
+      "value": "0\n"
+    },
+    {
+      "name": "zfs_dedup_log_mem_max",
+      "mode": "444",
+      "value": "40998952\n"
+    },
+    {
+      "name": "zfs_dedup_log_mem_max_percent",
+      "mode": "444",
+      "value": "1\n"
+    },
+    {
+      "name": "zfs_dedup_log_txg_max",
+      "mode": "644",
+      "value": "8\n"
+    },
+    {
+      "name": "zfs_dedup_prefetch",
+      "mode": "644",
+      "value": "0\n"
+    },
+    {
+      "name": "zfs_default_bs",
+      "mode": "644",
+      "value": "9\n"
+    },
+    {
+      "name": "zfs_default_ibs",
+      "mode": "644",
+      "value": "17\n"
+    },
+    {
+      "name": "zfs_delay_min_dirty_percent",
+      "mode": "644",
+      "value": "60\n"
+    },
+    {
+      "name": "zfs_delay_scale",
+      "mode": "644",
+      "value": "500000\n"
+    },
+    {
+      "name": "zfs_delete_blocks",
+      "mode": "644",
+      "value": "20480\n"
+    },
+    {
+      "name": "zfs_delete_dentry",
+      "mode": "644",
+      "value": "0\n"
+    },
+    {
+      "name": "zfs_delete_inode",
+      "mode": "644",
+      "value": "0\n"
+    },
+    {
+      "name": "zfs_dio_enabled",
+      "mode": "644",
+      "value": "1\n"
+    },
+    {
+      "name": "zfs_dio_strict",
+      "mode": "644",
+      "value": "0\n"
+    },
+    {
+      "name": "zfs_dio_write_verify_events_per_second",
+      "mode": "644",
+      "value": "20\n"
+    },
+    {
+      "name": "zfs_dirty_data_max",
+      "mode": "644",
+      "value": "409989529\n"
+    },
+    {
+      "name": "zfs_dirty_data_max_max",
+      "mode": "444",
+      "value": "1024973824\n"
+    },
+    {
+      "name": "zfs_dirty_data_max_max_percent",
+      "mode": "444",
+      "value": "25\n"
+    },
+    {
+      "name": "zfs_dirty_data_max_percent",
+      "mode": "444",
+      "value": "10\n"
+    },
+    {
+      "name": "zfs_dirty_data_sync_percent",
+      "mode": "644",
+      "value": "20\n"
+    },
+    {
+      "name": "zfs_disable_ivset_guid_check",
+      "mode": "644",
+      "value": "0\n"
+    },
+    {
+      "name": "zfs_dmu_offset_next_sync",
+      "mode": "644",
+      "value": "1\n"
+    },
+    {
+      "name": "zfs_embedded_slog_min_ms",
+      "mode": "644",
+      "value": "64\n"
+    },
+    {
+      "name": "zfs_expire_snapshot",
+      "mode": "644",
+      "value": "300\n"
+    },
+    {
+      "name": "zfs_fallocate_reserve_percent",
+      "mode": "644",
+      "value": "110\n"
+    },
+    {
+      "name": "zfs_flags",
+      "mode": "644",
+      "value": "0\n"
+    },
+    {
+      "name": "zfs_fletcher_4_impl",
+      "mode": "644",
+      "value": "[fastest] scalar superscalar superscalar4 sse2 ssse3 avx2 "
+    },
+    {
+      "name": "zfs_free_bpobj_enabled",
+      "mode": "644",
+      "value": "1\n"
+    },
+    {
+      "name": "zfs_free_leak_on_eio",
+      "mode": "644",
+      "value": "0\n"
+    },
+    {
+      "name": "zfs_free_min_time_ms",
+      "mode": "644",
+      "value": "500\n"
+    },
+    {
+      "name": "zfs_history_output_max",
+      "mode": "644",
+      "value": "1048576\n"
+    },
+    {
+      "name": "zfs_immediate_write_sz",
+      "mode": "644",
+      "value": "32768\n"
+    },
+    {
+      "name": "zfs_import_defer_txgs",
+      "mode": "644",
+      "value": "5\n"
+    },
+    {
+      "name": "zfs_initialize_chunk_size",
+      "mode": "644",
+      "value": "1048576\n"
+    },
+    {
+      "name": "zfs_initialize_value",
+      "mode": "644",
+      "value": "16045690984833335022\n"
+    },
+    {
+      "name": "zfs_keep_log_spacemaps_at_export",
+      "mode": "644",
+      "value": "0\n"
+    },
+    {
+      "name": "zfs_key_max_salt_uses",
+      "mode": "644",
+      "value": "400000000\n"
+    },
+    {
+      "name": "zfs_livelist_condense_new_alloc",
+      "mode": "644",
+      "value": "0\n"
+    },
+    {
+      "name": "zfs_livelist_condense_sync_cancel",
+      "mode": "644",
+      "value": "0\n"
+    },
+    {
+      "name": "zfs_livelist_condense_sync_pause",
+      "mode": "644",
+      "value": "0\n"
+    },
+    {
+      "name": "zfs_livelist_condense_zthr_cancel",
+      "mode": "644",
+      "value": "0\n"
+    },
+    {
+      "name": "zfs_livelist_condense_zthr_pause",
+      "mode": "644",
+      "value": "0\n"
+    },
+    {
+      "name": "zfs_livelist_max_entries",
+      "mode": "644",
+      "value": "500000\n"
+    },
+    {
+      "name": "zfs_livelist_min_percent_shared",
+      "mode": "644",
+      "value": "75\n"
+    },
+    {
+      "name": "zfs_lua_max_instrlimit",
+      "mode": "644",
+      "value": "100000000\n"
+    },
+    {
+      "name": "zfs_lua_max_memlimit",
+      "mode": "644",
+      "value": "104857600\n"
+    },
+    {
+      "name": "zfs_max_async_dedup_frees",
+      "mode": "644",
+      "value": "250000\n"
+    },
+    {
+      "name": "zfs_max_dataset_nesting",
+      "mode": "644",
+      "value": "50\n"
+    },
+    {
+      "name": "zfs_max_log_walking",
+      "mode": "644",
+      "value": "5\n"
+    },
+    {
+      "name": "zfs_max_logsm_summary_length",
+      "mode": "644",
+      "value": "10\n"
+    },
+    {
+      "name": "zfs_max_missing_tvds",
+      "mode": "644",
+      "value": "0\n"
+    },
+    {
+      "name": "zfs_max_nvlist_src_size",
+      "mode": "644",
+      "value": "0\n"
+    },
+    {
+      "name": "zfs_max_recordsize",
+      "mode": "644",
+      "value": "16777216\n"
+    },
+    {
+      "name": "zfs_metaslab_find_max_tries",
+      "mode": "644",
+      "value": "100\n"
+    },
+    {
+      "name": "zfs_metaslab_fragmentation_threshold",
+      "mode": "644",
+      "value": "77\n"
+    },
+    {
+      "name": "zfs_metaslab_max_size_cache_sec",
+      "mode": "644",
+      "value": "3600\n"
+    },
+    {
+      "name": "zfs_metaslab_mem_limit",
+      "mode": "644",
+      "value": "25\n"
+    },
+    {
+      "name": "zfs_metaslab_segment_weight_enabled",
+      "mode": "644",
+      "value": "1\n"
+    },
+    {
+      "name": "zfs_metaslab_switch_threshold",
+      "mode": "644",
+      "value": "2\n"
+    },
+    {
+      "name": "zfs_metaslab_try_hard_before_gang",
+      "mode": "644",
+      "value": "0\n"
+    },
+    {
+      "name": "zfs_mg_fragmentation_threshold",
+      "mode": "644",
+      "value": "95\n"
+    },
+    {
+      "name": "zfs_mg_noalloc_threshold",
+      "mode": "644",
+      "value": "0\n"
+    },
+    {
+      "name": "zfs_min_metaslabs_to_flush",
+      "mode": "644",
+      "value": "1\n"
+    },
+    {
+      "name": "zfs_multihost_fail_intervals",
+      "mode": "644",
+      "value": "10\n"
+    },
+    {
+      "name": "zfs_multihost_history",
+      "mode": "644",
+      "value": "0\n"
+    },
+    {
+      "name": "zfs_multihost_import_intervals",
+      "mode": "644",
+      "value": "20\n"
+    },
+    {
+      "name": "zfs_multihost_interval",
+      "mode": "644",
+      "value": "1000\n"
+    },
+    {
+      "name": "zfs_multilist_num_sublists",
+      "mode": "644",
+      "value": "0\n"
+    },
+    {
+      "name": "zfs_no_scrub_io",
+      "mode": "644",
+      "value": "0\n"
+    },
+    {
+      "name": "zfs_no_scrub_prefetch",
+      "mode": "644",
+      "value": "0\n"
+    },
+    {
+      "name": "zfs_nocacheflush",
+      "mode": "644",
+      "value": "0\n"
+    },
+    {
+      "name": "zfs_nopwrite_enabled",
+      "mode": "644",
+      "value": "1\n"
+    },
+    {
+      "name": "zfs_object_mutex_size",
+      "mode": "644",
+      "value": "64\n"
+    },
+    {
+      "name": "zfs_obsolete_min_time_ms",
+      "mode": "644",
+      "value": "500\n"
+    },
+    {
+      "name": "zfs_override_estimate_recordsize",
+      "mode": "644",
+      "value": "0\n"
+    },
+    {
+      "name": "zfs_pd_bytes_max",
+      "mode": "644",
+      "value": "52428800\n"
+    },
+    {
+      "name": "zfs_per_txg_dirty_frees_percent",
+      "mode": "644",
+      "value": "30\n"
+    },
+    {
+      "name": "zfs_prefetch_disable",
+      "mode": "644",
+      "value": "0\n"
+    },
+    {
+      "name": "zfs_read_history",
+      "mode": "644",
+      "value": "0\n"
+    },
+    {
+      "name": "zfs_read_history_hits",
+      "mode": "644",
+      "value": "0\n"
+    },
+    {
+      "name": "zfs_rebuild_max_segment",
+      "mode": "644",
+      "value": "1048576\n"
+    },
+    {
+      "name": "zfs_rebuild_scrub_enabled",
+      "mode": "644",
+      "value": "1\n"
+    },
+    {
+      "name": "zfs_rebuild_vdev_limit",
+      "mode": "644",
+      "value": "67108864\n"
+    },
+    {
+      "name": "zfs_reconstruct_indirect_combinations_max",
+      "mode": "644",
+      "value": "4096\n"
+    },
+    {
+      "name": "zfs_recover",
+      "mode": "644",
+      "value": "0\n"
+    },
+    {
+      "name": "zfs_recv_best_effort_corrective",
+      "mode": "644",
+      "value": "0\n"
+    },
+    {
+      "name": "zfs_recv_queue_ff",
+      "mode": "644",
+      "value": "20\n"
+    },
+    {
+      "name": "zfs_recv_queue_length",
+      "mode": "644",
+      "value": "16777216\n"
+    },
+    {
+      "name": "zfs_recv_write_batch_size",
+      "mode": "644",
+      "value": "1048576\n"
+    },
+    {
+      "name": "zfs_removal_ignore_errors",
+      "mode": "644",
+      "value": "0\n"
+    },
+    {
+      "name": "zfs_removal_suspend_progress",
+      "mode": "644",
+      "value": "0\n"
+    },
+    {
+      "name": "zfs_remove_max_segment",
+      "mode": "644",
+      "value": "16777216\n"
+    },
+    {
+      "name": "zfs_resilver_defer_percent",
+      "mode": "644",
+      "value": "10\n"
+    },
+    {
+      "name": "zfs_resilver_disable_defer",
+      "mode": "644",
+      "value": "0\n"
+    },
+    {
+      "name": "zfs_resilver_min_time_ms",
+      "mode": "644",
+      "value": "1500\n"
+    },
+    {
+      "name": "zfs_scan_blkstats",
+      "mode": "644",
+      "value": "0\n"
+    },
+    {
+      "name": "zfs_scan_checkpoint_intval",
+      "mode": "644",
+      "value": "7200\n"
+    },
+    {
+      "name": "zfs_scan_fill_weight",
+      "mode": "644",
+      "value": "3\n"
+    },
+    {
+      "name": "zfs_scan_ignore_errors",
+      "mode": "644",
+      "value": "0\n"
+    },
+    {
+      "name": "zfs_scan_issue_strategy",
+      "mode": "644",
+      "value": "0\n"
+    },
+    {
+      "name": "zfs_scan_legacy",
+      "mode": "644",
+      "value": "0\n"
+    },
+    {
+      "name": "zfs_scan_max_ext_gap",
+      "mode": "644",
+      "value": "2097152\n"
+    },
+    {
+      "name": "zfs_scan_mem_lim_fact",
+      "mode": "644",
+      "value": "20\n"
+    },
+    {
+      "name": "zfs_scan_mem_lim_soft_fact",
+      "mode": "644",
+      "value": "20\n"
+    },
+    {
+      "name": "zfs_scan_report_txgs",
+      "mode": "644",
+      "value": "0\n"
+    },
+    {
+      "name": "zfs_scan_strict_mem_lim",
+      "mode": "644",
+      "value": "0\n"
+    },
+    {
+      "name": "zfs_scan_suspend_progress",
+      "mode": "644",
+      "value": "0\n"
+    },
+    {
+      "name": "zfs_scan_vdev_limit",
+      "mode": "644",
+      "value": "16777216\n"
+    },
+    {
+      "name": "zfs_scrub_after_expand",
+      "mode": "644",
+      "value": "1\n"
+    },
+    {
+      "name": "zfs_scrub_error_blocks_per_txg",
+      "mode": "644",
+      "value": "4096\n"
+    },
+    {
+      "name": "zfs_scrub_min_time_ms",
+      "mode": "644",
+      "value": "750\n"
+    },
+    {
+      "name": "zfs_send_corrupt_data",
+      "mode": "644",
+      "value": "0\n"
+    },
+    {
+      "name": "zfs_send_no_prefetch_queue_ff",
+      "mode": "644",
+      "value": "20\n"
+    },
+    {
+      "name": "zfs_send_no_prefetch_queue_length",
+      "mode": "644",
+      "value": "1048576\n"
+    },
+    {
+      "name": "zfs_send_queue_ff",
+      "mode": "644",
+      "value": "20\n"
+    },
+    {
+      "name": "zfs_send_queue_length",
+      "mode": "644",
+      "value": "16777216\n"
+    },
+    {
+      "name": "zfs_send_unmodified_spill_blocks",
+      "mode": "644",
+      "value": "1\n"
+    },
+    {
+      "name": "zfs_sha256_impl",
+      "mode": "644",
+      "value": "cycle [fastest] generic x64 ssse3 avx avx2 "
+    },
+    {
+      "name": "zfs_sha512_impl",
+      "mode": "644",
+      "value": "cycle [fastest] generic x64 avx avx2 "
+    },
+    {
+      "name": "zfs_slow_io_events_per_second",
+      "mode": "644",
+      "value": "20\n"
+    },
+    {
+      "name": "zfs_snapshot_history_enabled",
+      "mode": "644",
+      "value": "1\n"
+    },
+    {
+      "name": "zfs_snapshot_no_setuid",
+      "mode": "644",
+      "value": "0\n"
+    },
+    {
+      "name": "zfs_spa_discard_memory_limit",
+      "mode": "644",
+      "value": "16777216\n"
+    },
+    {
+      "name": "zfs_special_class_metadata_reserve_pct",
+      "mode": "644",
+      "value": "25\n"
+    },
+    {
+      "name": "zfs_sync_pass_deferred_free",
+      "mode": "644",
+      "value": "2\n"
+    },
+    {
+      "name": "zfs_sync_pass_dont_compress",
+      "mode": "644",
+      "value": "8\n"
+    },
+    {
+      "name": "zfs_sync_pass_rewrite",
+      "mode": "644",
+      "value": "2\n"
+    },
+    {
+      "name": "zfs_traverse_indirect_prefetch_limit",
+      "mode": "644",
+      "value": "32\n"
+    },
+    {
+      "name": "zfs_trim_extent_bytes_max",
+      "mode": "644",
+      "value": "134217728\n"
+    },
+    {
+      "name": "zfs_trim_extent_bytes_min",
+      "mode": "644",
+      "value": "32768\n"
+    },
+    {
+      "name": "zfs_trim_metaslab_skip",
+      "mode": "644",
+      "value": "0\n"
+    },
+    {
+      "name": "zfs_trim_queue_limit",
+      "mode": "644",
+      "value": "10\n"
+    },
+    {
+      "name": "zfs_trim_txg_batch",
+      "mode": "644",
+      "value": "32\n"
+    },
+    {
+      "name": "zfs_txg_history",
+      "mode": "644",
+      "value": "100\n"
+    },
+    {
+      "name": "zfs_txg_timeout",
+      "mode": "644",
+      "value": "5\n"
+    },
+    {
+      "name": "zfs_unflushed_log_block_max",
+      "mode": "644",
+      "value": "131072\n"
+    },
+    {
+      "name": "zfs_unflushed_log_block_min",
+      "mode": "644",
+      "value": "1000\n"
+    },
+    {
+      "name": "zfs_unflushed_log_block_pct",
+      "mode": "644",
+      "value": "400\n"
+    },
+    {
+      "name": "zfs_unflushed_log_txg_max",
+      "mode": "644",
+      "value": "1000\n"
+    },
+    {
+      "name": "zfs_unflushed_max_mem_amt",
+      "mode": "644",
+      "value": "1073741824\n"
+    },
+    {
+      "name": "zfs_unflushed_max_mem_ppm",
+      "mode": "644",
+      "value": "1000\n"
+    },
+    {
+      "name": "zfs_unlink_suspend_progress",
+      "mode": "644",
+      "value": "0\n"
+    },
+    {
+      "name": "zfs_user_indirect_is_special",
+      "mode": "644",
+      "value": "1\n"
+    },
+    {
+      "name": "zfs_vdev_aggregation_limit",
+      "mode": "644",
+      "value": "1048576\n"
+    },
+    {
+      "name": "zfs_vdev_aggregation_limit_non_rotating",
+      "mode": "644",
+      "value": "131072\n"
+    },
+    {
+      "name": "zfs_vdev_async_read_max_active",
+      "mode": "644",
+      "value": "3\n"
+    },
+    {
+      "name": "zfs_vdev_async_read_min_active",
+      "mode": "644",
+      "value": "1\n"
+    },
+    {
+      "name": "zfs_vdev_async_write_active_max_dirty_percent",
+      "mode": "644",
+      "value": "60\n"
+    },
+    {
+      "name": "zfs_vdev_async_write_active_min_dirty_percent",
+      "mode": "644",
+      "value": "30\n"
+    },
+    {
+      "name": "zfs_vdev_async_write_max_active",
+      "mode": "644",
+      "value": "10\n"
+    },
+    {
+      "name": "zfs_vdev_async_write_min_active",
+      "mode": "644",
+      "value": "2\n"
+    },
+    {
+      "name": "zfs_vdev_default_ms_count",
+      "mode": "644",
+      "value": "200\n"
+    },
+    {
+      "name": "zfs_vdev_default_ms_shift",
+      "mode": "644",
+      "value": "29\n"
+    },
+    {
+      "name": "zfs_vdev_direct_write_verify",
+      "mode": "644",
+      "value": "1\n"
+    },
+    {
+      "name": "zfs_vdev_disk_max_segs",
+      "mode": "644",
+      "value": "0\n"
+    },
+    {
+      "name": "zfs_vdev_failfast_mask",
+      "mode": "644",
+      "value": "1\n"
+    },
+    {
+      "name": "zfs_vdev_initializing_max_active",
+      "mode": "644",
+      "value": "1\n"
+    },
+    {
+      "name": "zfs_vdev_initializing_min_active",
+      "mode": "644",
+      "value": "1\n"
+    },
+    {
+      "name": "zfs_vdev_max_active",
+      "mode": "644",
+      "value": "1000\n"
+    },
+    {
+      "name": "zfs_vdev_max_auto_ashift",
+      "mode": "644",
+      "value": "14\n"
+    },
+    {
+      "name": "zfs_vdev_max_ms_shift",
+      "mode": "644",
+      "value": "34\n"
+    },
+    {
+      "name": "zfs_vdev_min_auto_ashift",
+      "mode": "644",
+      "value": "9\n"
+    },
+    {
+      "name": "zfs_vdev_min_ms_count",
+      "mode": "644",
+      "value": "16\n"
+    },
+    {
+      "name": "zfs_vdev_mirror_non_rotating_inc",
+      "mode": "644",
+      "value": "0\n"
+    },
+    {
+      "name": "zfs_vdev_mirror_non_rotating_seek_inc",
+      "mode": "644",
+      "value": "1\n"
+    },
+    {
+      "name": "zfs_vdev_mirror_rotating_inc",
+      "mode": "644",
+      "value": "0\n"
+    },
+    {
+      "name": "zfs_vdev_mirror_rotating_seek_inc",
+      "mode": "644",
+      "value": "5\n"
+    },
+    {
+      "name": "zfs_vdev_mirror_rotating_seek_offset",
+      "mode": "644",
+      "value": "1048576\n"
+    },
+    {
+      "name": "zfs_vdev_ms_count_limit",
+      "mode": "644",
+      "value": "131072\n"
+    },
+    {
+      "name": "zfs_vdev_nia_credit",
+      "mode": "644",
+      "value": "5\n"
+    },
+    {
+      "name": "zfs_vdev_nia_delay",
+      "mode": "644",
+      "value": "5\n"
+    },
+    {
+      "name": "zfs_vdev_open_timeout_ms",
+      "mode": "644",
+      "value": "1000\n"
+    },
+    {
+      "name": "zfs_vdev_raidz_impl",
+      "mode": "644",
+      "value": "cycle [fastest] original scalar sse2 ssse3 avx2 "
+    },
+    {
+      "name": "zfs_vdev_read_gap_limit",
+      "mode": "644",
+      "value": "32768\n"
+    },
+    {
+      "name": "zfs_vdev_rebuild_max_active",
+      "mode": "644",
+      "value": "3\n"
+    },
+    {
+      "name": "zfs_vdev_rebuild_min_active",
+      "mode": "644",
+      "value": "1\n"
+    },
+    {
+      "name": "zfs_vdev_removal_max_active",
+      "mode": "644",
+      "value": "2\n"
+    },
+    {
+      "name": "zfs_vdev_removal_min_active",
+      "mode": "644",
+      "value": "1\n"
+    },
+    {
+      "name": "zfs_vdev_scrub_max_active",
+      "mode": "644",
+      "value": "3\n"
+    },
+    {
+      "name": "zfs_vdev_scrub_min_active",
+      "mode": "644",
+      "value": "1\n"
+    },
+    {
+      "name": "zfs_vdev_sync_read_max_active",
+      "mode": "644",
+      "value": "10\n"
+    },
+    {
+      "name": "zfs_vdev_sync_read_min_active",
+      "mode": "644",
+      "value": "10\n"
+    },
+    {
+      "name": "zfs_vdev_sync_write_max_active",
+      "mode": "644",
+      "value": "10\n"
+    },
+    {
+      "name": "zfs_vdev_sync_write_min_active",
+      "mode": "644",
+      "value": "10\n"
+    },
+    {
+      "name": "zfs_vdev_trim_max_active",
+      "mode": "644",
+      "value": "2\n"
+    },
+    {
+      "name": "zfs_vdev_trim_min_active",
+      "mode": "644",
+      "value": "1\n"
+    },
+    {
+      "name": "zfs_vdev_write_gap_limit",
+      "mode": "644",
+      "value": "4096\n"
+    },
+    {
+      "name": "zfs_vnops_read_chunk_size",
+      "mode": "644",
+      "value": "33554432\n"
+    },
+    {
+      "name": "zfs_wrlog_data_max",
+      "mode": "644",
+      "value": "819979058\n"
+    },
+    {
+      "name": "zfs_xattr_compat",
+      "mode": "644",
+      "value": "0\n"
+    },
+    {
+      "name": "zfs_zevent_len_max",
+      "mode": "644",
+      "value": "512\n"
+    },
+    {
+      "name": "zfs_zevent_retain_expire_secs",
+      "mode": "644",
+      "value": "900\n"
+    },
+    {
+      "name": "zfs_zevent_retain_max",
+      "mode": "644",
+      "value": "2000\n"
+    },
+    {
+      "name": "zfs_zil_clean_taskq_maxalloc",
+      "mode": "644",
+      "value": "1048576\n"
+    },
+    {
+      "name": "zfs_zil_clean_taskq_minalloc",
+      "mode": "644",
+      "value": "1024\n"
+    },
+    {
+      "name": "zfs_zil_clean_taskq_nthr_pct",
+      "mode": "644",
+      "value": "100\n"
+    },
+    {
+      "name": "zfs_zil_saxattr",
+      "mode": "644",
+      "value": "1\n"
+    },
+    {
+      "name": "zil_maxblocksize",
+      "mode": "644",
+      "value": "131072\n"
+    },
+    {
+      "name": "zil_maxcopied",
+      "mode": "644",
+      "value": "7680\n"
+    },
+    {
+      "name": "zil_nocacheflush",
+      "mode": "644",
+      "value": "0\n"
+    },
+    {
+      "name": "zil_replay_disable",
+      "mode": "644",
+      "value": "0\n"
+    },
+    {
+      "name": "zil_slog_bulk",
+      "mode": "644",
+      "value": "67108864\n"
+    },
+    {
+      "name": "zil_special_is_slog",
+      "mode": "644",
+      "value": "1\n"
+    },
+    {
+      "name": "zio_deadman_log_all",
+      "mode": "644",
+      "value": "0\n"
+    },
+    {
+      "name": "zio_dva_throttle_enabled",
+      "mode": "644",
+      "value": "1\n"
+    },
+    {
+      "name": "zio_requeue_io_start_cut_in_line",
+      "mode": "644",
+      "value": "1\n"
+    },
+    {
+      "name": "zio_slow_io_ms",
+      "mode": "644",
+      "value": "30000\n"
+    },
+    {
+      "name": "zio_taskq_batch_pct",
+      "mode": "644",
+      "value": "80\n"
+    },
+    {
+      "name": "zio_taskq_batch_tpq",
+      "mode": "644",
+      "value": "0\n"
+    },
+    {
+      "name": "zio_taskq_free",
+      "mode": "644",
+      "value": "scale,32 null fixed,1,1 null\n"
+    },
+    {
+      "name": "zio_taskq_read",
+      "mode": "644",
+      "value": "fixed,1,8 null scale null\n"
+    },
+    {
+      "name": "zio_taskq_write",
+      "mode": "644",
+      "value": "sync null scale null\n"
+    },
+    {
+      "name": "zio_taskq_write_tpq",
+      "mode": "644",
+      "value": "16\n"
+    },
+    {
+      "name": "zstd_abort_size",
+      "mode": "644",
+      "value": "131072\n"
+    },
+    {
+      "name": "zstd_earlyabort_pass",
+      "mode": "644",
+      "value": "1\n"
+    },
+    {
+      "name": "zvol_blk_mq_blocks_per_thread",
+      "mode": "644",
+      "value": "8\n"
+    },
+    {
+      "name": "zvol_blk_mq_queue_depth",
+      "mode": "644",
+      "value": "128\n"
+    },
+    {
+      "name": "zvol_enforce_quotas",
+      "mode": "644",
+      "value": "1\n"
+    },
+    {
+      "name": "zvol_inhibit_dev",
+      "mode": "644",
+      "value": "0\n"
+    },
+    {
+      "name": "zvol_major",
+      "mode": "444",
+      "value": "230\n"
+    },
+    {
+      "name": "zvol_max_discard_blocks",
+      "mode": "444",
+      "value": "16384\n"
+    },
+    {
+      "name": "zvol_num_taskqs",
+      "mode": "644",
+      "value": "0\n"
+    },
+    {
+      "name": "zvol_open_timeout_ms",
+      "mode": "644",
+      "value": "1000\n"
+    },
+    {
+      "name": "zvol_prefetch_bytes",
+      "mode": "644",
+      "value": "131072\n"
+    },
+    {
+      "name": "zvol_request_sync",
+      "mode": "644",
+      "value": "0\n"
+    },
+    {
+      "name": "zvol_threads",
+      "mode": "644",
+      "value": "0\n"
+    },
+    {
+      "name": "zvol_use_blk_mq",
+      "mode": "644",
+      "value": "0\n"
+    },
+    {
+      "name": "zvol_volmode",
+      "mode": "644",
+      "value": "1\n"
+    }
+  ],
+  "files": [
+    {
+      "path": "/etc/modprobe.d/blacklist-ath_pci.conf",
+      "text": "# For some Atheros 5K RF MACs, the madwifi driver loads buts fails to\n# correctly initialize the hardware, leaving it in a state from\n# which ath5k cannot recover. To prevent this condition, stop\n# madwifi from loading by default. Use Jockey to select one driver\n# or the other. (Ubuntu: #315056, #323830)\nblacklist ath_pci\n"
+    },
+    {
+      "path": "/etc/modprobe.d/blacklist-firewire.conf",
+      "text": "# Select the legacy firewire stack over the new CONFIG_FIREWIRE one.\n\nblacklist ohci1394\nblacklist sbp2\nblacklist dv1394\nblacklist raw1394\nblacklist video1394\n\n#blacklist firewire-ohci\n#blacklist firewire-sbp2\n"
+    },
+    {
+      "path": "/etc/modprobe.d/blacklist-framebuffer.conf",
+      "text": "# Framebuffer drivers are generally buggy and poorly-supported, and cause\n# suspend failures, kernel panics and general mayhem.  For this reason we\n# never load them automatically.\nblacklist aty128fb\nblacklist atyfb\nblacklist radeonfb\nblacklist cirrusfb\nblacklist cyber2000fb\nblacklist cyblafb\nblacklist gx1fb\nblacklist hgafb\nblacklist i810fb\nblacklist intelfb\nblacklist kyrofb\nblacklist lxfb\nblacklist matroxfb_base\nblacklist neofb\nblacklist nvidiafb\nblacklist pm2fb\nblacklist rivafb\nblacklist s1d13xxxfb\nblacklist savagefb\nblacklist sisfb\nblacklist sstfb\nblacklist tdfxfb\nblacklist tridentfb\n#blacklist vesafb\nblacklist vfb\nblacklist viafb\nblacklist vt8623fb\nblacklist udlfb\n"
+    },
+    {
+      "path": "/etc/modprobe.d/blacklist-rare-network.conf",
+      "text": "# Many less commonly used network protocols have recently had various\n# security flaws discovered. In an effort to reduce the scope of future\n# vulnerability exploitations, they are being blacklisted here so that\n# unprivileged users cannot use them by default. System owners can still\n# either modify this file, or specifically modprobe any needed protocols.\n\n# ax25\nalias net-pf-3 off\n# netrom\nalias net-pf-6 off\n# x25\nalias net-pf-9 off\n# rose\nalias net-pf-11 off\n# decnet\nalias net-pf-12 off\n# econet\nalias net-pf-19 off\n# rds\nalias net-pf-21 off\n# af_802154\nalias net-pf-36 off\n"
+    },
+    {
+      "path": "/etc/modprobe.d/blacklist.conf",
+      "text": "# This file lists those modules which we don't want to be loaded by\n# alias expansion, usually so some other driver will be loaded for the\n# device instead.\n\n# evbug is a debug tool that should be loaded explicitly\nblacklist evbug\n\n# these drivers are very simple, the HID drivers are usually preferred\nblacklist usbmouse\nblacklist usbkbd\n\n# replaced by e100\nblacklist eepro100\n\n# replaced by tulip\nblacklist de4x5\n\n# causes no end of confusion by creating unexpected network interfaces\nblacklist eth1394\n\n# snd_intel8x0m can interfere with snd_intel8x0, doesn't seem to support much\n# hardware on its own (Ubuntu bug #2011, #6810)\nblacklist snd_intel8x0m\n\n# Conflicts with dvb driver (which is better for handling this device)\nblacklist snd_aw2\n\n# replaced by p54pci\nblacklist prism54\n\n# replaced by b43 and ssb.\nblacklist bcm43xx\n\n# most apps now use garmin usb driver directly (Ubuntu: #114565)\nblacklist garmin_gps\n\n# replaced by asus-laptop (Ubuntu: #184721)\nblacklist asus_acpi\n\n# low-quality, just noise when being used for sound playback, causes\n# hangs at desktop session start (Ubuntu: #246969)\nblacklist snd_pcsp\n\n# ugly and loud noise, getting on everyone's nerves; this should be done by a\n# nice pulseaudio bing (Ubuntu: #77010)\nblacklist pcspkr\n\n# EDAC driver for amd76x clashes with the agp driver preventing the aperture\n# from being initialised (Ubuntu: #297750). Blacklist so that the driver\n# continues to build and is installable for the few cases where its\n# really needed.\nblacklist amd76x_edac\n"
+    },
+    {
+      "path": "/etc/modprobe.d/iwlwifi.conf",
+      "text": "# /etc/modprobe.d/iwlwifi.conf\n# iwlwifi will dyamically load either iwldvm or iwlmvm depending on the\n# microcode file installed on the system.  When removing iwlwifi, first\n# remove the iwl?vm module and then iwlwifi.\nremove iwlwifi \\\n(/sbin/lsmod | grep -o -e ^iwlmvm -e ^iwldvm -e ^iwlwifi | xargs /sbin/rmmod) \\\n&& /sbin/modprobe -r mac80211\n"
+    },
+    {
+      "path": "/etc/modprobe.d/mdadm.conf",
+      "text": "# mdadm module configuration file\n# set start_ro=1 to make newly assembled arrays read-only initially,\n# to prevent metadata writes.  This is needed in order to allow\n# resume-from-disk to work - new boot should not perform writes\n# because it will be done behind the back of the system being\n# resumed.  See http://bugs.debian.org/415441 for details.\n\noptions md_mod start_ro=1\n"
+    },
+    {
+      "path": "/etc/modprobe.d/spl.conf",
+      "text": "options spl spl_taskq_thread_dynamic=1\n"
+    },
+    {
+      "path": "/etc/modprobe.d/zfs-more.conf",
+      "text": "\toptions\tzfs \\\n  zfs_txg_timeout=11   zio_taskq_read=\"fixed,1,6 null scale null\"\n"
+    },
+    {
+      "path": "/etc/modprobe.d/zfs-most.conf",
+      "text": "options zfs \"zio_taskq_write=batch,30,3 null scale null\" zfs-prefetch-disable=1\n"
+    },
+    {
+      "path": "/etc/modprobe.d/zfs.conf",
+      "text": "# options zfs zfs_txg_timeout=9\noptions zfs zfs_txg_timeout=10 zfs_arc_max=536870912\n"
+    },
+    {
+      "path": "/etc/modprobe.d/zfs.conf.bak",
+      "text": "options zfs spa_slop_shift=7\n"
+    },
+    {
+      "path": "/usr/lib/modprobe.d/aliases.conf",
+      "text": "# These are the standard aliases and dependencies.\n# This file does not need to be modified.\n\n# prevent unusual drivers from appearing as the first sound device ###########\noptions snd-pcsp index=-2\noptions cx88_alsa index=-2\noptions snd-atiixp-modem index=-2\noptions snd-intel8x0m index=-2\noptions snd-via82xx-modem index=-2\n"
+    },
+    {
+      "path": "/usr/lib/modprobe.d/blacklist_linux_7.0.0-48-generic.conf",
+      "text": "# Kernel supplied blacklist for linux 7.0.0-48-generic amd64\n# modprobe.d/common.conf\n# LP:1434842 -- disable OSS drivers by default to allow pulseaudio to emulate\nblacklist snd-mixer-oss\nblacklist snd-pcm-oss\n# Autogenerated watchdog blacklist\nblacklist acquirewdt\nblacklist advantech_ec_wdt\nblacklist advantechwdt\nblacklist alim1535_wdt\nblacklist alim7101_wdt\nblacklist cadence_wdt\nblacklist cgbc_wdt\nblacklist cros_ec_wdt\nblacklist da9052_wdt\nblacklist da9055_wdt\nblacklist da9062_wdt\nblacklist da9063_wdt\nblacklist dw_wdt\nblacklist ebc-c384_wdt\nblacklist eurotechwdt\nblacklist exar_wdt\nblacklist f71808e_wdt\nblacklist hpwdt\nblacklist i6300esb\nblacklist iTCO_wdt\nblacklist ib700wdt\nblacklist ibmasr\nblacklist ie6xx_wdt\nblacklist intel_oc_wdt\nblacklist it8712f_wdt\nblacklist it87_wdt\nblacklist kempld_wdt\nblacklist lenovo_se10_wdt\nblacklist lenovo_se30_wdt\nblacklist machzwd\nblacklist max63xx_wdt\nblacklist mei_wdt\nblacklist mena21_wdt\nblacklist menf21bmc_wdt\nblacklist menz69_wdt\nblacklist mlx_wdt\nblacklist nct6694_wdt\nblacklist ni903x_wdt\nblacklist nic7018_wdt\nblacklist nv_tco\nblacklist of_xilinx_wdt\nblacklist pc87413_wdt\nblacklist pcwd_pci\nblacklist pcwd_usb\nblacklist pretimeout_panic\nblacklist rave-sp-wdt\nblacklist retu_wdt\nblacklist sbc60xxwdt\nblacklist sbc_epx_c3\nblacklist sbc_fitpc2_wdt\nblacklist sc1200wdt\nblacklist sch311x_wdt\nblacklist simatic-ipc-wdt\nblacklist smsc37b787_wdt\nblacklist softdog\nblacklist sp5100_tco\nblacklist tqmx86_wdt\nblacklist twl4030_wdt\nblacklist via_wdt\nblacklist w83627hf_wdt\nblacklist w83877f_wdt\nblacklist w83977f_wdt\nblacklist wafer5823wdt\nblacklist wdat_wdt\nblacklist wdt_pci\nblacklist wm831x_wdt\nblacklist wm8350_wdt\nblacklist xen_wdt\nblacklist ziirave_wdt\n"
+    },
+    {
+      "path": "/usr/lib/modprobe.d/fbdev-blacklist.conf",
+      "text": "# This file blacklists most old-style PCI framebuffer drivers.\n\nblacklist arkfb\nblacklist aty128fb\nblacklist atyfb\nblacklist radeonfb\nblacklist cirrusfb\nblacklist cyber2000fb\nblacklist kyrofb\nblacklist matroxfb_base\nblacklist mb862xxfb\nblacklist neofb\nblacklist pm2fb\nblacklist pm3fb\nblacklist s3fb\nblacklist savagefb\nblacklist sisfb\nblacklist tdfxfb\nblacklist tridentfb\nblacklist vt8623fb\n"
+    },
+    {
+      "path": "/usr/lib/modprobe.d/systemd.conf",
+      "text": "#  SPDX-License-Identifier: LGPL-2.1-or-later\n#\n#  This file is part of systemd.\n#\n#  systemd is free software; you can redistribute it and/or modify it\n#  under the terms of the GNU Lesser General Public License as published by\n#  the Free Software Foundation; either version 2.1 of the License, or\n#  (at your option) any later version.\n#\n# When bonding module is loaded, it creates bond0 by default due to max_bonds\n# option default value 1. This interferes with the network configuration\n# management / networkd, as it is not possible to detect whether this bond0 was\n# intentionally configured by the user, or should be managed by\n# networkd/NM/etc. Therefore disable bond0 creation.\n\noptions bonding max_bonds=0\n\n# Do the same for dummy0.\n\noptions dummy numdummies=0\n\n# Do the same for ifb0.\n\noptions ifb numifbs=0\n"
+    },
+    {
+      "path": "/usr/lib/modprobe.d/zfs-more.conf",
+      "text": "options zfs spa_slop_shift=6\n"
+    }
+  ],
+  "probes": [
+    {
+      "name": "meaning",
+      "user": "alice",
+      "argv": ["modinfo", "-p", "zfs"],
+      "exit": 0,
+      "stdout": "zvol_major:Major number for zvol device (uint)\nzvol_max_discard_blocks:Max number of blocks to discard (ulong)\nzvol_blk_mq_queue_depth:Default blk-mq queue depth (uint)\nzvol_use_blk_mq:Use the blk-mq API for zvols (uint)\nzvol_blk_mq_blocks_per_thread:Process volblocksize blocks per thread (uint)\nzvol_open_timeout_ms:Timeout for ZVOL open retries (uint)\nzfs_xattr_compat:Use legacy ZFS xattr naming for writing new user namespace xattrs\nzfs_delete_inode:Delete inodes as soon as the last reference is released.\nzfs_delete_dentry:Delete dentries from dentry cache as soon as the last reference is released.\nzfs_fallocate_reserve_percent:Percentage of length to use for the available capacity check (uint)\nzfs_key_max_salt_uses:Max number of times a salt value can be used for generating encryption keys before it is rotated (ulong)\nzfs_object_mutex_size:Size of znode hold array (uint)\nzfs_unlink_suspend_progress:Set to prevent async unlinks (debug - leaks space into the unlinked set) (int)\nzfs_delete_blocks:Delete files larger than N blocks async (ulong)\nzfs_dbgmsg_enable:Enable ZFS debug message log (int)\nzfs_dbgmsg_maxsize:Maximum ZFS debug log size (uint)\nzfs_admin_snapshot:Enable mkdir/rmdir/mv in .zfs/snapshot (int)\nzfs_expire_snapshot:Seconds to expire .zfs/snapshot (int)\nzfs_snapshot_no_setuid:Disable setuid/setgid for automounts in .zfs/snapshot (int)\nzfs_vdev_open_timeout_ms:Timeout before determining that a device is missing\nzfs_vdev_failfast_mask:Defines failfast mask: 1 - device, 2 - transport, 4 - driver\nzfs_vdev_disk_max_segs:Maximum number of data segments to add to an IO request (min 4)\nzfs_arc_shrinker_limit:Limit on number of pages that ARC shrinker can reclaim at once\nzfs_arc_shrinker_seeks:Relative cost of ARC eviction vs other kernel subsystems\nzfs_abd_scatter_enabled:Toggle whether ABD allocations must be linear. (int)\nzfs_abd_scatter_min_size:Minimum size of scatter allocations. (int)\nzfs_abd_scatter_max_order:Maximum order allocation used for a scatter ABD. (uint)\nzvol_inhibit_dev:Do not create zvol device nodes\nzvol_prefetch_bytes:Prefetch N bytes at zvol start+end\nzvol_volmode:Default volmode property value\nzvol_threads:Number of threads for I/O requests. Set to 0 to use all active CPUs\nzvol_num_taskqs:Number of zvol taskqs\nzvol_request_sync:Synchronously handle bio requests\nzio_slow_io_ms:Max I/O completion time (milliseconds) before marking it as slow\nzio_requeue_io_start_cut_in_line:Prioritize requeued I/O\nzfs_sync_pass_deferred_free:Defer frees starting in this pass\nzfs_sync_pass_dont_compress:Don't compress starting in this pass\nzfs_sync_pass_rewrite:Rewrite new bps starting in this pass\nzio_dva_throttle_enabled:Throttle block allocations in the ZIO pipeline\nzio_deadman_log_all:Log all slow ZIOs, not just those with vdevs\nzfs_commit_timeout_pct:ZIL block open timeout percentage\nzil_replay_disable:Disable intent logging replay\nzil_nocacheflush:Disable ZIL cache flushes\nzil_slog_bulk:Limit in bytes slog sync writes per commit\nzil_maxblocksize:Limit in bytes of ZIL log block size\nzil_maxcopied:Limit in bytes WR_COPIED size\nzfs_immediate_write_sz:Largest write size to store data into ZIL\nzil_special_is_slog:Treat special vdevs as SLOG\nzfs_vnops_read_chunk_size:Bytes to read per chunk\nzfs_bclone_enabled:Enable block cloning\nzfs_bclone_wait_dirty:Wait for dirty blocks when cloning\nzfs_dio_enabled:Enable Direct I/O\nzfs_dio_strict:Return errors on misaligned Direct I/O\nzfs_zil_saxattr:Disable xattr=sa extended attribute logging in ZIL by settng 0.\nzfs_max_nvlist_src_size:Maximum size in bytes allowed for src nvlist passed with ZFS ioctls\nzfs_history_output_max:Maximum size in bytes of ZFS ioctl output that will be logged\nzfs_zevent_retain_max:Maximum recent zevents records to retain for duplicate checking\nzfs_zevent_retain_expire_secs:Expiration time for recent zevents records\nzfs_lua_max_instrlimit:Max instruction limit that can be specified for a channel program\nzfs_lua_max_memlimit:Max memory limit that can be specified for a channel program\nzap_micro_max_size:Maximum micro ZAP size before converting to a fat ZAP, in bytes (max 1M)\nzap_iterate_prefetch:When iterating ZAP object, prefetch it\nzap_shrink_enabled:Enable ZAP shrinking\nzfs_trim_extent_bytes_max:Max size of TRIM commands, larger will be split\nzfs_trim_extent_bytes_min:Min size of TRIM commands, smaller will be skipped\nzfs_trim_metaslab_skip:Skip metaslabs which have never been initialized\nzfs_trim_txg_batch:Min number of txgs to aggregate frees before issuing TRIM\nzfs_trim_queue_limit:Max queued TRIMs outstanding per leaf vdev\nzfs_removal_ignore_errors:Ignore hard IO errors when removing device\nzfs_remove_max_segment:Largest contiguous segment to allocate when removing device\nvdev_removal_max_span:Largest span of free chunks a remap segment can span\nzfs_removal_suspend_progress:Pause device removal after this many bytes are copied (debug use only - causes removal to hang)\nzfs_rebuild_max_segment:Max segment size in bytes of rebuild reads\nzfs_rebuild_vdev_limit:Max bytes in flight per leaf vdev for sequential resilvers\nzfs_rebuild_scrub_enabled:Automatically scrub after sequential resilver completes\nraidz_expand_max_reflow_bytes:For testing, pause RAIDZ expansion after reflowing this many bytes\nraidz_expand_max_copy_bytes:Max amount of concurrent i/o for RAIDZ expansion\nraidz_io_aggregate_rows:For expanded RAIDZ, aggregate reads that have more rows than this\nzfs_scrub_after_expand:For expanded RAIDZ, automatically start a pool scrub when expansion completes\nvdev_read_sit_out_secs:Raidz/draid slow disk sit out time period in seconds\nvdev_raidz_outlier_check_interval_ms:Interval to check for slow raidz/draid children\nvdev_raidz_outlier_insensitivity:How insensitive the slow raidz/draid child check should be\nzfs_vdev_aggregation_limit:Max vdev I/O aggregation size\nzfs_vdev_aggregation_limit_non_rotating:Max vdev I/O aggregation size for non-rotating media\nzfs_vdev_read_gap_limit:Aggregate read I/O over gap\nzfs_vdev_write_gap_limit:Aggregate write I/O over gap\nzfs_vdev_max_active:Maximum number of active I/Os per vdev\nzfs_vdev_async_write_active_max_dirty_percent:Async write concurrency max threshold\nzfs_vdev_async_write_active_min_dirty_percent:Async write concurrency min threshold\nzfs_vdev_async_read_max_active:Max active async read I/Os per vdev\nzfs_vdev_async_read_min_active:Min active async read I/Os per vdev\nzfs_vdev_async_write_max_active:Max active async write I/Os per vdev\nzfs_vdev_async_write_min_active:Min active async write I/Os per vdev\nzfs_vdev_initializing_max_active:Max active initializing I/Os per vdev\nzfs_vdev_initializing_min_active:Min active initializing I/Os per vdev\nzfs_vdev_removal_max_active:Max active removal I/Os per vdev\nzfs_vdev_removal_min_active:Min active removal I/Os per vdev\nzfs_vdev_scrub_max_active:Max active scrub I/Os per vdev\nzfs_vdev_scrub_min_active:Min active scrub I/Os per vdev\nzfs_vdev_sync_read_max_active:Max active sync read I/Os per vdev\nzfs_vdev_sync_read_min_active:Min active sync read I/Os per vdev\nzfs_vdev_sync_write_max_active:Max active sync write I/Os per vdev\nzfs_vdev_sync_write_min_active:Min active sync write I/Os per vdev\nzfs_vdev_trim_max_active:Max active trim/discard I/Os per vdev\nzfs_vdev_trim_min_active:Min active trim/discard I/Os per vdev\nzfs_vdev_rebuild_max_active:Max active rebuild I/Os per vdev\nzfs_vdev_rebuild_min_active:Min active rebuild I/Os per vdev\nzfs_vdev_nia_credit:Number of non-interactive I/Os to allow in sequence\nzfs_vdev_nia_delay:Number of non-interactive I/Os before _max_active\nzfs_vdev_mirror_rotating_inc:Rotating media load increment for non-seeking I/Os\nzfs_vdev_mirror_rotating_seek_inc:Rotating media load increment for seeking I/Os\nzfs_vdev_mirror_rotating_seek_offset:Offset in bytes from the last I/O which triggers a reduced rotating media seek increment\nzfs_vdev_mirror_non_rotating_inc:Non-rotating media load increment for non-seeking I/Os\nzfs_vdev_mirror_non_rotating_seek_inc:Non-rotating media load increment for seeking I/Os\nzfs_initialize_value:Value written during zpool initialize\nzfs_initialize_chunk_size:Size in bytes of writes by zpool initialize\nzfs_condense_indirect_vdevs_enable:Whether to attempt condensing indirect vdev mappings\nzfs_condense_indirect_obsolete_pct:Minimum obsolete percent of bytes in the mapping to attempt condensing\nzfs_condense_min_mapping_bytes:Don't bother condensing if the mapping uses less than this amount of memory\nzfs_condense_max_obsolete_bytes:Minimum size obsolete spacemap to attempt condensing\nzfs_condense_indirect_commit_entry_delay_ms:Used by tests to ensure certain actions happen in the middle of a condense. A maximum value of 1 should be sufficient.\nzfs_reconstruct_indirect_combinations_max:Maximum number of combinations when reconstructing split segments\nvdev_file_logical_ashift:Logical ashift for file-based devices\nvdev_file_physical_ashift:Physical ashift for file-based devices\nzfs_vdev_default_ms_count:Target number of metaslabs per top-level vdev\nzfs_vdev_default_ms_shift:Default lower limit for metaslab size\nzfs_vdev_max_ms_shift:Default upper limit for metaslab size\nzfs_vdev_min_ms_count:Minimum number of metaslabs per top-level vdev\nzfs_vdev_ms_count_limit:Practical upper limit of total metaslabs per top-level vdev\nzfs_slow_io_events_per_second:Rate limit slow IO (delay) events to this many per second\nzfs_deadman_events_per_second:Rate limit hung IO (deadman) events to this many per second\nzfs_dio_write_verify_events_per_second:Rate Direct I/O write verify events to this many per second\nzfs_vdev_direct_write_verify:Direct I/O writes will perform for checksum verification before commiting write\nzfs_checksum_events_per_second:Rate limit checksum events to this many checksum errors per second (do not set below ZED threshold).\nzfs_scan_ignore_errors:Ignore errors during resilver/scrub\nvdev_validate_skip:Bypass vdev_validate()\nzfs_nocacheflush:Disable cache flushes\nzfs_embedded_slog_min_ms:Minimum number of metaslabs required to dedicate one for log blocks\nzfs_vdev_min_auto_ashift:Minimum ashift used when creating new top-level vdevs\nzfs_vdev_max_auto_ashift:Maximum ashift used when optimizing for logical -> physical sector size on new top-level vdevs\nzfs_vdev_raidz_impl:RAIDZ implementation\nzfs_txg_timeout:Max seconds worth of delta per txg\nzfs_read_history:Historical statistics for the last N reads\nzfs_read_history_hits:Include cache hits in read history\nzfs_txg_history:Historical statistics for the last N txgs\nzfs_multihost_history:Historical statistics for last N multihost writes\nzfs_flags:Set additional debugging flags\nzfs_recover:Set to attempt to recover from fatal errors\nzfs_free_leak_on_eio:Set to ignore IO errors during free and permanently leak the space\nzfs_deadman_checktime_ms:Dead I/O check interval in milliseconds\nzfs_deadman_enabled:Enable deadman timer\nspa_asize_inflation:SPA size estimate multiplication factor\nzfs_ddt_data_is_special:Place DDT data into the special class\nzfs_user_indirect_is_special:Place user data indirect blocks into the special class\nzfs_deadman_failmode:Failmode for deadman timer\nzfs_deadman_synctime_ms:Pool sync expiration time in milliseconds\nzfs_deadman_ziotime_ms:IO expiration time in milliseconds\nzfs_special_class_metadata_reserve_pct:Small file blocks in special vdevs depends on this much free space available\nspa_slop_shift:Reserved free space in pool\nspa_num_allocators:Number of allocators per spa\nspa_cpus_per_allocator:Minimum number of CPUs per allocators\nzfs_unflushed_max_mem_amt:Specific hard-limit in memory that ZFS allows to be used for unflushed changes\nzfs_unflushed_max_mem_ppm:Percentage of the overall system memory that ZFS allows to be used for unflushed changes (value is calculated over 1000000 for finer granularity)\nzfs_unflushed_log_block_max:Hard limit (upper-bound) in the size of the space map log in terms of blocks.\nzfs_unflushed_log_block_min:Lower-bound limit for the maximum amount of blocks allowed in log spacemap (see zfs_unflushed_log_block_max)\nzfs_unflushed_log_txg_max:Hard limit (upper-bound) in the size of the space map log in terms of dirty TXGs.\nzfs_unflushed_log_block_pct:Tunable used to determine the number of blocks that can be used for the spacemap log, expressed as a percentage of the total number of metaslabs in the pool (e.g. 400 means the number of log blocks is capped at 4 times the number of metaslabs)\nzfs_max_log_walking:The number of past TXGs that the flushing algorithm of the log spacemap feature uses to estimate incoming log blocks\nzfs_keep_log_spacemaps_at_export:Prevent the log spacemaps from being flushed and destroyed during pool export/destroy\nzfs_max_logsm_summary_length:Maximum number of rows allowed in the summary of the spacemap log\nzfs_min_metaslabs_to_flush:Minimum number of metaslabs to flush per dirty TXG\nspa_upgrade_errlog_limit:Limit the number of errors which will be upgraded to the new on-disk error log when enabling head_errlog\nspa_config_path:SPA config file (/etc/zfs/zpool.cache)\nzfs_spa_discard_memory_limit:Limit for memory used in prefetching the checkpoint space map done on each vdev while discarding the checkpoint\nmetaslab_preload_pct:Percentage of CPUs to run a metaslab preload taskq\nspa_load_verify_shift:log2 fraction of arc that can be used by inflight I/Os when verifying pool during import\nspa_load_verify_metadata:Set to traverse metadata on pool import\nspa_load_verify_data:Set to traverse data on pool import\nspa_load_print_vdev_tree:Print vdev tree to zfs_dbgmsg during pool import\nzio_taskq_batch_pct:Percentage of CPUs to run an IO worker thread\nzio_taskq_batch_tpq:Number of threads per IO worker taskqueue\nzfs_max_missing_tvds:Allow importing pool with up to this number of missing top-level vdevs (in read-only mode)\nzfs_livelist_condense_zthr_pause:Set the livelist condense zthr to pause\nzfs_livelist_condense_sync_pause:Set the livelist condense synctask to pause\nzfs_livelist_condense_sync_cancel:Whether livelist condensing was canceled in the synctask\nzfs_livelist_condense_zthr_cancel:Whether livelist condensing was canceled in the zthr function\nzfs_livelist_condense_new_alloc:Whether extra ALLOC blkptrs were added to a livelist entry while it was being condensed\nspa_note_txg_time:How frequently TXG timestamps are stored internally (in seconds)\nspa_flush_txg_time:How frequently the TXG timestamps database should be flushed to disk (in seconds)\nzio_taskq_read:Configure IO queues for read IO\nzio_taskq_write:Configure IO queues for write IO\nzio_taskq_free:Configure IO queues for free IO\nzio_taskq_write_tpq:Number of CPUs per write issue taskq\nzfs_multilist_num_sublists:Number of sublists used in each multilist\nzfs_multihost_interval:Milliseconds between mmp writes to each leaf\nzfs_multihost_fail_intervals:Max allowed period without a successful mmp write\nzfs_multihost_import_intervals:Number of zfs_multihost_interval periods to wait for activity\nmetaslab_aliquot:Allocation granularity (a.k.a. stripe size)\nmetaslab_debug_load:Load all metaslabs when pool is first opened\nmetaslab_debug_unload:Prevent metaslabs from being unloaded\nmetaslab_preload_enabled:Preload potential metaslabs during reassessment\nmetaslab_preload_limit:Max number of metaslabs per group to preload\nmetaslab_unload_delay:Delay in txgs after metaslab was last used before unloading\nmetaslab_unload_delay_ms:Delay in milliseconds after metaslab was last used before unloading\nzfs_mg_noalloc_threshold:Percentage of metaslab group size that should be free to make it eligible for allocation\nzfs_mg_fragmentation_threshold:Percentage of metaslab group size that should be considered eligible for allocations unless all metaslab groups within the metaslab class have also crossed this threshold\nmetaslab_fragmentation_factor_enabled:Use the fragmentation metric to prefer less fragmented metaslabs\nzfs_metaslab_fragmentation_threshold:Fragmentation for metaslab to allow allocation\nmetaslab_lba_weighting_enabled:Prefer metaslabs with lower LBAs\nmetaslab_bias_enabled:Enable space-based metaslab group biasing\nmetaslab_perf_bias:Enable performance-based metaslab group biasing\nzfs_metaslab_segment_weight_enabled:Enable segment-based metaslab selection\nzfs_metaslab_switch_threshold:Segment-based metaslab selection maximum buckets before switching\nmetaslab_force_ganging:Blocks larger than this size are sometimes forced to be gang blocks\nmetaslab_force_ganging_pct:Percentage of large blocks that will be forced to be gang blocks\nmetaslab_df_max_search:Max distance (bytes) to search forward before using size tree\nmetaslab_df_use_largest_segment:When looking in size tree, use largest segment instead of exact fit\nzfs_metaslab_max_size_cache_sec:How long to trust the cached max chunk size of a metaslab\nzfs_metaslab_mem_limit:Percentage of memory that can be used to store metaslab range trees\nzfs_metaslab_try_hard_before_gang:Try hard to allocate before ganging\nzfs_metaslab_find_max_tries:Normally only consider this many of the best metaslabs in each vdev\nzfs_active_allocator:SPA active allocator\nzfs_zevent_len_max:Max event queue length\nzfs_scan_vdev_limit:Max bytes in flight per leaf vdev for scrubs and resilvers\nzfs_scrub_min_time_ms:Min millisecs to scrub per txg\nzfs_obsolete_min_time_ms:Min millisecs to obsolete per txg\nzfs_free_min_time_ms:Min millisecs to free per txg\nzfs_resilver_min_time_ms:Min millisecs to resilver per txg\nzfs_scan_suspend_progress:Set to prevent scans from progressing\nzfs_no_scrub_io:Set to disable scrub I/O\nzfs_no_scrub_prefetch:Set to disable scrub prefetching\nzfs_async_block_max_blocks:Max number of blocks freed in one txg\nzfs_max_async_dedup_frees:Max number of dedup, clone or gang blocks freed in one txg\nzfs_async_free_zio_wait_interval:Wait for pending free I/Os after issuing this many asynchronously\nzfs_free_bpobj_enabled:Enable processing of the free_bpobj\nzfs_scan_blkstats:Enable block statistics calculation during scrub\nzfs_scan_mem_lim_fact:Fraction of RAM for scan hard limit\nzfs_scan_issue_strategy:IO issuing strategy during scrubbing. 0 = default, 1 = LBA, 2 = size\nzfs_scan_legacy:Scrub using legacy non-sequential method\nzfs_import_defer_txgs:Number of TXGs to defer background work after pool import\nzfs_scan_checkpoint_intval:Scan progress on-disk checkpointing interval\nzfs_scan_max_ext_gap:Max gap in bytes between sequential scrub / resilver I/Os\nzfs_scan_mem_lim_soft_fact:Fraction of hard limit used as soft limit\nzfs_scan_strict_mem_lim:Tunable to attempt to reduce lock contention\nzfs_scan_fill_weight:Tunable to adjust bias towards more filled segments during scans\nzfs_scan_report_txgs:Tunable to report resilver performance over the last N txgs\nzfs_resilver_disable_defer:Process all resilvers immediately\nzfs_resilver_defer_percent:Issued IO percent complete after which resilvers are deferred\nzfs_scrub_error_blocks_per_txg:Error blocks to be scrubbed in one txg\nzfs_dirty_data_max_percent:Max percent of RAM allowed to be dirty\nzfs_dirty_data_max_max_percent:zfs_dirty_data_max upper bound as % of RAM\nzfs_delay_min_dirty_percent:Transaction delay threshold\nzfs_dirty_data_max:Determines the dirty space limit\nzfs_wrlog_data_max:The size limit of write-transaction zil log data\nzfs_dirty_data_max_max:zfs_dirty_data_max upper bound in bytes\nzfs_dirty_data_sync_percent:Dirty data txg sync threshold as a percentage of zfs_dirty_data_max\nzfs_delay_scale:How quickly delay approaches infinity\nzfs_zil_clean_taskq_nthr_pct:Max percent of CPUs that are used per dp_sync_taskq\nzfs_zil_clean_taskq_minalloc:Number of taskq entries that are pre-populated\nzfs_zil_clean_taskq_maxalloc:Max number of taskq entries that are cached\nzvol_enforce_quotas:Enable strict ZVOL quota enforcment\nzfs_livelist_max_entries:Size to start the next sub-livelist in a livelist\nzfs_livelist_min_percent_shared:Threshold at which livelist is disabled\nzfs_max_recordsize:Max allowed record size\nzfs_allow_redacted_dataset_mount:Allow mounting of redacted datasets\nzfs_snapshot_history_enabled:Include snapshot events in pool history/events\nzfs_disable_ivset_guid_check:Set to allow raw receives without IVset guids\nzfs_default_bs:Default dnode block shift\nzfs_default_ibs:Default dnode indirect block shift\nzfs_prefetch_disable:Disable all ZFS prefetching\nzfetch_max_streams:Max number of streams per zfetch\nzfetch_min_sec_reap:Min time before stream reclaim\nzfetch_max_sec_reap:Max time before stream delete\nzfetch_min_distance:Min bytes to prefetch per stream\nzfetch_max_distance:Max bytes to prefetch per stream\nzfetch_max_idistance:Max bytes to prefetch indirects for per stream\nzfetch_max_reorder:Max request reorder distance within a stream\nzfetch_hole_shift:Max log2 fraction of holes in a stream\nzfs_pd_bytes_max:Max number of bytes to prefetch\nzfs_traverse_indirect_prefetch_limit:Traverse prefetch number of blocks pointed by indirect block\nsend_holes_without_birth_time:Ignore hole_birth txg for zfs send\nzfs_send_corrupt_data:Allow sending corrupt data\nzfs_send_queue_length:Maximum send queue length\nzfs_send_unmodified_spill_blocks:Send unmodified spill blocks\nzfs_send_no_prefetch_queue_length:Maximum send queue length for non-prefetch queues\nzfs_send_queue_ff:Send queue fill fraction\nzfs_send_no_prefetch_queue_ff:Send queue fill fraction for non-prefetch queues\nzfs_override_estimate_recordsize:Override block size estimate with fixed size\nzfs_recv_queue_length:Maximum receive queue length\nzfs_recv_queue_ff:Receive queue fill fraction\nzfs_recv_write_batch_size:Maximum amount of writes to batch into one transaction\nzfs_recv_best_effort_corrective:Ignore errors during corrective receive\ndmu_object_alloc_chunk_shift:CPU-specific allocator grabs 2^N objects at once\nzfs_nopwrite_enabled:Enable NOP writes\nzfs_per_txg_dirty_frees_percent:Percentage of dirtied blocks from frees in one TXG\nzfs_dmu_offset_next_sync:Enable forcing txg sync to find holes\ndmu_prefetch_max:Limit one prefetch call to this size\ndmu_ddt_copies:Override copies= for dedup objects\nddt_zap_default_bs:DDT ZAP leaf blockshift\nddt_zap_default_ibs:DDT ZAP indirect blockshift\nzfs_dedup_log_txg_max:Max transactions before starting to flush dedup logs\nzfs_dedup_log_mem_max:Max memory for dedup logs\nzfs_dedup_log_mem_max_percent:Max memory for dedup logs, as % of total memory\nzfs_dedup_prefetch:Enable prefetching dedup-ed blks\nzfs_dedup_log_flush_min_time_ms:Min time to spend on incremental dedup log flush each transaction\nzfs_dedup_log_flush_entries_min:Min number of log entries to flush each transaction\nzfs_dedup_log_flush_entries_max:Max number of log entries to flush each transaction\nzfs_dedup_log_flush_txgs:Number of TXGs to try to rotate the log in\nzfs_dedup_log_cap:Soft cap for the size of the current dedup log\nzfs_dedup_log_hard_cap:Whether to use the soft cap as a hard cap\nzfs_dedup_log_flush_flow_rate_txgs:Number of txgs to average flow rates across\nzfs_dbuf_state_index:Calculate arc header index\ndbuf_cache_max_bytes:Maximum size in bytes of the dbuf cache.\ndbuf_cache_hiwater_pct:Percentage over dbuf_cache_max_bytes for direct dbuf eviction.\ndbuf_cache_lowater_pct:Percentage below dbuf_cache_max_bytes when dbuf eviction stops.\ndbuf_metadata_cache_max_bytes:Maximum size in bytes of dbuf metadata cache.\ndbuf_cache_shift:Set size of dbuf cache to log2 fraction of arc size.\ndbuf_metadata_cache_shift:Set size of dbuf metadata cache to log2 fraction of arc size.\ndbuf_mutex_cache_shift:Set size of dbuf cache mutex array as log2 shift.\nzfs_btree_verify_intensity:Enable btree verification. Levels above 4 require ZFS be built with debugging\nbrt_zap_prefetch:Enable prefetching of BRT ZAP entries\nbrt_zap_default_bs:BRT ZAP leaf blockshift\nbrt_zap_default_ibs:BRT ZAP indirect blockshift\nzfs_arc_min:Minimum ARC size in bytes\nzfs_arc_max:Maximum ARC size in bytes\nzfs_arc_meta_balance:Balance between metadata and data on ghost hits.\nzfs_arc_grow_retry:Seconds before growing ARC size\nzfs_arc_shrink_shift:log2(fraction of ARC to reclaim)\nzfs_arc_pc_percent:Percent of pagecache to reclaim ARC to\nzfs_arc_average_blocksize:Target average block size\nzfs_compressed_arc_enabled:Disable compressed ARC buffers\nzfs_arc_min_prefetch_ms:Min life of prefetch block in ms\nzfs_arc_min_prescient_prefetch_ms:Min life of prescient prefetched block in ms\nl2arc_write_max:Max write bytes per interval\nl2arc_write_boost:Extra write bytes during device warmup\nl2arc_headroom:Number of max device writes to precache\nl2arc_headroom_boost:Compressed l2arc_headroom multiplier\nl2arc_trim_ahead:TRIM ahead L2ARC write size multiplier\nl2arc_feed_secs:Seconds between L2ARC writing\nl2arc_feed_min_ms:Min feed interval in milliseconds\nl2arc_noprefetch:Skip caching prefetched buffers\nl2arc_feed_again:Turbo L2ARC warmup\nl2arc_norw:No reads during writes\nl2arc_meta_percent:Percent of ARC size allowed for L2ARC-only headers\nl2arc_rebuild_enabled:Rebuild the L2ARC when importing a pool\nl2arc_rebuild_blocks_min_l2size:Min size in bytes to write rebuild log blocks in L2ARC\nl2arc_mfuonly:Cache only MFU data from ARC into L2ARC\nl2arc_exclude_special:Exclude dbufs on special vdevs from being cached to L2ARC if set.\nzfs_arc_lotsfree_percent:System free memory I/O throttle in bytes\nzfs_arc_sys_free:System free memory target size in bytes\nzfs_arc_dnode_limit:Minimum bytes of dnodes in ARC\nzfs_arc_dnode_limit_percent:Percent of ARC meta buffers for dnodes\nzfs_arc_dnode_reduce_percent:Percentage of excess dnodes to try to unpin\nzfs_arc_eviction_pct:When full, ARC allocation waits for eviction of this % of alloc size\nzfs_arc_evict_batch_limit:The number of headers to evict per sublist before moving to the next\nzfs_arc_evict_batches_limit:The number of batches to run per parallel eviction task\nzfs_arc_prune_task_threads:Number of arc_prune threads\nzfs_arc_evict_threads:Number of threads to use for ARC eviction.\nzstd_earlyabort_pass:Enable early abort attempts when using zstd\nzstd_abort_size:Minimal size of block to attempt early abort\nzfs_max_dataset_nesting:Limit to the amount of nesting a path can have. Defaults to 50.\nzfs_fletcher_4_impl:Select fletcher 4 implementation.\nzfs_sha512_impl:Select SHA512 implementation.\nzfs_sha256_impl:Select SHA256 implementation.\nicp_gcm_impl:Select gcm implementation.\nicp_gcm_avx_chunk_size:How many bytes to process while owning the FPU\nzfs_blake3_impl:Select BLAKE3 implementation.\nicp_aes_impl:Select aes implementation.\n",
+      "stderr": ""
+    },
+    {
+      "name": "types",
+      "user": "alice",
+      "argv": ["modinfo", "-F", "parmtype", "zfs"],
+      "exit": 0,
+      "stdout": "zfs_abd_scatter_max_order:uint\nzfs_abd_scatter_min_size:int\nzfs_abd_scatter_enabled:int\nzfs_snapshot_no_setuid:int\nzfs_expire_snapshot:int\nzfs_admin_snapshot:int\nzfs_dbgmsg_maxsize:uint\nzfs_dbgmsg_enable:int\nzfs_delete_blocks:ulong\nzfs_unlink_suspend_progress:int\nzfs_object_mutex_size:uint\nzfs_key_max_salt_uses:ulong\nzfs_fallocate_reserve_percent:uint\nzvol_open_timeout_ms:uint\nzvol_blk_mq_blocks_per_thread:uint\nzvol_use_blk_mq:uint\nzvol_blk_mq_queue_depth:uint\nzvol_max_discard_blocks:ulong\nzvol_major:uint\n",
+      "stderr": ""
+    },
+    {
+      "name": "limits",
+      "user": "alice",
+      "argv": [
+        "grep",
+        "-E",
+        "^(c|c_min|c_max) ",
+        "/proc/spl/kstat/zfs/arcstats"
+      ],
+      "exit": 0,
+      "stdout": "c                               4    128121728\nc_min                           4    128121728\nc_max                           4    3026153472\n",
+      "stderr": ""
+    },
+    {
+      "name": "effective",
+      "user": "alice",
+      "argv": ["modprobe", "-D", "zfs"],
+      "exit": 0,
+      "stdout": "insmod /lib/modules/7.0.0-48-generic/ubuntu/dkms/zfs/spl.ko.zst spl_taskq_thread_dynamic=1 \ninsmod /lib/modules/7.0.0-48-generic/ubuntu/dkms/zfs/zfs.ko.zst   zfs_txg_timeout=11   zio_taskq_read=\"fixed,1,6 null scale null\" \"zio_taskq_write=batch,30,3 null scale null\" zfs-prefetch-disable=1 zfs_txg_timeout=10 zfs_arc_max=536870912 \n",
+      "stderr": ""
+    },
+    {
+      "name": "effective-root",
+      "user": "root",
+      "argv": ["modprobe", "-D", "zfs"],
+      "exit": 0,
+      "stdout": "insmod /lib/modules/7.0.0-48-generic/ubuntu/dkms/zfs/spl.ko.zst spl_taskq_thread_dynamic=1 \ninsmod /lib/modules/7.0.0-48-generic/ubuntu/dkms/zfs/zfs.ko.zst   zfs_txg_timeout=11   zio_taskq_read=\"fixed,1,6 null scale null\" \"zio_taskq_write=batch,30,3 null scale null\" zfs-prefetch-disable=1 zfs_txg_timeout=10 zfs_arc_max=536870912 \n",
+      "stderr": ""
+    },
+    {
+      "name": "configuration",
+      "user": "alice",
+      "argv": [
+        "sh",
+        "-c",
+        "modprobe -c | grep '^options zfs'; modprobe -c | wc -c"
+      ],
+      "exit": 0,
+      "stdout": "options zfs   zfs_txg_timeout=11   zio_taskq_read=\"fixed,1,6 null scale null\"\noptions zfs \"zio_taskq_write=batch,30,3 null scale null\" zfs-prefetch-disable=1\noptions zfs zfs_txg_timeout=10 zfs_arc_max=536870912\n2656616\n",
+      "stderr": ""
+    }
+  ]
+}

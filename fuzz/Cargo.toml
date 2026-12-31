@@ -14,9 +14,10 @@ cargo-fuzz = true
 [dependencies]
 libfuzzer-sys = "0.4"
 serde_json = "1"
-tokio = { version = "1", features = ["io-util", "macros", "net", "rt", "time"] }
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt", "test-util", "time"] }
 zino-core = { path = "../crates/core" }
 zino-helper = { path = "../crates/helper" }
+zino-system = { path = "../crates/system" }
 
 [profile.release]
 debug = "line-tables-only"
@@ -48,5 +49,11 @@ doc = false
 [[bin]]
 name = "exports"
 path = "fuzz_targets/exports.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "settings"
+path = "fuzz_targets/settings.rs"
 test = false
 doc = false

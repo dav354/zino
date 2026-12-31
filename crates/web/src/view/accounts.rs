@@ -7,10 +7,10 @@ use axum::response::Response;
 use super::field::{Choice, Problem, listed};
 use super::nav::{Branch, State, nav};
 use super::{Frame, Step, page};
-use crate::messages::{Kind, problem};
+use crate::messages::{Kind, Start, problem, reason};
 use crate::workflow::Access;
 use crate::workflow::accounts::Accounts;
-use zino_core::accounts::PeopleAction;
+use zino_core::accounts::{PeopleAction, can_become_root};
 use zino_core::discovery::Discovery;
 use zino_core::reason::Reason;
 use zino_core::share::SmbAccounts;
@@ -39,6 +39,8 @@ struct Person {
 /// Whether someone can sign in over SMB.
 struct Smb {
     state: State,
+    /// Whether it may get a password.
+    password: bool,
     /// Changes besides the password, by their name in the form.
     more: Vec<(&'static str, &'static str)>,
 }
@@ -52,23 +54,26 @@ struct Group {
     listed: Vec<String>,
 }
 
-fn smb(entry: Option<bool>) -> Smb {
-    let (text, class, more) = match entry {
+/// `closed` accounts only lose access (see [`Reason::PasswordSync`]).
+fn smb(entry: Option<bool>, closed: bool) -> Smb {
+    let (text, class, mut more) = match entry {
         Some(true) => (
             "Active",
             "ok",
-            [("disable", "Disable"), ("remove", "Remove")].into(),
+            vec![("disable", "Disable"), ("remove", "Remove")],
         ),
         Some(false) => (
             "Disabled",
             "off",
-            [("enable", "Enable"), ("remove", "Remove")].into(),
+            vec![("enable", "Enable"), ("remove", "Remove")],
         ),
         None => ("No password", "off", Vec::new()),
     };
+    more.retain(|(action, _)| !closed || *action != "enable");
     let text = text.into();
     Smb {
         state: State { text, class },
+        password: !closed,
         more,
     }
 }
@@ -79,16 +84,32 @@ pub(crate) fn accounts(
     frame: Frame<'_>,
     accounts: &Accounts,
     known: Option<Result<SmbAccounts, String>>,
+    synced: bool,
     may_change: Result<(), String>,
+    start: Start,
 ) -> Response {
     let (users, groups) = (&accounts.users, &accounts.groups);
     let people = accounts.people();
     let shared = accounts.shared_groups();
     let mut notes = Vec::new();
     let smb_known = known.and_then(|known| known.map_err(|note| notes.push(note)).ok());
-    if smb_known.as_ref().is_some_and(|known| !known.changes) {
+    if smb_known
+        .as_ref()
+        .is_some_and(|known| !known.changes && !frame.site.viewer)
+    {
         let missing = Access::Refused(Reason::SmbUsersNotGranted);
-        notes.push(problem::access(&missing, Kind::Accounts, ""));
+        notes.push(problem::access(&missing, Kind::Accounts, "", start));
+    }
+    let smb_changes = !frame.site.viewer && smb_known.as_ref().is_some_and(|known| known.changes);
+    let closed = |name: &str| synced && can_become_root(users, groups, name);
+    let mut without = people.clone();
+    without.retain(|name| closed(name));
+    if smb_changes && !without.is_empty() {
+        let why = reason(Reason::PasswordSync, Kind::Accounts).trim_end_matches(" Nothing ran.");
+        notes.push(format!(
+            "Zino neither sets nor enables the SMB password of {}. {why}",
+            without.join(", ")
+        ));
     }
     let changes = may_change.map_err(|note| notes.push(note)).is_ok();
     // Without a helper the reason is the same for both.
@@ -101,7 +122,7 @@ pub(crate) fn accounts(
             groups: of.copied().collect::<Vec<_>>().join(", "),
             smb: smb_known
                 .as_ref()
-                .map(|known| smb(known.entries.get(*name).copied())),
+                .map(|known| smb(known.entries.get(*name).copied(), closed(name))),
         })
     };
     let group = |name: &&str| {
@@ -125,7 +146,7 @@ pub(crate) fn accounts(
         groups: shared.iter().filter_map(group).collect(),
         changes,
         smb: smb_known.is_some(),
-        smb_changes: smb_known.is_some_and(|known| known.changes),
+        smb_changes,
         notes,
         frame,
     };

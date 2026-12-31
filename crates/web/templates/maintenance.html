@@ -6,14 +6,33 @@
 {% else if !outcome.pool.is_empty() %}
 <p>Pool <a href="{{ pool_href }}">{{ outcome.pool }}</a></p>
 {% endif %} {% if let Some(problem) = outcome.problem %}
-<p role="alert" data-reason="{{ outcome.reason }}">{{ problem }}</p>
+<p role="alert" data-reason="{{ outcome.reason }}">
+  {{ crate::view::coded(&problem) }}
+</p>
 {% endif %} {% if outcome.reason == "shared" %}
 <p><a href="/shares" hx-boost="false">Open Shares</a></p>
 {% endif %} {% if let Some(message) = outcome.message %}
-<p>{{ message }}</p>
+<p>{{ crate::view::coded(&message) }}</p>
 {% endif %} {% if let Some(warning) = outcome.warning %}
-<p class="warning" role="note"><strong>Warning:</strong> {{ warning }}</p>
-{% endif %} {% for (file, lines) in outcome.differences %}
+<p class="warning" role="note">
+  <strong>Warning:</strong> {{ crate::view::coded(&warning) }}
+</p>
+{% endif %} {% if !outcome.links.is_empty() %}
+<ul class="links">
+  {% for (label, href) in outcome.links %}
+  <li>
+    <a
+      href="{{ href }}"
+      hx-boost="true"
+      hx-target="#dialog-body"
+      hx-push-url="false"
+      >{{ label }}</a
+    >
+  </li>
+  {% endfor %}
+</ul>
+{% endif %} {% if let Some(runs) = outcome.runs %} {% include "runs.html" %} {%
+endif %} {% for (file, lines) in outcome.differences %}
 <p>Changes of <code>{{ file }}</code>:</p>
 <pre data-difference>{{ lines }}</pre>
 {% endfor %} {% if let Some(command) = outcome.command %}
@@ -24,6 +43,22 @@
 <ul data-state>
   {% for line in outcome.state %}
   <li>{{ line }}</li>
+  {% endfor %}
+</ul>
+{% endif %} {% if !outcome.entries.is_empty() %}
+<h2>Changes in the draft</h2>
+<ul class="entries">
+  {% for entry in outcome.entries %}
+  <li>
+    <span>{{ entry.what }} {{ entry.title }}</span>
+    <form method="post" action="/shares/forget">
+      <input type="hidden" name="kind" value="{{ entry.kind.name() }}" />
+      <input type="hidden" name="name" value="{{ entry.name }}" />
+      <button type="submit" aria-label="Take out: {{ entry.title }}">
+        Take out
+      </button>
+    </form>
+  </li>
   {% endfor %}
 </ul>
 {% endif %} {% if let Some(plan) = outcome.plan %}
@@ -75,7 +110,7 @@
   </p>
 </form>
 {% endif %} {% if outcome.plan.is_some() || outcome.edit.is_some() ||
-created_href.is_some() || outcome.draft || frame.dialog() %}
+created_href.is_some() || outcome.draft || outcome.discard || frame.dialog() %}
 <div class="buttons">
   {% if let Some(edit) = outcome.edit %}
   <form method="get" action="{{ edit.action }}">
@@ -102,12 +137,17 @@ created_href.is_some() || outcome.draft || frame.dialog() %}
   <button type="submit" form="review-draft" class="primary">
     Review changes
   </button>
+  {% else if outcome.discard %}
+  <a class="button" data-close href="{{ back_href }}">Keep</a>
+  <form method="post" action="/shares/discard">
+    <button type="submit" class="danger">Discard</button>
+  </form>
   {% else if frame.dialog() %}
   <a class="button primary" data-close href="{{ back_href }}">Close</a>
   {% endif %}
 </div>
 {% endif %} {% if outcome.draft %}
-<form method="post" action="/shares/review" id="review-draft"></form>
+<form method="post" action="{{ back_href }}/review" id="review-draft"></form>
 {% endif %} {% if let Some(retry) = outcome.retry %}
 <form method="post" action="{{ retry.action }}">
   <input type="hidden" name="op" value="{{ retry.op }}" />

@@ -7,8 +7,8 @@ use axum::http::StatusCode;
 use axum::response::Response;
 use serde::Deserialize;
 
-use super::{Ask, DatasetQuery, form_problem, nfsd, present, saved};
-use crate::view::field::Problem as FormProblem;
+use super::{Ask, DatasetQuery, nfsd, present, saved};
+use crate::preview::Refusal;
 use crate::view::share_forms::{self, ExportForm};
 use crate::view::{Outcome, Step, page};
 use crate::web::auth::WriteSession;
@@ -107,9 +107,9 @@ async fn show_export<R: Runner, V: Verifier>(
     ask: &Ask<'_, R, V>,
     host: &Host,
     offer: &Offer,
-    problem: Option<(StatusCode, FormProblem)>,
+    refusal: Option<Refusal>,
 ) -> Response {
-    ask.form(problem, |found, frame, status, problem| {
+    ask.form(refusal, |found, frame, status, problem| {
         let below = host.below(&offer.export.path);
         let foreign = host.foreign_export(&offer.export.path);
         let form = ExportForm::new(ask.dataset, offer, &below, foreign, problem);
@@ -130,8 +130,8 @@ pub(in crate::web) async fn save_export<R: Runner, V: Verifier>(
     let (path, _) = ask.planned(host.mounted(&form.dataset)).await?;
     let offer = form.offer(&path);
     match flow::save(&app.draft, &host, &path, Some(offer.clone())) {
-        Ok(()) => Ok(saved(&app, session.shape).await),
-        Err(why) => Ok(show_export(&ask, &host, &offer, Some(form_problem(why))).await),
+        Ok(()) => Ok(saved(&app, &session.visit).await),
+        Err(why) => Ok(show_export(&ask, &host, &offer, Some(why)).await),
     }
 }
 
@@ -172,7 +172,7 @@ pub(in crate::web) async fn remove<R: Runner, V: Verifier>(
     let host = ask.planned(Host::read(&app.runner).await).await?;
     ask.planned(flow::save(&app.draft, &host, &form.path, None))
         .await?;
-    Ok(saved(&app, session.shape).await)
+    Ok(saved(&app, &session.visit).await)
 }
 
 /// Review a restart of the NFS server. No change to an export brings one along.

@@ -1,0 +1,15 @@
+# Options of the services, read at their start: systemctl restart zino zino-helper
+# Quote a name with a space. `zino --help` lists all options.
+
+# SERVE_OPTIONS=--origin https://nas.example.org
+SERVE_OPTIONS=
+
+# What Zino may change besides starting scrub and TRIM.
+# HELPER_OPTIONS=--datasets tank/media --datasets "backup/my data" --shares --smb-users
+# --restore, right after the datasets, copies files back from their snapshots. It is off by
+# default, because it reads and writes in every directory of these datasets as root.
+# --schedules, after everything about datasets, changes when each pool is scrubbed and trimmed
+# and when its disks test themselves.
+# --module-parameters, after all others, changes the parameters of the ZFS module. A wrong one can
+# keep the host from starting.
+HELPER_OPTIONS=

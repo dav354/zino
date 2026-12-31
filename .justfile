@@ -1,10 +1,19 @@
 set default-list
+set script-interpreter := ['bash', '-euo', 'pipefail']
+
+[doc('Test suites')]
+mod test 'just/test.just'
+
+[doc('Lasting test machine to try Zino by hand')]
+mod vm 'just/vm.just'
 
 [doc('Format and lint everything')]
+[group('develop')]
 fmt:
     treefmt
 
 [doc('Check formatting, Rust, fixtures, OpenSpec changes, dependency rules and vendored files')]
+[group('develop')]
 check:
     nix flake check
     openspec validate --all --strict --no-interactive
@@ -17,38 +26,20 @@ check:
     cd crates/web/static/vendor && sha256sum --check --quiet SHA256SUMS
 
 [doc('Print the licence texts of what the binary contains')]
-notices:
-    @python3 .github/notices.py
+[group('release')]
+@notices:
+    python3 .github/notices.py
 
 [doc('Check dependencies for known vulnerabilities; downloads the RustSec database')]
+[group('release')]
 audit:
     cargo deny --locked check advisories
 
-[doc('Line coverage of the workspace tests')]
-cov:
-    cargo llvm-cov --locked --workspace --summary-only
-
-[doc('Mutation testing of plan and helper checks; pass extra cargo-mutants options')]
-mutants *args:
-    RUSTFLAGS='-Clink-arg=-fuse-ld=mold' CARGO_PROFILE_DEV_DEBUG=0 cargo mutants --test-tool nextest --package zino-core --package zino-helper --test-workspace true --file 'crates/core/src/change/**' --file 'crates/helper/src/**' {{ args }}
-
-[doc('Fuzz the helper protocol and the native output parsers, each target for this many seconds')]
-fuzz seconds='60':
-    python3 fuzz/seeds.py
-    for target in $(cargo fuzz list); do cargo fuzz run --sanitizer none $target -- -max_total_time={{ seconds }} -timeout=5 || exit 1; done
-
-[doc('Browser tests on an invented NAS; pass extra Playwright options; needs the lab shell')]
-browser *args:
-    cargo build --locked --example nas
-    playwright test --config tests/e2e/playwright.config.js {{ args }}
-
-[doc('Browser tests in Firefox, without comparing images; needs the lab shell')]
-firefox: (browser "--project=firefox")
-
-[doc('Set the next version and write its changelog, to review and commit; the first version must be named')]
+[arg('version', help='only the first version must be named')]
+[doc('Set the next version and write its changelog, to review and commit')]
+[group('release')]
+[script]
 release version='':
-    #!/usr/bin/env bash
-    set -euo pipefail
     git diff --quiet HEAD || { echo "Commit or stash your changes first." >&2; exit 1; }
     version='{{ version }}'
     if [[ -z $version ]]; then

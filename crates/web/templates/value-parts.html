@@ -1,0 +1,33 @@
+<span>{{ value.shown }}</span> {% if let Some(drafted) = value.drafted %}
+<strong>→ {{ drafted }}</strong>
+<form method="post" action="{{ value.place.remove }}">
+  <input type="hidden" name="name" value="{{ value.name }}" />
+  {% if value.arc %}<input type="hidden" name="arc" value="on" />{% endif %}
+  <button
+    type="submit"
+    aria-label="Take {{ value.label }} out of the draft"
+    title="Take out of the draft"
+  >
+    ×
+  </button>
+</form>
+{% endif %} {% if let Some(field) = value.field %}
+<form method="post" action="{{ value.place.change }}" class="field">
+  <label
+    ><span class="visually-hidden">{{ value.label }}</span> {% include
+    "setting-field.html" %}</label
+  >
+  <div>
+    {% if let Some(problem) = field.problem %}
+    <p role="alert" id="{{ value.id }}-error" data-reason="{{ problem.code }}">
+      {{ crate::view::coded(&problem.text) }}
+    </p>
+    {% endif %}
+    <p id="{{ value.id }}-hint">{{ crate::view::coded(&field.hint) }}</p>
+    <button type="submit">Save in the draft</button>
+    {% if field.reset %}
+    <button type="submit" name="reset" value="on">Reset</button>
+    {% endif %}
+  </div>
+</form>
+{% endif %}

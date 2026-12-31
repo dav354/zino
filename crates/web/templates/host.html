@@ -1,0 +1,71 @@
+{% extends "layout.html" %} {% block main %}
+<div class="head">
+  <h1>Host</h1>
+  {% include "seen.html" %}
+</div>
+{% for note in notes %}
+<p role="alert">{{ crate::view::coded(&note) }}</p>
+{% endfor %} {% if !limits.is_empty() %}
+<h2>ARC limits</h2>
+<table data-sortable data-section="arc">
+  <thead>
+    <tr>
+      <th>Limit</th>
+      <th class="num">In use</th>
+      <th>Parameter</th>
+      <th>Running value</th>
+      <th>Saved value</th>
+      <th>Set by</th>
+      {% if denied.is_none() %}
+      <th data-unsorted><span class="visually-hidden">Actions</span></th>
+      {% endif %}
+    </tr>
+  </thead>
+  <tbody>
+    {% for limit in limits %} {% let row = &limit.row %} {% let value =
+    &row.value %}
+    <tr data-parameter="{{ row.name }}">
+      <td>{{ limit.label }}</td>
+      <td class="num">
+        {{ limit.size }} {% if let Some(share) = limit.share %}<span
+          class="muted"
+          >{{ share }}</span
+        >{% endif %}
+      </td>
+      <td>{{ row.name }}</td>
+      {% include "parameter.html" %} {% if denied.is_none() %} {% include
+      "edit.html" %} {% endif %}
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endif %} {% if !rows.is_empty() || !favorites.is_empty() %}
+<form method="get" action="/host" role="search" class="search">
+  <label
+    ><span>Search</span>
+    <input
+      type="search"
+      id="parameter-search"
+      name="search"
+      value="{{ search }}"
+      autocomplete="off"
+      spellcheck="false"
+      data-search="parameters"
+  /></label>
+  <noscript><button type="submit">Search</button></noscript>
+  <output class="muted">{{ count }}</output>
+</form>
+{% endif %} {% if !favorites.is_empty() %}
+<h2>Favorites</h2>
+{% let (section, list) = ("favorites", &favorites) %} {% include
+"parameters-table.html" %} {% endif %} {% if !rows.is_empty() %}
+<h2>Module parameters</h2>
+
+{% if let Some(denied) = denied %}
+<p class="hint">{{ crate::view::coded(&denied) }}</p>
+{% else %}
+<p class="warning" role="note">
+  <strong>Warning:</strong> {{ crate::view::coded(&risk) }}
+</p>
+{% endif %} {% let (section, list) = ("parameters", &rows) %} {% include
+"parameters-table.html" %} {% endif %} {% endblock %}

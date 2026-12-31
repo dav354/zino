@@ -119,3 +119,21 @@ async fn stopping_closes_idle_connections_and_the_port() {
     client.read_to_end(&mut rest).await.unwrap();
     assert!(TcpStream::connect(address).await.is_err());
 }
+
+#[tokio::test]
+async fn a_client_accepted_just_before_the_stop_is_answered() {
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let address = start(async move {
+        let _ = stopped.await;
+    })
+    .await;
+    let mut client = TcpStream::connect(address).await.unwrap();
+    // Let the server accept it.
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    stop.send(()).unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    client.write_all(REQUEST).await.unwrap();
+    let mut reply = Vec::new();
+    client.read_to_end(&mut reply).await.unwrap();
+    assert!(reply.ends_with(b"hello"));
+}

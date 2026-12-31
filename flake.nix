@@ -119,7 +119,14 @@
           FONTCONFIG_FILE = pkgs.makeFontsConf {
             fontDirectories = [pkgs.dejavu_fonts];
             impureFontDirectories = [];
-            includes = ["${pkgs.fontconfig.out}/etc/fonts/conf.d"];
+            includes = [
+              # Without the file that reads the settings of the user.
+              (pkgs.runCommand "fonts-conf.d" {} ''
+                mkdir $out
+                cp ${pkgs.fontconfig.out}/etc/fonts/conf.d/*.conf $out
+                rm $out/50-user.conf
+              '')
+            ];
           };
           # Accessibility rules that the browser tests run inside each page (MPL-2.0).
           ZINO_AXE = "${pkgs.fetchzip {

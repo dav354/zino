@@ -3,10 +3,14 @@
 pub mod exports;
 pub mod helper;
 pub mod lab;
+pub mod module;
 pub mod nas;
 pub mod people;
 pub mod router;
 pub mod samba;
+pub mod selftests;
+pub mod snapshots;
+pub mod timers;
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Mutex;
@@ -74,6 +78,8 @@ pub struct Recorder {
     /// Queries that end only with their time limit, as with a disk that does not answer.
     pub hanging: Mutex<Vec<Query>>,
     calls: Mutex<Vec<Query>>,
+    /// The dataset that this host runs from.
+    pub root: Option<String>,
 }
 
 impl Recorder {
@@ -83,6 +89,7 @@ impl Recorder {
             later: Mutex::new(HashMap::new()),
             hanging: Mutex::new(Vec::new()),
             calls: Mutex::new(Vec::new()),
+            root: None,
         }
     }
 
@@ -160,10 +167,16 @@ impl Runner for Recorder {
         };
         let found = scripted(&query).or_else(|| match &query {
             Query::Dataset(name) => Some(only(scripted(&Query::DatasetList)?, name)),
-            Query::SettableOf(name) => Some(only(scripted(&Query::Settable)?, name)),
+            Query::SettableOf(name) | Query::AllProperties(name) => {
+                Some(only(scripted(&Query::Settable)?, name))
+            }
             _ => None,
         });
         found.unwrap_or(missing)
+    }
+
+    fn root_dataset(&self) -> Option<String> {
+        self.root.clone()
     }
 
     /// No NFS server, so nothing in its files.

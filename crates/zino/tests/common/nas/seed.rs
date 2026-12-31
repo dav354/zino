@@ -66,7 +66,11 @@ pub(super) fn seed(state: &mut State) {
     for (name, gib) in MEDIA {
         state.add(format!("demo-media/{name}"), gib * GIB);
     }
-    state.add("demo-backup", GIB).mountpoint = Some("none".into());
+    let backup = state.add("demo-backup", GIB);
+    backup.mountpoint = Some("none".into());
+    // Its own timer scrubs it.
+    let left = ("org.debian:periodic-scrub".into(), "disable".into());
+    backup.other.extend([left]);
     for (name, gib) in BACKUP {
         state.add(format!("demo-backup/{name}"), gib * GIB);
     }

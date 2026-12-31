@@ -137,11 +137,7 @@ async fn the_nfs_server_restarts_only_as_reviewed() {
     let root = host(&[(EXPORTS, "/opt 10.1.0.1(ro)\n"), (OWN_EXPORTS, &own)]);
     let inspect = |root: &Fake| NfsRestart::inspect(&root.exports.lock().unwrap().files);
     let quiet = inspect(&root).unwrap().unwrap();
-    let nothing = NfsRestart {
-        activated: Vec::new(),
-        ended: Vec::new(),
-    };
-    assert_eq!(quiet, nothing);
+    assert!(quiet.activated.is_empty() && quiet.ended.is_empty());
     // It loads every file, those of Zino as well.
     let by_hand = "/tmp\t10.1.0.2(rw)\n";
     root.exports.lock().unwrap().files.active = Ok(by_hand.into());
@@ -149,11 +145,11 @@ async fn the_nfs_server_restarts_only_as_reviewed() {
     assert_eq!(
         plan.activated,
         [
-            "/opt for 10.1.0.1, from /etc/exports".to_owned(),
-            format!("{PHOTOS} for 10.20.0.5, from {OWN_EXPORTS}"),
+            "/opt for 10.1.0.1 (ro), from /etc/exports".to_owned(),
+            format!("{PHOTOS} for 10.20.0.5 (ro,mountpoint), from {OWN_EXPORTS}"),
         ]
     );
-    assert_eq!(plan.ended, ["/tmp for 10.1.0.2"]);
+    assert_eq!(plan.ended, ["/tmp for 10.1.0.2 (rw)"]);
 
     let op = || ShareOp::RestartNfs(plan.clone());
     let without = granted(Some(&media()));
@@ -183,7 +179,7 @@ async fn the_nfs_server_restarts_only_as_reviewed() {
     assert!(root.exports.lock().unwrap().active().contains(PHOTOS));
 
     // The command fails, or reports success although the server is gone.
-    let again = ShareOp::RestartNfs(nothing);
+    let again = ShareOp::RestartNfs(inspect(&root).unwrap().unwrap());
     root.exports.lock().unwrap().loads = 0;
     let answer = send(&root, &grants(), false, again.clone()).await;
     assert_eq!(answer.reason, Some(Reason::CommandFailed));
@@ -191,6 +187,30 @@ async fn the_nfs_server_restarts_only_as_reviewed() {
     root.exports.lock().unwrap().returns = false;
     let answer = send(&root, &grants(), false, again).await;
     assert_eq!(answer.reason, Some(Reason::Unverified));
+}
+
+#[tokio::test]
+async fn an_option_change_invalidates_both_ways_to_reload_exports() {
+    let root = host(&[(EXPORTS, "/opt client(ro,no_root_squash)\n")]);
+    root.exports.lock().unwrap().files.active = Ok(String::new());
+    let restart = NfsRestart::inspect(&root.exports.lock().unwrap().files)
+        .unwrap()
+        .unwrap();
+    let exports = plan(&root, &[(MEDIA, Some(export(MEDIA, "*", false)))]);
+    assert_eq!(
+        restart.activated,
+        ["/opt for client (ro,no_root_squash), from /etc/exports"]
+    );
+    // Even an option outside the review summary must invalidate the plan.
+    root.exports.lock().unwrap().files.exports.as_mut().unwrap()[0].1 =
+        "/opt client(ro,no_root_squash,insecure)\n".into();
+    for op in [ShareOp::RestartNfs(restart), ShareOp::Exports(exports)] {
+        assert_eq!(
+            send(&root, &grants(), false, op).await.reason,
+            Some(Reason::Stale)
+        );
+    }
+    assert!(root.commands().is_empty());
 }
 
 #[tokio::test]
@@ -239,10 +259,7 @@ async fn shares_need_their_own_grant_and_a_dataset_inside_it() {
     let scope = send(&root, &without, false, ShareOp::Scope).await;
     assert_eq!(scope.reason, Some(Reason::SharesNotGranted));
     let scope = send(&root, &grants(), false, ShareOp::Scope).await;
-    assert_eq!(
-        (scope.reason, scope.payload),
-        (None, Payload::Scope(vec![media()]))
-    );
+    assert_eq!((scope.reason, scope.payload), (None, usable(&[media()])));
 }
 
 #[tokio::test]

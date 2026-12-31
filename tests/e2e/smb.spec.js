@@ -22,9 +22,11 @@ const rights = ({ alice, bob }) => [
   bob.write,
 ];
 
-async function save(page, access) {
+async function save(page, access, grant = false) {
   for (const [name, right] of Object.entries(access))
     await page.locator(`[name="access:${name}"]`).selectOption(right);
+  await expect(page.locator('[name="grant"]')).toBeChecked();
+  await page.locator('[name="grant"]').setChecked(grant);
   await button(page, "Save in the draft").click();
   // The whole page, so that a refusal shows its reason.
   await expect(main(page)).toContainText("Saved in the draft");
@@ -154,7 +156,7 @@ test("each account gets exactly what the review said", async ({ browser }) => {
   // Samba has to read the file first, and from the right place.
   await page.goto(form);
   await expect(page.getByRole("alert")).toContainText(
-    "echo 'include = /etc/samba/zino.conf' | sudo tee -a /etc/samba/smb.conf",
+    "echo 'include = /etc/samba/zino.conf' >> /etc/samba/smb.conf",
   );
   step("include-early");
   // Samba refuses the share after the filesystem and its permissions are there.
@@ -231,10 +233,10 @@ test("each account gets exactly what the review said", async ({ browser }) => {
   await applyToExisting(page, photos);
   await options(page);
 
-  await person(page, "Create account…", (form) =>
+  await person(page, "Create account", (form) =>
     form.locator('[name="name"]').fill("carol"),
   );
-  await person(page, "Create group…", (form) =>
+  await person(page, "Create group", (form) =>
     form.locator('[name="name"]').fill("team"),
   );
   await person(page, "Add a member to team", (form) =>
@@ -247,6 +249,18 @@ test("each account gets exactly what the review said", async ({ browser }) => {
     shell: "/usr/sbin/nologin",
     home: false,
     groups: ["carol", "team"],
+  });
+  // With her SMB password anyone could set the Linux password of a member of sudo.
+  step("sudo");
+  await page.goto("/accounts");
+  await expect(main(page)).toContainText(/the SMB password of [^.]*carol\./);
+  await expect(main(page)).toContainText("unix password sync = no");
+  await expect(button(page, "Set SMB password of carol")).toHaveCount(0);
+  await expect(button(page, "Set SMB password of bob")).toHaveCount(1);
+  step("no-sync");
+  await account(page, "carol", "Set SMB password of carol", async () => {
+    await page.locator('[name="passphrase"]').fill(word);
+    await page.locator('[name="repeat_passphrase"]').fill(word);
   });
 
   await page.goto(`${form}&share=photos`);
@@ -303,6 +317,31 @@ test("each account gets exactly what the review said", async ({ browser }) => {
   );
   await page.goto("/shares");
   await button(page, "Remove SMB share inbox").click();
+  await button(page, "Review changes").click();
+  await apply(page);
+
+  // The share brings the permission along that alice lacks, but only for the directory.
+  step("given");
+  await page.goto("/shares/smb?dataset=tank/media/given");
+  await save(page, { alice: "write" }, true);
+  await review(page);
+  await expect(page.locator("[data-command]")).toContainText(
+    "setfacl --set u::rwx,u:",
+  );
+  await expect(main(page)).toContainText(
+    "Files that are there keep their permissions.",
+  );
+  await expect(main(page)).not.toContainText("do not allow it");
+  await apply(page);
+  await expect(main(page)).not.toContainText("Warning:");
+  expect(step("give").cli).toEqual({
+    reads: true,
+    writes: true,
+    overwrites: false,
+    mode: "0o644",
+  });
+  await page.goto("/shares");
+  await button(page, "Remove SMB share given").click();
   await button(page, "Review changes").click();
   await apply(page);
 

@@ -562,7 +562,7 @@ fn write_preview(out: &mut impl Write, preview: &Preview, grant: &str) -> io::Re
     writeln!(out, "{}", clean(&preview.heading))?;
     write_lines(out, preview.state_title, &preview.state)?;
     writeln!(out, "\n{}", clean(&preview.message))?;
-    if let Some(warning) = preview.warning {
+    if let Some(warning) = &preview.warning {
         writeln!(out, "\nWarning: {warning}")?;
     }
     if let Some(command) = &preview.command {

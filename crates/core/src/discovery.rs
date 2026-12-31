@@ -305,6 +305,14 @@ impl Vdev {
         }
     }
 
+    /// The decimal GUID and the device node of each disk below this device that ZFS has open.
+    pub fn open_disks(&self) -> Vec<(String, String)> {
+        let below = self.vdevs.values().flat_map(Self::open_disks);
+        let own = self.open_path().filter(|_| self.vdev_type == "disk");
+        let own = own.map(|path| (self.guid.to_string(), path.to_owned()));
+        own.into_iter().chain(below).collect()
+    }
+
     /// The disk below this device with the decimal `guid`.
     pub fn member(&self, guid: &str) -> Option<&Self> {
         if self.vdev_type == "disk" && self.guid.to_string() == guid {

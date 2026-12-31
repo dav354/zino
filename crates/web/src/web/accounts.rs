@@ -3,15 +3,14 @@
 use std::sync::Arc;
 
 use axum::extract::State;
-use axum::http::StatusCode;
 use axum::response::Response;
 use serde::Deserialize;
 
 use super::auth::WriteSession;
 use super::shares::present;
-use super::{App, ValidForm, Verifier, problem_status};
+use super::{App, ValidForm, Verifier, Visit};
 use crate::messages::{Kind, problem};
-use crate::view::field::Problem as FormProblem;
+use crate::preview::Refusal;
 use crate::view::{self, Frame, Outcome, Step};
 use crate::workflow::Problem;
 use crate::workflow::accounts::{self as flow, Accounts};
@@ -22,21 +21,33 @@ use zino_core::query::Runner;
 use zino_core::share::AccountAction;
 
 impl<R: Runner, V: Verifier> App<R, V> {
-    pub(super) async fn accounts(&self, found: &Discovery, frame: Frame<'_>) -> Response {
+    pub(super) async fn accounts(
+        &self,
+        visit: &Visit,
+        found: &Discovery,
+        frame: Frame<'_>,
+    ) -> Response {
         let socket = self.socket();
         let known = async {
             let known = flow::accounts(socket).await;
-            let known = known.map_err(|denied| problem::access(&denied, Kind::Accounts, ""));
+            let known =
+                known.map_err(|denied| problem::access(&denied, Kind::Accounts, "", self.start()));
             found.servers.smb.then_some(known)
         };
-        let (accounts, known, may_change) = futures_util::future::join3(
+        let (accounts, known, may_change, synced) = futures_util::future::join4(
             Accounts::read(&self.runner),
             known,
             flow::may_change_people(socket),
+            flow::password_sync(&self.runner),
         )
         .await;
-        let may_change = may_change.map_err(|denied| problem::access(&denied, Kind::People, ""));
-        view::accounts::accounts(found, frame, &accounts, known, may_change)
+        let may_change = match visit.may_change() {
+            Ok(()) => may_change
+                .map_err(|denied| problem::access(&denied, Kind::People, "", self.start())),
+            Err(note) => Err(note),
+        };
+        let start = self.start();
+        view::accounts::accounts(found, frame, &accounts, known, synced, may_change, start)
     }
 }
 
@@ -68,7 +79,7 @@ async fn refuse<R: Runner, V: Verifier>(
 ) -> Response {
     let heading = view::accounts::heading(form.action, form.group.as_deref());
     let outcome = Outcome::accounts(heading);
-    app.refuse(session.shape, outcome, problem, Kind::People, "")
+    app.refuse(&session.visit, outcome, problem, Kind::People, "")
         .await
 }
 
@@ -76,22 +87,21 @@ async fn show<R: Runner, V: Verifier>(
     app: &Arc<App<R, V>>,
     session: &WriteSession,
     form: &PeopleForm,
-    problem: Option<&Problem>,
+    refusal: Option<Refusal>,
 ) -> Response {
-    let (found, panel) = app.around(session.shape).await;
-    let site = app.site(session.shape);
     let group = form.group.as_deref();
     let title = view::accounts::heading(form.action, group);
-    let frame = Frame::new(&found, site, "/accounts".into(), title, panel);
     let accounts = Accounts::read(&app.runner).await;
-    let status = problem.map_or(StatusCode::OK, problem_status);
-    let problem = problem.map(|problem| FormProblem {
-        // The form itself is the plan here.
-        text: problem::text(problem, Kind::People, "").replace(" Nothing was planned.", ""),
-        code: problem::code(problem),
-    });
     let wanted = (form.action, form.name.as_str(), group);
-    view::accounts::person(&found, frame, status, &accounts, wanted, problem)
+    app.form(
+        &session.visit,
+        ("/accounts", &title),
+        refusal,
+        |found, frame, status, problem| {
+            view::accounts::person(found, frame, status, &accounts, wanted, problem)
+        },
+    )
+    .await
 }
 
 pub(super) async fn preview<R: Runner, V: Verifier>(
@@ -104,8 +114,8 @@ pub(super) async fn preview<R: Runner, V: Verifier>(
     let plan = match planned {
         Ok(plan) => plan,
         // Leaving a group has no form.
-        Err(problem @ Problem::Planning(_)) if form.action != PeopleAction::Leave => {
-            return show(&app, &session, &form, Some(&problem)).await;
+        Err(Problem::Planning(refusal)) if form.action != PeopleAction::Leave => {
+            return show(&app, &session, &form, Some(refusal)).await;
         }
         Err(problem) => return refuse(&app, &session, &form, &problem).await,
     };
@@ -156,7 +166,7 @@ pub(super) async fn preview_account<R: Runner, V: Verifier>(
         Ok(planned) => planned,
         Err(problem) => {
             return app
-                .refuse(session.shape, outcome, &problem, Kind::Accounts, "")
+                .refuse(&session.visit, outcome, &problem, Kind::Accounts, "")
                 .await;
         }
     };

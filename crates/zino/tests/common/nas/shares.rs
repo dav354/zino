@@ -42,6 +42,7 @@ kim:x:1001:1001::/home/kim:/bin/bash
 
 pub(super) const GROUPS: &str = "\
 root:x:0:
+sudo:x:27:
 alex:x:1000:
 kim:x:1001:
 family:x:1100:alex,kim

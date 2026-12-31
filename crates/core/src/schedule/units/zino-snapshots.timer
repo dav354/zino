@@ -1,0 +1,12 @@
+# Written by Zino. It does not touch this file after a change by hand.
+[Unit]
+Description=Take and delete snapshots by the policies of Zino
+Documentation=man:sanoid(8)
+
+[Timer]
+# Five minutes after the packaged timer of sanoid: in the same second both would choose one name.
+OnCalendar=*:5/15
+Persistent=true
+
+[Install]
+WantedBy=timers.target

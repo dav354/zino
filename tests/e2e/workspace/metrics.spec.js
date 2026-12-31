@@ -42,7 +42,13 @@ test("the dashboard shows the host load from one stream", async ({ page }) => {
     /^[23]\.\d MiB\/s$/,
   ]);
   // Each device has one color, so its second series runs downwards.
-  await expect(axis("Network")).toHaveText(["64 MiB/s", "0", "64 MiB/s"]);
+  await expect(axis("Network")).toHaveText([
+    "64 MiB/s",
+    "32 MiB/s",
+    "0",
+    "32 MiB/s",
+    "64 MiB/s",
+  ]);
   const unfold = load.getByRole("button", { name: /^\d+ disks$/ });
   await unfold.click();
   await expect(load.locator(".chart svg")).toHaveCount(4);
@@ -78,14 +84,21 @@ test("one range and one crosshair serve every chart", async ({ page }) => {
   await page.goto(photosPath);
   await page.getByRole("link", { name: "Dashboard" }).click();
   const load = page.getByRole("region", { name: "Host load" });
-  const stamps = load.locator(".legend > .muted");
-  await expect(stamps).toHaveText(["", "", "", ""]);
+  const readings = load.locator(".cursor text");
+  await expect(load.locator(".chart svg")).toHaveCount(4);
+  await expect(readings).toHaveCount(0);
   const plot = load.locator('[data-chart="Memory"] .chart');
   await plot.hover();
-  await expect(stamps.first()).toHaveText(/^\d\d:\d\d$/);
-  expect(new Set(await stamps.allTextContents()).size).toBe(1);
+  await expect(readings).toHaveText([
+    /^\d\d:\d\d · Busy /,
+    /^\d\d:\d\d · ARC .+ · Other /,
+    /^\d\d:\d\d · Read .+ · Write /,
+    /^\d\d:\d\d · Receive .+ · Send /,
+  ]);
+  const times = await readings.allTextContents();
+  expect(new Set(times.map((text) => text.slice(0, 5))).size).toBe(1);
   await page.mouse.move(0, 0);
-  await expect(stamps.first()).toHaveText("");
+  await expect(readings).toHaveCount(0);
   await load.getByRole("button", { name: "Week" }).press("Enter");
   await expect.poll(() => asked.at(-1)).toBe("week");
   await page.reload();
@@ -188,6 +201,60 @@ test("a gap in the history is neither zero nor a line", async ({ page }) => {
   await expect(page.locator("[data-metrics-status]")).toHaveText("");
 });
 
+test("the time before the first reading is not drawn as zero", async ({
+  page,
+}) => {
+  const values = Array(120).fill(null).fill(20, 60);
+  const end = 1797000000;
+  const history = {
+    step_seconds: 30,
+    end,
+    since: end - 59 * 30,
+    series: { cpu: { average: values, peak: values, mean: 20 } },
+  };
+  await page.route("**/api/v1/metrics/history/*", (route) =>
+    route.fulfill({ json: history }),
+  );
+  await page.goto("/");
+  const cpu = page.locator('[data-chart="CPU"]');
+  await expect(cpu).toContainText("Not measured");
+  const right = (part) =>
+    cpu.locator(part).evaluate((e) => {
+      const { x, width } = e.getBBox();
+      return [x, x + width];
+    });
+  const [, covered] = await right("rect");
+  const [begin] = await right("path.average");
+  expect(covered).toBeCloseTo(begin, 0);
+  history.since = end - 30 * 86400;
+  await page.reload();
+  await expect(cpu.locator("svg")).toBeVisible();
+  await expect(cpu.locator("rect")).toHaveCount(0);
+});
+
+test("the charts fill the window without hiding anything", async ({ page }) => {
+  const heights = async (width, height) => {
+    await page.setViewportSize({ width, height });
+    await expect(page.locator("main tr[data-pool]").last()).toBeVisible();
+    return page
+      .locator(".chart")
+      .evaluateAll((all) => all.map((chart) => chart.clientHeight));
+  };
+  await page.goto("/");
+  await expect(page.locator(".chart svg")).toHaveCount(4);
+  const free = () =>
+    page.locator("main").evaluate((e) => e.scrollHeight - e.clientHeight);
+  const [low] = await heights(1634, 600);
+  expect(await free()).toBeGreaterThan(0);
+  const [high] = await heights(1634, 1400);
+  expect(await free()).toBe(0);
+  expect(high).toBeGreaterThan(low + 50);
+  // Shrinking works as well, and a very tall window does not stretch them further.
+  expect((await heights(1634, 600))[0]).toBe(low);
+  expect((await heights(1634, 3000))[0]).toBeLessThan(400);
+  expect((await heights(1100, 971)).at(-1)).toBe(low);
+});
+
 test("the axis of rates follows the largest value shown", async ({ page }) => {
   const steady = (value) => {
     const values = Array(120).fill(value);
@@ -227,17 +294,35 @@ test("the axis of rates follows the largest value shown", async ({ page }) => {
   await load.getByRole("button", { name: /^\d+ interfaces?$/ }).click();
   await expect(axis("Network").first()).toHaveText("512 MiB/s");
   await load.locator('[data-device="eth0"]').getByRole("button").click();
-  await expect(axis("Network")).toHaveText(["4 KiB/s", "0", "4 KiB/s"]);
+  await expect(axis("Network")).toHaveText([
+    "4 KiB/s",
+    "2 KiB/s",
+    "0",
+    "2 KiB/s",
+    "4 KiB/s",
+  ]);
 });
 
 test("the dashboard names what needs attention", async ({ page }) => {
   await page.goto("/");
-  const problems = page.locator("[data-problem]");
-  await expect(problems).toHaveCount(1);
-  await expect(problems).toContainText("demo-backup is DEGRADED");
-  await expect(problems).toContainText("sdf is FAULTED");
-  await expect(problems).toContainText("mirror-0 has no redundancy left");
-  await problems.getByRole("link", { name: "Open pool" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Needs attention" }),
+  ).toBeVisible();
+  const problem = (text) =>
+    page.locator("[data-problem]").filter({ hasText: text });
+  const pool = problem("demo-backup is DEGRADED");
+  await expect(pool).toContainText("sdf is FAULTED");
+  await expect(pool).toContainText("mirror-0 has no redundancy left");
+  // The first page asks the disks and shows their answer without a reload.
+  const disk = problem("sda in demo-media has SMART findings");
+  await expect(disk).toContainText("Check the backups and plan to replace it.");
+  const cell = page.locator('[data-pool="demo-media"] [data-field="disks"]');
+  await expect(cell).toContainText("7 online, 1 with SMART findings");
+  await disk.getByRole("link", { name: "Open disk" }).click();
+  await expect(page).toHaveURL("/pools/demo-media/disks/3001");
+  await expect(page.locator("main")).toContainText("Plan a replacement.");
+  await page.goto("/");
+  await pool.getByRole("link", { name: "Open pool" }).click();
   await expect(page).toHaveURL(/\/pools\/demo-backup$/);
 });
 
@@ -341,7 +426,10 @@ test("temperatures follow without a reload", async ({ page }) => {
     asked++;
     await gate;
     await route.fulfill({
-      json: { celsius: { "demo-media": { 3001: 38, 3003: 44 } } },
+      json: {
+        celsius: { "demo-media": { 3001: 38, 3003: 44 } },
+        findings: { "demo-media": [] },
+      },
     });
   });
   // As on the first visit, when the server knows none yet.
@@ -363,4 +451,36 @@ test("temperatures follow without a reload", async ({ page }) => {
   );
   await expect(page.locator('[data-celsius="demo-media/3002"]')).toHaveText("");
   expect(asked).toBe(1);
+});
+
+test("the heading of the load keeps to one line where it fits", async ({
+  page,
+}) => {
+  const heading = page.locator("[data-metrics] .heading");
+  const space = () =>
+    heading.evaluate((box) => {
+      const outer = box.getBoundingClientRect();
+      const text = document.createRange();
+      text.selectNodeContents(box.querySelector("h2"));
+      return {
+        height: outer.height,
+        above: text.getBoundingClientRect().top - outer.top,
+        below:
+          outer.bottom - box.lastElementChild.getBoundingClientRect().bottom,
+      };
+    });
+  await page.goto("/pools/demo-media");
+  await expect(page.locator("[data-metrics-status]")).toHaveText(/^Measured/);
+  await page.setViewportSize({ width: 1634, height: 900 });
+  const one = await space();
+  expect(one.height).toBe(28);
+  for (const width of [1100, 1180, 1280]) {
+    await page.setViewportSize({ width, height: 900 });
+    expect(await space(), `${width}`).toEqual(one);
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
+  const two = await space();
+  expect(two.height).toBeGreaterThan(one.height);
+  expect(two.above).toBeCloseTo(one.above);
+  expect(two.below).toBeCloseTo(one.below);
 });

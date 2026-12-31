@@ -8,7 +8,7 @@
 
 ## Decision
 
-Write [one module](../../crates/web/src/pam.rs) that declares the five Linux-PAM symbols and links `libpam`. Expose one safe function that takes the service, user name and password and returns success or a denial kind. No new crates.
+Write [one module](../../crates/system/src/pam.rs) that declares the Linux-PAM symbols it needs and links `libpam`. Expose one safe function that takes the user name and password and returns success or a denial kind. `pam_set_item` switches off PAM's random delay after a failure, which would tell a wrong password from an expired account; Zino waits itself. No new crates.
 
 - Keep every `unsafe` block in that module with a comment on the invariant it relies on. Answer only `PAM_PROMPT_ECHO_OFF`; fail the conversation on any other prompt type or a second password prompt. Allocate replies with `calloc` as PAM requires and never free memory PAM owns.
 - Copy the password into a buffer that is zeroed after `pam_end`, including on error paths.

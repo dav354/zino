@@ -35,6 +35,9 @@ pub enum FileAction {
 pub struct FileWork {
     pub dataset: Target,
     pub action: FileAction,
+    /// The reviewed record size of the original, in bytes, for a copy only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copy_from: Option<u64>,
     /// Whether a rewrite keeps the birth times of blocks.
     pub physical: bool,
 }
@@ -49,6 +52,7 @@ pub struct PlannedFiles {
 pub enum FilesBlocked {
     Read(&'static str, ReadError),
     Missing,
+    Unmounted,
     /// The state does not allow it, for this reason.
     State(&'static str),
 }
@@ -99,6 +103,17 @@ pub fn rewrite_args(physical: bool, at: &str) -> Vec<&str> {
     args
 }
 
+/// The arguments that copy every file, or only compare both sides. Archive with hard links, ACLs,
+/// extended attributes and holes, and without the snapshots that `snapdir=visible` shows.
+pub fn rsync_args<'a>(compare: bool, from: &'a str, to: &'a str) -> Vec<&'a str> {
+    let mut args = vec!["-aHAXSx", "--numeric-ids", "--delete", "--exclude=/.zfs"];
+    if compare {
+        args.extend(["--dry-run", "--checksum", "--itemize-changes"]);
+    }
+    args.extend([from, to]);
+    args
+}
+
 /// The three leading numbers of a version such as `2.4.4-pve1`.
 fn numbers(version: &str) -> Option<[u64; 3]> {
     let mut parts = version
@@ -118,6 +133,7 @@ fn args(command: &[&str]) -> Vec<String> {
 impl FileWork {
     pub fn well_formed(&self) -> bool {
         valid_name(&self.dataset.name)
+            && self.copy_from.is_some() == matches!(self.action, FileAction::Recordsize(_))
             && match &self.action {
                 FileAction::Rewrite => true,
                 FileAction::Recordsize(size) => {
@@ -144,7 +160,7 @@ impl FileWork {
         action: &FileAction,
         grant: &str,
     ) -> Result<PlannedFiles, FilesBlocked> {
-        use FilesBlocked::{Missing, Read, State};
+        use FilesBlocked::{Missing, Read, State, Unmounted};
         let listed = dataset::list(read(Query::DatasetList).await.capture())
             .map_err(|e| Read("datasets", e))?;
         let dataset = listed.get(name).ok_or(Missing)?;
@@ -160,7 +176,7 @@ impl FileWork {
             return Err(State("A volume has no files."));
         }
         if source.value("mounted") != Some("yes") {
-            return Err(State("Mount the filesystem first."));
+            return Err(Unmounted);
         }
         if source.value("readonly") != Some("off") {
             return Err(State("The filesystem is read-only."));
@@ -171,6 +187,7 @@ impl FileWork {
                 guid: source.guid.to_string(),
             },
             action: action.clone(),
+            copy_from: None,
             physical: false,
         };
         let size = match action {
@@ -194,6 +211,11 @@ impl FileWork {
             }
             FileAction::Recordsize(size) => size,
         };
+        work.copy_from = Some(
+            source
+                .bytes("recordsize")
+                .ok_or(Read("record size", ReadError::InvalidOutput))?,
+        );
         if !work.well_formed() {
             return Err(State(
                 "The record size is not supported or the dataset name is too long for its copy.",
@@ -253,11 +275,6 @@ impl FileWork {
 impl PlannedFiles {
     pub fn mountpoint(&self) -> &str {
         self.source.value("mountpoint").unwrap_or_default()
-    }
-
-    /// Whether the original still has the properties that the copy was created with.
-    pub fn same_settings(&self, now: &AllProperties) -> bool {
-        self.source.settings().eq(now.settings())
     }
 
     /// Whether OpenZFS shares the dataset. Unmounting ends that, and mounting does not bring it
@@ -368,6 +385,13 @@ impl AllProperties {
         })
     }
 
+    /// Inherited paths and record sizes can also change without a local override.
+    pub fn same_settings(&self, now: &Self) -> bool {
+        self.value("mountpoint") == now.value("mountpoint")
+            && self.value("recordsize") == now.value("recordsize")
+            && self.settings().eq(now.settings())
+    }
+
     /// What an operator set here. The remount hides the source of `readonly`.
     fn settings(&self) -> impl Iterator<Item = (&str, &str)> {
         let local = self.local().filter(|(name, _)| *name != "readonly");
@@ -406,8 +430,11 @@ pub struct Job {
     /// Milliseconds since the epoch at the start; only one job runs at a time.
     pub id: u64,
     pub work: FileWork,
-    /// The account that started it.
+    /// The account whose `serve` started it.
     pub uid: u32,
+    /// Who did, as that `serve` says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub person: Option<String>,
     pub step: JobStep,
     /// Files and directories with new permissions, and those that kept theirs after an error.
     #[serde(default)]
@@ -461,11 +488,11 @@ mod tests {
                 name: name.into(),
                 guid: "7".into(),
             };
-            let physical = false;
             FileWork {
                 dataset,
+                copy_from: matches!(action, FileAction::Recordsize(_)).then_some(131072),
                 action,
-                physical,
+                physical: false,
             }
             .well_formed()
         };

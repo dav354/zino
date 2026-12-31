@@ -8,6 +8,8 @@ const port = process.env.ZINO_NAS_PORT || "18082";
 const nasURL = `http://127.0.0.1:${port}`;
 // A second NAS with long device names and many disks, for disks.spec.js.
 const drivesPort = Number(port) + 1000;
+// A third one signs in like the installed service, for roles.spec.js.
+const servicePort = Number(port) + 2000;
 const nas = (port, more = "") => ({
   command: `../../target/debug/examples/nas ${port} ${more}`,
   url: `http://127.0.0.1:${port}/login`,
@@ -22,11 +24,13 @@ module.exports = defineConfig({
   testDir: __dirname,
   // Files run by name on one NAS. Only workflow.spec.js changes its pools, so it comes last.
   testMatch: guest
-    ? `${process.env.ZINO_SCENARIO}.spec.js`
+    ? path.join(__dirname, `${process.env.ZINO_SCENARIO}.spec.js`)
     : "workspace/*.spec.js",
   outputDir,
   globalSetup: guest ? undefined : "./sign-in.js",
-  webServer: guest ? undefined : [nas(port), nas(drivesPort, "drives")],
+  webServer: guest
+    ? undefined
+    : [nas(port), nas(drivesPort, "drives"), nas(servicePort, "service")],
   reporter: "line",
   workers: 1,
   timeout: 60_000,

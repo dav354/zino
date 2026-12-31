@@ -26,6 +26,32 @@ const LIKE_ROOT: [&str; 10] = [
     "wheel",
 ];
 
+/// What someone who signed in may do (ADR 0049).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Role {
+    /// Everything the helper was granted.
+    Administrator,
+    /// Only look.
+    Viewer,
+}
+
+/// Someone who signed in.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Person {
+    pub name: String,
+    pub role: Role,
+}
+
+/// Longer than any name of a Linux account, also with the domain of a directory service.
+pub const MAX_ACCOUNT_NAME: usize = 256;
+
+/// Whether `name` can be the name of an account at all.
+pub fn valid_account_name(name: &str) -> bool {
+    (1..=MAX_ACCOUNT_NAME).contains(&name.len()) && !name.chars().any(char::is_control)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Entry {
     id: u32,
@@ -106,6 +132,18 @@ impl Names {
         people.dedup();
         people
     }
+}
+
+/// Whether `account` is in one of [`LIKE_ROOT`]. The number counts, whatever other name it has.
+pub fn can_become_root(users: &Names, groups: &Names, account: &str) -> bool {
+    let all = || groups.0.iter();
+    let like_root = |id| all().any(|group| group.id == id && LIKE_ROOT.contains(&&*group.name));
+    let primary = users
+        .find(account)
+        .and_then(|found| found.group.parse().ok());
+    let listed = |group: &&Entry| group.group.split(',').any(|name| name == account);
+    let further = all().filter(listed).map(|group| group.id);
+    primary.into_iter().chain(further).any(like_root)
 }
 
 /// Whether the permissions of a directory let an account, or a `@group`, read and write.
@@ -280,6 +318,26 @@ mod tests {
             stdout: text.as_bytes(),
             stderr: b"",
         })
+    }
+
+    #[test]
+    fn a_group_like_root_counts_however_someone_belongs_to_it() {
+        let users = parse("anna:x:1000:27::/:/bin/sh\nben:x:1001:100::/:/bin/sh\n").unwrap();
+        let groups = |text| parse(text).unwrap();
+        for (listed, account, expected) in [
+            ("sudo:x:27:\n", "anna", true),
+            ("sudo:x:27:\n", "ben", false),
+            ("sudo:x:27:kim,ben\n", "ben", true),
+            ("sudo:x:27:benno\n", "ben", false),
+            ("docker:x:990:ben\nusers:x:100:\n", "ben", true),
+            ("users:x:100:ben\n", "ben", false),
+            // Another name for the same number, and a second entry from a directory service.
+            ("admins:x:27:ben\nsudo:x:27:\n", "ben", true),
+            ("sudo:x:27:\nsudo:x:27:ben\n", "ben", true),
+        ] {
+            let found = can_become_root(&users, &groups(listed), account);
+            assert_eq!(found, expected, "{listed} {account}");
+        }
     }
 
     #[test]

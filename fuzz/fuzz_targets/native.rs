@@ -8,6 +8,8 @@ use serde_json::to_vec;
 use zino_core::change::{DestructiveAction, in_subtree};
 use zino_core::dataset::{self, Compare, compare};
 use zino_core::format::misleading;
+use zino_core::parameter::change::{self, Changes, OWN, ParameterPlan};
+use zino_core::parameter::{ModuleFiles, Value, module};
 use zino_core::query::Query;
 use zino_core::share::{
     Configured, MAX_CLIENTS, NFS_CONF, NfsClient, NfsServer, NfsSettings, OWN_NFS_CONF,
@@ -40,6 +42,9 @@ fuzz_target!(|input: &[u8]| -> Corpus {
         b"smartctl" => disk(output),
         b"nfsd" => nfs_server(output),
         b"nfs.conf" => nfs_conf(output),
+        b"modinfo" => parameters("", output, b""),
+        b"modprobe" => parameters("", b"", output),
+        b"modprobe.d" => modprobe_d(output),
         _ => return Corpus::Reject,
     }
     Corpus::Keep
@@ -221,6 +226,51 @@ fn nfs_conf(output: &[u8]) {
     if let Some(Some(own)) = own_settings(&files) {
         assert_eq!(own.write(), files[1].1);
         assert!(files.len() == 3 || configured.file("threads") == Some(OWN_NFS_CONF));
+    }
+}
+
+/// Another file, Zino's, one after it, the kernel command line and `modprobe`, separated by NUL.
+fn modprobe_d(output: &[u8]) {
+    if let Ok(text) = std::str::from_utf8(output) {
+        let (files, options) = text.rsplit_once('\0').unwrap_or((text, ""));
+        parameters(files, b"", options.as_bytes());
+    }
+}
+
+/// Zino's file never holds more than one line for each parameter it changed, whatever is around it.
+fn parameters(files: &str, meanings: &[u8], options: &[u8]) {
+    let mut parts = files.split('\0').map(str::to_owned);
+    let paths = ["/etc/modprobe.d/zfs.conf", OWN, "/etc/modprobe.d/zz.conf"];
+    let configuration = paths.map(|path| (path.to_owned(), parts.next().unwrap_or_default()));
+    let own = configuration[1].1.clone();
+    if own.is_empty() || change::read(&own).is_some() {
+        let lines = change::read(&own).unwrap_or_default();
+        assert_eq!(change::write(&lines).unwrap_or_default(), own);
+    }
+    let value = |(name, text): (&str, &str)| Value {
+        name: name.into(),
+        text: Some(text.into()),
+        changeable: true,
+    };
+    let values = [("zfs_txg_timeout", "5"), ("zio_taskq_read", "a b")];
+    let files = ModuleFiles {
+        values: Ok(values.map(value).into()),
+        configuration: Ok(configuration.into()),
+        command_line: Ok(parts.next().unwrap_or_default()),
+        arc: Ok("c_min 4 1\nc_max 4 2\n".into()),
+        mounts: Ok("a / ext4 rw 0 0\n".into()),
+    };
+    let run = |stdout: &[u8]| zino_core::query::Run::Success {
+        stdout: stdout.into(),
+        stderr: Vec::new(),
+    };
+    let module = module(files, &run(meanings), &run(options));
+    let wanted = [("zfs_txg_timeout", "7"), ("zio_taskq_read", "c d")];
+    let wanted = wanted.map(|(name, value)| (name.to_owned(), Some(value.to_owned())));
+    if let Ok(plan) = ParameterPlan::inspect(&module, &Changes::from(wanted)) {
+        assert!(plan.after.len() <= plan.before.len() + 2);
+        let text = change::write(&plan.after).unwrap();
+        assert_eq!(change::read(&text), Some(plan.after));
     }
 }
 

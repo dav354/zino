@@ -1,9 +1,14 @@
 // Colours, tables and menus, on the invented NAS.
 const { test, expect } = require("@playwright/test");
+const { choose, reset } = require("../settings");
 const { background, contrast, expectReadable, roles } = require("../contrast");
 
 const treeLink = (page, path) => page.locator(`#tree a[href="${path}"]`);
 const photosPath = "/datasets/demo-media/photos";
+const root = (page) => page.locator("html");
+
+// The settings belong to the account, so the next test would start with them.
+test.afterEach(async ({ page }) => reset(page));
 
 test("system appearance follows the OS until a fixed choice is made", async ({
   page,
@@ -15,21 +20,24 @@ test("system appearance follows the OS until a fixed choice is made", async ({
   expect(await background(page)).toBe("rgb(27, 28, 30)");
   await page.emulateMedia({ colorScheme: "light" });
   expect(await background(page)).toBe("rgb(255, 255, 255)");
-  await theme.selectOption("dark");
-  await page.emulateMedia({ colorScheme: "light" });
+  await choose(page, "Theme", "dark");
   expect(await background(page)).toBe("rgb(27, 28, 30)");
   await page.getByRole("link", { name: "demo-backup" }).first().click();
-  await expect(page).toHaveURL(/demo-backup$/);
+  // The address changes before the new page has a body.
+  await expect(page.locator("main h1")).toContainText("demo-backup");
   expect(await background(page)).toBe("rgb(27, 28, 30)");
   await page.getByRole("link", { name: "Settings" }).click();
   await expect(theme).toHaveValue("dark");
-  await page.getByRole("combobox", { name: "Theme" }).selectOption("system");
+  await choose(page, "Theme", "system");
   expect(await background(page)).toBe("rgb(255, 255, 255)");
 });
 
 test("own appearances meet the contrast targets and palettes keep their colors", async ({
   page,
 }) => {
+  // The dashboard counts what needs attention, and the bar then says it everywhere.
+  await page.goto("/");
+  await expect(page.locator("#panel-attention a")).toBeVisible();
   await page.goto("/settings");
   const theme = page.getByRole("combobox", { name: "Theme" });
   const values = await theme
@@ -41,11 +49,29 @@ test("own appearances meet the contrast targets and palettes keep their colors",
     await expectReadable(page, `system ${scheme}`);
   }
   for (const value of values.slice(1)) {
-    await theme.selectOption(value);
-    await expect(page.locator("html")).toHaveAttribute("data-theme", value);
+    await choose(page, "Theme", value);
     // The page background is exactly the palette's surface.
     const r = await roles(page);
     expect(await contrast(page, r.surface, await background(page))).toBe(1);
+    // The bar of the panel puts text on the colors of both states.
+    for (const state of ["error", "warning"]) {
+      const chip = page.locator("#panel-attention a");
+      await chip.evaluate((a, state) => (a.className = state), state);
+      const [ground, text] = await chip.evaluate((a) => {
+        const style = getComputedStyle(a);
+        // Drawn, because the text is a color outside of sRGB notation.
+        const pen = document.createElement("canvas").getContext("2d");
+        return [style.backgroundColor, style.color].map((color) => {
+          pen.fillStyle = color;
+          pen.fillRect(0, 0, 1, 1);
+          return `rgb(${pen.getImageData(0, 0, 1, 1).data.slice(0, 3)})`;
+        });
+      });
+      expect(
+        await contrast(page, text, ground),
+        `${value} ${state}`,
+      ).toBeGreaterThanOrEqual(4.5);
+    }
     if (["light", "dark"].includes(value)) await expectReadable(page, value);
     else
       expect(
@@ -54,9 +80,9 @@ test("own appearances meet the contrast targets and palettes keep their colors",
       ).toBeGreaterThanOrEqual(4.5);
   }
   // Roles below 4.5:1 stay as their palettes define them (ADR 0021).
-  await theme.selectOption("rose-pine-dawn");
+  await choose(page, "Theme", "rose-pine-dawn");
   expect((await roles(page)).warning).toBe("#ea9d34");
-  await theme.selectOption("one-dark");
+  await choose(page, "Theme", "one-dark");
   expect((await roles(page)).muted).toBe("#5c6370");
   await treeLink(page, photosPath).click();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "one-dark");
@@ -124,7 +150,7 @@ test("keyboard focus and health labels stay readable at 200 percent zoom", async
   for (const theme of ["light", "dark"]) {
     {
       await page.goto("/settings");
-      await page.getByRole("combobox", { name: "Theme" }).selectOption(theme);
+      await choose(page, "Theme", theme);
       await page.goto("/pools/demo-backup");
       await page.locator("#user-menu summary").focus();
       await page.keyboard.press("Tab");
@@ -146,44 +172,80 @@ test("keyboard focus and health labels stay readable at 200 percent zoom", async
   }
 });
 
-for (const mode of ["invalid", "blocked"]) {
-  test(`display defaults survive ${mode} tab storage`, async ({
-    page,
-    baseURL,
-  }) => {
-    const external = [];
-    page.on("request", (r) => {
-      if (!r.url().startsWith(`${baseURL}/`)) external.push(r.url());
-    });
-    await page.addInitScript((mode) => {
-      if (mode === "invalid")
-        sessionStorage.setItem("zino.display", '{"theme":"url(x)"}');
-      else
-        Object.defineProperty(window, "sessionStorage", {
-          get() {
-            throw new DOMException("Blocked", "SecurityError");
-          },
-        });
-    }, mode);
-    await page.goto("/settings");
-    await expect(page.locator("html")).not.toHaveAttribute("data-theme");
-    await page.getByRole("combobox", { name: "Theme" }).selectOption("nord");
-    await expect(page.locator("html")).toHaveAttribute("data-theme", "nord");
-    expect(external).toEqual([]);
-  });
-}
-
-test("without scripts the system appearance applies and no choice is offered", async ({
+test("a choice follows the person into another browser and leaves nothing in this one", async ({
+  page,
   browser,
 }) => {
+  const external = [];
+  page.on("request", (r) => {
+    if (!r.url().startsWith("http://127.0.0.1:")) external.push(r.url());
+  });
+  await page.goto("/settings");
+  const row = page.locator('[data-setting="theme"]');
+  await expect(row).toContainText("default");
+  await choose(page, "Theme", "nord");
+  await expect(row).toContainText("~/.config/zino/config.toml");
+  expect(await page.evaluate(() => localStorage.length)).toBe(0);
+
+  const other = await browser.newContext({ storageState: undefined });
+  await other.request.post("/login", {
+    form: { user: "alice", password: "correct" },
+  });
+  const second = await other.newPage();
+  await second.goto("/");
+  await expect(root(second)).toHaveAttribute("data-theme", "nord");
+  await other.close();
+
+  await page.getByRole("button", { name: "Reset Theme" }).click();
+  await expect(root(page)).toHaveAttribute("data-theme", "system");
+  await expect(row).toContainText("default");
+  expect(external).toEqual([]);
+});
+
+test("no page overflows with the largest text", async ({ page }) => {
+  test.setTimeout(120_000);
+  await page.goto("/settings");
+  await choose(page, "Text size", "larger");
+  const size = await root(page).evaluate((e) => getComputedStyle(e).fontSize);
+  expect(size).toBe("20px");
+  for (const width of [1280, 400]) {
+    await page.setViewportSize({ width, height: 800 });
+    for (const path of [
+      "/",
+      "/pools/demo-backup",
+      photosPath,
+      "/shares",
+      "/accounts",
+      "/schedules",
+      "/history",
+      "/host",
+      "/settings",
+    ]) {
+      await page.goto(path);
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth),
+        `${path} at ${width}`,
+      ).toBe(width);
+    }
+  }
+});
+
+test("without scripts a theme can be chosen too", async ({ browser }) => {
   const context = await browser.newContext({
     javaScriptEnabled: false,
     colorScheme: "dark",
   });
   const page = await context.newPage();
-  await page.goto("/");
-  await expect(page.getByRole("combobox")).toHaveCount(0);
+  await page.goto("/settings");
   expect(await background(page)).toBe("rgb(27, 28, 30)");
+  await page.getByLabel("Theme", { exact: true }).selectOption("light");
+  await page
+    .locator('[data-setting="theme"]')
+    .getByRole("button", { name: "Save" })
+    .click();
+  await expect(root(page)).toHaveAttribute("data-theme", "light");
+  await page.goto("/");
+  expect(await background(page)).toBe("rgb(255, 255, 255)");
   await expect(page.locator("main tr[data-pool]")).toHaveCount(2);
   await context.close();
 });
@@ -201,14 +263,22 @@ test("the sign-in page starts in an empty name", async ({ browser }) => {
   await context.close();
 });
 
-test("the tab icon is readable in light and dark tabs", async ({ page }) => {
-  await page.goto("/login");
-  const href = await page.locator('link[rel="icon"]').getAttribute("href");
+test("the tab icon is readable in light and dark tabs", async ({
+  playwright,
+  browserName,
+  baseURL,
+}) => {
   for (const [scheme, dark] of [
     ["light", true],
     ["dark", false],
   ]) {
-    await page.emulateMedia({ colorScheme: scheme });
+    // Images in Firefox follow the system, which an emulated color scheme does not change.
+    const browser = await playwright[browserName].launch({
+      firefoxUserPrefs: { "ui.systemUsesDarkTheme": dark ? 0 : 1 },
+    });
+    const page = await browser.newPage({ baseURL, colorScheme: scheme });
+    await page.goto("/login");
+    const href = await page.locator('link[rel="icon"]').getAttribute("href");
     const brightness = await page.evaluate(async (src) => {
       const image = new Image();
       image.src = `${src}?${Math.random()}`;
@@ -221,6 +291,7 @@ test("the tab icon is readable in light and dark tabs", async ({ page }) => {
         if (data[i + 3] > 250) drawn.push(data[i]);
       return drawn.reduce((sum, v) => sum + v, 0) / drawn.length;
     }, href);
+    await browser.close();
     expect(brightness < 128, scheme).toBe(dark);
   }
 });

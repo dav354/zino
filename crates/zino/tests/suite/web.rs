@@ -15,7 +15,8 @@ use crate::common::{self, EMPTY, LIST, Recorder, change, guest, ok};
 use zino_core::query::Query;
 use zino_core::query::Run;
 use zino_core::zpool::ReadError;
-use zino_web::pam::{Account, LoginError, Password};
+use zino_system::accounts::Account;
+use zino_system::pam::{LoginError, Password};
 use zino_web::session::{IDLE, LIFETIME};
 use zino_web::web::{App, Verifier, router};
 
@@ -243,11 +244,18 @@ async fn without_either_listing_the_inventory_is_an_error() {
 #[tokio::test]
 async fn detail_pages_require_a_session_before_any_query() {
     let h = Harness::with_recorder(guest(), IDLE);
-    for path in ["/pools/tank", "/datasets/tank/media", "/datasets/--help"] {
+    for path in [
+        "/pools/tank",
+        "/datasets/tank/media",
+        "/datasets/--help",
+        "/schedules",
+    ] {
         let reply = h.get(path, None).await;
         assert_eq!(reply.status, StatusCode::SEE_OTHER, "{path}");
         assert_eq!(reply.headers[header::LOCATION], "/login");
     }
+    let reply = h.get("/api/v1/schedules", None).await;
+    assert_eq!(reply.status, StatusCode::UNAUTHORIZED);
     assert!(h.recorder.calls().is_empty());
 }
 
@@ -569,19 +577,19 @@ async fn a_disk_that_does_not_answer_delays_no_page_for_long() {
         Query::TaskStatus,
     ]);
     tokio::time::advance(zino_web::live::BUSY).await;
-    // The inventory and the tasks each wait two seconds, then the last state follows.
+    // The inventory and the tasks wait two seconds together, then the last state follows.
     let (seconds, page) = took().await;
-    assert_eq!(seconds, 4);
+    assert_eq!(seconds, 2);
     assert!(!page.contains("Could not read pools"), "{page}");
     // Both went on and ended ten seconds after their start, not after thirty.
-    tokio::time::sleep(Duration::from_millis(7500)).await;
+    tokio::time::sleep(Duration::from_millis(8500)).await;
     let (seconds, page) = took().await;
     assert_eq!(seconds, 0);
     assert!(page.contains("Could not read pools: timed out."), "{page}");
 
     // What was seen long ago is not shown as the present.
     tokio::time::advance(Duration::from_secs(61)).await;
-    assert_eq!(took().await.0, 12);
+    assert_eq!(took().await.0, 10);
     hang(&[]);
     tokio::time::sleep(Duration::from_secs(10)).await;
     let (seconds, page) = took().await;
@@ -1122,4 +1130,80 @@ async fn browsers_keep_styles_and_scripts_but_never_pages() {
     assert!(same.body.is_empty());
     let old = ask(header::HeaderValue::from_static("\"old\"")).await;
     assert_eq!((old.status, old.body), (StatusCode::OK, style.body));
+}
+
+/// Requests as a proxy for `https://nas.example` passes them on.
+fn proxied(method: Method, uri: &str, cookie: Option<&str>, origin: &str) -> Request<Body> {
+    let form = (method == Method::POST).then_some("user=alice&password=correct");
+    let mut request = request(method, uri, cookie, form);
+    let headers = request.headers_mut();
+    headers.insert(header::HOST, "nas.example".parse().unwrap());
+    headers.insert(header::ORIGIN, origin.parse().unwrap());
+    request
+}
+
+#[tokio::test]
+async fn an_external_address_is_accepted_only_when_named_and_with_a_secure_cookie() {
+    const NAS: &str = "https://nas.example";
+    let h = Harness::new(ok(LIST));
+    let refused = h.send(proxied(Method::GET, "/login", None, NAS)).await;
+    assert_eq!(refused.status, StatusCode::MISDIRECTED_REQUEST);
+
+    h.app.accept_origin(NAS.parse().unwrap());
+    let reply = h.send(proxied(Method::POST, "/login", None, NAS)).await;
+    assert_eq!(reply.status, StatusCode::SEE_OTHER);
+    let cookie = reply.headers[header::SET_COOKIE].to_str().unwrap();
+    assert!(cookie.ends_with("; HttpOnly; SameSite=Strict; Secure"));
+    let pair = cookie.split(';').next().unwrap();
+    let page = h.send(proxied(Method::GET, "/", Some(pair), NAS)).await;
+    assert_eq!(page.status, StatusCode::OK);
+    let left = h.send(proxied(Method::POST, "/logout", Some(pair), NAS));
+    let left = left.await.headers[header::SET_COOKIE].clone();
+    assert!(left.to_str().unwrap().ends_with("; Max-Age=0; Secure"));
+
+    // The same name without HTTPS, another port and the local address are other origins.
+    for origin in [
+        "http://nas.example",
+        "https://nas.example:8443",
+        "http://127.0.0.1:8080",
+        "null",
+    ] {
+        let reply = h.send(proxied(Method::POST, "/login", None, origin)).await;
+        assert_eq!(reply.status, StatusCode::FORBIDDEN, "{origin}");
+    }
+    // A tunnel still works, where the browser would drop a secure cookie.
+    let local = h.login("correct").await;
+    assert_eq!(local.status, StatusCode::SEE_OTHER);
+    let cookie = local.headers[header::SET_COOKIE].to_str().unwrap();
+    assert!(!cookie.contains("Secure"));
+}
+
+#[tokio::test]
+async fn forwarded_headers_change_nothing() {
+    let h = Harness::new(ok(LIST));
+    h.app.accept_origin("https://nas.example".parse().unwrap());
+    let forwarded = |host: &str| {
+        let mut request = request(Method::GET, "/login", None, None);
+        let headers = request.headers_mut();
+        headers.insert(header::HOST, host.parse().unwrap());
+        headers.insert("x-forwarded-host", "nas.example".parse().unwrap());
+        headers.insert("x-forwarded-proto", "https".parse().unwrap());
+        headers.insert("forwarded", "host=nas.example;proto=https".parse().unwrap());
+        request
+    };
+    let other = h.send(forwarded("evil.example")).await;
+    assert_eq!(other.status, StatusCode::MISDIRECTED_REQUEST);
+    let mut login = request(
+        Method::POST,
+        "/login",
+        None,
+        Some("user=alice&password=correct"),
+    );
+    login
+        .headers_mut()
+        .insert("x-forwarded-proto", "https".parse().unwrap());
+    let local = h.send(login).await;
+    let cookie = local.headers[header::SET_COOKIE].to_str().unwrap();
+    assert!(!cookie.contains("Secure"));
+    assert_eq!(h.send(forwarded(HOST)).await.status, StatusCode::OK);
 }

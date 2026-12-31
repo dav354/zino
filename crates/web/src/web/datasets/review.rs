@@ -36,7 +36,7 @@ pub(in crate::web) fn reviewed(work: &Work, preview: Preview) -> Outcome {
     outcome.state_title = preview.state_title;
     outcome.state = preview.state;
     outcome.message = Some(preview.message);
-    outcome.warning = preview.warning.map(str::to_owned);
+    outcome.warning = preview.warning;
     outcome.command = preview.command;
     outcome.confirm = work.confirm();
     outcome.passphrase = work.passphrase();
@@ -102,7 +102,7 @@ pub(super) async fn review_granted<R: Runner, V: Verifier>(
         Err(refusal) => {
             let outcome = Outcome::dataset(dataset, refusal.heading.clone());
             let problem = Problem::Planning(refusal);
-            app.refuse(session.shape, outcome, &problem, Kind::Dataset, dataset)
+            app.refuse(&session.visit, outcome, &problem, Kind::Dataset, dataset)
                 .await
         }
     }
@@ -125,7 +125,7 @@ pub(super) async fn present<R: Runner, V: Verifier>(
     let grant = match grant {
         Some(grant) => grant,
         None => match app
-            .granted(session.shape, dataset, outcome.heading.clone())
+            .granted(&session.visit, dataset, outcome.heading.clone())
             .await
         {
             Ok(grant) => grant,
@@ -133,18 +133,25 @@ pub(super) async fn present<R: Runner, V: Verifier>(
         },
     };
     let further = further.map(|planned| (planned.further, planned.wishes));
-    match flow::store(&app.changes, &session.token, work, grant, further) {
+    match flow::store(
+        &app.changes,
+        &session.token,
+        session.visit.name(),
+        work,
+        grant,
+        further,
+    ) {
         Ok(plan) => outcome.plan = Some(plan),
         Err(problem) => {
             return app
-                .refuse(session.shape, outcome, &problem, kind, dataset)
+                .refuse(&session.visit, outcome, &problem, kind, dataset)
                 .await;
         }
     }
     if let Some(notice) = notice {
-        outcome.notice(&notice, kind, dataset);
+        outcome.notice(&notice, kind, dataset, app.start());
     }
-    app.outcome(session.shape, StatusCode::OK, outcome).await
+    app.outcome(&session.visit, StatusCode::OK, outcome).await
 }
 
 #[derive(Deserialize)]
@@ -172,7 +179,7 @@ async fn run<R: Runner, V: Verifier>(
     session: WriteSession,
     form: ApplyForm,
 ) -> Response {
-    let (socket, shape) = (&session.socket, session.shape);
+    let (socket, visit) = (&session.socket, &session.visit);
     let pending = match app.changes.take(&form.plan, &session.token, &form.confirm) {
         Taken::Ready(pending) => pending,
         Taken::Expired(pending) => {
@@ -180,7 +187,7 @@ async fn run<R: Runner, V: Verifier>(
             let outcome = applying_all(&pending);
             return app
                 .refuse(
-                    shape,
+                    visit,
                     outcome,
                     &Problem::Expired,
                     work.kind(),
@@ -191,7 +198,7 @@ async fn run<R: Runner, V: Verifier>(
         // The typed text is not shown again; a fresh review asks for it anew.
         Taken::Unconfirmed(pending) => {
             let dataset = pending.work.dataset().to_owned();
-            let grant = match app.granted(shape, &dataset, pending.work.label()).await {
+            let grant = match app.granted(visit, &dataset, pending.work.label()).await {
                 Ok(grant) => grant,
                 Err(page) => return page,
             };
@@ -202,7 +209,7 @@ async fn run<R: Runner, V: Verifier>(
         Taken::Missing => {
             let outcome = Outcome::pool("", "Plan not available");
             return app
-                .refuse(shape, outcome, &Problem::Missing, Kind::Dataset, "")
+                .refuse(visit, outcome, &Problem::Missing, Kind::Dataset, "")
                 .await;
         }
     };
@@ -214,7 +221,7 @@ async fn run<R: Runner, V: Verifier>(
     {
         let problem = Problem::Changed(Some(waiting));
         return app
-            .refuse(shape, outcome, &problem, work.kind(), &dataset)
+            .refuse(visit, outcome, &problem, work.kind(), &dataset)
             .await;
     }
     let passphrase = match flow::passphrase(work, form.passphrase, form.repeat_passphrase) {
@@ -222,12 +229,12 @@ async fn run<R: Runner, V: Verifier>(
         Err(wrong) => {
             let problem = Problem::Passphrase(wrong);
             return app
-                .refuse(shape, outcome, &problem, work.kind(), &dataset)
+                .refuse(visit, outcome, &problem, work.kind(), &dataset)
                 .await;
         }
     };
     // A job reports itself; only a change that ends with this request is an operation.
-    let begin = |label: &str| app.hub.begin(label, &dataset, &app.account.name, None);
+    let begin = |label: &str| app.hub.begin(label, &dataset, visit.name(), None);
     let operation = match work {
         Work::Files(review) => {
             let snapshot = review.snapshot.clone().map(Work::Snapshot);
@@ -236,29 +243,20 @@ async fn run<R: Runner, V: Verifier>(
         Work::Property(plans, Some(_)) => Some(begin(&Work::Property(plans.clone(), None).label())),
         _ => Some(begin(&work.label())),
     };
-    let mut applied = workflow::apply(&pending, &app.runner, socket, passphrase).await;
+    let mut applied =
+        workflow::apply(&pending, &app.runner, socket, visit.name(), passphrase).await;
     applied.result = applied.result.map_err(|problem| match work {
         Work::Property(plans, rewrite)
             if plans.len() + rewrite.iter().len() > 1 && applied.sent =>
         {
             let properties = plans.iter().map(|plan| plan.setting.name());
             let files = rewrite.iter().map(|_| "the rewrite of the files");
-            let mut names = properties.chain(files);
-            Problem::Partial {
-                done: names.by_ref().take(applied.completed).collect(),
-                failed: names.next().unwrap_or_default(),
-                skipped: names.collect(),
-                cause: Box::new(problem),
-            }
+            let steps: Vec<_> = properties.chain(files).collect();
+            problem.after(&steps, applied.completed)
         }
         // The snapshot is there, but the work on the files did not start.
         Work::Files(review) if review.snapshot.is_some() && applied.completed == 1 => {
-            Problem::Partial {
-                done: vec!["the snapshot"],
-                failed: "the permissions of the files",
-                skipped: Vec::new(),
-                cause: Box::new(problem),
-            }
+            problem.after(&["the snapshot", "the permissions of the files"], 1)
         }
         _ => problem,
     });
@@ -268,18 +266,21 @@ async fn run<R: Runner, V: Verifier>(
                 // The same form again would only find the name taken.
                 outcome.edit = None;
                 outcome.created = Some(plan.name.clone());
-                let mut ran = further.run(&app.runner, socket, &plan.name).await;
+                let mut ran = further
+                    .run(&app.runner, socket, visit.name(), &plan.name)
+                    .await;
                 if let Some(Payload::Refused(refused)) = ran.evidence.pop() {
                     outcome.state_title = "Not accepted";
                     outcome.state = refused;
                 }
                 ran.result
             }
-            Err(problem) if applied.sent => Err(further.stopped(0, problem)),
+            Err(problem) if applied.sent => Err(problem.after(&further.parts(), 0)),
             Err(problem) => Err(problem),
         };
     }
-    let (state, note) = problem::outcome(applied.result.as_ref(), work.kind(), &dataset);
+    let (state, note) =
+        problem::outcome(applied.result.as_ref(), work.kind(), &dataset, app.start());
     if let Some(job) = applied.evidence.iter().find_map(started) {
         app.show(job);
         tokio::spawn(app.clone().follow());
@@ -298,6 +299,13 @@ async fn run<R: Runner, V: Verifier>(
         ([Payload::Created(created)], Work::Snapshot(plan)) => {
             outcome.state_title = "Snapshots found afterwards";
             outcome.state = created_lines(&plan.names(), created);
+        }
+        ([Payload::Refused(left)], Work::Key(_)) => {
+            outcome.state_title = match applied.result {
+                Err(Problem::Helper(Reason::NotShared)) => "Not shared",
+                _ => "Not mounted, or not seen as mounted",
+            };
+            outcome.state.clone_from(left);
         }
         (evidence, Work::Property(plans, _)) => {
             outcome.state_title = "Read afterwards";
@@ -319,7 +327,7 @@ async fn run<R: Runner, V: Verifier>(
     }
     if let Err(problem) = applied.result {
         return app
-            .refuse(shape, outcome, &problem, work.kind(), &dataset)
+            .refuse(visit, outcome, &problem, work.kind(), &dataset)
             .await;
     }
     let message = match applied.evidence.as_slice() {
@@ -336,7 +344,7 @@ async fn run<R: Runner, V: Verifier>(
         _ => "The helper ran the command and read the result back.".into(),
     };
     let outcome = done(outcome, work, message);
-    app.outcome(shape, StatusCode::OK, outcome).await
+    app.outcome(visit, StatusCode::OK, outcome).await
 }
 
 fn started(evidence: &Payload) -> Option<&Job> {

@@ -1,31 +1,101 @@
-//! What this helper may change, resolved once at startup (ADR 0022, ADR 0023).
+//! What this helper may change (ADR 0022, ADR 0023).
 
-use super::{Grant, Reason, Root};
+use std::sync::OnceLock;
+
+use super::{Grant, Reason, Root, Scope};
 use zino_core::change::in_subtree;
 use zino_core::dataset::{self, valid_name};
 use zino_core::query::Query;
 use zino_core::zpool::parse_pools;
 
+/// Where a single file may be restored (ADR 0025, ADR 0031).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Restore {
+    /// Where the peer could create the file itself.
+    #[default]
+    AsPeer,
+    /// Nowhere: the peer is a service, and its own rights say nothing about the person.
+    Refused,
+    /// Everywhere in the granted datasets, because root said so.
+    Granted,
+}
+
+/// One `--datasets` argument, bound to the first dataset that has its name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Named {
+    name: String,
+    bound: OnceLock<Grant>,
+}
+
+impl Named {
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// The dataset, once it was there.
+    pub fn bound(&self) -> Option<&Grant> {
+        self.bound.get()
+    }
+
+    /// Bind the name if it is still free. It never moves on to another dataset.
+    pub(super) async fn check(&self, root: &impl Root) -> Result<&Grant, Reason> {
+        match resolve(root, &self.name).await {
+            Ok(now) => match self.bound.get_or_init(|| now.clone()) {
+                bound if *bound == now => Ok(bound),
+                _ => Err(Reason::ScopeChanged),
+            },
+            Err(GrantError::Missing) if self.bound().is_none() => Err(Reason::GrantMissing),
+            Err(GrantError::Missing) => Err(Reason::ScopeChanged),
+            Err(_) => Err(Reason::StatusFailed),
+        }
+    }
+}
+
+impl From<Grant> for Named {
+    fn from(grant: Grant) -> Self {
+        Self {
+            name: grant.name.clone(),
+            bound: grant.into(),
+        }
+    }
+}
+
 /// Every grant this helper serves. Scrub and TRIM need none.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Grants {
-    datasets: Vec<Grant>,
+    datasets: Vec<Named>,
+    restore: Restore,
     /// Whether shares of these datasets may change too (ADR 0033).
     shares: bool,
     /// Whether accounts may get, lose or change their SMB password.
     smb_users: bool,
     /// Whether accounts and groups may be created and members changed (ADR 0047).
     people: bool,
+    /// Whether the parameters of the ZFS module may change (ADR 0051).
+    parameters: bool,
+    /// Whether the timers of every pool may change (ADR 0006).
+    schedules: bool,
 }
 
 impl Grants {
-    pub fn new(datasets: Vec<Grant>) -> Self {
+    /// The names from the command line; none is bound yet.
+    pub fn new(names: &[String]) -> Self {
+        let named = |name: &String| Named {
+            name: name.clone(),
+            bound: OnceLock::new(),
+        };
         Self {
-            datasets,
-            shares: false,
-            smb_users: false,
-            people: false,
+            datasets: names.iter().map(named).collect(),
+            ..Self::default()
         }
+    }
+
+    pub fn with_restore(self, restore: Restore) -> Self {
+        Self { restore, ..self }
+    }
+
+    pub fn restore(&self) -> Restore {
+        self.restore
     }
 
     pub fn with_shares(self, shares: bool) -> Self {
@@ -38,6 +108,22 @@ impl Grants {
 
     pub fn with_people(self, people: bool) -> Self {
         Self { people, ..self }
+    }
+
+    pub fn with_parameters(self, parameters: bool) -> Self {
+        Self { parameters, ..self }
+    }
+
+    pub fn with_schedules(self, schedules: bool) -> Self {
+        Self { schedules, ..self }
+    }
+
+    pub fn schedules(&self) -> bool {
+        self.schedules
+    }
+
+    pub fn parameters(&self) -> bool {
+        self.parameters
     }
 
     pub fn people(&self) -> bool {
@@ -54,28 +140,59 @@ impl Grants {
 
     /// One dataset subtree, as `--datasets` grants it.
     pub fn dataset(grant: Grant) -> Self {
-        Self::new(vec![grant])
+        Self {
+            datasets: vec![grant.into()],
+            ..Self::default()
+        }
     }
 
-    pub fn datasets(&self) -> &[Grant] {
+    pub fn datasets(&self) -> &[Named] {
         &self.datasets
     }
 
-    /// Whether `grant`, with its name and both GUIDs, is one of ours.
-    pub(super) fn holds(&self, grant: &Grant) -> bool {
-        self.datasets.contains(grant)
+    /// Check every grant against a fresh reading and bind those that appeared.
+    pub async fn scope(&self, root: &impl Root) -> Scope {
+        let mut scope = Scope::default();
+        for named in &self.datasets {
+            match named.check(root).await {
+                Ok(grant) => scope.grants.push(grant.clone()),
+                Err(reason) => {
+                    scope.unavailable.insert(named.name.clone(), reason);
+                }
+            }
+        }
+        scope
+    }
+
+    /// `grant` is one of ours, with its name and both GUIDs.
+    pub(super) fn holds(&self, grant: &Grant) -> Result<(), Reason> {
+        let named = self.datasets.iter().find(|named| named.name == grant.name);
+        match named.ok_or(Reason::NotGranted)?.bound() {
+            Some(bound) if bound == grant => Ok(()),
+            Some(_) => Err(Reason::NotGranted),
+            None => Err(Reason::GrantMissing),
+        }
+    }
+
+    /// The narrowest grant whose subtree contains `dataset`.
+    pub(super) fn covering(&self, dataset: &str) -> Option<&Named> {
+        let names = self.datasets.iter().map(Named::name);
+        let name = narrowest(names, dataset)?;
+        self.datasets.iter().find(|named| named.name == name)
     }
 }
 
-/// The narrowest grant whose subtree contains `dataset`.
-pub fn covering<'a>(grants: &'a [Grant], dataset: &str) -> Option<&'a Grant> {
-    grants
-        .iter()
-        .filter(|grant| in_subtree(dataset, &grant.name))
-        .max_by_key(|grant| grant.name.len())
+/// The narrowest of these subtrees that contains `dataset`.
+pub(super) fn narrowest<'a>(
+    names: impl Iterator<Item = &'a str>,
+    dataset: &str,
+) -> Option<&'a str> {
+    names
+        .filter(|name| in_subtree(dataset, name))
+        .max_by_key(|name| name.len())
 }
 
-/// Why `--datasets` cannot be served.
+/// Why a name of `--datasets` stands for no dataset now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GrantError {
     /// Not a filesystem or volume name.
@@ -111,9 +228,5 @@ pub async fn resolve(root: &impl Root, name: &str) -> Result<Grant, GrantError> 
 
 /// A rename or replacement never transfers a grant; a new helper resolves the name again.
 pub(super) async fn recheck(root: &impl Root, grant: &Grant) -> Result<(), Reason> {
-    match resolve(root, &grant.name).await {
-        Ok(current) if current == *grant => Ok(()),
-        Ok(_) | Err(GrantError::Missing) => Err(Reason::ScopeChanged),
-        Err(_) => Err(Reason::StatusFailed),
-    }
+    Named::from(grant.clone()).check(root).await.map(drop)
 }

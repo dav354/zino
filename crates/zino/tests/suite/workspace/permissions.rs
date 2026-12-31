@@ -152,14 +152,14 @@ async fn unusual_entries_stay_and_a_mask_takes_nothing_back() {
         // Both are limited by the mask, which Zino widens for other entries.
         ("user:1000", "read"),
         ("group_right", "read"),
-        ("user:4711", "--x"),
+        ("user:4711", "enter only"),
         ("group:4712", "no access"),
     ] {
         assert_eq!(chosen(&form, field), Some(label), "{field}");
     }
     let entries = "&user:1000=read&user:1001=write&user:4711=1&group:4712=none";
     let (_, review) = site.preview(entries).await;
-    assert!(review.contains("alex (1000): read, kim (1001): read and write, 4711: --x"));
+    assert!(review.contains("alex (1000): read, kim (1001): read and write, 4711: enter only"));
     assert!(review.contains("group 4712: no access"));
     assert_eq!(site.apply(&review).await.0, StatusCode::OK);
 

@@ -57,14 +57,17 @@ pub(super) fn own_groups() -> io::Result<Vec<u32>> {
     Ok(groups.into_iter().map(Gid::as_raw).collect())
 }
 
-/// Whether `peer` could reach `path`, which is `dir`, and create a file there itself (ADR 0025).
+/// Do `work` as `peer`, in a thread that ends with it.
 ///
-/// A scoped thread takes the peer's groups and effective IDs, which the file-system IDs
-/// follow. rustix changes only the calling thread, unlike the C library. The thread then
-/// walks the path and asks the kernel. Leaving UID 0 drops its capabilities. The real ID
-/// stays root's, so the peer cannot signal it, and `accessat` cannot fall back to it.
-fn may_create(dir: &File, path: &str, peer: &Peer) -> Result<(), Reason> {
-    let groups = peer.groups.as_deref().ok_or(Reason::TargetNotWritable)?;
+/// The thread takes the peer's groups and effective IDs, which the file-system IDs follow. rustix
+/// changes only the calling thread, unlike the C library. Leaving UID 0 drops its capabilities.
+/// The real ID stays root's, so the peer cannot signal it.
+pub(super) fn as_peer<T: Send>(
+    peer: &Peer,
+    work: impl FnOnce() -> io::Result<T> + Send,
+) -> io::Result<T> {
+    let denied = || io::Error::from(io::ErrorKind::PermissionDenied);
+    let groups = peer.groups.as_deref().ok_or_else(denied)?;
     let mut wanted = groups.to_vec();
     wanted.sort_unstable();
     // Without root, a process can keep but not change its groups, as in tests.
@@ -72,7 +75,7 @@ fn may_create(dir: &File, path: &str, peer: &Peer) -> Result<(), Reason> {
         own.sort_unstable();
         own == wanted
     });
-    let check = || -> io::Result<bool> {
+    let work = || {
         if !keep_groups {
             let groups: Vec<_> = groups.iter().copied().map(Gid::from_raw).collect();
             rustix::thread::set_thread_groups(&groups)?;
@@ -83,8 +86,18 @@ fn may_create(dir: &File, path: &str, peer: &Peer) -> Result<(), Reason> {
         if rustix::process::getegid().as_raw() != peer.gid
             || rustix::process::geteuid().as_raw() != peer.uid
         {
-            return Ok(false);
+            return Err(denied());
         }
+        work()
+    };
+    let done = std::thread::scope(|scope| scope.spawn(work).join());
+    done.unwrap_or_else(|_| Err(denied()))
+}
+
+/// Whether `peer` could reach `path`, which is `dir`, and create a file there itself (ADR 0025).
+/// The thread walks the path and asks the kernel; `accessat` cannot fall back to the real ID.
+fn may_create(dir: &File, path: &str, peer: &Peer) -> Result<(), Reason> {
+    let allowed = as_peer(peer, || {
         // The descriptor came from root, so it says nothing about the directories above.
         let found = open(CWD, path, DIRECTORY, ResolveFlags::NO_SYMLINKS, 0)?;
         if !same_file(&found.metadata()?, &dir.metadata()?) {
@@ -93,9 +106,8 @@ fn may_create(dir: &File, path: &str, peer: &Peer) -> Result<(), Reason> {
         let access = Access::WRITE_OK | Access::EXEC_OK;
         rustix::fs::accessat(dir, ".", access, AtFlags::EACCESS)?;
         Ok(true)
-    };
-    let allowed = std::thread::scope(|scope| scope.spawn(check).join());
-    let allowed = matches!(allowed, Ok(Ok(true)));
+    });
+    let allowed = matches!(allowed, Ok(true));
     allowed.then_some(()).ok_or(Reason::TargetNotWritable)
 }
 
@@ -263,14 +275,23 @@ struct Opened {
     facts: FileFacts,
 }
 
-fn live_directory(loc: &str, names: &RestoreNames<'_>) -> Result<(File, File), Reason> {
+fn live_root(loc: &str) -> Result<File, Reason> {
     if !loc.starts_with('/') {
         return Err(Reason::UnsafeFile);
     }
-    let live =
-        open(CWD, loc, DIRECTORY, ResolveFlags::NO_SYMLINKS, 0).map_err(|_| Reason::UnsafeFile)?;
-    let dir = open(&live, names.directory, DIRECTORY, INSIDE, 0).map_err(|_| Reason::UnsafeFile)?;
-    Ok((live, dir))
+    open(CWD, loc, DIRECTORY, ResolveFlags::NO_SYMLINKS, 0).map_err(|_| Reason::UnsafeFile)
+}
+
+/// Open `name` below `dir`. Only what is surely not there is `missing`.
+fn inside(dir: &File, name: &str, flags: OFlags, missing: Reason) -> Result<File, Reason> {
+    open(dir, name, flags, INSIDE, 0).map_err(|e| match e.kind() {
+        io::ErrorKind::NotFound => missing,
+        _ => Reason::UnsafeFile,
+    })
+}
+
+fn live_directory(live: &File, names: &RestoreNames<'_>) -> Result<File, Reason> {
+    inside(live, names.directory, DIRECTORY, Reason::DirectoryMissing)
 }
 
 fn target_path(loc: &str, names: &RestoreNames<'_>) -> String {
@@ -280,11 +301,11 @@ fn target_path(loc: &str, names: &RestoreNames<'_>) -> String {
 fn inspect(
     input: &RestoreInput,
     loc: &str,
-    peer: &Peer,
+    peer: Option<&Peer>,
     mount: MountCheck,
 ) -> Result<Opened, Reason> {
     let names = input.names().ok_or(Reason::BadRequest)?;
-    let (live, dir) = live_directory(loc, &names)?;
+    let live = live_root(loc)?;
     let mounted = format!(".zfs/snapshot/{}", names.snapshot);
     // O_PATH may return the automount trigger instead of entering the snapshot mount.
     let snap_dir = open(
@@ -301,10 +322,10 @@ fn inspect(
         return Err(Reason::UnsafeFile);
     }
 
-    let source_dir =
-        open(&snap_dir, names.directory, DIRECTORY, INSIDE, 0).map_err(|_| Reason::UnsafeFile)?;
-    let source =
-        open(&source_dir, names.source, OFlags::PATH, INSIDE, 0).map_err(|_| Reason::UnsafeFile)?;
+    let missing = Reason::SourceMissing;
+    let source_dir = inside(&snap_dir, names.directory, DIRECTORY, missing)?;
+    let source = inside(&source_dir, names.source, OFlags::PATH, missing)?;
+    let dir = live_directory(&live, &names)?;
     let meta = source.metadata().map_err(|_| Reason::UnsafeFile)?;
     if !meta.is_file() || meta.mode() & 0o6000 != 0 {
         return Err(Reason::UnsafeFile);
@@ -317,7 +338,9 @@ fn inspect(
         Err(e) if e.kind() == io::ErrorKind::NotFound => (),
         Err(_) => return Err(Reason::UnsafeFile),
     }
-    may_create(&dir, &target_path(loc, &names), peer)?;
+    if let Some(peer) = peer {
+        may_create(&dir, &target_path(loc, &names), peer)?;
+    }
     let parent = dir.metadata().map_err(|_| Reason::UnsafeFile)?;
     let facts = facts(&meta, plain_mode(&source)?, &parent);
     Ok(Opened {
@@ -361,7 +384,7 @@ fn facts(meta: &Metadata, mode: u32, dir: &Metadata) -> FileFacts {
 pub(super) fn check(
     input: &RestoreInput,
     location: &str,
-    peer: &Peer,
+    peer: Option<&Peer>,
 ) -> Result<FileFacts, Reason> {
     Ok(inspect(input, location, peer, zfs_mount)?.facts)
 }
@@ -400,20 +423,23 @@ pub(super) struct Staged {
     location: String,
     parent: (u64, u64),
     deadline: Instant,
-    peer: Peer,
+    peer: Option<Peer>,
     mount: MountCheck,
 }
 
 impl Staged {
     pub(super) fn publish(self, connected: &dyn Fn() -> bool) -> Result<(), Reason> {
         let names = self.input.names().ok_or(Reason::BadRequest)?;
-        let (live, dir) = live_directory(&self.location, &names)?;
+        let live = live_root(&self.location)?;
+        let dir = live_directory(&live, &names)?;
         (self.mount)(&live, &self.location, names.dataset)?;
         let current = dir.metadata().map_err(|_| Reason::RestoreFailed)?;
         if (current.dev(), current.ino()) != self.parent {
             return Err(Reason::Stale);
         }
-        may_create(&dir, &target_path(&self.location, &names), &self.peer)?;
+        if let Some(peer) = &self.peer {
+            may_create(&dir, &target_path(&self.location, &names), peer)?;
+        }
         deadline_ok(self.deadline)?;
         if !connected() {
             return Err(Reason::RestoreTimeout);
@@ -431,7 +457,7 @@ pub(super) fn stage(
     location: &str,
     expected: &FileFacts,
     deadline: Instant,
-    peer: Peer,
+    peer: Option<Peer>,
 ) -> Result<Staged, Reason> {
     stage_on(input, location, expected, deadline, peer, zfs_mount)
 }
@@ -441,12 +467,12 @@ fn stage_on(
     location: &str,
     expected: &FileFacts,
     deadline: Instant,
-    peer: Peer,
+    peer: Option<Peer>,
     mount: MountCheck,
 ) -> Result<Staged, Reason> {
     deadline_ok(deadline)?;
     let names = input.names().ok_or(Reason::BadRequest)?;
-    let opened = inspect(input, location, &peer, mount)?;
+    let opened = inspect(input, location, peer.as_ref(), mount)?;
     if &opened.facts != expected {
         return Err(Reason::Stale);
     }

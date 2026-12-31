@@ -34,7 +34,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
-      - run: nix develop .#lab --command just browser
+      - run: nix develop .#lab --command just test::browser
       # Expected, actual and difference images. New references are made and reviewed by hand.
       - if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -56,3 +56,21 @@ jobs:
       - run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --no-self-update
       - run: cargo build --locked --release
       - run: cargo test --locked --workspace
+
+  # The release builds the same way, also for arm64.
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      # As in the Nix shell.
+      RUSTUP_TOOLCHAIN: "1.99.1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends build-essential debhelper libpam0g-dev
+      - run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component rust-src --no-self-update
+      - run: cargo build --locked --release
+      - run: debian/build.sh
+      # The runner has systemd, so the services really start.
+      - run: tests/package.sh target/zino_*.deb

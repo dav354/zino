@@ -38,4 +38,6 @@ rustix = { version = "1", default-features = false, features = ["fs", "net", "pr
 serde = { version = "1", features = ["derive"] }
 # Raw values isolate a broken pool from the rest of the document.
 serde_json = { version = "1", features = ["raw_value"] }
+# Changes one key of a file and keeps the comments (ADR 0052).
+toml_edit = { version = "0.25", default-features = false, features = ["display", "parse"] }
 tokio = { version = "1", features = ["io-util", "macros", "net", "process", "rt", "signal", "sync", "time"] }

@@ -331,6 +331,15 @@ impl State {
             Query::TaskUnits => success(b"[]".to_vec()),
             Query::ZedHistory => zed_history(),
             Query::UnitHistory => unit_history(),
+            Query::ScheduleUnits => super::schedules::units(self),
+            Query::SnapshotUnits => success(self.snapshots.units().into_bytes()),
+            Query::SelfTestUnits(timers) => success(self.self_tests.units(timers).into_bytes()),
+            Query::PoolTimers(names) => super::schedules::pool_timers(self, names),
+            Query::ScheduleTimes => super::schedules::times(self),
+            Query::ScheduleProperties => self.schedule_properties(),
+            Query::Calendar(_) | Query::CalendarAhead(_) | Query::CalendarSince { .. } => {
+                super::super::timers::calendar(query).unwrap()
+            }
             Query::VolumeBlockSize(name) => {
                 let size = |_: &str, entry: &Entry| json!({"volblocksize": plain(entry.block_size.unwrap_or(DEFAULT_VOLBLOCKSIZE))});
                 document("zfs get", "datasets", self.records(|n| n == name, size))
@@ -397,9 +406,7 @@ impl State {
             // Nothing in this NAS has files.
             Query::Diff { .. } => success(Vec::new()),
             Query::PoolFeatures => features(self.trouble.physical_rewrite, self.drives),
-            Query::Snapshots(name) | Query::SnapshotSpace(name) => {
-                document("zfs list", "datasets", self.snapshots(name, false))
-            }
+            Query::Snapshots(name) => document("zfs list", "datasets", self.snapshots(name, false)),
             Query::SnapshotTree(name) => {
                 document("zfs list", "datasets", self.snapshots(name, true))
             }
@@ -413,6 +420,8 @@ impl State {
                 let origin = |_: &str, entry: &Entry| json!({"origin": plain(entry.origin.as_deref().unwrap_or("-"))});
                 document("zfs get", "datasets", self.records(|n| n == name, origin))
             }
+            Query::ParameterMeanings => success(super::module::output("meaning").into()),
+            Query::ParameterOptions => unreachable!("the module answers it"),
             Query::DestroyPreview { target, recursive } => self.destroy_preview(target, *recursive),
         }
     }

@@ -17,7 +17,7 @@ use zino_core::dataset;
 use zino_core::query::{Query, Runner};
 use zino_core::reason::Reason;
 use zino_helper::{self as helper, DatasetOp, DatasetRequest, Grants, Listen, Payload, StopJob};
-use zino_web::pam::Account;
+use zino_system::accounts::Account;
 use zino_web::session::{IDLE, LIFETIME};
 use zino_web::web::{App, router};
 
@@ -44,6 +44,15 @@ impl Site {
             cookie,
             scratch,
         }
+    }
+
+    /// Work on files waits for the test.
+    async fn held() -> Self {
+        let held = Trouble {
+            held: true,
+            ..Trouble::default()
+        };
+        Self::open(held).await
     }
 
     async fn post(&self, uri: &str, body: &str) -> (StatusCode, String) {
@@ -204,11 +213,7 @@ async fn all_files_get_the_permissions_of_the_top_directory() {
 
 #[tokio::test]
 async fn the_snapshot_is_named_if_the_files_cannot_follow() {
-    let site = Site::open(Trouble {
-        time: Duration::from_secs(20),
-        ..Trouble::default()
-    })
-    .await;
+    let site = Site::held().await;
     let form = format!("dataset={PHOTOS}");
     site.apply("/changes/rewrite", &form).await;
     let wanted = format!("{form}&snapshot=on");
@@ -230,11 +235,7 @@ async fn the_snapshot_is_named_if_the_files_cannot_follow() {
 
 #[tokio::test]
 async fn a_change_of_permissions_can_be_stopped() {
-    let site = Site::open(Trouble {
-        time: Duration::from_secs(30),
-        ..Trouble::default()
-    })
-    .await;
+    let site = Site::held().await;
     let body = format!("dataset={PHOTOS}");
     site.apply("/changes/permissions", &body).await;
     let changing = |job: &Job| job.step == JobStep::ChangingPermissions;
@@ -256,16 +257,13 @@ async fn a_change_of_permissions_can_be_stopped() {
 
 #[tokio::test]
 async fn files_that_got_former_permissions_are_reported() {
-    let site = Site::open(Trouble {
-        time: Duration::from_secs(1),
-        ..Trouble::default()
-    })
-    .await;
+    let site = Site::held().await;
     site.apply("/changes/permissions", &format!("dataset={PHOTOS}"))
         .await;
     site.job(|job: &Job| job.step == JobStep::ChangingPermissions)
         .await;
     site.nas.set_acl(PHOTOS, Acl::default());
+    site.nas.finish().await;
     assert_eq!(site.ended().await, JobResult::Failed(Reason::Unverified));
     for _ in 0..200 {
         let tasks = site.get("/api/v1/tasks").await;
@@ -293,6 +291,7 @@ async fn permissions_of_files_need_shares_and_the_current_state() {
                 guid: raw.guid.clone(),
             },
             action: FileAction::Permissions(Box::new(top)),
+            copy_from: None,
             physical: false,
         };
         DatasetRequest::new(raw.clone(), DatasetOp::Files(work))
@@ -359,6 +358,19 @@ async fn new_compression_can_be_applied_to_existing_files() {
 }
 
 #[tokio::test]
+async fn a_different_starting_record_size_needs_another_review() {
+    let site = Site::open(Trouble::default()).await;
+    let (_, review) = site.post("/changes/property", &copying()).await;
+    let change = format!("set -- recordsize=262144 {PHOTOS}");
+    assert!(site.nas.by_hand(&change));
+    let (_, page) = site
+        .post("/changes/apply", &format!("plan={}", plan_id(&review)))
+        .await;
+    assert_eq!(reason(&page), "changed");
+    assert_eq!(site.nas.ran(), [change]);
+}
+
+#[tokio::test]
 async fn a_new_record_size_copies_compares_and_swaps() {
     let site = Site::open(Trouble {
         busy: 1,
@@ -377,8 +389,18 @@ async fn a_new_record_size_copies_compares_and_swaps() {
     assert!(site.nas.by_hand(&format!("set -- readonly=off {PHOTOS}")));
     let (status, review) = site.post("/changes/property", &copying()).await;
     assert_eq!(status, StatusCode::OK, "{review}");
-    for told in ["raw-new", "raw-old", "read-only", "128K", "1M", "rsync"] {
+    for told in ["raw-new", "raw-old", "read-only", "128K", "1M", "chattr"] {
         assert!(review.contains(told), "{told}: {review}");
+    }
+    // As the helper runs it, first to copy and then to compare.
+    let rsync = "/usr/bin/rsync -aHAXSx --numeric-ids --delete --exclude=/.zfs";
+    let (from, to) = (
+        "/srv/media/photos/raw/",
+        "&#39;&#60;private directory&#62;/&#39;",
+    );
+    for options in ["", " --dry-run --checksum --itemize-changes"] {
+        let line = format!("{rsync}{options} {from} {to}");
+        assert!(review.contains(&line), "{line}: {review}");
     }
     let plan = format!("plan={}", plan_id(&review));
     assert_eq!(site.post("/changes/apply", &plan).await.0, StatusCode::OK);
@@ -402,6 +424,7 @@ async fn a_new_record_size_copies_compares_and_swaps() {
     let rest = [
         "mount -- demo-media/photos/raw-new",
         "copy /srv/media/photos/raw demo-media/photos/raw-new",
+        "mount -o remount,ro -- demo-media/photos/raw-new",
         "compare /srv/media/photos/raw demo-media/photos/raw-new",
         "unmount -- demo-media/photos/raw",
         "unmount -- demo-media/photos/raw",
@@ -417,7 +440,12 @@ async fn a_new_record_size_copies_compares_and_swaps() {
     ];
     assert_eq!(ran[6..], rest);
     let page = site.get(&format!("/datasets/{PHOTOS}")).await;
-    assert!(page.contains("1.0 MiB") && page.contains("/srv/media/photos/raw<"));
+    assert!(
+        page.contains("1.0 MiB")
+            && page
+                .replace("<wbr />", "")
+                .contains("/srv/media/photos/raw")
+    );
     let kept = site.get(&format!("/datasets/{PHOTOS}-old")).await;
     assert!(kept.contains("Not mounted"));
 }
@@ -431,6 +459,10 @@ async fn a_failed_copy_leaves_the_original_writable_in_its_place() {
     for (trouble, reason) in [
         (failing("mount -o remount,ro"), Reason::InUse),
         (failing("create"), Reason::CommandFailed),
+        (
+            failing("mount -o remount,ro -- demo-media/photos/raw-new"),
+            Reason::CopyFailed,
+        ),
         (
             Trouble {
                 files: Some(Reason::CopyDiffers),
@@ -453,6 +485,98 @@ async fn a_failed_copy_leaves_the_original_writable_in_its_place() {
         site.nas.trouble(Trouble::default());
         assert!(site.unchanged().await, "{reason:?}: {:?}", site.nas.ran());
     }
+}
+
+#[tokio::test]
+async fn a_failed_create_never_unmounts_the_name_it_did_not_create() {
+    let site = Site::open(Trouble {
+        commands: vec!["create".into()],
+        ..Trouble::default()
+    })
+    .await;
+    site.apply("/changes/property", &copying()).await;
+    assert_eq!(site.ended().await, JobResult::Failed(Reason::CommandFailed));
+    assert!(!site.nas.ran().contains(&format!("unmount -- {PHOTOS}-new")));
+    assert!(site.unchanged().await);
+}
+
+#[tokio::test]
+async fn a_replacement_at_the_copy_name_is_never_unmounted_or_swapped() {
+    let site = Site::open(Trouble {
+        busy: 1,
+        ..Trouble::default()
+    })
+    .await;
+    site.apply("/changes/property", &copying()).await;
+    site.job(|job| job.step == JobStep::Waiting).await;
+    assert!(
+        site.nas
+            .by_hand(&format!("rename -- {PHOTOS}-new {PHOTOS}-away"))
+    );
+    assert!(site.nas.by_hand(&format!("create -- {PHOTOS}-new")));
+    assert_eq!(site.ended().await, JobResult::Failed(Reason::Stale));
+    assert!(!site.nas.ran().contains(&format!("unmount -- {PHOTOS}-new")));
+    assert!(site.unchanged().await);
+}
+
+#[tokio::test]
+async fn cleanup_does_not_remount_a_replacement_original() {
+    let site = Site::held().await;
+    site.apply("/changes/property", &copying()).await;
+    site.nas.finish().await;
+    site.job(|job| job.step == JobStep::Comparing).await;
+    assert!(
+        site.nas
+            .by_hand(&format!("rename -- {PHOTOS} {PHOTOS}-away"))
+    );
+    assert!(site.nas.by_hand(&format!("create -- {PHOTOS}")));
+    site.nas.finish().await;
+    assert_eq!(site.ended().await, JobResult::Failed(Reason::NotRestored));
+    assert_eq!(
+        site.nas.ran().last(),
+        Some(&format!("unmount -- {PHOTOS}-new"))
+    );
+}
+
+#[tokio::test]
+async fn a_changed_copy_or_new_child_prevents_the_swap() {
+    for change in [
+        "rollback -- demo-media/photos/raw-new@early",
+        "set -- recordsize=262144 demo-media/photos/raw-new",
+        "create -- demo-media/photos/raw/child",
+        "create -- demo-media/photos/raw-new/child",
+    ] {
+        let site = Site::held().await;
+        site.apply("/changes/property", &copying()).await;
+        site.job(|job| job.step == JobStep::Copying).await;
+        assert!(site.nas.by_hand(&format!("snapshot -- {PHOTOS}-new@early")));
+        site.nas.finish().await;
+        site.job(|job| job.step == JobStep::Comparing).await;
+        assert!(site.nas.by_hand(change));
+        site.nas.finish().await;
+        assert_eq!(
+            site.ended().await,
+            JobResult::Failed(Reason::Stale),
+            "{change}"
+        );
+        assert!(site.unchanged().await);
+    }
+}
+
+#[tokio::test]
+async fn a_stop_during_the_swap_is_refused() {
+    let site = Site::open(Trouble {
+        rename: Duration::from_millis(300),
+        ..Trouble::default()
+    })
+    .await;
+    site.apply("/changes/property", &copying()).await;
+    let job = site.job(|job| job.step == JobStep::Swapping).await;
+    let stop = format!("dataset={PHOTOS}&id={}", job.id);
+    let (status, page) = site.post("/jobs/stop", &stop).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(reason(&page), "swapping");
+    assert_eq!(site.ended().await, JobResult::Done);
 }
 
 #[tokio::test]
@@ -479,15 +603,13 @@ async fn a_shared_dataset_is_shared_again() {
 
 #[tokio::test]
 async fn a_property_changed_meanwhile_is_not_lost() {
-    let site = Site::open(Trouble {
-        time: Duration::from_millis(300),
-        ..Trouble::default()
-    })
-    .await;
+    let site = Site::held().await;
     site.apply("/changes/property", &copying()).await;
     site.job(|job| job.step == JobStep::Copying).await;
     let limited = format!("set -- quota=8796093022208 {PHOTOS}");
     assert!(site.nas.by_hand(&limited));
+    site.nas.finish().await;
+    site.nas.finish().await;
     assert_eq!(site.ended().await, JobResult::Failed(Reason::Stale));
     assert!(site.unchanged().await);
 }
@@ -583,6 +705,42 @@ async fn a_page_after_the_end_of_a_job_is_not_from_before() {
     assert!(page().await.contains("demo-media/later"));
 }
 
+/// After a boot `serve` can be up before the helper that carries on with the work.
+#[tokio::test]
+async fn a_job_of_a_helper_that_starts_later_is_followed() {
+    let site = Site::open(Trouble {
+        time: Duration::from_secs(30),
+        ..Trouble::default()
+    })
+    .await;
+    let account = Account {
+        uid: zino_system::host::ids().0,
+        name: "alice".into(),
+    };
+    let nas = site.nas.clone();
+    let app = App::with_reader(nas.clone(), Pam, account, 8080, IDLE, LIFETIME, nas);
+    let later = site.scratch.0.join("later.sock");
+    app.enable_writes(later.clone());
+    let router = router(app.clone());
+    let cookie = session(&router).await;
+    let following = tokio::spawn(app.follow());
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(!following.is_finished());
+
+    site.apply("/changes/rewrite", &format!("dataset={PHOTOS}"))
+        .await;
+    std::os::unix::fs::symlink(site.socket(), &later).unwrap();
+    for _ in 0..500 {
+        let (_, tasks) = text(&router, "/api/v1/tasks", Some(&cookie)).await;
+        if tasks.contains("Rewrite the files of demo-media/photos/raw") {
+            following.abort();
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("serve never asked the helper again")
+}
+
 /// Hold the write lock as another change does.
 fn other_change(site: &Site) -> std::fs::File {
     let path = site.socket().with_file_name("write.lock");
@@ -593,19 +751,16 @@ fn other_change(site: &Site) -> std::fs::File {
 
 #[tokio::test]
 async fn a_copy_waits_for_another_change() {
-    let site = Site::open(Trouble {
-        time: Duration::from_millis(300),
-        ..Trouble::default()
-    })
-    .await;
+    let site = Site::held().await;
     let limited = format!("set -- defaultuserquota=1073741824 {PHOTOS}");
     assert!(site.nas.by_hand(&limited));
     site.apply("/changes/property", &copying()).await;
     site.job(|job| job.step == JobStep::Copying).await;
-    let other = other_change(&site);
+    site.nas.finish().await;
     site.job(|job| job.step == JobStep::Comparing).await;
-    // Long enough for the comparison to end meanwhile.
-    tokio::time::sleep(Duration::from_millis(600)).await;
+    let other = other_change(&site);
+    // The comparison ends, and the next command finds the lock taken.
+    site.nas.finish().await;
     drop(other);
     assert_eq!(site.ended().await, JobResult::Done);
     let ran = site.nas.ran();
@@ -616,16 +771,13 @@ async fn a_copy_waits_for_another_change() {
 
 #[tokio::test]
 async fn a_copy_can_be_stopped_while_it_waits_for_another_change() {
-    let site = Site::open(Trouble {
-        time: Duration::from_millis(300),
-        ..Trouble::default()
-    })
-    .await;
+    let site = Site::held().await;
     site.apply("/changes/property", &copying()).await;
     let job = site.job(|job| job.step == JobStep::Copying).await;
-    let other = other_change(&site);
+    site.nas.finish().await;
     site.job(|job| job.step == JobStep::Comparing).await;
-    tokio::time::sleep(Duration::from_millis(600)).await;
+    let other = other_change(&site);
+    site.nas.finish().await;
     let stop = format!("dataset={PHOTOS}&id={}", job.id);
     assert_eq!(site.post("/jobs/stop", &stop).await.0, StatusCode::OK);
     // It looks again every two seconds.
@@ -637,11 +789,7 @@ async fn a_copy_can_be_stopped_while_it_waits_for_another_change() {
 
 #[tokio::test]
 async fn a_rewrite_can_be_stopped() {
-    let site = Site::open(Trouble {
-        time: Duration::from_secs(30),
-        ..Trouble::default()
-    })
-    .await;
+    let site = Site::held().await;
     let body = format!("dataset={PHOTOS}");
     site.apply("/changes/rewrite", &body).await;
     let job = site.job(|job| job.step == JobStep::Rewriting).await;
@@ -705,28 +853,21 @@ async fn a_name_in_use_or_a_reservation_prevents_the_copy() {
 
 #[tokio::test]
 async fn an_original_that_became_writable_is_not_replaced() {
-    let site = Site::open(Trouble {
-        time: Duration::from_millis(300),
-        ..Trouble::default()
-    })
-    .await;
+    let site = Site::held().await;
     site.apply("/changes/property", &copying()).await;
-    site.job(|job| job.step == JobStep::Comparing).await;
+    site.nas.finish().await;
     assert!(
         site.nas
             .by_hand(&format!("mount -o remount,rw -- {PHOTOS}"))
     );
+    site.nas.finish().await;
     assert_eq!(site.ended().await, JobResult::Failed(Reason::Stale));
     assert!(site.unchanged().await);
 }
 
 #[tokio::test]
 async fn work_can_be_stopped_and_only_one_runs_at_a_time() {
-    let site = Site::open(Trouble {
-        time: Duration::from_secs(30),
-        ..Trouble::default()
-    })
-    .await;
+    let site = Site::held().await;
     site.apply("/changes/property", &copying()).await;
     let job = site.job(|job| job.step == JobStep::Copying).await;
     let (status, refused) = site
@@ -787,7 +928,12 @@ async fn work_that_cannot_succeed_is_refused_before_it_starts() {
     let (_, page) = site
         .post("/changes/rewrite", &format!("dataset={PHOTOS}"))
         .await;
-    assert!(page.contains("Mount the filesystem first."), "{page}");
+    assert!(
+        page.contains(&format!(
+            "Mount it first with <code>zfs mount {PHOTOS}</code> as root."
+        )),
+        "{page}"
+    );
 }
 
 /// A helper on its own socket, with the grant for `dataset` and nothing else.
@@ -822,6 +968,7 @@ async fn a_job_is_told_and_stopped_only_inside_the_grant() {
             guid: raw.guid.clone(),
         },
         action: FileAction::Rewrite,
+        copy_from: None,
         physical: false,
     };
     let (socket, _) = limited(&nas, &scratch, PHOTOS, pending()).await;
@@ -865,6 +1012,7 @@ async fn a_job_whose_helper_is_gone_has_an_unknown_outcome() {
             guid: raw.guid.clone(),
         },
         action: FileAction::Rewrite,
+        copy_from: None,
         physical: false,
     };
     let (socket, served) = limited(&nas, &scratch, PHOTOS, pending()).await;
@@ -924,9 +1072,19 @@ async fn a_helper_that_stops_finishes_a_swap_but_no_copy() {
                 guid: raw.guid,
             },
             action: FileAction::Recordsize("1048576".into()),
+            copy_from: Some(131072),
             physical: false,
         };
         let grant = helper::resolve(&*nas, PARENT).await.unwrap();
+        let outdated = FileWork {
+            copy_from: Some(262144),
+            ..work.clone()
+        };
+        let stale = DatasetRequest::new(grant.clone(), DatasetOp::Files(outdated));
+        assert_eq!(
+            helper::call(&socket, &stale).await.unwrap().result,
+            Err(Reason::Stale)
+        );
         let start = DatasetRequest::new(grant, DatasetOp::Files(work));
         assert_eq!(helper::call(&socket, &start).await.unwrap().result, Ok(()));
         let job = async |socket: &std::path::Path| {

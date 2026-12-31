@@ -18,7 +18,7 @@ h3 {
 }
 p {
   margin: 0.375rem 0;
-  max-width: 75ch;
+  max-width: 54rem;
   overflow-wrap: anywhere;
 }
 /* Elements with their own display still hide. */
@@ -33,6 +33,10 @@ a {
 }
 a:hover {
   text-decoration-color: currentcolor;
+}
+b,
+strong {
+  font-weight: 600;
 }
 /* Muted text instead of opacity keeps contrast measurable. */
 small,
@@ -97,13 +101,13 @@ main h2,
   gap: 0 1rem;
   min-height: 1.75rem;
   margin: 1rem 0 0;
-  padding: 0 var(--cell-x);
+  padding: 0.0625rem var(--cell-x);
   background: var(--raised);
   border: solid var(--line);
   border-width: 1px 0;
 }
 .heading + .chart {
-  padding: 0.5rem var(--cell-x) 0;
+  margin: 0 var(--cell-x) 0 0;
 }
 .heading h2,
 .missing h2 {
@@ -113,8 +117,21 @@ main h2,
   border: 0;
   background: none;
 }
+/* As high as the buttons beside it, so that a second line leaves the same space. */
+.heading h2 {
+  min-height: 1.5rem;
+}
+/* Text below a header line starts where its title does. */
+main h2 ~ p,
+.fold > p,
+main .heading ~ p,
+main > p[data-lacking] {
+  padding-inline: var(--cell-x);
+}
 .head + h2,
-.head + section > h2 {
+.head + section > h2,
+.head + div > section:first-child > h2,
+.head + div > h2:first-child {
   margin-top: 0;
 }
 
@@ -138,7 +155,7 @@ main h2,
 }
 [role="alert"] {
   max-width: none;
-  padding: 0.5rem 0.75rem;
+  padding: 0.5rem var(--cell-x);
   background: color-mix(in srgb, var(--error) 12%, var(--surface));
 }
 .missing {
@@ -146,7 +163,7 @@ main h2,
 }
 .warning {
   max-width: none;
-  padding: 0.5rem 0.75rem;
+  padding: 0.5rem var(--cell-x);
   background: color-mix(in srgb, var(--warning) 12%, var(--surface));
 }
 /* Tables */
@@ -173,6 +190,10 @@ th {
 }
 tbody th {
   border-bottom-color: var(--line);
+}
+tbody th[scope="row"],
+.named th:first-child {
+  width: var(--name);
 }
 th button {
   gap: 0.25rem;
@@ -209,9 +230,19 @@ tbody tr:hover {
   text-align: right;
   white-space: nowrap;
 }
+@media (min-width: 48.01rem) {
+  [data-section="arc"] .num .muted {
+    white-space: normal;
+  }
+}
 /* Words and sizes share this column, so sizes align with the words. */
 [data-property] .num {
   text-align: left;
+}
+/* A table wider than the page scrolls alone, with the hidden texts in it. */
+.scroll {
+  position: relative;
+  overflow-x: auto;
 }
 table + table {
   margin-top: 1rem;
@@ -225,8 +256,165 @@ td:has(> [type="checkbox"]) {
 tbody td:has(> [type="checkbox"]) {
   border-bottom-color: var(--line);
 }
+.toolbar + :is(table, .scroll) {
+  margin-top: 0.5rem;
+}
 table + form {
   margin-top: 0.5rem;
+}
+tr[data-found="false"] {
+  display: none;
+}
+/* A value that turns into its field. The field lies over it, so that no row or column moves. */
+.value {
+  position: relative;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.375rem;
+  max-width: 100%;
+}
+.value > form:not(.field) button {
+  height: 1.25rem;
+  padding: 0 0.375rem;
+  border-color: transparent;
+  background: none;
+  color: var(--muted);
+}
+.value > form:not(.field) button:is(:hover, :focus-visible) {
+  border-color: var(--border);
+  color: var(--text);
+}
+.value:has(.field) > :not(.field) {
+  visibility: hidden;
+}
+.value .field {
+  position: absolute;
+  z-index: 2;
+  top: 50%;
+  left: calc(-1 * var(--cell-x));
+  width: max(100% + 2 * var(--cell-x), 11rem);
+  transform: translateY(-50%);
+}
+.value .field label {
+  display: block;
+}
+.value .field :is(input:not([type="checkbox"]), select) {
+  width: 100%;
+  padding-inline: calc(var(--cell-x) - 1px);
+}
+.value .field [aria-invalid="true"] {
+  border-color: var(--error);
+}
+.value .field > div {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  width: max-content;
+  max-width: 20rem;
+  padding: 0.375rem 0.625rem;
+  border: 1px solid var(--border);
+  background: var(--raised);
+  box-shadow: 0 0.25rem 0.75rem rgb(0 0 0 / 25%);
+  white-space: normal;
+}
+.value .field:not(:focus-within, :has([aria-invalid="true"])) > div {
+  display: none;
+}
+.value .field p {
+  margin: 0 0 0.375rem;
+}
+.value .field [role="alert"] {
+  padding: 0.25rem 0.375rem;
+}
+[data-edit] {
+  height: 1.25rem;
+  padding: 0 0.5rem;
+}
+td:has(> [data-edit]) {
+  padding-left: 0;
+}
+.search {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  margin: 0.375rem var(--cell-x);
+  white-space: nowrap;
+}
+.search label {
+  display: flex;
+  flex: 0 1 22rem;
+  align-items: center;
+  gap: 0.75rem;
+  min-width: 0;
+}
+.search input {
+  flex: 1;
+  min-width: 0;
+}
+/* Below that width the tables scroll sideways, and their rows stay low. */
+@media (min-width: 48.01rem) {
+  [data-parameter] td,
+  [data-schedule] td:not(:first-child) {
+    overflow-wrap: anywhere;
+  }
+}
+@media (min-width: 48.01rem) and (max-width: 63.99rem) {
+  table:has([data-parameter]) :is(th, th button) {
+    text-align: left;
+    white-space: normal;
+  }
+}
+@media (min-width: 48.01rem) and (max-width: 90rem) {
+  [data-schedule] time {
+    white-space: normal;
+  }
+}
+@media (min-width: 64rem) {
+  [data-parameter] td {
+    overflow-wrap: break-word;
+  }
+}
+@media (min-width: 64rem) and (max-width: 99.99rem) {
+  [data-section="parameters"] {
+    table-layout: fixed;
+  }
+  [data-section="parameters"] th button {
+    text-align: left;
+    white-space: normal;
+  }
+  [data-section="parameters"] th:nth-child(1) {
+    width: 26%;
+  }
+  [data-section="parameters"] th:nth-child(2) {
+    width: 11%;
+  }
+  [data-section="parameters"] th:is(:nth-child(3), :nth-child(4)) {
+    width: 14%;
+  }
+  [data-section="parameters"] th:nth-child(5) {
+    width: 8%;
+  }
+  [data-section="parameters"] th:nth-child(7) {
+    width: 4.25rem;
+  }
+}
+@media (min-width: 100rem) {
+  /* Only the longest names break. */
+  [data-parameter] .warn {
+    white-space: nowrap;
+  }
+  [data-section="parameters"] td:first-child {
+    min-width: 12rem;
+  }
+  [data-saved] {
+    min-width: 18.5rem;
+  }
+  [data-source] wbr {
+    display: none;
+  }
+  [data-source] {
+    white-space: nowrap;
+  }
 }
 ul[data-state] {
   margin: 0.375rem 0;
@@ -244,20 +432,26 @@ time {
   top: 0;
   background: var(--surface);
 }
-.tasks td form {
+[data-section="tasks"] td form {
   display: inline;
 }
 table[data-stale="true"],
-.tasks tr[data-stale="true"],
-.tasks tr[data-state="unknown"],
+[data-section="tasks"] tr[data-stale="true"],
+[data-section="tasks"] tr[data-state="unknown"],
 [data-metrics][data-stale="true"] :is([data-charts], table) {
   color: var(--muted);
 }
 dl {
   display: grid;
-  grid-template-columns: 9rem minmax(0, 1fr);
-  gap: 0.25rem 0.75rem;
+  grid-template-columns: calc(var(--name) - var(--cell-x)) minmax(0, 1fr);
+  gap: 0.25rem var(--cell-x);
   margin: 0.375rem 0;
+  padding: 0 var(--cell-x);
+}
+@media (max-width: 48rem) {
+  main {
+    --name: 9rem;
+  }
 }
 dt {
   color: var(--muted);
@@ -372,12 +566,26 @@ button[aria-pressed="true"] {
 .choices [aria-pressed="true"] {
   border-color: var(--text);
 }
-td button {
+/* A row or a header line keeps its height with a button in it. */
+td :is(button:not(.disclose), .button),
+td .menu > summary {
+  height: 1.3125rem;
+}
+.heading :is(.button, .menu > summary) {
   height: 1.375rem;
 }
+/* The browser adds its own space before the text. */
 select {
-  padding-right: 0.25rem;
+  padding-inline: 0.375rem 0.25rem;
   max-width: 100%;
+}
+::placeholder {
+  color: var(--muted);
+  opacity: 1;
+}
+[type="checkbox"],
+[type="radio"] {
+  accent-color: var(--text);
 }
 summary {
   cursor: pointer;
@@ -424,7 +632,13 @@ summary::before,
 .buttons form {
   margin-right: auto;
 }
-main > :is(.steps, .buttons, pre) {
+/* Enter uses the first submit button of a form, so this one comes later but is shown before it. */
+.buttons .before {
+  order: -1;
+}
+/* Forms, their steps and what they say are equally wide. */
+main > :is(.steps, .buttons, pre),
+.steps ~ :is(p, .warning, [role="alert"]) {
   max-width: 46rem;
 }
 .plain .buttons {
@@ -435,7 +649,7 @@ main > :is(.steps, .buttons, pre) {
 .fields {
   display: grid;
   gap: 0.5rem;
-  max-width: 44rem;
+  max-width: 46rem;
 }
 .fields label {
   display: grid;
@@ -445,6 +659,12 @@ main > :is(.steps, .buttons, pre) {
 }
 .fields label > small {
   grid-column: 2;
+}
+.fields label:has(> textarea) {
+  align-items: start;
+}
+.fields label:has(> textarea) > span {
+  padding-top: 0.25rem;
 }
 .fields label.check {
   grid-template-columns: 9rem auto 1fr;
@@ -459,9 +679,6 @@ main > :is(.steps, .buttons, pre) {
 .fields :is(input, select, textarea) {
   min-width: 0;
 }
-#display-controls select {
-  justify-self: start;
-}
 .fields label > code {
   overflow-wrap: anywhere;
 }
@@ -471,6 +688,16 @@ main > :is(.steps, .buttons, pre) {
 }
 .fields .hint {
   margin: 0;
+}
+/* It explains the field above, so it looks like the text in a label. */
+.fields:not(#apply) > label + .hint {
+  max-width: none;
+  font-size: 0.9375em;
+}
+@media (min-width: 48.01rem) {
+  .fields:not(#apply) > label + .hint {
+    padding-left: 9.75rem;
+  }
 }
 .prefixed {
   display: flex;
@@ -484,6 +711,17 @@ main > :is(.steps, .buttons, pre) {
 .prefixed input {
   flex: 1 1 12rem;
   margin-left: 0.25rem;
+}
+/* What only helps with scripts, and what replaces it. */
+@media (scripting: none) {
+  .fields .with-script {
+    display: none;
+  }
+}
+@media not (scripting: none) {
+  .without-script {
+    display: none;
+  }
 }
 fieldset {
   min-width: 0;
@@ -533,6 +771,26 @@ legend {
 }
 .actions form {
   display: inline;
+}
+/* A mark before the name, not a button of its own size. */
+td:has(> .star) {
+  padding-left: calc(var(--cell-x) + 1.25rem);
+}
+.star {
+  display: inline-block;
+  margin-left: -1.25rem;
+}
+.star button {
+  min-height: 0;
+  width: 1.25rem;
+  padding: 0;
+  text-align: left;
+  border: 0;
+  background: none;
+  color: var(--muted);
+}
+.star button[aria-pressed="true"] {
+  color: var(--text);
 }
 .actions .menu {
   display: inline-block;
@@ -640,6 +898,7 @@ details legend {
   flex-wrap: wrap;
   align-items: center;
   gap: 0.375rem 1rem;
+  min-height: var(--control);
   margin: 0.25rem 0 0.5rem;
 }
 .head h1 {
@@ -713,6 +972,12 @@ details legend {
 }
 .tabs a:hover {
   background: var(--hover);
+}
+/* All of them fit in one row on a phone. */
+@media (max-width: 48rem) {
+  .tabs a {
+    padding-inline: 0.5rem;
+  }
 }
 .tabs [aria-current="page"] {
   border-bottom-color: var(--text);
@@ -814,10 +1079,10 @@ td .ok .disk-icon {
 .activity path {
   fill: var(--chart-read);
 }
-/* Two halves beside each other */
+/* Two halves beside each other. The second one keeps the heading of the load on one line. */
 .pair {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 1fr) minmax(34rem, 1fr);
   gap: 0 1.5rem;
 }
 .problem + .pair {
@@ -829,10 +1094,6 @@ span[data-celsius]:not(:empty)::before {
 }
 .pair > section > :first-child {
   margin-top: 0;
-}
-.facts {
-  grid-template-columns: 7rem minmax(0, 1fr);
-  padding: 0 var(--cell-x);
 }
 dd.space {
   margin: 0;
@@ -967,6 +1228,9 @@ dialog::backdrop {
   background: var(--selected);
   font-size: var(--size);
 }
+#dialog-body p {
+  max-width: none;
+}
 #dialog-body h1 {
   margin: -1rem -1.25rem 0.75rem;
   padding-inline: 1.25rem;
@@ -985,10 +1249,26 @@ dialog::backdrop {
   }
 }
 @media (max-width: 48rem) {
+  .draft {
+    margin-inline: -0.75rem;
+    padding-inline: 0.75rem;
+  }
   main table:not(.strip table) {
     display: block;
+    /* Holds its hidden texts, which would widen the page. */
+    position: relative;
     overflow-x: auto;
     white-space: nowrap;
+  }
+  main table wbr {
+    display: none;
+  }
+  /* The menu starts at the edge of the page instead of at its button. */
+  .toolbar {
+    position: relative;
+  }
+  .toolbar .menu {
+    position: static;
   }
   .fields label,
   .fields label.check {
@@ -1001,10 +1281,13 @@ dialog::backdrop {
     grid-column: 1;
   }
   .fields .check input {
-    grid-column: 1;
+    grid-area: 1 / 1;
+  }
+  .fields .check span {
+    grid-area: 1 / 2;
   }
   .fields .check small {
-    grid-column: 1 / -1;
+    grid-column: 2;
   }
 }
 
@@ -1015,7 +1298,7 @@ dialog::backdrop {
   gap: 0 0.75rem;
   max-width: none;
   margin: 0;
-  padding: 0.375rem 0.75rem;
+  padding: 0.375rem var(--cell-x);
   background: color-mix(in srgb, var(--warning) 12%, var(--surface));
 }
 .problem + .problem {
@@ -1024,14 +1307,63 @@ dialog::backdrop {
 .problem a {
   margin-left: auto;
 }
+.problem[data-severity="error"] {
+  background: color-mix(in srgb, var(--error) 12%, var(--surface));
+}
+.problem[data-unread] {
+  background: none;
+  color: var(--muted);
+}
+.problems,
+.links,
+.entries {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.links {
+  margin: 0.375rem 0;
+}
+/* What a client opens, to copy with one click. */
+.address {
+  display: block;
+  max-width: 22rem;
+  color: var(--muted);
+  overflow-wrap: break-word;
+  user-select: all;
+}
+.entries {
+  margin-bottom: 0.75rem;
+}
+.entries li {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.1875rem 0;
+  border-bottom: 1px solid var(--line);
+}
+.entries span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 table:is([data-section="pools"], [data-section="topology"]) {
   white-space: nowrap;
 }
 /* The longest texts may take two lines. */
 .model,
+[data-findings],
 [data-field="disks"],
 [data-field="scan"] {
   white-space: normal;
+}
+@media (max-width: 48rem) {
+  .model,
+  [data-findings],
+  [data-field="disks"],
+  [data-field="scan"] {
+    white-space: nowrap;
+  }
 }
 .bar {
   display: inline-block;
@@ -1061,26 +1393,19 @@ table:is([data-section="pools"], [data-section="topology"]) {
     display: none;
   }
 }
-@container (max-width: 56rem) {
-  table:is([data-section="pools"], [data-section="topology"]) {
-    display: block;
-    overflow-x: auto;
+/* Beside the tree the page of a disk has its load, and the bar tells what is free. */
+@media (min-width: 48.01rem) {
+  @container (max-width: 56rem) {
+    [data-section="topology"] tr > :is(:nth-child(6), :nth-child(7)),
+    [data-section="pools"] tr > :nth-child(4) {
+      display: none;
+    }
+    [data-redundancy],
+    [data-section="topology"] th button {
+      white-space: normal;
+    }
   }
-  table:is([data-section="pools"], [data-section="topology"]) td {
-    white-space: nowrap;
-  }
 }
-/* A property row opens its form anywhere, not only on the name. */
-tr:has(.edit) {
-  position: relative;
-  cursor: pointer;
-}
-.edit::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-}
-
 /* The exclusive ways to change one property */
 .fields label.way,
 .way > label:first-child {
@@ -1123,6 +1448,10 @@ div.way {
 .toolbar .menu > div {
   left: 0;
   right: auto;
+}
+/* Its button stands beside a heading, also in a narrow window. */
+#add-schedule > div {
+  max-width: 14rem;
 }
 
 /* What can be done with a snapshot */

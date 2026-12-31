@@ -35,6 +35,8 @@ impl TryFrom<BTreeMap<String, String>> for Submitted {
         let mut take = |name| fields.remove(name).unwrap_or_default();
         let (name, write, read) = (take("share"), take("write"), take("read"));
         let clients = exports::clients(&write, &read);
+        // A new form offers it, also one that starts with the name of the share.
+        let grant = samba::grant(&mut fields)? || permissions.is_none();
         let (accounts, guests) = samba::access(&mut fields)?;
         if !fields.is_empty() {
             return Err("unknown field");
@@ -56,6 +58,7 @@ impl TryFrom<BTreeMap<String, String>> for Submitted {
                 trust_root: false,
                 descendants: false,
             }),
+            grant,
             fields: all,
         };
         Ok(Self(wishes))
@@ -98,6 +101,7 @@ pub(super) async fn offered<R: Runner, V: Verifier>(
 /// Plan what the form asks for beyond the dataset.
 pub(super) async fn plan<R: Runner, V: Verifier>(
     app: &Arc<App<R, V>>,
+    session: &WriteSession,
     work: &Work,
     submitted: &Submitted,
 ) -> Result<Option<Planned>, Refusal> {
@@ -109,7 +113,9 @@ pub(super) async fn plan<R: Runner, V: Verifier>(
     if !wishes.any() {
         return Ok(None);
     }
-    let access = app.share_note(Some(&plan.parent.name)).await;
+    let access = app
+        .share_note(&session.visit, Some(&plan.parent.name))
+        .await;
     access.map_err(|note| refuse(Refused::Conflict, format!("{note} Nothing was planned.")))?;
     if wishes.shares() {
         flow::waiting(&app.draft)?;
@@ -147,9 +153,14 @@ impl Planned {
             let commands = outcome.command.iter_mut();
             commands.for_each(|command| *command += &format!("\n{}", plan.commands()));
         }
-        let top = self.wishes.permissions.clone().unwrap_or_else(fresh);
+        let top = match &self.further.directory {
+            Some(plan) => plan.after.clone(),
+            None => fresh(),
+        };
         if let Some(plan) = &self.further.shares {
-            describe(app, session, outcome, plan, &self.host, Some(&top)).await;
+            let shares = plan.offered().into_iter();
+            let tops = shares.map(|share| (share.path, top.clone()));
+            describe(app, session, outcome, plan, &self.host, tops.collect()).await;
         }
         let steps = "What follows the creation is planned again once the filesystem exists. After a failure or a difference from this review, Zino stops and keeps what is done.";
         let message = outcome.message.take().unwrap_or_default();

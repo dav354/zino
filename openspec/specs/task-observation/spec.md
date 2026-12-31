@@ -25,6 +25,11 @@ The explorer SHALL derive scrub, resilver and TRIM tasks from unprivileged nativ
 - **WHEN** `zfs-scrub@tank.service` starts a scrub, is stopped and started again
 - **THEN** the task names the unit as its origin while the unit is active and remains one task with the same ID across both invocations
 
+#### Scenario: Unit ended before the server looked
+
+- **WHEN** `serve` first sees a scrub that began while the journal shows `zfs-scrub@tank.service` as just started
+- **THEN** the task names the unit, and without access to the journal its origin stays external
+
 #### Scenario: TRIM across several devices
 
 - **WHEN** a TRIM runs on every leaf vdev of a pool and is then suspended

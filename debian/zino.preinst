@@ -1,0 +1,22 @@
+#!/bin/sh
+set -e
+
+if [ "$1" = install ]; then
+    for database in passwd group; do
+        id=$(getent "$database" zino | cut -d: -f3)
+        if [ "${id:-0}" -ge 1000 ]; then
+            echo "zino: the name zino is already taken in $database (ID $id). The service needs it for its own account. Rename that one first." >&2
+            exit 1
+        fi
+    done
+    shell=$(getent passwd zino | cut -d: -f7)
+    case "${shell:-/usr/sbin/nologin}" in
+        */nologin | */false) ;;
+        *)
+            echo "zino: the account zino has the login shell $shell. The service needs an account without one: usermod --shell /usr/sbin/nologin zino" >&2
+            exit 1
+            ;;
+    esac
+fi
+
+#DEBHELPER#

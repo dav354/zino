@@ -4,10 +4,12 @@ use askama::Template;
 use axum::http::StatusCode;
 use axum::response::Response;
 
+use super::calendar::Runs;
 use super::nav::{Branch, nav};
 use super::{Control, Frame, href, page};
-use crate::messages::{Kind, problem};
+use crate::messages::{Kind, Start, problem};
 use crate::workflow::Problem;
+use crate::workflow::shares::Entry;
 use zino_core::change::Passphrase;
 use zino_core::discovery::Discovery;
 
@@ -29,8 +31,16 @@ pub(crate) struct Outcome {
     pub(crate) state: Vec<String>,
     pub(crate) command: Option<String>,
     /// Files and their removed and added lines.
-    pub(crate) differences: Vec<(&'static str, String)>,
-    /// Offer the review of the draft for shares.
+    pub(crate) differences: Vec<(String, String)>,
+    /// Forms that help with the warning or the change.
+    pub(crate) links: Vec<(String, String)>,
+    /// What the reviewed draft holds, to take single changes out of it.
+    pub(crate) entries: Vec<Entry>,
+    /// Offer to discard the draft.
+    pub(crate) discard: bool,
+    /// When a reviewed schedule runs.
+    pub(crate) runs: Option<Runs>,
+    /// Offer the review of the draft that belongs to `home`.
     pub(crate) draft: bool,
     /// Where the page belongs if it names neither a pool nor a dataset.
     home: &'static str,
@@ -104,6 +114,10 @@ impl Outcome {
             state: Vec::new(),
             command: None,
             differences: Vec::new(),
+            links: Vec::new(),
+            entries: Vec::new(),
+            discard: false,
+            runs: None,
             draft: false,
             home: "/",
             plan: None,
@@ -128,6 +142,14 @@ impl Outcome {
         }
     }
 
+    /// A change to the settings of the NFS server.
+    pub(crate) fn nfsd(heading: impl Into<String>) -> Self {
+        Self {
+            home: "/shares/nfs",
+            ..Self::shares(heading)
+        }
+    }
+
     /// A change to the accounts of the host.
     pub(crate) fn accounts(heading: impl Into<String>) -> Self {
         Self {
@@ -136,9 +158,28 @@ impl Outcome {
         }
     }
 
+    /// A change to the parameters of the ZFS module.
+    pub(crate) fn host(heading: impl Into<String>) -> Self {
+        Self {
+            apply: "/host/apply",
+            home: "/host",
+            ..Self::shares(heading)
+        }
+    }
+
+    /// A change to the timers of `pool`, or of none that is known.
+    pub(crate) fn schedules(pool: &str, heading: impl Into<String>) -> Self {
+        Self {
+            apply: "/schedules/apply",
+            state_title: "Effect",
+            home: "/schedules",
+            ..Self::pool(pool, heading)
+        }
+    }
+
     /// Show `problem` about an operation of `kind` on `target`.
-    pub(crate) fn notice(&mut self, problem: &Problem, kind: Kind, target: &str) {
-        self.problem = Some(problem::text(problem, kind, target));
+    pub(crate) fn notice(&mut self, problem: &Problem, kind: Kind, target: &str, start: Start) {
+        self.problem = Some(problem::text(problem, kind, target, start));
         self.reason = problem::code(problem);
     }
 
@@ -152,6 +193,18 @@ impl Outcome {
             ..Self::pool(dataset.split('/').next().unwrap_or(dataset), heading)
         }
     }
+}
+
+/// Removed and added lines of a file.
+pub(crate) fn difference(before: &str, after: &str) -> String {
+    let changed = |sign: &str, some: &str, others: &str| -> Vec<String> {
+        let changed = some
+            .lines()
+            .filter(|line| !others.lines().any(|other| other == *line));
+        changed.map(|line| format!("{sign} {line}")).collect()
+    };
+    let removed = changed("-", before, after);
+    [removed, changed("+", after, before)].concat().join("\n")
 }
 
 #[derive(Template)]
@@ -174,7 +227,10 @@ pub(crate) fn outcome(
 ) -> Response {
     let (selected, back_href) = match &outcome.dataset {
         Some(dataset) => (dataset.as_str(), href("/datasets/", dataset)),
-        None if outcome.pool.is_empty() => ("", outcome.home.into()),
+        // A page of its own leads back there, for a pool as well.
+        None if outcome.pool.is_empty() || outcome.home != "/" => {
+            (outcome.pool.as_str(), outcome.home.into())
+        }
         None => (outcome.pool.as_str(), href("/pools/", &outcome.pool)),
     };
     frame.path = back_href.clone();

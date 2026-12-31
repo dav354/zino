@@ -8,6 +8,10 @@ use std::future::Future;
 use futures_util::future::join;
 
 use crate::acl::Permissions;
+use crate::calendar::Calendar;
+use crate::parameter::ModuleFiles;
+use crate::schedule::timer::Own;
+use crate::schedule::{self, selftest, snapshots};
 use crate::share::{Files, Servers};
 use crate::task::{self, Entry};
 use crate::zpool::{Capture, PoolSummary, ReadError, parse_pools};
@@ -28,13 +32,19 @@ pub const GROUPADD: &str = "/usr/sbin/groupadd";
 pub const GPASSWD: &str = "/usr/bin/gpasswd";
 const PDBEDIT: &str = "/usr/bin/pdbedit";
 pub const TESTPARM: &str = "/usr/bin/testparm";
+/// Its own configuration is [`crate::schedule::SANOID`].
+pub const SANOID: &str = "/usr/sbin/sanoid";
 pub const SYSTEMCTL: &str = "/usr/bin/systemctl";
+const SYSTEMD_ANALYZE: &str = "/usr/bin/systemd-analyze";
 const JOURNALCTL: &str = "/usr/bin/journalctl";
 pub const JOURNAL_FIELDS: &str = "--output-fields=MESSAGE,UNIT,MESSAGE_ID,_UID,_PID";
+const MODINFO: &str = "/usr/sbin/modinfo";
+const MODPROBE: &str = "/usr/sbin/modprobe";
 const DATASET_COLUMNS: &str = "name,guid,type,used,available,referenced,mounted,mountpoint,volsize";
 const DATASET_PROPERTIES: &str = "guid,compression,quota,encryption,keystatus";
 const DEPENDENCIES: &str = "guid,origin,clones,userrefs,usedbysnapshots,usedbydataset,usedbychildren,usedbyrefreservation,encryptionroot";
 const SETTABLE: &str = "guid,compression,atime,recordsize,sync,quota,reservation";
+const UNIT_PROPERTIES: &str = "--property=Id,LoadState,ActiveState,UnitFileState,Unit,TimersCalendar,TimersMonotonic,Result,ExecMainStartTimestamp,ConditionResult,ConditionTimestamp";
 const DEFAULT_QUOTAS: &str = "guid,defaultuserquota,defaultgroupquota";
 
 /// The complete set of host queries the explorer may run.
@@ -53,8 +63,7 @@ pub enum Query {
     VolumeBlockSize(String),
     /// A clone's origin, bound to its GUID.
     Origin(String),
-    /// The properties a reviewed change may set, with their sources.
-    /// The settable properties of every dataset.
+    /// The properties of every dataset that a reviewed change may set, with their sources.
     Settable,
     /// Those of one dataset, which stays fast on a host with thousands of them.
     SettableOf(String),
@@ -88,12 +97,10 @@ pub enum Query {
     Groups,
     /// Origin, encryption root and snapshot space of a dataset; clones and holds of its snapshots.
     Dependencies(String),
-    /// Snapshots of exactly this dataset.
+    /// Snapshots of exactly this dataset, with the bytes that only each of them holds.
     Snapshots(String),
     /// Snapshots of this dataset and every descendant.
     SnapshotTree(String),
-    /// The bytes that only one snapshot of this dataset holds, for each of them.
-    SnapshotSpace(String),
     /// Snapshot identities, ordering, holds, clones and deferred deletion.
     SnapshotState {
         anchor: String,
@@ -110,8 +117,33 @@ pub enum Query {
         target: String,
         recursive: bool,
     },
+    /// What the parameters of the ZFS module mean.
+    ParameterMeanings,
+    /// The options that `modprobe` would load the ZFS module with. It loads nothing.
+    ParameterOptions,
     /// Scan and TRIM progress with exact byte counts (ADR 0016).
     TaskStatus,
+    /// Every timer, with the services that maintain pools.
+    ScheduleUnits,
+    /// Four timers of a pool and `cron.service`, by name, so that a missing one shows too.
+    PoolTimers([String; 4]),
+    /// These timers, and every loaded unit for the self-tests of disks.
+    SelfTestUnits(Vec<String>),
+    /// The service and timer that take and delete snapshots by the policies of Zino.
+    SnapshotUnits,
+    /// The last and next run of every timer. `systemctl show` prints these only as text.
+    ScheduleTimes,
+    /// The properties that control the cron jobs of Debian and `zfs-auto-snapshot`.
+    ScheduleProperties,
+    /// What systemd makes of a calendar expression, with its next dates.
+    Calendar(Calendar),
+    /// The same with more dates, to compare two expressions.
+    CalendarAhead(Calendar),
+    /// The first date after a moment, such as `--base-time=@1802011`.
+    CalendarSince {
+        calendar: Calendar,
+        since: String,
+    },
     /// Active scrub and TRIM units, to attribute their work.
     TaskUnits,
     /// ZED's event lines in the system journal.
@@ -127,6 +159,14 @@ impl Query {
         Self::Written {
             dataset: dataset.into(),
             properties: format!("guid,referenced,written@{component}"),
+        }
+    }
+
+    /// The first date of `calendar` after `since`, in seconds since the epoch.
+    pub fn calendar_since(calendar: Calendar, since: u64) -> Self {
+        Self::CalendarSince {
+            calendar,
+            since: format!("--base-time=@{since}"),
         }
     }
 
@@ -146,11 +186,11 @@ impl Query {
             | Self::AllProperties(_)
             | Self::Written { .. }
             | Self::Sharing
+            | Self::ScheduleProperties
             | Self::AclTypes(_)
             | Self::Dependencies(_)
             | Self::Snapshots(_)
             | Self::SnapshotTree(_)
-            | Self::SnapshotSpace(_)
             | Self::SnapshotState { .. }
             | Self::Bookmarks(_)
             | Self::Diff { .. }
@@ -161,7 +201,17 @@ impl Query {
             Self::Connections => SMBSTATUS,
             Self::SmbAccounts | Self::SmbMinimum => PDBEDIT,
             Self::Users | Self::Groups => GETENT,
-            Self::TaskUnits => SYSTEMCTL,
+            Self::ParameterMeanings => MODINFO,
+            Self::ParameterOptions => MODPROBE,
+            Self::TaskUnits
+            | Self::ScheduleUnits
+            | Self::PoolTimers(_)
+            | Self::SelfTestUnits(_)
+            | Self::SnapshotUnits
+            | Self::ScheduleTimes => SYSTEMCTL,
+            Self::Calendar(_) | Self::CalendarAhead(_) | Self::CalendarSince { .. } => {
+                SYSTEMD_ANALYZE
+            }
             Self::ZedHistory | Self::UnitHistory => JOURNALCTL,
         }
     }
@@ -248,26 +298,12 @@ impl Query {
                     name,
                 ];
             }
-            Self::SnapshotSpace(name) => {
-                return vec![
-                    "list",
-                    "-jp",
-                    "-t",
-                    "snapshot",
-                    "-o",
-                    "name,guid,used",
-                    "-d",
-                    "1",
-                    "--",
-                    name,
-                ];
-            }
             Self::Snapshots(name) | Self::SnapshotTree(name) => {
-                let depth: &[&str] = match self {
-                    Self::Snapshots(_) => &["-d", "1"],
-                    _ => &["-r"],
+                let (columns, depth): (_, &[_]) = match self {
+                    Self::Snapshots(_) => ("name,guid,creation,used", &["-d", "1"]),
+                    _ => ("name,guid,creation", &["-r"]),
                 };
-                let mut args = vec!["list", "-jp", "-t", "snapshot", "-o", "name,guid,creation"];
+                let mut args = vec!["list", "-jp", "-t", "snapshot", "-o", columns];
                 args.extend(depth);
                 args.extend(["--", name]);
                 return args;
@@ -316,7 +352,82 @@ impl Query {
                 args.extend(["--", target]);
                 return args;
             }
+            Self::ParameterMeanings => &["-p", "zfs"],
+            Self::ParameterOptions => &["-D", "zfs"],
             Self::TaskStatus => &["status", "-jpt"],
+            Self::ScheduleUnits => &[
+                "show",
+                // Otherwise a pattern leaves out what does not run now.
+                "--all",
+                "--no-pager",
+                "--timestamp=unix",
+                UNIT_PROPERTIES,
+                "--",
+                "*.timer",
+                "zfs-scrub@*.service",
+                "zfs-trim@*.service",
+                "zino-selftest-*.service",
+                "sanoid.service",
+                "zino-snapshots.service",
+                "cron.service",
+                "smartmontools.service",
+            ],
+            Self::PoolTimers(names) => {
+                let fixed = [
+                    "show",
+                    "--no-pager",
+                    "--property=Id,LoadState,ActiveState,UnitFileState,FragmentPath,DropInPaths,TimersCalendar,TimersMonotonic",
+                    "--",
+                    "cron.service",
+                ];
+                return fixed
+                    .into_iter()
+                    .chain(names.iter().map(String::as_str))
+                    .collect();
+            }
+            Self::SelfTestUnits(timers) => {
+                let fixed = [
+                    "show",
+                    "--all",
+                    "--no-pager",
+                    "--property=Id,LoadState,ActiveState,FragmentPath,DropInPaths,NeedDaemonReload,TimersCalendar,TimersMonotonic",
+                    "--",
+                    "zino-selftest-*.timer",
+                    "zino-selftest-*.service",
+                ];
+                return fixed
+                    .into_iter()
+                    .chain(timers.iter().map(String::as_str))
+                    .collect();
+            }
+            Self::SnapshotUnits => &[
+                "show",
+                "--no-pager",
+                "--property=Id,LoadState,ActiveState,UnitFileState,FragmentPath,NeedDaemonReload",
+                "--",
+                "zino-snapshots.timer",
+                "zino-snapshots.service",
+            ],
+            Self::ScheduleTimes => &["list-timers", "--all", "--no-pager", "--output=json"],
+            Self::ScheduleProperties => &[
+                "get",
+                "-jp",
+                "-t",
+                "filesystem,volume",
+                "org.debian:periodic-scrub,org.debian:periodic-trim,com.sun:auto-snapshot,\
+                 com.sun:auto-snapshot:frequent,com.sun:auto-snapshot:hourly,com.sun:auto-snapshot:daily,\
+                 com.sun:auto-snapshot:weekly,com.sun:auto-snapshot:monthly",
+            ],
+            Self::Calendar(calendar) => {
+                return vec!["calendar", "--iterations=3", "--", calendar.as_str()];
+            }
+            // More than a year of weekly dates.
+            Self::CalendarAhead(calendar) => {
+                return vec!["calendar", "--iterations=60", "--", calendar.as_str()];
+            }
+            Self::CalendarSince { calendar, since } => {
+                return vec!["calendar", since, "--", calendar.as_str()];
+            }
             Self::TaskUnits => &[
                 "list-units",
                 "--no-pager",
@@ -380,9 +491,41 @@ pub trait Runner: Send + Sync + 'static {
     fn max_recordsize(&self) -> Option<u64> {
         None
     }
+
+    /// The dataset that is mounted at `/`, whatever its `mountpoint` says.
+    fn root_dataset(&self) -> Option<String> {
+        None
+    }
     /// The files that define shares.
     fn share_files(&self) -> impl Future<Output = Files> + Send {
         std::future::ready(Files::default())
+    }
+    /// The files that schedule maintenance. A missing one is left out.
+    fn schedule_files(&self) -> impl Future<Output = schedule::Files> + Send {
+        std::future::ready(schedule::Files::new())
+    }
+    /// What tells which disks have self-tests of Zino, and names for the disks behind `paths`.
+    fn self_tests(&self, _paths: Vec<String>) -> impl Future<Output = selftest::Host> + Send {
+        std::future::ready(selftest::Host::empty())
+    }
+    /// Zino's file for sanoid, and the units that run it.
+    fn snapshots(&self) -> impl Future<Output = snapshots::Host> + Send {
+        std::future::ready(snapshots::Host::empty())
+    }
+    /// When systemd last had this timer on, from the stamp that it keeps; `None` without one.
+    fn timer_used(
+        &self,
+        _timer: String,
+    ) -> impl Future<Output = Result<Option<u64>, ReadError>> + Send {
+        std::future::ready(Err(ReadError::Unavailable))
+    }
+    /// What Zino's own file sets for this timer.
+    fn timer_file(&self, _timer: String) -> impl Future<Output = Result<Own, ReadError>> + Send {
+        std::future::ready(Ok(Own::None))
+    }
+    /// The files that hold the parameters of the ZFS module.
+    fn module_files(&self) -> impl Future<Output = ModuleFiles> + Send {
+        std::future::ready(ModuleFiles::default())
     }
     /// Who may use this directory.
     fn permissions(
@@ -403,8 +546,33 @@ impl<T: Runner> Runner for std::sync::Arc<T> {
     fn max_recordsize(&self) -> Option<u64> {
         (**self).max_recordsize()
     }
+
+    fn root_dataset(&self) -> Option<String> {
+        (**self).root_dataset()
+    }
     fn share_files(&self) -> impl Future<Output = Files> + Send {
         (**self).share_files()
+    }
+    fn schedule_files(&self) -> impl Future<Output = schedule::Files> + Send {
+        (**self).schedule_files()
+    }
+    fn self_tests(&self, paths: Vec<String>) -> impl Future<Output = selftest::Host> + Send {
+        (**self).self_tests(paths)
+    }
+    fn snapshots(&self) -> impl Future<Output = snapshots::Host> + Send {
+        (**self).snapshots()
+    }
+    fn timer_used(
+        &self,
+        timer: String,
+    ) -> impl Future<Output = Result<Option<u64>, ReadError>> + Send {
+        (**self).timer_used(timer)
+    }
+    fn timer_file(&self, timer: String) -> impl Future<Output = Result<Own, ReadError>> + Send {
+        (**self).timer_file(timer)
+    }
+    fn module_files(&self) -> impl Future<Output = ModuleFiles> + Send {
+        (**self).module_files()
     }
     fn permissions(
         &self,

@@ -1,0 +1,57 @@
+{% for note in notes %}
+<p role="alert">{{ crate::view::coded(&note) }}</p>
+{% endfor %} {% if let Some(text) = lacking %}
+<p data-lacking>{{ crate::view::coded(&text) }}</p>
+{% endif %} {% if !rows.is_empty() %}
+<table data-sortable data-section="schedules">
+  <thead>
+    <tr>
+      <th>What</th>
+      <th>Target</th>
+      <th>When</th>
+      <th>Last run</th>
+      <th>Next run</th>
+      <th>State</th>
+      <th>Set by</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for row in rows %}
+    <tr data-schedule="{{ row.source }}">
+      <td>
+        {% if let Some(href) = row.change %}<a
+          id="change:{{ row.work }}:{{ row.target }}:{{ row.source }}"
+          href="{{ href }}"
+          aria-label="Change {{ row.work }} of {{ row.target }}"
+          aria-haspopup="dialog"
+          hx-boost="true"
+          hx-target="#dialog-body"
+          hx-push-url="false"
+          >{{ row.work }}</a
+        >{% else %}{{ row.work }}{% endif %}
+      </td>
+      <td>
+        {% if let Some(href) = row.href %}<a href="{{ href }}"
+          >{{ row.target }}</a
+        >{% else %}{{ row.target }}{% endif %}
+        <span class="muted">{{ row.scope }}</span>
+      </td>
+      <td>{{ row.when }}</td>
+      <td>{% if let Some(last) = row.last %}{{ last|safe }}{% endif %}</td>
+      <td>{% if let Some(next) = row.next %}{{ next|safe }}{% endif %}</td>
+      <td>
+        {% if !row.state.is_empty() %}<span class="{{ row.class }}"
+          >{{ row.state }}</span
+        >{% endif %}{% if !row.reason.is_empty() %}<span class="muted"
+          >{% if !row.state.is_empty() %}: {% endif %}{{ row.reason }}</span
+        >{% endif %}
+      </td>
+      <td>
+        {{ row.source }} {% if row.external %}<span class="muted">External</span
+        >{% endif %}
+      </td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endif %}

@@ -164,8 +164,11 @@
     return path;
   };
 
-  const LEFT = 68;
-  const ABOVE = 6;
+  // The labels before the axis grow with the chosen text size.
+  const text = parseFloat(getComputedStyle(document.documentElement).fontSize);
+  const LEFT = Math.round((68 * text) / 16);
+  // Room for the reading above the hover line.
+  const ABOVE = 20;
   const AXIS = 18;
   // An empty chart of `count` values between `bottom` and `top`. `time` says when a value was
   // measured, and `every` how many seconds lie between two marks.
@@ -202,7 +205,9 @@
       }
       previous = mark;
     }
-    for (const v of [top, (top + bottom) / 2, bottom]) {
+    const marks = height < 220 ? 2 : 4;
+    for (let mark = 0; mark <= marks; mark += 1) {
+      const v = top - ((top - bottom) * mark) / marks;
       picture.append(
         svg("line", {
           x1: LEFT,
@@ -260,8 +265,8 @@
     const strips = pages[box.dataset.metrics].map((chart) => {
       const strip = element("div", "strip");
       strip.dataset.chart = chart.name;
+      const bar = element("div", "strip-bar");
       const legend = element("div", "legend");
-      const stamp = element("span", "muted");
       const values = chart.series.map(([name, title], k) => {
         const value = document.createElement("b");
         value.dataset.series = name;
@@ -272,17 +277,13 @@
       const more = element("span", "more");
       const notes = document.createElement("span");
       more.append(notes);
-      legend.append(
-        element("strong", "", chart.name),
-        stamp,
-        ...values.map(([key]) => key),
-        more,
-      );
+      bar.append(element("strong", "", chart.name), more);
+      legend.append(...values.map(([key]) => key));
       const plot = element("div", "chart");
       const table = document.createElement("table");
-      strip.append(legend, plot, table);
+      strip.append(bar, plot, legend, table);
       place.append(strip);
-      const made = { chart, stamp, notes, plot, table, chosen: new Map() };
+      const made = { chart, notes, plot, table, chosen: new Map() };
       made.values = values.map(([, value]) => value);
       // One disk needs no list of itself.
       if (chart.devices && only?.length !== 1) {
@@ -389,7 +390,7 @@
     };
 
     const draw = (strip) => {
-      const { chart, plot, table, stamp, notes, values } = strip;
+      const { chart, plot, table, notes, values } = strip;
       if (!sample || !history) return;
       const { end, step_seconds: step } = history;
       const count = 120;
@@ -435,7 +436,7 @@
         scale(Math.max(0, ...known(all.flat()).map(Math.abs)));
       const time = (i) => new Date((end - (count - 1 - i) * step) * 1000);
       const width = plot.clientWidth;
-      const height = split ? 226 : 150;
+      const height = plot.clientHeight;
       const { picture, x, y } = axes({
         width,
         height,
@@ -447,6 +448,24 @@
         format: chart.format,
         label: `${chart.name} load over time`,
       });
+      // An empty plot looks like zero, so the time before the first reading is covered.
+      const first = count - 1 - Math.floor((end - history.since) / step);
+      if (first > 0) {
+        const until = Number(x(Math.min(first, count - 1)));
+        picture.append(
+          svg("rect", {
+            x: LEFT,
+            y: ABOVE,
+            width: until - LEFT,
+            height: height - AXIS - ABOVE + 1,
+          }),
+        );
+        if (until - LEFT > 100) {
+          picture.append(
+            svg("text", { x: LEFT + 8, y: ABOVE + 17 }, "Not measured"),
+          );
+        }
+      }
       for (const part of parts) {
         const d = lines(part.values, x, y);
         picture.append(
@@ -476,12 +495,15 @@
           svg("line", { x1: LEFT, x2: width, y1: at, y2: at, class: "limit" }),
           svg(
             "text",
-            { x: width - 2, y: at - 4, "text-anchor": "end" },
+            { x: width - 2, y: at - 5, "text-anchor": "end" },
             `${chart.series[0][1]} limit ${chart.format(limit)}`,
           ),
         );
       }
-      const cursor = svg("line", { y1: 0, y2: height - AXIS, class: "cursor" });
+      const cursor = svg("g", { class: "cursor" });
+      const line = svg("line", { y1: ABOVE, y2: height - AXIS });
+      const reading = svg("text", { y: ABOVE - 7 });
+      cursor.append(line, reading);
       plot.replaceChildren(picture);
 
       const when = (d) =>
@@ -490,7 +512,13 @@
           : `${day(d)} ${clock(d)}`;
       const value = (name, at) =>
         at == null ? sample.now[name] : averageOf(name)[at];
-      // Moving the crosshair changes only the cursor and the selected readings.
+      const total = (name, at) =>
+        sum((sources(name) ?? [name]).map((name) => value(name, at)));
+      const show = (v) => (v == null ? "no data" : chart.format(v));
+      chart.series.forEach(([name], k) => {
+        values[k].textContent = show(total(name, null));
+      });
+      // Moving the crosshair changes only the cursor and its readings.
       let previousPoint;
       strip.point = () => {
         const at = hover == null ? null : Math.round(hover * (count - 1));
@@ -498,16 +526,19 @@
         previousPoint = at;
         if (at == null) cursor.remove();
         else {
-          cursor.setAttribute("x1", x(at));
-          cursor.setAttribute("x2", x(at));
+          line.setAttribute("x1", x(at));
+          line.setAttribute("x2", x(at));
+          const left = at < count / 2;
+          reading.setAttribute("x", left ? x(at) : Number(x(at)) + 1);
+          reading.setAttribute("text-anchor", left ? "start" : "end");
+          reading.textContent = [
+            when(time(at)),
+            ...chart.series.map(
+              ([name, title]) => `${title} ${show(total(name, at))}`,
+            ),
+          ].join(" · ");
           if (!cursor.isConnected) picture.append(cursor);
         }
-        stamp.textContent = at == null ? "" : when(time(at));
-        chart.series.forEach(([name], k) => {
-          const names = sources(name) ?? [name];
-          const v = sum(names.map((name) => value(name, at)));
-          values[k].textContent = v == null ? "no data" : chart.format(v);
-        });
         if (split) listDevices(strip, devices, at, value);
       };
       if (!split) {
@@ -584,7 +615,7 @@
       strips.forEach((s) => s.point?.());
     });
     const resized = new ResizeObserver(drawAll);
-    resized.observe(place);
+    for (const { plot } of strips) resized.observe(plot);
 
     let observed = null;
     let source = null;
@@ -641,13 +672,24 @@
         headers: { Accept: "application/json" },
       });
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      const pools = (await response.json()).celsius;
+      const { celsius: pools, findings } = await response.json();
+      for (const place of document.querySelectorAll("[data-findings]")) {
+        const [pool, disk] = place.dataset.findings.split("/");
+        // As text: a GUID can be too large for a number.
+        place.hidden = !findings[pool]?.includes(disk);
+      }
       for (const place of document.querySelectorAll("[data-celsius]")) {
         const [pool, disk] = place.dataset.celsius.split("/");
         const all = Object.values(pools[pool] ?? {});
         const values = disk ? known([pools[pool]?.[disk]]) : all;
         const ends = new Set([Math.min(...values), Math.max(...values)]);
         place.textContent = values.length ? `${[...ends].join(" to ")} °C` : "";
+      }
+      // The server names these disks and what to do. It knows them by now, so this ends.
+      const overview = document.querySelector("[data-smart]");
+      const bad = Object.values(findings).flat().length;
+      if (bad > Number(overview?.dataset.smart ?? bad)) {
+        window.htmx?.trigger(overview, "refresh");
       }
     } catch (error) {
       console.warn("Could not load the temperatures.", error);
@@ -668,7 +710,7 @@
       if (!plot.clientWidth) return;
       const { picture, x, y } = axes({
         width: plot.clientWidth,
-        height: 150,
+        height: plot.clientHeight,
         count: values.length,
         // Round tens around all values.
         top: Math.ceil((Math.max(...known(values)) + 1) / 10) * 10,

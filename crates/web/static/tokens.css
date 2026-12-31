@@ -11,6 +11,9 @@
   --warning: light-dark(#8a5300, #f2b95c);
   --error: light-dark(#b3261e, #ff8a80);
 
+  /* Behind black text, where the light role would be brown. */
+  --warning-fill: #f2b95c;
+
   /* Derived surfaces follow every palette. Raised holds text, sunken frames it. */
   --raised: color-mix(in srgb, var(--surface) 95%, var(--text));
   --sunken: color-mix(in srgb, var(--surface) 97.5%, var(--text));
@@ -42,6 +45,18 @@
   --control: 1.625rem;
   --cell-y: 0.1875rem;
   --cell-x: 0.625rem;
+  /* The names in every list and table of names and values. */
+  --name: 11rem;
+}
+/* Every length is in rem, so all of a page grows with its text. */
+:root[data-text-size="small"] {
+  font-size: 93.75%;
+}
+:root[data-text-size="large"] {
+  font-size: 112.5%;
+}
+:root[data-text-size="larger"] {
+  font-size: 125%;
 }
 :root[data-theme="light"] {
   color-scheme: light;
@@ -50,6 +65,13 @@
   color-scheme: dark;
 }
 /* Named palettes with their original colors; see ADR 0021. */
+:root[data-theme]:not(
+    [data-theme="system"],
+    [data-theme="light"],
+    [data-theme="dark"]
+  ) {
+  --warning-fill: var(--warning);
+}
 :root[data-theme="nord"] {
   color-scheme: dark;
   --surface: #2e3440;

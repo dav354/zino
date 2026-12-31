@@ -137,14 +137,26 @@ fn fixed_queries_match_the_debian_guest() {
 
 #[test]
 fn snapshot_queries_match_the_guest_and_stop_at_the_selected_dataset() {
-    for (query, probe) in [
-        (Query::Snapshots("tank/media".into()), "depth-one"),
-        (Query::Snapshots("tank/media/volume".into()), "volume-list"),
-        (Query::SnapshotTree("tank/media".into()), "after-collision"),
+    // The guest ran these without the column that the first two have now.
+    let (tree, own) = ("name,guid,creation", "name,guid,creation,used");
+    for (query, columns, probe) in [
+        (Query::Snapshots("tank/media".into()), own, "depth-one"),
+        (
+            Query::Snapshots("tank/media/volume".into()),
+            own,
+            "volume-list",
+        ),
+        (
+            Query::SnapshotTree("tank/media".into()),
+            tree,
+            "after-collision",
+        ),
     ] {
-        let argv: Vec<_> = std::iter::once(query.program())
+        let mut argv: Vec<_> = std::iter::once(query.program())
             .chain(query.args())
             .collect();
+        let shown = argv.iter_mut().find(|arg| **arg == columns).unwrap();
+        *shown = tree;
         assert_eq!(
             serde_json::json!(argv),
             common::dataset_probe(probe)["argv"]
@@ -504,6 +516,19 @@ async fn writes_report_success_and_take_a_secret_on_standard_input() {
     assert!(released(&lock).await);
     let nowhere = WriteLock::beside(&scratch.0.join("missing/helper.sock"));
     assert_eq!(nowhere.acquire().err(), Some(Reason::LockFailed));
+}
+
+#[test]
+fn help_goes_to_standard_output_and_wrong_options_keep_systemd_from_retrying() {
+    let run = |args: &[&str]| {
+        let mut zino = std::process::Command::new(env!("CARGO_BIN_EXE_zino"));
+        zino.args(args).output().unwrap()
+    };
+    let help = run(&["--help"]);
+    assert!(help.status.success() && help.stderr.is_empty());
+    assert!(help.stdout.starts_with(b"Usage: zino serve"));
+    let wrong = run(&["serve", "--help"]);
+    assert_eq!((wrong.status.code(), wrong.stdout.len()), (Some(2), 0));
 }
 
 #[test]

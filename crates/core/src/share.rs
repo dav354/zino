@@ -5,7 +5,7 @@ mod nfs;
 mod nfsd;
 #[cfg(test)]
 mod nfsd_tests;
-mod plan;
+pub(crate) mod plan;
 mod samba;
 #[cfg(test)]
 mod samba_tests;
@@ -15,7 +15,7 @@ mod versions;
 
 pub use accounts::{
     AccountAction, AccountPlan, AccountRefused, SmbAccounts, entries, minimum, own_database,
-    password_fits,
+    password_fits, password_sync,
 };
 pub use nfsd::{
     Configured, MAX_CLIENTS, MAX_THREADS, NFS_CONF, NFS_CONF_DIR, NFSD_DIR, NfsClient, NfsServer,
@@ -302,12 +302,12 @@ fn holder(
     let holds = |name: &String| native.get(name).is_none_or(|sharing| sharing.mountable);
     datasets
         .iter()
-        .filter(|(name, _)| holds(name))
         .filter_map(|(name, dataset)| Some((name, place(dataset)?)))
         .filter(|(_, (at, _))| {
             path.strip_prefix(at.trim_end_matches('/'))
                 .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
         })
+        .filter(|(name, _)| holds(name))
         .max_by_key(|(_, (at, mounted))| (at.len(), *mounted))
         .map(|(name, (_, mounted))| (name.clone(), mounted))
 }

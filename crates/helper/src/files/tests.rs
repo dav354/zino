@@ -160,12 +160,18 @@ impl Tree {
     }
 
     fn check(&self, path: &str) -> Result<FileFacts, Reason> {
-        inspect(&input(path), self.location(), &Peer::current(), two_mounts).map(|o| o.facts)
+        inspect(
+            &input(path),
+            self.location(),
+            Some(&Peer::current()),
+            two_mounts,
+        )
+        .map(|o| o.facts)
     }
 
     fn stage(&self, deadline: Instant) -> Result<Staged, Reason> {
         let facts = self.check(REPORT)?;
-        let peer = Peer::current();
+        let peer = Some(Peer::current());
         stage_on(
             &input(REPORT),
             self.location(),
@@ -270,10 +276,16 @@ fn a_copy_longer_than_one_buffer_is_complete() {
 fn unsafe_sources_and_targets_are_refused_before_staging() {
     use std::os::unix::fs::symlink;
     type Change = fn(&Tree);
-    let cases: [(&str, &str, Change, Reason); 13] = [
+    let cases: [(&str, &str, Change, Reason); 14] = [
         ("parent component", "../x", |_| (), Reason::BadRequest),
         ("absolute path", "/etc/passwd", |_| (), Reason::BadRequest),
-        ("missing source", "dir/none", |_| (), Reason::UnsafeFile),
+        ("missing source", "dir/none", |_| (), Reason::SourceMissing),
+        (
+            "missing directories",
+            "none/file",
+            |_| (),
+            Reason::SourceMissing,
+        ),
         ("directory source", "dir", |_| (), Reason::UnsafeFile),
         (
             "symlinked source",
@@ -340,7 +352,7 @@ fn unsafe_sources_and_targets_are_refused_before_staging() {
             "missing live directory",
             REPORT,
             |t| std::fs::remove_dir(t.live("dir")).unwrap(),
-            Reason::UnsafeFile,
+            Reason::DirectoryMissing,
         ),
         (
             "missing snapshot",
@@ -419,7 +431,7 @@ fn a_snapshot_must_be_its_own_mount() {
     let one_mount: MountCheck = |_, _, _| Ok(1);
     let not_zfs: MountCheck = |_, _, _| Err(Reason::UnsafeFile);
     for mount in [one_mount, not_zfs, zfs_mount] {
-        let found = inspect(&input(REPORT), tree.location(), &me, mount);
+        let found = inspect(&input(REPORT), tree.location(), Some(&me), mount);
         assert_eq!(found.err(), Some(Reason::UnsafeFile));
     }
     let live = File::open(tree.location()).unwrap();
@@ -440,7 +452,7 @@ fn a_changed_source_or_an_expired_deadline_stops_staging() {
         tree.location(),
         &facts,
         soon(),
-        me,
+        Some(me),
         two_mounts,
     );
     assert_eq!(stale.err(), Some(Reason::Stale));
@@ -580,4 +592,21 @@ fn a_mountpoint_is_missing_or_empty_below_directories_of_its_owner() {
     // `/proc` is a mount, and root's rules hold from `/` on.
     assert_eq!(mountpoint("/proc"), Err(MountpointInUse));
     assert_eq!(mountpoint("/tmp/zino-new"), Err(UnsafeMountpoint));
+}
+
+#[test]
+fn a_restore_that_root_granted_needs_no_right_of_the_peer() {
+    if Peer::current().uid == 0 {
+        return;
+    }
+    // Nobody without root can write there, so only the check itself shows here.
+    let tree = Tree::new();
+    std::fs::set_permissions(tree.live("dir"), Permissions::from_mode(0o500)).unwrap();
+    assert_eq!(tree.check(REPORT), Err(Reason::TargetNotWritable));
+    let granted = inspect(&input(REPORT), tree.location(), None, two_mounts);
+    assert!(granted.is_ok());
+    // Everything else is still refused.
+    let outside = inspect(&input("../report.txt"), tree.location(), None, two_mounts);
+    assert!(outside.is_err());
+    std::fs::set_permissions(tree.live("dir"), Permissions::from_mode(0o700)).unwrap();
 }

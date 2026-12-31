@@ -5,19 +5,24 @@ mod create;
 mod keys;
 mod mountpoint;
 mod nfsd;
+mod parameters;
 mod people;
+mod policies;
 mod property;
 mod reply;
 mod samba;
+mod schedules;
+mod selftests;
 mod shares;
 mod snapshot;
 mod socket;
 
+use std::collections::BTreeMap;
 use std::os::unix::fs::PermissionsExt;
 use std::sync::Mutex;
 
 use crate::common::helper::{
-    Fake, Scratch, granted, listing, media, own_uid, set_source, whole_tank,
+    Fake, Scratch, granted, listing, media, own_uid, set_source, usable, whole_tank,
 };
 use crate::common::{self, stage};
 use serde_json::json;
@@ -29,7 +34,7 @@ use zino_core::reason::Reason;
 use zino_core::zpool::ReadError;
 use zino_helper::{
     self as helper, DatasetOp, DatasetRequest, Grant, GrantError, Grants, Listen, Payload, Request,
-    Response, StartError, Unreachable,
+    Response, Scope, StartError, Unreachable,
 };
 
 fn observed(name: &str) -> Observed {
@@ -42,6 +47,14 @@ fn line(request: &Request) -> Vec<u8> {
 
 async fn ask(root: &Fake, read_only: bool, body: &[u8]) -> Response {
     helper::handle(root, read_only, &granted(None), body).await
+}
+
+/// The answer to `scope` while `tank/media` cannot be used.
+fn unavailable(reason: Reason) -> Payload {
+    Payload::Scope(Scope {
+        grants: vec![],
+        unavailable: [("tank/media".into(), reason)].into(),
+    })
 }
 
 async fn scope(root: &Fake, grant: Option<&Grant>) -> Response {
@@ -96,21 +109,21 @@ async fn scope_reports_the_grant_only_while_it_still_names_the_same_dataset() {
     for read_only in [false, true] {
         let body = serde_json::to_vec(&DatasetRequest::scope()).unwrap();
         let plain = helper::handle(&root, read_only, &granted(None), &body).await;
-        assert!(plain.ok() && plain.payload == Payload::Scope(vec![]));
+        assert!(plain.ok() && plain.payload == usable(&[]));
         assert_eq!(plain.read_only, read_only);
     }
     let granted = scope(&root, Some(&media())).await;
     assert!(granted.ok(), "{granted:?}");
-    assert_eq!(granted.payload, Payload::Scope(vec![media()]));
+    assert_eq!(granted.payload, usable(&[media()]));
 
     // Replaced under the same name.
     root.edit(Query::DatasetList, |doc| {
         doc["datasets"]["tank/media"]["properties"]["guid"]["value"] = json!("42");
     });
-    let replaced = scope(&root, Some(&media())).await;
-    assert!(!replaced.ok());
-    assert_eq!(replaced.reason, Some(Reason::ScopeChanged));
-    assert_eq!(replaced.payload, Payload::Scope(vec![media()]));
+    assert_eq!(
+        scope(&root, Some(&media())).await.payload,
+        unavailable(Reason::ScopeChanged)
+    );
 
     // Renamed away, then the pool re-created with another GUID.
     let root = Fake::inventory(&["idle"]);
@@ -121,8 +134,8 @@ async fn scope_reports_the_grant_only_while_it_still_names_the_same_dataset() {
         datasets.insert("tank/media-old".into(), moved);
     });
     assert_eq!(
-        scope(&root, Some(&media())).await.reason,
-        Some(Reason::ScopeChanged)
+        scope(&root, Some(&media())).await.payload,
+        unavailable(Reason::ScopeChanged)
     );
     let root = Fake::inventory(&["idle"]);
     root.edit(Query::PoolList, |doc| {
@@ -130,14 +143,89 @@ async fn scope_reports_the_grant_only_while_it_still_names_the_same_dataset() {
         doc["pools"]["tank"]["properties"]["guid"]["value"] = json!("7");
     });
     assert_eq!(
-        scope(&root, Some(&media())).await.reason,
-        Some(Reason::ScopeChanged)
+        scope(&root, Some(&media())).await.payload,
+        unavailable(Reason::ScopeChanged)
     );
     root.set(Query::DatasetList, Run::Error(ReadError::Denied));
-    let unreadable = scope(&root, Some(&media())).await;
-    assert!(!unreadable.ok());
-    assert_eq!(unreadable.reason, Some(Reason::StatusFailed));
+    assert_eq!(
+        scope(&root, Some(&media())).await.payload,
+        unavailable(Reason::StatusFailed)
+    );
     assert!(root.commands().is_empty());
+}
+
+/// Take a snapshot of `tank/media` under a grant with this GUID.
+async fn snapshot_as(root: &Fake, grants: &Grants, guid: &str) -> Option<Reason> {
+    let grant = Grant {
+        guid: guid.into(),
+        ..media()
+    };
+    let plan = Snapshot {
+        dataset: grant.name.clone(),
+        recursive: false,
+        name: "daily".into(),
+        targets: vec![snapshot::target(&grant.name, guid)],
+    };
+    let body = serde_json::to_vec(&DatasetRequest::new(grant, DatasetOp::Snapshot(plan))).unwrap();
+    helper::handle(root, false, grants, &body).await.reason
+}
+
+#[tokio::test]
+async fn a_missing_dataset_is_taken_up_once_and_never_replaced() {
+    let root = Fake::inventory(&["idle"]);
+    let complete = root.reading(&Query::DatasetList);
+    let native = media().guid;
+    let grants = Grants::new(&["tank".into(), "tank/media".into(), "backup".into()]);
+    let gone = |reasons: &[(&str, Reason)]| -> BTreeMap<String, Reason> {
+        let own = |&(name, reason): &(&str, Reason)| (name.to_owned(), reason);
+        reasons.iter().map(own).collect()
+    };
+    let backup = ("backup", Reason::GrantMissing);
+
+    // Nothing is bound while nothing can be read.
+    root.set(Query::DatasetList, Run::Error(ReadError::Denied));
+    let scope = grants.scope(&root).await;
+    assert_eq!((scope.grants.len(), scope.unavailable.len()), (0, 3));
+
+    root.set(Query::DatasetList, complete.clone());
+    root.edit(Query::DatasetList, |doc| {
+        doc["datasets"]
+            .as_object_mut()
+            .unwrap()
+            .remove("tank/media");
+    });
+    let scope = grants.scope(&root).await;
+    assert_eq!(scope.grants, [whole_tank()]);
+    let missing = ("tank/media", Reason::GrantMissing);
+    assert_eq!(scope.unavailable, gone(&[missing, backup]));
+    assert_eq!(
+        snapshot_as(&root, &grants, &native).await,
+        Some(Reason::GrantMissing)
+    );
+
+    root.set(Query::DatasetList, complete.clone());
+    let scope = grants.scope(&root).await;
+    assert_eq!(scope.grants, [whole_tank(), media()]);
+    assert_eq!(scope.unavailable, gone(&[backup]));
+
+    // Another dataset gets the name.
+    root.edit(Query::DatasetList, |doc| {
+        doc["datasets"]["tank/media"]["properties"]["guid"]["value"] = json!("42");
+    });
+    let replaced = ("tank/media", Reason::ScopeChanged);
+    for _ in 0..2 {
+        let scope = grants.scope(&root).await;
+        assert_eq!(scope.grants, [whole_tank()]);
+        assert_eq!(scope.unavailable, gone(&[replaced, backup]));
+    }
+    for (guid, reason) in [("42", Reason::NotGranted), (&native, Reason::ScopeChanged)] {
+        assert_eq!(snapshot_as(&root, &grants, guid).await, Some(reason));
+    }
+    assert!(root.commands().is_empty());
+
+    // The former one comes back, for example with its pool.
+    root.set(Query::DatasetList, complete);
+    assert_eq!(grants.scope(&root).await.grants, [whole_tank(), media()]);
 }
 
 #[tokio::test]
@@ -173,7 +261,7 @@ async fn dataset_requests_never_fall_back_to_another_version_or_shape() {
             Reason::UnknownOperation,
         ),
         (
-            json!({"version": 5, "op": "scope"}),
+            json!({"version": 99, "op": "scope"}),
             Reason::UnsupportedVersion,
         ),
     ] {
@@ -208,7 +296,7 @@ async fn malformed_and_unknown_requests_run_nothing() {
     let mut hello_with_state = Request::hello();
     hello_with_state.expect = Some(running.clone());
     let mut future = Request::apply(Op::ScrubPause, "tank", running.clone());
-    future.version = 5;
+    future.version = 99;
     let mut unknown = Request::apply(Op::ScrubPause, "tank", running.clone());
     unknown.op = "zfs.destroy".into();
     let mut option = Request::apply(Op::ScrubPause, "-h", running.clone());
@@ -458,7 +546,7 @@ async fn the_socket_answers_scope_and_logs_only_the_operation() {
         .await
         .unwrap();
     let response: Response = serde_json::from_str(&reply).unwrap();
-    assert_eq!(response.payload, Payload::Scope(vec![media()]));
+    assert_eq!(response.payload, usable(&[media()]));
 }
 
 #[tokio::test]

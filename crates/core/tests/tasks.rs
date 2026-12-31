@@ -264,6 +264,39 @@ fn origin_comes_only_from_an_active_matching_unit() {
 }
 
 #[test]
+fn the_journal_names_only_the_unit_that_had_just_started() {
+    let report = report();
+    let units = report["journal"][3]["stdout"].as_str().unwrap();
+    let recorded = task::history(ok(""), ok(units)).unwrap();
+    let unit = Some(Origin::Unit("zfs-scrub@tank.service".into()));
+    let scrub = only("timer-scrub-finished", Kind::Scrub);
+    assert_eq!(task::starter(&scrub, &recorded), unit);
+    assert_eq!(task::starter(&scrub, &[]), None);
+    // Started by hand, before the unit or after its end.
+    for by_hand in [1_797_626_685, 1_797_626_783] {
+        let mut scrub = scrub.clone();
+        scrub.started_at = Some(by_hand);
+        assert_eq!(task::starter(&scrub, &recorded), None, "{by_hand}");
+    }
+    // Without an end, as after a crash, only the time tells.
+    let started = &recorded[..1];
+    for (after, expected) in [(0, &unit), (60, &unit), (61, &None)] {
+        let mut scrub = scrub.clone();
+        scrub.started_at = Some(1_797_626_690 + after);
+        assert_eq!(&task::starter(&scrub, started), expected, "{after}");
+    }
+    let failed = r#"{"__REALTIME_TIMESTAMP":"1797626690600000","_UID":"0","_PID":"1","MESSAGE_ID":"d9b373ed55a64feb8242e02dbe79a49c","UNIT":"zfs-scrub@tank.service"}"#;
+    let failed = task::history(ok(""), ok(&format!("{units}{failed}\n"))).unwrap();
+    let mut scrub = scrub;
+    // A scrub of an empty pool ends in the second in which it began.
+    assert_eq!(task::starter(&scrub, &failed), unit);
+    scrub.started_at = Some(1_797_626_692);
+    assert_eq!(task::starter(&scrub, &failed), None);
+    let trim = only("trim-running", Kind::Trim);
+    assert_eq!(task::starter(&trim, &recorded), None);
+}
+
+#[test]
 fn units_lists_only_active_units() {
     let json = br#"[{"unit":"zfs-scrub@tank.service","load":"loaded","active":"active","sub":"running","description":"zpool scrub on tank"},
                     {"unit":"zfs-trim@tank.service","load":"loaded","active":"inactive","sub":"dead","description":"zpool trim on tank"}]"#;
@@ -450,7 +483,11 @@ fn a_checkpoint_is_a_fact_of_the_pool() {
         (Some(1_798_052_753), 89_088)
     );
     let without = task::parse(ok(pool_status("expanding"))).unwrap();
-    assert_eq!(without.facts["classes"], task::Facts::default());
+    let expected = task::Facts {
+        trims: true,
+        ..task::Facts::default()
+    };
+    assert_eq!(without.facts["classes"], expected);
 }
 
 #[test]

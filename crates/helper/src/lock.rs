@@ -1,6 +1,7 @@
 //! One native write at a time, across every helper on the host (ADR 0030).
 
 use std::fs::{File, OpenOptions, TryLockError};
+use std::io;
 use std::os::fd::{AsFd, BorrowedFd};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
@@ -50,8 +51,30 @@ impl WriteLock {
     }
 }
 
+impl Writing {
+    /// The same lock for work that nobody may wait for any more.
+    pub(super) fn keep(&self) -> io::Result<Self> {
+        self.0.try_clone().map(Self)
+    }
+}
+
 impl AsFd for Writing {
     fn as_fd(&self) -> BorrowedFd<'_> {
         self.0.as_fd()
     }
+}
+
+/// Work on files away from the other answers. `lock` stays held until it ends, even if nobody
+/// waits for it any more.
+pub(super) async fn blocking<T: Send + 'static>(
+    lock: Option<&Writing>,
+    work: impl FnOnce() -> io::Result<T> + Send + 'static,
+) -> io::Result<T> {
+    let held = lock.map(Writing::keep).transpose()?;
+    let work = tokio::task::spawn_blocking(move || {
+        let done = work();
+        drop(held);
+        done
+    });
+    work.await.map_err(io::Error::other)?
 }

@@ -21,11 +21,14 @@ use zino_core::zpool::ReadError;
 
 mod device;
 mod history;
+mod store;
 pub use device::{Device, Media};
 pub use history::{History, Range};
 
 /// Time between samples.
 pub const INTERVAL: Duration = Duration::from_secs(2);
+/// How much history a crash may cost.
+const SAVE: Duration = Duration::from_secs(3600);
 /// The guest's largest source, arcstats, was about 6 KiB.
 const LIMIT: usize = 256 << 10;
 const TIMEOUT: Duration = Duration::from_secs(1);
@@ -541,6 +544,8 @@ fn disks(text: &str, block: &str) -> Result<Vec<(String, Disk)>, ReadError> {
 pub struct Metrics {
     latest: watch::Sender<Option<Arc<Value>>>,
     history: Mutex<History>,
+    /// Held while the file is written, so that an older state never replaces a newer one.
+    saving: tokio::sync::Mutex<()>,
 }
 
 impl Default for Metrics {
@@ -548,6 +553,7 @@ impl Default for Metrics {
         Self {
             latest: watch::Sender::new(None),
             history: Mutex::default(),
+            saving: tokio::sync::Mutex::default(),
         }
     }
 }
@@ -559,6 +565,40 @@ impl Metrics {
 
     pub fn history(&self) -> MutexGuard<'_, History> {
         self.history.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// Continue the history that an earlier process saved in `file`.
+    pub fn restore(&self, file: &Path) {
+        match store::load(file) {
+            Ok(Some(history)) => *self.history() = history,
+            Ok(None) => {}
+            Err(error) => eprintln!(
+                "zino: starting with an empty metric history, {} is not usable: {error}",
+                file.display()
+            ),
+        }
+    }
+
+    /// Save the history in `file`. A failure is only logged; the next save may succeed.
+    pub async fn save(&self, file: &Path) {
+        let _turn = self.saving.lock().await;
+        let saved = self.history().saved();
+        let path = file.to_owned();
+        let written = tokio::task::spawn_blocking(move || store::save(&path, &saved)).await;
+        if let Err(error) = written.unwrap_or_else(|error| Err(error.into())) {
+            eprintln!(
+                "zino: cannot save the metric history in {}: {error}",
+                file.display()
+            );
+        }
+    }
+
+    /// Save the history until the process ends.
+    pub async fn save_regularly(&self, file: &Path) {
+        loop {
+            tokio::time::sleep(SAVE).await;
+            self.save(file).await;
+        }
     }
 
     /// Sample until the process ends, whether or not a page listens.

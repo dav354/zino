@@ -11,7 +11,7 @@
       hx-boost="true"
       hx-target="#dialog-body"
       hx-push-url="false"
-      >Create account…</a
+      >Create account</a
     >
     <a
       class="button"
@@ -21,13 +21,13 @@
       hx-boost="true"
       hx-target="#dialog-body"
       hx-push-url="false"
-      >Create group…</a
+      >Create group</a
     >
   </div>
   {% endif %} {% include "seen.html" %}
 </div>
 {% for note in notes %}
-<p class="hint">{{ note }}</p>
+<p class="hint">{{ crate::view::coded(&note) }}</p>
 {% endfor %} {% if people.is_empty() %}
 <p>This host has no accounts for people.</p>
 {% else %}
@@ -62,6 +62,7 @@
           hx-push-url="false"
         >
           <input type="hidden" name="name" value="{{ row.name }}" />
+          {% if smb.password %}
           <button
             type="submit"
             name="action"
@@ -70,9 +71,9 @@
             aria-haspopup="dialog"
             aria-label="Set SMB password of {{ row.name }}"
           >
-            Set SMB password…
+            Set SMB password
           </button>
-          {% if !smb.more.is_empty() %}
+          {% endif %} {% if !smb.more.is_empty() %}
           <details class="menu" id="more:{{ row.name }}">
             <summary aria-label="More for {{ row.name }}">More</summary>
             <div>
@@ -135,7 +136,7 @@
             href="{{ row.add_href }}"
             aria-haspopup="dialog"
             aria-label="Add a member to {{ row.name }}"
-            >Add member…</a
+            >Add member</a
           >
           {% if !row.listed.is_empty() %}
           <details class="menu" id="members:{{ row.name }}">

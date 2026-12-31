@@ -1,6 +1,6 @@
 //! A fake root for the write helper and scratch directories for its socket.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::os::unix::fs::MetadataExt;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -10,16 +10,28 @@ use std::time::{Duration, Instant};
 use tokio::sync::oneshot;
 
 use super::exports::Exports;
+use super::module::Module;
 use super::samba::{INCLUDING, Samba};
+use super::selftests::SelfTests;
+use super::snapshots::Snapshots;
+use super::timers::{Outcome, Timers};
 use super::{ok, stage};
 use zino_core::acl::Permissions;
 use zino_core::change::{Owner, Passphrase};
+use zino_core::config::PersonFile;
 use zino_core::dataset::{FileFacts, RestoreInput};
+use zino_core::parameter::ModuleFiles;
 use zino_core::query::{Query, Run};
 use zino_core::reason::Reason;
+use zino_core::schedule::selftest::{Host, UnitFile};
 use zino_core::share::{Files, NfsServer, OWN_NFS_CONF};
 use zino_core::zpool::ReadError;
-use zino_helper::{Before, Grant, Grants, Listen, Mounted, Peer, Publication, Root, Writing};
+use zino_helper::{
+    self as helper, Before, Found, Grant, Grants, Listen, Mounted, Payload, Peer, Places,
+    Publication, Root, Scope, SettingsOp, Writing,
+};
+use zino_system::own::TimerFiles;
+use zino_system::pam::LoginError;
 
 type Gate = (oneshot::Sender<()>, oneshot::Receiver<()>);
 
@@ -34,6 +46,8 @@ pub struct Step {
 
 /// Answers status from a list of guest stages, one per call, and records every command.
 pub struct Fake {
+    /// Where the homes of the accounts are, if they are mounted.
+    pub homes: Option<Scratch>,
     pub statuses: Mutex<Vec<Run>>,
     pub commands: Mutex<Vec<Vec<String>>>,
     pub command: Run,
@@ -52,6 +66,8 @@ pub struct Fake {
     pub restore_error: Mutex<Option<Reason>>,
     pub restore_gate: Mutex<Option<Gate>>,
     pub published: Arc<AtomicU32>,
+    /// For each look at a file, whether the peer has to be able to write there.
+    pub restorers: Mutex<Vec<bool>>,
     pub exports: Mutex<Exports>,
     /// Holds the next loading of the exports until the sender sends.
     pub exports_gate: Mutex<Option<Gate>>,
@@ -62,6 +78,13 @@ pub struct Fake {
     pub mountpoint: Mutex<Result<(), Reason>>,
     /// What someone else makes of it right after the next reading.
     pub next_top: Mutex<Option<Permissions>>,
+    /// The accounts whose password PAM was asked about.
+    pub verified: Mutex<Vec<String>>,
+    pub verify_time: Duration,
+    pub module: Mutex<Option<Module>>,
+    pub timers: Mutex<Option<Timers>>,
+    pub self_tests: Mutex<SelfTests>,
+    pub snapshots: Mutex<Option<Snapshots>>,
 }
 
 impl Fake {
@@ -72,6 +95,7 @@ impl Fake {
     /// Answer status with these readings in turn, then repeat the last.
     pub fn with(statuses: Vec<Run>) -> Self {
         Self {
+            homes: None,
             statuses: Mutex::new(statuses.into_iter().rev().collect()),
             commands: Mutex::new(Vec::new()),
             command: ok(b""),
@@ -86,6 +110,7 @@ impl Fake {
             restore_error: Mutex::new(None),
             restore_gate: Mutex::new(None),
             published: Arc::new(AtomicU32::new(0)),
+            restorers: Mutex::default(),
             exports: Mutex::new(Exports::new(&[])),
             exports_gate: Mutex::new(None),
             samba: Mutex::new(Samba::new(INCLUDING)),
@@ -96,6 +121,12 @@ impl Fake {
             })),
             mountpoint: Mutex::new(Ok(())),
             next_top: Mutex::new(None),
+            verified: Mutex::default(),
+            verify_time: Duration::ZERO,
+            module: Mutex::default(),
+            timers: Mutex::default(),
+            self_tests: Mutex::default(),
+            snapshots: Mutex::default(),
         }
     }
 
@@ -185,6 +216,9 @@ impl Root for Fake {
     async fn zfs(&self, args: Vec<String>, secret: Option<&Passphrase>, _: &Writing) -> bool {
         self.commands.lock().unwrap().push(args);
         self.secrets.lock().unwrap().push(secret.cloned());
+        if let Some(timers) = &mut *self.timers.lock().unwrap() {
+            return timers.run(self.commands.lock().unwrap().last().unwrap());
+        }
         let after = std::mem::take(&mut *self.after_zfs.lock().unwrap());
         self.readings.lock().unwrap().extend(after);
         if let Some(step) = self.steps.lock().unwrap().pop_front() {
@@ -195,6 +229,74 @@ impl Root for Fake {
             return step.ok;
         }
         matches!(self.command, Run::Success { .. })
+    }
+
+    async fn schedule_files(&self) -> zino_core::schedule::Files {
+        Timers::files()
+    }
+
+    fn timer_files(&self) -> std::io::Result<TimerFiles> {
+        match self.timers.lock().unwrap().as_ref() {
+            Some(timers) => timers.units.files(),
+            None => self.self_tests.lock().unwrap().timer_files(),
+        }
+    }
+
+    async fn self_tests(&self, _: Vec<String>) -> Host {
+        self.self_tests.lock().unwrap().host()
+    }
+
+    async fn replace_unit(&self, unit: &'static UnitFile, text: Option<&'static str>) -> bool {
+        match self.snapshots.lock().unwrap().as_mut() {
+            Some(snapshots) => snapshots.replace_unit(unit.name, text),
+            None => self.self_tests.lock().unwrap().replace(unit.name, text),
+        }
+    }
+
+    async fn snapshots(&self) -> zino_core::schedule::snapshots::Host {
+        let snapshots = self.snapshots.lock().unwrap();
+        let host = snapshots.as_ref().map(Snapshots::host);
+        host.unwrap_or_else(zino_core::schedule::snapshots::Host::empty)
+    }
+
+    async fn try_policies(&self, text: String) -> bool {
+        self.snapshots
+            .lock()
+            .unwrap()
+            .as_mut()
+            .unwrap()
+            .accept(text)
+    }
+
+    async fn replace_policies(&self, text: Option<String>) -> bool {
+        self.snapshots
+            .lock()
+            .unwrap()
+            .as_mut()
+            .unwrap()
+            .replace(text)
+    }
+
+    async fn systemctl(&self, args: Vec<String>, _: &Writing) -> bool {
+        self.commands.lock().unwrap().push(args.clone());
+        if let Some(snapshots) = self.snapshots.lock().unwrap().as_mut() {
+            return snapshots.run(&args);
+        }
+        if self.timers.lock().unwrap().is_none() {
+            return self.self_tests.lock().unwrap().run(&args).unwrap();
+        }
+        let (late, worked) = {
+            let mut timers = self.timers.lock().unwrap();
+            let timers = timers.as_mut().unwrap();
+            let late = timers.outcomes.front() == Some(&Outcome::Late);
+            (late, timers.run(&args))
+        };
+        if late {
+            tokio::time::pause();
+            tokio::time::advance(Duration::from_secs(20)).await;
+            tokio::time::resume();
+        }
+        worked
     }
 
     async fn share_files(&self) -> Files {
@@ -274,6 +376,40 @@ impl Root for Fake {
         true
     }
 
+    fn module_places(&self) -> Result<Places, Reason> {
+        match &*self.module.lock().unwrap() {
+            Some(module) => module.places(),
+            None => Err(Reason::StatusFailed),
+        }
+    }
+
+    async fn module_files(&self) -> ModuleFiles {
+        let module = self.module.lock().unwrap();
+        module.as_ref().map(Module::files).unwrap_or_default()
+    }
+
+    async fn write_parameter(
+        &self,
+        places: &Places,
+        name: String,
+        value: String,
+        _: &Writing,
+    ) -> bool {
+        let command = vec!["set".into(), name.clone(), value.clone()];
+        self.commands.lock().unwrap().push(command);
+        let wait = self
+            .module
+            .lock()
+            .unwrap()
+            .as_mut()
+            .unwrap()
+            .late
+            .remove(&name);
+        tokio::time::sleep(wait.unwrap_or_default()).await;
+        let mut module = self.module.lock().unwrap();
+        module.as_mut().unwrap().set(places, &name, &value)
+    }
+
     async fn check_mountpoint(&self, _: String) -> Result<(), Reason> {
         *self.mountpoint.lock().unwrap()
     }
@@ -305,7 +441,13 @@ impl Root for Fake {
         Run::Error(zino_core::zpool::ReadError::Unavailable)
     }
 
-    async fn inspect_file(&self, _: RestoreInput, _: String, _: Peer) -> Result<FileFacts, Reason> {
+    async fn inspect_file(
+        &self,
+        _: RestoreInput,
+        _: String,
+        peer: Option<Peer>,
+    ) -> Result<FileFacts, Reason> {
+        self.restorers.lock().unwrap().push(peer.is_some());
         self.restore_facts.lock().unwrap().clone()
     }
 
@@ -315,8 +457,9 @@ impl Root for Fake {
         _: String,
         expected: FileFacts,
         deadline: Instant,
-        _: Peer,
+        peer: Option<Peer>,
     ) -> Result<Publication, Reason> {
+        self.restorers.lock().unwrap().push(peer.is_some());
         if let Some(reason) = *self.restore_error.lock().unwrap() {
             return Err(reason);
         }
@@ -342,8 +485,48 @@ impl Root for Fake {
         self.max_recordsize
     }
 
+    async fn account(&self, name: String) -> Option<Found> {
+        super::people::account(&name)
+    }
+
+    async fn person_settings(&self, name: String, op: SettingsOp) -> Result<PersonFile, Reason> {
+        let homes = self.homes.as_ref().ok_or(Reason::SettingsUnreachable)?;
+        helper::person_settings(&homes.0.join(name), op)
+    }
+
+    async fn verify(&self, name: String, password: Passphrase) -> Result<(), LoginError> {
+        self.verified.lock().unwrap().push(name.clone());
+        tokio::time::sleep(self.verify_time).await;
+        super::people::verify(&name, &password)
+    }
+
     async fn read(&self, query: Query) -> Run {
         tokio::time::sleep(self.read_time).await;
+        if let (Query::ParameterMeanings | Query::ParameterOptions, Some(module)) =
+            (&query, &*self.module.lock().unwrap())
+        {
+            return module.read(&query);
+        }
+        if let Some(run) = super::timers::calendar(&query) {
+            return run;
+        }
+        if query == Query::SnapshotUnits {
+            let snapshots = self.snapshots.lock().unwrap();
+            return ok(snapshots.clone().unwrap_or_default().units().as_bytes());
+        }
+        if let Query::SelfTestUnits(timers) = &query {
+            let shown = self.self_tests.lock().unwrap().units(timers);
+            return ok(shown.as_bytes());
+        }
+        if let Some(run) = self
+            .timers
+            .lock()
+            .unwrap()
+            .as_ref()
+            .and_then(|t| t.read(&query))
+        {
+            return ok(run.as_bytes());
+        }
         if query == Query::Samba {
             return self.samba.lock().unwrap().read();
         }
@@ -449,6 +632,7 @@ impl Scratch {
             directory_owner: owner,
             read_only: false,
             grants: Grants::default(),
+            sign_in: false,
         }
     }
 }
@@ -592,8 +776,26 @@ pub fn key_reading(root: &Fake, location: &str, canmount: &str) -> serde_json::V
 
 /// A request to change the key of [`ENCRYPTED`] as `reading` shows it, without a passphrase.
 pub fn key_request(reading: &serde_json::Value, action: &str) -> serde_json::Value {
-    let props = &reading["datasets"][ENCRYPTED]["properties"];
-    let value = |key: &str| props[key]["value"].as_str().unwrap();
+    let datasets = reading["datasets"].as_object().unwrap();
+    let of = |name: &str, key: &str| {
+        let value = &datasets[name]["properties"][key]["value"];
+        value.as_str().unwrap().to_owned()
+    };
+    let mount = |name: &str| {
+        serde_json::json!({
+            "mounted": of(name, "mounted") == "yes",
+            "mountpoint": of(name, "mountpoint"),
+            "canmount": of(name, "canmount"),
+            "shared": of(name, "sharenfs") != "off",
+        })
+    };
+    let member = |name: &&String| *name != ENCRYPTED && of(name, "encryptionroot") == ENCRYPTED;
+    let members = datasets.keys().filter(member).map(|name| {
+        let guid: u64 = of(name, "guid").parse().unwrap();
+        serde_json::json!({"name": name, "guid": guid, "mount": mount(name)})
+    });
+    let members: Vec<_> = members.collect();
+    let value = |key: &str| of(ENCRYPTED, key);
     serde_json::json!({
         "version": 2,
         "grant": media(),
@@ -606,16 +808,32 @@ pub fn key_request(reading: &serde_json::Value, action: &str) -> serde_json::Val
                 "format": value("keyformat"),
                 "location": value("keylocation"),
                 "status": value("keystatus"),
-                "mount": {
-                    "mounted": value("mounted") == "yes",
-                    "mountpoint": value("mountpoint"),
-                    "canmount": value("canmount"),
-                    "shared": false,
-                },
+                "mount": mount(ENCRYPTED),
             },
-            "members": [],
+            "members": members,
         }}},
     })
+}
+
+/// Another filesystem that uses the key of [`ENCRYPTED`].
+pub fn key_member(
+    reading: &mut serde_json::Value,
+    name: &str,
+    guid: &str,
+    [mountpoint, canmount, sharenfs]: [&str; 3],
+) {
+    let mut record = reading["datasets"][ENCRYPTED].clone();
+    record["name"] = name.into();
+    for (key, value) in [
+        ("guid", guid),
+        ("mountpoint", mountpoint),
+        ("canmount", canmount),
+        ("sharenfs", sharenfs),
+        ("mounted", "no"),
+    ] {
+        record["properties"][key]["value"] = value.into();
+    }
+    reading["datasets"][name] = record;
 }
 
 /// Add a passphrase to a [`key_request`] the way `serve` sends it.
@@ -625,6 +843,14 @@ pub fn set_passphrase(request: &mut serde_json::Value, text: &str) {
 }
 
 /// The grant set a helper holds: none, or one dataset subtree.
+/// The answer to `scope` while every one of these can be used.
+pub fn usable(grants: &[Grant]) -> Payload {
+    Payload::Scope(Scope {
+        grants: grants.to_vec(),
+        unavailable: BTreeMap::new(),
+    })
+}
+
 pub fn granted(grant: Option<&Grant>) -> Grants {
     grant.map_or_else(Grants::default, |grant| Grants::dataset(grant.clone()))
 }

@@ -67,7 +67,12 @@ fn field(setting: Setting, input: &Input, parent: Option<&Settable>, largest: u6
     let inherited = parent
         .and_then(|p| p.values.get(&setting))
         .map_or("unknown", |p| p.value.as_str());
-    let options = field::options(setting, largest);
+    let options = field::options(setting);
+    let suggestions = field::suggestions(setting, largest);
+    let placeholder = match suggestions.is_empty() {
+        true => String::new(),
+        false => format!("Inherit {}", size(inherited)),
+    };
     let (value, choices) = if options.is_empty() {
         (size(&value), Vec::new())
     } else {
@@ -77,6 +82,8 @@ fn field(setting: Setting, input: &Input, parent: Option<&Settable>, largest: u6
     Field {
         value,
         choices,
+        suggestions,
+        placeholder,
         hint: match setting {
             Setting::Quota => {
                 "Limit including snapshots, for example 500G or 1.5T. Empty: no limit."
@@ -157,7 +164,7 @@ pub(crate) fn create(
             choices: choices(
                 &input.block_size,
                 format!("Native default, {}", format::size(DEFAULT_VOLBLOCKSIZE)),
-                block_sizes(128 << 10, &[]),
+                block_sizes(128 << 10),
             ),
             hint: "Fixed at creation.",
             ..Field::new("volblocksize")

@@ -9,9 +9,15 @@ pub(crate) mod accounts;
 pub(crate) mod datasets;
 pub(crate) mod disk;
 pub(crate) mod maintenance;
+pub(crate) mod nfsd;
+pub(crate) mod parameters;
 pub(crate) mod plans;
+pub(crate) mod schedules;
+pub(crate) mod selftests;
+pub(crate) mod settings;
 pub(crate) mod shares;
 pub(crate) mod sharing;
+pub(crate) mod snapshots;
 pub(crate) mod temperature;
 
 use std::future::Future;
@@ -22,7 +28,7 @@ use crate::preview::Refusal;
 use zino_core::change::Passphrase;
 use zino_core::query::Runner;
 use zino_core::reason::Reason;
-use zino_helper::{self as helper, Operation, Unreachable};
+use zino_helper::{self as helper, Grant, Operation, Scope, Unreachable, Write};
 
 /// How long a preview may be applied.
 pub const PLAN_LIFETIME: Duration = Duration::from_secs(120);
@@ -66,6 +72,14 @@ async fn ask<T: Operation>(socket: Option<&Path>, request: &T) -> Result<T::Evid
     }
     reply.result.map_err(Access::Refused)?;
     Ok(reply.evidence)
+}
+
+/// The grant for `dataset`, if the helper can use it now.
+pub(crate) fn covering(scope: &Scope, dataset: &str) -> Result<Grant, Access> {
+    match scope.covering(dataset) {
+        Some(grant) => grant.cloned().map_err(Access::Refused),
+        None => Err(Access::Outside(scope.names().map(Into::into).collect())),
+    }
 }
 
 /// What a passphrase in the Apply form got wrong.
@@ -117,6 +131,16 @@ pub(crate) enum Problem {
 }
 
 impl Problem {
+    /// This problem of the step after the first `done` ones.
+    pub(crate) fn after(self, steps: &[&'static str], done: usize) -> Self {
+        Self::Partial {
+            done: steps[..done].to_vec(),
+            failed: steps[done],
+            skipped: steps[done + 1..].to_vec(),
+            cause: Box::new(self),
+        }
+    }
+
     /// The observed state that explains a refusal, if it carries one.
     pub(crate) fn state(&self) -> &[String] {
         match self {
@@ -131,7 +155,7 @@ pub(crate) type Evidence<C> = <<C as Change>::Request as Operation>::Evidence;
 
 /// A reviewed change that the helper can run.
 pub(crate) trait Change: Sync {
-    type Request: Operation + Send + Sync;
+    type Request: Write + Send + Sync;
 
     /// Plan again from fresh readings; an error means the review no longer holds.
     fn recheck(
@@ -156,11 +180,12 @@ pub(crate) struct Applied<E> {
 }
 
 /// Recheck a reviewed change and send each request to the helper once. The first failure
-/// ends it, so that later commands never build on an unknown state.
+/// ends it, so that later commands never build on an unknown state. The helper logs `person`.
 pub(crate) async fn apply<C: Change>(
     change: &C,
     runner: &impl Runner,
     socket: &Path,
+    person: &str,
     passphrase: Option<Passphrase>,
 ) -> Applied<Evidence<C>> {
     let mut applied = Applied {
@@ -174,7 +199,8 @@ pub(crate) async fn apply<C: Change>(
         applied.evidence.extend(evidence);
         return applied;
     }
-    let requests = change.requests(passphrase);
+    let requests = change.requests(passphrase).into_iter();
+    let requests: Vec<_> = requests.map(|request| request.by(person)).collect();
     if !requests.iter().all(helper::fits) {
         applied.result = Err(Problem::RequestTooLarge);
         return applied;

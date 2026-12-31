@@ -29,7 +29,7 @@ pub(in crate::web) async fn preview_key<R: Runner, V: Verifier>(
         return (StatusCode::BAD_REQUEST, "Use an exact dataset name.\n").into_response();
     }
     let grant = match app
-        .granted(session.shape, &form.dataset, "Review encryption key")
+        .granted(&session.visit, &form.dataset, "Review encryption key")
         .await
     {
         Ok(grant) => grant,

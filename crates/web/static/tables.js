@@ -1,4 +1,5 @@
-// Sort tables by a column; the server's order returns with the third click. Fold groups of rows.
+// Sort tables by a column; the server's order returns with the third click. Fold groups of rows,
+// and search in tables.
 "use strict";
 
 (() => {
@@ -131,6 +132,26 @@
     } else chosen.delete(name(table));
     sort(table);
   });
+  // The rows that hold every word, as the server finds them without this script.
+  const search = (field) => {
+    const words = field.value.toLowerCase().split(/\s+/);
+    const tables = `table[data-searched="${field.dataset.search}"] > tbody > tr`;
+    const rows = document.querySelectorAll(tables);
+    let found = 0;
+    for (const row of rows) {
+      const cells = row.querySelectorAll("td:not(.actions)");
+      const texts = [...cells].map((cell) => cell.textContent.toLowerCase());
+      const text = texts.join(" ");
+      const all = words.every((word) => text.includes(word));
+      row.dataset.found = all;
+      found += all;
+    }
+    field.form.querySelector("output").value = `${found} of ${rows.length}`;
+  };
+  document.addEventListener("input", (event) => {
+    if (event.target.matches("[data-search]")) search(event.target);
+  });
+
   document.addEventListener("htmx:afterSwap", () => enhance(document));
   enhance(document);
   window.zinoSort = enhance;

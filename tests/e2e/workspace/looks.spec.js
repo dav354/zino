@@ -25,8 +25,16 @@ test("the tree resizes by keyboard and never widens a narrow page", async ({
   const excess = (main) => main.scrollWidth - main.clientWidth;
   expect(await page.locator("main").evaluate(excess)).toBe(0);
   await page.setViewportSize({ width: 400, height: 800 });
-  for (const path of ["/", photosPath, `${photosPath}?tab=snapshots`]) {
+  for (const path of [
+    "/",
+    "/host",
+    "/schedules",
+    "/shares",
+    photosPath,
+    `${photosPath}?tab=snapshots`,
+  ]) {
     await page.goto(path);
+    expect(await page.locator("main").evaluate(excess), path).toBe(0);
     expect(
       await page.evaluate(() => document.documentElement.scrollWidth),
       path,
@@ -38,9 +46,16 @@ test("the tree resizes by keyboard and never widens a narrow page", async ({
 
 test("tables show every column beside the tree", async ({ page }) => {
   const excess = (e) => e.scrollWidth - e.clientWidth;
-  for (const width of [900, 1280]) {
+  for (const width of [768, 900, 1024, 1280]) {
     await page.setViewportSize({ width, height: 800 });
-    for (const path of ["/", "/pools/demo-media", "/shares", "/accounts"]) {
+    for (const path of [
+      "/",
+      "/pools/demo-media",
+      "/shares",
+      "/accounts",
+      "/host",
+      "/schedules",
+    ]) {
       await page.goto(path);
       expect(
         await page.locator("main").evaluate(excess),
@@ -77,7 +92,13 @@ for (const [appearance, width] of [
       "/",
       "/settings",
       "/shares",
+      "/shares/add",
       "/accounts",
+      "/schedules",
+      "/host",
+      "/shares/nfs",
+      "/shares/nfs/change?name=vers4.2",
+      "/host/change?name=zfs_txg_timeout",
       "/accounts/change?action=join&group=family",
       "/history",
       "/pools/demo-media",
@@ -85,6 +106,7 @@ for (const [appearance, width] of [
       photosPath,
       `${photosPath}?tab=snapshots`,
       `${photosPath}?tab=sharing`,
+      "/datasets/demo-media/homes?tab=schedules",
       "/shares/export?dataset=demo-media/photos",
       "/shares/directory?dataset=demo-media/photos",
       "/shares/smb?dataset=demo-media/photos",
@@ -98,6 +120,13 @@ for (const [appearance, width] of [
       await page.goto(path);
       await barriers(page, path);
     }
+    await page.goto("/host");
+    await page.locator("#value-zfs_txg_timeout-edit").click();
+    const field = page.locator("#value-zfs_txg_timeout-field");
+    await field.fill("many");
+    await field.press("Enter");
+    await expect(page.locator(".value").getByRole("alert")).toBeVisible();
+    await barriers(page, "a refused value in its cell");
     await page.goto("/changes/create?dataset=demo-media&share=inbox");
     await expect(page.locator('[name="access:alex"]')).toBeVisible();
     await barriers(page, "permissions and shares");
@@ -148,16 +177,29 @@ for (const appearance of ["light", "dark"]) {
             for (const found of document.querySelectorAll(part))
               found.textContent = text;
           const oneLine = new CSSStyleSheet();
-          oneLine.replaceSync(".legend { height: 1lh; overflow: hidden }");
+          oneLine.replaceSync(
+            ".legend { height: 1lh; overflow: hidden } .more { visibility: hidden }",
+          );
           document.adoptedStyleSheets.push(oneLine);
         });
+      // The columns are as wide as these texts.
+      await page.locator("[data-schedule] time").evaluateAll((times) => {
+        for (const time of times) time.textContent = "today, 12:00";
+      });
       await matches(page.locator("main"), name, moving);
     }
     await page.goto("/settings");
     await matches(page.locator("main"), "settings");
     await page.goto("/shares");
     // The clients arrive after the page.
-    await expect(page.locator("#nfs-server tbody tr")).toHaveCount(2);
+    await expect(
+      page.locator('[data-section="nfs-clients"] tbody tr'),
+    ).toHaveCount(2);
+    await page.evaluate(() => {
+      const host = document.querySelector(".host").textContent;
+      for (const address of document.querySelectorAll(".address"))
+        address.textContent = address.textContent.replace(host, "nas");
+    });
     await matches(page.locator("main"), "shares");
     await page.goto("/datasets/demo-media/library");
     await matches(page.locator("main"), "dataset");

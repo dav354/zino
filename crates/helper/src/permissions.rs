@@ -290,6 +290,8 @@ mod tests {
         };
         assert_eq!(read(&place), Err(Reason::UnsafeFile));
         assert_eq!(set(&place, &all(&after), &after), Err(Reason::UnsafeFile));
+        let below = set_below(&place, &after, &Progress::default());
+        assert_eq!(below, Err(Reason::UnsafeFile));
         std::fs::remove_dir_all(&path).unwrap();
     }
 
@@ -380,6 +382,10 @@ mod tests {
         let dir = File::open(&top).unwrap();
         let gone = below(dir.as_fd(), c"gone", &wanted, &again);
         assert_eq!(gone.err(), Some(Errno::NOENT));
+        // No program that the helper starts meanwhile inherits a directory.
+        let inner = below(dir.as_fd(), c"a", &wanted, &again).unwrap().unwrap();
+        let flags = rustix::io::fcntl_getfd(inner.fd().unwrap()).unwrap();
+        assert!(flags.contains(rustix::io::FdFlags::CLOEXEC));
 
         // Only root can give a file to a group of others.
         if !rustix::process::geteuid().is_root() {

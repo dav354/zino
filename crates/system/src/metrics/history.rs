@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 /// Points per range. Together with a month this bounds the memory of one series.
@@ -10,6 +10,8 @@ const SLOTS: usize = 120;
 /// Device series beyond this number are not kept, so that they cannot use unbounded memory.
 /// The few series of the host always have a place.
 const MAX_SERIES: usize = 256;
+/// Counts changes to the saved form, to [`SLOTS`] and to the steps of a [`Range`].
+const FORMAT: u32 = 1;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -60,22 +62,85 @@ pub struct History {
     series: BTreeMap<String, Box<Series>>,
 }
 
+/// Index, count, average and peak of a [`Slot`].
+type Reading = (u32, u32, f32, f32);
+
+/// The history in a file: per series and range the slots with a reading.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Saved {
+    format: u32,
+    since: Option<u64>,
+    series: BTreeMap<String, [Vec<Reading>; Range::ALL.len()]>,
+}
+
 fn index(at: u64, range: Range) -> u32 {
     // Steps of at least 30 seconds fit into 32 bits for thousands of years.
     u32::try_from(at / range.step()).unwrap_or(u32::MAX)
 }
 
+/// A series of one device, not of the host.
+fn is_device(name: &str) -> bool {
+    name.contains(':')
+}
+
 impl History {
+    pub(super) fn saved(&self) -> Saved {
+        let used = |slots: &[Slot; SLOTS]| {
+            let used = slots.iter().filter(|slot| slot.count > 0);
+            used.map(|s| (s.index, s.count, s.average, s.peak))
+                .collect()
+        };
+        let series = self.series.iter();
+        Saved {
+            format: FORMAT,
+            since: self.since,
+            series: series
+                .map(|(name, series)| (name.clone(), series.each_ref().map(used)))
+                .collect(),
+        }
+    }
+
+    /// `None` for a file that this version did not write.
+    pub(super) fn restored(saved: Saved) -> Option<Self> {
+        // The host has far fewer series of its own than there are places for devices.
+        if saved.format != FORMAT || saved.series.len() > 2 * MAX_SERIES {
+            return None;
+        }
+        let mut history = Self {
+            since: saved.since,
+            ..Self::default()
+        };
+        for (name, ranges) in saved.series {
+            let mut series = Box::new([[Slot::default(); SLOTS]; Range::ALL.len()]);
+            for (slots, saved) in series.iter_mut().zip(ranges) {
+                for (index, count, average, peak) in saved {
+                    if count == 0 || !average.is_finite() || !peak.is_finite() {
+                        return None;
+                    }
+                    slots[index as usize % SLOTS] = Slot {
+                        index,
+                        count,
+                        average,
+                        peak,
+                    };
+                }
+            }
+            history.series.insert(name, series);
+        }
+        Some(history)
+    }
+
     /// Add one value per series at `at`, in seconds since the epoch.
     pub fn record(&mut self, at: u64, values: impl IntoIterator<Item = (String, f64)>) {
         self.since.get_or_insert(at);
+        let mut values: Vec<_> = values.into_iter().collect();
+        // Known ones first, so that a new one displaces none that is about to be read.
+        values.sort_by_key(|(name, _)| !self.series.contains_key(name));
         for (name, value) in values {
-            let device = name.contains(':');
-            if device && !self.series.contains_key(&name) && self.series.len() >= MAX_SERIES {
-                self.forget_unused(at);
-                if self.series.len() >= MAX_SERIES {
-                    continue;
-                }
+            let new = is_device(&name) && !self.series.contains_key(&name);
+            if new && self.series.len() >= MAX_SERIES && !self.make_room(at) {
+                continue;
             }
             let series = self
                 .series
@@ -91,21 +156,26 @@ impl History {
                         ..Slot::default()
                     };
                 }
-                slot.count += 1;
+                slot.count = slot.count.saturating_add(1);
                 slot.average += (value - slot.average) / slot.count as f32;
                 slot.peak = slot.peak.max(value);
             }
         }
     }
 
-    /// Drop series of devices that were gone for the whole longest range.
-    fn forget_unused(&mut self, at: u64) {
-        let oldest = index(at, Range::Month).saturating_sub(SLOTS as u32);
-        self.series.retain(|_, series| {
-            series[Range::Month as usize]
-                .iter()
-                .any(|slot| slot.index > oldest)
-        });
+    /// Drop the device whose last reading is the oldest, unless all of them were read just now.
+    fn make_room(&mut self, at: u64) -> bool {
+        let last = |series: &Series| {
+            let slots = series[Range::Hour as usize].iter();
+            slots.map(|slot| slot.index).max().unwrap_or_default()
+        };
+        let devices = self.series.iter().filter(|(name, _)| is_device(name));
+        let oldest = devices.map(|(name, series)| (last(series), name)).min();
+        let oldest = oldest.filter(|(last, _)| *last < index(at, Range::Hour));
+        let Some(name) = oldest.map(|(_, name)| name.clone()) else {
+            return false;
+        };
+        self.series.remove(&name).is_some()
     }
 
     /// Only slots in the current window, oldest first. Missing readings stay gaps.
@@ -244,16 +314,64 @@ mod tests {
         };
         history.record(START, names("a"));
         assert_eq!(history.series.len(), MAX_SERIES);
-        history.record(START + 60, names("b"));
+        // All of them were read just now.
+        history.record(START, names("b"));
         assert!(!history.series.contains_key("b:0"));
-        history.record(START + 40 * 86400, names("b"));
+        // One was not read again, so it gives way to one of the new ones.
+        let kept: Vec<_> = history.series.keys().cloned().collect();
+        let read = |name: &String| (name.clone(), 1.0);
+        let next = kept.iter().filter(|name| *name != "a:7").map(read);
+        history.record(START + 60, names("b").chain(next));
         assert_eq!(history.series.len(), MAX_SERIES);
-        assert!(history.series.contains_key("b:0") && !history.series.contains_key("a:0"));
-        history.record(START + 40 * 86400, [("cpu".to_owned(), 1.0)]);
+        assert!(history.series.contains_key("b:0") && !history.series.contains_key("a:7"));
+        assert!(!history.series.contains_key("b:1") && history.series.contains_key("a:0"));
+        // After an hour, not only after a month, new devices have replaced the old ones.
+        history.record(START + 3600, names("c"));
+        assert_eq!(history.series.len(), MAX_SERIES);
+        assert!(history.series.keys().all(|name| name.starts_with("c:")));
+        history.record(START + 3600, [("cpu".to_owned(), 1.0)]);
         assert!(
             history.series.contains_key("cpu"),
             "devices never displace the host"
         );
+    }
+
+    #[test]
+    fn a_saved_history_continues_where_it_stopped() {
+        let mut before = History::default();
+        let sda = ("busy:sda".to_owned(), 0.1);
+        before.record(START, [("cpu".into(), 10.0), sda]);
+        let text = serde_json::to_string(&before.saved()).unwrap();
+        let read = |text: &str| History::restored(serde_json::from_str(text).ok()?);
+        let mut after = read(&text).unwrap();
+        let report = |history: &History, at| history.report(Range::Hour, at, |_| true);
+        assert_eq!(report(&after, START), report(&before, START));
+        one(&mut after, START + 2, 20.0);
+        one(&mut after, START + 90, 40.0);
+        let hour = after.read("cpu", Range::Hour, START + 90);
+        assert_eq!(
+            hour[SLOTS - 4..],
+            [Some((15.0, 20.0)), None, None, Some((40.0, 40.0))]
+        );
+        assert_eq!(report(&after, START)["since"], START);
+        for (from, to) in [
+            ("\"format\":1", "\"format\":2"),
+            ("\"since\"", "\"other\""),
+            (",10.0,", ",1e99,"),
+            (",1,10.0,", ",0,10.0,"),
+            ("[[", "["),
+        ] {
+            assert!(text.contains(from), "{from} in {text}");
+            assert!(read(&text.replace(from, to)).is_none(), "{from}");
+        }
+    }
+
+    #[test]
+    fn a_file_with_too_many_series_is_refused() {
+        let mut saved = History::default().saved();
+        let names = (0..=2 * MAX_SERIES).map(|i| (format!("busy:{i}"), Default::default()));
+        saved.series.extend(names);
+        assert!(History::restored(saved).is_none());
     }
 
     #[test]

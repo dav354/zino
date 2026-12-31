@@ -191,33 +191,7 @@ fn findings(vdev: &Vdev, report: &Report) -> Vec<String> {
         "warn" => found.push("ZFS counted too many errors on this disk.".into()),
         _ => {}
     }
-    if report.passed == Some(false) {
-        found.push("The disk itself reports that it is failing. Replace it soon.".into());
-    }
-    for row in report.attributes.iter().filter(|a| a.failing) {
-        found.push(format!(
-            "{} is below the limit of the manufacturer.",
-            row.name
-        ));
-    }
-    if let Some(count) = report.pending.filter(|n| *n > 0) {
-        let sectors = plural(count, "sector");
-        found.push(format!("{sectors} could not be read. Plan a replacement."));
-    }
-    if let Some(count) = report.media_errors.filter(|n| *n > 0) {
-        let errors = plural(count, "media error");
-        found.push(format!("The disk counted {errors}. Plan a replacement."));
-    }
-    if report.wear.is_some_and(|percent| percent >= 100) {
-        found.push("The disk has reached its rated lifetime.".into());
-    }
-    if report
-        .tests
-        .first()
-        .is_some_and(|t| t.passed == Some(false))
-    {
-        found.push("The last self-test failed. Plan a replacement.".into());
-    }
+    found.extend(report.findings());
     if errors(vdev).iter().any(|count| !count.class.is_empty()) {
         found.push("ZFS counted errors on this disk. A bad cable can cause them too.".into());
     }

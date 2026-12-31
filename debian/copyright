@@ -1,0 +1,10 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: Zino
+Source: https://github.com/dav354/zino
+Comment: LICENSES-crates.txt.gz and LICENSES-rust.html beside this file name what the
+ binary contains besides Zino.
+
+Files: *
+Copyright: 2026 The Zino authors
+License: AGPL-3.0-or-later
+ See LICENSE.gz beside this file.
