@@ -31,7 +31,7 @@ Install    none
 
 Run it as an existing unprivileged account, run the printed command on your own computer and sign in with that account's name and Linux password. If 8080 is taken there, use any other port in the command and the address. Only this account and root can connect ([ADR 0057](decisions/0057-foreground-socket.md)). Ctrl-C ends the interface and its sessions.
 
-The directory `/run/user/UID` comes with a login and goes with the last one, and the socket with it. Without a login, as after `su`, `serve` stops and says so.
+The directory `/run/user/UID` comes with a login and goes with the last one, and the socket with it. To keep `serve` in `tmux` reachable after you log out, run `loginctl enable-linger` once. Without a login, as after `su`, `serve` stops and says so.
 
 A browser cannot open a socket. On the same computer, listen on a port:
 
