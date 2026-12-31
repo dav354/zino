@@ -9,6 +9,11 @@ The bar of the task panel SHALL say on every page, also when folded, how many er
 - **WHEN** the dashboard lists two errors and three warnings
 - **THEN** the bar of every page says so on the color of an error, readable in every palette
 
+#### Scenario: Missing pool and muted warning
+
+- **WHEN** a pool is missing and another warning is muted
+- **THEN** the bar counts the pool as an error and leaves the muted warning out
+
 #### Scenario: Several open pages
 
 - **WHEN** three pages stay open

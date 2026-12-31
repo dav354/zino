@@ -9,7 +9,7 @@ Zino reads only what is there now. A host with three pools looks healthy after a
 ## Decision
 
 - `serve` keeps one file, `/var/lib/zino/seen.json`: each pool by GUID with its name and when it was last seen, its members by VDEV GUID with model, serial number and size, and which warnings a person muted.
-- A muted warning is stored under all that makes it what it is, such as the pool, its state and the failed disks. A worse one is another warning and shows. It stays muted until its end, also if the problem goes away in between.
+- A muted warning is stored under all that makes it what it is, such as its severity, the pool, its state and the failed disks. A worse one is another warning and shows. It stays muted until its end, also if the problem goes away in between.
 - The file only changes which warnings and names a page shows. No plan, no grant and no change reads it. Whatever the system says now wins.
 - Without an open page Zino looks at its start and once an hour, with `zpool list` and `zpool status` only. Listing datasets could read from sleeping disks.
 - Losing the file loses the memory and nothing else. It is written like the [metric history](0037-metric-history.md): replaced in one step, bounded in size, ignored with a line in the journal if damaged.
