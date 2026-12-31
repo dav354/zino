@@ -400,6 +400,7 @@ op=schedules.snapshots dataset=tank/media/photos keep=off result=done
         helper_stops=2,
     ),
     "missing": Expected(server_restarts=3),
+    "support": Expected(server_restarts=1),
     "smb": Expected(
         writes=lines("""
 zfs create -- tank/media/refused

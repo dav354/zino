@@ -2543,6 +2543,71 @@ class Missing(Packaged):
         self.restart()
 
 
+class Support(Packaged):
+    """`zino support` on a host that works, with a refused helper and without the ZFS module."""
+
+    SETTINGS = Path("/etc/default/zino")
+    # The scenario writes it, not Zino.
+    OWN_FILES = (str(SETTINGS),)
+    COMMAND = f"{ZINO} support"
+
+    def prepare(self):
+        super().prepare()
+        run("zfs create tank/media/secret-plans")
+        run("zfs snapshot tank/media/secret-plans@before-the-move")
+        # The report reads the journal, where the package logs.
+        helper = f"{ZINO} helper --user zino $HELPER_OPTIONS"
+        unit = UNIT.format(command=helper, log="")
+        self.change("zino-helper.service", unit.replace("append:", "journal"))
+
+    def allow(self, options):
+        super().allow(options)
+        self.SETTINGS.write_text(self.OPTIONS.read_text())
+
+    def only_report(self):
+        self.local_commands(lambda: self.local("report", "zino", self.COMMAND))
+
+    def step_healthy(self):
+        def everybody():
+            self.local("report", "root", f"runuser -u zino -- {self.COMMAND}")
+            self.local("names", "zino", f"{self.COMMAND} --names --no-log")
+            self.local("alice", "alice", self.COMMAND)
+            self.local("root", "root", self.COMMAND)
+
+        self.local_commands(everybody)
+
+    def step_refused(self):
+        self.stop_helper()
+        self.allow("--datasets tank/media --share")
+        run("systemctl start zino-helper.service")
+        state = "systemctl show -P ActiveState zino-helper.service"
+        wait_until("the refusal", lambda: "failed" in output(state), delay=0.2)
+        self.only_report()
+
+    def step_unloaded(self):
+        run("systemctl stop zino.socket")
+        self.stop_server()
+        run("systemctl stop zfs-zed.service")
+        run("zpool export tank")
+
+        def unloaded():
+            command = words("modprobe -r zfs")
+            return subprocess.run(command, check=False).returncode == 0
+
+        wait_until("the module to unload", unloaded, delay=0.2)
+        # Otherwise the first `zfs` of any account loads it again.
+        broken = Path("/etc/modprobe.d/broken.conf")
+        broken.write_text("install zfs /bin/false\n")
+        self.cli = {}
+        self.local("report", "zino", self.COMMAND)
+        broken.unlink()
+        run("modprobe zfs")
+        run("udevadm settle")
+        run("zpool import -d /dev/mapper tank")
+        run("systemctl start zfs-zed.service")
+        self.start_server()
+
+
 SCENARIOS = {
     "explorer": Explorer,
     "maintenance": Maintenance,
@@ -2562,4 +2627,5 @@ SCENARIOS = {
     "self-tests": SelfTests,
     "snapshots": Snapshots,
     "missing": Missing,
+    "support": Support,
 }
