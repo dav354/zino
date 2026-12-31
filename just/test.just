@@ -13,12 +13,15 @@ rust *args:
 cov:
     cargo llvm-cov --locked --workspace --summary-only
 
-[doc('Mutation testing of plans, helper, roles and sign-in; pass extra cargo-mutants options')]
+# Each job copies the build, which is too much for a /tmp in memory.
+[doc('Mutation testing of plans, helper, roles and sign-in, one job for each CPU; pass a smaller number first, then cargo-mutants options')]
 [env('CARGO_PROFILE_DEV_DEBUG', '0')]
+[env('NEXTEST_TEST_THREADS', '2')]
 [env('RUSTFLAGS', '-Clink-arg=-fuse-ld=mold')]
+[env('TMPDIR', '/var/tmp')]
 [group('rust')]
-mutants *args:
-    cargo mutants --test-tool nextest --package zino-core --package zino-helper --package zino-system --test-workspace true --file 'crates/core/src/{accounts,change,config,parameter,schedule,share}.rs' --file 'crates/core/src/{change,parameter,schedule,share}/**' --file 'crates/helper/src/**' --file 'crates/system/src/{accounts,pam,settings}.rs' {{ args }}
+mutants jobs=num_cpus() *args:
+    cargo mutants --jobs {{ jobs }} --timeout 600 --test-tool nextest --package zino-core --package zino-helper --package zino-system --test-workspace true --file 'crates/core/src/{accounts,change,config,parameter,schedule,share}.rs' --file 'crates/core/src/{change,parameter,schedule,share}/**' --file 'crates/helper/src/**' --file 'crates/system/src/{accounts,pam,settings}.rs' {{ args }}
 
 [arg('seconds', pattern='[0-9]+', help='for each target')]
 [doc('Fuzz the helper protocol and the native output parsers')]
