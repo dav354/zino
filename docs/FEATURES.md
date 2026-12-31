@@ -44,13 +44,11 @@ Extends [ADR 0007](decisions/0007-git-configuration-history.md).
 | Command    | Purpose                                                                                    |
 | ---------- | ------------------------------------------------------------------------------------------ |
 | `doctor`   | Explain [capabilities](../ARCHITECTURE.md#zfs-capabilities-host-support-is-not-pool-state) |
-| `auth`     | Show the status, test OIDC, or `recovery --ttl 15m`                                        |
 | `notify`   | Send a notification from a script                                                          |
 | `recovery` | Review an exported configuration for selective restoration                                 |
 | `mcp`      | Start the optional MCP adapter on stdio                                                    |
 
 - Creating a human Linux account is a separate action, never a side effect of choosing a login.
-- `auth recovery` needs an authorized local administrator, expires and leaves an audit entry. It is no automatic fallback to PAM.
 - Presets: Minimal, Home NAS, Proxmox Storage, SOHO, Observability, Existing Server and Air-gapped.
 
 [Two files](decisions/0052-configuration-files.md) are decided for the settings of Zino. Under consideration beside them: ordered overrides in `config.d/`, then `themes/`, `notifications.d/`, `templates/` and `secrets/`, which is never exported.
@@ -61,8 +59,6 @@ Later, with the website. The page prints packages, commands and files from versi
 
 ## Authentication and credentials
 
-- The configuration can add OIDC to the sign-in with Linux accounts, or replace it, with a default provider. For OIDC it names issuer, client, scopes and the groups claim, and maps groups to Administrator, Operator and Viewer. A redirect to the provider can be automatic. Authelia, Authentik, Keycloak and Entra ID are candidates.
-- If the provider runs on this storage and is down, recovery goes through a trusted local administrator.
 - `credential:NAME` refers to a secret, also for Apprise and webhooks. The service reads it from `$CREDENTIALS_DIRECTORY` (`LoadCredential=`), only where it is used. The source can be a root-owned `0600` file below a `0700` directory; that is no encryption. Evaluate `LoadCredentialEncrypted=` together with recovery of machine-bound material. Secrets never appear on a command line. Any tool can provide the source file, for example SOPS, agenix, Vault Agent or Ansible Vault.
 
 ## Integrations
