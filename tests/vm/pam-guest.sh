@@ -94,7 +94,7 @@ probe_access() {
 echo 'auth required pam_exec.so /usr/bin/sleep 600' >hanging
 cat >hang.sh <<'EOF'
 mount --bind hanging /etc/pam.d/login
-setpriv --reuid=alice --regid=alice --init-groups env -u SUDO_UID zino serve --read-only &
+setpriv --reuid=alice --regid=alice --init-groups env -u SUDO_UID zino serve --read-only --port 8080 &
 server=$!
 sleep 1
 curl --silent --max-time 2 --data 'user=alice&password=example' http://127.0.0.1:8080/login || test $? = 28
