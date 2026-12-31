@@ -327,6 +327,9 @@ pub(crate) fn reason(reason: Reason, kind: Kind) -> &'static str {
         (Reason::SettingsUnreachable, _) => {
             "Zino cannot read or write ~/.config/zino/config.toml with your rights. Nothing was saved."
         }
+        (Reason::SettingsNotKept, _) => {
+            "You have no Linux account here, so Zino cannot save your settings. The defaults of the host count."
+        }
         (Reason::SettingsUnclear, _) => {
             "Zino cannot change ~/.config/zino/config.toml without losing something in it. Nothing was saved. Correct the file by hand first."
         }

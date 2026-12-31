@@ -10,6 +10,7 @@ pub mod discovery;
 pub mod format;
 pub mod maintenance;
 pub mod native;
+pub mod oidc;
 pub mod parameter;
 #[cfg(test)]
 mod proptests;

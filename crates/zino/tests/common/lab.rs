@@ -34,6 +34,16 @@ impl Lab {
         root: Fake,
         helper: impl FnOnce(Listen) -> Option<Listen>,
     ) -> Self {
+        Self::start_with(recorder, root, helper, |_| {})
+    }
+
+    /// `prepare` finishes the server before anybody can ask it.
+    pub fn start_with(
+        recorder: Recorder,
+        root: Fake,
+        helper: impl FnOnce(Listen) -> Option<Listen>,
+        prepare: impl FnOnce(&App<Arc<Recorder>, Pam>),
+    ) -> Self {
         let recorder = Arc::new(recorder);
         let account = Account {
             uid: 1000,
@@ -57,6 +67,7 @@ impl Lab {
                 None
             }
         };
+        prepare(&app);
         Self {
             router: router(app),
             recorder,

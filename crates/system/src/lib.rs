@@ -2,6 +2,8 @@
 
 pub mod accounts;
 pub mod clock;
+pub mod credential;
+pub mod fetch;
 pub mod host;
 pub mod journal;
 pub mod kept;

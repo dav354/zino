@@ -34,7 +34,7 @@ pub(super) async fn prepare<R: Runner, V: Verifier>(
         .token(request.headers())
         .and_then(|token| app.session(token));
     if let Some(person) = person.filter(|_| whole) {
-        app.settings().read(&person.name).await;
+        app.settings().read(&person).await;
     }
     next.run(request).await
 }
@@ -58,11 +58,12 @@ async fn show<R: Runner, V: Verifier>(
         return sign_in(headers);
     };
     let (found, panel) = app.around(&visit).await;
-    let known = app.settings().read(visit.name()).await;
+    let known = app.settings().read(&visit.person).await;
     let path = uri.path().trim_end_matches("/change").into();
     let frame = Frame::new(&found, app.site(&visit), path, "Settings".into(), panel);
     let writes = app.writes.get().is_some();
-    view::settings::settings(&found, frame, status, &known, writes, problem)
+    let member = &visit.person;
+    view::settings::settings(&found, frame, status, &known, member, writes, problem)
 }
 
 #[derive(Deserialize)]
@@ -98,7 +99,7 @@ pub(super) async fn change<R: Runner, V: Verifier>(
         Some(_) => {
             let seen = Some(form.seen).filter(|seen| !seen.is_empty());
             let op = SettingsOp::Save { seen, change };
-            app.settings().save(visit.name(), op).await
+            app.settings().save(&visit.person, op).await
         }
         None => Err(Reason::ReadOnly),
     };
@@ -131,7 +132,7 @@ pub(super) async fn mark<R: Runner, V: Verifier>(
     let Some(visit) = app.visit(&headers) else {
         return sign_in(&headers);
     };
-    let known = app.settings().read(visit.name()).await;
+    let known = app.settings().read(&visit.person).await;
     let saved = match (app.writes.get(), known.person) {
         (None, _) => Err(Reason::ReadOnly),
         (_, Err(refused)) => Err(refused),
@@ -147,7 +148,7 @@ pub(super) async fn mark<R: Runner, V: Verifier>(
             let change = Change::Set(setting);
             let seen = own.version;
             let op = SettingsOp::Save { seen, change };
-            app.settings().save(visit.name(), op).await
+            app.settings().save(&visit.person, op).await
         }
     };
     match saved {

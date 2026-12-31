@@ -5,6 +5,8 @@
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
+pub mod sign_in;
+
 use toml_edit::{Array, Document, DocumentMut, Item, Table, TableLike, Value, value};
 
 /// The defaults of the host. Zino never writes it.
@@ -183,6 +185,11 @@ pub struct File {
 
 impl File {
     pub fn read(text: &str) -> Self {
+        Self::read_tables(text, &[])
+    }
+
+    /// Somebody else reads the tables `elsewhere`.
+    fn read_tables(text: &str, elsewhere: &[&str]) -> Self {
         let mut file = Self::default();
         if text.len() > MAX_SIZE {
             file.report(
@@ -201,7 +208,10 @@ impl File {
                 return file;
             }
         };
-        for (table, item) in document.iter() {
+        for (table, item) in document
+            .iter()
+            .filter(|(table, _)| !elsewhere.contains(table))
+        {
             let start = |item: &Item, name: Option<usize>| name.or(item.span().map(|s| s.start));
             let keys = document.key(table).and_then(|key| key.span());
             let at = start(item, keys.map(|span| span.start));
@@ -234,19 +244,26 @@ impl File {
     }
 
     fn report(&mut self, text: &str, at: Option<usize>, reason: String) {
-        if self.problems.len() == MAX_PROBLEMS {
-            return;
+        self.add(at_line(text, at, &reason));
+    }
+
+    fn add(&mut self, problem: Problem) {
+        if self.problems.len() < MAX_PROBLEMS {
+            self.problems.push(problem);
         }
-        let before = at.and_then(|at| text.as_bytes().get(..at));
-        self.problems.push(Problem {
-            line: before.map(|before| before.iter().filter(|byte| **byte == b'\n').count() + 1),
-            // A name in the file can be as long as the file.
-            text: reason.chars().take(200).collect(),
-        });
     }
 
     pub fn get(&self, key: Key) -> Option<&Setting> {
         self.settings.iter().find(|setting| setting.key() == key)
+    }
+}
+
+fn at_line(text: &str, at: Option<usize>, reason: &str) -> Problem {
+    let before = at.and_then(|at| text.as_bytes().get(..at));
+    Problem {
+        line: before.map(|before| before.iter().filter(|byte| **byte == b'\n').count() + 1),
+        // A name in the file can be as long as the file.
+        text: reason.chars().take(200).collect(),
     }
 }
 

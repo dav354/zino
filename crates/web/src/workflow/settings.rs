@@ -6,6 +6,7 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use crate::locked;
+use crate::session::{Member, Source};
 use zino_core::config::{File, HOST_FILE, PersonFile, Problem, Settings};
 use zino_core::reason::Reason;
 use zino_helper::{self as helper, SettingsOp, SettingsRequest};
@@ -50,7 +51,7 @@ impl Store {
 
     fn host(&self) -> File {
         match zino_system::settings::read_host(&self.host) {
-            Ok(found) => File::read(&found.text),
+            Ok(found) => File::read_host(&found.text),
             Err(error) => File::unusable(format!("Zino cannot read it: {error}.")),
         }
     }
@@ -61,30 +62,30 @@ impl Store {
     }
 
     /// Without another reading.
-    pub(crate) fn last(&self, person: &str) -> Settings {
-        let last = locked(&self.last).get(person).cloned();
+    pub(crate) fn last(&self, person: &Member) -> Settings {
+        let last = locked(&self.last).get(&person.name).cloned();
         last.unwrap_or_else(|| self.defaults())
     }
 
-    pub(crate) async fn read(&self, person: &str) -> Known {
+    pub(crate) async fn read(&self, person: &Member) -> Known {
         let read = tokio::time::timeout(PATIENCE, self.ask(person, SettingsOp::Read));
         let found = read.await.unwrap_or(Err(Reason::TimedOut));
         self.know(person, found)
     }
 
-    pub(crate) async fn save(&self, person: &str, op: SettingsOp) -> Result<(), Reason> {
+    pub(crate) async fn save(&self, person: &Member, op: SettingsOp) -> Result<(), Reason> {
         let saved = tokio::time::timeout(SAVING, self.ask(person, op)).await;
         let saved = saved.unwrap_or(Err(Reason::TimedOut))?;
         self.know(person, Ok(saved));
         Ok(())
     }
 
-    fn know(&self, person: &str, found: Result<PersonFile, Reason>) -> Known {
+    fn know(&self, person: &Member, found: Result<PersonFile, Reason>) -> Known {
         let host = self.host();
         let settings = match &found {
             Ok(own) => {
                 let settings = Settings::merge(&host, &own.file);
-                locked(&self.last).insert(person.to_owned(), settings.clone());
+                locked(&self.last).insert(person.name.clone(), settings.clone());
                 settings
             }
             // A helper that starts again must not change how the pages look.
@@ -98,16 +99,18 @@ impl Store {
         }
     }
 
-    async fn ask(&self, person: &str, op: SettingsOp) -> Result<PersonFile, Reason> {
-        match &self.homes {
-            Homes::Helper(socket) => {
-                let request = SettingsRequest::new(person, op);
+    async fn ask(&self, person: &Member, op: SettingsOp) -> Result<PersonFile, Reason> {
+        match (&person.source, &self.homes) {
+            // Their name may be that of a Linux account, whose home is none of their business.
+            (Source::Provider { .. }, _) => Err(Reason::SettingsNotKept),
+            (Source::Account, Homes::Helper(socket)) => {
+                let request = SettingsRequest::new(&person.name, op);
                 let reply = helper::call(socket, &request).await;
                 let reply = reply.map_err(|_| Reason::TimedOut)?;
                 reply.result?;
                 reply.evidence.ok_or(Reason::SettingsUnreachable)
             }
-            Homes::Own(home) => {
+            (Source::Account, Homes::Own(home)) => {
                 let home = home.clone();
                 let work = move || helper::person_settings(&home, op);
                 let done = tokio::task::spawn_blocking(work).await;

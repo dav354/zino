@@ -9,6 +9,7 @@ use super::field::Choice;
 use super::nav::{Branch, nav};
 use super::{Frame, page};
 use crate::messages::{Kind, reason};
+use crate::session::{Member, Source};
 use crate::workflow::settings::Known;
 use zino_core::config::{HOST_FILE, Origin, PERSON_FILE, Problem, TEXT_SIZES, THEMES};
 use zino_core::discovery::Discovery;
@@ -21,6 +22,8 @@ struct Settings<'a> {
     nav: Vec<Branch>,
     checks: Vec<Check>,
     rows: [Row; 2],
+    /// The full name of somebody without a Linux account.
+    identity: Option<&'a str>,
     /// The version of the file that these values come from.
     seen: String,
     /// Whether one of them can change now.
@@ -89,6 +92,7 @@ pub(crate) fn settings(
     frame: Frame<'_>,
     status: StatusCode,
     known: &Known,
+    member: &Member,
     writes: bool,
     problem: Option<(Reason, &'static str)>,
 ) -> Response {
@@ -114,6 +118,10 @@ pub(crate) fn settings(
                 [&TEXT_SIZES, &[]],
             ),
         ],
+        identity: match member.source {
+            Source::Account => None,
+            Source::Provider { .. } => Some(&member.name),
+        },
         seen: match &known.person {
             Ok(own) => own.version.clone().unwrap_or_default(),
             Err(_) => String::new(),

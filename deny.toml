@@ -17,6 +17,8 @@ private.ignore = true
 multiple-versions = "deny"
 wildcards = "deny"
 allow-wildcard-paths = true
+# Macros of jsonwebtoken's crates still use it while building; the binary has neither (ADR 0009).
+skip = [{ crate = "syn@2.0.119", reason = "used by curve25519-dalek-derive and zeroize_derive" }]
 
 [sources]
 unknown-registry = "deny"
