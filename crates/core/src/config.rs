@@ -502,6 +502,19 @@ mod tests {
     }
 
     #[test]
+    fn a_file_may_have_64_kib_and_no_byte_more() {
+        let settings = "[appearance]\ntheme = \"nord\"\n";
+        let filled = |size: usize| format!("{settings}#{}", "x".repeat(size - settings.len() - 1));
+        assert_eq!(File::read(&filled(65_536)).problems, []);
+        assert_eq!(File::read(&filled(65_537)).problems.len(), 1);
+        let longer = |size: usize| change(&filled(size), &theme("dracula"));
+        assert_eq!(longer(65_533).unwrap().len(), 65_536);
+        assert_eq!(longer(65_534), Err(Unchangeable::TooLarge));
+        let unusable = File::unusable("Nobody may read it.".into());
+        assert_eq!(unusable.problems[0].text, "Nobody may read it.");
+    }
+
+    #[test]
     fn a_message_holds_only_known_values() {
         let read = |json: &str| serde_json::from_str::<Change>(json);
         let sent = serde_json::to_string(&theme("nord")).unwrap();

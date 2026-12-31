@@ -18,7 +18,7 @@ cov:
 [env('RUSTFLAGS', '-Clink-arg=-fuse-ld=mold')]
 [group('rust')]
 mutants *args:
-    cargo mutants --test-tool nextest --package zino-core --package zino-helper --package zino-system --test-workspace true --file 'crates/core/src/{accounts,change,parameter,schedule,share}.rs' --file 'crates/core/src/{change,parameter,schedule,share}/**' --file 'crates/helper/src/**' --file 'crates/system/src/{accounts,pam}.rs' {{ args }}
+    cargo mutants --test-tool nextest --package zino-core --package zino-helper --package zino-system --test-workspace true --file 'crates/core/src/{accounts,change,config,parameter,schedule,share}.rs' --file 'crates/core/src/{change,parameter,schedule,share}/**' --file 'crates/helper/src/**' --file 'crates/system/src/{accounts,pam,settings}.rs' {{ args }}
 
 [arg('seconds', pattern='[0-9]+', help='for each target')]
 [doc('Fuzz the helper protocol and the native output parsers')]
