@@ -4,7 +4,7 @@ One pull request per section.
 
 ## 1. Decide
 
-- [ ] 1.1 Compare the client libraries and a small one of our own on top of `ring`, with the advisories of each, and update ADR 0009.
+- [x] 1.1 Compare the client libraries and a small one of our own on top of `ring`, with the advisories of each, and update ADR 0009.
 - [ ] 1.2 Where settings of a person without a Linux account live, or that there are none.
 
 ## 2. Build
