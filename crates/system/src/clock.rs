@@ -42,7 +42,7 @@ mod tests {
     #[test]
     fn a_time_is_within_a_day_of_utc() {
         // Noon in London, so every time zone shows the day before, the same or the next one.
-        let noon = SystemTime::UNIX_EPOCH + Duration::from_hours(12 + 24 * 20_804);
+        let noon = SystemTime::UNIX_EPOCH + Duration::from_secs((12 + 24 * 20_804) * 3600);
         let found = local(noon).unwrap();
         assert_eq!((found.year, found.month), (2026, 12));
         assert!((17..=19).contains(&found.day), "{found:?}");

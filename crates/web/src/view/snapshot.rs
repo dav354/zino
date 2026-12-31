@@ -204,7 +204,7 @@ mod tests {
     #[test]
     fn another_year_is_part_of_the_day() {
         // Around noon, so no time zone changes the year.
-        let at = |days: u64| SystemTime::UNIX_EPOCH + Duration::from_hours(12 + 24 * days);
+        let at = |days: u64| SystemTime::UNIX_EPOCH + Duration::from_secs((12 + 24 * days) * 3600);
         assert!(day(at(20_804), at(20_812)).ends_with(" Dec"));
         assert!(day(at(20_804), at(20_904)).ends_with(" Dec 2026"));
     }
