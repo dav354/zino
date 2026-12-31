@@ -407,8 +407,7 @@ fn command(program: &Path) -> Command {
 }
 
 /// What a native write reads besides its arguments. Every command has to say so, because the
-/// error text of one that reads a secret goes nowhere (ADR 0058).
-#[derive(Debug)]
+/// error text of one that reads a secret goes nowhere (ADR 0058). No `Debug`, which would print it.
 pub enum Secret<'a, T: ?Sized> {
     /// It reads none.
     Nothing,
