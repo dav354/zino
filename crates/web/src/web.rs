@@ -84,6 +84,21 @@ mod shares;
 mod snapshots;
 mod stream;
 
+/// The port of a local address as browsers write it in `Host`, which leaves out 80.
+fn local_port(host: &str) -> Option<u16> {
+    let rest = host.strip_prefix("127.0.0.1");
+    let rest = rest.or_else(|| host.strip_prefix("localhost"))?;
+    if rest.is_empty() {
+        return Some(80);
+    }
+    let port: u16 = rest.strip_prefix(':')?.parse().ok()?;
+    (port != 0 && port != 80 && rest == format!(":{port}")).then_some(port)
+}
+
+fn host_header(headers: &HeaderMap) -> Option<&str> {
+    headers.get(header::HOST)?.to_str().ok()
+}
+
 /// Browsers share cookies between ports, so each server needs its own name.
 fn cookie_name(port: u16) -> String {
     format!("zino_session_{port}")
@@ -147,7 +162,8 @@ pub struct App<R, V> {
     account: Account,
     /// Shown in the header, so that two open hosts are never confused.
     host: String,
-    port: u16,
+    /// None on a socket, which a tunnel offers at any port of another computer.
+    port: Option<u16>,
     /// The address of a reverse proxy, besides the local ones.
     origin: OnceLock<Origin>,
     sessions: Mutex<Sessions>,
@@ -208,7 +224,7 @@ pub struct App<R, V> {
 pub use crate::workflow::PLAN_LIFETIME;
 
 impl<R: Runner, V: Verifier> App<R, V> {
-    pub fn new(runner: R, verifier: V, account: Account, port: u16) -> Arc<Self> {
+    pub fn new(runner: R, verifier: V, account: Account, port: Option<u16>) -> Arc<Self> {
         Self::with_timeouts(runner, verifier, account, port, IDLE, LIFETIME)
     }
 
@@ -216,7 +232,7 @@ impl<R: Runner, V: Verifier> App<R, V> {
         runner: R,
         verifier: V,
         account: Account,
-        port: u16,
+        port: impl Into<Option<u16>>,
         idle: Duration,
         lifetime: Duration,
     ) -> Arc<Self> {
@@ -236,7 +252,7 @@ impl<R: Runner, V: Verifier> App<R, V> {
         runner: R,
         verifier: V,
         account: Account,
-        port: u16,
+        port: impl Into<Option<u16>>,
         idle: Duration,
         lifetime: Duration,
         reader: Arc<dyn Reader>,
@@ -246,7 +262,7 @@ impl<R: Runner, V: Verifier> App<R, V> {
             verifier,
             account,
             host: host::name().unwrap_or_else(|| "this host".into()),
-            port,
+            port: port.into(),
             origin: OnceLock::new(),
             sessions: Mutex::new(Sessions::new(idle, lifetime)),
             signing_in: Arc::default(),
@@ -686,8 +702,18 @@ impl<R: Runner, V: Verifier> App<R, V> {
         locked(&self.sessions)
     }
 
+    fn cookie_name(&self, headers: &HeaderMap) -> String {
+        // A proxy leaves out the port of its address, which is the one of HTTPS.
+        let port = self.port.or_else(|| local_port(host_header(headers)?));
+        cookie_name(port.unwrap_or(443))
+    }
+
+    fn token<'a>(&self, headers: &'a HeaderMap) -> Option<&'a str> {
+        token(headers, &self.cookie_name(headers))
+    }
+
     fn signed_in(&self, headers: &HeaderMap) -> Option<Arc<Person>> {
-        let token = token(headers, self.port)?;
+        let token = self.token(headers)?;
         self.sessions().touch(token, Instant::now().into_std())
     }
 
@@ -895,25 +921,17 @@ pub fn router<R: Runner, V: Verifier>(app: Arc<App<R, V>>) -> Router {
 
 /// Forwarded headers are never read: only `Host` decides which of the known addresses was meant.
 async fn guard(
-    State(known): State<Arc<(u16, Option<Origin>)>>,
+    State(known): State<Arc<(Option<u16>, Option<Origin>)>>,
     request: Request,
     next: Next,
 ) -> Response {
     let (port, external) = &*known;
-    let host = request
-        .headers()
-        .get(header::HOST)
-        .and_then(|v| v.to_str().ok());
-    // Browsers leave out the default port.
-    let suffix = if *port == 80 {
-        String::new()
-    } else {
-        format!(":{port}")
-    };
-    let allowed = [format!("127.0.0.1{suffix}"), format!("localhost{suffix}")];
+    let host = host_header(request.headers());
+    // Behind a tunnel any port is right: `Origin` still has to name the same one.
+    let local = |host| local_port(host).is_some_and(|used| port.is_none_or(|own| own == used));
     let external = external.as_ref().filter(|o| host == Some(o.host()));
     let origin = match host {
-        Some(host) if allowed.iter().any(|a| a == host) => Some(format!("http://{host}")),
+        Some(host) if local(host) => Some(format!("http://{host}")),
         _ => external.map(|o| format!("https://{}", o.host())),
     };
     let mut response = match origin {
@@ -954,14 +972,13 @@ async fn guard(
     response
 }
 
-fn token(headers: &HeaderMap, port: u16) -> Option<&str> {
-    let name = cookie_name(port);
+fn token<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
     headers
         .get_all(header::COOKIE)
         .iter()
         .filter_map(|v| v.to_str().ok())
         .flat_map(|v| v.split(';'))
-        .find_map(|pair| pair.trim().strip_prefix(name.as_str())?.strip_prefix('='))
+        .find_map(|pair| pair.trim().strip_prefix(name)?.strip_prefix('='))
 }
 
 /// The part of the page HTMX asked for. A forged header changes only the markup around an answer.
@@ -1161,17 +1178,48 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_local_address_is_taken_only_as_browsers_write_it() {
+        for (host, port) in [
+            ("127.0.0.1", 80),
+            ("localhost", 80),
+            ("localhost:1", 1),
+            ("127.0.0.1:65535", 65535),
+        ] {
+            assert_eq!(local_port(host), Some(port), "{host}");
+        }
+        for host in [
+            "",
+            "127.0.0.1:",
+            "127.0.0.1:0",
+            "127.0.0.1:80",
+            "127.0.0.1:08080",
+            "127.0.0.1:+8080",
+            "127.0.0.1:65536",
+            "127.0.0.1:8080:8080",
+            "127.0.0.1.evil.example:8080",
+            "127.0.0.18080",
+            "localhost.evil.example",
+            "localhost@evil.example:8080",
+            "evil.example:8080",
+            "nas:8080",
+            "[::1]:8080",
+        ] {
+            assert_eq!(local_port(host), None, "{host}");
+        }
+    }
+
+    #[test]
     fn session_cookie_parsing() {
         let mut headers = HeaderMap::new();
         headers.insert(
             header::COOKIE,
             HeaderValue::from_static("a=1; zino_session_8080=abc; b=2"),
         );
-        assert_eq!(token(&headers, 8080), Some("abc"));
+        assert_eq!(token(&headers, &cookie_name(8080)), Some("abc"));
         headers.insert(
             header::COOKIE,
             HeaderValue::from_static("zino_sessionx=abc"),
         );
-        assert_eq!(token(&headers, 8080), None);
+        assert_eq!(token(&headers, &cookie_name(8080)), None);
     }
 }

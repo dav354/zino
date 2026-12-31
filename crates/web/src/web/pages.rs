@@ -9,7 +9,7 @@ use futures_util::future;
 use serde::Deserialize;
 
 use super::shares::samba::lacking;
-use super::{App, ValidForm, Verifier, Visit, datasets, shape, sign_in, token, unauthenticated};
+use super::{App, ValidForm, Verifier, Visit, datasets, shape, sign_in, unauthenticated};
 use crate::locked;
 use crate::messages::problem;
 use crate::preview;
@@ -335,7 +335,7 @@ pub(super) async fn tasks<R: Runner, V: Verifier>(
     headers: HeaderMap,
     ValidForm(query): ValidForm<TasksQuery>,
 ) -> Response {
-    let Some(person) = token(&headers, app.port).and_then(|token| app.session(token)) else {
+    let Some(person) = app.token(&headers).and_then(|token| app.session(token)) else {
         return unauthenticated();
     };
     let visit = Visit {

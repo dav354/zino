@@ -18,7 +18,7 @@
 - **Plain HTTP in the network** shows the password to everyone on it.
 - **A normal listener with `--port`** needs no code, but leaves the port free during a restart.
 - **A port below 1024** also keeps other accounts out, but needs a capability for the service and collides with other servers.
-- **A Unix socket** excludes other accounts completely, but not every proxy setup and SSH client reaches it as easily. It stays planned for the foreground run.
+- **A Unix socket** excludes other accounts completely, but not every proxy setup and SSH client reaches it as easily. The run by hand [uses one](0057-foreground-socket.md).
 
 ## Consequences
 

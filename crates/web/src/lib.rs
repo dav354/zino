@@ -8,6 +8,7 @@ pub mod origin;
 pub mod preview;
 pub mod server;
 pub mod session;
+pub mod socket;
 mod view;
 pub mod web;
 mod workflow;

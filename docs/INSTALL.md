@@ -124,4 +124,4 @@ The host then starts. The file in the image is only a copy, so delete `/etc/modp
 
 ## After a run started by hand
 
-Stop `serve` and the helper, delete `/usr/local/bin/zino` and its sudoers rule, install the package and copy the options of the helper to `/etc/default/zino`. If the old `serve` still holds the port, `systemctl status zino.socket` says so, and Zino starts by itself once the port is free.
+Stop `serve` and the helper, delete `/usr/local/bin/zino` and its sudoers rule, install the package and copy the options of the helper to `/etc/default/zino`. If an old `serve --port 8080` still holds the port, `systemctl status zino.socket` says so, and Zino starts by itself once the port is free.

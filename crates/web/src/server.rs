@@ -16,8 +16,11 @@ use hyper::server::conn::http1;
 use hyper_util::rt::{TokioIo, TokioTimer};
 use hyper_util::server::graceful::GracefulShutdown;
 use hyper_util::service::TowerToHyperService;
-use tokio::net::TcpListener;
+use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::net::{TcpListener, TcpStream, UnixStream};
 use tokio::sync::Semaphore;
+
+use crate::socket::Private;
 
 /// Leaves file descriptors for native commands, whose usual limit is 1024.
 pub const CONNECTIONS: usize = 256;
@@ -81,14 +84,48 @@ fn usable(socket: OwnedFd) -> io::Result<std::net::TcpListener> {
     Ok(listener)
 }
 
+/// Where connections come from.
+pub trait Listener {
+    type Stream: AsyncRead + AsyncWrite + Unpin + Send + 'static;
+
+    /// hyper has no limit for writing.
+    fn limit_unread_answers(&self) -> io::Result<()>;
+
+    fn accept(&self) -> impl Future<Output = io::Result<Self::Stream>>;
+}
+
+impl Listener for TcpListener {
+    type Stream = TcpStream;
+
+    fn limit_unread_answers(&self) -> io::Result<()> {
+        // Accepted connections inherit it.
+        rustix::net::sockopt::set_tcp_user_timeout(self, HEAD.as_millis() as u32)?;
+        Ok(())
+    }
+
+    async fn accept(&self) -> io::Result<TcpStream> {
+        TcpListener::accept(self).await.map(|(stream, _)| stream)
+    }
+}
+
+impl Listener for Private {
+    type Stream = UnixStream;
+
+    fn limit_unread_answers(&self) -> io::Result<()> {
+        // The kernel has no such limit here, and the account could only lock out itself.
+        Ok(())
+    }
+
+    async fn accept(&self) -> io::Result<UnixStream> {
+        Private::accept(self).await
+    }
+}
+
 /// Serve until `stop` ends, then let running responses finish for a moment.
-pub async fn serve(listener: TcpListener, router: Router, stop: impl Future<Output = ()>) {
+pub async fn serve(listener: impl Listener, router: Router, stop: impl Future<Output = ()>) {
     let places = Arc::new(Semaphore::new(CONNECTIONS));
     let running = GracefulShutdown::new();
-    // Accepted connections inherit it. hyper has no limit for writing.
-    if let Err(error) =
-        rustix::net::sockopt::set_tcp_user_timeout(&listener, HEAD.as_millis() as u32)
-    {
+    if let Err(error) = listener.limit_unread_answers() {
         eprintln!("zino: cannot limit clients that read nothing: {error}");
     }
     let mut http = http1::Builder::new();
@@ -105,7 +142,7 @@ pub async fn serve(listener: TcpListener, router: Router, stop: impl Future<Outp
             () = &mut stop => break,
         };
         let stream = match accepted {
-            Ok((stream, _)) => stream,
+            Ok(stream) => stream,
             Err(error) => {
                 eprintln!("zino: cannot accept a connection: {error}");
                 tokio::time::sleep(Duration::from_secs(1)).await;

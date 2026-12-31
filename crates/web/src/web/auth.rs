@@ -12,7 +12,7 @@ use axum::response::{IntoResponse, Redirect, Response};
 use serde::Deserialize;
 use tokio::sync::OwnedMutexGuard;
 
-use super::{App, Verifier, Visit, cookie_name, shape, token, unauthenticated};
+use super::{App, Verifier, Visit, shape, unauthenticated};
 use crate::messages::Start;
 use crate::view::{Look, expired, page};
 use zino_core::accounts::{Person, Role};
@@ -87,6 +87,7 @@ enum Denied {
 
 pub(super) async fn login<R: Runner, V: Verifier>(
     State(app): State<Arc<App<R, V>>>,
+    headers: HeaderMap,
     Form(form): Form<LoginForm>,
 ) -> Response {
     let person = match verdict(&app, form).await {
@@ -124,7 +125,7 @@ pub(super) async fn login<R: Runner, V: Verifier>(
     };
     let cookie = format!(
         "{}={token}; Path=/; HttpOnly; SameSite=Strict",
-        cookie_name(app.port)
+        app.cookie_name(&headers)
     );
     ([(header::SET_COOKIE, cookie)], Redirect::to("/")).into_response()
 }
@@ -216,12 +217,12 @@ pub(super) async fn logout<R: Runner, V: Verifier>(
     State(app): State<Arc<App<R, V>>>,
     headers: HeaderMap,
 ) -> Response {
-    if let Some(token) = token(&headers, app.port) {
+    if let Some(token) = app.token(&headers) {
         app.sessions().remove(token);
     }
     let cookie = format!(
         "{}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0",
-        cookie_name(app.port)
+        app.cookie_name(&headers)
     );
     ([(header::SET_COOKIE, cookie)], Redirect::to("/login")).into_response()
 }
@@ -283,7 +284,9 @@ fn administrator<R: Runner, V: Verifier>(
     headers: &HeaderMap,
     app: &App<R, V>,
 ) -> Result<(String, Visit), Response> {
-    let token = token(headers, app.port).and_then(|token| Some((token, app.visit(headers)?)));
+    let token = app
+        .token(headers)
+        .and_then(|token| Some((token, app.visit(headers)?)));
     let (token, visit) = token.ok_or_else(|| expired(shape(headers), app.look_of_nobody()))?;
     visit
         .may_change()

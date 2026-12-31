@@ -8,7 +8,7 @@ use axum::middleware::Next;
 use axum::response::{IntoResponse, Redirect, Response};
 use serde::Deserialize;
 
-use super::{App, ValidForm, Verifier, checkbox, shape, sign_in, token};
+use super::{App, ValidForm, Verifier, checkbox, shape, sign_in};
 use crate::messages::{Kind, reason};
 use crate::view::{self, Frame, Shape};
 use zino_core::config::{Change, Key, Setting};
@@ -30,7 +30,9 @@ pub(super) async fn prepare<R: Runner, V: Verifier>(
             .iter()
             .any(|other| path.starts_with(other));
     // The settings page reads them itself. This does not count as activity; the page itself does.
-    let person = token(request.headers(), app.port).and_then(|token| app.session(token));
+    let person = app
+        .token(request.headers())
+        .and_then(|token| app.session(token));
     if let Some(person) = person.filter(|_| whole) {
         app.settings().read(&person.name).await;
     }

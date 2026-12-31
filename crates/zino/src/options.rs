@@ -20,7 +20,8 @@ Usage: zino serve [--read-only] [--port PORT] [--origin https://NAME]
        zino --version
        zino --help
 
-serve listens on 127.0.0.1 (default port 8080).
+serve listens on a socket that only your account and root reach, and prints the SSH command that leads to it.
+--port listens on that port of 127.0.0.1 instead, where every account of the host can connect.
 --origin also accepts requests that a reverse proxy passes on for that address.
 In the installed service every Linux account signs in: root and members of sudo change things, members of zino-viewer look.
 Started by yourself, serve takes only the password of your own account.

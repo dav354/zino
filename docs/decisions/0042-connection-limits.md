@@ -19,4 +19,4 @@ Both crates are already in the build through Axum. Use the HTTP/1 connection of 
 
 ## Consequences
 
-An update of Axum to another major version of `hyper` needs a matching change here. Another account on the host can still occupy all 256 places while it keeps sending requests; a Unix socket, planned in the roadmap, closes that.
+An update of Axum to another major version of `hyper` needs a matching change here. Another account on the host can still occupy all 256 places of a port while it keeps sending requests, but not those of the [socket](0057-foreground-socket.md) of a run by hand. There the kernel has no limit for unread answers, so the account can only lock out itself.

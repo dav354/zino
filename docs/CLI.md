@@ -22,16 +22,29 @@ zino --help
 ```text
 $ ./zino serve --read-only
 Mode       foreground · read-only
-Listen     http://127.0.0.1:8080
+Listen     /run/user/1000/zino.sock
+Connect    ssh -L 8080:/run/user/1000/zino.sock alice@nas
+Open       http://localhost:8080
 Login      alice via PAM (service login)
 Install    none
 ```
 
-Run it as an existing unprivileged account and sign in with that account's name and Linux password. `--port` accepts 1 to 65535. Open the address locally or through an SSH tunnel; never expose the plain HTTP form on the LAN. Ctrl-C ends the interface and its sessions. Close the tunnel as well: another account on the host could now take the port and show a copied sign-in page.
+Run it as an existing unprivileged account, run the printed command on your own computer and sign in with that account's name and Linux password. If 8080 is taken there, use any other port in the command and the address. Only this account and root can connect ([ADR 0057](decisions/0057-foreground-socket.md)). Ctrl-C ends the interface and its sessions.
+
+The directory `/run/user/UID` comes with a login and goes with the last one, and the socket with it. Without a login, as after `su`, `serve` stops and says so.
+
+A browser cannot open a socket. On the same computer, listen on a port:
+
+```sh
+zino serve --port 8080                     # then http://127.0.0.1:8080
+ssh -L 8080:127.0.0.1:8080 nas             # from another computer, with the same port on both sides
+```
+
+`--port` accepts 1 to 65535. Every account of the host can connect to it and, while Zino is stopped, take it and show a copied sign-in page. Never expose the plain HTTP form on the LAN.
 
 With `--read-only`, the server rejects every change, even while a helper runs.
 
-`--origin https://nas.example` names the address of a [reverse proxy](INSTALL.md#https) that Zino accepts besides the local ones.
+`--origin https://nas.example` names the address of a [reverse proxy](INSTALL.md#https) that Zino accepts besides the local ones. A proxy under another account needs `--port`.
 
 Live tasks need no extra rights. Their history needs permission to read the system journal, for example through the group `systemd-journal` on Debian. That group grants broad log access. After a change of groups, log in again and restart `serve`.
 
