@@ -58,6 +58,8 @@ HELD_SNAPSHOT = f"""\
 if [[ ${{1-}} == snapshot ]]; then
     echo $$ >{SLOW}/started
     until [[ -e {SLOW}/release ]]; do sleep 0.1; done
+    # Far more than a pipe holds. Without a reader it would end here.
+    for n in {{1..20000}}; do echo "held snapshot $n"; done >&2 || exit
 fi
 """
 # The helper learns that a key was loaded only after the harness replaced the grant.
@@ -681,6 +683,10 @@ class Interruption(Lab):
 
     def step_release(self):
         process = Path(f"/proc/{self.native_write()}")
+        # Its error text has a place, but no name that could stay behind (ADR 0058).
+        errors = str((process / "fd/2").readlink())
+        if not errors.startswith("/run/zino/") or not errors.endswith(" (deleted)"):
+            raise RuntimeError(f"the native write reports to {errors}")
         (SLOW / "release").touch()
         wait_until("the native write to end", lambda: not process.exists(), 100)
         (SLOW / "release").unlink()

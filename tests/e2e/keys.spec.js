@@ -74,6 +74,9 @@ test("passphrases and key files unlock, change and stay out of the page", async 
   await expect(page.getByRole("alert")).toContainText(
     "key and mount state did not change",
   );
+  await expect(page.locator("main [data-native]")).toContainText(
+    /^cannot unmount /,
+  );
   expect(state(step("unbusy"), name)).toEqual(loaded);
 
   await previewKey(page, name, "unload");
@@ -90,6 +93,7 @@ test("passphrases and key files unlock, change and stay out of the page", async 
   await expect(page.getByRole("alert")).toContainText(
     "key and mount state did not change",
   );
+  await expect(page.locator("main [data-native]")).toHaveCount(0);
   expect(state(step("observe"), name)).toEqual(locked);
 
   await previewKey(page, name, "load");
@@ -114,6 +118,7 @@ test("passphrases and key files unlock, change and stay out of the page", async 
   await expect(page.getByRole("alert")).toContainText(
     "key and mount state did not change",
   );
+  await expect(page.locator("main [data-native]")).toHaveCount(0);
   expect(state(step("observe"), name)).toEqual(locked);
   await previewKey(page, name, "load");
   await apply(page, changed);
