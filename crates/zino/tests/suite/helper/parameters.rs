@@ -64,7 +64,7 @@ fn serve(root: Fake, grants: Grants, read_only: bool) -> Served {
         let stopped = async {
             let _ = stopped.await;
         };
-        let write = |line| lines.lock().unwrap().push(line);
+        let write = |line: helper::Entry| lines.lock().unwrap().push(line.to_string());
         helper::serve(&*serving, &listen, listener, stopped, write).await;
     });
     Served {

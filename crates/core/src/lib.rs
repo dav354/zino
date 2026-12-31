@@ -14,6 +14,7 @@ pub mod parameter;
 mod proptests;
 pub mod query;
 pub mod reason;
+pub mod record;
 pub mod redact;
 pub mod redundancy;
 pub mod schedule;

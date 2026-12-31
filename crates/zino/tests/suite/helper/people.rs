@@ -185,3 +185,36 @@ async fn a_request_past_serve_gets_no_way_to_root() {
     let answer = send(&root, &allowed(), false, op(&good)).await;
     assert_eq!(answer.reason, Some(Reason::Unverified));
 }
+
+#[tokio::test]
+async fn the_history_names_an_account_only_after_the_change() {
+    let root = people();
+    let scratch = Scratch::new();
+    let listen = Listen {
+        grants: allowed(),
+        ..scratch.listen(own_uid())
+    };
+    let create = plan(PeopleAction::CreateAccount, "eve", None);
+    for (result, objects) in [
+        ("done", &["eve"][..]),
+        // It exists by now. A name that is refused may be a password in the wrong field.
+        ("exists", &[]),
+    ] {
+        let (mut ours, theirs) = tokio::net::UnixStream::pair().unwrap();
+        let mut request = zino_helper::ShareRequest::new(op(&create));
+        request.person = Some("ada".into());
+        let mut body = serde_json::to_vec(&request).unwrap();
+        body.push(b'\n');
+        tokio::io::AsyncWriteExt::write_all(&mut ours, &body)
+            .await
+            .unwrap();
+        let entry = helper::answer(&root, &listen, theirs).await.unwrap();
+        let change = entry.change.unwrap();
+        assert_eq!(change.op, "share.people");
+        assert_eq!(change.person.as_deref(), Some("ada"));
+        assert_eq!(
+            (change.result.as_str(), change.objects),
+            (result, objects.iter().map(|s| (*s).to_owned()).collect())
+        );
+    }
+}

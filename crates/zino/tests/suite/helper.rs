@@ -561,7 +561,7 @@ async fn other_peers_are_refused_before_reading_their_request() {
     let (ours, theirs) = tokio::net::UnixStream::pair().unwrap();
     let root = Fake::new(&["scrub-running"]);
     let entry = helper::answer(&root, &listen, theirs).await.unwrap();
-    assert_eq!(entry, format!("refused peer uid={me}"));
+    assert_eq!(*entry, format!("refused peer uid={me}"));
     let mut ours = ours;
     let mut body = String::new();
     tokio::io::AsyncReadExt::read_to_string(&mut ours, &mut body)

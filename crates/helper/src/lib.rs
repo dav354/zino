@@ -50,7 +50,7 @@ pub use protocol::{
 pub use settings::person_settings;
 pub use sign_in::Found;
 pub use socket::{
-    Listen, SOCKET_DIR, StartError, Unreachable, answer, bind, call, serve, socket_path,
+    Entry, Listen, SOCKET_DIR, StartError, Unreachable, answer, bind, call, serve, socket_path,
 };
 
 use std::future::Future;

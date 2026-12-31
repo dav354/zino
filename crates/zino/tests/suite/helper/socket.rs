@@ -16,7 +16,10 @@ async fn send(root: &Fake, grants: Grants, body: &[u8]) -> String {
     tokio::io::AsyncWriteExt::write_all(&mut client, body)
         .await
         .unwrap();
-    helper::answer(root, &listen, server).await.unwrap()
+    helper::answer(root, &listen, server)
+        .await
+        .unwrap()
+        .to_string()
 }
 
 #[test]

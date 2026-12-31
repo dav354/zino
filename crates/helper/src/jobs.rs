@@ -17,7 +17,7 @@ use tokio::sync::{mpsc, watch};
 
 use super::datasets::{Caller, Context, DatasetOperation, Needs, PoolNeeds};
 use super::grants::{Named, recheck};
-use super::socket::printable;
+use super::socket::{Entry, printable};
 use super::{
     Grant, Grants, Payload, Reason, Response, Root, WriteLock, Writing, files, permissions,
 };
@@ -316,7 +316,7 @@ impl From<Reason> for Halt {
 }
 
 /// Do the work of a started job and return the log entry.
-pub(super) async fn work(root: &impl Root, lock: &WriteLock, mut running: Running) -> String {
+pub(super) async fn work(root: &impl Root, lock: &WriteLock, mut running: Running) -> Entry {
     let done = match running.job.work.action {
         FileAction::Rewrite => rewrite(root, &mut running).await,
         FileAction::Recordsize(_) => copy(root, lock, &mut running).await,
@@ -331,7 +331,12 @@ pub(super) async fn work(root: &impl Root, lock: &WriteLock, mut running: Runnin
     let name = &running.job.work.dataset.name;
     let person = running.job.person.as_deref().map(printable);
     let person = person.map_or(String::new(), |name| format!(" person={name}"));
-    format!("job dataset={name} result={code}{person}")
+    Entry::of_job(
+        name,
+        running.job.person.clone(),
+        code.clone(),
+        format!("job dataset={name} result={code}{person}"),
+    )
 }
 
 /// What a long command does to the files of a mounted dataset.
