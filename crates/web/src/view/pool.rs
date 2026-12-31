@@ -14,6 +14,7 @@ use super::nav::{Branch, State, health, nav};
 use super::panel::SCANS;
 use super::schedules::Table;
 use super::{Control, Frame, Moment, href, missing, notice, page, reading, redundancy, unreadable};
+use crate::web::upgrade::LABEL as UPGRADE;
 use crate::workflow::upgrade::unusable;
 use zino_core::discovery::{Discovery, PoolFeatures, Vdev};
 use zino_core::format::{iec, plural};
@@ -451,15 +452,15 @@ fn flags(pool: &PoolFeatures, host: &upgrade::Host) -> Vec<Flag> {
     flags.collect()
 }
 
-/// What the pool lacks in words.
-fn lacks(pool: &PoolFeatures, host: &upgrade::Host) -> Vec<String> {
+/// What the pool lacks in words, and whether an upgrade enables any of it.
+fn lacks(pool: &PoolFeatures, host: &upgrade::Host) -> (Vec<String>, bool) {
     let missing = match Missing::of(pool, host) {
         Ok(missing) => missing,
-        Err(upgrade::Refused::Compatibility(file)) => return vec![unusable(&file)],
+        Err(upgrade::Refused::Compatibility(file)) => return (vec![unusable(&file)], false),
         Err(upgrade::Refused::Read(error)) => {
-            return vec![unreadable("the compatibility files", error)];
+            return (vec![unreadable("the compatibility files", error)], false);
         }
-        Err(_) => return Vec::new(),
+        Err(_) => return (Vec::new(), false),
     };
     let lines = [
         (
@@ -473,7 +474,7 @@ fn lacks(pool: &PoolFeatures, host: &upgrade::Host) -> Vec<String> {
     ];
     let lines = lines.into_iter().filter(|(_, names)| !names.is_empty());
     let lines = lines.map(|(what, names)| format!("{what}: `{}`.", names.join("`, `")));
-    lines.collect()
+    (lines.collect(), !missing.upgrade.is_empty())
 }
 
 #[derive(Template)]
@@ -629,10 +630,20 @@ pub(crate) fn pool(
         .iter()
         .filter_map(|path| Some(disks.get(path)?.device.name.clone()))
         .collect();
-    let more = actions.split_off(actions.len().min(2));
-    let lacks = pool_features
+    let mut more = actions.split_off(actions.len().min(2));
+    let (lacks, upgrades) = pool_features
         .map(|pool| lacks(pool, host))
         .unwrap_or_default();
+    if upgrades && may_change {
+        more.push(Action {
+            id: "upgrade",
+            label: UPGRADE,
+            icon: icon::START,
+            href: "/upgrade".into(),
+            fields: vec![("pool", name.into())],
+            reason: None,
+        });
+    }
     let page_data = PoolPage {
         nav: nav(found, Some(name), false),
         name,

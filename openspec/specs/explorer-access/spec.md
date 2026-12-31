@@ -60,7 +60,7 @@ The explorer SHALL reject storage and host mutations at every reachable backend 
 
 #### Scenario: Direct write request
 
-- **WHEN** an authenticated client attempts a property change without a reviewed plan, a feature upgrade or any operation outside the allowlist, or any write in read-only mode
+- **WHEN** an authenticated client attempts a property change or a feature upgrade without a reviewed plan, any operation outside the allowlist, or any write in read-only mode
 - **THEN** the operation is rejected without dispatching a mutating command or privileged write request
 
 #### Scenario: Invalid native target

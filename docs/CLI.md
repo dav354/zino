@@ -12,7 +12,7 @@ zino plan trim start|suspend|cancel POOL
 zino plan snapshot DATASET@NAME [--recursive]
 zino plan set DATASET PROPERTY=VALUE
 zino plan inherit DATASET PROPERTY
-sudo zino helper [--user NAME] [--read-only | [--datasets DATASET... [--restore] [--shares [--smb-users] [--accounts]]] [--schedules] [--module-parameters]]
+sudo zino helper [--user NAME] [--read-only | [--datasets DATASET... [--restore] [--shares [--smb-users] [--accounts]]] [--schedules] [--pool-upgrade POOL...] [--module-parameters]]
 zino --version
 zino --help
 ```
@@ -182,6 +182,19 @@ sudo /usr/local/bin/zino helper --datasets tank/media --schedules
 The field **Keep** takes counts such as `24h 30d 12m`: hourly, daily, weekly (`w`), monthly and yearly (`y`) snapshots, or `off`. sanoid deletes by name, so every snapshot from `autosnap` to a kind such as `_daily` counts, whoever made it, and all others stay. The review names those that the next run deletes. It asks for the name of the dataset if there are any or if a count goes down. One with a hold or a clone stays. `off` leaves the snapshots alone.
 
 Zino writes `/etc/sanoid/zino/sanoid.conf` and the units `zino-snapshots.*` in `/etc/systemd/system`, and leaves them alone after a change by hand. `/etc/sanoid/sanoid.conf` stays as it is; if it covers the same dataset, the shorter retention wins, and Zino says so. **Schedules** shows a policy as failed if a snapshot is missing an hour after it was due. Everything goes on without Zino until you run `systemctl disable --now zino-snapshots.timer`.
+
+### Upgrade a pool
+
+A pool keeps the features that it was created with. Its page lists those that the installed OpenZFS also supports, and leaves out what its property `compatibility` excludes. `--pool-upgrade`, after `--schedules` and once for each pool, allows enabling them:
+
+```sh
+sudo /usr/local/bin/zino helper --pool-upgrade tank
+```
+
+> [!WARNING]
+> A feature can never be turned off again. Older releases of OpenZFS can then no longer import the pool, and a boot loader may no longer read it.
+
+**More → Upgrade pool** names every feature with its release, those that are active at once and the oldest release that can still import the pool. The releases come from the files in `/usr/share/zfs/compatibility.d`; what they do not name is unknown. **Apply** needs the name of the pool and runs `zpool upgrade tank`. To limit an upgrade, set `compatibility` first: Zino never changes it. Ubuntu's `zpool` never upgrades a pool named `bpool`; Zino then says that nothing is enabled. The other way round, a pool that lacks features works on as before, so Zino never recommends an upgrade.
 
 ### Parameters of the ZFS module
 

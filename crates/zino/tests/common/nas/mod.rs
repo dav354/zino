@@ -91,6 +91,8 @@ struct State {
     dead: bool,
     /// The features of `demo-media` that are disabled.
     lacks: Vec<String>,
+    /// The dataset that is mounted at `/boot`.
+    boot: Option<&'static str>,
     /// Timers that `systemctl` switched on or off since the start.
     timers: BTreeMap<String, bool>,
     self_tests: SelfTests,
@@ -130,6 +132,8 @@ pub struct Trouble {
     pub silent: Vec<Query>,
     /// One that takes this long.
     pub slow: Option<(Query, Duration)>,
+    /// After how many features an upgrade ends with an error.
+    pub upgrade: Option<usize>,
     /// Neither Samba nor the NFS server is installed.
     pub no_servers: bool,
 }
@@ -535,6 +539,10 @@ impl Root for Nas {
         module::files(&self.module())
     }
 
+    async fn features(&self) -> upgrade::Host {
+        self.state().host_features()
+    }
+
     async fn write_parameter(
         &self,
         places: &Places,
@@ -608,6 +616,7 @@ async fn start(
             .with_smb_users(true)
             .with_people(true)
             .with_schedules(true)
+            .with_upgrades(&[GRANT.to_owned()])
             .with_parameters(true),
         sign_in: service,
     };
@@ -674,6 +683,16 @@ impl Nas {
     /// The disk `sdax` of the pool `ids` fails, or comes back.
     pub fn kill_disk(&self, dead: bool) {
         self.state().dead = dead;
+    }
+
+    /// Someone enables a feature of `demo-media` in a shell.
+    pub fn enable_feature(&self, name: &str) {
+        self.state().lacks.retain(|lacks| lacks != name);
+    }
+
+    /// The host starts from this dataset.
+    pub fn boots_from(&self, dataset: &'static str) {
+        self.state().boot = Some(dataset);
     }
 
     pub fn smart_reads(&self) -> usize {
@@ -787,6 +806,7 @@ impl Default for Nas {
             drives: false,
             dead: false,
             lacks: pools::LACKS.map(str::to_owned).into(),
+            boot: None,
             timers: BTreeMap::new(),
             self_tests: schedules::self_tests(),
             snapshots: Snapshots::default(),

@@ -59,6 +59,7 @@ use zino_core::schedule::timer::TimerPlan;
 use zino_core::schedule::{self, Gap, Present, Schedules};
 use zino_core::seen::Seen;
 use zino_core::share::{self, Shares};
+use zino_core::upgrade::UpgradePlan;
 use zino_core::zpool::ReadError;
 use zino_helper::MAX_REQUEST;
 use zino_system::accounts::Account;
@@ -83,6 +84,7 @@ mod settings;
 mod shares;
 mod snapshots;
 mod stream;
+pub(crate) mod upgrade;
 
 /// The port of a local address as browsers write it in `Host`, which leaves out 80.
 fn local_port(host: &str) -> Option<u16> {
@@ -215,6 +217,7 @@ pub struct App<R, V> {
     timer_plans: Plans<TimerPlan>,
     self_test_plans: Plans<SelfTestPlan>,
     snapshot_plans: Plans<SnapshotPlan>,
+    upgrade_plans: Plans<UpgradePlan>,
     /// The helper's last known work on files.
     job: Mutex<Option<Job>>,
     /// Held while the job is followed, so that one task does it.
@@ -297,6 +300,7 @@ impl<R: Runner, V: Verifier> App<R, V> {
             timer_plans: Plans::new(),
             self_test_plans: Plans::new(),
             snapshot_plans: Plans::new(),
+            upgrade_plans: Plans::new(),
             job: Mutex::default(),
             following: tokio::sync::Mutex::default(),
         })
@@ -806,6 +810,8 @@ pub fn router<R: Runner, V: Verifier>(app: Arc<App<R, V>>) -> Router {
             post(maintenance::preview::<R, V>),
         )
         .route("/maintenance/apply", post(maintenance::apply::<R, V>))
+        .route("/upgrade", post(upgrade::review::<R, V>))
+        .route("/upgrade/apply", post(upgrade::apply::<R, V>))
         .route(
             "/changes/snapshot",
             get(datasets::snapshot_form::<R, V>).post(datasets::preview_snapshot::<R, V>),

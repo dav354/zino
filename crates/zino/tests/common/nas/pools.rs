@@ -148,6 +148,13 @@ impl State {
     /// `zpool scrub`; everything else fails like an unsupported command.
     pub(super) fn zpool(&mut self, args: &[&str]) -> bool {
         let (option, name) = match args {
+            ["upgrade", "demo-media"] => {
+                self.ran.push(args.join(" "));
+                let all = self.lacks.len();
+                let enabled = self.trouble.upgrade.unwrap_or(all);
+                self.lacks.drain(..enabled.min(all));
+                return enabled >= all;
+            }
             ["scrub", "--", pool] => (None, *pool),
             ["scrub", option @ ("-p" | "-s"), "--", pool] => (Some(*option), *pool),
             _ => return false,
@@ -211,7 +218,10 @@ impl State {
             about: Ok(about.into()),
             own: Ok(BTreeMap::new()),
             shipped: Ok(lists.into()),
-            mounts: Ok("/dev/sda2 / ext4 rw 0 0\n".into()),
+            mounts: Ok(match self.boot {
+                Some(dataset) => format!("/dev/sda2 / ext4 rw 0 0\n{dataset} /boot zfs rw 0 0\n"),
+                None => "/dev/sda2 / ext4 rw 0 0\n".into(),
+            }),
         }
     }
 
