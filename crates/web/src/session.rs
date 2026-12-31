@@ -8,6 +8,7 @@ use std::io::{self, Read};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use crate::messages::Kind;
 use zino_core::accounts::{Person, Role};
 use zino_core::oidc::Identity;
 
@@ -43,6 +44,14 @@ impl From<Person> for Member {
 }
 
 impl Member {
+    /// Whose directory holds the settings, for the refusals.
+    pub(crate) fn settings(&self) -> Kind {
+        match self.source {
+            Source::Account => Kind::Settings,
+            Source::Provider { .. } => Kind::Kept,
+        }
+    }
+
     /// The name for the page. It says where the person comes from, since two can have the same.
     pub fn shown(&self) -> String {
         match &self.source {
@@ -75,12 +84,15 @@ impl Session {
 pub fn random_token() -> io::Result<String> {
     let mut bytes = [0u8; 32];
     File::open("/dev/urandom")?.read_exact(&mut bytes)?;
-    Ok(bytes
-        .iter()
-        .fold(String::with_capacity(64), |mut hex, byte| {
-            let _ = write!(hex, "{byte:02x}");
-            hex
-        }))
+    Ok(hex(&bytes))
+}
+
+pub(crate) fn hex(bytes: &[u8]) -> String {
+    let mut hex = String::with_capacity(2 * bytes.len());
+    for byte in bytes {
+        let _ = write!(hex, "{byte:02x}");
+    }
+    hex
 }
 
 impl Sessions {

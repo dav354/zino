@@ -55,3 +55,22 @@ The history SHALL name issuer and subject of the person, and an identity SHALL n
 
 - **WHEN** the identity `alice` saves settings while a Linux account `alice` exists
 - **THEN** the file of the Linux account does not change
+
+### Requirement: Settings without a Linux account
+
+Zino SHALL keep the settings of a person from a provider by issuer and subject, in its own state directory, and SHALL take neither a role nor a group from them.
+
+#### Scenario: New name
+
+- **WHEN** the name and the e-mail address of a person change at the provider
+- **THEN** their settings still count, and another person with the former name does not get them
+
+#### Scenario: Two providers
+
+- **WHEN** two providers have a person with the same subject
+- **THEN** each has settings of their own
+
+#### Scenario: No place left
+
+- **WHEN** the limit of files is reached and another person signs in
+- **THEN** the defaults of the host count and the page says why nothing can be saved

@@ -8,10 +8,10 @@ use super::dashboard::{Check, checks};
 use super::field::Choice;
 use super::nav::{Branch, nav};
 use super::{Frame, page};
-use crate::messages::{Kind, reason};
+use crate::messages::reason;
 use crate::session::{Member, Source};
 use crate::workflow::settings::Known;
-use zino_core::config::{HOST_FILE, Origin, PERSON_FILE, Problem, TEXT_SIZES, THEMES};
+use zino_core::config::{HOST_FILE, Origin, Problem, TEXT_SIZES, THEMES};
 use zino_core::discovery::Discovery;
 use zino_core::reason::Reason;
 
@@ -46,9 +46,9 @@ struct Row {
 }
 
 /// Which file sets it.
-fn file(origin: Origin) -> String {
+fn file(origin: Origin, place: &str) -> String {
     match origin {
-        Origin::Person => format!("~/{PERSON_FILE}"),
+        Origin::Person => place.into(),
         Origin::Host => HOST_FILE.into(),
         Origin::BuiltIn => "default".into(),
     }
@@ -66,6 +66,7 @@ fn row(
     label: &'static str,
     (value, origin): (&'static str, Origin),
     names: [Names; 2],
+    place: &str,
 ) -> Row {
     let choices = |names: Names| {
         let choice = |(name, label): &(&str, &str)| Choice {
@@ -80,7 +81,7 @@ fn row(
         key,
         label,
         value,
-        source: file(origin),
+        source: file(origin, place),
         own: origin == Origin::Person,
         plain,
         palettes,
@@ -92,30 +93,30 @@ pub(crate) fn settings(
     frame: Frame<'_>,
     status: StatusCode,
     known: &Known,
-    member: &Member,
+    (member, place): (&Member, &str),
     writes: bool,
     problem: Option<(Reason, &'static str)>,
 ) -> Response {
     let settings = &known.settings;
     let (themes, palettes) = THEMES.split_at(3);
-    let person = format!("~/{PERSON_FILE}");
     let mut notes: Vec<_> = known.host.iter().map(|p| note(HOST_FILE, p)).collect();
     match &known.person {
-        Ok(own) => notes.extend(own.file.problems.iter().map(|p| note(&person, p))),
+        Ok(own) => notes.extend(own.file.problems.iter().map(|p| note(place, p))),
         // The refusal already says it.
         Err(_) if problem.is_some() => {}
-        Err(refused) => notes.push(reason(*refused, Kind::Settings).into()),
+        Err(refused) => notes.push(reason(*refused, member.settings()).into()),
     }
     let page_data = Settings {
         nav: nav(found, None, false),
         checks: checks(found),
         rows: [
-            row("theme", "Theme", settings.theme, [themes, palettes]),
+            row("theme", "Theme", settings.theme, [themes, palettes], place),
             row(
                 "text_size",
                 "Text size",
                 settings.text_size,
                 [&TEXT_SIZES, &[]],
+                place,
             ),
         ],
         identity: match member.source {

@@ -363,14 +363,14 @@ impl<R: Runner, V: Verifier> App<R, V> {
     }
 
     /// Where the settings of Zino are. `home` is that of this account; without it the helper
-    /// opens the one of each person.
-    pub fn configure(&self, host: PathBuf, home: Option<PathBuf>) {
+    /// opens the one of each person. `people` takes the files of those without a Linux account.
+    pub fn configure(&self, host: PathBuf, home: Option<PathBuf>, people: Option<PathBuf>) {
         let homes = match (home, self.sign_in.get()) {
             (Some(home), _) => Homes::Own(home),
             (None, Some(socket)) => Homes::Helper(socket.clone()),
             (None, None) => return,
         };
-        let _ = self.settings.set(Store::new(host, homes));
+        let _ = self.settings.set(Store::new(host, homes, people));
     }
 
     fn settings(&self) -> &Store {

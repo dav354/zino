@@ -9,7 +9,7 @@ use axum::response::{IntoResponse, Redirect, Response};
 use serde::Deserialize;
 
 use super::{App, ValidForm, Verifier, checkbox, shape, sign_in};
-use crate::messages::{Kind, reason};
+use crate::messages::reason;
 use crate::view::{self, Frame, Shape};
 use zino_core::config::{Change, Key, Setting};
 use zino_core::query::Runner;
@@ -63,7 +63,16 @@ async fn show<R: Runner, V: Verifier>(
     let frame = Frame::new(&found, app.site(&visit), path, "Settings".into(), panel);
     let writes = app.writes.get().is_some();
     let member = &visit.person;
-    view::settings::settings(&found, frame, status, &known, member, writes, problem)
+    let place = app.settings().place(member);
+    view::settings::settings(
+        &found,
+        frame,
+        status,
+        &known,
+        (member, &place),
+        writes,
+        problem,
+    )
 }
 
 #[derive(Deserialize)]
@@ -106,7 +115,7 @@ pub(super) async fn change<R: Runner, V: Verifier>(
     match saved {
         Ok(()) => Redirect::to("/settings").into_response(),
         Err(refused) => {
-            let problem = (refused, reason(refused, Kind::Settings));
+            let problem = (refused, reason(refused, visit.person.settings()));
             show(&app, &headers, &uri, StatusCode::CONFLICT, Some(problem)).await
         }
     }
@@ -155,7 +164,7 @@ pub(super) async fn mark<R: Runner, V: Verifier>(
         Ok(()) if form.search.is_empty() => Redirect::to("/host").into_response(),
         Ok(()) => Redirect::to(&view::href("/host?search=", &form.search)).into_response(),
         Err(refused) => {
-            let problem = (refused, reason(refused, Kind::Settings));
+            let problem = (refused, reason(refused, visit.person.settings()));
             let uri = Uri::from_static("/settings");
             show(&app, &headers, &uri, StatusCode::CONFLICT, Some(problem)).await
         }

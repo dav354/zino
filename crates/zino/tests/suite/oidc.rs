@@ -571,6 +571,125 @@ async fn a_provider_may_want_the_secret_in_the_body() {
     assert!(site.sign_in().await.is_ok());
 }
 
+impl Site {
+    /// Sign in with other claims and open the settings.
+    async fn settings_of(&self, claims: Value) -> (String, String) {
+        self.home.state().claims = claims;
+        let session = self.sign_in().await.unwrap();
+        let (_, page) = text(&self.lab.router, "/settings", Some(&session)).await;
+        (session, page)
+    }
+
+    async fn theme(&self, session: &str, theme: &str, seen: &str) -> (StatusCode, String) {
+        let form = format!("key=theme&value={theme}&seen={seen}");
+        post(
+            &self.lab.router,
+            "/settings/change",
+            Some(session),
+            &form,
+            None,
+        )
+        .await
+    }
+
+    fn files(&self) -> Vec<std::path::PathBuf> {
+        let entries = std::fs::read_dir(self.lab.people()).into_iter().flatten();
+        entries.map(|entry| entry.unwrap().path()).collect()
+    }
+}
+
+#[tokio::test]
+async fn settings_belong_to_issuer_and_subject() {
+    let site = Site::open(false);
+    std::fs::write(site.lab.host_file(), "[appearance]\ntheme = \"dark\"\n").unwrap();
+    let ada = json!({"sub": "ada", "preferred_username": "ada", "groups": ["viewers"]});
+    let (session, page) = site.settings_of(ada).await;
+    assert!(page.contains(r#"data-theme="dark""#) && site.files().is_empty());
+    // Whoever may only look has settings too.
+    assert_eq!(
+        site.theme(&session, "nord", "").await.0,
+        StatusCode::SEE_OTHER
+    );
+    let [file] = &site.files()[..] else {
+        panic!("one file")
+    };
+    let kept = std::fs::read_to_string(file).unwrap();
+    assert_eq!(kept, "[appearance]\ntheme = \"nord\"\n");
+    let (_, page) = text(&site.lab.router, "/settings", Some(&session)).await;
+    assert!(page.contains(file.to_str().unwrap()), "{page}");
+
+    // Another name and address, but the same person.
+    let renamed = json!({"sub": "ada", "preferred_username": "eve", "email": "eve@example.org"});
+    let (_, page) = site.settings_of(renamed).await;
+    assert!(page.contains(r#"data-theme="nord""#));
+    // Another person with the same name and address.
+    let (_, page) = site
+        .settings_of(json!({"sub": "eve", "preferred_username": "ada"}))
+        .await;
+    assert!(page.contains(r#"data-theme="dark""#));
+    // The same subject at the other provider.
+    site.work.state().claims = json!({"sub": "ada"});
+    let (address, browser) = site.begin("work").await;
+    let uri = format!("/login/work/callback?{}", site.work.sign_in(&address));
+    let (_, headers, _) = site.get(&uri, Some(&browser)).await;
+    let session = set_cookie(&headers, "zino_session_8080").unwrap();
+    let (_, page) = text(&site.lab.router, "/settings", Some(&session)).await;
+    assert!(page.contains(r#"data-theme="dark""#));
+}
+
+#[tokio::test]
+async fn a_file_for_settings_gives_no_role_and_is_not_overwritten() {
+    let site = Site::open(false);
+    let viewer = json!({"groups": ["viewers"]});
+    let (session, _) = site.settings_of(viewer.clone()).await;
+    site.theme(&session, "nord", "").await;
+    // The page of another tab knows no file yet.
+    let (status, page) = site.theme(&session, "dracula", "").await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(page.contains("changed since this page was read"));
+    let file = site.files().remove(0);
+    let text_with_role = "role = \"administrator\"\n[oidc.home]\nadministrators = [\"viewers\"]\n";
+    std::fs::write(&file, text_with_role).unwrap();
+    let (session, page) = site.settings_of(viewer.clone()).await;
+    assert!(page.contains("account may only look"));
+    let (status, _) = post(
+        &site.lab.router,
+        "/changes/snapshot",
+        Some(&session),
+        "",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    std::fs::write(&file, "[appearance\n").unwrap();
+    let (session, page) = site.settings_of(viewer).await;
+    assert!(page.contains("line 1: This is no TOML"), "{page}");
+    let seen = page.split(r#"name="seen" value=""#).nth(1).unwrap();
+    let seen = seen.split('"').next().unwrap();
+    let (status, page) = site.theme(&session, "nord", seen).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(page.contains("without losing something in it"), "{page}");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "[appearance\n");
+}
+
+#[tokio::test]
+async fn above_the_limit_the_defaults_of_the_host_count() {
+    let site = Site::open(false);
+    std::fs::create_dir(site.lab.people()).unwrap();
+    for number in 0..zino_system::people::LIMIT {
+        std::fs::write(site.lab.people().join(format!("{number}.toml")), "").unwrap();
+    }
+    let (session, page) = site.settings_of(json!({})).await;
+    assert!(page.contains("all places are taken"), "{page}");
+    assert!(!page.contains(r#"action="/settings/change""#));
+    assert_eq!(
+        site.theme(&session, "nord", "").await.0,
+        StatusCode::CONFLICT
+    );
+    assert_eq!(site.files().len(), zino_system::people::LIMIT);
+}
+
 /// `alice` at the provider is not the Linux account `alice`.
 #[tokio::test]
 async fn an_identity_never_counts_as_the_account_of_the_same_name() {
@@ -588,7 +707,7 @@ async fn an_identity_never_counts_as_the_account_of_the_same_name() {
         site.home.state().claims = claims;
         let session = site.sign_in().await.unwrap();
         let (_, page) = text(&site.lab.router, "/settings", Some(&session)).await;
-        assert!(!page.contains("dracula\"\n") && page.contains(r#"data-theme="system""#));
+        assert!(!page.contains(r#"data-theme="dracula""#));
         let form = "key=theme&value=nord&seen=";
         post(
             &site.lab.router,

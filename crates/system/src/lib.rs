@@ -10,4 +10,5 @@ pub mod kept;
 pub mod metrics;
 pub mod own;
 pub mod pam;
+pub mod people;
 pub mod settings;

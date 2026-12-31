@@ -1,6 +1,7 @@
 //! The files with the settings of Zino (ADR 0052). Everything here runs with the rights of the
 //! calling thread, which the helper gives those of the person first.
 
+use std::ffi::OsStr;
 use std::fs::{File, Permissions};
 use std::io::{self, Read, Write};
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
@@ -10,6 +11,7 @@ use rustix::fs::{AtFlags, CWD, Mode, OFlags, ResolveFlags};
 use rustix::io::Errno;
 
 use zino_core::config::{self, Change, MAX_SIZE, PERSON_FILE, Unchangeable};
+use zino_core::reason::Reason;
 
 /// A new file waits under this name, beside the real one.
 const WAITING: &str = ".config.toml.zino";
@@ -40,6 +42,16 @@ impl From<io::Error> for Refused {
     }
 }
 
+impl From<Refused> for Reason {
+    fn from(refused: Refused) -> Self {
+        match refused {
+            Refused::Changed => Self::Stale,
+            Refused::File(_) => Self::SettingsUnclear,
+            Refused::Io(_) => Self::SettingsUnreachable,
+        }
+    }
+}
+
 fn open(at: &Path, flags: OFlags) -> io::Result<File> {
     // A pipe must not keep the thread waiting.
     let flags = flags | OFlags::NONBLOCK | OFlags::NOCTTY | OFlags::CLOEXEC;
@@ -60,7 +72,7 @@ pub fn read_host(path: &Path) -> io::Result<Found> {
     content(file.map(File::from).map_err(io::Error::from))
 }
 
-fn content(file: io::Result<File>) -> io::Result<Found> {
+pub(crate) fn content(file: io::Result<File>) -> io::Result<Found> {
     let mut file = match file {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Found::default()),
         file => file?,
@@ -133,24 +145,37 @@ pub fn save(home: &Path, seen: Option<&str>, change: &Change) -> Result<Found, R
         Err(Errno::NOENT) => 0o600,
         Err(error) => return Err(io::Error::from(error).into()),
     };
-    let remove = || rustix::fs::unlinkat(&dir, WAITING, AtFlags::empty());
+    replace(&dir, name, mode, &text, seen, || read(&path))?;
+    Ok(read(&path)?)
+}
+
+/// Put `text` in the place of the file `name` in one step, if `read` still finds the one `seen`.
+pub(crate) fn replace(
+    dir: &File,
+    name: &OsStr,
+    mode: u32,
+    text: &str,
+    seen: Option<&str>,
+    read: impl Fn() -> io::Result<Found>,
+) -> Result<(), Refused> {
+    let remove = || rustix::fs::unlinkat(dir, WAITING, AtFlags::empty());
     // Left behind when a write was interrupted.
     match remove() {
         Ok(()) | Err(Errno::NOENT) => {}
         Err(error) => return Err(io::Error::from(error).into()),
     }
     let flags = OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-    let new = rustix::fs::openat(&dir, WAITING, flags, Mode::from_raw_mode(0o600));
+    let new = rustix::fs::openat(dir, WAITING, flags, Mode::from_raw_mode(0o600));
     let mut new = File::from(new.map_err(io::Error::from)?);
     let written = (|| -> Result<(), Refused> {
         new.write_all(text.as_bytes())?;
         new.set_permissions(Permissions::from_mode(mode))?;
         new.sync_all()?;
         // Someone may have used an editor in the meantime.
-        if read(&path)?.version.as_deref() != seen {
+        if read()?.version.as_deref() != seen {
             return Err(Refused::Changed);
         }
-        rustix::fs::renameat(&dir, WAITING, &dir, name).map_err(io::Error::from)?;
+        rustix::fs::renameat(dir, WAITING, dir, name).map_err(io::Error::from)?;
         Ok(())
     })();
     if written.is_err() {
@@ -158,7 +183,7 @@ pub fn save(home: &Path, seen: Option<&str>, change: &Change) -> Result<Found, R
     }
     written?;
     dir.sync_all()?;
-    Ok(read(&path)?)
+    Ok(())
 }
 
 /// Create the directories of the file. The home itself must be there.

@@ -83,11 +83,7 @@ pub fn person_settings(home: &Path, op: SettingsOp) -> Result<PersonFile, Reason
         SettingsOp::Read => settings::read(&settings::person_file(home)).map_err(Refused::Io),
         SettingsOp::Save { seen, change } => settings::save(home, seen.as_deref(), &change),
     };
-    let found = found.map_err(|refused| match refused {
-        Refused::Changed => Reason::Stale,
-        Refused::File(_) => Reason::SettingsUnclear,
-        Refused::Io(_) => Reason::SettingsUnreachable,
-    })?;
+    let found = found.map_err(Reason::from)?;
     Ok(PersonFile {
         file: File::read(&found.text),
         version: found.version,

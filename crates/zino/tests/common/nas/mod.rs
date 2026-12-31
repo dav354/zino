@@ -638,7 +638,7 @@ async fn start(
     }
     let _ = nas.homes.set(homes.clone());
     let own = (!service).then(|| homes.join("alice"));
-    app.configure(dir.join("host.toml"), own);
+    app.configure(dir.join("host.toml"), own, Some(dir.join("people")));
     if nas.lost {
         app.look().await;
         nas.pull_out_drives();

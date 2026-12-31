@@ -152,10 +152,11 @@ fn main() -> ExitCode {
             app.sign_in_through(socket.clone());
             app.sign_in_as(sign_ins);
         }
-        // The service has no home of a person, so its helper opens them.
-        app.configure(HOST_FILE.into(), (!service).then_some(home));
         // systemd names the directory; a run in a terminal writes no files (ADR 0037).
         let state = std::env::var_os("STATE_DIRECTORY").map(PathBuf::from);
+        let people = state.as_ref().map(|state| state.join("people"));
+        // The service has no home of a person, so its helper opens them.
+        app.configure(HOST_FILE.into(), (!service).then_some(home), people);
         let history = state
             .as_ref()
             .map(|state| Arc::new(state.join("history.json")));
