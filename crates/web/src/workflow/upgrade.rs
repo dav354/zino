@@ -24,12 +24,23 @@ pub(crate) fn unusable(file: &str) -> String {
     )
 }
 
+/// Why a suspended pool has nothing to review, and what comes first.
+pub(crate) fn suspended(pool: &str) -> String {
+    format!(
+        "The pool is suspended, so `zpool upgrade` cannot succeed. Once its devices are back, run `zpool clear {pool}`."
+    )
+}
+
 fn refusal(refused: upgrade::Refused, pool: &str) -> Refusal {
     match refused {
         upgrade::Refused::Read(error) => read_failed("the features of this pool", error),
         upgrade::Refused::NotImported => refuse(
             Refused::NotFound,
             format!("Pool {pool} is not imported. Nothing was planned."),
+        ),
+        upgrade::Refused::Suspended => refuse(
+            Refused::Conflict,
+            format!("{} Nothing was planned.", suspended(pool)),
         ),
         upgrade::Refused::Compatibility(file) => refuse(
             Refused::Conflict,

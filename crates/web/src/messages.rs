@@ -315,6 +315,9 @@ pub(crate) fn reason(reason: Reason, kind: Kind) -> &'static str {
         (Reason::PoolReplaced, _) => {
             "Another pool has the name that --pool-upgrade gave the helper. Restart the helper if it may upgrade this one. Nothing ran."
         }
+        (Reason::PoolSuspended, _) => {
+            "The pool is suspended, and ZFS changes nothing on it in this state. Nothing ran."
+        }
         (Reason::TimerMasked, _) => {
             "Someone has masked this timer, so systemd does not start it. Nothing ran. `systemctl unmask` as root allows it again."
         }

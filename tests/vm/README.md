@@ -112,6 +112,7 @@ The same on 2.3.9, 2.4.1 and 2.4.4 unless noted.
 - Active at once are the features that `/sys/module/zfs/features.pool/*/activate_on_enable` marks, and also `enabled_txg`, `log_spacemap` and `spacemap_histogram`.
 - Ubuntu's `zpool` skips a pool named `bpool` for GRUB, writes that to stderr and exits 0. The others upgrade it.
 - A pool that is `DEGRADED` or has a checkpoint is upgraded like any other.
+- On a `SUSPENDED` pool `zpool upgrade` and `zpool set` exit 1 at once with "pool I/O is currently suspended". `zpool clear` brings the pool back once its disk answers.
 
 ### Pool queries
 

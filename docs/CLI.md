@@ -194,7 +194,7 @@ sudo /usr/local/bin/zino helper --pool-upgrade tank
 > [!WARNING]
 > A feature can never be turned off again. Older releases of OpenZFS can then no longer import the pool, and a boot loader may no longer read it.
 
-**More → Upgrade pool** names every feature with its release, those that are active at once and the oldest release that can still import the pool. The releases come from the files in `/usr/share/zfs/compatibility.d`; what they do not name is unknown. **Apply** needs the name of the pool and runs `zpool upgrade tank`. To limit an upgrade, set `compatibility` first: Zino never changes it. Ubuntu's `zpool` never upgrades a pool named `bpool`; Zino then says that nothing is enabled. The other way round, a pool that lacks features works on as before, so Zino never recommends an upgrade.
+**More → Upgrade pool** names every feature with its release, those that are active at once and the oldest release that can still import the pool. The releases come from the files in `/usr/share/zfs/compatibility.d`; what they do not name is unknown. **Apply** needs the name of the pool and runs `zpool upgrade tank`. To limit an upgrade, set `compatibility` first: Zino never changes it. Ubuntu's `zpool` never upgrades a pool named `bpool`; Zino then says that nothing is enabled. A suspended pool has to be back first. The other way round, a pool that lacks features works on as before, so Zino never recommends an upgrade.
 
 ### Parameters of the ZFS module
 

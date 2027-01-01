@@ -196,7 +196,7 @@ async fn run<R: Runner, V: Verifier>(
             outcome.state = plan.enables;
             return app.outcome(&session.visit, StatusCode::OK, outcome).await;
         }
-        Err(Problem::Changed(None) | Problem::Helper(Reason::Stale, _)) => {
+        Err(Problem::Changed(None) | Problem::Helper(Reason::Stale | Reason::PoolSuspended, _)) => {
             let notice = Some(Problem::Changed(None));
             return planned(&app, &session, &plan.pool, notice).await;
         }

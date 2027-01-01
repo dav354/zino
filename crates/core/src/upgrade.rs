@@ -23,6 +23,9 @@ const MANUAL: [&str; 1] = ["dynamic_gang_header"];
 const SOON_ACTIVE: [&str; 3] = ["enabled_txg", "log_spacemap", "spacemap_histogram"];
 const PREFIX: &str = "feature@";
 
+/// ZFS refuses every change of a pool in this state.
+const SUSPENDED: &str = "SUSPENDED";
+
 /// What the module says about one of its features.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct About {
@@ -60,6 +63,8 @@ impl Default for Host {
 pub enum Refused {
     Read(ReadError),
     NotImported,
+    /// The pool waits for its devices.
+    Suspended,
     /// `zpool` cannot use this file that `compatibility` names, so an upgrade would fail.
     Compatibility(String),
     /// `zpool upgrade` would enable nothing.
@@ -78,6 +83,7 @@ impl Refused {
         match self {
             Self::Read(_) => Reason::StatusFailed,
             Self::NotImported => Reason::UnknownPool,
+            Self::Suspended => Reason::PoolSuspended,
             Self::Compatibility(_) | Self::Complete => Reason::Stale,
         }
     }
@@ -196,6 +202,10 @@ impl Missing {
     }
 }
 
+pub fn suspended(pool: &PoolFeatures) -> bool {
+    pool.health == SUSPENDED
+}
+
 /// A reviewed upgrade with everything that the review said about the pool.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -239,6 +249,9 @@ impl UpgradePlan {
     /// Plan from the answer to [`crate::query::Query::PoolFeatures`].
     pub fn inspect(features: &Run, host: &Host, pool: &str) -> Result<Self, Refused> {
         let (guid, found) = read(features, pool)?.ok_or(Refused::NotImported)?;
+        if suspended(&found) {
+            return Err(Refused::Suspended);
+        }
         let enables = Missing::of(&found, host)?.upgrade;
         if enables.is_empty() {
             return Err(Refused::Complete);

@@ -79,5 +79,31 @@ sleep 6
 zpool sync old
 features_of later
 probe history root zpool history old
+
+# A pool without its disk waits for it.
+sectors=$(blockdev --getsz /dev/vdd)
+disk_is() {
+    dmsetup load gone --table "0 $sectors $1"
+    dmsetup suspend --noflush --nolockfs gone
+    dmsetup resume gone
+}
+dmsetup create gone --table "0 $sectors linear /dev/vdd 0"
+zpool create -m /mnt/gone -o failmode=wait -o compatibility=openzfs-2.1-linux gone /dev/mapper/gone
+zpool set compatibility=off gone
+zpool sync gone
+disk_is error
+# Without a sync, which would wait as well.
+echo data >/mnt/gone/file
+for _ in {1..60}; do
+    [[ $(zpool list -H -o health gone) != SUSPENDED ]] || break
+    sleep 1
+done
+features_of suspended
+probe upgrade-gone root zpool upgrade gone
+probe set-gone root zpool set feature@head_errlog=enabled gone
+disk_is "linear /dev/vdd 0"
+probe clear root zpool clear gone
+features_of cleared
+
 jq -n --arg kernel "$(uname -r)" --slurpfile files files --slurpfile features features --slurpfile probes probes \
     '{kernel: $kernel, files: $files, features: $features, probes: $probes}' >/dev/virtio-ports/org.zino.report

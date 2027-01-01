@@ -83,3 +83,15 @@ def check_report(report):
         assert "bpool /boot zfs " in probes.out("mounts")
         properties = json.loads(probes.out("before"))["pools"]["rpool"]["properties"]
         equal(properties["bootfs"]["value"], "rpool/system")
+
+    with expect("a suspended pool gets no feature"):
+        gone = json.loads(probes.out("suspended"))["pools"]["gone"]["properties"]
+        equal(gone["health"]["value"], "SUSPENDED")
+        for refused in ("upgrade-gone", "set-gone"):
+            assert probes[refused]["exit"] == 1, refused
+            assert "currently suspended" in probes[refused]["stderr"], refused
+        probes.succeed("clear")
+        still, now = (
+            features(probes, name)["gone"] for name in ("suspended", "cleared")
+        )
+        equal(with_state(now, "disabled"), with_state(still, "disabled"))

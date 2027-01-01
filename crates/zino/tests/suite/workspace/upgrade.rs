@@ -136,6 +136,37 @@ async fn an_upgrade_that_ends_early_lists_what_is_enabled() {
 }
 
 #[tokio::test]
+async fn a_suspended_pool_has_nothing_to_review() {
+    let suspend = |site: &Site| {
+        site.nas.trouble(Trouble {
+            suspended: true,
+            ..Trouble::default()
+        });
+    };
+    let site = Site::open().await;
+    suspend(&site);
+    let (_, page) = site.get(POOL).await;
+    let entry = r#"data-action="upgrade" data-available="false""#;
+    assert!(page.contains(entry), "{page}");
+    let hint = "Once its devices are back, run <code>zpool clear demo-media</code>.";
+    assert!(page.contains(hint), "{page}");
+    site.nas.trouble(Trouble::default());
+    let before = review(&site).await;
+    suspend(&site);
+    let (_, again) = apply(&site, &before, "demo-media").await;
+    let (_, refused) = site.post("/upgrade", "pool=demo-media").await;
+    for page in [refused, again] {
+        assert!(page.contains(hint), "{page}");
+        assert!(!page.contains(r#"name="plan""#), "{page}");
+    }
+    assert!(site.nas.ran().is_empty());
+    // `zpool clear` has brought it back.
+    site.nas.trouble(Trouble::default());
+    let (_, done) = apply(&site, &review(&site).await, "demo-media").await;
+    assert!(done.contains("Done: Upgrade pool"), "{done}");
+}
+
+#[tokio::test]
 async fn a_pool_without_a_grant_or_a_reading_is_not_reviewed() {
     let site = Site::open().await;
     let (_, page) = site.post("/upgrade", "pool=demo-backup").await;

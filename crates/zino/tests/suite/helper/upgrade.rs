@@ -241,6 +241,22 @@ async fn whatever_the_review_showed_has_to_be_true_still() {
 }
 
 #[tokio::test]
+async fn a_suspended_pool_is_refused_before_the_command() {
+    let served = serve(|_| {}, false);
+    let mut plan = served.plan().await;
+    served.root.edit(Query::PoolFeatures, |doc| {
+        doc["pools"]["tank"]["properties"]["health"]["value"] = json!("SUSPENDED");
+    });
+    let refused = (Some(Reason::PoolSuspended), Payload::None);
+    assert_eq!(served.apply(&plan).await, refused);
+    // Not even a request that knows the state gets through.
+    plan.health = "SUSPENDED".into();
+    assert_eq!(served.apply(&plan).await, refused);
+    assert!(served.root.commands().is_empty());
+    assert_eq!(served.changes()[0].result, "pool_suspended");
+}
+
+#[tokio::test]
 async fn another_pool_with_the_name_is_not_upgraded() {
     let served = serve(|_| {}, false);
     let plan = served.plan().await;

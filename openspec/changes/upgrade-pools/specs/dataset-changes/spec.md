@@ -23,3 +23,8 @@ The explorer SHALL upgrade a pool only after a review that names each feature, s
 
 - **WHEN** the command ends with an error
 - **THEN** the result lists what is enabled now
+
+#### Scenario: Suspended pool
+
+- **WHEN** the health of the pool is `SUSPENDED`, at the review or when the helper is about to start the command
+- **THEN** nothing runs, because the command cannot succeed, and the page names `zpool clear` for the time when the devices are back

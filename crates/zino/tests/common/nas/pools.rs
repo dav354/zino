@@ -6,7 +6,7 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use serde_json::{Map, Value, json};
 
 use super::documents::{document, plain, success};
-use super::{MIB, Scrub, State, TIB, drives};
+use super::{MIB, Scrub, State, TIB, Trouble, drives};
 use zino_core::change::PHYSICAL_REWRITE;
 use zino_core::query::Run;
 use zino_core::upgrade;
@@ -227,11 +227,12 @@ impl State {
 
     pub(super) fn features(&self) -> Run {
         let lacks = |name: &str| self.lacks.iter().any(|lacks| lacks == name);
-        features(self.trouble.physical_rewrite, self.drives, lacks)
+        features(&self.trouble, self.drives, lacks)
     }
 }
 
-fn features(physical_rewrite: bool, drives: bool, lacks: impl Fn(&str) -> bool) -> Run {
+fn features(trouble: &Trouble, drives: bool, lacks: impl Fn(&str) -> bool) -> Run {
+    let (physical_rewrite, suspended) = (trouble.physical_rewrite, trouble.suspended);
     let pools = pools(drives)
         .map(|(name, guid, health, ..)| {
             // The backup pool keeps an old compatibility set.
@@ -255,6 +256,10 @@ fn features(physical_rewrite: bool, drives: bool, lacks: impl Fn(&str) -> bool) 
                 };
                 properties.insert(format!("feature@{feature}"), plain(state));
             }
+            let health = match name == "demo-media" && suspended {
+                true => "SUSPENDED",
+                false => health,
+            };
             properties.insert("health".into(), plain(health));
             if physical_rewrite {
                 properties.insert(PHYSICAL_REWRITE.into(), plain("enabled"));

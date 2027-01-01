@@ -15,7 +15,7 @@ use super::panel::SCANS;
 use super::schedules::Table;
 use super::{Control, Frame, Moment, href, missing, notice, page, reading, redundancy, unreadable};
 use crate::web::upgrade::LABEL as UPGRADE;
-use crate::workflow::upgrade::unusable;
+use crate::workflow::upgrade::{suspended, unusable};
 use zino_core::discovery::{Discovery, PoolFeatures, Vdev};
 use zino_core::format::{iec, plural};
 use zino_core::maintenance::Op;
@@ -641,7 +641,9 @@ pub(crate) fn pool(
             icon: icon::START,
             href: "/upgrade".into(),
             fields: vec![("pool", name.into())],
-            reason: None,
+            reason: pool_features
+                .filter(|found| upgrade::suspended(found))
+                .map(|_| suspended(name)),
         });
     }
     let page_data = PoolPage {

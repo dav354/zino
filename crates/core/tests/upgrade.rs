@@ -157,6 +157,16 @@ fn the_state_of_the_pool_is_part_of_the_plan() {
 }
 
 #[test]
+fn a_suspended_pool_has_no_plan_until_it_is_back() {
+    for guest in guests() {
+        let host = guest.host();
+        let plan = |when| UpgradePlan::inspect(&guest.features(when), &host, "gone");
+        assert_eq!(plan("suspended"), Err(Refused::Suspended));
+        assert!(!plan("cleared").unwrap().enables.is_empty());
+    }
+}
+
+#[test]
 fn releases_come_from_the_files_of_the_host() {
     for guest in guests() {
         let mut host = guest.host();

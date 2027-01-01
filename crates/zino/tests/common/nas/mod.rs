@@ -134,6 +134,8 @@ pub struct Trouble {
     pub slow: Option<(Query, Duration)>,
     /// After how many features an upgrade ends with an error.
     pub upgrade: Option<usize>,
+    /// `demo-media` lost its devices and waits for them.
+    pub suspended: bool,
     /// Neither Samba nor the NFS server is installed.
     pub no_servers: bool,
 }

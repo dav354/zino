@@ -116,6 +116,8 @@ pub enum Reason {
     UpgradeNotGranted,
     /// Another pool has the name of the one that the helper may upgrade.
     PoolReplaced,
+    /// The pool waits for its devices, and ZFS refuses to change it.
+    PoolSuspended,
     /// Someone has masked the timer.
     TimerMasked,
     /// The timer of OpenZFS is missing or cannot be read.
