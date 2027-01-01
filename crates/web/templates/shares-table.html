@@ -122,7 +122,9 @@
         </td>
         {% endif %} {% if datasets %}
         <td>
-          {% if let Some((name, href)) = row.dataset %}<a href="{{ href }}"
+          {% if let Some((name, href)) = row.dataset %}<a
+            data-resource
+            href="{{ href }}"
             >{% for part in name.split_inclusive('/') %}{{ part }}<wbr />{%
             endfor %}</a
           >{% endif %}

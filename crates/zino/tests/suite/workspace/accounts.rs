@@ -19,7 +19,7 @@ impl Site {
         let start = format!(r#"data-section="{section}""#);
         let table = page.split(&start).nth(1).unwrap();
         let table = table.split("</table>").next().unwrap();
-        table.split("<tr>").skip(2).map(cells).collect()
+        table.split("<tr").skip(2).map(cells).collect()
     }
 
     async fn change(&self, fields: &str) -> (StatusCode, String) {

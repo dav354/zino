@@ -172,6 +172,9 @@ properties_note %}
   <span class="hint">The review shows how much space they free together.</span>
 </form>
 {% endif %} {% endif %} {% endmatch %} {% when Tab::Sharing %} {{ shares|safe }}
+<p>
+  <a href="/shares">All shares</a> · <a href="/accounts">Accounts and groups</a>
+</p>
 {% if let Some(permissions) = permissions %}
 <h2>Permissions of the top directory</h2>
 {% match permissions %} {% when Err with (note) %}
@@ -187,7 +190,10 @@ properties_note %}
   <tbody>
     {% for row in rows %}
     <tr>
-      <td>{{ row.who }}</td>
+      <td>
+        {% if let Some(link) = row.link %}<a href="{{ link }}">{{ row.who }}</a
+        >{% else %}{{ row.who }}{% endif %}
+      </td>
       <td>
         {{ row.access }}{% if row.limited %}
         <span class="hint">limited by the ACL mask</span>{% endif %}
@@ -197,5 +203,6 @@ properties_note %}
   </tbody>
 </table>
 {% endmatch %} {% endif %} {% when Tab::Schedules %} {% if !add.is_empty() %} {%
-include "add-schedule.html" %} {% endif %} {{ schedules|safe }} {% endmatch %}
-{% endblock %}
+include "add-schedule.html" %} {% endif %} {{ schedules|safe }}
+<p><a href="/schedules">All schedules</a></p>
+{% endmatch %} {% endblock %}

@@ -74,3 +74,39 @@ test("the keyboard can switch siblings without a tree", async ({ page }) => {
   await expect(page).toHaveURL(`${library}/films`);
   await expect(browse).toHaveCount(1);
 });
+
+test.describe("direct links without scripts", () => {
+  test.use({ javaScriptEnabled: false });
+  test("listed memberships work both ways", async ({ page }) => {
+    await page.goto("/accounts");
+    await page
+      .locator('[id="account:alex"]')
+      .getByRole("link", { name: "family" })
+      .click();
+    await page.locator("tr:target").getByRole("link", { name: "alex" }).click();
+    await expect(page.locator("tr:target")).toHaveAttribute(
+      "id",
+      "account:alex",
+    );
+  });
+  test("shares and schedules link to their dataset tab and back", async ({
+    page,
+  }) => {
+    for (const [listing, tab, dataset] of [
+      ["shares", "sharing", photos],
+      ["schedules", "schedules", "/datasets/demo-media/homes"],
+    ]) {
+      await page.goto(`/${listing}`);
+      await page
+        .locator(`main a[data-resource][href="${dataset}?tab=${tab}"]`)
+        .first()
+        .click();
+      await expect(page).toHaveURL(`${dataset}?tab=${tab}`);
+      await page.locator(`main a[href="/${listing}"]`).first().click();
+      await expect(page).toHaveURL(`/${listing}`);
+    }
+    await expect(
+      page.locator('[data-schedule="usb-disk.timer"] a[data-resource]'),
+    ).toHaveCount(0);
+  });
+});

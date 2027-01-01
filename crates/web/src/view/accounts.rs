@@ -32,7 +32,7 @@ struct AccountsPage<'a> {
 struct Person {
     name: String,
     uid: u32,
-    groups: String,
+    groups: Vec<String>,
     smb: Option<Smb>,
 }
 
@@ -48,7 +48,7 @@ struct Smb {
 struct Group {
     name: String,
     gid: u32,
-    members: String,
+    members: Vec<String>,
     add_href: String,
     /// Those who can leave it.
     listed: Vec<String>,
@@ -119,7 +119,7 @@ pub(crate) fn accounts(
         Some(Person {
             name: (*name).into(),
             uid: users.person(name)?,
-            groups: of.copied().collect::<Vec<_>>().join(", "),
+            groups: of.map(|group| (*group).to_owned()).collect(),
             smb: smb_known
                 .as_ref()
                 .map(|known| smb(known.entries.get(*name).copied(), closed(name))),
@@ -132,7 +132,7 @@ pub(crate) fn accounts(
         Some(Group {
             name: (*name).into(),
             gid: groups.person(name)?,
-            members: members.join(", "),
+            members: members.into_iter().map(str::to_owned).collect(),
             add_href: super::href("/accounts/change?action=join&group=", name),
             listed: listed
                 .filter(|member| users.person(member).is_some())

@@ -31,7 +31,7 @@
         >{% else %}{{ row.work }}{% endif %}
       </td>
       <td>
-        {% if let Some(href) = row.href %}<a href="{{ href }}"
+        {% if let Some(href) = row.href %}<a data-resource href="{{ href }}"
           >{{ row.target }}</a
         >{% else %}{{ row.target }}{% endif %}
         <span class="muted">{{ row.scope }}</span>

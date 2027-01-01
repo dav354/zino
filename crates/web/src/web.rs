@@ -652,8 +652,8 @@ impl<R: Runner, V: Verifier> App<R, V> {
         let path = dataset.mounted_at()?.to_owned();
         Some(match self.runner.permissions(path.clone()).await {
             Ok(permissions) => {
-                let Accounts { users, groups } = Accounts::read(&self.runner).await;
-                Ok(view::shares::permissions(&permissions, &users, &groups))
+                let accounts = Accounts::read(&self.runner).await;
+                Ok(view::shares::permissions(&permissions, &accounts))
             }
             Err(error) => Err(view::unreadable(&path, error)),
         })

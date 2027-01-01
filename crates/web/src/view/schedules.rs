@@ -8,7 +8,7 @@ use axum::response::Response;
 
 use super::attention::{Problem, Trouble};
 use super::calendar::{Runs, TimeField};
-use super::dataset::Action;
+use super::dataset::{Action, Tab};
 use super::field;
 use super::nav::{Branch, nav};
 use super::outcome::Step;
@@ -131,15 +131,15 @@ pub(crate) fn verdict(schedule: &Schedule) -> Verdict {
 
 impl Row {
     fn new(schedule: &Schedule, may_change: bool) -> Self {
-        let (target, page, scope) = match &schedule.target {
-            Target::Pool(name) => (name.clone(), Some("/pools/"), String::new()),
+        let (target, link, scope) = match &schedule.target {
+            Target::Pool(name) => (name.clone(), Some(href("/pools/", name)), String::new()),
             Target::Dataset { name, recursive } => {
                 let scope = match recursive {
                     Some(true) => "and everything below",
                     Some(false) => "",
                     None => "perhaps with everything below",
                 };
-                (name.clone(), Some("/datasets/"), scope.into())
+                (name.clone(), Some(Tab::Schedules.href(name)), scope.into())
             }
             Target::Datasets { without } if without.is_empty() => {
                 ("Every dataset".into(), None, String::new())
@@ -175,9 +175,7 @@ impl Row {
                 Work::LongSelfTest => selftests::heading(Test::Long),
                 Work::SelfTests => "Self-tests",
             },
-            href: page
-                .filter(|_| !schedule.missing)
-                .map(|page| href(page, &target)),
+            href: link.filter(|_| !schedule.missing),
             target,
             scope,
             when: schedule.when.clone(),
@@ -690,6 +688,24 @@ mod tests {
             errors,
             missing: false,
         }
+    }
+
+    #[test]
+    fn a_snapshot_schedule_links_to_its_target_only_while_it_exists() {
+        let mut schedule = Schedule {
+            work: Work::Snapshots,
+            target: Target::Dataset {
+                name: "tank/my files".into(),
+                recursive: Some(true),
+            },
+            ..scrub(State::NoRecord, None)
+        };
+        assert_eq!(
+            Row::new(&schedule, false).href.as_deref(),
+            Some("/datasets/tank/my%20files?tab=schedules")
+        );
+        schedule.missing = true;
+        assert!(Row::new(&schedule, false).href.is_none());
     }
 
     #[test]

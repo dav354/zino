@@ -890,7 +890,8 @@ details legend {
   margin: 0.25rem 0.75rem;
   color: var(--muted);
 }
-#destinations [aria-current="true"] {
+#destinations [aria-current="true"],
+tr:target td {
   background: var(--selected);
 }
 /* Tree */
