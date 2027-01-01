@@ -1,6 +1,6 @@
 # Sign in with OIDC
 
-**Status: approved on 2026-12-30.** It builds on [ADR 0009](../../../docs/decisions/0009-oidc-authentication.md), whose part about OIDC is still proposed, and on the [trial with Keycloak](../../../tests/oidc/README.md).
+**Status: approved on 2026-12-30.** It builds on [ADR 0009](../../../docs/decisions/0009-oidc-authentication.md), which decides the library and the flow, and on the [trial with Keycloak](../../../tests/oidc/README.md).
 
 ## Why
 
@@ -23,4 +23,4 @@ Not in this change: logout from the provider's side, SAML, trust in headers of a
 
 ## Impact
 
-The first secret of the service, from a systemd credential. A client library: `openidconnect` failed the advisory check in the trial, so the first task decides with a written comparison. Sessions last at most eight hours, because a withdrawal at the provider does not reach them. See the [tasks](tasks.md).
+The first secret of the service, from a systemd credential. A client library: `openidconnect` failed the advisory check in the trial, so the first task compared them, and `jsonwebtoken` checks the signatures. Sessions last at most eight hours, because a withdrawal at the provider does not reach them. See the [tasks](tasks.md).

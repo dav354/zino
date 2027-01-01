@@ -17,4 +17,5 @@ One pull request per section.
 
 - [x] 3.1 Extend the lab to the built service with Keycloak and Authelia.
 - [x] 3.2 Guide for both, with the groups in the ID token.
-- [ ] 3.3 Record the evidence, reconcile the baseline specs and archive the change.
+- [x] 3.3 Record the evidence and reconcile the baseline specs.
+- [ ] 3.4 Archive the change after the merge.
