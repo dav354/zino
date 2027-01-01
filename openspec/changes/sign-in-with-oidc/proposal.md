@@ -1,6 +1,6 @@
 # Sign in with OIDC
 
-**Status: approved on 2026-12-30.** It builds on [ADR 0009](../../../docs/decisions/0009-oidc-authentication.md), which decides the library and the flow, and on the [trial with Keycloak](../../../tests/oidc/README.md).
+**Status: approved on 2026-12-30.** It builds on [ADR 0009](../../../docs/decisions/0009-oidc-authentication.md), which decides the library and the flow, and on a trial with Keycloak.
 
 ## Why
 
