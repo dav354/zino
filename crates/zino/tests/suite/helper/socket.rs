@@ -4,7 +4,7 @@ use super::*;
 use crate::common::helper::{ENCRYPTED, key_query, key_reading, key_request, set_passphrase};
 use zino_core::change::{Destructive, DestructiveAction};
 use zino_core::native::NativeText;
-use zino_helper::MAX_REQUEST;
+use zino_helper::{MAX_REQUEST, SettingsOp, SettingsRequest, SignInRequest};
 
 /// Send `body` and keep the connection open; return the log entry.
 async fn send(root: &Fake, grants: Grants, body: &[u8]) -> String {
@@ -139,4 +139,38 @@ async fn the_history_quotes_a_command_that_failed() {
     let change = entry.change.unwrap();
     assert_eq!(change.objects, ["tank"]);
     assert_eq!(change.error.unwrap(), "cannot scrub\npool is suspended");
+}
+
+#[tokio::test(start_paused = true)]
+async fn answers_about_people_say_whether_the_helper_is_read_only() {
+    let root = Fake::inventory(&["idle"]);
+    let sign_in = SignInRequest::new("ada".into(), "correct".to_owned().into());
+    let settings = SettingsRequest::new("ada", SettingsOp::Read);
+    let bodies = [
+        serde_json::to_vec(&sign_in).unwrap(),
+        serde_json::to_vec(&settings).unwrap(),
+    ];
+    for (read_only, body) in [false, true]
+        .iter()
+        .flat_map(|r| bodies.iter().map(move |b| (r, b)))
+    {
+        let scratch = Scratch::new();
+        let listen = Listen {
+            read_only: *read_only,
+            sign_in: true,
+            ..scratch.listen(own_uid())
+        };
+        let (mut client, server) = tokio::net::UnixStream::pair().unwrap();
+        let body = [body.as_slice(), b"\n"].concat();
+        tokio::io::AsyncWriteExt::write_all(&mut client, &body)
+            .await
+            .unwrap();
+        helper::answer(&root, &listen, server).await;
+        let mut answer = Vec::new();
+        tokio::io::AsyncReadExt::read_to_end(&mut client, &mut answer)
+            .await
+            .unwrap();
+        let answer: serde_json::Value = serde_json::from_slice(&answer).unwrap();
+        assert_eq!(answer["read_only"], *read_only, "{answer}");
+    }
 }
