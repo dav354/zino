@@ -18,7 +18,7 @@ Start with existing Linux accounts via PAM. Separate the [deployment modes](../I
 - Only issuer and subject identify a person. In plans and logs they appear as `ISSUER#SUBJECT`, which cannot be the name of a Linux account because of its colon. Name and e-mail are only shown.
 - State, nonce and PKCE verifier stay in `serve` for ten minutes and count once, together with a `SameSite=Lax` cookie in the browser that began. The session cookie stays `Strict`, so the way back ends on a page that opens `/` itself.
 - Every provider has its own callback address, and an `iss` in the answer has to fit (RFC 9207).
-- The settings stand in `/etc/zino/config.toml` ([ADR 0052](0052-configuration-files.md)) and are read at the start. A mistake in them never opens another way in: a wrong value for `linux_accounts` counts as `false`, and if the file is no TOML but names these settings, nobody can sign in.
+- The settings stand in `/etc/zino/config.toml` ([ADR 0052](0052-configuration-files.md)) and are read at the start. A mistake in them never opens another way in: a wrong value for `linux_accounts` counts as `false`, as does this key in any other place, and if the file is no TOML but names these settings, nobody can sign in.
 - A session lasts at most eight hours, because a withdrawal at the provider does not reach it.
 
 ## Alternatives

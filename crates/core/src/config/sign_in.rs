@@ -2,7 +2,7 @@
 //!
 //! Unlike the other settings, a mistake here never falls back to something more open.
 
-use toml_edit::{Document, Item};
+use toml_edit::{Document, Item, TableLike, Value};
 
 use super::{File, MAX_SIZE, Problem, at_line};
 
@@ -73,6 +73,7 @@ impl SignIn {
         if let Some(item) = document.get(TABLE) {
             found.read_table(text, item);
         }
+        found.read_misplaced(text, document.as_table(), None);
         if let Some(item) = document.get(PROVIDERS) {
             match item.as_table_like() {
                 Some(providers) => {
@@ -108,7 +109,8 @@ impl SignIn {
             let key = entries.key(name).and_then(|key| key.span());
             let at = key.map(|span| span.start).or(start(value));
             match (name, value.as_bool()) {
-                (ACCOUNTS, Some(allowed)) => self.linux_accounts = allowed,
+                // Another line may have closed them already.
+                (ACCOUNTS, Some(allowed)) => self.linux_accounts &= allowed,
                 (ACCOUNTS, None) => {
                     self.linux_accounts = false;
                     let reason = "This has to be true or false. Until then it counts as false.";
@@ -128,9 +130,63 @@ impl SignIn {
         }
     }
 
+    /// Look for what belongs into the two tables in every other place, `below` a table of the file.
+    fn read_misplaced(&mut self, text: &str, entries: &dyn TableLike, below: Option<&str>) {
+        let at = |name: &str| {
+            let key = entries.key(name).and_then(|key| key.span());
+            key.map(|span| span.start)
+        };
+        let provider = ["issuer", "client_id"];
+        if below != Some(PROVIDERS)
+            && let Some(name) = provider.iter().find(|name| entries.contains_key(name))
+        {
+            let reason = "A provider stands in a table [oidc.NAME]. Here it does not count.";
+            self.report(text, at(name), format!("{name}: {reason}"));
+        }
+        for (name, item) in entries.iter() {
+            // `read_table` takes care of all of it.
+            if below.is_none() && name == TABLE {
+                continue;
+            }
+            if name == ACCOUNTS || below.is_none() && resembles(name) {
+                self.linux_accounts = false;
+                let reason = "This belongs into the table [sign_in]. Until then, Linux accounts \
+                              cannot sign in.";
+                self.report(text, at(name), format!("{name}: {reason}"));
+            }
+            for table in tables(item) {
+                self.read_misplaced(text, table, below.or(Some(name)));
+            }
+        }
+    }
+
     fn report(&mut self, text: &str, at: Option<usize>, reason: String) {
         // The one list of problems and its limits are those of the whole file.
         self.problems.push(at_line(text, at, &reason));
+    }
+}
+
+/// Such as `sign-in` or `SignIn`.
+fn resembles(name: &str) -> bool {
+    let letters = name.chars().filter(char::is_ascii_alphanumeric);
+    letters
+        .map(|letter| letter.to_ascii_lowercase())
+        .eq("signin".chars())
+}
+
+fn tables(item: &Item) -> Vec<&dyn TableLike> {
+    fn inline(value: &Value) -> Vec<&dyn TableLike> {
+        match value {
+            Value::InlineTable(table) => vec![table],
+            Value::Array(list) => list.iter().flat_map(inline).collect(),
+            _ => Vec::new(),
+        }
+    }
+    match item {
+        Item::None => Vec::new(),
+        Item::Table(table) => vec![table],
+        Item::ArrayOfTables(list) => list.iter().map(|table| table as _).collect(),
+        Item::Value(value) => inline(value),
     }
 }
 
@@ -255,6 +311,8 @@ impl File {
 
 #[cfg(test)]
 mod tests {
+    use proptest::prelude::*;
+
     use super::*;
 
     const HOME: &str = r#"
@@ -321,6 +379,98 @@ viewers = ["nas-viewers", "/family"]
         assert!(long.providers.is_empty() && long.problems.len() == 1);
         // A broken theme does not lock everybody out.
         assert!(SignIn::read("[appearance\ntheme = 1").linux_accounts);
+    }
+
+    #[test]
+    fn a_restriction_in_the_wrong_place_counts_and_is_named() {
+        for (text, line) in [
+            ("[sign-in]\nlinux_accounts = false", 2),
+            ("[signin]\nlinux_account = false", 1),
+            ("\nlinux_accounts = false", 2),
+            ("[sign_in.x]\nlinux_accounts = false", 1),
+            ("sign_in = { x = { linux_accounts = false } }", 1),
+            ("[[sign_in]]\nlinux_accounts = false", 1),
+            ("[appearance]\nx = [[{ linux_accounts = false }]]", 2),
+            ("[[other]]\n[[other.x]]\n\"linux\\u005faccounts\" = 0", 3),
+            ("[oidc.home]\nlinux_accounts = false", 2),
+            // One right line does not open what another one closes.
+            ("[sign_in]\nother = 1\nlinux_accounts = true", 2),
+            (
+                "[sign_in]\nlinux_accounts = true\n[x]\nlinux_accounts = true",
+                4,
+            ),
+        ] {
+            let found = SignIn::read(text);
+            assert!(!found.linux_accounts, "{text}");
+            let lines = found.problems.iter().map(|problem| problem.line);
+            assert!(lines.clone().any(|at| at == Some(line)), "{text} {found:?}");
+        }
+        for text in [
+            "# linux_accounts = false",
+            "[sign_in]\n# linux_accounts = false",
+            "[appearance]\ntheme = \"linux_accounts = false\"",
+        ] {
+            let found = SignIn::read(text);
+            assert!(found.linux_accounts && found.problems.is_empty(), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_provider_in_the_wrong_place_is_named_once() {
+        for text in [
+            HOME.replace("oidc.home", "odic.home"),
+            HOME.replace("oidc.home", "home"),
+        ] {
+            let found = SignIn::read(&text);
+            assert!(found.providers.is_empty() && !found.linux_accounts);
+            assert_eq!(found.problems.len(), 1, "{found:?}");
+            assert_eq!(found.problems[0].line, Some(7));
+        }
+    }
+
+    /// A TOML value with tables and lists, and in one of them `linux_accounts = false`.
+    fn hidden() -> impl Strategy<Value = String> {
+        let wrap = (
+            "[a-z_-]{1,8}|oidc|sign_in",
+            "[a-z]{1,8}",
+            "true|3|\"x\"",
+            0..3,
+        );
+        let wraps = prop::collection::vec(wrap, 0..6);
+        wraps.prop_map(|wraps| {
+            let inner = "{ linux_accounts = false }".to_owned();
+            wraps
+                .into_iter()
+                .fold(inner, |inner, (key, beside, value, form)| match form {
+                    0 => format!("[{value}, {inner}]"),
+                    1 => format!("{{ \"{key}\" = {inner} }}"),
+                    _ => format!("{{ \"1{beside}\" = {value}, \"{key}\" = {inner} }}"),
+                })
+        })
+    }
+
+    proptest! {
+        #[test]
+        fn no_place_of_a_restriction_leaves_linux_accounts_open(
+            table in "[A-Za-z_-]{1,10}|oidc|sign_in|appearance|sign-in",
+            key in "[a-z_-]{1,10}|linux_accounts",
+            value in hidden(),
+            before in "(# x\n)?(linux_accounts = (true|false)\n)?",
+            form in 0..4,
+        ) {
+            let text = match form {
+                0 => format!("{before}\"{table}\" = {value}"),
+                1 => format!("{before}[\"{table}\"]\n\"{key}\" = {value}"),
+                2 => format!("{before}[[\"{table}\"]]\n\"{key}\" = {value}"),
+                _ => format!("{before}[\"{table}\".\"{key}\"]\nlinux_accounts = false"),
+            };
+            prop_assume!(Document::parse(text.as_str()).is_ok());
+            let found = SignIn::read(&text);
+            prop_assert!(!found.linux_accounts, "{}", text);
+            let right = form == 0 && table == "sign_in" && value == "{ linux_accounts = false }";
+            let named = found.problems.iter().any(|problem| problem.line.is_some());
+            prop_assert!(named || right, "{}", text);
+        }
     }
 
     #[test]
