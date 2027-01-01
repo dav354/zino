@@ -7,7 +7,7 @@ test("the search narrows every parameter while typing", async ({ page }) => {
   await page.goto("/");
   await page.getByRole("link", { name: "Host", exact: true }).click();
   await expect(page.locator(rows)).toHaveCount(362);
-  const field = page.getByRole("searchbox");
+  const field = page.getByRole("searchbox", { name: "Search", exact: true });
   await field.fill("ARC max");
   const count = page.getByRole("search").getByRole("status");
   // Without scripts it sends the search.
@@ -48,7 +48,9 @@ test("the server finds the rows that the script finds", async ({ page }) => {
     await page.goto(`/host?search=${encodeURIComponent(text)}`);
     const server = await names();
     await page.goto("/host");
-    await page.getByRole("searchbox").fill(text);
+    await page
+      .getByRole("searchbox", { name: "Search", exact: true })
+      .fill(text);
     expect(await names(), text).toEqual(server);
   }
 });
@@ -57,15 +59,17 @@ test("typing a letter filters the whole list without a noticeable wait", async (
   page,
 }) => {
   await page.goto("/host");
-  const spent = await page.getByRole("searchbox").evaluate((field) => {
-    const start = performance.now();
-    for (const text of ["z", "zf", "zfs", "zfs_a", "zfs_ar", ""]) {
-      field.value = text;
-      field.dispatchEvent(new Event("input", { bubbles: true }));
-      document.body.getBoundingClientRect();
-    }
-    return (performance.now() - start) / 6;
-  });
+  const spent = await page
+    .getByRole("searchbox", { name: "Search", exact: true })
+    .evaluate((field) => {
+      const start = performance.now();
+      for (const text of ["z", "zf", "zfs", "zfs_a", "zfs_ar", ""]) {
+        field.value = text;
+        field.dispatchEvent(new Event("input", { bubbles: true }));
+        document.body.getBoundingClientRect();
+      }
+      return (performance.now() - start) / 6;
+    });
   expect(spent).toBeLessThan(100);
 });
 

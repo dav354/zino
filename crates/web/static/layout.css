@@ -52,7 +52,14 @@ header .menu {
   grid-template-columns: var(--tree) auto minmax(0, 1fr);
   min-height: 0;
 }
+#workspace.tree-hidden {
+  grid-template-columns: 0 0 minmax(0, 1fr);
+}
+.tree-hidden :is(#tree, #tree-resize) {
+  display: none;
+}
 #tree {
+  scroll-padding-top: calc(var(--control) + 0.5rem);
   /* Its own stacking context, so that the selection stays above the background. */
   isolation: isolate;
   overflow: auto;

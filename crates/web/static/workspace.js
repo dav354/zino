@@ -9,7 +9,13 @@
 
   // What the tab remembers about the tree.
   const key = "zino.tree";
-  const state = { closed: [], scroll: 0, width: null, selected: null };
+  const state = {
+    closed: [],
+    scroll: 0,
+    width: null,
+    selected: null,
+    hidden: false,
+  };
   try {
     const saved = JSON.parse(sessionStorage.getItem(key));
     if (Array.isArray(saved?.closed)) {
@@ -17,6 +23,7 @@
     }
     if (Number.isFinite(saved?.scroll)) state.scroll = saved.scroll;
     if (Number.isFinite(saved?.width)) state.width = saved.width;
+    state.hidden = saved?.hidden === true;
     if (typeof saved?.selected === "string") state.selected = saved.selected;
   } catch {
     console.warn("Cannot restore the tree layout.");
@@ -43,6 +50,31 @@
     return width;
   };
 
+  const toggle = document.getElementById("tree-toggle");
+  const compact = matchMedia("(max-width: 48rem), (max-height: 30rem)");
+  const visibility = () => {
+    const hidden = state.hidden && !compact.matches;
+    workspace.classList.toggle("tree-hidden", hidden);
+    toggle.hidden = compact.matches;
+    toggle.title = hidden ? "Show storage tree" : "Hide storage tree";
+    toggle.setAttribute("aria-label", toggle.title);
+    toggle.setAttribute("aria-expanded", String(!hidden));
+    document.getElementById("skip-foot").hidden = hidden;
+    if (!hidden && !compact.matches) {
+      tree().scrollTop = state.scroll;
+      tree()
+        .querySelector('ul [aria-current="page"]')
+        ?.closest(".node")
+        .scrollIntoView({ block: "nearest" });
+    }
+  };
+  toggle.onclick = () => {
+    state.hidden = !state.hidden;
+    visibility();
+    save();
+  };
+  compact.addEventListener("change", visibility);
+
   // The tree is new markup after each navigation; give it back its state.
   const restore = () => {
     const nav = tree();
@@ -61,12 +93,10 @@
       }
       state.selected = selected;
     }
-    nav.scrollTop = state.scroll;
-    if (current && matchMedia("(min-width: 48.01rem)").matches) {
-      current.closest(".node").scrollIntoView({ block: "nearest" });
-    }
     handle().hidden = false;
-    setWidth(state.width ?? nav.offsetWidth);
+    if (state.width || (!compact.matches && nav.offsetWidth))
+      setWidth(state.width ?? nav.offsetWidth);
+    visibility();
     save();
   };
   // `toggle` does not bubble, and restoring fires it too, which changes nothing.
@@ -84,7 +114,12 @@
   workspace.addEventListener(
     "scroll",
     (event) => {
-      if (event.target.id === "tree") state.scroll = event.target.scrollTop;
+      if (
+        event.target.id === "tree" &&
+        !event.target.classList.contains("filtering") &&
+        !state.hidden
+      )
+        state.scroll = event.target.scrollTop;
     },
     true,
   );
