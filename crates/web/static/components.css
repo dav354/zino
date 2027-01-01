@@ -848,6 +848,13 @@ details legend {
   background: var(--selected);
   color: var(--text);
 }
+#find-resource {
+  width: min(17rem, 38vw);
+  margin-left: auto;
+}
+#find-resource:not([hidden]) ~ .menu {
+  margin-left: 0;
+}
 #tree-filter {
   display: flex;
   align-items: center;
@@ -877,13 +884,18 @@ details legend {
   overflow: auto;
   overscroll-behavior: contain;
 }
-#destinations a {
+#destinations a,
+#destinations button {
   white-space: normal;
   overflow-wrap: anywhere;
   text-align: left;
 }
 #destinations input {
   margin: 0.25rem;
+  flex: none;
+}
+#destinations button {
+  border-top: 1px solid var(--border);
   flex: none;
 }
 #destinations p {

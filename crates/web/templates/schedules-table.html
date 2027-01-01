@@ -17,7 +17,10 @@
   </thead>
   <tbody>
     {% for row in rows %}
-    <tr data-schedule="{{ row.source }}">
+    <tr
+      data-schedule="{{ row.source }}"
+      data-find="{{ row.work }} · {{ row.target }} · {{ row.source }}"
+    >
       <td>
         {% if let Some(href) = row.change %}<a
           id="change:{{ row.work }}:{{ row.target }}:{{ row.source }}"

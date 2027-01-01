@@ -75,10 +75,60 @@ test("the keyboard can switch siblings without a tree", async ({ page }) => {
   await expect(browse).toHaveCount(1);
 });
 
+test("search jumps to a path or a disk and stays out of text fields", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const find = page.locator("#find-resource");
+  const menu = page.locator("#destinations");
+  await page.locator("#tree-filter input").press("/");
+  await expect(find).not.toBeFocused();
+  await page.locator("#tree-toggle").click();
+  await page.keyboard.press("/");
+  await expect(find).toBeFocused();
+  await find.fill("demo-media/library");
+  await find.press("Enter");
+  await expect(page).toHaveURL(library);
+  await find.fill("disk");
+  await expect(menu.locator('a[href*="/disks/"]').first()).toBeVisible();
+  await find.press("Escape");
+  await expect(menu).toBeHidden();
+  await expect(page).toHaveURL(library);
+  await find.fill("disk");
+  await menu.locator('a[href*="/disks/"]').first().click();
+  await expect(page).toHaveURL(/\/disks\/\d+$/);
+});
+
+test("additional search reads only on request and distinguishes failed listings", async ({
+  page,
+}) => {
+  const requests = [];
+  await page.route(/\/(shares|accounts|schedules)$/, async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    requests.push(path);
+    if (path === "/shares") await route.fulfill({ status: 503 });
+    else await route.continue();
+  });
+  await page.goto(photos);
+  await page.locator("#find-resource").fill("alex");
+  expect(requests).toEqual([]);
+  const menu = page.locator("#destinations");
+  await menu.getByRole("button", { name: /Also search/ }).click();
+  await expect(menu).toContainText("Incomplete listings: Shares");
+  await page.locator("#find-resource").fill("family");
+  await expect(
+    menu.getByText("Group · family", { exact: false }),
+  ).toBeVisible();
+  expect(requests.sort()).toEqual(["/accounts", "/schedules", "/shares"]);
+  await menu.getByText("Group · family", { exact: false }).click();
+  await expect(page.locator("tr:target")).toHaveAttribute("id", "group:family");
+});
+
 test.describe("direct links without scripts", () => {
   test.use({ javaScriptEnabled: false });
   test("listed memberships work both ways", async ({ page }) => {
     await page.goto("/accounts");
+    await expect(page.locator("#find-resource")).toBeHidden();
     await page
       .locator('[id="account:alex"]')
       .getByRole("link", { name: "family" })

@@ -176,6 +176,7 @@ pub(crate) fn expired(shape: Shape, look: Look) -> Response {
 pub(crate) struct Frame<'a> {
     site: Site<'a>,
     crumbs: Vec<Crumb>,
+    disks: Vec<(String, String)>,
     observed: Moment,
     path: String,
     title: String,
@@ -271,6 +272,7 @@ impl<'a> Frame<'a> {
         Self {
             site,
             crumbs: Vec::new(),
+            disks: nav::disk_links(found),
             observed: found.observed_at.into(),
             path,
             title,

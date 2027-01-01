@@ -11,6 +11,8 @@ Design for someone who knows Debian but may be creating a first dataset. Keep th
 - A section appears only when the host supports it and the account may use it. Unavailable actions stay in place with their reason.
 - Name the cause and the way out: “Media was not exported: tank/media is not mounted. Mount the dataset and retry.” Offer sanitized details and a link to the task.
 
+The [navigation change](../openspec/changes/improve-navigation/proposal.md) keeps the tree as the default. Use the button next to Zino for more room, or the arrows in a dataset path to switch branches. `/` finds storage and host pages. Choose **Also search** for other listings; only the current page supplies snapshot names. Open links in a browser tab for a second view.
+
 What concerns one object sits at that object. The foot of the tree holds the views across all of them, which stay visible below a long tree: Shares, Accounts, Schedules and Host. An entry appears once its feature exists and its native packages are installed. Settings come last and hold only what belongs to Zino.
 
 | Feature                              | At the object                                   | In the tree | Milestone |

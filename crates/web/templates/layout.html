@@ -27,6 +27,16 @@
       <strong class="brand">Zino</strong>
       <span class="host">{{ frame.site.host }}</span>
       {% if !frame.panel.writes %}<span class="mode">read-only</span>{% endif %}
+      <input
+        id="find-resource"
+        type="search"
+        placeholder="Find resources   /"
+        aria-label="Find resources"
+        aria-keyshortcuts="/"
+        autocomplete="off"
+        spellcheck="false"
+        hidden
+      />
       <details class="menu" id="user-menu">
         <summary>{{ frame.site.user }}</summary>
         <div>
@@ -92,6 +102,10 @@
         tabindex="0"
         hidden
       ></div>
+      <template id="disk-links">
+        {% for (name, href) in frame.disks %}<a href="{{ href }}">{{ name }}</a
+        >{% endfor %}
+      </template>
       <main id="main" tabindex="-1">
         <div id="drafts">{% include "drafts.html" %}</div>
         {% if !frame.crumbs.is_empty() %}

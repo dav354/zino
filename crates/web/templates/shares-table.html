@@ -101,7 +101,7 @@
     </thead>
     <tbody>
       {% for row in rows %}
-      <tr>
+      <tr data-find="{{ row.protocol }} · {{ row.name }} {{ row.path }}">
         <td>
           {% for part in row.path.split_inclusive('/') %}{{ part }}<wbr />{%
           endfor %} {% if row.name.is_empty() %} {% for address in row.addresses

@@ -1,9 +1,10 @@
-// Use the rendered tree for both filtering and path menus.
+// Search and path menus only navigate. The server still decides what each page offers.
 "use strict";
 
 (() => {
   const workspace = document.getElementById("workspace");
-  if (!workspace || !window.htmx) return;
+  const search = document.getElementById("find-resource");
+  if (!workspace || !search || !window.htmx) return;
   const make = (tag, text = "") => {
     const el = document.createElement(tag);
     el.textContent = text;
@@ -14,13 +15,19 @@
   popup.className = "popup";
   popup.setAttribute("aria-label", "Resource links");
   popup.hidden = true;
-  document.body.append(popup);
-  let opener;
+  search.after(popup);
+  search.setAttribute("aria-controls", popup.id);
+  search.hidden = false;
+  let opener, controller, destinations, listings;
   const term = (input) => input.value.trim().toLowerCase();
   const matches = (name, query) => name.toLowerCase().includes(query);
   const close = () => {
-    opener?.setAttribute("aria-expanded", "false");
+    controller?.abort();
+    controller = null;
+    if (opener && opener !== search)
+      opener.setAttribute("aria-expanded", "false");
     opener = null;
+    search.value = "";
     popup.hidden = true;
     popup.replaceChildren();
   };
@@ -41,6 +48,117 @@
     if (!rows.length) list.append(make("p", "No matches"));
     list.scrollTop = 0;
   };
+  const listingRows = (page, path) =>
+    [...page.querySelectorAll("main [data-find]")].map((row) => ({
+      name: row.dataset.find,
+      href: row.id
+        ? `${path}#${encodeURIComponent(row.id)}`
+        : (row.querySelector("a[data-resource]")?.getAttribute("href") ?? path),
+    }));
+  const results = make("div");
+  const include = make("button");
+  const message = make("p");
+  message.setAttribute("role", "status");
+  const find = () => {
+    const query = term(search);
+    show(
+      results,
+      query ? destinations : destinations.filter((item) => item.top),
+      query,
+    );
+    place();
+  };
+  // Read only the listings offered in this workspace, once per explicit request.
+  include.onclick = async () => {
+    const request = new AbortController();
+    controller = request;
+    include.hidden = true;
+    search.focus();
+    message.hidden = false;
+    message.textContent = "Reading listings…";
+    const failed = [];
+    const extra = await Promise.all(
+      listings.map(async ({ href, name }) => {
+        try {
+          const response = await fetch(href, {
+            headers: { "HX-Request": "true", "HX-Target": "workspace" },
+            redirect: "error",
+            signal: request.signal,
+          });
+          if (!response.ok) throw new Error("Listing unavailable");
+          const page = new DOMParser().parseFromString(
+            await response.text(),
+            "text/html",
+          );
+          if (
+            !page.querySelector("main") ||
+            page.querySelector("main [role=alert]")
+          )
+            failed.push(name);
+          return listingRows(page, href);
+        } catch {
+          failed.push(name);
+          return [];
+        }
+      }),
+    );
+    if (request.signal.aborted) return;
+    destinations.push(...extra.flat());
+    message.hidden = !failed.length;
+    message.textContent = failed.length
+      ? `Incomplete listings: ${failed.join(", ")}`
+      : "";
+    find();
+  };
+  const openSearch = () => {
+    if (opener === search) return;
+    close();
+    opener = search;
+    const pages = [
+      ...workspace.querySelectorAll("#tree > a, #host-pages a"),
+    ].map((a) => ({
+      name: a.textContent.trim(),
+      href: a.getAttribute("href"),
+      top: true,
+    }));
+    listings = pages.filter(
+      (item) =>
+        ["/shares", "/accounts", "/schedules"].includes(item.href) &&
+        item.href !== location.pathname,
+    );
+    destinations = [...pages];
+    for (const row of workspace.querySelectorAll("#tree .branch")) {
+      const a = row.querySelector("a");
+      destinations.push({
+        name: row.dataset.name,
+        href: a.href,
+        top: !row.dataset.name.includes("/"),
+      });
+    }
+    for (const a of document
+      .getElementById("disk-links")
+      .content.querySelectorAll("a"))
+      destinations.push({
+        name: `Disk · ${a.textContent}`,
+        href: a.getAttribute("href"),
+      });
+    for (const a of workspace.querySelectorAll('main a[id^="snapshot:"]'))
+      destinations.push({ name: a.title, href: a.href });
+    if (["/shares", "/accounts", "/schedules"].includes(location.pathname))
+      destinations.push(...listingRows(document, location.pathname));
+    include.hidden = !listings.length;
+    include.textContent = `Also search: ${listings.map((item) => item.name).join(", ")}`;
+    message.hidden = true;
+    popup.replaceChildren(results, include, message);
+    find();
+  };
+  search.onfocus = openSearch;
+  search.onclick = openSearch;
+  search.oninput = () => {
+    openSearch();
+    find();
+  };
+
   const openLevel = (button, rows) => {
     const again = opener === button;
     close();
@@ -149,13 +267,24 @@
       document.querySelector("dialog[open]")
     )
       return;
+    if (
+      e.key === "/" &&
+      !e.target.closest("input, textarea, select, [contenteditable]")
+    ) {
+      e.preventDefault();
+      search.focus();
+      openSearch();
+      search.select();
+      return;
+    }
     if (!opener) return;
-    const anchors = [...popup.querySelectorAll("a")];
+    const anchors = [...popup.querySelectorAll("a, button:not([hidden])")];
     const at = anchors.indexOf(e.target);
     if (e.key === "Escape") {
       const from = opener;
       close();
-      from.focus();
+      if (from === search) search.blur();
+      else from.focus();
     } else if (e.key === "Enter" && e.target.matches("input"))
       popup.querySelector("a")?.click();
     else if (e.key === "ArrowDown") (anchors[at + 1] ?? anchors[0])?.focus();
