@@ -383,6 +383,16 @@ mod tests {
     }
 
     #[test]
+    fn nothing_of_a_person_from_a_provider_is_left() {
+        let mut names = Redactor::new(false);
+        let line = "login: \"https://id.example/realms/home#ada\" signed in as Viewer";
+        assert_eq!(
+            names.text(line),
+            "login: \"https://host1\" signed in as Viewer"
+        );
+    }
+
+    #[test]
     fn lines_of_the_log_keep_their_sense_without_names() {
         for (line, shown) in [
             (

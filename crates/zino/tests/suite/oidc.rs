@@ -1,5 +1,6 @@
 //! Sign-in through a provider of identities, with the service around it.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use axum::body::Body;
@@ -14,14 +15,16 @@ use crate::common::guest;
 use crate::common::helper::{Fake, Scratch, granted, media};
 use crate::common::lab::Lab;
 use crate::common::provider::{self, Provider, SECRET, parts};
-use crate::common::router::{plan_id, post, request, session_of, text};
+use crate::common::router::{Pam, plan_id, post, request, session_of, text};
 use zino_core::config::PERSON_FILE;
 use zino_core::config::sign_in::SignIn;
 use zino_core::oidc::base64url;
 use zino_core::query::Query;
 use zino_helper::Listen;
+use zino_system::accounts::Account;
 use zino_system::fetch::{Answer, Request as Fetch, Unanswered};
 use zino_web::oidc::{PATIENCE, SignIns, Transport};
+use zino_web::web::{App, router};
 
 const HOME: &str = "https://id.example/realms/home";
 const WORK: &str = "https://work.example";
@@ -506,6 +509,61 @@ async fn both_ways_work_side_by_side() {
     assert_ne!(ada, alice);
     let (_, page) = text(&site.lab.router, "/settings", Some(&ada)).await;
     assert!(page.contains("<dd>ada</dd>"), "{page}");
+
+    // An outage of the provider does not concern Linux accounts.
+    site.home.state().down = true;
+    tokio::time::advance(Duration::from_secs(61)).await;
+    let (status, _, page) = site.get("/login/home", None).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert!(page.contains(r#"name="password""#), "{page}");
+    assert_ne!(session_of(&site.lab.router, "ada").await, ada);
+}
+
+#[tokio::test]
+async fn only_the_installed_service_has_providers() {
+    let alice = Account {
+        uid: 1000,
+        name: "alice".into(),
+    };
+    for service in [false, true] {
+        let scratch = Scratch::new();
+        std::fs::write(scratch.0.join("oidc"), SECRET).unwrap();
+        // Neither has a port of its own, as on a socket behind a tunnel.
+        let app = App::new(Arc::new(guest()), Pam, alice.clone(), None);
+        if service {
+            app.sign_in_through(scratch.0.join("absent.sock"));
+        }
+        let ways = SignIns::new(
+            settings(false),
+            Provider::new(HOME),
+            Some(scratch.0.clone()),
+        );
+        app.sign_in_as(ways);
+        let router = router(app);
+        let ask = |uri: &str| {
+            let mut asked = request(Method::GET, uri, None);
+            let host = "localhost:9000".parse().unwrap();
+            asked.headers_mut().insert(header::HOST, host);
+            router.clone().oneshot(asked)
+        };
+        let page = ask("/login").await.unwrap().into_body();
+        let page = page.collect().await.unwrap().to_bytes();
+        let page = String::from_utf8(page.to_vec()).unwrap();
+        assert_eq!(page.contains("/login/home"), service);
+        assert_eq!(page.contains(r#"name="password""#), !service);
+        let reply = ask("/login/home").await.unwrap();
+        if !service {
+            assert_eq!(reply.status(), StatusCode::NOT_FOUND);
+            let back = ask("/login/home/callback?state=x&code=y").await.unwrap();
+            assert_eq!(back.status(), StatusCode::NOT_FOUND);
+            continue;
+        }
+        // The cookie that binds the answer is named after the port of the browser, as the session.
+        assert!(set_cookie(reply.headers(), "zino_login_9000").is_some());
+        let address = reply.headers()[header::LOCATION].to_str().unwrap();
+        let own = "http://localhost:9000/login/home/callback";
+        assert_eq!(parts(address)["redirect_uri"], own);
+    }
 }
 
 #[tokio::test]

@@ -9,9 +9,9 @@ One pull request per section.
 
 ## 2. Build
 
-- [ ] 2.1 The flow, the mapping, the session and the login binding with `SameSite=Lax`.
-- [ ] 2.2 Key rotation, a clock that is wrong and a provider on another site.
-- [ ] 2.3 Recovery and the test of the settings.
+- [x] 2.1 The flow, the mapping, the session and the login binding with `SameSite=Lax`.
+- [x] 2.2 Key rotation, a clock that is wrong and a provider on another site.
+- [x] 2.3 The test of the settings.
 
 ## 3. Finish
 

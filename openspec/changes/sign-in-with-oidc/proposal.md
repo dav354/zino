@@ -10,7 +10,7 @@ Homelabs and offices with an identity provider want one sign-in with its second 
 
 - **OIDC beside or instead of Linux accounts**, for one or more providers, with authorization code flow and PKCE.
 - **Groups of the provider** become Administrator or Viewer. Whoever has neither is refused.
-- **Recovery**: `zino auth recovery` on the host opens a sign-in for a limited time, with an entry in the history.
+- **Outage**: Linux accounts sign in beside a provider unless the host excludes them, and root can let them in again.
 - **Test** of the settings before they count.
 
 Not in this change: logout from the provider's side, SAML, trust in headers of a proxy, and a role between the two.
@@ -19,7 +19,7 @@ Not in this change: logout from the provider's side, SAML, trust in headers of a
 
 ### New Capabilities
 
-- `oidc-sign-in`: [Sign-in, mapping, outage and recovery](specs/oidc-sign-in/spec.md).
+- `oidc-sign-in`: [Sign-in, mapping and outage](specs/oidc-sign-in/spec.md).
 
 ## Impact
 

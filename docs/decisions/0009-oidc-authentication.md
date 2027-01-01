@@ -8,7 +8,7 @@ An offline homelab and an office using centralized identities have different ava
 
 ## Decision
 
-Start with existing Linux accounts via PAM. Separate the [deployment modes](../INSTALL.md): a foreground run needs no service account or mandatory group; explicit setup may select existing users or groups for a managed deployment. A non-login service user runs the daemon, never represents the person signing in. Keep SMB and NFS permissions separate. Add OIDC as an optional profile. Delegate MFA, passkeys, LDAP or Active Directory federation and account recovery to the chosen identity system. Map authenticated identities to local grants, deny unmapped users and separate API tokens from interactive sessions. In OIDC-only mode never fall back automatically to PAM. Design an audited, temporary recovery path from an authorized local console or SSH session.
+Start with existing Linux accounts via PAM. Separate the [deployment modes](../INSTALL.md): a foreground run needs no service account or mandatory group; explicit setup may select existing users or groups for a managed deployment. A non-login service user runs the daemon, never represents the person signing in. Keep SMB and NFS permissions separate. Add OIDC as an optional profile. Delegate MFA, passkeys, LDAP or Active Directory federation and account recovery to the chosen identity system. Map authenticated identities to local grants, deny unmapped users and separate API tokens from interactive sessions. In OIDC-only mode never fall back automatically to PAM. Linux accounts sign in beside a provider unless the file of the host excludes them, and root can change that on the host at any time.
 
 ### OIDC
 
@@ -27,22 +27,24 @@ Start with existing Linux accounts via PAM. Separate the [deployment modes](../I
 
 Added packages are counted against the 84 in `Cargo.lock` before the change. None has an open advisory.
 
-| Choice                               | More packages | Twice in the tree | Against it                                                                  |
-| ------------------------------------ | ------------- | ----------------- | --------------------------------------------------------------------------- |
-| `jsonwebtoken` 12 with `rust_crypto` | 55            | 1, while building | The flow around the signature is ours to test                               |
-| `jsonwebtoken` 12 with `aws-lc-rs`   | 23            | none              | C code and three more licences                                              |
-| `openidconnect` 4.1.1                | about 94      | 9                 | Largest tree, with an HTTP client; the `rsa` advisory of the trial is fixed |
-| `ring` alone                         | 16            | none              | Parsing and checking the token would be ours too                            |
+| Choice                               | More packages | Twice in the tree | Against it                                       |
+| ------------------------------------ | ------------- | ----------------- | ------------------------------------------------ |
+| `jsonwebtoken` 12 with `rust_crypto` | 55            | 1, while building | The flow around the signature is ours to test    |
+| `jsonwebtoken` 12 with `aws-lc-rs`   | 23            | none              | C code and three more licences                   |
+| `openidconnect` 4.1.1                | about 94      | 9                 | Largest tree, with an HTTP client                |
+| `ring` alone                         | 16            | none              | Parsing and checking the token would be ours too |
 
 ### Sign-in
 
 Built-in accounts, TOTP and password resets duplicate an identity provider. Trusting arbitrary proxy headers can allow impersonation. OIDC as the only deployment option would make an independent offline installation harder.
 
+A code that root creates on the host for the time of an outage would be a second way in for what `linux_accounts = true` and a restart already do.
+
 ## Consequences
 
-Verify foreground login and service-mode PAM constraints independently. Do not grant the web process access to password hashes. If safe verification is unavailable, deny access. Review token validation, sessions, CSRF, trusted proxies, outage behavior and local recovery. Keep credential material out of Git and logs. A successful login never bypasses read-only or resource policy.
+Verify foreground login and service-mode PAM constraints independently. Do not grant the web process access to password hashes. If safe verification is unavailable, deny access. Review token validation, sessions, CSRF, trusted proxies, and outage behavior. Keep credential material out of Git and logs. A successful login never bypasses read-only or resource policy.
 
-The [isolated Keycloak trial](../../tests/oidc/README.md) supports the mapping rules: issuer, subject and an explicit group granted access, the same email without the group did not, and seven injected token and binding faults were rejected. An outage of the provider blocked new sign-ins without any fallback.
+The [lab with Keycloak and Authelia](../../tests/oidc/README.md) supports the mapping rules: issuer, subject and an explicit group granted access, the same email without the group did not, and seven injected token and binding faults were rejected. An outage of the provider blocked new sign-ins without any fallback.
 
 - Groups reach Zino only if the provider puts them into the ID token. Denial stays the default.
 - `serve` opens connections, so a host with OIDC loosens the sandbox of its unit in the same drop-in that hands over the client secret. Without OIDC the unit stays closed.

@@ -357,9 +357,12 @@ impl<R: Runner, V: Verifier> App<R, V> {
         let _ = self.sign_in.set(socket);
     }
 
-    /// Let people sign in as the file of the host says (ADR 0009). Without it only passwords count.
+    /// Let people sign in as the file of the host says (ADR 0009). Only the installed service does;
+    /// a run by hand belongs to one account.
     pub fn sign_in_as(&self, sign_ins: SignIns) {
-        let _ = self.sign_ins.set(sign_ins);
+        if self.sign_in.get().is_some() {
+            let _ = self.sign_ins.set(sign_ins);
+        }
     }
 
     /// Where the settings of Zino are. `home` is that of this account; without it the helper

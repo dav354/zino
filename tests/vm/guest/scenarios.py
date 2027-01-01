@@ -3009,6 +3009,8 @@ viewers = ["viewers"]
     def step_recovered(self):
         """The provider answers again."""
         self.provide()
+        # A failed look at a provider counts for five seconds.
+        time.sleep(6)
         self.cli = self.sign_in("ada", groups=["admins"])
 
 

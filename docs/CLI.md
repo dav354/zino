@@ -233,7 +233,19 @@ favorites = ["zfs_arc_max", "zfs_txg_timeout"]
 
 The **Settings** page changes the theme and the text size, and the star at a parameter on the **Host** page the favorites. Zino writes only the changed key, with the rights of that person, and keeps comments and everything else in the file. It also saves for people who may only look, but not with `--read-only`. If the file changed since the page was read, nothing is saved. A line that Zino does not understand does not count, and the page names it. Changes by hand count with the next page.
 
+People who sign in through an identity provider have no home here. Zino keeps their settings below `/var/lib/zino/people/`, and the **Settings** page shows the path.
+
 The port and what the helper may change are not here but in [`/etc/default/zino`](INSTALL.md#allow-changes).
+
+## Sign in through an identity provider
+
+The tables `sign_in` and `oidc` in `/etc/zino/config.toml` say who signs in to the installed service. See [how to set it up](INSTALL.md#sign-in-through-an-identity-provider).
+
+```text
+zino auth test [FILE]
+```
+
+It checks the settings before the service uses them: every line, whether each provider answers, and whether it accepts the client and its secret. It changes nothing and ends with 1 if something is wrong.
 
 ## Check a host from a terminal
 
