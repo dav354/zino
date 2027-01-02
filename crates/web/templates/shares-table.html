@@ -101,7 +101,7 @@
     </thead>
     <tbody>
       {% for row in rows %}
-      <tr>
+      <tr data-find="{{ row.protocol }} · {{ row.name }} {{ row.path }}">
         <td>
           {% for part in row.path.split_inclusive('/') %}{{ part }}<wbr />{%
           endfor %} {% if row.name.is_empty() %} {% for address in row.addresses
@@ -122,7 +122,9 @@
         </td>
         {% endif %} {% if datasets %}
         <td>
-          {% if let Some((name, href)) = row.dataset %}<a href="{{ href }}"
+          {% if let Some((name, href)) = row.dataset %}<a
+            data-resource
+            href="{{ href }}"
             >{% for part in name.split_inclusive('/') %}{{ part }}<wbr />{%
             endfor %}</a
           >{% endif %}

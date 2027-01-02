@@ -46,10 +46,18 @@
   </thead>
   <tbody>
     {% for row in people %}
-    <tr>
+    <tr
+      id="account:{{ row.name }}"
+      data-find="Account · {{ row.name }} · UID {{ row.uid }}"
+    >
       <td>{{ row.name }}</td>
       <td class="muted">{{ row.uid }}</td>
-      <td>{{ row.groups }}</td>
+      <td>
+        {% for group in row.groups %}{% if !loop.first %}, {% endif %}{% let
+        link = crate::view::href("#group:", group) %}<a href="{{ link }}"
+          >{{ group }}</a
+        >{% endfor %}
+      </td>
       {% if let Some(smb) = row.smb %}
       <td class="{{ smb.state.class }}">{{ smb.state.text }}</td>
       {% if smb_changes %}
@@ -115,10 +123,18 @@
   </thead>
   <tbody>
     {% for row in groups %}
-    <tr>
+    <tr
+      id="group:{{ row.name }}"
+      data-find="Group · {{ row.name }} · GID {{ row.gid }}"
+    >
       <td>{{ row.name }}</td>
       <td class="muted">{{ row.gid }}</td>
-      <td>{{ row.members }}</td>
+      <td>
+        {% for member in row.members %}{% if !loop.first %}, {% endif %}{% let
+        link = crate::view::href("#account:", member) %}<a href="{{ link }}"
+          >{{ member }}</a
+        >{% endfor %}
+      </td>
       {% if changes %}
       <td class="actions">
         <form

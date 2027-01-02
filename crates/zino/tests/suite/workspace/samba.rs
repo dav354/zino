@@ -26,7 +26,7 @@ impl Site {
     /// The row of a share on the page of all shares.
     async fn smb_row(&self, name: &str) -> Option<Vec<String>> {
         let (_, page) = self.get("/shares").await;
-        let mut rows = page.split("<tr>").map(cells);
+        let mut rows = page.split("<tr").map(cells);
         rows.find(|row| row.get(1).is_some_and(|cell| cell == name))
     }
 }

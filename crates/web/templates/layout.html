@@ -19,9 +19,24 @@
       >Skip to the end of the tree</a
     >
     <header>
+      <button id="tree-toggle" type="button" aria-controls="tree" hidden>
+        <svg viewBox="0 0 20 16" width="18" height="16" aria-hidden="true">
+          <path d="M1 1h18v14H1zM7 1v14" fill="none" stroke="currentColor" />
+        </svg>
+      </button>
       <strong class="brand">Zino</strong>
       <span class="host">{{ frame.site.host }}</span>
       {% if !frame.panel.writes %}<span class="mode">read-only</span>{% endif %}
+      <input
+        id="find-resource"
+        type="search"
+        placeholder="Find resources   /"
+        aria-label="Find resources"
+        aria-keyshortcuts="/"
+        autocomplete="off"
+        spellcheck="false"
+        hidden
+      />
       <details class="menu" id="user-menu">
         <summary>{{ frame.site.user }}</summary>
         <div>
@@ -39,6 +54,16 @@
         <details id="tree-fold">
           <summary>Storage</summary>
         </details>
+        <div id="tree-filter" hidden>
+          <input
+            type="search"
+            aria-label="Filter storage tree"
+            placeholder="Filter storage"
+            autocomplete="off"
+            spellcheck="false"
+          />
+          <output aria-live="polite"></output>
+        </div>
         <a href="/" aria-current="{{ frame.at_dashboard() }}"
           >{{ frame.dashboard_icon()|safe }} Dashboard</a
         >
@@ -77,6 +102,10 @@
         tabindex="0"
         hidden
       ></div>
+      <template id="disk-links">
+        {% for (name, href) in frame.disks %}<a href="{{ href }}">{{ name }}</a
+        >{% endfor %}
+      </template>
       <main id="main" tabindex="-1">
         <div id="drafts">{% include "drafts.html" %}</div>
         {% if !frame.crumbs.is_empty() %}
@@ -144,6 +173,7 @@
     <script src="/static/tasks.js" defer></script>
     <script src="/static/htmx.min.js" defer></script>
     <script src="/static/workspace.js" defer></script>
+    <script src="/static/navigation.js" defer></script>
   </body>
 </html>
 {% endif %}

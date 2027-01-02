@@ -111,10 +111,11 @@ impl Accounts {
     pub(crate) fn shared_groups(&self) -> Vec<&str> {
         let ids = self.groups.people().into_iter();
         let names = ids.filter_map(|id| self.groups.name(id));
-        names
-            .filter(|name| self.groups.person(name).is_some())
-            .filter(|name| self.users.person(name).is_none())
-            .collect()
+        names.filter(|name| self.shared_group(name)).collect()
+    }
+
+    pub(crate) fn shared_group(&self, name: &str) -> bool {
+        self.groups.person(name).is_some() && self.users.person(name).is_none()
     }
 
     pub(crate) fn describe(&self, found: &Permissions) -> String {

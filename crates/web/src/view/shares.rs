@@ -8,8 +8,7 @@ use super::attention::{Problem, Trouble};
 use super::dataset::Tab;
 use super::nav::{Branch, State, nav};
 use super::{Frame, Step, href, notice, page, unreadable};
-use crate::workflow::accounts::access_name;
-use zino_core::accounts::Names;
+use crate::workflow::accounts::{Accounts, access_name};
 use zino_core::acl::{Acl, Permissions, bits};
 use zino_core::change::Owner;
 use zino_core::discovery::Discovery;
@@ -322,38 +321,56 @@ impl Table {
 /// Who may use the files of a filesystem, as its top directory says.
 pub(crate) struct PermissionRow {
     pub(super) who: String,
+    pub(super) link: Option<String>,
     pub(super) access: String,
     pub(super) limited: bool,
 }
 
 /// In the order in which the kernel asks.
-pub(crate) fn permissions(
-    found: &Permissions,
-    users: &Names,
-    groups: &Names,
-) -> Vec<PermissionRow> {
+pub(crate) fn permissions(found: &Permissions, accounts: &Accounts) -> Vec<PermissionRow> {
+    let Accounts { users, groups } = accounts;
     let Owner { uid, gid, mode } = found.owner;
     let plain = Acl {
         group: bits(mode, 3),
         ..Acl::default()
     };
     let acl = found.acl.as_ref().unwrap_or(&plain);
-    let row = |who, bits| PermissionRow {
-        who,
-        access: access_name(bits),
-        limited: false,
+    let row = |who, link, bits, masked| {
+        let effective = if masked { acl.effective(bits) } else { bits };
+        PermissionRow {
+            who,
+            link,
+            access: access_name(effective),
+            limited: effective != bits,
+        }
     };
-    let masked = |who, bits| PermissionRow {
-        limited: acl.effective(bits) != bits,
-        ..row(who, acl.effective(bits))
+    let user = |id| {
+        users
+            .name(id)
+            .filter(|name| users.person(name) == Some(id))
+            .map(|name| href("/accounts#account:", name))
     };
-    let user = |(id, bits): (&u32, &u8)| masked(users.label(*id), *bits);
-    let group = |(id, bits): (&u32, &u8)| masked(format!("Group {}", groups.label(*id)), *bits);
-    let mut rows = vec![row(format!("Owner {}", users.label(uid)), bits(mode, 6))];
-    rows.extend(acl.users.iter().map(user));
-    rows.push(masked(format!("Group {}", groups.label(gid)), acl.group));
-    rows.extend(acl.groups.iter().map(group));
-    rows.push(row("Everyone else".into(), bits(mode, 0)));
+    let group = |id, bits| {
+        let link = groups
+            .name(id)
+            .filter(|name| accounts.shared_group(name))
+            .map(|name| href("/accounts#group:", name));
+        row(format!("Group {}", groups.label(id)), link, bits, true)
+    };
+    let mut rows = vec![row(
+        format!("Owner {}", users.label(uid)),
+        user(uid),
+        bits(mode, 6),
+        false,
+    )];
+    rows.extend(
+        acl.users
+            .iter()
+            .map(|(&id, &bits)| row(users.label(id), user(id), bits, true)),
+    );
+    rows.push(group(gid, acl.group));
+    rows.extend(acl.groups.iter().map(|(&id, &bits)| group(id, bits)));
+    rows.push(row("Everyone else".into(), None, bits(mode, 0), false));
     rows
 }
 

@@ -32,6 +32,26 @@ fn chosen<'a>(form: &'a str, field: &str) -> Option<&'a str> {
 }
 
 #[tokio::test]
+async fn directory_links_only_name_listed_people_and_shared_groups() {
+    let site = Site::open().await;
+    let top = Permissions::granting(
+        Owner {
+            uid: 1000,
+            gid: 1100,
+            mode: 0o750,
+        },
+        [(4711, 5)].into(),
+        [(0, 5)].into(),
+    );
+    site.nas.set_top("demo-media/library", top);
+    let (_, page) = site.get("/datasets/demo-media/library?tab=sharing").await;
+    assert!(page.contains(r#"href="/accounts#account:alex""#));
+    assert!(page.contains(r#"href="/accounts#group:family""#));
+    assert!(page.contains("4711"));
+    assert_eq!(page.matches("/accounts#").count(), 2);
+}
+
+#[tokio::test]
 async fn accounts_and_groups_get_access_of_their_own() {
     let site = Site::open().await;
     let form = site.permissions_form().await;

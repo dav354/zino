@@ -104,7 +104,8 @@ test("a field goes back, stays or is refused, and nothing moves", async ({
   // Unchanged, it closes when the focus leaves it; changed, it waits.
   await link.press("Enter");
   await expect(field(page, name)).toBeFocused();
-  await page.getByRole("searchbox").focus();
+  const search = page.getByRole("searchbox", { name: "Search", exact: true });
+  await search.focus();
   await expect(field(page, name)).toHaveCount(0);
   // A double click on the row opens it too, and inside the field it keeps what was typed.
   const row = page.locator(
@@ -117,7 +118,7 @@ test("a field goes back, stays or is refused, and nothing moves", async ({
   await expect(field(page, name)).toHaveValue("many");
   await row.locator("td").first().dblclick();
   await expect(field(page, name)).toHaveValue("many");
-  await page.getByRole("searchbox").focus();
+  await search.focus();
   await expect(field(page, name)).toHaveValue("many");
   await field(page, name).press("Enter");
   const error = cell(page, name).getByRole("alert");

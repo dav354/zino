@@ -829,6 +829,92 @@ details legend {
   border-bottom-color: var(--text);
 }
 
+/* Resource navigation */
+#tree-toggle,
+.path button {
+  border: none;
+  padding: 0 0.25rem;
+  background: transparent;
+  color: inherit;
+}
+.path li {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+.path a {
+  overflow-wrap: anywhere;
+}
+.path button {
+  height: 24px;
+  min-width: 24px;
+  justify-content: center;
+}
+#tree-toggle:hover,
+.path button:hover,
+.path button[aria-expanded="true"] {
+  background: var(--selected);
+  color: var(--text);
+}
+#find-resource {
+  width: min(17rem, 38vw);
+  min-width: 6rem;
+  margin-left: auto;
+}
+#find-resource:not([hidden]) ~ .menu {
+  margin-left: 0;
+}
+#tree-filter {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.25rem 0.5rem;
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--raised);
+}
+#tree-filter input {
+  width: 100%;
+  min-width: 0;
+}
+#tree-filter output {
+  white-space: nowrap;
+  color: var(--muted);
+}
+#destinations {
+  display: flex;
+  flex-direction: column;
+  width: min(28rem, calc(100vw - 0.5rem));
+  min-width: 0;
+  max-height: min(65dvh, 30rem);
+}
+#destinations div {
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+#destinations a,
+#destinations button {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+#destinations input {
+  margin: 0.25rem;
+  flex: none;
+}
+#destinations button {
+  border-top: 1px solid var(--border);
+  flex: none;
+}
+#destinations p {
+  margin: 0.25rem 0.75rem;
+  color: var(--muted);
+}
+#destinations [aria-current="true"],
+tr:target td {
+  background: var(--selected);
+}
 /* Tree */
 #tree ul {
   margin: 0;
@@ -867,7 +953,8 @@ details legend {
 .node summary::before {
   margin: 0;
 }
-.node:has(> details:not([open])) + ul {
+#tree:not(.filtering) .node:has(> details:not([open])) + ul,
+#tree.filtering .node > details {
   display: none;
 }
 #tree .icon {

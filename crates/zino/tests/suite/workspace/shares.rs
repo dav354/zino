@@ -25,7 +25,7 @@ async fn shares_name_their_origin_access_and_state() {
                 .split(&format!(r#"data-section="shares{kind}""#))
                 .nth(1);
             let table = table.unwrap().split("</table>").next().unwrap();
-            table.split("<tr>").skip(2).map(cells).collect::<Vec<_>>()
+            table.split("<tr").skip(2).map(cells).collect::<Vec<_>>()
         })
         .collect();
     let row = |path: &str| rows.iter().find(|row| row[0] == path).unwrap();

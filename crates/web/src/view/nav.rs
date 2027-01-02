@@ -6,7 +6,7 @@ use super::icon::Icon;
 use super::{aria, href, icon, reading};
 use zino_core::change::in_subtree;
 use zino_core::dataset::DatasetKind;
-use zino_core::discovery::Discovery;
+use zino_core::discovery::{Discovery, Vdev};
 use zino_core::format::iec;
 
 /// A tree entry that renders its descendants inside itself.
@@ -42,6 +42,28 @@ pub(super) fn health(state: &str) -> &'static str {
         "OFFLINE" | "REMOVED" => "off",
         _ => "bad",
     }
+}
+
+/// Use the recorded name, not a new disk lookup for every page.
+pub(super) fn disk_links(found: &Discovery) -> Vec<(String, String)> {
+    fn collect(pool: &str, vdev: &Vdev, links: &mut Vec<(String, String)>) {
+        if vdev.vdev_type == "disk" {
+            links.push((
+                format!("{pool} · {}", vdev.name),
+                super::disk::disk_href(pool, vdev.guid),
+            ));
+        }
+        for child in vdev.vdevs.values() {
+            collect(pool, child, links);
+        }
+    }
+    let mut links = Vec::new();
+    if let Ok(topology) = &found.status {
+        for (pool, root) in &topology.pools {
+            collect(pool, root, &mut links);
+        }
+    }
+    links
 }
 
 /// Pools, then their child datasets in component order (not byte order).
