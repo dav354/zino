@@ -510,8 +510,9 @@ async fn run<R: Runner, V: Verifier>(
     let mut applied = workflow::apply(&plan, &app.runner, &session.socket, person, None).await;
     app.forget_schedules().await;
     let result = applied.result.as_ref();
-    let (state, note) = problem::outcome(result, Kind::Schedules, &plan.dataset, app.start());
-    operation.finish(state, note);
+    let (state, note, native) =
+        problem::outcome(result, Kind::Schedules, &plan.dataset, app.start());
+    operation.finish(state, note, native);
     let mut outcome = ask.outcome();
     outcome.step = Some(Stage::Result);
     match applied.result {
@@ -523,7 +524,7 @@ async fn run<R: Runner, V: Verifier>(
             });
             app.outcome(&session.visit, StatusCode::OK, outcome).await
         }
-        Err(Problem::Changed(None) | Problem::Helper(Reason::Stale)) => {
+        Err(Problem::Changed(None) | Problem::Helper(Reason::Stale, _)) => {
             ask.review(&again, Some(Problem::Changed(None))).await
         }
         Err(problem) => {

@@ -36,7 +36,7 @@ Use Rust and a small Cargo workspace. The following is the intended stack, not a
 | HTTP and async            | Axum (`axum`) on Tokio (`tokio`), REST for requests and SSE for one-way updates                           | No per-browser polling loop. Browser and API share the same read models and plan service; HTML forms need no JSON round trip.                                                                                                       |
 | Web UI                    | Askama (`askama`) for compile-time HTML templates, HTMX and small vanilla JS enhancements, custom CSS     | Embed HTML, icons, scripts and styles with `include_bytes!` or `rust-embed`. No CDN.                                                                                                                                                |
 | Native queries            | `tokio::process::Command`, Serde (`serde`) and `serde_json`                                               | Fixed executable and argument vector, typed JSON fixtures, no shell and initially no `libzfs` bindings.                                                                                                                             |
-| Application configuration | TOML, Rust types and `schemars` for JSON Schema                                                           | Generate one schema for server validation, local setup, static configurator and reference docs. Keep native NAS state out of it.                                                                                                    |
+| Application configuration | TOML and Rust types                                                                                       | Decide on a schema with the [configurator](docs/decisions/0059-setup-and-configurator.md). Keep native NAS state out of it.                                                                                                         |
 | Sessions and local login  | `tower-sessions`, PAM via a [minimal in-tree binding](docs/decisions/0014-pam-binding.md)                 | [Foreground login](docs/decisions/0013-foreground-login.md) accepts only the invoking account, the [installed service](docs/decisions/0049-service-account-and-grants.md) asks the helper. Session state is not a storage database. |
 | Single sign-on            | `openidconnect`, authorization code with PKCE                                                             | Map issuer and subject to identity, group claims to permissions. MFA belongs to the provider.                                                                                                                                       |
 | Transport and secrets     | `rustls` for TLS, `secrecy` for sensitive values, systemd credentials                                     | These do not replace trusted proxy checks, explicit redaction or a separate key recovery plan.                                                                                                                                      |
@@ -137,7 +137,7 @@ Exercise concurrency, full filesystem, unavailable remote, missing mount, lost p
 
 ## Decision index
 
-A missing number was merged into another record: 0020 into 0037, 0027 into 0045, 0028 and 0029 into 0022, 0035 into 0030, 0038 and 0040 into 0023. 0044 was never used. Git holds the old text.
+A missing number was merged into another record: 0020 into 0037, 0027 into 0045, 0028 and 0029 into 0022, 0035 into 0030, 0038 and 0040 into 0023, "Restart the host through the helper" (0054 on its branch, a number that now belongs to the notifications) into 0056. 0044 was never used. Git holds the old text.
 
 | ADR                                                            | Status   | Subject                                                 |
 | -------------------------------------------------------------- | -------- | ------------------------------------------------------- |
@@ -191,5 +191,6 @@ A missing number was merged into another record: 0020 into 0037, 0027 into 0045,
 | [0056](docs/decisions/0056-host-control-grants.md)             | Accepted | Grants for services, power, clock and name              |
 | [0057](docs/decisions/0057-foreground-socket.md)               | Accepted | Unix socket for a run by hand                           |
 | [0058](docs/decisions/0058-native-error-text.md)               | Accepted | Error text of failed commands                           |
-| [0059](docs/decisions/0059-setup-and-configurator.md)          | Accepted | One schema for setup and configurator                   |
+| [0059](docs/decisions/0059-setup-and-configurator.md)          | Accepted | Guide the setup with documentation and a list           |
 | [0060](docs/decisions/0060-automation-tokens.md)               | Accepted | Tokens of limited scope and the write API               |
+| [0061](docs/decisions/0061-remember-what-was-here.md)          | Accepted | Memory of pools and disks that were here                |

@@ -61,7 +61,8 @@
           {% if task.active %}<span class="muted"
             >rate <span data-field="rate">{{ task.rate }}</span>, time left
             <span data-field="remaining">{{ task.remaining }}</span></span
-          >{% endif %}
+          >{% endif %} {% if let Some(native) = task.native %} {% include
+          "native.html" %} {% endif %}
         </td>
         {% if panel.writes %}
         <td>

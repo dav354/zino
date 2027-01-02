@@ -133,7 +133,12 @@ impl State {
                 }
                 (name.to_owned(), record)
             })
-            .chain(self.drives.then(drives::status).into_iter().flatten())
+            .chain(
+                self.drives
+                    .then(|| drives::status(self.dead))
+                    .into_iter()
+                    .flatten(),
+            )
             .collect();
         document("zpool status", "pools", pools)
     }
@@ -230,6 +235,28 @@ pub(super) fn pool_list(drives: bool) -> Run {
 fn journal(lines: impl IntoIterator<Item = Value>) -> Run {
     let lines: Vec<_> = lines.into_iter().map(|line| line.to_string()).collect();
     success(lines.join("\n").into_bytes())
+}
+
+/// What the services of this NAS wrote, also about what is gone by now.
+pub(super) fn own_journal() -> Run {
+    let lines = [
+        "Started zino-helper.service - Zino helper, which checks passwords.",
+        "2026-12-29T22:00:00Z person=ada op=dataset.set dataset=demo-media/photos property=atime result=done",
+        "2026-12-29T22:00:05Z person=alex op=dataset.destroy target=demo-media/secret-plans\\x20b result=done",
+        "zino: --datasets demo-media/photos/raw cannot be read. Everything else is served, and this too once it is there.",
+        "zino: cannot listen on 192.168.7.20:8080: Address already in use",
+        "zino: /srv/kim/diary is not usable",
+        "zino: unknown option",
+        "",
+        "Usage: zino serve",
+        "       zino support",
+    ];
+    journal((1_798_000_000_u64..).zip(lines).map(|(time, message)| {
+        json!({
+            "__REALTIME_TIMESTAMP": (time * 1_000_000).to_string(),
+            "MESSAGE": message,
+        })
+    }))
 }
 
 pub(super) fn zed_history() -> Run {

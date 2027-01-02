@@ -14,6 +14,7 @@ use zino_core::change::{
 use zino_core::config::{Change, PersonFile};
 use zino_core::dataset::{Compare, Comparison, RestoreInput, RestorePlan, RestoreReview};
 use zino_core::maintenance::{Observed, Op};
+use zino_core::native::NativeText;
 use zino_core::parameter::change::ParameterPlan;
 use zino_core::reason::Reason;
 use zino_core::schedule::selftest::SelfTestPlan;
@@ -589,6 +590,9 @@ pub struct Response {
     pub reason: Option<Reason>,
     #[serde(default)]
     pub payload: Payload,
+    /// What the native command said that failed (ADR 0058).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub native: Option<NativeText>,
 }
 
 impl Response {
@@ -615,7 +619,13 @@ impl Response {
             read_only: false,
             reason,
             payload,
+            native: None,
         }
+    }
+
+    /// The same answer with the text of the command that failed.
+    pub(super) fn telling(self, native: Option<NativeText>) -> Self {
+        Self { native, ..self }
     }
 }
 

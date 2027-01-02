@@ -33,7 +33,7 @@ mod socket;
 pub use reply::{Operation, Reply};
 
 pub use grants::{GrantError, Grants, Restore, resolve};
-pub use jobs::{FileCommand, Jobs, Mounted, Running, StopJob};
+pub use jobs::{FileCommand, FilesFailed, Jobs, Mounted, Running, StopJob};
 pub use lock::{WriteLock, Writing};
 pub use parameters::Places;
 pub use permissions::Before;
@@ -50,7 +50,7 @@ pub use protocol::{
 pub use settings::person_settings;
 pub use sign_in::Found;
 pub use socket::{
-    Listen, SOCKET_DIR, StartError, Unreachable, answer, bind, call, serve, socket_path,
+    Entry, Listen, SOCKET_DIR, StartError, Unreachable, answer, bind, call, serve, socket_path,
 };
 
 use std::future::Future;
@@ -67,6 +67,7 @@ use zino_core::acl::Permissions;
 use zino_core::change::Passphrase;
 use zino_core::config::PersonFile;
 use zino_core::dataset::{FileFacts, RestoreInput};
+use zino_core::native::Wrote;
 use zino_core::parameter::{self, ModuleFiles};
 use zino_core::query::{self, Query, Run, Runner};
 use zino_core::reason::Reason;
@@ -74,7 +75,7 @@ use zino_core::schedule::selftest::{self, UnitFile};
 use zino_core::schedule::{self, snapshots, timer};
 use zino_core::share::{self, Files, NfsServer};
 use zino_core::zpool::ReadError;
-use zino_system::host::{self, OpenZfs};
+use zino_system::host::{self, Native, OpenZfs, Secret};
 use zino_system::metrics::Device;
 use zino_system::own::TimerFiles;
 use zino_system::pam::LoginError;
@@ -83,15 +84,15 @@ use zino_system::pam::LoginError;
 pub trait Root: Send + Sync + 'static {
     fn status(&self) -> impl Future<Output = Run> + Send;
     /// A native write under the write lock. It runs to completion even if the
-    /// helper goes away, and reports only success (ADR 0030).
-    fn zpool(&self, args: Vec<String>, lock: &Writing) -> impl Future<Output = bool> + Send;
-    /// Like [`Self::zpool`], with an optional passphrase on standard input.
+    /// helper goes away (ADR 0030).
+    fn zpool(&self, args: Vec<String>, lock: &Writing) -> impl Future<Output = Wrote> + Send;
+    /// Like [`Self::zpool`], for commands of which some read a passphrase.
     fn zfs(
         &self,
         args: Vec<String>,
-        secret: Option<&Passphrase>,
+        secret: Secret<'_, Passphrase>,
         lock: &Writing,
-    ) -> impl Future<Output = bool> + Send;
+    ) -> impl Future<Output = Wrote> + Send;
     /// One of the fixed read queries, as root.
     fn read(&self, query: Query) -> impl Future<Output = Run> + Send;
     /// Check a restore source and its target directory, which `peer`, if any, must be able to write.
@@ -127,17 +128,17 @@ pub trait Root: Send + Sync + 'static {
         _command: FileCommand,
         _source: &Mounted,
         _job: &Running,
-    ) -> impl Future<Output = Result<(), Reason>> + Send {
-        std::future::ready(Err(Reason::CommandFailed))
+    ) -> impl Future<Output = Result<(), FilesFailed>> + Send {
+        std::future::ready(Err(Reason::CommandFailed.into()))
     }
     /// The files that define shares, and what the servers offer.
     fn share_files(&self) -> impl Future<Output = Files> + Send;
     /// Replace Zino's exports, or remove the file.
     fn replace_exports(&self, text: Option<String>) -> impl Future<Output = bool> + Send;
     /// Let the NFS server load every file with exports.
-    fn load_exports(&self, lock: &Writing) -> impl Future<Output = bool> + Send;
+    fn load_exports(&self, lock: &Writing) -> impl Future<Output = Wrote> + Send;
     /// Restart the NFS server.
-    fn restart_nfs(&self, lock: &Writing) -> impl Future<Output = bool> + Send;
+    fn restart_nfs(&self, lock: &Writing) -> impl Future<Output = Wrote> + Send;
     /// The running NFS server and its clients.
     fn nfs_server(&self) -> impl Future<Output = Result<NfsServer, ReadError>> + Send;
     /// Replace Zino's settings of the NFS server, or remove the file.
@@ -151,21 +152,21 @@ pub trait Root: Send + Sync + 'static {
         &self,
         closing: Vec<String>,
         lock: &Writing,
-    ) -> impl Future<Output = bool> + Send;
+    ) -> impl Future<Output = Wrote> + Send;
     /// Run `smbpasswd`, with a password for its standard input if it asks for one.
     fn smbpasswd(
         &self,
         args: Vec<String>,
-        secret: Option<&Passphrase>,
+        secret: Secret<'_, Passphrase>,
         lock: &Writing,
-    ) -> impl Future<Output = bool> + Send;
+    ) -> impl Future<Output = Wrote> + Send;
     /// Run one of the native commands for accounts and groups.
     fn change_people(
         &self,
         program: &'static str,
         args: Vec<String>,
         lock: &Writing,
-    ) -> impl Future<Output = bool> + Send;
+    ) -> impl Future<Output = Wrote> + Send;
     /// The files that schedule maintenance.
     fn schedule_files(&self) -> impl Future<Output = schedule::Files> + Send {
         std::future::ready(schedule::Files::new())
@@ -199,8 +200,8 @@ pub trait Root: Send + Sync + 'static {
         Err(io::ErrorKind::NotFound.into())
     }
     /// Switch a timer on or off with `systemctl`, or let systemd read its files again.
-    fn systemctl(&self, _args: Vec<String>, _lock: &Writing) -> impl Future<Output = bool> + Send {
-        std::future::ready(false)
+    fn systemctl(&self, _args: Vec<String>, _lock: &Writing) -> impl Future<Output = Wrote> + Send {
+        std::future::ready(Err(None))
     }
     /// The directories of the running module and of Zino's file with parameters.
     fn module_places(&self) -> Result<Places, Reason> {
@@ -278,18 +279,39 @@ impl Publication {
 /// Fixed absolute paths, a cleared environment and the usual limits.
 pub struct System;
 
+/// Run a native write. Each caller says whether the command reads a secret (ADR 0058).
+async fn write(
+    program: &str,
+    args: Vec<String>,
+    secret: Secret<'_, [u8]>,
+    lock: &Writing,
+) -> Wrote {
+    host::write(Native {
+        program: Path::new(program),
+        args,
+        secret,
+        runtime: Path::new(SOCKET_DIR),
+        lock: lock.as_fd(),
+    })
+    .await
+}
+
 impl Root for System {
     async fn status(&self) -> Run {
         OpenZfs.run(Query::TaskStatus).await
     }
 
-    async fn zpool(&self, args: Vec<String>, lock: &Writing) -> bool {
-        host::write(Path::new(query::ZPOOL), &args, None, lock.as_fd()).await
+    async fn zpool(&self, args: Vec<String>, lock: &Writing) -> Wrote {
+        write(query::ZPOOL, args, Secret::Nothing, lock).await
     }
 
-    async fn zfs(&self, args: Vec<String>, secret: Option<&Passphrase>, lock: &Writing) -> bool {
-        let secret = secret.map(Passphrase::bytes);
-        host::write(Path::new(query::ZFS), &args, secret, lock.as_fd()).await
+    async fn zfs(
+        &self,
+        args: Vec<String>,
+        secret: Secret<'_, Passphrase>,
+        lock: &Writing,
+    ) -> Wrote {
+        write(query::ZFS, args, secret.map(Passphrase::bytes), lock).await
     }
 
     async fn read(&self, query: Query) -> Run {
@@ -338,7 +360,7 @@ impl Root for System {
         command: FileCommand,
         source: &Mounted,
         job: &Running,
-    ) -> Result<(), Reason> {
+    ) -> Result<(), FilesFailed> {
         jobs::run(command, source, job).await
     }
 
@@ -350,9 +372,8 @@ impl Root for System {
         replace(share::OWN_EXPORTS, text).await
     }
 
-    async fn load_exports(&self, lock: &Writing) -> bool {
-        let args = ["-ra".to_owned()];
-        host::write(Path::new(query::EXPORTFS), &args, None, lock.as_fd()).await
+    async fn load_exports(&self, lock: &Writing) -> Wrote {
+        write(query::EXPORTFS, vec!["-ra".into()], Secret::Nothing, lock).await
     }
 
     async fn schedule_files(&self) -> schedule::Files {
@@ -383,11 +404,11 @@ impl Root for System {
         TimerFiles::open(Path::new(timer::DIRECTORY), 0)
     }
 
-    async fn systemctl(&self, args: Vec<String>, lock: &Writing) -> bool {
-        host::write(Path::new(query::SYSTEMCTL), &args, None, lock.as_fd()).await
+    async fn systemctl(&self, args: Vec<String>, lock: &Writing) -> Wrote {
+        write(query::SYSTEMCTL, args, Secret::Nothing, lock).await
     }
 
-    async fn restart_nfs(&self, lock: &Writing) -> bool {
+    async fn restart_nfs(&self, lock: &Writing) -> Wrote {
         let args = share::NfsRestart::ARGS.map(str::to_owned);
         self.systemctl(args.to_vec(), lock).await
     }
@@ -409,18 +430,14 @@ impl Root for System {
         replace(share::OWN_SHARES, text).await
     }
 
-    async fn load_shares(&self, closing: Vec<String>, lock: &Writing) -> bool {
+    async fn load_shares(&self, closing: Vec<String>, lock: &Writing) -> Wrote {
         let control = async |args: &[&str]| {
-            let args: Vec<_> = ["smbd"]
-                .iter()
-                .chain(args)
-                .map(|a| (*a).to_owned())
-                .collect();
-            host::write(Path::new(query::SMBCONTROL), &args, None, lock.as_fd()).await
+            let args = ["smbd"].iter().chain(args).map(|a| (*a).to_owned());
+            write(query::SMBCONTROL, args.collect(), Secret::Nothing, lock).await
         };
         let mut done = control(&["reload-config"]).await;
         for share in &closing {
-            done &= control(&["close-share", share]).await;
+            done = done.and(control(&["close-share", share]).await);
         }
         done
     }
@@ -428,12 +445,15 @@ impl Root for System {
     async fn smbpasswd(
         &self,
         args: Vec<String>,
-        secret: Option<&Passphrase>,
+        secret: Secret<'_, Passphrase>,
         lock: &Writing,
-    ) -> bool {
-        let lines = secret.map(Passphrase::twice);
-        let secret = lines.as_ref().map(|lines| lines.0.as_slice());
-        host::write(Path::new(query::SMBPASSWD), &args, secret, lock.as_fd()).await
+    ) -> Wrote {
+        let lines = secret.given().map(Passphrase::twice);
+        let secret = match &lines {
+            Some(lines) => Secret::Given(lines.0.as_slice()),
+            None => secret.map(Passphrase::bytes),
+        };
+        write(query::SMBPASSWD, args, secret, lock).await
     }
 
     async fn change_people(
@@ -441,8 +461,8 @@ impl Root for System {
         program: &'static str,
         args: Vec<String>,
         lock: &Writing,
-    ) -> bool {
-        host::write(Path::new(program), &args, None, lock.as_fd()).await
+    ) -> Wrote {
+        write(program, args, Secret::Nothing, lock).await
     }
 
     fn module_places(&self) -> Result<Places, Reason> {

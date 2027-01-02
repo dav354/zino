@@ -9,7 +9,7 @@ The list of what needs attention says what is wrong now, not since when. The his
 ## What Changes
 
 - **A look every five minutes**, also with no page open.
-- **Begin and end** of everything that needs attention, as entries in the system journal.
+- **Begin and end** of everything that needs attention, as entries in the system journal, also while its warning is muted.
 - **Every change through Zino** with person, object and result.
 - **One history** for all of it, in the task panel and on its page, with a filter for problems, changes and native work.
 
@@ -27,4 +27,4 @@ Not in this change: notifications, a search in the text and entries of a run by 
 
 ## Impact
 
-A background task in `serve`, structured entries from both processes and one more journal query. No new dependency. See the [tasks](tasks.md).
+A background task in `serve`, structured entries from both processes and one more journal query. No new dependency. See the [design](design.md) and the [tasks](tasks.md).

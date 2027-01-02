@@ -24,6 +24,7 @@ One pull request per section.
 
 ## 4. Snapshots
 
+- [ ] 4.0 Measure a guest with 150 datasets and 10,000 snapshots: which readings and writes reach the 4 MiB limit, and how long pages take. Decide between scoped readings and a larger limit, because a policy can create that many ([open decision](../../../ROADMAP.md#open-decisions)).
 - [x] 4.1 Read the calls with names in sanoid's source. Settle which names a policy allows, and what a child with another name does that somebody creates later.
 - [x] 4.2 Measure whether `sanoid --readonly` works for an account without rights, and what sanoid does after a rename or with another pool of the same name.
 - [x] 4.3 Write, check and replace the configuration, units and timer. Name sanoid as `Suggests`: a recommended package could leave together with Zino through `apt autoremove`.

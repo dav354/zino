@@ -10,6 +10,8 @@ const nasURL = `http://127.0.0.1:${port}`;
 const drivesPort = Number(port) + 1000;
 // A third one signs in like the installed service, for roles.spec.js.
 const servicePort = Number(port) + 2000;
+// A fourth one misses two pools, for missing.spec.js.
+const missingPort = Number(port) + 3000;
 const nas = (port, more = "") => ({
   command: `../../target/debug/examples/nas ${port} ${more}`,
   url: `http://127.0.0.1:${port}/login`,
@@ -30,7 +32,12 @@ module.exports = defineConfig({
   globalSetup: guest ? undefined : "./sign-in.js",
   webServer: guest
     ? undefined
-    : [nas(port), nas(drivesPort, "drives"), nas(servicePort, "service")],
+    : [
+        nas(port),
+        nas(drivesPort, "drives"),
+        nas(servicePort, "service"),
+        nas(missingPort, "missing"),
+      ],
   reporter: "line",
   workers: 1,
   timeout: 60_000,

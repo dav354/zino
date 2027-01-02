@@ -102,8 +102,28 @@ async fn only_the_running_job_itself_can_be_stopped() {
     assert_eq!(jobs.stop(&stop(id, "7")), Ok(()));
     let long = Duration::from_secs(5);
     assert!(tokio::time::timeout(long, running.stop()).await.is_ok());
-    running.end(JobResult::Stopped);
+    running.end(JobResult::Stopped, None);
     assert_eq!(jobs.stop(&stop(id, "7")), Err(Reason::Stale));
+}
+
+#[test]
+fn a_text_that_does_not_fit_the_record_is_left_out_of_it() {
+    let dir = Dir::new("text");
+    let said = NativeText::read(b"cannot open", false);
+    let (jobs, mut running) = begun(&dir);
+    running.end(JobResult::Failed(Reason::CopyFailed), said.clone());
+    assert_eq!(jobs.last().unwrap().native, said);
+
+    let dir = Dir::new("long-text");
+    let (jobs, mut running) = begun(&dir);
+    let long = NativeText {
+        lines: vec!["x".repeat(RECORD)],
+        cut: true,
+    };
+    running.end(JobResult::Failed(Reason::CopyFailed), Some(long));
+    let job = jobs.last().unwrap();
+    assert_eq!(job.result, Some(JobResult::Failed(Reason::CopyFailed)));
+    assert_eq!(job.native, None);
 }
 
 #[test]
@@ -147,7 +167,14 @@ fn how_a_command_ended_decides_the_reason() {
         (&compare, Some(0), true, Err(Reason::CopyDiffers)),
         (&compare, None, false, Err(Reason::CopyFailed)),
     ] {
-        let found = outcome(command, &Ended { code, output });
+        let found = outcome(
+            command,
+            &Ended {
+                code,
+                output,
+                errors: None,
+            },
+        );
         assert_eq!(found, expected, "{command:?} {code:?} {output}");
     }
 }

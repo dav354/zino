@@ -38,7 +38,7 @@ impl Change for Plan {
         match maintenance::observe(status.capture(), &self.pool) {
             Ok(Some(now)) if now == self.expect => Ok(()),
             Ok(Some(now)) => Err((Problem::Changed(None), Some(Some(now)))),
-            Ok(None) => Err((Problem::Helper(Reason::UnknownPool), None)),
+            Ok(None) => Err((Problem::Helper(Reason::UnknownPool, None), None)),
             Err(error) => Err((
                 Problem::Planning(refuse(
                     Refused::ReadFailed,

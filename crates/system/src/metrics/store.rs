@@ -1,51 +1,32 @@
 //! The file that keeps the history of an installed service (ADR 0037).
 
-use std::fs::{self, File};
-use std::io::{self, Read, Write};
+use std::io;
 use std::path::Path;
 
 use super::history::{History, Saved};
+use crate::kept;
 
 /// Twice the size of a full history with long numbers.
 const MAX_FILE: u64 = 32 << 20;
 
 /// `None` without a file.
 pub(super) fn load(path: &Path) -> io::Result<Option<History>> {
-    let file = match File::open(path) {
-        Ok(file) => file,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(error),
+    let Some(text) = kept::load(path, MAX_FILE)? else {
+        return Ok(None);
     };
-    let mut text = Vec::new();
-    file.take(MAX_FILE + 1).read_to_end(&mut text)?;
-    if text.len() as u64 > MAX_FILE {
-        return Err(io::Error::other("the file is too large"));
-    }
     let saved: Saved = serde_json::from_slice(&text)?;
     let foreign = || io::Error::other("another version wrote the file");
     History::restored(saved).ok_or_else(foreign).map(Some)
 }
 
-/// Replace the file at once, so that a crash leaves the former or the new one.
 pub(super) fn save(path: &Path, saved: &Saved) -> io::Result<()> {
-    let new = path.with_extension("new");
-    let written = write(&new, saved).and_then(|()| fs::rename(&new, path));
-    if written.is_err() {
-        // On a full disk its beginning would only take more space.
-        let _ = fs::remove_file(&new);
-    }
-    written
-}
-
-fn write(path: &Path, saved: &Saved) -> io::Result<()> {
-    let text = serde_json::to_vec(saved)?;
-    let mut file = File::create(path)?;
-    file.write_all(&text)?;
-    file.sync_all()
+    kept::save(path, &serde_json::to_vec(saved)?)
 }
 
 #[cfg(test)]
 mod tests {
+    use std::fs::{self, File};
+
     use super::super::history::Range;
     use super::*;
 

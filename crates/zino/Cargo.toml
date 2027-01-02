@@ -11,6 +11,7 @@ repository.workspace = true
 workspace = true
 
 [dependencies]
+futures-util.workspace = true
 zino-core.workspace = true
 zino-helper.workspace = true
 zino-system.workspace = true
@@ -19,7 +20,6 @@ tokio.workspace = true
 
 [dev-dependencies]
 axum.workspace = true
-futures-util.workspace = true
 http-body-util = "0.1"
 rustix.workspace = true
 serde_json.workspace = true

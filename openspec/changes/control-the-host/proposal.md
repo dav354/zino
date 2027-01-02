@@ -4,17 +4,17 @@
 
 ## Why
 
-Restarting Samba, reading why a share failed or shutting the host down needs a shell today.
+Restarting Samba, reading why a share failed or shutting the host down needs a shell today. "What happens if I restart?" has no answer, and a restart is when a NAS most often comes back with less than before.
 
 ## What Changes
 
 - **Services** for storage and sharing on the Host page: state, start, stop, restart, reload and their log.
-- **Power**: restart and shut down, with what is running at that moment.
+- **Power**: restart and shut down after a [review](design.md) of what ends and what will not come back by itself. The review needs no grant.
 - **Clock**: time zone and synchronization, with a warning if the clock is not in step.
 - **Host name** with what depends on it.
 - **Network** as it is: addresses, speed, gateway, name servers and the program that configures them.
 
-Not in this change: changes to the network, firewall, packages, kernel, hardware sensors and services outside the list.
+Not in this change: changes to the network, firewall, packages, kernel, hardware sensors, services outside the list, a scheduled restart, repair of what the review finds and a comparison after the start. A [missing pool](../track-problems/proposal.md) shows on the dashboard by itself.
 
 ## Capabilities
 
@@ -28,4 +28,4 @@ Not in this change: changes to the network, firewall, packages, kernel, hardware
 
 ## Impact
 
-Four helper options and four small operations with fixed commands. See the [tasks](tasks.md).
+Four helper options and four small operations with fixed commands, and new readings of units, kernels and modules. See the [tasks](tasks.md).

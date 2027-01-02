@@ -11,6 +11,7 @@ use zino_core::accounts::{Person, valid_account_name};
 use zino_core::config::PersonFile;
 use zino_core::dataset::compare::MAX_DIFF_REPLY;
 use zino_core::maintenance::Observed;
+use zino_core::native::NativeText;
 use zino_core::smart::Smart;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -19,6 +20,8 @@ pub struct Reply<T> {
     pub result: Result<(), Reason>,
     /// A failed command may still have a useful reading.
     pub evidence: T,
+    /// What that command said.
+    pub native: Option<NativeText>,
 }
 
 pub trait Operation: Serialize {
@@ -35,7 +38,13 @@ pub trait Operation: Serialize {
 
 impl Response {
     pub(super) fn check<T: Operation>(self, request: &T) -> Option<Reply<T::Evidence>> {
+        // Only a command that failed says something.
+        let native = self.native.clone();
+        if native.is_some() && self.ok() {
+            return None;
+        }
         Some(Reply {
+            native,
             read_only: self.read_only,
             result: self.reason.map_or(Ok(()), Err),
             evidence: request.evidence(self)?,
@@ -297,6 +306,7 @@ mod tests {
                 changed: 0,
                 failed: 0,
                 result: None,
+                native: None,
                 ended_at: None,
             }))
         };

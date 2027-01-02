@@ -13,6 +13,7 @@ use super::{Control, Moment, page, unreadable};
 use crate::messages::describe;
 use zino_core::format::{ago, duration, iec, plural, unix};
 use zino_core::maintenance::Op;
+use zino_core::native::NativeText;
 use zino_core::task::{self, Entry, Kind, Operation, Origin, State, Task};
 use zino_core::zpool::ReadError;
 
@@ -84,6 +85,7 @@ pub(super) struct TaskRow {
     pub(super) target: String,
     pub(super) kind: String,
     pub(super) progress: String,
+    pub(super) native: Option<NativeText>,
     /// When finished work ended.
     pub(super) ended: Option<Moment>,
     ended_at: Option<u64>,
@@ -164,6 +166,7 @@ impl TaskRow {
             target: task.pool.clone(),
             kind: kind_name(task.kind).into(),
             progress,
+            native: None,
             ended: task.ended_at.map(Moment::from),
             ended_at: task.ended_at,
             took,
@@ -251,6 +254,7 @@ impl From<&Operation> for TaskRow {
             target: operation.target.clone(),
             kind: brief(&operation.label, &operation.target),
             progress: operation.note.clone(),
+            native: operation.native.clone(),
             ended: None,
             ended_at: None,
             took: String::new(),
@@ -491,6 +495,7 @@ mod tests {
             starts: None,
             outcome: task::Outcome::Running,
             note: String::new(),
+            native: None,
             started_at: None,
             ended_at: None,
         };

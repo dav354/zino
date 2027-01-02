@@ -463,7 +463,7 @@ async fn a_refused_export_brings_the_former_file_back() {
         &[][..],
         &[(EXPORTS, "/opt *(ro)\n"), (OWN_EXPORTS, own.as_str())],
     ] {
-        let root = host(files);
+        let root = host(files).saying("nothing failed");
         let (text, active) = {
             let mut exports = root.exports.lock().unwrap();
             exports.skips.push("unknown.lan".into());
@@ -477,6 +477,8 @@ async fn a_refused_export_brings_the_former_file_back() {
         assert_eq!(answer.reason, Some(Reason::ExportRefused));
         let refused = vec!["/mnt/media for unknown.lan".into()];
         assert_eq!(answer.payload, Payload::Refused(refused));
+        // `exportfs` skips a host without an error, and only failed commands are quoted.
+        assert_eq!(answer.native, None);
         assert_eq!(ran(&root), ["replace", "load", "replace", "load"]);
         let exports = root.exports.lock().unwrap();
         assert_eq!(exports.own(), text.as_deref());
@@ -561,7 +563,7 @@ async fn a_command_that_hangs_does_not_keep_the_helper() {
 #[tokio::test]
 async fn a_failed_way_back_is_never_called_restored() {
     let own = write_exports(&[export(MEDIA, "10.20.0.0/24", true)]);
-    let root = host(&[(OWN_EXPORTS, &own)]);
+    let root = host(&[(OWN_EXPORTS, &own)]).saying("exportfs: no");
     {
         let mut exports = root.exports.lock().unwrap();
         exports.skips.push("unknown.lan".into());
@@ -570,6 +572,7 @@ async fn a_failed_way_back_is_never_called_restored() {
     let wanted = plan(&root, &[(MEDIA, Some(export(MEDIA, "unknown.lan", true)))]);
     let answer = apply(&root, &wanted).await;
     assert_eq!(answer.reason, Some(Reason::SharesNotRestored));
+    assert_eq!(answer.native.unwrap().text(), "exportfs: no");
 
     // Nothing was written, so everything is as before.
     let root = host(&[(OWN_EXPORTS, &own)]);

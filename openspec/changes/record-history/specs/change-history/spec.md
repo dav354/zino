@@ -2,7 +2,7 @@
 
 ### Requirement: Begin and end of a problem
 
-While the service runs, Zino SHALL record in the system journal when something begins to need attention, when its severity changes and when it ends, whether or not a page is open.
+While the service runs, Zino SHALL record in the system journal when something begins to need attention, when its severity changes and when it ends, whether or not a page is open. A muted warning SHALL be recorded like any other.
 
 #### Scenario: Nobody watches
 
@@ -18,6 +18,11 @@ While the service runs, Zino SHALL record in the system journal when something b
 
 - **WHEN** a reading fails
 - **THEN** no problem that depends on it begins or ends
+
+#### Scenario: Muted warning
+
+- **WHEN** a problem begins or ends while its warning is [muted](../../../track-problems/specs/known-pools/spec.md)
+- **THEN** the history has the same entries as without that, although the dashboard keeps it out of its list
 
 #### Scenario: Sleeping disk
 

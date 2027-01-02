@@ -23,7 +23,9 @@ use super::{
 };
 use zino_core::change::{FileAction, Passphrase, Setting};
 use zino_core::dataset::DatasetName;
+use zino_core::native::Wrote;
 use zino_core::query::Query;
+use zino_system::host::Secret;
 
 /// What the dispatcher checks before an operation runs.
 pub(super) struct Needs<'a> {
@@ -100,10 +102,10 @@ impl<R: Root> Context<'_, R> {
     }
 
     /// Run one native write; without the write lock nothing runs.
-    pub(super) async fn zfs(&self, args: Vec<String>, secret: Option<&Passphrase>) -> bool {
+    pub(super) async fn zfs(&self, args: Vec<String>, secret: Secret<'_, Passphrase>) -> Wrote {
         match self.caller.writing {
             Some(lock) => self.root.zfs(args, secret, lock).await,
-            None => false,
+            None => Err(None),
         }
     }
 
@@ -266,13 +268,10 @@ pub(super) fn writable<'a>(datasets: Vec<&'a str>) -> Needs<'a> {
 }
 
 /// The result of one native write and the readback that confirms it.
-pub(super) fn written(success: bool, verified: bool) -> Response {
-    let reason = if !success {
-        Some(Reason::CommandFailed)
-    } else if !verified {
-        Some(Reason::Unverified)
-    } else {
-        None
-    };
-    Response::answer(reason, Payload::None)
+pub(super) fn written(wrote: Wrote, verified: bool) -> Response {
+    match wrote {
+        Err(native) => Response::refused(Reason::CommandFailed).telling(native),
+        Ok(()) if !verified => Response::refused(Reason::Unverified),
+        Ok(()) => Response::done(Payload::None),
+    }
 }

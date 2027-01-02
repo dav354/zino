@@ -6,6 +6,7 @@ use zino_core::dataset::valid_name;
 use zino_core::reason::Reason;
 use zino_helper as helper;
 use zino_system::accounts::{self, Entry};
+use zino_system::journal;
 
 use crate::options::HelperOptions;
 use crate::{runtime, stop};
@@ -145,9 +146,20 @@ pub(crate) fn run(options: &HelperOptions) -> ExitCode {
         }
         println!("Socket     {}", listen.socket.display());
         println!("Stop       Ctrl-C");
-        helper::serve(&helper::System, &listen, listener, stop(), |line| {
+        // By hand, journald could not tell an entry from one of another program.
+        let attributed = journal::attributed();
+        helper::serve(&helper::System, &listen, listener, stop(), |entry| {
+            if attributed && let Some(change) = &entry.change {
+                let mut fields = change.fields();
+                fields.push(("MESSAGE", entry.to_string()));
+                fields.push(("PRIORITY", "6".into()));
+                fields.push(("SYSLOG_IDENTIFIER", "zino".into()));
+                if journal::send(&fields).is_ok() {
+                    return;
+                }
+            }
             eprintln!(
-                "{} {line}",
+                "{} {entry}",
                 zino_core::format::rfc3339(std::time::SystemTime::now())
             );
         })

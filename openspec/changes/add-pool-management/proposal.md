@@ -15,6 +15,7 @@ Pools and disks are where a mistake costs the most. Operators need to create a p
 - Mount the datasets of a granted pool as a separate reviewed step after import, and choose a mountpoint when creating a pool.
 - Import and export granted pools, showing mounted datasets, shares, swap and other consumers first.
 - Replace, offline, online, attach and detach devices, add a VDEV and expand a RAIDZ VDEV; follow resilver and expansion in the task panel.
+- Write down the bay of a disk by hand, such as `3` or `top left`, as a user property of its VDEV. It shows on the pool page and in the review of a replacement, together with the [last known serial number](../track-problems/specs/disk-health/spec.md), because the operator has to pull the right disk.
 - Trial Ubuntu LTS in the VM matrix.
 - Not in this change: destroying pools, removing top-level VDEVs, special, log and cache VDEVs, wiping disks, enclosure maps and locate LEDs, feature upgrades and multi-user roles (0.5).
 

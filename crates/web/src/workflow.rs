@@ -26,6 +26,7 @@ use std::time::Duration;
 
 use crate::preview::Refusal;
 use zino_core::change::Passphrase;
+use zino_core::native::NativeText;
 use zino_core::query::Runner;
 use zino_core::reason::Reason;
 use zino_helper::{self as helper, Grant, Operation, Scope, Unreachable, Write};
@@ -116,8 +117,8 @@ pub(crate) enum Problem {
     Passphrase(PassphraseProblem),
     /// `serve`'s own fresh plan differs; `Some` if planning itself refused.
     Changed(Option<Refusal>),
-    /// The helper refused or reported a failure.
-    Helper(Reason),
+    /// The helper refused or reported a failure, with what the native command said.
+    Helper(Reason, Option<NativeText>),
     NotRunning,
     /// The helper did not answer in time; the change may have run.
     UnknownOutcome,
@@ -138,6 +139,15 @@ impl Problem {
             failed: steps[done],
             skipped: steps[done + 1..].to_vec(),
             cause: Box::new(self),
+        }
+    }
+
+    /// What the native command said that failed.
+    pub(crate) fn native(&self) -> Option<&NativeText> {
+        match self {
+            Self::Helper(_, native) => native.as_ref(),
+            Self::Partial { cause, .. } => cause.native(),
+            _ => None,
         }
     }
 
@@ -210,7 +220,10 @@ pub(crate) async fn apply<C: Change>(
         applied.result = match helper::call(socket, request).await {
             Ok(reply) => {
                 applied.evidence.push(reply.evidence);
-                reply.result.map_err(Problem::Helper)
+                let native = reply.native;
+                reply
+                    .result
+                    .map_err(|reason| Problem::Helper(reason, native))
             }
             Err(Unreachable::NotRunning) => Err(Problem::NotRunning),
             // The command may have run; never claim either way.

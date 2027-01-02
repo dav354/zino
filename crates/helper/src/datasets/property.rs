@@ -8,6 +8,7 @@ use zino_core::change::{PropertyChange, Setting, property_rows};
 use zino_core::dataset::{self, Settable};
 use zino_core::query::Query;
 use zino_core::zpool::ReadError;
+use zino_system::host::Secret;
 
 impl DatasetOperation for PropertyChange {
     fn needs(&self) -> Option<Needs<'_>> {
@@ -42,17 +43,18 @@ impl DatasetOperation for PropertyChange {
         if !self.changes() {
             return refuse(Reason::NotAllowed);
         }
-        let success = cx.zfs(self.args(), None).await;
+        let wrote = cx.zfs(self.args(), Secret::Nothing).await;
         let after = read(root, self.setting, &self.dataset)
             .await
             .ok()
             .and_then(|now| property_rows(&now, &self.dataset, self.setting));
         let reason = match &after {
-            _ if !success => Some(Reason::CommandFailed),
+            _ if wrote.is_err() => Some(Reason::CommandFailed),
             Some(rows) if self.verified(rows) => None,
             _ => Some(Reason::Unverified),
         };
         Response::answer(reason, after.map_or(Payload::None, Payload::Rows))
+            .telling(wrote.err().flatten())
     }
 }
 

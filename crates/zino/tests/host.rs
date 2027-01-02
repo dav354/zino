@@ -3,18 +3,19 @@
 //! A process shares every open descriptor, and so the lock, until it runs its program. Commands
 //! started here would block helpers under test elsewhere, so this needs a test binary of its own.
 
-use std::os::fd::AsFd;
+use std::os::fd::{AsFd, BorrowedFd};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use rustix::process::{Pid, Signal};
 
+use zino_core::native::{NativeText, Wrote};
 use zino_core::query::{Query, Run, observe_pools};
 use zino_core::reason::Reason;
 use zino_core::zpool::ReadError;
 use zino_helper::WriteLock;
-use zino_system::host::{run, write};
+use zino_system::host::{Native, Secret, run, write};
 
 // Only a part is used here; `suite` compiles it without this.
 #[allow(dead_code)]
@@ -417,12 +418,27 @@ async fn slow_write(dir: &Path) -> bool {
     let lock = WriteLock::beside(&dir.join("helper.sock"));
     let writing = lock.acquire().unwrap();
     let code = format!(
-        "{touch} {dir}/started; {sleep} 1; echo noise; echo noise >&2; {touch} {dir}/done",
+        "echo early >&2; echo $$ >{dir}/pid; {touch} {dir}/started; {sleep} 1; \
+         echo noise; echo noise >&2 && {touch} {dir}/done",
         touch = tool("touch"),
         sleep = tool("sleep"),
         dir = dir.display()
     );
-    write(&sh(), &["-c".into(), code], None, writing.as_fd()).await
+    shell(dir, &code, Secret::Nothing, writing.as_fd())
+        .await
+        .is_ok()
+}
+
+/// A native write that is a script, with its error text in `dir`.
+async fn shell(dir: &Path, code: &str, secret: Secret<'_, [u8]>, lock: BorrowedFd<'_>) -> Wrote {
+    write(Native {
+        program: &sh(),
+        args: vec!["-c".into(), code.into()],
+        secret,
+        runtime: dir,
+        lock,
+    })
+    .await
 }
 
 async fn appears(path: &Path) {
@@ -476,11 +492,21 @@ async fn a_write_outlives_its_helper_and_keeps_the_lock_until_it_ends() {
         assert!(!dir.join("done").exists(), "{signal:?}: still writing");
         let restarted = WriteLock::beside(&dir.join("helper.sock"));
         assert_eq!(restarted.acquire().err(), Some(Reason::Busy), "{signal:?}");
+        // The command still holds its file, which has no name.
+        let pid = std::fs::read_to_string(dir.join("pid")).unwrap();
+        let errors = std::fs::read_link(format!("/proc/{}/fd/2", pid.trim())).unwrap();
+        let errors = errors.to_string_lossy();
+        assert!(errors.starts_with(&*dir.to_string_lossy()), "{errors}");
+        assert!(errors.ends_with(" (deleted)"), "{errors}");
         appears(&dir.join("done")).await;
         assert!(
             released(&restarted).await,
             "{signal:?}: released at the end"
         );
+        let left = std::fs::read_dir(dir).unwrap();
+        let mut left: Vec<_> = left.map(|entry| entry.unwrap().file_name()).collect();
+        left.sort();
+        assert_eq!(left, ["done", "pid", "started", "write.lock"], "{signal:?}");
     }
 }
 
@@ -491,7 +517,10 @@ async fn writes_report_success_and_take_a_secret_on_standard_input() {
     let writing = lock.acquire().unwrap();
     assert_eq!(lock.acquire().err(), Some(Reason::Busy), "one at a time");
     let run = async |code: &str, secret: Option<&[u8]>| {
-        write(&sh(), &["-c".into(), code.into()], secret, writing.as_fd()).await
+        let secret = secret.map_or(Secret::Nothing, Secret::Given);
+        shell(&scratch.0, code, secret, writing.as_fd())
+            .await
+            .is_ok()
     };
     assert!(run("true", None).await);
     assert!(!run("exit 3", None).await);
@@ -510,12 +539,80 @@ async fn writes_report_success_and_take_a_secret_on_standard_input() {
     // Leaving the secret unread would fail the write or not, depending on who is faster.
     let read_first = format!("read -r line; {}", held(1));
     assert!(run(&read_first, Some(b"example words")).await);
-    let missing = write(Path::new("/nonexistent/zfs"), &[], None, writing.as_fd()).await;
-    assert!(!missing);
+    let missing = write(Native {
+        program: Path::new("/nonexistent/zfs"),
+        args: Vec::new(),
+        secret: Secret::Nothing,
+        runtime: &scratch.0,
+        lock: writing.as_fd(),
+    });
+    assert_eq!(missing.await, Err(None));
     drop(writing);
     assert!(released(&lock).await);
     let nowhere = WriteLock::beside(&scratch.0.join("missing/helper.sock"));
     assert_eq!(nowhere.acquire().err(), Some(Reason::LockFailed));
+}
+
+/// What a script that fails says, and whether it was cut.
+async fn said(code: &str, secret: Secret<'_, [u8]>) -> Option<NativeText> {
+    let scratch = common::helper::Scratch::new();
+    let lock = std::fs::File::open("/dev/null").unwrap();
+    let wrote = shell(&scratch.0, code, secret, lock.as_fd()).await;
+    let left = std::fs::read_dir(&scratch.0).unwrap().count();
+    assert_eq!(left, 0, "no file with a name");
+    wrote.unwrap_err()
+}
+
+#[tokio::test]
+async fn a_failed_write_says_why_as_plain_text() {
+    let code = r"echo out; printf 'cannot \033[31m<b>\a\nuse -r\n' >&2; exit 1";
+    let text = said(code, Secret::Nothing).await.unwrap();
+    assert_eq!(text.lines, ["cannot [31m<b>", "use -r"]);
+    assert!(!text.cut);
+    assert_eq!(said("exit 1", Secret::Nothing).await, None);
+    let killed = said("echo last >&2; kill -9 $$", Secret::Nothing).await;
+    assert_eq!(killed.unwrap().text(), "last");
+}
+
+#[tokio::test]
+async fn a_very_long_text_neither_stops_the_command_nor_the_helper() {
+    let code = format!(
+        "{} -c 10485760 /dev/zero | {} '\\0' x >&2; echo; echo the end >&2; exit 1",
+        tool("head"),
+        tool("tr"),
+    );
+    let text = said(&code, Secret::Nothing).await.unwrap();
+    assert!(text.cut && text.text().ends_with("xthe end"));
+    assert_eq!(text.text().len(), NativeText::MAX_BYTES - 1);
+    // Exactly the limit is not cut.
+    let code = format!(
+        "{} -c {} /dev/zero | {} '\\0' x >&2; exit 1",
+        tool("head"),
+        NativeText::MAX_BYTES,
+        tool("tr"),
+    );
+    let text = said(&code, Secret::Nothing).await.unwrap();
+    assert_eq!(
+        (text.text().len(), text.cut),
+        (NativeText::MAX_BYTES, false)
+    );
+}
+
+#[tokio::test]
+async fn a_command_that_reads_a_secret_says_nothing() {
+    let code = "read -r line; echo \"$line\" >&2; exit 1";
+    let given = said(code, Secret::Given(b"example words")).await;
+    assert_eq!(given, None);
+    assert_eq!(said("echo key >&2; exit 1", Secret::InFile).await, None);
+}
+
+#[tokio::test]
+async fn a_write_needs_no_place_for_its_text() {
+    let lock = std::fs::File::open("/dev/null").unwrap();
+    let nowhere = Path::new("/nonexistent");
+    let run = async |code| shell(nowhere, code, Secret::Nothing, lock.as_fd()).await;
+    assert_eq!(run("echo >&2").await, Ok(()));
+    assert_eq!(run("echo why >&2; exit 1").await, Err(None));
 }
 
 #[test]

@@ -5,6 +5,7 @@ use crate::{Reason, Response, Root, WithPassphrase};
 use zino_core::change::{Create, DEFAULT_VOLBLOCKSIZE, ENCRYPTION_FEATURE};
 use zino_core::dataset::{self, DatasetKind};
 use zino_core::query::Query;
+use zino_system::host::Secret;
 
 impl DatasetOperation for WithPassphrase<Create> {
     fn needs(&self) -> Option<Needs<'_>> {
@@ -72,8 +73,10 @@ impl DatasetOperation for WithPassphrase<Create> {
         if plan.encrypted && !cx.connected() {
             return refuse(Reason::NotAllowed);
         }
-        let success = cx.zfs(plan.args(), self.passphrase.as_ref()).await;
-        written(success, verified(root, plan).await)
+        let secret = self.passphrase.as_ref();
+        let secret = secret.map_or(Secret::Nothing, Secret::Given);
+        let wrote = cx.zfs(plan.args(), secret).await;
+        written(wrote, verified(root, plan).await)
     }
 }
 

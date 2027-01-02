@@ -5,6 +5,8 @@ The Playwright file with the same name drives the steps.
 
 import json
 import os
+import pwd
+import re
 import secrets
 import shutil
 import signal
@@ -15,6 +17,7 @@ from pathlib import Path
 
 from harness import (
     ACCOUNTS,
+    CLEAN,
     GRANT,
     MEDIA,
     POOLS,
@@ -58,6 +61,8 @@ HELD_SNAPSHOT = f"""\
 if [[ ${{1-}} == snapshot ]]; then
     echo $$ >{SLOW}/started
     until [[ -e {SLOW}/release ]]; do sleep 0.1; done
+    # Far more than a pipe holds. Without a reader it would end here.
+    for n in {{1..20000}}; do echo "held snapshot $n"; done >&2 || exit
 fi
 """
 # The helper learns that a key was loaded only after the harness replaced the grant.
@@ -305,6 +310,191 @@ class Datasets(Granted):
     def step_replace_root(self):
         run("zfs rename tank/media tank/moved")
         run("zfs create tank/media")
+
+
+# Bind the path of Zino's socket, as an account that wants to show a copied page.
+TAKE = "import socket,sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])"
+
+
+class Socket(Granted):
+    """`serve` by hand on its socket: real logins, the printed tunnel and a second account."""
+
+    KEYS = Path("/run/ssh")
+    CONFIG = KEYS / "config"
+
+    def prepare(self):
+        super().prepare()
+        fill_pool()
+
+    def step_scrub(self):
+        run("zpool scrub tank")
+
+    def step_scrub_stop(self):
+        run("zpool scrub -s tank")
+
+    def log_in(self):
+        """Without a runtime directory first, then through sshd."""
+        if self.web.parent.exists():
+            raise RuntimeError("alice has a runtime directory before her login")
+        self.absent = self.attempt("alice")
+        self.KEYS.mkdir(mode=0o755)
+        key, keys = self.KEYS / "key", self.KEYS / "authorized_keys"
+        run(f"ssh-keygen -q -t ed25519 -N '' -f {key}")
+        shutil.copy(key.with_suffix(".pub"), keys)
+        host = Path("/etc/ssh/ssh_host_ed25519_key.pub").read_text().strip()
+        (self.KEYS / "known_hosts").write_text(f"[127.0.0.1]:2222 {host}\n")
+        # The printed command names the host as it calls itself.
+        self.CONFIG.write_text(f"""\
+Host {output("hostname").strip()}
+    HostName 127.0.0.1
+    Port 2222
+    IdentityFile {key}
+    UserKnownHostsFile {self.KEYS}/known_hosts
+    StrictHostKeyChecking yes
+    BatchMode yes
+    ExitOnForwardFailure yes
+""")
+        run(
+            "/usr/sbin/sshd -f /dev/null -p 2222 -o ListenAddress=127.0.0.1 -o UsePAM=yes "
+            "-o AuthenticationMethods=publickey -o StrictModes=no "
+            f"-o AuthorizedKeysFile={keys} -o PidFile={self.KEYS}/pid"
+        )
+        # Whoever starts Zino is logged in meanwhile.
+        self.session = self.ssh(f"ssh alice@{output('hostname').strip()} cat")
+        wait_until("the runtime directory", self.web.parent.is_dir, delay=0.2)
+
+    def ssh(self, command):
+        """Run a command as printed, on what stands for the other computer."""
+        ssh, *rest = words(command)
+        return subprocess.Popen(
+            [ssh, "-F", str(self.CONFIG), *rest],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.DEVNULL,
+        )
+
+    def start(self):
+        super().start()
+        printed = re.search("^Connect +(ssh .*)$", self.SERVER_LOG.read_text(), re.M)
+        self.printed = printed[1]
+        self.tunnel = self.ssh(self.printed)
+        listening = "ss -ltnH 'sport = :8080'"
+        wait_until("the tunnel", lambda: "127.0.0.1" in output(listening), delay=0.2)
+
+    @property
+    def entrance(self):
+        return "TCP:127.0.0.1:8080"
+
+    def attempt(self, user, options=""):
+        """A start that has to fail by itself."""
+        command = as_user(user, f"timeout 10 {ZINO} serve {options}")
+        result = subprocess.run(
+            command, capture_output=True, text=True, check=False, env=CLEAN
+        )
+        return {
+            "exit": result.returncode,
+            "out": result.stdout,
+            "err": result.stderr,
+        }
+
+    def ask(self, user):
+        """The status and exit code of a request over the socket."""
+        command = f"curl -s -m 5 -o /dev/null -w %{{http_code}} --unix-socket {self.web} http://localhost/login"
+        command = words(command) if user == "root" else as_user(user, command)
+        result = subprocess.run(command, capture_output=True, text=True, check=False)
+        return [result.stdout, result.returncode]
+
+    def take(self, user):
+        command = [*as_user(user, "python3 -c"), TAKE, str(self.web)]
+        result = subprocess.run(command, capture_output=True, text=True, check=False)
+        return result.stderr.strip().split("\n")[-1]
+
+    def step_facts(self):
+        directory, web = self.web.parent.stat(), self.web.stat()
+        self.cli = {
+            "absent": self.absent,
+            "printed": self.printed,
+            "log": self.SERVER_LOG.read_text(),
+            "path": str(self.web),
+            "modes": [oct(directory.st_mode & 0o7777), oct(web.st_mode & 0o7777)],
+            "owners": [directory.st_uid == web.st_uid == pwd.getpwnam("alice").pw_uid],
+            "ports": output("ss -ltnpH").count('"zino"'),
+        }
+
+    def step_others(self):
+        """bob, first as the host is, then with every permission he could be given."""
+        closed = {user: self.ask(user) for user in ("alice", "root", "bob")}
+        self.web.parent.chmod(0o755)
+        self.web.chmod(0o666)
+        opened = {user: self.ask(user) for user in ("alice", "root", "bob")}
+        self.web.parent.chmod(0o700)
+        self.web.chmod(0o600)
+        self.cli = {
+            "closed": closed,
+            "opened": opened,
+            "bob": pwd.getpwnam("bob").pw_uid,
+            "log": self.SERVER_LOG.read_text(),
+        }
+
+    def step_second(self):
+        second = self.attempt("alice")
+        self.cli = {
+            "second": second,
+            "pid": self.server.pid,
+            "answer": self.ask("alice"),
+        }
+
+    def step_kill(self):
+        """The tunnel stays open and leads to the next `serve`."""
+        self.server.kill()
+        self.server.wait()
+        self.tracer.wait()
+        left = self.web.is_socket()
+        refused = self.ask("alice")
+        self.start_server()
+        self.cli = {"left": left, "refused": refused, "answer": self.ask("alice")}
+
+    def step_unsafe(self):
+        """Stopped, nobody else can take the path, and nothing foreign there is replaced."""
+        self.stop_server()
+        gone = not self.web.exists()
+        taken = self.take("bob")
+        self.take("root")
+        foreign = self.attempt("alice")
+        self.web.unlink()
+        self.web.symlink_to("/run/zino.sock")
+        link = self.attempt("alice")
+        stays = self.web.is_symlink()
+        self.web.unlink()
+        shutil.chown(self.web.parent, "bob")
+        self.web.parent.chmod(0o755)
+        owner = self.attempt("alice")
+        self.web.parent.chmod(0o700)
+        shutil.chown(self.web.parent, "alice")
+        self.start_server()
+        self.cli = {
+            "gone": gone,
+            "taken": taken,
+            "foreign": foreign,
+            "link": link,
+            "stays": stays,
+            "owner": owner,
+        }
+
+    def step_port(self):
+        """A second one beside the socket, as on a desktop."""
+        command = as_user("alice", f"{ZINO} serve --read-only --port 18090")
+        with subprocess.Popen(command, stdout=subprocess.PIPE, text=True) as process:
+            url = "http://127.0.0.1:18090/login"
+            wait_until("the port", lambda: Packaged.curl(url) == ("200", 0), delay=0.2)
+            process.send_signal(signal.SIGTERM)
+            self.cli = {"log": process.communicate()[0], "exit": process.returncode}
+
+    def finish(self):
+        super().finish()
+        for process in (self.tunnel, self.session):
+            process.terminate()
+            process.wait()
+        os.kill(int((self.KEYS / "pid").read_text()), signal.SIGTERM)
 
 
 class Mountpoint(Granted):
@@ -681,6 +871,10 @@ class Interruption(Lab):
 
     def step_release(self):
         process = Path(f"/proc/{self.native_write()}")
+        # Its error text has a place, but no name that could stay behind (ADR 0058).
+        errors = str((process / "fd/2").readlink())
+        if not errors.startswith("/run/zino/") or not errors.endswith(" (deleted)"):
+            raise RuntimeError(f"the native write reports to {errors}")
         (SLOW / "release").touch()
         wait_until("the native write to end", lambda: not process.exists(), 100)
         (SLOW / "release").unlink()
@@ -1292,6 +1486,13 @@ class Packaged(Granted):
         )
         self.listen(f"127.0.0.1:{self.port}")
         self.allow("")
+
+    def log_in(self):
+        """A service has no runtime directory."""
+
+    @property
+    def entrance(self):
+        return f"TCP:127.0.0.1:{self.port}"
 
     def change(self, unit, text):
         directory = self.UNITS / f"{unit}.d"
@@ -2487,10 +2688,132 @@ fi
         self.CONFIG.write_text(self.saved)
 
 
+class Missing(Packaged):
+    """A pool and a disk that are gone after a restart of the service, on real devices."""
+
+    DISKS = ("vdc", "vdd")
+
+    def prepare(self):
+        super().prepare()
+        run("usermod --append --groups sudo alice")
+        run("zpool create -m none bay mirror /dev/vdc /dev/vdd")
+
+    def restart(self, between=lambda: None):
+        run("systemctl stop zino.socket")
+        self.stop_server()
+        between()
+        self.start_server()
+
+    def step_export(self):
+        self.restart(lambda: run("zpool export bay"))
+
+    def step_reguid(self):
+        run("zpool import bay")
+        before = output("zpool get -H -o value guid bay")
+        run("zpool reguid bay")
+        self.cli = {"changed": output("zpool get -H -o value guid bay") != before}
+
+    def step_look(self):
+        """A start of the service looks at the pools; their idle disks must not notice."""
+
+        def requests():
+            lines = Path("/proc/diskstats").read_text().splitlines()
+            fields = [line.split() for line in lines]
+            # Completed reads and writes.
+            return {f[2]: [f[3], f[7]] for f in fields if f[2] in self.DISKS}
+
+        run("zpool sync bay")
+        # Longer than a transaction group stays open.
+        time.sleep(12)
+        before = requests()
+        self.restart()
+        time.sleep(3)
+        self.cli = {"before": before, "after": requests()}
+
+    def step_pull(self):
+        """The disk leaves its bus, as if somebody pulled it."""
+        slot = Path("/sys/block/vdd/device").resolve().parent
+        (slot / "remove").write_text("1")
+        output("zpool sync bay", check=False)
+
+        def noticed():
+            lines = output("zpool status bay").splitlines()
+            return any("vdd" in line and "ONLINE" not in line for line in lines)
+
+        wait_until("the missing disk", noticed, delay=0.5)
+        self.restart()
+
+
+class Support(Packaged):
+    """`zino support` on a host that works, with a refused helper and without the ZFS module."""
+
+    SETTINGS = Path("/etc/default/zino")
+    # The scenario writes it, not Zino.
+    OWN_FILES = (str(SETTINGS),)
+    COMMAND = f"{ZINO} support"
+
+    def prepare(self):
+        super().prepare()
+        run("zfs create tank/media/secret-plans")
+        run("zfs snapshot tank/media/secret-plans@before-the-move")
+        # The report reads the journal, where the package logs.
+        helper = f"{ZINO} helper --user zino $HELPER_OPTIONS"
+        unit = UNIT.format(command=helper, log="")
+        self.change("zino-helper.service", unit.replace("append:", "journal"))
+
+    def allow(self, options):
+        super().allow(options)
+        self.SETTINGS.write_text(self.OPTIONS.read_text())
+
+    def only_report(self):
+        self.local_commands(lambda: self.local("report", "zino", self.COMMAND))
+
+    def step_healthy(self):
+        def everybody():
+            self.local("report", "root", f"runuser -u zino -- {self.COMMAND}")
+            self.local("names", "zino", f"{self.COMMAND} --names --no-log")
+            self.local("alice", "alice", self.COMMAND)
+            self.local("root", "root", self.COMMAND)
+
+        self.local_commands(everybody)
+
+    def step_refused(self):
+        self.stop_helper()
+        self.allow("--datasets tank/media --share")
+        run("systemctl start zino-helper.service")
+        state = "systemctl show -P ActiveState zino-helper.service"
+        wait_until("the refusal", lambda: "failed" in output(state), delay=0.2)
+        self.only_report()
+
+    def step_unloaded(self):
+        run("systemctl stop zino.socket")
+        self.stop_server()
+        run("systemctl stop zfs-zed.service")
+        run("zpool export tank")
+
+        def unloaded():
+            command = words("modprobe -r zfs")
+            return subprocess.run(command, check=False).returncode == 0
+
+        wait_until("the module to unload", unloaded, delay=0.2)
+        # Otherwise the first `zfs` of any account loads it again.
+        broken = Path("/etc/modprobe.d/broken.conf")
+        broken.write_text("install zfs /bin/false\n")
+        self.cli = {}
+        self.local("report", "zino", self.COMMAND)
+        broken.unlink()
+        run("modprobe zfs")
+        run("udevadm settle")
+        run("zpool import -d /dev/mapper tank")
+        run("systemctl start zfs-zed.service")
+        self.start_server()
+
+
 SCENARIOS = {
     "explorer": Explorer,
     "maintenance": Maintenance,
     "datasets": Datasets,
+    "socket": Socket,
     "mountpoint": Mountpoint,
     "lifecycle": Lifecycle,
     "keys": Keys,
@@ -2505,4 +2828,6 @@ SCENARIOS = {
     "schedules": Schedules,
     "self-tests": SelfTests,
     "snapshots": Snapshots,
+    "missing": Missing,
+    "support": Support,
 }

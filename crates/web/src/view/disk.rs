@@ -8,10 +8,11 @@ use axum::response::Response;
 
 use super::icon::DiskIcon;
 use super::nav::{Branch, health, nav};
-use super::pool::{Disks, device, look, names};
-use super::{Crumb, Frame, href, missing, notice, page, reading};
+use super::pool::{Disks, device, known, look, names};
+use super::{Crumb, Frame, Moment, href, missing, notice, page, reading};
 use zino_core::discovery::{Discovery, Vdev};
 use zino_core::format::{iec, plural, rfc3339};
+use zino_core::seen::Seen;
 use zino_core::smart::{Attribute, History, Report, Smart};
 use zino_system::metrics::Media;
 
@@ -41,6 +42,11 @@ struct DiskPage<'a> {
     state: &'a str,
     class: &'static str,
     about: String,
+    /// When the disk said this, if it does not answer now.
+    remembered: Option<Moment>,
+    /// Whether nobody knows its serial number.
+    nameless: bool,
+    path: Option<&'a str>,
     verdict: Option<&'static str>,
     findings: Vec<String>,
     /// Its name in the kernel, for the charts.
@@ -99,7 +105,7 @@ pub(crate) fn disk(
     mut frame: Frame<'_>,
     pool: &str,
     guid: &str,
-    disks: &Disks,
+    (disks, seen): (&Disks, &Seen),
     smart: Result<Smart, String>,
 ) -> Response {
     let topology = reading(&found.status, &found.stale.status);
@@ -129,15 +135,17 @@ pub(crate) fn disk(
     };
     let findings = findings(vdev, &report);
     let device = disk.map(|d| &d.device);
+    let known = known(vdev, device, seen);
+    let said = known.as_ref().map(|(said, _)| said);
     let about = [
-        device.and_then(|d| d.model.clone()),
+        said.and_then(|said| said.model.clone()),
         Some(kind),
-        device.and_then(|d| d.bytes).map(iec),
-        device
-            .and_then(|d| d.serial.as_ref())
+        said.and_then(|said| said.bytes).map(iec),
+        said.and_then(|said| said.serial.as_ref())
             .or(report.serial.as_ref())
             .map(|s| format!("serial number {s}")),
     ];
+    let said_nothing = said.is_none_or(|said| said.serial.is_none());
     frame.title.clone_from(&name);
     frame.crumbs = vec![Crumb {
         label: format!("Pool {pool}"),
@@ -148,9 +156,13 @@ pub(crate) fn disk(
         icon,
         full_name: (vdev.name != name).then_some(&vdev.name),
         name,
+        path: vdev.path.as_deref(),
         state: &vdev.state,
         class: health(&vdev.state),
         about: about.into_iter().flatten().collect::<Vec<_>>().join(", "),
+        remembered: known.and_then(|(_, at)| at).map(Moment::from),
+        // The path that ZFS recorded is then all there is.
+        nameless: disk.is_none() && said_nothing,
         verdict: match (findings.is_empty(), &smart_note) {
             (false, _) => None,
             (true, None) => Some("No known problems."),

@@ -583,8 +583,8 @@ async fn run<R: Runner, V: Verifier>(
     let mut applied =
         workflow::apply(&reviewed, &app.runner, &session.socket, visit.name(), None).await;
     let result = applied.result.as_ref();
-    let (state, note) = problem::outcome(result, Kind::Parameters, target, app.start());
-    operation.finish(state, note);
+    let (state, note, native) = problem::outcome(result, Kind::Parameters, target, app.start());
+    operation.finish(state, note, native);
     if let Err(Problem::Changed(None)) = &applied.result {
         return review_draft(&app, &session, Some(Problem::Changed(None))).await;
     }

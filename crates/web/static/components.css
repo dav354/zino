@@ -62,6 +62,14 @@ pre {
 pre:empty {
   display: none;
 }
+/* Up to 4 KiB, which must not push the page or the other tasks away. */
+pre[data-native] {
+  max-height: 12rem;
+  overflow-y: auto;
+}
+td pre[data-native] {
+  max-height: 6rem;
+}
 :focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 1px;
@@ -1295,6 +1303,7 @@ dialog::backdrop {
 .problem {
   display: flex;
   flex-wrap: wrap;
+  align-items: baseline;
   gap: 0 0.75rem;
   max-width: none;
   margin: 0;
@@ -1304,8 +1313,48 @@ dialog::backdrop {
 .problem + .problem {
   border-top: 1px solid var(--line);
 }
-.problem a {
+.problem > :is(a, form),
+.acts {
   margin-left: auto;
+}
+.acts,
+.problem > form,
+.away form {
+  display: flex;
+  align-items: baseline;
+  gap: 0.375rem;
+}
+.acts {
+  gap: 0.75rem;
+}
+/* Quieter than the warning itself. */
+.acts .menu > summary {
+  height: 1.5rem;
+  padding: 0 0.25rem;
+  border-color: transparent;
+  background: none;
+  color: var(--muted);
+}
+.acts .menu button {
+  justify-content: center;
+  border: 1px solid var(--border);
+  background: var(--raised);
+}
+.acts .menu form {
+  display: grid;
+  gap: 0.5rem;
+  padding: 0.5rem 0.75rem;
+}
+.acts .menu label {
+  display: grid;
+  gap: 0.125rem;
+}
+.muted-warnings {
+  margin: 0.375rem 0;
+  color: var(--muted);
+}
+.muted-warnings .problem {
+  background: none;
 }
 .problem[data-severity="error"] {
   background: color-mix(in srgb, var(--error) 12%, var(--surface));
@@ -1323,6 +1372,20 @@ dialog::backdrop {
 }
 .links {
   margin: 0.375rem 0;
+}
+.away {
+  margin: 0.375rem 0;
+  padding: 0;
+  list-style: none;
+  color: var(--muted);
+}
+.away li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0 0.75rem;
+  padding: 0.25rem var(--cell-x);
 }
 /* What a client opens, to copy with one click. */
 .address {

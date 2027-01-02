@@ -138,8 +138,8 @@ GROUPS = {
 }
 # Each guest gets four CPUs and 4 GiB.
 JOBS = 3
-# Two for each system.
-KEPT_BUILDS = 8
+# For several branches on each system; one takes about half a gigabyte.
+KEPT_BUILDS = 40
 
 
 class LabError(Exception):
@@ -201,10 +201,10 @@ def cache_directory():
 
 
 @contextmanager
-def cache_lock():
-    """A second run waits for the first build instead of starting its own."""
-    with (cache_directory() / "lock").open("w") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+def cache_lock(name="lock", mode=fcntl.LOCK_EX):
+    """A second run waits for the first to make the same image instead of making its own."""
+    with (cache_directory() / name).open("w") as lock:
+        fcntl.flock(lock, mode)
         yield
 
 
@@ -269,17 +269,21 @@ def built_image(system, base):
         )
     prefix = f"zino-{base.stem.rsplit('-', 1)[1]}"
     image = base.parent / f"{prefix}-{digest.hexdigest()[:16]}.qcow2"
-    if image.exists():
-        os.utime(image)
-        return image
-    log("Building Zino in a guest…")
-    make_image(image, base, "build-zino.sh", system, flat=False, source=True)
-    builds = sorted(
-        base.parent.glob("zino-*.qcow2"), key=lambda path: path.stat().st_mtime
-    )
+    with cache_lock(f"lock-{image.stem}"):
+        if image.exists():
+            os.utime(image)
+            return image
+        log("Building Zino in a guest…")
+        make_image(image, base, "build-zino.sh", system, flat=False, source=True)
+    return image
+
+
+def forget_old_builds():
+    builds = cache_directory().glob("zino-*.qcow2")
+    builds = sorted(builds, key=lambda path: path.stat().st_mtime)
     for old in builds[:-KEPT_BUILDS]:
         old.unlink()
-    return image
+        (old.parent / f"lock-{old.stem}").unlink(missing_ok=True)
 
 
 def pack_source(work):
@@ -582,8 +586,11 @@ def main():
     try:
         e2e.check_names()
         with cache_lock():
+            forget_old_builds()
             prepared = prepared_image(system, arguments.rebuild_image)
-            needs_build = any(SCENARIOS[name].built for name in names)
+        needs_build = any(SCENARIOS[name].built for name in names)
+        # Different builds run side by side, but not while something is prepared or removed.
+        with cache_lock(mode=fcntl.LOCK_SH):
             built = built_image(system, prepared) if needs_build else None
     except (CheckFailed, LabError) as error:
         sys.exit(str(error))

@@ -279,20 +279,20 @@ async fn run<R: Runner, V: Verifier>(
             Err(problem) => Err(problem),
         };
     }
-    let (state, note) =
+    let (state, note, native) =
         problem::outcome(applied.result.as_ref(), work.kind(), &dataset, app.start());
     if let Some(job) = applied.evidence.iter().find_map(started) {
         app.show(job);
         tokio::spawn(app.clone().follow());
     }
     // Started before this server could ask, so it is not in the task panel yet.
-    if let Err(Problem::Helper(Reason::JobRunning)) = applied.result {
+    if let Err(Problem::Helper(Reason::JobRunning, _)) = applied.result {
         tokio::spawn(app.clone().follow());
     }
     if applied.result.is_err() || operation.is_some() {
         operation
             .unwrap_or_else(|| begin(&work.label()))
-            .finish(state, note);
+            .finish(state, note, native);
     }
     app.forget().await;
     match (applied.evidence.as_slice(), work) {
@@ -302,7 +302,7 @@ async fn run<R: Runner, V: Verifier>(
         }
         ([Payload::Refused(left)], Work::Key(_)) => {
             outcome.state_title = match applied.result {
-                Err(Problem::Helper(Reason::NotShared)) => "Not shared",
+                Err(Problem::Helper(Reason::NotShared, _)) => "Not shared",
                 _ => "Not mounted, or not seen as mounted",
             };
             outcome.state.clone_from(left);

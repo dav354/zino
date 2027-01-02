@@ -13,6 +13,7 @@ use zino_core::accounts::Names;
 use zino_core::acl::{Acl, Permissions, bits};
 use zino_core::change::Owner;
 use zino_core::discovery::Discovery;
+use zino_core::seen::Missing;
 use zino_core::share::{self, Origin, Protocol, Servers, Share, Shares};
 
 struct Row {
@@ -73,8 +74,8 @@ pub(super) struct Around<'a> {
     pub(super) change: &'a Result<(), String>,
     /// Whether the helper may change the shares of a dataset.
     pub(super) covers: &'a dyn Fn(&str) -> bool,
-    /// Whether the datasets could be read.
-    pub(super) known: bool,
+    /// See [`problems`], which only a list of all shares shows.
+    pub(super) missing: Option<&'a [Missing]>,
     pub(super) host: &'a str,
 }
 
@@ -120,9 +121,22 @@ fn state(share: &Share) -> State {
     }
 }
 
-/// Shares that clients cannot use as intended. Without the datasets (`known`) nobody can tell
-/// whether one is gone.
-pub(super) fn problems(shares: &Shares, known: bool) -> Vec<Problem> {
+/// Shares that clients cannot use as intended. Without the datasets nobody can tell
+/// whether one is gone, and then `missing` is `None`. Else it may belong to a missing pool.
+pub(super) fn problems(shares: &Shares, missing: Option<&[Missing]>) -> Vec<Problem> {
+    let pools: Vec<_> = missing
+        .into_iter()
+        .flatten()
+        .map(|pool| pool.name.as_str())
+        .collect();
+    let pools = match pools[..] {
+        [] => "If its pool is missing, import it.".into(),
+        [one] => format!("If it belongs to {one}, import that pool."),
+        _ => format!(
+            "If it belongs to one of the missing pools, import that: {}.",
+            pools.join(", ")
+        ),
+    };
     let mut problems: Vec<Problem> = Vec::new();
     for share in &shares.shares {
         let of = match share.protocol {
@@ -134,6 +148,7 @@ pub(super) fn problems(shares: &Shares, known: bool) -> Vec<Problem> {
             _ if share.state == share::State::Inactive => continue,
             Some((name, false)) if matches!(class, "bad" | "warn") => Problem {
                 trouble: Trouble::Share,
+                key: format!("share:{class}:{name}"),
                 title: format!("{name} is shared but not mounted"),
                 text: match class {
                     "bad" => "Clients can see and fill the directory where the dataset belongs.",
@@ -144,11 +159,12 @@ pub(super) fn problems(shares: &Shares, known: bool) -> Vec<Problem> {
                 page: "dataset",
             },
             // Zino shares whole filesystems only.
-            _ if known && share.origin == Origin::Managed && !share.whole => Problem {
+            _ if missing.is_some() && share.origin == Origin::Managed && !share.whole => Problem {
                 trouble: Trouble::Share,
+                key: format!("lost:{of}"),
                 title: format!("{of} has lost its dataset"),
                 text: format!(
-                    "No dataset belongs at {} now. Remove the share.",
+                    "No dataset belongs at {} now. {pools} Remove the share only if the dataset is gone for good.",
                     share.path
                 ),
                 href: "/shares".into(),
@@ -186,7 +202,7 @@ impl Table {
             servers,
             change,
             covers,
-            known,
+            missing,
             host,
         } = around;
         let wanted = |share: &&Share| {
@@ -263,7 +279,7 @@ impl Table {
         Self {
             problems: match dataset {
                 Some(_) => Vec::new(),
-                None => problems(shares, known),
+                None => problems(shares, missing),
             },
             changes: rows
                 .iter()
@@ -360,6 +376,7 @@ pub(crate) fn shares(
     shares: &Shares,
     access: &Result<(), String>,
     covers: &dyn Fn(&str) -> bool,
+    missing: &[Missing],
 ) -> Response {
     if !found.servers.any() {
         let message = "Neither Samba nor an NFS server is installed.".into();
@@ -383,7 +400,7 @@ pub(crate) fn shares(
                 servers: found.servers,
                 change: access,
                 covers,
-                known: found.datasets.is_ok(),
+                missing: found.datasets.is_ok().then_some(missing),
                 host: frame.site.host,
             },
             Vec::new(),
@@ -462,16 +479,17 @@ mod tests {
     #[test]
     fn a_problem_says_whether_a_share_is_open_closed_or_lost() {
         use share::State::{Active, Inactive};
-        let found = |list: Vec<Share>, known| {
+        let found_with = |list: Vec<Share>, missing: Option<&[Missing]>| {
             let shares = Shares {
                 shares: list,
                 ..Shares::default()
             };
-            let texts = problems(&shares, known).into_iter();
+            let texts = problems(&shares, missing).into_iter();
             texts
                 .map(|p| format!("{}: {}", p.title, p.text))
                 .collect::<Vec<_>>()
         };
+        let found = |list, known: bool| found_with(list, known.then_some(&[]));
         let one = |share: Share| found(vec![share], true).join("\n");
         assert!(one(share(Active, false, Some(false))).contains("fill the directory"));
         assert!(one(share(Active, true, Some(false))).contains("until it is mounted"));
@@ -480,9 +498,24 @@ mod tests {
             lost.starts_with("The NFS export /srv has lost its dataset"),
             "{lost}"
         );
+        // The pool may only be missing since a restart.
+        assert!(lost.contains("import it"), "{lost}");
+        assert!(!lost.contains("now. Remove the share"), "{lost}");
         for fine in [share(Active, true, Some(true)), share(Inactive, true, None)] {
             assert_eq!(one(fine), "");
         }
+        let gone = |name: &str| Missing {
+            guid: 1,
+            name: name.into(),
+            at: 1,
+            away: false,
+            replaced: false,
+        };
+        let with = |missing: &[Missing]| {
+            found_with(vec![share(Active, true, None)], Some(missing)).join("")
+        };
+        assert!(with(&[gone("tank")]).contains("belongs to tank, import that pool"));
+        assert!(with(&[gone("tank"), gone("usb")]).contains("import that: tank, usb."));
         // Without the datasets nobody can tell, and one line is enough for two servers.
         assert!(found(vec![share(Active, true, None)], false).is_empty());
         let twice = || share(Active, true, Some(false));

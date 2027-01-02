@@ -59,6 +59,10 @@ impl Harness {
     }
 
     fn with_recorder(recorder: Recorder, idle: Duration) -> Self {
+        Self::listening(recorder, idle, Some(8080))
+    }
+
+    fn listening(recorder: Recorder, idle: Duration, port: Option<u16>) -> Self {
         let recorder = Arc::new(recorder);
         let verifications = Arc::new(AtomicUsize::new(0));
         let account = Account {
@@ -66,7 +70,7 @@ impl Harness {
             name: "alice".into(),
         };
         let verifier = FakePam(verifications.clone());
-        let app = App::with_timeouts(recorder.clone(), verifier, account, 8080, idle, LIFETIME);
+        let app = App::with_timeouts(recorder.clone(), verifier, account, port, idle, LIFETIME);
         Self {
             app,
             recorder,
@@ -1206,4 +1210,92 @@ async fn forwarded_headers_change_nothing() {
     let cookie = local.headers[header::SET_COOKIE].to_str().unwrap();
     assert!(!cookie.contains("Secure"));
     assert_eq!(h.send(forwarded(HOST)).await.status, StatusCode::OK);
+}
+
+/// A request as a browser sends it through a tunnel that starts at `host`.
+fn tunnelled(method: Method, uri: &str, host: &str, cookie: Option<&str>) -> Request<Body> {
+    let form = (method == Method::POST).then_some("user=alice&password=correct");
+    let mut request = request(method, uri, cookie, form);
+    let headers = request.headers_mut();
+    headers.insert(header::HOST, host.parse().unwrap());
+    headers.insert(header::ORIGIN, format!("http://{host}").parse().unwrap());
+    request
+}
+
+#[tokio::test]
+async fn on_a_socket_a_tunnel_may_start_at_any_port() {
+    let h = Harness::listening(Recorder::new(ok(LIST), ok(EMPTY)), IDLE, None);
+    let mut sessions = Vec::new();
+    for (host, name) in [
+        ("localhost:8080", "zino_session_8080="),
+        ("127.0.0.1:49152", "zino_session_49152="),
+        ("localhost", "zino_session_80="),
+    ] {
+        let reply = h.send(tunnelled(Method::POST, "/login", host, None)).await;
+        assert_eq!(reply.status, StatusCode::SEE_OTHER, "{host}");
+        let cookie = reply.headers[header::SET_COOKIE].to_str().unwrap();
+        assert!(cookie.starts_with(name), "{cookie}");
+        assert!(!cookie.contains("Secure"));
+        sessions.push((host, cookie.split(';').next().unwrap().to_owned()));
+    }
+    // Two tunnels in one browser: each takes only its own cookie.
+    let every: Vec<_> = sessions.iter().map(|(_, pair)| pair.as_str()).collect();
+    for (host, pair) in &sessions {
+        for (cookies, status) in [
+            (every.join("; "), StatusCode::OK),
+            (pair.clone(), StatusCode::OK),
+            (
+                every.join("; ").replace(pair.as_str(), "a=b"),
+                StatusCode::UNAUTHORIZED,
+            ),
+        ] {
+            let ask = tunnelled(Method::GET, "/api/v1/pools", host, Some(&cookies));
+            assert_eq!(h.send(ask).await.status, status, "{host} with {cookies}");
+        }
+    }
+    let (host, pair) = &sessions[0];
+    let out = tunnelled(Method::POST, "/logout", host, Some(pair));
+    let left = h.send(out).await.headers[header::SET_COOKIE].clone();
+    assert!(left.to_str().unwrap().starts_with("zino_session_8080=;"));
+    let again = tunnelled(Method::GET, "/api/v1/pools", host, Some(pair));
+    assert_eq!(h.send(again).await.status, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn on_a_socket_other_names_and_origins_are_still_refused() {
+    let h = Harness::listening(Recorder::new(ok(LIST), ok(EMPTY)), IDLE, None);
+    for host in ["evil.example:8080", "nas:8080", "localhost.evil.example"] {
+        let reply = h.send(tunnelled(Method::GET, "/login", host, None)).await;
+        assert_eq!(reply.status, StatusCode::MISDIRECTED_REQUEST, "{host}");
+    }
+    for origin in [
+        "http://localhost:8081",
+        "http://127.0.0.1:8080",
+        "https://localhost:8080",
+        "null",
+    ] {
+        let mut request = tunnelled(Method::POST, "/login", "localhost:8080", None);
+        let headers = request.headers_mut();
+        headers.insert(header::ORIGIN, origin.parse().unwrap());
+        let reply = h.send(request).await;
+        assert_eq!(reply.status, StatusCode::FORBIDDEN, "{origin}");
+    }
+    h.app.accept_origin("https://nas.example".parse().unwrap());
+    let proxied = proxied(Method::POST, "/login", None, "https://nas.example");
+    let reply = h.send(proxied).await;
+    let cookie = reply.headers[header::SET_COOKIE].to_str().unwrap();
+    assert!(cookie.starts_with("zino_session_443=") && cookie.ends_with("; Secure"));
+}
+
+#[tokio::test]
+async fn on_a_port_another_local_port_is_refused() {
+    let h = Harness::new(ok(LIST));
+    for (host, status) in [
+        ("localhost:8080", StatusCode::OK),
+        ("localhost:8081", StatusCode::MISDIRECTED_REQUEST),
+        ("localhost", StatusCode::MISDIRECTED_REQUEST),
+    ] {
+        let reply = h.send(tunnelled(Method::GET, "/login", host, None)).await;
+        assert_eq!(reply.status, status, "{host}");
+    }
 }

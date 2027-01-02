@@ -506,8 +506,9 @@ async fn run<R: Runner, V: Verifier>(
                 _ => cause,
             });
     }
-    let (state, note) = problem::outcome(applied.result.as_ref(), kind, target, app.start());
-    operation.finish(state, note);
+    let (state, note, native) =
+        problem::outcome(applied.result.as_ref(), kind, target, app.start());
+    operation.finish(state, note, native);
     if let Err(Problem::Changed(None)) = &applied.result {
         // The new difference belongs to the same draft.
         let notice = Some(Problem::Changed(None));

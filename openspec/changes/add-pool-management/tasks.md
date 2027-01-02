@@ -5,6 +5,7 @@
 - [x] 1.3 Repeat the probes on Ubuntu LTS and record differences.
 - [ ] 1.4 Decide the [proposed changes](design.md#changes-proposed-after-the-probes) and reconcile the design, specs and ADR 0024. Production changes need approval after that.
 - [ ] 1.5 Add an Ubuntu LTS guest to the lab runner.
+- [ ] 1.6 Probe user properties of a VDEV on OpenZFS 2.3 and 2.4: setting and reading them on a failed member, and what a replacement, a detach and an export do to them.
 
 ## 2. Implementation and acceptance
 

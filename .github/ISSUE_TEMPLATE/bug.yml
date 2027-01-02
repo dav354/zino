@@ -1,0 +1,22 @@
+name: Something does not work
+description: Zino does something wrong, or not at all
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+      description: The steps that lead there, and the message as it stands on the page.
+    validations:
+      required: true
+  - type: textarea
+    id: report
+    attributes:
+      label: Output of zino support
+      description: |
+        As root: `runuser -u zino -- zino support`. It replaces the names of your host.
+        Read the log at its end before you paste it, or leave it out with `--no-log`.
+      render: text
+  - type: markdown
+    attributes:
+      value: |
+        A weakness that others could use does not belong here. [SECURITY.md](https://github.com/dav354/zino/blob/main/SECURITY.md) says where to report it.

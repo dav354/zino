@@ -7,11 +7,12 @@ use std::fs::{File, Metadata};
 use std::future::Future;
 use std::io;
 use std::os::fd::{AsRawFd, BorrowedFd};
-use std::os::unix::fs::MetadataExt;
+use std::os::unix::fs::{FileExt, MetadataExt};
 use std::path::Path;
 use std::process::Stdio;
 use std::time::{Duration, UNIX_EPOCH};
 
+use rustix::fs::{Mode, OFlags};
 use rustix::io::Errno;
 use rustix::process::{DumpableBehavior, Pid, Resource, Rlimit, Signal};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
@@ -19,6 +20,7 @@ use tokio::process::Command;
 
 use zino_core::acl::{self, Acl, Permissions};
 use zino_core::change::Owner;
+use zino_core::native::{NativeText, Wrote};
 use zino_core::parameter::{self, ModuleFiles, Value};
 use zino_core::query::{self, JOURNAL_FIELDS, Query, Run, Runner};
 use zino_core::schedule::timer::{self, Own};
@@ -404,19 +406,94 @@ fn command(program: &Path) -> Command {
     command
 }
 
+/// What a native write reads besides its arguments. Every command has to say so, because the
+/// error text of one that reads a secret goes nowhere (ADR 0058). No `Debug`, which would print it.
+pub enum Secret<'a, T: ?Sized> {
+    /// It reads none.
+    Nothing,
+    /// This one, from its standard input.
+    Given(&'a T),
+    /// One that it opens itself, such as a key file.
+    InFile,
+}
+
+impl<'a, T: ?Sized> Secret<'a, T> {
+    pub fn given(&self) -> Option<&'a T> {
+        match self {
+            Self::Given(secret) => Some(secret),
+            Self::Nothing | Self::InFile => None,
+        }
+    }
+
+    pub fn map<U: ?Sized>(self, with: impl FnOnce(&'a T) -> &'a U) -> Secret<'a, U> {
+        match self {
+            Self::Nothing => Secret::Nothing,
+            Self::Given(secret) => Secret::Given(with(secret)),
+            Self::InFile => Secret::InFile,
+        }
+    }
+}
+
+/// A native write.
+pub struct Native<'a> {
+    pub program: &'a Path,
+    pub args: Vec<String>,
+    pub secret: Secret<'a, [u8]>,
+    /// Where its error text is kept, in a file without a name.
+    pub runtime: &'a Path,
+    /// The lock that it holds until it exits (ADR 0030).
+    pub lock: BorrowedFd<'a>,
+}
+
+/// The error text of a command that may outlive the helper. The kernel removes the file with
+/// its last holder.
+struct ErrorText(Option<File>);
+
+impl ErrorText {
+    fn new(native: &Native<'_>) -> Self {
+        let Secret::Nothing = native.secret else {
+            return Self(None);
+        };
+        // `EXCL` keeps the file from ever getting a name.
+        let flags = OFlags::TMPFILE | OFlags::EXCL | OFlags::RDWR | OFlags::CLOEXEC;
+        let mode = Mode::RUSR | Mode::WUSR;
+        // The change matters more than the text, for example if `/run` is full.
+        let file = rustix::fs::open(native.runtime, flags, mode).ok();
+        Self(file.map(File::from))
+    }
+
+    fn sink(&self) -> io::Result<Stdio> {
+        match &self.0 {
+            Some(file) => file.try_clone().map(Stdio::from),
+            None => Ok(Stdio::null()),
+        }
+    }
+
+    fn read(&self) -> Option<NativeText> {
+        let file = self.0.as_ref()?;
+        let size = file.metadata().ok()?.len();
+        let start = size.saturating_sub(NativeText::MAX_BYTES as u64);
+        let mut end = vec![0; (size - start) as usize];
+        file.read_exact_at(&mut end, start).ok()?;
+        NativeText::read(&end, start > 0)
+    }
+}
+
 /// A command that nothing stops by accident: dropping the caller does not kill it, its own
 /// process group keeps Ctrl-C in the helper's terminal away from it, and without output
-/// pipes losing the helper cannot end it either. It holds `lock` as its standard input until
+/// pipes losing the helper cannot end it either. It holds the lock as its standard input until
 /// it exits.
-fn lasting(program: &Path, lock: BorrowedFd<'_>) -> io::Result<Command> {
-    let mut command = command(program);
+fn lasting(native: &Native<'_>) -> io::Result<(Command, ErrorText)> {
+    let errors = ErrorText::new(native);
+    let mut command = command(native.program);
     command
+        .args(&native.args)
         .kill_on_drop(false)
         .process_group(0)
-        .stdin(lock.try_clone_to_owned()?)
+        .stdin(native.lock.try_clone_to_owned()?)
         .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    Ok(command)
+        .stderr(errors.sink()?);
+    Ok((command, errors))
 }
 
 /// How a long command on files ended.
@@ -425,23 +502,21 @@ pub struct Ended {
     pub code: Option<i32>,
     /// Whether it printed anything, if that was asked for.
     pub output: bool,
+    /// What it said if it failed.
+    pub errors: Option<NativeText>,
 }
 
 /// Run a command on the files below `dir`, its working directory, for as long as it takes.
 /// `stop` ends it early. Only a comparison has its output read, so losing the
 /// helper can end nothing that matters.
 pub async fn on_files(
-    program: &Path,
-    args: &[&str],
+    native: Native<'_>,
     dir: &File,
-    lock: BorrowedFd<'_>,
     listen: bool,
     stop: impl Future<Output = ()>,
 ) -> io::Result<Ended> {
-    let mut command = lasting(program, lock)?;
-    command
-        .args(args)
-        .current_dir(format!("/proc/self/fd/{}", dir.as_raw_fd()));
+    let (mut command, errors) = lasting(&native)?;
+    command.current_dir(format!("/proc/self/fd/{}", dir.as_raw_fd()));
     if listen {
         command.stdout(Stdio::piped());
     }
@@ -454,7 +529,12 @@ pub async fn on_files(
             None => false,
         };
         let code = child.wait().await?.code();
-        Ok(Ended { code, output })
+        let errors = (code != Some(0)).then(|| errors.read()).flatten();
+        Ok(Ended {
+            code,
+            output,
+            errors,
+        })
     };
     tokio::select! {
         ended = ended => return ended,
@@ -469,29 +549,20 @@ pub async fn on_files(
     Ok(Ended {
         code,
         output: false,
+        errors: None,
     })
 }
 
-/// Run a native write to completion and report only whether it succeeded.
-///
-/// There is no timeout, and `lock` is the write lock (ADR 0030).
-pub async fn write(
-    program: &Path,
-    args: &[String],
-    secret: Option<&[u8]>,
-    lock: BorrowedFd<'_>,
-) -> bool {
-    let (Ok(mut command), Ok(held)) = (lasting(program, lock), lock.try_clone_to_owned()) else {
-        return false;
-    };
-    command.args(args);
+/// Run a native write to completion. There is no timeout (ADR 0030).
+pub async fn write(native: Native<'_>) -> Wrote {
+    let (mut command, errors) = lasting(&native).map_err(|_| None)?;
+    let secret = native.secret.given();
     if secret.is_some() {
+        let held = native.lock.try_clone_to_owned().map_err(|_| None)?;
         // What little these commands print ends up in the lock file.
         command.stdin(Stdio::piped()).stdout(held);
     }
-    let Ok(mut child) = command.spawn() else {
-        return false;
-    };
+    let mut child = command.spawn().map_err(|_| None)?;
     let sent = match (secret, child.stdin.take()) {
         (None, _) => true,
         (Some(secret), Some(mut stdin)) => {
@@ -499,7 +570,10 @@ pub async fn write(
         }
         (Some(_), None) => false,
     };
-    child.wait().await.is_ok_and(|status| status.success()) && sent
+    match child.wait().await.is_ok_and(|status| status.success()) && sent {
+        true => Ok(()),
+        false => Err(errors.read()),
+    }
 }
 
 fn spawn_error(error: &io::Error) -> ReadError {
@@ -736,10 +810,15 @@ mod tests {
     async fn a_stop_lets_the_command_end_itself() {
         let dir = std::fs::File::open("/").unwrap();
         let script = "trap 'exit 7' TERM; while :; do :; done";
-        let args = ["-c", script];
         let stop = tokio::time::sleep(Duration::from_millis(200));
-        let shell = Path::new("/bin/sh");
-        let ended = on_files(shell, &args, &dir, dir.as_fd(), true, stop).await;
+        let native = Native {
+            program: Path::new("/bin/sh"),
+            args: vec!["-c".into(), script.into()],
+            secret: Secret::Nothing,
+            runtime: &std::env::temp_dir(),
+            lock: dir.as_fd(),
+        };
+        let ended = on_files(native, &dir, true, stop).await;
         assert_eq!(ended.unwrap().code, Some(7));
     }
 

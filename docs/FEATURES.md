@@ -41,16 +41,15 @@ Extends [ADR 0007](decisions/0007-git-configuration-history.md).
 
 ## Commands and configuration
 
-| Command    | Purpose                                                                                     |
-| ---------- | ------------------------------------------------------------------------------------------- |
-| `setup`    | Write the options of the [services](INSTALL.md) and later OIDC and secrets, after a preview |
-| `doctor`   | Explain [capabilities](../ARCHITECTURE.md#zfs-capabilities-host-support-is-not-pool-state)  |
-| `auth`     | Show the status, test OIDC, or `recovery --ttl 15m`                                         |
-| `notify`   | Send a notification from a script                                                           |
-| `recovery` | Review an exported configuration for selective restoration                                  |
-| `mcp`      | Start the optional MCP adapter on stdio                                                     |
+| Command    | Purpose                                                                                    |
+| ---------- | ------------------------------------------------------------------------------------------ |
+| `doctor`   | Explain [capabilities](../ARCHITECTURE.md#zfs-capabilities-host-support-is-not-pool-state) |
+| `auth`     | Show the status, test OIDC, or `recovery --ttl 15m`                                        |
+| `notify`   | Send a notification from a script                                                          |
+| `recovery` | Review an exported configuration for selective restoration                                 |
+| `mcp`      | Start the optional MCP adapter on stdio                                                    |
 
-- `setup` is optional. Saving a configuration enables nothing. Creating a human Linux account is a separate action, never a side effect of choosing a login.
+- Creating a human Linux account is a separate action, never a side effect of choosing a login.
 - `auth recovery` needs an authorized local administrator, expires and leaves an audit entry. It is no automatic fallback to PAM.
 - Presets: Minimal, Home NAS, Proxmox Storage, SOHO, Observability, Existing Server and Air-gapped.
 
@@ -58,7 +57,7 @@ Extends [ADR 0007](decisions/0007-git-configuration-history.md).
 
 ### Configurator
 
-The configurator on GitHub Pages and the local wizard share one generated schema and versioned presets. A link such as `/configurator/#preset=proxmox&theme=gruvbox` holds only public preset names. The page sends none of the visitor's settings and prints placeholders for secrets. Its output is never piped into an installer. The wizard adds detection, conflict reports, tests of login and notifications and a reviewed apply.
+Later, with the website. The page prints packages, commands and files from versioned presets. A link such as `/configurator/#preset=proxmox&theme=gruvbox` holds only public preset names. It sends none of the visitor's settings and prints placeholders for secrets. Its output is never piped into an installer.
 
 ## Authentication and credentials
 

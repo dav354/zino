@@ -8,7 +8,7 @@ An operator connected over SSH should be able to check storage while `serve` is 
 
 ## Decision
 
-Run `status`, `tasks` and `tasks follow` under the invoking non-root Linux account. Share the explorer's fixed read queries, parsers, task identity and read-only rules in process. Native permissions belong to the caller. Never borrow the web process's session or groups. No listener, helper or fallback to another identity.
+Run `status`, `tasks`, `tasks follow` and `support` under the invoking non-root Linux account. Where root is the only person, `support` names the command that runs it as the account of the service, which may read the journal. Share the explorer's fixed read queries, parsers, task identity and read-only rules in process. Native permissions belong to the caller. Never borrow the web process's session or groups. No listener, helper or fallback to another identity.
 
 ## Alternatives
 
