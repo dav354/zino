@@ -850,6 +850,7 @@ details legend {
 }
 #find-resource {
   width: min(17rem, 38vw);
+  min-width: 6rem;
   margin-left: auto;
 }
 #find-resource:not([hidden]) ~ .menu {

@@ -53,6 +53,30 @@ test("a filter shows matching paths through closed branches and restores the fol
   await expect(tree.locator(`a[href="${library}"]`)).toBeVisible();
 });
 
+test("a long host name takes no second line from the page", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 400, height: 800 });
+  await page.goto("/");
+  const header = page.locator("header");
+  const named = async (name) => {
+    await page.locator(".host").evaluate((e, text) => {
+      e.textContent = text;
+    }, name);
+    return (await header.boundingBox()).height;
+  };
+  expect(await named("storage-server-of-the-family")).toBe(await named("nas"));
+  await named("storage-server-of-the-family");
+  await expect(page.getByPlaceholder("Find resources")).toBeInViewport({
+    ratio: 1,
+  });
+  await expect(header.locator(".menu")).toBeInViewport({ ratio: 1 });
+  const wide = await page.evaluate(
+    () => document.documentElement.scrollWidth > innerWidth,
+  );
+  expect(wide).toBe(false);
+});
+
 test("the keyboard can switch siblings without a tree", async ({ page }) => {
   await page.goto(`${library}/films`);
   await page.locator("#tree-toggle").click();
