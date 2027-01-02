@@ -184,8 +184,12 @@ for (const appearance of ["light", "dark"]) {
         });
       // The columns are as wide as these texts.
       await page.locator("[data-metrics-status]").evaluateAll((lines) => {
-        for (const line of lines)
-          line.textContent = "Measured since 30 Dec, 12:00.";
+        for (const line of lines) {
+          // A copy, because the charts write into the original with each reading.
+          const copy = line.cloneNode();
+          copy.textContent = "Measured since 30 Dec, 12:00.";
+          line.replaceWith(copy);
+        }
       });
       await page.locator("[data-schedule] time").evaluateAll((times) => {
         for (const time of times) time.textContent = "today, 12:00";
