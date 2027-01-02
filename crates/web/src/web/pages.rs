@@ -104,7 +104,7 @@ async fn live_page<R: Runner, V: Verifier>(
         Target::Host(search) => {
             let module = parameter::observe(&app.runner).await;
             let change = app.parameter_note(&visit, &module).await;
-            let known = app.settings().read(visit.name()).await;
+            let known = app.settings().read(&visit.person).await;
             let starring = app.socket().is_some() && known.person.is_ok();
             let draft = match visit.may_change() {
                 Ok(()) => app.parameters.wanted(),
@@ -344,10 +344,7 @@ pub(super) async fn tasks<R: Runner, V: Verifier>(
     let Some(person) = app.token(&headers).and_then(|token| app.session(token)) else {
         return unauthenticated();
     };
-    let visit = Visit {
-        person,
-        shape: shape(&headers),
-    };
+    let visit = Visit::new(person, shape(&headers));
     let journal = match query.events {
         None => None,
         Some(Events::Read) => Some(app.journal().await),

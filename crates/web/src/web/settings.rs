@@ -9,7 +9,7 @@ use axum::response::{IntoResponse, Redirect, Response};
 use serde::Deserialize;
 
 use super::{App, ValidForm, Verifier, checkbox, shape, sign_in};
-use crate::messages::{Kind, reason};
+use crate::messages::reason;
 use crate::view::{self, Frame, Shape};
 use zino_core::config::{Change, Key, Setting};
 use zino_core::query::Runner;
@@ -34,7 +34,7 @@ pub(super) async fn prepare<R: Runner, V: Verifier>(
         .token(request.headers())
         .and_then(|token| app.session(token));
     if let Some(person) = person.filter(|_| whole) {
-        app.settings().read(&person.name).await;
+        app.settings().read(&person).await;
     }
     next.run(request).await
 }
@@ -58,11 +58,21 @@ async fn show<R: Runner, V: Verifier>(
         return sign_in(headers);
     };
     let (found, panel) = app.around(&visit).await;
-    let known = app.settings().read(visit.name()).await;
+    let known = app.settings().read(&visit.person).await;
     let path = uri.path().trim_end_matches("/change").into();
     let frame = Frame::new(&found, app.site(&visit), path, "Settings".into(), panel);
     let writes = app.writes.get().is_some();
-    view::settings::settings(&found, frame, status, &known, writes, problem)
+    let member = &visit.person;
+    let place = app.settings().place(member);
+    view::settings::settings(
+        &found,
+        frame,
+        status,
+        &known,
+        (member, &place),
+        writes,
+        problem,
+    )
 }
 
 #[derive(Deserialize)]
@@ -98,14 +108,14 @@ pub(super) async fn change<R: Runner, V: Verifier>(
         Some(_) => {
             let seen = Some(form.seen).filter(|seen| !seen.is_empty());
             let op = SettingsOp::Save { seen, change };
-            app.settings().save(visit.name(), op).await
+            app.settings().save(&visit.person, op).await
         }
         None => Err(Reason::ReadOnly),
     };
     match saved {
         Ok(()) => Redirect::to("/settings").into_response(),
         Err(refused) => {
-            let problem = (refused, reason(refused, Kind::Settings));
+            let problem = (refused, reason(refused, visit.person.settings()));
             show(&app, &headers, &uri, StatusCode::CONFLICT, Some(problem)).await
         }
     }
@@ -131,7 +141,7 @@ pub(super) async fn mark<R: Runner, V: Verifier>(
     let Some(visit) = app.visit(&headers) else {
         return sign_in(&headers);
     };
-    let known = app.settings().read(visit.name()).await;
+    let known = app.settings().read(&visit.person).await;
     let saved = match (app.writes.get(), known.person) {
         (None, _) => Err(Reason::ReadOnly),
         (_, Err(refused)) => Err(refused),
@@ -147,14 +157,14 @@ pub(super) async fn mark<R: Runner, V: Verifier>(
             let change = Change::Set(setting);
             let seen = own.version;
             let op = SettingsOp::Save { seen, change };
-            app.settings().save(visit.name(), op).await
+            app.settings().save(&visit.person, op).await
         }
     };
     match saved {
         Ok(()) if form.search.is_empty() => Redirect::to("/host").into_response(),
         Ok(()) => Redirect::to(&view::href("/host?search=", &form.search)).into_response(),
         Err(refused) => {
-            let problem = (refused, reason(refused, Kind::Settings));
+            let problem = (refused, reason(refused, visit.person.settings()));
             let uri = Uri::from_static("/settings");
             show(&app, &headers, &uri, StatusCode::CONFLICT, Some(problem)).await
         }

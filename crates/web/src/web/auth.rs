@@ -1,5 +1,5 @@
 //! Sign-in, sign-out and session keepalive: the invoking account (ADR 0013), or in the installed
-//! service the accounts that the helper verifies (ADR 0049).
+//! service the accounts that the helper verifies (ADR 0049). `providers` has the other way in.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -14,6 +14,7 @@ use tokio::sync::OwnedMutexGuard;
 
 use super::{App, Verifier, Visit, shape, unauthenticated};
 use crate::messages::Start;
+use crate::session::Member;
 use crate::view::{Look, expired, page};
 use zino_core::accounts::{Person, Role};
 use zino_core::change::Passphrase;
@@ -29,18 +30,28 @@ struct LoginPage<'a> {
     read_only: bool,
     /// Whether accounts other than the own one can sign in.
     service: bool,
+    /// Whether passwords of Linux accounts count.
+    accounts: bool,
+    /// The address and the text of each button.
+    providers: Vec<[&'a str; 2]>,
     error: Option<&'a str>,
     look: Look,
 }
 
-fn show<R: Runner, V: Verifier>(
+pub(super) fn show<R: Runner, V: Verifier>(
     app: &App<R, V>,
     status: StatusCode,
     error: Option<&str>,
 ) -> Response {
+    let providers = app.sign_ins.get().into_iter();
+    let providers = providers.flat_map(|sign_ins| sign_ins.providers());
     page(
         status,
         &LoginPage {
+            accounts: accounts(app),
+            providers: providers
+                .map(|one| [one.name.as_str(), &one.label])
+                .collect(),
             host: &app.host,
             read_only: app.writes.get().is_none(),
             service: app.sign_in.get().is_some(),
@@ -48,6 +59,11 @@ fn show<R: Runner, V: Verifier>(
             look: app.look_of_nobody(),
         },
     )
+}
+
+fn accounts<R: Runner, V: Verifier>(app: &App<R, V>) -> bool {
+    let sign_ins = app.sign_ins.get();
+    sign_ins.is_none_or(|sign_ins| sign_ins.linux_accounts)
 }
 
 pub(super) async fn login_page<R: Runner, V: Verifier>(
@@ -90,6 +106,11 @@ pub(super) async fn login<R: Runner, V: Verifier>(
     headers: HeaderMap,
     Form(form): Form<LoginForm>,
 ) -> Response {
+    if !accounts(&app) {
+        eprintln!("login: denied (the configuration excludes Linux accounts)");
+        let error = "Linux accounts cannot sign in here.";
+        return show(&app, StatusCode::FORBIDDEN, Some(error));
+    }
     let person = match verdict(&app, form).await {
         Ok(person) => person,
         Err(Denied::Busy) => {
@@ -114,20 +135,25 @@ pub(super) async fn login<R: Runner, V: Verifier>(
             return show(&app, StatusCode::UNAUTHORIZED, Some("Sign-in failed."));
         }
     };
+    match session(&app, &headers, person) {
+        Ok(cookie) => ([(header::SET_COOKIE, cookie)], Redirect::to("/")).into_response(),
+        Err(refused) => refused,
+    }
+}
+
+/// Start a session and return its cookie.
+pub(super) fn session<R: Runner, V: Verifier>(
+    app: &App<R, V>,
+    headers: &HeaderMap,
+    member: impl Into<Member>,
+) -> Result<String, Response> {
     let now = tokio::time::Instant::now().into_std();
-    let created = app.sessions().create(now, person);
-    let token = match created {
-        Ok(token) => token,
-        Err(error) => {
-            eprintln!("login: cannot read /dev/urandom: {error}");
-            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
-        }
-    };
-    let cookie = format!(
-        "{}={token}; Path=/; HttpOnly; SameSite=Strict",
-        app.cookie_name(&headers)
-    );
-    ([(header::SET_COOKIE, cookie)], Redirect::to("/")).into_response()
+    let token = app.sessions().create(now, member).map_err(|error| {
+        eprintln!("login: cannot read /dev/urandom: {error}");
+        StatusCode::INTERNAL_SERVER_ERROR.into_response()
+    })?;
+    let name = app.cookie_name(headers);
+    Ok(format!("{name}={token}; Path=/; HttpOnly; SameSite=Strict"))
 }
 
 async fn verdict<R: Runner, V: Verifier>(

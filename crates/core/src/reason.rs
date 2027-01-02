@@ -130,6 +130,10 @@ pub enum Reason {
     ScheduleUnfinished,
     /// The home of the person cannot be read or written.
     SettingsUnreachable,
+    /// The person has no Linux account, and this run has no place of its own for their settings.
+    SettingsNotKept,
+    /// As many people without a Linux account have settings as Zino keeps.
+    SettingsFull,
     /// The file with the settings is no TOML or has another structure, so it stays as it is.
     SettingsUnclear,
     /// Zino exports the filesystem.

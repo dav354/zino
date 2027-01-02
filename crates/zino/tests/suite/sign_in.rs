@@ -321,7 +321,8 @@ impl Service {
     async fn open() -> Self {
         let scratch = Scratch::new();
         let nas = Arc::new(Nas::default());
-        let router = nas::open_service(nas.clone(), Pam, &scratch.0.join("nas"), 8080).await;
+        let router =
+            nas::open_service(nas.clone(), Pam, &scratch.0.join("nas"), 8080, |_| {}).await;
         Self {
             router,
             nas,

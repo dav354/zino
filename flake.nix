@@ -109,8 +109,11 @@
         devShells.lab = pkgs.mkShell {
           inputsFrom = [config.devShells.default];
           packages = [
-            # Only for the isolated OIDC trial in tests/oidc.
+            # Only for the sign-in through a provider in tests/oidc.
+            pkgs.authelia
             pkgs.keycloak
+            pkgs.nodejs
+            pkgs.openssl
             pkgs.playwright-test
             pkgs.qemu_kvm
             pkgs.xorriso

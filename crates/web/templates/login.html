@@ -6,40 +6,63 @@ endblock %} {% block content %}
   {% if read_only %}<span class="mode">read-only</span>{% endif %}
 </header>
 <main>
-  <form class="window" method="post" action="/login">
+  <div class="window">
     <h1>Sign in to {{ host }}</h1>
     {% if let Some(error) = error %}
     <p role="alert">{{ error }}</p>
-    {% endif %}
-    <div class="inputs">
-      <label for="user">User name</label>
-      <input
-        id="user"
-        name="user"
-        autocomplete="username"
-        autocapitalize="off"
-        spellcheck="false"
-        aria-describedby="account"
-        required
-        autofocus
-      />
-      <label for="password">Password</label>
-      <input
-        id="password"
-        type="password"
-        name="password"
-        autocomplete="current-password"
-        required
-      />
-    </div>
-    <div class="foot">
-      <small id="account"
-        >{% if service %}Linux accounts of this host can sign in, if they are
-        root or in the group sudo or zino-viewer.{% else %}Only the Linux
-        account that runs Zino can sign in.{% endif %}</small
+    {% endif %} {% if !accounts && providers.is_empty() %}
+    <p role="alert">
+      Nobody can sign in, because {{
+      crate::view::coded("`/etc/zino/config.toml`") }} has a mistake or allows
+      nobody.
+    </p>
+    {% endif %} {% if !providers.is_empty() %}
+    <p class="providers">
+      {% for provider in providers %}
+      <a class="button" href="/login/{{ provider[0] }}"
+        >Sign in with {{ provider[1] }}</a
       >
-      <button class="primary" type="submit">Sign in</button>
-    </div>
-  </form>
+      {% endfor %}
+    </p>
+    {% endif %} {% if !accounts %}
+    <p class="without">
+      Root on the host can let Linux accounts in: set {{
+      crate::view::coded("`linux_accounts = true` in `/etc/zino/config.toml`,
+      then run `systemctl restart zino`") }}.
+    </p>
+    {% endif %} {% if accounts %}
+    <form method="post" action="/login">
+      <div class="inputs">
+        <label for="user">User name</label>
+        <input
+          id="user"
+          name="user"
+          autocomplete="username"
+          autocapitalize="off"
+          spellcheck="false"
+          aria-describedby="account"
+          required
+          autofocus
+        />
+        <label for="password">Password</label>
+        <input
+          id="password"
+          type="password"
+          name="password"
+          autocomplete="current-password"
+          required
+        />
+      </div>
+      <div class="foot">
+        <small id="account"
+          >{% if service %}Linux accounts of this host can sign in, if they are
+          root or in the group sudo or zino-viewer.{% else %}Only the Linux
+          account that runs Zino can sign in.{% endif %}</small
+        >
+        <button class="primary" type="submit">Sign in</button>
+      </div>
+    </form>
+    {% endif %}
+  </div>
 </main>
 {% endblock %}

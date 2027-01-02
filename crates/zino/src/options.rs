@@ -4,6 +4,7 @@ use std::num::NonZeroU16;
 
 use zino::cli;
 use zino::support::Contents;
+use zino_core::config::HOST_FILE;
 use zino_web::origin::Origin;
 
 pub(crate) const USAGE: &str = "\
@@ -16,6 +17,7 @@ Usage: zino serve [--read-only] [--port PORT] [--origin https://NAME]
        zino plan snapshot DATASET@NAME [--recursive]
        zino plan set DATASET PROPERTY=VALUE
        zino plan inherit DATASET PROPERTY
+       zino auth test [FILE]
        sudo zino helper [--user NAME] [--read-only | [--datasets DATASET... [--restore] [--shares [--smb-users] [--accounts]]] [--schedules] [--pool-upgrade POOL...] [--module-parameters]]
        zino --version
        zino --help
@@ -29,6 +31,7 @@ Use serve --read-only to refuse every change.
 status, tasks, support and plan read the host as the calling user, without a listener.
 support prints a report for a bug report. Names are replaced unless --names is given; --no-log leaves out the log.
 plan previews a change like the browser and never applies it.
+auth test tries the identity providers in /etc/zino/config.toml, or in FILE before it takes its place.
 helper carries out changes from serve as root. The service has its own; otherwise start it with sudo.
 --user serves the account NAME instead of the one that ran sudo.
 Without --datasets it allows only scrub and TRIM.
@@ -50,6 +53,8 @@ pub(crate) enum Command {
     Support(Contents),
     Plan(cli::Plan),
     Helper(HelperOptions),
+    /// The file with the settings to try.
+    AuthTest(String),
     Version,
     Help,
 }
@@ -76,10 +81,15 @@ impl Command {
             }
             ["plan", rest @ ..] => cli::Plan::parse(rest).map(Self::Plan),
             ["helper", rest @ ..] => HelperOptions::parse(rest).map(Self::Helper),
+            ["auth", "test"] => Ok(Self::AuthTest(HOST_FILE.into())),
+            ["auth", "test", file] if !file.is_empty() && !file.starts_with('-') => {
+                Ok(Self::AuthTest((*file).into()))
+            }
+            ["auth", ..] => Err("auth takes test [FILE]."),
             ["--version"] => Ok(Self::Version),
             ["--help"] => Ok(Self::Help),
             ["serve", rest @ ..] => Options::parse(rest.iter().copied()).map(Self::Serve),
-            _ => Err("Expected serve, status, tasks, support, plan or helper."),
+            _ => Err("Expected serve, status, tasks, support, plan, auth or helper."),
         }
     }
 }
@@ -296,6 +306,10 @@ mod tests {
             "support extra",
             "support --names --names",
             "support --port 8080",
+            "auth",
+            "auth login",
+            "auth test --port",
+            "auth test a b",
             "plan",
             "plan --port 8080",
             "plan scrub resume tank",
@@ -438,6 +452,14 @@ mod tests {
                 zino_core::maintenance::Op::ScrubPause,
                 "tank".into()
             )))
+        );
+        assert_eq!(
+            Command::parse(&["auth", "test"]),
+            Ok(Command::AuthTest("/etc/zino/config.toml".into()))
+        );
+        assert_eq!(
+            Command::parse(&["auth", "test", "new.toml"]),
+            Ok(Command::AuthTest("new.toml".into()))
         );
         assert!(matches!(
             Command::parse(&["plan", "set", "tank/media", "compression=gzip"]),

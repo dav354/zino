@@ -21,10 +21,11 @@ use tokio::time::Instant;
 use crate::live::{self, Hub};
 use crate::locked;
 use crate::messages::{Kind, Start, problem};
+use crate::oidc::SignIns;
 use crate::origin::Origin;
 use crate::preview::Refusal;
 use crate::server::read_body;
-use crate::session::{IDLE, LIFETIME, Sessions};
+use crate::session::{IDLE, LIFETIME, Member, Sessions};
 use crate::view::attention::{Beside, Count, List, Sources};
 use crate::view::dataset::Selection;
 use crate::view::field::Problem as FormProblem;
@@ -45,7 +46,7 @@ use pages::{
     accounts_page, dashboard, dataset_page, disk_page, history_page, host_page, pool_page,
     schedules_page, shares_page, snapshot_page, tasks,
 };
-use zino_core::accounts::{Person, Role};
+use zino_core::accounts::Role;
 use zino_core::change::Job;
 use zino_core::config::Settings;
 use zino_core::dataset::{observe_dependencies, observe_snapshots};
@@ -78,6 +79,7 @@ mod maintenance;
 mod memory;
 mod pages;
 pub(crate) mod parameters;
+mod providers;
 mod schedules;
 mod selftests;
 mod settings;
@@ -137,12 +139,22 @@ const FORGOTTEN: Duration = Duration::from_secs(5 * 60);
 /// Who asked, and for which part of a page.
 #[derive(Clone)]
 pub(crate) struct Visit {
-    person: Arc<Person>,
+    person: Arc<Member>,
+    /// What the page calls them.
+    shown: String,
     /// Presentation only.
     shape: Shape,
 }
 
 impl Visit {
+    fn new(person: Arc<Member>, shape: Shape) -> Self {
+        Self {
+            shown: person.shown(),
+            person,
+            shape,
+        }
+    }
+
     fn name(&self) -> &str {
         &self.person.name
     }
@@ -200,6 +212,8 @@ pub struct App<R, V> {
     temperatures: Temperatures,
     /// Asks for sign-ins there instead of `verifier`.
     sign_in: OnceLock<PathBuf>,
+    /// How people sign in to the service, if its configuration was read.
+    sign_ins: OnceLock<SignIns>,
     /// The helper socket; set only when `serve` runs without `--read-only`.
     writes: OnceLock<PathBuf>,
     settings: OnceLock<Store>,
@@ -288,6 +302,7 @@ impl<R: Runner, V: Verifier> App<R, V> {
             reader,
             temperatures: Temperatures::default(),
             sign_in: OnceLock::new(),
+            sign_ins: OnceLock::new(),
             writes: OnceLock::new(),
             settings: OnceLock::new(),
             plans: Plans::new(),
@@ -342,15 +357,23 @@ impl<R: Runner, V: Verifier> App<R, V> {
         let _ = self.sign_in.set(socket);
     }
 
+    /// Let people sign in as the file of the host says (ADR 0009). Only the installed service does;
+    /// a run by hand belongs to one account.
+    pub fn sign_in_as(&self, sign_ins: SignIns) {
+        if self.sign_in.get().is_some() {
+            let _ = self.sign_ins.set(sign_ins);
+        }
+    }
+
     /// Where the settings of Zino are. `home` is that of this account; without it the helper
-    /// opens the one of each person.
-    pub fn configure(&self, host: PathBuf, home: Option<PathBuf>) {
+    /// opens the one of each person. `people` takes the files of those without a Linux account.
+    pub fn configure(&self, host: PathBuf, home: Option<PathBuf>, people: Option<PathBuf>) {
         let homes = match (home, self.sign_in.get()) {
             (Some(home), _) => Homes::Own(home),
             (None, Some(socket)) => Homes::Helper(socket.clone()),
             (None, None) => return,
         };
-        let _ = self.settings.set(Store::new(host, homes));
+        let _ = self.settings.set(Store::new(host, homes, people));
     }
 
     fn settings(&self) -> &Store {
@@ -706,30 +729,32 @@ impl<R: Runner, V: Verifier> App<R, V> {
         locked(&self.sessions)
     }
 
-    fn cookie_name(&self, headers: &HeaderMap) -> String {
+    /// The port in the names of the cookies for this browser.
+    fn cookie_port(&self, headers: &HeaderMap) -> u16 {
         // A proxy leaves out the port of its address, which is the one of HTTPS.
         let port = self.port.or_else(|| local_port(host_header(headers)?));
-        cookie_name(port.unwrap_or(443))
+        port.unwrap_or(443)
+    }
+
+    fn cookie_name(&self, headers: &HeaderMap) -> String {
+        cookie_name(self.cookie_port(headers))
     }
 
     fn token<'a>(&self, headers: &'a HeaderMap) -> Option<&'a str> {
-        token(headers, &self.cookie_name(headers))
+        cookie(headers, &self.cookie_name(headers))
     }
 
-    fn signed_in(&self, headers: &HeaderMap) -> Option<Arc<Person>> {
+    fn signed_in(&self, headers: &HeaderMap) -> Option<Arc<Member>> {
         let token = self.token(headers)?;
         self.sessions().touch(token, Instant::now().into_std())
     }
 
     fn visit(&self, headers: &HeaderMap) -> Option<Visit> {
-        Some(Visit {
-            person: self.signed_in(headers)?,
-            shape: shape(headers),
-        })
+        Some(Visit::new(self.signed_in(headers)?, shape(headers)))
     }
 
     /// Like [`Self::signed_in`] but without counting as activity.
-    fn session(&self, token: &str) -> Option<Arc<Person>> {
+    fn session(&self, token: &str) -> Option<Arc<Member>> {
         self.sessions().valid(token, Instant::now().into_std())
     }
 
@@ -791,6 +816,8 @@ pub fn router<R: Runner, V: Verifier>(app: Arc<App<R, V>>) -> Router {
             "/login",
             get(auth::login_page::<R, V>).post(auth::login::<R, V>),
         )
+        .route("/login/{provider}", get(providers::begin::<R, V>))
+        .route("/login/{provider}/callback", get(providers::finish::<R, V>))
         .route("/logout", post(auth::logout::<R, V>))
         .route("/api/v1/pools", get(api_pools::<R, V>))
         .route("/api/v1/inventory", get(api_inventory::<R, V>))
@@ -925,6 +952,22 @@ pub fn router<R: Runner, V: Verifier>(app: Arc<App<R, V>>) -> Router {
         .layer(middleware::from_fn_with_state(known, guard))
 }
 
+/// The address of Zino that this request means, if it is one of the known ones.
+fn own_address(
+    headers: &HeaderMap,
+    port: Option<u16>,
+    external: Option<&Origin>,
+) -> Option<String> {
+    let host = host_header(headers)?;
+    // Behind a tunnel any port is right: `Origin` still has to name the same one.
+    if local_port(host).is_some_and(|used| port.is_none_or(|own| own == used)) {
+        return Some(format!("http://{host}"));
+    }
+    external
+        .filter(|origin| origin.host() == host)
+        .map(|_| format!("https://{host}"))
+}
+
 /// Forwarded headers are never read: only `Host` decides which of the known addresses was meant.
 async fn guard(
     State(known): State<Arc<(Option<u16>, Option<Origin>)>>,
@@ -932,14 +975,8 @@ async fn guard(
     next: Next,
 ) -> Response {
     let (port, external) = &*known;
-    let host = host_header(request.headers());
-    // Behind a tunnel any port is right: `Origin` still has to name the same one.
-    let local = |host| local_port(host).is_some_and(|used| port.is_none_or(|own| own == used));
-    let external = external.as_ref().filter(|o| host == Some(o.host()));
-    let origin = match host {
-        Some(host) if local(host) => Some(format!("http://{host}")),
-        _ => external.map(|o| format!("https://{}", o.host())),
-    };
+    let origin = own_address(request.headers(), *port, external.as_ref());
+    let external = origin.as_ref().is_some_and(|own| own.starts_with("https:"));
     let mut response = match origin {
         Some(own) => {
             let safe = matches!(*request.method(), Method::GET | Method::HEAD);
@@ -954,7 +991,7 @@ async fn guard(
         None => (StatusCode::MISDIRECTED_REQUEST, "Unexpected Host header.\n").into_response(),
     };
     let headers = response.headers_mut();
-    if external.is_some() {
+    if external {
         for (name, cookie) in headers.iter_mut() {
             if name == header::SET_COOKIE {
                 *cookie = HeaderValue::from_bytes(&[cookie.as_bytes(), b"; Secure"].concat())
@@ -978,7 +1015,7 @@ async fn guard(
     response
 }
 
-fn token<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
+fn cookie<'h>(headers: &'h HeaderMap, name: &str) -> Option<&'h str> {
     headers
         .get_all(header::COOKIE)
         .iter()
@@ -1045,10 +1082,10 @@ impl<R: Runner, V: Verifier> App<R, V> {
         let viewer = visit.may_change().is_err();
         Site {
             host: &self.host,
-            user: visit.name(),
+            user: &visit.shown,
             viewer,
             shape: visit.shape,
-            look: view::Look::from(&self.settings().last(visit.name())),
+            look: view::Look::from(&self.settings().last(&visit.person)),
             drafts: [
                 (self.draft.len(), "shares", "shares", "/shares"),
                 (self.nfsd.len(), "nfs", "the NFS server", "/shares/nfs"),
@@ -1221,11 +1258,11 @@ mod tests {
             header::COOKIE,
             HeaderValue::from_static("a=1; zino_session_8080=abc; b=2"),
         );
-        assert_eq!(token(&headers, &cookie_name(8080)), Some("abc"));
+        assert_eq!(cookie(&headers, &cookie_name(8080)), Some("abc"));
         headers.insert(
             header::COOKIE,
             HeaderValue::from_static("zino_sessionx=abc"),
         );
-        assert_eq!(token(&headers, &cookie_name(8080)), None);
+        assert_eq!(cookie(&headers, &cookie_name(8080)), None);
     }
 }

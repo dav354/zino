@@ -75,6 +75,10 @@
   <dl>
     <dt>Signed in as</dt>
     <dd>{{ frame.site.user }}</dd>
+    {% if let Some(identity) = identity %}
+    <dt>Identity</dt>
+    <dd>{{ identity }}</dd>
+    {% endif %}
     <dt>Changes</dt>
     <dd>
       {% if frame.panel.writes %}Possible while a helper runs, within the grant

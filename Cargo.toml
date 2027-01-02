@@ -32,12 +32,16 @@ hyper = { version = "1", default-features = false, features = ["http1", "server"
 hyper-util = { version = "0.1", default-features = false, features = ["http1", "server-graceful", "service", "tokio"] }
 # What neither std nor rustix covers (ADR 0045); already pulled in by Tokio.
 libc = "0.2"
+# Verifies the signatures of an identity provider (ADR 0009).
+jsonwebtoken = { version = "12", default-features = false, features = ["rust_crypto"] }
 proptest = { version = "1", default-features = false, features = ["std"] }
 # Safe Linux system calls (ADR 0045).
 rustix = { version = "1", default-features = false, features = ["fs", "net", "process", "std", "thread"] }
 serde = { version = "1", features = ["derive"] }
 # Raw values isolate a broken pool from the rest of the document.
 serde_json = { version = "1", features = ["raw_value"] }
+# The hash that jsonwebtoken already brings, for PKCE and names of files (ADR 0009, ADR 0052).
+sha2 = { version = "0.11", default-features = false }
 # Changes one key of a file and keeps the comments (ADR 0052).
 toml_edit = { version = "0.25", default-features = false, features = ["display", "parse"] }
 tokio = { version = "1", features = ["io-util", "macros", "net", "process", "rt", "signal", "sync", "time"] }

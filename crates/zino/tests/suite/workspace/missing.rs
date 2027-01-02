@@ -121,7 +121,7 @@ async fn a_pool_may_come_and_go_or_be_forgotten() {
 async fn a_viewer_sees_a_missing_pool_and_cannot_silence_it() {
     let scratch = Scratch::new();
     let nas = Arc::new(Nas::with_lost_drives());
-    let router = nas::open_service(nas, Pam, &scratch.0.join("nas"), 8080).await;
+    let router = nas::open_service(nas, Pam, &scratch.0.join("nas"), 8080, |_| {}).await;
     let vera = session_of(&router, "vera").await;
     let form = "guid=1003&verdict=forget";
     let (status, _) = post(&router, "/missing-pools", Some(&vera), form, None).await;

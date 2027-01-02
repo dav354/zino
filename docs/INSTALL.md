@@ -78,11 +78,93 @@ server {
 
 The proxy must pass on the `Host` header unchanged. On a host with accounts you do not trust, always open Zino through such an address ([why](decisions/0050-loopback-listener.md#consequences)).
 
+## Sign in through an identity provider
+
+People can sign in through Keycloak, Authelia or another provider of OpenID Connect, beside the Linux accounts or instead of them. The groups of the provider decide what they may do. First register Zino there:
+
+- a confidential client `zino` with a secret, the authorization code flow and PKCE with `S256`;
+- the redirect address `https://nas.example.org/login/home/callback`, with the address of Zino and the name of the table below. A tunnel needs `http://localhost:8080/login/home/callback`, and `http://127.0.0.1:8080/…` is another address again;
+- the groups of a person as a list named `groups` in the **ID token**. Zino asks nowhere else for them.
+
+| Provider | The client                                                                                                                                            | Groups in the ID token                                                                                                                     | `issuer`                              |
+| -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------- |
+| Keycloak | OpenID Connect with **Client authentication** and **Standard flow**. Under **Advanced**, the PKCE method `S256`. The secret is under **Credentials**. | In the dedicated scope of the client, a mapper of the type **Group Membership**: claim `groups`, **Full group path** off, **ID token** on. | `https://id.example.org/realms/REALM` |
+| Authelia | [As below](#client-in-authelia)                                                                                                                       | A claims policy, and the scope `groups` in Zino's settings                                                                                 | `https://auth.example.org`            |
+
+Then write the settings to `/etc/zino/config.toml`:
+
+```toml
+[sign_in]
+linux_accounts = true # false once the provider works
+
+[oidc.home] # a short name, part of the redirect address
+name = "Home" # on the button
+issuer = "https://id.example.org/realms/home"
+client_id = "zino"
+client_secret = "credential:oidc"
+# scopes = ["openid", "profile", "groups"] # for Authelia; "groups" is not in the default
+administrators = ["nas-admins"]
+viewers = ["nas-viewers"]
+```
+
+Whoever is in none of the groups is refused, and so is everybody whose token names none. The e-mail address never counts. More than one `[oidc.NAME]` gives more buttons.
+
+The secret stands in a file of root, and systemd hands it to the service. The service opens no connections until you allow it, with `systemctl edit zino`:
+
+```sh
+apt install curl
+install -m 600 /dev/null /etc/zino/oidc.secret
+editor /etc/zino/oidc.secret
+```
+
+```ini
+[Service]
+LoadCredential=oidc:/etc/zino/oidc.secret
+RestrictAddressFamilies=AF_INET AF_INET6
+IPAddressDeny=
+```
+
+Test it before it counts, with the rights of the service, and then restart:
+
+```sh
+systemd-run --pipe --wait -p User=zino -p LoadCredential=oidc:/etc/zino/oidc.secret zino auth test
+systemctl restart zino
+```
+
+Zino reads the settings only at its start. A mistake never lets more people in: `journalctl -u zino` names its line, and the provider or the Linux accounts it concerns are left out. A provider with a certificate of your own authority works once the host trusts it (`update-ca-certificates`). Both clocks may differ by a minute.
+
+Settings such as the theme are kept in `/var/lib/zino/people/`, one file for each person, also after somebody has disappeared at the provider. The **Settings** page shows everybody the name of their own. Delete the others by hand.
+
+### Client in Authelia
+
+```yaml
+identity_providers:
+  oidc:
+    claims_policies:
+      zino:
+        id_token: [groups, preferred_username]
+    clients:
+      - client_id: zino
+        client_name: Zino
+        client_secret: "$pbkdf2-sha512$…" # authelia crypto hash generate pbkdf2
+        redirect_uris: [https://nas.example.org/login/home/callback]
+        scopes: [openid, profile, groups]
+        claims_policy: zino
+        authorization_policy: two_factor
+        require_pkce: true
+        pkce_challenge_method: S256
+        token_endpoint_auth_method: client_secret_basic
+```
+
+### When the provider is down
+
+Sign in with a Linux account; that needs no network. If they are excluded, set `linux_accounts = true` in `/etc/zino/config.toml` as root and run `systemctl restart zino`. Whoever is signed in stays so until a restart, for at most eight hours.
+
 ## Update and remove
 
 Install a newer or older package the same way. Settings stay, and a native command that runs goes on. If a change is running, the update can wait up to a minute for it, and nobody can sign in meanwhile. While Zino copies or rewrites the files of a dataset, the package refuses to be updated or removed. After an update that broke off, install the package again: until then it can be that nobody can sign in, but nothing is lost.
 
-`apt remove zino` keeps the settings, the metric history and the [memory of former pools and disks](decisions/0061-remember-what-was-here.md), `apt purge zino` deletes them. Pools, datasets, shares and accounts stay as they are in either case, and so does the account `zino`, so that nobody else gets its number.
+`apt remove zino` keeps the settings, the metric history and the [memory of former pools and disks](decisions/0061-remember-what-was-here.md). `apt purge zino` deletes them, also the settings of people from a provider, but not `/etc/zino` with your `config.toml` and secrets. Pools, datasets, shares and accounts stay as they are in either case, and so does the account `zino`, so that nobody else gets its number.
 
 Timers for scrub and TRIM go on, because they belong to OpenZFS and systemd. `systemctl disable --now zfs-scrub-monthly@tank.timer` ends one. A pool that Zino took out of Debian's cron job stays out of it, also after an import on another host, until `zfs inherit org.debian:periodic-scrub tank`. For TRIM the property is `org.debian:periodic-trim`.
 

@@ -585,25 +585,28 @@ pub async fn open_with(
     dir: &Path,
     port: u16,
 ) -> axum::Router {
-    start(nas, verifier, dir, port, false).await
+    start(nas, verifier, dir, port, false, |_| {}).await
 }
 
-/// Like the installed service, whose helper verifies the accounts of [`people`].
-pub async fn open_service(
+/// Like the installed service, whose helper verifies the accounts of [`people`]. `prepare` adds
+/// other ways to sign in.
+pub async fn open_service<V: Verifier>(
     nas: Arc<Nas>,
-    verifier: impl Verifier,
+    verifier: V,
     dir: &Path,
     port: u16,
+    prepare: impl FnOnce(&App<Arc<Nas>, V>),
 ) -> axum::Router {
-    start(nas, verifier, dir, port, true).await
+    start(nas, verifier, dir, port, true, prepare).await
 }
 
-async fn start(
+async fn start<V: Verifier>(
     nas: Arc<Nas>,
-    verifier: impl Verifier,
+    verifier: V,
     dir: &Path,
     port: u16,
     service: bool,
+    prepare: impl FnOnce(&App<Arc<Nas>, V>),
 ) -> axum::Router {
     std::fs::create_dir(dir).unwrap();
     let (uid, _) = zino_system::host::ids();
@@ -638,7 +641,8 @@ async fn start(
     }
     let _ = nas.homes.set(homes.clone());
     let own = (!service).then(|| homes.join("alice"));
-    app.configure(dir.join("host.toml"), own);
+    app.configure(dir.join("host.toml"), own, Some(dir.join("people")));
+    prepare(&app);
     if nas.lost {
         app.look().await;
         nas.pull_out_drives();

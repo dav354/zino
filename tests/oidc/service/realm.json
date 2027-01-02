@@ -4,10 +4,20 @@
   "sslRequired": "none",
   "duplicateEmailsAllowed": true,
   "loginWithEmailAllowed": false,
-  "groups": [{ "name": "nas-viewers" }, { "name": "nas-other" }],
+  "groups": [
+    {
+      "name": "nas-viewers"
+    },
+    {
+      "name": "nas-other"
+    },
+    {
+      "name": "nas-admins"
+    }
+  ],
   "clients": [
     {
-      "clientId": "zino-lab",
+      "clientId": "zino",
       "enabled": true,
       "publicClient": false,
       "clientAuthenticatorType": "client-secret",
@@ -16,7 +26,9 @@
       "directAccessGrantsEnabled": false,
       "implicitFlowEnabled": false,
       "redirectUris": ["$redirect"],
-      "attributes": { "pkce.code.challenge.method": "S256" },
+      "attributes": {
+        "pkce.code.challenge.method": "S256"
+      },
       "protocolMappers": [
         {
           "name": "groups",
@@ -35,11 +47,20 @@
   ],
   "users": [
     {
+      "username": "chief",
+      "email": "chief@lab.invalid",
+      "groups": ["nas-admins"]
+    },
+    {
       "username": "viewer",
       "email": "shared@lab.invalid",
       "groups": ["nas-viewers"]
     },
-    { "username": "stranger", "email": "shared@lab.invalid", "groups": [] },
+    {
+      "username": "stranger",
+      "email": "shared@lab.invalid",
+      "groups": []
+    },
     {
       "username": "outsider",
       "email": "outsider@lab.invalid",

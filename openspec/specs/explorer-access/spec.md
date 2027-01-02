@@ -32,7 +32,7 @@ The manual explorer SHALL use a local-only listener, require successful PAM auth
 
 ### Requirement: Startup options
 
-The executable SHALL distinguish the listener mode `serve` from the local commands `status`, `tasks`, `tasks follow` and `plan` and from `helper [--read-only | --datasets DATASET]`. `serve` SHALL bind only to `127.0.0.1`, use port 8080 by default and accept a single `--port` with a decimal value from 1 to 65535. Local commands and the helper SHALL NOT open a TCP listener or accept listener options. No mode SHALL read a configuration file.
+The executable SHALL distinguish the listener mode `serve` from the local commands `status`, `tasks`, `tasks follow` and `plan` and from `helper [--read-only | --datasets DATASET]`. `serve` SHALL bind only to `127.0.0.1`, use port 8080 by default and accept a single `--port` with a decimal value from 1 to 65535. Local commands and the helper SHALL NOT open a TCP listener or accept listener options. Only the service SHALL read [who may sign in](../oidc-sign-in/spec.md).
 
 #### Scenario: Explicit port
 

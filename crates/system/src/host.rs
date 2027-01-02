@@ -430,7 +430,7 @@ fn with_drop_ins(
         .collect()
 }
 
-fn command(program: &Path) -> Command {
+pub(crate) fn command(program: &Path) -> Command {
     let mut command = Command::new(program);
     command
         .env_clear()

@@ -6,6 +6,7 @@ pub mod lab;
 pub mod module;
 pub mod nas;
 pub mod people;
+pub mod provider;
 pub mod router;
 pub mod samba;
 pub mod selftests;

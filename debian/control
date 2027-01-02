@@ -10,7 +10,7 @@ Rules-Requires-Root: no
 Package: zino
 Architecture: amd64 arm64
 Depends: ${misc:Depends}, ${shlibs:Depends}
-Suggests: nfs-kernel-server, rsync, samba, sanoid, smartmontools, zfsutils-linux
+Suggests: curl, nfs-kernel-server, rsync, samba, sanoid, smartmontools, zfsutils-linux
 Description: web interface for OpenZFS, NFS and Samba on one host
  Zino shows the pools, datasets, snapshots and tasks of this host and changes
  them with the native commands. The native state stays the only source of truth,

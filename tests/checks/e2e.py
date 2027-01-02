@@ -28,6 +28,8 @@ class Expected:
     counted: dict = field(default_factory=dict)
     server_restarts: int = 0
     helper_stops: int = 1
+    # Whether `serve` asks somebody over the network.
+    outgoing: bool = False
 
 
 def activated(feature):
@@ -328,6 +330,7 @@ person=vera op=settings.save key=Theme result=done
 person=nohome op=settings.save key=Theme result=settings_unreachable
 """),
     ),
+    "provider": Expected(server_restarts=1, outgoing=True),
     "module": Expected(
         logged=lines("""
 zfs_sha256_impl=fastest->generic zfs_txg_timeout=5->15 zio_taskq_read=
@@ -514,9 +517,9 @@ def check_report(report, expected):
     with expect("no secret was logged"):
         assert report["password_logged"] is False and report["key_logged"] is False
 
-    with expect("Zino made no outgoing connection"):
+    with expect("Zino connects only to a provider that the scenario has"):
         assert report["traced_calls"] > 0
-        equal(report["outgoing"], 0)
+        equal(report["outgoing"] > 0, expected.outgoing)
 
     with expect("the helper logged each operation"):
         log = report["helper_log"]

@@ -11,6 +11,7 @@ mod helper;
 mod live;
 mod maintenance;
 mod metrics;
+mod oidc;
 mod running_system;
 mod settings;
 mod shares;

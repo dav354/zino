@@ -1,5 +1,6 @@
 //! The service or a run in the foreground, their helper and local commands.
 
+mod auth;
 mod helper;
 mod options;
 
@@ -135,8 +136,9 @@ fn main() -> ExitCode {
                 None
             }
         };
-        if service {
-            println!("Login      Linux accounts through the helper");
+        let sign_ins = service.then(auth::sign_ins);
+        if let Some((_, ways)) = &sign_ins {
+            println!("Login      {ways}");
         } else {
             println!("Login      {} via PAM (service login)", account.name);
             println!("Install    none");
@@ -146,13 +148,15 @@ fn main() -> ExitCode {
         if let Some(origin) = options.origin {
             app.accept_origin(origin);
         }
-        if service {
+        if let Some((sign_ins, _)) = sign_ins {
             app.sign_in_through(socket.clone());
+            app.sign_in_as(sign_ins);
         }
-        // The service has no home of a person, so its helper opens them.
-        app.configure(HOST_FILE.into(), (!service).then_some(home));
         // systemd names the directory; a run in a terminal writes no files (ADR 0037).
         let state = std::env::var_os("STATE_DIRECTORY").map(PathBuf::from);
+        let people = state.as_ref().map(|state| state.join("people"));
+        // The service has no home of a person, so its helper opens them.
+        app.configure(HOST_FILE.into(), (!service).then_some(home), people);
         let history = state
             .as_ref()
             .map(|state| Arc::new(state.join("history.json")));
@@ -217,6 +221,9 @@ fn local(command: Command) -> ExitCode {
         }
         return ExitCode::FAILURE;
     }
+    if let Command::AuthTest(file) = &command {
+        return auth::test(file);
+    }
     let runtime = match runtime() {
         Ok(runtime) => runtime,
         Err(code) => return code,
@@ -238,7 +245,11 @@ fn local(command: Command) -> ExitCode {
                 .await
             }
             Command::Plan(plan) => cli::plan(&OpenZfs, &plan, &mut out, &mut err).await,
-            Command::Serve(_) | Command::Helper(_) | Command::Version | Command::Help => {
+            Command::Serve(_)
+            | Command::Helper(_)
+            | Command::AuthTest(_)
+            | Command::Version
+            | Command::Help => {
                 unreachable!("main handles these itself")
             }
         }

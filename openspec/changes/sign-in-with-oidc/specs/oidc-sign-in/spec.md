@@ -26,26 +26,40 @@ Without the provider nobody SHALL be let in by another way that is not configure
 #### Scenario: Provider down
 
 - **WHEN** only OIDC is configured and the provider does not answer
-- **THEN** the page says so and names the command for recovery
+- **THEN** nobody can sign in, and the page says so and how root lets Linux accounts in
 
-#### Scenario: Provider on this storage
+#### Scenario: Linux accounts beside the provider
 
-- **WHEN** the pool with the provider is not imported
-- **THEN** recovery on the host still works
+- **WHEN** the provider does not answer and Linux accounts are not excluded
+- **THEN** they sign in as before
 
-### Requirement: Recovery on the host
+#### Scenario: Linux accounts again
 
-`zino auth recovery` SHALL need root on the host, SHALL end after the given time, at most an hour, and SHALL leave an entry in the history.
+- **WHEN** root sets `linux_accounts = true` and restarts the service while the provider is down
+- **THEN** Linux accounts sign in
 
-#### Scenario: Expired
+### Requirement: Mistakes in the settings
 
-- **WHEN** the time is over
-- **THEN** the address and its sessions no longer work
+A mistake in the file of the host SHALL never let in more people than the file without the mistake.
 
-#### Scenario: Over the network
+#### Scenario: Restriction in the wrong place
 
-- **WHEN** a request asks for recovery
-- **THEN** there is no such operation
+- **WHEN** `linux_accounts` stands anywhere except directly in `[sign_in]`
+- **THEN** Linux accounts cannot sign in, and the log names the line
+
+#### Scenario: Comment
+
+- **WHEN** the key only appears in a comment of a valid file
+- **THEN** it changes nothing
+
+### Requirement: Installed service only
+
+Only the installed service SHALL offer providers.
+
+#### Scenario: Run by hand
+
+- **WHEN** somebody starts `serve` in a terminal on a host with providers
+- **THEN** only the password of their own account signs in
 
 ### Requirement: Changes by an OIDC identity
 
@@ -55,3 +69,22 @@ The history SHALL name issuer and subject of the person, and an identity SHALL n
 
 - **WHEN** the identity `alice` saves settings while a Linux account `alice` exists
 - **THEN** the file of the Linux account does not change
+
+### Requirement: Settings without a Linux account
+
+Zino SHALL keep the settings of a person from a provider by issuer and subject, in its own state directory, and SHALL take neither a role nor a group from them.
+
+#### Scenario: New name
+
+- **WHEN** the name and the e-mail address of a person change at the provider
+- **THEN** their settings still count, and another person with the former name does not get them
+
+#### Scenario: Two providers
+
+- **WHEN** two providers have a person with the same subject
+- **THEN** each has settings of their own
+
+#### Scenario: No place left
+
+- **WHEN** the limit of files is reached and another person signs in
+- **THEN** the defaults of the host count and the page says why nothing can be saved

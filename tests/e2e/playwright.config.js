@@ -12,6 +12,8 @@ const drivesPort = Number(port) + 1000;
 const servicePort = Number(port) + 2000;
 // A fourth one misses two pools, for missing.spec.js.
 const missingPort = Number(port) + 3000;
+// A fifth one knows only providers, none of which answers, for providers.spec.js.
+const providersPort = Number(port) + 4000;
 const nas = (port, more = "") => ({
   command: `../../target/debug/examples/nas ${port} ${more}`,
   url: `http://127.0.0.1:${port}/login`,
@@ -37,6 +39,7 @@ module.exports = defineConfig({
         nas(drivesPort, "drives"),
         nas(servicePort, "service"),
         nas(missingPort, "missing"),
+        nas(providersPort, "providers"),
       ],
   reporter: "line",
   workers: 1,

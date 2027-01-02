@@ -109,7 +109,7 @@ The preview implements this path for [scrubs and TRIM](openspec/specs/maintenanc
 | Administrator           | Explicitly enabled storage and service operations, still subject to read-only mode and confirmation |
 | Automation or extension | Enumerated operations and resource subtrees only, e.g. `tank/proxmox` but not `tank/proxmox-old`    |
 
-[ADR 0049](docs/decisions/0049-service-account-and-grants.md) gives Linux accounts the roles Viewer and Administrator. Apply [ADR 0009](docs/decisions/0009-oidc-authentication.md) before granting one to an OIDC identity. For OIDC use authorization code flow with PKCE and validate issuer, audience and callback flow. See the [provider configuration](docs/FEATURES.md#authentication-and-credentials) for group mapping.
+[ADR 0049](docs/decisions/0049-service-account-and-grants.md) gives Linux accounts the roles Viewer and Administrator. An OIDC identity gets one from the [groups in its token](docs/decisions/0009-oidc-authentication.md#oidc).
 
 Behind Caddy, Traefik or nginx, `--origin` names the external URL; the proxy ends TLS. Zino ignores all forwarded headers ([ADR 0050](docs/decisions/0050-loopback-listener.md)). Review session expiry, secure cookies, CSRF, origin checks, token revocation and log redaction before any write API. Leave certificate issuance to the operator.
 
@@ -149,7 +149,7 @@ A missing number was merged into another record: 0020 into 0037, 0027 into 0045,
 | [0006](docs/decisions/0006-systemd-task-management.md)         | Accepted | Native schedules through systemd                        |
 | [0007](docs/decisions/0007-git-configuration-history.md)       | Proposed | Optional sanitized Git history                          |
 | [0008](docs/decisions/0008-linux-first-portability.md)         | Accepted | Debian reference and capability-based ports             |
-| [0009](docs/decisions/0009-oidc-authentication.md)             | Proposed | Delegated authentication; only OIDC still proposed      |
+| [0009](docs/decisions/0009-oidc-authentication.md)             | Accepted | Delegated authentication and the flow for OIDC          |
 | [0010](docs/decisions/0010-nix-development-environment.md)     | Accepted | Nix for development, not deployment                     |
 | [0011](docs/decisions/0011-standalone-over-cockpit.md)         | Accepted | Standalone application over a Cockpit module            |
 | [0012](docs/decisions/0012-pool-summary-parser.md)             | Accepted | Pool summary JSON and empty listings                    |

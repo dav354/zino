@@ -232,6 +232,23 @@ body.plain {
 .window [role="alert"] {
   margin: 0;
 }
+.window .without {
+  margin: 0;
+  padding: 0.75rem;
+  border-top: 1px solid var(--line);
+  font-size: 0.875rem;
+}
+
+.window .providers {
+  display: grid;
+  gap: 0.5rem;
+  max-width: none;
+  margin: 0;
+  padding: 1.125rem 0.75rem;
+}
+.window .providers + form {
+  border-top: 1px solid var(--line);
+}
 .window .inputs {
   display: grid;
   grid-template-columns: max-content minmax(0, 1fr);

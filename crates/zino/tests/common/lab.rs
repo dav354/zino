@@ -34,6 +34,16 @@ impl Lab {
         root: Fake,
         helper: impl FnOnce(Listen) -> Option<Listen>,
     ) -> Self {
+        Self::start_with(recorder, root, helper, |_| {})
+    }
+
+    /// `prepare` finishes the server before anybody can ask it.
+    pub fn start_with(
+        recorder: Recorder,
+        root: Fake,
+        helper: impl FnOnce(Listen) -> Option<Listen>,
+        prepare: impl FnOnce(&App<Arc<Recorder>, Pam>),
+    ) -> Self {
         let recorder = Arc::new(recorder);
         let account = Account {
             uid: 1000,
@@ -49,7 +59,11 @@ impl Lab {
                     app.sign_in_through(listen.socket.clone());
                 }
                 app.enable_writes(listen.socket.clone());
-                app.configure(scratch.0.join("host.toml"), None);
+                app.configure(
+                    scratch.0.join("host.toml"),
+                    None,
+                    Some(scratch.0.join("people")),
+                );
                 Some(spawn(&root, &log, listen))
             }
             None => {
@@ -57,6 +71,7 @@ impl Lab {
                 None
             }
         };
+        prepare(&app);
         Self {
             router: router(app),
             recorder,
@@ -70,6 +85,11 @@ impl Lab {
     /// The file with the defaults of the host.
     pub fn host_file(&self) -> std::path::PathBuf {
         self.scratch.0.join("host.toml")
+    }
+
+    /// Where the settings of people without a Linux account are.
+    pub fn people(&self) -> std::path::PathBuf {
+        self.scratch.0.join("people")
     }
 
     /// The helper's socket, for requests that bypass `serve`.

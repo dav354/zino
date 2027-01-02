@@ -51,18 +51,29 @@ pub enum Kind {
     Upgrade,
     /// How Zino looks for one person.
     Settings,
+    /// The same for a person without a Linux account, whose file Zino keeps itself.
+    Kept,
 }
 
 /// What a helper refusal or failure means for the operator.
 pub(crate) fn reason(reason: Reason, kind: Kind) -> &'static str {
     use Kind::*;
     match (reason, kind) {
-        (Reason::Stale, Settings) => {
+        (Reason::Stale, Settings | Kept) => {
             "The file changed since this page was read. Nothing was saved. These are the present settings."
         }
         (Reason::Busy, Settings) => "Zino still waits for your home directory. Nothing was saved.",
         (Reason::TimedOut, Settings) => {
             "Your home directory does not answer. The setting may still be saved later."
+        }
+        (Reason::TimedOut, Kept) => {
+            "The state directory of Zino does not answer. The setting may still be saved later."
+        }
+        (Reason::SettingsUnreachable, Kept) => {
+            "Zino cannot read or write the file with your settings in its state directory. Nothing was saved."
+        }
+        (Reason::SettingsUnclear, Kept) => {
+            "Zino cannot change the file with your settings without losing something in it. Nothing was saved. An administrator of the host has to correct or remove it."
         }
         (Reason::Stale, Maintenance) => "The pool changed after the preview. Nothing ran.",
         (Reason::Stale, Compare) => {
@@ -326,6 +337,12 @@ pub(crate) fn reason(reason: Reason, kind: Kind) -> &'static str {
         }
         (Reason::SettingsUnreachable, _) => {
             "Zino cannot read or write ~/.config/zino/config.toml with your rights. Nothing was saved."
+        }
+        (Reason::SettingsNotKept, _) => {
+            "You have no Linux account here, and this Zino runs without a state directory, so it cannot save your settings. The defaults of the host count."
+        }
+        (Reason::SettingsFull, _) => {
+            "Zino keeps the settings of 1000 people without a Linux account, and all places are taken. It cannot save yours. The defaults of the host count."
         }
         (Reason::SettingsUnclear, _) => {
             "Zino cannot change ~/.config/zino/config.toml without losing something in it. Nothing was saved. Correct the file by hand first."

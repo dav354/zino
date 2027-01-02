@@ -4,6 +4,7 @@
 
 pub mod live;
 pub mod messages;
+pub mod oidc;
 pub mod origin;
 pub mod preview;
 pub mod server;
