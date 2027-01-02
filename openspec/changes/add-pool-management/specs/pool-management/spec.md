@@ -75,3 +75,17 @@ The explorer SHALL replace, offline, online, attach and detach devices, add VDEV
 
 - **WHEN** the host restarts during a resilver or expansion
 - **THEN** the task panel shows the native state after the restart and never reports completion Zino did not observe
+
+### Requirement: Bay of a disk
+
+Within a pool grant, the operator SHALL be able to write down where a disk sits, in one line of up to 40 characters. Zino SHALL keep it in the pool and SHALL show it wherever the disk is named for a replacement. It SHALL say that a person entered it.
+
+#### Scenario: Dead disk
+
+- **WHEN** a disk with a bay fails and its device disappears
+- **THEN** the pool page and the review of the replacement show the bay and the last known serial number
+
+#### Scenario: New disk in the same bay
+
+- **WHEN** a replacement ends
+- **THEN** the result asks whether the new disk sits in the same bay and does not assume it

@@ -1,5 +1,6 @@
 // Navigation, dialogs and changes, on the invented NAS.
 const { test, expect } = require("@playwright/test");
+const barriers = require("../axe");
 
 const treeLink = (page, path) => page.locator(`#tree a[href="${path}"]`);
 const toggle = (page) => page.locator("#panel-toggle");
@@ -749,4 +750,37 @@ test("a slow answer shows on what waits for it, and Apply runs once", async ({
   await expect(page.locator("[aria-busy]")).toHaveCount(0);
   await page.waitForTimeout(300);
   expect(sent).toBe(1);
+});
+
+test("a refusal quotes the command below Zino's own words", async ({
+  page,
+}) => {
+  const problems = watch(page);
+  // Nothing is half covered by a scrolling edge, which axe would report.
+  await page.setViewportSize({ width: 1280, height: 1600 });
+  await page.goto("/changes/snapshot?dataset=demo-media/exchange");
+  const form = page.locator('[data-form="snapshot"]');
+  await form.locator('input[name="name"]').fill("refused");
+  await form.getByRole("button", { name: "Preview snapshot" }).click();
+  await page.getByRole("button", { name: "Apply" }).click();
+  const main = page.locator("main");
+  await expect(main.locator('[data-reason="command_failed"]')).toBeVisible();
+  const text =
+    "cannot create snapshot [1m'demo-media/exchange@refused'\n<b>out of space</b>";
+  const quoted = main.locator("[data-native]");
+  await expect(quoted).toHaveText(text);
+  await expect(quoted.locator("*")).toHaveCount(0);
+  await expect(main).toContainText("Native error, only its last 4 KiB:");
+  // Below, never instead of it.
+  const top = async (part) => (await part.boundingBox()).y;
+  expect(await top(quoted)).toBeGreaterThan(
+    await top(main.locator("[data-reason]")),
+  );
+  await toggle(page).click();
+  const task = page
+    .locator('[data-task^="zino-"]')
+    .filter({ hasText: "demo-media/exchange@refused" });
+  await expect(task.first().locator("[data-native]")).toHaveText(text);
+  await barriers(page, "a quoted error");
+  expect(problems).toEqual([]);
 });

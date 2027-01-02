@@ -59,6 +59,9 @@ test("a mountpoint is chosen, changed and refused", async ({ browser }) => {
   await preview("/mnt/new/deep");
   await apply.click();
   await expect(problem).toHaveAttribute("data-reason", "in_use");
+  await expect(page.locator("main [data-native]")).toContainText(
+    /^cannot unmount /,
+  );
   mountedAt("/mnt/media/move");
   step("unbusy");
 

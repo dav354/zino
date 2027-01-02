@@ -13,7 +13,7 @@ use axum::response::{IntoResponse, Response};
 use serde_json::Value;
 use tokio::sync::broadcast;
 
-use super::{App, HEARTBEAT, Verifier, token, unauthenticated};
+use super::{App, HEARTBEAT, Verifier, unauthenticated};
 use crate::live::{self, Hub, Resume};
 use zino_core::query::Runner;
 use zino_system::metrics::{Range, unix_now};
@@ -40,7 +40,8 @@ pub(super) async fn api_events<R: Runner, V: Verifier>(
     State(app): State<Arc<App<R, V>>>,
     headers: HeaderMap,
 ) -> Response {
-    let Some(token) = token(&headers, app.port)
+    let Some(token) = app
+        .token(&headers)
         .filter(|t| app.session_valid(t))
         .map(str::to_owned)
     else {
@@ -143,7 +144,8 @@ pub(super) async fn api_metrics<R: Runner, V: Verifier>(
     State(app): State<Arc<App<R, V>>>,
     headers: HeaderMap,
 ) -> Response {
-    let Some(token) = token(&headers, app.port)
+    let Some(token) = app
+        .token(&headers)
         .filter(|t| app.session_valid(t))
         .map(str::to_owned)
     else {
@@ -160,7 +162,7 @@ pub(super) async fn api_metric_history<R: Runner, V: Verifier>(
     range: Result<Path<Range>, PathRejection>,
     RawQuery(query): RawQuery,
 ) -> Response {
-    if !token(&headers, app.port).is_some_and(|t| app.session_valid(t)) {
+    if !app.token(&headers).is_some_and(|t| app.session_valid(t)) {
         return unauthenticated();
     }
     let Ok(Path(range)) = range else {

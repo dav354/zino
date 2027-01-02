@@ -16,6 +16,7 @@ use tokio::time::Instant;
 use crate::locked;
 use zino_core::change::Job;
 use zino_core::format::rfc3339;
+use zino_core::native::NativeText;
 use zino_core::query::{Query, Runner};
 use zino_core::task::{self, Facts, Kind, Operation, Origin, Outcome, Reading, State, Task};
 use zino_core::zpool::{Capture, ReadError};
@@ -175,6 +176,7 @@ impl Hub {
             starts,
             outcome: Outcome::Running,
             note: String::new(),
+            native: None,
             started_at: Some(unix_now()),
             ended_at: None,
         };
@@ -183,7 +185,7 @@ impl Hub {
         Underway {
             hub: self.clone(),
             id: operation.id,
-            result: (Outcome::Unknown, String::new()),
+            result: (Outcome::Unknown, String::new(), None),
         }
     }
 
@@ -198,6 +200,7 @@ impl Hub {
             starts: None,
             outcome,
             note,
+            native: job.native.clone(),
             started_at: Some(job.id / 1000),
             ended_at: job.ended_at,
         };
@@ -415,12 +418,12 @@ impl Hub {
 pub(crate) struct Underway {
     hub: Arc<Hub>,
     id: String,
-    result: (Outcome, String),
+    result: (Outcome, String, Option<NativeText>),
 }
 
 impl Underway {
-    pub(crate) fn finish(mut self, outcome: Outcome, note: String) {
-        self.result = (outcome, note);
+    pub(crate) fn finish(mut self, outcome: Outcome, note: String, native: Option<NativeText>) {
+        self.result = (outcome, note, native);
     }
 }
 
@@ -431,7 +434,7 @@ impl Drop for Underway {
         let Some(operation) = inner.operations.iter_mut().find(|o| o.id == self.id) else {
             return;
         };
-        (operation.outcome, operation.note) = mem::take(&mut self.result);
+        (operation.outcome, operation.note, operation.native) = mem::take(&mut self.result);
         operation.ended_at = Some(unix_now());
         let data = json!(operation);
         self.hub.publish(&mut inner, "operation", data);
@@ -486,10 +489,13 @@ mod tests {
         assert!(only.ended_at.is_some());
         let displaced = hub.begin("destroy tank/a", "tank/a", "alice", None);
         for _ in 0..OPERATIONS {
-            hub.begin("start", "tank", "alice", None)
-                .finish(Outcome::Completed, String::new());
+            hub.begin("start", "tank", "alice", None).finish(
+                Outcome::Completed,
+                String::new(),
+                None,
+            );
         }
-        displaced.finish(Outcome::Completed, String::new());
+        displaced.finish(Outcome::Completed, String::new(), None);
         let kept = hub.operations();
         assert_eq!(kept.len(), OPERATIONS);
         assert!(kept.iter().all(|o| o.label == "Start"));

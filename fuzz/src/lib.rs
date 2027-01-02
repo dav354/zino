@@ -7,6 +7,7 @@ use zino_core::accounts::Role;
 use zino_core::acl::Permissions;
 use zino_core::change::{Owner, Passphrase, in_subtree};
 use zino_core::dataset::{FileFacts, RestoreInput};
+use zino_core::native::{NativeText, Wrote};
 use zino_core::parameter::ModuleFiles;
 use zino_core::parameter::change::{ARC_MAX, ARC_MIN, FIXED};
 use zino_core::query::{Query, Run, Runner};
@@ -14,6 +15,7 @@ use zino_core::reason::Reason;
 use zino_core::share::{EXPORTS, Files, NfsServer};
 use zino_core::zpool::{Capture, ReadError};
 use zino_helper::{Found, Grant, Mounted, Peer, Places, Publication, Root, Writing};
+use zino_system::host::Secret;
 use zino_system::own::TimerFiles;
 use zino_system::pam::LoginError;
 
@@ -343,15 +345,17 @@ impl Root for Host {
         self.answer(&query)
     }
 
-    async fn zpool(&self, args: Vec<String>, _: &Writing) -> bool {
-        self.command(args)
+    async fn zpool(&self, args: Vec<String>, _: &Writing) -> Wrote {
+        self.command(args);
+        Ok(())
     }
 
-    async fn zfs(&self, args: Vec<String>, _: Option<&Passphrase>, _: &Writing) -> bool {
+    async fn zfs(&self, args: Vec<String>, _: Secret<'_, Passphrase>, _: &Writing) -> Wrote {
         if let Some(timers) = &mut *self.timers.lock().unwrap() {
             timers.run(&args);
         }
-        self.command(args)
+        self.command(args);
+        Ok(())
     }
 
     async fn schedule_files(&self) -> zino_core::schedule::Files {
@@ -364,9 +368,10 @@ impl Root for Host {
         timers.units.files()
     }
 
-    async fn systemctl(&self, args: Vec<String>, _: &Writing) -> bool {
+    async fn systemctl(&self, args: Vec<String>, _: &Writing) -> Wrote {
         self.timers.lock().unwrap().as_mut().unwrap().run(&args);
-        self.command(args)
+        self.command(args);
+        Ok(())
     }
 
     async fn inspect_file(
@@ -408,8 +413,11 @@ impl Root for Host {
         self.command(vec!["replace".into()]) && self.exports.lock().unwrap().replace(text)
     }
 
-    async fn load_exports(&self, _: &Writing) -> bool {
-        self.exports.lock().unwrap().load()
+    async fn load_exports(&self, _: &Writing) -> Wrote {
+        match self.exports.lock().unwrap().load() {
+            true => Ok(()),
+            false => Err(NativeText::read(b"exportfs: \x1b[1mno\n", true)),
+        }
     }
 
     fn module_places(&self) -> Result<Places, Reason> {
@@ -445,8 +453,8 @@ impl Root for Host {
     }
 
     // The targets fuzz no operation that needs these.
-    async fn restart_nfs(&self, _: &Writing) -> bool {
-        false
+    async fn restart_nfs(&self, _: &Writing) -> Wrote {
+        Err(None)
     }
 
     async fn nfs_server(&self) -> Result<NfsServer, ReadError> {
@@ -465,16 +473,16 @@ impl Root for Host {
         false
     }
 
-    async fn load_shares(&self, _: Vec<String>, _: &Writing) -> bool {
-        false
+    async fn load_shares(&self, _: Vec<String>, _: &Writing) -> Wrote {
+        Err(None)
     }
 
-    async fn smbpasswd(&self, _: Vec<String>, _: Option<&Passphrase>, _: &Writing) -> bool {
-        false
+    async fn smbpasswd(&self, _: Vec<String>, _: Secret<'_, Passphrase>, _: &Writing) -> Wrote {
+        Err(None)
     }
 
-    async fn change_people(&self, _: &'static str, _: Vec<String>, _: &Writing) -> bool {
-        false
+    async fn change_people(&self, _: &'static str, _: Vec<String>, _: &Writing) -> Wrote {
+        Err(None)
     }
 
     async fn check_mountpoint(&self, _: String) -> Result<(), Reason> {

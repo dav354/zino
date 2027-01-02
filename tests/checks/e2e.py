@@ -108,6 +108,11 @@ op=dataset.clone snapshot=tank/media@browser target=tank/media/check result=done
 op=dataset.scope result=done
 """),
     ),
+    "socket": Expected(
+        writes=["zfs snapshot -- tank/media@tunnel"],
+        logged=["op=dataset.snapshot dataset=tank/media targets=1 result=done"],
+        server_restarts=1,
+    ),
     "mountpoint": Expected(
         writes=lines("""
 zfs set -- mountpoint=/mnt/new/deep tank/media/move
@@ -399,6 +404,8 @@ op=schedules.snapshots dataset=tank/media/photos keep=off result=done
         server_restarts=1,
         helper_stops=2,
     ),
+    "missing": Expected(server_restarts=3),
+    "support": Expected(server_restarts=1),
     "smb": Expected(
         writes=lines("""
 zfs create -- tank/media/refused

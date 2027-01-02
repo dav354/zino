@@ -297,7 +297,7 @@ async fn oversized_plans_are_detected_before_sending_and_refused_on_the_socket()
         .unwrap();
     let root = Fake::inventory(&["idle"]);
     let entry = helper::answer(&root, &listen, theirs).await.unwrap();
-    assert_eq!(entry, "refused unreadable request");
+    assert_eq!(&*entry, "refused unreadable request");
     assert!(root.commands().is_empty());
 }
 

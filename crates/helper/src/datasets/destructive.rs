@@ -6,6 +6,7 @@ use zino_core::change::{Destructive, DestructiveAction, DestructiveBlocked};
 use zino_core::dataset;
 use zino_core::query::Query;
 use zino_core::share;
+use zino_system::host::Secret;
 
 impl DatasetOperation for Destructive {
     fn needs(&self) -> Option<Needs<'_>> {
@@ -34,7 +35,7 @@ impl DatasetOperation for Destructive {
                 return Response::refused(Reason::Shared);
             }
         }
-        let success = cx.zfs(self.args(), None).await;
-        written(success, self.verified(|query| root.read(query)).await)
+        let wrote = cx.zfs(self.args(), Secret::Nothing).await;
+        written(wrote, self.verified(|query| root.read(query)).await)
     }
 }

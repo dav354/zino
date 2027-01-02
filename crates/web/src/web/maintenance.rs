@@ -185,8 +185,9 @@ async fn run<R: Runner, V: Verifier>(
     )
     .await;
     let result = applied.result.as_ref();
-    let (state, note) = problem::outcome(result, Kind::Maintenance, &plan.pool, app.start());
-    operation.finish(state, note);
+    let (state, note, native) =
+        problem::outcome(result, Kind::Maintenance, &plan.pool, app.start());
+    operation.finish(state, note, native);
     // Let the task panel show the result without waiting for the next sample.
     app.hub.sample(&app.runner).await;
     let observed = applied.evidence.into_iter().next().flatten();
@@ -199,7 +200,7 @@ async fn run<R: Runner, V: Verifier>(
         // Only a changed pool is worth previewing again right away.
         if matches!(
             problem,
-            Problem::Changed(_) | Problem::Helper(Reason::Stale)
+            Problem::Changed(_) | Problem::Helper(Reason::Stale, _)
         ) {
             outcome.retry = observed.map(|now| Control::new(&plan.pool, plan.op, &now));
         }

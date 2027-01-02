@@ -214,11 +214,13 @@ pub(super) fn problems(found: &Schedules) -> Vec<Problem> {
             "" => String::new(),
             reason => format!(" ({reason})"),
         };
+        let title = format!("{} of {}: {}{reason}", row.work, row.target, row.state);
         Problem {
             trouble: Trouble::Schedule {
                 failed: row.class == "bad",
             },
-            title: format!("{} of {}: {}{reason}", row.work, row.target, row.state),
+            key: format!("schedule:{title}"),
+            title,
             text: effect.into(),
             href: "/schedules".into(),
             page: "schedules",

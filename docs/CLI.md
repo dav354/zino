@@ -6,6 +6,7 @@ The commands of Zino and what the helper can be allowed to do. This guide starts
 zino serve [--read-only] [--port PORT] [--origin https://NAME]
 zino status
 zino tasks [follow]
+zino support [--names] [--no-log]
 zino plan scrub start|errors|pause|stop POOL
 zino plan trim start|suspend|cancel POOL
 zino plan snapshot DATASET@NAME [--recursive]
@@ -21,16 +22,29 @@ zino --help
 ```text
 $ ./zino serve --read-only
 Mode       foreground · read-only
-Listen     http://127.0.0.1:8080
+Listen     /run/user/1000/zino.sock
+Connect    ssh -L 8080:/run/user/1000/zino.sock alice@nas
+Open       http://localhost:8080
 Login      alice via PAM (service login)
 Install    none
 ```
 
-Run it as an existing unprivileged account and sign in with that account's name and Linux password. `--port` accepts 1 to 65535. Open the address locally or through an SSH tunnel; never expose the plain HTTP form on the LAN. Ctrl-C ends the interface and its sessions. Close the tunnel as well: another account on the host could now take the port and show a copied sign-in page.
+Run it as an existing unprivileged account, run the printed command on your own computer and sign in with that account's name and Linux password. If 8080 is taken there, use any other port in the command and the address. Only this account and root can connect ([ADR 0057](decisions/0057-foreground-socket.md)). Ctrl-C ends the interface and its sessions.
+
+The directory `/run/user/UID` comes with a login and goes with the last one, and the socket with it. To keep `serve` in `tmux` reachable after you log out, run `loginctl enable-linger` once. Without a login, as after `su`, `serve` stops and says so.
+
+A browser cannot open a socket. On the same computer, listen on a port:
+
+```sh
+zino serve --port 8080                     # then http://127.0.0.1:8080
+ssh -L 8080:127.0.0.1:8080 nas             # from another computer, with the same port on both sides
+```
+
+`--port` accepts 1 to 65535. Every account of the host can connect to it and, while Zino is stopped, take it and show a copied sign-in page. Never expose the plain HTTP form on the LAN.
 
 With `--read-only`, the server rejects every change, even while a helper runs.
 
-`--origin https://nas.example` names the address of a [reverse proxy](INSTALL.md#https) that Zino accepts besides the local ones.
+`--origin https://nas.example` names the address of a [reverse proxy](INSTALL.md#https) that Zino accepts besides the local ones. A proxy under another account needs `--port`.
 
 Live tasks need no extra rights. Their history needs permission to read the system journal, for example through the group `systemd-journal` on Debian. That group grants broad log access. After a change of groups, log in again and restart `serve`.
 
@@ -223,15 +237,25 @@ scrub-5381206763181087289-1797626685
 2026-12-19T20:45:10Z  scrub-5381206763181087289-1797626685  running -> paused
 ```
 
-`status`, `tasks` and `plan` read the host under your own account ([ADR 0019](decisions/0019-local-monitoring-cli.md)), without `serve` or a sign-in, and refuse root. They change nothing. Task IDs match the browser and API. Host text is escaped, and diagnostics go to stderr.
+`status`, `tasks`, `support` and `plan` read the host under your own account ([ADR 0019](decisions/0019-local-monitoring-cli.md)), without `serve` or a sign-in, and refuse root. They change nothing. Task IDs match the browser and API. Host text is escaped, and diagnostics go to stderr.
 
 `tasks` adds up to 20 recent journal entries if the account may read them. Treat them as context, not as a complete log. `follow` samples every 2 seconds during work and every 10 seconds otherwise. Interrupting it leaves the work running.
 
 `plan` prints the same review as the browser and refuses the same inputs with the same reasons. It cannot tell which helper runs, so it names the grant that Apply would need. Applying from the terminal is a [later candidate](../ROADMAP.md#later-candidates--retain-do-not-schedule-yet).
 
-| Exit | Meaning                                                                                                               |
-| ---- | --------------------------------------------------------------------------------------------------------------------- |
-| 0    | The reading succeeded, also for an empty or degraded host. `follow` also exits 0 on Ctrl-C, SIGTERM or a closed pipe. |
-| 1    | A pool or task reading failed, root ran the command or output could not be written.                                   |
-| 2    | Unknown command or options, checked before any query.                                                                 |
-| 3    | `plan` only: the change is not possible now. The reason goes to stderr, the observed state to stdout.                 |
+### Report a problem
+
+```sh
+runuser -u zino -- zino support > report.txt
+```
+
+`zino support` prints one text for a bug report: versions, units, the options of the services, pools with their errors, numbers of datasets and shares, how long each command took, and the last lines of the log of Zino. It works while the services are stopped or do not start, and sends nothing. The account `zino` of the package may read the log; under another account that part is missing.
+
+Names of pools, datasets, accounts, shares, disks and hosts become placeholders such as `pool1/data3`, the same one everywhere. `--names` keeps them. In the log, everything that looks like a path, a dataset or an address is replaced too, but a single word that is no longer the name of anything stays. Read the log before you show it to anybody, or leave it out with `--no-log`.
+
+| Exit | Meaning                                                                                                                                  |
+| ---- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| 0    | The reading succeeded, also for an empty or degraded host. `follow` also exits 0 on Ctrl-C, SIGTERM or a closed pipe.                    |
+| 1    | A pool or task reading failed, root ran the command or output could not be written. A failed reading of `support` is part of its report. |
+| 2    | Unknown command or options, checked before any query.                                                                                    |
+| 3    | `plan` only: the change is not possible now. The reason goes to stderr, the observed state to stdout.                                    |

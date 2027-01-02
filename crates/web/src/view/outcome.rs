@@ -12,6 +12,7 @@ use crate::workflow::Problem;
 use crate::workflow::shares::Entry;
 use zino_core::change::Passphrase;
 use zino_core::discovery::Discovery;
+use zino_core::native::NativeText;
 
 /// A preview, refusal or result of a maintenance operation or dataset change.
 pub(crate) struct Outcome {
@@ -20,6 +21,8 @@ pub(crate) struct Outcome {
     pub(crate) problem: Option<String>,
     /// The stable code of `problem`, rendered as `data-reason`.
     pub(crate) reason: String,
+    /// Quoted below `problem`.
+    pub(crate) native: Option<NativeText>,
     pub(crate) message: Option<String>,
     pub(crate) warning: Option<String>,
     pub(crate) pool: String,
@@ -105,6 +108,7 @@ impl Outcome {
             heading: heading.into(),
             problem: None,
             reason: String::new(),
+            native: None,
             message: None,
             warning: None,
             pool: pool.into(),
@@ -181,6 +185,7 @@ impl Outcome {
     pub(crate) fn notice(&mut self, problem: &Problem, kind: Kind, target: &str, start: Start) {
         self.problem = Some(problem::text(problem, kind, target, start));
         self.reason = problem::code(problem);
+        self.native = problem.native().cloned();
     }
 
     /// A dataset change page that links back to `dataset`.

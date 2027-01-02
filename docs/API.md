@@ -18,7 +18,7 @@ A section holds `data` or a sanitized `error` such as `denied`. No stream extend
 
 ## Tasks
 
-`GET /api/v1/tasks` returns `tasks`, `operations`, `observed_at`, `epoch`, `error` and `pool_errors`. `operations` holds the last 100 changes made through Zino with account, target, times, a `note` and the `outcome` `running`, `completed`, `failed`, `cancelled` or `unknown`; a restart clears them. `pool_errors` names each pool whose status alone was unreadable; its last known tasks stay, marked `stale`. A task ID identifies native work. TRIM has one entry per pool, so separate runs during downtime look like one.
+`GET /api/v1/tasks` returns `tasks`, `operations`, `observed_at`, `epoch`, `error` and `pool_errors`. `operations` holds the last 100 changes made through Zino with account, target, times, a `note`, the `outcome` `running`, `completed`, `failed`, `cancelled` or `unknown`, and in `native` the `lines` that a failed command wrote, `cut` if there were more; a restart clears them. `pool_errors` names each pool whose status alone was unreadable; its last known tasks stay, marked `stale`. A task ID identifies native work. TRIM has one entry per pool, so separate runs during downtime look like one.
 
 `GET /api/v1/history` returns `history.data` or `history.error`, from up to 200 recent journal records per source in time order.
 

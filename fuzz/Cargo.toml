@@ -57,3 +57,9 @@ name = "settings"
 path = "fuzz_targets/settings.rs"
 test = false
 doc = false
+
+[[bin]]
+name = "report"
+path = "fuzz_targets/report.rs"
+test = false
+doc = false

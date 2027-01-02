@@ -11,7 +11,7 @@ use axum::response::{IntoResponse, Response};
 use serde::Serialize;
 use serde_json::{Value, json};
 
-use super::{App, Verifier, token, unauthenticated};
+use super::{App, Verifier, unauthenticated};
 use crate::locked;
 use zino_core::discovery::{Discovery, Kept};
 use zino_core::format::rfc3339;
@@ -99,7 +99,10 @@ pub(super) async fn api_temperatures<R: Runner, V: Verifier>(
     State(app): State<Arc<App<R, V>>>,
     headers: HeaderMap,
 ) -> Response {
-    if !token(&headers, app.port).is_some_and(|token| app.session_valid(token)) {
+    if !app
+        .token(&headers)
+        .is_some_and(|token| app.session_valid(token))
+    {
         return unauthenticated();
     }
     app.temperatures.settled().await;
@@ -110,7 +113,9 @@ pub(super) async fn api_temperatures<R: Runner, V: Verifier>(
         let disks = root.readable().into_iter();
         let known = disks.filter_map(|guid| Some((guid, app.temperatures.of(guid)?)));
         let known: Vec<_> = known.collect();
-        let bad = known.iter().filter(|(_, reading)| reading.findings);
+        let bad = known
+            .iter()
+            .filter(|(_, reading)| reading.findings.is_some());
         findings.insert(
             name,
             bad.map(|(guid, _)| guid.to_string()).collect::<Vec<_>>(),

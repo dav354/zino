@@ -8,6 +8,7 @@ use crate::{Payload, Reason, Response, Root};
 use zino_core::change::Snapshot;
 use zino_core::dataset;
 use zino_core::query::{Query, Run};
+use zino_system::host::Secret;
 
 impl DatasetOperation for Snapshot {
     fn needs(&self) -> Option<Needs<'_>> {
@@ -39,7 +40,7 @@ impl DatasetOperation for Snapshot {
         if names.iter().any(|n| existing.contains_key(n)) {
             return refuse(Reason::Exists);
         }
-        let success = cx.zfs(self.args(), None).await;
+        let wrote = cx.zfs(self.args(), Secret::Nothing).await;
         let after = read(root.read(query).await).ok();
         let created = after.map(|after| {
             names
@@ -51,10 +52,11 @@ impl DatasetOperation for Snapshot {
                 .collect::<BTreeMap<_, _>>()
         });
         let reason = match &created {
-            _ if !success => Some(Reason::CommandFailed),
+            _ if wrote.is_err() => Some(Reason::CommandFailed),
             Some(found) if found.len() == names.len() => None,
             _ => Some(Reason::Unverified),
         };
         Response::answer(reason, created.map_or(Payload::None, Payload::Created))
+            .telling(wrote.err().flatten())
     }
 }

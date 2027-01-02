@@ -15,6 +15,7 @@ use super::{
 use zino_core::accounts::{Names, PeoplePlan, PeopleRefused};
 use zino_core::change::Target;
 use zino_core::dataset::{self, Dataset, Sharing};
+use zino_core::native::{NativeText, Told};
 use zino_core::query::{self, Query, Run};
 use zino_core::share::{
     self, AccountPlan, AccountRefused, Configured, Connection, ExportPlan, Files, NfsRestart,
@@ -22,7 +23,7 @@ use zino_core::share::{
     SmbPlan, key, own_shares, password_fits, write_exports, write_shares,
 };
 use zino_core::zpool::ReadError;
-use zino_system::host;
+use zino_system::host::{self, Secret};
 
 pub(super) async fn shares(
     root: &impl Root,
@@ -50,7 +51,6 @@ pub(super) async fn shares(
     if read_only && writes {
         return Response::refused(Reason::ReadOnly);
     }
-    let done = |()| Payload::None;
     match request.op {
         ShareOp::Scope => super::datasets::scope(root, grants).await,
         ShareOp::Connections => Response::of(connections(root).await.map(Payload::Connections)),
@@ -58,19 +58,17 @@ pub(super) async fn shares(
             let changes = grants.smb_users() && !read_only;
             Response::of(smb_users(root, changes).await.map(Payload::Accounts))
         }
-        ShareOp::SmbUser(request) => Response::of(account(root, &request, caller).await.map(done)),
+        ShareOp::SmbUser(request) => account(root, &request, caller).await.into(),
         ShareOp::MayChangePeople => Response::done(Payload::None),
-        ShareOp::People(plan) => Response::of(people(root, &plan, caller).await.map(done)),
-        ShareOp::Directory(plan) => {
-            Response::of(directory(root, grants, &plan, caller).await.map(done))
-        }
+        ShareOp::People(plan) => people(root, &plan, caller).await.into(),
+        ShareOp::Directory(plan) => directory(root, grants, &plan, caller).await.into(),
         ShareOp::Exports(plan) => exports(root, grants, &plan, caller).await.into(),
         ShareOp::NfsServer => match root.nfs_server().await {
             Ok(server) => Response::done(Payload::NfsServer(server)),
             Err(_) => Response::refused(Reason::StatusFailed),
         },
         ShareOp::NfsSettings(plan) => nfs_settings(root, &plan, caller).await.into(),
-        ShareOp::RestartNfs(plan) => Response::of(restart_nfs(root, &plan, caller).await.map(done)),
+        ShareOp::RestartNfs(plan) => restart_nfs(root, &plan, caller).await.into(),
         ShareOp::Samba(plan) => samba(root, grants, &plan, caller).await.into(),
     }
 }
@@ -90,6 +88,14 @@ pub(super) struct Failure {
     pub(super) reason: Reason,
     /// What a server or the module did not take, or what a loaded key left unmounted.
     pub(super) refused: Vec<String>,
+    /// What the command said that failed.
+    pub(super) native: Option<NativeText>,
+}
+
+impl Failure {
+    pub(super) fn telling(self, native: Option<NativeText>) -> Self {
+        Self { native, ..self }
+    }
 }
 
 impl From<Reason> for Failure {
@@ -97,19 +103,21 @@ impl From<Reason> for Failure {
         Self {
             reason,
             refused: Vec::new(),
+            native: None,
         }
     }
 }
 
 impl From<Result<(), Failure>> for Response {
     fn from(result: Result<(), Failure>) -> Self {
-        match result {
-            Ok(()) => Self::done(Payload::None),
-            Err(Failure { reason, refused }) if refused.is_empty() => Self::refused(reason),
-            Err(Failure { reason, refused }) => {
-                Self::answer(Some(reason), Payload::Refused(refused))
-            }
-        }
+        let Err(failure) = result else {
+            return Self::done(Payload::None);
+        };
+        let payload = match failure.refused.is_empty() {
+            true => Payload::None,
+            false => Payload::Refused(failure.refused),
+        };
+        Self::answer(Some(failure.reason), payload).telling(failure.native)
     }
 }
 
@@ -154,8 +162,8 @@ async fn exports(
     }
     let lock = caller.ready()?;
     for args in plan.commands() {
-        if !root.zfs(args, None, lock).await {
-            return Err(Reason::CommandFailed.into());
+        if let Err(native) = root.zfs(args, Secret::Nothing, lock).await {
+            return Err(Failure::from(Reason::CommandFailed).telling(native));
         }
     }
     // Nobody may write before files of clients carry no rights here.
@@ -166,10 +174,11 @@ async fn exports(
         }
     }
     let wanted = write_exports(&plan.after);
+    let mut told = Told::default();
     let refused = if root.replace_exports(Some(wanted)).await {
         // Its status says little: it fails because of the entries of others and reports success
         // after skipping an unknown host. Only the server's own table counts.
-        root.load_exports(lock).await;
+        told.ok(root.load_exports(lock).await);
         let refused = plan.refused(&files, &root.share_files().await);
         refused.unwrap_or_else(|_| vec!["all, because the active exports are unreadable".into()])
     } else {
@@ -182,32 +191,37 @@ async fn exports(
     let former = saved.iter().find(|(path, _)| path == OWN_EXPORTS);
     root.replace_exports(former.map(|(_, text)| text.clone()))
         .await;
-    root.load_exports(lock).await;
+    told.ok(root.load_exports(lock).await);
     // The reading decides, not the two results.
     let reason = match plan.restored(&files, &root.share_files().await) {
         true => Reason::ExportRefused,
         false => Reason::SharesNotRestored,
     };
-    Err(Failure { reason, refused })
+    let native = told.0;
+    Err(Failure {
+        reason,
+        refused,
+        native,
+    })
 }
 
 async fn restart_nfs(
     root: &impl Root,
     plan: &NfsRestart,
     caller: Caller<'_>,
-) -> Result<(), Reason> {
+) -> Result<(), Failure> {
     match NfsRestart::inspect(&root.share_files().await) {
         Ok(Some(current)) if current == *plan => {}
-        Ok(Some(_)) => return Err(Reason::Stale),
-        Ok(None) => return Err(Reason::NotAllowed),
-        Err(_) => return Err(Reason::StatusFailed),
+        Ok(Some(_)) => return Err(Reason::Stale.into()),
+        Ok(None) => return Err(Reason::NotAllowed.into()),
+        Err(_) => return Err(Reason::StatusFailed.into()),
     }
-    if !root.restart_nfs(caller.ready()?).await {
-        return Err(Reason::CommandFailed);
+    if let Err(native) = root.restart_nfs(caller.ready()?).await {
+        return Err(Failure::from(Reason::CommandFailed).telling(native));
     }
     match root.share_files().await.nfsd_runs {
         true => Ok(()),
-        false => Err(Reason::Unverified),
+        false => Err(Reason::Unverified.into()),
     }
 }
 
@@ -227,8 +241,13 @@ async fn unlike(root: &impl Root, settings: &NfsSettings) -> Vec<String> {
 }
 
 /// Restart the server and list what it does not run with.
-async fn restarted(root: &impl Root, settings: &NfsSettings, lock: &Writing) -> Vec<String> {
-    if !root.restart_nfs(lock).await {
+async fn restarted(
+    root: &impl Root,
+    settings: &NfsSettings,
+    lock: &Writing,
+    told: &mut Told,
+) -> Vec<String> {
+    if !told.ok(root.restart_nfs(lock).await) {
         return vec!["all, because the server did not restart".into()];
     }
     let Ok(server) = root.nfs_server().await else {
@@ -261,11 +280,12 @@ async fn nfs_settings(
     }
     let lock = caller.ready()?;
     let mut restarts = false;
+    let mut told = Told::default();
     let refused = if root.replace_nfs_conf(Some(plan.after.write())).await {
         let refused = unlike(root, &plan.after).await;
         restarts = refused.is_empty();
         match restarts {
-            true => restarted(root, &plan.after, lock).await,
+            true => restarted(root, &plan.after, lock, &mut told).await,
             false => refused,
         }
     } else {
@@ -282,7 +302,7 @@ async fn nfs_settings(
     let saved = former(&files);
     root.replace_nfs_conf(saved.clone().flatten()).await;
     if restarts {
-        root.restart_nfs(lock).await;
+        told.ok(root.restart_nfs(lock).await);
     }
     // The readings decide, not the results. What waited in the files counts since the restart.
     let now = root.share_files().await;
@@ -298,7 +318,12 @@ async fn nfs_settings(
         true => Reason::SettingsRefused,
         false => Reason::SharesNotRestored,
     };
-    Err(Failure { reason, refused })
+    let native = told.0;
+    Err(Failure {
+        reason,
+        refused,
+        native,
+    })
 }
 
 /// Clients of Zino's own shares. The others are nobody's business here.
@@ -343,18 +368,22 @@ async fn samba(
     };
     if !refused.is_empty() {
         return Err(Failure {
-            reason: Reason::SharesRefused,
             refused,
+            ..Reason::SharesRefused.into()
         });
     }
     let lock = caller.ready()?;
     let load = async || {
         let closing = plan.closing().into_iter().map(str::to_owned).collect();
-        !files.smbd_runs || root.load_shares(closing, lock).await
+        match files.smbd_runs {
+            true => root.load_shares(closing, lock).await,
+            false => Ok(()),
+        }
     };
+    let mut told = Told::default();
     let refused = if !root.replace_shares(Some(wanted)).await {
         vec!["all, because the file could not be written".into()]
-    } else if !load().await {
+    } else if !told.ok(load().await) {
         vec!["all, because the server did not load them".into()]
     } else {
         match configuration().await {
@@ -368,12 +397,17 @@ async fn samba(
     let saved = files.own_shares.unwrap_or_default();
     root.replace_shares((!saved.is_empty()).then_some(saved))
         .await;
-    let restored = load().await && configuration().await.is_ok_and(|now| now == former);
+    let restored = told.ok(load().await) && configuration().await.is_ok_and(|now| now == former);
     let reason = match restored {
         true => Reason::SharesRefused,
         false => Reason::SharesNotRestored,
     };
-    Err(Failure { reason, refused })
+    let native = told.0;
+    Err(Failure {
+        reason,
+        refused,
+        native,
+    })
 }
 
 /// The accounts of the host, those that Samba knows and the shortest password it wants.
@@ -409,32 +443,33 @@ async fn account(
     root: &impl Root,
     request: &WithPassphrase<AccountPlan>,
     caller: Caller<'_>,
-) -> Result<(), Reason> {
+) -> Result<(), Failure> {
     let plan = &request.plan;
     if !request.passphrase_fits(plan.needs_password()) {
-        return Err(Reason::BadRequest);
+        return Err(Reason::BadRequest.into());
     }
     let (users, entries, minimum, synced) = accounts_now(root).await?;
     let groups = Names::parse(root.read(Query::Groups).await.capture());
     let groups = groups.map_err(|_| Reason::StatusFailed)?;
     match AccountPlan::inspect(&users, &groups, &entries, synced, &plan.name, plan.action) {
         Ok(current) if current == *plan => {}
-        Err(AccountRefused::PasswordSync) => return Err(Reason::PasswordSync),
-        Err(AccountRefused::NoPerson) => return Err(Reason::NoPerson),
-        _ => return Err(Reason::Stale),
+        Err(AccountRefused::PasswordSync) => return Err(Reason::PasswordSync.into()),
+        Err(AccountRefused::NoPerson) => return Err(Reason::NoPerson.into()),
+        _ => return Err(Reason::Stale.into()),
     }
     let password = request.passphrase.as_ref();
     if password.is_some_and(|password| !password_fits(password, minimum)) {
-        return Err(Reason::PasswordRefused);
+        return Err(Reason::PasswordRefused.into());
     }
     let lock = caller.ready()?;
-    if !root.smbpasswd(plan.args(), password, lock).await {
-        return Err(Reason::CommandFailed);
+    let secret = password.map_or(Secret::Nothing, Secret::Given);
+    if let Err(native) = root.smbpasswd(plan.args(), secret, lock).await {
+        return Err(Failure::from(Reason::CommandFailed).telling(native));
     }
     let now = share::entries(root.read(Query::SmbAccounts).await.capture());
     match now.is_ok_and(|now| now.get(&plan.name).copied() == plan.after()) {
         true => Ok(()),
-        false => Err(Reason::Unverified),
+        false => Err(Reason::Unverified.into()),
     }
 }
 
@@ -446,25 +481,25 @@ async fn people_now(root: &impl Root) -> Result<(Names, Names), Reason> {
     Ok((read(Query::Users).await?, read(Query::Groups).await?))
 }
 
-async fn people(root: &impl Root, plan: &PeoplePlan, caller: Caller<'_>) -> Result<(), Reason> {
+async fn people(root: &impl Root, plan: &PeoplePlan, caller: Caller<'_>) -> Result<(), Failure> {
     let (users, groups) = people_now(root).await?;
     let group = plan.group.as_ref().map(|(name, _)| name.as_str());
     match PeoplePlan::inspect(&users, &groups, plan.action, &plan.name, group) {
         Ok(current) if current == *plan => {}
-        Err(PeopleRefused::Name) => return Err(Reason::BadRequest),
-        Err(PeopleRefused::Taken) => return Err(Reason::Exists),
-        Err(PeopleRefused::NoPerson) => return Err(Reason::NoPerson),
-        Err(PeopleRefused::SystemGroup) => return Err(Reason::SystemGroup),
-        Ok(_) | Err(PeopleRefused::Unchanged) => return Err(Reason::Stale),
+        Err(PeopleRefused::Name) => return Err(Reason::BadRequest.into()),
+        Err(PeopleRefused::Taken) => return Err(Reason::Exists.into()),
+        Err(PeopleRefused::NoPerson) => return Err(Reason::NoPerson.into()),
+        Err(PeopleRefused::SystemGroup) => return Err(Reason::SystemGroup.into()),
+        Ok(_) | Err(PeopleRefused::Unchanged) => return Err(Reason::Stale.into()),
     }
     let lock = caller.ready()?;
     let (program, args) = plan.command();
-    if !root.change_people(program, args, lock).await {
-        return Err(Reason::CommandFailed);
+    if let Err(native) = root.change_people(program, args, lock).await {
+        return Err(Failure::from(Reason::CommandFailed).telling(native));
     }
     match people_now(root).await {
         Ok((users, groups)) if plan.done(&users, &groups) => Ok(()),
-        _ => Err(Reason::Unverified),
+        _ => Err(Reason::Unverified.into()),
     }
 }
 
@@ -579,6 +614,7 @@ mod tests {
         let failure = Failure {
             reason: Reason::Stale,
             refused: refused.clone(),
+            native: None,
         };
         assert_eq!(payload(failure), Payload::Refused(refused));
     }

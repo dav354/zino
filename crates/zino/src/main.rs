@@ -5,7 +5,6 @@ mod options;
 
 use std::io::Write;
 use std::net::{Ipv4Addr, SocketAddr};
-use std::num::NonZeroU16;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -14,14 +13,26 @@ use tokio::net::TcpListener;
 use tokio::runtime::{Builder, Runtime};
 use tokio::signal::unix::{SignalKind, signal};
 use zino::cli;
+use zino::support::{self, Installed};
 use zino_core::config::HOST_FILE;
 use zino_helper::socket_path;
 use zino_system::accounts::{AccountError, invoking_entry, unprivileged_uid};
 use zino_system::host::OpenZfs;
 use zino_web::server;
+use zino_web::socket::{self, Private};
 use zino_web::web::{App, Pam, router};
 
 use options::{Command, USAGE};
+
+const OR_PORT: &str = "`serve --port 8080` listens on 127.0.0.1 instead, where every account of this host can connect";
+const RISK: &str =
+    "other accounts of this host can connect, and take the port while Zino is stopped";
+
+enum Listener {
+    /// With its address, and whether somebody else could take it while Zino is stopped.
+    Port(TcpListener, SocketAddr, bool),
+    Socket(Private),
+}
 
 fn main() -> ExitCode {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
@@ -75,17 +86,22 @@ fn main() -> ExitCode {
     let code = runtime.block_on(async {
         let service = entry.is_service();
         let (account, home) = (entry.account, entry.home);
-        let port = options.port.map_or(8080, NonZeroU16::get);
-        let address = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
-        let listener = match passed {
-            Some(listener) => TcpListener::from_std(listener),
-            None => TcpListener::bind(address).await,
+        let listener = match (passed, options.port) {
+            (Some(listener), _) => on_port(TcpListener::from_std(listener), false)
+                .map_err(|error| format!("cannot use the socket from systemd: {error}")),
+            (None, Some(port)) => on_port(
+                TcpListener::bind((Ipv4Addr::LOCALHOST, port.get())).await,
+                true,
+            )
+            .map_err(|error| format!("cannot listen on 127.0.0.1:{port}: {error}")),
+            (None, None) => socket::bind(&socket::runtime_directory(account.uid), account.uid)
+                .map(Listener::Socket)
+                .map_err(|error| format!("{error}.\nzino: {OR_PORT}")),
         };
-        let listening = listener.and_then(|l| l.local_addr().map(|address| (l, address)));
-        let (listener, address) = match listening {
-            Ok(listening) => listening,
+        let listener = match listener {
+            Ok(listener) => listener,
             Err(error) => {
-                eprintln!("zino: cannot listen on {address}: {error}");
+                eprintln!("zino: {error}.");
                 // Its unit may not open one itself.
                 if service {
                     eprintln!("zino: `systemctl status zino.socket` says why systemd passed none.");
@@ -102,7 +118,23 @@ fn main() -> ExitCode {
         };
         let mode = if service { "service" } else { "foreground" };
         println!("Mode       {mode} · {access}");
-        println!("Listen     http://{address}");
+        let port = match &listener {
+            Listener::Port(_, address, open) => {
+                println!("Listen     http://{address}");
+                if *open {
+                    println!("Risk       {RISK}");
+                }
+                Some(address.port())
+            }
+            Listener::Socket(private) => {
+                let (path, name) = (private.path().display(), &account.name);
+                let host = zino_system::host::name().unwrap_or_else(|| "HOST".into());
+                println!("Listen     {path}");
+                println!("Connect    ssh -L 8080:{path} {name}@{host}");
+                println!("Open       http://localhost:8080");
+                None
+            }
+        };
         if service {
             println!("Login      Linux accounts through the helper");
         } else {
@@ -110,7 +142,7 @@ fn main() -> ExitCode {
             println!("Install    none");
         }
         let socket = socket_path(account.uid);
-        let app = App::new(OpenZfs, Pam, account, address.port());
+        let app = App::new(OpenZfs, Pam, account, port);
         if let Some(origin) = options.origin {
             app.accept_origin(origin);
         }
@@ -120,28 +152,45 @@ fn main() -> ExitCode {
         // The service has no home of a person, so its helper opens them.
         app.configure(HOST_FILE.into(), (!service).then_some(home));
         // systemd names the directory; a run in a terminal writes no files (ADR 0037).
-        let history = std::env::var_os("STATE_DIRECTORY")
-            .map(|directory| Arc::new(PathBuf::from(directory).join("history.json")));
+        let state = std::env::var_os("STATE_DIRECTORY").map(PathBuf::from);
+        let history = state
+            .as_ref()
+            .map(|state| Arc::new(state.join("history.json")));
         if let Some(file) = history.clone() {
             let metrics = app.metrics().clone();
             metrics.restore(&file);
             tokio::spawn(async move { metrics.save_regularly(&file).await });
         }
+        if let Some(state) = state {
+            app.recall(state.join("seen.json"));
+        }
+        tokio::spawn(app.clone().remember());
         // Writes go only through the helper; --read-only asks it for sign-ins at most.
         if !options.read_only {
             app.enable_writes(socket);
             tokio::spawn(app.clone().follow());
         }
         tokio::spawn(app.clone().measure());
-        server::serve(listener, router(app.clone()), stop()).await;
+        let router = router(app.clone());
+        match listener {
+            Listener::Port(listener, ..) => server::serve(listener, router, stop()).await,
+            Listener::Socket(private) => server::serve(private, router, stop()).await,
+        }
         if let Some(file) = history {
             app.metrics().save(&file).await;
         }
+        app.keep().await;
         ExitCode::SUCCESS
     });
     // A PAM module may still hang in its own thread.
     runtime.shutdown_background();
     code
+}
+
+fn on_port(listener: std::io::Result<TcpListener>, open: bool) -> std::io::Result<Listener> {
+    let listener = listener?;
+    let address = listener.local_addr()?;
+    Ok(Listener::Port(listener, address, open))
 }
 
 fn runtime() -> Result<Runtime, ExitCode> {
@@ -157,7 +206,15 @@ fn runtime() -> Result<Runtime, ExitCode> {
 /// Run a local command as the caller. Root is refused before any query.
 fn local(command: Command) -> ExitCode {
     if unprivileged_uid().is_err() {
-        eprintln!("zino: refusing to run as root. Start it as an unprivileged account.");
+        match command {
+            // On some hosts root is the only person, and the account of the service may read the log.
+            Command::Support(_) => eprintln!(
+                "zino: refusing to run as root. Use the account of the service: runuser -u zino -- zino support"
+            ),
+            _ => {
+                eprintln!("zino: refusing to run as root. Start it as an unprivileged account.");
+            }
+        }
         return ExitCode::FAILURE;
     }
     let runtime = match runtime() {
@@ -170,6 +227,16 @@ fn local(command: Command) -> ExitCode {
             Command::Status => cli::status(&OpenZfs, &mut out, &mut err).await,
             Command::Tasks => cli::tasks(&OpenZfs, &mut out, &mut err).await,
             Command::Follow => cli::follow(&OpenZfs, &mut out, &mut err, stop()).await,
+            Command::Support(contents) => {
+                support::support(
+                    OpenZfs,
+                    &Installed::read(USAGE),
+                    contents,
+                    &mut out,
+                    &mut err,
+                )
+                .await
+            }
             Command::Plan(plan) => cli::plan(&OpenZfs, &plan, &mut out, &mut err).await,
             Command::Serve(_) | Command::Helper(_) | Command::Version | Command::Help => {
                 unreachable!("main handles these itself")

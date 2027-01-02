@@ -579,6 +579,7 @@ mod tests {
             changed: 0,
             failed: 0,
             result: Some(JobResult::Unknown),
+            native: None,
             ended_at: None,
         };
         let (outcome, text) = super::job(&job);

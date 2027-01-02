@@ -126,3 +126,12 @@ seed("native", "modprobe.d\n" + "\0".join((other, lines, other, command_line, an
 later = '[ NFSD ]\nThreads = "9"\nvers4=no\n'
 seed("native", "\0".join(("nfs.conf\n[nfsd]\n# threads=16\n", conf, later)))
 native(["getent"], "root:x:0:0:root:/root:/bin/sh\nben:x:1001:100::/home/ben:/bin/sh\n")
+
+log = """2026-12-30T20:15:00Z person=anna op=dataset.set dataset=tank/my\\x20data property=atime result=done
+zino: cannot listen on 192.168.1.20:8080: Address already in use, see /srv/anna and https://nas.example
+Started zfs-scrub@tank.service, tank/media@a,b with 14328945238945234
+"""
+seed(
+    "report",
+    "\0".join(("anna\ntank/my data\nnas", "--datasets 'tank/my data' --share", log)),
+)

@@ -14,6 +14,7 @@ use crate::common::{self, helper::Scratch};
 use zino_core::acl::{Acl, Permissions};
 use zino_core::change::{FileAction, FileWork, Job, JobResult, JobStep, Owner, Target};
 use zino_core::dataset;
+use zino_core::native::NativeText;
 use zino_core::query::{Query, Runner};
 use zino_core::reason::Reason;
 use zino_helper::{self as helper, DatasetOp, DatasetRequest, Grants, Listen, Payload, StopJob};
@@ -452,8 +453,10 @@ async fn a_new_record_size_copies_compares_and_swaps() {
 
 #[tokio::test]
 async fn a_failed_copy_leaves_the_original_writable_in_its_place() {
+    let said = NativeText::read(b"cannot do it\n", false);
     let failing = |command: &str| Trouble {
         commands: vec![command.into()],
+        said: said.clone(),
         ..Trouble::default()
     };
     for (trouble, reason) in [
@@ -479,9 +482,14 @@ async fn a_failed_copy_leaves_the_original_writable_in_its_place() {
             Reason::CommandFailed,
         ),
     ] {
+        let said = trouble.said.clone();
         let site = Site::open(trouble).await;
         site.apply("/changes/property", &copying()).await;
         assert_eq!(site.ended().await, JobResult::Failed(reason));
+        let job = site.job(|job| job.result.is_some()).await;
+        assert_eq!(job.native, said, "{reason:?}");
+        let page = site.get(&format!("/datasets/{PHOTOS}")).await;
+        assert_eq!(page.contains("cannot do it"), said.is_some(), "{page}");
         site.nas.trouble(Trouble::default());
         assert!(site.unchanged().await, "{reason:?}: {:?}", site.nas.ran());
     }

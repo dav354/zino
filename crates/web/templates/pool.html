@@ -139,6 +139,9 @@
         </td>
         <td class="model {% if vdev.icon.is_none() %}muted{% endif %}">
           {{ vdev.model }} <span class="muted">{{ vdev.serial }}</span>
+          {% if let Some(at) = vdev.remembered %}
+          <span class="muted" data-remembered>known from {{ at|safe }}</span>
+          {% endif %}
         </td>
         {% if let Some((bytes, size)) = vdev.size %}
         <td class="num" data-bytes="{{ bytes }}">{{ size }}</td>

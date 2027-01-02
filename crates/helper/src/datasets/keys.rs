@@ -1,4 +1,4 @@
-//! Native key changes run under the dataset grant, with no diagnostics or key output.
+//! Native key changes run under the dataset grant. A command that reads a key says nothing.
 
 use std::collections::BTreeMap;
 use std::os::fd::AsRawFd;
@@ -9,6 +9,7 @@ use crate::{Reason, Response, Root, WithPassphrase, files};
 use zino_core::change::{KeyAction, KeyPlan, KeyState, Passphrase};
 use zino_core::dataset;
 use zino_core::query::Query;
+use zino_system::host::Secret;
 
 async fn read(root: &impl Root, pool: &str) -> Result<BTreeMap<String, KeyState>, Reason> {
     dataset::keys(root.read(Query::Keys(pool.into())).await.capture(), pool)
@@ -81,11 +82,13 @@ async fn run<R: Root>(
         return Err(Reason::NotAllowed.into());
     }
     if plan.unmount() {
-        let unmounted = cx.zfs(on("unmount", &plan.name), None).await;
-        let now = observed().await?;
-        if !unmounted {
-            return Err(failure(&now).into());
+        let unmounted = cx.zfs(on("unmount", &plan.name), Secret::Nothing).await;
+        let now = observed().await;
+        if let Err(native) = unmounted {
+            let reason = now.map_or_else(|unread| unread, |now| failure(&now));
+            return Err(Failure::from(reason).telling(native));
         }
+        let now = now?;
         let expected = KeyPlan::inspect(&now, &plan.name, plan.action, &grant.name).ok();
         let mut next = plan.clone();
         if let Some(mount) = &mut next.before.mount {
@@ -95,18 +98,24 @@ async fn run<R: Root>(
             return Err(Reason::KeyPartlyApplied.into());
         }
     }
-    let success = cx.zfs(args, passphrase).await;
+    let secret = match (&key_file, passphrase) {
+        (Some(_), _) => Secret::InFile,
+        (None, Some(passphrase)) => Secret::Given(passphrase),
+        (None, None) => Secret::Nothing,
+    };
+    let wrote = cx.zfs(args, secret).await;
     drop(key_file);
-    let mut now = observed().await?;
-    let state = now.get(&plan.name);
-    if !success {
-        return Err(if plan.unmount() {
-            Reason::KeyPartlyApplied
-        } else {
-            failure(&now)
-        }
-        .into());
+    let now = observed().await;
+    if let Err(native) = wrote {
+        let reason = match now {
+            Err(unread) => unread,
+            Ok(_) if plan.unmount() => Reason::KeyPartlyApplied,
+            Ok(now) => failure(&now),
+        };
+        return Err(Failure::from(reason).telling(native));
     }
+    let mut now = now?;
+    let state = now.get(&plan.name);
     let was_mounted =
         plan.action == KeyAction::Change && plan.before.mount.as_ref().is_some_and(|m| m.mounted);
     if state != Some(&plan.expected(was_mounted)) {
@@ -116,13 +125,16 @@ async fn run<R: Root>(
     let mounts = plan.mounts();
     for (index, (name, _)) in mounts.iter().enumerate() {
         let left = |reason| Failure {
-            reason,
             refused: mounts[index..].iter().map(|(n, _)| (*n).into()).collect(),
+            ..Failure::from(reason)
         };
         let ready = grant_current(&now) && plan.loaded(&now, name, false) && cx.connected();
-        // The rest may lie inside this one, so nothing follows a failure.
-        if !ready || !cx.zfs(on("mount", name), None).await {
+        if !ready {
             return Err(left(Reason::KeyPartlyApplied));
+        }
+        // The rest may lie inside this one, so nothing follows a failure.
+        if let Err(native) = cx.zfs(on("mount", name), Secret::Nothing).await {
+            return Err(left(Reason::KeyPartlyApplied).telling(native));
         }
         now = observed().await.map_err(left)?;
         if !plan.loaded(&now, name, true) {
@@ -133,10 +145,15 @@ async fn run<R: Root>(
     let shared = mounts.iter().filter(|(_, mount)| mount.shared);
     let shared: Vec<_> = shared.map(|(name, _)| *name).collect();
     for (index, name) in shared.iter().enumerate() {
-        if !cx.connected() || !cx.zfs(on("share", name), None).await {
+        let wrote = match cx.connected() {
+            true => cx.zfs(on("share", name), Secret::Nothing).await,
+            false => Err(None),
+        };
+        if let Err(native) = wrote {
             return Err(Failure {
                 reason: Reason::NotShared,
                 refused: shared[index..].iter().map(|n| (*n).into()).collect(),
+                native,
             });
         }
     }

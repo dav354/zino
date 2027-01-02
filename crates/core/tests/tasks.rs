@@ -502,6 +502,7 @@ fn a_change_started_only_the_matching_work_that_began_with_it() {
         starts: Some(Kind::Scrub),
         outcome: Outcome::Completed,
         note: String::new(),
+        native: None,
         started_at: Some(begun),
         ended_at: Some(begun),
     };

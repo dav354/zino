@@ -125,7 +125,7 @@ fn group(name: &str, class: &str, guid: u64, members: Map<String, Value>) -> (St
 }
 
 /// The records of both pools in `zpool status`.
-pub(super) fn status() -> [(String, Value); 2] {
+pub(super) fn status(dead: bool) -> [(String, Value); 2] {
     let record = |(name, guid, state, ..): (&str, u64, &str, u64, u64), data| {
         let (_, mut root) = group(name, "normal", guid, data);
         root["vdev_type"] = json!("root");
@@ -137,7 +137,10 @@ pub(super) fn status() -> [(String, Value); 2] {
     let [ids, rack_pool] = POOLS;
 
     // A disk is being replaced, and one NVMe drive holds both log and cache.
-    let [good, old, new] = small().try_into().ok().unwrap();
+    let [mut good, old, new] = small().try_into().ok().unwrap();
+    if dead {
+        good.state = "UNAVAIL";
+    }
     let replacing = [
         leaf(&old, "", "normal", 3101),
         leaf(&new, "", "normal", 3102),

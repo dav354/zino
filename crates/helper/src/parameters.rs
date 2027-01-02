@@ -213,7 +213,10 @@ async fn change(root: &impl Root, plan: &ParameterPlan, caller: Caller<'_>) -> R
         true => Reason::ParametersRefused,
         false => Reason::ParametersNotRestored,
     };
-    Err(Failure { reason, refused })
+    Err(Failure {
+        refused,
+        ..reason.into()
+    })
 }
 
 pub(super) async fn parameters(

@@ -12,7 +12,7 @@ sudo zino helper
 ```
 
 > [!WARNING]
-> **Design preview for v1.0 — [0.4.0](CHANGELOG.md) is its first release.** The [working preview](#try-the-preview) has one web command, which listens on loopback only. `zino serve --read-only` shows imported pools and native work after a Linux PAM login. **Without `--read-only`, `serve` can control real scrubs and TRIM when you also run `sudo zino helper`, and create filesystems and volumes, take and clone snapshots, change or recursively reset properties, manage encryption keys, and review destructive operations before confirming them by name with `sudo zino helper --datasets DATASET`.** In a terminal, `zino status`, `zino tasks [follow]` and `zino plan` only read the host. Everything else below describes the intended experience. The [Debian package](docs/decisions/0048-debian-package.md) comes with 0.5. See the [baseline specs](openspec/specs/) and the [Debian test lab](tests/vm/README.md).
+> **Design preview for v1.0 — [0.4.0](CHANGELOG.md) is its first release.** The [working preview](#try-the-preview) has one web command, which only its own account and root can reach. `zino serve --read-only` shows imported pools and native work after a Linux PAM login. **Without `--read-only`, `serve` can control real scrubs and TRIM when you also run `sudo zino helper`, and create filesystems and volumes, take and clone snapshots, change or recursively reset properties, manage encryption keys, and review destructive operations before confirming them by name with `sudo zino helper --datasets DATASET`.** In a terminal, `zino status`, `zino tasks [follow]` and `zino plan` only read the host. Everything else below describes the intended experience. The [Debian package](docs/decisions/0048-debian-package.md) comes with 0.5. See the [baseline specs](openspec/specs/) and the [Debian test lab](tests/vm/README.md).
 
 Manage OpenZFS, SMB and NFS on the Debian server you already run. Keep your configuration files, automation and terminal. Add a single Rust binary when you want a web interface. Remove it when you don't.
 
@@ -51,9 +51,9 @@ zino tasks follow        Watch the same work from your terminal
 apt remove zino          Remove the management layer, not your NAS
 ```
 
-Prefer manual configuration? Supply your own TOML and native service definitions. Prefer a guided setup? Preview the generated files, service account, units and credential references before applying them. The service account runs the process; you sign in with your own identity. **Read-only is enforced in the backend**, not just by hiding buttons.
+Prefer manual configuration? Supply your own TOML and native service definitions. New to it? The documentation leads through the setup, and the dashboard lists what is still missing. The service account runs the process; you sign in with your own identity. **Read-only is enforced in the backend**, not just by hiding buttons.
 
-The planned **Build your NAS** configurator on GitHub Pages generates package instructions and example configuration in your browser. Share a preset, not your secrets. The local wizard understands the same settings and can also inspect the host, detect conflicts and test integrations.
+The planned **Build your NAS** configurator on GitHub Pages generates package instructions and example configuration in your browser. Share a preset, not your secrets.
 
 ### Bring your own infrastructure
 
@@ -112,11 +112,12 @@ cargo build --locked --release
 To inspect real pools, run the server on the storage host:
 
 ```sh
-target/release/zino serve --read-only     # http://127.0.0.1:8080
-ssh -L 8080:127.0.0.1:8080 nas            # from another machine; keep the port identical
+target/release/zino serve --read-only                 # prints the next command
+ssh -L 8080:/run/user/1000/zino.sock alice@nas        # from another machine, then http://localhost:8080
+target/release/zino serve --read-only --port 8080     # on a desktop instead: http://127.0.0.1:8080
 ```
 
-Sign in with that account's Linux password. The page and `GET /api/v1/pools` list each imported pool's name, GUID, health, size, allocated and free space. Pages and `GET /api/v1/inventory` share a reading for two seconds. The pool summary endpoint queries `/usr/sbin/zpool` on each request. The server only accepts requests addressed to `127.0.0.1` or `localhost` on its own port and installs nothing. With `--read-only`, it rejects writes without contacting a helper. Stop it with Ctrl-C. `GET /api/v1/inventory` additionally returns OpenZFS versions, per-pool features, VDEV trees, filesystems and volumes with property sources. Each section reports data or its own error, so a denied query hides nothing else. In the browser, the tree leads from each pool to its VDEVs and feature flags and on to each filesystem or volume, with the reported source of each property. After a failed refresh, the last successful reading stays visible, marked stale with its time. Both API endpoints return it as `stale` next to the error code. It is kept in memory only and discarded when the process stops.
+Sign in with that account's Linux password. The page and `GET /api/v1/pools` list each imported pool's name, GUID, health, size, allocated and free space. Pages and `GET /api/v1/inventory` share a reading for two seconds. The pool summary endpoint queries `/usr/sbin/zpool` on each request. The server only accepts requests addressed to `127.0.0.1` or `localhost`, with `--port` only on that port, and installs nothing. With `--read-only`, it rejects writes without contacting a helper. Stop it with Ctrl-C. `GET /api/v1/inventory` additionally returns OpenZFS versions, per-pool features, VDEV trees, filesystems and volumes with property sources. Each section reports data or its own error, so a denied query hides nothing else. In the browser, the tree leads from each pool to its VDEVs and feature flags and on to each filesystem or volume, with the reported source of each property. After a failed refresh, the last successful reading stays visible, marked stale with its time. Both API endpoints return it as `stale` next to the error code. It is kept in memory only and discarded when the process stops.
 
 With Samba or an NFS server installed, **Shares** lists every share and export of the host with its access, its state and who defined it: Zino, OpenZFS or a file of yours. The **Sharing** tab shows those of one filesystem. With [`--shares`](docs/CLI.md#nfs-exports), the helper changes SMB shares, NFS exports and who may use their files. **Accounts** shows people, groups and SMB passwords.
 

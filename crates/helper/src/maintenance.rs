@@ -44,15 +44,15 @@ pub(super) async fn maintain(
     if !op.allowed(&observed) {
         return refuse(Reason::NotAllowed, observed);
     }
-    let success = root.zpool(op.args(&pool), writing).await;
+    let wrote = root.zpool(op.args(&pool), writing).await;
     let after = observe(root.status().await.capture(), &pool)
         .ok()
         .flatten()
         .map_or(Payload::None, Payload::Observed);
-    let reason = match (success, &after) {
-        (false, _) => Some(Reason::CommandFailed),
-        (true, Payload::None) => Some(Reason::Unverified),
-        (true, _) => None,
+    let reason = match (&wrote, &after) {
+        (Err(_), _) => Some(Reason::CommandFailed),
+        (Ok(()), Payload::None) => Some(Reason::Unverified),
+        (Ok(()), _) => None,
     };
-    Response::answer(reason, after)
+    Response::answer(reason, after).telling(wrote.err().flatten())
 }

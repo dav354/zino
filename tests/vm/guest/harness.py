@@ -382,6 +382,10 @@ class Lab:
         self.steps, self.restarts, self.helper_exits = [], [], []
         self.HELPER_LOG.touch()
 
+    def log_in(self):
+        """Stand-in for a login, which brings the runtime directory."""
+        run(f"install -d -m 700 -o alice -g alice {self.web.parent}")
+
     def prepare(self):
         """Storage the scenario expects, before Zino starts."""
 
@@ -397,12 +401,13 @@ class Lab:
         # The harness, not Zino, prepares storage and the operator account.
         prepare_storage()
         prepare_accounts()
+        self.log_in()
         self.prepare()
         self.drift = Drift(self.WRITES, self.OWN_FILES)
         self.start()
         # Stand-in for an SSH tunnel: QEMU forwards host loopback to this port only.
         forwarder = subprocess.Popen(
-            words(f"socat TCP-LISTEN:18081,reuseaddr,fork TCP:127.0.0.1:{self.port}")
+            words(f"socat TCP-LISTEN:18081,reuseaddr,fork {self.entrance}")
         )
         # Independent reading as root for the browser comparison.
         send("ready", output(POOLS))
@@ -420,14 +425,14 @@ class Lab:
     # setpriv execs Zino, so this process is the server itself and receives SIGTERM.
     # strace runs as root, attached from outside, to record Zino's network calls.
     def start_server(self):
-        command = as_user(self.USER, f"{ZINO} serve {self.SERVE} --port {self.port}")
+        command = as_user(self.USER, f"{ZINO} serve {self.SERVE}")
         with self.SERVER_LOG.open("ab") as log:
             self.server = subprocess.Popen(
                 command, stdout=log, stderr=subprocess.STDOUT
             )
         wait_until(
             "the listener",
-            lambda: "127.0.0.1" in output(f"ss -ltnH 'sport = :{self.port}'"),
+            lambda: str(self.web) in output("ss -lxH"),
             delay=0.2,
         )
         calls = "-s 0 -e trace=accept4,connect,sendto,sendmsg"
@@ -447,6 +452,16 @@ class Lab:
         pid = int(output(f"pgrep -f '^{ZINO} helper {GRANT}$'"))
         calls = "-s 4096 -e trace=execve,execveat"
         self.key_tracer = trace(pid, calls, self.KEY_TRACE)
+
+    @property
+    def web(self):
+        """Where a `serve` by hand listens."""
+        return Path(f"/run/user/{pwd.getpwnam(self.USER).pw_uid}/zino.sock")
+
+    @property
+    def entrance(self):
+        """What the forwarded port leads to, for socat. As root it may connect."""
+        return f"UNIX-CONNECT:{self.web}"
 
     @property
     def socket(self):

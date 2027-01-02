@@ -20,6 +20,7 @@ use zino_core::acl::Permissions;
 use zino_core::change::{Owner, Passphrase};
 use zino_core::config::PersonFile;
 use zino_core::dataset::{FileFacts, RestoreInput};
+use zino_core::native::{NativeText, Wrote};
 use zino_core::parameter::ModuleFiles;
 use zino_core::query::{Query, Run};
 use zino_core::reason::Reason;
@@ -30,6 +31,7 @@ use zino_helper::{
     self as helper, Before, Found, Grant, Grants, Listen, Mounted, Payload, Peer, Places,
     Publication, Root, Scope, SettingsOp, Writing,
 };
+use zino_system::host::Secret;
 use zino_system::own::TimerFiles;
 use zino_system::pam::LoginError;
 
@@ -51,6 +53,8 @@ pub struct Fake {
     pub statuses: Mutex<Vec<Run>>,
     pub commands: Mutex<Vec<Vec<String>>>,
     pub command: Run,
+    /// What a failed command writes to its standard error, unless it reads a secret.
+    pub said: Mutex<Option<NativeText>>,
     /// Root readings other than status; unscripted ones are unavailable.
     pub readings: Mutex<HashMap<Query, Run>>,
     /// Readings that replace the above once a `zfs` command or one for accounts ran.
@@ -99,6 +103,7 @@ impl Fake {
             statuses: Mutex::new(statuses.into_iter().rev().collect()),
             commands: Mutex::new(Vec::new()),
             command: ok(b""),
+            said: Mutex::default(),
             readings: Mutex::new(HashMap::new()),
             after_zfs: Mutex::new(HashMap::new()),
             steps: Mutex::new(VecDeque::new()),
@@ -175,6 +180,19 @@ impl Fake {
         self
     }
 
+    /// A command that also says why.
+    pub fn saying(self, text: &str) -> Self {
+        *self.said.lock().unwrap() = NativeText::read(text.as_bytes(), false);
+        self
+    }
+
+    fn wrote(&self, ok: bool) -> Wrote {
+        match ok {
+            true => Ok(()),
+            false => Err(self.said.lock().unwrap().clone()),
+        }
+    }
+
     pub fn max_recordsize(mut self, bytes: Option<u64>) -> Self {
         self.max_recordsize = bytes;
         self
@@ -208,16 +226,20 @@ impl Root for Fake {
         }
     }
 
-    async fn zpool(&self, args: Vec<String>, _: &Writing) -> bool {
+    async fn zpool(&self, args: Vec<String>, _: &Writing) -> Wrote {
         self.commands.lock().unwrap().push(args);
-        matches!(self.command, Run::Success { .. })
+        self.wrote(matches!(self.command, Run::Success { .. }))
     }
 
-    async fn zfs(&self, args: Vec<String>, secret: Option<&Passphrase>, _: &Writing) -> bool {
+    async fn zfs(&self, args: Vec<String>, secret: Secret<'_, Passphrase>, _: &Writing) -> Wrote {
         self.commands.lock().unwrap().push(args);
-        self.secrets.lock().unwrap().push(secret.cloned());
+        self.secrets.lock().unwrap().push(secret.given().cloned());
+        let wrote = |ok| match secret {
+            Secret::Nothing => self.wrote(ok),
+            _ => self.wrote(ok).map_err(|_| None),
+        };
         if let Some(timers) = &mut *self.timers.lock().unwrap() {
-            return timers.run(self.commands.lock().unwrap().last().unwrap());
+            return wrote(timers.run(self.commands.lock().unwrap().last().unwrap()));
         }
         let after = std::mem::take(&mut *self.after_zfs.lock().unwrap());
         self.readings.lock().unwrap().extend(after);
@@ -226,9 +248,9 @@ impl Root for Fake {
             if let Some(meanwhile) = step.meanwhile {
                 meanwhile();
             }
-            return step.ok;
+            return wrote(step.ok);
         }
-        matches!(self.command, Run::Success { .. })
+        wrote(matches!(self.command, Run::Success { .. }))
     }
 
     async fn schedule_files(&self) -> zino_core::schedule::Files {
@@ -277,13 +299,14 @@ impl Root for Fake {
             .replace(text)
     }
 
-    async fn systemctl(&self, args: Vec<String>, _: &Writing) -> bool {
+    async fn systemctl(&self, args: Vec<String>, _: &Writing) -> Wrote {
         self.commands.lock().unwrap().push(args.clone());
         if let Some(snapshots) = self.snapshots.lock().unwrap().as_mut() {
-            return snapshots.run(&args);
+            return self.wrote(snapshots.run(&args));
         }
         if self.timers.lock().unwrap().is_none() {
-            return self.self_tests.lock().unwrap().run(&args).unwrap();
+            let ok = self.self_tests.lock().unwrap().run(&args).unwrap();
+            return self.wrote(ok);
         }
         let (late, worked) = {
             let mut timers = self.timers.lock().unwrap();
@@ -296,7 +319,7 @@ impl Root for Fake {
             tokio::time::advance(Duration::from_secs(20)).await;
             tokio::time::resume();
         }
-        worked
+        self.wrote(worked)
     }
 
     async fn share_files(&self) -> Files {
@@ -310,19 +333,19 @@ impl Root for Fake {
         self.exports.lock().unwrap().replace(text)
     }
 
-    async fn load_exports(&self, _: &Writing) -> bool {
+    async fn load_exports(&self, _: &Writing) -> Wrote {
         self.commands.lock().unwrap().push(vec!["load".into()]);
         let gate = self.exports_gate.lock().unwrap().take();
         if let Some((loading, resume)) = gate {
             let _ = loading.send(());
             let _ = resume.await;
         }
-        self.exports.lock().unwrap().load()
+        self.wrote(self.exports.lock().unwrap().load())
     }
 
-    async fn restart_nfs(&self, _: &Writing) -> bool {
+    async fn restart_nfs(&self, _: &Writing) -> Wrote {
         self.commands.lock().unwrap().push(vec!["restart".into()]);
-        self.exports.lock().unwrap().restart()
+        self.wrote(self.exports.lock().unwrap().restart())
     }
 
     async fn nfs_server(&self) -> Result<NfsServer, ReadError> {
@@ -348,20 +371,27 @@ impl Root for Fake {
         self.samba.lock().unwrap().replace(text)
     }
 
-    async fn load_shares(&self, closing: Vec<String>, _: &Writing) -> bool {
+    async fn load_shares(&self, closing: Vec<String>, _: &Writing) -> Wrote {
         self.commands.lock().unwrap().push(vec!["load".into()]);
-        self.samba.lock().unwrap().load(closing)
+        self.wrote(self.samba.lock().unwrap().load(closing))
     }
 
-    async fn smbpasswd(&self, args: Vec<String>, secret: Option<&Passphrase>, _: &Writing) -> bool {
+    async fn smbpasswd(
+        &self,
+        args: Vec<String>,
+        secret: Secret<'_, Passphrase>,
+        _: &Writing,
+    ) -> Wrote {
         self.commands.lock().unwrap().push(args.clone());
-        self.samba.lock().unwrap().smbpasswd(&args, secret)
+        let secret = secret.given();
+        let wrote = self.wrote(self.samba.lock().unwrap().smbpasswd(&args, secret));
+        wrote.map_err(|said| said.filter(|_| secret.is_none()))
     }
 
-    async fn change_people(&self, program: &'static str, args: Vec<String>, _: &Writing) -> bool {
+    async fn change_people(&self, program: &'static str, args: Vec<String>, _: &Writing) -> Wrote {
         self.commands.lock().unwrap().push(args.clone());
         if !matches!(self.command, Run::Success { .. }) {
-            return false;
+            return self.wrote(false);
         }
         let text = |query| match self.reading(&query) {
             Run::Success { stdout, .. } => String::from_utf8(stdout).unwrap(),
@@ -373,7 +403,7 @@ impl Root for Fake {
         self.set(Query::Groups, super::ok(groups.as_bytes()));
         let after = std::mem::take(&mut *self.after_zfs.lock().unwrap());
         self.readings.lock().unwrap().extend(after);
-        true
+        Ok(())
     }
 
     fn module_places(&self) -> Result<Places, Reason> {

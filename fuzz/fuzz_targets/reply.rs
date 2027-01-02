@@ -48,14 +48,17 @@ async fn check<T: Operation<Evidence: PartialEq + std::fmt::Debug>>(
         response
     );
     let (read_only, reason) = (response.read_only, response.reason);
-    match (reply, request.evidence(response)) {
+    let native = response.native.clone();
+    // Only a command that failed says something.
+    let talks = native.is_some() && reason.is_none();
+    match (reply, request.evidence(response).filter(|_| !talks)) {
         (Ok(reply), Some(evidence)) => {
             assert_eq!((reply.read_only, reply.result.err()), (read_only, reason));
             assert!(
                 reads || !read_only || reason.is_some(),
                 "a read-only helper wrote"
             );
-            assert_eq!(reply.evidence, evidence);
+            assert_eq!((reply.evidence, reply.native), (evidence, native));
         }
         (Err(Unreachable::NoAnswer), None) => {}
         _ => panic!("the socket decides otherwise"),

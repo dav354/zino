@@ -12,7 +12,7 @@ use axum::response::{IntoResponse, Redirect, Response};
 use serde::Deserialize;
 use tokio::sync::OwnedMutexGuard;
 
-use super::{App, Verifier, Visit, cookie_name, shape, token, unauthenticated};
+use super::{App, Verifier, Visit, shape, unauthenticated};
 use crate::messages::Start;
 use crate::view::{Look, expired, page};
 use zino_core::accounts::{Person, Role};
@@ -87,6 +87,7 @@ enum Denied {
 
 pub(super) async fn login<R: Runner, V: Verifier>(
     State(app): State<Arc<App<R, V>>>,
+    headers: HeaderMap,
     Form(form): Form<LoginForm>,
 ) -> Response {
     let person = match verdict(&app, form).await {
@@ -124,7 +125,7 @@ pub(super) async fn login<R: Runner, V: Verifier>(
     };
     let cookie = format!(
         "{}={token}; Path=/; HttpOnly; SameSite=Strict",
-        cookie_name(app.port)
+        app.cookie_name(&headers)
     );
     ([(header::SET_COOKIE, cookie)], Redirect::to("/")).into_response()
 }
@@ -216,12 +217,12 @@ pub(super) async fn logout<R: Runner, V: Verifier>(
     State(app): State<Arc<App<R, V>>>,
     headers: HeaderMap,
 ) -> Response {
-    if let Some(token) = token(&headers, app.port) {
+    if let Some(token) = app.token(&headers) {
         app.sessions().remove(token);
     }
     let cookie = format!(
         "{}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0",
-        cookie_name(app.port)
+        app.cookie_name(&headers)
     );
     ([(header::SET_COOKIE, cookie)], Redirect::to("/login")).into_response()
 }
@@ -252,20 +253,43 @@ impl<R: Runner, V: Verifier> axum::extract::FromRequestParts<Arc<App<R, V>>> for
         parts: &mut axum::http::request::Parts,
         app: &Arc<App<R, V>>,
     ) -> Result<Self, Self::Rejection> {
-        let shape = shape(&parts.headers);
-        let token = token(&parts.headers, app.port)
-            .and_then(|token| Some((token, app.visit(&parts.headers)?)));
-        let (token, visit) = token.ok_or_else(|| expired(shape, app.look_of_nobody()))?;
-        visit
-            .may_change()
-            .map_err(|note| (StatusCode::FORBIDDEN, format!("{note}\n")).into_response())?;
+        let (token, visit) = administrator(&parts.headers, app)?;
         let socket = app.writes.get().ok_or_else(|| {
             (StatusCode::FORBIDDEN, "Zino was started read-only.\n").into_response()
         })?;
         Ok(Self {
-            token: token.to_owned(),
+            token,
             socket: socket.clone(),
             visit,
         })
     }
+}
+
+/// Someone who may change what Zino itself remembers, which needs no helper and works read-only.
+pub(super) struct Administrator(pub(super) Visit);
+
+impl<R: Runner, V: Verifier> axum::extract::FromRequestParts<Arc<App<R, V>>> for Administrator {
+    type Rejection = Response;
+
+    async fn from_request_parts(
+        parts: &mut axum::http::request::Parts,
+        app: &Arc<App<R, V>>,
+    ) -> Result<Self, Self::Rejection> {
+        administrator(&parts.headers, app).map(|(_, visit)| Self(visit))
+    }
+}
+
+/// The session token and the person behind it, unless it ended or may only look.
+fn administrator<R: Runner, V: Verifier>(
+    headers: &HeaderMap,
+    app: &App<R, V>,
+) -> Result<(String, Visit), Response> {
+    let token = app
+        .token(headers)
+        .and_then(|token| Some((token, app.visit(headers)?)));
+    let (token, visit) = token.ok_or_else(|| expired(shape(headers), app.look_of_nobody()))?;
+    visit
+        .may_change()
+        .map_err(|note| (StatusCode::FORBIDDEN, format!("{note}\n")).into_response())?;
+    Ok((token.to_owned(), visit))
 }

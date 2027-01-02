@@ -11,7 +11,16 @@
 <p data-full-name>{{ name }}</p>
 {% endif %}
 <p class="hint">{{ about }}</p>
-{% for finding in findings %}
+{% if let Some(at) = remembered %}
+<p class="hint" data-remembered>
+  The disk does not answer. This is what it said on {{ at|safe }}.
+</p>
+{% endif %} {% if nameless %}
+<p class="hint" data-nameless>
+  The serial number is not known. {% if let Some(path) = path %}ZFS last found
+  the disk at <code>{{ path }}</code>.{% endif %}
+</p>
+{% endif %} {% for finding in findings %}
 <p class="problem" data-finding>{{ finding }}</p>
 {% endfor %} {% if let Some(text) = verdict %}
 <p data-verdict>{{ crate::view::coded(&text) }}</p>

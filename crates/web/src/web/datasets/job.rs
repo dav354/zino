@@ -98,7 +98,10 @@ pub(in crate::web) async fn stop<R: Runner, V: Verifier>(
             });
             let request = DatasetRequest::new(grant, op).by(visit.name());
             match helper::call(&session.socket, &request).await {
-                Ok(reply) => reply.result.map_err(Problem::Helper),
+                Ok(reply) => {
+                    let refused = |reason| Problem::Helper(reason, reply.native);
+                    reply.result.map_err(refused)
+                }
                 Err(Unreachable::NotRunning) => Err(Problem::NotRunning),
                 Err(Unreachable::NoAnswer) => Err(Problem::UnknownOutcome),
             }

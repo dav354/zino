@@ -3,7 +3,8 @@
 use super::*;
 use crate::common::helper::{ENCRYPTED, key_query, key_reading, key_request, set_passphrase};
 use zino_core::change::{Destructive, DestructiveAction};
-use zino_helper::MAX_REQUEST;
+use zino_core::native::NativeText;
+use zino_helper::{MAX_REQUEST, SettingsOp, SettingsRequest, SignInRequest};
 
 /// Send `body` and keep the connection open; return the log entry.
 async fn send(root: &Fake, grants: Grants, body: &[u8]) -> String {
@@ -16,7 +17,10 @@ async fn send(root: &Fake, grants: Grants, body: &[u8]) -> String {
     tokio::io::AsyncWriteExt::write_all(&mut client, body)
         .await
         .unwrap();
-    helper::answer(root, &listen, server).await.unwrap()
+    helper::answer(root, &listen, server)
+        .await
+        .unwrap()
+        .to_string()
 }
 
 #[test]
@@ -84,7 +88,8 @@ async fn a_request_fits_exactly_when_the_helper_can_read_it() {
 
 #[tokio::test]
 async fn an_answer_above_the_limit_is_not_sent() {
-    const LIMIT: usize = MAX_REQUEST;
+    // Room for the text of a failed command beside the longest payload.
+    const LIMIT: usize = MAX_REQUEST + 4 * NativeText::MAX_BYTES;
     for (bytes, delivered) in [(LIMIT, true), (LIMIT + 1, false)] {
         // No pool can have this name, but the answer still repeats the grant.
         let answer = |name: String| {
@@ -96,6 +101,7 @@ async fn an_answer_above_the_limit_is_not_sent() {
                     unavailable: [(grant.name.clone(), Reason::StatusFailed)].into(),
                     ..Scope::default()
                 }),
+                native: None,
             };
             (grant, serde_json::to_vec(&response).unwrap().len() + 1)
         };
@@ -110,5 +116,61 @@ async fn an_answer_above_the_limit_is_not_sent() {
         let log = send(&root, Grants::dataset(grant), body.as_bytes()).await;
         assert!(log.contains("result=done"), "{log}");
         assert_eq!(!log.ends_with("reply=undelivered"), delivered, "{log}");
+    }
+}
+
+#[tokio::test]
+async fn the_history_quotes_a_command_that_failed() {
+    let mut root = Fake::new(&["scrub-running"]);
+    root.command = Run::Error(ReadError::CommandFailed);
+    let root = root.saying("cannot scrub\npool is suspended");
+    let scratch = Scratch::new();
+    let listen = scratch.listen(own_uid());
+    let (mut client, server) = tokio::net::UnixStream::pair().unwrap();
+    let request = Request::apply(Op::ScrubStop, "tank", observed("scrub-running"));
+    let mut body = line(&request);
+    body.push(b'\n');
+    tokio::io::AsyncWriteExt::write_all(&mut client, &body)
+        .await
+        .unwrap();
+    let entry = helper::answer(&root, &listen, server).await.unwrap();
+    // The line of the log stays one line.
+    assert!(!entry.contains("suspended"), "{entry}");
+    let change = entry.change.unwrap();
+    assert_eq!(change.objects, ["tank"]);
+    assert_eq!(change.error.unwrap(), "cannot scrub\npool is suspended");
+}
+
+#[tokio::test(start_paused = true)]
+async fn answers_about_people_say_whether_the_helper_is_read_only() {
+    let root = Fake::inventory(&["idle"]);
+    let sign_in = SignInRequest::new("ada".into(), "correct".to_owned().into());
+    let settings = SettingsRequest::new("ada", SettingsOp::Read);
+    let bodies = [
+        serde_json::to_vec(&sign_in).unwrap(),
+        serde_json::to_vec(&settings).unwrap(),
+    ];
+    for (read_only, body) in [false, true]
+        .iter()
+        .flat_map(|r| bodies.iter().map(move |b| (r, b)))
+    {
+        let scratch = Scratch::new();
+        let listen = Listen {
+            read_only: *read_only,
+            sign_in: true,
+            ..scratch.listen(own_uid())
+        };
+        let (mut client, server) = tokio::net::UnixStream::pair().unwrap();
+        let body = [body.as_slice(), b"\n"].concat();
+        tokio::io::AsyncWriteExt::write_all(&mut client, &body)
+            .await
+            .unwrap();
+        helper::answer(&root, &listen, server).await;
+        let mut answer = Vec::new();
+        tokio::io::AsyncReadExt::read_to_end(&mut client, &mut answer)
+            .await
+            .unwrap();
+        let answer: serde_json::Value = serde_json::from_slice(&answer).unwrap();
+        assert_eq!(answer["read_only"], *read_only, "{answer}");
     }
 }

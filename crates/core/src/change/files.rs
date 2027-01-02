@@ -10,6 +10,7 @@ use super::{Setting, Target, in_subtree};
 use crate::acl::Permissions;
 use crate::dataset::{self, AllProperties, Source, valid_name};
 use crate::discovery::{PoolFeatures, Versions, pool_features, pool_flag, versions};
+use crate::native::NativeText;
 use crate::query::{Query, Run};
 use crate::zpool::ReadError;
 
@@ -443,6 +444,9 @@ pub struct Job {
     pub failed: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub result: Option<JobResult>,
+    /// What the command said that failed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub native: Option<NativeText>,
     /// Unix seconds, if known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ended_at: Option<u64>,

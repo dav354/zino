@@ -3,6 +3,7 @@
 use super::{Context, DatasetOperation, Needs, writable, written};
 use crate::{Reason, Response, Root};
 use zino_core::change::{CloneBlocked, CloneSnapshot};
+use zino_system::host::Secret;
 
 impl DatasetOperation for CloneSnapshot {
     fn needs(&self) -> Option<Needs<'_>> {
@@ -21,7 +22,7 @@ impl DatasetOperation for CloneSnapshot {
             Err(CloneBlocked::Occupied) => return Response::refused(Reason::Exists),
             _ => return Response::refused(Reason::Stale),
         }
-        let success = cx.zfs(self.args(), None).await;
-        written(success, self.verified(|query| root.read(query)).await)
+        let wrote = cx.zfs(self.args(), Secret::Nothing).await;
+        written(wrote, self.verified(|query| root.read(query)).await)
     }
 }

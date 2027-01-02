@@ -3,6 +3,8 @@
 pub mod accounts;
 pub mod clock;
 pub mod host;
+pub mod journal;
+pub mod kept;
 pub mod metrics;
 pub mod own;
 pub mod pam;

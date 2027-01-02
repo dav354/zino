@@ -122,7 +122,7 @@ fn spawn(root: &Arc<Fake>, log: &Log, listen: Listen) -> tokio::sync::oneshot::S
             async {
                 let _ = rx.await;
             },
-            |line| log.lock().unwrap().push(line),
+            |line| log.lock().unwrap().push(line.to_string()),
         )
         .await;
     });
