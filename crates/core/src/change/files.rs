@@ -476,6 +476,9 @@ mod tests {
             compatibility: None,
             readonly: None,
             flags: BTreeMap::from([(PHYSICAL_REWRITE.into(), state.into())]),
+            health: "ONLINE".into(),
+            bootfs: None,
+            checkpoint: false,
         };
         for (state, kept) in [("enabled", true), ("active", true), ("disabled", false)] {
             let other = if kept { "disabled" } else { "active" };

@@ -14,12 +14,15 @@ use super::nav::{Branch, State, health, nav};
 use super::panel::SCANS;
 use super::schedules::Table;
 use super::{Control, Frame, Moment, href, missing, notice, page, reading, redundancy, unreadable};
-use zino_core::discovery::{Discovery, Vdev};
+use crate::web::upgrade::LABEL as UPGRADE;
+use crate::workflow::upgrade::{suspended, unusable};
+use zino_core::discovery::{Discovery, PoolFeatures, Vdev};
 use zino_core::format::{iec, plural};
 use zino_core::maintenance::Op;
 use zino_core::schedule::Schedules;
 use zino_core::seen::{Identity, Seen};
 use zino_core::task::Facts;
+use zino_core::upgrade::{self, Missing};
 use zino_system::metrics::{Device, Media};
 
 /// A disk with its load during the last hour, oldest first, in percent.
@@ -429,6 +432,51 @@ fn action(control: &Control) -> Action {
     }
 }
 
+struct Flag {
+    name: String,
+    state: String,
+    /// What the feature is for.
+    about: String,
+}
+
+fn flags(pool: &PoolFeatures, host: &upgrade::Host) -> Vec<Flag> {
+    let about = |flag: &str| {
+        let name = flag.strip_prefix("feature@")?;
+        Some(host.about.as_ref().ok()?.get(name)?.text.clone())
+    };
+    let flags = pool.flags.iter().map(|(name, state)| Flag {
+        name: name.clone(),
+        state: state.clone(),
+        about: about(name).unwrap_or_default(),
+    });
+    flags.collect()
+}
+
+/// What the pool lacks in words, and whether an upgrade enables any of it.
+fn lacks(pool: &PoolFeatures, host: &upgrade::Host) -> (Vec<String>, bool) {
+    let missing = match Missing::of(pool, host) {
+        Ok(missing) => missing,
+        Err(upgrade::Refused::Compatibility(file)) => return (vec![unusable(&file)], false),
+        Err(upgrade::Refused::Read(error)) => {
+            return (vec![unreadable("the compatibility files", error)], false);
+        }
+        Err(_) => return (Vec::new(), false),
+    };
+    let lines = [
+        (
+            "Not enabled, although the installed OpenZFS supports them",
+            &missing.upgrade,
+        ),
+        (
+            "Enabled only by `zpool set`, never by an upgrade",
+            &missing.manual,
+        ),
+    ];
+    let lines = lines.into_iter().filter(|(_, names)| !names.is_empty());
+    let lines = lines.map(|(what, names)| format!("{what}: `{}`.", names.join("`, `")));
+    (lines.collect(), !missing.upgrade.is_empty())
+}
+
 #[derive(Template)]
 #[template(path = "pool.html")]
 struct PoolPage<'a> {
@@ -456,7 +504,9 @@ struct PoolPage<'a> {
     drives: Option<String>,
     compatibility: Option<String>,
     imported_readonly: Option<String>,
-    flags: Vec<(String, String)>,
+    flags: Vec<Flag>,
+    /// What the installed OpenZFS supports and the pool lacks.
+    lacks: Vec<String>,
     features_note: Option<String>,
     root_dataset: Option<String>,
     schedules: Table,
@@ -471,6 +521,7 @@ pub(crate) struct Known<'a> {
     pub(crate) heat: &'a Heat,
     pub(crate) facts: Option<&'a Facts>,
     pub(crate) schedules: &'a Schedules,
+    pub(crate) features: &'a upgrade::Host,
     pub(crate) may_change: bool,
 }
 
@@ -487,6 +538,7 @@ pub(crate) fn pool(
         heat,
         facts,
         schedules,
+        features: host,
         may_change,
     } = *known;
     let stale = &found.stale;
@@ -578,7 +630,22 @@ pub(crate) fn pool(
         .iter()
         .filter_map(|path| Some(disks.get(path)?.device.name.clone()))
         .collect();
-    let more = actions.split_off(actions.len().min(2));
+    let mut more = actions.split_off(actions.len().min(2));
+    let (lacks, upgrades) = pool_features
+        .map(|pool| lacks(pool, host))
+        .unwrap_or_default();
+    if upgrades && may_change {
+        more.push(Action {
+            id: "upgrade",
+            label: UPGRADE,
+            icon: icon::START,
+            href: "/upgrade".into(),
+            fields: vec![("pool", name.into())],
+            reason: pool_features
+                .filter(|found| upgrade::suspended(found))
+                .map(|_| suspended(name)),
+        });
+    }
     let page_data = PoolPage {
         nav: nav(found, Some(name), false),
         name,
@@ -605,8 +672,9 @@ pub(crate) fn pool(
         compatibility: pool_features.and_then(|f| f.compatibility.clone()),
         imported_readonly: pool_features.and_then(|f| f.readonly.clone()),
         flags: pool_features
-            .map(|f| f.flags.clone().into_iter().collect())
+            .map(|pool| flags(pool, host))
             .unwrap_or_default(),
+        lacks,
         features_note: features.note("pool features"),
         root_dataset,
         schedules: Table::of_pool(schedules, name, may_change),

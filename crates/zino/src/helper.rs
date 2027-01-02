@@ -3,6 +3,7 @@
 use std::process::ExitCode;
 
 use zino_core::dataset::valid_name;
+use zino_core::maintenance::valid_pool_name;
 use zino_core::reason::Reason;
 use zino_helper as helper;
 use zino_system::accounts::{self, Entry};
@@ -63,6 +64,11 @@ pub(crate) fn run(options: &HelperOptions) -> ExitCode {
         eprintln!("zino: --datasets {name} is not a filesystem or volume name. Nothing is served.");
         return ExitCode::from(2);
     }
+    let mut upgrades = options.pool_upgrades.iter();
+    if let Some(name) = upgrades.find(|name| !valid_pool_name(name)) {
+        eprintln!("zino: --pool-upgrade {name} is not a pool name. Nothing is served.");
+        return ExitCode::from(2);
+    }
     let (account, read_only) = (entry.account, options.read_only);
     let uid = account.uid;
     let runtime = match runtime() {
@@ -81,6 +87,7 @@ pub(crate) fn run(options: &HelperOptions) -> ExitCode {
                 .with_smb_users(options.smb_users)
                 .with_people(options.accounts)
                 .with_schedules(options.schedules)
+                .with_upgrades(&options.pool_upgrades)
                 .with_parameters(options.module_parameters),
             sign_in,
         };
@@ -117,6 +124,10 @@ pub(crate) fn run(options: &HelperOptions) -> ExitCode {
                 (options.smb_users, "SMB accounts".into()),
                 (options.accounts, "Linux accounts and groups".into()),
                 (options.schedules, "schedules".into()),
+                (
+                    !options.pool_upgrades.is_empty(),
+                    format!("upgrades of {}", options.pool_upgrades.join(", ")),
+                ),
                 (options.module_parameters, "module parameters".into()),
             ]
             .into_iter()

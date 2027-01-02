@@ -47,6 +47,8 @@ pub enum Kind {
     Parameters,
     /// When pools are maintained.
     Schedules,
+    /// Which features a pool has.
+    Upgrade,
     /// How Zino looks for one person.
     Settings,
 }
@@ -77,6 +79,15 @@ pub(crate) fn reason(reason: Reason, kind: Kind) -> &'static str {
         }
         (Reason::Stale, Schedules) => {
             "The schedules of this pool changed after the preview. Nothing ran. Review it again."
+        }
+        (Reason::Stale, Upgrade) => {
+            "The pool or what the host says about its features changed after the preview. Nothing ran. Review it again."
+        }
+        (Reason::CommandFailed, Upgrade) => {
+            "`zpool` reported a failure. It enables one feature after the other, so some can be enabled already."
+        }
+        (Reason::Unverified, Upgrade) => {
+            "The helper ran the command, but the pool does not show every feature as enabled, or could not be read. Check its features before trying again."
         }
         (Reason::UnknownPool, Schedules) => "The pool is not imported. Nothing ran.",
         (Reason::Unsupported, Schedules) => "No disk of this pool supports TRIM. Nothing ran.",
@@ -298,6 +309,15 @@ pub(crate) fn reason(reason: Reason, kind: Kind) -> &'static str {
         (Reason::SchedulesNotGranted, _) => {
             "The running helper was started without --schedules. Nothing ran."
         }
+        (Reason::UpgradeNotGranted, _) => {
+            "The running helper was started without --pool-upgrade for this pool. Nothing ran."
+        }
+        (Reason::PoolReplaced, _) => {
+            "Another pool has the name that --pool-upgrade gave the helper. Restart the helper if it may upgrade this one. Nothing ran."
+        }
+        (Reason::PoolSuspended, _) => {
+            "The pool is suspended, and ZFS changes nothing on it in this state. Nothing ran."
+        }
         (Reason::TimerMasked, _) => {
             "Someone has masked this timer, so systemd does not start it. Nothing ran. `systemctl unmask` as root allows it again."
         }
@@ -400,6 +420,7 @@ pub fn helper_command(kind: Kind, target: &str) -> String {
         Kind::People => "sudo zino helper --datasets DATASET --shares --accounts".into(),
         Kind::Parameters => "sudo zino helper --module-parameters".into(),
         Kind::Schedules => "sudo zino helper --schedules".into(),
+        Kind::Upgrade => format!("sudo zino helper --pool-upgrade {}", quote(target)),
         _ => format!("sudo zino helper --datasets {}", quote(target)),
     }
 }

@@ -16,6 +16,7 @@ mod selftests;
 mod shares;
 mod snapshot;
 mod socket;
+mod upgrade;
 
 use std::collections::BTreeMap;
 use std::os::unix::fs::PermissionsExt;

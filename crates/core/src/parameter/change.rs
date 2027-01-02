@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use super::{Limits, Module, Parameter, Saved, Source, options, sources};
+use crate::dataset::mounted;
 use crate::share::plan::HEADER;
 use crate::zpool::ReadError;
 
@@ -305,11 +306,7 @@ pub fn read(text: &str) -> Option<Lines> {
 
 /// Whether the last file system mounted at `/` is ZFS, from `/proc/self/mounts`.
 pub(super) fn boots_from_zfs(mounts: &str) -> Option<bool> {
-    let mut fields = mounts.lines().rev().map(|line| line.split(' '));
-    fields.find_map(|mut fields| match fields.nth(1) == Some("/") {
-        true => fields.next().map(|kind| kind == "zfs"),
-        false => None,
-    })
+    mounted(mounts, "/").map(|(_, kind)| kind == "zfs")
 }
 
 impl Module {

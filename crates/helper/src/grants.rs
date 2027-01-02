@@ -28,6 +28,13 @@ pub struct Named {
 }
 
 impl Named {
+    fn new(name: &str) -> Self {
+        Self {
+            name: name.to_owned(),
+            bound: OnceLock::new(),
+        }
+    }
+
     pub fn name(&self) -> &str {
         &self.name
     }
@@ -75,17 +82,15 @@ pub struct Grants {
     parameters: bool,
     /// Whether the timers of every pool may change (ADR 0006).
     schedules: bool,
+    /// The pools whose features may be enabled, bound like datasets (ADR 0055).
+    upgrades: Vec<Named>,
 }
 
 impl Grants {
     /// The names from the command line; none is bound yet.
     pub fn new(names: &[String]) -> Self {
-        let named = |name: &String| Named {
-            name: name.clone(),
-            bound: OnceLock::new(),
-        };
         Self {
-            datasets: names.iter().map(named).collect(),
+            datasets: names.iter().map(|name| Named::new(name)).collect(),
             ..Self::default()
         }
     }
@@ -116,6 +121,21 @@ impl Grants {
 
     pub fn with_schedules(self, schedules: bool) -> Self {
         Self { schedules, ..self }
+    }
+
+    pub fn with_upgrades(self, pools: &[String]) -> Self {
+        let upgrades = pools.iter().map(|name| Named::new(name)).collect();
+        Self { upgrades, ..self }
+    }
+
+    /// Whether the features of `pool` may be enabled, and it is still the pool that was named.
+    pub(super) async fn upgrades(&self, root: &impl Root, pool: &str) -> Result<(), Reason> {
+        let named = self.upgrades.iter().find(|named| named.name == pool);
+        match named.ok_or(Reason::UpgradeNotGranted)?.check(root).await {
+            Err(Reason::GrantMissing) => Err(Reason::UnknownPool),
+            Err(Reason::ScopeChanged) => Err(Reason::PoolReplaced),
+            checked => checked.map(drop),
+        }
     }
 
     pub fn schedules(&self) -> bool {

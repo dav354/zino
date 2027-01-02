@@ -2,7 +2,7 @@
 
 use serde_json::{Map, Value, json};
 
-use super::pools::{features, pool_list, unit_history, zed_history};
+use super::pools::{pool_list, unit_history, zed_history};
 use super::{Entry, State};
 use zino_core::change::{DEFAULT_QUOTAS, DEFAULT_VOLBLOCKSIZE, SETTINGS, Setting, in_subtree};
 use zino_core::dataset::Source;
@@ -409,7 +409,7 @@ impl State {
             Query::Rsync => success(b"rsync  version 3.4.1\n".to_vec()),
             // Nothing in this NAS has files.
             Query::Diff { .. } => success(Vec::new()),
-            Query::PoolFeatures => features(self.trouble.physical_rewrite, self.drives),
+            Query::PoolFeatures => self.features(),
             Query::Snapshots(name) => document("zfs list", "datasets", self.snapshots(name, false)),
             Query::SnapshotTree(name) => {
                 document("zfs list", "datasets", self.snapshots(name, true))

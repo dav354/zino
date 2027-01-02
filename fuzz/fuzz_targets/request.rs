@@ -33,6 +33,7 @@ async fn ask(input: &[u8], read_only: bool) {
         grants: Grants::dataset(grant())
             .with_shares(true)
             .with_schedules(true)
+            .with_upgrades(&["tank".to_owned()])
             .with_parameters(true),
         sign_in: true,
     };
@@ -80,6 +81,9 @@ async fn ask(input: &[u8], read_only: bool) {
     for command in host.commands.into_inner().unwrap() {
         assert!(!read_only, "{command:?}");
         if command == ["replace"] {
+            continue;
+        }
+        if command == ["upgrade", "tank"] {
             continue;
         }
         if command[0] == "parameter" {

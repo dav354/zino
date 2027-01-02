@@ -12,6 +12,7 @@ mod selftests;
 mod shares;
 mod snapshots;
 mod together;
+mod upgrade;
 
 use std::sync::Arc;
 

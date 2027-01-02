@@ -20,12 +20,14 @@ use tokio::process::Command;
 
 use zino_core::acl::{self, Acl, Permissions};
 use zino_core::change::Owner;
+use zino_core::dataset::mounted;
 use zino_core::native::{NativeText, Wrote};
 use zino_core::parameter::{self, ModuleFiles, Value};
 use zino_core::query::{self, JOURNAL_FIELDS, Query, Run, Runner};
 use zino_core::schedule::timer::{self, Own};
 use zino_core::schedule::{self, selftest, snapshots};
 use zino_core::share::{self, Files, NfsClient, NfsServer, NfsSettings, Servers};
+use zino_core::upgrade;
 use zino_core::zpool::ReadError;
 
 use crate::metrics::Device;
@@ -91,13 +93,9 @@ pub fn name() -> Option<String> {
 }
 
 fn mounted_at_root(mounts: &str) -> Option<String> {
-    let fields = mounts
-        .lines()
-        .map(|line| line.split(' ').collect::<Vec<_>>());
-    // The last one hides the others.
-    let last = fields.rev().find(|fields| fields.get(1) == Some(&"/"))?;
+    let (source, kind) = mounted(mounts, "/")?;
     // Of the characters that the kernel escapes, a dataset name can only have the space.
-    (last.get(2) == Some(&"zfs")).then(|| last[0].replace("\\040", " "))
+    (kind == "zfs").then(|| source.replace("\\040", " "))
 }
 
 /// A crash must not write a password or passphrase to disk.
@@ -225,6 +223,16 @@ impl Runner for OpenZfs {
         read.await.unwrap_or_default()
     }
 
+    async fn features(&self) -> upgrade::Host {
+        let read = tokio::task::spawn_blocking(|| upgrade::Host {
+            about: about_features(Path::new(upgrade::FEATURES)),
+            own: lists(Path::new(upgrade::OWN_LISTS)),
+            shipped: lists(Path::new(upgrade::SHIPPED_LISTS)),
+            mounts: present(Path::new(parameter::MOUNTS)),
+        });
+        read.await.unwrap_or_default()
+    }
+
     async fn permissions(&self, path: String) -> Result<Permissions, ReadError> {
         let read = tokio::task::spawn_blocking(move || {
             let attribute =
@@ -296,6 +304,32 @@ fn present(path: &Path) -> Result<String, ReadError> {
         true => text(path),
         false => Err(ReadError::Unavailable),
     }
+}
+
+/// What the module says about each feature, by the name that `zpool` uses.
+fn about_features(dir: &Path) -> Result<BTreeMap<String, upgrade::About>, ReadError> {
+    let mut about = BTreeMap::new();
+    for entry in std::fs::read_dir(dir).map_err(unreadable)? {
+        let place = entry.map_err(unreadable)?.path();
+        let field = |name| present(&place.join(name)).map(|text| text.trim().to_owned());
+        let known = upgrade::About {
+            text: field("description")?,
+            at_once: field("activate_on_enable")? == "1",
+        };
+        about.insert(field("uname")?, known);
+    }
+    Ok(about)
+}
+
+/// The compatibility files of a directory. One that cannot be read counts as missing, as `zpool`
+/// cannot use it either.
+fn lists(dir: &Path) -> Result<upgrade::Lists, ReadError> {
+    entries(dir, |entry| {
+        let path = entry.path();
+        let name = entry.file_name().into_string().ok()?;
+        let text = path.is_file().then(|| present(&path))?.ok()?;
+        Some((name, text))
+    })
 }
 
 /// Every parameter of a module from its directory in `/sys`.
@@ -797,6 +831,43 @@ mod tests {
         assert_eq!(system_found.as_deref(), Some("rpool/ROOT/my system"));
         assert_eq!(found(&[system, "overlay / overlay rw 0 0\n"]), None);
         assert_eq!(found(&[others]), None);
+    }
+
+    #[test]
+    fn features_and_compatibility_files_are_read_from_their_directories() {
+        let dir = std::env::temp_dir().join(format!("zino-features-{}", std::process::id()));
+        let feature = dir.join("module/com.delphix:head_errlog");
+        std::fs::create_dir_all(&feature).unwrap();
+        for (name, text) in [
+            ("uname", "head_errlog\n"),
+            (
+                "description",
+                "Support for per-dataset on-disk error logs.\n",
+            ),
+            ("activate_on_enable", "1\n"),
+        ] {
+            std::fs::write(feature.join(name), text).unwrap();
+        }
+        let about = about_features(&dir.join("module")).unwrap();
+        let known = &about["head_errlog"];
+        assert_eq!(known.text, "Support for per-dataset on-disk error logs.");
+        assert!(known.at_once);
+        std::fs::remove_file(feature.join("uname")).unwrap();
+        assert!(about_features(&dir.join("module")).is_err());
+        assert!(about_features(&dir.join("gone")).is_err());
+
+        let files = dir.join("lists");
+        std::fs::create_dir_all(files.join("directory")).unwrap();
+        std::fs::write(files.join("openzfs-2.1-linux"), "lz4_compress\n").unwrap();
+        // OpenZFS links several names to one file.
+        std::os::unix::fs::symlink("openzfs-2.1-linux", files.join("2021")).unwrap();
+        std::os::unix::fs::symlink("nowhere", files.join("broken")).unwrap();
+        let found = lists(&files).unwrap();
+        let names: Vec<_> = found.keys().map(String::as_str).collect();
+        assert_eq!(names, ["2021", "openzfs-2.1-linux"]);
+        assert_eq!(found["2021"], "lz4_compress\n");
+        assert_eq!(lists(&dir.join("gone")), Ok(upgrade::Lists::new()));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

@@ -41,6 +41,7 @@ use zino_core::schedule::selftest::{Host, UnitFile};
 use zino_core::schedule::snapshots::UNITS;
 use zino_core::schedule::timer::Own;
 use zino_core::share::{Files, NfsServer, OWN_NFS_CONF, Servers};
+use zino_core::upgrade;
 use zino_core::zpool::ReadError;
 use zino_helper::{
     self as helper, Before, FileCommand, FilesFailed, Found, Grants, Listen, Mounted, Peer, Places,
@@ -88,6 +89,10 @@ struct State {
     drives: bool,
     /// Whether one disk of `ids` no longer answers.
     dead: bool,
+    /// The features of `demo-media` that are disabled.
+    lacks: Vec<String>,
+    /// The dataset that is mounted at `/boot`.
+    boot: Option<&'static str>,
     /// Timers that `systemctl` switched on or off since the start.
     timers: BTreeMap<String, bool>,
     self_tests: SelfTests,
@@ -127,6 +132,10 @@ pub struct Trouble {
     pub silent: Vec<Query>,
     /// One that takes this long.
     pub slow: Option<(Query, Duration)>,
+    /// After how many features an upgrade ends with an error.
+    pub upgrade: Option<usize>,
+    /// `demo-media` lost its devices and waits for them.
+    pub suspended: bool,
     /// Neither Samba nor the NFS server is installed.
     pub no_servers: bool,
 }
@@ -242,6 +251,10 @@ impl Runner for Nas {
             own_shares: Ok(own_shares),
             ..state.exports.files.clone()
         }
+    }
+
+    async fn features(&self) -> upgrade::Host {
+        self.state().host_features()
     }
 
     async fn permissions(&self, path: String) -> Result<Permissions, ReadError> {
@@ -528,6 +541,10 @@ impl Root for Nas {
         module::files(&self.module())
     }
 
+    async fn features(&self) -> upgrade::Host {
+        self.state().host_features()
+    }
+
     async fn write_parameter(
         &self,
         places: &Places,
@@ -601,6 +618,7 @@ async fn start(
             .with_smb_users(true)
             .with_people(true)
             .with_schedules(true)
+            .with_upgrades(&[GRANT.to_owned()])
             .with_parameters(true),
         sign_in: service,
     };
@@ -667,6 +685,16 @@ impl Nas {
     /// The disk `sdax` of the pool `ids` fails, or comes back.
     pub fn kill_disk(&self, dead: bool) {
         self.state().dead = dead;
+    }
+
+    /// Someone enables a feature of `demo-media` in a shell.
+    pub fn enable_feature(&self, name: &str) {
+        self.state().lacks.retain(|lacks| lacks != name);
+    }
+
+    /// The host starts from this dataset.
+    pub fn boots_from(&self, dataset: &'static str) {
+        self.state().boot = Some(dataset);
     }
 
     pub fn smart_reads(&self) -> usize {
@@ -779,6 +807,8 @@ impl Default for Nas {
             },
             drives: false,
             dead: false,
+            lacks: pools::LACKS.map(str::to_owned).into(),
+            boot: None,
             timers: BTreeMap::new(),
             self_tests: schedules::self_tests(),
             snapshots: Snapshots::default(),

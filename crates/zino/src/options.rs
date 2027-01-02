@@ -16,7 +16,7 @@ Usage: zino serve [--read-only] [--port PORT] [--origin https://NAME]
        zino plan snapshot DATASET@NAME [--recursive]
        zino plan set DATASET PROPERTY=VALUE
        zino plan inherit DATASET PROPERTY
-       sudo zino helper [--user NAME] [--read-only | [--datasets DATASET... [--restore] [--shares [--smb-users] [--accounts]]] [--schedules] [--module-parameters]]
+       sudo zino helper [--user NAME] [--read-only | [--datasets DATASET... [--restore] [--shares [--smb-users] [--accounts]]] [--schedules] [--pool-upgrade POOL...] [--module-parameters]]
        zino --version
        zino --help
 
@@ -38,6 +38,7 @@ Without --datasets it allows only scrub and TRIM.
 --smb-users also allows changing which accounts can sign in over SMB and their SMB passwords.
 --accounts also allows creating Linux accounts without a login and groups, and changing members.
 --schedules, after everything about datasets, allows changing when pools are scrubbed and trimmed.
+--pool-upgrade, after --schedules, allows enabling the features that the named pool lacks, which cannot be undone. Repeat it for more than one.
 --module-parameters, always last, allows changing the parameters of the ZFS module. A wrong one can keep the host from starting.";
 
 #[derive(Debug, PartialEq, Eq)]
@@ -95,13 +96,14 @@ pub(crate) struct HelperOptions {
     pub(crate) smb_users: bool,
     pub(crate) accounts: bool,
     pub(crate) schedules: bool,
+    pub(crate) pool_upgrades: Vec<String>,
     pub(crate) module_parameters: bool,
 }
 
 impl HelperOptions {
     /// Each option needs the one before it, so their order is fixed.
     pub(crate) fn parse(args: &[&str]) -> Result<Self, &'static str> {
-        const USAGE: &str = "helper takes [--user NAME] and then either --read-only or [--datasets DATASET... [--restore] [--shares [--smb-users] [--accounts]]] [--schedules] [--module-parameters].";
+        const USAGE: &str = "helper takes [--user NAME] and then either --read-only or [--datasets DATASET... [--restore] [--shares [--smb-users] [--accounts]]] [--schedules] [--pool-upgrade POOL...] [--module-parameters].";
         let value = |text: &str| !text.is_empty() && !text.starts_with('-');
         let mut options = Self::default();
         let mut rest = args;
@@ -138,7 +140,17 @@ impl HelperOptions {
         options.accounts = options.shares && next("--accounts");
         // These belong to the host, so they need none of the others.
         options.schedules = next("--schedules");
-        options.module_parameters = next("--module-parameters");
+        while let ["--pool-upgrade", name, then @ ..] = rest {
+            if !value(name) || options.pool_upgrades.iter().any(|known| known == name) {
+                return Err(USAGE);
+            }
+            options.pool_upgrades.push((*name).to_owned());
+            rest = then;
+        }
+        if let ["--module-parameters", then @ ..] = rest {
+            options.module_parameters = true;
+            rest = then;
+        }
         rest.is_empty().then_some(options).ok_or(USAGE)
     }
 }
@@ -272,6 +284,13 @@ mod tests {
             "helper --read-only --schedules",
             "helper --schedules --datasets tank",
             "helper --module-parameters --schedules",
+            "helper --pool-upgrade",
+            "helper --pool-upgrade --module-parameters",
+            "helper --pool-upgrade tank --pool-upgrade tank",
+            "helper --pool-upgrade tank --schedules",
+            "helper --pool-upgrade tank --datasets tank",
+            "helper --read-only --pool-upgrade tank",
+            "helper --module-parameters --pool-upgrade tank",
             "serve --datasets tank",
             "status --datasets tank",
             "support extra",
@@ -351,6 +370,15 @@ mod tests {
                     schedules: true,
                     module_parameters: true,
                     ..one()
+                },
+            ),
+            (
+                "--schedules --pool-upgrade tank --pool-upgrade backup --module-parameters",
+                HelperOptions {
+                    schedules: true,
+                    pool_upgrades: datasets(&["tank", "backup"]),
+                    module_parameters: true,
+                    ..HelperOptions::default()
                 },
             ),
             (

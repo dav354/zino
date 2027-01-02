@@ -23,6 +23,7 @@ CLEAN = {"LC_ALL": "C", "PATH": "/usr/sbin:/usr/bin:/sbin:/bin"}
 GRANT = "--datasets tank/media"
 SHARES = f"{GRANT} --shares"
 ACCOUNTS = f"{SHARES} --smb-users --accounts"
+UPGRADES = "--pool-upgrade old --pool-upgrade half --pool-upgrade boot"
 POOLS = "zpool list -jp -o name,guid,health,size,allocated,free"
 
 
@@ -163,7 +164,7 @@ def prepare_accounts():
     helper = f"{ZINO} helper"
     rule = Path("/etc/sudoers.d/zino-helper")
     rule.write_text(
-        f"alice ALL=(root) NOPASSWD: {helper}, {helper} --read-only, {helper} {GRANT}, {helper} {SHARES}, {helper} {ACCOUNTS}\n"
+        f"alice ALL=(root) NOPASSWD: {helper}, {helper} --read-only, {helper} {GRANT}, {helper} {SHARES}, {helper} {ACCOUNTS}, {helper} {UPGRADES}\n"
     )
     rule.chmod(0o440)
     run("visudo -cq")
@@ -271,6 +272,7 @@ class Drift:
 
     WRITE = re.compile(
         r"> [0-9.:-]+ (zpool (scrub|trim)( -[psc])? -- tank|zpool scrub -e -- worn"
+        r"|zpool upgrade old|zpool set feature@head_errlog=enabled half"
         r"|zfs (snapshot|set|inherit( -r)?|create( .*)?|clone|rename|destroy( -r)?|rollback( -r)?"
         r"|change-key .*|load-key( -L file:///proc/[0-9]+/fd/[0-9]+)?|unload-key) -- .*)"
     )
@@ -285,10 +287,12 @@ class Drift:
         r"< tank\tfeature@(livelist|encryption|large_blocks|physical_rewrite)\tenabled\tlocal"
         r"|> tank\tfeature@(livelist|encryption|large_blocks|physical_rewrite)\tactive\tlocal"
     )
-    # The last one follows the intent log, not a command.
+    # `zilsaxattr` follows the intent log, not a command. The scenario `upgrade` compares the
+    # features of its pools itself.
     ACCOUNTING = re.compile(
         r"\s(allocated|free|capacity|fragmentation|freeing|leaked|load_guid|expandsize"
         r"|feature@zilsaxattr)\s"
+        r"|^(old|half)\tfeature@"
     )
     WATCHED = "/etc /home/alice /usr/local"
     MARKER = Path("/run/marker")

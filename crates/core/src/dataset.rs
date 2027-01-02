@@ -18,6 +18,16 @@ use crate::maintenance::valid_pool_name;
 use crate::query::{Query, Run, Runner};
 use crate::zpool::{Capture, Object, ReadError, Version, decimal, unique_objects};
 
+/// Source and type of what is mounted at exactly this path, from `/proc/self/mounts`.
+pub fn mounted<'a>(mounts: &'a str, at: &str) -> Option<(&'a str, &'a str)> {
+    // The last one hides the others.
+    mounts.lines().rev().find_map(|line| {
+        let mut fields = line.split(' ');
+        let source = fields.next()?;
+        (fields.next() == Some(at)).then_some((source, fields.next()?))
+    })
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Dataset {
     #[serde(serialize_with = "crate::format::decimal_string")]
